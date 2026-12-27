@@ -357,6 +357,7 @@ fn the_rows_change_nothing_else() {
         assert_eq!(counter(&without, "rows"), 0);
         let mut with = walk_in(&dir, CLASSES, &argv, rule, true);
         with.symbols.clear();
+        with.owners = Default::default();
         with.counters.retain(|c| !c.name.starts_with("digest.symbols."));
         assert_eq!(with, without);
     }
@@ -847,4 +848,89 @@ int use() { return g(legacy::E{}); }
     let of_14 = (plain.into_iter().chain([g]).collect(), [1, 0]);
     let want = [of_13.clone(), of_13, of_14.clone(), of_14];
     assert_eq!(of(constrained, &["c++20", "c++23"]), want);
+}
+
+/// `spec/landed/migrate/WP-863.md` §1: a member is of its class, that of a
+/// specialisation of the template, and what has no row of what holds it. The
+/// walk of the image gives the same units, by the keys of the source.
+#[test]
+fn the_owner_of_a_symbol_is_its_namespace_scope_unit() {
+    let text = |space: &str| {
+        format!(
+            "namespace {space} {{
+struct K {{ int a(); struct In {{ int b(); }}; }};
+struct D {{ int n = 0; ~D(); }};
+int K::a() {{ return 1; }}
+int K::In::b() {{ return 2; }}
+namespace {{ struct U {{ int c() {{ return 3; }} }}; }}
+template <class T> struct P {{ int d() {{ return 4; }} }};
+inline int &f() {{ static D n; return n.n; }}
+inline int g() {{ struct L {{ int e() {{ return 5; }} }}; return L().e(); }}
+inline auto h = [] {{ static int m = K().a(); return m; }};
+inline thread_local int t = K().a();
+}}
+int use() {{
+  static int own = 6;
+  return {space}::U().c() + {space}::P<int>().d() + {space}::f() + {space}::g() + {space}::h()
+    + {space}::t + own;
+}}
+"
+        )
+    };
+    for standard in STANDARDS {
+        let argv = [LISTED, &format!("-std={standard}")];
+        // One directory: what is local to a file has the file in its key.
+        let dir = scratch();
+        let source = walk_in(&dir, &text("legacy"), &argv, None, true);
+        let image = walk_in(&dir, &text("acme"), &argv, Some(("acme", "legacy")), true);
+        let key = |out: &Output, name: &str| {
+            let row = out.symbols.iter().find(|s| s.row.symbol == name.as_bytes());
+            row.unwrap_or_else(|| panic!("{name}: {:?}", named(out))).row.key
+        };
+        // A member's own unit is no owner of it.
+        let member = |out: &Output, name: &str| -> Vec<Digest> {
+            out.owners.of_member(key(out, name)).collect()
+        };
+        let k = key(&source, "_ZTIN6legacy1KE");
+        assert_eq!(member(&source, "_ZN6legacy1K1aEv"), [k]);
+        assert_eq!(member(&source, "_ZN6legacy1K2In1bEv"), [k]);
+        assert_eq!(member(&source, "_ZTIN6legacy1K2InE"), [k]);
+        assert_eq!(member(&source, "_ZTIN6legacy1KE"), []);
+        assert_eq!(member(&source, "_ZN6legacy1fEv"), []);
+        // The unit of an unnamed namespace is of its file.
+        let u = key(&source, "_ZTIN6legacy12_GLOBAL__N_11UE");
+        let [of_c] = member(&source, "_ZN6legacy12_GLOBAL__N_11U1cEv")[..] else { panic!() };
+        assert_ne!(of_c, u);
+        // The template, not its specialisation.
+        let p = key(&source, "_ZTIN6legacy1PIiEE");
+        let [of_d] = member(&source, "_ZN6legacy1PIiE1dEv")[..] else { panic!() };
+        assert_ne!(of_d, p);
+        assert_eq!(member(&source, "_ZTIN6legacy1PIiEE"), [of_d]);
+
+        let symbol =
+            |out: &Output, name: &str| -> Vec<Digest> { out.owners.of_symbol(name).collect() };
+        let f = key(&source, "_ZN6legacy1fEv");
+        assert_eq!(symbol(&source, "_ZZN6legacy1fEvE1n"), [f]);
+        // STATED LIMIT: the list gives these a name only in a parse that records how
+        // variables start, and the digest of such a parse is not to be compared.
+        assert_eq!(symbol(&source, "_ZGVZN6legacy1fEvE1n"), []);
+        assert_eq!(symbol(&source, "_ZTWN6legacy1tE"), []);
+        // What an initialiser holds is of the variable.
+        let h = key(&source, "_ZN6legacy1hE");
+        assert_eq!(symbol(&source, "_ZZNK6legacy1hMUlvE_clEvE1m"), [h]);
+        // It has a row.
+        assert_eq!(symbol(&source, "_ZN6legacy1fEv"), []);
+        // No rule moves what holds it.
+        assert_eq!(symbol(&source, "_ZZ3usevE3own"), []);
+
+        assert_eq!(source.owners.members, image.owners.members, "{standard}");
+        let units = |out: &Output| -> Vec<Digest> {
+            let mut units: Vec<_> = out.owners.symbols.iter().map(|(_, unit)| *unit).collect();
+            units.sort_unstable();
+            units
+        };
+        assert_eq!(units(&source), units(&image), "{standard}");
+        let none = walk(&text("legacy"), &argv, None, false);
+        assert_eq!(none.owners, Default::default());
+    }
 }

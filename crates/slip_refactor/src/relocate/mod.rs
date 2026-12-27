@@ -39,6 +39,7 @@ pub use blocks::{
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+pub(super) use slip_digest::query::namespace_scope_unit_by;
 use slip_digest::query::{Keys, NoKey, NoUnitId};
 use slip_digest::{Detail, Options, ReadOnly, ReadOnlyFiles};
 use slip_kiln::Unit;
@@ -49,7 +50,6 @@ use slip_kiln::kiln::ast::friend_form::{
 };
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::{DeclName, DeclNameView};
-use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::pp::{Conditional, IncOutcome, MadeKind, Origin, PpRecord};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
@@ -1535,23 +1535,6 @@ fn is_block_scope_namespace_member(ast: &Ast, d: DeclId) -> bool {
 // ---------------------------------------------------------------------------
 // Shared AST helpers
 
-/// Maps a class-, function-, or variable-template instantiation (implicit,
-/// explicit, or undeclared — everything except an explicit specialisation or
-/// partial specialisation) to its primary template entity (`09` §2 & §4 S2,
-/// W4 & WA3).
-fn canonical_unit_entity(ast: &Ast, entity: &dyn Fn(DeclId) -> DeclId, cur: DeclId) -> DeclId {
-    if let Some((_, si)) = ast.spec_info(cur)
-        && si.kind != SpecKind::ExplicitSpecialization
-        && matches!(
-            ast.decls.get(si.template).kind(),
-            DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate
-        )
-    {
-        return entity(si.template);
-    }
-    cur
-}
-
 /// True iff `e` is a TU-local entity (internal linkage or inside an unnamed
 /// namespace) whose identity must be scoped by `(key, declaring_file)` (MF-B).
 /// The criterion of a unit id (`spec/model.md` §3.1), shared with `slip
@@ -1613,84 +1596,11 @@ pub(super) fn unit_key_why(
     }
 }
 
-/// Returns the enclosing namespace-scope unit entity (`09` §2) for declaration
-/// `d`: walks up the semantic parent chain (`Decl::ctx()`) through enclosing
-/// classes, enums and nested scopes until the semantic parent is a `Namespace`
-/// or `TranslationUnit` (treating transparent `LinkageSpec` / `Export` wrappers
-/// at namespace scope as transparent), and maps class-template instantiations
-/// (implicit or explicit) to their primary template's unit (W4; explicit and
-/// partial specialisations stay their own units under S7).
+/// [`namespace_scope_unit_by`] with the entities of `keys`.
 ///
 /// Used by MF1 (`members.rs`) and SF2 (`defined.rs`).
 pub(super) fn namespace_scope_unit(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> DeclId {
     namespace_scope_unit_by(ast, &|x| keys.entity(x), d)
-}
-
-/// [`namespace_scope_unit`] with the entity of a declaration given as `entity`
-/// (the walk's, [`Keys::entity`], which [`slip_digest::query::entity`] is): for
-/// a reader with no keys, the requalifier's rows (an argument-dependent route's
-/// bringer's carrier, WP-398).
-pub(super) fn namespace_scope_unit_by(
-    ast: &Ast,
-    entity: &dyn Fn(DeclId) -> DeclId,
-    d: DeclId,
-) -> DeclId {
-    let mut cur = entity(d);
-    // MF-H1 (FR8): an entity first declared at block scope (`extern int x;`, `int h();`
-    // in a function body) is a member of the innermost enclosing namespace, its own unit
-    // in every observer whatever the declaration order; its tie to the function it is
-    // declared in is [`block_scope_ties`].
-    if is_block_scope_namespace_member(ast, cur) {
-        return cur;
-    }
-    // SF-H1 (FR8): a member of an anonymous union or struct (an `IndirectField`, which a
-    // namespace-scope `static union { int au; };` puts in the namespace) is written by the
-    // anonymous record's text: its unit is that record's (the outermost one, for a nested
-    // anonymous union), never its own.
-    if ast.decls.get(cur).kind() == DeclKind::IndirectField
-        && let Some(field) = ast.lists.iter::<DeclId>(ast.indirect_field_chain(cur)).last()
-    {
-        cur = field;
-    }
-    for _ in 0..256 {
-        let Some(parent) = ast.decls.get(cur).ctx() else {
-            return canonical_unit_entity(ast, entity, cur);
-        };
-        let parent_ent = entity(parent);
-        match ast.decls.get(parent_ent).kind() {
-            DeclKind::Namespace | DeclKind::TranslationUnit => {
-                return canonical_unit_entity(ast, entity, cur);
-            }
-            DeclKind::LinkageSpec | DeclKind::Export => {
-                // Transparent iff the linkage spec itself sits at namespace/TU scope.
-                // Re-derives Kiln's private `Ast::is_file_context` (Kiln request sent
-                // to make `is_file_context` public; replace this check once exposed).
-                let mut check = ast.decls.get(parent_ent).ctx();
-                let mut at_ns_scope = false;
-                for _ in 0..64 {
-                    let Some(p) = check else { break };
-                    match ast.decls.get(p).kind() {
-                        DeclKind::Namespace | DeclKind::TranslationUnit => {
-                            at_ns_scope = true;
-                            break;
-                        }
-                        DeclKind::LinkageSpec | DeclKind::Export => {
-                            check = ast.decls.get(p).ctx();
-                        }
-                        _ => break,
-                    }
-                }
-                if at_ns_scope {
-                    return canonical_unit_entity(ast, entity, cur);
-                }
-                cur = parent_ent;
-            }
-            _ => {
-                cur = parent_ent;
-            }
-        }
-    }
-    canonical_unit_entity(ast, entity, cur)
 }
 
 /// If `d` is a deduction guide (direct or the pattern of a function template),

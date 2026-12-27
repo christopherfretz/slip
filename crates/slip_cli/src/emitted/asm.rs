@@ -492,16 +492,6 @@ pub(super) struct Emitted {
 }
 
 impl Emitted {
-    /// The entities whose lines hold one of `symbols`.
-    pub(super) fn users(&self, symbols: &BTreeSet<&str>) -> impl Iterator<Item = &str> {
-        let uses = |line: &String| names(line).any(|(_, name)| symbols.contains(name));
-        let entities = self.entities.iter();
-        let using = entities.filter(move |(_, parts)| {
-            !symbols.is_empty() && parts.iter().any(|part| part.lines.iter().any(uses))
-        });
-        using.map(|(name, _)| name.as_str())
-    }
-
     /// The symbols that only name a group of sections with a definition of the
     /// text in it, as `C5` does for the variants of a constructor. What such a
     /// symbol stands for is what the group holds. The section of a table that is

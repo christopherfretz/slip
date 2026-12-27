@@ -955,6 +955,7 @@ mod tests {
         names.sort();
         Output {
             symbols: Vec::new(),
+            owners: Default::default(),
             digests: Digests {
                 scheme: 0,
                 tu: slip_model::Digest([0; 32]),
@@ -1066,6 +1067,7 @@ mod tests {
                 names.sort();
                 let output = Output {
                     symbols: Vec::new(),
+                    owners: Default::default(),
                     digests: Digests {
                         scheme: 0,
                         tu: slip_model::Digest([0; 32]),

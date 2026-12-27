@@ -2,6 +2,8 @@
 //! one row per entity, role and symbol, as the parse of that unit gives
 //! them. A name is a proposal: the compiler's own may be another one.
 
+use std::collections::BTreeSet;
+
 use super::{Decoder, Digest, Encoder, Error, FactRow, malformed};
 
 pub const FACT_KIND_SYMBOLS: u64 = 41;
@@ -95,5 +97,75 @@ impl SymbolRow {
         }
         d.finish()?;
         Ok(rows)
+    }
+}
+
+pub const FACT_KIND_OWNERS: u64 = 42;
+
+/// The namespace-scope units that symbols of one translation unit belong to
+/// (`spec/landed/migrate/WP-863.md`), by their unit ids.
+///
+/// They choose only what stays when a comparison refuses a reader. No symbol
+/// is paired and no reader accepted because of them. So one that is missing or
+/// wrong costs one more judgment, and nothing else.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Owners {
+    /// Of an entity that has a [`SymbolRow`] and is no unit itself: its key, as
+    /// in the row, and its unit.
+    pub members: BTreeSet<(Digest, Digest)>,
+    /// Of a symbol that the front end names and that has no [`SymbolRow`].
+    pub symbols: BTreeSet<(Vec<u8>, Digest)>,
+}
+
+impl Owners {
+    /// The units of the entity `key`.
+    pub fn of_member(&self, key: Digest) -> impl Iterator<Item = Digest> + '_ {
+        let from = self.members.range((key, Digest([0; 32]))..);
+        from.take_while(move |(member, _)| *member == key).map(|(_, unit)| *unit)
+    }
+
+    /// The units of `symbol`.
+    pub fn of_symbol<'a>(&'a self, symbol: &'a str) -> impl Iterator<Item = Digest> + 'a {
+        let from = self.symbols.range((symbol.as_bytes().to_vec(), Digest([0; 32]))..);
+        from.take_while(move |(name, _)| name == symbol.as_bytes()).map(|(_, unit)| *unit)
+    }
+
+    pub fn row(&self) -> FactRow {
+        let mut e = Encoder::new();
+        e.count(self.members.len());
+        for (key, unit) in &self.members {
+            e.digest(key).digest(unit);
+        }
+        e.count(self.symbols.len());
+        for (symbol, unit) in &self.symbols {
+            e.bytes(symbol).digest(unit);
+        }
+        FactRow { kind: FACT_KIND_OWNERS, payload: e.into_bytes() }
+    }
+
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let mut out = Self::default();
+        for _ in 0..d.count()? {
+            let at = d.offset();
+            let row = (d.digest()?, d.digest()?);
+            if out.members.last().is_some_and(|prev| *prev >= row) {
+                return Err(malformed(at, "the owners of entities are not strictly ascending"));
+            }
+            out.members.insert(row);
+        }
+        for _ in 0..d.count()? {
+            let at = d.offset();
+            let row = (d.bytes()?.to_vec(), d.digest()?);
+            if row.0.is_empty() {
+                return Err(malformed(at, "an owner of a symbol without a name"));
+            }
+            if out.symbols.last().is_some_and(|prev| *prev >= row) {
+                return Err(malformed(at, "the owners of symbols are not strictly ascending"));
+            }
+            out.symbols.insert(row);
+        }
+        d.finish()?;
+        Ok(out)
     }
 }

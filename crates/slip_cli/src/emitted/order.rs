@@ -11,6 +11,7 @@ use slip_model::Digest;
 use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
 
 use super::identity::{Pair, Pairs, Symbols};
+use super::{Nameless, Owned};
 
 /// Why a reader is refused for a symbol that the front end does not name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -152,8 +153,35 @@ pub(super) fn forget_refuted(readers: &mut BTreeMap<Digest, Own>) {
 pub(super) struct Guess<'a> {
     pub rule: Rule,
     pub first: &'a str,
-    /// The entities that use a symbol of such a pair.
+    /// The entities that use a symbol of such a pair without an owner.
     pub movers: BTreeSet<Digest>,
+    pub nameless: Nameless,
+}
+
+/// What a refusal for `pairs` names: the entities, and the guesses among the
+/// pairs with their owners.
+pub(super) fn blamed<'a>(
+    pairs: impl IntoIterator<Item = (&'a String, &'a Pair)>,
+) -> (BTreeSet<Digest>, Nameless) {
+    let (mut movers, mut nameless) = (BTreeSet::new(), Nameless::new());
+    for (symbol, pair) in pairs.into_iter().filter(|(_, pair)| pair.by_order) {
+        nameless.insert(symbol.clone(), owned(&pair.owners, &pair.users, &mut movers));
+    }
+    (movers, nameless)
+}
+
+/// Whose a symbol without a name is: of its `owners`, and if it has none of its
+/// `users`, which then are among the `movers`.
+pub(super) fn owned(
+    owners: &BTreeSet<Digest>,
+    users: &BTreeSet<Digest>,
+    movers: &mut BTreeSet<Digest>,
+) -> Owned {
+    if owners.is_empty() {
+        movers.extend(users);
+        return Owned::default();
+    }
+    Owned { units: owners.clone(), users: users.clone() }
 }
 
 /// The readers with equal texts whose pairs by order all the readers together
@@ -168,8 +196,8 @@ pub(super) fn unconfirmed<'a>(
         let pairs = own.pairs.iter().filter(|(a, pair)| pair.by_order && fails(a, pair));
         let pairs: Vec<_> = pairs.collect();
         let first = pairs.first()?.0;
-        let movers = pairs.iter().flat_map(|(_, pair)| pair.users.iter().copied()).collect();
-        Some(Guess { rule, first, movers })
+        let (movers, nameless) = blamed(pairs);
+        Some(Guess { rule, first, movers, nameless })
     };
     for (id, own) in readers.iter().filter(|(_, own)| own.equal) {
         let guess = failing(own, Rule::Elsewhere, &|a, pair| !seen.allows(a, &pair.now));

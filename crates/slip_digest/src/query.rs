@@ -38,6 +38,7 @@ use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, NamespaceData};
 use slip_kiln::kiln::ast::dump::AstNames;
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::names::DeclNameView;
+use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_model::Digest;
 use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::designator::{Designator, DesignatorHow, ScopeSeg};
@@ -962,6 +963,102 @@ pub fn entity(ast: &slip_kiln::kiln::ast::Ast, d: DeclId) -> DeclId {
     // a later declaration in the chain is written in the namespace.
     let pattern = ast.template_info(chain).and_then(|i| i.pattern).unwrap_or(chain);
     if ast.redecls_of(pattern).any(|r| ast.instantiated_from(r).is_none()) { chain } else { key }
+}
+
+/// Maps a class-, function-, or variable-template instantiation (implicit,
+/// explicit, or undeclared — everything except an explicit specialisation or
+/// partial specialisation) to its primary template entity (`09` §2 & §4 S2,
+/// W4 & WA3).
+fn canonical_unit_entity(
+    ast: &slip_kiln::kiln::ast::Ast,
+    entity: &dyn Fn(DeclId) -> DeclId,
+    cur: DeclId,
+) -> DeclId {
+    if let Some((_, si)) = ast.spec_info(cur)
+        && si.kind != SpecKind::ExplicitSpecialization
+        && matches!(
+            ast.decls.get(si.template).kind(),
+            DeclKind::ClassTemplate | DeclKind::FunctionTemplate | DeclKind::VarTemplate
+        )
+    {
+        return entity(si.template);
+    }
+    cur
+}
+
+/// Returns the enclosing namespace-scope unit entity (`09` §2) for declaration
+/// `d`: walks up the semantic parent chain (`Decl::ctx()`) through enclosing
+/// classes, enums and nested scopes until the semantic parent is a `Namespace`
+/// or `TranslationUnit` (treating transparent `LinkageSpec` / `Export` wrappers
+/// at namespace scope as transparent), and maps class-template instantiations
+/// (implicit or explicit) to their primary template's unit (W4; explicit and
+/// partial specialisations stay their own units under S7).
+///
+/// `entity` gives the entity of a declaration ([`entity`], or [`Keys::entity`] of
+/// a walk): so a reader with no keys can ask too (an argument-dependent route's
+/// bringer's carrier, WP-398).
+#[must_use]
+pub fn namespace_scope_unit_by(
+    ast: &slip_kiln::kiln::ast::Ast,
+    entity: &dyn Fn(DeclId) -> DeclId,
+    d: DeclId,
+) -> DeclId {
+    let mut cur = entity(d);
+    // MF-H1 (FR8): an entity first declared at block scope (`extern int x;`, `int h();`
+    // in a function body) is a member of the innermost enclosing namespace, its own unit
+    // in every observer whatever the declaration order; its tie to the function it is
+    // declared in is `slip_refactor`'s `block_scope_ties`.
+    if ast.is_block_scope_extern(cur) {
+        return cur;
+    }
+    // SF-H1 (FR8): a member of an anonymous union or struct (an `IndirectField`, which a
+    // namespace-scope `static union { int au; };` puts in the namespace) is written by the
+    // anonymous record's text: its unit is that record's (the outermost one, for a nested
+    // anonymous union), never its own.
+    if ast.decls.get(cur).kind() == DeclKind::IndirectField
+        && let Some(field) = ast.lists.iter::<DeclId>(ast.indirect_field_chain(cur)).last()
+    {
+        cur = field;
+    }
+    for _ in 0..256 {
+        let Some(parent) = ast.decls.get(cur).ctx() else {
+            return canonical_unit_entity(ast, entity, cur);
+        };
+        let parent_ent = entity(parent);
+        match ast.decls.get(parent_ent).kind() {
+            DeclKind::Namespace | DeclKind::TranslationUnit => {
+                return canonical_unit_entity(ast, entity, cur);
+            }
+            DeclKind::LinkageSpec | DeclKind::Export => {
+                // Transparent iff the linkage spec itself sits at namespace/TU scope.
+                // Re-derives Kiln's private `Ast::is_file_context` (Kiln request sent
+                // to make `is_file_context` public; replace this check once exposed).
+                let mut check = ast.decls.get(parent_ent).ctx();
+                let mut at_ns_scope = false;
+                for _ in 0..64 {
+                    let Some(p) = check else { break };
+                    match ast.decls.get(p).kind() {
+                        DeclKind::Namespace | DeclKind::TranslationUnit => {
+                            at_ns_scope = true;
+                            break;
+                        }
+                        DeclKind::LinkageSpec | DeclKind::Export => {
+                            check = ast.decls.get(p).ctx();
+                        }
+                        _ => break,
+                    }
+                }
+                if at_ns_scope {
+                    return canonical_unit_entity(ast, entity, cur);
+                }
+                cur = parent_ent;
+            }
+            _ => {
+                cur = parent_ent;
+            }
+        }
+    }
+    canonical_unit_entity(ast, entity, cur)
 }
 
 /// Whether `e` is a TU-local unit's entity for its **unit id**

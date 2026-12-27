@@ -18,7 +18,7 @@ fn published(symbols: &[(u8, &str, bool)]) -> Vec<SymbolRow> {
     let store = Store::open(&dir, Access::Exclusive).unwrap();
     let symbols: Vec<Symbol> =
         symbols.iter().map(|(n, s, always)| Symbol { row: row(*n, s), always: *always }).collect();
-    let id = publish(&store, b"/m.cpp", &symbols).unwrap();
+    let id = publish(&store, b"/m.cpp", &symbols, &Owners::default()).unwrap();
     let blob = FactBlob::from_bytes(&store.read_blob(&id).unwrap().unwrap()).unwrap();
     SymbolRow::read(blob.row(FACT_KIND_SYMBOLS).unwrap()).unwrap()
 }
@@ -42,7 +42,7 @@ fn wp713_rows_join_only_for_the_shards_that_verify_compared() {
         shard.observer = key(1);
         shard.verdict.as_mut().unwrap().pre = key(9);
         let rows = [Symbol { row: row(3, symbol), always: true }];
-        shard.symbols = Some(publish(&store, b"/m.cpp", &rows).unwrap());
+        shard.symbols = Some(publish(&store, b"/m.cpp", &rows, &Owners::default()).unwrap());
         shard
     };
     let (source, image) = (shard("before"), shard("now"));

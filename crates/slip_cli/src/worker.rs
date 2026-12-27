@@ -854,8 +854,12 @@ fn map_shard_with_reach_net(
             shard.owned_lists = Some(section);
         }
         if let Some((store, _)) = symbols {
-            shard.symbols =
-                Some(crate::symbols::publish(store, &observer.main.path, &output.symbols)?);
+            shard.symbols = Some(crate::symbols::publish(
+                store,
+                &observer.main.path,
+                &output.symbols,
+                &output.owners,
+            )?);
         }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.digests = Some(output.digests);
@@ -1593,8 +1597,12 @@ fn map_shard_migrate_plan(
         plain.counters.extend(counters(&output));
         plain.counters.sort_by(|a, b| a.name.cmp(&b.name));
         if symbols.is_some() {
-            plain.symbols =
-                Some(crate::symbols::publish(store, &observer.main.path, &output.symbols)?);
+            plain.symbols = Some(crate::symbols::publish(
+                store,
+                &observer.main.path,
+                &output.symbols,
+                &output.owners,
+            )?);
         }
         plain.digests = Some(output.digests);
         plain.names = Some(slip_model::names::Names {

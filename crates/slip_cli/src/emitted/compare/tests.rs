@@ -66,7 +66,7 @@ fn map(moved: &[&'static str], stayed: &[&'static str]) -> Map {
         };
         all().filter_map(row).collect()
     };
-    Map { rows: Rows { source: rows(false), image: rows(true) } }
+    Map { rows: Rows { source: rows(false), image: rows(true), owners: Owners::default() } }
 }
 
 fn function(symbol: &str, body: &[&str]) -> String {
@@ -158,9 +158,90 @@ fn wp862_a_changed_symbol_without_a_name_is_a_guess() {
     let two = function("_ZN4acme1fEv", &["call\t_ZN4acme1qEv", "call\t_ZN4acme1rEv"]);
     let found = said(&source, &two, &map);
     assert_eq!((guessed(&found), found.rule), (vec![], Some(Rule::Numbers)));
-    let Verdict::NoAnswer { first, why, movers } = found.verdict else { panic!() };
+    let Verdict::NoAnswer { first, why, movers, .. } = found.verdict else { panic!() };
     assert_eq!((&*first, &*why), ("_ZN4acme1qEv", "the front end has no name for the symbol"));
     assert_eq!(movers, keys(&["legacy::f()"]));
+}
+
+/// WP-863 §2: a symbol without a name names its owner if it has one, and else
+/// those that use it. The owner pairs nothing: the answers are the same.
+#[test]
+fn wp863_a_symbol_without_a_name_is_of_its_owner() {
+    let map = map(&["legacy::f()"], &[]);
+    let user = |f: &str, uses: &[&str]| {
+        let calls: Vec<_> = uses.iter().map(|q| format!("call\t{q}")).collect();
+        function(f, &calls.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let source = user("_ZN6legacy1fEv", &["_ZN6legacy1qEv"]);
+    let owners = Owners {
+        symbols: [("_ZN6legacy1qEv", 1), ("_ZN4acme1qEv", 2)]
+            .map(|(symbol, unit)| (symbol.into(), Digest([unit; 32])))
+            .into(),
+        ..Owners::default()
+    };
+    let user_of = || keys(&["legacy::f()"]);
+    let of = |units: &[u8], users| Owned {
+        units: units.iter().map(|n| Digest([*n; 32])).collect(),
+        users,
+    };
+    // A pair by order has the owners of both its symbols.
+    let one = user("_ZN4acme1fEv", &["_ZN4acme1qEv"]);
+    let without = compare(&source, &one, map.rows.both());
+    let with = compare_owned([&source, &one], map.rows.both(), &owners);
+    assert_eq!((&without.verdict, &with.verdict), (&Verdict::Equal, &Verdict::Equal));
+    assert_eq!(guessed(&without), guessed(&with));
+    assert_eq!(without.pairs["_ZN6legacy1qEv"].owners, BTreeSet::new());
+    let owned = [1, 2].map(|n| Digest([n; 32]));
+    assert_eq!(with.pairs["_ZN6legacy1qEv"].owners, owned.into());
+    // Two against one: `r` has no owner, so its user is named.
+    let two = user("_ZN4acme1fEv", &["_ZN4acme1qEv", "_ZN4acme1rEv"]);
+    for (owners, movers, nameless) in [
+        (&Owners::default(), user_of(), [Owned::default(), Owned::default(), Owned::default()]),
+        (&owners, user_of(), [of(&[2], user_of()), Owned::default(), of(&[1], user_of())]),
+    ] {
+        let found = compare_owned([&source, &two], map.rows.both(), owners);
+        let symbols = ["_ZN4acme1qEv", "_ZN4acme1rEv", "_ZN6legacy1qEv"].map(str::to_owned);
+        let verdict = Verdict::NoAnswer {
+            first: symbols[0].clone(),
+            why: "the front end has no name for the symbol".to_owned(),
+            movers,
+            nameless: symbols.into_iter().zip(nameless).collect(),
+        };
+        assert_eq!(found.verdict, verdict);
+    }
+    // Only owners: the user is not among the movers.
+    let none = user("_ZN4acme1fEv", &[]);
+    let found = compare_owned([&source, &none], map.rows.both(), &owners);
+    let Verdict::NoAnswer { movers, nameless, .. } = found.verdict else { panic!() };
+    assert_eq!(movers, BTreeSet::new());
+    assert_eq!(nameless, [("_ZN6legacy1qEv".to_owned(), of(&[1], user_of()))].into());
+}
+
+/// WP-863 §2: a changed text names the entities that have one. A copy of a
+/// function that the compiler made for its callers is of that function, and the
+/// caller has no name here.
+#[test]
+fn wp863_a_changed_text_names_its_function() {
+    let map = map(&["legacy::f()", "legacy::g()"], &[]);
+    let text = |space: &str| format!(".LC0:\n\t.string\t\"{space}::f()\"\n");
+    let uses = "leaq\t.LC0(%rip), %rax";
+    let copy = |space: &str| {
+        let f = format!("_ZN{}{space}1fEv.isra.0", space.len());
+        let copy = format!("\t.type\t{f}, @function\n{f}:\n\t{uses}\n\tret\n");
+        text(space) + &copy + &function("main", &[&format!("call\t{f}")])
+    };
+    let whole = |space: &str| {
+        let [f, g] = ["f", "g"].map(|f| format!("_ZN{}{space}1{f}Ev", space.len()));
+        text(space) + &function(&f, &[uses, "ret"]) + &function(&g, &["ret"])
+    };
+    for [source, image] in [[copy("legacy"), copy("acme")], [whole("legacy"), whole("acme")]] {
+        // The names of the front end say which function a copy is of.
+        let rows = |space| format!("\t.globl\t_ZN{space}1fEv\n");
+        let [source, image] = [source + &rows("6legacy"), image + &rows("4acme")];
+        let found = said(&source, &image, &map);
+        let Verdict::Strings { movers, .. } = found.verdict else { panic!("{found:?}") };
+        assert_eq!(movers, keys(&["legacy::f()"]));
+    }
 }
 
 /// WP-862 §1: the pair is a guess, and a wrong one has other contents. Here the
@@ -246,7 +327,9 @@ fn wp862_a_type_descriptor_is_no_answer_by_its_order() {
         };
         let found = said(&program("6legacy"), &program("4acme"), &map);
         assert_eq!(found.rule, Some(Rule::TypeName));
-        let Verdict::NoAnswer { first, why, movers } = &found.verdict else { panic!("{found:?}") };
+        let Verdict::NoAnswer { first, why, movers, .. } = &found.verdict else {
+            panic!("{found:?}")
+        };
         assert_eq!(*first, format!("{kind}N6legacy1EE"));
         assert_eq!(why, Rule::TypeName.why());
         assert_eq!(movers, &keys(&["legacy::f()"]));
@@ -281,7 +364,7 @@ const OLD: &str = "legacy::f() == 4";
 #[track_caller]
 fn text(found: &Comparison) -> (Option<&str>, &str, &str) {
     match &found.verdict {
-        Verdict::Strings { first, before, after } => (first.as_deref(), before, after),
+        Verdict::Strings { first, before, after, .. } => (first.as_deref(), before, after),
         other => panic!("{other:?}"),
     }
 }

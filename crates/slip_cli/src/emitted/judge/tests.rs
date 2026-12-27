@@ -27,6 +27,7 @@ fn wp713_a_changed_text_is_refused_and_named() {
                 first: Some(first()),
                 before: "legacy::f()".into(),
                 after: "acme::f()".into(),
+                movers: BTreeSet::new(),
             },
             text,
         ),
@@ -35,7 +36,12 @@ fn wp713_a_changed_text_is_refused_and_named() {
             "the compiler emits something else: one",
         ),
         (
-            Verdict::NoAnswer { first: first(), why: "two".into(), movers: BTreeSet::new() },
+            Verdict::NoAnswer {
+                first: first(),
+                why: "two".into(),
+                movers: BTreeSet::new(),
+                nameless: Nameless::new(),
+            },
             "what the compiler emits cannot be compared: two",
         ),
     ] {

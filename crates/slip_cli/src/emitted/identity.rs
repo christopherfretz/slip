@@ -129,6 +129,9 @@ pub(crate) struct Pair {
     pub defined: bool,
     /// For a guess the entities that use the symbol.
     pub users: BTreeSet<Digest>,
+    /// For a guess the units that own one of its two symbols. They pair nothing:
+    /// they say what stays if the guess is refused.
+    pub owners: BTreeSet<Digest>,
 }
 
 /// By the symbol of the source.
@@ -142,7 +145,9 @@ pub(super) struct Identity {
     /// Those that changed and that other files see: before and now.
     pub pairs: Pairs,
     pub unplaced: BTreeMap<String, Unplaced>,
-    /// The entities of each symbol of either side, as the image writes it.
+    /// The entities of each symbol of either side, as the image writes it. A
+    /// local one that is compared by its contents has its own name here, and a
+    /// copy that the compiler made of a function (`_Zf.isra.0`) is of that one.
     pub keys: BTreeMap<String, BTreeSet<Digest>>,
 }
 
@@ -222,8 +227,15 @@ pub(super) fn identity<'a>(source: &Symbols<'a>, image: &Symbols<'a>, rows: Side
     }
     for (names, rows) in [(&out.source, &before), (&out.image, &after)] {
         for (symbol, name) in names {
-            let (Name::Kept(now) | Name::Changed(now)) = name else { continue };
-            let keys = rows.ids(symbol).map(|(key, _)| *key);
+            let (now, of) = match name {
+                Name::Kept(now) | Name::Changed(now) => (now, symbol.as_str()),
+                Name::Local => {
+                    let known = |s: &str| rows.ids(s).next().is_some();
+                    let Some((at, end)) = asm::inside(symbol, known) else { continue };
+                    (symbol, &symbol[at..end])
+                }
+            };
+            let keys = rows.ids(of).map(|(key, _)| *key);
             out.keys.entry(now.clone()).or_default().extend(keys);
         }
     }

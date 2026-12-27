@@ -46,11 +46,13 @@ use slip_kiln::unit_symbols::{self, Compiler, Family, Reason, Role, Subject, Sym
 use slip_model::Counter;
 use slip_model::keys::{Key, KeyKind, Name, RuleTable};
 use slip_model::migrate::namespace_parent;
-use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
+use slip_model::migrate::symbols::{Owners, SymbolRole, SymbolRow};
 
 use crate::keys::KeyRes;
 use crate::units::{FailedSubst, failed_substitution};
 use crate::walk::Walk;
+
+mod owners;
 
 /// What a walk is asked for ([`crate::Options::symbols`]).
 #[derive(Clone, Copy, Debug)]
@@ -200,11 +202,12 @@ impl<'a> Mangler<'a> {
     }
 }
 
-/// The rows of the translation unit, ascending, and their counters.
-pub(crate) fn rows(w: &Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Counter>) {
+/// The rows of the translation unit, ascending, their counters, and whose the
+/// symbols are.
+pub(crate) fn rows(w: &mut Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Counter>, Owners) {
     let ast = w.ast;
     // A command without a level is not parsed.
-    let Some(level) = asked.level else { return (Vec::new(), Vec::new()) };
+    let Some(level) = asked.level else { return Default::default() };
     let mut missed = Missed::default();
     let gnu = asked.compiler.is_some_and(|c| proposed_without_a_row(c.family));
     let list = List::of(ast, level, asked.compiler, &mut missed);
@@ -212,6 +215,7 @@ pub(crate) fn rows(w: &Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Counter
     let [mut not_asked, mut unlisted] = [BTreeSet::new(), BTreeSet::new()];
     let mut touch = Touch::new(ast, asked.touch);
     let mut rows = Vec::new();
+    let mut members = BTreeSet::new();
     for d in ast.decls.ids() {
         let roles = roles(ast.decls.get(d).kind(), ast.lang_c);
         if roles.is_empty() || w.entity(d) != d {
@@ -292,6 +296,9 @@ pub(crate) fn rows(w: &Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Counter
                 }
             };
             if let Some(symbol) = symbol {
+                if always {
+                    members.insert((d, key));
+                }
                 rows.push(Symbol { row: SymbolRow { key, role, symbol }, always });
             }
         }
@@ -308,7 +315,9 @@ pub(crate) fn rows(w: &Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Counter
     let without_row = [(NOT_ASKED, not_asked), (UNLISTED, unlisted)]
         .map(|(name, rows)| (name, rows.len() as u64));
     let counters = counters(always, rows.len() as u64 - always, without_row, &missed);
-    (rows, counters)
+    let named = rows.iter().map(|s| s.row.symbol.as_slice()).collect();
+    let owners = owners::owners(w, &list, &mut touch, &members, &named);
+    (rows, counters, owners)
 }
 
 impl Missed {
@@ -367,6 +376,11 @@ impl<'a> Touch<'a> {
             return true;
         }
         trace.declarations.iter().any(|&(d, _)| self.inside(d))
+    }
+
+    /// Whether a rule can move `unit`.
+    fn moves(&mut self, unit: DeclId) -> bool {
+        self.rules.rules().iter().any(|r| r.kind != KeyKind::Namespace) || self.inside(unit)
     }
 
     fn inside(&mut self, d: DeclId) -> bool {

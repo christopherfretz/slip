@@ -674,3 +674,22 @@ fn wp819_another_value_of_the_variable_is_off() {
         }
     }
 }
+
+/// `spec/landed/migrate/WP-863.md` §5: the spread of one stay. A policy keeps the
+/// friend of a class. The class stays with it, then its operator, which is found
+/// only through the class, and no more: `other` moves in the first plan. The use
+/// is an operator expression in a second file and in a member.
+#[test]
+fn wp863_a_friend_that_stays_keeps_its_class_and_no_more() {
+    let b = NUM_B.replace("llvm::Num(-llvm::Num(3)).get()", "(-llvm::Num(3)).get()");
+    assert_ne!(b, NUM_B);
+    let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", &*b), ("c.cpp", NUM_C)];
+    for standard in STANDARDS {
+        let ran = run("friend", &files, STAY_HASH, true, standard);
+        let stayers = vec!["llvm::Num", HASH, MINUS];
+        let end = End { stop: "refusal_free", stayers, movers: 1, plans: 1, judgments: 1 };
+        assert_eq!(ran.end(), end, "{}", ran.out);
+        let line = "+int b() { return (-llvm::Num(3)).get() + mason::other(1); }";
+        assert!(ran.patch().contains(line), "{}", ran.patch());
+    }
+}

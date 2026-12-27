@@ -181,6 +181,7 @@ fn wp713_a_text_made_inside_a_macro_body_is_named_with_its_function() {
                     first: Some("_Z3runv".to_owned()),
                     before: "legacy::f(1)".to_owned(),
                     after: after.to_owned(),
+                    movers: BTreeSet::new(),
                 };
                 assert_eq!(found.verdict, named, "{compiler} {level}");
             }

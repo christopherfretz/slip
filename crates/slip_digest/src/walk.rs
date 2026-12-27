@@ -2217,13 +2217,13 @@ fn run_decided<R>(
     // the operand counters come after the others.
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
-    let symbols = if let Some(asked) = &options.symbols {
-        let (symbols, missed) = crate::symbols::rows(&w, asked);
+    let (symbols, owners) = if let Some(asked) = &options.symbols {
+        let (symbols, missed, owners) = crate::symbols::rows(&mut w, asked);
         counters.extend(missed);
         counters.sort_by(|a, b| a.name.cmp(&b.name));
-        symbols
+        (symbols, owners)
     } else {
-        Vec::new()
+        Default::default()
     };
     let counting = w.rule_use.take();
     let directives = crate::ns_refs::directives(&mut w, &written);
@@ -2271,6 +2271,7 @@ fn run_decided<R>(
     let mut output = Output {
         digests,
         symbols,
+        owners,
         counters,
         causes,
         all_causes,

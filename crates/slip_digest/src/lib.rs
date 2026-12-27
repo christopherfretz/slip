@@ -445,6 +445,8 @@ pub struct Output {
     /// The symbols of the functions and variables by the keys of this walk,
     /// ascending (`Options::symbols`).
     pub symbols: Vec<symbols::Symbol>,
+    /// Whose the symbols are, by the unit ids of this walk (`Options::symbols`).
+    pub owners: slip_model::migrate::symbols::Owners,
     /// digest §12, sorted by name; plus `digest.indeterminate.<cause>`.
     pub counters: Vec<slip_model::Counter>,
     /// Why each indeterminate unit is one (the first cause met), sorted

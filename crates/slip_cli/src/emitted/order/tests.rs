@@ -8,7 +8,13 @@ fn id(n: u8) -> Digest {
 
 /// A pair by order that both texts define, or only use.
 fn pair(now: &str, defined: bool) -> Pair {
-    Pair { now: now.to_owned(), by_order: true, defined, users: [id(100)].into() }
+    Pair {
+        now: now.to_owned(),
+        by_order: true,
+        defined,
+        users: [id(100)].into(),
+        ..Pair::default()
+    }
 }
 
 fn own(pairs: &[(&str, Pair)]) -> Own {
