@@ -111,7 +111,12 @@ fn stays_in_the_image(name: &str, members: &str, body: &str) -> Program {
 }
 
 fn units(program: &Program) -> Vec<&'static str> {
-    program.files.iter().map(|(path, _)| *path).filter(|path| path.ends_with(".cpp")).collect()
+    program
+        .files
+        .iter()
+        .map(|(path, _)| *path)
+        .filter(|path| Path::new(path).extension().is_some_and(|end| end == "cpp"))
+        .collect()
 }
 
 /// The names that stay, by the census of the run.
@@ -163,7 +168,7 @@ fn judge(
 /// each name that stays with the rule that keeps it.
 fn loses(program: &Program, mode: (&str, &[&str]), published: bool, rows: &[(&str, &str)]) {
     for std in STANDARDS {
-        let (root, summary, publishes) = judge(program, mode, std);
+        let (root, summary, has_patch) = judge(program, mode, std);
         let tag = format!("{} {} {std}", program.name, mode.0);
         let census = get_field(&summary, "stayer_census").unwrap();
         let found: BTreeSet<_> = get_field(census, "rows")
@@ -172,8 +177,8 @@ fn loses(program: &Program, mode: (&str, &[&str]), published: bool, rows: &[(&st
             .iter()
             .map(|row| (get_str(row, "name").unwrap(), get_str(row, "rule").unwrap()))
             .collect();
-        assert_eq!((publishes, found), (published, rows.iter().copied().collect()), "{tag}");
-        if publishes {
+        assert_eq!((has_patch, found), (published, rows.iter().copied().collect()), "{tag}");
+        if has_patch {
             verified(&root, &summary, false, &tag);
         }
     }
