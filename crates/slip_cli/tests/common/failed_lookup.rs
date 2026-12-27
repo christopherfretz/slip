@@ -18,9 +18,9 @@ use std::fmt::Write as _;
 
 /// What verify says when the attempt's own row is all that differs.
 pub const ROW: &str = "derived_changed 1";
-/// The same where the lookup is an argument of another call. The front end's
-/// account of that attempt is not complete, so it is indeterminate, and equal
-/// ones are verified by outcome only.
+/// The same where the lookup is an argument of another call, or an operand beside
+/// the one that failed. The front end's account of that attempt is not complete,
+/// so it is indeterminate, and equal ones are verified by outcome only.
 pub const CALL: &str = "unaccounted substitution/unaccounted 1";
 /// A constraint that names something undeclared. Its row is never resolved, so
 /// this says nothing of the namespaces: verify refuses without a second `acme`.
@@ -63,6 +63,8 @@ impl Program {
         let dep = self.dep.lines().filter(|l| !l.contains("acme"));
         let dep = dep.flat_map(|l| [l, "\n"]).collect();
         let said = match self.said {
+            // Without `acme` no candidate completes a class.
+            CALL if self.name.ends_with("complete_order") => VERIFIED,
             CALL => BY_OUTCOME,
             // The row that differs hides that the call is unaccounted here too.
             _ if self.name.ends_with("argument_after_alias") => BY_OUTCOME,
@@ -198,9 +200,12 @@ template <class T> constexpr int f(T t) { return g(t); }";
         user("destructor", [destructor, destroy]).with_clang().said("derived_changed 5"),
         user("virtual", [overrides, "S<legacy::E>{}.f()"]),
         Late { name: "explicit", owned: explicit, ..LATE }.program([7, 9]),
-        // `other` and the namespace of `legacy::E` are both looked up.
+        // `other` and the namespace of `legacy::E` are both looked up. No row names
+        // the class `O<legacy::E>`, which the lookup completes (Kiln WP-6366).
+        // The changed row comes back with Kiln WP-6780.
         Late { name: "two_namespaces", first: two, user: [FUNCTION, "f(O<legacy::E>{})"], ..LATE }
-            .program([7, 9]),
+            .program([7, 9])
+            .said(CALL),
     ]
 }
 
@@ -265,19 +270,19 @@ template <class T> struct X { static constexpr int v = A<T> ? 9 : 7; };
         let dep = format!("{PRELUDE}{SEEN}{check}");
         program(name, dep, format!("{CLASS}{VALUE}"), [7, 50]).said(UNRESOLVED)
     };
-    let by = |name, acme: &str, expression| asked(name, acme, expression, [7, 50]);
+    let by = |name, acme: &str, expression| asked(name, acme, expression, [7, 50]).said(CALL);
     vec![
         by("sum", SEEN, SUM),
         by("comparison", SEEN, "(T() == T()) + hit(T())"),
         by("call", &seen(wrap), "miss(T()) + wrap(T())"),
         by("alias", &seen(hit), "miss(T()) + al<T>()"),
-        by("argument_after_alias", &seen(miss), "sink(al<T>(), hit(T()))"),
-        by("argument", SEEN, "sink(miss(T()), hit(T()))").said(CALL),
+        by("argument_after_alias", &seen(miss), "sink(al<T>(), hit(T()))").said(ROW),
+        by("argument", SEEN, "sink(miss(T()), hit(T()))"),
         by("construction", SEEN, "int(miss(T())) + int(hit(T()))"),
         by("condition", SEEN, "miss(T()) ? hit(T()) : 0"),
         by("third", SEEN, "miss(T()) + T() + hit(T())"),
         by("third_of_comma", SEEN, "flag(Tag{}) , miss(T()) , hit(T())"),
-        by("third_argument", SEEN, "sink(miss(T()), T(), hit(T()))").said(CALL),
+        by("third_argument", SEEN, "sink(miss(T()), T(), hit(T()))"),
         by("extern_c", extern_c, SUM),
         by("inline_namespace", inline, SUM),
         by("using_declaration", using, SUM),
@@ -407,12 +412,15 @@ int main() { return x == 7 ? __start_tab[0] : x; }
         program(name, dep, format!("{CLASS}{last}"), [7, if acme == EMPTY { 7 } else { 50 }])
     };
     // Only the moved image instantiates the friend that defines `probe`.
-    let friend = "derived_changed 1, derived_only_post 1, unaccounted effects/injected-friend 1";
+    // That row is undecided in the moved image: the candidate completes `W<int>`,
+    // which no row names (Kiln WP-6366). It is a changed row again with Kiln WP-6780.
+    let friend = "derived_only_post 1, unaccounted effects/injected-friend 1, \
+                  unaccounted substitution/unaccounted 1";
     vec![
         by("incomplete", 18, [probe, probed], seen).with_clang().said(friend),
-        by("incomplete_order", 18, [order, ordered], seen).with_clang(),
+        by("incomplete_order", 18, [order, ordered], seen).with_clang().said(CALL),
         by("complete", 3, [probe, probed], seen).with_clang().said(friend),
-        by("complete_order", 3, [order, ordered], seen).with_clang(),
+        by("complete_order", 3, [order, ordered], seen).with_clang().said(CALL),
         by("incomplete_empty", 18, [probe, probed], EMPTY),
         by("incomplete_order_empty", 18, [order, ordered], EMPTY),
     ]
@@ -456,12 +464,12 @@ pub fn another_namespace_of_the_move() -> Vec<Program> {
                  const K<int> &); } }\n";
     let outer = "namespace acme { int hit(const K<int> &); namespace in { } }\n";
     let late = "namespace acme { namespace in { int hit(Any); } }";
-    let by = |name, acme, expression| inner(name, acme, expression, [7, 50]);
+    let by = |name, acme, expression| inner(name, acme, expression, [7, 50]).said(CALL);
     vec![
         by("nested_type", hit, "miss(T()) + hit(typename T::Q())"),
         by("nested_type_after_comparison", hit, "(T() == T()) + hit(typename T::Q())"),
         by("member", hit, "miss(T()) + hit(T().q)"),
-        by("member_argument", hit, "sink(miss(T()), hit(T().q))").said(CALL),
+        by("member_argument", hit, "sink(miss(T()), hit(T().q))"),
         by("member_comparison", equal, "(T() == T()) || (T().q == T().q)"),
         by("outer", outer, "miss(typename T::Q()) + hit(T())"),
         completed("completed_base", ["", late], INNER_BASE, [7, 9]),
@@ -475,7 +483,7 @@ namespace legacy { struct E { int v; using Q = legacy2::F; }; }
 
 fn second_line(name: &str, acme: &str, gcc: [i32; 2]) -> Program {
     let dep = format!("{PRELUDE}{acme}{}", partial("miss(T()) + hit(typename T::Q())"));
-    program(name, dep, format!("{SECOND_CLASS}{VALUE}"), gcc)
+    program(name, dep, format!("{SECOND_CLASS}{VALUE}"), gcc).said(CALL)
 }
 
 /// Programs that also move `legacy2` to `acme2`, so with two `relocate` lines.
@@ -493,7 +501,7 @@ pub fn second_destination() -> Vec<Program> {
         second_line("both_opened", &format!("{EMPTY}{hit}"), [7, 50]),
         completed("completed_base", [EMPTY, "namespace acme2 { int hit(Any); }"], base, [7, 9]),
         // Known wrong: GCC looks a name up where Clang does not.
-        second_line("second_opened", hit, [7, 50]).said(VERIFIED),
+        second_line("second_opened", hit, [7, 50]).said(BY_OUTCOME),
         second_line("empty", "namespace acme { }\nnamespace acme2 { }\n", [7, 7]),
     ]
 }
@@ -507,7 +515,7 @@ pub fn the_namespace_the_class_leaves() -> Vec<Program> {
         "namespace more { int hit(const K<int> &); }\nnamespace legacy { using more::hit; }\n";
     let template = "namespace legacy { template <class U = int> int hit(const K<int> &); }\n";
     let by = |name, first: &str, acme: &str, expression| {
-        asked(name, &format!("{first}{acme}"), expression, [50, 7])
+        asked(name, &format!("{first}{acme}"), expression, [50, 7]).said(CALL)
     };
     let late =
         |name, asked, second| Late { name, asked, first: EMPTY, second, ..LATE }.program([9, 7]);
@@ -515,7 +523,7 @@ pub fn the_namespace_the_class_leaves() -> Vec<Program> {
     vec![
         by("sum", hit, EMPTY, SUM),
         by("comparison", hit, EMPTY, "(T() == T()) + hit(T())"),
-        by("argument", hit, EMPTY, "sink(miss(T()), hit(T()))").said(CALL),
+        by("argument", hit, EMPTY, "sink(miss(T()), hit(T()))"),
         by("class_in_the_destination", hit, class, SUM),
         by("using_declaration", using, EMPTY, SUM),
         by("template", template, EMPTY, SUM),
@@ -526,9 +534,11 @@ pub fn the_namespace_the_class_leaves() -> Vec<Program> {
     ]
 }
 
-/// KNOWN WRONG, a stated limit: verify accepts these images, and the values
+/// KNOWN WRONG, a stated limit: verify accepts 9 of these 17 images, and the values
 /// change with GCC, which looks a name up where Clang does not. No row that
-/// differs records that lookup. Clang 7 and 7. One more is `second_opened` of
+/// differs records that lookup. The others are refused since Kiln WP-5745: an
+/// operand beside the one that failed, or a qualifier that fails in another
+/// template, has no account. Clang 7 and 7. One more is `second_opened` of
 /// [`second_destination`]. The table is in `spec/verify.md` §4.
 pub fn known_wrong() -> Vec<Program> {
     // GCC 50 and 7, and 9 and 7: nothing opens `acme`.
@@ -545,7 +555,15 @@ pub fn known_wrong() -> Vec<Program> {
     programs.extend(behind_a_failure_no_row_shows());
     programs.extend(explicit_constructor());
     programs.push(ordinary_lookup());
-    programs.into_iter().map(|p| p.said(VERIFIED)).collect()
+    let said = |p: &Program| match &*p.name {
+        // The front end has no account of an operand beside the one that failed.
+        "source" | "ordinary_lookup" => BY_OUTCOME,
+        "later_alias" | "alias" | "alias_and_call" | "class_default" => ROW,
+        "return_type" => "unaccounted substitution/unaccounted 2",
+        "array_bound" | "template_default" | "noexcept" => CALL,
+        _ => VERIFIED,
+    };
+    programs.into_iter().map(|p| Program { said: said(&p), ..p }).collect()
 }
 
 /// The function is in the destination, behind an operand that failed. The
@@ -617,7 +635,9 @@ template <class U> struct Y<U, decltype(void(hit(U())))> { using type = int; };"
 pub fn declared_before_the_use() -> Vec<Program> {
     let changed = checks_that_flip(LATE.second, "").map(Program::with_clang);
     let said = |p: &Program| match &*p.name {
-        "later_class" | "later_alias" => "derived_changed 7",
+        "later_class" => "derived_changed 7",
+        // The qualifier fails in the alias, so the match of `X` has no account.
+        "later_alias" => "derived_changed 6, unaccounted substitution/unaccounted 1",
         _ => "derived_changed 2",
     };
     changed.map(|p| Program { name: format!("{}_first", p.name), said: said(&p), ..p }).into()
@@ -669,7 +689,8 @@ int main() {{ return value; }}
 /// Wrong with every compiler. A candidate is tried and lost, and that
 /// instantiates `KS<int>`. Only then `St<int>::v` is defined, whose initializer
 /// has a side effect. The move adds the candidate (7 and 50) or loses it (50 and
-/// 7). Verify refuses both, because one image only defines `St<int>::v`.
+/// 7). Verify refuses both, because one image only defines `St<int>::v`. The match
+/// is undecided too, for no row names `KS<int>` (Kiln WP-6366, until WP-6780).
 pub fn a_trial_with_a_side_effect() -> Vec<Program> {
     let start = |name, space: &str, check: &str, main: String, values| {
         let dep = format!(
@@ -700,8 +721,10 @@ int main() {{ return x == 7 ? n : 1; }}
 "
     );
     vec![
-        start("ordinary_lookup_start", "acme", "", ordinary, [7, 50]).said("derived_only_post 1"),
-        start("source_start", "legacy", &check, source, [50, 7]).said("derived_only_pre 1"),
+        start("ordinary_lookup_start", "acme", "", ordinary, [7, 50])
+            .said("derived_only_post 1, unaccounted substitution/unaccounted 1"),
+        start("source_start", "legacy", &check, source, [50, 7])
+            .said("derived_only_pre 1, unaccounted substitution/unaccounted 1"),
     ]
 }
 
@@ -748,7 +771,7 @@ int r = legacy::g<int>();
 pub fn right_images() -> Vec<Program> {
     let acme = |name, text: &str| {
         let text = text.replace("ACME", "namespace acme {");
-        asked(name, &format!("{text}\n"), SUM, [7, 7])
+        asked(name, &format!("{text}\n"), SUM, [7, 7]).said(CALL)
     };
     let late = |name, first, second| Late { name, first, second, ..LATE }.program([7, 7]);
     let using = "namespace more { int hit(Any); }\nnamespace acme { using namespace more; }";
@@ -781,7 +804,7 @@ pub fn right_images() -> Vec<Program> {
         ),
         asked("selected", EMPTY, "(sink(T()), typename Box<T>::nope())", [7, 7]),
         asked("argument", EMPTY, "sink(miss(T()), hit(T()))", [7, 7]).said(CALL),
-        inner("another_namespace", base[1], member, [7, 7]),
+        inner("another_namespace", base[1], member, [7, 7]).said(CALL),
         completed("completed_base", base, INNER_BASE, [7, 7]),
         acme("source_other_function", "namespace legacy { int other(int); }\nACME }"),
         late("source_late", EMPTY, "namespace legacy { }"),

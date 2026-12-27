@@ -198,7 +198,7 @@ fn a_function_in_another_namespace_of_the_move_is_refused() {
 /// and to 9 where the class is completed behind the use.
 ///
 /// KNOWN WRONG, a stated limit (`spec/verify.md` §4): `second_opened` is
-/// verified, and GCC goes from 7 to 50. The dependency opens only the
+/// accepted by outcome, and GCC goes from 7 to 50. The dependency opens only the
 /// destination of the second line, and the row that names that one is never
 /// written: the front end stops at the operand before it.
 #[test]

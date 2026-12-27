@@ -10,7 +10,9 @@
 //! each family at C++17 and C++23 too. Programs with two `relocate` lines are
 //! not here, because a run takes one pair of names.
 use super::built::{gcc, with_linker};
-use super::failed_lookup_programs::{self as programs, Program, ROW, UNRESOLVED, VERIFIED};
+use super::failed_lookup_programs::{
+    self as programs, BY_OUTCOME, Program, ROW, UNRESOLVED, VERIFIED,
+};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::report;
 use super::wp584_compilers::{code_at, published};
@@ -42,13 +44,16 @@ fn check_at(standard: &str, modes: &[Mode], family: &str, programs: &[Program]) 
             let summary = run_with_standard(&root, "40", &main, "", &dep, options, standard);
             let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
             let stop = get_str(&summary, "stop_reason").unwrap();
-            if p.said != VERIFIED {
+            if ![VERIFIED, BY_OUTCOME].contains(&p.said) {
                 assert!(patch.is_empty(), "{at}: {patch}");
                 let expected = match (mode, p.said) {
                     // Every mover stays, and the unchanged program is verified.
                     ("engine", _) => "base_verified",
                     // No finding decides, so the gate does not reject it.
                     (_, UNRESOLVED) => "reader_not_accepted",
+                    // The match is undecided in the moved image only, and that is
+                    // no finding either (Kiln WP-6366, until WP-6780).
+                    ("ladders", _) if p.name == "complete_order" => "reader_not_accepted",
                     // The gate rejects the image. The run then verifies the
                     // unchanged program.
                     _ => "base_verified",
@@ -125,16 +130,16 @@ fn a_function_in_the_namespace_the_class_leaves_is_not_published() {
 }
 
 /// KNOWN WRONG, a stated limit (`spec/verify.md` §4): every mode publishes
-/// 8 of the 17. Clang 19 keeps 7. GCC 13 and GCC 14 change the value.
+/// 9 of the 17. Clang 19 keeps 7. GCC 13 and GCC 14 change the value.
 ///
-/// The other 9 are not published since Kiln WP-5745: an operand behind the one
+/// The other 8 are not published since Kiln WP-5745: an operand behind the one
 /// that failed has no account any more. That refuses right images too
 /// (`wp802_known_loss_an_unrelated_function_in_the_destination`).
 #[test]
 fn known_wrong_gcc_looks_a_name_up_where_clang_does_not_and_it_is_published() {
     let (held, programs): (Vec<_>, Vec<_>) =
         programs::known_wrong().into_iter().partition(|p| HELD.contains(&&*p.name));
-    assert_eq!((held.len(), programs.len()), (9, 8));
+    assert_eq!((held.len(), programs.len()), (8, 9));
     check("known-wrong", &programs);
     check_at("c++20", &MODES[2..], "known-wrong", &programs);
     let held: Vec<_> = held.into_iter().map(|p| Program { said: ROW, ..p }).collect();
@@ -142,8 +147,7 @@ fn known_wrong_gcc_looks_a_name_up_where_clang_does_not_and_it_is_published() {
 }
 
 /// The programs of [`programs::known_wrong`] whose failed attempt has no account.
-const HELD: [&str; 9] = [
-    "later_class",
+const HELD: [&str; 8] = [
     "later_alias",
     "alias",
     "alias_and_call",
@@ -154,45 +158,53 @@ const HELD: [&str; 9] = [
     "noexcept",
 ];
 
-/// The right twins of `alias` and `later_class`. A read-only header already opens
-/// the destination, and declares a function there that the lookup does not ask
-/// for. Every compiler returns 7 for the program, and for the image that was
-/// published until Kiln WP-5745. An operand behind the failed one has no account
-/// since then, so the row of the alias, or of the match of `Y`, is compared with
+/// The right twin of a program of [`programs::known_wrong`]. A read-only header
+/// already opens the destination, and declares a function there that the lookup
+/// does not ask for. Every compiler returns 7 for the program and for its image.
+fn with_an_unrelated_function(name: &str) -> Program {
+    let mut p = programs::known_wrong().into_iter().find(|p| p.name == name).expect(name);
+    let dep: Vec<_> = p
+        .dep
+        .lines()
+        .map(|l| if l.contains("acme") { l.replace("int hit(", "int hat(") } else { l.into() })
+        .collect();
+    p.dep = dep.join("\n") + "\n";
+    assert!(p.dep.contains("int hat("), "{}", p.dep);
+    Program { gcc: [7, 7], ..p }
+}
+
+/// The twin of `alias` was published until Kiln WP-5745. An operand behind the
+/// failed one has no account since then, so the row of the alias is compared with
 /// the namespace in it, and differs. No mode publishes anything, with or without
-/// `--judge-rounds`. The front end's certificate would bring the images back.
+/// `--judge-rounds`. The front end's certificate would bring the image back.
 #[test]
 fn wp802_known_loss_an_unrelated_function_in_the_destination() {
     let [engine, ladders, ordinary] = MODES;
     let runs = [(engine, ""), (engine, "40"), (ladders, ""), (ladders, "40"), (ordinary, "")];
-    let mut names = Vec::new();
-    for mut p in programs::known_wrong() {
-        if !["alias", "later_class"].contains(&&*p.name) {
-            continue;
+    let p = with_an_unrelated_function("alias");
+    for standard in ["c++17", "c++20", "c++23"] {
+        for ((mode, options), rounds) in runs {
+            let at = format!("failed-lookup-unrelated-{}-{mode}{rounds}-{standard}", p.name);
+            let root = test_root(&at);
+            let main = p.main.replace("HEADER", "dep/dep.h");
+            let dep = [("dep/dep.h", &*p.dep)];
+            let summary = run_with_standard(&root, rounds, &main, "", &dep, options, standard);
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+            let why =
+                if mode == "ordinary" { "verify_rejected" } else { "finding: DerivedChanged" };
+            assert_eq!(lost(&at, &summary, &patch), [why], "{at}");
         }
-        let dep: Vec<_> = p
-            .dep
-            .lines()
-            .map(|l| if l.contains("acme") { l.replace("int hit(", "int hat(") } else { l.into() })
-            .collect();
-        p.dep = dep.join("\n") + "\n";
-        assert!(p.dep.contains("int hat("), "{}", p.dep);
-        for standard in ["c++17", "c++20", "c++23"] {
-            for ((mode, options), rounds) in runs {
-                let at = format!("failed-lookup-unrelated-{}-{mode}{rounds}-{standard}", p.name);
-                let root = test_root(&at);
-                let main = p.main.replace("HEADER", "dep/dep.h");
-                let dep = [("dep/dep.h", &*p.dep)];
-                let summary = run_with_standard(&root, rounds, &main, "", &dep, options, standard);
-                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-                let why =
-                    if mode == "ordinary" { "verify_rejected" } else { "finding: DerivedChanged" };
-                assert_eq!(lost(&at, &summary, &patch), [why], "{at}");
-            }
-        }
-        names.push(p.name);
     }
-    assert_eq!(names, ["later_class", "alias"]);
+}
+
+/// The twin of `later_class` is published by every mode. Kiln WP-6640 gives the
+/// match of `Y` its certificate, which Kiln WP-5745 had taken away.
+#[test]
+fn wp802_an_unrelated_function_behind_a_failed_qualifier_holds_nothing_back() {
+    let p = [with_an_unrelated_function("later_class")];
+    for standard in ["c++17", "c++20", "c++23"] {
+        check_at(standard, &MODES, "unrelated", &p);
+    }
 }
 
 /// Every compiler would go from 7 to 50 (`ordinary_lookup_start`) or from 50 to
