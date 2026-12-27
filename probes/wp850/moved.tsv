@@ -1,0 +1,56 @@
+kind	entity (its name before)
+enumeration	clang::ArrayTypeTrait
+class	clang::DarwinSDKInfo
+variable	clang::DesiredStackSize
+enumeration	clang::ExpressionTrait
+using_declaration	clang::RISCV::<using ::llvm::BitmaskEnumDetail::any>
+using_declaration	clang::RISCV::<using ::llvm::BitmaskEnumDetail::operator&=>
+using_declaration	clang::RISCV::<using ::llvm::BitmaskEnumDetail::operator&>
+using_declaration	clang::RISCV::<using ::llvm::BitmaskEnumDetail::operator^=>
+using_declaration	clang::RISCV::<using ::llvm::BitmaskEnumDetail::operator^>
+using_declaration	clang::RISCV::<using ::llvm::BitmaskEnumDetail::operator|=>
+using_declaration	clang::RISCV::<using ::llvm::BitmaskEnumDetail::operator|>
+using_declaration	clang::RISCV::<using ::llvm::BitmaskEnumDetail::operator~>
+enumeration	clang::RISCV::BaseTypeModifier
+enumeration	clang::RISCV::BasicType
+class	clang::RISCV::LMULType
+class	clang::RISCV::Policy
+enumeration	clang::RISCV::PolicyScheme
+class	clang::RISCV::PrototypeDescriptor
+class	clang::RISCV::RVVIntrinsic
+class	clang::RISCV::RVVIntrinsicRecord
+enumeration	clang::RISCV::RVVRequire
+class	clang::RISCV::RVVType
+class	clang::RISCV::RVVTypeCache
+alias	clang::RISCV::RVVTypePtr
+alias	clang::RISCV::RVVTypes
+enumeration	clang::RISCV::ScalarTypeKind
+enumeration	clang::RISCV::TypeModifier
+alias	clang::RISCV::VScaleVal
+enumeration	clang::RISCV::VectorTypeModifier
+function	clang::RISCV::computeRVVTypeHashValue(clang::RISCV::BasicType, int, clang::RISCV::PrototypeDescriptor)
+function	clang::RISCV::getTupleVTM(unsigned int)
+function	clang::RISCV::operator<<(llvm::raw_ostream &, const clang::RISCV::RVVIntrinsicRecord &)
+function	clang::RISCV::parsePrototypes(llvm::StringRef)
+enumeration	clang::TypeTrait
+enumeration	clang::UnaryExprOrTypeTrait
+function	clang::getAllPossibleAMDGPUTargetIDFeatures(const llvm::Triple &, llvm::StringRef)
+function	clang::getBinOpPrecedence(clang::tok::TokenKind, bool, bool)
+function	clang::getCanonicalProcessorName(const llvm::Triple &, llvm::StringRef)
+function	clang::getTraitName(clang::ArrayTypeTrait)
+function	clang::getTraitName(clang::ExpressionTrait)
+function	clang::getTraitName(clang::TypeTrait)
+function	clang::getTraitName(clang::UnaryExprOrTypeTrait)
+function	clang::getTraitSpelling(clang::ArrayTypeTrait)
+function	clang::getTraitSpelling(clang::ExpressionTrait)
+function	clang::getTraitSpelling(clang::TypeTrait)
+function	clang::getTraitSpelling(clang::UnaryExprOrTypeTrait)
+function	clang::getTypeTraitArity(clang::TypeTrait)
+function	clang::isStackNearlyExhausted()
+function	clang::noteBottomOfStack()
+function	clang::parseDarwinSDKInfo(llvm::vfs::FileSystem &, llvm::StringRef)
+function	clang::parseTargetIDWithFormatCheckingOnly(llvm::StringRef, llvm::StringMap<bool> *)
+enumeration	clang::prec::Level
+function	clang::quoteMakeTarget(llvm::StringRef, llvm::SmallVectorImpl<char> &)
+function	clang::runWithSufficientStackSpace(llvm::function_ref<void ()>, llvm::function_ref<void ()>)
+function	clang::runWithSufficientStackSpaceSlow(llvm::function_ref<void ()>, llvm::function_ref<void ()>)

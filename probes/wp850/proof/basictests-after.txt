@@ -1,0 +1,219 @@
+[==========] Running 84 tests from 11 test suites.
+[----------] Global test environment set-up.
+[----------] 20 tests from CharInfoTest
+[ RUN      ] CharInfoTest.validateInfoTable
+[       OK ] CharInfoTest.validateInfoTable (0 ms)
+[ RUN      ] CharInfoTest.isASCII
+[       OK ] CharInfoTest.isASCII (0 ms)
+[ RUN      ] CharInfoTest.isAsciiIdentifierStart
+[       OK ] CharInfoTest.isAsciiIdentifierStart (0 ms)
+[ RUN      ] CharInfoTest.isAsciiIdentifierContinue
+[       OK ] CharInfoTest.isAsciiIdentifierContinue (0 ms)
+[ RUN      ] CharInfoTest.isHorizontalWhitespace
+[       OK ] CharInfoTest.isHorizontalWhitespace (0 ms)
+[ RUN      ] CharInfoTest.isVerticalWhitespace
+[       OK ] CharInfoTest.isVerticalWhitespace (0 ms)
+[ RUN      ] CharInfoTest.isWhitespace
+[       OK ] CharInfoTest.isWhitespace (0 ms)
+[ RUN      ] CharInfoTest.isDigit
+[       OK ] CharInfoTest.isDigit (0 ms)
+[ RUN      ] CharInfoTest.isHexDigit
+[       OK ] CharInfoTest.isHexDigit (0 ms)
+[ RUN      ] CharInfoTest.isLetter
+[       OK ] CharInfoTest.isLetter (0 ms)
+[ RUN      ] CharInfoTest.isLowercase
+[       OK ] CharInfoTest.isLowercase (0 ms)
+[ RUN      ] CharInfoTest.isUppercase
+[       OK ] CharInfoTest.isUppercase (0 ms)
+[ RUN      ] CharInfoTest.isAlphanumeric
+[       OK ] CharInfoTest.isAlphanumeric (0 ms)
+[ RUN      ] CharInfoTest.isPunctuation
+[       OK ] CharInfoTest.isPunctuation (0 ms)
+[ RUN      ] CharInfoTest.isPrintable
+[       OK ] CharInfoTest.isPrintable (0 ms)
+[ RUN      ] CharInfoTest.isPreprocessingNumberBody
+[       OK ] CharInfoTest.isPreprocessingNumberBody (0 ms)
+[ RUN      ] CharInfoTest.isRawStringDelimBody
+[       OK ] CharInfoTest.isRawStringDelimBody (0 ms)
+[ RUN      ] CharInfoTest.toLowercase
+[       OK ] CharInfoTest.toLowercase (0 ms)
+[ RUN      ] CharInfoTest.toUppercase
+[       OK ] CharInfoTest.toUppercase (0 ms)
+[ RUN      ] CharInfoTest.isValidAsciiIdentifier
+[       OK ] CharInfoTest.isValidAsciiIdentifier (0 ms)
+[----------] 20 tests from CharInfoTest (0 ms total)
+
+[----------] 4 tests from DarwinSDKInfo
+[ RUN      ] DarwinSDKInfo.VersionMapping
+[       OK ] DarwinSDKInfo.VersionMapping (0 ms)
+[ RUN      ] DarwinSDKInfo.VersionMappingMissingKey
+[       OK ] DarwinSDKInfo.VersionMappingMissingKey (0 ms)
+[ RUN      ] DarwinSDKInfo.VersionMappingParseEmpty
+[       OK ] DarwinSDKInfo.VersionMappingParseEmpty (0 ms)
+[ RUN      ] DarwinSDKInfo.VersionMappingParseError
+[       OK ] DarwinSDKInfo.VersionMappingParseError (0 ms)
+[----------] 4 tests from DarwinSDKInfo (0 ms total)
+
+[----------] 3 tests from DarwinSDKInfoTest
+[ RUN      ] DarwinSDKInfoTest.ParseAndTestMappingMacCatalyst
+[       OK ] DarwinSDKInfoTest.ParseAndTestMappingMacCatalyst (0 ms)
+[ RUN      ] DarwinSDKInfoTest.ParseAndTestMappingIOSDerived
+[       OK ] DarwinSDKInfoTest.ParseAndTestMappingIOSDerived (0 ms)
+[ RUN      ] DarwinSDKInfoTest.MissingKeys
+[       OK ] DarwinSDKInfoTest.MissingKeys (0 ms)
+[----------] 3 tests from DarwinSDKInfoTest (0 ms total)
+
+[----------] 5 tests from DiagnosticTest
+[ RUN      ] DiagnosticTest.suppressAndTrap
+[       OK ] DiagnosticTest.suppressAndTrap (0 ms)
+[ RUN      ] DiagnosticTest.fatalsAsError
+[       OK ] DiagnosticTest.fatalsAsError (0 ms)
+[ RUN      ] DiagnosticTest.softReset
+[       OK ] DiagnosticTest.softReset (0 ms)
+[ RUN      ] DiagnosticTest.diagnosticError
+[       OK ] DiagnosticTest.diagnosticError (0 ms)
+[ RUN      ] DiagnosticTest.storedDiagEmptyWarning
+[       OK ] DiagnosticTest.storedDiagEmptyWarning (0 ms)
+[----------] 5 tests from DiagnosticTest (0 ms total)
+
+[----------] 4 tests from FileEntryTest
+[ RUN      ] FileEntryTest.FileEntryRef
+[       OK ] FileEntryTest.FileEntryRef (0 ms)
+[ RUN      ] FileEntryTest.equals
+[       OK ] FileEntryTest.equals (0 ms)
+[ RUN      ] FileEntryTest.isSameRef
+[       OK ] FileEntryTest.isSameRef (0 ms)
+[ RUN      ] FileEntryTest.DenseMapInfo
+[       OK ] FileEntryTest.DenseMapInfo (0 ms)
+[----------] 4 tests from FileEntryTest (0 ms total)
+
+[----------] 2 tests from DirectoryEntryTest
+[ RUN      ] DirectoryEntryTest.isSameRef
+[       OK ] DirectoryEntryTest.isSameRef (0 ms)
+[ RUN      ] DirectoryEntryTest.DenseMapInfo
+[       OK ] DirectoryEntryTest.DenseMapInfo (0 ms)
+[----------] 2 tests from DirectoryEntryTest (0 ms total)
+
+[----------] 17 tests from FileManagerTest
+[ RUN      ] FileManagerTest.getVirtualFileSetsTheDirFieldCorrectly
+[       OK ] FileManagerTest.getVirtualFileSetsTheDirFieldCorrectly (0 ms)
+[ RUN      ] FileManagerTest.NoVirtualDirectoryExistsBeforeAVirtualFileIsAdded
+[       OK ] FileManagerTest.NoVirtualDirectoryExistsBeforeAVirtualFileIsAdded (0 ms)
+[ RUN      ] FileManagerTest.getVirtualFileCreatesDirectoryEntriesForAncestors
+[       OK ] FileManagerTest.getVirtualFileCreatesDirectoryEntriesForAncestors (0 ms)
+[ RUN      ] FileManagerTest.getFileReturnsValidFileEntryForExistingRealFile
+[       OK ] FileManagerTest.getFileReturnsValidFileEntryForExistingRealFile (0 ms)
+[ RUN      ] FileManagerTest.getFileReturnsValidFileEntryForExistingVirtualFile
+[       OK ] FileManagerTest.getFileReturnsValidFileEntryForExistingVirtualFile (0 ms)
+[ RUN      ] FileManagerTest.getFileReturnsDifferentFileEntriesForDifferentFiles
+[       OK ] FileManagerTest.getFileReturnsDifferentFileEntriesForDifferentFiles (0 ms)
+[ RUN      ] FileManagerTest.getFileReturnsErrorForNonexistentFile
+[       OK ] FileManagerTest.getFileReturnsErrorForNonexistentFile (0 ms)
+[ RUN      ] FileManagerTest.getFileReturnsSameFileEntryForAliasedRealFiles
+[       OK ] FileManagerTest.getFileReturnsSameFileEntryForAliasedRealFiles (0 ms)
+[ RUN      ] FileManagerTest.getFileRefReturnsCorrectNameForDifferentStatPath
+[       OK ] FileManagerTest.getFileRefReturnsCorrectNameForDifferentStatPath (0 ms)
+[ RUN      ] FileManagerTest.getFileRefReturnsCorrectDirNameForDifferentStatPath
+[       OK ] FileManagerTest.getFileRefReturnsCorrectDirNameForDifferentStatPath (0 ms)
+[ RUN      ] FileManagerTest.getFileReturnsSameFileEntryForAliasedVirtualFiles
+[       OK ] FileManagerTest.getFileReturnsSameFileEntryForAliasedVirtualFiles (0 ms)
+[ RUN      ] FileManagerTest.getFileRefEquality
+[       OK ] FileManagerTest.getFileRefEquality (0 ms)
+[ RUN      ] FileManagerTest.getVirtualFileWithDifferentName
+[       OK ] FileManagerTest.getVirtualFileWithDifferentName (0 ms)
+[ RUN      ] FileManagerTest.makeAbsoluteUsesVFS
+[       OK ] FileManagerTest.makeAbsoluteUsesVFS (0 ms)
+[ RUN      ] FileManagerTest.getVirtualFileFillsRealPathName
+[       OK ] FileManagerTest.getVirtualFileFillsRealPathName (0 ms)
+[ RUN      ] FileManagerTest.getFileDontOpenRealPath
+[       OK ] FileManagerTest.getFileDontOpenRealPath (0 ms)
+[ RUN      ] FileManagerTest.getBypassFile
+[       OK ] FileManagerTest.getBypassFile (0 ms)
+[----------] 17 tests from FileManagerTest (0 ms total)
+
+[----------] 5 tests from LineOffsetMappingTest
+[ RUN      ] LineOffsetMappingTest.empty
+[       OK ] LineOffsetMappingTest.empty (0 ms)
+[ RUN      ] LineOffsetMappingTest.construct
+[       OK ] LineOffsetMappingTest.construct (0 ms)
+[ RUN      ] LineOffsetMappingTest.constructTwo
+[       OK ] LineOffsetMappingTest.constructTwo (0 ms)
+[ RUN      ] LineOffsetMappingTest.get
+[       OK ] LineOffsetMappingTest.get (0 ms)
+[ RUN      ] LineOffsetMappingTest.getMissingFinalNewline
+[       OK ] LineOffsetMappingTest.getMissingFinalNewline (0 ms)
+[----------] 5 tests from LineOffsetMappingTest (0 ms total)
+
+[----------] 2 tests from SanitizersTest
+[ RUN      ] SanitizersTest.serializeSanitizers
+[       OK ] SanitizersTest.serializeSanitizers (0 ms)
+[ RUN      ] SanitizersTest.serializeSanitizersIndividual
+[       OK ] SanitizersTest.serializeSanitizersIndividual (0 ms)
+[----------] 2 tests from SanitizersTest (0 ms total)
+
+[----------] 10 tests from SarifDocumentWriterTest
+[ RUN      ] SarifDocumentWriterTest.canCreateEmptyDocument
+[       OK ] SarifDocumentWriterTest.canCreateEmptyDocument (0 ms)
+[ RUN      ] SarifDocumentWriterTest.canCreateDocumentWithOneRun
+[       OK ] SarifDocumentWriterTest.canCreateDocumentWithOneRun (0 ms)
+[ RUN      ] SarifDocumentWriterTest.addingResultsWillCrashIfThereIsNoRun
+src/clang/unittests/Basic/SarifTest.cpp:130: Skipped
+This death test is only available for debug builds.
+
+[  SKIPPED ] SarifDocumentWriterTest.addingResultsWillCrashIfThereIsNoRun (0 ms)
+[ RUN      ] SarifDocumentWriterTest.settingInvalidRankWillCrash
+src/clang/unittests/Basic/SarifTest.cpp:151: Skipped
+This death test is only available for debug builds.
+
+[  SKIPPED ] SarifDocumentWriterTest.settingInvalidRankWillCrash (0 ms)
+[ RUN      ] SarifDocumentWriterTest.creatingResultWithDisabledRuleWillCrash
+src/clang/unittests/Basic/SarifTest.cpp:170: Skipped
+This death test is only available for debug builds.
+
+[  SKIPPED ] SarifDocumentWriterTest.creatingResultWithDisabledRuleWillCrash (0 ms)
+[ RUN      ] SarifDocumentWriterTest.addingResultWithValidRuleAndRunIsOk
+[       OK ] SarifDocumentWriterTest.addingResultWithValidRuleAndRunIsOk (0 ms)
+[ RUN      ] SarifDocumentWriterTest.checkSerializingResultsWithDefaultRuleConfig
+[       OK ] SarifDocumentWriterTest.checkSerializingResultsWithDefaultRuleConfig (0 ms)
+[ RUN      ] SarifDocumentWriterTest.checkSerializingResultsWithCustomRuleConfig
+[       OK ] SarifDocumentWriterTest.checkSerializingResultsWithCustomRuleConfig (0 ms)
+[ RUN      ] SarifDocumentWriterTest.checkSerializingArtifacts
+[       OK ] SarifDocumentWriterTest.checkSerializingArtifacts (0 ms)
+[ RUN      ] SarifDocumentWriterTest.checkSerializingCodeflows
+[       OK ] SarifDocumentWriterTest.checkSerializingCodeflows (0 ms)
+[----------] 10 tests from SarifDocumentWriterTest (0 ms total)
+
+[----------] 12 tests from SourceManagerTest
+[ RUN      ] SourceManagerTest.isInMemoryBuffersNoSourceLocationInfo
+[       OK ] SourceManagerTest.isInMemoryBuffersNoSourceLocationInfo (0 ms)
+[ RUN      ] SourceManagerTest.isInSystemHeader
+[       OK ] SourceManagerTest.isInSystemHeader (0 ms)
+[ RUN      ] SourceManagerTest.isBeforeInTranslationUnit
+[       OK ] SourceManagerTest.isBeforeInTranslationUnit (0 ms)
+[ RUN      ] SourceManagerTest.isBeforeInTranslationUnitWithTokenSplit
+[       OK ] SourceManagerTest.isBeforeInTranslationUnitWithTokenSplit (0 ms)
+[ RUN      ] SourceManagerTest.getColumnNumber
+[       OK ] SourceManagerTest.getColumnNumber (0 ms)
+[ RUN      ] SourceManagerTest.locationPrintTest
+[       OK ] SourceManagerTest.locationPrintTest (0 ms)
+[ RUN      ] SourceManagerTest.getInvalidBOM
+[       OK ] SourceManagerTest.getInvalidBOM (0 ms)
+[ RUN      ] SourceManagerTest.getLineNumber
+[       OK ] SourceManagerTest.getLineNumber (0 ms)
+[ RUN      ] SourceManagerTest.loadedSLocEntryIsInTheSameTranslationUnit
+[       OK ] SourceManagerTest.loadedSLocEntryIsInTheSameTranslationUnit (0 ms)
+[ RUN      ] SourceManagerTest.getMacroArgExpandedLocation
+[       OK ] SourceManagerTest.getMacroArgExpandedLocation (0 ms)
+[ RUN      ] SourceManagerTest.isBeforeInTranslationUnitWithMacroInInclude
+[       OK ] SourceManagerTest.isBeforeInTranslationUnitWithMacroInInclude (0 ms)
+[ RUN      ] SourceManagerTest.isMainFile
+[       OK ] SourceManagerTest.isMainFile (0 ms)
+[----------] 12 tests from SourceManagerTest (0 ms total)
+
+[----------] Global test environment tear-down
+[==========] 84 tests from 11 test suites ran. (1 ms total)
+[  PASSED  ] 81 tests.
+[  SKIPPED ] 3 tests, listed below:
+[  SKIPPED ] SarifDocumentWriterTest.addingResultsWillCrashIfThereIsNoRun
+[  SKIPPED ] SarifDocumentWriterTest.settingInvalidRankWillCrash
+[  SKIPPED ] SarifDocumentWriterTest.creatingResultWithDisabledRuleWillCrash

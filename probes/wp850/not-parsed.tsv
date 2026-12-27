@@ -187,3 +187,5 @@ judgment	plan	readers	first error: place	first error: text
 11	6	1	src/clang/lib/Basic/Cuda.cpp:160:17	unknown type name 'OffloadArchToStringMap'
 11	6	1	src/clang/lib/Basic/ExpressionTraits.cpp:16:17	expected namespace name
 12	6	1	src/clang/lib/Basic/Cuda.cpp:160:17	unknown type name 'OffloadArchToStringMap'
+13	7	1	src/clang/lib/Basic/TypeTraits.cpp:17:17	expected namespace name
+13	7	1	src/clang/lib/Basic/ExpressionTraits.cpp:16:17	expected namespace name

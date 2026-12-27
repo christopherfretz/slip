@@ -1,0 +1,95 @@
+CharInfoTest.
+  validateInfoTable
+  isASCII
+  isAsciiIdentifierStart
+  isAsciiIdentifierContinue
+  isHorizontalWhitespace
+  isVerticalWhitespace
+  isWhitespace
+  isDigit
+  isHexDigit
+  isLetter
+  isLowercase
+  isUppercase
+  isAlphanumeric
+  isPunctuation
+  isPrintable
+  isPreprocessingNumberBody
+  isRawStringDelimBody
+  toLowercase
+  toUppercase
+  isValidAsciiIdentifier
+DarwinSDKInfo.
+  VersionMapping
+  VersionMappingMissingKey
+  VersionMappingParseEmpty
+  VersionMappingParseError
+DarwinSDKInfoTest.
+  ParseAndTestMappingMacCatalyst
+  ParseAndTestMappingIOSDerived
+  MissingKeys
+DiagnosticTest.
+  suppressAndTrap
+  fatalsAsError
+  softReset
+  diagnosticError
+  storedDiagEmptyWarning
+FileEntryTest.
+  FileEntryRef
+  equals
+  isSameRef
+  DenseMapInfo
+DirectoryEntryTest.
+  isSameRef
+  DenseMapInfo
+FileManagerTest.
+  getVirtualFileSetsTheDirFieldCorrectly
+  NoVirtualDirectoryExistsBeforeAVirtualFileIsAdded
+  getVirtualFileCreatesDirectoryEntriesForAncestors
+  getFileReturnsValidFileEntryForExistingRealFile
+  getFileReturnsValidFileEntryForExistingVirtualFile
+  getFileReturnsDifferentFileEntriesForDifferentFiles
+  getFileReturnsErrorForNonexistentFile
+  getFileReturnsSameFileEntryForAliasedRealFiles
+  getFileRefReturnsCorrectNameForDifferentStatPath
+  getFileRefReturnsCorrectDirNameForDifferentStatPath
+  getFileReturnsSameFileEntryForAliasedVirtualFiles
+  getFileRefEquality
+  getVirtualFileWithDifferentName
+  makeAbsoluteUsesVFS
+  getVirtualFileFillsRealPathName
+  getFileDontOpenRealPath
+  getBypassFile
+LineOffsetMappingTest.
+  empty
+  construct
+  constructTwo
+  get
+  getMissingFinalNewline
+SanitizersTest.
+  serializeSanitizers
+  serializeSanitizersIndividual
+SarifDocumentWriterTest.
+  canCreateEmptyDocument
+  canCreateDocumentWithOneRun
+  addingResultsWillCrashIfThereIsNoRun
+  settingInvalidRankWillCrash
+  creatingResultWithDisabledRuleWillCrash
+  addingResultWithValidRuleAndRunIsOk
+  checkSerializingResultsWithDefaultRuleConfig
+  checkSerializingResultsWithCustomRuleConfig
+  checkSerializingArtifacts
+  checkSerializingCodeflows
+SourceManagerTest.
+  isInMemoryBuffersNoSourceLocationInfo
+  isInSystemHeader
+  isBeforeInTranslationUnit
+  isBeforeInTranslationUnitWithTokenSplit
+  getColumnNumber
+  locationPrintTest
+  getInvalidBOM
+  getLineNumber
+  loadedSLocEntryIsInTheSameTranslationUnit
+  getMacroArgExpandedLocation
+  isBeforeInTranslationUnitWithMacroInInclude
+  isMainFile

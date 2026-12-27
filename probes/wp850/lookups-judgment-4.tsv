@@ -1,0 +1,21 @@
+judgment	readers	place	functions that joined the lookup set	of them of `clang`	functions that left	other fields the same	one that joined
+4	62	src/llvm/include/llvm/Support/raw_ostream.h:427	1	1	0	yes	clang::operator<<(llvm::raw_ostream &, const clang::ObjCRuntime &)
+4	62	src/llvm/include/llvm/Support/raw_ostream.h:789	2	1	0	yes	clang::operator<<(llvm::raw_ostream &, const clang::ObjCRuntime &)
+4	58	src/llvm/include/llvm/Support/Error.h:1289	2	2	0	yes	clang::operator<<(llvm::raw_ostream &, clang::NullabilityKind)
+4	53	src/llvm/include/llvm/ADT/DenseMap.h:751	8	8	0	yes	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+4	53	src/llvm/include/llvm/ADT/DenseMap.h:1303	8	8	0	yes	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+4	53	src/llvm/include/llvm/ADT/DenseMap.h:731	32	16	0	yes	clang::operator!=(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+4	53	src/llvm/include/llvm/ADT/DenseMap.h:311	8	8	0	yes	clang::operator!=(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+4	53	src/llvm/include/llvm/ADT/DenseMap.h:1070	6	6	0	yes	clang::operator>(const clang::SourceLocation &, const clang::SourceLocation &)
+4	52	src/llvm/include/llvm/ADT/PointerIntPair.h:239	5	5	0	yes	template <class, class> bool clang::operator==(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet
+4	52	src/llvm/include/llvm/ADT/PointerIntPair.h:156	5	5	0	yes	template <class, class> bool clang::operator>(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramete
+4	52	src/llvm/include/llvm/ADT/PointerIntPair.h:159	5	5	0	yes	template <class, class> bool clang::operator<=(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet
+4	52	src/llvm/include/llvm/ADT/PointerIntPair.h:148	5	5	0	yes	template <class, class> bool clang::operator==(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet
+4	52	src/llvm/include/llvm/ADT/PointerIntPair.h:155	5	5	0	yes	template <class, class> bool clang::operator<(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramete
+4	52	src/llvm/include/llvm/ADT/PointerIntPair.h:163	5	5	0	yes	template <class, class> bool clang::operator>=(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet
+4	52	src/llvm/include/llvm/ADT/PointerIntPair.h:152	5	5	0	yes	template <class, class> bool clang::operator!=(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet
+4	52	src/llvm/include/llvm/ADT/PointerUnion.h:298	5	5	0	yes	template <class, class> bool clang::operator==(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet
+4	52	src/llvm/include/llvm/ADT/PointerUnion.h:213	5	5	0	yes	template <class, class> bool clang::operator<(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramete
+4	52	src/llvm/include/llvm/ADT/PointerUnion.h:203	5	5	0	yes	template <class, class> bool clang::operator==(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet
+4	52	src/llvm/include/llvm/ADT/PointerUnion.h:208	5	5	0	yes	template <class, class> bool clang::operator!=(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet
+4	43	src/llvm/include/llvm/Support/ErrorOr.h:184	5	5	0	yes	template <class, class> bool clang::operator==(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet

@@ -1,0 +1,43 @@
+plan	reason	cause	hold lines	entities: the most that one file of the cause holds	entities: the whole hold of this plan and reason	the file that holds the most
+6	inputs	diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')	41	426	711	src/clang/lib/Lex/Preprocessor.cpp
+6	inputs	diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'	32	425	711	src/clang/lib/Basic/Targets.cpp
+6	inputs	finding: Changed	10	175	711	src/clang/lib/Basic/OpenMPKinds.cpp
+6	inputs	diagnostic: use of undeclared identifier 'SanitizerKind'	1	30	711	src/clang/lib/Basic/Sanitizers.cpp
+4	file	diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'	7	4	43	src/clang/lib/Basic/Targets/OSTargets.cpp
+4	file	diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')	4	2	43	src/clang/lib/Lex/ModuleMap.cpp
+4	file	finding: Changed	3	7	43	src/clang/unittests/Basic/FileEntryTest.cpp
+4	file	finding: DerivedChanged	1	10	43	src/clang/lib/Basic/Sanitizers.cpp
+7	file	diagnostic: unknown type name 'OffloadArchToStringMap'	1	4	4	src/clang/lib/Basic/Cuda.cpp
+2	diagnostic	named: clang::TargetOptions	1	1	1	-
+2	diagnostic	named: clang::isASCII(char)	1	1	1	-
+2	finding	named: clang::StringSizerHelper	1	1	1	-
+3	finding	named: clang::Diagnostic	1	1	1	-
+3	finding	named: clang::NumericLiteralParser	1	1	1	-
+3	reach	named: clang::operator!=(const clang::SourceLocation &, const clang::SourceLocation &) (found through clang::SourceLocation)	1	1	1	-
+3	reach	named: clang::operator<(const clang::SourceLocation &, const clang::SourceLocation &) (found through clang::SourceLocation)	1	1	1	-
+3	reach	named: clang::operator<=(const clang::SourceLocation &, const clang::SourceLocation &) (found through clang::SourceLocation)	1	1	1	-
+3	reach	named: clang::operator>(const clang::SourceLocation &, const clang::SourceLocation &) (found through clang::SourceLocation)	1	1	1	-
+3	reach	named: clang::operator>=(const clang::SourceLocation &, const clang::SourceLocation &) (found through clang::SourceLocation)	1	1	1	-
+3	reach	named: clang::scanSourceForDependencyDirectives(llvm::StringRef, llvm::SmallVectorImpl<clang::dependency_directives_scan::Token> &, llvm::SmallVectorImpl<clang::dependency_directives_scan::Directive> &, clang::DiagnosticsEngine *, clang::SourceLocation) (found through clang::DiagnosticsEngine)	1	1	1	-
+4	reach	named: clang::expandSanitizerGroups(clang::SanitizerMask) (found through clang::SanitizerMask)	1	1	1	-
+5	diagnostic	named: clang::targets::DarwinTargetInfo	1	1	1	-
+
+# distinct entities by reason (each entity once)
+reason	entities
+inputs	711
+file	47
+reach	7
+finding	3
+diagnostic	3
+
+# stayers of the last plan by rule
+rule	entities
+PhysicalFriend:physical_friend	2
+S6:pin	771
+S7:dependent_to_primary	17
+S7:primary_to_dependent	16
+
+# held entities by class (the tool's own count)
+class	entities
+judge	764
+reach	7

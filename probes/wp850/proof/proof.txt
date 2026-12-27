@@ -1,0 +1,27 @@
+patch rc 0 files 16
+objects removed 104
+obj.clangSupport rc 0 compiled 1 errors 0
+clangSupport rc 0 compiled 0 errors 0
+obj.clangBasic rc 0 compiled 71 errors 0
+clangBasic rc 0 compiled 0 errors 0
+obj.clangLex rc 0 compiled 23 errors 0
+clangLex rc 0 compiled 0 errors 0
+BasicTests rc 0 compiled 9 errors 0
+still patched rc 0
+units: rebuilt 104 not rebuilt 0 object not found []
+listed 84
+BasicTests rc 0
+[----------] Global test environment tear-down
+[==========] 84 tests from 11 test suites ran. (1 ms total)
+[  PASSED  ] 81 tests.
+[  SKIPPED ] 3 tests, listed below:
+[  SKIPPED ] SarifDocumentWriterTest.addingResultsWillCrashIfThereIsNoRun
+[  SKIPPED ] SarifDocumentWriterTest.settingInvalidRankWillCrash
+[  SKIPPED ] SarifDocumentWriterTest.creatingResultWithDisabledRuleWillCrash
+symbols in clang: before 2048, after 2045
+
+real	0m30.363s
+user	3m4.767s
+sys	0m7.963s
+
+[exited with code 0]

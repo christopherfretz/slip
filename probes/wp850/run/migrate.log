@@ -1,0 +1,238 @@
+migrate run: 1 round(s) (refusal_free), plan complete, 16 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 55 movers, 806 stayers, old_spelling_aliases=true alias_count=0, 6.4% moved, assumptions=on(withheld 0 files, 0 macros)
+note: verify.ownership.skipped_include_unread_files 19 (a skipped include of a read-only file names it and no observer reads it; what it includes is not known; not refused, limit (iii))
+judged control: published, 2 judgment(s)
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::StringSizerHelper: finding
+stays clang::TargetOptions: diagnostic
+stays clang::isASCII(char): diagnostic
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::NumericLiteralParser: finding
+stays clang::Diagnostic: finding
+stays clang::scanSourceForDependencyDirectives(llvm::StringRef, llvm::SmallVectorImpl<clang::dependency_directives_scan::Token> &, llvm::SmallVectorImpl<clang::dependency_directives_scan::Directive> &, clang::DiagnosticsEngine *, clang::SourceLocation): reach
+stays clang::operator<(const clang::SourceLocation &, const clang::SourceLocation &): reach
+stays clang::operator!=(const clang::SourceLocation &, const clang::SourceLocation &): reach
+stays clang::operator>=(const clang::SourceLocation &, const clang::SourceLocation &): reach
+stays clang::operator>(const clang::SourceLocation &, const clang::SourceLocation &): reach
+stays clang::operator<=(const clang::SourceLocation &, const clang::SourceLocation &): reach
+found only through what stays: 6 stay, 2 fold(s)
+found only through what stays: 1 stay, 2 fold(s)
+stays clang::targets::DarwinTargetInfo: diagnostic
+found only through what stays: 0 stay, 1 fold(s)
+found only through what stays: 0 stay, 1 fold(s)
+found only through what stays: 0 stay, 1 fold(s)
+stays all that src/clang/lib/Lex/Preprocessor.cpp reads: 426 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/Targets.cpp reads: 425 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Lex/PPMacroExpansion.cpp reads: 424 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/PPDirectives.cpp reads: 423 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/LiteralSupport.cpp reads: 418 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/PPExpressions.cpp reads: 418 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/Pragma.cpp reads: 391 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/Lexer.cpp reads: 390 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/unittests/Basic/SourceManagerTest.cpp reads: 389 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/ModuleMap.cpp reads: 385 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/TokenConcatenation.cpp reads: 374 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/PPLexerChange.cpp reads: 357 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/HeaderSearch.cpp reads: 350 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/MacroArgs.cpp reads: 347 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/PreprocessorLexer.cpp reads: 347 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/TokenLexer.cpp reads: 347 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/MacroInfo.cpp reads: 346 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/PPCaching.cpp reads: 346 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/Targets/X86.cpp reads: 332 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/ARM.cpp reads: 318 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/AArch64.cpp reads: 316 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/PPC.cpp reads: 313 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/IdentifierTable.cpp reads: 311 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/Targets/M68k.cpp reads: 308 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Lex/InitHeaderSearch.cpp reads: 304 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/Targets/AMDGPU.cpp reads: 290 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/WebAssembly.cpp reads: 288 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/LoongArch.cpp reads: 287 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/RISCV.cpp reads: 287 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/Mips.cpp reads: 285 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/TargetInfo.cpp reads: 283 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Lex/DependencyDirectivesScanner.cpp reads: 273 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/PreprocessingRecord.cpp reads: 267 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/Diagnostic.cpp reads: 266 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/Attributes.cpp reads: 261 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/OpenCLOptions.cpp reads: 255 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/unittests/Basic/SarifTest.cpp reads: 251 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/ProfileList.cpp reads: 250 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/Module.cpp reads: 231 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp reads: 217 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/PPCallbacks.cpp reads: 216 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/Sarif.cpp reads: 212 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/DiagnosticIDs.cpp reads: 207 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/NoSanitizeList.cpp reads: 201 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/SourceManager.cpp reads: 198 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/SourceLocation.cpp reads: 195 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/SourceMgrAdapter.cpp reads: 195 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/XRayLists.cpp reads: 195 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/ScratchBuffer.cpp reads: 195 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/unittests/Basic/LineOffsetMappingTest.cpp reads: 194 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/Builtins.cpp reads: 189 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Warnings.cpp reads: 188 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/Targets/NVPTX.cpp reads: 186 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/unittests/Basic/DiagnosticTest.cpp reads: 180 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/OpenMPKinds.cpp reads: 175 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/Targets/ARC.cpp reads: 168 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/BPF.cpp reads: 168 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/Hexagon.cpp reads: 168 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/Le64.cpp reads: 168 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/SystemZ.cpp reads: 168 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/VE.cpp reads: 168 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/XCore.cpp reads: 168 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/OSTargets.cpp reads: 162 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/SPIR.cpp reads: 155 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/Sparc.cpp reads: 142 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/PNaCl.cpp reads: 141 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/TCE.cpp reads: 141 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/DirectX.cpp reads: 140 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/AVR.cpp reads: 139 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/CSKY.cpp reads: 139 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/Lanai.cpp reads: 139 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/Targets/MSP430.cpp reads: 139 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all that src/clang/lib/Basic/ParsedAttrInfo.cpp reads: 115 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Lex/HeaderMap.cpp reads: 112 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/ASTSourceDescriptor.cpp reads: 91 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all that src/clang/lib/Basic/CodeGenOptions.cpp reads: 83 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/FileManager.cpp reads: 81 mover(s) held back, finding: Changed
+stays all that src/clang/unittests/Basic/FileManagerTest.cpp reads: 81 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/FileEntry.cpp reads: 78 mover(s) held back, finding: Changed
+stays all that src/clang/unittests/Basic/FileEntryTest.cpp reads: 78 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/LangOptions.cpp reads: 67 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/DiagnosticOptions.cpp reads: 35 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/ObjCRuntime.cpp reads: 31 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/Sanitizers.cpp reads: 30 mover(s) held back, diagnostic: use of undeclared identifier 'SanitizerKind'
+stays all of src/clang/lib/Basic/Sanitizers.cpp: 10 mover(s) held back, finding: DerivedChanged
+stays all of src/clang/unittests/Basic/FileEntryTest.cpp: 7 mover(s) held back, finding: Changed
+stays all of src/clang/lib/Basic/Cuda.cpp: 4 mover(s) held back, diagnostic: unknown type name 'OffloadArchToStringMap'
+stays all of src/clang/lib/Basic/Targets.cpp: 4 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all of src/clang/lib/Basic/Targets/OSTargets.cpp: 4 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all of src/clang/lib/Basic/Targets/AMDGPU.cpp: 3 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all of src/clang/lib/Basic/Targets/X86.cpp: 3 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all of src/clang/lib/Basic/OpenCLOptions.cpp: 2 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all of src/clang/lib/Basic/Targets/AVR.cpp: 2 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+stays all of src/clang/lib/Lex/ModuleMap.cpp: 2 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all of src/clang/lib/Basic/ASTSourceDescriptor.cpp: 1 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all of src/clang/lib/Basic/CodeGenOptions.cpp: 1 mover(s) held back, finding: Changed
+stays all of src/clang/lib/Basic/DiagnosticIDs.cpp: 1 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all of src/clang/lib/Basic/DiagnosticOptions.cpp: 1 mover(s) held back, finding: Changed
+stays all of src/clang/lib/Basic/ProfileList.cpp: 1 mover(s) held back, diagnostic: invalid operands to binary expression ('const SourceLocation' and 'const SourceLocation')
+stays all of src/clang/lib/Basic/Targets/M68k.cpp: 1 mover(s) held back, diagnostic: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+unchanged, not decided src/clang/lib/Lex/Lexer.cpp rows=1399
+unchanged, not decided src/clang/lib/Lex/PPDirectives.cpp rows=1566
+unchanged, not decided src/clang/lib/Lex/ModuleMap.cpp rows=1210
+unchanged, not decided src/clang/lib/Basic/SourceManager.cpp rows=871
+unchanged, not decided src/clang/lib/Lex/LiteralSupport.cpp rows=1377
+unchanged, not decided src/clang/lib/Lex/HeaderSearch.cpp rows=1434
+unchanged, not decided src/clang/lib/Lex/PPMacroExpansion.cpp rows=1500
+unchanged, not decided src/clang/lib/Lex/Pragma.cpp rows=1393
+unchanged, not decided src/clang/lib/Lex/Preprocessor.cpp rows=1534
+unchanged, not decided src/clang/lib/Basic/Targets/X86.cpp rows=397
+unchanged, not decided src/clang/lib/Basic/Targets/AArch64.cpp rows=444
+unchanged, not decided src/clang/lib/Basic/Targets/ARM.cpp rows=394
+unchanged, not decided src/clang/lib/Lex/TokenLexer.cpp rows=1304
+unchanged, not decided src/clang/lib/Basic/Diagnostic.cpp rows=811
+unchanged, not decided src/clang/lib/Basic/Targets/PPC.cpp rows=415
+unchanged, not decided src/clang/lib/Lex/PPExpressions.cpp rows=1374
+unchanged, not decided src/clang/lib/Lex/PPLexerChange.cpp rows=1400
+unchanged, not decided src/clang/lib/Basic/Targets.cpp rows=6975
+unchanged, not decided src/clang/lib/Basic/TargetInfo.cpp rows=392
+unchanged, not decided src/clang/lib/Basic/DiagnosticIDs.cpp rows=726
+unchanged, not decided src/clang/lib/Lex/DependencyDirectivesScanner.cpp rows=233
+unchanged, not decided src/clang/lib/Basic/OpenMPKinds.cpp rows=158
+unchanged, not decided src/clang/lib/Basic/IdentifierTable.cpp rows=228
+unchanged, not decided src/clang/lib/Basic/FileManager.cpp rows=544
+unchanged, not decided src/clang/unittests/Basic/SourceManagerTest.cpp rows=1854
+unchanged, not decided src/clang/lib/Basic/Module.cpp rows=724
+unchanged, not decided src/clang/lib/Basic/Targets/AVR.cpp rows=305
+unchanged, not decided src/clang/unittests/Basic/FileManagerTest.cpp rows=986
+unchanged, not decided src/clang/lib/Lex/InitHeaderSearch.cpp rows=1045
+unchanged, not decided src/clang/lib/Lex/PreprocessingRecord.cpp rows=791
+unchanged, not decided src/clang/unittests/Basic/SarifTest.cpp rows=1488
+unchanged, not decided src/clang/lib/Basic/Targets/AMDGPU.cpp rows=390
+unchanged, not decided src/clang/lib/Basic/Targets/RISCV.cpp rows=446
+unchanged, not decided src/clang/unittests/Basic/CharInfoTest.cpp rows=361
+unchanged, not decided src/clang/lib/Basic/Sarif.cpp rows=859
+unchanged, not decided src/clang/lib/Lex/TokenConcatenation.cpp rows=1296
+unchanged, not decided src/clang/lib/Lex/MacroArgs.cpp rows=1302
+unchanged, not decided src/clang/lib/Basic/Targets/LoongArch.cpp rows=386
+unchanged, not decided src/clang/lib/Basic/Targets/NVPTX.cpp rows=324
+unchanged, not decided src/clang/lib/Basic/Targets/OSTargets.cpp rows=305
+unchanged, not decided src/clang/lib/Basic/Targets/WebAssembly.cpp rows=386
+unchanged, not decided src/clang/lib/Basic/Targets/Mips.cpp rows=390
+unchanged, not decided src/clang/lib/Basic/Targets/Hexagon.cpp rows=307
+unchanged, not decided src/clang/lib/Basic/Builtins.cpp rows=337
+unchanged, not decided src/clang/lib/Lex/HeaderMap.cpp rows=485
+unchanged, not decided src/clang/lib/Basic/LangOptions.cpp rows=134
+unchanged, not decided src/clang/lib/Lex/MacroInfo.cpp rows=1306
+unchanged, not decided src/clang/lib/Basic/Warnings.cpp rows=97
+unchanged, not decided src/clang/lib/Basic/SourceLocation.cpp rows=633
+unchanged, not decided src/clang/lib/Basic/Targets/Sparc.cpp rows=305
+unchanged, not decided src/clang/lib/Basic/Cuda.cpp rows=17
+unchanged, not decided src/clang/unittests/Basic/FileEntryTest.cpp rows=554
+unchanged, not decided src/clang/lib/Basic/Targets/CSKY.cpp rows=305
+unchanged, not decided src/clang/lib/Basic/Targets/M68k.cpp rows=390
+unchanged, not decided src/clang/lib/Basic/Attributes.cpp rows=395
+unchanged, not decided src/clang/lib/Basic/Targets/SystemZ.cpp rows=305
+unchanged, not decided src/clang/lib/Lex/PPCaching.cpp rows=1298
+unchanged, not decided src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp rows=760
+unchanged, not decided src/clang/unittests/Basic/DiagnosticTest.cpp rows=688
+unchanged, not decided src/clang/lib/Basic/OpenCLOptions.cpp rows=398
+unchanged, not decided src/clang/lib/Basic/Targets/SPIR.cpp rows=326
+unchanged, not decided src/clang/lib/Basic/ProfileList.cpp rows=843
+unchanged, not decided src/clang/lib/Basic/SourceMgrAdapter.cpp rows=658
+unchanged, not decided src/clang/lib/Basic/FileSystemStatCache.cpp rows=346
+unchanged, not decided src/clang/lib/Basic/Sanitizers.cpp rows=15
+unchanged, not decided src/clang/lib/Basic/CharInfo.cpp rows=9
+unchanged, not decided src/clang/lib/Basic/LangStandards.cpp rows=17
+unchanged, not decided src/clang/lib/Basic/XRayLists.cpp rows=728
+unchanged, not decided src/clang/lib/Lex/ScratchBuffer.cpp rows=647
+unchanged, not decided src/clang/lib/Basic/ObjCRuntime.cpp rows=42
+unchanged, not decided src/clang/lib/Basic/Targets/BPF.cpp rows=305
+unchanged, not decided src/clang/lib/Basic/Version.cpp rows=24
+unchanged, not decided src/clang/lib/Basic/CodeGenOptions.cpp rows=148
+unchanged, not decided src/clang/lib/Basic/Targets/Lanai.cpp rows=305
+unchanged, not decided src/clang/lib/Basic/NoSanitizeList.cpp rows=733
+unchanged, not decided src/clang/unittests/Basic/LineOffsetMappingTest.cpp rows=931
+unchanged, not decided src/clang/lib/Basic/SanitizerSpecialCaseList.cpp rows=246
+unchanged, not decided src/clang/lib/Basic/XRayInstr.cpp rows=9
+unchanged, not decided src/clang/lib/Basic/Targets/VE.cpp rows=305
+unchanged, not decided src/clang/unittests/Basic/SanitizersTest.cpp rows=418
+unchanged, not decided src/clang/lib/Lex/PreprocessorLexer.cpp rows=1302
+unchanged, not decided src/clang/lib/Basic/Targets/XCore.cpp rows=305
+unchanged, not decided src/clang/lib/Basic/Targets/TCE.cpp rows=305
+unchanged, not decided src/clang/lib/Lex/PPCallbacks.cpp rows=754
+unchanged, not decided src/clang/lib/Basic/Targets/MSP430.cpp rows=305
+unchanged, not decided src/clang/lib/Basic/ParsedAttrInfo.cpp rows=74
+unchanged, not decided src/clang/lib/Basic/ASTSourceDescriptor.cpp rows=154
+unchanged, not decided src/clang/lib/Basic/Targets/Le64.cpp rows=305
+unchanged, not decided src/clang/lib/Basic/Targets/PNaCl.cpp rows=309
+unchanged, not decided src/clang/lib/Basic/Targets/ARC.cpp rows=305
+unchanged, not decided src/clang/lib/Basic/DiagnosticOptions.cpp rows=24
+unchanged, not decided src/clang/lib/Basic/FileEntry.cpp rows=356
+unchanged, not decided src/clang/lib/Basic/Targets/DirectX.cpp rows=305
+	Command being timed: "<standin>/bin/slip migrate run --db <standin>/work/compile_commands.json --from clang --to llvm --closed-world --placement-assumptions --judged-control --judge-rounds 40 --max-rounds 12 --policy <standin>/work/moves-preprocessed-entity.policy --relative-to ROOT --owned src/clang/include/clang/Basic/ASTSourceDescriptor.h --owned src/clang/include/clang/Basic/AddressSpaces.h --owned src/clang/include/clang/Basic/AllDiagnostics.h --owned src/clang/include/clang/Basic/AttrSubjectMatchRules.h --owned src/clang/include/clang/Basic/AttributeCommonInfo.h --owned src/clang/include/clang/Basic/Attributes.h --owned src/clang/include/clang/Basic/BitmaskEnum.h --owned src/clang/include/clang/Basic/BuiltinHeaders.def --owned src/clang/include/clang/Basic/Builtins.h --owned src/clang/include/clang/Basic/BuiltinsAArch64.def --owned src/clang/include/clang/Basic/BuiltinsAArch64NeonSVEBridge.def --owned src/clang/include/clang/Basic/BuiltinsAMDGPU.def --owned src/clang/include/clang/Basic/BuiltinsARM.def --owned src/clang/include/clang/Basic/BuiltinsHexagon.def --owned src/clang/include/clang/Basic/BuiltinsHexagonDep.def --owned src/clang/include/clang/Basic/BuiltinsLoongArch. ... [cut, 17258 characters]
+	User time (seconds): 23635.00
+	System time (seconds): 650.16
+	Percent of CPU this job got: 733%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 55:11.86
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 1313740
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 2
+	Minor (reclaiming a frame) page faults: 265449562
+	Voluntary context switches: 181509
+	Involuntary context switches: 1499245
+	Swaps: 0
+	File system inputs: 40755464
+	File system outputs: 18551760
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0
