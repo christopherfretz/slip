@@ -188,9 +188,11 @@ fn the_twin_keeps_its_directive(name: &str, owned: &str) {
     }
 }
 
-/// A definition in a namespace nested in the destination, named or not, keeps the
-/// directive as written, although a directive that names the destination cannot reach what
-/// a named one holds. Where the nested class is only declared, the directive is paired.
+/// A definition in a namespace nested in the destination keeps the directive as written,
+/// although a directive that names the destination cannot reach it. The directive then
+/// names only what stays in `legacy`, and the image is accepted by its outcome. Where the
+/// nested class is only declared, the directive is paired. An unnamed namespace keeps the
+/// directive in both cases: its implicit using-directive counts as a definition.
 #[test]
 fn wp805_a_definition_in_a_nested_namespace_keeps_the_directives() {
     let gcc = both_gcc();
@@ -198,7 +200,7 @@ fn wp805_a_definition_in_a_nested_namespace_keeps_the_directives() {
         ("nested", "namespace detail { struct Z {}; }", true),
         ("nested-declared", "namespace detail { struct Z; }", false),
         ("unnamed", "namespace { struct Z {}; }", true),
-        ("unnamed-declared", "namespace { struct Z; }", false),
+        ("unnamed-declared", "namespace { struct Z; }", true),
     ] {
         let source = format!(
             "{INCLUDE}namespace acme {{ struct S; {nested} }}\n{MOVER}{DIRECTIVE}\
@@ -210,7 +212,12 @@ fn wp805_a_definition_in_a_nested_namespace_keeps_the_directives() {
                 let (patch, report, summary, values) =
                     migrated_with(&gcc, &tag, standard, options, &source, STAYS);
                 assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
-                wp343_verified(&tag, &report, &patch);
+                if kept {
+                    let observers = get_field(&report, "observers").unwrap();
+                    assert_eq!(get_u64(observers, "verified_by_outcome"), Some(1), "{tag}");
+                } else {
+                    wp343_verified(&tag, &report, &patch);
+                }
                 assert!(patch.contains("+namespace acme { inline int mover()"), "{tag}: {patch}");
                 assert_eq!(patch.contains(&format!("\n {DIRECTIVE}")), kept, "{tag}: {patch}");
                 assert_eq!(patch.contains(PAIR), !kept, "{tag}: {patch}");
