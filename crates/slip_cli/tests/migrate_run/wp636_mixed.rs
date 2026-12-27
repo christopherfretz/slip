@@ -10,6 +10,7 @@
 //! The comparison of what is emitted (WP-713) needs the unit's own compiler. One
 //! that does not take the command says for no image what the unit reads, so
 //! nothing is published without `--publish-unconfirmed`. That is a limit.
+use super::refused::{NO_REFLECTION, refused_for};
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::{report, rows};
 use super::wp584_operators::write_image;
@@ -215,6 +216,7 @@ fn clang(unit: &str) -> Command {
 /// holds nothing back: every mover moves, in each of the three programs.
 #[test]
 fn wp636_a_unit_that_reflects_a_type_holds_back_nothing() {
+    let refused = refused_for(NO_REFLECTION);
     let compiler = oracle::oracle().as_command_word().to_str().unwrap().to_owned();
     let arguments = [&*compiler, "-std=c++26", "-freflection", "-DREFLECT"].map(String::from);
     for (variant, (name, ..)) in VARIANTS.iter().enumerate() {
@@ -231,6 +233,7 @@ fn wp636_a_unit_that_reflects_a_type_holds_back_nothing() {
         assert_eq!(files, all, "{patch}");
         run.has_its_value(clang, || oracle::oracle().link());
     }
+    refused.runs(3);
 }
 
 /// The unit includes `<meta>`. One construct of the library that has no digest

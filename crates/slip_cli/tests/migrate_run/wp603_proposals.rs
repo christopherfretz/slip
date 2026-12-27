@@ -2,6 +2,7 @@
 //! body's, a dependent argument's, and a directive's original text. The
 //! judged search tries them, and only its judgment of the image decides.
 use super::emitted_ends::refused;
+use super::refused::{TEXTS, refused_for};
 use super::wp463_ladders::{report, rows};
 use super::wp512_created::verify_report;
 use super::wp571_split::{Run, migrate, migrate_at, migrate_values, migrate_within};
@@ -2099,7 +2100,9 @@ inline int Take(long e) { return int(e); }
 
 #[test]
 fn wp603_tries_the_rooted_name_in_a_macro_body() {
+    let refused = refused_for(TEXTS);
     check("body", BODY);
+    refused.runs(1);
 }
 
 #[test]
@@ -2323,7 +2326,9 @@ fn moved_positions(standard: &str, family: &str, cases: &[Changed]) {
 /// The program prints the text of a macro argument. Verify notes the literal.
 #[test]
 fn wp603_a_stringized_name_changes_what_the_program_prints() {
+    let refused = refused_for(TEXTS);
     changed_values("c++20", "strings", STRINGS);
+    refused.runs(2);
 }
 
 /// A column or line value that reaches run time, whether it is passed on or

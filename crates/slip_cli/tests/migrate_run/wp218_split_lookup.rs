@@ -1,4 +1,5 @@
 //! Concrete split lookup and retry (`spec/landed/migrate/WP-450.md`).
+use super::refused::{TEXTS, refused_for};
 use super::wp438_judge::run_with_options;
 use super::*;
 use std::collections::BTreeSet;
@@ -286,6 +287,7 @@ fn wp585_run(
 /// names each function with a changed literal.
 #[test]
 fn wp585_stringized_argument_is_respelled_and_a_program_that_reads_its_text_changes() {
+    let refused = refused_for(TEXTS);
     let kinds = ["unread", "text"];
     for (mode, options, standard) in WP585_RUNS {
         let tag = format!("wp585-text-{mode}");
@@ -321,6 +323,7 @@ fn wp585_stringized_argument_is_respelled_and_a_program_that_reads_its_text_chan
             );
         }
     }
+    refused.runs(2);
 }
 
 /// WP-585 (C++20 and C++23): in the same shapes the argument stays where the
@@ -493,6 +496,7 @@ const WP585_LENGTH: [&str; 4] = ["beside", "inside", "array", "deduced"];
 /// nothing and is migrated.
 #[test]
 fn wp585_ladders_withdraw_each_unit_where_the_length_of_the_literal_is_read() {
+    let refused = refused_for(TEXTS);
     let mut cases = wp585_uses(&WP585_LENGTH);
     cases.push((cases.len(), "local", "unread"));
     let mut files = vec![("dep/lookup.h".to_owned(), LOOKUP.to_owned())];
@@ -532,6 +536,7 @@ fn wp585_ladders_withdraw_each_unit_where_the_length_of_the_literal_is_read() {
             assert!(!get_str(name, "file").unwrap().ends_with("local_unread.cpp"), "{name:?}");
         }
     }
+    refused.runs(2);
 }
 
 #[test]

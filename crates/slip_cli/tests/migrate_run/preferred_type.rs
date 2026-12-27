@@ -6,6 +6,7 @@
 //!
 //! GCC 13 and 14 ignore the attribute, and there the image is right. Clang 18
 //! or later rejects the image.
+use super::refused::{REJECTED_IMAGE, refused_for};
 use super::wp438_judge::run_with_standard;
 use super::wp584_compilers::published;
 use super::wp636_stays::gccs;
@@ -25,6 +26,7 @@ const MODES: [&[&str]; 3] = [&[], &["--site-ladders"], &["--judged-control"]];
 
 #[test]
 fn known_limit_a_name_in_a_preferred_type_attribute_is_not_respelled() {
+    let refused = refused_for(REJECTED_IMAGE);
     for standard in ["c++17", "c++20", "c++23"] {
         for (mode, options) in MODES.iter().enumerate() {
             let tag = format!("preferred-type-{mode}-{standard}");
@@ -57,4 +59,5 @@ fn known_limit_a_name_in_a_preferred_type_attribute_is_not_respelled() {
             }
         }
     }
+    refused.runs(6);
 }

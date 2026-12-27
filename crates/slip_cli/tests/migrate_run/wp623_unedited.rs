@@ -3,6 +3,7 @@
 //! nothing about the move. Its rows stay in the report. The programs have no
 //! standard header, and a program returns 7 unless a test says otherwise.
 use super::built::{gcc, with_linker};
+use super::refused::{self, refused_for};
 use super::wp438_judge::run_fixture;
 use super::wp463_ladders::{report, rows};
 use super::wp584_operators::write_image;
@@ -867,16 +868,24 @@ fn effect_between_units(
                 let value = if tree == "src" { before } else { after };
                 assert_eq!(code, Ok(value), "{tag} {standard} {tree}");
             });
-            let patch = fs::read_to_string(run.root.join("final.patch")).unwrap();
+            // Without the line that names a reader published as it is.
+            let patch = |root: &Path| {
+                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                match patch.split_once('\n') {
+                    Some((head, rest)) if head.starts_with("NOT CONFIRMED: ") => rest.to_owned(),
+                    _ => patch,
+                }
+            };
+            let judged = patch(&run.root);
             for (mode, options) in modes.iter().filter(|_| standards.contains(standard)) {
                 let root = test_root(&format!("wp623-{tag}-{mode}-{standard}"));
                 let options = [&["--closed-world"], *options].concat();
                 let program = Program { files: &files, ..Program::default() };
                 let summary = run_program(&root, standard, program, &options);
-                let published = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+                let published = patch(&root);
                 let kept = undecided && *mode == "ladders";
                 let (stop, same) =
-                    if kept { ("reader_not_accepted", "") } else { ("refusal_free", &*patch) };
+                    if kept { ("reader_not_accepted", "") } else { ("refusal_free", &*judged) };
                 assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag} {mode} {standard}");
                 assert_eq!(published, same, "{tag} {mode} {standard}");
             }
@@ -910,6 +919,7 @@ fn known_wrong_wp623_a_linkage_name_that_is_an_identifier_is_not_seen() {
 /// places.
 #[test]
 fn known_change_wp623_the_text_of_a_name_that_is_read_at_run_time() {
+    let refused = refused_for(refused::TEXTS);
     let main = "#include \"h.h\"\n#include \"dep/base.h\"\n\
                 namespace legacy { struct D : Base {}; }\nint other(const Base &);\n\
                 int main() { return legacy::zero() + other(legacy::D()); }\n";
@@ -928,6 +938,7 @@ fn known_change_wp623_the_text_of_a_name_that_is_read_at_run_time() {
              int other(const Base &b) { return std::strchr(b.name(), 'y') ? 1 : 0; }\n";
     let dep = [("dep/base.h", base), ("dep/named.h", named)];
     effect_between_units("function-name", &["c++17"], (main, b), &dep, (1, 0));
+    refused.runs(8);
 }
 
 /// STATED LIMIT, known wrong, not wanted behaviour: two units end with one

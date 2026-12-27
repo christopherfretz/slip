@@ -67,7 +67,13 @@ fn write_cdb_standard(dir: &Path, compiler: &Path, files: &[&str], standard: &st
     db
 }
 
+/// Runs `slip`. A test whose image the comparison of the compiled programs
+/// refuses says so before, see `migrate_run/refused.rs`.
 fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, String) {
+    refused::run(args, |args| run_slip_once(args, harness))
+}
+
+fn run_slip_once(args: &[OsString], harness: Option<&str>) -> (i32, String, String) {
     let mut cmd = proc::program(slip_bin());
     cmd.args(args);
     cmd.env_remove("SLIP_HARNESS");
@@ -3519,6 +3525,8 @@ mod emitted_unlisted;
 mod kept_callee;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
+#[path = "migrate_run/refused.rs"]
+mod refused;
 
 #[path = "migrate_run/header_included_twice.rs"]
 mod header_included_twice;

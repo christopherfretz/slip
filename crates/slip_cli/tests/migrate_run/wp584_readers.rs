@@ -2,6 +2,7 @@
 //! programs have no standard header. They give the same result as C++17, C++20
 //! and C++23, and run as C++23.
 use super::built::{gcc, with_linker};
+use super::refused::{TEXTS, refused_for};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp584_compilers::{code_at, published};
@@ -191,6 +192,7 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
 /// does not reject `m.cpp`. A changed answer in the same reader still does.
 #[test]
 fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
+    let refused = refused_for(TEXTS);
     let programs = |swap: &str, equal: &str| {
         let main = format!(
             "#include \"r.h\"\nnamespace legacy {{\n{SHOW}bool eq();\n\
@@ -245,6 +247,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
 
     let (main, other) = programs("swap(a, b)", "a == b");
     judge("not-blind", &main, &[("b.cpp", &other), ("r.h", LIBRARY)]).published();
+    refused.runs(5);
 }
 
 /// A STATED LIMIT, not wanted behaviour. The target of a namespace alias

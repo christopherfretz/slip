@@ -3,6 +3,7 @@
 //! of a reader that is published and not verified. At C++17, C++20 and C++23,
 //! in the ordinary mode and with the site ladders.
 
+use super::refused::{TEXTS, refused_for};
 use super::wp571_split::{LADDERS, migrate_at};
 use super::wp636_stays::{causes, refused_an_image, same_value};
 use super::*;
@@ -1034,6 +1035,7 @@ fn lost_move_an_attribute_that_no_definition_inherits_is_refused() {
 /// leaves it as it is.
 #[test]
 fn a_reader_with_equal_texts_is_still_refused_by_a_changed_row() {
+    let refused = refused_for(TEXTS);
     let macros = "#pragma once\nint check(const char *text, int value);\n\
         #define EXPECT(V) check(#V, V)\n\
         namespace legacy { namespace detail {\n\
@@ -1070,4 +1072,5 @@ fn a_reader_with_equal_texts_is_still_refused_by_a_changed_row() {
             }
         }
     }
+    refused.runs(12);
 }
