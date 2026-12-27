@@ -3743,3 +3743,5 @@ mod failed_lookup_programs;
 
 #[path = "migrate_run/wp791_friend_outside.rs"]
 mod wp791_friend_outside;
+#[path = "migrate_run/wp820_holds.rs"]
+mod wp820_holds;

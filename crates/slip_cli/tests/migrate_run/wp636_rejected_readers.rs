@@ -34,7 +34,8 @@ fn passes(run: &Run) -> usize {
 }
 
 const OWN: &str = "#pragma once\nnamespace legacy { inline int h() { return 2; } }\n";
-const ALONE: &str = "namespace legacy { int solo() { return 1; } struct Alone { int v; }; }
+pub(super) const ALONE: &str =
+    "namespace legacy { int solo() { return 1; } struct Alone { int v; }; }
 int n() { return legacy::solo() + legacy::Alone{2}.v; }\n";
 
 /// `n.cpp` shares nothing with `m.cpp`, whose use of `h` nobody can respell:
@@ -212,7 +213,7 @@ fn wp636_the_searches_do_not_grow_with_the_errors_of_a_reader() {
 
 /// `count` functions, of which each stay makes the next one lose a name that
 /// only a read-only macro writes. No two errors exist at once.
-fn chain(count: usize) -> [String; 2] {
+pub(super) fn chain(count: usize) -> [String; 2] {
     let last = count - 1;
     let uses: Vec<_> = (0..last).map(|i| format!("#define C{i}() f{i}()\n")).collect();
     let each: Vec<_> =
