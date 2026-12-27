@@ -1,0 +1,125 @@
+# judgment 27, plan 13: accepted 87, refused 1, not parsed 16, no answer 0; the engine passes 19; image: 248 files, 5208 edits
+number	reader	verify	errors	first error	second judge (clang)	its word
+1	src/clang/lib/Basic/ASTSourceDescriptor.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+2	src/clang/lib/Basic/Attributes.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+3	src/clang/lib/Basic/Builtins.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+4	src/clang/lib/Basic/CLWarnings.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing"}
+5	src/clang/lib/Basic/CharInfo.cpp	not_parsed	1	src/clang/lib/Basic/CharInfo.cpp:11:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+6	src/clang/lib/Basic/CodeGenOptions.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+7	src/clang/lib/Basic/Cuda.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing"}
+8	src/clang/lib/Basic/DarwinSDKInfo.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+9	src/clang/lib/Basic/Diagnostic.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+10	src/clang/lib/Basic/DiagnosticIDs.cpp	by_outcome	0		-	
+11	src/clang/lib/Basic/DiagnosticOptions.cpp	by_outcome	0		-	
+12	src/clang/lib/Basic/ExpressionTraits.cpp	not_parsed	1	src/clang/lib/Basic/ExpressionTraits.cpp:16:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+13	src/clang/lib/Basic/FileEntry.cpp	by_outcome	0		-	
+14	src/clang/lib/Basic/FileManager.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+15	src/clang/lib/Basic/FileSystemStatCache.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+16	src/clang/lib/Basic/IdentifierTable.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+17	src/clang/lib/Basic/LangOptions.cpp	by_outcome	0		-	
+18	src/clang/lib/Basic/LangStandards.cpp	by_outcome	0		-	
+19	src/clang/lib/Basic/MakeSupport.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+20	src/clang/lib/Basic/Module.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+21	src/clang/lib/Basic/NoSanitizeList.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+22	src/clang/lib/Basic/ObjCRuntime.cpp	by_outcome	0		-	
+23	src/clang/lib/Basic/OpenCLOptions.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+24	src/clang/lib/Basic/OpenMPKinds.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+25	src/clang/lib/Basic/OperatorPrecedence.cpp	verified	0		-	
+26	src/clang/lib/Basic/ParsedAttrInfo.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+27	src/clang/lib/Basic/ProfileList.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+28	src/clang/lib/Basic/SanitizerSpecialCaseList.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+29	src/clang/lib/Basic/Sanitizers.cpp	by_outcome	0		-	
+30	src/clang/lib/Basic/Sarif.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+31	src/clang/lib/Basic/SourceLocation.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+32	src/clang/lib/Basic/SourceManager.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+33	src/clang/lib/Basic/SourceMgrAdapter.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+34	src/clang/lib/Basic/Stack.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing"}
+35	src/clang/lib/Basic/TargetID.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+36	src/clang/lib/Basic/TargetInfo.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+37	src/clang/lib/Basic/Targets.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+38	src/clang/lib/Basic/Targets/AArch64.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+39	src/clang/lib/Basic/Targets/AMDGPU.cpp	not_parsed	1	src/clang/lib/Basic/Targets/AMDGPU.cpp:22:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+40	src/clang/lib/Basic/Targets/ARC.cpp	not_parsed	1	src/clang/lib/Basic/Targets/ARC.cpp:19:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+41	src/clang/lib/Basic/Targets/ARM.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+42	src/clang/lib/Basic/Targets/AVR.cpp	not_parsed	1	src/clang/lib/Basic/Targets/AVR.cpp:18:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+43	src/clang/lib/Basic/Targets/BPF.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+44	src/clang/lib/Basic/Targets/CSKY.cpp	not_parsed	1	src/clang/lib/Basic/Targets/CSKY.cpp:16:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+45	src/clang/lib/Basic/Targets/DirectX.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+46	src/clang/lib/Basic/Targets/Hexagon.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+47	src/clang/lib/Basic/Targets/Lanai.cpp	not_parsed	1	src/clang/lib/Basic/Targets/Lanai.cpp:18:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+48	src/clang/lib/Basic/Targets/Le64.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+49	src/clang/lib/Basic/Targets/LoongArch.cpp	not_parsed	1	src/clang/lib/Basic/Targets/LoongArch.cpp:21:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+50	src/clang/lib/Basic/Targets/M68k.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+51	src/clang/lib/Basic/Targets/MSP430.cpp	not_parsed	1	src/clang/lib/Basic/Targets/MSP430.cpp:17:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+52	src/clang/lib/Basic/Targets/Mips.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+53	src/clang/lib/Basic/Targets/NVPTX.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+54	src/clang/lib/Basic/Targets/OSTargets.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+55	src/clang/lib/Basic/Targets/PNaCl.cpp	not_parsed	1	src/clang/lib/Basic/Targets/PNaCl.cpp:17:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+56	src/clang/lib/Basic/Targets/PPC.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+57	src/clang/lib/Basic/Targets/RISCV.cpp	not_parsed	1	src/clang/lib/Basic/Targets/RISCV.cpp:23:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+58	src/clang/lib/Basic/Targets/SPIR.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+59	src/clang/lib/Basic/Targets/Sparc.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+60	src/clang/lib/Basic/Targets/SystemZ.cpp	not_parsed	1	src/clang/lib/Basic/Targets/SystemZ.cpp:21:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+61	src/clang/lib/Basic/Targets/TCE.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+62	src/clang/lib/Basic/Targets/VE.cpp	not_parsed	1	src/clang/lib/Basic/Targets/VE.cpp:19:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+63	src/clang/lib/Basic/Targets/WebAssembly.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+64	src/clang/lib/Basic/Targets/X86.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+65	src/clang/lib/Basic/Targets/XCore.cpp	not_parsed	1	src/clang/lib/Basic/Targets/XCore.cpp:19:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+66	src/clang/lib/Basic/TokenKinds.cpp	verified	0		-	
+67	src/clang/lib/Basic/TypeTraits.cpp	not_parsed	1	src/clang/lib/Basic/TypeTraits.cpp:17:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+68	src/clang/lib/Basic/Version.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+69	src/clang/lib/Basic/Warnings.cpp	by_outcome	0		-	
+70	src/clang/lib/Basic/XRayInstr.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+71	src/clang/lib/Basic/XRayLists.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+72	src/clang/lib/Lex/DependencyDirectivesScanner.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+73	src/clang/lib/Lex/HeaderMap.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+74	src/clang/lib/Lex/HeaderSearch.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+75	src/clang/lib/Lex/InitHeaderSearch.cpp	not_parsed	1	src/clang/lib/Lex/InitHeaderSearch.cpp:32:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+76	src/clang/lib/Lex/Lexer.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+77	src/clang/lib/Lex/LiteralSupport.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+78	src/clang/lib/Lex/MacroArgs.cpp	by_outcome	0		-	
+79	src/clang/lib/Lex/MacroInfo.cpp	by_outcome	0		-	
+80	src/clang/lib/Lex/ModuleMap.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+81	src/clang/lib/Lex/PPCaching.cpp	by_outcome	0		-	
+82	src/clang/lib/Lex/PPCallbacks.cpp	by_outcome	0		-	
+83	src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+84	src/clang/lib/Lex/PPDirectives.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+85	src/clang/lib/Lex/PPExpressions.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+86	src/clang/lib/Lex/PPLexerChange.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+87	src/clang/lib/Lex/PPMacroExpansion.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+88	src/clang/lib/Lex/Pragma.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+89	src/clang/lib/Lex/PreprocessingRecord.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+90	src/clang/lib/Lex/Preprocessor.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+91	src/clang/lib/Lex/PreprocessorLexer.cpp	by_outcome	0		-	
+92	src/clang/lib/Lex/ScratchBuffer.cpp	by_outcome	0		-	
+93	src/clang/lib/Lex/TokenConcatenation.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+94	src/clang/lib/Lex/TokenLexer.cpp	by_outcome	0		-	
+95	src/clang/lib/Support/RISCVVIntrinsicUtils.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing"}
+96	src/clang/unittests/Basic/CharInfoTest.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+97	src/clang/unittests/Basic/DarwinSDKInfoTest.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+98	src/clang/unittests/Basic/DiagnosticTest.cpp	rejected	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+99	src/clang/unittests/Basic/FileEntryTest.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+100	src/clang/unittests/Basic/FileManagerTest.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+101	src/clang/unittests/Basic/LineOffsetMappingTest.cpp	by_outcome	0		-	
+102	src/clang/unittests/Basic/SanitizersTest.cpp	by_outcome	0		-	
+103	src/clang/unittests/Basic/SarifTest.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+104	src/clang/unittests/Basic/SourceManagerTest.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+
+# every row of every rejected reader, the same row of several readers once
+readers	reason	kind or message	key	before: place	before: text	after: place	after: text	other places	reader numbers (0: the whole run)
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/CharInfo.cpp:11:24	using namespace clang::charinfo;		5
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/ExpressionTraits.cpp:16:17	using namespace clang;		12
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/AMDGPU.cpp:22:24	using namespace clang::targets;		39
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/ARC.cpp:19:24	using namespace clang::targets;		40
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/AVR.cpp:18:24	using namespace clang::targets;		42
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/CSKY.cpp:16:24	using namespace clang::targets;		44
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/Lanai.cpp:18:24	using namespace clang::targets;		47
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/LoongArch.cpp:21:24	using namespace clang::targets;		49
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/MSP430.cpp:17:24	using namespace clang::targets;		51
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/PNaCl.cpp:17:24	using namespace clang::targets;		55
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/RISCV.cpp:23:24	using namespace clang::targets;		57
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/SystemZ.cpp:21:24	using namespace clang::targets;		60
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/VE.cpp:19:24	using namespace clang::targets;		62
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/XCore.cpp:19:24	using namespace clang::targets;		65
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/TypeTraits.cpp:17:17	using namespace clang;		67
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/InitHeaderSearch.cpp:32:24	using namespace clang::frontend;		75

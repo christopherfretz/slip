@@ -84,3 +84,11 @@ trial: the 80 with equal undecided rows: 45080 undecided row(s), 134 other row(s
 round 9223372036854775833: accepted 102 of 104, refused 2, not parsed 0, no answer 0; the engine passes 103
 released by the comparison, round 9223372036854775833: src/clang/lib/Basic/Targets/RISCV.cpp: released (rows) x448
 released by the comparison, round 9223372036854775833: src/clang/unittests/Basic/DiagnosticTest.cpp: released (rows) x693
+trial: image ed9b061af9d33da8814407eba887cf0b81339298fa4c40177a25056821870bd0 round 9223372036854775834: 104 readers: 19 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 85 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775834: accepted 87 of 104, refused 1, not parsed 16, no answer 0; the engine passes 19
+trial: image 2d0281e5fa9b1b3af8e3f8634bb3793e45e3a104c5966ed3ce9d0ef92152f035 round 9223372036854775835: 104 readers: 21 decided by the records alone, 80 accepted with equal undecided rows, 2 accepted only by the comparison, 1 held
+trial: the 80 with equal undecided rows: 45080 undecided row(s), 154 other row(s) set aside; most at /usr/include/c++/14/type_traits:198 x4092, /usr/include/c++/14/tuple:2032 x2454, /usr/include/c++/14/bits/stl_pair.h:891 x2354; their code: 75 compared, the same, 5 compared, the same, no moved name in it
+round 9223372036854775835: accepted 102 of 104, refused 2, not parsed 0, no answer 0; the engine passes 103
+released by the comparison, round 9223372036854775835: src/clang/lib/Basic/Targets/RISCV.cpp: released (rows) x448
+released by the comparison, round 9223372036854775835: src/clang/unittests/Basic/DiagnosticTest.cpp: released (rows) x693
