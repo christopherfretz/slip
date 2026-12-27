@@ -77,6 +77,36 @@ fn wp818_a_reader_that_names_nothing_keeps_all_that_it_reads_in_one_step() {
     assert!(first.contains("+namespace acme { int solo()") && !first.contains("h.h"), "{first}");
 }
 
+/// The fold cannot keep a class with a friend of the global namespace
+/// (WP-686). So it refuses to hold all that `m.cpp` reads. The second set has
+/// what `p.cpp` reads as well, which shares `h.h`, and not what `n.cpp` reads.
+/// The class is in that one too, so the run ends, and nothing is published.
+#[test]
+fn wp818_a_wide_stay_that_the_fold_refuses_is_widened_once() {
+    let header = format!(
+        "{SILENT_H}struct Gl {{}};\nnamespace legacy {{ struct F {{ friend Gl; int a = 0; }}; }}\n"
+    );
+    let beside = format!("{SILENT_P}namespace legacy {{ int far() {{ return 7; }} }}\n");
+    let files = [("h.h", &*header), ("n.cpp", N), ("p.cpp", &*beside)];
+    let root = test_root("wp818-refused");
+    let summary = with_trial_engine("best,wide,print", || {
+        run_with_standard(&root, "40", SILENT_M, "", &files, &JUDGED, "c++20")
+    });
+    assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"), "{summary:?}");
+    assert!(stays(&summary).is_empty() && control(&summary).get("kept_image").is_none());
+    let refused = control(&summary).get("refused_stay").unwrap();
+    let mut held: Vec<_> = rows(refused, "units")
+        .iter()
+        .map(|unit| (get_str(unit, "name").unwrap(), get_str(unit, "reason").unwrap()))
+        .collect();
+    held.sort_unstable();
+    let all = ["Extra", "F", "far()", "h()", "mine()", "spare()"].map(|n| format!("legacy::{n}"));
+    assert_eq!(held, all.each_ref().map(|name| (&**name, "inputs")));
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    assert_eq!((&*patch, moved(&summary)), ("", 0));
+    same_value("c++20", &root, &summary, 14);
+}
+
 struct Chain {
     root: case_scratch::Scratch,
     summary: Value,
