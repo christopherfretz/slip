@@ -397,6 +397,7 @@ fn decl_only_ties(
         for (&class, friends) in &ties.by_class {
             snapshot.extend(friends.iter().map(|&friend| (friend, class)));
         }
+        snapshot.extend(ties.soft_tags.iter().map(|&(_, tag, class)| (tag, class)));
     }
     block_scope_ties(unit, keys, ns_cache, file_cache, BlockScope::Every, &mut ties)?;
     keyless::specialisation_ties(unit, keys, ns_cache, file_cache, &mut ties);
@@ -1035,6 +1036,9 @@ pub(super) struct FriendTies {
     /// the digest does not list one (such as a hidden friend in a class template's
     /// pattern), the fold needs its ownership entry.
     pub endpoints: BTreeMap<Digest, DeclId>,
+    /// The classes that a soft friend line declares: `(owned file of the line, declared
+    /// class's unit key, writing class's key)` (WP-827).
+    pub soft_tags: BTreeSet<(Vec<u8>, Digest, Digest)>,
     /// The entities that [`block_scope_ties`] tied.
     pub at_block_scope: BTreeMap<Digest, DeclId>,
 }
@@ -1090,12 +1094,61 @@ pub(super) fn written_elsewhere(
     Ok(ties)
 }
 
+/// The trial switch of WP-827: `1` takes the soft friend lines out of the ties
+/// ([`FriendLines::HardOnly`]). Any other value, or none, changes nothing. The judge has
+/// to decide about what the ties let apart, so `slip` hands the variable only to the
+/// workers of a run with `--judged-control`.
+pub const TRIAL_FRIEND_LINES_ENV: &str = "SLIP_TRIAL_FRIEND_LINES";
+
+/// Which friend lines tie the class and the friend to one side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FriendLines {
+    /// Every unqualified one.
+    Every,
+    /// Only a line that defines a function or is its hidden declaration. A line that
+    /// names a class, or a function with a declaration of its own at namespace scope,
+    /// is soft: the judge decides about an image that parts the two (WP-827).
+    HardOnly,
+}
+
+impl FriendLines {
+    fn of_environment() -> Self {
+        if std::env::var_os(TRIAL_FRIEND_LINES_ENV).is_some_and(|v| v == "1") {
+            FriendLines::HardOnly
+        } else {
+            FriendLines::Every
+        }
+    }
+}
+
+/// Whether a friend line names a class or a class template, and no function. A
+/// function that Kiln keeps by its type only is a [`FriendTarget::Type`] too.
+fn names_class(ast: &Ast, target: FriendTarget) -> bool {
+    match target {
+        FriendTarget::Type { ty, .. } => !ast.types.is_function(ty),
+        FriendTarget::Decl(d) => {
+            let kind = ast.decls.get(d).kind();
+            !kind.is_function() && kind != DeclKind::FunctionTemplate
+        }
+    }
+}
+
 /// Collects the ties from Kiln's resolved friends in this observer.
 pub(super) fn friend_ties(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
     ns_cache: &mut NsCache<'_>,
     file_cache: &mut FileCache<'_>,
+) -> Result<FriendTies, String> {
+    friend_ties_of(unit, keys, ns_cache, file_cache, FriendLines::of_environment())
+}
+
+fn friend_ties_of(
+    unit: &Unit<'_>,
+    keys: &mut Keys<'_>,
+    ns_cache: &mut NsCache<'_>,
+    file_cache: &mut FileCache<'_>,
+    lines: FriendLines,
 ) -> Result<FriendTies, String> {
     let ast = unit.ast();
     let mut out = FriendTies::default();
@@ -1131,6 +1184,7 @@ pub(super) fn friend_ties(
                     Some(loc) => FriendPlacement::Defined(loc),
                     None => FriendPlacement::Declared(node.loc()),
                 },
+                lines == FriendLines::HardOnly && names_class(ast, written_target),
                 member_ent,
                 class_ent,
             );
@@ -1179,6 +1233,7 @@ pub(super) fn friend_ties(
                 file_cache,
                 &mut out,
                 FriendPlacement::Binding(node.loc()),
+                lines == FriendLines::HardOnly,
                 friend_ent,
                 class_ent,
             );
@@ -1263,13 +1318,16 @@ enum FriendPlacement {
 }
 
 /// Records a written member and its physical definition, or a binding edge
-/// to a separate declaration selected by Kiln.
+/// to a separate declaration selected by Kiln. A `soft` line leaves no tie between two
+/// units with keys, so it needs no ownership entry for them either (WP-827).
+#[allow(clippy::too_many_arguments)]
 fn record_friend_unit(
     unit: &Unit<'_>,
     keys: &mut Keys<'_>,
     file_cache: &mut FileCache<'_>,
     out: &mut FriendTies,
     placement: FriendPlacement,
+    soft: bool,
     friend_ent: DeclId,
     class_ent: DeclId,
 ) {
@@ -1301,6 +1359,14 @@ fn record_friend_unit(
         }
     };
     if fk == ck {
+        return;
+    }
+    if soft {
+        if let FriendPlacement::Declared(loc) = placement
+            && let Some((file, FileClass::Owned)) = file_cache.expansion_file(sm, loc)
+        {
+            out.soft_tags.insert((file, fk, ck));
+        }
         return;
     }
     let loc = match placement {
