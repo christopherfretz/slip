@@ -1,11 +1,12 @@
 //! WP-820. The run's ledger of holds: which rejection made entities stay, and
-//! whether it was gone in the plans after that. It is a record and nothing
-//! more: no step of the engine reads it.
+//! whether it was gone in the plans after that. What the judged engine keeps back
+//! in the next plan is read from it and from nothing else.
+use slip_model::migrate::UnitRef;
 use slip_model::verdict::Finding;
 
 use super::*;
 use crate::migrate_run::UnitTrack;
-use crate::migrate_run::census::Follows;
+use crate::migrate_run::census::{Follows, Place as Name};
 use crate::verify_diagnostics::{Diagnostic, Kind};
 
 /// Where a row is, in the files before the edits.
@@ -98,6 +99,8 @@ pub(super) enum State {
     Proposed,
     Cleared,
     NotCleared,
+    /// Given back: it keeps nothing in the plans after that. No step does so yet.
+    Released,
 }
 
 impl State {
@@ -106,6 +109,7 @@ impl State {
             Self::Proposed => "proposed",
             Self::Cleared => "cleared",
             Self::NotCleared => "not_cleared",
+            Self::Released => "released",
         }
     }
 }
@@ -126,9 +130,13 @@ pub(super) struct StayHold {
     tied: BTreeMap<Digest, Tie>,
     /// The rows of the readers that the step answered.
     rows: BTreeSet<RowId>,
-    /// The openings that were not written, by file and first byte, with the
-    /// movers in them.
+    /// The places that were not written, by file and first byte, with the
+    /// movers in them, and what is there: an opening or a name.
     openings: BTreeMap<(Vec<u8>, u64), BTreeSet<Digest>>,
+    written: &'static str,
+    /// The staying entities through which alone the keys are found. None is one
+    /// that has no key.
+    bringers: BTreeSet<Option<Digest>>,
     /// The first map round in which they stay.
     plan: u64,
     state: State,
@@ -172,15 +180,59 @@ impl StayHold {
         self
     }
 
-    pub fn openings(mut self, openings: BTreeMap<(Vec<u8>, u64), BTreeSet<Digest>>) -> Self {
-        self.openings = openings;
+    /// `what` was not written at these places.
+    pub fn openings(
+        mut self,
+        what: &'static str,
+        openings: BTreeMap<(Vec<u8>, u64), BTreeSet<Digest>>,
+    ) -> Self {
+        (self.written, self.openings) = (what, openings);
         self
+    }
+
+    fn bringers(mut self, bringers: impl IntoIterator<Item = UnitRef>) -> Self {
+        let key = |unit| if let UnitRef::Keyed(key) = unit { Some(key) } else { None };
+        self.bringers = bringers.into_iter().map(key).collect();
+        self
+    }
+
+    /// Whether it still keeps its entities back.
+    fn keeps(&self) -> bool {
+        self.state != State::Released
     }
 
     fn same_step(&self, other: &Self) -> bool {
         self.keys.keys().eq(other.keys.keys())
             && self.rows == other.rows
             && self.openings.keys().eq(other.openings.keys())
+            && self.bringers == other.bringers
+    }
+
+    /// What it keeps, for what, and since which plan, in words.
+    fn text(&self) -> String {
+        let keys = self.keys.iter().map(|(key, (name, why))| {
+            let name = name.clone().unwrap_or_else(|| key.to_string());
+            format!("{name} ({why})")
+        });
+        let at = |path: &[u8], lo: u64| format!("{}:{lo}", String::from_utf8_lossy(path));
+        let rows = self.rows.iter().map(|row| {
+            let place = match &row.place {
+                Some(Place::At(path, lo)) => at(path, *lo),
+                Some(Place::Key(key)) => key.to_string(),
+                None => "no place".into(),
+            };
+            format!("{} at {place} for reader {}", row.kind.0, row.reader)
+        });
+        let openings =
+            self.openings.keys().map(|(path, lo)| format!("{} at {}", self.written, at(path, *lo)));
+        let bringers = self.bringers.iter().map(|key| {
+            let key = key.map_or_else(|| "without a key".into(), |key| key.to_string());
+            format!("bringer {key}")
+        });
+        let origin: Vec<_> = rows.chain(openings).chain(bringers).collect();
+        let origin = if origin.is_empty() { "nothing".into() } else { origin.join(", ") };
+        let keys: Vec<_> = keys.collect();
+        format!("the hold of plan {} on {}, whose origin is {origin}", self.plan, keys.join(", "))
     }
 
     /// `rows` are all rows of the image that the search of `plan` ended on, and
@@ -193,7 +245,8 @@ impl StayHold {
         movers: &BTreeSet<Digest>,
         published: bool,
     ) {
-        if self.rows.is_empty() && self.openings.is_empty() && !published {
+        let no_row = self.rows.is_empty() && self.openings.is_empty();
+        if !self.keeps() || no_row && !published {
             return;
         }
         let stay = self.openings.values().all(|units| units.is_disjoint(movers));
@@ -244,11 +297,21 @@ impl StayHold {
         let openings = self.openings.keys().map(|(path, lo)| {
             vec![
                 ("reader", Value::Null),
-                ("kind", Value::Str("opening".into())),
+                ("kind", Value::Str(self.written.into())),
                 ("finding", Value::Null),
                 ("path", path_text(path)),
                 ("offset", json_u64(*lo)),
                 ("key", Value::Null),
+            ]
+        });
+        let bringers = self.bringers.iter().map(|key| {
+            vec![
+                ("reader", Value::Null),
+                ("kind", Value::Str("bringer".into())),
+                ("finding", Value::Null),
+                ("path", Value::Null),
+                ("offset", Value::Null),
+                ("key", key.as_ref().map_or(Value::Null, hex)),
             ]
         });
         let states = self.states.iter().map(|&(plan, state)| {
@@ -262,7 +325,7 @@ impl StayHold {
             ("repeated", Value::Bool(self.repeated)),
             ("keys", sorted(keys)),
             ("tied", sorted(tied)),
-            ("origin", sorted(rows.chain(openings))),
+            ("origin", sorted(rows.chain(openings).chain(bringers))),
         ])
     }
 }
@@ -293,6 +356,9 @@ fn sorted(rows: impl Iterator<Item = Vec<(&'static str, Value)>>) -> Value {
 /// Every hold of the run, in the order in which they were made.
 #[derive(Default)]
 pub(super) struct RunLedger {
+    /// What stayed before the first search of the engine, for another cause than
+    /// a hold. It is stored once and does not change.
+    base: Option<BTreeSet<Digest>>,
     holds: Vec<StayHold>,
     /// The main file of each reader in an origin.
     mains: BTreeMap<Digest, Vec<u8>>,
@@ -303,12 +369,57 @@ pub(super) struct RunLedger {
 }
 
 impl RunLedger {
-    pub fn push(&mut self, mut hold: StayHold, tracks: &[UnitTrack]) {
+    /// Every entity that the engine keeps back in the next plan.
+    pub fn pins(&self) -> BTreeSet<Digest> {
+        self.pins_with([])
+    }
+
+    /// The same, if there were also a hold on `more`.
+    pub fn pins_with(&self, more: impl IntoIterator<Item = Digest>) -> BTreeSet<Digest> {
+        let held = self.keeping().flat_map(|hold| hold.keys.keys());
+        self.base.iter().flatten().chain(held).copied().chain(more).collect()
+    }
+
+    fn keeping(&self) -> impl Iterator<Item = &StayHold> {
+        self.holds.iter().filter(|hold| hold.keeps())
+    }
+
+    /// Why each entity stays in the words of the census, by the first hold that
+    /// has it, and what each of those that are tied to one is tied to. The base
+    /// set has causes of its own.
+    fn causes(&self) -> Causes {
+        let mut kept = Causes::default();
+        let base = |key: &Digest| self.base.as_ref().is_some_and(|base| base.contains(key));
+        for (&key, (_, why)) in self.keeping().flat_map(|hold| &hold.keys) {
+            if !base(&key) {
+                kept.causes.entry(key).or_insert_with(|| format!("hold:{why}"));
+            }
+        }
+        for (&key, tie) in self.keeping().flat_map(|hold| &hold.tied) {
+            if !base(&key) && !kept.causes.contains_key(&key) {
+                kept.causes.insert(key, format!("hold:tie:{}", tie.edge));
+                kept.follows.insert(key, tie.from);
+            }
+        }
+        kept
+    }
+
+    /// Add what a step asked for. A step that an earlier hold is for already
+    /// would lead to the same plan again.
+    pub fn push(&mut self, mut hold: StayHold, tracks: &[UnitTrack]) -> Result<()> {
+        if let Some(earlier) = self.keeping().find(|earlier| earlier.same_step(&hold)) {
+            return Err(Failure::Input(format!(
+                "migrate run: internal error: a step for plan {} repeats {}",
+                hold.plan,
+                earlier.text()
+            )));
+        }
         hold.repeated = self.holds.iter().any(|earlier| earlier.same_step(&hold));
         let readers: BTreeSet<_> = hold.rows.iter().map(|row| row.reader).collect();
         let tracks = tracks.iter().filter(|t| readers.contains(&t.observer));
         self.mains.extend(tracks.map(|t| (t.observer, t.main_path.clone())));
         self.holds.push(hold);
+        Ok(())
     }
 
     /// Read the rows of the image that the search of one plan ended on. Holds that answer this
@@ -341,6 +452,74 @@ impl RunLedger {
             [Value::Null, Value::Null]
         };
         [("holds".into(), holds), ("rows_without_place".into(), rows)]
+    }
+}
+
+/// What the census says of the entities that the holds keep back.
+#[derive(Default)]
+pub(in super::super) struct Causes {
+    pub causes: BTreeMap<Digest, String>,
+    pub follows: BTreeMap<Digest, Option<Digest>>,
+}
+
+/// Where a name is that no edit writes.
+pub(in super::super) const UNWRITTEN_NAME: &str = "unwritten_name";
+
+/// The ledger, for the loop that folds and plans. Only the judged engine has
+/// one.
+impl Trace {
+    /// Before each search. What is kept back at the first one is the base set,
+    /// but for what a hold has already.
+    pub(in super::super) fn begin(&mut self, kept: &BTreeSet<Digest>) {
+        if self.run.base.is_none() {
+            let held = self.run.pins();
+            self.run.base = Some(kept.difference(&held).copied().collect());
+        }
+    }
+
+    /// Whether the engine has searched, so that only a hold can keep more back.
+    pub(in super::super) fn began(&self) -> bool {
+        self.run.base.is_some()
+    }
+
+    pub(in super::super) fn causes(&self) -> Causes {
+        self.run.causes()
+    }
+
+    /// WP-819, a trial: what a trial keeps back in the first plan, as the hold of
+    /// the staying entities that bring it. The result is all that stays then, with
+    /// what stayed before.
+    pub(in super::super) fn hold_reached(
+        &mut self,
+        reached: &BTreeMap<Digest, BTreeSet<UnitRef>>,
+        (follows, table): (&Follows, &Physical),
+        kept: &BTreeSet<Digest>,
+    ) -> Result<BTreeSet<Digest>> {
+        if !reached.is_empty() {
+            let keys = reached.keys().map(|key| (key, crate::migrate_run::reach::REASON.into()));
+            let hold = StayHold::new(1, keys, follows, table);
+            self.run.push(hold.bringers(reached.values().flatten().copied()), &[])?;
+        }
+        Ok(self.run.pins_with(kept.iter().copied()))
+    }
+
+    /// The movers that no edit writes in `plan`, after the engine's first search.
+    /// The fold of the next plan is still to come, so no tie is known. The result
+    /// is all that stays then.
+    pub(in super::super) fn hold_names(
+        &mut self,
+        plan: u64,
+        names: &BTreeMap<Digest, Name>,
+        table: &Physical,
+    ) -> Result<BTreeSet<Digest>> {
+        let keys = names.keys().map(|key| (key, UNWRITTEN_NAME.to_owned()));
+        let hold = StayHold::new(plan + 1, keys, &Follows::new(), table);
+        let mut places = BTreeMap::new();
+        for (&key, (path, lo, _)) in names {
+            places.entry((path.clone(), *lo)).or_insert_with(BTreeSet::new).insert(key);
+        }
+        self.run.push(hold.openings("name", places), &[])?;
+        Ok(self.run.pins())
     }
 }
 

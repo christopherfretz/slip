@@ -277,11 +277,10 @@ pub(super) struct Winner {
     pub rejected: Option<(Arc<Overlay>, publication::Verdict)>,
 }
 
-/// Folds the next plan, where these units stay as well, before this plan is
-/// given up, and gives the other movers of this one that stay there. The error
+/// Folds the next plan, where these units stay, before this plan is given up, and gives the other movers of this one that stay there. The error
 /// is the text of a fold that refuses them.
 pub(super) type Refold<'a> =
-    dyn Fn(&BTreeSet<Digest>, &Driver) -> std::result::Result<Follows, String> + 'a;
+    dyn Fn(&super::sweep::Pins, &Driver) -> std::result::Result<Follows, String> + 'a;
 
 pub(super) struct Basis<'a> {
     pub store: &'a Store,

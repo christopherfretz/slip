@@ -381,7 +381,8 @@ fn list(
                 if let Some(causes) = pinned {
                     let causes: Vec<_> = causes.iter().map(String::as_str).collect();
                     fields.push(("cause".into(), Value::Str(causes.join(","))));
-                } else if let Some(of) = follows.get(&key) {
+                }
+                if let Some(of) = follows.get(&key) {
                     followers += 1;
                     let of = of.map_or(Value::Null, |of| Value::Str(of.to_string()));
                     fields.push(("follows".into(), of));
