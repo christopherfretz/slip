@@ -2060,7 +2060,7 @@ struct ImagePath {
 enum ImageLookupError {
     Lookup(R),
     Structure(R),
-    /// The view is in an unnamed namespace, which no path names. The path is
+    /// The view moves with an unnamed namespace, which no path names. The path is
     /// that of the named namespaces around it, and qualified lookup goes on
     /// from the last one into the unnamed one only where it finds no member of
     /// that name first ([namespace.qual]). Nothing here says whether it does,
@@ -2116,14 +2116,17 @@ impl ImageLookupError {
 /// The view's path in the image (row 111): its own names for a view that
 /// stays (`S`) or is outside the root (`Out`); `--to` and the names below the
 /// root for a view that moves (`M`). An unnamed namespace has no component
-/// ([`ImageLookupError::Unnamed`]). The path and its lookup are separate so
-/// D-1 can pass a known spelling to the post-parse judge.
+/// ([`ImageLookupError::Unnamed`]), and a view in one that does not move has
+/// no path here. The path and its lookup are separate so D-1 can pass a known
+/// spelling to the post-parse judge.
 fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why> {
     let ast = ask.unit.ast();
     let mut path = view_path(ast, view).ok_or(R::ImageViewPathUnknown)?;
-    let written = path.len();
+    let unnamed = path.iter().any(|c| c.name.is_none());
+    if unnamed && side != Side::M {
+        return Err(Reason::UnnamedView.into());
+    }
     path.retain(|c| c.name.is_some());
-    let unnamed = path.len() != written;
     let text = |c: &Component| -> Vec<u8> {
         c.name.map(|s| ast.symbols().as_str(s).as_bytes().to_vec()).unwrap_or_default()
     };
@@ -2131,13 +2134,9 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why>
     match side {
         Side::S | Side::Out => {
             let syms: Vec<Symbol> = path.iter().filter_map(|c| c.name).collect();
-            let lookup = if unnamed {
-                Err(ImageLookupError::Unnamed)
-            } else {
-                resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
-                    .map_err(|error| ImageLookupError::query(R::ImageLookupFailed, error))
-                    .and_then(|got| image_verdict(got, target).map_err(ImageLookupError::Lookup))
-            };
+            let lookup = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
+                .map_err(|error| ImageLookupError::query(R::ImageLookupFailed, error))
+                .and_then(|got| image_verdict(got, target).map_err(ImageLookupError::Lookup));
             let components = path
                 .iter()
                 .map(|c| ImageComponent { ns: c.ns, text: text(c), inline: c.inline })
