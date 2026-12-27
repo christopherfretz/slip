@@ -2802,7 +2802,7 @@ A variable's stream also holds its language linkage (`ScopeData`,
 | `0-inline-implied` | flag | in | bit | as `0-inline` |
 | `0-placeholder` | written | out | - | bits 14-15: the placeholder (`auto`, `decltype(auto)`, `__auto_type`) the type was deduced from (Kiln WP-3583, `kiln_ast/src/decl.rs:1102`, `VarPlaceholder`): the deduced type is the fact (the declaration's type row), and an undeduced placeholder is in the type (`TypeView` `Auto`). Reading it is `docs/wp/WP-156.md`'s |
 | `0-retired` | bookkeeping | out | - | bit 24: a variable that Kiln made for a computation that is over; it has no initializer and no statement declares it (Kiln WP-5619). Only `ExpansionData` `count` and `ColdDeclData` `eval_loops` name such a variable |
-| `0-static-init-fact` | flag | out | - | bits 16-23: the static-initialization fact (`Ast::static_init_fact`, Kiln WP-3650, `kiln_ast/src/decl.rs:1047`, `:1132`): recorded only when `FrontEndOptions::static_init_facts` / `-fkiln-static-init-facts` is on, which Slip keeps off (`slip_kiln::check::not_modelled`), so these bits are always 0 (`rebuild_var_spec` leaves them unaccounted so any set bit flags `VarSpec/0`) |
+| `0-static-init-fact` | flag | out | - | bits 16-23: unused, always 0 (Kiln WP-6796). They held the static-initialization fact, which lies in a side table of the `Ast` now (`Ast::static_init_fact`, §10); `rebuild_var_spec` leaves them unaccounted, so any set bit flags `VarSpec/0` |
 
 ### `kiln_ast::decl::VarStorage`
 
@@ -7077,6 +7077,10 @@ Seven of its records are named here and not written (WP-802):
 `Ast::static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
 transient and off by default. It is on only in the parses of
 `slip census start-up`, which are not digested (`spec/landed/exec/WP-651.md`).
+The facts, their values and those of extended temporaries are in the private
+table `Ast::static_init_records` (Kiln WP-6796), empty without that option:
+bookkeeping, no digested parse has any. So is `Ast::definitions`, a count of
+the definitions recorded so far, which only a difference within one parse uses.
 
 ### `kiln_ast::decl_extents::DeclExtents`
 
