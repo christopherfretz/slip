@@ -640,6 +640,73 @@ fn wp819_a_function_joins_the_group_when_every_bringer_of_a_row_stays() {
     );
 }
 
+/// WP-857 (`docs/wp/WP-857.md`, the rule). In one file a use replaces the
+/// potential reach with the same route (`spec/migrate.md` §2.2, kind 7), so the
+/// uses are read too, whatever their class. A function joins only if a use has
+/// no other route that lives, and only the first that would cure it.
+#[test]
+fn wp857_a_use_holds_its_function_like_the_potential_reach_that_it_replaces() {
+    use super::{Derived, FoldOptions, Ownership, Wraps, macro_openings::Decisions};
+    use slip_model::migrate::{HoldRoute, LookupHoldsFact, MigrateRule};
+    let keys = [1, 2, 3, 4, 5, 6].map(|n| Digest([n; 32]));
+    let [class, other, function, second, holder, directive] = keys.map(UnitRef::Keyed);
+    let adl = |found, bringers: &[UnitRef]| HoldRoute {
+        found,
+        kind: RouteKind::AdlNs { bringers: bringers.to_vec() },
+    };
+    let ordinary = |found| HoldRoute { found, kind: RouteKind::OrdNs };
+    let through =
+        |found| HoldRoute { found, kind: RouteKind::OrdUdir { directives: vec![directive] } };
+    let row = |class, holder, routes| HoldRow { class, site: 0, holder, routes };
+    let group = |rows: Vec<HoldRow>, stays: &[UnitRef]| {
+        let fact = LookupHoldsFact::from_rows(rows).unwrap();
+        let rows: Vec<_> = fact.rows.into_iter().map(|row| (b"a.h".to_vec(), row)).collect();
+        let rule = MigrateRule::parse("llvm", "mason").unwrap();
+        let own = Ownership { owned: vec![], readonly: vec![], rebuilt: vec![] };
+        let options = FoldOptions::new(rule, own, Wraps::Wired, Derived::Unwired);
+        let (blocks, readings, entities) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
+        let mut table = Physical::default();
+        table.record(&options, &Decisions::default(), &blocks, &readings, &entities, &rows);
+        table.reach_group(&|key| stays.contains(&UnitRef::Keyed(*key)))
+    };
+    let held = |function, from: &[UnitRef]| {
+        let UnitRef::Keyed(key) = function else { unreachable!() };
+        BTreeMap::from([(key, from.iter().copied().collect::<BTreeSet<_>>())])
+    };
+    for used in (1..=7).map(|code| HoldClass::from_code(code).unwrap()) {
+        let both = || {
+            let routes = || vec![adl(function, &[class])];
+            vec![row(HoldClass::HReach, None, routes()), row(used, None, routes())]
+        };
+        assert_eq!(group(both(), &[class]), held(function, &[class]), "{used:?}");
+        assert!(group(both(), &[]).is_empty(), "{used:?}");
+        assert!(group(both(), &[class, function]).is_empty(), "{used:?}");
+    }
+    let one = |holder, routes| vec![row(HoldClass::HOp, holder, routes)];
+    // A bringer that moves still finds it.
+    let two = || one(None, vec![adl(function, &[class, other])]);
+    assert!(group(two(), &[class]).is_empty());
+    assert_eq!(group(two(), &[class, other]), held(function, &[class, other]));
+    // A use of what stays, by a class or by ordinary lookup: both must be lost.
+    let routes = || one(Some(holder), vec![adl(function, &[class]), ordinary(function)]);
+    assert!(group(routes(), &[class]).is_empty());
+    assert!(group(routes(), &[holder]).is_empty());
+    assert_eq!(group(routes(), &[class, holder]), held(function, &[class]));
+    let plain = || one(Some(holder), vec![ordinary(function)]);
+    assert!(group(plain(), &[class]).is_empty());
+    assert_eq!(group(plain(), &[holder]), held(function, &[holder]));
+    // Through a directive the function is found only beside it.
+    let udir = || one(Some(holder), vec![through(function)]);
+    assert!(group(udir(), &[holder]).is_empty());
+    assert_eq!(group(udir(), &[holder, directive]), held(function, &[holder]));
+    // One of two functions cures the use, so one stays.
+    let either = || one(None, vec![adl(function, &[class]), adl(second, &[class])]);
+    assert_eq!(group(either(), &[class]), held(function, &[class]));
+    // A function that stays holds neither its bringer nor the holder.
+    assert!(group(plain(), &[function]).is_empty());
+    assert!(group(two(), &[function]).is_empty());
+}
+
 #[test]
 fn wp500_written_empty_directives_and_no_friends_roundtrip() {
     let mut survey = slip_model::wire::Encoder::new();

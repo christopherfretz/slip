@@ -674,3 +674,299 @@ fn wp819_another_value_of_the_variable_is_off() {
         }
     }
 }
+
+// WP-857: the uses of a function, beside what its declaration says.
+
+const SINCE_17: [&str; 3] = ["c++17", "c++20", "c++23"];
+/// The class stays by its friend, as `Num` does. `!=` is written with `==`.
+const LOC: &str = "#pragma once
+#include \"dep/p.h\"
+namespace llvm {
+class Loc {
+  int v;
+public:
+  explicit Loc(int x) : v(x) {}
+  int raw() const { return v; }
+  friend int hash_value(const Loc &);
+};
+int hash_value(const Loc &);
+inline bool operator==(const Loc &a, const Loc &b) { return a.raw() == b.raw(); }
+inline bool operator!=(const Loc &a, const Loc &b) { return !(a == b); }
+inline bool operator<(const Loc &a, const Loc &b) { return a.raw() < b.raw(); }
+inline bool operator>(const Loc &a, const Loc &b) { return a.raw() > b.raw(); }
+inline bool operator<=(const Loc &a, const Loc &b) { return a.raw() <= b.raw(); }
+inline bool operator>=(const Loc &a, const Loc &b) { return a.raw() >= b.raw(); }
+inline int other(int x) { return x + 1; }
+";
+const DEP: &str = "#pragma once
+namespace mason { template <class T> struct Info; }
+namespace dep {
+struct P { int n; };
+template <class T> int shown(const T &) { return 9; }
+}
+";
+const LOC_A: &str = "#include \"loc.h\"
+int llvm::hash_value(const Loc &l) { return l.v * 31; }
+int a() { return hash_value(llvm::Loc(2)); }
+";
+const STAY_LOC: &str = "stay llvm::hash_value(const llvm::Loc &)\n";
+const EQUAL: &str = "llvm::operator==(const llvm::Loc &, const llvm::Loc &)";
+/// The destination compares two of them, in the header of the class.
+const IS_EQUAL: &str = "namespace mason {
+template <> struct Info<llvm::Loc> {
+  static bool isEqual(llvm::Loc a, llvm::Loc b) { return a == b; }
+};
+}
+";
+
+/// The six operators of `Loc`, by name.
+fn comparisons() -> Vec<String> {
+    let ops = ["!=", "<", "<=", "==", ">", ">="];
+    ops.map(|op| format!("llvm::operator{op}(const llvm::Loc &, const llvm::Loc &)")).into()
+}
+
+/// A run on `Loc` with `inside` at the end of its namespace and `outside`
+/// after it. The program returns 0 if `test` holds.
+fn run_loc(
+    tag: &str,
+    [inside, outside, test]: [&str; 3],
+    policy: &str,
+    on: bool,
+    standard: &str,
+) -> Ran {
+    let header = format!("{LOC}{inside}}}\n{outside}");
+    let main = format!(
+        "#include \"loc.h\"
+int a();
+int main() {{
+  llvm::Loc x(1), y(2);
+  bool all = x != y && x < y && y > x && x <= y && y >= x && llvm::other(1) == 2;
+  return all && a() == 62 && {test} ? 0 : 1;
+}}
+"
+    );
+    let files = [("dep/p.h", DEP), ("loc.h", &*header), ("a.cpp", LOC_A), ("m.cpp", &main)];
+    run(tag, &files, policy, on, standard)
+}
+
+/// With the switch the run publishes after one judgment. `Loc`, its friend,
+/// its operators and `held` stay, each of `held` for the unit after it,
+/// `kept` stays for a tie, and `movers` units move. Without it none moves.
+fn holds_with_loc(
+    tag: &str,
+    program: [&str; 3],
+    held: &[(&str, &str)],
+    kept: &[&str],
+    movers: u64,
+) -> [Ran; 3] {
+    SINCE_17.map(|standard| {
+        let on = run_loc(tag, program, STAY_LOC, true, standard);
+        let operators = comparisons();
+        let mut stayers = vec!["llvm::Loc", "llvm::hash_value(const llvm::Loc &)"];
+        stayers.extend(operators.iter().map(String::as_str));
+        stayers.extend(held.iter().map(|(name, _)| name).chain(kept));
+        stayers.sort_unstable();
+        let end = End { stop: "refusal_free", stayers, movers, plans: 1, judgments: 1 };
+        assert_eq!(on.end(), end, "{tag}: {}", on.out);
+        let by_class = operators.iter().map(|name| (&**name, "llvm::Loc"));
+        let mut reached: Vec<_> = by_class
+            .chain(held.iter().copied())
+            .map(|(name, from)| format!("1: {name} < {from}"))
+            .collect();
+        reached.sort_unstable();
+        assert_eq!(on.reached(), reached, "{tag}");
+
+        let off = run_loc(tag, program, STAY_LOC, false, standard);
+        let end = off.end();
+        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, 2), "{tag}");
+        assert!(off.reached().is_empty(), "{}", off.out);
+        on
+    })
+}
+
+/// The reproduction. The header of the class compares two of them where only
+/// the class finds `==`. In the facts of one file that use replaces the
+/// potential reach of `==` (`LookupHoldsFact::from_rows`, `spec/migrate.md`
+/// §2.2, kind 7), and the rule read only the latter: it held the five others,
+/// and the body of `!=` lost `==`.
+#[test]
+fn wp857_an_operator_that_the_header_of_its_class_uses_stays_with_the_others() {
+    let full = "struct Full : Loc {
+  int file = 0;
+  explicit Full(int x) : Loc(x) {}
+  friend bool operator==(const Full &a, const Full &b) {
+    return a.raw() == b.raw() && a.file == b.file;
+  }
+};
+inline bool same(Full a, Loc b) { return a <= b && static_cast<Loc>(a) == b; }
+";
+    let test = "mason::Info<llvm::Loc>::isEqual(x, x) && same(llvm::Full(1), x) \
+                && llvm::Full(1) == llvm::Full(1)";
+    for on in holds_with_loc("equal", [full, IS_EQUAL, test], &[], &[], 4) {
+        assert!(on.patch().contains("+namespace mason"), "{}", on.patch());
+    }
+    let off = run_loc("equal", [full, IS_EQUAL, test], STAY_LOC, false, "c++17");
+    assert!(off.out.contains("invalid operands to binary expression"), "{}", off.out);
+}
+
+/// The same loss for each other use that cannot be qualified: an operator from
+/// a third namespace, the two calls of a range-`for`, a macro of the header,
+/// and a function that a using-declaration brings to the class.
+#[test]
+fn wp857_a_use_beside_the_class_that_cannot_be_qualified_holds_its_function() {
+    let equal = "namespace user { inline bool eq(llvm::Loc a, llvm::Loc b) { return a == b; } }\n";
+    holds_with_loc("third", ["", equal, "user::eq(x, x)"], &[], &[], 1);
+
+    let range = "inline const int *begin(const Loc &) { static int n[2] = {3, 4}; return n; }
+inline const int *end(const Loc &l) { return begin(l) + 2; }
+";
+    let sum = "namespace user {
+inline int sum(const llvm::Loc &l) { int s = 0; for (int i : l) s += i; return s; }
+}
+";
+    let held = [
+        ("llvm::begin(const llvm::Loc &)", "llvm::Loc"),
+        ("llvm::end(const llvm::Loc &)", "llvm::Loc"),
+    ];
+    holds_with_loc("range", [range, sum, "user::sum(x) == 7"], &held, &[], 1);
+
+    let twice = "inline int twice(const Loc &l) { return l.raw() * 2; }\n";
+    let call = "#define TWICE(l) twice(l)
+namespace user { inline int f(llvm::Loc l) { return TWICE(l); } }
+";
+    let held = [("llvm::twice(const llvm::Loc &)", "llvm::Loc")];
+    holds_with_loc("macro", [twice, call, "user::f(x) == 2"], &held, &[], 1);
+
+    let call = "namespace user { inline int f(llvm::Loc l) { return shown(l); } }\n";
+    let held = [("llvm::shown", "llvm::Loc")];
+    holds_with_loc("using", ["using dep::shown;\n", call, "user::f(x) == 9"], &held, &[], 1);
+}
+
+/// A call by name that only the class finds is not respelled, so its function
+/// stays. It makes no difference which file has the call.
+#[test]
+fn wp857_a_call_by_name_that_only_the_class_finds_holds_its_function() {
+    let twice = "inline int twice(const Loc &l) { return l.raw() * 2; }\n";
+    let call = "namespace user { inline int f(llvm::Loc l) { return twice(l); } }\n";
+    let held = [("llvm::twice(const llvm::Loc &)", "llvm::Loc")];
+    holds_with_loc("name-one", [twice, call, "user::f(x) == 2"], &held, &[], 1);
+    holds_with_loc("name-two", [twice, "", "twice(x) == 2"], &held, &[], 1);
+}
+
+/// `Keep` stays for the friend. Its calls by name are found by ordinary lookup
+/// too. They hold nothing: both functions move, and the calls are respelled.
+#[test]
+fn wp857_a_call_by_name_that_ordinary_lookup_finds_holds_nothing() {
+    let inside = "struct Free { int n = 3; };
+inline int pick(int x) { return x * 5; }
+inline int both(const Loc &a, const Free &b) { return a.raw() + b.n; }
+class Keep {
+public:
+  int go(const Loc &l) { return pick(l.raw()) + both(l, Free{}); }
+  friend int hash_value(const Loc &);
+};
+";
+    let program = [inside, "", "llvm::Keep().go(x) == 9"];
+    for on in holds_with_loc("ordinary-name", program, &[], &["llvm::Keep"], 4) {
+        assert!(on.patch().contains("mason::pick(l.raw())"), "{}", on.patch());
+    }
+}
+
+/// No class brings these operators: a member of `Keep`, which stays, finds
+/// them by ordinary lookup alone, and cannot name them.
+#[test]
+fn wp857_an_operator_that_only_the_inside_of_what_stays_finds_stays() {
+    let inside = "inline int operator+(const dep::P &p, int x) { return p.n + x; }
+inline int operator\"\"_five(unsigned long long x) { return int(x) * 5; }
+class Keep {
+public:
+  int go() { return (dep::P{1} + 1) + 2_five; }
+  friend int hash_value(const Loc &);
+};
+";
+    let held = [
+        ("llvm::operator+(const dep::P &, int)", "llvm::Keep"),
+        ("llvm::operator\"\"_five(unsigned long long)", "llvm::Keep"),
+    ];
+    let program = [inside, "", "llvm::Keep().go() == 12"];
+    holds_with_loc("ordinary", program, &held, &["llvm::Keep"], 1);
+}
+
+/// One of the two classes that bring the operator moves, and so does the
+/// operator: the use still finds it there.
+#[test]
+fn wp857_an_operator_that_a_moving_class_brings_too_moves() {
+    let inside = "struct Free { int n = 3; };
+inline int operator+(const Loc &a, const Free &b) { return a.raw() + b.n; }
+";
+    let use_it = "namespace user { inline int f(llvm::Loc l) { return l + llvm::Free{}; } }\n";
+    holds_with_loc("second", [inside, use_it, "user::f(x) == 4"], &[], &[], 3);
+}
+
+/// The program of the reproduction, where nothing stays: nothing is held.
+#[test]
+fn wp857_the_uses_hold_nothing_when_no_class_stays() {
+    for standard in SINCE_17 {
+        for on in [false, true] {
+            let program = ["", IS_EQUAL, "mason::Info<llvm::Loc>::isEqual(x, x)"];
+            let ran = run_loc("all-move", program, "", on, standard);
+            let end =
+                End { stop: "refusal_free", stayers: vec![], movers: 9, plans: 1, judgments: 1 };
+            assert_eq!(ran.end(), end, "{}", ran.out);
+        }
+    }
+}
+
+/// Without `!=`, `a != b` is the rewritten `!(a == b)` since C++20.
+#[test]
+fn wp857_a_rewritten_comparison_holds_the_operator_that_it_calls() {
+    let header = LOC
+        .replace("inline bool operator!=(const Loc &a, const Loc &b) { return !(a == b); }\n", "")
+        + "}
+namespace user { inline bool ne(llvm::Loc a, llvm::Loc b) { return a != b; } }
+";
+    let main = "#include \"loc.h\"
+int a();
+int main() {
+  return a() == 62 && user::ne(llvm::Loc(1), llvm::Loc(2)) && llvm::other(1) == 2 ? 0 : 1;
+}
+";
+    let files = [("dep/p.h", DEP), ("loc.h", &*header), ("a.cpp", LOC_A), ("m.cpp", main)];
+    for standard in STANDARDS {
+        let on = run("rewritten", &files, STAY_LOC, true, standard);
+        let end = on.end();
+        assert_eq!((end.stop, end.movers, end.plans), ("refusal_free", 1, 1), "{}", on.out);
+        assert!(on.reached().contains(&format!("1: {EQUAL} < llvm::Loc")), "{}", on.out);
+    }
+}
+
+/// A `static_assert` has no key, so the fold keeps it. The operator that it
+/// finds by ordinary lookup stays with it, and the rest moves.
+#[test]
+fn wp857_an_operator_that_an_assertion_finds_stays_with_it() {
+    let header = "#pragma once
+#include \"dep/p.h\"
+namespace llvm {
+constexpr int operator+(const dep::P &p, int x) { return p.n + x; }
+}
+namespace llvm { static_assert(dep::P{1} + 1 == 2, \"\"); }
+namespace llvm {
+inline int other(int x) { return x + 1; }
+}
+";
+    let main = "#include \"h.h\"\nint main() { return llvm::other(1) == 2 ? 0 : 1; }\n";
+    let files = [("dep/p.h", DEP), ("h.h", header), ("m.cpp", main)];
+    let plus = "llvm::operator+(const dep::P &, int)";
+    for standard in SINCE_17 {
+        let on = run("assert", &files, "", true, standard);
+        let stayers = vec![plus];
+        let end = End { stop: "refusal_free", stayers, movers: 1, plans: 1, judgments: 1 };
+        assert_eq!(on.end(), end, "{}", on.out);
+        assert_eq!(on.reached(), [format!("1: {plus} < (a unit without a key)")]);
+
+        let off = run("assert", &files, "", false, standard);
+        let stayers = vec![plus, OTHER];
+        let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+        assert_eq!(off.end(), end, "{}", off.out);
+    }
+}
