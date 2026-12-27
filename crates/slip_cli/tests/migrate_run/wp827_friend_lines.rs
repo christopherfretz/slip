@@ -2,7 +2,9 @@
 //! its own at namespace scope, ties the class and the friend to one side. With the
 //! trial switch `SLIP_TRIAL_FRIEND_LINES=1` it does not: the judge decides about an
 //! image that parts the two. Each program states its end with the switch off beside
-//! the one with the switch on. The values are checked in `same_value`: Clang and
+//! the one with the switch on. The switch has an effect only with `--judged-control`,
+//! which every run here has unless it says otherwise. The values are checked in
+//! `same_value`: Clang and
 //! GCC build and run the sources and the published image.
 use super::wp438_judge::run_switched;
 use super::wp463_ladders::{report, rows};
@@ -425,4 +427,60 @@ fn wp827_limit_a_qualified_name_does_not_find_a_class_that_a_friend_line_declare
         stale: &[],
     };
     assert_eq!(ends(&p, Some("1"), &on), "");
+}
+
+/// The names of the blobs in the store of a run, which are the digests of their bytes.
+fn blobs(root: &Path) -> std::collections::BTreeSet<OsString> {
+    fs::read_dir(root.join("store/blobs")).unwrap().map(|e| e.unwrap().file_name()).collect()
+}
+
+/// Runs the program in one directory with the switch off and on, with `options`. Each run
+/// ends with status 0 and a published image that keeps the value. Returns whether the two
+/// stores hold the same blobs, facts included, and the patches.
+fn off_and_on(p: &Program<'_>, options: &[&str]) -> (bool, [String; 2]) {
+    let root = test_root(&format!("wp827-{}", p.name));
+    let [off, on] = [None, Some("1")].map(|switch| {
+        if switch.is_some() {
+            fs::remove_dir_all(root.join("store")).unwrap();
+            fs::remove_dir_all(root.join("image")).unwrap();
+            fs::remove_file(root.join("final.patch")).unwrap();
+        }
+        let parse = (options, "c++20");
+        let (code, said, summary) =
+            run_switched(&root, "", p.main, p.policy, p.files, parse, |_| {}, switch);
+        assert_eq!(code, 0, "{} {options:?} {switch:?}: {said}", p.name);
+        same_value("c++20", &root, &summary, p.value);
+        (blobs(&root), fs::read_to_string(root.join("final.patch")).unwrap())
+    });
+    (off.0 == on.0, [off.1, on.1])
+}
+
+const ONLY_LINE: Program<'static> = Program {
+    name: "only-line",
+    main: "#include \"a.h\"\nint main() { legacy::A a; return a.get() + 6; }\n",
+    files: &[("a.h", A)],
+    policy: "",
+    value: 7,
+};
+
+/// No judge decides in an ordinary run, or with the site ladders alone, so the switch has
+/// no effect there: the facts and the patch are those without it.
+#[test]
+fn wp827_an_ordinary_run_takes_a_class_that_only_a_friend_line_declares() {
+    for (name, options) in [("ordinary", &[][..]), ("site-ladders", &["--site-ladders"])] {
+        let (same_store, [off, on]) = off_and_on(&Program { name, ..ONLY_LINE }, options);
+        assert!(off.contains("+namespace acme { class A { friend class W;"), "{name}: {off}");
+        assert_eq!(on, off, "{name}");
+        assert!(same_store, "{name}: the switch changed the store");
+    }
+}
+
+/// The same program with the judged control: the switch reaches the facts, and the patch is
+/// the same because nothing is held.
+#[test]
+fn wp827_a_judged_run_takes_a_class_that_only_a_friend_line_declares() {
+    let (same_store, [off, on]) = off_and_on(&ONLY_LINE, &["--judged-control"]);
+    assert!(off.contains("+namespace acme { class A { friend class W;"), "{off}");
+    assert_eq!(on, off);
+    assert!(!same_store, "the switch did not reach the workers");
 }

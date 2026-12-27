@@ -1095,8 +1095,10 @@ pub(super) fn written_elsewhere(
 }
 
 /// The trial switch of WP-827: `1` takes the soft friend lines out of the ties
-/// ([`FriendLines::HardOnly`]). Any other value, or none, changes nothing.
-const TRIAL_FRIEND_LINES_ENV: &str = "SLIP_TRIAL_FRIEND_LINES";
+/// ([`FriendLines::HardOnly`]). Any other value, or none, changes nothing. The judge has
+/// to decide about what the ties let apart, so `slip` hands the variable only to the
+/// workers of a run with `--judged-control`.
+pub const TRIAL_FRIEND_LINES_ENV: &str = "SLIP_TRIAL_FRIEND_LINES";
 
 /// Which friend lines tie the class and the friend to one side.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
