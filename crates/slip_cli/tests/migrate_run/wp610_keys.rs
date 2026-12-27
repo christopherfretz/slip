@@ -337,24 +337,48 @@ int other(); int main(){ return sub::use() * 10 + 1 + other() + legacy::pick(2);
     }
 }
 
-/// `loc` stays, and the first pass changes its key. The declaration names it
-/// by the original one, or the second pass is abandoned and `f` stays too.
+const LOC: &str = "namespace legacy { namespace { \
+template<class T> int loc(T*, Arg* a = nullptr){ return a ? a->v : 5; } } }\n";
+
+/// Three passes with [`LOC`], a call of it, and `more` beside it.
+fn with_local(name: &str, standard: &str, more: &str) -> (Value, String) {
+    let shared = format!("{TWICE}static int more(){{ int x = 0; return legacy::loc(&x); }}\n");
+    let program = Program { defs: format!("{F}{LOC}{more}"), shared, ..two() };
+    let (summary, patch) = run_passes(name, standard, &program, 57, &["3"]);
+    let states: Vec<_> =
+        rows(&summary, "passes").iter().map(|p| get_str(p, "state").unwrap()).collect();
+    assert_eq!(states, ["banked", "banked", "no_advance"], "{standard}");
+    assert!(patch.contains("+#define FUN ::acme::f\n"), "{patch}");
+    (summary, patch)
+}
+
+/// `loc` stays, for `acme` has a function that the new name would call. The
+/// first pass changes the key of `loc`. The declaration names it by the
+/// original one, or the second pass is abandoned and `f` stays too.
 #[test]
 fn wp610_a_local_stayer_whose_key_changed_does_not_end_the_passes() {
-    let loc = "namespace legacy { namespace { \
-template<class T> int loc(T*, Arg* a = nullptr){ return a ? a->v : 5; } } }\n";
-    let shared = format!("{TWICE}static int more(){{ int x = 0; return legacy::loc(&x); }}\n");
-    let program = Program { defs: format!("{F}{loc}"), shared, ..two() };
+    let namesake = "namespace acme { inline int loc(int*){ return 9; } }\n";
     for standard in STANDARDS {
-        let (summary, patch) = run_passes("local", standard, &program, 57, &["3"]);
-        let states: Vec<_> =
-            rows(&summary, "passes").iter().map(|p| get_str(p, "state").unwrap()).collect();
-        assert_eq!(states, ["banked", "banked", "no_advance"], "{standard}");
-        assert!(patch.contains("+#define FUN ::acme::f\n"), "{patch}");
+        let (summary, patch) = with_local("local", standard, namesake);
+        // The type of its parameter moved, which is in its key.
+        assert!(patch.contains("int loc(T*, ::acme::Arg* a = nullptr)"), "{patch}");
         let (movers, stayers) = sides(&summary);
         assert_eq!(movers.len(), 4, "{standard} {movers:?}");
         let names: Vec<_> = stayers.into_values().collect();
         assert_eq!(names, [("legacy::(anonymous namespace)::loc", "S6:pin")], "{standard}");
+    }
+}
+
+/// Without that function `loc` moves too. The call stands beside `sub::acme`,
+/// so its name begins with `::` (WP-858).
+#[test]
+fn wp858_a_local_function_moves_beside_a_namespace_of_the_new_name() {
+    for standard in STANDARDS {
+        let (summary, patch) = with_local("local-moves", standard, "");
+        assert!(patch.contains("return ::acme::loc(&x);"), "{patch}");
+        let (movers, stayers) = sides(&summary);
+        assert_eq!(stayers, BTreeMap::new(), "{standard}");
+        assert_eq!(movers.len(), 5, "{standard} {movers:?}");
     }
 }
 

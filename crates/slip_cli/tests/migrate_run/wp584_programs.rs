@@ -845,12 +845,11 @@ int g() { return legacy::keep(); }")],
         policy: "stay legacy::keep",
         first: Row("split"),
         then: Then {
-            stop: "base_verified",
+            // `keep` calls the function of `b.cpp` that moved: `acme::f()` (WP-858).
+            stop: "refusal_free",
             stays: &[
                 "split: legacy::(anonymous namespace)::f()",
                 "diagnostic: legacy::go()",
-                "diagnostic: use of undeclared identifier 'f': \
-                 all of b.cpp: legacy::(anonymous namespace)::f()",
             ],
             value: 0,
         },
