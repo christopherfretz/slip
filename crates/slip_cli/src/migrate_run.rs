@@ -80,6 +80,7 @@ pub(crate) mod pending;
 pub(crate) mod placement;
 pub mod protocol;
 mod publication;
+mod reach;
 
 pub(crate) fn pre_lane(pass: u64) -> u64 {
     judge::FIRST_JUDGE_ROUND + pass - 1
@@ -603,6 +604,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // WP-404: per pin, the classes of the sites that pinned it in the round it joined
     // (`PinsByClass::key_classes`), for the stayer census.
     let mut pinned_by: BTreeMap<Digest, BTreeSet<String>> = BTreeMap::new();
+    let mut unwritten_names = BTreeMap::new();
     // WP-726: the movers that stay with such a unit, and what each is tied to.
     let mut follows: BTreeMap<Digest, Option<Digest>> = BTreeMap::new();
     let mut frozen = BTreeMap::new();
@@ -784,6 +786,42 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         };
 
+        // WP-819, a trial: the functions found only through what the first fold
+        // keeps stay in the first plan. Each further fold closes their ties.
+        if round == 1 && a.judged_control && reach::enabled() {
+            let (mut reached, mut folds) = (BTreeMap::new(), 1);
+            let mut next: Option<(FoldOptions, FoldOutput)> = None;
+            let refused = loop {
+                let last = next.as_ref().map_or(&fold_out, |(_, folded)| folded);
+                let table = last.physical.as_ref().expect("ladder fold");
+                let held = table
+                    .reach_group(&|key| last.stay_set.contains(key) || reached.contains_key(key));
+                if held.is_empty() {
+                    break None;
+                }
+                reached.extend(held);
+                let keys = reached.keys().copied().collect();
+                let mut opts = options(&keys, true, &judge_driver);
+                match fold(survey_shards, &blob_store, &file_source, &mut opts) {
+                    Ok(folded) => next = Some((opts, folded)),
+                    Err(e) => break Some(e.to_string()),
+                }
+                folds += 1;
+            };
+            let rows = reach::rows(&reached, fold_out.physical.as_ref().expect("ladder fold"));
+            if refused.is_none()
+                && let Some(next) = next
+            {
+                (fold_opts, fold_out) = next;
+                for &key in reached.keys() {
+                    pinned_by.entry(key).or_default().insert(reach::REASON.into());
+                }
+                pins.adopted.extend(reached.into_keys());
+            }
+            // Also if nothing is held: the report then says that the trial ran.
+            sweep_trace.stay_at_plan(rows, folds, refused);
+        }
+
         // Publish basis parts and basis root.
         for (id, bytes) in &fold_out.parts_bytes {
             if !store.blob_path(id).is_file() {
@@ -880,8 +918,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             .then(ResidueProposals::default);
         let mut sweep =
             a.site_ladders.then(|| sweep::Sweep::new(std::mem::take(&mut ladder_survey)));
+        if let Some(pass) = &mut sweep {
+            pass.turn_aliases(&fold_out)?;
+        }
         let mut judge_offers = (a.judge_rounds > 0).then(judge_sites::Offers::default);
         let mut chains = census.then(requal_chains::Census::default);
+        let mut unwritten = census::Unwritten::default();
 
         for (obs, track) in selected.iter().zip(tracks.iter_mut()) {
             track.proposed_edits_last_round = false;
@@ -938,6 +980,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     }
                 }
                 tally.add(&sites);
+                unwritten.observe(&sites, shard.edits.as_ref());
                 // A bringer holder keeps no name past a bringer; the filter
                 // only makes the set's growth plain.
                 let keeps: BTreeSet<Digest> =
@@ -1030,6 +1073,30 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         }
         let _ = fs::remove_dir_all(&sites_dir);
+
+        // A unit that nothing in the plan writes stays, and the rest is planned
+        // again. They are movers, so this ends.
+        let bodies =
+            fold_out.physical.as_ref().filter(|_| sweep.is_some()).map(|table| {
+                sweep::Sweep::body_subjects(table, |key| fold_out.stay_set.contains(key))
+            });
+        let unwritten = unwritten.movers(&fold_out.mover_units, &bodies.unwrap_or_default());
+        if !unwritten.is_empty() {
+            for (key, at) in unwritten {
+                if !pins.adopted.insert(key) {
+                    return Err(Failure::Input(format!(
+                        "migrate run: internal error: the staying unit {key} moves"
+                    )));
+                }
+                pinned_by.entry(key).or_default().insert("unwritten_name".into());
+                unwritten_names.insert(key, at);
+            }
+            if let Some(pass) = sweep {
+                ladder_survey = pass.into_survey();
+            }
+            sweep_replans += 1;
+            continue;
+        }
 
         let failed: BTreeSet<_> = tracks
             .iter()
@@ -2347,6 +2414,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         a.site_ladders,
     );
     let alias_count = published_alias_count(overlay_id, &aliases);
+    let unwritten = census::unwritten_names(final_fold.as_ref(), &unwritten_names);
     if let Some(summary_path) = &a.summary {
         let coordinator_peak = self_hwm();
         let coordinator_metrics = PhaseMetrics {
@@ -2380,6 +2448,17 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             final_edit_set.as_ref().map_or(&[], |(_, set)| set.residue.as_slice()),
             &closure,
         );
+        if !unwritten.is_empty()
+            && let Value::Object(fields) = &mut doc
+        {
+            let rows = unwritten.iter().map(|(name, (path, lo, hi))| {
+                json_obj(vec![
+                    ("name", Value::Str((*name).into())),
+                    ("site", blame::location(&sweep::site(path, *lo, *hi))),
+                ])
+            });
+            fields.push(("unwritten_names".into(), Value::Array(rows.collect())));
+        }
         if a.site_ladders
             && let Value::Object(fields) = &mut doc
         {
@@ -2446,6 +2525,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     for ladders in rounds.iter().filter_map(|r| r.ladder_report.as_ref()) {
         sweep::unwritten::text(out, ladders);
         sweep::control::text(out, ladders, changed_files.is_empty());
+    }
+    for (name, (path, lo, hi)) in unwritten {
+        let path = String::from_utf8_lossy(path);
+        let _ = writeln!(out, "stays {name}: unwritten_name at {path}+{lo}..{hi}");
     }
     if a.site_ladders
         && unpublished.is_none()

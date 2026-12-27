@@ -1,7 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): a qualifier after `.` or `->` whose first component is
 //! declared in a block. Kiln gives the function as the scope of such a route, not a
 //! namespace. Slip reads the declaration found and the steps to it, never the scope.
-use super::wp630_kiln_pin::{ENGINE, LADDERS, rejected};
+use super::wp630_kiln_pin::{ENGINE, LADDERS};
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::*;
 
@@ -130,13 +130,10 @@ fn wp630_blocks_of_one_function_keep_their_own_names() {
     }
 }
 
-/// Without a part of `legacy` that stays, the alias has no target any more. The
-/// engine rejects that image and keeps the whole file. That is the limit of WP-576
-/// (`wp584_limit_an_alias_of_the_moving_namespace_rejects_the_run`), without a template
-/// too, and the same at Kiln `93c1f65b6`.
+/// Without a part of `legacy` that stays, the alias has the new namespace as its target
+/// (`alias_targets.rs`), without a template too.
 #[test]
-fn wp630_limit_a_block_scope_alias_of_the_moving_namespace_keeps_the_file() {
-    let gcc = both_gcc();
+fn wp630_a_block_scope_alias_of_a_whole_moving_namespace_moves_with_it() {
     let namespaces = format!("namespace legacy {{\n{TYPES}}}\n");
     let body = "namespace Z = legacy;\nreturn @Z::B::m();";
     let plain = format!(
@@ -145,13 +142,6 @@ fn wp630_limit_a_block_scope_alias_of_the_moving_namespace_keeps_the_file() {
     );
     let templates = programs(&namespaces, "legacy::B", body);
     for (carrier, source) in templates.into_iter().chain([("plain", plain)]) {
-        for standard in ["c++20", "c++23"] {
-            let tag = format!("block-limit-{carrier}-{standard}");
-            let (patch, _, summary, values) =
-                migrated_with(&gcc, &tag, standard, ENGINE, &source, "");
-            let row = ("diagnostic", "expected namespace name");
-            assert_eq!(rejected(&tag, &summary, &patch), [row], "{tag}");
-            assert_eq!(values[0], vec![4; gcc.len() + 1], "{tag}");
-        }
+        moves(&format!("whole-{carrier}"), BOTH, &source, "", 4, "namespace Z = ::acme;");
     }
 }

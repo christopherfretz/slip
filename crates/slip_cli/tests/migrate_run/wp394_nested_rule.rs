@@ -344,8 +344,8 @@ fn wp394_nested_rule_shapes_move_and_verify() {
 /// both opening forms, and one level down), a destination that already exists
 /// in the parent, and owned code beside a read-only header that declares into
 /// `outer::legacy`. (An alias to the split namespace is kept for the stayer's
-/// uses and verify rejects it, `changed`, as under the root rule: pinned by
-/// `rq_n2_verify_rejects_correct_split_inline_images` in `slip_refactor`.)
+/// uses and verify lists it, `changed`, as under the root rule: pinned by
+/// `rq_n2_verify_accepts_correct_split_inline_images` in `slip_refactor`.)
 const STAYERS: (&str, &str) = (
     "#include \"dep/keep.h\"\n\
      namespace outer {\nnamespace legacy {\ninline int f16() { return 1; }\ninline int k16() { return 2; }\ninline int g16() { return 3; }\n}\n}\n\

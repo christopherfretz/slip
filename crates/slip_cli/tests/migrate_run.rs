@@ -88,6 +88,8 @@ fn run_slip_switched(
     if let Some(v) = friend_lines {
         cmd.env("SLIP_TRIAL_FRIEND_LINES", v);
     }
+    // So is the trial of WP-819 (`migrate_run/reach_holds.rs`).
+    cmd.env_remove("SLIP_TRIAL_REACH_HOLDS");
     if let Some(v) = harness {
         cmd.env("SLIP_HARNESS", v);
     }
@@ -488,7 +490,9 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     .unwrap();
 
     // 5. The old WP-328 rejection now compiles with WP-329's certified
-    //    unrooted declarator. Verify still detects the changed alias target.
+    //    unrooted declarator. Verify still detects the directive whose target is
+    //    an alias of the split namespace. The alias alone was the rejected change
+    //    here until it was accepted (`alias_targets.rs`), so the directive was added.
     let lookup = src.join("lookup.h");
     let visibility = dep.join("visibility.h");
     let policy = root.join("policy");
@@ -504,6 +508,7 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
          Box<int> f();\n\
          }\n\
          namespace route = vfs;\n\
+         namespace app { using namespace route; }\n\
          }\n",
     )
     .unwrap();
@@ -3257,6 +3262,8 @@ mod unwritten_roots;
 #[path = "migrate_run/block_scope_names.rs"]
 mod block_scope_names;
 
+#[path = "migrate_run/reach_holds.rs"]
+mod reach_holds;
 #[path = "migrate_run/refused_opening_reports.rs"]
 mod refused_opening_reports;
 #[path = "migrate_run/refused_openings.rs"]
@@ -3455,6 +3462,10 @@ mod wp630_kiln_pin;
 mod wp630_known_base;
 #[path = "migrate_run/wp630_type_first.rs"]
 mod wp630_type_first;
+#[path = "migrate_run/wp652_placed_class.rs"]
+mod wp652_placed_class;
+#[path = "migrate_run/wp652_signature.rs"]
+mod wp652_signature;
 #[path = "migrate_run/wp734_block_class.rs"]
 mod wp734_block_class;
 
@@ -3511,6 +3522,10 @@ mod derived_rows;
 #[path = "migrate_run/wp609_gate.rs"]
 mod wp609_gate;
 
+#[path = "migrate_run/alias_holds.rs"]
+mod alias_holds;
+#[path = "migrate_run/alias_targets.rs"]
+mod alias_targets;
 #[path = "migrate_run/defaulted_comparison.rs"]
 mod defaulted_comparison;
 #[path = "migrate_run/wp623_unedited.rs"]
@@ -3755,6 +3770,8 @@ mod failed_lookup;
 #[path = "common/failed_lookup.rs"]
 mod failed_lookup_programs;
 
+#[path = "migrate_run/reexported_destination_name.rs"]
+mod reexported_destination_name;
 #[path = "migrate_run/wp791_friend_outside.rs"]
 mod wp791_friend_outside;
 

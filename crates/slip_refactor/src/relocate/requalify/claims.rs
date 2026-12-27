@@ -63,12 +63,14 @@
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::ids::DeclId;
+use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use slip_kiln::kiln::definition_lookup::NamespaceRename;
 use slip_kiln::kiln::pp::{NoWritten, Place, SpelledIn};
@@ -93,12 +95,14 @@ use super::rows::{self, BodyKey, Cause, Classifier, Proposal, Row, RowClass, Row
 use super::spell::{self, Ask, PostReason};
 use super::world::{Side, World};
 use super::{MAX_NS_DEPTH, Movers, movers, retained, udir};
-use crate::relocate::blocks::{MigrateClaimBuilder, invocation_macro_site, invocation_range};
+use crate::relocate::blocks::{
+    MigrateClaimBuilder, invocation_macro_site, invocation_range, tied_movers,
+};
 use crate::relocate::chains::{self, Link, Outcome, Step};
 use crate::relocate::fates::{self, Account, Block};
 use crate::relocate::harness::{LOOKUP_BLOCKER_NOTE, STRINGIZED_SPLIT_NOTE, lookup_blocker_id};
 use crate::relocate::holder;
-use crate::relocate::{FileCache, NsCache, namespace_scope_unit};
+use crate::relocate::{FileCache, FriendTies, NsCache, namespace_scope_unit, unit_key};
 
 /// Where a claim is: its file range, tier bits and outermost invocation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,6 +188,9 @@ struct Pins {
     /// movers, every one of which keeps the pair (U1 pairs a directive whose
     /// nominee has a movers' part), not only those U1 sampled.
     paired_units: Vec<DeclId>,
+    /// The specializations that move by a `replace` alone ([`respelled_specializations`]):
+    /// its subjects beside the pins. A refusal does not read them.
+    respelled: Vec<(Digest, String)>,
 }
 
 impl Pins {
@@ -197,6 +204,7 @@ impl Pins {
         self.holders.extend(other.holders);
         self.paired_fallback.extend(other.paired_fallback);
         self.paired_units.extend(other.paired_units);
+        self.respelled.extend(other.respelled);
     }
 }
 
@@ -1755,6 +1763,18 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     let mut movers_by_name: Option<HashMap<Symbol, Vec<DeclId>>> = None;
     a_applied(unit, &sites, &mut file_cache, &classifier, keys, &rows, &mut claims, main);
 
+    let caches = (&mut file_cache, &mut ns_cache);
+    let ties = Arc::clone(&builder.ties);
+    let respelled =
+        respelled_specializations(unit, (rule, &ties), &rows, &mut world, keys, basis, caches)?;
+    for moving in respelled.values() {
+        if let Some(&(of, _)) = moving.first() {
+            let written = builder.specializations.entry(of).or_default();
+            written.extend(moving.iter().map(|(key, _)| *key));
+        }
+    }
+    let directives = attach_respelled(ast, &classifier, respelled, &mut claims);
+
     // WP-249 FR1 (review N, mutant `nospellcheck`): the "every `replace` sits at
     // an edited row's site" check is gone. It recomputed the guard of the D/N
     // arm above from the same rows (a `replace` is only ever made there, from a
@@ -1894,7 +1914,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 }
                 // §11.8 (WP-295 D-A): a `replace` names the movers its refusal would
                 // pin, so a `contested` site pins them (§8.3, WD4).
-                let keys_pinned = resolve_pins(
+                let mut subjects: BTreeMap<Digest, String> = resolve_pins(
                     unit,
                     &mut world,
                     keys,
@@ -1903,11 +1923,14 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     &pins,
                     &mut movers_by_name,
                 )?
-                .keys;
-                for (k, disp) in &keys_pinned {
+                .keys
+                .into_iter()
+                .collect();
+                subjects.extend(pins.respelled);
+                for (k, disp) in &subjects {
                     builder.ensure_subject(*k, disp.clone());
                 }
-                let subjects: Vec<Digest> = keys_pinned.into_iter().map(|(k, _)| k).collect();
+                let subjects: Vec<Digest> = subjects.into_keys().collect();
                 builder.push_replace(file, lo, hi, pieces, subjects, tier, macro_site, files)?;
                 finish(builder, &mut counters);
                 *counters.entry(format!("m4.rq.edits.rung{rung}")).or_default() += 1;
@@ -2030,7 +2053,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         }
     }
     let image = (&after_image, &withheld, &demoted, &dir_sites);
-    write_directive_edits(image, (&rooted_via, &fallen_unseen), builder, files, &mut counters)?;
+    let more = (&rooted_via, &fallen_unseen);
+    write_directive_edits(image, more, &directives, builder, files, &mut counters)?;
     udir::refuse_unwritten_moved_targets(
         unit,
         rule,
@@ -2063,6 +2087,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     Ok(())
 }
 
+/// The specializations that the edit of a directive moves, by directive.
+type Respelled = HashMap<DeclId, Vec<(Digest, String)>>;
+
+/// `subjects` of a directive's edit and the specializations it moves.
+fn with_respelled(
+    subjects: &[(Digest, String)],
+    respelled: Option<&Vec<(Digest, String)>>,
+) -> BTreeMap<Digest, String> {
+    subjects.iter().chain(respelled.into_iter().flatten()).cloned().collect()
+}
+
 /// U1's directive edits (WP-305, [`udir`]), in declaration order: a `retarget` is a
 /// `replace` of the target's root components; a `pair` is an insertion after the
 /// directive's `;`, bound to it, rank 2 (design 09 §7). A `retarget` whose range the
@@ -2078,7 +2113,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
 /// namespace was found through (`rooted_via`): this observer keeps that pair only
 /// because it writes the target so. A pair withheld for the fallback set whose
 /// nominee has no stayers' opening in this unit's image (`fallen_unseen`) is
-/// refused ([`write_kept_pairs`]).
+/// refused ([`write_kept_pairs`]). `respelled`: the specializations that move by a
+/// directive's edit alone, subjects of it too.
 fn write_directive_edits(
     (after_image, withheld, demoted, sites): (
         &udir::AfterImage,
@@ -2087,6 +2123,7 @@ fn write_directive_edits(
         &udir::DirectiveSites,
     ),
     (rooted_via, fallen_unseen): (&HashSet<DeclId>, &HashMap<DeclId, Vec<Vec<u8>>>),
+    respelled: &Respelled,
     builder: &mut MigrateClaimBuilder,
     files: &dyn Fn(FileId) -> Option<FileRef>,
     counters: &mut BTreeMap<String, u64>,
@@ -2102,8 +2139,9 @@ fn write_directive_edits(
                          of the plan (fail closed)"
                     ));
                 }
-                let subjects = pair.as_ref().map_or(&[][..], |p| p.subjects.as_slice());
-                for (key, name) in subjects {
+                let paired = pair.as_ref().map_or(&[][..], |p| p.subjects.as_slice());
+                let subjects = with_respelled(paired, respelled.get(d));
+                for (key, name) in &subjects {
                     builder.ensure_subject(*key, name.clone());
                 }
                 builder.push_replace(
@@ -2111,7 +2149,7 @@ fn write_directive_edits(
                     *lo,
                     *hi,
                     pieces.clone(),
-                    subjects.iter().map(|(key, _)| *key).collect(),
+                    subjects.into_keys().collect(),
                     tiers::T0,
                     None,
                     files,
@@ -2154,7 +2192,8 @@ fn write_directive_edits(
             }
             udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects, old_site, .. } => {
                 keep_old_leg(builder, files, *old_site)?;
-                for (k, name) in subjects {
+                let subjects = with_respelled(subjects, respelled.get(d));
+                for (k, name) in &subjects {
                     builder.ensure_subject(*k, name.clone());
                 }
                 let (side, rank) = udir::PAIR_ORDER;
@@ -2172,7 +2211,7 @@ fn write_directive_edits(
                     stance: InsertStance::Insert,
                     token: Some(TokenRange { lo: *semi_lo, hi: *at }),
                     pieces: pieces.clone(),
-                    subjects: subjects.iter().map(|(k, _)| *k).collect(),
+                    subjects: subjects.into_keys().collect(),
                     reason: Reason::None,
                     tiers: tiers::T0,
                     macro_site: None,
@@ -2477,6 +2516,7 @@ fn merge(prev: &mut Claim, c: Claim) -> Result<(), String> {
             }
             pa.units.extend(pb.units);
             pa.names.extend(pb.names);
+            pa.respelled.extend(pb.respelled);
         }
         (_, s) => {
             if rank(&s) > rank(&prev.stance) {
@@ -2605,6 +2645,9 @@ fn anchor_name(ast: &Ast, anchor: WrittenRefId) -> Option<Symbol> {
 /// Only units are pins (WP-300): a namespace on a route is no unit of the members
 /// fact, so it is left out (`non_units`), never pinned.
 fn route_pins(classifier: &Classifier<'_, '_>, ast: &Ast, keys: &Keys<'_>, row: &Row) -> Pins {
+    if let Some(subjects) = classifier.alias_subjects(row.id) {
+        return Pins { paired_fallback: subjects.to_vec(), ..Pins::default() };
+    }
     let mut units: Vec<DeclId> =
         row.route_decls.iter().map(|&d| namespace_scope_unit(ast, keys, d)).collect();
     if let Some(u) = classifier.writer_unit_of(keys, row.id) {
@@ -2874,6 +2917,9 @@ fn kept_rooted_pins(
 /// a function or variable declares nothing, so its names are the namespace's), a
 /// found declaration when the name is a namespace's (`legacy` in `legacy::f`).
 /// [`movers`] never makes either a pin.
+///
+/// The target of an alias at the movers' view names no unit: its pins are the units
+/// that hold the alias there (U3), so refuting the target turns the alias back.
 fn holder_and_found(
     classifier: &Classifier<'_, '_>,
     ast: &Ast,
@@ -2881,6 +2927,9 @@ fn holder_and_found(
     id: WrittenRefId,
     rooted: bool,
 ) -> Pins {
+    if let Some(subjects) = classifier.alias_subjects(id) {
+        return Pins { paired_fallback: subjects.to_vec(), ..Pins::default() };
+    }
     let r = ast.written_refs.get(id);
     let mut units: Vec<DeclId> = classifier
         .found(id, r)
@@ -3222,6 +3271,89 @@ fn landing_at(unit: &Unit<'_>, lo_loc: Loc, row: &Row, site: Site) -> At {
         Some(key) => body_at(unit, site, key),
         None => argument_at(unit, lo_loc, site),
     }
+}
+
+/// The moving explicit and partial specializations that a written name declares, by the
+/// name's terminal: the key of each, and after it those of the movers that its text
+/// writes ([`tied_movers`]), such as a friend. Such a unit has no opening, and its name
+/// names the template: only what respells the name moves it and them.
+fn respelled_specializations<L: BasisPartLoader>(
+    unit: &Unit<'_>,
+    (rule, ties): (&MigrateRule, &FriendTies),
+    rows: &[Row],
+    world: &mut World<'_>,
+    keys: &mut Keys<'_>,
+    basis: &mut BasisLookup<'_, L>,
+    (file_cache, ns_cache): (&mut FileCache<'_>, &mut NsCache<'_>),
+) -> Result<BTreeMap<WrittenRefId, Vec<(Digest, String)>>, String> {
+    let ast = unit.ast();
+    let mut out = BTreeMap::new();
+    for row in rows {
+        let name = row.terminal;
+        let Some(d) = ast.written_refs.declared(name).filter(|_| !out.contains_key(&name)) else {
+            continue;
+        };
+        let explicit = SpecKind::ExplicitSpecialization;
+        let whole = ast.spec_info(d).filter(|(_, i)| i.kind == explicit).map(|(_, i)| i.template);
+        let partial = || ast.partial_spec_info(d).map(|(_, i)| i.template);
+        let Some(of) = whole.or_else(partial) else { continue };
+        // The text of `d` is outside the root: it is where its template is.
+        if world.side(of) != Side::M {
+            continue;
+        }
+        let u = namespace_scope_unit(ast, keys, d);
+        let Some(key) = unit_key(ast, unit.sm(), keys, file_cache, u) else { continue };
+        // For safety: the fold's S7 keeps a specialization on the side of its template,
+        // which moves here.
+        if !basis.is_stay(&key)? {
+            let mut moving = vec![(key, slip_digest::display_name(ast, u))];
+            let mut seen = BTreeSet::from([key]);
+            moving.extend(tied_movers(ast, keys, ns_cache, rule, ties, basis, key, &mut seen)?);
+            out.insert(name, moving);
+        }
+    }
+    Ok(out)
+}
+
+/// Give each of `respelled` to the `replace` of its own name, else to those of the
+/// targets of the aliases that the name goes through. Returns those of names that go
+/// through a using-directive, by directive. One that no edit gets is written by none.
+fn attach_respelled(
+    ast: &Ast,
+    classifier: &Classifier<'_, '_>,
+    respelled: BTreeMap<WrittenRefId, Vec<(Digest, String)>>,
+    claims: &mut [Claim],
+) -> Respelled {
+    let mut through = Respelled::new();
+    for (name, moving) in respelled {
+        let chain = components(ast, name).unwrap_or_default();
+        let mut own = false;
+        for claim in claims.iter_mut().filter(|c| chain.contains(&c.anchor)) {
+            if let Stance::Replace { pins, .. } = &mut claim.stance {
+                pins.respelled.extend(moving.iter().cloned());
+                own = true;
+            }
+        }
+        if !own {
+            for d in classifier.led_through(name) {
+                through.entry(d).or_default().extend(moving.iter().cloned());
+            }
+        }
+    }
+    if through.is_empty() {
+        return through;
+    }
+    for claim in claims {
+        if let Stance::Replace { pins, .. } = &mut claim.stance
+            // The rewritten target of a directive names what stays (`rooted_view`). What
+            // moves is found through the insertion beside it ([`with_respelled`]).
+            && let Some(d) = holder::namespace_alias_of(ast, claim.anchor)
+            && let Some(moving) = through.get(&d)
+        {
+            pins.respelled.extend(moving.iter().cloned());
+        }
+    }
+    through
 }
 
 /// The components of the written name `anchor` heads, anchor first, back to
@@ -4284,6 +4416,7 @@ using namespace legacy::fs;
             holders: vec![DeclId::new(5)],
             paired_fallback: vec![key("c")],
             paired_units: vec![DeclId::new(7)],
+            respelled: vec![key("e")],
         };
         pins.union(Pins {
             units: vec![DeclId::new(2)],
@@ -4293,6 +4426,7 @@ using namespace legacy::fs;
             holders: vec![DeclId::new(6)],
             paired_fallback: vec![key("d")],
             paired_units: vec![DeclId::new(8)],
+            respelled: vec![key("f")],
         });
         assert_eq!(pins.units, [DeclId::new(1), DeclId::new(2)]);
         assert_eq!(pins.names, [a, b]);
@@ -4301,6 +4435,7 @@ using namespace legacy::fs;
         assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
         assert_eq!(pins.paired_fallback, [key("c"), key("d")]);
         assert_eq!(pins.paired_units, [DeclId::new(7), DeclId::new(8)]);
+        assert_eq!(pins.respelled, [key("e"), key("f")]);
     }
 
     fn pin_key(s: &str) -> (Digest, String) {
@@ -4319,6 +4454,7 @@ using namespace legacy::fs;
                 holders: vec![DeclId::new(non_unit + 2)],
                 paired_fallback: vec![pin_key(&format!("{mover}f"))],
                 paired_units: vec![DeclId::new(non_unit + 4)],
+                respelled: vec![pin_key(&format!("{mover}r"))],
             },
         }
     }
@@ -4347,6 +4483,7 @@ using namespace legacy::fs;
         assert_eq!(pins.holders, [DeclId::new(5), DeclId::new(6)]);
         assert_eq!(pins.paired_fallback, [pin_key("af"), pin_key("bf")]);
         assert_eq!(pins.paired_units, [DeclId::new(7), DeclId::new(8)]);
+        assert_eq!(pins.respelled, [pin_key("ar"), pin_key("br")]);
     }
 
     /// Two refusals of one site merge to the union of their pins, every field:

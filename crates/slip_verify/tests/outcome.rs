@@ -889,6 +889,47 @@ fn wp492_clear_pair_preserves_preconditions_and_each_other_finding() {
     assert_eq!(run(&c), Err(Refused::Inconsistent { key: d(9) }));
 }
 
+/// A cleared alias covers the one `changed` finding of its key, and no other finding.
+#[test]
+fn a_cleared_alias_covers_its_own_change_only() {
+    use slip_model::verdict::{ClearedNomination, DirectiveSite};
+    let cleared = |removed, added| ClearedNomination {
+        removed: d(removed),
+        added: d(added),
+        sites: vec![DirectiveSite { file: b"a.h".to_vec(), line: 1, column: 1 }],
+    };
+    let run = |c: &Case, cleared: &[ClearedNomination]| {
+        let pre = Image { keys: &c.pre, groups: &[&c.pre_group], counters: &c.pre_counters };
+        let post = Image { keys: &c.post, groups: &[&c.post_group], counters: &c.post_counters };
+        outcome::by_outcome_with_nominations(&c.findings, &pre, &post, 0, &[], cleared)
+    };
+    let of = |findings: &[(FindingKind, u8)]| {
+        let mut c = Case::good();
+        c.findings.extend(findings.iter().map(|&(kind, key)| finding(kind, key)));
+        c
+    };
+    let (alias, pair) = (cleared(8, 8), cleared(9, 10));
+    let sides = [(FindingKind::Removed, 9), (FindingKind::Added, 10)];
+    let all = [(FindingKind::Changed, 8), sides[0], sides[1]];
+    let b = run(&of(&all), &[alias.clone(), pair.clone()]).unwrap();
+    let rows: Vec<_> = b.waived.iter().filter(|w| w.cause == "nomination/clear").collect();
+    let rows: Vec<_> = rows.iter().map(|w| (w.kind.as_str(), w.keys)).collect();
+    assert_eq!(rows, [("namespace_alias", 1), ("using_directive", 2)]);
+
+    let alias = std::slice::from_ref(&alias);
+    assert_eq!(run(&of(&all[..1]), alias).unwrap().nominations, alias);
+    // Another change beside it, and the alias's key with another finding.
+    let two = [(FindingKind::Changed, 8), (FindingKind::Changed, 11)];
+    assert_eq!(run(&of(&two), alias), Err(Refused::Finding(FindingKind::Changed)));
+    let removed = [(FindingKind::Removed, 8)];
+    assert_eq!(run(&of(&removed), alias), Err(Refused::Finding(FindingKind::Removed)));
+    // An alias that nothing reports.
+    assert_eq!(run(&of(&[]), alias), Err(Refused::Inconsistent { key: d(8) }));
+    // The same key cleared twice.
+    let twice = [alias[0].clone(), alias[0].clone()];
+    assert_eq!(run(&of(&all[..1]), &twice), Err(Refused::Inconsistent { key: d(8) }));
+}
+
 fn pending_default() -> Case {
     let mut c = Case::good();
     let mut k = facts(1, &["unaccounted ParamData/flags-default-arg-pending"], "f<int>");

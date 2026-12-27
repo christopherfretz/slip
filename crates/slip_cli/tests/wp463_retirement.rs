@@ -367,10 +367,14 @@ fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
         return;
     }
     let stopped = matches!(mode, "wrong_map" | "changed_post");
-    assert_eq!(
-        result.get("stop_reason").unwrap().as_str(),
-        Some(if stopped { "pass_abandoned" } else { "refusal_free" })
-    );
+    // WP-793. With the wrong map no definition set of m.cpp can be read again.
+    // The image is judged without its answers, and rejected. Nothing moves.
+    let end = match mode {
+        "wrong_map" => "verify_rejected",
+        "changed_post" => "pass_abandoned",
+        _ => "refusal_free",
+    };
+    assert_eq!(result.get("stop_reason").unwrap().as_str(), Some(end));
     assert_eq!(patch.is_empty(), stopped);
     if stopped {
         let census = result.get("stayer_census").unwrap();
@@ -383,7 +387,7 @@ fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
         assert_eq!(events.len(), 1);
         assert!(events[0].get("base_only").is_none());
         // The unattributed diagnostic gets a fresh terminal comparison
-        // before withdrawal. Only a matching map permits the next check.
+        // before withdrawal. Only a matching map answers in the next check.
         assert!(rows(ladders, "pins").is_empty());
         assert_eq!(events[0].get("verify_round").unwrap().as_u64(), Some(START + 1));
         // Both namespace openings and the now-proposed qualified call.
@@ -400,10 +404,14 @@ fn assert_outcome(mode: &str, definition: &str, result: &Value, patch: &str) {
             .iter()
             .map(|b| b.get("verify_round").unwrap().as_u64().unwrap())
             .collect();
-        assert_eq!(
-            rounds,
-            if stopped { vec![START, START + 1] } else { vec![START, START + 1, START + 2] }
-        );
+        assert_eq!(rounds, [START, START + 1, START + 2]);
+        let last = rows(ladders, "blame")[2].get("run_wide").unwrap();
+        if stopped {
+            let [reason] = rows(last, "reasons") else { panic!("{last:?}") };
+            assert_eq!(reason.as_str(), Some("site_unobserved"));
+        } else {
+            assert_eq!(last, &Value::Null);
+        }
         if !stopped {
             assert!(patch.contains("+namespace acme { int spare"));
             assert_eq!(ladders.get("placement_missing"), Some(&Value::Bool(false)));

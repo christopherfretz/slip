@@ -498,9 +498,11 @@ fn wp474_nine_guard_readers_and_the_insertion_writer_stay() {
 }
 
 /// The using-declaration can be unkeyed, so also exercise the gate limit
-/// with a rejection that definitely names a live writer. The alias is a
-/// trial pin. Its target still splits after the pin, so the gate releases
-/// the trial when it has to withhold the reader anyway.
+/// with a rejection that definitely names a live writer. The directive through
+/// the alias is a trial pin. Its target still splits after the pin, so the
+/// gate releases the trial when it has to withhold the reader anyway. The
+/// alias alone was the rejected change here until it was accepted
+/// (`alias_targets.rs`), so the directive was added.
 #[test]
 fn wp474_keyed_alias_obeys_the_gate_pin_limit() {
     for limit in ["0", "1"] {
@@ -515,7 +517,8 @@ fn wp474_keyed_alias_obeys_the_gate_pin_limit() {
                 (
                     "lookup.h",
                     "#pragma once\nnamespace legacy {\nint stays();\nnamespace vfs {\n\
-                    int moving();\nint f();\n}\nnamespace route = vfs;\n}\n",
+                    int moving();\nint f();\n}\nnamespace route = vfs;\n\
+                    namespace app { using namespace route; }\n}\n",
                 ),
                 ("dep/visibility.h", "using namespace legacy;\n"),
             ],

@@ -13677,10 +13677,8 @@ fn rq_q1_resident_overload_is_rejected_by_verify() {
 
 /// 195-K j1: the image judged is the image emitted. The alias target
 /// `legacy::x` is a name with no anchor (195-Ka §3.1): its retarget is the fold's
-/// U1/U3 decision (WP-245), not K2's, so under K2 it is left as written and the
-/// use through it is spelled by its anchor `T` (rung 3). The emitted image is
-/// ill-formed (`legacy` no longer names a namespace) and clang, the J0 judge,
-/// rejects it: never a silent change.
+/// U3 decision, not K2's. Only a mover is reached through the alias, so it names
+/// the new namespace and the uses keep their text.
 #[test]
 fn rq_j1_alias_retarget_then_use() {
     let files = [(
@@ -13693,10 +13691,12 @@ fn rq_j1_alias_retarget_then_use() {
     let e = engine(&done);
     assert!(e.accepted, "{:?}", e.refusals);
     let m = engine_text(&done, "m.cpp");
-    assert!(m.contains("namespace L = legacy::x;"), "{m}");
-    assert!(m.contains("static_assert(::acme::x::T::v == 1);"), "{m}");
-    assert!(!e.clang_ok, "{m}");
-    assert_ne!(e.verified, Some(true));
+    assert!(m.contains("namespace L = acme::x;"), "{m}");
+    assert!(m.contains("static_assert(L::T::v == 1);\nint main() { return L::T::v - 1; }"), "{m}");
+    assert_eq!(rq_same_exit("rq_j1", &done, &["m.cpp"]), Some(0));
+    if verify_target() {
+        assert_eq!(e.verified, Some(true), "{m}");
+    }
 }
 
 /// 195-K ip1: the opening is renamed where it stands (in place), so a resident before
@@ -14003,29 +14003,28 @@ fn render_reuse_needs_the_same_bytes() {
 /// WP-249 FR2, N2 (re-check 1's `zz249r1s_alias_f_stays`, `zz249r1s_dir_v1f_stays`):
 /// two known conservative rejections. With `legacy::v1::f` staying in an inline
 /// namespace whose opening is split, the engine's image is correct (clang
-/// accepts it, it exits as the pre image), and `slip verify` rejects it: it fails
-/// closed. Pinned so that the flip is seen when verify accepts them.
+/// accepts it, it exits as the pre image), and `slip verify` accepts it.
 ///
-/// The cause verify gives, for both: a namespace-nominating declaration whose
-/// nominee the move splits. The image keeps `namespace L = legacy;` (alias) and
+/// Both have a namespace-nominating declaration whose nominee the move splits. The image keeps `namespace L = legacy;` (alias) and
 /// `using namespace legacy;` (directive) on the staying part, since `L::f` and
 /// `f(1)` must still find the staying `legacy::v1::f`, and respells the moved
 /// uses (`::acme::k()`, `::acme::f('c')`); every use resolves as before. Verify
-/// judges the declaration itself against the rule, expecting it to nominate the
-/// part the rule moves: `finding changed 1 L` (alias) and `finding added 1
-/// <using_directive legacy (the part the rule moves)>` / `finding removed 1
-/// <using_directive legacy>` (directive). No Kiln record is missing: Kiln
-/// resolves every use; the rule for such a declaration is verify's own.
+/// judges the declaration itself against the rule.
 ///
-/// WP-305 (U1) flips the directive: it reaches a mover (`f(char)`) and a stayer
+/// The directive (WP-305, U1) reaches a mover (`f(char)`) and a stayer
 /// (`v1::f`), so it is paired (`using namespace legacy;` and `using namespace
-/// ::acme;`), every use is `keep`, and verify accepts. The alias stays pinned.
+/// ::acme;`), and every use is `keep`. The alias names one part where it named
+/// the whole: verify lists `changed 1 L` and accepts it by outcome (R1).
 #[test]
-fn rq_n2_verify_rejects_correct_split_inline_images() {
+fn rq_n2_verify_accepts_correct_split_inline_images() {
     let alias = "namespace legacy { inline namespace v1 { inline int f() { return 1; } } }\nnamespace legacy { inline int k() { return 2; } }\nnamespace V = legacy::v1;\nnamespace L = legacy;\ninline int u() { return V::f() + L::f() + L::k(); }\nint main() { return u() - 4; }\n";
     let dir = "inline int f(long) { return 9; }\nnamespace legacy { inline namespace v1 { inline int f(int) { return 1; } } }\nnamespace legacy { inline int f(char) { return 5; } }\nusing namespace legacy;\ninline int u() { return f(1) + f('c'); }\nint main() { return u() - 6; }\n";
-    let alias_lines: &[&str] =
-        &["finding changed 1 L", "observers mismatch=1", "verdict not_verified"];
+    let alias_lines: &[&str] = &[
+        "finding changed 1 L",
+        "observers mismatch=1 verified_by_outcome=1",
+        "verdict not_verified",
+        "verified_by_outcome m.cpp keys=1",
+    ];
     for (tag, src, lines) in
         [("rq_n2_alias_f_stays", alias, Some(alias_lines)), ("rq_n2_dir_v1f_stays", dir, None)]
     {
@@ -14050,7 +14049,7 @@ fn rq_n2_verify_rejects_correct_split_inline_images() {
                 );
             }
             (other, _) => {
-                panic!("{tag}: verify's outcome changed (remove the pin if it accepts): {other:?}")
+                panic!("{tag}: verify's outcome changed: {other:?}")
             }
         }
     }
@@ -17015,10 +17014,11 @@ fn assert_alias_target_changed(tag: &str, done: &Done) {
 }
 
 /// The tier-0 twin of `rq_t1_arg_twice_unifies_at_rung_3`: the same two
-/// spellings written out of any macro, `acme::x::f()` and `::acme::x::f()`.
+/// spellings written out of any macro, `acme::x::f()` and `::acme::x::f()`. The
+/// stayer is used through the alias too, so the alias keeps its target.
 #[test]
 fn rq_t1_rung3_tier0_twin() {
-    let src = "namespace legacy { namespace x { inline int f() { return 1; } } inline int k() { return 0; } }\nnamespace other { namespace legacy = ::legacy; }\ninline int g1() { return legacy::x::f(); } namespace other { inline int g2() { return legacy::x::f(); } }\nint main() { return g1() + other::g2() + legacy::k() - 2; }\n";
+    let src = "namespace legacy { namespace x { inline int f() { return 1; } } inline int k() { return 0; } }\nnamespace other { namespace legacy = ::legacy; }\ninline int g1() { return legacy::x::f(); } namespace other { inline int g2() { return legacy::x::f(); } }\nint main() { return g1() + other::g2() + other::legacy::k() - 2; }\n";
     let done = converge("rq_t1_rung3_t0", &[("m.cpp", src)], &one("m.cpp"), "stay legacy::k\n");
     assert_alias_target_changed("rq_t1_rung3_t0", &done);
     let text = engine_text(&done, "m.cpp");
@@ -17428,17 +17428,40 @@ fn rq_t1_tier0_local_beside_tier1_edit_refuses() {
 /// `legacy::inner::v`) and at file scope.
 const T0_TWICE_TWO_ENTITIES: &str = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }\nnamespace other { namespace legacy = ::legacy::inner; }\nnamespace other {\n#include \"body.inc\"\n}\n#include \"body.inc\"\nint main() { return other::g() * 10 + g() == 21 ? 0 : 1; }\n";
 
-/// The same rule at tier 0 (WP-375): [`T0_TWICE_TWO_ENTITIES`]'s two readings
+/// [`T0_TWICE_TWO_ENTITIES`] with `legacy::inner::w`, which stays and is read through
+/// the alias, so the alias keeps its target.
+const T0_TWICE_ALIAS_KEPT: &str = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; inline int w = 0; } }\nnamespace other { namespace legacy = ::legacy::inner; }\nnamespace other {\n#include \"body.inc\"\n}\n#include \"body.inc\"\nint main() { return other::g() * 10 + g() + other::legacy::w == 21 ? 0 : 1; }\n";
+
+/// The same rule at tier 0 (WP-375): the two readings of [`T0_TWICE_ALIAS_KEPT`]
 /// need two texts: the site refuses `uses_disagree` (no map error) and
 /// `body.inc` is unchanged.
 #[test]
 fn rq_t0_included_twice_two_entities_refuses() {
     let files =
-        [("body.inc", "inline int g() { return legacy::v; }\n"), ("m.cpp", T0_TWICE_TWO_ENTITIES)];
-    let done = converge("rq_t0_twice_two", &files, &one("m.cpp"), "");
+        [("body.inc", "inline int g() { return legacy::v; }\n"), ("m.cpp", T0_TWICE_ALIAS_KEPT)];
+    let done = converge("rq_t0_twice_two", &files, &one("m.cpp"), "stay legacy::inner::w\n");
     assert_t1_refused("rq_t0_twice_two", &done, "uses_disagree");
     assert_eq!(engine_text(&done, "body.inc"), "inline int g() { return legacy::v; }\n");
     assert_eq!(t1_count(&done, "m4.rq.t0_clash"), 1);
+}
+
+/// [`T0_TWICE_TWO_ENTITIES`] with everything moving: the alias names
+/// `::acme::inner`, so the reading inside `other` keeps its text and the one at
+/// file scope writes `acme::v`. Tier 0 ranks `replace` over `keep`, as in
+/// `rq_t0_included_twice_replace_beside_keep_not_wrong`. The image builds, and
+/// `other::g()` gives 1, not 2. The link oracle and `slip verify` reject it.
+#[test]
+fn rq_t0_included_twice_replace_beside_a_turned_alias_is_rejected_by_verify() {
+    let files =
+        [("body.inc", "inline int g() { return legacy::v; }\n"), ("m.cpp", T0_TWICE_TWO_ENTITIES)];
+    let done = converge("rq_t0_twice_alias", &files, &one("m.cpp"), "");
+    let e = engine(&done);
+    assert!(e.accepted && e.edited && !e.clang_ok, "rq_t0_twice_alias: {:?}", e.refusals);
+    assert_eq!(engine_text(&done, "body.inc"), "inline int g() { return acme::v; }\n");
+    assert_eq!(case_exits(&done, &["m.cpp"]), (Some(0), Some(1)));
+    if verify_target() {
+        assert_eq!(e.verified, Some(false), "rq_t0_twice_alias: verify");
+    }
 }
 
 /// §11.8 rule 3 across tiers (WP-375 review, F1; the two-tier twin of

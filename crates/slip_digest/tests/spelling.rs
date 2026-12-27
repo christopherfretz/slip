@@ -1550,10 +1550,12 @@ fn wp141_a5_resolved_qualifier_holds_with_a_view_key() {
 // whole reading's key (`ns_whole_key`). Here the spelled `acme` has two
 // view keys: the post-image's directive and alias are whole for the
 // dependency's `acme` alone and drop the dependency's `legacy`, which the
-// pre-image's `legacy` named (Addendum 3). Both fail, and the key found is
-// the dependency's `acme`, not the obligation's `legacy`.
+// pre-image's `legacy` named (Addendum 3). The directive fails, and the key
+// found is the dependency's `acme`, not the obligation's `legacy`. The alias
+// holds: with the move mapped back its target is `legacy`, and what is written
+// through it is compared where it is written (`spec/verify.md` §4 step 5).
 #[test]
-fn wp141_a5_directive_and_alias_targets_checked_two_views_fail() {
+fn wp141_a5_two_views_fail_the_directive_and_hold_the_alias() {
     let got = a5_case(
         "namespace legacy { int g(int); }\nusing namespace legacy;\nnamespace L = legacy;\n",
         "namespace acme { int g(int); }\nusing namespace «acme»;\nnamespace L = «acme»;\n",
@@ -1561,10 +1563,23 @@ fn wp141_a5_directive_and_alias_targets_checked_two_views_fail() {
     let acme = key_of(&[("new_dep.h", A5_NEW)], "acme");
     let legacy = key_of(&[("old_dep.h", A5_OLD)], "legacy");
     assert_ne!(acme, legacy);
-    assert_eq!(got.len(), 2, "{got:?}");
-    for g in &got {
-        assert_eq!(fails(g), Some((Some(acme), "acme".to_owned())), "{got:?}");
-    }
+    let [directive, alias] = &got[..] else { panic!("{got:?}") };
+    assert_eq!(fails(directive), Some((Some(acme), "acme".to_owned())), "{got:?}");
+    assert_eq!(*alias, Holds);
+}
+
+// An alias at a namespace that is no part of the moved one fails its own
+// obligation, with the key it names.
+#[test]
+fn an_alias_target_of_another_namespace_fails() {
+    let got = a5_case_alone(
+        "namespace legacy { int g(int); }\nnamespace other { int g(int); }\nnamespace L = legacy;\n",
+        "namespace acme { int g(int); }\nnamespace other { int g(int); }\nnamespace L = «other»;\n",
+        &[Named("legacy")],
+    );
+    let other = key_of(&[("a.h", "namespace other { int g(int); }\n")], "other");
+    let [alias] = &got[..] else { panic!("{got:?}") };
+    assert_eq!(fails(alias), Some((Some(other), "other".to_owned())));
 }
 
 /// An A5 case with no dependency: an owned `legacy` moved to `acme`.
