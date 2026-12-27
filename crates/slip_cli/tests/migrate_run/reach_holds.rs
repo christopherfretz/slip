@@ -649,7 +649,13 @@ fn wp819_without_the_judged_engine_the_switch_does_nothing() {
     for standard in STANDARDS {
         let [on, off] = [Some("1"), None]
             .map(|switch| run_with("plain", &files, STAY_HASH, switch, false, standard));
-        assert_eq!((on.stayers(), on.patch()), (off.stayers(), off.patch()), "{}", on.out);
+        let end = |ran: &Ran| {
+            let census = get_field(&ran.summary, "stayer_census").unwrap();
+            let stop = get_str(&ran.summary, "stop_reason").unwrap().to_owned();
+            (stop, get_u64(census, "movers"), get_u64(census, "stayers"), ran.patch())
+        };
+        assert_eq!(end(&on), end(&off), "{}", on.out);
+        assert_eq!(end(&on).0, "refusal_free", "{}", on.out);
         assert!(!on.out.contains("found only through"), "{}", on.out);
     }
 }
