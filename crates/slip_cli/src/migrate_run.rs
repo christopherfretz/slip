@@ -80,6 +80,7 @@ pub(crate) mod pending;
 pub(crate) mod placement;
 pub mod protocol;
 mod publication;
+mod reach;
 
 pub(crate) fn pre_lane(pass: u64) -> u64 {
     judge::FIRST_JUDGE_ROUND + pass - 1
@@ -711,7 +712,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         // WP-636: the fold for a unit that stays was made before the last
         // plan was given up.
         let replayed = again.take();
-        let (mut fold_opts, folded, plan_inputs) = refolded.take().map_or_else(
+        let (mut fold_opts, folded, mut plan_inputs) = refolded.take().map_or_else(
             || {
                 let inputs = replayed.unwrap_or_else(|| {
                     let of = (round, sweep_replans != 0);
@@ -826,6 +827,49 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 break;
             }
         };
+
+        // WP-819, a trial: the functions found only through what the first fold
+        // keeps stay in the first plan. Each further fold closes their ties.
+        if round == 1 && a.judged_control && reach::enabled() {
+            let (mut reached, mut folds) = (BTreeMap::new(), 1);
+            let mut next: Option<(FoldOptions, FoldOutput, trial::FoldInputs)> = None;
+            let refused = loop {
+                let last = next.as_ref().map_or(&fold_out, |(_, folded, _)| folded);
+                let table = last.physical.as_ref().expect("ladder fold");
+                let held = table.reach_group(&|key| last.stay_set.contains(key));
+                if held.is_empty() {
+                    break None;
+                }
+                reached.extend(held);
+                let keys = reached.keys().copied().collect();
+                let inputs = inputs((round, true), &keys, &judge_driver);
+                let mut opts = options(&inputs);
+                match fold(survey_shards, &blob_store, &file_source, &mut opts) {
+                    Ok(folded) => next = Some((opts, folded, inputs)),
+                    Err(e) => break Some(e.to_string()),
+                }
+                folds += 1;
+            };
+            if !reached.is_empty() {
+                let rows = reach::rows(&reached, fold_out.physical.as_ref().expect("ladder fold"));
+                if refused.is_none()
+                    && let Some(next) = next
+                {
+                    let mut inputs;
+                    (fold_opts, fold_out, inputs) = next;
+                    for &key in reached.keys() {
+                        pinned_by.entry(key).or_default().insert(reach::REASON.into());
+                    }
+                    // What the plan was folded from, for the parts of WP-818.
+                    inputs.pinned_by.clone_from(&pinned_by);
+                    inputs.follows.clone_from(&follows);
+                    inputs.tracks.clone_from(&tracks_before);
+                    plan_inputs = std::rc::Rc::new(inputs);
+                    pins.adopted.extend(reached.into_keys());
+                }
+                sweep_trace.stay_at_plan(rows, folds, refused);
+            }
+        }
 
         // Publish basis parts and basis root.
         for (id, bytes) in &fold_out.parts_bytes {
