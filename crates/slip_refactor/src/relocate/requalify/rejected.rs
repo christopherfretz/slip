@@ -123,10 +123,11 @@ codes! {
     AnchorOutsideSite = "anchor_outside_site",
     /// An unqualified anchor does not start the site.
     AnchorNotAtSiteStart = "anchor_not_at_site_start",
-    /// The anchor's name is no identifier, and the anchor is not a redeclaration or
-    /// an expression that names an operator or a literal operator through a
-    /// qualified route. The route must be the selected one, except for a name bound
-    /// to a definition set.
+    /// The anchor's name is no identifier, and the anchor is neither the
+    /// using-declarator of an operator or a literal operator
+    /// (`using_operator_anchor` takes that) nor a redeclaration or an expression
+    /// that names one through a qualified route. The route must be the selected
+    /// one, except for a name bound to a definition set.
     OperatorNotQualifiedRedecl = "operator_not_qualified_redecl",
     /// The operator anchor has no key.
     OperatorUnkeyed = "operator_unkeyed",
