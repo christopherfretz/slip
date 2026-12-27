@@ -321,7 +321,7 @@ pub fn extract_with_declarations(
     }
 
     let root_name = rule.from.last().expect("validated migration root");
-    for (file, uses) in body::collect(unit, root_name, &mut keys, &mut ns_cache, &mut file_cache) {
+    for (file, uses) in body::collect(unit, root_name, &mut keys, &mut ns_cache, &mut file_cache)? {
         by_file.entry(file).or_default().push(slip_model::migrate::body::BodyUse::row(&uses));
     }
     for (file, uses) in macro_openings::collect(unit, root_name, &mut ns_cache, &mut file_cache) {
@@ -1003,7 +1003,7 @@ impl<'a> FileCache<'a> {
 /// - MF-H1 (FR8): a block-scope `extern` variable or block-scope function declaration,
 ///   which names a member of the innermost enclosing namespace, tied to the unit of its
 ///   function ([`block_scope_ties`]).
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(super) struct FriendTies {
     /// `(tied entity's unit key, writing unit's key, file of the declaration)`.
     pub links: BTreeSet<(Digest, Digest, Vec<u8>)>,

@@ -4,11 +4,12 @@
 //! other, and nothing here says that it is right.
 use super::holds::{Place, RowId, StayHold};
 use super::{
-    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, RecheckFailure, Value, compare,
-    json_obj, json_u64, protocol,
+    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, RecheckFailure, Trace, Value,
+    compare, json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
+use crate::migrate_run::reach;
 
 type Units = BTreeMap<Digest, &'static str>;
 
@@ -38,6 +39,26 @@ impl Measured {
     }
 }
 
+impl Trace {
+    /// WP-819: the units that a trial kept back before the first plan, or was
+    /// to, had the fold not refused that plan. No image was judged for them.
+    pub(in super::super::super) fn stay_at_plan(
+        &mut self,
+        units: Vec<Value>,
+        folds: u64,
+        refused: Option<String>,
+    ) {
+        let mut stay = vec![("units", Value::Array(units)), ("files", Value::Array(vec![]))];
+        if let Some(why) = refused {
+            stay.push(("why", Value::Str(why)));
+            self.refused_stay = Some(json_obj(stay));
+        } else {
+            stay.push((reach::FOLDS, json_u64(folds)));
+            self.stays.push(json_obj(stay));
+        }
+    }
+}
+
 impl Projection {
     /// Pin what is to stay after the search's last image was rejected, and
     /// give the round of that judgment. None if the search ended for another
@@ -46,6 +67,7 @@ impl Projection {
     /// before the latest stay do not fit in it, then all that the rejected
     /// readers read stays: a chain of stays does not take from the run what it
     /// does not touch.
+    #[allow(clippy::too_many_lines, reason = "one judgment: evidence, fold and report")]
     pub(super) fn stay<I>(
         &mut self,
         result: &protocol::Outcome<I, Measured>,
@@ -112,13 +134,19 @@ impl Projection {
             return None;
         }
         let rows = units.iter().map(|(key, why)| {
-            json_obj(vec![
+            let mut row = vec![
                 ("key", Value::Str(key.to_string())),
                 ("name", table.label(key).map_or(Value::Null, |name| Value::Str(name.into()))),
                 ("reason", Value::Str((*why).into())),
-            ])
+            ];
+            // They keep their target with it.
+            let aliases = self.survey.turned_by(*key);
+            if !aliases.is_empty() {
+                row.push(("aliases", Value::Array(aliases)));
+            }
+            json_obj(row)
         });
-        let rows = Value::Array(rows.collect());
+        let mut rows: Vec<_> = rows.collect();
         let files = files.into_iter().map(|file| {
             json_obj(vec![
                 ("main", file.main),
@@ -129,8 +157,32 @@ impl Projection {
         });
         let files = Value::Array(files.collect());
         // The search is over, so its answer stands if there is no such plan.
-        let pins = self.pins.iter().chain(units.keys()).copied().collect();
-        let follows = match basis.refold?(&pins, driver) {
+        let mut pins: BTreeSet<_> = self.pins.iter().chain(units.keys()).copied().collect();
+        let refold = basis.refold?;
+        // WP-819, a trial. The fold closes the ties of what stays, and what is
+        // found only through all that stays then joins it, until nothing does.
+        let (mut reached, mut folds) = (BTreeMap::new(), 0);
+        let follows = loop {
+            let follows = match refold(&pins, driver) {
+                Ok(follows) => follows,
+                Err(why) => break Err(why),
+            };
+            folds += 1;
+            if !reach::enabled() {
+                break Ok(follows);
+            }
+            let held = table.reach_group(&|key| {
+                basis.fold.stay_set.contains(key) || pins.contains(key) || follows.contains_key(key)
+            });
+            if held.is_empty() {
+                break Ok(follows);
+            }
+            pins.extend(held.keys());
+            reached.extend(held);
+        };
+        rows.extend(reach::rows(&reached, table));
+        let rows = Value::Array(rows);
+        let follows = match follows {
             Ok(follows) => follows,
             Err(why) => {
                 let why = Value::Str(why);
@@ -139,15 +191,20 @@ impl Projection {
                 return None;
             }
         };
+        units.extend(reached.into_keys().map(|key| (key, reach::REASON)));
         let round = m.verdict.verify_round;
         let why = m.unpublished(rejected, basis.tracks, self);
-        self.trace.stays.push(json_obj(vec![
+        let mut stay = vec![
             ("verify_round", json_u64(round)),
             ("judgments", json_u64(result.judgments)),
             ("units", rows),
             ("files", files),
             ("unpublished", why),
-        ]));
+        ];
+        if reach::enabled() {
+            stay.push((reach::FOLDS, json_u64(folds)));
+        }
+        self.trace.stays.push(json_obj(stay));
         let answered: protocol::Readers = answered.iter().map(|reader| reader.0).collect();
         let mut answered: protocol::Readers = answered.intersection(&open).copied().collect();
         if answered.is_empty() {
@@ -158,6 +215,8 @@ impl Projection {
         let hold = StayHold::new(basis.round + 1, keys, &follows, table);
         self.trace.run.push(hold.rows(m.row_ids(rejected, &answered)), basis.tracks);
         self.pin_related(&units, round);
+        let reached = units.iter().filter(|(_, why)| **why == reach::REASON);
+        self.trace.causes.extend(reached.map(|(&key, &why)| (key, why.to_owned())));
         Some(round)
     }
 

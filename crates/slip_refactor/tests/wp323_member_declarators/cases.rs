@@ -300,8 +300,8 @@ int main() {{ return vfs::f().v - 7 + z() + stays() + witness(); }}
     }
 }
 
-/// The declarator is certified without a paired route. Verify still rejects
-/// the alias in the moved segment because its target changes to `acme::vfs`.
+/// The declarator is certified without a paired route. The alias goes with the
+/// moved segment and names `acme::vfs`: verify lists it and accepts it by outcome.
 #[test]
 fn wp329_wrapped_retained_declarator_without_paired_route_uses_full_path() {
     let source = "#include \"lookup.h\"
@@ -348,11 +348,16 @@ namespace route = vfs;
         let Some((verify_cli::Outcome::Rejected(rejection), _)) =
             &run.shared.as_ref().unwrap().outcome
         else {
-            panic!("expected verify to reject the alias change: {}", done.summary());
+            panic!("expected verify to list the alias: {}", done.summary());
         };
         assert_eq!(
             rejection.lines,
-            ["finding changed 1 legacy::route", "observers mismatch=1", "verdict not_verified"]
+            [
+                "finding changed 1 legacy::route",
+                "observers mismatch=1 verified_by_outcome=1",
+                "verdict not_verified",
+                "verified_by_outcome m.cpp keys=1"
+            ]
         );
     }
 }
