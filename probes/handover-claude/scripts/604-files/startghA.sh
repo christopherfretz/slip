@@ -1,0 +1,4 @@
+#!/bin/bash
+cd $BUILD/604-scratch
+A="/llvm/lib/Support/ /llvm/lib/Demangle/ /llvm/lib/Testing/ /llvm/lib/TargetParser/ third-party/ /lib/BinaryFormat/ /lib/IR/ConvergenceVerifier.cpp /lib/IR/Function.cpp /lib/IR/BasicBlock.cpp /lib/IR/Instruction /lib/IR/Value.cpp /lib/IR/Type.cpp /lib/IR/Metadata.cpp /lib/IR/DebugInfo /lib/IR/SSAContext.cpp /lib/IR/Dominators.cpp /lib/IR/Attributes.cpp /lib/IR/Intrinsic /lib/IR/ProfDataUtils.cpp /lib/IR/DebugProgramInstruction.cpp /lib/IR/Constant /lib/IR/Module.cpp /lib/IR/LLVMContext /lib/IR/Globals.cpp /lib/IR/DebugLoc.cpp /lib/IR/DataLayout.cpp /lib/IR/User.cpp /lib/IR/Use.cpp /lib/IR/ValueSymbolTable.cpp /lib/IR/IntrinsicInst.cpp"
+M604A=1 bash ./runset.sh $BUILD/bin76/slip-m604h ghA "--closed-world --placement-assumptions --judged-control --judge-rounds 1" $A > set/ghA.log 2>&1

@@ -1,0 +1,63 @@
+diff --cc spec/landed/migrate/WP-567.md
+index 8856850e05,103b17cbb3..0000000000
+--- a/spec/landed/migrate/WP-567.md
++++ b/spec/landed/migrate/WP-567.md
+@@@ -70,6 -102,58 +102,51 @@@ Not refused, and respelled as before
+  
+  These are today's results, not wanted ones.
+  
++ - A qualifier after `.` or `->` on a type-dependent object that goes through a
++   namespace, as `x.In::Base::m()` or `p->legacy::In::Base::m()`: since WP-5523
++   Kiln records no lookup route for its components, because the class of the object
++   is searched too. The ordinary driver refuses such a name as `route_unseen`. When
++   what the name finds stays, it is refused again in the second round with nothing
++   left to pin, the observer is frozen, and **nothing in that file moves**, also not
++   a declaration that has nothing to do with the name. Before WP-5523
++   `x.In::Base::m()` moved with its namespace, and of the forms with
++   `legacy::In::Base` only what the name finds stayed. With `--site-ladders` all of
++   them are published: the name stays as written, and where `Base` moves an alias in
++   the old namespace serves it (`migrate_run::wp630_kiln_pin`). `slip verify` of such
++   an image reports that alias
++   as stale and answers `not_verified`, although the name uses it
++   ([verify §9.2](../../verify.md)). The run publishes it all the same: a stale row
++   alone holds no image back ([WP-477](WP-477.md)). Kiln's WP-5661 is to give the
++   record that shows the use.
++ 
++ - The same qualifier where it names a base that the definition knows, although the
++   object's type is dependent: `this->legacy::B::m()` in `template <class T> struct C
++   : A<T>, legacy::B`, or `l.legacy::B::m()` on an object of a local or nested class
++   of a template. Before WP-5523 every mode respelled it and everything moved. The
++   judged engine and `--site-ladders` still do, by the proposal above: the image has the
++   new spelling and is `verified`, also when `legacy` has a namespace alias or a
++   using-directive for `In`, or `In` is inline. The ordinary driver has no judge and
++   ends as in the item before (`docs/wp/WP-630.md`, `migrate_run::wp630_known_base`).
++ 
++ - The same name in a macro argument or a macro body, as `CK(this->legacy::B::m())`,
++   `#define Q legacy::B` with `this->Q::m()`, or `#define CALL this->legacy::B::m()`.
++   Before WP-5523 every mode moved it. A macro site gets no proposal, so the judged
++   engine rejects the image and publishes nothing, for the whole run. With
++   `--site-ladders` the name stays as written, a using-declaration in the old namespace
++   serves it, and `slip verify` answers `not_verified` as in the first item; for some
++   forms of `legacy::In::Base` nothing is published. WP-737 is to offer the spelling
++   there too (`migrate_run::wp630_definition_proposals`).
++ 
++ - Known wrong under a Clang judge: the same name on an object that is a data member of
++   a member or a local class of the template, when a dependent base has a member with
++   the name of the namespace, the old one or the new one. The forms are `h.p->`,
++   `(h.p)->`, `(*h.p).`, `hp->p->`, `h.a[0]->`, `H{this}.p->`, `l.p->` with a local
++   class, and `h.r.` with a reference member. Clang 19 and 22 look the qualifier up in
++   that base at instantiation. The front end does not, and neither do GCC 13 and 14. The
++   published image is `verified`; its value changes with Clang (50 to 4, 1 to 2) and
++   stays with GCC (4, 1). It did so before WP-5523 too. This turns when the front end
++   binds these objects as Clang does (`migrate_run::wp630_definition_proposals`).
++ 
+ -- A C-linkage function that the target namespace redeclares with a default
+ -  argument: `requires { legacy::cf(t); }` is written `acme::cf(t)`, which is valid
+ -  where the old name was not, and the program changes. The ordinary driver
+ -  publishes the image. The run ends `refusal_free` and counts the unit in
+ -  `publication.unverified`. `slip verify` of the image answers `not_verified`
+ -  (`derived_changed RequiresExpr`). With site ladders the run ends
+ -  `reader_not_accepted` and publishes nothing (WP-571).
+  - An overload set given as an argument, of which a part stays: the name follows
+    the function chosen, and the smaller set can change which function is called.
+    Both drivers reject the image and withdraw the file. The run ends

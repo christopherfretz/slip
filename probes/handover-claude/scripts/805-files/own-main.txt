@@ -1,0 +1,18 @@
+plans 1 declarations 2
+same plan False
+pre                  decl0 not_verified rc 1 [] [] 
+pre                  decl1 verified rc 0 [] [] 
+as_written           decl0 not_verified rc 1 ["not_parsed: $BUILD/hdr-scratch/dir/imgv/as_written/own/m.cpp:5:19: reference to 'info' is ambiguous"] [] 
+as_written           decl1 not_verified rc 1 ["not_parsed: $BUILD/hdr-scratch/dir/imgv/as_written/own/m.cpp:5:19: reference to 'info' is ambiguous"] [] 
+A_two_directives     decl0 not_verified rc 1 ['mismatch: '] [('changed', 'f()')] 
+A_two_directives     decl1 not_verified rc 1 ['mismatch: '] [('changed', 'f()')] 
+A2_two_rooted        decl0 not_verified rc 1 ['mismatch: '] [('changed', 'f()')] 
+A2_two_rooted        decl1 not_verified rc 1 ['mismatch: '] [('changed', 'f()')] 
+B_old_only           decl0 verified rc 0 [] [] 
+B_old_only           decl1 not_verified rc 1 [] [] 
+C_old_only_and_pair  decl0 verified rc 0 [] [] 
+C_old_only_and_pair  decl1 not_verified rc 1 [] [] 
+D_neu_only           decl0 verified rc 0 [] [] 
+D_neu_only           decl1 not_verified rc 1 [] [] 
+E_two_and_pair       decl0 not_verified rc 1 ['mismatch: '] [('changed', 'f()')] 
+E_two_and_pair       decl1 not_verified rc 1 ['mismatch: '] [('changed', 'f()')] 

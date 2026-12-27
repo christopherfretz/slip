@@ -1,0 +1,89 @@
+diff --git a/crates/slip_cli/src/migrate_run/blame.rs b/crates/slip_cli/src/migrate_run/blame.rs
+index aa9547a7ae..5f8c7836b0 100644
+--- a/crates/slip_cli/src/migrate_run/blame.rs
++++ b/crates/slip_cli/src/migrate_run/blame.rs
+@@ -123,6 +123,12 @@ impl Survey {
+         members.map(|m| m.key).filter(|key| movers.contains(key))
+     }
+ 
++    /// The declarations of a file in a range of it, moving or not.
++    pub fn within(&self, path: &[u8], lo: u64, hi: u64) -> BTreeSet<Digest> {
++        let members = self.members.get(path).into_iter().flatten();
++        members.filter(|m| lo <= m.lo && m.hi <= hi).map(|m| m.key).collect()
++    }
++
+     /// The units that a finding of a reader names or lies in. A finding that
+     /// one image cannot decide names none: no choice of ours caused it.
+     pub fn finding_units(
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/stay.rs b/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
+index d6a972808f..e97cd3a0aa 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
+@@ -49,6 +49,27 @@ impl Projection {
+             units.extend(again.flat_map(|(_, near)| near).map(|&key| (key, "diagnostic")));
+             self.trace.erred.extend(m.errors.keys());
+         }
++        // A kept text still names what moves: hold what the plan's refusal of
++        // that name says would have to stay.
++        if units.is_empty() {
++            for at in &m.failures {
++                let named = self.refusals.named(at).filter(|key| movers.contains(key));
++                units.extend(named.map(|key| (key, "refused_name")));
++            }
++        }
++        if units.is_empty() {
++            let stays = self.trace.stays.iter().filter_map(|stay| stay.get("units")?.as_array());
++            let held = stays.flatten().filter_map(|unit| unit.get("key")?.as_str());
++            let held: BTreeSet<_> = held.map(ToOwned::to_owned).collect();
++            for track in basis.tracks.iter().filter(|t| rejected.contains(&t.observer.0)) {
++                for path in &track.inputs {
++                    let Some(roots) = table.roots.get(path) else { continue };
++                    let beside = self.refusals.beside(&self.survey, path, roots, &held);
++                    let beside = beside.intersection(movers);
++                    units.extend(beside.map(|&key| (key, "refused_opening")));
++                }
++            }
++        }
+         if units.is_empty() {
+             (units, files) = self.whole_files(m, rejected, movers, basis.tracks);
+         }
+diff --git a/crates/slip_cli/src/migrate_run/sweep/unwritten.rs b/crates/slip_cli/src/migrate_run/sweep/unwritten.rs
+index e4a4023369..81e96b53d0 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/unwritten.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/unwritten.rs
+@@ -68,6 +68,35 @@ impl Refusals {
+         }
+     }
+ 
++    /// What the refusals of a name that no plan writes would keep back.
++    pub(super) fn named(&self, at: &Site) -> impl Iterator<Item = Digest> + '_ {
++        let (path, lo, ..) = coordinates(at);
++        let refused = self.0.get(path).and_then(|file| file.get(&lo));
++        refused.into_iter().flat_map(|refused| refused.named.iter().copied())
++    }
++
++    /// What is declared in the openings of a file that keep their text for one
++    /// of `stayers`.
++    pub(super) fn beside(
++        &self,
++        survey: &blame::Survey,
++        file: &[u8],
++        roots: &[DeclarationRoot],
++        stayers: &BTreeSet<String>,
++    ) -> BTreeSet<Digest> {
++        let mut beside = BTreeSet::new();
++        for root in roots {
++            let units = survey.within(file, root.open, root.end);
++            let opening = Unwritten { file, root, units };
++            let kept = |r: &Refused| r.why.iter().any(|w| w.starts_with("stay_not_honoured"));
++            let holds = opening.units.iter().any(|key| stayers.contains(&key.to_string()));
++            if holds && self.of(&opening).any(kept) {
++                beside.extend(opening.units);
++            }
++        }
++        beside
++    }
++
+     /// The refusals of an opening. They are at its first token or its name.
+     fn of<'a>(&'a self, opening: &'a Unwritten) -> impl Iterator<Item = &'a Refused> {
+         let root = opening.root;

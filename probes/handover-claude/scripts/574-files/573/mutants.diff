@@ -1,0 +1,178 @@
+diff --git a/crates/slip_cli/src/migrate_run.rs b/crates/slip_cli/src/migrate_run.rs
+index 49011ed464..7f04d4fe84 100644
+--- a/crates/slip_cli/src/migrate_run.rs
++++ b/crates/slip_cli/src/migrate_run.rs
+@@ -1511,6 +1511,26 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
+                 a.max_pins,
+             )
+         };
++        // MUTANT: charge a site refused with no pin to what holds it.
++        let step = if slip_reduce::fold::mutant("M2") || slip_reduce::fold::mutant("NS") {
++            let mut spans = slip_reduce::fold::MUT_SPANS.lock().unwrap();
++            let before = spans.len();
++            for r in edit_set.refusals.iter().filter(|r| r.subject.is_none()) {
++                if let Some(file) = r.file {
++                    let path = edit_set.files[file as usize].path.clone();
++                    eprintln!("MUT round {round}: {} {} at {}..{}", r.cause.name(), r.reason.name(), r.lo, r.hi);
++                    spans.insert((path, r.lo, r.hi));
++                }
++            }
++            match step {
++                Step::Stop("pin_none" | "stuck") if spans.len() > before => {
++                    Step::Continue(Default::default())
++                }
++                s => s,
++            }
++        } else {
++            step
++        };
+         // Try a named subject before moving from a site to its readers.
+         // A held reader must also see no surviving write through a shared file.
+         let mut bounds = rollback::Bounds::new((pair_blocked, stringized_blocked), deferred);
+diff --git a/crates/slip_cli/src/migrate_run/rollback.rs b/crates/slip_cli/src/migrate_run/rollback.rs
+index ba880d619f..0f2208d8e6 100644
+--- a/crates/slip_cli/src/migrate_run/rollback.rs
++++ b/crates/slip_cli/src/migrate_run/rollback.rs
+@@ -108,7 +108,9 @@ impl Rollback {
+             || (verdict.checked
+                 && verdict.rejected.is_empty()
+                 && verdict.no_pre_image.is_empty()
+-                && verdict.unverified.is_empty())
++                && (verdict.unverified.is_empty()
++                    || (slip_reduce::fold::mutant("M1B")
++                        && verdict.unverified.iter().all(|o| self.readers.contains(o)))))
+     }
+ 
+     fn observes(&self, path: &[u8], tracks: &[UnitTrack]) -> bool {
+diff --git a/crates/slip_reduce/src/fold.rs b/crates/slip_reduce/src/fold.rs
+index 794833b45f..66af10dcdd 100644
+--- a/crates/slip_reduce/src/fold.rs
++++ b/crates/slip_reduce/src/fold.rs
+@@ -921,6 +921,13 @@ fn round_refuses(files: &[PendingFile<'_>]) -> bool {
+     files.iter().any(|pf| pf.openings.iter().any(|op| !op.refusal_map.is_empty()))
+ }
+ 
++/// MUTANT: sites refused with no pin, as (file, lo, hi).
++pub static MUT_SPANS: std::sync::Mutex<BTreeSet<(Vec<u8>, u64, u64)>> =
++    std::sync::Mutex::new(BTreeSet::new());
++pub fn mutant(name: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == name))
++}
++
+ struct BlockAcc {
+     body_lo: u64,
+     body_hi: u64,
+@@ -1955,6 +1962,71 @@ fn fold_from_summary(
+             frozen_observers.push(entry);
+         }
+     }
++    // MUTANT: hold unnamed units as members of their opening.
++    let mut mut_seeds: BTreeSet<Digest> = BTreeSet::new();
++    let mut mut_whole: BTreeSet<(Vec<u8>, u64)> = BTreeSet::new();
++    {
++        let spans = MUT_SPANS.lock().unwrap().clone();
++        let mut hold: Vec<(Vec<u8>, u64, UnnamedUnit)> = Vec::new();
++        for (file, blocks) in &blocks_by_file {
++            if mutant("M1") && unvouched.contains(file.as_slice()) {
++                for (&open, acc) in blocks {
++                    hold.extend(acc.unnamed.iter().map(|u| (file.clone(), open, u.clone())));
++                }
++            }
++            for (_, lo, hi) in spans.iter().filter(|(f, _, _)| f == file) {
++                // the innermost opening whose body holds the site
++                let Some((&open, acc)) =
++                    blocks.iter().filter(|(_, a)| a.body_lo <= *lo && *hi <= a.body_hi).last()
++                else {
++                    eprintln!("MUT span {lo}..{hi}: no opening");
++                    continue;
++                };
++                let unit = acc.unnamed.iter().find(|u| u.lo <= *lo && *hi <= u.hi);
++                match unit {
++                    Some(u) if !mutant("NS") => {
++                        eprintln!("MUT span {lo}..{hi}: unnamed {} at {}..{}", u.key, u.lo, u.hi);
++                        hold.push((file.clone(), open, u.clone()));
++                    }
++                    _ => {
++                        eprintln!("MUT span {lo}..{hi}: opening {open}, {} members", acc.members.len());
++                        mut_seeds.extend(acc.members.iter().map(|m| m.key));
++                        mut_whole.insert((file.clone(), open));
++                    }
++                }
++            }
++        }
++        if mutant("TIE") {
++            let ids: BTreeSet<Digest> =
++                hold.iter().map(|(file, _, u)| unnamed_unit_id(u, file)).collect();
++            for (file, blocks) in &blocks_by_file {
++                for (&open, acc) in blocks {
++                    for u in &acc.unnamed {
++                        let row = (file.clone(), open, u.clone());
++                        if ids.contains(&unnamed_unit_id(u, file)) && !hold.contains(&row) {
++                            hold.push(row);
++                        }
++                    }
++                }
++            }
++        }
++        for (file, open, u) in hold {
++            let id = unnamed_unit_id(&u, &file);
++            if u.tu_local() {
++                scoped_to_local.entry(id).or_insert((u.key, file.clone()));
++            }
++            let acc = blocks_by_file.get_mut(&file).unwrap().get_mut(&open).unwrap();
++            acc.unnamed.remove(&u);
++            if mutant("W") {
++                acc.barriers.retain(|b| {
++                    b.kind != BarrierKind::Unrecognised || (b.lo, b.hi) != (u.lo, u.hi)
++                });
++            }
++            acc.members.insert(MemberUnit { lo: u.lo, hi: u.hi, key: id });
++            all_member_units.insert(id);
++            mut_seeds.insert(id);
++        }
++    }
+     drop(frozen_blobs);
+     drop(observer_blobs);
+     drop(reading_blob_file);
+@@ -2270,6 +2342,10 @@ fn fold_from_summary(
+         }
+     }
+ 
++    for key in &mut_seeds {
++        stay_set.entry(*key).or_default().insert(StayReason::S6Pin);
++        prov.entry((*key, StayReason::S6Pin)).or_insert_with(|| Prov::arm("pin"));
++    }
+     // S8: seed only from unvouched files. Explicit `moves` can override S2 alone.
+     for &key in direct_pins.keys() {
+         stay_set.entry(key).or_default().insert(StayReason::S8Frozen);
+@@ -3173,6 +3249,13 @@ fn fold_from_summary(
+                     ));
+                 }
+             }
++            for i in 0..n {
++                if mut_whole.contains(&(file.clone(), ordered[i].0))
++                    && subtree_movers[root_of[i]].is_empty()
++                {
++                    keep_whole[root_of[i]] = true;
++                }
++            }
+             for i in 0..n {
+                 if keep_whole[root_of[i]] {
+                     dispositions[i] = BlockDisposition::AllStayers;
+diff --git a/crates/slip_refactor/src/relocate/members.rs b/crates/slip_refactor/src/relocate/members.rs
+index 46e7115fd0..47a57430e9 100644
+--- a/crates/slip_refactor/src/relocate/members.rs
++++ b/crates/slip_refactor/src/relocate/members.rs
+@@ -2677,6 +2677,12 @@ fn member_units(
+     kind: DeclKind,
+     using_enum: UsingEnumShadows,
+ ) -> MemberUnits {
++    // MUTANT: record a `using enum` in an owned block as a rebuilt root's is.
++    let using_enum = if std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == "UE")) {
++        UsingEnumShadows::Written
++    } else {
++        using_enum
++    };
+     let unit = namespace_scope_unit(ast, keys, m);
+     let key = unit_key_why(ast, sm, keys, file_cache, unit);
+     let (mut unnamed, mut unnamed_unkeyed) = (Vec::new(), Vec::new());

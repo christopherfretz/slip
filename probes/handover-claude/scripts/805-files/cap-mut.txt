@@ -1,0 +1,6 @@
+moves-owned  value before 1 after 1 SAME moved 0 | 
+moves-dep    value before 1 after 1 SAME moved 0 | 
+stays-owned  value before 1 after 1 SAME moved 0 | 
+stays-dep    value before 1 after 1 SAME moved 0 | 
+block-owned  value before 1 after 1 SAME moved 0 | 
+block-dep    value before 1 after 1 SAME moved 0 | 

@@ -1,0 +1,89 @@
+diff --git a/crates/slip_digest/src/rule_use.rs b/crates/slip_digest/src/rule_use.rs
+index d3859a1d9b..179ffec042 100644
+--- a/crates/slip_digest/src/rule_use.rs
++++ b/crates/slip_digest/src/rule_use.rs
+@@ -234,6 +234,7 @@ pub(crate) struct Counting {
+     /// An entity's namespace in the owned view: the parent its key was
+     /// formed under, when that is a namespace.
+     parents: HashMap<DeclId, DeclId>,
++    c_parents: HashMap<DeclId, BTreeSet<DeclId>>,
+     /// An unmapped entity's (or unmapped namespace's) parent namespace in
+     /// the dependency view (WP-144).
+     dep_parents: HashMap<DeclId, DeclId>,
+@@ -333,6 +334,19 @@ pub(crate) fn map(w: &mut Walk<'_>, e: DeclId, key: Key, rank: u32, keyed: bool)
+     let (mapped, trace) = traced(w, key);
+     let namespace = mapped.kind == KeyKind::Namespace;
+     let member = !namespace && !guide_of_dependency(w, e, &mapped);
++    if mapped.parent == Parent::CLinkage {
++        for d in w.redecls(e) {
++            if let Some((true, _)) = w.key_namespace_view(d)
++                && let Some(ns) = w.enclosing_namespace(d)
++            {
++                let _ = w.view_key(ns, true);
++                let ns = w.entity(ns);
++                if let Some(c) = w.rule_use.as_mut() {
++                    c.c_parents.entry(e).or_default().insert(ns);
++                }
++            }
++        }
++    }
+     let id = mapped.id();
+     let kept = w.rule_use.as_ref().and_then(|c| c.kept_index_of(&id));
+     let unfit = kept.is_some() && !namespace && !fit(w, e, &mapped);
+@@ -353,7 +367,8 @@ pub(crate) fn map(w: &mut Walk<'_>, e: DeclId, key: Key, rank: u32, keyed: bool)
+ pub(crate) fn fit(w: &Walk<'_>, e: DeclId, key: &Key) -> bool {
+     match key.parent {
+         Parent::Root => true,
+-        Parent::CLinkage | Parent::Builtin => false,
++        Parent::CLinkage => true,
++        Parent::Builtin => false,
+         Parent::Unit(_) => w.key_namespace(e).is_some(),
+     }
+ }
+@@ -568,6 +583,7 @@ fn finish_ref(c: &Counting) -> (Vec<Use>, Vec<KeptUse>) {
+         views: c.views.clone(),
+         dep_direct: c.dep_direct.clone(),
+         parents: c.parents.clone(),
++        c_parents: c.c_parents.clone(),
+         dep_parents: c.dep_parents.clone(),
+         view_units: c.view_units.clone(),
+         kept: c.kept.clone(),
+@@ -1168,6 +1184,24 @@ fn chain(c: &Counting, e: DeclId, dep_chain: bool) -> Option<(BTreeSet<usize>, B
+         }
+         return Some((direct, via));
+     }
++    if let Some(all) = c.c_parents.get(&e) {
++        for &ns in all {
++            match c.level(ns) {
++                Some(Trace::Via(r)) => {
++                    via.insert(*r);
++                }
++                Some(Trace::Direct(r)) => {
++                    direct.insert(*r);
++                }
++                None => {}
++            }
++            if let Some((d, v)) = chain(c, ns, false) {
++                direct.extend(d);
++                via.extend(v);
++            }
++        }
++        return Some((direct, via));
++    }
+     let mut ns = *c.parents.get(&e)?;
+     for _ in 0..CHAIN_LIMIT {
+         match c.level(ns) {
+diff --git a/crates/slip_refactor/src/relocate/ownership.rs b/crates/slip_refactor/src/relocate/ownership.rs
+index 1a1b9b65b8..6b4022c87d 100644
+--- a/crates/slip_refactor/src/relocate/ownership.rs
++++ b/crates/slip_refactor/src/relocate/ownership.rs
+@@ -495,7 +495,8 @@ pub(super) fn collect(
+             && !is_spec
+             && !is_guide
+             && !is_internal_unit
+-            && keys.owned(e)
++            && (keys.owned(e)
++                || ast.language_linkage(e) == slip_kiln::kiln::ast::linkage::LanguageLinkage::C)
+             && namespace_scope_unit(ast, keys, d) == e;
+         if !is_spec && !is_guide && !is_internal_unit && !is_plain_unit {
+             continue;

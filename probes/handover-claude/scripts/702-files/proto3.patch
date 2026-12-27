@@ -1,0 +1,278 @@
+diff --git a/crates/slip_cli/src/locate.rs b/crates/slip_cli/src/locate.rs
+index 43b3513d5d..eb0295a76f 100644
+--- a/crates/slip_cli/src/locate.rs
++++ b/crates/slip_cli/src/locate.rs
+@@ -397,6 +397,40 @@ pub fn fill(findings: &mut [Finding], locate: usize, pre: Option<&Side>, post: &
+             cut(name).clone_into(&mut f.name);
+         }
+         f.location = place(f, &key, pre, post);
++        proto(f, &key, pre, post);
++    }
++}
++
++fn proto(f: &mut Finding, key: &Digest, pre: Option<&Side>, post: &Side) {
++    if !matches!(
++        f.kind,
++        FindingKind::DerivedChanged | FindingKind::DerivedOnlyPre | FindingKind::DerivedOnlyPost
++    ) {
++        return;
++    }
++    let refs = |s: &Side| {
++        let mut m = std::collections::BTreeMap::<Digest, i64>::new();
++        for u in s.units_of(key) {
++            for r in s.trace_of(key, &u.digest).into_iter().flat_map(|t| &t.refs) {
++                *m.entry(r.key).or_default() += 1;
++            }
++        }
++        m
++    };
++    let (a, b) = (pre.map(refs).unwrap_or_default(), refs(post));
++    let mut all: Vec<Digest> = a.keys().chain(b.keys()).copied().collect();
++    all.sort_unstable();
++    all.dedup();
++    let mut out = format!("PROTO {}", f.name);
++    for k in all {
++        let (x, y) = (a.get(&k).copied().unwrap_or(0), b.get(&k).copied().unwrap_or(0));
++        let n = pre.and_then(|p| p.name(&k)).or_else(|| post.name(&k)).unwrap_or("?");
++        let sign = if x > y { '-' } else if x < y { '+' } else { '=' };
++        out.push_str(&format!("\u{1}{sign}{k}\u{2}{n}"));
++    }
++    if let Some(w) = &mut f.location {
++        let off = w.pre.source.map_or(u64::MAX, |p| p.offset);
++        w.pre.what = format!("{}\u{1}{out}\u{1}OFF {off}", w.pre.what);
+     }
+ }
+ 
+diff --git a/crates/slip_cli/src/migrate_run/blame.rs b/crates/slip_cli/src/migrate_run/blame.rs
+index d60c904411..2b8b89a88b 100644
+--- a/crates/slip_cli/src/migrate_run/blame.rs
++++ b/crates/slip_cli/src/migrate_run/blame.rs
+@@ -49,6 +49,7 @@ pub(super) struct Survey {
+     files: BTreeMap<Vec<u8>, Content>,
+     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
+     units: BTreeMap<Digest, BTreeSet<Digest>>,
++    pub holds: BTreeMap<Vec<u8>, Vec<slip_model::migrate::HoldRow>>,
+ }
+ 
+ impl Survey {
+@@ -78,6 +79,11 @@ impl Survey {
+                         .insert(d.nominated);
+                 }
+             }
++            if let Some(row) = blob.row(slip_model::migrate::FACT_KIND_LOOKUP_HOLDS) {
++                let fact =
++                    slip_model::migrate::LookupHoldsFact::from_bytes(row).map_err(malformed)?;
++                self.holds.entry(blob.file.clone()).or_default().extend(fact.rows);
++            }
+             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
+                 let members = self.members.entry(blob.file.clone()).or_default();
+                 for opening in MembersFact::from_bytes(row).map_err(malformed)?.openings {
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/compare.rs b/crates/slip_cli/src/migrate_run/sweep/control/compare.rs
+index 7d963e3b37..833aca3b4e 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/compare.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/compare.rs
+@@ -103,7 +103,7 @@ pub(super) fn unverifiable(findings: &[Finding]) -> Option<Unverifiable> {
+ impl Basis<'_> {
+     /// All findings of a reader in one round, as the judge wrote them. The
+     /// report names a reader only with those that reject it by themselves.
+-    fn findings(&self, round: u64, id: Digest) -> Result<Vec<Finding>> {
++    pub(super) fn findings(&self, round: u64, id: Digest) -> Result<Vec<Finding>> {
+         let bytes = self
+             .store
+             .read_shard(&self.plan_id, Phase::Verify, round, &id)
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/stay.rs b/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
+index 0e2899d6b0..11dbf2b836 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
+@@ -36,12 +36,19 @@ impl Projection {
+         let control = result.control.as_ref().filter(|_| ended)?;
+         let m = &control.judgment.evidence;
+         let rejected = control.rejected();
++        self.proto(m, &rejected, movers, table, basis);
+         // The units that are named come first, then those around the names.
+         let moving = |units: &Units| -> Units {
+             let units = units.iter().filter(|(key, _)| movers.contains(key));
+             units.map(|(&key, &why)| (key, why)).collect()
+         };
+-        let named = [&m.units, &m.around].into_iter().map(moving).find(|units| !units.is_empty());
++        let apart = if std::env::var_os("SLIP_MUT_B").is_some() {
++            self.apart(m, &rejected, movers, table, basis)
++        } else {
++            Units::new()
++        };
++        eprintln!("PROTO apart {:?}", apart.keys().map(|k| table.label(k)).collect::<Vec<_>>());
++        let named = [&apart, &m.units, &m.around].into_iter().map(moving).find(|units| !units.is_empty());
+         let (units, files) = match named {
+             Some(units) => (units, Vec::new()),
+             None => self.whole_files(m, &rejected, movers, basis.tracks),
+@@ -88,6 +95,118 @@ impl Projection {
+         Some(round)
+     }
+ 
++    fn apart(
++        &self,
++        m: &Measured,
++        rejected: &protocol::Readers,
++        movers: &BTreeSet<Digest>,
++        table: &Physical,
++        basis: &Basis<'_>,
++    ) -> Units {
++        use slip_model::migrate::UnitRef;
++        let stays = |k: &Digest| !movers.contains(k);
++        let mut units = Units::new();
++        for id in rejected {
++            for f in basis.findings(m.verdict.verify_round, Digest(*id)).unwrap_or_default() {
++                let Some(w) = f.location.as_ref().filter(|w| w.pre.what.contains("PROTO")) else {
++                    continue;
++                };
++                let (mut lost, mut gained, mut off) = (BTreeSet::new(), BTreeSet::new(), None);
++                for part in w.pre.what.split('\u{1}') {
++                    if let Some(o) = part.strip_prefix("OFF ") {
++                        off = o.parse::<u64>().ok();
++                    } else if let Some((sk, _)) = part.split_once('\u{2}') {
++                        match &sk[..1] {
++                            "-" => lost.insert(sk[1..].to_owned()),
++                            "+" => gained.insert(sk[1..].to_owned()),
++                            _ => false,
++                        };
++                    }
++                }
++                let mut rows = Vec::new();
++                for (path, at) in &table.lookups {
++                    for (&site, holds) in at {
++                        if holds.iter().any(|h| {
++                            h.routes.iter().any(|r| {
++                                matches!(r.found, UnitRef::Keyed(k) if lost.contains(&k.to_string()))
++                            })
++                        }) {
++                            rows.push((path.clone(), site));
++                        }
++                    }
++                }
++                if let Some(off) = off {
++                    rows.push((w.pre.file.clone(), off));
++                }
++                for (path, site) in rows {
++                    let keys = table.co_location(&path, site, site.saturating_add(1), &stays);
++                    units.extend(keys.into_iter().flatten().map(|k| (k, "apart")));
++                }
++                units.extend(
++                    movers.iter().filter(|k| gained.contains(&k.to_string())).map(|&k| (k, "found")),
++                );
++            }
++        }
++        units
++    }
++
++    fn proto(
++        &self,
++        m: &Measured,
++        rejected: &protocol::Readers,
++        movers: &BTreeSet<Digest>,
++        table: &Physical,
++        basis: &Basis<'_>,
++    ) {
++        use slip_model::migrate::{RouteKind, UnitRef};
++        let name = |k: &Digest| table.label(k).map_or_else(|| k.to_string(), |n| n.to_string());
++        let show = |u: UnitRef| match u {
++            UnitRef::Keyed(k) => {
++                format!("{}{}", if movers.contains(&k) { "MOVES " } else { "stays " }, name(&k))
++            }
++            other => format!("{other:?}"),
++        };
++        for id in rejected {
++            for f in basis.findings(m.verdict.verify_round, Digest(*id)).unwrap_or_default() {
++                let Some(w) = &f.location else { continue };
++                if !w.pre.what.contains("PROTO") {
++                    continue;
++                }
++                eprintln!("PROTO finding {:?} pre {}:{}:{} post {}:{}:{}", f.kind,
++                    String::from_utf8_lossy(&w.pre.file), w.pre.line, w.pre.column,
++                    String::from_utf8_lossy(&w.post.file), w.post.line, w.post.column);
++                for part in w.pre.what.split('\u{1}') {
++                    let Some((sign_key, n)) = part.split_once('\u{2}') else {
++                        eprintln!("   {part}");
++                        continue;
++                    };
++                    let mover = movers.iter().any(|k| k.to_string() == sign_key[1..]);
++                    eprintln!("   ref {} {} {n}", &sign_key[..1], if mover { "MOVES" } else { "-" });
++                }
++            }
++        }
++        for (file, rows) in &self.survey.holds {
++            for r in rows {
++                let dead = r.routes.iter().all(|t| match &t.kind {
++                    RouteKind::AdlNs { bringers } => {
++                        let side = |u: &UnitRef| matches!(u, UnitRef::Keyed(k) if movers.contains(k));
++                        bringers.iter().all(|b| side(b) != side(&t.found))
++                    }
++                    _ => true,
++                });
++                if dead {
++                    let routes: Vec<_> = r.routes.iter().map(|t| match &t.kind {
++                        RouteKind::AdlNs { bringers } => format!("adl found[{}] via[{}]", show(t.found),
++                            bringers.iter().map(|&b| show(b)).collect::<Vec<_>>().join("; ")),
++                        _ => format!("ord found[{}]", show(t.found)),
++                    }).collect();
++                    eprintln!("PROTO hold {} {}@{} holder {:?} {}", r.class.name(),
++                        String::from_utf8_lossy(file), r.site, r.holder.map(show), routes.join(" | "));
++                }
++            }
++        }
++    }
++
+     /// The report of the units that stayed, and of those that could not.
+     pub(super) fn stayed(&mut self) -> impl Iterator<Item = (String, Value)> + use<> {
+         let stays = Value::Array(std::mem::take(&mut self.trace.stays));
+diff --git a/crates/slip_refactor/src/relocate/holds.rs b/crates/slip_refactor/src/relocate/holds.rs
+index 40726af4eb..e08a2870ff 100644
+--- a/crates/slip_refactor/src/relocate/holds.rs
++++ b/crates/slip_refactor/src/relocate/holds.rs
+@@ -889,6 +889,34 @@ fn process_row(
+         }
+     };
+ 
++    if row.entity.is_none() && row.adl.is_some() && std::env::var_os("SLIP_MUT_B").is_some() {
++        for route in routes {
++            let KilnRouteKind::AdlNamespace { ns } = route.kind else { continue };
++            let Ok(found) =
++                resolve_found(ast, sm, keys, ns_cache, file_cache, params, ties, route.found)
++            else {
++                continue;
++            };
++            let mut bringers = Vec::new();
++            for &b in row.adl.map(|a| a.bringers(ns)).unwrap_or_default() {
++                bringers
++                    .push(resolve_bringer(ast, sm, keys, ns_cache, file_cache, params, ties, b)?);
++            }
++            bringers.sort_unstable();
++            bringers.dedup();
++            if bringers.is_empty() || (is_constant(found) && bringers.iter().all(|&b| is_constant(b))) {
++                continue;
++            }
++            let loc = ast.decls.get(route.found).loc();
++            let (file, site) = resolve_site(sm, main_file, file_cache, loc)?;
++            out.entry(file).or_default().push(HoldRow {
++                class: HoldClass::HEnt,
++                site,
++                holder: None,
++                routes: vec![HoldRoute { found, kind: ModelRouteKind::AdlNs { bringers } }],
++            });
++        }
++    }
+     // Design 227r §2.3: decide whether this row gets a hold and its class.
+     let Some(class) =
+         classify_hold(ast, sm, refs, keys, ns_cache, file_cache, params, ties, row, routes)?
+diff --git a/crates/slip_refactor/src/relocate/requalify/rows.rs b/crates/slip_refactor/src/relocate/requalify/rows.rs
+index e4e6449d73..199078fd77 100644
+--- a/crates/slip_refactor/src/relocate/requalify/rows.rs
++++ b/crates/slip_refactor/src/relocate/requalify/rows.rs
+@@ -2269,7 +2269,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
+         if matches!(r.role, RefRole::Operator | RefRole::UdSuffix) {
+             return Ok(RowClass::O);
+         }
+-        if is_adl(wr, id, r, &self.spec_adl) {
++        if is_adl(wr, id, r, &self.spec_adl) && std::env::var_os("SLIP_MUT_A").is_none() {
+             return Ok(RowClass::A);
+         }
+         let class = match r.role {

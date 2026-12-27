@@ -1,0 +1,260 @@
+diff --git a/crates/slip_cli/src/migrate_run/blame.rs b/crates/slip_cli/src/migrate_run/blame.rs
+index aa9547a7ae..5f8c7836b0 100644
+--- a/crates/slip_cli/src/migrate_run/blame.rs
++++ b/crates/slip_cli/src/migrate_run/blame.rs
+@@ -123,6 +123,12 @@ impl Survey {
+         members.map(|m| m.key).filter(|key| movers.contains(key))
+     }
+ 
++    /// The declarations of a file in a range of it, moving or not.
++    pub fn within(&self, path: &[u8], lo: u64, hi: u64) -> BTreeSet<Digest> {
++        let members = self.members.get(path).into_iter().flatten();
++        members.filter(|m| lo <= m.lo && m.hi <= hi).map(|m| m.key).collect()
++    }
++
+     /// The units that a finding of a reader names or lies in. A finding that
+     /// one image cannot decide names none: no choice of ours caused it.
+     pub fn finding_units(
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/stay.rs b/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
+index d6a972808f..e97cd3a0aa 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
+@@ -49,6 +49,27 @@ impl Projection {
+             units.extend(again.flat_map(|(_, near)| near).map(|&key| (key, "diagnostic")));
+             self.trace.erred.extend(m.errors.keys());
+         }
++        // A kept text still names what moves: hold what the plan's refusal of
++        // that name says would have to stay.
++        if units.is_empty() {
++            for at in &m.failures {
++                let named = self.refusals.named(at).filter(|key| movers.contains(key));
++                units.extend(named.map(|key| (key, "refused_name")));
++            }
++        }
++        if units.is_empty() {
++            let stays = self.trace.stays.iter().filter_map(|stay| stay.get("units")?.as_array());
++            let held = stays.flatten().filter_map(|unit| unit.get("key")?.as_str());
++            let held: BTreeSet<_> = held.map(ToOwned::to_owned).collect();
++            for track in basis.tracks.iter().filter(|t| rejected.contains(&t.observer.0)) {
++                for path in &track.inputs {
++                    let Some(roots) = table.roots.get(path) else { continue };
++                    let beside = self.refusals.beside(&self.survey, path, roots, &held);
++                    let beside = beside.intersection(movers);
++                    units.extend(beside.map(|&key| (key, "refused_opening")));
++                }
++            }
++        }
+         if units.is_empty() {
+             (units, files) = self.whole_files(m, rejected, movers, basis.tracks);
+         }
+diff --git a/crates/slip_cli/src/migrate_run/sweep/unwritten.rs b/crates/slip_cli/src/migrate_run/sweep/unwritten.rs
+index e4a4023369..81e96b53d0 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/unwritten.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/unwritten.rs
+@@ -68,6 +68,35 @@ impl Refusals {
+         }
+     }
+ 
++    /// What the refusals of a name that no plan writes would keep back.
++    pub(super) fn named(&self, at: &Site) -> impl Iterator<Item = Digest> + '_ {
++        let (path, lo, ..) = coordinates(at);
++        let refused = self.0.get(path).and_then(|file| file.get(&lo));
++        refused.into_iter().flat_map(|refused| refused.named.iter().copied())
++    }
++
++    /// What is declared in the openings of a file that keep their text for one
++    /// of `stayers`.
++    pub(super) fn beside(
++        &self,
++        survey: &blame::Survey,
++        file: &[u8],
++        roots: &[DeclarationRoot],
++        stayers: &BTreeSet<String>,
++    ) -> BTreeSet<Digest> {
++        let mut beside = BTreeSet::new();
++        for root in roots {
++            let units = survey.within(file, root.open, root.end);
++            let opening = Unwritten { file, root, units };
++            let kept = |r: &Refused| r.why.iter().any(|w| w.starts_with("stay_not_honoured"));
++            let holds = opening.units.iter().any(|key| stayers.contains(&key.to_string()));
++            if holds && self.of(&opening).any(kept) {
++                beside.extend(opening.units);
++            }
++        }
++        beside
++    }
++
+     /// The refusals of an opening. They are at its first token or its name.
+     fn of<'a>(&'a self, opening: &'a Unwritten) -> impl Iterator<Item = &'a Refused> {
+         let root = opening.root;
+diff --git a/crates/slip_refactor/src/relocate/requalify/claims.rs b/crates/slip_refactor/src/relocate/requalify/claims.rs
+index 435b872e13..17c37fd8bf 100644
+--- a/crates/slip_refactor/src/relocate/requalify/claims.rs
++++ b/crates/slip_refactor/src/relocate/requalify/claims.rs
+@@ -683,6 +683,25 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                 .map_err(|defect| format!("requalify: {defect}"))
+                 .map(|proof| proof.as_ref().and_then(retained::PlanSession::for_keep_verdict))
+         };
++        // Throwaway: why there is no split session: `refused` for the destination
++        // that is open already, `absent` for want of one beside such a
++        // destination, `None` where there is one or the destination is new.
++        let root_open = {
++            let to = rule.to.first().and_then(|t| std::str::from_utf8(t).ok());
++            to.is_some_and(|to| {
++                let name = slip_kiln::kiln::ast::names::DeclName::ident(ast.symbols().intern(to));
++                ast.lookup_local(ast.tu, name).iter().next().is_some()
++            })
++        };
++        let session_group = || -> Result<Option<&'static str>, String> {
++            let session: Option<Result<_, &SplitSegmentRefusal>> = retained_session(true)?;
++            Ok(match session {
++                _ if !root_open => None,
++                Some(Ok(_)) => None,
++                Some(Err(refusal)) => Some(if refusal.decl.is_none() { "refused" } else { "refused_at_decl" }),
++                None => Some("absent"),
++            })
++        };
+         let judge_enabled = builder.judge_sites.is_some();
+         let spell_reference =
+             |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view, notes: &mut Vec<_>| {
+@@ -1055,6 +1074,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                             {
+                                 planned = Ok(spell::Spelled::Replace(write));
+                             }
++                            if builder.judged
++                                && let Err(why) = planned
++                                && let Some(group) = row_try!(session_group())
++                            {
++                                let target = match row.proposal {
++                                    Proposal::Spell { side, view } => Some((side, view)),
++                                    _ => None,
++                                };
++                                if let Some(write) =
++                                    spell::no_session_offer(&ask, keys, target, why, group)
++                                {
++                                    planned = Ok(spell::Spelled::Replace(write));
++                                }
++                            }
+                             if builder.judged
+                                 && tier == Tier::MacroArgument
+                                 && matches!(planned, Err(Why::Spell(SpellRejected::AnchorUnnamed)))
+@@ -1308,6 +1341,22 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                                     }
+                                     other => other,
+                                 };
++                                let planned = match planned {
++                                    Err(why)
++                                        if builder.judged
++                                            && let Some(group) = session_group()?
++                                            && let Some(write) = spell::no_session_offer(
++                                                &ask,
++                                                keys,
++                                                Some((target_side, view)),
++                                                why,
++                                                group,
++                                            ) =>
++                                    {
++                                        Ok(spell::Spelled::Replace(write))
++                                    }
++                                    other => other,
++                                };
+                                 match planned {
+                                     // H5, before the pieces join into one.
+                                     Ok(spell::Spelled::Replace(s))
+diff --git a/crates/slip_refactor/src/relocate/requalify/spell.rs b/crates/slip_refactor/src/relocate/requalify/spell.rs
+index f8c5f6cc27..bd03dd7385 100644
+--- a/crates/slip_refactor/src/relocate/requalify/spell.rs
++++ b/crates/slip_refactor/src/relocate/requalify/spell.rs
+@@ -553,6 +553,92 @@ pub(super) fn body_rooted(
+     Some(replacement)
+ }
+ 
++/// The rooted spelling of a name refused with `why` for want of the split
++/// session alone, whatever kind of name it is: a re-root renames the written
++/// root, a `Spell` takes its view's recorded path. The judged search alone
++/// writes it, and the judge decides.
++pub(super) fn no_session_offer(
++    ask: &Ask<'_>,
++    keys: &mut Keys<'_>,
++    target: Option<(Side, DeclId)>,
++    why: Why,
++    group: &str,
++) -> Option<Replacement> {
++    let waits = match why {
++        // [`refused_spellings`] writes the offers of a name in a file.
++        _ if ask.tier == Tier::File && !ask.head => false,
++        Why::Spell(R::AdmitImageLookupFailed) => split_lookup_site(ask),
++        Why::Spell(R::MacroSplitNoSession) => true,
++        Why::Other(Reason::DeclaratorPlacementUnknown | Reason::MacroBody) => true,
++        _ => false,
++    };
++    let ast = ask.unit.ast();
++    let terminal = ast.written_refs.get(ask.terminal);
++    // A leading `::` before a declarator can continue its type's name.
++    let rooted = !function_or_variable_declarator(ast, ask.terminal);
++    let mut stage = String::new();
++    let mut path = || -> Option<Replacement> {
++        let mut no = |at: &str, why: String| stage = format!("{at}:{why}");
++        let path = match target {
++            Some((side, view)) => {
++                let image =
++                    image_path(ask, side, view).map_err(|w| no("image", format!("{w:?}"))).ok()?;
++                image_spelling(ask, Form::FullRooted, false, &image.components)
++                    .map_err(|w| no("spelling", format!("{w:?}")))
++                    .ok()?
++                    .1
++            }
++            None => reroot(ask, true).map_err(|w| no("reroot", format!("{w:?}"))).ok()?.1,
++        };
++        let replacement = if ask.head {
++            head_replacement(path)
++        } else {
++            let dependent = terminal.flags & REF_DEPENDENT != 0;
++            let anchor = anchor_piece(ask, keys, dependent)
++                .map_err(|w| no("anchor", format!("{w:?}")))
++                .ok()?;
++            spelled(rooted, path, anchor, if rooted { 3 } else { 1 })
++        };
++        writable(ask, &replacement).map_err(|w| no("writable", format!("{w:?}"))).ok()?;
++        Some(replacement)
++    };
++    let dir = std::path::Path::new("$BUILD/755-scratch/offers");
++    let narrow = group != "refused" && dir.join("narrow").exists();
++    let write = if waits && !narrow { path() } else { None };
++    if let Ok(mut log) =
++        std::fs::OpenOptions::new().append(true).create(true).open(dir.join("log"))
++    {
++        use std::io::Write as _;
++        let (file, lo, hi) = ask.site;
++        let _ = log.write_all(
++            format!(
++                "{group}\t{}\t{why:?}\t{:?}{}{}\t{:?}\t{}:{lo}-{hi}\t{}\t{stage}\t{}\n",
++                if write.is_some() {
++                    "offered"
++                } else if !waits {
++                    "other_reason"
++                } else if narrow {
++                    "withheld"
++                } else {
++                    "no_spelling"
++                },
++                terminal.role,
++                if terminal.flags & REF_DEPENDENT != 0 { "+dependent" } else { "" },
++                if ask.head { "+head" } else { "" },
++                ask.tier,
++                ask.unit.sm().file_name(file),
++                std::process::id(),
++                match target {
++                    Some((side, _)) => format!("spell {side:?}"),
++                    None => "reroot".into(),
++                },
++            )
++            .as_bytes(),
++        );
++    }
++    write
++}
++
+ /// A refused argument has no mapped write. Ask for P0's physical form
+ /// without its lookup prediction. The judge checks the anchor at every
+ /// delivery of the resulting range, including the stringized copy.

@@ -1,0 +1,133 @@
+diff --git a/crates/slip_refactor/src/relocate/requalify/retained.rs b/crates/slip_refactor/src/relocate/requalify/retained.rs
+index 15158cfe92..fd16317bb2 100644
+--- a/crates/slip_refactor/src/relocate/requalify/retained.rs
++++ b/crates/slip_refactor/src/relocate/requalify/retained.rs
+@@ -527,6 +527,14 @@ fn project<'u>(
+         })
+ }
+ 
++pub(super) fn t755_session(proof: &Result<RequalSession<'_, '_>, SplitSegmentRefusal>) {
++    let what = match proof {
++        Ok(_) => "ok".to_owned(),
++        Err(e) => format!("refused {:?}", e.reason),
++    };
++    { use std::io::Write as _; if let Some(p) = std::env::var_os("T755") && let Ok(mut o) = std::fs::OpenOptions::new().append(true).create(true).open(p) { let _ = writeln!(o, "session: {what}"); } }
++}
++
+ pub(super) struct PlanSession<'u> {
+     proof: Result<RequalSession<'u, 'static>, SplitSegmentRefusal>,
+     using_only: bool,
+@@ -539,6 +547,7 @@ impl<'u> PlanSession<'u> {
+         &self,
+         checked_using: bool,
+     ) -> Option<Result<&RequalSession<'u, 'static>, &SplitSegmentRefusal>> {
++        t755_session(&self.proof);
+         (!self.using_only || checked_using).then_some(self.proof.as_ref())
+     }
+ 
+diff --git a/crates/slip_refactor/src/relocate/requalify/spell.rs b/crates/slip_refactor/src/relocate/requalify/spell.rs
+index f8c5f6cc27..b838bee459 100644
+--- a/crates/slip_refactor/src/relocate/requalify/spell.rs
++++ b/crates/slip_refactor/src/relocate/requalify/spell.rs
+@@ -935,8 +935,20 @@ fn pieces_of(
+     if ask.anchor == ask.terminal
+         && checked_using(ast, ast.written_refs.get(ask.anchor), ask.tier == Tier::MacroBody)
+     {
+-        return checked_using_spelling(ask, components.len() - 1, anchor)
+-            .map(BuiltSpelling::declarator);
++        let proved = checked_using_spelling(ask, components.len() - 1, anchor);
++        if proved.is_err()
++            && std::env::var_os("T755B").is_some()
++            && matches!(ask.retained, Some(Err(_)))
++            && let Ok(image) = image_path(ask, side, view)
++            && !matches!(image.lookup, Err(ImageLookupError::Structure(_)))
++            && let Ok((_, path)) =
++                image_spelling(ask, Form::FullRooted, false, &image.components)
++        {
++            t755("offered without a session");
++            let anchor = anchor_piece(ask, keys, false)?;
++            return Ok(BuiltSpelling::declarator(Spelled::Replace(spelled(true, path, anchor, 3))));
++        }
++        return proved.map(BuiltSpelling::declarator);
+     }
+     if ask.split_reference {
+         return macro_split_spelling(ask, anchor, components.len() - 1);
+@@ -1493,6 +1505,10 @@ pub(super) fn checked_using(ast: &Ast, row: &WrittenRef, body: bool) -> bool {
+                 .is_some_and(|decl| ast.decls.get(decl).name().as_ident().is_some())
+ }
+ 
++fn t755(what: &str) {
++    { use std::io::Write as _; if let Some(p) = std::env::var_os("T755") && let Ok(mut o) = std::fs::OpenOptions::new().append(true).create(true).open(p) { let _ = writeln!(o, "checked_using_spelling: {what}"); } }
++}
++
+ fn checked_using_spelling(
+     ask: &Ask<'_>,
+     qualifiers: usize,
+@@ -1505,20 +1521,20 @@ fn checked_using_spelling(
+     };
+     let ast = ask.unit.ast();
+     let row = ast.written_refs.get(ask.anchor);
+-    let session = ask.retained_session().ok_or(refuse)?;
++    let session = ask.retained_session().ok_or(refuse).inspect_err(|_| t755("no session"))?;
+     let named = ast.strip_shadow(row.found.or(row.entity).ok_or(refuse)?);
+-    let target = session.projected_owner(named).map_err(|_| refuse)?;
++    let target = session.projected_owner(named).map_err(|e| { t755(&format!("projected_owner {e:?}")); refuse })?;
+     let replaced = u8::try_from(qualifiers).map_err(|_| refuse)?;
+     if ask.tier == Tier::MacroBody {
+         if !matches!(anchor.piece, Piece::Spelled { .. }) {
+             return Err(refuse.into());
+         }
+-        check_using_body(session, ask.anchor, replaced, target, ask.site)?;
++        check_using_body(session, ask.anchor, replaced, target, ask.site).inspect_err(|_| t755("check_using_body"))?;
+     }
+     // Kiln's keep-as-written verdict (WP-5408) is for a C-language-linkage
+     // definition, never a using-declarator: every `Err` refuses.
+     let prefix =
+-        respell_admissible(session, ask.anchor, replaced, target, true).map_err(|_| refuse)?;
++        respell_admissible(session, ask.anchor, replaced, target, true).map_err(|e| { t755(&format!("respell_admissible {e:?}")); refuse })?;
+     let path =
+         prefix.into_iter().map(|sym| ast.symbols().as_str(sym).as_bytes().to_vec()).collect();
+     Ok(Spelled::Replace(spelled(true, path, anchor, 3)))
+diff --git a/kiln b/kiln
+--- a/kiln
++++ b/kiln
+@@ -1 +1 @@
+-Subproject commit 93c1f65b6392b0d61a0a34985214c20b509a14d5
++Subproject commit 93c1f65b6392b0d61a0a34985214c20b509a14d5-dirty
+diff --git a/crates/kiln_driver/src/requal/in_place.rs b/crates/kiln_driver/src/requal/in_place.rs
+index d163b672f8..7c40bb8e06 100644
+--- a/crates/kiln_driver/src/requal/in_place.rs
++++ b/crates/kiln_driver/src/requal/in_place.rs
+@@ -646,7 +646,11 @@ fn selected_openings_inner(
+     // and block-scope `extern` variable or function declarations targeting
+     // that scope ([basic.link]/6, [dcl.meaning.general]/3.5,
+     // [namespace.def.general]/2).
+-    if ast.lookup_local(ast.tu, DeclName::ident(new_root)).iter().next().is_some()
++    let open = std::env::var_os("T755K").is_some();
++    if ast
++        .lookup_local(ast.tu, DeclName::ident(new_root))
++        .iter()
++        .any(|d| !(open && ast.decls.get(d).kind() == DeclKind::Namespace))
+         || super::split::has_block_scope_extern_collision(ast, ast.tu, new_root)
+     {
+         return Err(R::QualifierUnstable);
+diff --git a/crates/kiln_driver/src/requal/split.rs b/crates/kiln_driver/src/requal/split.rs
+index 23e6d93c17..3bc8380706 100644
+--- a/crates/kiln_driver/src/requal/split.rs
++++ b/crates/kiln_driver/src/requal/split.rs
+@@ -1872,9 +1872,14 @@ fn validate_new_root(
+     // declaration.
+     let enclosing = super::in_place::namespace_parent(ast, old_root_primary, false)
+         .ok_or_else(|| SplitSegmentRefusal::new(None, None, None, None, R::NoEvidence))?;
+-    if ast.lookup_local(enclosing, DeclName::ident(new_root)).iter().next().is_some()
++    let open = std::env::var_os("T755K").is_some();
++    if ast
++        .lookup_local(enclosing, DeclName::ident(new_root))
++        .iter()
++        .any(|d| !(open && ast.decls.get(d).kind() == DeclKind::Namespace))
+         || has_block_scope_extern_collision(ast, enclosing, new_root)
+     {
++        { use std::io::Write as _; if let Some(p) = std::env::var_os("T755") && let Ok(mut o) = std::fs::OpenOptions::new().append(true).create(true).open(p) { let _ = writeln!(o, "validate_new_root refuses {}", new_root.as_str(ast.symbols())); } }
+         return Err(SplitSegmentRefusal::new(None, None, None, None, R::QualifierUnstable));
+     }
+     Ok(())

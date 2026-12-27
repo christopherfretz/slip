@@ -1,0 +1,594 @@
+diff --git a/crates/slip_cli/tests/migrate_run.rs b/crates/slip_cli/tests/migrate_run.rs
+index ee38dad675..3886dcd73e 100644
+--- a/crates/slip_cli/tests/migrate_run.rs
++++ b/crates/slip_cli/tests/migrate_run.rs
+@@ -3388,6 +3388,9 @@ mod wp580_using_enum;
+ #[path = "migrate_run/wp625_single_sites.rs"]
+ mod wp625_single_sites;
+ 
++#[path = "migrate_run/wp625_read_only_names.rs"]
++mod wp625_read_only_names;
++
+ #[path = "migrate_run/wp625_text_stays.rs"]
+ mod wp625_text_stays;
+ 
+diff --git a/crates/slip_cli/tests/migrate_run/wp625_read_only_names.rs b/crates/slip_cli/tests/migrate_run/wp625_read_only_names.rs
+new file mode 100644
+index 0000000000..86d785e892
+--- /dev/null
++++ b/crates/slip_cli/tests/migrate_run/wp625_read_only_names.rs
+@@ -0,0 +1,326 @@
++//! WP-625 (`spec/landed/migrate/WP-625.md`, "A refused name that a read-only file also
++//! declares"): the read-only declaration stays by itself and is no pin. An owned
++//! declaration of the same unit in the translation unit is one, as before.
++use super::wp625_single_sites::{LADDERS, ORDINARY, OTHER, OTHER_MOVED, Ran, ran};
++use super::wp625_text_stays::reported_in;
++use super::*;
++
++/// The read-only `dep/dep.h`, the owned `own.h` that includes it, and `m.cpp`.
++type Program<'a> = (&'a str, &'a str, &'a str);
++
++/// The run of `program`, which returns `result` before and after. `inner` is the text of
++/// an owned header that `own.h` includes before `dep/dep.h`, if any.
++fn names_run(
++    tag: &str,
++    run: (&[&str], &str),
++    inner: &str,
++    (dep, own, main): Program<'_>,
++    result: i32,
++) -> Ran {
++    let include = if inner.is_empty() { "" } else { "#include \"own0.h\"\n" };
++    let inner = format!("#pragma once\n{inner}\n");
++    let dep = format!("#pragma once\n{dep}\n");
++    let own = format!("#pragma once\n{include}#include \"dep/dep.h\"\n{own}\n");
++    let main = format!("#include \"own.h\"\n{main}\n");
++    let mut files =
++        vec![("dep/dep.h", dep.as_str()), ("own.h", &own), ("m.cpp", &main), ("b.cpp", OTHER)];
++    if !include.is_empty() {
++        files.push(("own0.h", &inner));
++    }
++    ran(tag, run, &files, "", result)
++}
++
++const USING: &str =
++    "namespace other { inline int f(long) { return 1; } }\nnamespace legacy { using other::f; }";
++const OWN: &str =
++    "namespace legacy { inline int f(int) { return 2; } inline int g() { return 5; } }";
++const OWN_KEPT: &str = "namespace acme { } namespace legacy { inline int f(int) { return 2; } } \
++     namespace acme { inline int g() { return 5; } }";
++const MAIN: &str = "#define F() legacy::f\nint main() { return F()(1) + legacy::g(); }";
++const MAIN_MOVED: &str = "int main() { return F()(1) + acme::g(); }";
++const THIRD: &str = "namespace third { enum class E { a = 7 }; inline int k(int) { return 7; } \
++     inline int k(long) { return 8; } }\n";
++
++/// Each form ended the ordinary run with `unit_unknown`: the refused name finds a
++/// declaration of a read-only file beside an owned one, and both were pins.
++#[test]
++fn wp625_a_name_a_read_only_file_declares_too_does_not_stop_the_run() {
++    let enumerator =
++        "namespace third { enum class E { a = 7 }; }\nnamespace legacy { using third::E::a; }";
++    let own_enum = "namespace legacy { using enum third::E; inline int g() { return 5; } }";
++    let forms: [(&str, Program<'_>, i32, &[&str]); 7] = [
++        ("macro", (USING, OWN, MAIN), 7, &[MAIN_MOVED, OWN_KEPT]),
++        (
++            "comment",
++            (USING, OWN, "int main() { return legacy::/*c*/f(1) + legacy::g(); }"),
++            7,
++            &["int main() { return legacy::/*c*/f(1) + acme::g(); }", OWN_KEPT],
++        ),
++        (
++            "header",
++            (
++                USING,
++                "#define F() legacy::f\nnamespace legacy { inline int f(int) { return 2; } \
++                 inline int g() { return F()(1); } }",
++                "int main() { return legacy::g() + 4; }",
++            ),
++            6,
++            &[
++                "int main() { return acme::g() + 4; }",
++                "namespace acme { } namespace legacy { inline int f(int) { return 2; } } \
++                 namespace acme { inline int g() { return F()(1); } }",
++            ],
++        ),
++        (
++            "c-linkage",
++            ("namespace legacy { extern \"C\" inline int f(long) { return 1; } }", OWN, MAIN),
++            7,
++            &[MAIN_MOVED, OWN_KEPT],
++        ),
++        (
++            "enumerator-macro",
++            (
++                enumerator,
++                own_enum,
++                "#define A() legacy::a\n\
++                 int main() { return static_cast<int>(A()) + legacy::g(); }",
++            ),
++            12,
++            &[],
++        ),
++        (
++            "enumerator-comment",
++            (
++                enumerator,
++                own_enum,
++                "int main() { return static_cast<int>(legacy::/*c*/a) + legacy::g(); }",
++            ),
++            12,
++            &[],
++        ),
++        (
++            "enumerator-directive",
++            (
++                enumerator,
++                own_enum,
++                "int main() { using namespace legacy; return static_cast<int>(a/*c*/) + g(); }",
++            ),
++            12,
++            &[],
++        ),
++    ];
++    for (form, program, result, lines) in forms {
++        for standard in ["c++20", "c++23"] {
++            let tag = format!("names-{form}-{standard}");
++            let ran = names_run(&tag, (ORDINARY, standard), "", program, result);
++            let lines: Vec<&str> = [OTHER_MOVED].into_iter().chain(lines.iter().copied()).collect();
++            ran.publishes(&tag, &lines);
++        }
++    }
++}
++
++/// Twins of one translation unit in which an owned file writes the unit too. The owned
++/// text keeps its pin and stays beside its reader, whatever the read-only file writes: a
++/// redeclared function, enumeration or enumerator, a using-declaration a macro of the
++/// read-only file writes in the owned one, and a namespace alias. Where only the
++/// read-only file writes it, through a macro of the owned file, a `using enum` or an
++/// alias, it is no pin and everything owned moves.
++#[test]
++fn wp625_an_owned_declaration_of_the_unit_is_still_a_pin() {
++    let k_main = "#define K() legacy::k\nint main() { return K()(1) + legacy::g(); }";
++    let k_moved = "int main() { return K()(1) + acme::g(); }";
++    let a_main =
++        "#define A() legacy::a\nint main() { return static_cast<int>(A()) + legacy::g(); }";
++    let a_moved = "int main() { return static_cast<int>(A()) + acme::g(); }";
++    let g = "inline int g() { return 5; }";
++    let g_moved = "namespace acme { inline int g() { return 5; } }";
++    let own = |text: &str| format!("namespace legacy {{ {text} {g} }}");
++    let kept = |text: &str| {
++        format!("namespace acme {{ }} namespace legacy {{ {text} }} namespace acme {{ {g} }}")
++    };
++    let third = |text: &str| format!("{THIRD}{text}");
++    let f = "inline int f(int) { return 2; }";
++    let e = "enum class E : int { a = 7 };";
++    let forms: [(&str, String, String, &str, i32, Vec<String>); 9] = [
++        // Declared in both kinds of file.
++        (
++            "function",
++            "namespace legacy { int f(int); }".into(),
++            own(f),
++            MAIN,
++            7,
++            vec![MAIN_MOVED.into(), kept(f)],
++        ),
++        (
++            "enumeration",
++            "namespace legacy { enum class E : int; }".into(),
++            own(e),
++            "#define A() legacy::E::a\n\
++             int main() { return static_cast<int>(A()) + legacy::g(); }",
++            12,
++            vec![a_moved.into(), kept(e)],
++        ),
++        (
++            "enumerator",
++            third("namespace legacy { using third::E::a; }"),
++            own("using third::E::a;"),
++            a_main,
++            12,
++            vec![a_moved.into(), kept("using third::E::a;")],
++        ),
++        // A macro of one file, invoked in the other: the invocation decides.
++        (
++            "read-only-macro",
++            third(
++                "#define U using third::k;\nnamespace legacy { inline int k(char) { return 9; } }",
++            ),
++            format!("namespace legacy {{ U }}\nnamespace legacy {{ {g} }}"),
++            k_main,
++            12,
++            vec![k_moved.into(), g_moved.into()],
++        ),
++        (
++            "both-macro",
++            third("#define U using third::k;\nnamespace legacy { U }"),
++            format!("namespace legacy {{ U }}\nnamespace legacy {{ {g} }}"),
++            k_main,
++            12,
++            vec![k_moved.into(), g_moved.into()],
++        ),
++        // The name comes in through a read-only `using enum`, or an alias.
++        (
++            "read-only-enum",
++            third("namespace legacy { using enum third::E; }"),
++            own(""),
++            a_main,
++            12,
++            vec![a_moved.into(), "namespace acme {  inline int g() { return 5; } }".into()],
++        ),
++        (
++            "read-only-enum-own-using",
++            third("namespace legacy { using enum third::E; }"),
++            own("using third::E::a;"),
++            a_main,
++            12,
++            vec![a_moved.into(), kept("using third::E::a;")],
++        ),
++        (
++            "alias",
++            third("namespace legacy { namespace n = third; }"),
++            own(""),
++            "#define K() legacy::n::k\nint main() { return K()(1) + legacy::g(); }",
++            12,
++            vec![k_moved.into(), "namespace acme {  inline int g() { return 5; } }".into()],
++        ),
++        (
++            "alias-both",
++            third("namespace legacy { namespace n = third; }"),
++            own("namespace n = third;"),
++            "#define K() legacy::n::k\nint main() { return K()(1) + legacy::g(); }",
++            12,
++            vec![k_moved.into(), kept("namespace n = third;")],
++        ),
++    ];
++    for (form, dep, own, main, result, lines) in &forms {
++        for standard in ["c++20", "c++23"] {
++            let tag = format!("names-owned-{form}-{standard}");
++            let ran = names_run(&tag, (ORDINARY, standard), "", (dep, own, main), *result);
++            let mut all = vec![OTHER_MOVED];
++            all.extend(lines.iter().map(String::as_str));
++            ran.publishes(&tag, &all);
++        }
++    }
++    // The owned file defines the macro, the read-only one invokes it: no pin.
++    let dep = third("namespace legacy { U }");
++    let program = (dep.as_str(), "namespace legacy { inline int g() { return 5; } }", k_main);
++    let tag = "names-owned-own-macro";
++    let ran = names_run(tag, (ORDINARY, "c++20"), "#define U using third::k;", program, 12);
++    ran.publishes(tag, &[OTHER_MOVED, k_moved, g_moved]);
++}
++
++/// C linkage, declared read-only and defined in an owned header: one function, whose
++/// name moves with its definition, in both modes.
++#[test]
++fn wp625_a_c_linkage_function_defined_in_an_owned_file_moves() {
++    let dep = "namespace legacy { extern \"C\" int f(int); }";
++    let own = "namespace legacy { extern \"C\" inline int f(int) { return 2; } \
++               inline int g() { return 5; } }";
++    for (mode, options) in [("ordinary", ORDINARY), ("ladders", LADDERS)] {
++        for standard in ["c++20", "c++23"] {
++            let tag = format!("names-c-defined-{mode}-{standard}");
++            let ran = names_run(&tag, (options, standard), "", (dep, own, MAIN), 7);
++            let moved = own.replace("legacy", "acme");
++            ran.publishes(&tag, &[OTHER_MOVED, "#define F() ::acme::f", MAIN_MOVED, &moved]);
++        }
++    }
++}
++
++/// Wrong images under the rule of the right run: the owned declaration that the refused
++/// name needs moves as if it had no pin. The name then finds the read-only overload, or
++/// nothing, and a row names what changed.
++#[test]
++fn wp625_an_image_that_moves_what_the_name_needs_is_refused() {
++    let nested = "namespace legacy::in { inline int f(long) { return 1; } }\n\
++                  namespace legacy { using in::f; }";
++    let inner = "namespace legacy::in { inline int f(int) { return 2; } }";
++    let inner_wrong = ("own0.h", "namespace legacy::in", "namespace acme::in");
++    let g = "namespace legacy { inline int g() { return 3; } }";
++    let shadow = "removed legacy::<shadow legacy::in::f(int)>";
++    let tests: [(&str, &str, Program<'_>, i32, &[(&str, &str, &str)], &[&str]); 4] = [
++        (
++            "overload",
++            "",
++            (USING, OWN, MAIN),
++            7,
++            &[(
++                "own.h",
++                OWN_KEPT,
++                "namespace acme { inline int f(int) { return 2; } inline int g() { return 5; } }",
++            )],
++            &["changed main()", "stale acme::f(int)"],
++        ),
++        (
++            "nested-comment",
++            inner,
++            (nested, g, "int main() { return legacy::/*c*/f(1) + legacy::g(); }"),
++            5,
++            &[inner_wrong],
++            &[shadow, "changed main()"],
++        ),
++        (
++            "nested-macro",
++            inner,
++            (
++                nested,
++                "namespace legacy { inline int f(char) { return 3; } }",
++                "#define F() legacy::f\nint main() { return F()(1); }",
++            ),
++            2,
++            &[inner_wrong],
++            &[shadow, "not_parsed"],
++        ),
++        (
++            "nested-enumerator",
++            "namespace legacy { enum class E { a = 2 }; }",
++            (
++                "namespace legacy { using E::a; }",
++                g,
++                "int main() { return static_cast<int>(legacy::/*c*/a) + legacy::g(); }",
++            ),
++            5,
++            &[("own0.h", "namespace legacy", "namespace acme")],
++            &["not_parsed"],
++        ),
++    ];
++    let (mut found, mut expected) = (Vec::new(), Vec::new());
++    for (form, inner, program, result, edits, rows) in tests {
++        for standard in ["c++20", "c++23"] {
++            let tag = format!("names-wrong-{form}-{standard}");
++            let ran = names_run(&tag, (ORDINARY, standard), inner, program, result);
++            wp343_verified(&tag, &ran.report, &ran.patch);
++            found.push((tag.clone(), reported_in(&tag, &ran, edits)));
++            expected.push((tag, rows.iter().map(|row| (*row).to_owned()).collect::<Vec<_>>()));
++        }
++    }
++    assert_eq!(found, expected);
++}
+diff --git a/crates/slip_cli/tests/migrate_run/wp625_text_stays.rs b/crates/slip_cli/tests/migrate_run/wp625_text_stays.rs
+index 78be95ceed..ee6347ce5a 100644
+--- a/crates/slip_cli/tests/migrate_run/wp625_text_stays.rs
++++ b/crates/slip_cli/tests/migrate_run/wp625_text_stays.rs
+@@ -366,16 +366,27 @@ fn wp625_limit_a_name_introduced_on_both_sides_is_reported() {
+     }
+ }
+ 
+-/// What verify reports of the run's image with `wrong` in the place of `right` in
+-/// `a.cpp`: `kind name` of each finding group, `stale name` of each stale row and
+-/// `state` of an observer that is not compared.
++/// [`reported_in`] with `wrong` in the place of `right` in `a.cpp`.
+ fn reported(tag: &str, ran: &Ran, right: &str, wrong: &str) -> Vec<String> {
+-    let file = ran.root.join("image/a.cpp");
+-    let text = fs::read_to_string(&file).unwrap();
+-    assert_eq!(text.matches(right).count(), 1, "{tag}: {text}");
+-    fs::write(&file, text.replace(right, wrong)).unwrap();
++    reported_in(tag, ran, &[("a.cpp", right, wrong)])
++}
++
++/// What verify reports of the run's image with each `(file, right, wrong)` of `edits`,
++/// `wrong` in the place of `right`: `kind name` of each finding group, `stale name` of
++/// each stale row and `state` of an observer that is not compared.
++pub(super) fn reported_in(tag: &str, ran: &Ran, edits: &[(&str, &str, &str)]) -> Vec<String> {
++    let mut texts = Vec::new();
++    for (file, right, wrong) in edits {
++        let file = ran.root.join("image").join(file);
++        let text = fs::read_to_string(&file).unwrap();
++        assert_eq!(text.matches(right).count(), 1, "{tag}: {text}");
++        fs::write(&file, text.replace(right, wrong)).unwrap();
++        texts.push((file, text));
++    }
+     let report = verify_image(&ran.root, tag);
+-    fs::write(&file, text).unwrap();
++    for (file, text) in texts.into_iter().rev() {
++        fs::write(file, text).unwrap();
++    }
+     assert_ne!(get_str(&report, "verdict"), Some("verified"), "{tag}");
+     let groups = get_field(&report, "findings").and_then(|f| get_field(f, "groups"));
+     let groups = groups.and_then(Value::as_array).into_iter().flatten();
+diff --git a/crates/slip_refactor/src/relocate/requalify/mod.rs b/crates/slip_refactor/src/relocate/requalify/mod.rs
+index 4654a7223b..d48229eba8 100644
+--- a/crates/slip_refactor/src/relocate/requalify/mod.rs
++++ b/crates/slip_refactor/src/relocate/requalify/mod.rs
+@@ -405,9 +405,10 @@ pub(super) struct Movers {
+     /// ([`no_unit`]): a namespace or the translation unit (WP-378), or a
+     /// `using enum`'s shadow (WP-580).
+     pub(super) set_aside: bool,
+-    /// Whether a unit was left out because the basis keeps it already (it
+-    /// stays): a pin set with no mover and this set can name no pin that
+-    /// would cure its site (WP-378, `m4.rq.pin_none.units_stay`).
++    /// Whether a unit was left out because it stays without a pin: the basis keeps
++    /// it, or only read-only files write it ([`World::only_read_only`], WP-625). A
++    /// pin set with no mover and this set can name no pin that would cure its site
++    /// (WP-378, `m4.rq.pin_none.units_stay`).
+     pub(super) stayed: bool,
+ }
+ 
+@@ -418,7 +419,7 @@ pub(super) struct Movers {
+ /// `spec/landed/migrate/WP-378.md`): no
+ /// members fact records it as a unit, so the next fold would stop on its key
+ /// (`unit_unknown`). One that moves is reported in [`Movers::set_aside`], and a
+-/// unit the basis keeps in [`Movers::stayed`], so a site left with no pin names
++/// unit that stays without a pin in [`Movers::stayed`], so a site left with no pin names
+ /// its cause. A namespace-scope `using enum` or `static_assert` that writes a refused
+ /// name is the pin when the name has no other ([`text_pin`], WP-625): the fold keeps
+ /// its text.
+@@ -465,6 +466,10 @@ pub(super) fn movers<L: BasisPartLoader>(
+             set_aside = true;
+             continue;
+         }
++        if world.side(e) == Side::S && world.only_read_only(keys, file_cache, e, &k) {
++            stayed = true;
++            continue;
++        }
+         out.insert(k, slip_digest::display_name(ast, e));
+     }
+     let keys = if out.is_empty() { texts } else { out };
+diff --git a/crates/slip_refactor/src/relocate/requalify/world.rs b/crates/slip_refactor/src/relocate/requalify/world.rs
+index b075e4afd6..2e541c3e0c 100644
+--- a/crates/slip_refactor/src/relocate/requalify/world.rs
++++ b/crates/slip_refactor/src/relocate/requalify/world.rs
+@@ -33,15 +33,17 @@ use slip_kiln::kiln::ast::templates::SpecKind;
+ use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
+ use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
+ use slip_kiln::sites::{Located, Sites};
++use slip_model::Digest;
+ use slip_model::edits::{Stance, tiers};
+ use slip_model::migrate::{BasisLookup, BasisPartLoader, MigrateRule};
+-use slip_model::transform::Ownership;
++use slip_model::transform::{FileClass, Ownership};
+ 
+ use super::super::blocks::{
+     MigrateClaimBuilder, RootSegments, opening_anchor, opening_file_span, opening_start,
+ };
+ use super::super::members::{file_span_offsets, include_offset_in_file};
+ use super::super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit, unit_key};
++use super::no_unit;
+ 
+ /// Namespace members that Kiln can select independently under a partial move.
+ pub(super) fn identity_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> + '_ {
+@@ -149,6 +151,8 @@ pub struct World<'u> {
+     memo: HashMap<DeclId, Side>,
+     /// Memo of [`World::found_side`].
+     found_memo: HashMap<DeclId, Option<Side>>,
++    /// Memo of [`World::only_read_only`], by unit id.
++    read_only_memo: HashMap<Digest, bool>,
+     /// Per-TU cache for canonical closure-owner resolution (`relocate::holder`).
+     holders: std::cell::RefCell<super::super::holder::HolderCache>,
+ }
+@@ -277,6 +281,7 @@ impl<'u> World<'u> {
+             sm: unit.sm(),
+             memo: HashMap::new(),
+             found_memo: HashMap::new(),
++            read_only_memo: HashMap::new(),
+             holders: std::cell::RefCell::new(super::super::holder::HolderCache::default()),
+         })
+     }
+@@ -721,6 +726,41 @@ impl<'u> World<'u> {
+         None
+     }
+ 
++    /// Whether read-only files write every declaration of the unit `key`, which `d`
++    /// declares (WP-625): no rename reaches it, so it stays without a pin. S1 keeps such
++    /// a unit in the basis if it has an ownership row. A using-declaration, its shadow, an
++    /// alias and a C-linkage function have none in a dependency, and no members fact
++    /// records them.
++    ///
++    /// Compared by unit id, not by redeclaration chain: a repeated using-declaration is
++    /// one unit and has no chain. A declaration a macro writes is in the file of the
++    /// invocation, as in kind 3. One in any other file, or in none, answers `false`. A name
++    /// a `using enum` introduces is no unit ([`no_unit`]) and is not asked.
++    pub(super) fn only_read_only(
++        &mut self,
++        keys: &mut Keys<'_>,
++        files: &mut FileCache<'_>,
++        d: DeclId,
++        key: &Digest,
++    ) -> bool {
++        if let Some(&known) = self.read_only_memo.get(key) {
++            return known;
++        }
++        let (ast, sm) = (self.ast, self.sm);
++        let name = ast.decls.get(d).name();
++        let writes = |keys: &mut Keys<'_>, files: &mut FileCache<'_>, other: DeclId| {
++            let decl = ast.decls.get(other);
++            let read_only = |(_, class)| class == FileClass::ReadOnly;
++            decl.name() == name
++                && !no_unit(ast, other)
++                && !files.expansion_file(sm, decl.loc()).is_some_and(read_only)
++                && unit_key(ast, sm, keys, files, keys.entity(other)) == Some(*key)
++        };
++        let answer = !ast.decls.ids().any(|other| writes(keys, files, other));
++        self.read_only_memo.insert(*key, answer);
++        answer
++    }
++
+     /// The path of the file with the root opening whose plan places `d`.
+     pub(super) fn root_path<'f>(
+         &self,
+diff --git a/docs/wp/WP-625.md b/docs/wp/WP-625.md
+index 6748e1a8d0..2bdc3e2142 100644
+--- a/docs/wp/WP-625.md
++++ b/docs/wp/WP-625.md
+@@ -8,7 +8,7 @@
+ 
+ ## Scope
+ 
+-Three single sites cost a whole ordinary run. All failed closed; nothing wrong was
++Four single sites cost a whole ordinary run. All failed closed; nothing wrong was
+ published:
+ 
+ 1. A class with a friend that is no unit of the run (`friend Gl;`, `Gl` outside the
+@@ -18,6 +18,8 @@ published:
+    `unit_unknown`.
+ 3. A refused name in the text of a namespace-scope `using enum` or `static_assert` had
+    no unit to pin, and the run published nothing.
++4. A refused name found a using-declaration or a function with C linkage of a read-only
++   file beside an owned declaration, and pinned both: `unit_unknown`.
+ 
+ Now the held class, the frozen reader or the declaration stays, and everything else
+ moves. The rule: a tie to, or a hold on, something that is no movable unit of the run is
+@@ -36,6 +38,7 @@ refusal class, gate or plan-time check.
+ | `relocate/survey_owned_refs.rs` | lists a unit only if an owned file writes it; the `using enum` of an enumerator found through it |
+ | `relocate/mod.rs` `written_units` | the units the owned openings of the unit write |
+ | `relocate/requalify/mod.rs` `movers` | the text pin, where the name has no other |
++| `relocate/requalify/world.rs` `World::only_read_only` | whether only read-only files declare a unit: it stays and is no pin |
+ | `slip_reduce` `fold.rs` `pin_unnamed_units` | an unnamed unit in the stay set is a member at its span |
+ | `slip_reduce` `fold.rs` `split_enum_names` | an introduced name with two sides is in no kept list |
+ 
+@@ -48,6 +51,8 @@ read all the same is refused, with what to do.
+   in ordinary mode and with `--site-ladders`.
+ - `slip_cli` `migrate_run::wp625_text_stays`: case 3, its frozen reader, its limits and
+   its wrong twins.
++- `slip_cli` `migrate_run::wp625_read_only_names`: case 4, its twins in which an owned
++  file declares the unit too, and its wrong images, at C++20 and C++23.
+ - `slip_cli` `migrate_survey::survey_store_of_fact_format_1_is_mapped_again_or_refused`.
+ - `slip_refactor` `relocate_survey::owned_refs::wp625_*`: what the survey lists.
+ - `slip_refactor` `relocate_render::stay_set_holds_a_kept_using_enum_and_its_shadows`:
+diff --git a/spec/landed/migrate/WP-625.md b/spec/landed/migrate/WP-625.md
+index 7bb05f4776..dd79e84742 100644
+--- a/spec/landed/migrate/WP-625.md
++++ b/spec/landed/migrate/WP-625.md
+@@ -4,8 +4,9 @@ Decided by work package WP-625 (`docs/wp/WP-625.md`). The fold fails closed on a
+ owned unit of the stay set that no members fact accounts for (`unit_unknown`,
+ `spec/migrate.md` §4.3, WA3). That check is unchanged. Its input was wrong in two
+ places, where one site stopped the whole run: the survey put into it units that no
+-rename reaches. In a third place a refused name had nothing to pin, and an ordinary
+-run ended with nothing published.
++rename reaches. In a third place the requalifier did the same with a pin, and in a
++fourth a refused name had nothing to pin, and an ordinary run ended with nothing
++published.
+ 
+ ## The rule
+ 
+@@ -100,6 +101,32 @@ round.
+ | `unit_key` of the declaration, a member unit, a `stay` entry | none, unchanged |
+ | the introduced name in the kept list | the shadow's own key, the key `using E::a;` has |
+ 
++## A refused name that a read-only file declares too
++
++A refused name pins every declaration that lookup found and that would move. One of them
++can be in a read-only file, beside an owned one:
++
++```cpp
++// dep.h, read-only: namespace legacy { using other::f; }
++namespace legacy { int f(int); }
++#define F() legacy::f
++int main() { return F()(1); }      // F is not edited: f(int) and the using were pins
++```
++
++A dependency's class, variable or function has an ownership row and stays by S1, in every
++translation unit, so it was no pin. A using-declaration, a namespace alias and a function
++with C linkage have none in a read-only file, so the requalifier pinned them, and the fold
++stopped the run (`unit_unknown`).
++
++Such a unit stays by itself: no rename reaches its text. It is now counted as one that
++stays and is no pin, and the owned declarations beside it are pinned as before. It is one
++only if no owned file declares the unit. The comparison is by unit id, so an owned
++`using other::f;` is a pin beside a read-only one, and the file is the one that invokes a
++macro, not the one that defines it. A position in no known file counts as owned.
++
++If nothing else is found, the name has no pin and the observer is frozen, as for any name
++all of whose declarations stay.
++
+ ## Limits
+ 
+ - In a lambda (`static_assert([] { return DEPK(); }() == 4);`, `using enum Q<[] { … }()>::E;`)

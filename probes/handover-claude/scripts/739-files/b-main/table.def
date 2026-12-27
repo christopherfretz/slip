@@ -1,0 +1,9 @@
+#ifndef HANDLE_GLOBAL
+#define HANDLE_GLOBAL(N) HANDLE_VALUE(N)
+#endif
+#ifndef HANDLE_VALUE
+#define HANDLE_VALUE(N)
+#endif
+HANDLE_GLOBAL(Function)
+#undef HANDLE_GLOBAL
+#undef HANDLE_VALUE

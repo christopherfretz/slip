@@ -1,0 +1,104 @@
+diff --git a/crates/slip_refactor/src/relocate/requalify/spell.rs b/crates/slip_refactor/src/relocate/requalify/spell.rs
+index f8529416a5..317868ffd7 100644
+--- a/crates/slip_refactor/src/relocate/requalify/spell.rs
++++ b/crates/slip_refactor/src/relocate/requalify/spell.rs
+@@ -38,7 +38,7 @@
+ use slip_digest::query::Keys;
+ use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
+ use slip_kiln::Unit;
+-use slip_kiln::kiln::ast::decl::DeclKind;
++use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind};
+ use slip_kiln::kiln::ast::ids::DeclId;
+ use slip_kiln::kiln::ast::written_refs::{
+     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
+@@ -556,6 +556,7 @@ pub(super) fn refused_spellings(
+     let refs = &ask.unit.ast().written_refs;
+     if ask.tier != Tier::File
+         || ask.head
++        || declares_unqualified(ask.unit.ast(), ask.terminal)
+         || [ask.anchor, ask.terminal]
+             .iter()
+             .any(|&id| refs.get(id).flags & (REF_INEXACT | REF_UNRESOLVED) != 0)
+@@ -719,7 +720,9 @@ fn macro_split_spelling(
+     ))
+ }
+ 
+-/// [`spell`] before its pieces are checked where they stand.
++/// [`spell`] before its pieces are checked where they stand. A name that
++/// declares its entity unqualified has no replacement (WP-579): Kiln's
++/// verdict can still keep it as written.
+ fn pieces_of(
+     ask: &Ask<'_>,
+     keys: &mut Keys<'_>,
+@@ -727,6 +730,29 @@ fn pieces_of(
+     side: Side,
+     view: DeclId,
+     expected: Option<ExpectedBinding>,
++) -> Result<BuiltSpelling, Why> {
++    let ast = ask.unit.ast();
++    let built = written_form(ask, keys, form, side, view, expected)?;
++    if matches!(built.candidate.spelling, Spelled::Replace(_))
++        && declares_unqualified(ast, ask.terminal)
++    {
++        return Err(if function_or_variable_declarator(ast, ask.terminal) {
++            Reason::DeclaratorPlacementUnknown.into()
++        } else {
++            Reason::TagDeclares.into()
++        });
++    }
++    Ok(built)
++}
++
++/// The form asked for, whatever the name declares.
++fn written_form(
++    ask: &Ask<'_>,
++    keys: &mut Keys<'_>,
++    form: Form,
++    side: Side,
++    view: DeclId,
++    expected: Option<ExpectedBinding>,
+ ) -> Result<BuiltSpelling, Why> {
+     let ast = ask.unit.ast();
+     let (components, global) = chain(ast, ask.anchor)?;
+@@ -955,6 +981,41 @@ pub(super) fn function_or_variable_declarator(ast: &Ast, id: WrittenRefId) -> bo
+     false
+ }
+ 
++/// Whether the name at `id` declares its entity where it stands and is
++/// written unqualified (WP-579): the declarator-id, class-head-name or
++/// enum-head-name of a declaration in the entity's own namespace. Such a
++/// name has no qualifier form. Read from Kiln's records alone: the row's
++/// role and qualifier, and the declaration written there.
++///
++/// A friend's declarator names an entity of another scope and a use
++/// (`class S *p;`) has no declaration of its own, so neither is one. A
++/// specialization written in another namespace than its template's (through
++/// a using-directive) finds the template by lookup, so its name can need a
++/// qualifier.
++pub(super) fn declares_unqualified(ast: &Ast, id: WrittenRefId) -> bool {
++    let refs = &ast.written_refs;
++    let row = refs.get(id);
++    if row.qualifier.link() != QualLink::None {
++        return false;
++    }
++    let Some(declared) = refs.declared(id) else {
++        return false;
++    };
++    match row.role {
++        RefRole::Redecl => true,
++        RefRole::Elaborated => {
++            let written = ast.decls.get(declared);
++            !matches!(written.kind(), DeclKind::Friend | DeclKind::FriendTemplate)
++                && written.misc().friend() == FriendKind::None
++        }
++        RefRole::SpecTarget => {
++            let lexical = ast.decls.lexical_ctx(declared).map(|c| ast.enclosing_namespace(c));
++            row.entity.is_some_and(|t| lexical == Some(ast.enclosing_namespace(t)))
++        }
++        _ => false,
++    }
++}
++
+ /// Verifies that `target`'s projected namespace path in `session` matches
+ /// `view`'s moved path under `rule` (`from -> to`), using Kiln's recorded
+ /// namespace chain alone.

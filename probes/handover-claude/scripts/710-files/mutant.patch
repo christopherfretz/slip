@@ -1,0 +1,49 @@
+diff --git a/crates/slip_digest/src/owned.rs b/crates/slip_digest/src/owned.rs
+index 9d29d2295f..989d03d0e8 100644
+--- a/crates/slip_digest/src/owned.rs
++++ b/crates/slip_digest/src/owned.rs
+@@ -457,6 +457,10 @@ const UNMATCHED_SKIPPED: Cause = Cause::Unaccounted("owned/unmatched-skipped-inc
+ 
+ /// Kiln's inclusion table was truncated or ran out of location space
+ /// (`RecordFlags::TRUNCATED` / `LOC_SPACE_EXHAUSTED`, WP-180 Decision 5).
++/// THROWAWAY mutant, never committed.
++fn lift(what: &str) -> bool {
++    std::env::var("SLIP_LIFT").is_ok_and(|v| v.split(',').any(|x| x == what))
++}
+ const INCOMPLETE_INCLUSIONS: Cause = Cause::Unaccounted("owned/incomplete-inclusions");
+ 
+ /// A walk under rules with per-file ownership was given no inclusion table
+@@ -1666,7 +1670,7 @@ impl Walk<'_> {
+                 groups.push((ic.hash, ic.cond));
+             }
+         }
+-        if let Some(&(loc, _)) = groups.first() {
++        if let Some(&(loc, _)) = groups.first().filter(|_| !lift("tainted")) {
+             self.owned_state.pending.push(SKIPPED_GROUP_IN_TAINTED);
+             self.record_skipped_group_opener(loc);
+             if !self.rules.is_empty() {
+@@ -1712,6 +1716,7 @@ impl Walk<'_> {
+             return;
+         }
+         let hit = can_refuse
++            && !lift("macro")
+             && self.skipped_hit(walk, inc, row_sites, tainted, cond, read_def_files, exempt_self);
+         if hit {
+             first.get_or_insert(hash);
+@@ -1957,7 +1962,7 @@ impl Walk<'_> {
+         row_sites: &[SiteChain],
+         tainted: &HashMap<FileId, Option<FileId>>,
+     ) -> Option<Loc> {
+-        if !inc.stream.incs.iter().any(|x| x.computed || x.outcome.is_skip()) {
++        if lift("inc") || !inc.stream.incs.iter().any(|x| x.computed || x.outcome.is_skip()) {
+             return None;
+         }
+         let res = match walk {
+@@ -2157,6 +2162,7 @@ impl Walk<'_> {
+         inc: &slip_kiln::inclusions::Inclusions,
+         roots: Option<&Vec<u32>>,
+     ) {
++        if cause == SKIPPED_GROUP_IN_TAINTED && lift("tainted") { return; }
+         if self.rules.is_empty() {
+             return;
+         }

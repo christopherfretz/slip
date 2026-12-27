@@ -1,0 +1,107 @@
+diff --git a/crates/slip_cli/src/migrate_run/blame.rs b/crates/slip_cli/src/migrate_run/blame.rs
+index aa9547a7ae..aef4d56c9c 100644
+--- a/crates/slip_cli/src/migrate_run/blame.rs
++++ b/crates/slip_cli/src/migrate_run/blame.rs
+@@ -471,10 +471,11 @@ impl<'a> Index<'a> {
+         found.resolve()
+     }
+ 
+-    /// The units around each error of a reader that has any, in the order of
+-    /// the file. An error can cause those after it.
++    /// The units around each error of a reader that has any, in the order in
++    /// which the front end reported them. An error can cause those after it,
++    /// in whatever file they are.
+     fn around(&self, unit: &crate::verify_diagnostics::UnitEvidence) -> Vec<BTreeSet<Digest>> {
+-        let mut found = BTreeMap::new();
++        let mut found = Vec::new();
+         for d in &unit.diagnostics {
+             let kinds = [&[Kind::Subject, Kind::Caret][..], &[Kind::Frame], &[Kind::Expansion]];
+             let hit = kinds.into_iter().find_map(|kinds| {
+@@ -487,12 +488,12 @@ impl<'a> Index<'a> {
+                     }
+                     let offset = before(self.image, path, s.lo.into());
+                     let units = self.survey.enclosing(path, offset, self.movers);
+-                    (!units.is_empty()).then_some(((path, offset), units))
++                    (!units.is_empty()).then_some(units)
+                 })
+             });
+             found.extend(hit);
+         }
+-        found.into_values().collect()
++        found
+     }
+ 
+     /// The sidecar's operands and invocation are post-image coordinates.
+@@ -1039,9 +1040,9 @@ mod tests {
+         assert!(near(FindingKind::Indeterminate, None, [Some(2), Some(5)]).is_empty());
+     }
+ 
+-    /// What is around the errors, in the order of the file and not of the
+-    /// messages. A file that is not the one in the image names nothing: its
+-    /// offsets are those of another text.
++    /// What is around the errors, in the order in which they were reported. A
++    /// file that is not the one in the image names nothing: its offsets are
++    /// those of another text.
+     #[test]
+     fn wp636_an_error_names_what_is_around_it_in_the_judged_text() {
+         let (mut survey, image, ladders, _) = fixture();
+@@ -1052,7 +1053,8 @@ mod tests {
+             found.into_iter().map(Vec::from_iter).collect::<Vec<_>>()
+         };
+         let [b, d] = [5, 10].map(|lo| diag(&[(Kind::Caret, lo)]));
+-        assert_eq!(around(vec![d.clone(), b.clone()]), [[INNER], [OUTER]]);
++        assert_eq!(around(vec![d.clone(), b.clone()]), [[OUTER], [INNER]]);
++        assert_eq!(around(vec![b.clone(), d.clone()]), [[INNER], [OUTER]]);
+         let mut stale = b;
+         stale.sites[0].file.content = content_digest(PRE);
+         assert_eq!(around(vec![stale, d]), [[OUTER]]);
+diff --git a/crates/slip_cli/tests/migrate_run/wp636_rejected_readers.rs b/crates/slip_cli/tests/migrate_run/wp636_rejected_readers.rs
+index 4efea57098..8aedea0a17 100644
+--- a/crates/slip_cli/tests/migrate_run/wp636_rejected_readers.rs
++++ b/crates/slip_cli/tests/migrate_run/wp636_rejected_readers.rs
+@@ -100,6 +100,8 @@ namespace legacy { constexpr int only() { return 1; } struct Only { int v = 1; i
+ #define TYPE() Only
+ ";
+ 
++const UNRELATED: &str = "inline int unrelated() { return 2; }";
++
+ /// `count` functions that each use a macro whose name is lost, and one more.
+ fn functions(count: usize) -> String {
+     let each: Vec<_> = (0..count).map(|i| format!("int f{i}() {{ return K(); }}\n")).collect();
+@@ -134,6 +136,36 @@ fn wp636_the_searches_do_not_grow_with_the_errors_of_a_reader() {
+     }
+ }
+ 
++/// The first error is the one that was reported first, not the one in the file
++/// whose name comes first. `S` loses its base in the header, so its users in
++/// `m.cpp` have errors too. Only `S` stays, whatever the header is called.
++#[test]
++fn wp636_the_first_error_does_not_depend_on_the_name_of_a_file() {
++    for standard in ["c++17", "c++20", "c++23"] {
++        for (header, more, moved) in [("a.h", "", 3), ("z.h", "", 3), ("z.h", UNRELATED, 4)] {
++            let owned = format!(
++                "#pragma once\n#include \"dep/dep.h\"\nnamespace legacy {{ struct S : TYPE() {{}}; {more} }}\n"
++            );
++            let last = if more.is_empty() { "" } else { " + legacy::unrelated() - 2" };
++            let main = format!(
++                "#include \"{header}\"
++namespace legacy {{
++int f(S s) {{ return s.v; }}
++int g(S s) {{ return s.v + 1; }}
++int h(S s) {{ return s.v + 2; }}
++}}
++int main() {{ return legacy::f({{}}) + legacy::g({{}}) + legacy::h({{}}){last}; }}
++"
++            );
++            let tag = format!("name-{moved}-{header}");
++            let run = run(&tag, standard, &main, &[(header, &owned), ("dep/dep.h", ONLY)], 6);
++            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
++            assert_eq!(causes(&run.root, &run.summary), ["diagnostic: legacy::S"], "{tag}");
++            assert_eq!(run.side("movers").len(), moved, "{tag}");
++        }
++    }
++}
++
+ /// An error causes others: the alias has no type, so its users have errors
+ /// too. Only the alias stays.
+ #[test]

@@ -1,0 +1,56 @@
+--- a/crates/slip_cli/tests/migrate_run/wp623_unedited.rs
++++ b/crates/slip_cli/tests/migrate_run/wp623_unedited.rs
+@@ -3,10 +3,13 @@
+ //! nothing about the move. Its rows stay in the report. The programs have no
+ //! standard header, and a program returns 7 unless a test says otherwise.
+ use super::built::{gcc, with_linker};
++use super::equal_undecided::NOT_CLOSED;
+ use super::wp438_judge::run_fixture;
+ use super::wp463_ladders::{report, rows};
++use super::wp584_compilers::movers;
+ use super::wp584_operators::write_image;
+ use super::wp610_keys::{FIRST, SECOND, TWICE, reader};
++use super::wp636_stays::causes;
+ use super::*;
+ use slip_exec::store::{Access, Object, Store};
+ use slip_model::hash::content_digest;
+@@ -476,9 +479,11 @@
+     }
+ }
+ 
+-/// One undecided header for an unedited and an edited reader: only the
+-/// edited one keeps the image back. What moved in it stays then, so no edit
+-/// reaches it any more, and the rest is published.
++/// One undecided header for an unedited and an edited reader: only the edited
++/// one is judged. In the closed world the comparison accepts it and all moves
++/// (WP-794). Without it that reader keeps the image back. What moved in it
++/// stays then, so no edit reaches it any more, and the rest is published. The
++/// wrong twin is `wp623_a_reader_of_an_edited_header_is_judged`.
+ #[test]
+ fn wp623_the_same_header_in_an_edited_reader_is_judged() {
+     let uses = |name: &str| {
+@@ -489,6 +494,24 @@
+     let files = [("m.cpp", MOVES), ("b.cpp", &b), ("c.cpp", &c), ("dep/dep.h", GONE)];
+     for standard in ALL {
+         let run = judge("both", standard, &files, &[]);
++        assert!(rows(run.control(), "stays").is_empty(), "{standard}");
++        run.published();
++        assert_eq!(movers(&run.summary), Some(2), "{standard}");
++        let counts = get_field(&run.summary, "emitted_readers").unwrap();
++        assert_eq!(get_u64(counts, "decided_by_compiler"), Some(1), "{standard}");
++        assert_eq!(run.unchanged(), (1, vec!["c.cpp"]), "{standard}");
++        run.values((7, 7), true);
++
++        let program = Program { files: &files, ..Program::default() };
++        let root = test_root(&format!("wp623-both-open-{standard}"));
++        let summary = run_program(&root, standard, program, &["--judged-control"]);
++        let run = Judged { root, summary, standard, program };
++        assert_eq!(movers(&run.summary), Some(1), "{standard}");
++        let stay = format!(
++            "unaccounted spelling/pseudo-destructor-qualifier; {NOT_CLOSED}: \
++             all that b.cpp reads: legacy::also()"
++        );
++        assert_eq!(causes(&run.root, &run.summary), [stay], "{standard}");
+         run.refused_first(&["b.cpp"], "legacy::also()", (7, 7), &gcc_14());
+         run.published();
+         let (count, mut listed) = run.unchanged();

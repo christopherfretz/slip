@@ -1,0 +1,24 @@
+== ci: directives 16, block 15, kept only because of residents 1: {'Pair': 1}
+   of these: root itself 1 ; mover and stayer reached 1 ; mover and a stayer reached or declared in or below 1
+   block directives, target other than root 15 with movers and stayers 15
+   residents 7: seen in a read-only file by another unit 0; never seen there: written definition 0, declared only 7
+      decl llvm::IntrusiveRefCntPtr ('include/clang/Basic/LLVM.h', 'CXXRecord')
+      decl llvm::IntrusiveRefCntPtrInfo ('include/clang/Basic/LLVM.h', 'CXXRecord')
+      decl llvm::MutableArrayRef ('include/clang/Basic/LLVM.h', 'CXXRecord')
+      decl llvm::OwningArrayRef ('include/clang/Basic/LLVM.h', 'CXXRecord')
+      decl llvm::RefCountedBase ('include/clang/Basic/LLVM.h', 'CXXRecord')
+      decl llvm::SaveAndRestore ('include/clang/Basic/LLVM.h', 'CXXRecord')
+      decl llvm::VersionTuple ('include/clang/Basic/LLVM.h', 'CXXRecord')
+== four: directives 19, block 15, kept only because of residents 4: {'Pair': 4}
+   of these: root itself 4 ; mover and stayer reached 3 ; mover and a stayer reached or declared in or below 4
+   block directives, target other than root 15 with movers and stayers 15
+   residents 13: seen in a read-only file by another unit 10; never seen there: written definition 0, declared only 3
+      decl llvm::PassBuilder ('include/clang/Basic/CodeGenOptions.h', 'CXXRecord')
+      decl llvm::SaveAndRestore ('include/clang/Basic/LLVM.h', 'CXXRecord')
+      decl llvm::opt::ArgList ('include/clang/Basic/DiagnosticOptions.h', 'CXXRecord')
+== twelve: directives 27, block 15, kept only because of residents 13: {'Pair': 10, 'Retarget': 3}
+   of these: root itself 11 ; mover and stayer reached 8 ; mover and a stayer reached or declared in or below 11
+   block directives, target other than root 15 with movers and stayers 14
+   residents 14: seen in a read-only file by another unit 12; never seen there: written definition 0, declared only 2
+      decl llvm::SaveAndRestore ('include/clang/Basic/LLVM.h', 'CXXRecord')
+      decl llvm::opt::ArgList ('include/clang/Basic/DiagnosticOptions.h', 'CXXRecord')

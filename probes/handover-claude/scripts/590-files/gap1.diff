@@ -1,0 +1,350 @@
+diff --git a/crates/slip_cli/src/migrate_run.rs b/crates/slip_cli/src/migrate_run.rs
+index d924868948..9c78bc5af3 100644
+--- a/crates/slip_cli/src/migrate_run.rs
++++ b/crates/slip_cli/src/migrate_run.rs
+@@ -1094,7 +1094,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
+                 fold: &fold_out,
+                 retained: &retained,
+                 heads: &heads,
+-                refold: Some(&refold),
++                refold: Some((&refold, survey_shards)),
+             };
+             let mut result = match projection.run(
+                 &basis,
+diff --git a/crates/slip_cli/src/migrate_run/blame.rs b/crates/slip_cli/src/migrate_run/blame.rs
+index d60c904411..e78eb41259 100644
+--- a/crates/slip_cli/src/migrate_run/blame.rs
++++ b/crates/slip_cli/src/migrate_run/blame.rs
+@@ -24,8 +24,19 @@ use crate::commands::{Failure, Result};
+ use crate::transform::store::StoreBlobs;
+ use crate::verify_diagnostics::{Diagnostic, Diagnostics as Evidence, Kind};
+ 
++/// Places in files, as offsets before the edits.
++pub(super) type Places = BTreeSet<(Vec<u8>, u64)>;
+ type DirectivePaths = BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>;
+ 
++/// What a using-directive is there for, over all its readers.
++#[derive(Default)]
++pub(super) struct Served {
++    /// The units that a reader found through it.
++    pub reached: BTreeSet<Digest>,
++    /// The nominee's other units, as many as the survey recorded.
++    pub others: BTreeSet<Digest>,
++}
++
+ /// Facts from the adopted survey, including unchanged files omitted from
+ /// the overlay. A declaration note can name a unit even when its name
+ /// needed no edit. Only Kiln's declaration records supply that relation.
+@@ -33,6 +44,7 @@ type DirectivePaths = BTreeMap<(Vec<u8>, u64), BTreeSet<Vec<Vec<u8>>>>;
+ pub(super) struct Survey {
+     pub stringized: BTreeMap<(Vec<u8>, u64), BTreeSet<Site>>,
+     pub directives: DirectivePaths,
++    pub served: BTreeMap<(Vec<u8>, u64), Served>,
+     pub alias_slots: BTreeSet<Site>,
+     /// The judged search alone also places a finding where its token was
+     /// written, inside a macro's argument or body.
+@@ -45,6 +57,8 @@ pub(super) struct Survey {
+     /// declaration delivered by a definition. All in base coordinates.
+     pub deliveries: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, Digest)>>,
+     seen: BTreeSet<Digest>,
++    /// The blobs of each file, one for each way to read it.
++    pub blobs: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
+     pub(super) openings: BTreeSet<Site>,
+     files: BTreeMap<Vec<u8>, Content>,
+     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
+@@ -68,14 +82,17 @@ impl Survey {
+             let bytes = StoreBlobs(store).get(id).map_err(|e| Failure::Input(e.to_string()))?;
+             let malformed = |e: slip_model::wire::Error| Failure::Input(e.to_string());
+             let blob = FactBlob::from_bytes(&bytes).map_err(malformed)?;
++            self.blobs.entry(blob.file.clone()).or_default().insert(id);
+             if let Some(row) = blob.row(slip_model::migrate::FACT_KIND_DIRECTIVES) {
+                 let fact =
+                     slip_model::migrate::DirectivesFact::from_bytes(row).map_err(malformed)?;
+                 for d in fact.entries {
+-                    self.directives
+-                        .entry((blob.file.clone(), d.file_offset))
+-                        .or_default()
+-                        .insert(d.nominated);
++                    let at = (blob.file.clone(), d.file_offset);
++                    let served = self.served.entry(at.clone()).or_default();
++                    served.reached.extend(d.reached);
++                    let samples = [d.before_sample, d.before_nested_sample, d.after_sample];
++                    served.others.extend(samples.into_iter().flatten());
++                    self.directives.entry(at).or_default().insert(d.nominated);
+                 }
+             }
+             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
+@@ -126,6 +143,17 @@ impl Survey {
+             .filter(|key| movers.contains(key))
+     }
+ 
++    /// The movers among these units. One that is local to its file moves
++    /// under a key of its own.
++    pub fn moved(&self, units: &BTreeSet<Digest>, movers: &BTreeSet<Digest>) -> BTreeSet<Digest> {
++        let members =
++            self.members.iter().flat_map(|(path, all)| all.iter().map(move |m| (path, m)));
++        let local = members
++            .filter(|(_, m)| units.contains(&m.key))
++            .map(|(path, m)| local_unit_key(&m.key, path));
++        units.iter().copied().chain(local).filter(|key| movers.contains(key)).collect()
++    }
++
+     /// The units that a finding of a reader names or lies in. A finding that
+     /// one image cannot decide names none: no choice of ours caused it.
+     pub fn finding_units(
+@@ -498,6 +526,32 @@ impl<'a> Index<'a> {
+         found.into_values().next().unwrap_or_default()
+     }
+ 
++    /// The place of each error and of both sides of each finding.
++    fn places(
++        &self,
++        unit: Option<&crate::verify_diagnostics::UnitEvidence>,
++        findings: &[Finding],
++    ) -> Places {
++        let errors = unit.into_iter().flat_map(|unit| &unit.diagnostics).flat_map(|d| &d.sites);
++        let errors = errors.filter(|s| matches!(s.kind, Kind::Subject | Kind::Caret));
++        let errors = errors.map(|s| {
++            let known = Content { size: s.file.size, content: s.file.content };
++            (&s.file.path, known, u64::from(s.lo), true)
++        });
++        let marks = findings.iter().filter_map(|f| f.location.as_ref());
++        let marks = marks.flat_map(|at| [(&at.pre, false), (&at.post, true)]);
++        let marks = marks
++            .filter_map(|(mark, post)| mark.source.map(|s| (&mark.file, s.buffer, s.offset, post)));
++        let known = errors
++            .chain(marks)
++            .filter(|&(path, content, _, post)| self.content(path, post) == Some(content));
++        let places = known.map(|(path, _, offset, post)| {
++            let offset = if post { before(self.image, path, offset) } else { offset };
++            (path.clone(), offset)
++        });
++        places.collect()
++    }
++
+     /// The sidecar's operands and invocation are post-image coordinates.
+     /// A body delivery mapped to a call is not itself a write in the call.
+     fn expansion(&self, d: &Diagnostic) -> Option<(&'static str, BTreeSet<Site>)> {
+@@ -700,6 +754,9 @@ pub(super) struct Round {
+     /// index in the evidence.
+     pub diagnostic_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
+     pub finding_sites: BTreeMap<(Digest, usize), Site>,
++    /// Where the errors and findings of each reader lie, by file and offset
++    /// before the edits.
++    pub places: BTreeMap<Digest, Places>,
+     pub unattributed: BTreeSet<Digest>,
+     pub(super) no_verdict: BTreeSet<Digest>,
+     unplaced: BTreeSet<&'static str>,
+@@ -795,6 +852,7 @@ impl Round {
+                 }
+                 self.add(Some(id), "finding", target, finding_detail(f));
+             }
++            self.places.insert(id, index.places(evidence.get(&id), findings));
+             let near = evidence.get(&id).map(|unit| index.around(unit)).unwrap_or_default();
+             self.around.extend(near.into_iter().map(|key| (key, "diagnostic")));
+             for f in findings {
+diff --git a/crates/slip_cli/src/migrate_run/judge.rs b/crates/slip_cli/src/migrate_run/judge.rs
+index 35f31305c8..47d7851d31 100644
+--- a/crates/slip_cli/src/migrate_run/judge.rs
++++ b/crates/slip_cli/src/migrate_run/judge.rs
+@@ -301,8 +301,9 @@ pub(super) struct Basis<'a> {
+     pub fold: &'a super::FoldOutput,
+     pub retained: &'a RetainedSpellings,
+     pub heads: &'a HeadObligations,
+-    /// None where no unit can be asked to stay.
+-    pub refold: Option<&'a Refold<'a>>,
++    /// The next plan, and the surveys that it is made from, one for each of
++    /// `tracks`. None where no unit can be asked to stay.
++    pub refold: Option<(&'a Refold<'a>, &'a crate::survey_key::KeyedShards<'a>)>,
+ }
+ 
+ impl Basis<'_> {
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control.rs b/crates/slip_cli/src/migrate_run/sweep/control.rs
+index 6bcb360fc0..6e9d4fe2b4 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control.rs
+@@ -16,6 +16,7 @@ mod compare;
+ mod prepare;
+ mod proposals;
+ mod rows;
++mod shared;
+ mod stay;
+ use compare::Measured;
+ use image::{Declare, Refused};
+@@ -362,6 +363,16 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
+     };
+     let whole = |file: &Value| match &*field(file, "reason") {
+         "unverifiable" => format!("all that {} reads", field(file, "main")),
++        "shared_text" => {
++            let at = file.get("place").cloned().unwrap_or(Value::Null);
++            let lo = at.get("lo").and_then(Value::as_u64).unwrap_or_default();
++            format!(
++                "what the text at {}:{lo} serves (read by {} and {})",
++                field(&at, "path"),
++                field(file, "main"),
++                field(file, "other")
++            )
++        }
+         _ => format!("all of {}", field(file, "main")),
+     };
+     let mut files = Vec::new();
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/compare.rs b/crates/slip_cli/src/migrate_run/sweep/control/compare.rs
+index 7d963e3b37..dcb326ddb9 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/compare.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/compare.rs
+@@ -20,6 +20,8 @@ pub(super) struct Measured {
+     pub units: BTreeMap<Digest, &'static str>,
+     /// Those around what a rejection names, and why.
+     pub around: BTreeMap<Digest, &'static str>,
++    /// Where the errors and findings of each rejected reader lie.
++    pub places: BTreeMap<Digest, blame::Places>,
+     /// The readers that no edit can cure.
+     pub unverifiable: BTreeMap<Digest, Unverifiable>,
+     /// The rows of each rejected reader that name a site.
+@@ -286,6 +288,7 @@ impl Engine<'_, '_> {
+             failures: judged.blame.failures.into_keys().collect(),
+             units: judged.blame.units,
+             around: judged.blame.around,
++            places: judged.blame.places,
+             unverifiable: past_cure,
+             requests,
+             rows,
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/stay.rs b/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
+index 0e2899d6b0..b7decef978 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
+@@ -4,19 +4,20 @@
+ //! other, and nothing here says that it is right.
+ use super::{
+     BTreeMap, BTreeSet, Digest, Measured, Physical, Prepared, Projection, Value, compare, json_obj,
+-    json_u64, protocol,
++    json_u64, protocol, shared,
+ };
+-use crate::migrate_run::UnitTrack;
+ use crate::migrate_run::judge::{Basis, Driver};
+ 
+ type Units = BTreeMap<Digest, &'static str>;
+ 
+-/// A reader for which every mover of a file stays, or of all it reads.
++/// A reader for which every mover of a file stays, or of all it reads, or
++/// those that a text serves which another reader reads too.
+ struct Whole {
+     main: Value,
+     reason: &'static str,
+     why: String,
+     held: usize,
++    shared: Option<(Value, Value)>,
+ }
+ 
+ impl Projection {
+@@ -44,7 +45,7 @@ impl Projection {
+         let named = [&m.units, &m.around].into_iter().map(moving).find(|units| !units.is_empty());
+         let (units, files) = match named {
+             Some(units) => (units, Vec::new()),
+-            None => self.whole_files(m, &rejected, movers, basis.tracks),
++            None => self.whole_files(m, &rejected, movers, table, basis),
+         };
+         if units.is_empty() {
+             return None;
+@@ -58,17 +59,21 @@ impl Projection {
+         });
+         let rows = Value::Array(rows.collect());
+         let files = files.into_iter().map(|file| {
+-            json_obj(vec![
++            let mut fields = vec![
+                 ("main", file.main),
+                 ("reason", Value::Str(file.reason.into())),
+                 ("why", Value::Str(file.why)),
+                 ("held", json_u64(file.held as u64)),
+-            ])
++            ];
++            if let Some((place, other)) = file.shared {
++                fields.extend([("place", place), ("other", other)]);
++            }
++            json_obj(fields)
+         });
+         let files = Value::Array(files.collect());
+         // The search is over, so its answer stands if there is no such plan.
+         let pins = self.pins.iter().chain(units.keys()).copied().collect();
+-        if let Err(why) = basis.refold?(&pins, driver) {
++        if let Err(why) = basis.refold?.0(&pins, driver) {
+             let why = Value::Str(why);
+             let refused = json_obj(vec![("units", rows), ("files", files), ("why", why)]);
+             self.trace.refused_stay = Some(refused);
+@@ -95,22 +100,43 @@ impl Projection {
+         [("stays".into(), stays)].into_iter().chain(refused)
+     }
+ 
+-    /// No unit is named, so every mover of the rejected reader's own file
+-    /// stays. If no edit can cure the reader, then every mover of each file
+-    /// that it reads stays at once. With a real difference beside that cause
+-    /// its own file goes first: less can cure the difference, and what
+-    /// accepts the reader then may not mind the cause. Nothing wider is ever
+-    /// asked for.
++    /// No unit is named. A reader can be rejected at a text that another one
++    /// reads too, and that needs to be different for the two. Then what this
++    /// text serves stays. The reader's own movers would not change that.
++    ///
++    /// Else every mover of the reader's own file stays. If no edit can cure
++    /// the reader, then every mover of each file that it reads stays at once.
++    /// With a real difference beside that cause its own file goes first: less
++    /// can cure the difference, and what accepts the reader then may not mind
++    /// the cause. Nothing wider is ever asked for.
+     fn whole_files(
+         &self,
+         m: &Measured,
+         rejected: &protocol::Readers,
+         movers: &BTreeSet<Digest>,
+-        tracks: &[UnitTrack],
++        table: &Physical,
++        basis: &Basis<'_>,
+     ) -> (Units, Vec<Whole>) {
++        let tracks = basis.tracks;
++        let texts = shared::Texts { p: self, m, movers, table, basis, rejected };
+         let (mut units, mut files) = (Units::new(), Vec::new());
+         for track in tracks.iter().filter(|t| rejected.contains(&t.observer.0)) {
+             let id = track.observer;
++            let main = || compare::main_of(tracks, id);
++            let why = || m.rows.cause(id);
++            let mut share = |texts: Vec<shared::Text>| {
++                let reason = "shared_text";
++                for text in &texts {
++                    let shared = Some((text.place(), compare::main_of(tracks, text.other)));
++                    let held = text.units.len();
++                    files.push(Whole { main: main(), reason, why: why(), held, shared });
++                    units.extend(text.units.iter().map(|&key| (key, reason)));
++                }
++                !texts.is_empty()
++            };
++            if share(texts.of_rows(track)) {
++                continue;
++            }
+             let own: BTreeSet<_> = self.survey.moving(&track.main_path, movers).collect();
+             let wide = m.unverifiable.get(&id).filter(|u| !u.differs || own.is_empty());
+             let (reason, why, held) = match wide {
+@@ -118,11 +144,10 @@ impl Projection {
+                     let all = track.inputs.iter().flat_map(|path| self.survey.moving(path, movers));
+                     ("unverifiable", u.why.clone(), all.collect())
+                 }
+-                None => ("file", m.rows.cause(id), own),
++                None => ("file", why(), own),
+             };
+             if !held.is_empty() {
+-                let main = compare::main_of(tracks, id);
+-                files.push(Whole { main, reason, why, held: held.len() });
++                files.push(Whole { main: main(), reason, why, held: held.len(), shared: None });
+             }
+             units.extend(held.into_iter().map(|key| (key, reason)));
+         }
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/tests.rs b/crates/slip_cli/src/migrate_run/sweep/control/tests.rs
+index 9ba7717776..cbad248815 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/tests.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/tests.rs
+@@ -442,6 +442,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
+         failures: failures.iter().cloned().collect(),
+         units: BTreeMap::new(),
+         around: BTreeMap::new(),
++        places: BTreeMap::new(),
+         unverifiable: BTreeMap::new(),
+         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
+         rows: compare::Rows::default(),

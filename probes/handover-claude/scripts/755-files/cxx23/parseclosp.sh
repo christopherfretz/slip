@@ -1,0 +1,2 @@
+. $ENV_FILE; cd $BUILD/755-scratch; until grep -q "patched tree" t.done.p; do sleep 1; done; s=$SECONDS; date +%T > parse-closp.log; R=$BUILD/corpus13gp/llvm
+nice -n 2 ./slip-c-a893a508f4 parse --db db13gp-closure-all.json --owned $R/src/llvm --owned $R/src/third-party --rebuilt $R$BUILD --store $BUILD/755-scratch/parsep-store >> parse-closp.log 2>&1; echo "parse patched closure rc $? $((SECONDS-s))s $(date +%T)" >> t.done

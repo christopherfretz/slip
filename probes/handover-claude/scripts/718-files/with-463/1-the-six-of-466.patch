@@ -1,0 +1,242 @@
+diff --git a/crates/slip_cli/tests/migrate_run/dependency_c_callers.rs b/crates/slip_cli/tests/migrate_run/dependency_c_callers.rs
+index 6508c1351c..1abbcfd400 100644
+--- a/crates/slip_cli/tests/migrate_run/dependency_c_callers.rs
++++ b/crates/slip_cli/tests/migrate_run/dependency_c_callers.rs
+@@ -86,10 +86,9 @@ fn the_user_of_a_c_function_or_variable_moves_and_the_definition_stays() {
+ 
+ /// Known limit, a move that is lost: the call depends on the parameter of a
+ /// generic lambda, and the function it finds stays. Its user cannot take a
+-/// path there. The site ladders and the ordinary run leave the user, the
+-/// judged control publishes nothing. Before the definition stayed, the
+-/// function and its user moved in all three modes, and GCC built that image to
+-/// 7 as well: here nothing but the call uses the function.
++/// path there and stays. Before the definition stayed, the function and its
++/// user moved in all three modes, and GCC built that image to 7 as well: here
++/// nothing but the call uses the function.
+ #[test]
+ fn known_limit_the_user_of_a_c_function_in_a_generic_lambda_is_not_moved() {
+     let user = "namespace legacy { struct A { }; }
+@@ -97,10 +96,6 @@ namespace legacy { inline int use() { return [](auto x) { return cf(x); }(7); }
+     for standard in ["c++20", "c++23"] {
+         for (options, mode) in MODES.into_iter().zip(["judged", "ladders", "ordinary"]) {
+             let run = migrate(standard, "c-generic", DEP, &program(user), &[], options);
+-            if mode == "judged" {
+-                assert_eq!((run.stop(), &*run.patch), ("rejected", ""), "{standard}");
+-                continue;
+-            }
+             assert_writes(&run, mode, &[OTHER_IMAGE, "namespace acme { struct A { }; }"]);
+             assert!(!run.patch.contains("+namespace acme { inline int use()"), "{}", run.patch);
+         }
+diff --git a/crates/slip_cli/tests/migrate_run/dependency_friend_programs.rs b/crates/slip_cli/tests/migrate_run/dependency_friend_programs.rs
+index b194a2840b..71b992f4f8 100644
+--- a/crates/slip_cli/tests/migrate_run/dependency_friend_programs.rs
++++ b/crates/slip_cli/tests/migrate_run/dependency_friend_programs.rs
+@@ -440,20 +440,19 @@ int main() { return sizeof(legacy::A) ? legacy::call() : 0; }
+     }
+ }
+ 
+-/// Known limit: behind a nearer name `--judged-control` publishes nothing for a
+-/// friend function template, and for a friend function whose owned definition
+-/// reads the member itself. The error of the first path is at that read, not
+-/// at the friend, so `::legacy::cf` is not tried. Before the friend's path the
+-/// class of the function stayed there and the other file was published.
++/// Known limit: behind a nearer name the class of a friend function template
++/// stays, and that of a friend function whose owned definition reads the
++/// member itself. The error of the first path is at that read, not at the
++/// friend, so `::legacy::cf` is not tried.
+ #[test]
+-fn known_limit_the_engine_publishes_nothing_for_a_friend_template_behind_a_nearer_name() {
++fn known_limit_the_class_of_a_friend_template_behind_a_nearer_name_stays() {
+     let value = "namespace legacy { template <class T> int g(const T &t) { return t.v; } }
+ namespace acme { namespace legacy { template <class T> int g(const T &) { return 9; } } }
+ ";
+     let class = "namespace legacy { struct R { int v; }; template <class T> R g(const T &t) { return {t.v}; } }
+ namespace acme { namespace legacy { template <class T> ::legacy::R g(const T &) { return {9}; } } }
+ ";
+-    let ends = [Nothing("rejected"), Stays, Stays];
++    let ends = [Stays; 3];
+     for (tag, dep, result, read) in [("near", value, "int", ""), ("near-class", class, "R", ".v")] {
+         let main = format!(
+             "namespace legacy {{ class A {{ template <class T> friend {result} g(const T &); int v = 7; }}; }}\n\
+@@ -476,8 +475,9 @@ namespace acme { namespace legacy { template <class T> ::legacy::R g(const T &)
+ /// Known limit: `friend R ::legacy::g();` names `R::legacy`, so the path with a
+ /// leading `::` is no help where only that path finds the function: behind a
+ /// nearer `acme::legacy::g`, and beside a member `legacy` of the class or its
+-/// base. Before the friend's path the class stayed there and the other file was
+-/// published. With the result behind the name, or as a pointer, the class moves.
++/// base. The class stays there. Beside a member `legacy` the site ladders
++/// publish nothing; before the friend's path they published the other file. With
++/// the result behind the name, or as a pointer, the class moves.
+ #[test]
+ fn known_limit_a_friend_that_returns_a_class_has_no_rooted_path() {
+     let result = "namespace legacy { struct R { int v; }; R g(); }\n";
+@@ -495,15 +495,15 @@ namespace acme { namespace legacy { ::legacy::R *g(); } }
+     let returns = "::legacy::R legacy::g() { return {7}; }";
+     let reads = "::legacy::R legacy::g() { return {A{}.v}; }";
+     let star_body = "::legacy::R *legacy::g() { static R r{7}; return &r; }";
+-    let nearer = [Nothing("rejected"), Stays, Stays];
+-    let hidden = [Nothing("rejected"), Nothing("unattributed_ownership"), Stays];
++    let nearer = [Stays; 3];
++    let hidden = [Stays, Nothing("unattributed_ownership"), Stays];
+     let alone = StaysAlone("class A : ::acme::B { friend R g();");
+     for (tag, dep, class, definition, read, ends) in [
+         ("class-near", near, plain, returns, ".v", nearer),
+         ("class-near-read", near, plain, reads, ".v", nearer),
+         ("class-member", result, member, returns, ".v", hidden),
+         ("class-member-read", result, member, reads, ".v", nearer),
+-        ("class-base", result, base, returns, ".v", [hidden[0], hidden[1], alone]),
++        ("class-base", result, base, returns, ".v", [alone, hidden[1], alone]),
+         (
+             "class-trailing",
+             near,
+@@ -532,10 +532,10 @@ namespace acme { namespace legacy { ::legacy::R *g(); } }
+ }
+ 
+ /// Known limit: a member type `legacy` with a `g` of its own acts as a nearer
+-/// name. If the owned definition reads the member, `--judged-control` publishes
+-/// nothing. The other modes keep the class. If `legacy` is a member of the base,
+-/// they moved the base alone before the friend's path, and now they do so only
+-/// if the definition does not read the member.
++/// name. If the owned definition reads the member, the class stays. In the site
++/// ladders and the ordinary run it stays without that too. If `legacy` is a
++/// member of the base, each mode moved the base alone before the friend's path.
++/// Now the base stays with the class if the definition reads the member.
+ #[test]
+ fn known_limit_a_friend_beside_a_member_type_with_its_own_function() {
+     let own =
+@@ -548,9 +548,9 @@ class A : B { friend int g(); int v = 7; };";
+     let alone = StaysAlone("class A : ::acme::B { friend int g();");
+     for (tag, class, definition, ends) in [
+         ("own", own, returns, [moves, Stays, Stays]),
+-        ("own-read", own, reads, [Nothing("rejected"), Stays, Stays]),
++        ("own-read", own, reads, [Stays; 3]),
+         ("base", base, returns, [moves, alone, alone]),
+-        ("base-read", base, reads, [Nothing("rejected"), Stays, Stays]),
++        ("base-read", base, reads, [Stays; 3]),
+     ] {
+         let tag = format!("type-{tag}");
+         let main = format!(
+diff --git a/crates/slip_cli/tests/migrate_run/dependency_friends.rs b/crates/slip_cli/tests/migrate_run/dependency_friends.rs
+index 689b1f1c6b..b5f80aacc7 100644
+--- a/crates/slip_cli/tests/migrate_run/dependency_friends.rs
++++ b/crates/slip_cli/tests/migrate_run/dependency_friends.rs
+@@ -404,8 +404,7 @@ int main() { return sizeof(legacy::A) ? legacy::g() : 0; }
+ }
+ 
+ /// A read-only template of a third namespace finds the friend by
+-/// argument-dependent lookup, which the move of the class would end. The engine
+-/// refuses the image, as it does for such a call without any friend.
++/// argument-dependent lookup, which the move of the class would end.
+ #[test]
+ fn a_friend_that_a_third_namespace_finds_through_the_class_is_not_lost() {
+     let dep = |lookups: &str| {
+@@ -437,20 +436,16 @@ int main() {{ return third::call(legacy::A{{}}, 0); }}
+         for standard in STANDARDS {
+             for options in MODES {
+                 let run = migrate(standard, tag, &dep(lookup), &main, &[], options);
+-                if options == ENGINE && tag != "plus" {
+-                    assert_eq!((run.stop(), &*run.patch), ("rejected", ""), "{tag} {standard}");
+-                } else {
+-                    assert_class_stays(&run, tag);
+-                }
++                assert_class_stays(&run, tag);
+             }
+         }
+     }
+ }
+ 
+-/// Known limit: the friend is no reason for the class to stay, but a lookup from
+-/// a third namespace is one. The engine refuses the image and publishes nothing.
++/// The friend is no reason for the class to stay, but a lookup from a third
++/// namespace is one.
+ #[test]
+-fn known_limit_a_lookup_from_a_third_namespace_leaves_the_engine_with_nothing() {
++fn a_lookup_from_a_third_namespace_keeps_the_class_whatever_its_friend() {
+     let dep = "namespace legacy {
+ struct I { };
+ template <class T> int g(T *) { return 7; }
+@@ -473,11 +468,7 @@ int main() {{ legacy::{name} a; return third::call(&a, 0); }}
+             for options in MODES {
+                 let tag = format!("lookup-{tag}");
+                 let run = migrate(standard, &tag, dep, &main, &[], options);
+-                if options == ENGINE {
+-                    assert_eq!((run.stop(), &*run.patch), ("rejected", ""), "{tag} {standard}");
+-                } else {
+-                    assert_class_stays(&run, &tag);
+-                }
++                assert_class_stays(&run, &tag);
+             }
+         }
+     }
+diff --git a/spec/landed/migrate/WP-718.md b/spec/landed/migrate/WP-718.md
+index 0542ec2661..0c6deeeb32 100644
+--- a/spec/landed/migrate/WP-718.md
++++ b/spec/landed/migrate/WP-718.md
+@@ -79,11 +79,9 @@ too.
+ A class that moves no longer has `legacy` as an associated namespace. A
+ read-only template of a third namespace which finds the friend by
+ argument-dependent lookup would find it no longer. The judge compares that
+-lookup as for a class without a friend. `--site-ladders` and the ordinary run
+-keep the class; `--judged-control` publishes nothing, with or without the
+-friend. A class with `friend struct I;`, or with the friend in an instantiated
+-class template, stayed before for the friend's sake, and `--judged-control`
+-published the other files.
++lookup as for a class without a friend. The class stays and the other files are
++published, with or without the friend; `--judged-control` keeps the class since
++WP-636.
+ 
+ ## 4. Tests
+ 
+@@ -92,9 +90,7 @@ each program) and `dependency_c_callers` (the uses of a C function that stays).
+ 
+ ## 5. Known limits
+ 
+-Each is a test, `known_limit_*`. In none is a wrong image published. Where
+-`--judged-control` publishes nothing, one class that cannot move costs the whole
+-run. To publish the rest there is the part of WP-636.
++Each is a test, `known_limit_*`. In none is a wrong image published.
+ 
+ - **A definition at file scope.** A dependency has
+   `namespace legacy { extern "C" int cf(int); }`, an owned class befriends `cf`,
+@@ -106,19 +102,19 @@ run. To publish the rest there is the part of WP-636.
+   ends.
+ - **A friend function template behind a nearer name.** With `acme::legacy::g`
+   in a dependency, `--judged-control` moves the class of a friend function and
+-  writes `::legacy::g`. For a friend function template it accepts no image and
+-  publishes nothing, and so for a friend function whose owned definition reads
+-  the member itself. The other modes keep the class and publish the rest.
++  writes `::legacy::g`. The class of a friend function template stays, and so
++  does that of a friend function whose owned definition reads the member itself.
++  The other modes keep the class. The rest is published.
+ - **A friend function that returns a class by value.** Its rooted path names a
+-  member of that class. Behind a nearer `acme::legacy::g`, `--judged-control`
+-  publishes nothing, and the other modes keep the class. The same with a member
+-  type `legacy` in the class or its base; there `--site-ladders` publishes
+-  nothing either, unless the owned definition reads the member of the class.
++  member of that class. Behind a nearer `acme::legacy::g` the class stays and the
++  rest is published. The same with a member type `legacy` in the class or its
++  base; there `--site-ladders` publishes nothing, unless the owned definition
++  reads the member of the class.
+ - **A member type `legacy` with a `g` of its own**, in the class or its base,
+-  acts as a nearer name. `--judged-control` writes `::legacy::g`, and publishes
+-  nothing if the owned definition reads the member. The other modes keep the
+-  class. If the definition reads the member and `legacy` is in the base, they
+-  keep the base too, which moved before.
++  acts as a nearer name. `--judged-control` writes `::legacy::g`, and keeps the
++  class if the owned definition reads the member. The other modes keep the
++  class. If the definition reads the member and `legacy` is in the base, the
++  base stays too, which moved before.
+ - **A block-scope declaration.** Where the dependency declares the friend's
+   function at block scope only, the function has no verdict.
+   `--judged-control` and `--site-ladders` publish nothing; the ordinary run
+@@ -133,8 +129,7 @@ run. To publish the rest there is the part of WP-636.
+   `Storage<A>`, one reader that does not see the dependency's definition before
+   the header, and does not instantiate it, keeps the class for the run.
+ - **A call in a generic lambda.** The definition of a C function stays, and a
+-  caller whose call depends on a template parameter cannot be respelled.
+-  `--site-ladders` and the ordinary run keep the caller; `--judged-control`
+-  publishes nothing. No owner yet.
++  caller whose call depends on a template parameter cannot be respelled. The
++  caller stays and the rest is published. No owner yet.
+ - **A friend that is ill-formed beside the dependency's declaration** (a default
+   argument, a second definition) ends the run with the front end's diagnostic.

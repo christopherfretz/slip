@@ -1,0 +1,73 @@
+diff --git a/crates/slip_digest/src/walk.rs b/crates/slip_digest/src/walk.rs
+index c97f1ec480..ac83dc0c67 100644
+--- a/crates/slip_digest/src/walk.rs
++++ b/crates/slip_digest/src/walk.rs
+@@ -1904,6 +1904,7 @@ pub(crate) const NEW_CTAD_UNDEDUCED: Cause = Cause::Unsupported("kiln/new-ctad-u
+ /// undeduced placeholder (a dependent one is `QualType::DEPENDENT`), so a
+ /// correct Kiln trips nothing. Until Kiln types them (then the rows go).
+ fn refuse_var_ctad_tu(w: &Walk<'_>, written: &mut [Written]) {
++    probe784(w);
+     for cause in var_ctad_tu_causes(w) {
+         for u in written.iter_mut() {
+             u.add_cause(cause);
+@@ -1963,6 +1964,7 @@ pub(crate) fn all_exprs(ast: &Ast) -> impl Iterator<Item = slip_kiln::kiln::ast:
+ /// is row 81's ([`new_ctad_undeduced`]). The kind is Kiln's record; nothing
+ /// is re-derived.
+ pub(crate) fn var_ctad_undeduced(ast: &Ast) -> bool {
++    if std::env::var_os("PROBE784_OFF").is_some() { return false; }
+     use slip_kiln::kiln::ast::expr::ExprKind;
+     all_exprs(ast).any(|e| {
+         let node = ast.exprs.get(e);
+@@ -1983,6 +1985,7 @@ pub(crate) fn var_ctad_undeduced(ast: &Ast) -> bool {
+ /// `new H2(1)` is deduced, and an instantiation's `new` has the
+ /// specialization, so neither trips.
+ pub(crate) fn new_ctad_undeduced(ast: &Ast) -> bool {
++    if std::env::var_os("PROBE784_OFF").is_some() { return false; }
+     use slip_kiln::kiln::ast::expr::ExprKind;
+     all_exprs(ast).any(|e| {
+         ast.exprs.get(e).kind() == ExprKind::CXXNewExpr
+@@ -2789,3 +2792,44 @@ mod dependent_libraries_row_tests {
+         assert_eq!(lookup_table_row(renamed, "dependent_libraries"), None);
+     }
+ }
++
++/// PROBE, never committed: every expression that trips one of the two guards, by shape.
++#[allow(clippy::all, clippy::pedantic)]
++fn probe784(w: &Walk<'_>) {
++    let ast = w.ast;
++    let place = |l| { let l = w.sm.expansion_loc(l); let file = w.sm.presumed_line_col(l).map_or(String::new(), |p| format!("{}:{}", w.sm.presumed_file_name(&p, l), p.line)); file.rsplit('/').next().unwrap_or("").to_owned() };
++    use slip_kiln::kiln::ast::expr::ExprKind;
++    use std::io::Write as _;
++    let Some(path) = std::env::var_os("PROBE784") else { return };
++    let mut hits: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
++    let mut names = 0u64;
++    for e in all_exprs(ast) {
++        let n = ast.exprs.get(e);
++        let shape = match n.kind() {
++            ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
++                names += 1;
++                if !undeduced_ctad(ast, n.ty()) { continue; }
++                let what = if n.kind() == ExprKind::DeclRefExpr {
++                    slip_kiln::kiln::ast::DeclId::try_new(n.a()).map_or("?".to_owned(), |d| {
++                        let same = ast.decls.get(d).ty() == Some(n.ty());
++                        format!("{:?} type-as-declared={same} made-at-its-declaration={} {} at {}", ast.decls.get(d).kind(), n.loc() == ast.decls.get(d).loc(), crate::names::display_name(ast, d), place(ast.decls.get(d).loc()))
++                    })
++                } else { "member".to_owned() };
++                format!("row80 {:?} {what}", n.kind())
++            }
++            ExprKind::CXXNewExpr => {
++                if !undeduced_ctad(ast, ast.exprs.new_extra(e).allocated_ty) { continue; }
++                format!("row81 CXXNewExpr at {}", place(n.loc()))
++            }
++            _ => continue,
++        };
++        *hits.entry(shape).or_insert(0) += 1;
++    }
++    let tag = std::env::var("PROBE784_TAG").unwrap_or_else(|_| {
++        std::thread::current().name().unwrap_or("?").to_owned()
++    });
++    let line = format!("{tag}\t{}\t{names}\t{hits:?}\n", ast.exprs.len());
++    if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path) {
++        let _ = f.write_all(line.as_bytes());
++    }
++}

@@ -1,0 +1,61 @@
+diff --git a/crates/slip_cli/src/migrate_run.rs b/crates/slip_cli/src/migrate_run.rs
+index adc9882911..fd8bba7fbc 100644
+--- a/crates/slip_cli/src/migrate_run.rs
++++ b/crates/slip_cli/src/migrate_run.rs
+@@ -658,7 +658,27 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
+         fold_opts.bringer_holders =
+             BringerHolders { units: bringer_holders.iter().copied().collect() };
+ 
+-        let mut fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
++        let mut enclosed: BTreeSet<Digest> = BTreeSet::new();
++        let mut folded = fold(survey_shards, &blob_store, &file_source, &mut fold_opts);
++        while a.judged_control
++            && std::env::var_os("M604A").is_some()
++            && let Ok(out) = &folded
++        {
++            let n = enclosed.len();
++            for refusal in out.file_parts.values().flat_map(|f| &f.blocks).flat_map(|b| &b.refusals) {
++                if refusal.kind == slip_model::migrate::BlockRefusalKind::StayNotHonoured {
++                    enclosed.extend(&refusal.pins);
++                }
++            }
++            eprintln!("DBG refold {n} -> {} movers={} took={:?}", enclosed.len(), out.mover_units.len(), round_start.elapsed());
++            if enclosed.len() == n {
++                break;
++            }
++            fold_opts.judged_pins = true;
++            fold_opts.pins = pins.adopted.iter().chain(&enclosed).copied().collect();
++            folded = fold(survey_shards, &blob_store, &file_source, &mut fold_opts);
++        }
++        let mut fold_out = match folded {
+             Ok(fo) => fo,
+             Err(e) if bank.is_some() => {
+                 pass_log.abandon_fold(
+diff --git a/crates/slip_reduce/src/fold.rs b/crates/slip_reduce/src/fold.rs
+index f595b36e0f..90ad780b1a 100644
+--- a/crates/slip_reduce/src/fold.rs
++++ b/crates/slip_reduce/src/fold.rs
+@@ -2848,6 +2848,7 @@ fn fold_from_summary(
+                                 .entry((mv.lo, mv.hi, BlockRefusalKind::IncludeSplit))
+                                 .or_default()
+                                 .insert(mv.key);
++                            if std::env::var_os("DBGH").is_some() { eprintln!("DBGM {}@{}..{} mover={} stayers={:?}", String::from_utf8_lossy(file), mv.lo, mv.hi, mv.key, direct_stayers[i].iter().filter(|s| (s.lo, s.hi) == sp).map(|s| s.key.to_string()).collect::<Vec<_>>()); }
+                             refused_spans_all[i].insert(sp);
+                         }
+                     }
+@@ -3252,6 +3253,7 @@ fn fold_from_summary(
+                                     .get(spans.partition_point(|&(_, hi)| hi < m.hi))
+                                     .is_some_and(|&(lo, _)| lo <= m.lo));
+                         if !covered {
++                            if std::env::var_os("DBGH").is_some() { eprintln!("DBGH root={}@{} block={} refused={} stayer={}..{} macro={}", String::from_utf8_lossy(file), ordered[r].0, ordered[b].0, block_refused[b], m.lo, m.hi, ordered[b].1.barriers.contains(&MemberBarrier { lo: m.lo, hi: m.hi, kind: BarrierKind::MacroExpansion })); }
+                             uncovered = true;
+                             hf_uncovered_stayers += 1;
+                             if ordered[b].1.barriers.contains(&MemberBarrier {
+@@ -3266,6 +3268,7 @@ fn fold_from_summary(
+                 }
+                 let local_pins: BTreeSet<_> =
+                     subtree.iter().flat_map(|&b| enclosing_holds[b].pins.iter().copied()).collect();
++                if std::env::var_os("DBGH").is_some() && (uncovered || !local_pins.is_empty()) { eprintln!("DBGH ROOT {}@{} uncovered={uncovered} movers={} local={local_pins:?}", String::from_utf8_lossy(file), ordered[r].0, subtree_movers[r].len()); }
+                 if !uncovered && local_pins.is_empty() {
+                     continue;
+                 }

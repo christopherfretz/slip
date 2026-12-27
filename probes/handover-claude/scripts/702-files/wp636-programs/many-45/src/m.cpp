@@ -1,0 +1,50 @@
+#include "dep/dep.h"
+namespace legacy {
+int f0() { return K(); }
+int f1() { return K(); }
+int f2() { return K(); }
+int f3() { return K(); }
+int f4() { return K(); }
+int f5() { return K(); }
+int f6() { return K(); }
+int f7() { return K(); }
+int f8() { return K(); }
+int f9() { return K(); }
+int f10() { return K(); }
+int f11() { return K(); }
+int f12() { return K(); }
+int f13() { return K(); }
+int f14() { return K(); }
+int f15() { return K(); }
+int f16() { return K(); }
+int f17() { return K(); }
+int f18() { return K(); }
+int f19() { return K(); }
+int f20() { return K(); }
+int f21() { return K(); }
+int f22() { return K(); }
+int f23() { return K(); }
+int f24() { return K(); }
+int f25() { return K(); }
+int f26() { return K(); }
+int f27() { return K(); }
+int f28() { return K(); }
+int f29() { return K(); }
+int f30() { return K(); }
+int f31() { return K(); }
+int f32() { return K(); }
+int f33() { return K(); }
+int f34() { return K(); }
+int f35() { return K(); }
+int f36() { return K(); }
+int f37() { return K(); }
+int f38() { return K(); }
+int f39() { return K(); }
+int f40() { return K(); }
+int f41() { return K(); }
+int f42() { return K(); }
+int f43() { return K(); }
+int f44() { return K(); }
+int unrelated() { return 2; }
+}
+int main() { return legacy::f0() + legacy::f1() + legacy::f2() + legacy::f3() + legacy::f4() + legacy::f5() + legacy::f6() + legacy::f7() + legacy::f8() + legacy::f9() + legacy::f10() + legacy::f11() + legacy::f12() + legacy::f13() + legacy::f14() + legacy::f15() + legacy::f16() + legacy::f17() + legacy::f18() + legacy::f19() + legacy::f20() + legacy::f21() + legacy::f22() + legacy::f23() + legacy::f24() + legacy::f25() + legacy::f26() + legacy::f27() + legacy::f28() + legacy::f29() + legacy::f30() + legacy::f31() + legacy::f32() + legacy::f33() + legacy::f34() + legacy::f35() + legacy::f36() + legacy::f37() + legacy::f38() + legacy::f39() + legacy::f40() + legacy::f41() + legacy::f42() + legacy::f43() + legacy::f44() + legacy::unrelated(); }

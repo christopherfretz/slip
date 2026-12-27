@@ -1,0 +1,227 @@
+diff --git a/crates/slip_digest/src/subst.rs b/crates/slip_digest/src/subst.rs
+index b18a8d1a2b..62eb8c0a46 100644
+--- a/crates/slip_digest/src/subst.rs
++++ b/crates/slip_digest/src/subst.rs
+@@ -50,7 +50,7 @@ use std::collections::HashSet;
+ use slip_kiln::kiln::ast::decl::DeclKind;
+ use slip_kiln::kiln::ast::types::{ArgView, TemplateArg};
+ use slip_kiln::kiln::ast::written_refs::{
+-    REF_REVERSED, REF_REWRITTEN, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
++    REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
+     SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
+ };
+ use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId, QualType};
+@@ -604,7 +604,8 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
+ /// Writes the stream in the fresh unit state prepared by the caller.
+ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> Evidence {
+     let key = *w.ast.written_refs.subst_key(id);
+-    let account = Account::of(w.ast, id);
++    let mut account = Account::of(w.ast, id);
++    if account.silent { account.silent = !zz_sil(w, id); }
+     let mut evidence = Evidence {
+         unaccounted: account.incomplete(),
+         unaccounted_none: account.own.is_none(),
+@@ -719,6 +720,8 @@ struct Account {
+     /// A key it delegates to, transitively, has a positive account or
+     /// diverged, or a delegation is neither linked nor trivial.
+     delegated_positive: bool,
++    check: bool,
++    silent: bool,
+ }
+ 
+ impl Account {
+@@ -728,6 +731,11 @@ impl Account {
+             own: ast.written_refs.subst_key(id).unaccounted(),
+             delegated_none,
+             delegated_positive,
++            check: ast.written_refs.subst_key(id).kind == SubstKind::Satisfaction,
++            silent: zz('s')
++                && ast.written_refs.subst_key(id).kind == SubstKind::Satisfaction
++                && ast.written_refs.subst_key(id).outcome == SubstOutcome::Unsatisfied
++                && ast.written_refs.subst_unaccounted_region_entries(ast, id).count() > 0,
+         }
+     }
+ 
+@@ -740,10 +748,16 @@ impl Account {
+     /// The causes of an incomplete account: [`NO_ACCOUNT`] for an absent
+     /// one, [`UNACCOUNTED`] for a positive one.
+     fn write(&self, s: &mut Stream) {
++        if self.silent {
++            s.indeterminate(Cause::Unaccounted("substitution/silent"));
++        }
+         if self.own.is_none() || self.delegated_none {
+             s.indeterminate(NO_ACCOUNT);
+         }
+         if self.own.is_some_and(|n| n > 0) || self.delegated_positive {
++            if self.check || zz('w') {
++                s.uv(u64::from(self.own.unwrap_or(0)));
++            }
+             s.indeterminate(UNACCOUNTED);
+         }
+     }
+@@ -913,6 +927,12 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
+     let ast = w.ast;
+     let rows = ast.written_refs.subst_rows(id);
+     let failed_entry = ast.written_refs.subst_fail(id).and_then(|failure| failure.entry);
++    let key = ast.written_refs.subst_key(id);
++    let completed = !zz('n') && key.kind == SubstKind::Satisfaction
++        && !ast.written_refs.subst_diverged(id)
++        && (!zz('0') || key.unaccounted() == Some(0))
++        && (!zz('c') || zz_cert(ast, id))
++        && (!zz('d') || !delegated_accounts(ast, id).1);
+     let namespace = |d: DeclId| {
+         matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+     };
+@@ -949,6 +969,20 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
+             // Kiln records the unresolved row at this failure point.
+             // The failed-attempt payload records the lookup that failed.
+             s.uv(4);
++        } else if completed && row.flags & REF_UNRESOLVED != 0
++            && !(zz('v') && ast.written_refs.subst_route_state(row) == slip_kiln::kiln::ast::written_refs::RouteState::Incomplete)
++        {
++            s.uv(4);
++            if zz('v') {
++                if std::env::var_os("ZZ_R4").is_some() {
++                    let mut t = Stream::new();
++                    attempt::lookup(w, &mut t, row);
++                    let hex: String = t.as_bytes().iter().map(|b| format!("{b:02x}")).collect();
++                    eprintln!("ZZR4 key={} {hex}", id.index());
++                }
++                attempt::lookup(w, s, row);
++            }
++            if std::env::var_os("ZZ_SPLIT").is_some() { zz_split(ast, id, row); }
+         } else {
+             s.uv(4).indeterminate(ROW_UNRESOLVED);
+         }
+@@ -1108,3 +1142,52 @@ mod tests {
+         assert_eq!(kind_word(slot_of(SubstKind::ConstexprBody)), "constexpr_body");
+     }
+ }
++
++/// Local measurement only.
++fn zz(c: char) -> bool {
++    static M: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    M.get_or_init(|| std::env::var("ZZ_MUT").unwrap_or_default()).contains(c)
++}
++
++/// ZZ throwaway: prints the check's silent entries, and whether `ZZ_MARKS` lists them.
++fn zz_sil(w: &Walk<'_>, id: SubstKeyId) -> bool {
++    let ast = w.ast;
++    let r = &ast.written_refs;
++    let at = |e: slip_kiln::kiln::ast::written_refs::WrittenRefId| -> String {
++        w.sm.offset_of(w.sm.expansion_loc(r.get(e).range.lo)).map_or("?".into(), |(f, o)| format!("{}:{o}", w.sm.file_name(f)))
++    };
++    let mut silent: Vec<String> = r.subst_unaccounted_region_entries(ast, id).map(|(e, p, short)| format!("{}:{:?}:{:?}:{short}", at(e), p, r.get(e).role)).collect();
++    silent.sort();
++    let mut rows: Vec<String> = r.subst_rows(id).iter().map(|x| format!("{}{}", at(x.entry), if x.entity.is_none() && x.flags & REF_UNRESOLVED != 0 { "!" } else { "" })).collect();
++    rows.sort(); rows.dedup();
++    let mut below: Vec<String> = r.subst_delegations(id).iter().filter(|d| d.kind == SubstKind::Satisfaction).map(|&d| {
++        let t = d.template;
++        let o = r.subst_delegation_key(d).map(|k| r.subst_key(k).outcome);
++        format!("{}:{o:?}", w.sm.offset_of(w.sm.expansion_loc(ast.decls.get(t).loc())).map_or("?".into(), |(f, o)| format!("{}:{o}", w.sm.file_name(f))))
++    }).collect();
++    below.sort(); below.dedup();
++    let t = r.subst_key(id).template;
++    let sig = format!("{}\tS {}\tR {}\tD {}", w.sm.offset_of(w.sm.expansion_loc(ast.decls.get(t).loc())).map_or("?".into(), |(f, o)| format!("{}:{o}", w.sm.file_name(f))), silent.join(" "), rows.join(" "), below.join(" "));
++    if let Some(p) = std::env::var_os("ZZ_SIL") {
++        use std::io::Write as _;
++        if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(p) { let _ = f.write_all(format!("{sig}\n").as_bytes()); }
++    }
++    static M: std::sync::OnceLock<std::collections::HashSet<String>> = std::sync::OnceLock::new();
++    M.get_or_init(|| std::env::var("ZZ_MARKS").ok().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| t.lines().map(String::from).collect()).unwrap_or_default()).contains(&sig)
++}
++
++fn zz_cert(ast: &Ast, id: SubstKeyId) -> bool {
++    thread_local!(static C: std::cell::RefCell<(usize, usize, Vec<bool>)> = const { std::cell::RefCell::new((0, 0, Vec::new())) });
++    C.with_borrow_mut(|c| {
++        let at = (std::ptr::from_ref(ast) as usize, ast.written_refs.subst_key_len());
++        if (c.0, c.1) != at { *c = (at.0, at.1, ast.written_refs.subst_certified(ast)); }
++        c.2[id.index()]
++    })
++}
++fn zz_split(ast: &Ast, id: SubstKeyId, row: &slip_kiln::kiln::ast::written_refs::SubstRef) {
++    let r = &ast.written_refs;
++    let own = r.subst_key(id).unaccounted().map_or(-1, i64::from);
++    let region = r.subst_unaccounted_region_entries(ast, id).count();
++    let unlinked = r.subst_delegations(id).iter().filter(|&&d| r.subst_delegation_key(d).is_none() && !r.is_delegation_trivial(ast, d)).count();
++    eprintln!("ZZSPLIT key={} own={own} region={region} misses={} unlinked={unlinked} cert={} routes={:?}/{}", id.index(), r.subst_misses(id), zz_cert(ast, id), r.subst_route_state(row), r.subst_routes(row).len());
++}
+diff --git a/crates/slip_digest/src/subst/attempt.rs b/crates/slip_digest/src/subst/attempt.rs
+index abdc2bede8..05dc173591 100644
+--- a/crates/slip_digest/src/subst/attempt.rs
++++ b/crates/slip_digest/src/subst/attempt.rs
+@@ -111,7 +111,7 @@ fn delegation(w: &mut Walk<'_>, s: &mut Stream, edge: SubstDelegation) {
+     }
+ }
+ 
+-fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
++pub(super) fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
+     let ast = w.ast;
+     let refs = &ast.written_refs;
+     s.uv(row.how as u64).uv(u64::from(row.flags));
+@@ -133,14 +133,36 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
+         // namespace, stays with the routes below.
+         let mut scopes: Vec<(Vec<u8>, Vec<DeclId>)> = Vec::with_capacity(adl.namespaces().len());
+         for (ns, bringers) in adl.namespaces_with_bringers() {
+-            let mut key = Stream::new();
+-            scope(w, &mut key, ns);
+-            s.absorb_stream(&key);
+-            let key = key.as_bytes();
+-            if let Some((_, all)) = scopes.iter_mut().find(|(k, _)| k.as_slice() == key) {
+-                all.extend_from_slice(bringers);
++            // ZZ throwaway: the namespace from the point of view of each class that brings it.
++            let mut parts: Vec<(Option<(bool, Option<Cause>)>, Vec<DeclId>)> = Vec::new();
++            let ns_kind = ast.decls.get(ns).kind() == DeclKind::Namespace;
++            if super::zz('y') && ns_kind && !bringers.is_empty() {
++                for &b in bringers {
++                    let v = w.entity_view_res(b);
++                    if let Some((_, l)) = parts.iter_mut().find(|(k, _)| *k == Some(v)) {
++                        l.push(b);
++                    } else {
++                        parts.push((Some(v), vec![b]));
++                    }
++                }
+             } else {
+-                scopes.push((key.to_vec(), bringers.to_vec()));
++                parts.push((None, bringers.to_vec()));
++            }
++            for (view, bringers) in parts {
++                let mut key = Stream::new();
++                if let Some((view, cause)) = view {
++                    key.opt(true);
++                    w.write_ns_in_view(&mut key, ns, view, cause);
++                } else {
++                    scope(w, &mut key, ns);
++                }
++                s.absorb_stream(&key);
++                let key = key.as_bytes();
++                if let Some((_, all)) = scopes.iter_mut().find(|(k, _)| k.as_slice() == key) {
++                    all.extend_from_slice(&bringers);
++                } else {
++                    scopes.push((key.to_vec(), bringers));
++                }
+             }
+         }
+         let mut namespaces = Vec::with_capacity(scopes.len());
+@@ -201,6 +223,21 @@ fn lookup_name(w: &mut Walk<'_>, s: &mut Stream, name: DeclName) {
+ fn lookup_route(w: &mut Walk<'_>, s: &mut Stream, route: &Route) {
+     let refs = &w.ast.written_refs;
+     w.write_found_ref(s, w.entity(route.found));
++    if super::zz('Y') {
++        // ZZ throwaway: the namespace of a route from the point of view of what it found.
++        let part = match route.kind {
++            RouteKind::Ordinary { scope: d, .. } => Some((1, d)),
++            RouteKind::AdlNamespace { ns } => Some((2, ns)),
++            RouteKind::Qualified { ns, .. } => Some((4, ns)),
++            _ => None,
++        };
++        if let Some((tag, ns)) = part.filter(|p| w.ast.decls.get(p.1).kind() == DeclKind::Namespace) {
++            w.write_ns_found(s.uv(tag).opt(true), ns, &[route.found]);
++            w.write_refs(s, refs.route_udirs(route));
++            s.count(refs.qual_steps(route).len());
++            return;
++        }
++    }
+     match route.kind {
+         RouteKind::Ordinary { scope: d, .. } => scope(w, s.uv(1), d),
+         RouteKind::AdlNamespace { ns } => scope(w, s.uv(2), ns),

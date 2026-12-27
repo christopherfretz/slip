@@ -1,0 +1,86 @@
+diff --git a/crates/slip_cli/src/migrate_run/sweep.rs b/crates/slip_cli/src/migrate_run/sweep.rs
+index 639756c0d0..1a1d5ac05c 100644
+--- a/crates/slip_cli/src/migrate_run/sweep.rs
++++ b/crates/slip_cli/src/migrate_run/sweep.rs
+@@ -343,6 +343,7 @@ pub(super) struct Trace {
+     erred: BTreeSet<Digest>,
+     /// Whether the original texts had their one trial in this run.
+     originals_tried: bool,
++    skipped: u64,
+     /// The units that were to stay, had the fold not refused that plan.
+     refused_stay: Option<Value>,
+     blame: Vec<Value>,
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/stay.rs b/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
+index 3cd752e875..0b90ec7678 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/stay.rs
+@@ -37,8 +37,26 @@ impl Projection {
+         judges: u64,
+     ) -> Option<u64> {
+         let left = basis.args.judge_rounds.saturating_sub(judges);
+-        let before = self.trace.stays.last().and_then(|stay| stay.get("judgments"));
+-        let last = left > 0 && left < 2 * before.and_then(Value::as_u64).unwrap_or(1);
++        let rule = std::env::var("XRULE").unwrap_or_default();
++        let count = |stay: &Value, f: &str| stay.get(f).and_then(Value::as_u64).unwrap_or(0);
++        let latest = self.trace.stays.last().map_or(1, |s| count(s, "judgments"));
++        let before = match rule.as_str() {
++            "most" => self.trace.stays.iter().map(|s| count(s, "judgments")).max().unwrap_or(1),
++            "most2" => {
++                let own = |s| count(s, "judgments") - count(s, "original_text_judgments");
++                self.trace.stays.iter().map(own).max().unwrap_or(1)
++            }
++            "saved" => self.trace.stays.last().map_or(1, |s| {
++                count(s, "judgments") - count(s, "original_text_judgments") + count(s, "skipped")
++            }),
++            "anew" => self.trace.stays.last().map_or(1, |s| {
++                let own = count(s, "judgments") - count(s, "original_text_judgments");
++                own.max(count(s, "skipped") + 1)
++            }),
++            _ => latest,
++        };
++        let keep = if rule == "one" { before } else { 2 * before };
++        let last = left > 0 && left < keep;
+         let ended = result.forward_stop == "nothing_to_propose"
+             && matches!(result.stop, protocol::Stop::Rejected | protocol::Stop::GateRejected);
+         let control = result.control.as_ref().filter(|_| ended)?;
+@@ -100,6 +118,7 @@ impl Projection {
+             ("verify_round", json_u64(round)),
+             ("judgments", json_u64(result.judgments)),
+             ("original_text_judgments", json_u64(result.last_judgments)),
++            ("skipped", json_u64(self.trace.skipped)),
+             ("units", rows),
+             ("files", files),
+             ("unpublished", why),
+diff --git a/crates/slip_cli/src/migrate_run/sweep/ledger.rs b/crates/slip_cli/src/migrate_run/sweep/ledger.rs
+index 0cd0ba2f65..6f9e14b0a5 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/ledger.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/ledger.rs
+@@ -319,6 +319,10 @@ impl Projection {
+     /// Put the edits that a judgment of an earlier plan refuted behind the
+     /// others on their ladders. Says whether the plan's own image had one.
+     pub(super) fn defer_refuted(&mut self) -> bool {
++        self.trace.skipped = 0;
++        if std::env::var("XRULE").as_deref() == Ok("nodefer") {
++            return false;
++        }
+         let mut known = BTreeMap::<Site, Vec<Rung>>::new();
+         for (at, l) in &self.ladders.sites {
+             for (_, rung) in
+@@ -327,9 +331,14 @@ impl Projection {
+                 known.entry(at.clone()).or_default().push(rung.clone());
+             }
+         }
+-        known
+-            .iter()
+-            .fold(false, |any, (at, rungs)| self.ladders.defer(at, |r| rungs.contains(r)) || any)
++        let mut any = false;
++        for (at, rungs) in &known {
++            if self.ladders.defer(at, |r| rungs.contains(r)) {
++                any = true;
++                self.trace.skipped = self.trace.skipped.max(rungs.len() as u64);
++            }
++        }
++        any
+     }
+ 
+     #[allow(clippy::too_many_arguments)]

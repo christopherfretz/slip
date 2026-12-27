@@ -1,0 +1,107 @@
+diff --git a/crates/slip_reduce/src/fold.rs b/crates/slip_reduce/src/fold.rs
+index 794833b45f..76bbd328e1 100644
+--- a/crates/slip_reduce/src/fold.rs
++++ b/crates/slip_reduce/src/fold.rs
+@@ -921,6 +921,12 @@ fn round_refuses(files: &[PendingFile<'_>]) -> bool {
+     files.iter().any(|pf| pf.openings.iter().any(|op| !op.refusal_map.is_empty()))
+ }
+ 
++/// MUTANT: unnamed units held on every copy, by unit id.
++pub static MUT_TIED: std::sync::Mutex<BTreeSet<Digest>> = std::sync::Mutex::new(BTreeSet::new());
++pub fn mutant(name: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|m| m == name))
++}
++
+ struct BlockAcc {
+     body_lo: u64,
+     body_hi: u64,
+@@ -1025,6 +1031,24 @@ fn observer_error_file(shards: &dyn Shards, index: usize, shard: &Shard, obs: Di
+ /// Shards are streamed one by one and dropped immediately; each distinct fact
+ /// blob is fetched and decoded once in ascending content-digest order.
+ pub fn fold(
++    shards: &dyn Shards,
++    blobs: &dyn BlobStore,
++    files: &dyn FileSource,
++    options: &mut FoldOptions,
++) -> Result<FoldOutput, FoldError> {
++    loop {
++        match fold_once(shards, blobs, files, options) {
++            Err(FoldError::ContentKeySplit { id, .. })
++                if mutant("COLTIE") && MUT_TIED.lock().unwrap().insert(id) =>
++            {
++                eprintln!("MUT tied {id}");
++            }
++            r => return r,
++        }
++    }
++}
++
++fn fold_once(
+     shards: &dyn Shards,
+     blobs: &dyn BlobStore,
+     _files: &dyn FileSource,
+@@ -1955,6 +1979,30 @@ fn fold_from_summary(
+             frozen_observers.push(entry);
+         }
+     }
++    let mut mut_seeds: BTreeSet<Digest> = BTreeSet::new();
++    {
++        let tied = MUT_TIED.lock().unwrap().clone();
++        for (file, blocks) in &mut blocks_by_file {
++            for acc in blocks.values_mut() {
++                let hold: Vec<UnnamedUnit> = acc
++                    .unnamed
++                    .iter()
++                    .filter(|u| tied.contains(&unnamed_unit_id(u, file)))
++                    .cloned()
++                    .collect();
++                for u in hold {
++                    let id = unnamed_unit_id(&u, file);
++                    if u.tu_local() {
++                        scoped_to_local.entry(id).or_insert((u.key, file.clone()));
++                    }
++                    acc.unnamed.remove(&u);
++                    acc.members.insert(MemberUnit { lo: u.lo, hi: u.hi, key: id });
++                    all_member_units.insert(id);
++                    mut_seeds.insert(id);
++                }
++            }
++        }
++    }
+     drop(frozen_blobs);
+     drop(observer_blobs);
+     drop(reading_blob_file);
+@@ -2270,6 +2318,10 @@ fn fold_from_summary(
+         }
+     }
+ 
++    for key in &mut_seeds {
++        stay_set.entry(*key).or_default().insert(StayReason::S6Pin);
++        prov.entry((*key, StayReason::S6Pin)).or_insert_with(|| Prov::arm("pin"));
++    }
+     // S8: seed only from unvouched files. Explicit `moves` can override S2 alone.
+     for &key in direct_pins.keys() {
+         stay_set.entry(key).or_default().insert(StayReason::S8Frozen);
+@@ -3425,7 +3477,11 @@ fn fold_from_summary(
+     // is checked. A refusal the map writes (`inline_mismatch`) is no
+     // block refusal, so such a round is still checked: it fails closed (review 243 SF-1).
+     let collisions = unnamed_collisions(&pending_files);
+-    let provisional_collisions = if round_refuses(&pending_files) {
++    let split_ids: BTreeSet<Digest> = collisions.iter().map(|c| c.id).collect();
++    for c in &collisions {
++        eprintln!("MUT collision {} stays {:?} moves {:?}", c.id, String::from_utf8_lossy(&c.staying.0), String::from_utf8_lossy(&c.moving.0));
++    }
++    let provisional_collisions = if round_refuses(&pending_files) || mutant("SKIP") || mutant("NOKEEP") {
+         collisions
+     } else {
+         if let Some(c) = collisions.into_iter().next() {
+@@ -3455,6 +3511,9 @@ fn fold_from_summary(
+                     at: Some((pf.file.clone(), u.lo)),
+                     ..Prov::arm("unnamed_positional")
+                 });
++                if mutant("NOKEEP") && split_ids.contains(&id) {
++                    continue;
++                }
+                 if u.tu_local() {
+                     local_kept_set.insert(LocalResident { key: u.key, file: pf.file.clone() });
+                 } else {

@@ -1,0 +1,67 @@
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/compare.rs b/crates/slip_cli/src/migrate_run/sweep/control/compare.rs
+index 45bc8e0951..6657f3b530 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/compare.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/compare.rs
+@@ -248,7 +248,7 @@ impl Engine<'_, '_> {
+         let held_back_by = &judged.verdict.held_back_by;
+         self.driver.record(overlay_id, judged.publishes(), held_back_by);
+         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
+-        let unverifiable =
++        let (unverifiable, placed) =
+             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
+         #[cfg(test)]
+         self.fault(only.is_some(), &mut readers);
+@@ -280,7 +280,8 @@ impl Engine<'_, '_> {
+             frame: Frame::capture(self.p),
+             failures: judged.blame.failures.into_keys().collect(),
+             units: judged.blame.units,
+-            around: judged.blame.around,
++            // THROWAWAY WP-755: the places of what verify alone refused.
++            around: judged.blame.around.into_iter().chain(placed).collect(),
+             errors: judged.blame.errors,
+             unverifiable,
+             requests,
+@@ -433,8 +434,8 @@ impl Engine<'_, '_> {
+         verdict: &publication::Verdict,
+         answers: &mut Answers,
+         rows: &mut Rows,
+-    ) -> Result<BTreeMap<Digest, Unverifiable>> {
+-        let mut past_cure = BTreeMap::new();
++    ) -> Result<(BTreeMap<Digest, Unverifiable>, BTreeMap<Digest, &'static str>)> {
++        let (mut past_cure, mut placed) = (BTreeMap::new(), BTreeMap::new());
+         let unaccepted = &verdict.unaccepted;
+         for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
+             let id = o.observer;
+@@ -443,6 +444,23 @@ impl Engine<'_, '_> {
+             let why = reasons(o);
+             let found = self.basis.findings(image.round, id)?;
+             past_cure.extend(unverifiable(&found).map(|why| (id, why)));
++            for f in &found {
++                let near = self.p.survey.finding_units(f, image.overlay, &self.movers);
++                placed.extend(near.into_iter().map(|key| (key, "finding")));
++                // The shard keeps line and column, not the offset.
++                let open = slip_model::verdict::FindingKind::DerivedIndeterminate;
++                if let Some(at) = f.location.as_ref().filter(|at| f.kind != open && at.pre.line != 0)
++                    && let Ok(text) = std::fs::read(String::from_utf8_lossy(&at.pre.file).as_ref())
++                {
++                    let line = usize::try_from(at.pre.line).unwrap_or(1);
++                    let start: usize =
++                        text.split_inclusive(|&b| b == b'\n').take(line - 1).map(<[u8]>::len).sum();
++                    let offset = start as u64 + at.pre.column.saturating_sub(1);
++                    let near = self.p.survey.enclosing(&at.pre.file, offset, &self.movers);
++                    eprintln!("T755 place {}:{} -> {}", String::from_utf8_lossy(&at.pre.file), at.pre.line, near.len());
++                    placed.extend(near.into_iter().map(|key| (key, "finding")));
++                }
++            }
+             let mut listed: Vec<_> = found
+                 .iter()
+                 .map(|f| (rows::finding(f, image.overlay), blame::finding_detail(f)))
+@@ -460,7 +478,7 @@ impl Engine<'_, '_> {
+             let listed = listed.into_iter().map(|(_, detail)| detail).collect();
+             self.stopped.insert(id, (why, listed));
+         }
+-        Ok(past_cure)
++        Ok((past_cure, placed))
+     }
+ 
+     /// The sites that still have a choice to offer a split entity.

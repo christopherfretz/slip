@@ -1,0 +1,13 @@
+diff --git a/crates/slip_cli/tests/verify.rs b/crates/slip_cli/tests/verify.rs
+index 0d49831a81..a5444ea896 100644
+--- a/crates/slip_cli/tests/verify.rs
++++ b/crates/slip_cli/tests/verify.rs
+@@ -60,6 +60,8 @@ mod wp325_destructor;
+ #[path = "verify/wp398_adl_bringer.rs"]
+ mod wp398_adl_bringer;
+ 
++#[path = "verify/instantiation_effects.rs"]
++mod instantiation_effects;
+ #[path = "verify/using_enum.rs"]
+ mod using_enum;
+ #[path = "verify/wp287_traced.rs"]

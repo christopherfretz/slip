@@ -1,0 +1,40 @@
+diff --git a/crates/slip_refactor/src/relocate/requalify/claims.rs b/crates/slip_refactor/src/relocate/requalify/claims.rs
+index d05587c1f1..a250cb8884 100644
+--- a/crates/slip_refactor/src/relocate/requalify/claims.rs
++++ b/crates/slip_refactor/src/relocate/requalify/claims.rs
+@@ -550,7 +550,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+             &unpaired,
+             &holders,
+         )?;
+-        if builder.judged {
++        let mutant = std::env::var("M737").unwrap_or_default();
++        if (mutant == "ladders" && builder.site_ladders) || (mutant != "none" && builder.judged) {
+             propose_from_the_definition(&mut rows);
+         }
+         // Plain `RequalSession::new` uses `NsCounterfactual::NONE` (no split cuts or
+diff --git a/crates/slip_refactor/src/relocate/requalify/landings.rs b/crates/slip_refactor/src/relocate/requalify/landings.rs
+index 0977d14c5c..3f5dfadccf 100644
+--- a/crates/slip_refactor/src/relocate/requalify/landings.rs
++++ b/crates/slip_refactor/src/relocate/requalify/landings.rs
+@@ -179,6 +179,21 @@ fn rules<P: Clone + PartialEq>(votes: &[Vote<P>], body: bool) -> Combined<P> {
+             Want::Claim(s) => Some(s),
+         })
+         .collect();
++    let any = std::env::var("M737").is_ok_and(|m| m == "any");
++    let edit = claims.iter().find_map(|s| match s {
++        Stance::Replace(p) => Some(*&p),
++        _ => None,
++    });
++    if any && let Some(p) = edit {
++        let rooted = votes
++            .iter()
++            .find(|v| matches!(&v.want, Want::Claim(Stance::Replace(_))))
++            .and_then(|v| v.rooted.clone());
++        return Combined::Replace {
++            pieces: rooted.filter(|_| body).unwrap_or_else(|| p.clone()),
++            rooted: body,
++        };
++    }
+     if claims.iter().any(|s| matches!(s, Stance::Refuse)) {
+         return Combined::Refused { by: By::Own };
+     }

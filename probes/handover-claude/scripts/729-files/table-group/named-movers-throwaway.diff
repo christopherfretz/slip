@@ -1,0 +1,70 @@
+diff --git a/crates/slip_cli/src/migrate_run/sweep.rs b/crates/slip_cli/src/migrate_run/sweep.rs
+index f6061c3b1b..f08adeb8f8 100644
+--- a/crates/slip_cli/src/migrate_run/sweep.rs
++++ b/crates/slip_cli/src/migrate_run/sweep.rs
+@@ -64,6 +64,8 @@ pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
+     Site::Range(Range { path: path.to_vec(), lo, hi })
+ }
+ 
++static T_LOCAL: std::sync::Mutex<BTreeSet<Digest>> = std::sync::Mutex::new(BTreeSet::new());
++
+ impl Sweep {
+     pub fn new(mut survey: blame::Survey) -> Self {
+         survey.stringized.clear();
+@@ -84,6 +86,17 @@ impl Sweep {
+         }
+         self.proposals.add_shard(shard, 0).map_err(Failure::Input)?;
+         if let Some(edits) = &shard.edits {
++            for c in edits.claims.iter().filter(|c| c.stance == slip_model::edits::Stance::Refuse && c.reason.name() == "stay_not_honoured") {
++                T_LOCAL.lock().unwrap().extend(c.subjects.iter().copied());
++            }
++            // THROWAWAY: every refusal of the planner, by place.
++            if std::env::var_os("SLIP_T_REFUSE").is_some() {
++                for c in edits.claims.iter().filter(|c| c.stance == slip_model::edits::Stance::Refuse) {
++                    let n: Vec<_> = c.notes.iter().map(|n| String::from_utf8_lossy(n)).collect();
++                    let path = String::from_utf8_lossy(&edits.files[c.file as usize].path);
++                    eprintln!("REFUSE {path} {}..{} {} {n:?} holds {}", c.lo, c.hi, c.reason.name(), c.subjects.len());
++                }
++            }
+             for c in &edits.claims {
+                 if c.notes.iter().any(|n| n.starts_with(b"stringized ")) {
+                     let path = &edits.files[c.file as usize].path;
+@@ -1256,6 +1269,38 @@ impl Projection {
+         basis_id: Digest,
+         err: &mut dyn Write,
+     ) -> Result<Outcome> {
++        // THROWAWAY: a mover whose own opening this plan leaves unwritten stays.
++        if std::env::var_os("SLIP_TA_STAY_FIRST").is_some() {
++            if let Ok((_, set, _)) = self.edits(basis, Some(first_id))? {
++                let unmoved = Self::unchanged_declarations(context.table, &set);
++                let pins: BTreeSet<Digest> = plan
++                    .mover_units
++                    .iter()
++                    .copied()
++                    .filter(|k| unmoved.contains_key(k))
++                    .collect();
++                // THROWAWAY: only the movers that the refusal itself names return.
++                let local: BTreeSet<Digest> = T_LOCAL.lock().unwrap().intersection(&pins).copied().collect();
++                eprintln!("THROWAWAY named by the refusals {} of {}", local.len(), pins.len());
++                let pins = if std::env::var_os("SLIP_T_LOCAL").is_some() && !local.is_empty() { local } else { pins };
++                eprintln!("THROWAWAY round {} unmoved {} of {}", basis.round, pins.len(), plan.mover_units.len());
++                if !pins.is_empty() {
++                    self.pins = pins;
++                    self.replan(basis.round, basis_id, 0);
++                    self.trace.explain = self.explain;
++                    self.trace.evidence = self.evidence;
++                    self.trace.history = self.history;
++                    self.trace.blame = self.blame;
++                    self.trace.steps = self.steps;
++                    self.trace.repairs = self.trials.records;
++                    return Ok(Outcome::Replan(Box::new(Replan {
++                        survey: self.survey,
++                        pins: self.pins,
++                        trace: self.trace,
++                    })));
++                }
++            }
++        }
+         if basis.args.judged_control {
+             let pass =
+                 control::run(self, basis, first_id, offers, plan, context, &declare, driver, err)?;

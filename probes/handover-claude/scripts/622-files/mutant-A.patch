@@ -1,0 +1,14 @@
+diff --git a/crates/slip_refactor/src/relocate/ownership.rs b/crates/slip_refactor/src/relocate/ownership.rs
+index 1a1b9b65b8..6b4022c87d 100644
+--- a/crates/slip_refactor/src/relocate/ownership.rs
++++ b/crates/slip_refactor/src/relocate/ownership.rs
+@@ -495,7 +495,8 @@ pub(super) fn collect(
+             && !is_spec
+             && !is_guide
+             && !is_internal_unit
+-            && keys.owned(e)
++            && (keys.owned(e)
++                || ast.language_linkage(e) == slip_kiln::kiln::ast::linkage::LanguageLinkage::C)
+             && namespace_scope_unit(ast, keys, d) == e;
+         if !is_spec && !is_guide && !is_internal_unit && !is_plain_unit {
+             continue;

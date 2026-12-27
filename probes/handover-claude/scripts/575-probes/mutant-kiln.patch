@@ -1,0 +1,230 @@
+diff --git a/crates/kiln_sema/src/discard_marks.rs b/crates/kiln_sema/src/discard_marks.rs
+index 5b0a073b4..8d42bf281 100644
+--- a/crates/kiln_sema/src/discard_marks.rs
++++ b/crates/kiln_sema/src/discard_marks.rs
+@@ -21,6 +21,7 @@ use std::path::PathBuf;
+ 
+ use kiln_ast::written_refs::{
+     DiscardMarks, DiscardTrial, DiscardTrialId, SelectionPlace, SubstKeyId, SubstKind,
++    WrittenRefs,
+ };
+ use kiln_ast::{ArgListId, DeclId};
+ use kiln_source::Loc;
+@@ -151,6 +152,8 @@ pub(crate) struct UseGraph {
+ const ENTITY_CLASS: u8 = 0;
+ /// An entity node's kind: a function template specialization's signature.
+ const ENTITY_FN_SPEC: u8 = 1;
++/// MUTANT (WP-575): a variable template specialization's initializer.
++const ENTITY_VAR: u8 = 2;
+ 
+ impl Sema<'_, '_> {
+     /// Sets what the use graph does (§18.14.14). A skip file that cannot be
+@@ -290,7 +293,7 @@ impl Sema<'_, '_> {
+     /// `(scopes, synth, const_eval)` (§18.14.14 rule "contexts").
+     fn dm_ctx_at(&mut self, idx: usize, scopes: u32, synth: u32, const_eval: u32) -> DmCtx {
+         let e = &self.key_scopes.dm.stack[idx];
+-        if synth > e.synth || const_eval > e.const_eval {
++        if synth > e.synth || (const_eval > e.const_eval && !mutant_word("varnode")) {
+             return DmCtx::Live;
+         }
+         if scopes > e.scopes {
+@@ -434,6 +437,7 @@ impl Sema<'_, '_> {
+             return;
+         }
+         let pushed = set.cands.get(mark.cands..).unwrap_or(&[]);
++        let pushed_none = pushed.is_empty();
+         let discarded = !pushed.is_empty() && pushed.iter().all(|c| !c.viable);
+         if discarded && cfg!(debug_assertions) {
+             // Checked at selection (`best_viable`): an outcome flip would
+@@ -455,6 +459,12 @@ impl Sema<'_, '_> {
+         g.stack.truncate(mark.stack_len);
+         let Some((Some(DmCtx::Node(node)), trial)) = entry else { return };
+         let t = &mut g.trials[trial as usize];
++        if !discarded && !pushed_none && mutant_not_chosen() {
++            // Undecided until selection; `done` stays false, so a set
++            // that never selects keeps the trial live at the end.
++            set.dm_pending.push((mark.cands as u32..set.cands.len() as u32, trial));
++            return;
++        }
+         t.done = true;
+         t.discarded = discarded;
+         let parent = t.parent;
+@@ -466,6 +476,23 @@ impl Sema<'_, '_> {
+         }
+     }
+ 
++    /// MUTANT (WP-575): selection chose `winner`. A pending trial that holds
++    /// it is a conduit; with a winner, every other one is a root.
++    pub(crate) fn dm_selected(&mut self, set: &mut OverloadCandidateSet, winner: Option<u32>) {
++        for (cands, trial) in std::mem::take(&mut set.dm_pending) {
++            let lost = winner.is_some_and(|w| !cands.contains(&w));
++            let t = &mut self.key_scopes.dm.trials[trial as usize];
++            t.done = true;
++            t.discarded = lost;
++            let (parent, node) = (t.parent, t.node);
++            if lost {
++                self.note_discarded_trial(trial);
++            } else {
++                self.dm_use(parent, node);
++            }
++        }
++    }
++
+     /// The sink resolved discarded trial `trial` to `place`; the first
+     /// resolution is kept.
+     pub(crate) fn dm_place_trial(&mut self, trial: u32, place: SelectionPlace) {
+@@ -494,6 +521,13 @@ impl Sema<'_, '_> {
+     #[inline(never)]
+     fn dm_frame_pushed_in_trial(&mut self, kind: FrameKind, entity: DeclId) {
+         match kind {
++            FrameKind::VarTemplateInit if mutant_word("varnode") => {
++                if self.dm_entity_begin(entity, ENTITY_VAR)
++                    && let Some(e) = self.key_scopes.dm.stack.last_mut()
++                {
++                    e.kind = EntryKind::Frame;
++                }
++            }
+             FrameKind::ClassInstantiation | FrameKind::MemberClass => {
+                 if self.dm_entity_begin(entity, ENTITY_CLASS)
+                     && let Some(e) = self.key_scopes.dm.stack.last_mut()
+@@ -606,6 +640,11 @@ impl Sema<'_, '_> {
+         self.dm_use_entity(spec, ENTITY_FN_SPEC);
+     }
+ 
++    /// MUTANT (WP-575): a repeated use of variable specialization `v`.
++    pub(crate) fn dm_use_var(&mut self, v: DeclId) {
++        self.dm_use_entity(v, ENTITY_VAR);
++    }
++
+     fn dm_use_entity(&mut self, entity: DeclId, k: u8) {
+         if self.key_scopes.dm.entity_nodes.is_empty() {
+             return;
+@@ -707,7 +746,10 @@ impl Sema<'_, '_> {
+                 None => (0, true),
+             };
+         }
+-        if matches!(kind, SubstKind::VarInit | SubstKind::ConstexprBody) || self.dm_is_live(ctx) {
++        if (matches!(kind, SubstKind::VarInit) && !mutant_word("varnode"))
++            || matches!(kind, SubstKind::ConstexprBody)
++            || self.dm_is_live(ctx)
++        {
+             return (0, false);
+         }
+         let n = self.dm_new_node();
+@@ -813,6 +855,26 @@ impl Sema<'_, '_> {
+             self.dm_make_live(n);
+         }
+         let marks = self.dm_decide();
++        if let Some(d) = std::env::var_os("SLIP_MUT_DUMP") {
++            let mut out: Vec<String> = Vec::new();
++            for (&(e, k), &n) in &self.key_scopes.dm.entity_nodes {
++                let live = self.key_scopes.dm.nodes[n as usize].live;
++                let name = WrittenRefs::discard_candidate_name(&self.ast, e);
++                out.push(format!("ENTITY kind={k} live={live} {name}"));
++            }
++            for t in &self.key_scopes.dm.trials {
++                let live = self.key_scopes.dm.nodes[t.node as usize].live;
++                let name = WrittenRefs::discard_candidate_name(&self.ast, t.cand);
++                out.push(format!(
++                    "TRIAL lost={} done={} live={live} place={:?} parent={:?} {name}",
++                    t.discarded, t.done, t.place, t.parent
++                ));
++            }
++            out.sort();
++            let p = PathBuf::from(d).join(format!("entities-{}.txt", std::process::id()));
++            let old = std::fs::read_to_string(&p).unwrap_or_default();
++            let _ = std::fs::write(p, old + "== unit\n" + &out.join("\n") + "\n");
++        }
+         self.ast.written_refs.set_discard_marks(marks);
+     }
+ 
+@@ -1073,6 +1135,17 @@ impl Sema<'_, '_> {
+     }
+ }
+ 
++/// MUTANT (WP-575): viable candidates that selection did not choose are
++/// roots of the marks too.
++fn mutant_not_chosen() -> bool {
++    mutant_word("notchosen")
++}
++
++/// MUTANT (WP-575): a word of `SLIP_MUT`.
++pub(crate) fn mutant_word(word: &str) -> bool {
++    std::env::var("SLIP_MUT").is_ok_and(|v| v.split(',').any(|x| x == word))
++}
++
+ /// The two-pass check only: what a skipped trial leaves in its set, a
+ /// non-viable candidate with no conversion sequences.
+ fn dm_placeholder(set: &mut OverloadCandidateSet, f: DeclId, found: DeclId, kind: CandidateKind) {
+diff --git a/crates/kiln_sema/src/overload/best.rs b/crates/kiln_sema/src/overload/best.rs
+index 338547c27..316f19afa 100644
+--- a/crates/kiln_sema/src/overload/best.rs
++++ b/crates/kiln_sema/src/overload/best.rs
+@@ -529,6 +529,7 @@ impl Sema<'_, '_> {
+             OvlOutcome::NoViable | OvlOutcome::Ambiguous => None,
+         };
+         self.finish_ovl_cand_attempts(set, winner);
++        self.dm_selected(set, winner);
+         #[cfg(feature = "op-stats")]
+         {
+             let win = match r {
+diff --git a/crates/kiln_sema/src/overload/mod.rs b/crates/kiln_sema/src/overload/mod.rs
+index 1f039c6fd..fcd683158 100644
+--- a/crates/kiln_sema/src/overload/mod.rs
++++ b/crates/kiln_sema/src/overload/mod.rs
+@@ -354,6 +354,9 @@ pub(crate) struct OverloadCandidateSet {
+     /// as discarded (spec/ast.md §18.14.14), none of which may be viable
+     /// at selection.
+     pub dm_discarded: Vec<u32>,
++    /// MUTANT (WP-575): viable trials not decided yet: candidates, trial.
++    #[snap(skip)]
++    pub dm_pending: Vec<(Range<u32>, u32)>,
+     /// Transient per-candidate ranges in an active [`AttemptCollector`]
+     /// (`(cand_range, collector_idx, collector_serial, buf_range)`) so losing
+     /// candidates demote their collected place attachments to `Attempt`
+@@ -383,6 +386,7 @@ impl Default for OverloadCandidateSet {
+             no_perfect: false,
+             deferred: Vec::new(),
+             dm_discarded: Vec::new(),
++            dm_pending: Vec::new(),
+             cand_attempts: Vec::new(),
+         }
+     }
+@@ -409,6 +413,7 @@ impl OverloadCandidateSet {
+         self.no_perfect = false;
+         self.deferred.clear();
+         self.dm_discarded.clear();
++        self.dm_pending.clear();
+         self.cand_attempts.clear();
+     }
+ 
+diff --git a/crates/kiln_sema/src/written_keys.rs b/crates/kiln_sema/src/written_keys.rs
+index 24fbc14a8..95a73f65a 100644
+--- a/crates/kiln_sema/src/written_keys.rs
++++ b/crates/kiln_sema/src/written_keys.rs
+@@ -3256,10 +3256,14 @@ impl Sema<'_, '_> {
+         close: CloseKind<'_>,
+     ) -> (Option<SubstKeyId>, bool) {
+         let dm = self.key_scopes.scopes.get(id.0 as usize).map(|s| (s.dm_node, s.dm_skip));
++        // MUTANT (WP-575)
++        let conduit = self.key_scopes.scopes.get(id.0 as usize).is_some_and(|s| {
++            s.kind == SubstKind::VarInit && crate::discard_marks::mutant_word("varnode")
++        });
+         let before = self.ast.written_refs.subst_key_len();
+         let r = self.close_attempt_key_inner(id, close);
+         if let Some((n, skip)) = dm {
+-            self.dm_scope_closed(n, skip, r.0, before, false);
++            self.dm_scope_closed(n, skip, r.0, before, conduit);
+         }
+         r
+     }
+@@ -5200,6 +5204,9 @@ impl Sema<'_, '_> {
+         if !self.ast.written_refs.subst_keys_on() {
+             return;
+         }
++        if kind == SubstKind::VarInit {
++            self.dm_use_var(entity);
++        }
+         let identity = match kind {
+             SubstKind::VarInit => self.var_init_key_identity(entity).or_else(|| {
+                 let first = self.ast.first(entity);

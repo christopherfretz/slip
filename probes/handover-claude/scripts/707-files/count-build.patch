@@ -1,0 +1,90 @@
+diff --git a/crates/slip_digest/src/owned.rs b/crates/slip_digest/src/owned.rs
+index 9d29d2295f..20f534d895 100644
+--- a/crates/slip_digest/src/owned.rs
++++ b/crates/slip_digest/src/owned.rs
+@@ -1444,6 +1444,7 @@ impl Walk<'_> {
+         let mut walk = None;
+         self.check_tainted_skipped_groups(inc, &tainted, &row_sites, &mut walk);
+         self.check_read_only_skipped_groups(inc, &row_sites, &tainted, walk);
++        self.zz707(inc, &tainted);
+         self.check_skipped_includes(inc, &tainted);
+         self.owned_state.skipped =
+             SkippedInclusions::Ready { tainted, tainted_cutters, skipped_rebuilt };
+@@ -1835,6 +1836,34 @@ impl Walk<'_> {
+         }
+     }
+ 
++    /// ZZ707 counting build: one line for each skipped include.
++    fn zz707(&mut self, inc: &slip_kiln::inclusions::Inclusions, tainted: &HashMap<FileId, Option<FileId>>) {
++        use std::io::Write as _;
++        let Some(log) = std::env::var_os("ZZ707_LOG") else { return };
++        let show = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
++        let mut out = format!("TU\t{}\n", inc.main_file.map_or(String::new(), |f| show((self.subject_path)(f))));
++        for x in &inc.skipped_incs {
++            if !self.in_read_only_inclusion(x, tainted) {
++                continue;
++            }
++            let (state, target) = match x.target {
++                SkippedTarget::Computed => ("macro", String::new()),
++                SkippedTarget::Missing => ("missing", String::new()),
++                SkippedTarget::Found(f) => (
++                    match self.file_class(f) { Class::ReadOnly => "found-ro", _ => "found-owned" },
++                    show((self.subject_path)(f)),
++                ),
++            };
++            let line = self.sm.line_col(x.hash).map_or(0, |p| p.line);
++            let holder = x.file.map_or(String::new(), |f| show((self.subject_path)(f)));
++            let spelled = x.file.map_or(String::new(), |f| self.sm.file_name(f).to_owned());
++            let ro = x.file.map_or("?", |f| if self.file_class(f) == Class::ReadOnly { "ro" } else if tainted.contains_key(&f) { "tainted" } else { "owned-in-ro" });
++            out += &format!("INC\t{holder}\t{line}\t{spelled}\t{ro}\t{}\t{}\t{state}\t{target}\t{}\n", x.zz, x.written, inc.in_compiler_header(x));
++        }
++        let mut f = std::fs::OpenOptions::new().create(true).append(true).open(log).unwrap();
++        f.write_all(out.as_bytes()).unwrap();
++    }
++
+     /// Limit (iii) (`spec/verify.md` §2.1; WP-242): every `#include` or
+     /// `#embed` a skipped group of a read-only file holds, by the file
+     /// Kiln's record says it names, whatever decided the group. One that
+diff --git a/crates/slip_kiln/src/inclusions.rs b/crates/slip_kiln/src/inclusions.rs
+index 37371f1d3b..7956fecf62 100644
+--- a/crates/slip_kiln/src/inclusions.rs
++++ b/crates/slip_kiln/src/inclusions.rs
+@@ -114,6 +114,8 @@ pub struct SkippedInc {
+     /// The import directive that brought in the image holding it
+     /// (`ImageUnit::at`), when an imported image does.
+     pub import_at: Option<Loc>,
++    /// ZZ707.
++    pub zz: String,
+     /// It is an `#embed`: it reads the file's bytes, not its declarations.
+     pub embed: bool,
+     /// The operand as written, with its delimiters.
+@@ -965,6 +967,7 @@ fn skipped_incs(
+             file,
+             row,
+             import_at,
++            zz: format!("{:?}", x.kind),
+             embed: x.kind == IncKind::Embed,
+             written: x.written.clone(),
+             target,
+diff --git a/crates/slip_kiln/src/parse.rs b/crates/slip_kiln/src/parse.rs
+index 3ee98de8f3..5311f6edc6 100644
+--- a/crates/slip_kiln/src/parse.rs
++++ b/crates/slip_kiln/src/parse.rs
+@@ -1672,7 +1672,7 @@ fn fe_options(
+     let mut fe = FrontEndOptions::default();
+     fe.response_files = false;
+     fe.pp_record = rec.pp_record;
+-    fe.pp_record_resolve_skipped = rec.resolve_skipped_includes;
++    fe.pp_record_resolve_skipped = rec.resolve_skipped_includes || std::env::var_os("ZZ707_LOG").is_some();
+     // WP-180's `macro_walk` requires macro definitions, `#undef`s, push/pop
+     // events, and condition reads, which `PpRecordScope::Structure` omits
+     // (Kiln #976 / WP-3729). Request `-fkiln-pp-record=full` explicitly.
+@@ -1684,7 +1684,7 @@ fn fe_options(
+     fe.discard_marks = Some(options.discard_marks);
+     fe.decl_extents = rec.decl_extents;
+     fe.odr_uses = rec.odr_uses;
+-    fe.record_lookups = rec.lookups;
++    fe.record_lookups = rec.lookups || std::env::var_os("ZZ707_LOG").is_some();
+     fe.working_directory = Some(working_directory);
+     fe.overlay = overlay;
+     fe.own_thread = !options.on_calling_thread;

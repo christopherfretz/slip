@@ -1,0 +1,34 @@
+diff --git a/crates/slip_script/src/kiln_subject/mod.rs b/crates/slip_script/src/kiln_subject/mod.rs
+index 18412ae57d..3a1288420e 100644
+--- a/crates/slip_script/src/kiln_subject/mod.rs
++++ b/crates/slip_script/src/kiln_subject/mod.rs
+@@ -100,7 +100,7 @@ pub struct KilnSubject<'u> {
+     call_tiers: OnceLock<HashMap<Range, [bool; 2]>>,
+     /// Pure-AST written expression token locations (`kiln_ast::expr_extent::WrittenExtents`),
+     /// built lazily on first written-tree build (no lexer calls; avoids Kiln 3802).
+-    written_extents: OnceLock<slip_kiln::kiln::ast::expr_extent::WrittenExtents<'u>>,
++    written_extents: OnceLock<Mutex<slip_kiln::kiln::ast::expr_extent::WrittenExtents<'u>>>,
+     /// The written tree parent map, built lazily on first tree query (`tree.rs`).
+     tree: OnceLock<Result<tree::Tree, Errc>>,
+     /// The tiers of each extent of a written-tree expression (`tree.rs`).
+diff --git a/crates/slip_script/src/kiln_subject/tree.rs b/crates/slip_script/src/kiln_subject/tree.rs
+index 3392c3bdff..b856999dd9 100644
+--- a/crates/slip_script/src/kiln_subject/tree.rs
++++ b/crates/slip_script/src/kiln_subject/tree.rs
+@@ -1578,12 +1578,13 @@ impl<'a, 'u> Builder<'a, 'u> {
+     }
+ }
+ 
+-impl KilnSubject<'_> {
++impl<'u> KilnSubject<'u> {
+     /// Pure-AST written expression token locations (`WrittenExtents`), built
+     /// lazily on first written-tree build. Never invokes the lexer (avoids
+     /// Kiln 3802's `next_special` rescan).
+-    fn written_extents(&self) -> &WrittenExtents<'_> {
+-        self.written_extents.get_or_init(|| WrittenExtents::new(self.ast))
++    fn written_extents(&self) -> std::sync::MutexGuard<'_, WrittenExtents<'u>> {
++        fn cut<'g, 'a: 'g>(g: std::sync::MutexGuard<'g, WrittenExtents<'a>>) -> std::sync::MutexGuard<'g, WrittenExtents<'a>> { g }
++        cut(self.written_extents.get_or_init(|| std::sync::Mutex::new(WrittenExtents::new(self.ast))).lock().unwrap())
+     }
+ 
+     /// Builds the written tree on first tree query and caches it.

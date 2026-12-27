@@ -1,0 +1,80 @@
+diff --git a/crates/slip_refactor/src/relocate/requalify/claims.rs b/crates/slip_refactor/src/relocate/requalify/claims.rs
+index 435b872e13..ffd44f4972 100644
+--- a/crates/slip_refactor/src/relocate/requalify/claims.rs
++++ b/crates/slip_refactor/src/relocate/requalify/claims.rs
+@@ -1055,6 +1055,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                             {
+                                 planned = Ok(spell::Spelled::Replace(write));
+                             }
++                            if builder.judged
++                                && planned.is_err()
++                                && let Some(write) =
++                                    spell::using_rooted(&ask, keys, (view_side, view))
++                            {
++                                planned = Ok(spell::Spelled::Replace(write));
++                            }
+                             if builder.judged
+                                 && tier == Tier::MacroArgument
+                                 && matches!(planned, Err(Why::Spell(SpellRejected::AnchorUnnamed)))
+diff --git a/crates/slip_refactor/src/relocate/requalify/spell.rs b/crates/slip_refactor/src/relocate/requalify/spell.rs
+index f8c5f6cc27..9e85a34026 100644
+--- a/crates/slip_refactor/src/relocate/requalify/spell.rs
++++ b/crates/slip_refactor/src/relocate/requalify/spell.rs
+@@ -1493,6 +1493,57 @@ pub(super) fn checked_using(ast: &Ast, row: &WrittenRef, body: bool) -> bool {
+                 .is_some_and(|decl| ast.decls.get(decl).name().as_ident().is_some())
+ }
+ 
++/// The rooted path of a using-declaration's nominee when Kiln has no session of
++/// the edited program for it, e.g. where a read-only file already opens the
++/// destination. The judged search alone writes it: the judge reads what the
++/// name finds in the image.
++pub(super) fn using_rooted(
++    ask: &Ask<'_>,
++    keys: &mut Keys<'_>,
++    (side, view): (Side, DeclId),
++) -> Option<Replacement> {
++    let ast = ask.unit.ast();
++    if ask.head
++        || ask.anchor != ask.terminal
++        || !checked_using(ast, ast.written_refs.get(ask.anchor), ask.tier == Tier::MacroBody)
++        || matches!(ask.retained, Some(Ok(_)))
++    {
++        return None;
++    }
++    let image = image_path(ask, side, view).ok()?;
++    if matches!(image.lookup, Err(ImageLookupError::Structure(_))) {
++        return None;
++    }
++    let (_, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
++    let replacement = spelled(true, path, anchor_piece(ask, keys, false).ok()?, 3);
++    writable(ask, &replacement).ok()?;
++    // Throwaway: counts the two cases apart, and offers the refused one alone
++    // where the file `narrow` exists.
++    let dir = std::path::Path::new("$BUILD/755-scratch/offers");
++    let absent = ask.retained.is_none();
++    let narrow = dir.join("narrow").exists();
++    if let Ok(mut log) =
++        std::fs::OpenOptions::new().append(true).create(true).open(dir.join("log"))
++    {
++        use std::io::Write as _;
++        let (file, lo, hi) = ask.site;
++        let _ = log.write_all(
++            format!(
++                "{} {} {}:{lo}-{hi} main {}\n",
++                if absent { "absent" } else { "refused" },
++                if absent && narrow { "withheld" } else { "offered" },
++                ask.unit.sm().file_name(file),
++                std::process::id(),
++            )
++            .as_bytes(),
++        );
++    }
++    if absent && narrow {
++        return None;
++    }
++    Some(replacement)
++}
++
+ fn checked_using_spelling(
+     ask: &Ask<'_>,
+     qualifiers: usize,

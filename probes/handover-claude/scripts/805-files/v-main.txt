@@ -1,0 +1,13 @@
+ctl              input ok base_verified moved 0 |  diagnostic: reference to 'info' is ambiguous
+own              input ok base_verified moved 0 |  diagnostic: reference to 'info' is ambiguous
+own-empty        input ok base_verified moved 0 |  diagnostic: reference to 'info' is ambiguous
+own-after        input ok base_verified moved 0 |  diagnostic: reference to 'info' is ambiguous
+own-in-m         input ok base_verified moved 0 |  diagnostic: reference to 'info' is ambiguous
+own-def          input ok base_verified moved 0 |  diagnostic: reference to 'info' is ambiguous
+dep-two          input ok base_verified moved 0 |  diagnostic: reference to 'info' is ambiguous
+only-own         input ok base_verified moved 0 |  diagnostic: reference to 'info' is ambiguous
+none             input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+own-nousing      input ok refusal_free moved 1 | +  return ::neu::info::first + table[0]; 
+own-oldinfo      input ok refusal_free moved 1 | +  return ::neu::info::first + table[0]; 
+ctl-oldinfo      input ok refusal_free moved 1 | +  return ::neu::info::first + table[0]; 
+own-reopen-info  input ok refusal_free moved 2 | +  return first + ::old::info::table[0]; 

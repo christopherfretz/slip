@@ -1,0 +1,514 @@
+diff --git a/crates/slip_cli/src/migrate_run/sweep.rs b/crates/slip_cli/src/migrate_run/sweep.rs
+index f6061c3b1b..f08adeb8f8 100644
+--- a/crates/slip_cli/src/migrate_run/sweep.rs
++++ b/crates/slip_cli/src/migrate_run/sweep.rs
+@@ -64,6 +64,8 @@ pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
+     Site::Range(Range { path: path.to_vec(), lo, hi })
+ }
+ 
++static T_LOCAL: std::sync::Mutex<BTreeSet<Digest>> = std::sync::Mutex::new(BTreeSet::new());
++
+ impl Sweep {
+     pub fn new(mut survey: blame::Survey) -> Self {
+         survey.stringized.clear();
+@@ -84,6 +86,17 @@ impl Sweep {
+         }
+         self.proposals.add_shard(shard, 0).map_err(Failure::Input)?;
+         if let Some(edits) = &shard.edits {
++            for c in edits.claims.iter().filter(|c| c.stance == slip_model::edits::Stance::Refuse && c.reason.name() == "stay_not_honoured") {
++                T_LOCAL.lock().unwrap().extend(c.subjects.iter().copied());
++            }
++            // THROWAWAY: every refusal of the planner, by place.
++            if std::env::var_os("SLIP_T_REFUSE").is_some() {
++                for c in edits.claims.iter().filter(|c| c.stance == slip_model::edits::Stance::Refuse) {
++                    let n: Vec<_> = c.notes.iter().map(|n| String::from_utf8_lossy(n)).collect();
++                    let path = String::from_utf8_lossy(&edits.files[c.file as usize].path);
++                    eprintln!("REFUSE {path} {}..{} {} {n:?} holds {}", c.lo, c.hi, c.reason.name(), c.subjects.len());
++                }
++            }
+             for c in &edits.claims {
+                 if c.notes.iter().any(|n| n.starts_with(b"stringized ")) {
+                     let path = &edits.files[c.file as usize].path;
+@@ -1256,6 +1269,38 @@ impl Projection {
+         basis_id: Digest,
+         err: &mut dyn Write,
+     ) -> Result<Outcome> {
++        // THROWAWAY: a mover whose own opening this plan leaves unwritten stays.
++        if std::env::var_os("SLIP_TA_STAY_FIRST").is_some() {
++            if let Ok((_, set, _)) = self.edits(basis, Some(first_id))? {
++                let unmoved = Self::unchanged_declarations(context.table, &set);
++                let pins: BTreeSet<Digest> = plan
++                    .mover_units
++                    .iter()
++                    .copied()
++                    .filter(|k| unmoved.contains_key(k))
++                    .collect();
++                // THROWAWAY: only the movers that the refusal itself names return.
++                let local: BTreeSet<Digest> = T_LOCAL.lock().unwrap().intersection(&pins).copied().collect();
++                eprintln!("THROWAWAY named by the refusals {} of {}", local.len(), pins.len());
++                let pins = if std::env::var_os("SLIP_T_LOCAL").is_some() && !local.is_empty() { local } else { pins };
++                eprintln!("THROWAWAY round {} unmoved {} of {}", basis.round, pins.len(), plan.mover_units.len());
++                if !pins.is_empty() {
++                    self.pins = pins;
++                    self.replan(basis.round, basis_id, 0);
++                    self.trace.explain = self.explain;
++                    self.trace.evidence = self.evidence;
++                    self.trace.history = self.history;
++                    self.trace.blame = self.blame;
++                    self.trace.steps = self.steps;
++                    self.trace.repairs = self.trials.records;
++                    return Ok(Outcome::Replan(Box::new(Replan {
++                        survey: self.survey,
++                        pins: self.pins,
++                        trace: self.trace,
++                    })));
++                }
++            }
++        }
+         if basis.args.judged_control {
+             let pass =
+                 control::run(self, basis, first_id, offers, plan, context, &declare, driver, err)?;
+diff --git a/crates/slip_reduce/src/fold.rs b/crates/slip_reduce/src/fold.rs
+index f595b36e0f..fb48adddbd 100644
+--- a/crates/slip_reduce/src/fold.rs
++++ b/crates/slip_reduce/src/fold.rs
+@@ -3254,6 +3254,13 @@ fn fold_from_summary(
+                         if !covered {
+                             uncovered = true;
+                             hf_uncovered_stayers += 1;
++                            eprintln!(
++                                "THROWAWAY uncovered {}@{} {}..{} {:?} refused={} barriers={:?} unnamed={:?}",
++                                String::from_utf8_lossy(file), ordered[b].0, m.lo, m.hi, m.key,
++                                refused_spans_all[b].contains(&(m.lo, m.hi)),
++                                ordered[b].1.barriers.iter().filter(|x| x.lo < m.hi && m.lo < x.hi).collect::<Vec<_>>(),
++                                nested_spans[b].iter().filter(|x| x.0 < m.hi && m.lo < x.1).collect::<Vec<_>>(),
++                            );
+                             if ordered[b].1.barriers.contains(&MemberBarrier {
+                                 lo: m.lo,
+                                 hi: m.hi,
+@@ -4810,6 +4817,7 @@ fn enclose_stayers(
+                 stayers[first..].iter().take_while(|m| m.lo < hi).map(|m| m.key).collect();
+             runs.push(StayerRun { lo, hi, keys: keys.into_iter().collect() });
+         } else {
++            eprintln!("THROWAWAY shared {lo}..{hi} movers {} stayers {}", movers.len(), stayers.iter().filter(|m| lo <= m.lo && m.hi <= hi).count());
+             holds.spans.push((lo, hi));
+             holds.pins.extend(movers);
+         }
+diff --git a/crates/slip_refactor/src/relocate/defined.rs b/crates/slip_refactor/src/relocate/defined.rs
+index 4747d5079f..3408d19ea6 100644
+--- a/crates/slip_refactor/src/relocate/defined.rs
++++ b/crates/slip_refactor/src/relocate/defined.rs
+@@ -22,7 +22,9 @@ use slip_model::Digest;
+ use slip_model::migrate::{DeclaredOnlyMember, DefinedFact, OdrUsed, OdrUsesFact};
+ use slip_model::transform::FileClass;
+ 
+-use super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_unit};
++use super::{
++    FileCache, NsCache, declared_in_dependency, is_synthetic_or_invalid, namespace_scope_unit,
++};
+ 
+ #[derive(Default)]
+ struct PerFileDefined {
+@@ -156,6 +158,13 @@ pub(super) fn collect(
+             entry.defined.insert(key_id);
+             continue;
+         }
++        // The friend names a dependency's entity, which stays whoever defines it (S1).
++        // One of C language linkage has no ownership row for an S2 stay to name.
++        if node.misc().friend() != FriendKind::None
++            && declared_in_dependency(ast, sm, file_cache, e)
++        {
++            continue;
++        }
+ 
+         // SF2 & WA5: distinguish namespace-scope units from class members, template
+         // instantiations (WA3), and declared-only hidden friends (`09` §2 & §4 S2/S4, WA5).
+diff --git a/crates/slip_refactor/src/relocate/members.rs b/crates/slip_refactor/src/relocate/members.rs
+index 46e7115fd0..cb512009c5 100644
+--- a/crates/slip_refactor/src/relocate/members.rs
++++ b/crates/slip_refactor/src/relocate/members.rs
+@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+ use slip_digest::query::{Keys, NoUnitId};
+ use slip_kiln::Unit;
+ use slip_kiln::kiln::ast::Ast;
+-use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, NamespaceData, TemplLinkKind};
++use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData, TemplLinkKind};
+ use slip_kiln::kiln::ast::ids::DeclId;
+ use slip_kiln::kiln::ast::templates::SpecKind;
+ use slip_kiln::kiln::ast::types::TypeView;
+@@ -1778,6 +1778,12 @@ fn check_complete(
+             continue;
+         }
+         let Some(key) = unit_key(ast, sm, keys, file_cache, e) else { continue };
++        // Part of its class, and the entity stays whether it has a member row or not.
++        if ast.decls.get(d).misc().friend() != FriendKind::None
++            && super::declared_in_dependency(ast, sm, file_cache, e)
++        {
++            continue;
++        }
+         if !recorded.contains(&key) {
+             let name = slip_digest::display_name(ast, e);
+             return Err(format!(
+diff --git a/crates/slip_refactor/src/relocate/mod.rs b/crates/slip_refactor/src/relocate/mod.rs
+index 117da0d998..aefac3a451 100644
+--- a/crates/slip_refactor/src/relocate/mod.rs
++++ b/crates/slip_refactor/src/relocate/mod.rs
+@@ -1061,6 +1061,7 @@ pub(super) fn friend_ties(
+     let ast = unit.ast();
+     let mut out = FriendTies::default();
+     let mut holders = holder::HolderCache::default();
++    let mut friend_names = None;
+     for d in ast.decls.ids() {
+         let node = ast.decls.get(d);
+         if node.kind() != DeclKind::Friend || is_synthetic_or_invalid(ast, d) {
+@@ -1073,10 +1074,46 @@ pub(super) fn friend_ties(
+         }
+ 
+         let binding = ast.friend_binding(d);
+-        if binding.rule == FriendBindingRule::Qualified {
++        friend_probe(unit, keys, file_cache, &mut holders, d, class, class_ent);
++        if binding.rule == FriendBindingRule::Qualified
++            || std::env::var("SLIP_T_NOTIE")
++                .is_ok_and(|v| v.split(',').any(|r| r == format!("{:?}", binding.rule)))
++        {
+             continue;
+         }
+         let written_target = ast.decls.friend_target(d);
++        if std::env::var_os("SLIP_T_718").is_some()
++            && slip_digest::display_name(ast, class_ent) == "llvm::MDString"
++        {
++            let b = befriends_dependency(unit, file_cache, d);
++            let q = qualifiable_friend(unit, &mut friend_names, d, written_target);
++            let line = format!(
++                "THROWAWAY mdstring befriends={b} qualifiable={q} entity={:?} bound={:?} target={written_target:?} named={}",
++                ast.friend_entity(d),
++                ast.friend_binding(d).bound.map(|e| ast
++                    .redecls_of(ast.entity_key(e))
++                    .map(|r| (
++                        slip_digest::display_name(ast, r),
++                        ast.decls.get(r).misc().friend(),
++                        file_cache.expansion_file(unit.sm(), ast.decls.get(r).loc()).map(|(f, c)| (String::from_utf8_lossy(&f).into_owned(), c)),
++                    ))
++                    .collect::<Vec<_>>()),
++                friend_names.as_ref().is_some_and(|n| n.contains_key(&ast.decls.get(d).loc())),
++            );
++            use std::io::Write as _;
++            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(
++                format!("{}/mdstring.{}", std::env::var("SLIP_T_FRIENDS").unwrap_or("/tmp".into()), std::process::id()),
++            ) {
++                let _ = writeln!(f, "{line}");
++            }
++        }
++        if std::env::var_os("SLIP_T_718").is_some()
++            && befriends_dependency(unit, file_cache, d)
++            && qualifiable_friend(unit, &mut friend_names, d, written_target)
++        {
++            // An ordinary reference to a unit that stays: its name is respelled.
++            continue;
++        }
+         let written_member = written_friend_member(unit, d, class, written_target);
+         if let Some((member, definition)) = written_member {
+             let member = ast.described_template(member).unwrap_or(member);
+@@ -1154,6 +1191,175 @@ pub(super) fn friend_ties(
+     Ok(out)
+ }
+ 
++/// THROWAWAY PRINT, never to be committed: one row per friend declaration, by the front end's record.
++fn friend_probe(
++    unit: &Unit<'_>,
++    keys: &mut Keys<'_>,
++    file_cache: &mut FileCache<'_>,
++    holders: &mut holder::HolderCache,
++    d: DeclId,
++    class: DeclId,
++    class_ent: DeclId,
++) {
++    use std::io::Write as _;
++    let Ok(out) = std::env::var("SLIP_T_FRIENDS") else { return };
++    let (ast, sm) = (unit.ast(), unit.sm());
++    let node = ast.decls.get(d);
++    let b = ast.friend_binding(d);
++    let form = ast.decls.friend_form_row(d);
++    let target = ast.decls.friend_target(d);
++    let entity = ast.friend_entity(d);
++    let bound = b.bound.or(match entity {
++        FriendEntity::Redeclares(e) | FriendEntity::NewFriendOnly(e) => Some(e),
++        FriendEntity::NamedPerSpecialization(_) | FriendEntity::Type => None,
++    });
++    let loc = node.loc();
++    let exp = sm.expansion_loc(loc);
++    let at = |l: Loc| sm.offset_of(l).map_or("-".to_owned(), |(_, o)| o.to_string());
++    let Some((fid, _)) = sm.offset_of(exp) else { return };
++    let file = file_cache.path(fid).map(|p| String::from_utf8_lossy(p).into_owned()).unwrap_or_default();
++    let fclass = file_cache.class(fid);
++    let line = sm.line_col(exp).map_or(0, |l| l.line);
++    let mut key = |e: DeclId, keys: &mut Keys<'_>, fc: &mut FileCache<'_>| {
++        unit_key_why(ast, sm, keys, fc, e).map_or("-".to_owned(), |k| k.to_string())
++    };
++    let nonfriend = |x: DeclId| {
++        let t = ast.template_info(x).and_then(|i| i.pattern).unwrap_or(x);
++        ast.decls.get(x).misc().friend() == FriendKind::None
++            && ast.decls.get(t).misc().friend() == FriendKind::None
++    };
++    let written = match target {
++        FriendTarget::Decl(t) => t,
++        FriendTarget::Type { .. } => bound.unwrap_or(d),
++    };
++    let defined = matches!(target, FriendTarget::Decl(t)
++        if written_friend_definition(ast, sm, ast.template_info(t).and_then(|i| i.pattern).unwrap_or(t)).is_some());
++    let (bname, bkind, uname, ukind, ukey, before, any, member) = match bound {
++        None => ("-".into(), "-".into(), "-".into(), "-".into(), "-".into(), 0, 0, false),
++        Some(e0) => {
++            let e = ast.described_template(e0).unwrap_or(e0);
++            let u = holder::unit_or_closure(ast, keys, holders, e);
++            let ut = ast.described_template(u).unwrap_or(u);
++            let any = ast.redecls_of(ut).filter(|&x| nonfriend(x)).count();
++            let before = ast.redecls_of(ut).filter(|&x| nonfriend(x) && x < d).count();
++            let member = ast.decls.get(e0).ctx().is_some_and(|c| ast.decls.record(c).is_some());
++            (
++                slip_digest::display_name(ast, e0),
++                format!("{:?}", ast.decls.get(e0).kind()),
++                slip_digest::display_name(ast, u),
++                format!("{:?}", ast.decls.get(ut).kind()),
++                key(u, keys, file_cache),
++                before,
++                any,
++                member,
++            )
++        }
++    };
++    let row = [
++        unit.main_file().map_or("-", |f| unit.sm().file_name(f)).to_owned(),
++        file,
++        format!("{fclass:?}"),
++        line.to_string(),
++        at(exp),
++        (loc != exp).to_string(),
++        slip_digest::display_name(ast, class),
++        slip_digest::display_name(ast, class_ent),
++        key(class_ent, keys, file_cache),
++        format!("{:?}", b.rule),
++        b.introduces.to_string(),
++        b.via.is_some().to_string(),
++        format!("{:?}", b.status()),
++        format!("{:?}", entity).split('(').next().unwrap_or("").to_owned(),
++        if matches!(target, FriendTarget::Decl(_)) { "decl" } else { "type" }.to_owned(),
++        format!("{:?}", ast.decls.get(written).kind()),
++        defined.to_string(),
++        form.map_or("-".to_owned(), |f| {
++            format!("{:?}/{}/q{}/a{}", f.kind, f.flags.bits(), u8::from(f.qualifier.is_some()), u8::from(f.args.is_some()))
++        }),
++        bname, bkind, uname, ukind, ukey,
++        before.to_string(), any.to_string(), member.to_string(),
++        ast.decls.record(class).is_some_and(|r| r.lambda.is_some()).to_string(),
++        ast.described_template(class).is_some().to_string(),
++    ]
++    .map(|s| s.replace(['\t', '\n'], " "))
++    .join("\t");
++    let path = format!("{out}/{}.tsv", std::process::id());
++    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++        let _ = f.write_all((row + "\n").as_bytes());
++    }
++}
++
++/// Whether friend declaration `d` names an entity that a read-only file also
++/// declares ([`declared_in_dependency`]).
++fn befriends_dependency(unit: &Unit<'_>, file_cache: &mut FileCache<'_>, d: DeclId) -> bool {
++    let ast = unit.ast();
++    let entity = match ast.friend_entity(d) {
++        FriendEntity::Redeclares(entity) => Some(entity),
++        FriendEntity::Type => ast.friend_binding(d).bound,
++        FriendEntity::NewFriendOnly(_) | FriendEntity::NamedPerSpecialization(_) => None,
++    };
++    entity.is_some_and(|e| declared_in_dependency(ast, unit.sm(), file_cache, e))
++}
++
++/// Whether some declaration of `d`'s entity that is no friend is written in a
++/// read-only file. Such an entity stays in every observer (S1), and a path
++/// finds it.
++fn declared_in_dependency(
++    ast: &Ast,
++    sm: &SourceManager,
++    file_cache: &mut FileCache<'_>,
++    d: DeclId,
++) -> bool {
++    ast.redecls_of(ast.entity_key(d)).map(|r| ast.decls.get(r)).any(|r| {
++        r.misc().friend() == FriendKind::None
++            && file_cache
++                .expansion_file(sm, r.loc())
++                .is_some_and(|(_, class)| class == FileClass::ReadOnly)
++    })
++}
++
++/// Whether the name of friend declaration `d` can take the path of the
++/// namespace that declares its entity. A definition cannot ([class.friend]/6),
++/// an operator name is not respelled, a name made by a macro belongs to every
++/// expansion, and an inline namespace the text does not name is not spelled.
++/// A C function that another scope declares too has a second name there.
++/// `names` is the unit's written friend names, collected at the first question.
++/// An instantiated friend has the location of the written one.
++fn qualifiable_friend(
++    unit: &Unit<'_>,
++    names: &mut Option<HashMap<Loc, (DeclId, Loc)>>,
++    d: DeclId,
++    target: FriendTarget,
++) -> bool {
++    let ast = unit.ast();
++    if let FriendTarget::Decl(target) = target {
++        let decl = ast.template_info(target).and_then(|info| info.pattern).unwrap_or(target);
++        if written_friend_definition(ast, unit.sm(), decl).is_some() {
++            return false;
++        }
++    }
++    let names = names.get_or_insert_with(|| {
++        let refs = &ast.written_refs;
++        refs.iter()
++            .filter_map(|(id, row)| Some((refs.declared(id)?, (row.entity?, row.range.lo))))
++            .filter(|&(d, _)| ast.decls.get(d).kind() == DeclKind::Friend)
++            .map(|(d, name)| (ast.decls.get(d).loc(), name))
++            .collect()
++    });
++    let Some(&(entity, name)) = names.get(&ast.decls.get(d).loc()) else { return false };
++    let home = ast.enclosing_namespace(entity);
++    let elsewhere = ast.redecls_of(ast.entity_key(entity)).any(|r| {
++        ast.decls.get(r).misc().friend() == FriendKind::None && ast.enclosing_namespace(r) != home
++    });
++    if elsewhere {
++        return false;
++    }
++    let node = ast.decls.get(entity);
++    let in_inline = std::iter::successors(node.ctx(), |&c| ast.decls.get(c).ctx())
++        .any(|c| ast.decls.namespace(c).is_some_and(NamespaceData::is_inline));
++    node.name().as_ident().is_some() && name.is_file() && !in_inline
++}
++
+ /// A friend written at the class's member span, plus its definition location
+ /// when the class physically writes the definition.
+ fn written_friend_member(
+@@ -1247,7 +1453,11 @@ fn record_friend_unit(
+         FriendPlacement::Written(definition) => {
+             out.by_class.entry(ck).or_default().insert(fk);
+             out.endpoints.entry(fk).or_insert(friend_ent);
+-            let Some(loc) = definition else { return };
++            // THROWAWAY: a class declared by friend lines only keeps its classes together.
++            let gtie = std::env::var_os("SLIP_T_GTIE").is_some();
++            let Some(loc) = definition.or_else(|| gtie.then(|| ast.decls.get(friend_ent).loc())) else {
++                return;
++            };
+             loc
+         }
+         FriendPlacement::Binding(loc) => loc,
+diff --git a/crates/slip_refactor/src/relocate/requalify/claims.rs b/crates/slip_refactor/src/relocate/requalify/claims.rs
+index 435b872e13..947fae5e6e 100644
+--- a/crates/slip_refactor/src/relocate/requalify/claims.rs
++++ b/crates/slip_refactor/src/relocate/requalify/claims.rs
+@@ -3651,7 +3651,24 @@ fn combine_landings(
+                 note.extend(at.macro_site.as_ref().map_or(&[][..], |m| &m.name[..]));
+                 notes.insert(note);
+             }
+-            Stance::Refuse { reason: Reason::UsesDisagree.into(), pins: all }
++            // THROWAWAY: the one text that some readings need is written for all.
++            let mut texts: Vec<_> = landings
++                .iter()
++                .filter_map(claimed)
++                .filter_map(|s| match s {
++                    Stance::Replace { pieces, unkeyed, .. } => Some((pieces, unkeyed)),
++                    _ => None,
++                })
++                .collect();
++            texts.dedup_by(|a, b| a.0 == b.0);
++            match texts.pop() {
++                Some((pieces, unkeyed))
++                    if texts.is_empty() && std::env::var_os("SLIP_TA_ONE_TEXT").is_some() =>
++                {
++                    Stance::Replace { pieces, rung: 3, unkeyed, pins: all }
++                }
++                _ => Stance::Refuse { reason: Reason::UsesDisagree.into(), pins: all },
++            }
+         }
+     };
+     if two_tiers && matches!(stance, Stance::Replace { .. }) {
+diff --git a/crates/slip_refactor/src/relocate/requalify/spell.rs b/crates/slip_refactor/src/relocate/requalify/spell.rs
+index f8c5f6cc27..18c8be4613 100644
+--- a/crates/slip_refactor/src/relocate/requalify/spell.rs
++++ b/crates/slip_refactor/src/relocate/requalify/spell.rs
+@@ -38,7 +38,7 @@
+ use slip_digest::query::Keys;
+ use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
+ use slip_kiln::Unit;
+-use slip_kiln::kiln::ast::decl::DeclKind;
++use slip_kiln::kiln::ast::decl::{DeclKind, FriendTarget};
+ use slip_kiln::kiln::ast::ids::DeclId;
+ use slip_kiln::kiln::ast::written_refs::{
+     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
+@@ -362,7 +362,7 @@ pub(super) fn spell(
+     side: Side,
+     view: DeclId,
+ ) -> Result<Spelled, Why> {
+-    let out = pieces_of(ask, keys, rung.into(), side, view, None)?;
++    let out = pieces_of(ask, keys, first_form(ask, rung), side, view, None)?;
+     checked(ask, out.candidate).map(|candidate| candidate.spelling)
+ }
+ 
+@@ -416,9 +416,10 @@ pub(super) fn split_lookup_spelling(
+         .map_err(|_| R::MacroSplitKilnRefused)?;
+     let symbols = ask.unit.ast().symbols();
+     let path = prefix.iter().map(|part| part.as_str(symbols).as_bytes().to_vec()).collect();
++    let rooted = !befriends_function(ask);
+     let candidate = BuiltSpelling::certified(
+-        Spelled::Replace(spelled(true, path, anchor, 3)),
+-        JudgeRung::Rooted,
++        Spelled::Replace(spelled(rooted, path, anchor, 3)),
++        if rooted { JudgeRung::Rooted } else { JudgeRung::Full },
+     );
+     checked(ask, candidate.candidate).map(|candidate| (candidate.spelling, stringized))
+ }
+@@ -477,7 +478,7 @@ pub(super) fn judge_spellings(
+         Ok(built) => (built.rung, checked(ask, built.candidate)),
+         Err(reason) => (form.rung(), Err(reason)),
+     };
+-    let initial = build(p0.into());
++    let initial = build(first_form(ask, p0));
+     let start = initial.0;
+     let mut out = vec![initial];
+     for form in [Form::Written, Form::FullUnrooted, Form::FullRooted] {
+@@ -982,6 +983,7 @@ fn pieces_of(
+                     return in_place_or_image_error(anchor, image.reason());
+                 }
+                 (Err(reason), _) => return Err(reason.reason().into()),
++                (Ok(()), None) if befriends_function(ask) => None,
+                 (Ok(()), expected) if form == Form::FullUnrooted => {
+                     Some((expected.ok_or(R::JudgeBindingUnkeyed)?, PostReason::UnrootedFull))
+                 }
+@@ -1140,6 +1142,31 @@ pub(super) fn function_or_variable_declarator(ast: &Ast, id: WrittenRefId) -> bo
+     false
+ }
+ 
++/// Whether the site is the declarator-id of a friend function or function
++/// template: `friend T g(int);`. A type specifier before it takes a leading
++/// `::` as its own (`friend T ::n::g(int);` names `T::n`).
++fn befriends_function(ask: &Ask<'_>) -> bool {
++    let ast = ask.unit.ast();
++    let target = ast
++        .written_refs
++        .declared(ask.terminal)
++        .filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend)
++        .map(|d| ast.decls.friend_target(d));
++    matches!(target, Some(FriendTarget::Decl(d)) if {
++        let kind = ast.decls.get(d).kind();
++        kind.is_function() || kind == DeclKind::FunctionTemplate
++    })
++}
++
++/// The form of P0's `rung`: a friend function's full path has no leading `::`
++/// ([`befriends_function`]).
++fn first_form(ask: &Ask<'_>, rung: Rung) -> Form {
++    match rung {
++        Rung::Full if befriends_function(ask) => Form::FullUnrooted,
++        rung => rung.into(),
++    }
++}
++
+ /// Whether the name at `id` is the class-head-name or enum-head-name of a
+ /// definition. Read from Kiln's records alone: the declaration written at the
+ /// name, and the braces of the extent that declares it there. An explicit

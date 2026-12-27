@@ -1,0 +1,20 @@
+== mutant no
+fwd-def-in-dep   input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+fwd-first-then-dep input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0];
+fwd-def-nowhere  input ok base_verified moved 0 |  diagnostic: reference to 'info' is ambiguous
+fwd-dep-declares input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+fwd-func-in-dep  input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+spec-of-dep      input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+spec-for-old-type input ok refusal_free moved 2 | +using namespace old; using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+def-class        input ok base_verified moved 0 |  diagnostic: reference to 'info' is ambiguous
+def-func         input ok base_verified moved 0 |  diagnostic: reference to 'info' is ambiguous
+== mutant 1
+fwd-def-in-dep   input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+fwd-first-then-dep input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0];
+fwd-def-nowhere  input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+fwd-dep-declares input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+fwd-func-in-dep  input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+spec-of-dep      input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+spec-for-old-type input ok refusal_free moved 2 | +using namespace old; using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+def-class        input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+def-func         input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 

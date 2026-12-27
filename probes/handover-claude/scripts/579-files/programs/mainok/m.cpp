@@ -1,0 +1,3 @@
+#include "fwd.h"
+namespace legacy { class Str { }; }
+namespace legacy { int other() { return 1; } }

@@ -1,0 +1,26 @@
+diff --git a/crates/slip_cli/tests/migrate_run/wp584_compilers.rs b/crates/slip_cli/tests/migrate_run/wp584_compilers.rs
+index 3554657bc8..060bebb728 100644
+--- a/crates/slip_cli/tests/migrate_run/wp584_compilers.rs
++++ b/crates/slip_cli/tests/migrate_run/wp584_compilers.rs
+@@ -111,11 +111,16 @@ fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_
+         if mode == ["--judged-control"] {
+             assert_eq!(stop, "rejected", "{at}");
+             let control = report(&summary).get("judged_control").unwrap();
+-            let readers = rows(control.get("unpublished").unwrap(), "readers");
+-            let rows: Vec<_> = readers.iter().flat_map(|r| rows(r, "rows")).collect();
+-            let kind = |r| get_str(get_field(r, "evidence").unwrap(), "kind");
+-            assert!(!rows.is_empty(), "{at}");
+-            assert!(rows.iter().all(|r| kind(r) == Some("Changed")), "{at}: {rows:?}");
++            // The file stays for the finding (WP-636). Without an edit verify
++            // cannot decide the lambda in the array bound (WP-623).
++            let [stay] = rows(control, "stays") else { panic!("{at}: {control:?}") };
++            for (rejected, expected) in [(stay, "Changed"), (control, "DerivedIndeterminate")] {
++                let readers = rows(rejected.get("unpublished").unwrap(), "readers");
++                let rows: Vec<_> = readers.iter().flat_map(|r| rows(r, "rows")).collect();
++                let kind = |r| get_str(get_field(r, "evidence").unwrap(), "kind");
++                assert!(!rows.is_empty(), "{at}");
++                assert!(rows.iter().all(|r| kind(r) == Some(expected)), "{at}: {rows:?}");
++            }
+         } else {
+             let ladders = !mode.is_empty();
+             assert_eq!(stop, if ladders { "base_verified" } else { "verify_rejected" }, "{at}");

@@ -1,0 +1,131 @@
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/compare.rs b/crates/slip_cli/src/migrate_run/sweep/control/compare.rs
+index 45bc8e0951..0f9da514b9 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/compare.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/compare.rs
+@@ -49,6 +49,10 @@ pub(super) struct Rows {
+ }
+ 
+ impl Rows {
++    pub fn rejects(&self, id: Digest) -> bool {
++        self.first.contains_key(&id.0)
++    }
++
+     pub fn add(&mut self, id: Digest, row: Digest, reason: &'static str, detail: Value) {
+         self.first.entry(id.0).or_insert(row.0);
+         self.all.insert((id.0, row.0), (reason, detail));
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/proposals.rs b/crates/slip_cli/src/migrate_run/sweep/control/proposals.rs
+index 7ebaa80798..fd629f91f4 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/proposals.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/proposals.rs
+@@ -60,6 +60,24 @@ impl Engine<'_, '_> {
+         let refuted: BTreeSet<_> =
+             m.failures.union(&m.requests.keys().cloned().collect()).cloned().collect();
+         let mut wanted = Vec::new();
++        let step738 = std::env::var("SLIP_T738").is_ok_and(|v| v.split(',').any(|w| w == "step"));
++        if step738 && refuted.is_empty() {
++            // Throwaway: the original text at every edited site of the rejected readers' own files.
++            for (at, l) in &ladders.sites {
++                let (Site::Range(Range { path, .. }) | Site::Insert(Insertion { path, .. })) = at;
++                let read = self.basis.tracks.iter().any(|t| {
++                    t.main_path == *path && m.rows.rejects(t.observer)
++                });
++                if read && l.subjects.is_disjoint(&self.movers) && l.unit.is_none()
++                    && *l.chosen() != Rung::Base
++                {
++                    let next = (step(ladders, at, &Rung::Base), at.clone(), Rung::Base);
++                    if ledger.available(&next.0) {
++                        wanted.push(VecDeque::from([next]));
++                    }
++                }
++            }
++        }
+         for at in &refuted {
+             let Some(l) = ladders.sites.get(at) else { continue };
+             // One half of an atomic group never steps alone.
+diff --git a/crates/slip_refactor/src/relocate/requalify/claims.rs b/crates/slip_refactor/src/relocate/requalify/claims.rs
+index 435b872e13..97d2483431 100644
+--- a/crates/slip_refactor/src/relocate/requalify/claims.rs
++++ b/crates/slip_refactor/src/relocate/requalify/claims.rs
+@@ -870,6 +870,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                         }
+                         _ => holder_and_found(&classifier, ast, keys, row.id, false),
+                     };
++                    let decision = match (decision, row.proposal) {
++                        (Decision::Edit(_), _) if t738("p0") && own_scope(ast, row.terminal) => {
++                            Decision::Keep
++                        }
++                        (Decision::Edit(_), Proposal::Spell { view, .. })
++                            if declares_elsewhere(ast, row.terminal, view) =>
++                        {
++                            Decision::Keep
++                        }
++                        (d, _) => d,
++                    };
+                     let stance = match decision {
+                         _ if declined => Stance::Refuse {
+                             reason: SpellRejected::DeclinedByHand.into(),
+@@ -1095,7 +1106,10 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                                     && let Some(more) =
+                                         spell::refused_spellings(&ask, keys, judge_target, *why)
+                                 {
+-                                    if let Some(current) = &mut offer {
++                                    if t738("offer") && own_scope(ast, row.terminal) {
++                                        let expected = more.candidates[0].expected;
++                                        offer = Some(Offer::keep(expected, false, Some(more)));
++                                    } else if let Some(current) = &mut offer {
+                                         current.supplement(more);
+                                     } else {
+                                         offer = Some(more);
+@@ -4603,3 +4617,52 @@ using namespace legacy::fs;
+         );
+     }
+ }
++
++/// Throwaway (WP-738).
++fn t738(what: &str) -> bool {
++    std::env::var("SLIP_T738").is_ok_and(|v| v.split(',').any(|w| w == what))
++}
++
++/// Throwaway: an unqualified `Redecl` row whose declaration is a member of the namespace it is written in.
++fn own_scope(ast: &Ast, id: WrittenRefId) -> bool {
++    let refs = &ast.written_refs;
++    let r = refs.get(id);
++    let yes = r.role == RefRole::Redecl
++        && matches!(r.qualifier.link(), slip_kiln::kiln::ast::written_refs::QualLink::None);
++    let Some(d) = refs.declared(id).filter(|_| yes) else { return false };
++    if std::env::var("SLIP_T738").is_ok() {
++        eprintln!(
++            "T738 row role={:?} declared={d:?} ctx={:?} lexical={:?} found={:?} entity={:?} c_linkage={}",
++            r.role, ast.decls.get(d).ctx(), ast.decls.lexical_ctx(d), r.found, r.entity,
++            ast.in_extern_c_context(d),
++        );
++    }
++    true
++}
++
++/// Throwaway: the unqualified name of a declaration whose own namespace is not the one P0 would spell toward.
++fn declares_elsewhere(ast: &Ast, id: WrittenRefId, view: DeclId) -> bool {
++    use std::io::Write as _;
++    let refs = &ast.written_refs;
++    let r = refs.get(id);
++    if !matches!(r.qualifier.link(), slip_kiln::kiln::ast::written_refs::QualLink::None) {
++        return false;
++    }
++    let role = match r.role {
++        RefRole::Redecl => t738("own"),
++        RefRole::Elaborated => t738("friend"),
++        _ => false,
++    };
++    let Some(d) = refs.declared(id) else { return false };
++    let own = ast.primary_context(ast.enclosing_namespace(d));
++    let elsewhere = own != ast.primary_context(view);
++    if let Ok(path) = std::env::var("SLIP_T738_LOG")
++        && let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(path)
++    {
++        let _ = writeln!(
++            f, "role={:?} declared={:?} kind={:?} own={own:?} view={view:?} tu={:?} elsewhere={elsewhere}",
++            r.role, d, ast.decls.get(d).kind(), ast.tu,
++        );
++    }
++    role && elsewhere
++}

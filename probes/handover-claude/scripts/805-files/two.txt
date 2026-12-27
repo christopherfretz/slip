@@ -1,0 +1,8 @@
+== mutant no
+one-unit refusal_free moved 1 []
+a-reads-fwd-only base_verified moved 0 ["diagnostic: reference to 'info' is ambiguous"]
+a-reads-both refusal_free moved 1 []
+== mutant 1
+one-unit refusal_free moved 1 []
+a-reads-fwd-only refusal_free moved 1 []
+a-reads-both refusal_free moved 1 []

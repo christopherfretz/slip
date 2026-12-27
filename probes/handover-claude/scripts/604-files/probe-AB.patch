@@ -1,0 +1,131 @@
+diff --git a/crates/slip_cli/src/migrate_run.rs b/crates/slip_cli/src/migrate_run.rs
+index ef33cdfbe1..4afcf01cfc 100644
+--- a/crates/slip_cli/src/migrate_run.rs
++++ b/crates/slip_cli/src/migrate_run.rs
+@@ -656,7 +656,27 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
+         fold_opts.bringer_holders =
+             BringerHolders { units: bringer_holders.iter().copied().collect() };
+ 
+-        let mut fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
++        let mut enclosed: BTreeSet<Digest> = BTreeSet::new();
++        let mut folded = fold(survey_shards, &blob_store, &file_source, &mut fold_opts);
++        while a.site_ladders
++            && std::env::var_os("M604A").is_some()
++            && let Ok(out) = &folded
++        {
++            let n = enclosed.len();
++            for refusal in out.file_parts.values().flat_map(|f| &f.blocks).flat_map(|b| &b.refusals) {
++                if refusal.kind == slip_model::migrate::BlockRefusalKind::StayNotHonoured {
++                    enclosed.extend(&refusal.pins);
++                }
++            }
++            eprintln!("DBG refold {n} -> {} movers={} took={:?}", enclosed.len(), out.mover_units.len(), round_start.elapsed());
++            if enclosed.len() == n {
++                break;
++            }
++            fold_opts.judged_pins = true;
++            fold_opts.pins = pins.adopted.iter().chain(&enclosed).copied().collect();
++            folded = fold(survey_shards, &blob_store, &file_source, &mut fold_opts);
++        }
++        let mut fold_out = match folded {
+             Ok(fo) => fo,
+             Err(e) if bank.is_some() => {
+                 pass_log.abandon_fold(
+diff --git a/crates/slip_cli/src/migrate_run/repairs.rs b/crates/slip_cli/src/migrate_run/repairs.rs
+index 8a55d37dca..47caac7e7b 100644
+--- a/crates/slip_cli/src/migrate_run/repairs.rs
++++ b/crates/slip_cli/src/migrate_run/repairs.rs
+@@ -40,6 +40,9 @@ struct Wrap {
+     close: (u64, u64),
+     closed: BTreeSet<Digest>,
+     halves: BTreeSet<Site>,
++    // The plan's own cuts in the same opening. They keep its stayers in
++    // place for as long as the opening stays renamed.
++    planned: BTreeSet<Site>,
+ }
+ 
+ impl Wrap {
+@@ -201,7 +204,7 @@ impl Trials {
+     pub fn preserves(&self, at: &Site, key: &Digest) -> bool {
+         self.wraps
+             .values()
+-            .any(|w| w.closed.contains(key) && (&w.opening == at || w.halves.contains(at)))
++            .any(|w| w.closed.contains(key) && (&w.opening == at || w.halves.contains(at) || w.planned.contains(at)))
+     }
+ 
+     // Restoring the original namespace makes all its close/reopen pairs
+@@ -220,7 +223,7 @@ impl Trials {
+                 }
+             }
+             removed += w.halves.iter().filter(|at| ladders.sites[*at].number() != 0).count();
+-            for half in &w.halves {
++            for half in w.halves.iter().chain(&w.planned) {
+                 ladders.undo(half);
+                 self.origins.remove(half);
+             }
+@@ -379,6 +382,21 @@ impl Trials {
+             {
+                 keys = BTreeSet::from([key]);
+                 kind = "wrap";
++                trial.planned = ladders
++                    .sites
++                    .iter()
++                    .filter(|(at, l)| {
++                        let (Site::Insert(i), Site::Range(o)) = (at, &trial.opening) else {
++                            return false;
++                        };
++                        l.number() != 0
++                            && i.path == o.path
++                            && (o.hi..=trial.close.0).contains(&i.at)
++                            && !self.origins.contains_key(at)
++                            && !slots.iter().any(|(slot, _, _)| slot == i)
++                    })
++                    .map(|(at, _)| at.clone())
++                    .collect();
+                 for (slot, _, _) in slots {
+                     let s = Site::Insert(slot);
+                     trial.halves.insert(s.clone());
+@@ -510,6 +528,7 @@ fn wrap(
+             close: row.root_close?,
+             closed,
+             halves: BTreeSet::new(),
++            planned: BTreeSet::new(),
+         },
+         slots,
+     ))
+diff --git a/crates/slip_cli/src/migrate_run/sweep/census.rs b/crates/slip_cli/src/migrate_run/sweep/census.rs
+index 0362e432d1..a2905e9c00 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/census.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/census.rs
+@@ -62,12 +62,18 @@ impl Declarators {
+         // actual declarator. Use every declaration at the attributed
+         // extent, independent of proposal order. Scan each file once.
+         let mut keys = BTreeSet::new();
+-        for (path, sites) in diagnosed {
++        for (&path, sites) in &diagnosed {
+             for (&key, spans) in self.direct.get(path).into_iter().flatten() {
+                 if !sites.is_disjoint(spans) {
+                     keys.insert(key);
+                 }
+             }
++            // A diagnosed opening returns every declaration in it.
++            for root in table.roots.get(path).into_iter().flatten() {
++                if !sites.is_disjoint(&root.sites) {
++                    keys.extend(&root.units);
++                }
++            }
+         }
+         if keys.is_empty() {
+             return keys;
+@@ -80,7 +86,10 @@ impl Declarators {
+                 if root.sites.is_empty() || root.units.is_disjoint(&keys) {
+                     continue;
+                 }
+-                let moved = file.is_some_and(|f| {
++                let returned = diagnosed
++                    .get(path.as_slice())
++                    .is_some_and(|sites| !sites.is_disjoint(&root.sites));
++                let moved = !returned && file.is_some_and(|f| {
+                     f.pre != f.post
+                         && f.spans.iter().any(|s| root.sites.contains(&(s.pre_lo, s.pre_hi)))
+                 });

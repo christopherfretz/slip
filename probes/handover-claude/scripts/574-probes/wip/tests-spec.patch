@@ -1,0 +1,69 @@
+diff --git a/crates/slip_cli/tests/migrate_run/wp574_one_key_two_sides.rs b/crates/slip_cli/tests/migrate_run/wp574_one_key_two_sides.rs
+index a5658f80da..5a676a9653 100644
+--- a/crates/slip_cli/tests/migrate_run/wp574_one_key_two_sides.rs
++++ b/crates/slip_cli/tests/migrate_run/wp574_one_key_two_sides.rs
+@@ -344,6 +344,45 @@ fn wp574_the_user_of_a_tied_directive_is_requalified() {
+     });
+ }
+ 
++/// The directive names a namespace that moves. The tie holds both copies where they
++/// are, each names the moved namespace, and the user's `E` is still that one. (An
++/// ordinary run withdraws the file: only the ladders can add the moved name.)
++#[test]
++fn wp574_a_tied_directive_can_name_a_moving_namespace() {
++    let a = "struct E { char c[2]; };\n\
++             namespace legacy { namespace n2 { struct E { char c[1]; }; } }\n// apart\n// apart\n\
++             namespace legacy { int f() { return 0; } using namespace n2; }\n// apart\n// apart\n\
++             namespace legacy { using namespace n2; }\n// apart\n// apart\n\
++             namespace legacy { int user() { return sizeof(E); } }\n\
++             int main() { return legacy::user(); }\n";
++    let image = run("directive-target", LADDERS, &[("a.cpp", a)], STAY_F);
++    assert_eq!(image.runs, 1);
++    let held = "+namespace legacy { using namespace ::acme::n2; }";
++    let user = "+namespace acme { int user() { return sizeof(::acme::n2::E); } }";
++    let lines = added(&image);
++    assert!(lines.contains(&held) && lines.contains(&user), "{}", image.patch);
++    assert_eq!(ties(&image), (1, 1));
++    accepted(&image);
++}
++
++/// The fold ties. A copy the ladders withdraw afterwards leaves the other one moved:
++/// verify compares what each reader finds, and the withdrawn reader has no verdict.
++#[test]
++fn wp574_a_withdrawn_copy_ties_nothing() {
++    let unit = "using namespace detail;";
++    let a = format!(
++        "namespace legacy {{ int f() {{ return DEPK(); }} {unit} }}\nint main() {{ return 0; }}\n"
++    );
++    let files = [("a.cpp", a.as_str()), ("b.cpp", &moving(unit))];
++    let tied = run("directive-withdrawn", &[], &files, "");
++    assert_eq!(ties(&tied), (1, 1));
++    accepted(&tied);
++    let image = run("directive-withdrawn", LADDERS, &files, "");
++    assert_eq!(added(&image)[0], "+namespace acme { using namespace ::legacy::detail; }");
++    assert_eq!(ties(&image), (0, 0));
++    assert_eq!(no_verdict(&image), [("a.cpp".to_owned(), vec!["stale".to_owned()])]);
++}
++
+ /// The held copy lies between two movers: it is cut out alone, and both move.
+ #[test]
+ fn wp574_a_tied_directive_between_movers_holds_neither() {
+diff --git a/spec/migrate.md b/spec/migrate.md
+index 789460ef9f..ba6c35a44b 100644
+--- a/spec/migrate.md
++++ b/spec/migrate.md
+@@ -544,9 +544,11 @@ provisional (a unit in a refused span reads as moving, although its refusal's
+ pins keep it in place next round). It lists what it would tie in
+ `FoldOutput::provisional_ties`, which `slip migrate survey` reports (§10); the
+ first round with no block refusal decides. The site-ladder pass takes no pins
+-from a refusal, so its fold ties at once. `BlockRefusalKind` 6
+-(`content_key_split`, WP-232) is reserved: a reader rejects a part that holds it
+-as malformed. No name is matched; a unit with no key stays out. A blob written
++from a refusal, so its fold ties at once. The ladders can withdraw a file after the
++fold; that ties nothing, and a copy in another file stays moved. Verify compares
++what each reader finds, and the withdrawn reader, whose kept copy the plan does
++not list, has no verdict (§8.3). `BlockRefusalKind` 6 (`content_key_split`,
++WP-232) is reserved: a reader rejects a part that holds it as malformed. No name is matched; a unit with no key stays out. A blob written
+ before the field has bit 3 clear.
+ 
+ **Foreign openings (WP-175 fix round 6).** A namespace under `from` whose

@@ -1,0 +1,21 @@
+diff --git a/crates/slip_kiln/src/snippet.rs b/crates/slip_kiln/src/snippet.rs
+index 79ba0f59c5..c4ed93f4d6 100644
+--- a/crates/slip_kiln/src/snippet.rs
++++ b/crates/slip_kiln/src/snippet.rs
+@@ -396,6 +396,16 @@ fn parse_on<R>(
+     amend: impl FnOnce(&mut kiln::ast::Ast),
+     f: impl FnOnce(&Parsed<'_>) -> R,
+ ) -> Result<R, String> {
++    if let Ok(dir) = std::env::var("ZZ_DUMP") {
++        use std::sync::atomic::{AtomicUsize, Ordering};
++        static N: AtomicUsize = AtomicUsize::new(0);
++        let n = N.fetch_add(1, Ordering::Relaxed);
++        let t = std::thread::current().name().unwrap_or("x").replace("::", "--");
++        let d = format!("{dir}/{t}/{n:05}-{}", snippet.std);
++        std::fs::create_dir_all(&d).unwrap();
++        for (name, text) in snippet.files { let p = std::path::Path::new(&d).join(name.trim_start_matches('/')); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(p, text).unwrap(); }
++        std::fs::write(format!("{d}/ARGS"), format!("{}\n{}\n", snippet.main, extra.args.join(" "))).unwrap();
++    }
+     let checked = check(snippet)?;
+     let mut lang = Language::new(snippet.std, extra)?;
+     if let Some(bytes) = stack {

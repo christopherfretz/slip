@@ -1,0 +1,1 @@
+cd $BUILD/briefs/574-probes; for m in SKIP COLTIE; do SLIP_MUT=$m bash all.sh $PWD/tmp/slip-mut $PWD/p7-$m $PWD/p7-$m.log p70-tie-inside-a-macro-with-a-mover p71-tie-between-movers h1-adl-stay-assert-two-files; done

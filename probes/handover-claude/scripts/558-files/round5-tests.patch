@@ -1,0 +1,829 @@
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/new_only.rs b/crates/slip_cli/src/migrate_run/sweep/control/new_only.rs
+index a8e9055c20..6dec75d69d 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/new_only.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/new_only.rs
+@@ -253,19 +253,86 @@ mod tests {
+         unit.cut_short = true;
+         assert!(hits(&verdict, &unit).is_empty());
+         unit.cut_short = false;
+-        for (kind, offset, content) in [
+-            (Kind::Frame, 18, post.content),
+-            (Kind::Caret, 44, post.content),
+-            (Kind::Caret, 18, Digest([9; 32])),
++        for (kind, offset, content, size) in [
++            (Kind::Frame, 18, post.content, post.size),
++            (Kind::Caret, 44, post.content, post.size),
++            (Kind::Caret, 18, Digest([9; 32]), post.size),
++            (Kind::Caret, 18, post.content, post.size + 1),
+         ] {
+             let point = &mut unit.diagnostics[0].sites[0];
+             point.kind = kind;
+             point.lo = offset;
+             point.hi = offset;
+             point.file.content = content;
++            point.file.size = size;
+             assert!(hits(&verdict, &unit).is_empty());
+         }
+     }
++
++    // Every miss of every rejected reader counts, wherever it stands in
++    // the lists. A caret can follow the frames that lead to it.
++    #[test]
++    fn wp558_every_miss_of_every_rejected_reader_counts() {
++        let post = Content { size: 256, content: Digest([2; 32]) };
++        let starts = [16_u64, 80, 144, 208];
++        let path = b"/src/shared.h".to_vec();
++        let image = Overlay {
++            edits: Digest([3; 32]),
++            files: vec![OverlayFile {
++                path: path.clone(),
++                pre: Content { size: 200, content: Digest([4; 32]) },
++                post,
++                spans: starts
++                    .iter()
++                    .map(|&at| OverlaySpan {
++                        pre_lo: at,
++                        pre_hi: at + 6,
++                        post_lo: at,
++                        post_hi: at + 32,
++                    })
++                    .collect(),
++            }],
++            spellings: vec![],
++            spelling_roles: vec![],
++            heads: vec![],
++            residue: vec![],
++        };
++        let point = |kind, lo: u64| Point {
++            file: FileRef { path: path.clone(), size: post.size, content: post.content },
++            lo: u32::try_from(lo).unwrap(),
++            hi: u32::try_from(lo).unwrap(),
++            kind,
++        };
++        let miss = |at: u64| Diagnostic {
++            message: String::new(),
++            sites: vec![point(Kind::Frame, 0), point(Kind::Caret, at + 2), point(Kind::Frame, 1)],
++        };
++        let unit = |a, b| UnitEvidence {
++            diagnostics: vec![
++                Diagnostic { message: String::new(), sites: vec![] },
++                miss(a),
++                miss(b),
++            ],
++            namespace_misses: [1, 2].into(),
++            ..UnitEvidence::default()
++        };
++        let readers = [Digest([1; 32]), Digest([5; 32])];
++        let mut verdict = publication::Verdict::default();
++        for id in readers {
++            verdict.rejected.entry(id).or_default();
++        }
++        // An unreadable record of one reader does not end the search.
++        verdict.rejected.entry(Digest([0; 32])).or_default();
++        let evidence = BTreeMap::from([
++            (readers[0], unit(starts[0], starts[1])),
++            (readers[1], unit(starts[2], starts[3])),
++        ]);
++        assert_eq!(
++            refuted(&verdict, &image, &evidence),
++            starts.iter().map(|&at| site(&path, at, at + 6)).collect()
++        );
++    }
++
+     #[test]
+     fn wp558_only_the_exact_separate_insertion_at_this_semicolon_can_retire() {
+         use slip_model::edits::TokenRange;
+@@ -281,7 +348,22 @@ mod tests {
+         assert!(!duplicate(&inserted(52, None), 53, "other"));
+         assert!(!duplicate(&inserted(52, None), 54, "acme"));
+         assert!(!duplicate(&inserted(51, None), 53, "acme"));
++        let mut beyond = inserted(52, None);
++        let Rung::Write { token: Some(token), .. } = &mut beyond else { unreachable!() };
++        token.hi = 54;
++        assert!(!duplicate(&beyond, 53, "acme"));
+         assert!(!duplicate(&inserted(52, Some(Digest([8; 32]))), 53, "acme"));
++        let keyed = Piece::Identifier { text: vec![], key: Some(Digest([8; 32])) };
++        for extra in [Piece::Literal(b" ".to_vec()), keyed] {
++            for at in [0, 3] {
++                let mut longer = inserted(52, None);
++                let Rung::Write { pieces, .. } = &mut longer else { unreachable!() };
++                pieces.insert(at, extra.clone());
++                assert!(!duplicate(&longer, 53, "acme"));
++            }
++        }
++        let Rung::Write { pieces, .. } = inserted(52, None) else { unreachable!() };
++        assert!(!duplicate(&Rung::replace(pieces), 53, "acme"));
+     }
+ 
+     #[test]
+@@ -303,8 +385,46 @@ mod tests {
+             control: protocol::ImageId { plan: [1; 32], overlay: [2; 32], declared: [3; 32] },
+             readers: BTreeSet::from([[4; 32]]),
+         }));
++        // A later offer that was never judged leaves the refutation.
++        assert!(record(protocol::Decision::Proposed));
++        assert!(record(protocol::Decision::Declined("reserve")));
+         assert!(!record(protocol::Decision::Accepted));
+     }
++
++    #[test]
++    fn wp558_a_report_names_each_refused_site_with_its_own_reason() {
++        let at = |lo| site(b"/src/shared.h", lo, lo + 6);
++        let step = |n| Delta::Step { site: [n; 32], write: [n; 32] };
++        let mut ledger = protocol::Ledger::default();
++        let refuted = || protocol::Decision::Refuted {
++            control: protocol::ImageId { plan: [1; 32], overlay: [2; 32], declared: [3; 32] },
++            readers: BTreeSet::from([[4; 32]]),
++        };
++        // The unit of the first site also carries another delta. The
++        // second site was only offered.
++        ledger.history.push((BTreeSet::from([step(1), step(9)]), refuted()));
++        ledger.history.push((BTreeSet::from([step(2)]), protocol::Decision::Proposed));
++        let forms = Forms {
++            blocked: BTreeMap::from([
++                (at(16), "old_directive_view_in_use"),
++                (at(80), "incompatible_directive_insertion"),
++            ]),
++            tried: BTreeMap::from([(step(1), at(16)), (step(2), at(48))]),
++        };
++        let mut report = json_obj(vec![]);
++        forms.report(&mut report, &ledger);
++        let Some(Value::Array(rows)) = report.get("directive_skips") else { panic!() };
++        let row = |lo, reason: &str| {
++            json_obj(vec![
++                ("site", blame::location(&at(lo))),
++                ("reason", Value::Str(reason.into())),
++            ])
++        };
++        assert_eq!(
++            rows,
++            &[row(16, "no_common_directive_form"), row(80, "incompatible_directive_insertion")]
++        );
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/new_only/trials.rs b/crates/slip_cli/src/migrate_run/sweep/control/new_only/trials.rs
+index 06720fb89b..1beb45cc79 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/new_only/trials.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/new_only/trials.rs
+@@ -11,6 +11,7 @@ const HEADER: &[u8] = b"/s/shared.h";
+ enum Companion {
+     Separate,
+     Tied,
++    Different,
+ }
+ 
+ #[derive(Default)]
+@@ -46,8 +47,12 @@ fn projection(at: &Site, case: Case) -> Projection {
+     if let Some(companion) = case.companion {
+         let slot =
+             Site::Insert(Insertion { path: HEADER.to_vec(), at: 23, side: Side::After, rank: 2 });
++        let text: &[u8] = match companion {
++            Companion::Different => b"using namespace ::other;",
++            _ => b"using namespace ::acme;",
++        };
+         let insertion = Rung::Write {
+-            pieces: vec![Piece::Literal(b"using namespace ::acme;".to_vec())],
++            pieces: vec![Piece::Literal(text.to_vec())],
+             token: Some(TokenRange { lo: 22, hi: 23 }),
+         };
+         offers.add(Proposal {
+@@ -72,7 +77,7 @@ fn projection(at: &Site, case: Case) -> Projection {
+         ..Projection::default()
+     };
+     assert!(p.ladders.advance(at));
+-    if matches!(case.companion, Some(Companion::Separate)) {
++    if matches!(case.companion, Some(Companion::Separate | Companion::Different)) {
+         let slot = p.ladders.sites.keys().find(|s| matches!(s, Site::Insert(_))).unwrap().clone();
+         assert!(p.ladders.advance(&slot));
+     }
+@@ -143,6 +148,65 @@ fn wp558_a_wider_owner_range_excludes_the_trial() {
+     inapplicable(Case { owners: vec![(14, 22, KEY, false)], ..pair() });
+ }
+ 
++// Each end of the replacement must be the owner's own.
++#[test]
++fn wp558_an_owner_that_ends_elsewhere_excludes_the_trial() {
++    inapplicable(Case { owners: vec![(16, 21, KEY, false)], ..pair() });
++}
++
++#[test]
++fn wp558_a_nomination_of_another_namespace_excludes_the_trial() {
++    inapplicable(Case { names: vec![vec![b"other".to_vec()]], ..pair() });
++}
++
++#[test]
++fn wp558_a_site_without_its_own_nomination_or_lookup_record_has_no_trial() {
++    exercise(pair(), |e, at| {
++        assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
++        let nominations = std::mem::take(&mut e.p.ladders.nominations);
++        assert!(e.directive_form(at).is_none());
++        e.p.ladders.nominations = nominations;
++        e.p.survey.directive_uses.clear();
++        assert!(e.directive_form(at).is_none());
++    });
++}
++
++// The caret check knows the first identifier only. A longer old path
++// has no trial even when everything else about the pair agrees.
++#[test]
++fn wp558_a_nested_old_root_excludes_the_trial() {
++    static RULE: std::sync::LazyLock<MigrateRule> =
++        std::sync::LazyLock::new(|| MigrateRule::parse("legacy::v1", "acme").unwrap());
++    exercise(pair(), |e, at| {
++        let mut offers = Proposals::default();
++        offers.add(Proposal {
++            site: at.clone(),
++            rungs: vec![(1, literal(b"::legacy::v1; using namespace ::acme"))],
++            subjects: vec![KEY],
++            unit: vec![],
++        });
++        let mut ladders = offers.reduce(|_, _| Base { rank: 0, start: true });
++        assert!(ladders.advance(at));
++        e.p.ladders.sites.insert(at.clone(), ladders.sites.remove(at).unwrap());
++        let origin = (HEADER.to_vec(), 0);
++        e.p.survey.directives.insert(origin, BTreeSet::from([RULE.from.clone()]));
++        e.context.rule = &RULE;
++        assert!(e.directive_form(at).is_none());
++    });
++}
++
++// Other directives of the file, on either side, are not the owner.
++#[test]
++fn wp558_neighbouring_directives_do_not_hide_the_owner() {
++    let mut table = Physical::default();
++    let rows = table.directives.entry(HEADER.to_vec()).or_default();
++    rows.insert((0, 5), BTreeSet::from([(2, 4, OTHER, false)]));
++    rows.insert((30, 53), BTreeSet::from([(46, 52, OTHER, false)]));
++    with_table(pair(), table, |e, at| {
++        assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
++    });
++}
++
+ #[test]
+ fn wp558_a_single_target_nomination_is_not_the_pair() {
+     // A reader with no earlier opening can nominate just the new name.
+@@ -174,6 +238,11 @@ fn wp558_a_second_subject_excludes_the_trial() {
+     inapplicable(Case { subjects: vec![KEY, OTHER], ..pair() });
+ }
+ 
++#[test]
++fn wp558_a_pair_without_its_subject_excludes_the_trial() {
++    inapplicable(Case { subjects: vec![], ..pair() });
++}
++
+ #[test]
+ fn wp558_a_tied_duplicate_cannot_retire_alone() {
+     exercise(Case { companion: Some(Companion::Separate), ..pair() }, |e, at| {
+@@ -187,6 +256,28 @@ fn wp558_a_tied_duplicate_cannot_retire_alone() {
+     });
+ }
+ 
++#[test]
++fn wp558_a_different_insertion_at_the_semicolon_withholds_the_trial() {
++    exercise(Case { companion: Some(Companion::Different), ..pair() }, |e, at| {
++        assert!(matches!(
++            e.directive_form(at),
++            Some(Form::Blocked("incompatible_directive_insertion"))
++        ));
++    });
++}
++
++// An insertion offered at this semicolon but not in the image is no
++// companion: there is nothing to retire and nothing incompatible.
++#[test]
++fn wp558_an_idle_insertion_does_not_withhold_the_trial() {
++    exercise(Case { companion: Some(Companion::Separate), ..pair() }, |e, at| {
++        let slot = e.p.ladders.sites.keys().find(|s| matches!(s, Site::Insert(_))).unwrap().clone();
++        e.p.ladders.undo(&slot);
++        assert_eq!(e.p.ladders.sites[&slot].number(), 0);
++        assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
++    });
++}
++
+ // The proposal and replay paths read the captured ladder, verdict and
+ // requesters. Supply valid inert records for the rest of the image.
+ fn control(e: &Engine<'_, '_>, at: &Site, rejected: bool) -> Control {
+@@ -293,3 +384,214 @@ fn wp558_a_later_passing_judgment_clears_the_recorded_refusal() {
+         assert!(report.get("directive_skips").is_none());
+     });
+ }
++
++// A site whose rejection is not a miss of the old name gets no retry,
++// and an offered retry carries the readers that asked for it.
++#[test]
++fn wp558_only_a_missing_root_is_retried_for_its_requesters() {
++    exercise(pair(), |e, at| {
++        let (mut c, unit) = propose(e, at);
++        assert_eq!(unit.requesters, c.judgment.evidence.requests[at]);
++        Rc::get_mut(&mut c.judgment).unwrap().evidence.missing_roots.clear();
++        let units = e.next_units(&c, &protocol::Ledger::default());
++        assert!(units.iter().all(|u| u.deltas.is_disjoint(&unit.deltas)));
++    });
++}
++
++// The write replaces the whole ladder of its site, which only a free
++// site allows. It keeps the subject that the site already had.
++#[test]
++fn wp558_a_joined_or_dropped_site_has_no_trial() {
++    exercise(pair(), |e, at| {
++        let Some(Form::NewOnly(write, None)) = e.directive_form(at) else { panic!() };
++        assert_eq!(write.after.subjects, write.before.subjects);
++        e.p.ladders.sites.get_mut(at).unwrap().unit = Some(OTHER);
++        let c = control(e, at, true);
++        assert!(e.next_units(&c, &protocol::Ledger::default()).is_empty());
++        e.p.ladders.sites.get_mut(at).unwrap().unit = None;
++        e.p.ladders.dropped.insert(at.clone(), site(HEADER, 20, 30));
++        let c = control(e, at, true);
++        assert!(e.next_units(&c, &protocol::Ledger::default()).is_empty());
++        e.p.ladders.dropped.clear();
++        propose(e, at);
++    });
++}
++
++#[test]
++fn wp558_the_duplicate_retires_and_returns_with_the_step() {
++    exercise(Case { companion: Some(Companion::Separate), ..pair() }, |e, at| {
++        let slot = e.p.ladders.sites.keys().find(|s| matches!(s, Site::Insert(_))).unwrap().clone();
++        let before = e.p.ladders.sites.clone();
++        let c = control(e, at, true);
++        let units = e.next_units(&c, &protocol::Ledger::default());
++        let [unit] = units.as_slice() else { panic!("{units:?}") };
++        assert_eq!(unit.deltas.len(), 2);
++        assert!(e.apply_units(&c, &units));
++        assert_eq!(e.p.ladders.sites[at].chosen(), &literal(b"::acme"));
++        assert_eq!(e.p.ladders.sites[&slot].number(), 0);
++        let mut accepted = control(e, at, false);
++        accepted.accepted.insert(unit.deltas.clone());
++        let target = Box::new(unit.deltas.first().unwrap().clone());
++        assert!(e.apply_units(&accepted, &[Unit::one(Delta::Withdraw { target })]));
++        assert_eq!(e.p.ladders.sites, before);
++    });
++}
++
++// The refusal belongs to the trial's own bytes and to a rejected reader
++// that asks at this site. Any one such reader is enough.
++#[test]
++fn wp558_only_the_trial_and_its_rejected_requesters_record_a_refusal() {
++    exercise(pair(), |e, at| {
++        let (c, unit) = propose(e, at);
++        // The image still holds the pair.
++        e.directive_forms.observe(&c);
++        assert!(e.directive_forms.blocked.is_empty());
++        assert!(e.apply_units(&c, &[unit]));
++        let refused = |e: &mut Engine<'_, '_>, edit: &dyn Fn(&mut Measured)| {
++            let mut c = control(e, at, true);
++            edit(&mut Rc::get_mut(&mut c.judgment).unwrap().evidence);
++            e.directive_forms.observe(&c);
++            e.directive_forms.blocked.remove(at)
++        };
++        assert_eq!(refused(e, &|_| {}), Some("no_common_directive_form"));
++        assert_eq!(refused(e, &|m| m.requests.clear()), None);
++        assert_eq!(refused(e, &|m| m.verdict.rejected.clear()), None);
++        for answered in [[1; 32], [99; 32]] {
++            let both = |m: &mut Measured| {
++                m.requests.get_mut(at).unwrap().insert(answered, BTreeSet::from([OTHER.0]));
++            };
++            assert_eq!(refused(e, &both), Some("no_common_directive_form"));
++        }
++        // Another image says nothing about a refusal already recorded.
++        let rejected = control(e, at, true);
++        e.directive_forms.observe(&rejected);
++        e.p.ladders.undo(at);
++        let undone = control(e, at, false);
++        e.directive_forms.observe(&undone);
++        assert_eq!(e.directive_forms.blocked[at], "no_common_directive_form");
++    });
++}
++
++/// Two readers judge the unit once. The one that passed before rejects it,
++/// so the search returns a ledger with a refutation of exactly this unit.
++struct Refuses(Unit);
++
++type Bytes = BTreeMap<Vec<u8>, protocol::Digest>;
++
++impl protocol::Driver for Refuses {
++    type Image = Bytes;
++    type Evidence = ();
++    type Error = std::convert::Infallible;
++
++    fn identity(&self, image: &Bytes) -> protocol::ImageId {
++        let overlay = image.get(HEADER).copied().unwrap_or_default();
++        protocol::ImageId { plan: [0; 32], overlay, declared: [0; 32] }
++    }
++
++    fn files<'a>(&self, image: &'a Bytes) -> &'a Bytes {
++        image
++    }
++
++    fn judge(&mut self, image: &Bytes) -> std::result::Result<protocol::Judgment<()>, Self::Error> {
++        let reader = |accepted| protocol::Reader {
++            accepted,
++            inputs: Rc::new(BTreeSet::from([HEADER.to_vec()])),
++            ..Default::default()
++        };
++        let readers =
++            BTreeMap::from([(READER.0, reader(false)), (OTHER.0, reader(image.is_empty()))]);
++        Ok(protocol::Judgment { evidence: (), readers })
++    }
++
++    fn gate(&self, _: &protocol::Judgment<()>) -> bool {
++        unreachable!()
++    }
++
++    fn retry(
++        &mut self,
++        _: &Bytes,
++        _: protocol::Digest,
++        _: &protocol::Judgment<()>,
++    ) -> std::result::Result<protocol::Retry<()>, Self::Error> {
++        unreachable!()
++    }
++
++    fn propose(
++        &mut self,
++        _: &protocol::Control<Bytes, ()>,
++        _: &protocol::Ledger,
++    ) -> std::result::Result<Vec<Unit>, Self::Error> {
++        Ok(vec![self.0.clone()])
++    }
++
++    fn project(
++        &mut self,
++        _: &protocol::Control<Bytes, ()>,
++        _: &[Unit],
++    ) -> std::result::Result<Option<Bytes>, Self::Error> {
++        Ok(Some(Bytes::from([(HEADER.to_vec(), [1; 32])])))
++    }
++
++    fn retreat(
++        &mut self,
++        _: &protocol::Control<Bytes, ()>,
++    ) -> std::result::Result<Option<Bytes>, Self::Error> {
++        Ok(None)
++    }
++}
++
++fn refuted_ledger(unit: &Unit) -> protocol::Ledger {
++    let readers = BTreeSet::from([READER.0, OTHER.0]);
++    let Ok(out) = protocol::run(&mut Refuses(unit.clone()), Bytes::new(), readers, 20, 1);
++    assert!(unit.deltas.iter().all(|d| !out.ledger.available(d)));
++    out.ledger
++}
++
++/// The reader sees a plain opening of the old root at a directive at file
++/// scope. An empty opening before the directive is then an ordinary repair.
++fn with_anchor(test: impl FnOnce(&mut Engine<'_, '_>, &Site)) {
++    use slip_reduce::fold::Nominee;
++    let mut table = Physical::default();
++    let nominee = Nominee {
++        token_end: 5,
++        inline: vec![false],
++        members: Some(BTreeSet::new()),
++        ..Nominee::default()
++    };
++    table
++        .nominees
++        .entry(HEADER.to_vec())
++        .or_default()
++        .insert((0, 23), BTreeMap::from([(READER, BTreeSet::from([nominee]))]));
++    with_table(pair(), table, test);
++}
++
++fn assert_anchor(units: &[Unit], requesters: &BTreeMap<protocol::Digest, BTreeSet<[u8; 32]>>) {
++    let [unit] = units else { panic!("{units:?}") };
++    assert!(
++        unit.deltas.iter().any(|d| matches!(d, Delta::Insert { kind: "namespace_anchor", .. }))
++    );
++    assert_eq!(&unit.requesters, requesters);
++}
++
++// The new spelling comes alone while it is untried. Once the ledger has
++// refuted it, the site falls back to the repair that it had all along.
++#[test]
++fn wp558_a_refuted_new_name_leaves_the_ordinary_repair() {
++    with_anchor(|e, at| {
++        let (c, unit) = propose(e, at);
++        let units = e.next_units(&c, &refuted_ledger(&unit));
++        assert_anchor(&units, &c.judgment.evidence.requests[at]);
++    });
++}
++
++#[test]
++fn wp558_a_withheld_new_name_leaves_the_ordinary_repair() {
++    with_anchor(|e, at| {
++        e.p.survey.directive_uses.get_mut(&(HEADER.to_vec(), 0)).unwrap().unkeyed = true;
++        let c = control(e, at, true);
++        let units = e.next_units(&c, &protocol::Ledger::default());
++        assert_eq!(e.directive_forms.blocked[at], "old_directive_view_in_use");
++        assert_anchor(&units, &c.judgment.evidence.requests[at]);
++    });
++}
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control/new_only/trials/witnesses.rs b/crates/slip_cli/src/migrate_run/sweep/control/new_only/trials/witnesses.rs
+index 03f69638a7..3ffbf86976 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control/new_only/trials/witnesses.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control/new_only/trials/witnesses.rs
+@@ -16,10 +16,21 @@ fn observe_reached(
+     reached: Vec<Digest>,
+     reached_unkeyed: bool,
+     witnesses: Witness,
++) {
++    observe_at(e, 0, reader, reached, reached_unkeyed, witnesses);
++}
++
++fn observe_at(
++    e: &mut Engine<'_, '_>,
++    file_offset: u64,
++    reader: Digest,
++    reached: Vec<Digest>,
++    reached_unkeyed: bool,
++    witnesses: Witness,
+ ) {
+     let row = DirectivesFact {
+         entries: vec![DirectiveEntry {
+-            file_offset: 0,
++            file_offset,
+             unit_pos: 0,
+             scope: DirectiveScope::Namespace(vec![]),
+             nominated: e.context.rule.from.clone(),
+@@ -130,8 +141,13 @@ fn entity(key: Digest, path: &str) -> EntityInfo {
+ }
+ 
+ fn namespace_table(entities: Vec<EntityInfo>, local: Option<EntityInfo>) -> Physical {
+-    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+     let mut table = Physical::default();
++    record_namespaces(&mut table, entities, local);
++    table
++}
++
++fn record_namespaces(table: &mut Physical, entities: Vec<EntityInfo>, local: Option<EntityInfo>) {
++    let rule = MigrateRule::parse("legacy", "acme").unwrap();
+     let scoped = local_unit_key(&READER, HEADER);
+     let pin = BTreeSet::from([StayReason::S6Pin]);
+     table.record_namespace_units(&FoldContext {
+@@ -143,7 +159,6 @@ fn namespace_table(entities: Vec<EntityInfo>, local: Option<EntityInfo>) -> Phys
+         residents: &BTreeMap::new(),
+         local_residents: &BTreeMap::new(),
+     });
+-    table
+ }
+ 
+ fn namespace_trial(entities: Vec<EntityInfo>, local: Option<EntityInfo>, allowed: bool) {
+@@ -352,3 +367,178 @@ fn wp558_a_member_with_two_units_needs_both_to_move() {
+     member.units.extend([KEY, Digest([99; 32])]);
+     namespace_trial(vec![member], None, false);
+ }
++
++// Both positions of the unit that stays.
++#[test]
++fn wp558_every_unit_of_a_member_must_move_in_both_positions() {
++    for stays in [[1; 32], [99; 32]] {
++        let mut member = entity(READER, "legacy::detail");
++        member.ever_unit = false;
++        member.units.extend([KEY, Digest(stays)]);
++        namespace_trial(vec![member], None, false);
++    }
++}
++
++// The stayer is met first, then the mover of the same path. Every other
++// test of a mixed path has the mover first in key order.
++#[test]
++fn wp558_a_later_mover_does_not_replace_an_earlier_stayer() {
++    let mut dependency = entity(Digest([1; 32]), "legacy::detail");
++    dependency.ever_dependency = true;
++    namespace_trial(vec![dependency, entity(KEY, "legacy::detail")], None, false);
++}
++
++// A member the fold keeps in its own right stays, whatever its unit does.
++#[test]
++fn wp558_a_staying_member_of_a_moving_unit_blocks() {
++    let mut member = entity(OTHER, "legacy::detail");
++    member.ever_unit = false;
++    member.units.insert(KEY);
++    namespace_trial(vec![member], None, false);
++}
++
++// The same for a declaration of a dependency, owned elsewhere or not.
++#[test]
++fn wp558_a_dependency_blocks_whatever_unit_it_records() {
++    for ever_owned in [true, false] {
++        for ever_unit in [true, false] {
++            let mut dependency = entity(KEY, "legacy::detail");
++            dependency.ever_dependency = true;
++            dependency.ever_owned = ever_owned;
++            dependency.ever_unit = ever_unit;
++            dependency.units.insert(KEY);
++            namespace_trial(vec![dependency], None, false);
++        }
++    }
++}
++
++// A friend redeclared at namespace scope is a unit itself. The class that
++// also wrote it cannot answer for it.
++#[test]
++fn wp558_a_unit_answers_for_itself_beside_a_recorded_owner() {
++    for owner in [KEY, Digest([99; 32])] {
++        let mut friend = entity(READER, "legacy::detail");
++        friend.units.insert(owner);
++        with_table(pair(), namespace_table(vec![friend], None), |e, at| {
++            observe(e, OTHER, false, exact(vec![witness_path("detail")], false));
++            blocked(e, at);
++            e.movers.insert(READER);
++            assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
++        });
++    }
++}
++
++#[test]
++fn wp558_a_new_inventory_forgets_the_earlier_one() {
++    let mut table = namespace_table(vec![entity(OTHER, "legacy::detail")], None);
++    record_namespaces(&mut table, vec![entity(KEY, "legacy::detail")], None);
++    with_table(pair(), table, |e, at| {
++        observe(e, READER, false, exact(vec![witness_path("detail")], false));
++        assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
++    });
++}
++
++fn known(keys: Vec<Digest>, unkeyed: bool) -> Witness {
++    Witness::Exact { keys, namespaces: vec![], unkeyed }
++}
++
++// A keyless declaration found by one reader blocks whatever the other
++// readers record, in either order and whichever source reports it.
++#[test]
++fn wp558_no_reader_clears_an_unkeyed_lookup_of_another() {
++    for (reached, witnessed) in [(true, false), (false, true)] {
++        for unkeyed_first in [true, false] {
++            exercise(pair(), |e, at| {
++                for (reader, here) in [(READER, unkeyed_first), (OTHER, !unkeyed_first)] {
++                    observe(e, reader, reached && here, known(vec![], witnessed && here));
++                }
++                blocked(e, at);
++            });
++            exercise(pair(), |e, at| {
++                for (reader, here) in [(READER, unkeyed_first), (OTHER, !unkeyed_first)] {
++                    observe(e, reader, reached && here, known(vec![KEY], witnessed && here));
++                }
++                blocked(e, at);
++            });
++        }
++    }
++}
++
++// A moving key in the same record does not hide the keyless lookup.
++#[test]
++fn wp558_an_unkeyed_lookup_beside_a_moving_key_blocks() {
++    for (reached, witnessed) in [(true, false), (false, true)] {
++        exercise(pair(), |e, at| {
++            observe(e, READER, reached, known(vec![KEY], witnessed));
++            blocked(e, at);
++        });
++    }
++}
++
++// Reached keys of every reader count, not those of the first one only.
++#[test]
++fn wp558_a_staying_reached_key_blocks_beside_a_moving_one() {
++    for (first, second) in [(KEY, OTHER), (OTHER, KEY)] {
++        exercise(pair(), |e, at| {
++            observe_reached(e, READER, vec![first], false, known(vec![], false));
++            observe_reached(e, OTHER, vec![second], false, known(vec![], false));
++            blocked(e, at);
++        });
++    }
++}
++
++// A moving and a staying key at every pair of places: either reader,
++// reached or witnessed, in one list or in two. The stayer sorts on either
++// side of the mover.
++#[test]
++fn wp558_a_staying_key_blocks_from_any_record_and_source() {
++    let trial = |keys: [Digest; 2], places: [usize; 2], allowed: bool| {
++        exercise(pair(), |e, at| {
++            let mut lists = vec![BTreeSet::new(); 4];
++            for (key, place) in keys.into_iter().zip(places) {
++                lists[place].insert(key);
++            }
++            let mut lists = lists.into_iter().map(|keys| keys.into_iter().collect::<Vec<_>>());
++            for reader in [READER, OTHER] {
++                let reached = lists.next().unwrap();
++                observe_reached(e, reader, reached, false, known(lists.next().unwrap(), false));
++            }
++            if allowed {
++                assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
++            } else {
++                blocked(e, at);
++            }
++        });
++    };
++    for mover in 0..4 {
++        for stayer in 0..4 {
++            trial([KEY, KEY], [mover, stayer], true);
++            for stays in [[1; 32], [99; 32]] {
++                trial([KEY, Digest(stays)], [mover, stayer], false);
++            }
++        }
++    }
++}
++
++// The lookups of another directive in the file are not this one's.
++#[test]
++fn wp558_lookups_of_another_directive_do_not_withhold_the_trial() {
++    exercise(pair(), |e, at| {
++        observe_at(e, 30, READER, vec![OTHER], true, known(vec![OTHER], true));
++        assert!(matches!(e.directive_form(at), Some(Form::NewOnly(_, None))));
++        observe_at(e, 0, OTHER, vec![OTHER], false, known(vec![], false));
++        blocked(e, at);
++    });
++}
++
++#[test]
++fn wp558_a_blocked_site_records_its_latest_reason() {
++    exercise(Case { companion: Some(Companion::Different), ..pair() }, |e, at| {
++        let c = control(e, at, true);
++        assert!(e.next_units(&c, &protocol::Ledger::default()).is_empty());
++        assert_eq!(e.directive_forms.blocked[at], "incompatible_directive_insertion");
++        observe(e, READER, true, known(vec![], false));
++        assert!(e.next_units(&c, &protocol::Ledger::default()).is_empty());
++        assert_eq!(e.directive_forms.blocked[at], "old_directive_view_in_use");
++    });
++}
+diff --git a/crates/slip_cli/tests/migrate_run/wp558.rs b/crates/slip_cli/tests/migrate_run/wp558.rs
+index 18c839817d..a84d6bd9af 100644
+--- a/crates/slip_cli/tests/migrate_run/wp558.rs
++++ b/crates/slip_cli/tests/migrate_run/wp558.rs
+@@ -391,8 +391,12 @@ fn wp558_a_keyed_reopening_keeps_the_old_directive_without_an_extra_lookup() {
+     old_view_in_use(&summary, &patch);
+ }
+ 
++// The lookup record holds these forms before any new-only trial. The
++// judge would refuse the trial too, so the outcome alone proves nothing.
++// The typedef is an entity with a key, so it also counts as a stayer
++// without the lookup. The other four declare nothing with a key.
+ #[test]
+-fn wp558_lookups_in_a_reopened_namespace_keep_the_old_directive() {
++fn wp558_the_lookup_record_itself_withholds_the_trial() {
+     let prefix = "namespace other { int q(int); }\nnamespace alt { struct W {}; }\n";
+     for (label, inner, lookup) in [
+         ("wp558-used-using", "using other::q;", "inline int use() { return detail::q(1); }"),
+@@ -421,5 +425,44 @@ fn wp558_lookups_in_a_reopened_namespace_keep_the_old_directive() {
+         let (summary, patch) = reopening(label, prefix, &old, lookup);
+         assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{label}");
+         assert!(patch.is_empty(), "{label}: {patch}");
++        let control = report(&summary).get("judged_control").unwrap();
++        let skips = rows(control, "directive_skips");
++        let reasons: Vec<_> = skips.iter().map(|s| get_str(s, "reason").unwrap()).collect();
++        assert_eq!(reasons, ["old_directive_view_in_use"], "{label}");
++        assert_eq!(rows(control, "units").len(), 1, "{label}: no new-only trial");
+     }
+ }
++
++// The directive stands at file scope here. An empty opening of the old
++// root can come before it, which no unnamed namespace allows.
++const FILE_SCOPE: &str = "#include \"bits.h\"\nusing namespace legacy;\ntemplate<class F> void each(unsigned n, F f) { f(Bits{n}); }\n";
++
++fn file_scope(label: &str, other: &str) -> Value {
++    let root = test_root(label);
++    let files = [("bits.h", BITS), ("shared.h", FILE_SCOPE), ("dep/old.h", OLD), ("b.cpp", other)];
++    run_with_options(&root, "20", AFTER, "", &files, &["--judged-control"])
++}
++
++fn anchored(unit: &&Value) -> bool {
++    rows(unit, "deltas").iter().any(|d| get_str(d, "repair") == Some("namespace_anchor"))
++}
++
++#[test]
++fn wp558_a_refuted_trial_leaves_the_site_its_ordinary_repair() {
++    let summary = file_scope("wp558-refuted-anchor", BEFORE);
++    let units = rows(report(&summary).get("judged_control").unwrap(), "units");
++    assert!(units.iter().any(|u| get_str(u, "state") == Some("refuted") && !anchored(&u)));
++    assert!(units.iter().any(|u| anchored(&u)), "{units:?}");
++}
++
++#[test]
++fn wp558_a_withheld_trial_leaves_the_site_its_ordinary_repair() {
++    let other = format!("{BEFORE}int f(){{return spare();}}\n");
++    let summary = file_scope("wp558-withheld-anchor", &other);
++    let control = report(&summary).get("judged_control").unwrap();
++    let skips = rows(control, "directive_skips");
++    let reasons: Vec<_> = skips.iter().map(|s| get_str(s, "reason").unwrap()).collect();
++    assert_eq!(reasons, ["old_directive_view_in_use"]);
++    let units = rows(control, "units");
++    assert!(units.iter().any(|u| anchored(&u)), "{units:?}");
++}
+diff --git a/docs/wp/WP-558.md b/docs/wp/WP-558.md
+index a748315420..cc7d088321 100644
+--- a/docs/wp/WP-558.md
++++ b/docs/wp/WP-558.md
+@@ -52,8 +52,8 @@ For a shared directive, combine the reached keys and exact lookup witnesses
+ across all its survey records. A key that stays put, a keyless declaration
+ or an unknown witness in any reader blocks removal of the old view.
+ As in WP-255, each witnessed namespace must have at least one mover and
+-no stayer in it or below it. Only keyed entities in a dependency's
+-reopening count as stayers, and a lookup that needs its keyless contents
++no stayer in it or below it. In a dependency's reopening only keyed
++entities count as stayers, and a lookup that needs its keyless contents
+ blocks removal on its own record. A sibling outside that namespace does
+ not count. For both keys and namespaces,
+ check the current projection. A pin, withdrawal or shared hold can keep

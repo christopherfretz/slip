@@ -1,0 +1,173 @@
+Applies to the merge of #466 (422c1265391154ee820f74e276d9828856e30273) and
+WP-738 (d541042d772c1efe1a821f950b7c454479a5c5b5). The merge has no conflict,
+and its text does not depend on which of the two lands second.
+It holds the turned values, three test names, their doc comments and the two
+Known-limits entries of WP-718, nothing else.
+
+diff --git a/crates/slip_cli/tests/migrate_run/dependency_friend_programs.rs b/crates/slip_cli/tests/migrate_run/dependency_friend_programs.rs
+index b194a2840b..d3ce60d478 100644
+--- a/crates/slip_cli/tests/migrate_run/dependency_friend_programs.rs
++++ b/crates/slip_cli/tests/migrate_run/dependency_friend_programs.rs
+@@ -323,15 +323,13 @@ fn a_c_friend_behind_a_nearer_name_ends_no_run() {
+     }
+ }
+ 
+-/// Known limit: an owned file declares the C function at file scope, and the
+-/// class befriends it. `--judged-control` publishes nothing; before the rule
+-/// that a C function stays with its declarations it published the other file.
++/// An owned file declares the C function at file scope, and the class befriends
++/// it. The declared name is kept as written (WP-738) and the class stays.
+ /// Without the friend everything moves.
+ #[test]
+-fn known_limit_a_c_friend_that_an_owned_file_declares_at_file_scope() {
++fn a_c_friend_that_an_owned_file_declares_at_file_scope() {
+     let main = format!("extern \"C\" int cf(int);\n{C_CLASS}{C_CALL}");
+-    let ends = [Nothing("rejected"), Stays, Stays];
+-    check("c++23", "c-owned-file-scope", C_INLINE, &main, &[], ends);
++    check("c++23", "c-owned-file-scope", C_INLINE, &main, &[], [Stays; 3]);
+ }
+ 
+ /// Known limit (WP-739): the header with the class declares the dependency's
+@@ -563,16 +561,16 @@ class A : B { friend int g(); int v = 7; };";
+     }
+ }
+ 
+-/// Known limit: as `known_limit_a_c_function_defined_at_file_scope_beside_the_friend`,
+-/// with the class in a header and the definition in another file. Without the
+-/// friend's path no mode had a plan.
++/// As `a_c_function_defined_at_file_scope_beside_the_friend`, with the class in
++/// a header and the definition in another file. Without the friend's path no
++/// mode had a plan.
+ #[test]
+-fn known_limit_a_c_function_defined_at_file_scope_in_another_file() {
++fn a_c_function_defined_at_file_scope_in_another_file() {
+     let header = format!("#pragma once\n#include \"dep/dep.h\"\n{C_CLASS}");
+     let main = format!("#include \"a.h\"\n{C_CALL}");
+     let files = [
+         ("a.h", &*header),
+         ("d.cpp", "#include \"a.h\"\nextern \"C\" int cf(int x) { return x; }\n"),
+     ];
+-    check("c++23", "c-file-scope", C_FUNCTION, &main, &files, [Nothing("rejected"), Stays, Stays]);
++    check("c++23", "c-file-scope", C_FUNCTION, &main, &files, [Stays; 3]);
+ }
+diff --git a/crates/slip_cli/tests/migrate_run/dependency_friends.rs b/crates/slip_cli/tests/migrate_run/dependency_friends.rs
+index 689b1f1c6b..1dfa5f41f9 100644
+--- a/crates/slip_cli/tests/migrate_run/dependency_friends.rs
++++ b/crates/slip_cli/tests/migrate_run/dependency_friends.rs
+@@ -483,10 +483,10 @@ int main() {{ legacy::{name} a; return third::call(&a, 0); }}
+     }
+ }
+ 
+-/// Known limit: a C function has a second name at file scope, where the owned
+-/// file defines it. The class stays, but the engine publishes nothing.
++/// A C function has a second name at file scope, where the owned file defines
++/// it. The definition's name is kept as written (WP-738) and the class stays.
+ #[test]
+-fn known_limit_a_c_function_defined_at_file_scope_beside_the_friend() {
++fn a_c_function_defined_at_file_scope_beside_the_friend() {
+     let dep = "namespace legacy { extern \"C\" int c_function(int); }\n";
+     let main = "#include \"dep/dep.h\"
+ namespace legacy { class A { friend int c_function(int); int v = 7; }; }
+@@ -496,11 +496,7 @@ int main() { return sizeof(legacy::A) ? legacy::c_function(7) : 0; }
+     for standard in STANDARDS {
+         for options in MODES {
+             let run = migrate(standard, "c-definition", dep, main, &[], options);
+-            if options == ENGINE {
+-                assert_eq!((run.stop(), &*run.patch), ("rejected", ""), "{standard}");
+-            } else {
+-                assert_class_stays(&run, standard);
+-            }
++            assert_class_stays(&run, standard);
+         }
+     }
+ }
+diff --git a/crates/slip_cli/tests/migrate_run/wp738_programs/friends.txt b/crates/slip_cli/tests/migrate_run/wp738_programs/friends.txt
+index e61aff2c50..414a385e73 100644
+--- a/crates/slip_cli/tests/migrate_run/wp738_programs/friends.txt
++++ b/crates/slip_cli/tests/migrate_run/wp738_programs/friends.txt
+@@ -1,5 +1,7 @@
+ === friend-function
+ refusal_free 7
+++namespace acme { struct K { friend int legacy::g(int); int k = 7; }; }
+++int main() { return legacy::g(acme::K().k); }
+ +namespace acme { int o() { return 1; } }
+ --- dep/d.h
+ #pragma once
+@@ -14,6 +16,8 @@ int main() { return legacy::g(legacy::K().k); }
+ namespace legacy { int o() { return 1; } }
+ === friend-reads-private
+ refusal_free 7
+++namespace acme { struct K { K() {} private: friend int legacy::g(const ::legacy::B *); static constexpr int k = 7; }; }
+++int legacy::g(const B *) { return ::acme::K::k; }
+ +namespace acme { int o() { return 1; } }
+ --- dep/d.h
+ #pragma once
+@@ -26,7 +30,10 @@ int main() { return legacy::g(nullptr); }
+ --- o.cpp
+ namespace legacy { int o() { return 1; } }
+ === friend-inline
+-fold_error 7
++refusal_free 7
+++namespace acme { struct K { friend int legacy::g(int); int k = 7; }; }
+++int main() { return legacy::g(acme::K().k); }
+++namespace acme { int o() { return 1; } }
+ --- dep/d.h
+ #pragma once
+ namespace legacy { inline int g(int x) { return x; } }
+@@ -38,6 +45,8 @@ int main() { return legacy::g(legacy::K().k); }
+ namespace legacy { int o() { return 1; } }
+ === friend-class
+ refusal_free 7
+++namespace acme { struct K { friend struct ::legacy::B; private: int k = 7; }; }
+++int main() { return legacy::B::get(acme::K()); }
+ +namespace acme { int o() { return 1; } }
+ --- dep/d.h
+ #pragma once
+@@ -49,7 +58,10 @@ int main() { return legacy::B::get(legacy::K()); }
+ --- o.cpp
+ namespace legacy { int o() { return 1; } }
+ === friend-c-function
+-fold_error 7
++refusal_free 7
+++namespace acme { extern "C" { struct K { friend int legacy::g(int); int k; }; } }
+++int main() { acme::K k = {7}; return legacy::g(k.k); }
+++namespace acme { int o() { return 1; } }
+ --- dep/d.h
+ #pragma once
+ namespace legacy { extern "C" inline int g(int x) { return x; } }
+@@ -61,6 +73,8 @@ int main() { legacy::K k = {7}; return legacy::g(k.k); }
+ namespace legacy { int o() { return 1; } }
+ === friend-defined-inside
+ refusal_free 7
+++namespace acme { struct K { friend int legacy::g(int); int k = 7; }; } namespace legacy { int g(int x) { return x; } } namespace acme { }
+++int main() { return legacy::g(acme::K().k); }
+ +namespace acme { int o() { return 1; } }
+ --- dep/d.h
+ #pragma once
+@@ -73,6 +87,7 @@ int main() { return legacy::g(legacy::K().k); }
+ namespace legacy { int o() { return 1; } }
+ === friend-private-member
+ refusal_free 7
+++namespace acme { struct K { friend int legacy::g(int); private: int k = 7; }; }
+ +namespace acme { int o() { return 1; } }
+ --- dep/d.h
+ #pragma once
+diff --git a/spec/landed/migrate/WP-718.md b/spec/landed/migrate/WP-718.md
+index 0542ec2661..1052a5f000 100644
+--- a/spec/landed/migrate/WP-718.md
++++ b/spec/landed/migrate/WP-718.md
+@@ -96,14 +96,6 @@ Each is a test, `known_limit_*`. In none is a wrong image published. Where
+ `--judged-control` publishes nothing, one class that cannot move costs the whole
+ run. To publish the rest there is the part of WP-636.
+ 
+-- **A definition at file scope.** A dependency has
+-  `namespace legacy { extern "C" int cf(int); }`, an owned class befriends `cf`,
+-  and an owned file defines it as `extern "C" int cf(int x) { ... }` at file
+-  scope: the same file or another one. `--judged-control` publishes nothing.
+-  `--site-ladders` and the ordinary run keep the class and publish the rest.
+-- **A declaration at file scope.** The dependency defines `legacy::cf`, and the
+-  file with the class declares `extern "C" int cf(int);` at file scope: the same
+-  ends.
+ - **A friend function template behind a nearer name.** With `acme::legacy::g`
+   in a dependency, `--judged-control` moves the class of a friend function and
+   writes `::legacy::g`. For a friend function template it accepts no image and

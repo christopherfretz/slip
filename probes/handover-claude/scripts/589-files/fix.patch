@@ -1,0 +1,116 @@
+diff --git a/crates/slip_refactor/src/relocate/blocks.rs b/crates/slip_refactor/src/relocate/blocks.rs
+index 8b281bfd93..0022adca78 100644
+--- a/crates/slip_refactor/src/relocate/blocks.rs
++++ b/crates/slip_refactor/src/relocate/blocks.rs
+@@ -453,6 +453,14 @@ impl MigrateClaimBuilder {
+             .collect()
+     }
+ 
++    /// Whether a replacement of `[lo, hi)` by `pieces` agrees with the plan's claims:
++    /// each recorded claim that overlaps the range is that same replacement (WP-589).
++    pub(super) fn admits_replace(&self, file: FileId, lo: u64, hi: u64, pieces: &[Piece]) -> bool {
++        self.claims.iter().filter(|c| c.file == file && c.lo < hi && lo < c.hi).all(|c| {
++            (c.lo, c.hi, c.stance) == (lo, hi, Stance::Replace) && c.pieces == pieces
++        })
++    }
++
+     /// The sites `(file, lo, hi)` of every `replace` claim recorded so far, in the
+     /// order they were recorded (WP-248: the requalification world checks that each
+     /// one renames a root opening it can place, `spec/migrate.md` §11.2).
+diff --git a/crates/slip_refactor/src/relocate/requalify/claims.rs b/crates/slip_refactor/src/relocate/requalify/claims.rs
+index 087aa01bdd..b93b6a9a82 100644
+--- a/crates/slip_refactor/src/relocate/requalify/claims.rs
++++ b/crates/slip_refactor/src/relocate/requalify/claims.rs
+@@ -707,11 +707,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+             }
+             if holder::using_directive_of(ast, row.terminal)
+                 .and_then(|d| after_image.get(&d))
+-                .is_some_and(|applied| {
+-                    matches!(applied.edit, udir::UdirEdit::Retarget { pair: Some(_), .. })
++                .is_some_and(|applied| match &applied.edit {
++                    udir::UdirEdit::Retarget { pair, .. } => {
++                        pair.is_some() || matches!(row.proposal, Proposal::Keep | Proposal::None)
++                    }
++                    _ => false,
+                 })
+             {
+-                // A retarget owns its entire nomination in this observer.
++                // A retarget owns its entire nomination in this observer. WP-589:
++                // a `Keep` or `None` here is no evidence against it. Both only say
++                // that P0 has no edit of its own for a target found through another
++                // directive (a target found lexically is `Prefix`, no claim), and
++                // both read the target before U1's edit. A row that proposes an edit
++                // or a refusal still makes its claim, which the retarget then meets
++                // in [`write_directive_edits`].
+                 continue;
+             }
+             let r = ast.written_refs.get(row.id);
+@@ -1962,20 +1971,24 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+ 
+ /// U1's directive edits (WP-305, [`udir`]), in declaration order: a `retarget` is a
+ /// `replace` of the target's root components; a `pair` is an insertion after the
+-/// directive's `;`, bound to it, rank 2 (design 09 §7). A `retarget` whose range the
+-/// plan already claims fails closed. A pair `withheld` (WP-351: unpaired for a
+-/// declarator Kiln does not certify through it; WP-361: in the plan's directive
+-/// fallback set) is a `keep` claim at its insertion site, so an observer of the
+-/// same directive that writes the pair contests it and the plan settles one image
+-/// for the directive's file. So is a pair the walks `demoted` (WP-361): its
+-/// directive is kept as written here, and another includer's pair would change
+-/// what it nominates. Its claim carries the fallback note ([`fallback_note`]), so
+-/// that contest adds the directive to the fallback set rather than pinning. So
+-/// does the insertion of a pair a kept directive's target written from the global
+-/// namespace was found through (`rooted_via`): this observer keeps that pair only
+-/// because it writes the target so. A pair withheld for the fallback set whose
+-/// nominee has no stayers' opening in this unit's image (`fallen_unseen`) is
+-/// refused ([`write_kept_pairs`]).
++/// directive's `;`, bound to it, rank 2 (design 09 §7). A `retarget` that overlaps a
++/// claim of the plan is written only when each such claim is the same edit (same
++/// range, same pieces): the two are then one claim with both derivations
++/// (`spec/edits.md` §4.3). Otherwise the claim stands and the retarget is not
++/// written: it is noted at the target ([`RETARGET_UNAVAILABLE_NOTE`]) and counted in
++/// `m4.rq.udir.unwritable`, and verify judges the image without it (WP-589). A pair
++/// `withheld` (WP-351: unpaired for a declarator Kiln does not certify through it;
++/// WP-361: in the plan's directive fallback set) is a `keep` claim at its insertion
++/// site, so an observer of the same directive that writes the pair contests it and
++/// the plan settles one image for the directive's file. So is a pair the walks
++/// `demoted` (WP-361): its directive is kept as written here, and another
++/// includer's pair would change what it nominates. Its claim carries the fallback
++/// note ([`fallback_note`]), so that contest adds the directive to the fallback set
++/// rather than pinning. So does the insertion of a pair a kept directive's target
++/// written from the global namespace was found through (`rooted_via`): this
++/// observer keeps that pair only because it writes the target so. A pair withheld
++/// for the fallback set whose nominee has no stayers' opening in this unit's image
++/// (`fallen_unseen`) is refused ([`write_kept_pairs`]).
+ fn write_directive_edits(
+     (after_image, withheld, demoted, sites): (
+         &udir::AfterImage,
+@@ -1993,11 +2006,13 @@ fn write_directive_edits(
+     for (d, applied) in edits {
+         match &applied.edit {
+             udir::UdirEdit::Retarget { file, lo, hi, pieces, pair } => {
+-                if !builder.stances_at(*file, *lo, *hi).is_empty() {
+-                    return Err(format!(
+-                        "requalify: a directive retarget at {file:?}+{lo}..{hi} meets a claim \
+-                         of the plan (fail closed)"
+-                    ));
++                if !builder.admits_replace(*file, *lo, *hi, pieces) {
++                    if let Some((_, off)) = sites.get(d) {
++                        let note = format!("{RETARGET_UNAVAILABLE_NOTE}{off}").into_bytes();
++                        builder.push_note(*file, *lo, *hi, note);
++                    }
++                    *counters.entry("m4.rq.udir.unwritable".to_owned()).or_default() += 1;
++                    continue;
+                 }
+                 let subjects = pair.as_ref().map_or(&[][..], |p| p.subjects.as_slice());
+                 for (key, name) in subjects {
+@@ -2218,6 +2233,10 @@ pub(in crate::relocate) fn fallback_note(offset: u64) -> Vec<u8> {
+ /// The prefix of a guarded insertion’s original directive offset.
+ pub(in crate::relocate) const GUARDED_PAIR_NOTE: &str = "guarded_directive_pair: ";
+ 
++/// The prefix of the note at a directive's target whose retarget meets another claim
++/// of the plan and is not written (WP-589). The directive's file offset follows.
++const RETARGET_UNAVAILABLE_NOTE: &str = "directive_retarget_unavailable: ";
++
+ /// The prefix of [`fallback_note`]'s message.
+ pub(in crate::relocate) const FALLBACK_NOTE: &str = "directive_fallback: ";
+ 

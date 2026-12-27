@@ -1,0 +1,15 @@
+--- a/crates/slip_refactor/src/relocate/requalify/mod.rs	2026-12-23 07:48:01.891554980 -0500
++++ b/crates/slip_refactor/src/relocate/requalify/mod.rs	2026-12-23 07:48:01.902555093 -0500
+@@ -468,6 +468,12 @@
+         }
+         if world.side(e) == Side::S && world.only_read_only(keys, file_cache, e, &k) {
+             stayed = true;
++            if let Some(path) = std::env::var_os("SLIP_COUNT_625") {
++                use std::io::Write;
++                let row = format!("{k} {}\n", slip_digest::display_name(ast, e));
++                let file = std::fs::OpenOptions::new().create(true).append(true).open(path);
++                file.and_then(|mut f| f.write_all(row.as_bytes())).map_err(|e| e.to_string())?;
++            }
+             continue;
+         }
+         out.insert(k, slip_digest::display_name(ast, e));

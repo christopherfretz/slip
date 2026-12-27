@@ -1,0 +1,1 @@
+. $ENV_FILE; for p in q/*; do for m in ord lad; do for b in main 571 571r; do echo "$b $m $p"; done; done; done | xargs -P 4 -L 1 sh -c 'timeout 170 python3 tri.py ./slip-$0 $0 $1 $2 || echo "{\"prog\":\"$2\",\"bin\":\"$0\",\"mode\":\"$1\",\"err\":\"runner $?\"}"' > tri.jsonl 2>tri.err; wc -l tri.jsonl tri.err

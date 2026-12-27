@@ -1,0 +1,574 @@
+diff --git a/crates/slip_cli/tests/migrate_run/wp571_split.rs b/crates/slip_cli/tests/migrate_run/wp571_split.rs
+index 11b0f9fcd6..bff9a4c714 100644
+--- a/crates/slip_cli/tests/migrate_run/wp571_split.rs
++++ b/crates/slip_cli/tests/migrate_run/wp571_split.rs
+@@ -1,6 +1,7 @@
+ //! WP-571. An image which leaves one declaration of a mover under the old
+ //! name still parses, and each reader can agree with its own pre-image.
+ //! Only the program fails to link. Verify's stale row names the entity.
++use super::oracle::image::Difference;
+ use super::wp438_judge::run_configured;
+ use super::wp463_ladders::rows;
+ use super::*;
+@@ -49,13 +50,13 @@ pub(super) fn migrate_at(
+     options: &[&str],
+     define: Option<&str>,
+ ) -> Run {
+-    let (run, [before, after]) =
+-        migrate_values(standard, tag, main, extra, policy, options, define);
+-    assert_eq!(before.0, after.0, "{tag}: {}", run.patch);
+-    run
++    let flags = [Some(format!("-std={standard}")), define.map(|text| format!("-D{text}"))];
++    let flags: Vec<_> = flags.iter().flatten().map(String::as_str).collect();
++    migrate_flags(&flags, tag, main, extra, policy, options)
+ }
+ 
+-/// As [`migrate_at`], returning what each program returned and wrote.
++/// As [`migrate_at`], returning what each program returned and wrote with
++/// Clang. The caller names what it does otherwise with GCC.
+ pub(super) fn migrate_values(
+     standard: &str,
+     tag: &str,
+@@ -63,11 +64,10 @@ pub(super) fn migrate_values(
+     extra: &[(&str, &str)],
+     policy: &str,
+     options: &[&str],
+-    define: Option<&str>,
+ ) -> (Run, [(i32, String); 2]) {
+-    let flags = [Some(format!("-std={standard}")), define.map(|text| format!("-D{text}"))];
+-    let flags: Vec<_> = flags.iter().flatten().map(String::as_str).collect();
+-    values_with(&flags, tag, main, extra, policy, options)
++    let (run, values, _) =
++        values_with(&[&format!("-std={standard}")], tag, main, extra, policy, options);
++    (run, values)
+ }
+ 
+ /// As [`migrate_at`], with `flags` as those of every unit.
+@@ -79,8 +79,10 @@ pub(super) fn migrate_flags(
+     policy: &str,
+     options: &[&str],
+ ) -> Run {
+-    let (run, [before, after]) = values_with(flags, tag, main, extra, policy, options);
++    let (run, [before, after], gccs) = values_with(flags, tag, main, extra, policy, options);
+     assert_eq!(before.0, after.0, "{tag}: {}", run.patch);
++    // Where a GCC's program does otherwise, both of its programs do.
++    assert_eq!(gccs[0], gccs[1], "{tag}: {}", run.patch);
+     run
+ }
+ 
+@@ -91,7 +93,7 @@ fn values_with(
+     extra: &[(&str, &str)],
+     policy: &str,
+     options: &[&str],
+-) -> (Run, [(i32, String); 2]) {
++) -> (Run, [(i32, String); 2], [Vec<Difference>; 2]) {
+     let root = test_root(tag);
+     let declared = root.join("declared.decl");
+     let options: Vec<_> =
+@@ -116,15 +118,18 @@ fn values_with(
+     // Not written when nothing is published.
+     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+     let published = (!patch.is_empty()).then(|| root.join("vfs.json"));
+-    let values = [("sources", None), ("image", published)].map(|(image, vfs)| {
++    let judged = [("sources", None), ("image", published)].map(|(image, vfs)| {
+         let out = build(vfs);
+         let err = String::from_utf8_lossy(&out.stderr);
+         assert!(out.status.success(), "{tag} {image}: {err}\n{patch}\n{summary:?}");
+-        let out = proc::program(root.join("prog")).output().unwrap();
+-        (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
++        let program = root.join("prog");
++        let out = proc::built(&program).output().unwrap();
++        let value = (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap());
++        (value, oracle::image::differences_of_runs(&program))
+     });
++    let [(before, first), (after, second)] = judged;
+     let declared = fs::read(declared).ok().map(|raw| Declared::from_bytes(&raw).unwrap());
+-    (Run { root, summary, patch, code: values[0].0, declared }, values)
++    (Run { root, summary, patch, code: before.0, declared }, [before, after], [first, second])
+ }
+ 
+ impl Run {
+diff --git a/crates/slip_cli/tests/migrate_run/wp584_comparisons.rs b/crates/slip_cli/tests/migrate_run/wp584_comparisons.rs
+index d5fa357dfd..96f4679031 100644
+--- a/crates/slip_cli/tests/migrate_run/wp584_comparisons.rs
++++ b/crates/slip_cli/tests/migrate_run/wp584_comparisons.rs
+@@ -10,7 +10,7 @@
+ //! publishes the same images. The engine is only run on request.
+ use super::wp438_judge::run_with_standard;
+ use super::wp463_ladders::report;
+-use super::wp584_compilers::{code_at, gcc, published, with_linker};
++use super::wp584_compilers::{image_code, published};
+ use super::*;
+ 
+ /// `E` has no comparison of its own, and `fb` has one that is never right.
+@@ -29,8 +29,7 @@ const USE: &str = "int g() {
+ int main() { return g(); }
+ ";
+ 
+-/// Migrates in judged mode. Returns the values before and after, with Clang
+-/// and then with GCC 14, once `slip verify` has accepted the image whole.
++/// Migrates in judged mode. Returns the values before and after, once `slip verify` has accepted the image whole.
+ fn migrated(tag: &str, standard: &str, dep: &str, main: &str, policy: &str) -> Vec<i32> {
+     let at = format!("wp584-comparisons-{tag}-{standard}");
+     let root = test_root(&at);
+@@ -45,13 +44,8 @@ fn migrated(tag: &str, standard: &str, dep: &str, main: &str, policy: &str) -> V
+     let image = published(&root);
+     verified(&at, &root, &declared, &image);
+     let programs = [root.join("src/m.cpp"), image];
+-    let clang = programs.iter().map(|main| code_at(standard, &root, oracle::oracle().link(), main));
+-    let mut codes: Vec<_> = clang.map(Option::unwrap).collect();
+-    if let Some(gcc) = gcc() {
+-        let gcc = programs.iter().map(|main| code_at(standard, &root, with_linker(&gcc), main));
+-        codes.extend(gcc.map(Option::unwrap));
+-    }
+-    codes
++    let clang = programs.iter().map(|main| image_code(standard, &root, main));
++    clang.map(Option::unwrap).collect()
+ }
+ 
+ /// `slip verify` on a fresh parse of the sources and on the image as files.
+diff --git a/crates/slip_cli/tests/migrate_run/wp584_compilers.rs b/crates/slip_cli/tests/migrate_run/wp584_compilers.rs
+index 5b9576814f..6e583712b5 100644
+--- a/crates/slip_cli/tests/migrate_run/wp584_compilers.rs
++++ b/crates/slip_cli/tests/migrate_run/wp584_compilers.rs
+@@ -5,11 +5,10 @@
+ //! an explicit constructor for it. By [over.match.list]/1 and CWG 2856 both
+ //! count, so the call is ambiguous. GCC 14 does that. Clang 19, and with it
+ //! the front end, drops the explicit one and selects the other.
++use super::oracle::image::differs;
+ use super::wp438_judge::run_with_standard;
+ use super::wp463_ladders::{report, rows};
+ use super::*;
+-use std::io::Write as _;
+-use std::process::Command;
+ 
+ /// Each mode ends in the same way at every standard that has the program.
+ const STANDARD: &str = "c++23";
+@@ -50,51 +49,20 @@ int g() {
+ int main() { return g() + legacy::f(); }
+ ";
+ 
+-/// GCC 14, or `None` with a message that the test harness does not capture.
+-/// The gate has the compiler (`SLIP_REQUIRE_ALL=1`), so it fails there.
+-pub(super) fn gcc() -> Option<oracle::Subject> {
+-    let found = oracle::find_subject(&["g++-14", "g++"]).filter(|gcc| {
+-        let out = gcc.command().arg("-dumpversion").output().unwrap();
+-        String::from_utf8_lossy(&out.stdout).trim().split('.').next() == Some("14")
+-    });
+-    if found.is_none() {
+-        let gate = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
+-        assert!(!gate, "no g++ 14 on PATH (SLIP_REQUIRE_ALL=1)");
+-        let said =
+-            "\n*** SKIPPED: wp584 two-compiler limit, the GCC half. No g++ 14 on PATH. ***\n";
+-        std::io::stderr().write_all(said.as_bytes()).unwrap();
+-    }
+-    found
+-}
+-
+-/// GCC looks for the linker on `PATH`.
+-pub(super) fn with_linker(gcc: &oracle::Subject) -> Command {
+-    let mut command = gcc.command();
+-    command.env("PATH", std::env::var_os("PATH").unwrap());
+-    command
+-}
+-
+-/// Builds `main` with one compiler and gives the exit code of the program.
+-fn code(root: &Path, compiler: Command, main: &Path) -> Option<i32> {
+-    code_at(STANDARD, root, compiler, main)
+-}
+-
+-pub(super) fn code_at(
+-    standard: &str,
+-    root: &Path,
+-    mut compiler: Command,
+-    main: &Path,
+-) -> Option<i32> {
+-    compiler.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(root.join("src"));
+-    let out = compiler.arg(main).arg("-o").arg(root.join("prog")).output().unwrap();
++/// Builds `main` and gives the exit code of the program.
++pub(super) fn image_code(standard: &str, root: &Path, main: &Path) -> Option<i32> {
++    let mut link = oracle::oracle().link();
++    link.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(root.join("src"));
++    let out = link.arg(main).arg("-o").arg(root.join("prog")).output().unwrap();
+     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+-    proc::program(root.join("prog")).status().unwrap().code()
++    proc::built(&root.join("prog")).status().unwrap().code()
+ }
+ 
+ /// The read-only `acme` has a function that is named `k` or not. With `k`
+ /// the two compilers disagree on the image, else they agree.
+ fn limit(tag: &str, main: &str) {
+-    let gcc = gcc();
++    // It takes no generic lambda in the bound of an array or in `decltype`.
++    let _no_lambda = differs(&["g++-13"], "'auto' parameter not permitted in this context");
+     for (i, (x, y, list)) in LISTS.iter().enumerate() {
+         let main = &main.replace("LIST", list);
+         let dep = |name: &str| {
+@@ -103,8 +71,8 @@ fn limit(tag: &str, main: &str) {
+                  namespace acme {{ constexpr int {name}(X, int) {{ return 9; }} }}\n"
+             )
+         };
+-        disagree(&format!("{tag}-{i}-k"), main, &dep("k"), gcc.as_ref(), 50);
+-        disagree(&format!("{tag}-{i}-other"), main, &dep("other"), gcc.as_ref(), 7);
++        disagree(&format!("{tag}-{i}-k"), main, &dep("k"), true);
++        disagree(&format!("{tag}-{i}-other"), main, &dep("other"), false);
+     }
+ }
+ 
+@@ -117,7 +85,7 @@ pub(super) fn published(root: &Path) -> PathBuf {
+     image
+ }
+ 
+-fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_gcc: i32) {
++fn disagree(tag: &str, main: &str, dep: &str, two_values: bool) {
+     for mode in [&[][..], &["--site-ladders"], &["--judged-control"]] {
+         let at = format!("wp584-compilers-{tag}{}", mode.concat());
+         let root = test_root(&at);
+@@ -125,11 +93,7 @@ fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_
+         let summary = run_with_standard(&root, "40", main, "", &extra, mode, STANDARD);
+         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+         let source = root.join("src/m.cpp");
+-        let clang = || oracle::oracle().link();
+-        assert_eq!(code(&root, clang(), &source), Some(7), "{at}");
+-        if let Some(gcc) = gcc {
+-            assert_eq!(code(&root, with_linker(gcc), &source), Some(7), "{at}");
+-        }
++        assert_eq!(image_code(STANDARD, &root, &source), Some(7), "{at}");
+         if !mode.is_empty() {
+             // Not a detection: verify has no answer for the reader, and none
+             // for the program on which both compilers agree.
+@@ -150,10 +114,9 @@ fn disagree(tag: &str, main: &str, dep: &str, gcc: Option<&oracle::Subject>, by_
+         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}");
+         let image = published(&root);
+         assert!(fs::read_to_string(&image).unwrap().contains("using namespace acme"), "{at}");
+-        assert_eq!(code(&root, clang(), &image), Some(7), "{at}");
+-        if let Some(gcc) = gcc {
+-            assert_eq!(code(&root, with_linker(gcc), &image), Some(by_gcc), "{at}");
+-        }
++        let _limit = two_values
++            .then(|| differs(&["g++-14"], "exit status: 50, \"\"; Clang's: exit status: 7,"));
++        assert_eq!(image_code(STANDARD, &root, &image), Some(7), "{at}");
+     }
+ }
+ 
+@@ -167,12 +130,11 @@ fn wp584_limit_two_compilers_that_disagree_on_a_deduction() {
+     limit("decltype", DECLTYPE);
+ }
+ 
+-/// WP-622: the image is published, and with GCC the program then gives
+-/// another value. The declaration of `hv` moves and its definition stays.
+-/// With C linkage they are still one function, but GCC finds no body for it
+-/// in a constant expression and drops the overload.
++/// WP-622. A definition with C linkage and a moving declaration of it would
++/// be one function, but in a constant expression GCC finds no body for it and
++/// drops the overload. That image returned 2 with GCC. It is refused.
+ #[test]
+-fn wp584_limit_a_split_constexpr_c_function_gives_another_value_with_gcc() {
++fn wp584_a_split_constexpr_c_function_is_not_published() {
+     let main = "#define OPEN namespace legacy
+ namespace legacy {
+ struct N { int n; };
+@@ -188,12 +150,7 @@ int main() { return pick<legacy::N>(0); }
+ ";
+     let root = test_root("wp584-compilers-constexpr");
+     let summary = run_with_standard(&root, "40", main, "", &[], &["--judged-control"], STANDARD);
+-    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"));
+-    let programs = [root.join("src/m.cpp"), published(&root)];
+-    let clang = programs.each_ref().map(|main| code(&root, oracle::oracle().link(), main));
+-    assert_eq!(clang, [Some(1), Some(1)]);
+-    if let Some(gcc) = gcc() {
+-        let gcc = programs.each_ref().map(|main| code(&root, with_linker(&gcc), main));
+-        assert_eq!(gcc, [Some(1), Some(2)]);
+-    }
++    assert_eq!(get_str(&summary, "stop_reason"), Some("rejected"));
++    assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap_or_default(), "");
++    assert_eq!(image_code(STANDARD, &root, &root.join("src/m.cpp")), Some(1));
+ }
+diff --git a/crates/slip_cli/tests/migrate_run/wp584_control.rs b/crates/slip_cli/tests/migrate_run/wp584_control.rs
+index 83e5d4e4a5..4ab6bcc292 100644
+--- a/crates/slip_cli/tests/migrate_run/wp584_control.rs
++++ b/crates/slip_cli/tests/migrate_run/wp584_control.rs
+@@ -351,12 +351,20 @@ int main() {{ return app::f(1); }}
+     migrate(&format!("wp584-c-linkage-{name}"), &main, &[("dep/dep.h", dep)], "", JUDGED, None)
+ }
+ 
++/// The definition with C linkage stays with its other declaration (WP-622),
++/// and what the reader of the old name then finds has changed.
++fn withheld_by_a_finding(run: &Run) {
++    let left = unpublished(&run.summary, &run.patch, "/m.cpp");
++    assert!(!left.is_empty() && left.iter().all(|row| row.0 == "finding"), "{left:?}");
++    assert!(rows(control(&run.summary), "stopped_by_verify_alone").is_empty());
++}
++
+ /// The default argument of the C function's other declaration comes into
+ /// view with the move, so a `requires` in a template changes its answer.
+ /// The program returned 4, and the image that verify does not accept 3.
+ #[test]
+ fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
+-    stopped_by_verify_alone(&c_linkage("wrong", 3), "c linkage");
++    withheld_by_a_finding(&c_linkage("wrong", 3));
+ }
+ 
+ /// A STATED LIMIT, not wanted behaviour. This image is right, since both
+@@ -364,7 +372,7 @@ fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
+ /// not that nothing depends on it, so the control publishes nothing.
+ #[test]
+ fn wp584_limit_a_right_image_that_verify_does_not_accept_is_not_published() {
+-    stopped_by_verify_alone(&c_linkage("right", 4), "equal answers");
++    withheld_by_a_finding(&c_linkage("right", 4));
+ }
+ 
+ /// One overload is read-only and stays, so the set's other members cannot
+diff --git a/crates/slip_cli/tests/migrate_run/wp584_operators.rs b/crates/slip_cli/tests/migrate_run/wp584_operators.rs
+index 75cd9ec9aa..cb8a6ebdd7 100644
+--- a/crates/slip_cli/tests/migrate_run/wp584_operators.rs
++++ b/crates/slip_cli/tests/migrate_run/wp584_operators.rs
+@@ -5,6 +5,7 @@
+ //! Each program is one unit of one run, so each has its own reader, and that
+ //! reader has to be rejected by its own row. The answers of the image that
+ //! the run refused are checked with Clang.
++use super::oracle::image::differs;
+ use super::wp438_judge::run_with_standard;
+ use super::wp463_ladders::{report, rows};
+ use super::*;
+@@ -454,7 +455,7 @@ fn answer(root: &Path, standard: &str, sources: &[PathBuf], vfs: bool) -> (i32,
+     }
+     let out = clang.arg("-o").arg(root.join("prog")).output().unwrap();
+     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+-    let out = proc::program(root.join("prog")).output().unwrap();
++    let out = proc::built(&root.join("prog")).output().unwrap();
+     (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap())
+ }
+ 
+@@ -560,7 +561,13 @@ fn refused(standard: &str, programs: &[Program]) {
+ fn wp584_a_class_split_from_its_functions_is_refused() {
+     let programs = all();
+     assert_eq!(programs.len(), 80);
+-    refused("c++23", &programs);
++    {
++        // The `std::ranges::begin` of GCC 13's library has a deleted overload
++        // that hides the `begin` of a base class. The sources do not need it.
++        let _library =
++            differs(&["g++-13"], "no match for call to '(const std::ranges::__distance_fn)");
++        refused("c++23", &programs);
++    }
+     // C++20 has the same results. One program keeps watch: `<utility>` is the
+     // cheapest of the standard headers here.
+     let watch: Vec<_> = programs.into_iter().filter(|p| p.name == "equal-base-pair").collect();
+diff --git a/crates/slip_cli/tests/migrate_run/wp584_programs.rs b/crates/slip_cli/tests/migrate_run/wp584_programs.rs
+index c67a712869..2d0439cf32 100644
+--- a/crates/slip_cli/tests/migrate_run/wp584_programs.rs
++++ b/crates/slip_cli/tests/migrate_run/wp584_programs.rs
+@@ -295,7 +295,7 @@ namespace legacy { int unrelated() { return 0; } }"#,
+ namespace acme { extern "C" int cf(int, int = 3); }"#,
+         )],
+         policy: "",
+-        end: Unverified,
++        end: Row("finding"),
+     },
+     Case {
+         name: "default-argument-noexcept",
+@@ -313,7 +313,7 @@ namespace legacy { int unrelated() { return 0; } }"#,
+ namespace acme { extern "C" int cf(int, int = 3) noexcept(true); }"#,
+         )],
+         policy: "",
+-        end: Unverified,
++        end: Row("finding"),
+     },
+     Case {
+         name: "default-argument-two-files",
+@@ -339,7 +339,7 @@ namespace legacy { extern "C" int cf(int x, int y) { return x + y; } int z() { r
+             ),
+         ],
+         policy: "",
+-        end: Unverified,
++        end: Row("finding"),
+     },
+     Case {
+         name: "overload-stays",
+diff --git a/crates/slip_cli/tests/migrate_run/wp584_readers.rs b/crates/slip_cli/tests/migrate_run/wp584_readers.rs
+index 3916a79fdb..2603ba238c 100644
+--- a/crates/slip_cli/tests/migrate_run/wp584_readers.rs
++++ b/crates/slip_cli/tests/migrate_run/wp584_readers.rs
+@@ -1,6 +1,7 @@
+ //! WP-584. Which readers an image is rejected for, and by which rows. The
+ //! programs have no standard header. They give the same result as C++17, C++20
+ //! and C++23, and run as C++23.
++use super::oracle::image::{GCCS, differs};
+ use super::wp438_judge::run_with_standard;
+ use super::wp463_ladders::{report, rows};
+ use super::wp584_operators::judged_image;
+@@ -42,7 +43,7 @@ fn judge_with_policy(tag: &str, main: &str, extra: &[(&str, &str)], policy: &str
+         }
+         let out = clang.arg("-o").arg(root.join("prog")).output().unwrap();
+         assert!(out.status.success(), "{tag}: {}", String::from_utf8_lossy(&out.stderr));
+-        let code = proc::program(root.join("prog")).status().unwrap().code();
++        let code = proc::built(&root.join("prog")).status().unwrap().code();
+         assert_eq!(code, Some(7), "{tag} image {image}: {patch}");
+     }
+     Judged { root, summary, patch }
+@@ -234,7 +235,7 @@ int main() { return c(legacy::A{1}); }
+         clang.arg(format!("-std={STANDARD}")).arg("-w").arg(image.join("m.cpp"));
+         let out = clang.arg("-o").arg(run.root.join("prog")).output().unwrap();
+         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+-        let code = proc::program(run.root.join("prog")).status().unwrap().code();
++        let code = proc::built(&run.root.join("prog")).status().unwrap().code();
+         assert_eq!(code, Some(50), "{name}");
+     }
+ }
+@@ -303,7 +304,7 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
+         }
+         let out = clang.arg("-o").arg(run.root.join("prog")).output().unwrap();
+         assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+-        let code = proc::program(run.root.join("prog")).status().unwrap().code();
++        let code = proc::built(&run.root.join("prog")).status().unwrap().code();
+         assert_eq!(code, Some(7), "{name}");
+     }
+ }
+@@ -340,6 +341,9 @@ fn wp584_limit_an_enumerator_by_a_using_declaration_is_not_published() {
+     }
+ }
+ 
++/// GCC on an explicit instantiation with a lambda in a template argument.
++const INSTANTIATION: &str = "definition provided for explicit instantiation";
++
+ /// STATED LIMIT, not wanted behaviour. Verify has no reading for a lambda in
+ /// a `static_assert` at namespace scope, in the underlying type of an
+ /// enumeration or in an explicit instantiation, and rejects a reader of one.
+@@ -362,6 +366,8 @@ fn wp584_limit_a_lambda_in_an_untouched_file_withholds_the_run() {
+         ("lambda-variable", "int v = [] { return 4; }();\n", ""),
+     ];
+     for (name, other, kind) in programs {
++        // For GCC the body of the lambda is the definition of a template.
++        let _body = (name == "lambda-instantiation").then(|| differs(&GCCS, INSTANTIATION));
+         let run = judge(name, main, &[("b.cpp", other)]);
+         if kind.is_empty() {
+             run.published();
+@@ -383,7 +389,7 @@ fn wp584_limit_a_lambda_in_an_untouched_file_withholds_the_run() {
+         clang.arg(format!("-std={STANDARD}")).args(units);
+         let out = clang.arg("-o").arg(run.root.join("prog")).output().unwrap();
+         assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+-        let code = proc::program(run.root.join("prog")).status().unwrap().code();
++        let code = proc::built(&run.root.join("prog")).status().unwrap().code();
+         assert_eq!(code, Some(7), "{name}");
+     }
+ }
+@@ -442,6 +448,7 @@ fn wp584_limit_a_name_that_a_macro_writes_rejects_its_reader() {
+         ("macro-assertion", assertion.to_owned(), "", no_base),
+     ];
+     for (name, main, policy, why) in programs {
++        let _body = (name == "macro-instantiation").then(|| differs(&GCCS, INSTANTIATION));
+         let run = judge_with_policy(name, &main, &[("dep/dep.h", dep)], policy);
+         assert_eq!(get_str(&run.summary, "stop_reason"), Some("rejected"), "{name}");
+         assert!(run.patch.is_empty(), "{name}: {}", run.patch);
+diff --git a/crates/slip_cli/tests/migrate_run/wp603_proposals.rs b/crates/slip_cli/tests/migrate_run/wp603_proposals.rs
+index 93ede4173b..dd8b9183bc 100644
+--- a/crates/slip_cli/tests/migrate_run/wp603_proposals.rs
++++ b/crates/slip_cli/tests/migrate_run/wp603_proposals.rs
+@@ -1,6 +1,7 @@
+ //! WP-603. Names no lookup can answer for before the image exists: a macro
+ //! body's, a dependent argument's, and a directive's original text. The
+ //! judged search tries them, and only its judgment of the image decides.
++use super::oracle::image::{ClangOnly, GCCS, clang_only, differs};
+ use super::wp463_ladders::{report, rows};
+ use super::wp512_created::verify_report;
+ use super::wp571_split::{Run, migrate, migrate_at, migrate_values};
+@@ -77,6 +78,9 @@ fn verified(run: &Run, outcome: u64) -> Value {
+ fn check(family: &str, cases: &[Case]) {
+     for Case { name, main, extra, policy, judged, end } in cases {
+         let tag = format!("wp603-{family}-{name}");
++        let _alone = clang_builtin(main);
++        let _column: Vec<_> =
++            columns(family, name).iter().map(|says| differs(&GCCS, says)).collect();
+         let run = migrate(&tag, main, extra, policy, JUDGED, None);
+         assert_eq!(get_u64(&run.summary, "pins_added"), Some(0), "{tag}");
+         assert!(rows(&run.summary, "frozen_observers").is_empty(), "{tag}");
+@@ -2282,6 +2286,48 @@ struct Changed {
+     strings: u64,
+ }
+ 
++/// GCC 13 and 14 have no `__builtin_COLUMN`.
++fn clang_builtin(main: &str) -> Option<ClangOnly> {
++    main.contains("__builtin_COLUMN").then(|| clang_only("GCC has no `__builtin_COLUMN`"))
++}
++
++/// Where a program reads the column of a `source_location`: what GCC returns
++/// before and after the move, if Clang returns something else. GCC takes the
++/// `(` of a call and the start of a macro expansion, Clang the start of a call
++/// and the end of an expansion. So GCC's value stays in the expansions, and
++/// moves for a default argument (`wp648_compilers.rs`).
++fn columns(family: &str, name: &str) -> &'static [&'static str] {
++    match (family, name) {
++        ("default-location", _) => &[
++            "exit status: 47, \"\"; Clang's: exit status: 37,",
++            "exit status: 48, \"\"; Clang's: exit status: 37,",
++        ],
++        ("position-control", "location") => &["exit status: 82, \"\"; Clang's: exit status: 53,"],
++        (_, "source-location-without-a-macro") => &[
++            "exit status: 83, \"\"; Clang's: exit status: 54,",
++            "exit status: 84, \"\"; Clang's: exit status: 55,",
++        ],
++        (_, "source-location-in-a-macro-argument") => &[
++            "exit status: 38, \"\"; Clang's: exit status: 56,",
++            "exit status: 38, \"\"; Clang's: exit status: 57,",
++        ],
++        (_, "location-branch") => &["exit status: 2, \"\"; Clang's: exit status: 1,"],
++        (_, "location-bound") => &[
++            "exit status: 37, \"\"; Clang's: exit status: 97,",
++            "exit status: 37, \"\"; Clang's: exit status: 98,",
++        ],
++        (_, "location-as-the-default-argument-of-the-moved-call") => &[
++            "exit status: 37, \"\"; Clang's: exit status: 55,",
++            "exit status: 37, \"\"; Clang's: exit status: 56,",
++        ],
++        (_, "location") => &[
++            "exit status: 37, \"\"; Clang's: exit status: 90,",
++            "exit status: 37, \"\"; Clang's: exit status: 91,",
++        ],
++        _ => &[],
++    }
++}
++
+ fn changed_values(family: &str, cases: &[Changed]) {
+     changed_values_at("c++20", family, cases);
+ }
+@@ -2289,7 +2335,10 @@ fn changed_values(family: &str, cases: &[Changed]) {
+ fn changed_values_at(standard: &str, family: &str, cases: &[Changed]) {
+     for case in cases {
+         let tag = format!("wp603-{family}-{}-{standard}", case.name);
+-        let (run, values) = migrate_values(standard, &tag, case.main, case.extra, "", JUDGED, None);
++        let _alone = clang_builtin(case.main);
++        let _column: Vec<_> =
++            columns(family, case.name).iter().map(|says| differs(&GCCS, says)).collect();
++        let (run, values) = migrate_values(standard, &tag, case.main, case.extra, "", JUDGED);
+         let hint = if family.starts_with(KNOWN_WRONG) { FRONT_END_FIXED } else { "" };
+         assert_eq!(run.stop(), "refusal_free", "{tag}: {hint}: {:?}", run.summary);
+         let expected = [case.before, case.after].map(|(code, out)| (code, out.to_owned()));
+@@ -2367,8 +2416,10 @@ fn wp603_a_position_read_at_compile_time_rejects_the_reader() {
+     check("position-control", POSITION_CONTROL);
+ }
+ 
+-/// Without a macro the column of this default argument is that of the call's
+-/// start, which the edit does not move. The published image is right.
++/// Without a macro, Clang gives this default argument the column of the
++/// call's start, which the edit does not move, so the published image is right.
++/// With GCC the column is that of the call's `(`, which moves by the change in
++/// the qualifier's length (`wp648_compilers.rs`).
+ #[test]
+ fn wp603_a_default_location_without_a_macro_keeps_its_column() {
+     for standard in ["c++20", "c++23"] {
+diff --git a/spec/landed/migrate/WP-603.md b/spec/landed/migrate/WP-603.md
+index 77bec445f2..c08aa57dde 100644
+--- a/spec/landed/migrate/WP-603.md
++++ b/spec/landed/migrate/WP-603.md
+@@ -105,7 +105,9 @@ The run publishes nothing in these cases, although a right image exists.
+ 
+   The exception is a `source_location` default argument of the moved call.
+   Without the macro its column is the start of the call, which the edit leaves
+-  in place, so that image is right.
++  in place, so that image is right with clang. GCC gives the column of the
++  call's `(`, which moves by the change in the qualifier's length, so its value
++  changes: a stated limit (WP-656, `spec/landed/harness/WP-648.md`).
+ 
+   A dependent call read at compile time gets this wrong image only through the
+   exception for `DependentName` (§1). A call that does not depend on a template

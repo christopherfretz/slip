@@ -1,0 +1,31 @@
+diff --git a/crates/slip_cli/tests/migrate_run/wp501_census.rs b/crates/slip_cli/tests/migrate_run/wp501_census.rs
+index 6c0aeae3d8..a02888607e 100644
+--- a/crates/slip_cli/tests/migrate_run/wp501_census.rs
++++ b/crates/slip_cli/tests/migrate_run/wp501_census.rs
+@@ -127,3 +127,26 @@ fn wp501_rung_zero_names_the_refutation_of_the_opening() {
+     assert_eq!(get_str(finding, "reason"), Some("diagnostic"));
+     assert_eq!(finding.get("verify_round"), rows(ladder, "blame")[0].get("verify_round"));
+ }
++
++#[test]
++fn zz_probe_gap() {
++    for limit in ["1", "2", "4"] {
++        let root = test_root(&format!("zz-gap-{limit}"));
++        let s = run_with_options(
++            &root,
++            limit,
++            "#include \"h.h\"\nnamespace legacy { int spare; }\n",
++            "",
++            &[
++                ("h.h", "namespace legacy { struct T {}; }\n"),
++                ("b.cpp", "#include \"h.h\"\n#pragma GCC poison acme\nlegacy::T t;\n"),
++            ],
++            &["--site-ladders"],
++        );
++        let l = report(&s);
++        eprintln!("== {limit} stop {:?} missing {:?} rounds {:?}", s.get("stop_reason"), l.get("placement_missing"), l.get("terminal_verify_round"));
++        eprintln!("census {:?}", s.get("stayer_census"));
++        for b in rows(l, "blame") { eprintln!("blame {b:?}"); }
++        eprintln!("patch {}", fs::read_to_string(root.join("final.patch")).unwrap_or_default());
++    }
++}

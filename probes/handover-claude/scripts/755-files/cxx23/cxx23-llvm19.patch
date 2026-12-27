@@ -1,0 +1,84 @@
+diff --git a/llvm/include/llvm/Support/ScopedPrinter.h b/llvm/include/llvm/Support/ScopedPrinter.h
+index 675c0ea44..280a1e0b8 100644
+--- a/llvm/include/llvm/Support/ScopedPrinter.h
++++ b/llvm/include/llvm/Support/ScopedPrinter.h
+@@ -539,7 +539,13 @@ ScopedPrinter::printHex<support::ulittle16_t>(StringRef Label,
+   startLine() << Label << ": " << hex(Value) << "\n";
+ }
+ 
+-struct DelimitedScope;
++struct DelimitedScope {
++  DelimitedScope(ScopedPrinter &W) : W(&W) {}
++  DelimitedScope() : W(nullptr) {}
++  virtual ~DelimitedScope() = default;
++  virtual void setPrinter(ScopedPrinter &W) = 0;
++  ScopedPrinter *W;
++};
+ 
+ class JSONScopedPrinter : public ScopedPrinter {
+ private:
+@@ -838,14 +844,6 @@ private:
+   }
+ };
+ 
+-struct DelimitedScope {
+-  DelimitedScope(ScopedPrinter &W) : W(&W) {}
+-  DelimitedScope() : W(nullptr) {}
+-  virtual ~DelimitedScope() = default;
+-  virtual void setPrinter(ScopedPrinter &W) = 0;
+-  ScopedPrinter *W;
+-};
+-
+ struct DictScope : DelimitedScope {
+   explicit DictScope() = default;
+   explicit DictScope(ScopedPrinter &W) : DelimitedScope(W) { W.objectBegin(); }
+diff --git a/llvm/lib/Remarks/BitstreamRemarkParser.h b/llvm/lib/Remarks/BitstreamRemarkParser.h
+index fc786fc57..966a52e0f 100644
+--- a/llvm/lib/Remarks/BitstreamRemarkParser.h
++++ b/llvm/lib/Remarks/BitstreamRemarkParser.h
+@@ -17,6 +17,7 @@
+ #include "llvm/Remarks/BitstreamRemarkParser.h"
+ #include "llvm/Remarks/RemarkFormat.h"
+ #include "llvm/Remarks/RemarkParser.h"
++#include "llvm/Support/MemoryBuffer.h"
+ #include <cstdint>
+ #include <memory>
+ #include <optional>
+diff --git a/llvm/lib/TableGen/TGParser.h b/llvm/lib/TableGen/TGParser.h
+index b08e25087..9b0b70b7d 100644
+--- a/llvm/lib/TableGen/TGParser.h
++++ b/llvm/lib/TableGen/TGParser.h
+@@ -46,12 +46,10 @@ struct RecordsEntry {
+   void dump() const;
+ 
+   RecordsEntry() = default;
+-  RecordsEntry(std::unique_ptr<Record> Rec) : Rec(std::move(Rec)) {}
+-  RecordsEntry(std::unique_ptr<ForeachLoop> Loop) : Loop(std::move(Loop)) {}
+-  RecordsEntry(std::unique_ptr<Record::AssertionInfo> Assertion)
+-      : Assertion(std::move(Assertion)) {}
+-  RecordsEntry(std::unique_ptr<Record::DumpInfo> Dump)
+-      : Dump(std::move(Dump)) {}
++  RecordsEntry(std::unique_ptr<Record> Rec);
++  RecordsEntry(std::unique_ptr<ForeachLoop> Loop);
++  RecordsEntry(std::unique_ptr<Record::AssertionInfo> Assertion);
++  RecordsEntry(std::unique_ptr<Record::DumpInfo> Dump);
+ };
+ 
+ /// ForeachLoop - Record the iteration state associated with a for loop.
+@@ -72,6 +70,16 @@ struct ForeachLoop {
+       : Loc(Loc), IterVar(IVar), ListValue(LValue) {}
+ };
+ 
++inline RecordsEntry::RecordsEntry(std::unique_ptr<Record> Rec)
++    : Rec(std::move(Rec)) {}
++inline RecordsEntry::RecordsEntry(std::unique_ptr<ForeachLoop> Loop)
++    : Loop(std::move(Loop)) {}
++inline RecordsEntry::RecordsEntry(
++    std::unique_ptr<Record::AssertionInfo> Assertion)
++    : Assertion(std::move(Assertion)) {}
++inline RecordsEntry::RecordsEntry(std::unique_ptr<Record::DumpInfo> Dump)
++    : Dump(std::move(Dump)) {}
++
+ struct DefsetRecord {
+   SMLoc Loc;
+   RecTy *EltTy = nullptr;

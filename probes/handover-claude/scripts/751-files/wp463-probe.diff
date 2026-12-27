@@ -1,0 +1,58 @@
+--- slip_cli/tests/wp463_retirement.rs	2026-12-24 07:32:36.841729828 -0500
++++ slip_cli/tests/zz_try463.rs	2026-12-24 07:32:36.840729817 -0500
+@@ -54,9 +54,12 @@
+         if self.mode.ends_with("_map") && shard.outcome.status == slip_model::Status::Diagnosed {
+             // Keep the original missing-attribution control. Deliver the
+             // actual diagnostic without its sites to force the terminal
+-            // comparison. Successful rechecks keep their placement data.
++            // comparison: a file that does not decode is not a lost one.
++            // Successful rechecks keep their placement data.
+             let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
+-            fs::remove_file(self.diagnostics.join(format!("{id}.ladder"))).unwrap();
++            let file = self.diagnostics.join(format!("{id}.ladder"));
++            assert!(file.exists());
++            fs::write(file, b"cut").unwrap();
+         }
+         if self.mode == "missing_placement" && job.round == START + 3 {
+             // Drop just the retired reader's final sidecar. The live
+@@ -64,6 +67,7 @@
+             let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
+             fs::remove_file(self.diagnostics.join(format!("{id}.placement"))).unwrap();
+         }
++        let written = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
+         let PostImage::Overlay(id) = &job.post.as_ref().unwrap().image else { panic!() };
+         let store = Store::open(job.store_path(), Access::Shared).unwrap();
+         let bytes = store.read_object(Object::Overlay, id).unwrap().unwrap();
+@@ -145,10 +149,32 @@
+                 .publish_shard(&job.plan, Phase::Map, 1, &job.observer.id, &original.to_bytes())
+                 .unwrap();
+         }
++        self.keep_evidence(job, written, &shard);
+         Ok(shard)
+     }
+ }
+ 
++impl Probe {
++    /// The worker wrote its evidence for the shard as it was. A changed
++    /// shard has another content id, so its evidence is written again.
++    fn keep_evidence(&self, job: &Job, written: Digest, shard: &Shard) {
++        use slip_model::wire::Encoder;
++        let id = slip_model::formats::content_id(&shard.to_bytes()).unwrap();
++        for kind in ["placement", "points"] {
++            let file = self.diagnostics.join(format!("{written}.{kind}"));
++            let Ok(bytes) = fs::read(file) else { continue };
++            let head = |id: &Digest| {
++                let mut e = Encoder::new();
++                e.digest(&job.plan).digest(id);
++                e.into_bytes()
++            };
++            let rows = bytes.strip_prefix(&head(&written)[..]).unwrap();
++            let bytes = [&head(&id)[..], rows].concat();
++            fs::write(self.diagnostics.join(format!("{id}.{kind}")), bytes).unwrap();
++        }
++    }
++}
++
+ // WP-501. Two real banked passes and the last gate of the second image,
+ // which the gate refused before WP-610. Only b.cpp's last placement observation varies. m.cpp's vote
+ // for other() is untouched even when b.cpp loses its table entirely.

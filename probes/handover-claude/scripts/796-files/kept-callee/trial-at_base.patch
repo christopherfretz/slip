@@ -1,0 +1,13 @@
+diff --git a/crates/slip_verify/src/run/migration.rs b/crates/slip_verify/src/run/migration.rs
+index 7300415030..0d3903f5cd 100644
+--- a/crates/slip_verify/src/run/migration.rs
++++ b/crates/slip_verify/src/run/migration.rs
+@@ -1071,7 +1071,7 @@ impl<'a> CheckedSites<'a> {
+                 }) {
+                     additional.push(id);
+                     answer = SiteAnswer::Refuted;
+-                } else if row.saw_spelling(slots) {
++                } else if row.saw_spelling(slots) && !row.at_base(overlay) {
+                     additional.push(id);
+                     if answer == SiteAnswer::Confirmed {
+                         answer = SiteAnswer::Unobserved;

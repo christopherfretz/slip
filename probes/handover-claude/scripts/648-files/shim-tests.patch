@@ -1,0 +1,111 @@
+diff --git a/tests/common/oracle.rs b/tests/common/oracle.rs
+index fa7279c3bf..2abed11584 100644
+--- a/tests/common/oracle.rs
++++ b/tests/common/oracle.rs
+@@ -87,13 +87,36 @@ pub(super) fn refuse_oracle_program(program: &OsStr) {
+ }
+ 
+ #[allow(clippy::disallowed_methods, reason = "the oracle and compiler subjects start here")]
++#[track_caller]
+ fn isolated_command(program: &Path) -> Command {
+-    let mut command = Command::new(program);
++    let mut command = if try_oracle().is_some_and(|o| o.driver == program) && shim_on() {
++        let mut c = Command::new("$BUILD/648-scratch/shim/cc.py");
++        shim_args(&mut c);
++        c.arg(program);
++        c
++    } else {
++        Command::new(program)
++    };
+     // test-scratch: tool allocates: program: the selected compiler or installation tool handles its own temporary names.
+     command.env_clear().env("TMPDIR", std::env::temp_dir());
+     command
+ }
+ 
++#[allow(dead_code, reason = "probe")]
++pub(super) fn shim_on() -> bool {
++    Path::new("$BUILD/648-scratch/shim/on").exists()
++}
++
++#[track_caller]
++#[allow(dead_code, reason = "probe")]
++pub(super) fn shim_args(c: &mut Command) {
++    let l = std::panic::Location::caller();
++    let exe = std::env::current_exe().unwrap();
++    c.arg(exe.file_name().unwrap())
++        .arg(std::thread::current().name().unwrap_or("?"))
++        .arg(format!("{}:{}", l.file(), l.line()));
++}
++
+ /// The installation tools available through the oracle.
+ #[derive(Clone, Copy, Debug)]
+ #[allow(dead_code, reason = "test binaries do not all inspect object files")]
+@@ -104,6 +127,7 @@ pub enum LlvmTool {
+ #[allow(dead_code, reason = "test binaries use different oracle processes")]
+ impl Oracle {
+     /// Compile with default configuration and crash reproducers disabled.
++    #[track_caller]
+     pub fn compile(&self) -> Command {
+         let mut command = isolated_command(&self.driver);
+         command.args(["--no-default-config", "-fno-crash-diagnostics"]);
+@@ -111,6 +135,7 @@ impl Oracle {
+     }
+ 
+     /// Compile and link with the installation's lld.
++    #[track_caller]
+     pub fn link(&self) -> Command {
+         let mut command = self.compile();
+         command.arg("-fuse-ld=lld");
+@@ -126,6 +151,7 @@ impl Oracle {
+     }
+ 
+     /// Allow the single g1 configuration-file premise to read its config.
++    #[track_caller]
+     pub fn user_config_premise(&self) -> Command {
+         let mut command = isolated_command(&self.driver);
+         command.arg("-fno-crash-diagnostics");
+@@ -145,6 +171,7 @@ pub struct Subject(PathBuf);
+ 
+ #[allow(dead_code, reason = "only tests of other compilers need a subject")]
+ impl Subject {
++    #[track_caller]
+     pub fn command(&self) -> Command {
+         isolated_command(&self.0)
+     }
+diff --git a/tests/common/proc.rs b/tests/common/proc.rs
+index 2fa2702825..74f5bb9976 100644
+--- a/tests/common/proc.rs
++++ b/tests/common/proc.rs
+@@ -7,21 +7,32 @@ use std::process::Command;
+ use super::oracle::refuse_oracle_program;
+ 
+ /// Start an ordinary test process with the test's environment.
++#[track_caller]
+ #[allow(clippy::disallowed_methods, reason = "ordinary test process constructor")]
+ pub fn program(program: impl AsRef<OsStr>) -> Command {
+     let program = program.as_ref();
+     refuse_oracle_program(program);
++    let mut marker = program.to_owned();
++    marker.push(".slipshim");
++    if super::oracle::shim_on() && Path::new(&marker).exists() {
++        let mut c = Command::new("$BUILD/648-scratch/shim/run.py");
++        super::oracle::shim_args(&mut c);
++        c.arg(program);
++        return c;
++    }
+     Command::new(program)
+ }
+ 
+ /// Start a non-oracle tool named on PATH.
+ #[allow(dead_code, reason = "test binaries do not all launch named tools")]
++#[track_caller]
+ pub fn tool(name: &str) -> Command {
+     program(name)
+ }
+ 
+ /// Start a program the oracle linked, with only TMPDIR.
+ #[allow(dead_code, reason = "test binaries do not all run linked programs")]
++#[track_caller]
+ pub fn built(exe: &Path) -> Command {
+     let exe = std::path::absolute(exe)
+         .unwrap_or_else(|err| panic!("resolve linked program {}: {err}", exe.display()));

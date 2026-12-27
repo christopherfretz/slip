@@ -1,0 +1,15 @@
+diff --cc crates/slip_cli/tests/verify.rs
+index 6ea31cf18a,22a7220fb3..0000000000
+--- a/crates/slip_cli/tests/verify.rs
++++ b/crates/slip_cli/tests/verify.rs
+@@@ -80,8 -80,8 +80,10 @@@ mod wp512_created
+  mod wp557_import_evidence;
+  #[path = "verify/wp567_member_qualifier.rs"]
+  mod wp567_member_qualifier;
+ +#[path = "verify/wp622_homes.rs"]
+ +mod wp622_homes;
++ #[path = "verify/wp630_failed_attempts.rs"]
++ mod wp630_failed_attempts;
+  
+  use std::collections::BTreeMap;
+  use std::io::Read;

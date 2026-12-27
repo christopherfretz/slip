@@ -1,0 +1,32 @@
+diff --git a/crates/slip_digest/src/subst.rs b/crates/slip_digest/src/subst.rs
+index b18a8d1a2b..b4abed254a 100644
+--- a/crates/slip_digest/src/subst.rs
++++ b/crates/slip_digest/src/subst.rs
+@@ -50,7 +50,7 @@ use std::collections::HashSet;
+ use slip_kiln::kiln::ast::decl::DeclKind;
+ use slip_kiln::kiln::ast::types::{ArgView, TemplateArg};
+ use slip_kiln::kiln::ast::written_refs::{
+-    REF_REVERSED, REF_REWRITTEN, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
++    REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
+     SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
+ };
+ use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId, QualType};
+@@ -913,6 +913,9 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
+     let ast = w.ast;
+     let rows = ast.written_refs.subst_rows(id);
+     let failed_entry = ast.written_refs.subst_fail(id).and_then(|failure| failure.entry);
++    let key = ast.written_refs.subst_key(id);
++    let completed = key.kind == SubstKind::Satisfaction
++        && !ast.written_refs.subst_diverged(id);
+     let namespace = |d: DeclId| {
+         matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+     };
+@@ -949,6 +952,8 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
+             // Kiln records the unresolved row at this failure point.
+             // The failed-attempt payload records the lookup that failed.
+             s.uv(4);
++        } else if completed && row.flags & REF_UNRESOLVED != 0 {
++            s.uv(4);
+         } else {
+             s.uv(4).indeterminate(ROW_UNRESOLVED);
+         }

@@ -1,0 +1,570 @@
+diff --git a/crates/slip_digest/src/keys.rs b/crates/slip_digest/src/keys.rs
+index e873c6c114..38276e9500 100644
+--- a/crates/slip_digest/src/keys.rs
++++ b/crates/slip_digest/src/keys.rs
+@@ -1757,7 +1757,7 @@ impl Walk<'_> {
+                     // the written qualifier (`own_spelling::using_qualifier`).
+                     // R1 (WP-141): the scope names the namespace to find
+                     // the declarations the shadows stand for.
+-                    self.ns_refs.pending = Some(ast.using_shadows(e).collect());
++                    self.ns_refs.pending = Some(ast.using_shadows(e).map(|s| ast.strip_shadow(s)).collect());
+                     self.write_canonical_nns(&mut s, q);
+                     self.ns_refs.pending = None;
+                 }
+diff --git a/crates/slip_digest/src/ns_refs.rs b/crates/slip_digest/src/ns_refs.rs
+index a6be599df7..aa5180d8ac 100644
+--- a/crates/slip_digest/src/ns_refs.rs
++++ b/crates/slip_digest/src/ns_refs.rs
+@@ -434,6 +434,14 @@ impl Walk<'_> {
+             self.write_ref(s, ns);
+             return;
+         }
++        let plain: Vec<DeclId>;
++        let (ns, found) = match self.dbg793_plain(ns, found) {
++            Some((n, f)) => {
++                plain = f;
++                (n, &plain[..])
++            }
++            None => (ns, found),
++        };
+         let Some((ids, cause)) = self.ns_found_ids(ns, found, true) else {
+             self.write_ref(s, ns);
+             return;
+@@ -451,6 +459,51 @@ impl Walk<'_> {
+         crate::units::demand(self, ns);
+     }
+ 
++    /// Throwaway: every element came through a using-declaration that lands
++    /// in the namespace of its target.
++    fn dbg793_plain(&mut self, ns: DeclId, found: &[DeclId]) -> Option<(DeclId, Vec<DeclId>)> {
++        std::env::var_os("DBG793_D2")?;
++        if !self.ns_rules() {
++            return None;
++        }
++        let ast = self.ast;
++        let mut home = None;
++        let mut out = Vec::new();
++        for &f in found {
++            let t = ast.strip_shadow(f);
++            let c = self.enclosing_namespace(self.entity(t))?;
++            if let Some(u) = ast.shadow_using(f) {
++                let path = |d: DeclId| {
++                    let mut path = Vec::new();
++                    let mut at = Some(ast.enclosing_namespace_by_ctx(d));
++                    while let Some(d) = at.filter(|&d| d != ast.tu) {
++                        path.extend(
++                            ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s)),
++                        );
++                        at = ast.semantic_parent(d);
++                    }
++                    path.reverse();
++                    path
++                };
++                let mut here = path(u);
++                if here.first() == Some(&"legacy") && self.entity_view_res(u).0 {
++                    here[0] = "acme";
++                }
++                if here != path(t) {
++                    return None;
++                }
++            } else if self.entity(ast.resolve_alias(ns)) != c {
++                return None;
++            }
++            if home.is_some_and(|h| h != c) {
++                return None;
++            }
++            home = Some(c);
++            out.push(t);
++        }
++        Some((home?, out))
++    }
++
+     /// The keys R1 writes for `ns` named to find `found`, ascending and
+     /// without duplicates, and the cause of the own key; `None` where the
+     /// reference is `write_ref`'s (no namespace rule, or one view key).
+@@ -506,6 +559,21 @@ impl Walk<'_> {
+     /// already shadowed by clean directives in both views.
+     fn route(&mut self, table: &Table, set: &[DeclId], f: DeclId) -> (Route, Option<Cause>) {
+         let ast = self.ast;
++        if let Some(path) = std::env::var_os("DBG793_LOG")
++            && let Ok(mut o) = std::fs::OpenOptions::new().create(true).append(true).open(path)
++        {
++            use std::io::Write;
++            let u = ast.shadow_using(f);
++            let _ = writeln!(o, "DBG793 route kind={:?} using={:?} view={:?}", ast.decls.get(f).kind(), u.is_some(), u.map(|u| self.entity_view_res(u).0));
++        }
++        if std::env::var_os("DBG793_D1").is_some()
++            && let Some(u) = ast.shadow_using(f)
++            && let Some(c) = self.enclosing_namespace(u)
++            && set.contains(&c)
++        {
++            let (view, cause) = self.entity_view_res(u);
++            return (Route::Views(vec![view]), cause);
++        }
+         let e = self.entity(ast.strip_shadow(f));
+         let Some(c) = self.enclosing_namespace(e) else { return (Route::Unknown, None) };
+         if set.contains(&c) {
+@@ -1614,6 +1682,11 @@ pub(crate) fn counters(w: &Walk<'_>, counters: &mut Vec<slip_model::Counter>) {
+ /// concept (A2); `None` for any other expression (its qualifier is no R1
+ /// site: a dependent destructor name, a dependent member).
+ pub(crate) fn found_of(w: &Walk<'_>, e: slip_kiln::kiln::ast::ExprId) -> Option<Vec<DeclId>> {
++    if std::env::var_os("DBG793_D1").is_some()
++        && let Some(&l) = w.ast.templates.unresolved_found.get(e)
++    {
++        return Some(w.ast.lists.iter::<DeclId>(l).collect());
++    }
+     found_list(w.ast, e)
+ }
+ 
+diff --git a/crates/slip_digest/src/spelling.rs b/crates/slip_digest/src/spelling.rs
+index d6678c4d7d..e2322c4ac0 100644
+--- a/crates/slip_digest/src/spelling.rs
++++ b/crates/slip_digest/src/spelling.rs
+@@ -352,6 +352,17 @@ fn check_definition(unit: &Unit<'_>, input: &Input<'_>, ob: &Obligation) -> Spel
+     if rows.next().is_some() {
+         return Spelling::NotSeen;
+     }
++    if let Some(path) = std::env::var_os("DBG793_LOG")
++        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path)
++    {
++        use std::io::Write;
++        let got = match definition_key(unit, id, None) {
++            Some(DefinitionKey::Closed(key)) => format!("closed same={}", key == ob.key),
++            Some(DefinitionKey::Resolved) => "resolved".into(),
++            None => format!("none {:?}", definition_candidates(unit.ast(), unit.sm(), id, None).map(|_| "ok")),
++        };
++        let _ = writeln!(f, "DBG793 check {}..{} {got}", ob.lo, ob.hi);
++    }
+     match definition_key(unit, id, None) {
+         Some(DefinitionKey::Closed(key)) if key == ob.key => Spelling::Holds,
+         Some(DefinitionKey::Closed(key)) => Spelling::Fails {
+diff --git a/crates/slip_refactor/src/lib.rs b/crates/slip_refactor/src/lib.rs
+index 8a02a3c6f4..446db6e70b 100644
+--- a/crates/slip_refactor/src/lib.rs
++++ b/crates/slip_refactor/src/lib.rs
+@@ -100,3 +100,15 @@ fn counters(edits: &Edits, refs: u64) -> Vec<Counter> {
+     out.sort_by(|a, b| a.name.cmp(&b.name));
+     out
+ }
++
++/// Throwaway.
++pub fn dbg793_line(text: &str) {
++    use std::io::Write;
++    if let Some(path) = std::env::var_os("DBG793_LOG")
++        && let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path)
++    {
++        let _ = writeln!(f, "{text}");
++    }
++}
++#[macro_export]
++macro_rules! dbg793 { ($($t:tt)*) => { $crate::dbg793_line(&format!($($t)*)) }; }
+diff --git a/crates/slip_refactor/src/relocate/requalify/claims.rs b/crates/slip_refactor/src/relocate/requalify/claims.rs
+index 3fbac8a577..929916a9ac 100644
+--- a/crates/slip_refactor/src/relocate/requalify/claims.rs
++++ b/crates/slip_refactor/src/relocate/requalify/claims.rs
+@@ -475,7 +475,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+             .collect();
+         return Err(format!("h_violation: broken basis (RQ-1): {}", names.join(", ")));
+     }
+-    let partial_paths = if builder.judge_sites.is_some() && !world.whole_namespace_renamed() {
++    let partial_paths = if builder.judge_sites.is_some()
++        && (std::env::var_os("DBG793_S1").is_some() || !world.whole_namespace_renamed())
++    {
+         spell::namespace_paths(rule)
+     } else {
+         None
+@@ -899,7 +901,40 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                                     head: false,
+                                     missing_session: std::cell::Cell::new(false),
+                                 };
+-                                offer = spell::judge_binding(&ask, keys).map(|expected| {
++                                let quiet = std::env::var_os("DBG801_V2").is_some()
++                                    && spell::dbg801_kept(unit, rule, row.terminal);
++                                let expected = if quiet {
++                                    None
++                                } else if std::env::var_os("DBG801_P").is_some() {
++                                    if std::env::var_os("DBG793_LOG").is_some()
++                                        && spell::keep_binding(&ask, keys).is_none()
++                                        && let Some(dropped) = spell::judge_binding(&ask, keys)
++                                    {
++                                        let texts: Vec<_> = target
++                                            .map(|target| {
++                                                spell::judge_spellings(
++                                                    &ask,
++                                                    keys,
++                                                    spell::Rung::Reroot,
++                                                    Some(target),
++                                                    Some(dropped),
++                                                )
++                                            })
++                                            .and_then(|all| Offer::from_edit(all, dropped))
++                                            .into_iter()
++                                            .map(|offer| format!("{offer:?}"))
++                                            .collect();
++                                        crate::dbg793!(
++                                            "DBG801 dropped target {} certified {} {texts:?}",
++                                            target.is_some(),
++                                            row.proposal == Proposal::Keep
++                                        );
++                                    }
++                                    spell::keep_binding(&ask, keys)
++                                } else {
++                                    spell::judge_binding(&ask, keys)
++                                };
++                                offer = expected.map(|expected| {
+                                     let alternatives = target.and_then(|target| {
+                                         let spellings = spell::judge_spellings(
+                                             &ask,
+diff --git a/crates/slip_refactor/src/relocate/requalify/judge.rs b/crates/slip_refactor/src/relocate/requalify/judge.rs
+index 615cd57e1a..ac7b95006e 100644
+--- a/crates/slip_refactor/src/relocate/requalify/judge.rs
++++ b/crates/slip_refactor/src/relocate/requalify/judge.rs
+@@ -55,6 +55,7 @@ pub struct NextRung {
+     pub text: Vec<u8>,
+ }
+ 
++#[derive(Debug)]
+ pub(super) struct Offer {
+     pub(super) start: JudgeRung,
+     pub(super) candidates: Vec<JudgeCandidate>,
+diff --git a/crates/slip_refactor/src/relocate/requalify/recheck.rs b/crates/slip_refactor/src/relocate/requalify/recheck.rs
+index 9b2f521fb7..4ff90951a6 100644
+--- a/crates/slip_refactor/src/relocate/requalify/recheck.rs
++++ b/crates/slip_refactor/src/relocate/requalify/recheck.rs
+@@ -28,6 +28,9 @@ pub enum Failure {
+     Unavailable,
+ }
+ 
++pub(super) fn dbg801_subject(error: DeclIdentityMoveError) -> Option<DeclId> {
++    subject(error)
++}
+ fn subject(error: DeclIdentityMoveError) -> Option<DeclId> {
+     use DeclIdentityMoveError::{
+         ConflictingSelection, DestinationAmbiguous, DestinationCollision, InvalidNamespacePath,
+@@ -67,6 +70,9 @@ pub fn recheck_definitions(
+         let mut moved = BTreeSet::new();
+         let mut retained = BTreeSet::new();
+         for decl in world::identity_declarations(ast).filter(|&d| ns.under_from(ast, d)) {
++            if world::dbg793_same(ast, rename, decl) {
++                continue;
++            }
+             let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
+             let holder = namespace_scope_unit(ast, &keys, entity);
+             if keys.unit_id(holder).is_ok_and(|k| movers.contains(&k)) {
+@@ -75,6 +81,9 @@ pub fn recheck_definitions(
+                 retained.insert(entity);
+             }
+         }
++        let kept_move = std::env::var_os("DBG801_V1").and_then(|_| {
++            world::dbg801_new(ast, unit.sm(), rename, moved.clone(), retained.clone())
++        });
+         let movement = DeclIdentityMove::new(
+             ast,
+             unit.sm(),
+@@ -83,6 +92,7 @@ pub fn recheck_definitions(
+             &retained.into_iter().collect::<Vec<_>>(),
+         )
+         .map_err(|error| {
++            crate::dbg793!("DBG793 recheck {error:?}");
+             subject(error)
+                 .and_then(|d| {
+                     // Kiln checks destinations on canonical selections. The
+@@ -92,7 +102,7 @@ pub fn recheck_definitions(
+                     keys.unit_id(holder).ok()
+                 })
+                 .map_or(Failure::Unavailable, Failure::Unit)
+-        })?;
++        });
+         let mut result = BTreeMap::new();
+         for (id, row) in ast.written_refs.iter() {
+             if row.role != RefRole::Expr {
+@@ -108,8 +118,14 @@ pub fn recheck_definitions(
+             }
+             let at = ((input.subject_path)(range.file), range.lo, range.hi);
+             if sites.contains(&at) {
+-                let key =
+-                    definition_set_key_after_move(&movement, id).ok_or(Failure::Unavailable)?;
++                let used = match &kept_move {
++                    Some(kept) if spell::dbg801_kept(unit, rule, id) => kept,
++                    _ => match &movement {
++                        Ok(movement) => movement,
++                        Err(why) => return Err(*why),
++                    },
++                };
++                let key = definition_set_key_after_move(used, id).ok_or(Failure::Unavailable)?;
+                 if result.insert(at, key).is_some() {
+                     return Err(Failure::Unavailable);
+                 }
+diff --git a/crates/slip_refactor/src/relocate/requalify/spell.rs b/crates/slip_refactor/src/relocate/requalify/spell.rs
+index a56b81f3f2..d6d47562d7 100644
+--- a/crates/slip_refactor/src/relocate/requalify/spell.rs
++++ b/crates/slip_refactor/src/relocate/requalify/spell.rs
+@@ -45,7 +45,10 @@ use slip_kiln::kiln::ast::written_refs::{
+     WrittenRefId,
+ };
+ use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
+-use slip_kiln::kiln::definition_lookup::{DeclIdentityMove, NamespaceRename};
++use slip_kiln::kiln::definition_lookup::{
++    DeclIdentityMove, DefinitionCandidates, NamespaceRename, definition_candidates,
++};
++use crate::relocate::NsCache;
+ use slip_kiln::kiln::pp::Place;
+ use slip_kiln::kiln::requal::{
+     LandingReason, MemberDeclaratorForm, RequalReason, RequalSession, SplitSegmentRefusal,
+@@ -504,6 +507,49 @@ pub(super) fn judge_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expect
+     exact_binding(ask, keys)
+ }
+ 
++/// [`judge_binding`] for a name that keeps its text.
++///
++/// The verifier needs the expected binding of a site from every reader of a
++/// changed file, or from none. A call of a set that already stands in the
++/// destination has a key only in a reader that has a selective move
++/// ([`Ask::partial_move`]). A reader with nothing to move has none, and neither
++/// has one whose own move collides. So no reader states that key, as none does
++/// when the whole namespace is renamed. The comparison of the two images still
++/// covers the call.
++pub(super) fn keep_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
++    judge_binding(ask, keys).filter(|expected| {
++        expected.requirement != Requirement::DefinitionCandidates
++            || ask.world.whole_namespace_renamed()
++            || !stands_in_destination(ask)
++    })
++}
++
++/// Whether the call's closed set is outside `--from` and has no key when the
++/// whole namespace is renamed. Both answers are properties of the set Kiln
++/// recorded, so all readers with this set agree. A set outside both roots has
++/// the same key under every selection, and keeps it.
++fn stands_in_destination(ask: &Ask<'_>) -> bool {
++    let ast = ask.unit.ast();
++    let Ok(DefinitionCandidates::Closed(set)) =
++        definition_candidates(ast, ask.unit.sm(), ask.terminal, None)
++    else {
++        return false;
++    };
++    let mut namespaces = NsCache::new(ask.rule);
++    if set
++        .iter()
++        .any(|c| namespaces.under_from(ast, c.decl) || namespaces.under_from(ast, c.found))
++    {
++        if std::env::var_os("DBG801_M2").is_none() {
++            return false;
++        }
++    }
++    namespace_paths(ask.rule).is_some_and(|(from, to)| {
++        let rename = NamespaceRename { from: &from, to: &to };
++        definition_set_key(ask.unit, ask.terminal, rename).is_none()
++    })
++}
++
+ fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
+     let row = ask.unit.ast().written_refs.get(ask.anchor);
+     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
+@@ -642,9 +688,20 @@ pub(super) fn judge_unnamed_reroot(
+     keys: &mut Keys<'_>,
+ ) -> Option<(ExpectedBinding, Replacement, Option<Replacement>)> {
+     let row = ask.unit.ast().written_refs.get(ask.anchor);
++    crate::dbg793!("DBG793 site={:?} prov={} found={}", ask.site, provisional_site(ask), row.found.or(row.entity).is_some());
+     if !provisional_site(ask) || row.found.or(row.entity).is_some() {
+         return None;
+     }
++    {
++        let whole = ask.world.whole_namespace_renamed();
++        let (from, to) = namespace_paths(ask.rule)?;
++        crate::dbg793!("DBG793  whole={whole} partial={} binding={:?} cand={:?}", ask.partial_move.is_some(), dependent_binding(ask).is_some(),
++            if whole { format!("{:?}", slip_kiln::kiln::definition_lookup::definition_candidates(ask.unit.ast(), ask.unit.sm(), ask.terminal, Some(NamespaceRename { from: &from, to: &to })).map(|_| "ok")) }
++            else { format!("{:?}", ask.partial_move.map(|m| slip_kiln::kiln::definition_lookup::definition_candidates_after_move(m, ask.terminal).map(|_| "ok"))) });
++        crate::dbg793!("DBG793  anchor={:?} owner={:?}", anchor_piece(ask, keys, true).map(|p| p.piece),
++            ask.requal.or_else(|| ask.retained.and_then(Result::ok)).map(|s| s.projected_ref_owner(ask.anchor)));
++        crate::dbg793!("DBG793  renamed={}", renamed_qualifier(ask, keys, writable).is_some());
++    }
+     let expected = dependent_binding(ask)?;
+     // For the call of a closed definition-time set, which `dependent_binding`
+     // needs, Kiln names the owner (`closed_qualified_call`) and never answers
+@@ -687,6 +744,18 @@ pub(super) fn namespace_paths(rule: &MigrateRule) -> Option<(Vec<&str>, Vec<&str
+     Some((parts(&rule.from)?, parts(&rule.to)?))
+ }
+ 
++/// Throwaway: every member of the closed set, and what found it, is outside `--from`.
++pub(super) fn dbg801_kept(unit: &Unit<'_>, rule: &MigrateRule, id: WrittenRefId) -> bool {
++    let mut ns = super::NsCache::new(rule);
++    let ast = unit.ast();
++    match definition_candidates(ast, unit.sm(), id, None) {
++        Ok(DefinitionCandidates::Closed(set)) => {
++            set.iter().all(|c| !ns.under_from(ast, c.decl) && !ns.under_from(ast, c.found))
++        }
++        _ => false,
++    }
++}
++
+ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
+     if ask.terminal != ask.anchor {
+         return None;
+@@ -696,9 +765,19 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
+     if range.tier != Tier::File || (range.file, range.lo, range.hi) != ask.site {
+         return None;
+     }
+-    let key = if ask.world.whole_namespace_renamed() {
++    let key = if std::env::var_os("DBG801_V1").is_some()
++        && dbg801_kept(ask.unit, ask.rule, ask.terminal)
++    {
++        let (from, to) = namespace_paths(ask.rule)?;
++        let movement = ask.world.dbg801_move(NamespaceRename { from: &from, to: &to })?;
++        definition_set_key_after_move(&movement, ask.terminal)?
++    } else if ask.world.whole_namespace_renamed() {
+         let (from, to) = namespace_paths(ask.rule)?;
+-        definition_set_key(ask.unit, ask.terminal, NamespaceRename { from: &from, to: &to })?
++        definition_set_key(ask.unit, ask.terminal, NamespaceRename { from: &from, to: &to })
++            .or_else(|| {
++                std::env::var_os("DBG793_S1")?;
++                definition_set_key_after_move(ask.partial_move?, ask.terminal)
++            })?
+     } else {
+         definition_set_key_after_move(ask.partial_move?, ask.terminal)?
+     };
+diff --git a/crates/slip_refactor/src/relocate/requalify/world.rs b/crates/slip_refactor/src/relocate/requalify/world.rs
+index 6e92b9e8e6..36bffaeb2b 100644
+--- a/crates/slip_refactor/src/relocate/requalify/world.rs
++++ b/crates/slip_refactor/src/relocate/requalify/world.rs
+@@ -383,8 +383,12 @@ impl<'u> World<'u> {
+                 continue;
+             }
+             let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
++            if dbg793_same(ast, rename, decl) {
++                continue;
++            }
+             let side = self.compute_side(decl);
+             if side == Side::Out || placements.insert(entity, side).is_some_and(|old| old != side) {
++                crate::dbg793!("DBG793 identity_move side {side:?} {:?}", ast.decls.get(decl).kind());
+                 return None;
+             }
+         }
+@@ -402,7 +406,46 @@ impl<'u> World<'u> {
+         }
+         moved.sort_unstable();
+         retained.sort_unstable();
+-        DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained).ok()
++        let made = DeclIdentityMove::new(ast, self.sm, rename, &moved, &retained);
++        if let Err(e) = &made {
++            crate::dbg793!("DBG793 identity_move {e:?} moved={:?}", moved.iter().map(|&d| (d, ast.decls.get(d).kind(), ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s).to_owned()))).collect::<Vec<_>>());
++        }
++        made.ok()
++    }
++
++    /// Throwaway: the movement without the declarations that have no single
++    /// place, or whose place Kiln refuses.
++    pub(super) fn dbg801_move<'a>(&self, rename: NamespaceRename<'a>) -> Option<DeclIdentityMove<'a>>
++    where
++        'u: 'a,
++    {
++        let ast = self.ast;
++        let mut placements: HashMap<DeclId, Option<Side>> = HashMap::new();
++        for decl in identity_declarations(ast) {
++            if self.root_of(decl).is_none() {
++                continue;
++            }
++            let entity = ast.entity_key(ast.described_template(decl).unwrap_or(decl));
++            let side = self.compute_side(decl);
++            placements
++                .entry(entity)
++                .and_modify(|old| {
++                    if *old != Some(side) {
++                        *old = None;
++                    }
++                })
++                .or_insert(Some(side));
++        }
++        let mut moved = std::collections::BTreeSet::new();
++        let mut retained = std::collections::BTreeSet::new();
++        for (entity, side) in placements {
++            if side == Some(Side::M) {
++                moved.insert(entity);
++            } else if ast.partial_spec_info(entity).is_some() || ast.spec_info(entity).is_some() {
++                retained.insert(entity);
++            }
++        }
++        dbg801_new(ast, self.sm, rename, moved, retained)
+     }
+ 
+     /// Non-specialization entities under `--from` that move unambiguously in
+@@ -947,3 +990,53 @@ mod tests {
+         ran.unwrap();
+     }
+ }
++
++/// Throwaway: a using-declaration that lands beside the entity it names.
++pub(super) fn dbg793_same(ast: &Ast, rename: NamespaceRename<'_>, decl: DeclId) -> bool {
++    let path = |d: DeclId| {
++        let mut path = Vec::new();
++        let mut at = Some(ast.enclosing_namespace_by_ctx(d));
++        while let Some(d) = at.filter(|&d| d != ast.tu) {
++            path.extend(ast.decls.get(d).name().as_ident().map(|s| ast.symbols().as_str(s)));
++            at = ast.semantic_parent(d);
++        }
++        path.reverse();
++        path
++    };
++    if std::env::var_os("DBG793_S2").is_none() || ast.decls.get(decl).kind() != DeclKind::Using {
++        return false;
++    }
++    let own = path(decl);
++    let Some(tail) = own.strip_prefix(rename.from) else { return false };
++    let landing: Vec<&str> = rename.to.iter().chain(tail).copied().collect();
++    let same = ast.using_named(decl).all(|n| path(n.target) == landing);
++    crate::dbg793!("DBG793 S2 using {:?} same={same}", ast.decls.get(decl).name().as_ident().map(|s| ast.symbols().as_str(s)));
++    same
++}
++
++/// Throwaway.
++pub(super) fn dbg801_new<'a>(
++    ast: &'a Ast,
++    sm: &'a SourceManager,
++    rename: NamespaceRename<'a>,
++    mut moved: std::collections::BTreeSet<DeclId>,
++    mut retained: std::collections::BTreeSet<DeclId>,
++) -> Option<DeclIdentityMove<'a>> {
++    loop {
++        let m: Vec<_> = moved.iter().copied().collect();
++        let r: Vec<_> = retained.iter().copied().collect();
++        match DeclIdentityMove::new(ast, sm, rename, &m, &r) {
++            Ok(made) => return Some(made),
++            Err(error) => {
++                crate::dbg793!("DBG801 left out {error:?}");
++                let d = super::recheck::dbg801_subject(error)?;
++                let d = [d, ast.entity_key(ast.described_template(d).unwrap_or(d))]
++                    .into_iter()
++                    .find(|d| moved.remove(d) || retained.remove(d))?;
++                if ast.partial_spec_info(d).is_some() || ast.spec_info(d).is_some() {
++                    retained.insert(d);
++                }
++            }
++        }
++    }
++}
+diff --git a/crates/slip_verify/src/run/migration.rs b/crates/slip_verify/src/run/migration.rs
+index 7300415030..08785a92c0 100644
+--- a/crates/slip_verify/src/run/migration.rs
++++ b/crates/slip_verify/src/run/migration.rs
+@@ -1073,6 +1073,15 @@ impl<'a> CheckedSites<'a> {
+                     answer = SiteAnswer::Refuted;
+                 } else if row.saw_spelling(slots) {
+                     additional.push(id);
++                    if std::env::var_os("DBG798").is_some() {
++                        let r = row.spellings.as_ref();
++                        eprintln!(
++                            "DBG798 {}..{} reader {id:?} at_base {} edited {} held {:?} failed {:?} stated {:?}",
++                            physical.lo, physical.hi, row.at_base(overlay), !row.no_edit,
++                            r.map(|s| s.held.len()), r.map(|s| s.failed.len()),
++                            readers.keys().collect::<Vec<_>>(),
++                        );
++                    }
+                     if answer == SiteAnswer::Confirmed {
+                         answer = SiteAnswer::Unobserved;
+                     }
+diff --git a/kiln b/kiln
+--- a/kiln
++++ b/kiln
+@@ -1 +1 @@
+-Subproject commit 3c6aabacdcc87e245ea64f7d5f2499670f90f05a
++Subproject commit 3c6aabacdcc87e245ea64f7d5f2499670f90f05a-dirty

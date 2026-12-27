@@ -1,0 +1,63 @@
+diff --git a/crates/slip_cli/src/migrate_run/publication.rs b/crates/slip_cli/src/migrate_run/publication.rs
+index 796fc5f3b0..bf7d2d51c8 100644
+--- a/crates/slip_cli/src/migrate_run/publication.rs
++++ b/crates/slip_cli/src/migrate_run/publication.rs
+@@ -246,6 +246,7 @@ pub(super) fn verdict_of(
+     no_pre_image: BTreeSet<Digest>,
+ ) -> Verdict {
+     let mut definite = report.migration_definite_rejections();
++    zz606(report, checked, round, &mut definite);
+     definite.rejected.retain(|observer| !no_pre_image.contains(observer));
+     definite.nomination_only.retain(|observer| !no_pre_image.contains(observer));
+     let mut points = report.migration_error_points();
+@@ -287,6 +288,50 @@ pub(super) fn verdict_of(
+     }
+ }
+ 
++// THROWAWAY MEASUREMENT, never pushed: reads the engine's set unless SLIP_606=off.
++fn zz606(
++    report: &Report,
++    checked: &MigrationReport,
++    round: u64,
++    definite: &mut slip_verify::run::migration::DefiniteRejections,
++) {
++    let proved: BTreeSet<_> =
++        report.accepting_observers().into_iter().chain(report.verified_by_outcome()).collect();
++    let unproved: BTreeSet<_> = checked
++        .observers
++        .iter()
++        .filter(|o| o.tier != MigrationTier::Unchanged)
++        .map(|o| o.observer)
++        .filter(|id| !proved.contains(id))
++        .collect();
++    let was: BTreeSet<_> = definite.rejected.iter().copied().collect();
++    let nom: BTreeSet<_> = definite.nomination_only.iter().copied().collect();
++    {
++        let dir = std::env::var_os("SLIP_606_LOG").unwrap_or_else(|| {
++            format!("$BUILD/606-scratch/slicelog/{}", std::process::id()).into()
++        });
++        let ids = |s: &mut dyn Iterator<Item = &Digest>| -> String {
++            s.map(|d| format!("\"{d}\"")).collect::<Vec<_>>().join(",")
++        };
++        let text = format!(
++            "{{\"new\":[{}],\"definite\":[{}],\"nomination\":[{}],\"unproved\":[{}],\"acceptance\":{},\"report\":{}}}\n",
++            ids(&mut unproved.iter().filter(|d| !was.contains(*d))),
++            ids(&mut was.iter()),
++            ids(&mut nom.iter()),
++            ids(&mut unproved.iter()),
++            slip_model::json::write_compact(&report.acceptance().to_json()).unwrap(),
++            slip_model::json::write_compact(&report.to_json()).unwrap(),
++        );
++        let dir = std::path::Path::new(&dir);
++        std::fs::create_dir_all(dir).unwrap();
++        std::fs::write(dir.join(format!("round-{round}.json")), text).unwrap();
++    }
++    if std::env::var_os("SLIP_606").is_none_or(|v| v == "set") {
++        definite.rejected.extend(unproved.iter().copied());
++        definite.nomination_only.retain(|d| !unproved.contains(d));
++    }
++}
++
+ pub(super) type Trials = BTreeMap<Digest, BTreeSet<Digest>>;
+ 
+ /// What one gate does about its rejected readers.

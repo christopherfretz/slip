@@ -1,0 +1,71 @@
+diff --git a/crates/slip_cli/tests/migrate_run/known_base_in_a_macro.rs b/crates/slip_cli/tests/migrate_run/known_base_in_a_macro.rs
+--- a/crates/slip_cli/tests/migrate_run/known_base_in_a_macro.rs
++++ b/crates/slip_cli/tests/migrate_run/known_base_in_a_macro.rs
+@@ -72,8 +72,7 @@
+ /// The patch of one run, its stop reason and the verdict on what it publishes. Each
+ /// compiler gives the image the value `value` of the program before. An image that is not
+ /// verified has one fault: it serves `legacy::B` to a name that has no route, which
+-/// `slip verify` counts as stale. The verdict on a rejected image is `kept` if the compiler
+-/// misses `legacy` in it.
++/// `slip verify` counts as stale.
+ fn run(
+     tag: &str,
+     files: &Files,
+@@ -110,9 +109,6 @@
+         },
+     );
+     let stop = get_str(&summary, "stop_reason").unwrap().to_owned();
+-    if stop == "rejected" && rejections(&summary).iter().any(|said| said.contains("'legacy'")) {
+-        return (stop, Some("kept"), patch);
+-    }
+     if patch.is_empty() {
+         return (stop, None, patch);
+     }
+@@ -123,16 +119,6 @@
+     }
+     assert!(stale.iter().all(|name| *name == "legacy::B"), "{tag}: {report:?}");
+     (stop, Some("stale"), patch)
+-}
+-
+-/// What the compiler said to the image for which the engine published nothing.
+-fn rejections(summary: &Value) -> Vec<&str> {
+-    let control = wp463_ladders::report(summary).get("judged_control").unwrap();
+-    wp463_ladders::rows(control.get("unpublished").unwrap(), "readers")
+-        .iter()
+-        .flat_map(|reader| wp463_ladders::rows(reader, "rows"))
+-        .filter_map(|row| get_str(get_field(row, "evidence").unwrap(), "message"))
+-        .collect()
+ }
+ 
+ const ENGINE_MODE: (&str, &[&str]) = ("engine", ENGINE);
+@@ -148,12 +134,13 @@
+     ladders_keep(tag, files, value, Some("stale"));
+ }
+ 
+-/// The engine rejects the image and publishes nothing: no spelling is right for every
+-/// reading, or the text cannot be edited. The ladders keep the name.
++/// The engine publishes nothing: no spelling is right for every reading, or the text
++/// cannot be edited, and in these programs all that moves hangs on the name. The ladders
++/// keep it.
+ fn stays(tag: &str, files: &Files, value: i32, ladders: Option<&str>) {
+     for standard in ["c++17", "c++23"] {
+         let (stop, _, patch) = run(tag, files, standard, ENGINE_MODE, value);
+-        assert_eq!((&stop[..], &patch[..]), ("rejected", ""), "{tag}");
++        assert_eq!((&stop[..], &patch[..]), ("base_verified", ""), "{tag}");
+     }
+     ladders_keep(tag, files, value, ladders);
+ }
+@@ -183,12 +170,7 @@
+     let elsewhere = "namespace X {\nnamespace legacy { struct B { int m() { return 50; } }; }\n\
+                      template <class T> struct D : A<T>, legacy::B { int g() { return CALL; } };\n\
+                      }\nusing X::D;\n";
+-    let files = two(elsewhere);
+-    stays("body-other-namespace", &files, 54, Some("stale"));
+-    // The image that the engine rejected kept the old name. It did not write the spelling
+-    // of one class over that of the other, which the judge would reject as well.
+-    let (_, verdict, _) = run("body-one-spelling", &files, "c++20", ENGINE_MODE, 54);
+-    assert_eq!(verdict, Some("kept"));
++    stays("body-other-namespace", &two(elsewhere), 54, Some("stale"));
+ }
+ 
+ /// Two classes read one argument, which has one text too.

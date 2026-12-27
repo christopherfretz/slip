@@ -1,0 +1,4 @@
+far-none refusal_free moved 1 []
+far-class base_verified moved 0 ["diagnostic: reference to 'info' is ambiguous"]
+far-static base_verified moved 0 ["diagnostic: reference to 'info' is ambiguous"]
+far-sub base_verified moved 0 ["diagnostic: reference to 'info' is ambiguous"]

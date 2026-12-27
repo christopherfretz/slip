@@ -1,0 +1,87 @@
+diff --git a/crates/slip_digest/src/own_spelling.rs b/crates/slip_digest/src/own_spelling.rs
+index 655ed988a9..a5b78e053e 100644
+--- a/crates/slip_digest/src/own_spelling.rs
++++ b/crates/slip_digest/src/own_spelling.rs
+@@ -1484,6 +1484,14 @@ pub(crate) fn using_qualifier(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
+ /// can hold an instantiation-dependent operand only there, so the unit is
+ /// indeterminate rather than equal.
+ pub(crate) fn using_enum(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
++    if crate::subst::zz619('u') {
++        if w.unit_level()
++            && let Some(q) = w.ast.decl_qualifier(d)
++        {
++            nns(w, s, q);
++        }
++        return;
++    }
+     if templated_at(w, Some(d)) {
+         lost_form(w, s, USING_ENUM);
+     }
+diff --git a/crates/slip_digest/src/subst.rs b/crates/slip_digest/src/subst.rs
+index b18a8d1a2b..28dd360850 100644
+--- a/crates/slip_digest/src/subst.rs
++++ b/crates/slip_digest/src/subst.rs
+@@ -50,7 +50,7 @@ use std::collections::HashSet;
+ use slip_kiln::kiln::ast::decl::DeclKind;
+ use slip_kiln::kiln::ast::types::{ArgView, TemplateArg};
+ use slip_kiln::kiln::ast::written_refs::{
+-    REF_REVERSED, REF_REWRITTEN, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
++    REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
+     SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
+ };
+ use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId, QualType};
+@@ -75,6 +75,12 @@ const FORM_B: u64 = 5;
+ /// Counter slots for the known kinds and slot 0 for an unknown kind.
+ const KIND_SLOTS: usize = SubstKind::ALL.len() + 1;
+ 
++/// THROWAWAY MEASUREMENT: whether `SLIP_619` names switch `c`.
++pub(crate) fn zz619(c: char) -> bool {
++    static ON: std::sync::OnceLock<String> = std::sync::OnceLock::new();
++    ON.get_or_init(|| std::env::var("SLIP_619").unwrap_or_default()).contains(c)
++}
++
+ /// An image without the table or its keys (WP-153 §6.2).
+ pub(crate) const OFF: Cause = Cause::Unaccounted("substitution/off");
+ /// A precompiled prefix made without keys (§6.1).
+@@ -719,6 +725,7 @@ struct Account {
+     /// A key it delegates to, transitively, has a positive account or
+     /// diverged, or a delegation is neither linked nor trivial.
+     delegated_positive: bool,
++    satisfaction: bool,
+ }
+ 
+ impl Account {
+@@ -728,6 +735,7 @@ impl Account {
+             own: ast.written_refs.subst_key(id).unaccounted(),
+             delegated_none,
+             delegated_positive,
++            satisfaction: ast.written_refs.subst_key(id).kind == SubstKind::Satisfaction,
+         }
+     }
+ 
+@@ -741,7 +749,7 @@ impl Account {
+     /// one, [`UNACCOUNTED`] for a positive one.
+     fn write(&self, s: &mut Stream) {
+         if self.own.is_none() || self.delegated_none {
+-            s.indeterminate(NO_ACCOUNT);
++            s.indeterminate(if self.satisfaction && zz619('n') { UNACCOUNTED } else { NO_ACCOUNT });
+         }
+         if self.own.is_some_and(|n| n > 0) || self.delegated_positive {
+             s.indeterminate(UNACCOUNTED);
+@@ -913,6 +921,7 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
+     let ast = w.ast;
+     let rows = ast.written_refs.subst_rows(id);
+     let failed_entry = ast.written_refs.subst_fail(id).and_then(|failure| failure.entry);
++    let satisfaction = ast.written_refs.subst_key(id).kind == SubstKind::Satisfaction;
+     let namespace = |d: DeclId| {
+         matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+     };
+@@ -949,6 +958,8 @@ fn write_rows(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Row
+             // Kiln records the unresolved row at this failure point.
+             // The failed-attempt payload records the lookup that failed.
+             s.uv(4);
++        } else if zz619('r') && row.flags & REF_UNRESOLVED != 0 && satisfaction {
++            s.uv(4);
+         } else {
+             s.uv(4).indeterminate(ROW_UNRESOLVED);
+         }

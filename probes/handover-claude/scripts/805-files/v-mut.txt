@@ -1,0 +1,13 @@
+ctl              input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+own              input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+own-empty        input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+own-after        input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+own-in-m         input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+own-def          input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+dep-two          input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+only-own         input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+none             input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+own-nousing      input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  using namespace ::old::info; ; +  return ::neu::info::first + table[0]; 
+own-oldinfo      input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  return ::neu::info::first + table[0]; 
+ctl-oldinfo      input ok refusal_free moved 1 | +using namespace old; namespace neu { } using namespace ::neu; ; +  return ::neu::info::first + table[0]; 
+own-reopen-info  input ok refusal_free moved 2 | +  return first + ::old::info::table[0]; 

@@ -1,0 +1,1048 @@
+diff --git a/crates/slip_cli/tests/migrate_run.rs b/crates/slip_cli/tests/migrate_run.rs
+index aeae769dfe..41a96c220f 100644
+--- a/crates/slip_cli/tests/migrate_run.rs
++++ b/crates/slip_cli/tests/migrate_run.rs
+@@ -3557,3 +3557,6 @@ fn wp496_patch_failure_preserves_the_last_round() {
+     assert_eq!(get_str(&last, "stop_reason"), Some("refusal_free"));
+     assert_eq!(get_u64(&last, "movers"), Some(1));
+ }
++
++#[path = "migrate_run/unresolved_facts.rs"]
++mod unresolved_facts;
+diff --git a/crates/slip_cli/tests/migrate_run/unresolved_facts.rs b/crates/slip_cli/tests/migrate_run/unresolved_facts.rs
+new file mode 100644
+index 0000000000..c23c5174de
+--- /dev/null
++++ b/crates/slip_cli/tests/migrate_run/unresolved_facts.rs
+@@ -0,0 +1,159 @@
++//! What could not be resolved is a fact of the unit, at the publication
++//! gate (`docs/wp/WP-616.md`, `spec/digest.md` §10): a program whose move
++//! changes the function that holds such a fact is not published, and the
++//! same program is published where the move changes names only. The proof is
++//! the exit value: every program is compiled and run before the move and,
++//! where its file changed, after.
++//!
++//! All programs are the readers of one migration, each in a namespace of its
++//! own.
++use super::*;
++
++/// `@` is 7 before the move. After it, `f(E{}, 0)` finds the second `f`.
++const PROGRAMS: [(&str, &str); 6] = [
++    ("unused", "int g() { struct L { M m; ~L() = default; }; return @; }"),
++    ("pointer", "int g() { struct L { M m; ~L() = default; }; L *p = nullptr; return p ? 1 : @; }"),
++    (
++        "trait",
++        "int g() { struct L { Z<E> z; ~L() = default; }; \
++         return __is_nothrow_destructible(L) ? 7 : 50; }",
++    ),
++    (
++        "nodiscard",
++        "template <class T> [[nodiscard]] int h(T) { return 0; }\n\
++         template <> int h<int>(int) { return @; }\nint g() { return h(1); }",
++    ),
++    (
++        "member",
++        "struct K { template <class T> [[nodiscard]] static int h(T) { return 0; } };\n\
++         template <> int K::h<int>(int) { return @; }\nint g() { return K::h(1); }",
++    ),
++    (
++        "parameter",
++        "template <class T> int h(T *p __attribute__((nonnull))) { return p ? 0 : 1; }\n\
++         template <> int h<int>(int *p) { return p ? @ : 0; }\n\
++         int g() { int x = 0; return h(&x); }",
++    ),
++];
++
++/// Published with another value, in both modes: the function that changes is an
++/// instantiation. Its row is a `derived_changed`, which the gate does not
++/// reject. WP-609 makes it reject, and moves these into [`PROGRAMS`].
++const KNOWN_WRONG: [(&str, &str); 3] = [
++    (
++        "template",
++        "template <class T> int h(T) { struct L { M m; ~L() = default; }; return @T; }\n\
++         int g() { return h(E{}); }",
++    ),
++    (
++        "template_member",
++        "template <class T> struct K { static int go() { struct L { Z<T> z; ~L() = default; }; \
++         return @T; } };\nint g() { return K<E>::go(); }",
++    ),
++    (
++        "template_trait",
++        "template <class T> int h(T) { struct L { Z<T> z; ~L() = default; }; \
++         return __is_nothrow_destructible(L) ? 7 : 50; }\nint g() { return h(E{}); }",
++    ),
++];
++
++/// The file `name`: `second` is what `legacy` declares, `f` or another name.
++fn text(name: &str, program: &str, second: &str) -> String {
++    let value = "(sizeof(f(E{}, 0)) == 1 ? 7 : 50)";
++    format!(
++        "namespace acme {{ namespace {name} {{\n\
++         struct E {{}}; template <class T> char f(const T &, ...);\n}} }}\n\
++         namespace legacy {{ namespace {name} {{\n\
++         int {second}(const acme::{name}::E &, int);\ninline int used() {{ return 0; }}\n}} }}\n\
++         using acme::{name}::E;\n\
++         template <class T> struct Z {{ ~Z() noexcept(sizeof(f(T{{}}, 0)) == 1) {{}} }};\n\
++         struct M {{ ~M() {{}} }};\n{}\nint main() {{ return g() + legacy::{name}::used(); }}\n",
++        program.replace("@T", &value.replace("E{}", "T{}")).replace('@', value)
++    )
++}
++
++fn exit(root: &Path, file: &str, standard: &str, image: Option<&Path>) -> Option<i32> {
++    let program = root.join("program");
++    let mut clang = oracle::oracle().link();
++    clang.arg(format!("-std={standard}")).arg("-w");
++    if let Some(vfs) = image {
++        clang.arg("-ivfsoverlay").arg(vfs);
++    }
++    let output = clang.arg(root.join("src").join(file)).arg("-o").arg(&program).output().unwrap();
++    assert!(output.status.success(), "{file}: {output:?}");
++    proc::program(&program).status().unwrap().code()
++}
++
++fn check(standard: &str) {
++    let root = test_root(&format!("wp616-{}", &standard[3..]));
++    let src = root.join("src");
++    fs::create_dir(&src).unwrap();
++    let mut files = Vec::new();
++    for (name, program) in PROGRAMS.into_iter().chain(KNOWN_WRONG) {
++        for (kind, second) in [("wrong", "f"), ("right", "k")] {
++            let name = format!("{name}_{kind}");
++            let file = format!("{name}.cpp");
++            fs::write(src.join(&file), text(&name, program, second)).unwrap();
++            assert_eq!(exit(&root, &file, standard, None), Some(7), "{file}");
++            files.push(file);
++        }
++    }
++    let units: Vec<&str> = files.iter().map(String::as_str).collect();
++    let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
++    for (mode, flags) in
++        [("ordinary", &[][..]), ("ladders", &["--site-ladders", "--judge-rounds", "20"][..])]
++    {
++        let at = |name: &str| root.join(format!("{mode}-{name}"));
++        let mut args = os(&["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "4"]);
++        args.extend(os(flags));
++        for (flag, path) in [
++            ("--db", db.clone()),
++            ("--owned", src.clone()),
++            ("--store", at("store")),
++            ("--patch", at("patch")),
++            ("--vfs", at("vfs.json")),
++            ("--declared", at("declared")),
++            ("--summary", at("summary.json")),
++            ("--relative-to", src.clone()),
++        ] {
++            args.extend([flag.into(), path.into()]);
++        }
++        let (code, out, err) = run_slip_env(&args, Some("1"));
++        assert_eq!(code, 0, "{standard} {mode}: {out}\n{err}");
++        let patch = fs::read_to_string(at("patch")).unwrap();
++        for file in &files {
++            let moved = patch.lines().any(|l| l == format!("+++ {file}"));
++            if file.ends_with("_right.cpp") {
++                assert!(moved, "{standard} {mode}: {file} is not published");
++                assert!(patch.contains(&format!(
++                    "+int main() {{ return g() + acme::{}",
++                    &file[..file.len() - 4]
++                )));
++            }
++            let known = KNOWN_WRONG.iter().any(|(name, _)| *file == format!("{name}_wrong.cpp"));
++            assert!(moved || !known, "{standard} {mode}: {file} is not published: a cure");
++            // A file with a wrong move may keep part of it only when it still
++            // does what it did.
++            if moved {
++                let after = exit(&root, file, standard, Some(&at("vfs.json")));
++                let expected = if known { 50 } else { 7 };
++                assert_eq!(after, Some(expected), "{standard} {mode}: {file}");
++            }
++        }
++    }
++}
++
++#[test]
++fn unresolved_facts_are_judged_at_cxx17() {
++    check("c++17");
++}
++
++#[test]
++fn unresolved_facts_are_judged_at_cxx20() {
++    check("c++20");
++}
++
++#[test]
++fn unresolved_facts_are_judged_at_cxx23() {
++    check("c++23");
++}
+diff --git a/crates/slip_cli/tests/verify.rs b/crates/slip_cli/tests/verify.rs
+index 6f05f6a35d..15c06bef81 100644
+--- a/crates/slip_cli/tests/verify.rs
++++ b/crates/slip_cli/tests/verify.rs
+@@ -60,6 +60,8 @@ mod wp325_destructor;
+ #[path = "verify/wp398_adl_bringer.rs"]
+ mod wp398_adl_bringer;
+ 
++#[path = "verify/unresolved_facts.rs"]
++mod unresolved_facts;
+ #[path = "verify/wp287_traced.rs"]
+ mod wp287_traced;
+ #[path = "verify/wp475_content.rs"]
+diff --git a/crates/slip_cli/tests/verify/unresolved_facts.rs b/crates/slip_cli/tests/verify/unresolved_facts.rs
+new file mode 100644
+index 0000000000..c23849c219
+--- /dev/null
++++ b/crates/slip_cli/tests/verify/unresolved_facts.rs
+@@ -0,0 +1,236 @@
++//! What could not be resolved is a fact of the unit (`docs/wp/WP-616.md`,
++//! `spec/digest.md` §10, `spec/digest-kinds.md` §§10.1 and 11.2): a unit
++//! that holds an exception specification no use needed, or an attribute an
++//! explicit specialisation has from its primary template, is compared. Each
++//! program is moved twice: as `right`, where the move changes names only, and
++//! as `wrong`, where one call finds another function after it.
++
++use super::{assert_verdict, groups, wp261_run};
++
++const STDS: [&str; 3] = ["-std=c++17", "-std=c++20", "-std=c++23"];
++
++/// Before the move `f(E{}, 0)` finds the template only. After it, it finds
++/// the function too.
++const HEAD: &str = "namespace acme { struct E {}; template <class T> char f(const T &, ...); }\n\
++    namespace legacy { int f(const acme::E &, int); }\nusing acme::E;\n\
++    template <class T> struct Z { ~Z() noexcept(sizeof(f(T{}, 0)) == 1) {} };\n\
++    struct M { ~M() {} };\n";
++/// `acme` holds these in both images.
++const RULE: &str = "relocate legacy => :: acme\nexisting acme::E\n\
++    existing template <class> char acme::f(const type-parameter-0-0 &, ...)";
++/// 7 before the move and 50 after it.
++const VALUE: &str = "(sizeof(f(E{}, 0)) == 1 ? 7 : 50)";
++const IN_TEMPLATE: &str = "(sizeof(f(T{}, 0)) == 1 ? 7 : 50)";
++
++/// The groups of the moved program, the same at every standard.
++fn findings(name: &str, pre: &str) -> Vec<(String, String)> {
++    let post = pre.replace("namespace legacy", "namespace acme");
++    let mut all = STDS.map(|std| {
++        let at = format!("wp616-{name}-{}", &std[8..]);
++        let (out, report) = wp261_run(&at, &[("m.cpp", pre, &post)], &[("m.cpp", std)], RULE, None);
++        let found = groups(&report);
++        assert_verdict(&out, &report, if found.is_empty() { "verified" } else { "not_verified" });
++        found
++    });
++    all[0].sort();
++    for i in 1..all.len() {
++        all[i].sort();
++        assert_eq!(all[0], all[i], "{name}: {} and {}", STDS[0], STDS[i]);
++    }
++    std::mem::take(&mut all[0])
++}
++
++/// Moves `program`, where `@` is the value and `%` the value in a template.
++/// The wrong image has exactly the rows `expected`, each definite. The right
++/// twin has the same text and declares another name in `legacy`.
++fn check(name: &str, program: &str, expected: &[(&str, &str)]) {
++    let wrong = format!("{HEAD}{}\n", program.replace('@', VALUE).replace('%', IN_TEMPLATE));
++    let right = wrong.replace("int f(const acme::E &, int);", "int k(const acme::E &, int);");
++    let found = findings(&format!("{name}-right"), &right);
++    assert!(found.is_empty(), "{name}: {found:?}");
++    let found = findings(name, &wrong);
++    let found: Vec<_> = found.iter().map(|(k, n)| (k.as_str(), n.as_str())).collect();
++    assert_eq!(found, expected, "{name}");
++}
++
++const G: (&str, &str) = ("changed", "g()");
++const G_OPERANDS: (&str, &str) = ("derived_changed", "g()::<operands>");
++const Z_SPEC: (&str, &str) = ("derived_changed", "Z<acme::E>::~Z()::<exception_spec>");
++const Z_OPERANDS: (&str, &str) =
++    ("derived_changed", "Z<acme::E>::~Z()::<exception_spec>::<operands>");
++const H_BODY: (&str, &str) = ("derived_changed", "h<acme::E>(acme::E)::<definition>");
++
++#[test]
++fn a_destructor_no_use_needed_leaves_its_function_compared() {
++    let local = |rest: &str| format!("int g() {{ struct L {{ M m; ~L() = default; }}; {rest} }}");
++    check("unused", &local("return @;"), &[G]);
++    check("pointer", &local("L *p = nullptr; return p ? 0 : @;"), &[G]);
++    check("trivially-copied", &local("L *p = nullptr; (void)sizeof(*p); return @;"), &[G]);
++    check(
++        "lambda",
++        "int g() { return [] { struct L { M m; ~L() = default; }; return @; }(); }",
++        &[G],
++    );
++    check(
++        "nested",
++        "int g() { struct O { struct L { M m; ~L() = default; }; int go() { return @; } }; \
++         return O{}.go(); }",
++        &[G],
++    );
++    check(
++        "allocated",
++        "int g() { struct L { M m; L() {} ~L() = default; }; return new L ? @ : 0; }",
++        &[G],
++    );
++}
++
++#[test]
++fn a_destructor_no_use_needed_in_an_instantiation() {
++    check(
++        "template",
++        "template <class T> int h(T) { struct L { M m; ~L() = default; }; return %; }\n\
++         int g() { return h(E{}); }",
++        &[H_BODY],
++    );
++}
++
++/// What reads the specification itself writes what it read.
++#[test]
++fn a_changed_specification_is_seen_where_it_is_read() {
++    let local = |rest: &str| {
++        format!("int g() {{ struct L {{ Z<E> z; ~L() = default; }}; L *p = nullptr; {rest} }}")
++    };
++    // Kiln answers the trait and leaves the specification deferred.
++    check(
++        "trait",
++        &local("return __is_nothrow_destructible(L) && !p ? 7 : 50;"),
++        &[G, Z_SPEC, Z_OPERANDS],
++    );
++    check("operator", &local("return noexcept(p->~L()) ? 7 : 50;"), &[G, Z_SPEC, Z_OPERANDS]);
++    check("delete", &local("return noexcept(delete p) ? 7 : 50;"), &[G, Z_SPEC, Z_OPERANDS]);
++}
++
++/// The specification no use needed is another one after the move. The row is
++/// at what it is computed from: the destructor of a member or a base, or the
++/// type of the member. Every program returns 7 in both images.
++#[test]
++fn a_deferred_specification_that_differs_has_a_row_at_its_source() {
++    let s = "struct S { ~S() noexcept(sizeof(f(E{}, 0)) == 1) {} };\n";
++    let g =
++        |class: &str| format!("int g() {{ struct L{class}; L *p = nullptr; return p ? 1 : 7; }}");
++    let of_s = [
++        ("derived_changed", "S::~S()::<exception_spec>"),
++        ("derived_changed", "S::~S()::<exception_spec>::<operands>"),
++    ];
++    for (name, class) in [
++        ("source-member", " { S s; ~L() = default; }"),
++        ("source-base", " : S { ~L() = default; }"),
++        ("source-virtual-base", " : virtual S { ~L() = default; }"),
++        ("source-array", " { S s[2]; ~L() = default; }"),
++    ] {
++        check(name, &format!("{s}{}", g(class)), &of_s);
++    }
++    check(
++        "source-nested",
++        &format!("{s}struct W {{ S s; ~W() = default; }};\n{}", g(" { W w; ~L() = default; }")),
++        &of_s,
++    );
++    check(
++        "source-local",
++        "int g() { struct S { ~S() noexcept(sizeof(f(E{}, 0)) == 1) {} }; \
++         struct L { S s; ~L() = default; }; L *p = nullptr; return p ? 1 : 7; }",
++        &[G, G_OPERANDS],
++    );
++    check(
++        "source-type",
++        &format!(
++            "struct A {{ ~A() {{}} }}; struct B {{ ~B() noexcept(false) {{}} }};\n\
++             template <bool> struct C {{ using type = A; }};\n\
++             template <> struct C<false> {{ using type = B; }};\n{}",
++            g(" { C<sizeof(f(E{}, 0)) == 1>::type s; ~L() = default; }")
++        ),
++        &[G, G_OPERANDS],
++    );
++}
++
++/// Where the member's own specification is instantiated for no use either,
++/// neither image holds a specification to compare: the units are equal, as
++/// for a class at namespace scope. A program that reads it has a row.
++#[test]
++fn a_specification_nothing_reads_is_compared_where_it_is_read() {
++    let class = "struct L { Z<E> z; ~L() = default; };";
++    let unread = "L *p = nullptr; return p ? 1 : 7;";
++    let read = "L *p = nullptr; return noexcept(p->~L()) ? 7 : 50;";
++    check("unread", &format!("int g() {{ {class} {unread} }}"), &[]);
++    check("unread-namespace", &format!("{class}\nint g() {{ {unread} }}"), &[]);
++    check("read", &format!("int g() {{ {class} {read} }}"), &[G, Z_SPEC, Z_OPERANDS]);
++    let l = ("derived_changed", "L::~L()::<exception_spec>");
++    check("read-namespace", &format!("{class}\nint g() {{ {read} }}"), &[G, l, Z_SPEC, Z_OPERANDS]);
++}
++
++/// The specification is needed in one image only.
++#[test]
++fn a_destructor_needed_on_one_side_only() {
++    let unused = "int g() { struct L { M m; ~L() = default; }; \
++        return noexcept(static_cast<L *>(nullptr)) ? 1 : 0; }\n";
++    let needed = unused.replace("static_cast<L *>(nullptr)", "static_cast<L *>(nullptr)->~L()");
++    for (name, pre, post) in [("after", unused, &*needed), ("before", &*needed, unused)] {
++        for std in STDS {
++            let at = format!("wp616-one-side-{name}-{}", &std[8..]);
++            let pre = format!("{HEAD}{pre}");
++            let post = format!("{HEAD}{post}").replace("namespace legacy", "namespace acme");
++            let (out, report) =
++                wp261_run(&at, &[("m.cpp", &pre, &post)], &[("m.cpp", std)], RULE, None);
++            assert_verdict(&out, &report, "not_verified");
++            let mut found = groups(&report);
++            found.sort();
++            let found: Vec<_> = found.iter().map(|(k, n)| (k.as_str(), n.as_str())).collect();
++            assert_eq!(found, [G, G_OPERANDS], "{at}");
++        }
++    }
++}
++
++#[test]
++fn an_inherited_attribute_leaves_its_specialisation_compared() {
++    let of = |attribute: &str| {
++        format!(
++            "template <class T> {attribute} int h(T) {{ return 0; }}\n\
++             template <> int h<int>(int) {{ return @; }}\nint g() {{ return h(1); }}"
++        )
++    };
++    let h = ("changed", "h<int>(int)");
++    check("nodiscard", &of("[[nodiscard]]"), &[h]);
++    check("deprecated", &of("[[deprecated(\"old\")]]"), &[h]);
++    check("aligned", &of("__attribute__((aligned(16)))"), &[h]);
++    check("cold", &of("__attribute__((cold, noinline))"), &[h]);
++    check(
++        "member",
++        "struct K { template <class T> [[nodiscard]] static int h(T) { return 0; } };\n\
++         template <> int K::h<int>(int) { return @; }\nint g() { return K::h(1); }",
++        &[("changed", "K::h<int>(int)")],
++    );
++    check(
++        "redeclared",
++        "template <class T> [[nodiscard]] int h(T);\ntemplate <> int h<int>(int);\n\
++         template <> int h<int>(int) { return @; }\nint g() { return h(1); }",
++        &[h],
++    );
++    check(
++        "parameter",
++        "template <class T> int h(T *p __attribute__((nonnull))) { return p ? 0 : 1; }\n\
++         template <> int h<int>(int *p) { return p ? @ : 0; }\nint g() { int x = 0; return h(&x); }",
++        &[("changed", "h<int>(int *)")],
++    );
++}
++
++/// The specialisation's own copy of the operand names another function.
++#[test]
++fn an_inherited_attribute_with_another_operand() {
++    check(
++        "operand",
++        "template <class T> __attribute__((aligned(sizeof(f(T{}, 0)) == 1 ? 16 : 4096)))\n\
++         int h(T) { return 0; }\ntemplate <> int h<E>(E) { return 1; }\n\
++         int g() { return (unsigned long)(int (*)(E))h<E> & 4095 ? 7 : 50; }",
++        &[("changed", "h<acme::E>(acme::E)")],
++    );
++}
+diff --git a/crates/slip_cli/tests/verify/wp475_determinate.rs b/crates/slip_cli/tests/verify/wp475_determinate.rs
+index 38ceb79189..fa3d9340a2 100644
+--- a/crates/slip_cli/tests/verify/wp475_determinate.rs
++++ b/crates/slip_cli/tests/verify/wp475_determinate.rs
+@@ -174,28 +174,12 @@ fn wp475_unevaluated_inherited_constructor_has_no_definition() {
+     );
+ }
+ 
++/// WP-616: a destructor no use resolved is a fact of its class, as a
++/// constructor is. It made `use()` indeterminate before.
+ #[test]
+-fn wp475_deferred_local_destructor_stays_indeterminate() {
+-    let f = Fixture::new("wp475-destructor");
+-    let src = source(D, "", &D_USE.replace("using B::B;", "using B::B; ~L() = default;"));
+-    f.both("r.cpp", &src);
+-    f.db(&["r.cpp"]);
+-    let plan = f.parse();
+-    let (out, report) = f.verify_report(
+-        &plan,
+-        &[
+-            "--root",
+-            &Fixture::text(&f.path("s")),
+-            "--post",
+-            &Fixture::text(&f.path("post")),
+-            "--locate",
+-            "50",
+-        ],
+-    );
+-    assert_verdict(&out, &report, "not_verified");
+-    assert_eq!(groups(&report), [("indeterminate".to_owned(), "use()".to_owned())]);
+-    let finding = &super::get(&report, "findings.groups").as_array().unwrap()[0];
+-    assert_eq!(super::str_at(finding, "cause"), "unsupported local/deferred-exception-spec");
++fn wp475_deferred_local_destructor_is_determinate() {
++    let body = D_USE.replace("using B::B;", "using B::B; ~L() = default;");
++    rename("destructor", &source(D, "", &body), &[("use()", 1)]);
+ }
+ 
+ /// Kiln can leave an empty list and a body on a constructor with a failed
+diff --git a/crates/slip_digest/src/attrs.rs b/crates/slip_digest/src/attrs.rs
+index 5778e27037..aa872e95e1 100644
+--- a/crates/slip_digest/src/attrs.rs
++++ b/crates/slip_digest/src/attrs.rs
+@@ -555,8 +555,13 @@ const KINDS: &[KindRow] = {
+ };
+ 
+ /// The flag bits every kind accounts for: `flags-implicit` (`in`),
+-/// `flags-inherited`, `flags-gnu-scoped` and `flags-checked` (`out`).
+-const COMMON_FLAGS: u8 = AttrNode::IMPLICIT | INHERITED | AttrNode::GNU_SCOPED | AttrNode::CHECKED;
++/// `flags-inherited`, `flags-gnu-scoped` and `flags-checked` (`out`), and
++/// `flags-from-spec-match` (`in`).
++const COMMON_FLAGS: u8 = AttrNode::IMPLICIT
++    | INHERITED
++    | AttrNode::GNU_SCOPED
++    | AttrNode::CHECKED
++    | AttrNode::FROM_SPEC_MATCH;
+ 
+ /// The row of `kind`, if the table has one.
+ fn kind_row(kind: AttrKind) -> Option<&'static KindRow> {
+@@ -823,12 +828,15 @@ fn defining(w: &Walk<'_>, d: DeclId, chain: &[DeclId]) -> Option<DeclId> {
+ /// The nodes of declaration `x`'s own list, in stored order, without the
+ /// `inherited` copies.
+ fn own_nodes(w: &Walk<'_>, s: &mut Stream, x: DeclId) -> Vec<AttrNode> {
++    let mut nodes = all_nodes(w, s, x);
++    nodes.retain(|n| n.flags & INHERITED == 0);
++    nodes
++}
++
++/// The nodes of declaration `x`'s own list, in stored order.
++fn all_nodes(w: &Walk<'_>, s: &mut Stream, x: DeclId) -> Vec<AttrNode> {
+     let ast = w.ast;
+-    attr_ids(w, s, ast.attrs.of_decl(x))
+-        .into_iter()
+-        .map(|a| *ast.attrs.get(a))
+-        .filter(|n| n.flags & INHERITED == 0)
+-        .collect()
++    attr_ids(w, s, ast.attrs.of_decl(x)).into_iter().map(|a| *ast.attrs.get(a)).collect()
+ }
+ 
+ /// The nodes of parameter `p` of declaration `x`: [`own_nodes`], except
+@@ -840,12 +848,20 @@ fn own_nodes(w: &Walk<'_>, s: &mut Stream, x: DeclId) -> Vec<AttrNode> {
+ /// took them from the first declaration, as its own. Its chain holds no
+ /// other declaration with the attribute, so leaving the copy out would
+ /// lose it (parity: `differ/_/param-attr-template-first-declaration`).
++///
++/// So are the copies the first written explicit specialisation of a
++/// function template has from its primary (`flags-from-spec-match`): no
++/// earlier declaration of its chain holds them (WP-616). A redeclaration's
++/// copies of those are left out as any other.
+ fn param_nodes(w: &Walk<'_>, s: &mut Stream, x: DeclId, p: DeclId) -> Vec<AttrNode> {
++    let mut nodes = all_nodes(w, s, p);
+     if !crate::templ::made_by_instantiation(w, x) {
+-        return own_nodes(w, s, p);
++        let first = w.ast.first(x) == x;
++        nodes.retain(|n| {
++            n.flags & INHERITED == 0 || (first && n.flags & AttrNode::FROM_SPEC_MATCH != 0)
++        });
+     }
+-    let ast = w.ast;
+-    attr_ids(w, s, ast.attrs.of_decl(p)).into_iter().map(|a| *ast.attrs.get(a)).collect()
++    nodes
+ }
+ 
+ /// `count` then `record AttrNode` for each of `nodes`.
+@@ -1280,14 +1296,16 @@ fn attr_node(w: &mut Walk<'_>, s: &mut Stream, n: &AttrNode) {
+     if b & !b_mask != 0 {
+         s.indeterminate(Cause::Unaccounted("AttrNode/b"));
+     }
+-    // The flag word: `flags-implicit`, then the kind's `bit` rows.
++    // The flag word: `flags-implicit`, the kind's `bit` rows, and last
++    // `flags-from-spec-match`: whether an explicit specialisation has the
++    // attribute from its primary template or wrote it.
+     let mut word = FlagWord::new().bit(flags & AttrNode::IMPLICIT != 0);
+     for o in ops {
+         if let Enc::Bit(m) = o.enc {
+             word = word.bit(flags & m != 0);
+         }
+     }
+-    s.flags(word);
++    s.flags(word.bit(flags & AttrNode::FROM_SPEC_MATCH != 0));
+     // The kind's operand rows, in table order.
+     for o in ops {
+         operand(w, s, *o, flags, a, b);
+@@ -1675,6 +1693,7 @@ mod tests {
+                 "flags-inherited",
+                 "flags-gnu-scoped",
+                 "flags-checked",
++                "flags-from-spec-match",
+                 "loc"
+             ]
+         );
+@@ -2365,7 +2384,7 @@ mod tests {
+         assert_eq!(node_cause(node(AttrKind::NORETURN, 0, 0, 0)), None);
+         assert_eq!(node_cause(node(AttrKind::NORETURN, INHERITED | 8 | 1, 0, 0)), None);
+         assert_eq!(node_cause(node(AttrKind::NORETURN, 4, 0, 0)), un("AttrNode/flags"));
+-        assert_eq!(node_cause(node(AttrKind::NORETURN, 0x80, 0, 0)), un("AttrNode/flags"));
++        assert_eq!(node_cause(node(AttrKind::NORETURN, AttrNode::FROM_SPEC_MATCH, 0, 0)), None);
+         // `flags-checked` clear: a node as written.
+         assert_eq!(
+             node_cause(unchecked(AttrKind::NORETURN, 0, 0, 0)),
+@@ -2513,6 +2532,55 @@ mod tests {
+         })
+     }
+ 
++    // §10.1 `flags-from-spec-match` (WP-616): the last bit of the flag word,
++    // after the kind's own bits.
++    #[test]
++    fn wp616_from_spec_match_is_the_last_flag() {
++        for kind in [AttrKind::NORETURN, AttrKind::ALIGNED] {
++            let of = |flags: u8| {
++                with_walk("", "c++20", |w| {
++                    let mut s = Stream::new();
++                    attr_node(w, &mut s, &node(kind, flags, 0, 0));
++                    (s.as_bytes().to_vec(), s.cause())
++                })
++            };
++            let (written, a) = of(0);
++            let (inherited, b) = of(AttrNode::FROM_SPEC_MATCH);
++            assert_eq!((a, b), (None, None), "{kind:?}");
++            assert_ne!(written, inherited, "{kind:?}");
++        }
++    }
++
++    // §10.1 the list rule (WP-616): the copies an explicit specialisation
++    // has from its primary template are in its first declaration's list, at
++    // every standard, and in no list of a redeclaration.
++    #[test]
++    fn wp616_parameter_copies_of_a_specialisation_are_written_once() {
++        for std in ["c++17", "c++20", "c++23"] {
++            for early in ["", "using X = decltype(h((int *)nullptr));\n"] {
++                let src = |attribute: &str| {
++                    format!(
++                        "template <class T> int h(T *p {attribute});\n{early}\
++                         template <> int h<int>(int *q);\n\
++                         template <> int h<int>(int *q) {{ return *q; }}\n"
++                    )
++                };
++                let copy = bytes(|s| {
++                    s.opt(true).count(0).count(1).count(1);
++                    head(s, attr_kind::NONNULL, GNU, &[false, true]);
++                    s.count(0);
++                    no_annotations_of_param(s);
++                });
++                for n in 0..2 {
++                    let (got, cause) = param_bytes(&src("__attribute__((nonnull))"), std, "q", n);
++                    assert_eq!(cause, None, "{std} {early} {n}");
++                    assert_eq!(got, copy, "{std} {early} {n}");
++                    assert_ne!(got, param_bytes(&src(""), std, "q", n).0, "{std} {early} {n}");
++                }
++            }
++        }
++    }
++
+     // §10.1 the encoding `attrs`, for a parameter (WP-100): `opt` and the
+     // definition's own list, then the count of the other declarations'
+     // non-empty lists and each of them, first declaration first, then the
+diff --git a/crates/slip_digest/src/decl.rs b/crates/slip_digest/src/decl.rs
+index 31f5ac7491..ee79f6e856 100644
+--- a/crates/slip_digest/src/decl.rs
++++ b/crates/slip_digest/src/decl.rs
+@@ -298,9 +298,11 @@ impl Walk<'_> {
+     /// absent for a function of the deferrable class, whose specification
+     /// is the resolved unit `exception_spec` (`demand.rs`). A member of a
+     /// local class has no key, so no resolved unit can hold it: its stream
+-    /// holds the specification as Kiln holds it. Only a valid,
+-    /// non-dependent local class's non-destructor members can rely on
+-    /// Deferred meaning that no use needed the specification (§11.2).
++    /// holds the specification as Kiln holds it. In a valid, non-dependent
++    /// local class `Deferred` is a fact of the member: Kiln resolved the
++    /// specification for no use, and what a trait computed without
++    /// resolving it is written where the trait is (§11.2, WP-616). A member
++    /// of any other local class cannot rely on that.
+     pub(crate) fn own_exception_spec(&mut self, s: &mut Stream, d: DeclId) {
+         let ast = self.ast;
+         let local = self.is_local(d);
+@@ -327,8 +329,7 @@ impl Walk<'_> {
+     fn deferred_local_complete(&self, d: DeclId) -> bool {
+         let decls = &self.ast.decls;
+         let member = decls.get(d);
+-        member.kind() != DeclKind::CXXDestructor
+-            && !member.has(DeclFlags::INVALID)
++        !member.has(DeclFlags::INVALID)
+             && member.ctx().is_some_and(|class| {
+                 decls.record(class).is_some()
+                     && self.is_local(class)
+@@ -524,9 +525,30 @@ mod tests {
+         );
+         assert_eq!(cause, None);
+         assert_ne!(deferred, computed);
+-        let (_, cause) =
+-            local_spec("void k() { struct L { ~L() = default; }; }\n", DeclKind::CXXDestructor);
+-        assert_eq!(cause, Some(crate::local::DEFERRED_EXCEPTION_SPEC));
++    }
++
++    /// WP-616 (digest-kinds §11.2): that no use needed the destructor's
++    /// specification is written, apart from every resolved one.
++    #[test]
++    fn wp616_a_deferred_local_destructor_is_a_written_fact() {
++        let of = |member: &str, unit: &str| {
++            local_spec(
++                &format!(
++                    "struct M {{ ~M() {member}; }};\n\
++                     void k() {{ struct L {{ M m; ~L() = default; }}; {unit} }}\n"
++                ),
++                DeclKind::CXXDestructor,
++            )
++        };
++        let (deferred, cause) = of("", "L *p = nullptr; (void)p;");
++        assert_eq!(cause, None);
++        assert_eq!(of("noexcept(false)", "L *p = nullptr; (void)p;"), (deferred.clone(), None));
++        for member in ["", "noexcept(false)"] {
++            let (resolved, cause) = of(member, "L l;");
++            assert_eq!(cause, None);
++            assert_ne!(resolved, deferred, "{member}");
++        }
++        assert_ne!(of("", "L l;").0, of("noexcept(false)", "L l;").0);
+     }
+ 
+     fn local_ctor(w: &Walk<'_>) -> DeclId {
+diff --git a/crates/slip_digest/src/local.rs b/crates/slip_digest/src/local.rs
+index bf5bfde50c..a1776732e0 100644
+--- a/crates/slip_digest/src/local.rs
++++ b/crates/slip_digest/src/local.rs
+@@ -80,8 +80,8 @@ pub(crate) const IN_NUMBERING: Cause = Cause::Unaccounted("local/in-numbering");
+ /// the digest being computed.
+ const SELF_KEY: Digest = Digest(*b"slip/digest/local/content-self!!");
+ /// A local member whose deferred specification does not establish
+-/// that it was unneeded (a destructor or a member of a dependent or
+-/// invalid class, `decl.rs` `own_exception_spec`).
++/// that it was unneeded (a member of a dependent or invalid class,
++/// `decl.rs` `own_exception_spec`).
+ pub(crate) const DEFERRED_EXCEPTION_SPEC: Cause =
+     Cause::Unsupported("local/deferred-exception-spec");
+ /// How far a chain of contexts or owners is followed.
+diff --git a/crates/slip_digest/src/tables.rs b/crates/slip_digest/src/tables.rs
+index c712b4c05a..e507bb4bc0 100644
+--- a/crates/slip_digest/src/tables.rs
++++ b/crates/slip_digest/src/tables.rs
+@@ -5123,6 +5123,7 @@ pub(crate) mod attr_node {
+         ("flags-inherited", Decision::Out),
+         ("flags-gnu-scoped", Decision::Out),
+         ("flags-checked", Decision::Out),
++        ("flags-from-spec-match", Decision::In),
+         ("loc", Decision::Out),
+         ("ASSUME.flags-ignored", Decision::In),
+         ("FALLTHROUGH.flags-scoped", Decision::Out),
+diff --git a/crates/slip_digest/tests/differ/AttrNode/flags-from-spec-match/expect.txt b/crates/slip_digest/tests/differ/AttrNode/flags-from-spec-match/expect.txt
+new file mode 100644
+index 0000000000..a7ed476b38
+--- /dev/null
++++ b/crates/slip_digest/tests/differ/AttrNode/flags-from-spec-match/expect.txt
+@@ -0,0 +1,2 @@
++changed template <class> int h(type-parameter-0-0)
++changed h<int>(int)
+diff --git a/crates/slip_digest/tests/differ/AttrNode/flags-from-spec-match/t.cpp b/crates/slip_digest/tests/differ/AttrNode/flags-from-spec-match/t.cpp
+new file mode 100644
+index 0000000000..9dd3645b21
+--- /dev/null
++++ b/crates/slip_digest/tests/differ/AttrNode/flags-from-spec-match/t.cpp
+@@ -0,0 +1,9 @@
++#include "side.h"
++// §10.1 AttrNode: `flags-from-spec-match`: the primary template's attribute against the same one written on the explicit specialisation (WP-616).
++#ifdef B
++template <class T> int h(T);
++template <> [[nodiscard]] int h<int>(int);
++#else
++template <class T> [[nodiscard]] int h(T);
++template <> int h<int>(int);
++#endif
+diff --git a/crates/slip_digest/tests/differ/_/attrs-spec-match-operand/expect.txt b/crates/slip_digest/tests/differ/_/attrs-spec-match-operand/expect.txt
+new file mode 100644
+index 0000000000..6c3aafef9d
+--- /dev/null
++++ b/crates/slip_digest/tests/differ/_/attrs-spec-match-operand/expect.txt
+@@ -0,0 +1,2 @@
++changed h<N::E>(N::E)
++added N::f(const N::E &, int)
+diff --git a/crates/slip_digest/tests/differ/_/attrs-spec-match-operand/t.cpp b/crates/slip_digest/tests/differ/_/attrs-spec-match-operand/t.cpp
+new file mode 100644
+index 0000000000..45d69c2001
+--- /dev/null
++++ b/crates/slip_digest/tests/differ/_/attrs-spec-match-operand/t.cpp
+@@ -0,0 +1,10 @@
++#include "side.h"
++// §10.1 rule: the operand of an attribute the explicit specialisation has from the primary template is its own (WP-616).
++namespace N { struct E {}; template <class T> char f(const T &, ...); }
++namespace N {
++#ifdef B
++int f(const N::E &, int);
++#endif
++}
++template <class T> __attribute__((aligned(sizeof(f(T{}, 0)) == 1 ? 16 : 64))) int h(T) { return 0; }
++template <> int h<N::E>(N::E) { return 1; }
+diff --git a/crates/slip_digest/tests/differ/_/attrs-spec-match-parameter/expect.txt b/crates/slip_digest/tests/differ/_/attrs-spec-match-parameter/expect.txt
+new file mode 100644
+index 0000000000..3f1d3c09d7
+--- /dev/null
++++ b/crates/slip_digest/tests/differ/_/attrs-spec-match-parameter/expect.txt
+@@ -0,0 +1,2 @@
++changed template <class> int h(type-parameter-0-0 *)
++changed h<int>(int *)
+diff --git a/crates/slip_digest/tests/differ/_/attrs-spec-match-parameter/t.cpp b/crates/slip_digest/tests/differ/_/attrs-spec-match-parameter/t.cpp
+new file mode 100644
+index 0000000000..b56ff0412e
+--- /dev/null
++++ b/crates/slip_digest/tests/differ/_/attrs-spec-match-parameter/t.cpp
+@@ -0,0 +1,8 @@
++#include "side.h"
++// §10.1 rule: a parameter of the first explicit specialisation holds the primary template's attribute (WP-616).
++#ifdef B
++template <class T> int h(T *p __attribute__((nonnull))) { return p ? 1 : 0; }
++#else
++template <class T> int h(T *p) { return p ? 1 : 0; }
++#endif
++template <> int h<int>(int *p) { return p ? 1 : 0; }
+diff --git a/docs/wp/WP-616.md b/docs/wp/WP-616.md
+new file mode 100644
+index 0000000000..307af3f287
+--- /dev/null
++++ b/docs/wp/WP-616.md
+@@ -0,0 +1,92 @@
++# WP-616 — What could not be resolved is a fact of the unit
++
++- Status: in-progress
++- Milestone: M4
++- Track: C
++- Needs: WP-475
++- Size: M
++
++## Scope
++
++A unit that the digest marks indeterminate is compared in nothing. In
++ordinary mode a changed callee in it was published. Two causes are cured by
++the rule of `spec/landed/digest/WP-616.md`: clearing the mark is not
++enough, each cure writes the fact, and each has a wrong twin.
++
++1. The deferred exception specification of a local class's destructor
++   (`local/deferred-exception-spec`).
++2. The attributes an explicit specialisation has from its primary template
++   (`AttrNode/flags`, `FROM_SPEC_MATCH`), and the parameter copies of the
++   same kind, which were dropped without a mark.
++
++## Interface
++
++`spec/digest-kinds.md` §10.1 has the row `flags-from-spec-match`; §11.2
++says when `Deferred` is a fact. No type and no option changes.
++
++## Tests
++
++- `slip_digest`: `wp616_a_deferred_local_destructor_is_a_written_fact`, and
++  the fixtures `AttrNode/flags-from-spec-match`,
++  `_/attrs-spec-match-parameter` and `_/attrs-spec-match-operand`.
++- `verify/unresolved_facts.rs`, C++17, C++20 and C++23: each program moved
++  as a wrong image with exactly its definite rows, and as a right twin.
++  A deferred specification that would be another one after the move has its
++  row at its source.
++- `migrate_run/unresolved_facts.rs`, C++17, C++20 and C++23, ordinary and
++  with site ladders: compiled and run before and after. `KNOWN_WRONG` holds
++  the three template forms that stay published with another value until the
++  gate reads derived rows (WP-609).
++- `wp475_deferred_local_destructor_is_determinate` stated the old refusal.
++
++## Done when
++
++The tests pass, no verdict of the lib-support slice is lost, and the count
++of plain `indeterminate` rows does not grow.
++
++## Out of scope
++
++The causes that stay, with the reason for each, and the nine facts that
++only a mark keeps apart today, are listed in
++`spec/landed/digest/WP-616.md`. Not here:
++
++- a closure in a key, a type or a `requires`;
++- arrays of variable length, a class first named in a body, alignment by
++  declaration, visibility by use and file-scope compound literals;
++- `using enum` (WP-620).
++
++## Handback
++
++**Programs.** 21 programs whose move changes the value from 7 to 50, and
++their 21 right twins, at C++17, C++20 and C++23, before and after images
++built with clang++-19 and g++-14 and run. In ordinary mode main publishes 16
++of the wrong ones, this package 3; both publish all right twins. The three
++standards give the same result. g++ builds 16 of the pairs and gives the
++values of clang. It refuses the four with `__is_nothrow_destructible`, which
++it does not have, and one template form with "`f` was not declared in this
++scope". With `std::is_nothrow_destructible_v`, whose `noexcept` resolves the
++specification, main already keeps the plain forms.
++
++**Still published wrong**, `KNOWN_WRONG` in the migrate tests: the local
++class in a function template, in a member of a class template, and the trait
++in a function template. Each has its `derived_changed` row, which the gate
++does not read. WP-609 closes them.
++
++**With WP-609.** Seven of the programs it pins have the first cause here. In
++a trial merge three of them
++(`ind_right_17`, `_20`, `_23`) are published right and four (`ind_tmpl_17`,
++`_20`, `_23`, `tmpl_dtor`) are kept, as are the three forms above. Its other
++eleven lost programs have other causes: arrays of variable length (2), a
++closure in a declaration or a key (5) and a class first named in a body (4).
++
++**Counts.** 200 commands of a real code base at C++20, identity verify: the
++findings are the same as on main, 5 plain `indeterminate` keys, all
++`spelling/using-enum`. The two causes cured here do not occur in it. The
++lib-support slice was not run with this package.
++
++**A specification nobody computed.** Where a class template's specialisation
++has a destructor that no use instantiated, a specification that would differ
++after the move has no row, and the units are `verified`. This is the
++treatment of a class at namespace scope and of a local constructor (WP-475)
++on main; `a_specification_nothing_reads_is_compared_where_it_is_read` pins
++it with the use that does have a row.
+diff --git a/spec/digest-kinds.md b/spec/digest-kinds.md
+index 91a2b28a04..882a2b30b8 100644
+--- a/spec/digest-kinds.md
++++ b/spec/digest-kinds.md
+@@ -6106,6 +6106,7 @@ node.
+ | `flags-inherited` | bookkeeping | out | - | bit 1: a copy from an earlier declaration, which the list rule leaves out. Kiln sets it for an inherited `ASM_LABEL` and, since WP-2476, for a parameter's attribute copied from the corresponding parameter of the previous declaration |
+ | `flags-gnu-scoped` | written | out | - | bit 3: written with the `gnu::` scope |
+ | `flags-checked` | bookkeeping | out | - | bit 6: the declaration checks ran on the node; set on every node of a finished translation unit, and a node without it makes the unit indeterminate (rule above) |
++| `flags-from-spec-match` | flag | in | bit | bit 7: an attribute an explicit specialisation of a function template has from its primary template, not one it wrote. The last bit of the node's flag word (WP-616) |
+ | `loc` | location | out | - |  |
+ | `ASSUME.flags-ignored` | flag | in | bit | bit 2: the assumption may have side effects, so it is neither assumed nor checked |
+ | `FALLTHROUGH.flags-scoped` | written | out | - | bit 2: written with an attribute scope |
+@@ -7503,13 +7504,15 @@ specification is resolved. For a function of the class:
+ 
+ Members of a local class keep their specification in their own stream,
+ including when written in place inside the enclosing unit. For a valid
+-non-destructor member of a valid, non-dependent local class, Kiln's
++member of a valid, non-dependent local class, Kiln's
+ `Deferred(d)` at the end of the translation unit means no use needed
+ resolution. The stream keeps its tag and the reference to `d`. Equal
+ deferred states compare equal and a resolved specification on one
+-side differs. A destructor or a member of a dependent or invalid class
+-can remain deferred even when needed. In those cases `Deferred` still
+-makes the unit indeterminate (`local/deferred-exception-spec`, WP-475).
++side differs. Kiln computes `__is_nothrow_destructible` without resolving
++the destructor's specification; the trait's row writes the result. A
++member of a dependent or invalid class can remain deferred even when
++needed. There `Deferred` still makes the unit indeterminate
++(`local/deferred-exception-spec`, WP-475, WP-616).
+ 
+ A type digest that meets `Deferred(d)` writes the tag of `Deferred` and
+ the `Ref` of `d`. A declaration outside the class whose type holds
+diff --git a/spec/digest.md b/spec/digest.md
+index 0f75fa76a7..9d7d692aba 100644
+--- a/spec/digest.md
++++ b/spec/digest.md
+@@ -3299,6 +3299,15 @@ puts its parent's causes before its own. A key's causes
+ no bytes: no digest and no verdict depend on which, or how many, a unit
+ has.
+ 
++**An unresolved fact is written, not marked (WP-616).** Where Kiln holds
++"not resolved" as a definite state of an entity, the unit writes that
++state with the entity it belongs to and stays determinate, and the rest of
++the unit is compared. Clearing a mark is not enough: the fact the mark
++stood for must be in the stream, so that two units that differ in it have
++different digests. The causes cured so, what each writes and the causes
++that still mark the whole unit are listed in
++[landed/digest/WP-616.md](landed/digest/WP-616.md).
++
+ Its digest is still computed and recorded, with the `indeterminate` flag.
+ Verification treats an indeterminate unit as different from every unit.
+ The number of indeterminate units is a counter (§12) that the corpus
+diff --git a/spec/landed/digest/WP-616.md b/spec/landed/digest/WP-616.md
+new file mode 100644
+index 0000000000..10e872ec6e
+--- /dev/null
++++ b/spec/landed/digest/WP-616.md
+@@ -0,0 +1,91 @@
++# WP-616 — what could not be resolved is a fact of the unit
++
++This updates `digest.md` §10 and `digest-kinds.md` §§10.1 and 11.2. It
++replaces the treatment of deferred local destructors in WP-040 and WP-475.
++
++## The rule
++
++An indeterminate unit is compared in nothing. A changed callee inside it
++gives no `changed` finding, and an unchanged unit is refused. So where
++Kiln holds "not resolved" as a definite state, the unit writes the state
++and the entity it belongs to, and everything else of the unit is compared.
++
++Clearing the mark is not enough. The mark can be the only thing that keeps
++two different units apart. Each cure therefore writes the fact, and has a
++wrong twin: a program that differs in the unit only, which must give a
++definite finding.
++
++## Cured
++
++| cause | what the unit writes |
++|---|---|
++| `local/deferred-exception-spec` on a destructor of a valid, non-dependent local class | the tag of `Deferred` and the reference to the destructor. Equal on both sides: no use needed the specification in either image. Deferred on one side only: a difference |
++| `AttrNode/flags`, bit 7 (`FROM_SPEC_MATCH`) | the row `flags-from-spec-match`, the last bit of the node's flag word: the explicit specialisation has the attribute from its primary template, or wrote it. The operands of the copy are written as of any attribute |
++
++**The destructor.** Kiln resolves the specification for every use but one:
++`__is_nothrow_destructible` computes the answer and leaves the
++specification deferred. The digest of the trait writes that answer, so an
++answer that changes is a finding where the trait is. For this reason
++`Deferred` here is complete knowledge, as it is for the other members since
++WP-475, and a unit that holds it can be strictly verified. A member of a
++dependent or invalid class keeps the mark.
++
++A deferred specification can still be another one after the move: it is
++computed from the destructors of the members and the bases, and nobody
++computed it. The finding is then at what it would be computed from:
++
++| what differs | finding |
++|---|---|
++| the destructor of a member or a base that is a class of the same body | `changed` on the function |
++| the type of the member | `changed` on the function |
++| the specification the class wrote itself | `changed` on the function |
++| the destructor of a member or a base at namespace scope, also through another class | `derived_changed` on `S::~S()::<exception_spec>`, which the ordinary gate does not reject before WP-609 |
++| the destructor of a class template's specialisation, which no use instantiated | none, in either image: no specification exists to compare. The same class at namespace scope is treated the same. A use that reads it (`noexcept`, `__is_nothrow_destructible`) gives `changed` on the reader |
++
++**The parameter copies.** Kiln copies the attributes of the primary
++template's parameters to the first explicit specialisation with both
++`INHERITED` and `FROM_SPEC_MATCH` set. The list rule dropped them as
++inherited copies, without a mark. No other declaration of the
++specialisation's chain holds them, so the specialisation's unit did not
++have the fact at all. The first declaration of the chain now writes them. A
++later redeclaration's copies are left out as before.
++
++## Facts that only a mark keeps apart
++
++Two units that differ in one of these have the same digest today, apart
++from the flag. A package that cures the cause adds the row first.
++
++| fact | cause |
++|---|---|
++| the bound and the element type of an array of variable length, also in a key and with a statement expression in the bound | `TypeView/VariableArray`, `operands/unwalked-local` |
++| which class an elaborated type specifier in a body declares | `undeclared_local` |
++| which enumeration a `using enum` names, and its qualifier | `spelling/using-enum` |
++| the qualifier of a pseudo-destructor name | `spelling/pseudo-destructor-qualifier` |
++| the body of a closure in an enumerator, a base, a signature or a key, where its value is equal | `local/closure-owner`, `key/cycle` |
++| the visibility of a second namespace opening | `visibility_by_use` |
++| the declaration of a typedef whose alignment a use reads | `typedef/alignment-by-declaration` |
++| the written arguments of a specialisation | `spelling/specialisation-arguments` |
++| the list of dependent libraries | `Ast/dependent_libraries` |
++
++## Causes that mark the whole unit
++
++These stay, because the digest or the key itself is not to be trusted:
++
++- **Errors** (`Cause::Error`): an invalid declaration has no meaning to
++  compare.
++- **Collisions and keys** (`Collision`, `key/*`): the key names two
++  entities or none, so there is no entity to attach a fact to.
++- **Limits** (`walk/depth`, `order/depth`, `default/reach-limit`,
++  `TypeView/Typedef-aligned-bound`): the walk stopped, and what follows is
++  not known.
++- **Records Kiln does not supply** (`kiln/*`, the `spelling/*` causes other
++  than those above, `digest/instantiation-unheld`): the digest cannot say
++  which fact is missing.
++- **Ownership** (`ownership/*`, `owned/*`): the inputs of the unit are not
++  settled.
++- **Shape checks** of a Kiln record (an unknown kind, bit, operand or list):
++  the record is not the one the table describes.
++
++The causes of the table above also stay until a package writes their facts,
++as do file-scope compound literals (`compoundliteralexpr_aux`) and
++reflection operands.
+diff --git a/spec/verify.md b/spec/verify.md
+index 803ebc3dcc..b878feb596 100644
+--- a/spec/verify.md
++++ b/spec/verify.md
+@@ -20,6 +20,11 @@ indeterminate unit for which those records now suffice is compared as
+ an ordinary determinate unit. The same comparison applies to each
+ content-keyed declaration and its operand unit (§2.4 of `digest.md`).
+ No agreement of indeterminacy causes is evidence of equality (WP-475).
++A state that the digest writes as a fact ("no use needed this exception
++specification", `digest.md` §10, WP-616) is no indeterminacy cause: equal
++states are equal, a state on one side only is a `changed` finding, and a
++unit that holds one can be `verified`. A fact that Kiln could not
++establish keeps its mark, so no strictly verified unit holds one.
+ 
+ **Constructor completeness assumption (WP-504).** Under Kiln
+ `spec/ast.md` §8.6, a valid constructor definition with a body and no

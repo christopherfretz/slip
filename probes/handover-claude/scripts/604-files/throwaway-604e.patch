@@ -1,0 +1,275 @@
+diff --git a/crates/slip_cli/src/migrate_run.rs b/crates/slip_cli/src/migrate_run.rs
+index adc9882911..fd8bba7fbc 100644
+--- a/crates/slip_cli/src/migrate_run.rs
++++ b/crates/slip_cli/src/migrate_run.rs
+@@ -658,7 +658,27 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
+         fold_opts.bringer_holders =
+             BringerHolders { units: bringer_holders.iter().copied().collect() };
+ 
+-        let mut fold_out = match fold(survey_shards, &blob_store, &file_source, &mut fold_opts) {
++        let mut enclosed: BTreeSet<Digest> = BTreeSet::new();
++        let mut folded = fold(survey_shards, &blob_store, &file_source, &mut fold_opts);
++        while a.judged_control
++            && std::env::var_os("M604A").is_some()
++            && let Ok(out) = &folded
++        {
++            let n = enclosed.len();
++            for refusal in out.file_parts.values().flat_map(|f| &f.blocks).flat_map(|b| &b.refusals) {
++                if refusal.kind == slip_model::migrate::BlockRefusalKind::StayNotHonoured {
++                    enclosed.extend(&refusal.pins);
++                }
++            }
++            eprintln!("DBG refold {n} -> {} movers={} took={:?}", enclosed.len(), out.mover_units.len(), round_start.elapsed());
++            if enclosed.len() == n {
++                break;
++            }
++            fold_opts.judged_pins = true;
++            fold_opts.pins = pins.adopted.iter().chain(&enclosed).copied().collect();
++            folded = fold(survey_shards, &blob_store, &file_source, &mut fold_opts);
++        }
++        let mut fold_out = match folded {
+             Ok(fo) => fo,
+             Err(e) if bank.is_some() => {
+                 pass_log.abandon_fold(
+diff --git a/crates/slip_cli/src/migrate_run/judge.rs b/crates/slip_cli/src/migrate_run/judge.rs
+index 99e086381e..2a756296d4 100644
+--- a/crates/slip_cli/src/migrate_run/judge.rs
++++ b/crates/slip_cli/src/migrate_run/judge.rs
+@@ -39,6 +39,7 @@ use crate::transform::store::{DiskFiles, StoreBlobs};
+ pub(super) const FIRST_JUDGE_ROUND: u64 = 1 << 63;
+ 
+ pub(super) struct Driver {
++    pub engine_spent: u64,
+     next_round: u64,
+     /// Rounds the publication gate took from `next_round`: not judge passes,
+     /// so not spent from `--judge-rounds`.
+@@ -55,6 +56,7 @@ pub(super) struct Driver {
+ impl Default for Driver {
+     fn default() -> Self {
+         Self {
++            engine_spent: 0,
+             next_round: FIRST_JUDGE_ROUND,
+             gate_rounds: 0,
+             pre_unpublished: None,
+diff --git a/crates/slip_cli/src/migrate_run/sweep.rs b/crates/slip_cli/src/migrate_run/sweep.rs
+index 3ad3745031..70f0c9b2b7 100644
+--- a/crates/slip_cli/src/migrate_run/sweep.rs
++++ b/crates/slip_cli/src/migrate_run/sweep.rs
+@@ -1255,9 +1255,7 @@ impl Projection {
+         err: &mut dyn Write,
+     ) -> Result<Outcome> {
+         if basis.args.judged_control {
+-            let pass =
+-                control::run(self, basis, first_id, offers, plan, context, &declare, driver, err)?;
+-            return Ok(Outcome::Done(pass));
++            return control::run(self, basis, first_id, offers, plan, context, &declare, driver, err);
+         }
+         let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
+         let mut previous_stays = BTreeSet::new();
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control.rs b/crates/slip_cli/src/migrate_run/sweep/control.rs
+index 535e2ed17f..5e14db9690 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control.rs
+@@ -198,7 +198,7 @@ pub(super) fn run(
+     declare: &Declare<'_>,
+     driver: &mut Driver,
+     err: &mut dyn Write,
+-) -> Result<Box<ResultOfPass>> {
++) -> Result<Outcome> {
+     let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
+     let owned = movers.iter().chain(&plan.stayer_units).copied().collect();
+     let complete = complete_map(basis, driver, err)?;
+@@ -211,7 +211,7 @@ pub(super) fn run(
+         declare,
+         driver,
+         err,
+-        movers,
++        movers: movers.clone(),
+         judges: 0,
+         steps: BTreeMap::new(),
+         written: BTreeSet::new(),
+@@ -220,6 +220,7 @@ pub(super) fn run(
+         stopped: BTreeMap::new(),
+         outside: BTreeSet::new(),
+     };
++    let left = basis.args.judge_rounds.saturating_sub(engine.driver.engine_spent);
+     let first = if complete {
+         engine.prepare(Some(first_id))?
+     } else {
+@@ -228,11 +229,35 @@ pub(super) fn run(
+     let searched = match first {
+         Ok(first) => {
+             let readers = basis.selected.iter().map(|o| o.id.0).collect();
+-            Ok(protocol::run(&mut engine, first, readers, basis.args.judge_rounds)?)
++            Ok(protocol::run(&mut engine, first, readers, left)?)
+         }
+         Err(why) => Err(why),
+     };
+     let Engine { counts, judges, outside, unavailable, steps, stopped, .. } = engine;
++    if std::env::var_os("M604C").is_some() {
++        driver.engine_spent += judges;
++        eprintln!("DBG judgments {judges} total {} left {}", driver.engine_spent, left - judges.min(left));
++    }
++    if std::env::var_os("M604C").is_some()
++        && let Ok(result) = &searched
++        && result.stop != protocol::Stop::Published
++    {
++        eprintln!("DBG end stop={} forward={}", result.stop.as_str(), result.forward_stop);
++        if result.forward_stop == "nothing_to_propose"
++            && let Some(c) = &result.control
++        {
++            let pins = judged_pins(basis, &movers, c);
++            if pins.is_empty() {
++                eprintln!("DBG repin none: end");
++            } else if driver.engine_spent >= basis.args.judge_rounds {
++                eprintln!("DBG repin {} but BUDGET spent: end", pins.len());
++            } else {
++                eprintln!("DBG repin {}", pins.len());
++                c.judgment.evidence.frame.restore(&mut p);
++                return Ok(Outcome::Replan(Box::new(Replan { survey: p.survey, pins, trace: p.trace })));
++            }
++        }
++    }
+     let (mut winner, mut held, mut gate) = (None, BTreeMap::new(), None);
+     let mut refutations = Vec::new();
+     let mut trace;
+@@ -298,7 +323,79 @@ pub(super) fn run(
+     if let Value::Object(fields) = &mut pass.report {
+         fields.push(("judged_control".into(), trace));
+     }
+-    Ok(Box::new(pass))
++    Ok(Outcome::Done(Box::new(pass)))
++}
++
++/// MUTANT. The pins that the ordinary gate's own repair names for this image.
++fn judged_pins(basis: &Basis<'_>, movers: &BTreeSet<Digest>, c: &Control) -> BTreeSet<Digest> {
++    let (m, image) = (&c.judgment.evidence, &c.image);
++    let mains: BTreeMap<_, _> =
++        basis.tracks.iter().map(|t| (t.observer, t.main_path.clone())).collect();
++    let fixed = (BTreeSet::new(), publication::Trials::new(), publication::BroughtKeeps::new());
++    let ask = |v: &publication::Verdict, held: bool| -> BTreeSet<Digest> {
++        let frozen = v.rejected.keys().filter(|_| held).map(|id| {
++            let main_file = mains.get(id).cloned().unwrap_or_default();
++            (*id, slip_reduce::fold::FrozenMapFailure { main_file, round: 0, cause: publication::FROZEN_CAUSE.to_owned() })
++        });
++        let got = publication::repairs(
++            &image.set, &image.overlay, v,
++            (&fixed.0, &basis.fold.stay_set, &fixed.1),
++            &frozen.collect(), (&mains, &fixed.2), (0, false),
++        );
++        got.pins.intersection(movers).copied().collect()
++    };
++    let v = &m.verdict;
++    let show = |id: &Digest| String::from_utf8_lossy(mains.get(id).map_or(b"?", |p| p)).into_owned();
++    for issue in &v.issues {
++        eprintln!("DBG issue {} entity={:?}", issue.cause, issue.entity.map(|e| e.to_string()));
++    }
++    for id in c.rejected() {
++        if !v.rejected.contains_key(&Digest(id)) {
++            eprintln!("DBG engine-only rejection {} rows={}", show(&Digest(id)), c.judgment.readers[&id].rows.len());
++        }
++    }
++    let pins = ask(v, false);
++    let mut declared = BTreeSet::new();
++    if pins.is_empty() && std::env::var_os("M604D").is_some() {
++        let table = basis.fold.physical.as_ref().expect("ladder fold");
++        for (id, rejection) in &v.rejected {
++            for &(file, at) in &rejection.points {
++                let Some(file) = image.overlay.files.get(file) else { continue };
++                let before = file.spans.iter().filter(|s| s.post_hi <= at).max_by_key(|s| s.post_hi);
++                let pre = before.map_or(at, |s| at - s.post_hi + s.pre_hi);
++                let rows = table.declarations.get(&file.path).into_iter().flatten();
++                let Some(least) = rows.filter(|w| w.lo <= pre && pre < w.hi).min_by_key(|w| w.hi - w.lo) else {
++                    eprintln!("DBG nodecl reader={} row={}:{pre}", show(id), String::from_utf8_lossy(&file.path));
++                    continue;
++                };
++                for key in least.keys.intersection(movers) {
++                    eprintln!("DBG cause decl {key} reader={} row={}:{pre}", show(id), String::from_utf8_lossy(&file.path));
++                    declared.insert(*key);
++                }
++            }
++        }
++    }
++    let named = !declared.is_empty();
++    let pins = if named { declared } else { pins };
++    let held = pins.is_empty();
++    let pins = if held { ask(v, true) } else { pins };
++    for (id, rejection) in v.rejected.iter().filter(|_| !named) {
++        let mut one = v.clone();
++        one.issues.clear();
++        one.rejected.retain(|o, _| o == id);
++        if held {
++            eprintln!("DBG cause tier2 {} pins={}", show(id), ask(&one, true).len());
++            continue;
++        }
++        for &(file, at) in &rejection.points {
++            one.rejected.get_mut(id).unwrap().points = vec![(file, at)];
++            let path = image.overlay.files.get(file).map(|f| String::from_utf8_lossy(&f.path).into_owned());
++            for key in ask(&one, false) {
++                eprintln!("DBG cause tier1 {key} reader={} row={path:?}:{at}", show(id));
++            }
++        }
++    }
++    pins
+ }
+ 
+ /// Name the readers that kept the image from being published.
+diff --git a/crates/slip_cli/src/verify_cmd.rs b/crates/slip_cli/src/verify_cmd.rs
+index 3dd2c910b7..e3e38da114 100644
+--- a/crates/slip_cli/src/verify_cmd.rs
++++ b/crates/slip_cli/src/verify_cmd.rs
+@@ -354,6 +354,26 @@ pub(crate) fn verify_pass(
+             let pre = diagnostic_pre(store, plan_id, pre_round, &o.id, map, &diagnostics)?;
+             report.migration_diagnostics(position, shard, pre.as_deref(), &diagnostics);
+         }
++        // MUTANT M604P: hand the ladder record's primary points to the verdict.
++        if std::env::var_os("M604P").is_some()
++            && let (Some(evidence), Some(shard)) = (&evidence, &verify)
++            && let (Some(data), Some(inputs)) = (evidence.diagnosed.get(&o.id), &shard.inputs)
++        {
++            let diagnostics: Vec<_> = data
++                .diagnostics
++                .iter()
++                .filter_map(|d| {
++                    let caret = d.sites.iter().find(|s| s.kind == slip_model::relaxed::SiteKind::Caret)?;
++                    let input = inputs.iter().position(|f| f.path == caret.file.path)?;
++                    Some(slip_model::MigrationDiagnostic {
++                        primary: slip_model::DiagnosticPoint { input, offset: caret.lo },
++                        candidates: Vec::new(),
++                    })
++                })
++                .collect();
++            eprintln!("DBG points {} of {}", diagnostics.len(), data.diagnostics.len());
++            report.migration_diagnostics(position, shard, None, &diagnostics);
++        }
+         report.directory_at(position, &o.command.directory);
+     }
+     let peak = ownership_fold
+diff --git a/crates/slip_reduce/src/fold.rs b/crates/slip_reduce/src/fold.rs
+index f595b36e0f..90ad780b1a 100644
+--- a/crates/slip_reduce/src/fold.rs
++++ b/crates/slip_reduce/src/fold.rs
+@@ -2848,6 +2848,7 @@ fn fold_from_summary(
+                                 .entry((mv.lo, mv.hi, BlockRefusalKind::IncludeSplit))
+                                 .or_default()
+                                 .insert(mv.key);
++                            if std::env::var_os("DBGH").is_some() { eprintln!("DBGM {}@{}..{} mover={} stayers={:?}", String::from_utf8_lossy(file), mv.lo, mv.hi, mv.key, direct_stayers[i].iter().filter(|s| (s.lo, s.hi) == sp).map(|s| s.key.to_string()).collect::<Vec<_>>()); }
+                             refused_spans_all[i].insert(sp);
+                         }
+                     }
+@@ -3252,6 +3253,7 @@ fn fold_from_summary(
+                                     .get(spans.partition_point(|&(_, hi)| hi < m.hi))
+                                     .is_some_and(|&(lo, _)| lo <= m.lo));
+                         if !covered {
++                            if std::env::var_os("DBGH").is_some() { eprintln!("DBGH root={}@{} block={} refused={} stayer={}..{} macro={}", String::from_utf8_lossy(file), ordered[r].0, ordered[b].0, block_refused[b], m.lo, m.hi, ordered[b].1.barriers.contains(&MemberBarrier { lo: m.lo, hi: m.hi, kind: BarrierKind::MacroExpansion })); }
+                             uncovered = true;
+                             hf_uncovered_stayers += 1;
+                             if ordered[b].1.barriers.contains(&MemberBarrier {
+@@ -3266,6 +3268,7 @@ fn fold_from_summary(
+                 }
+                 let local_pins: BTreeSet<_> =
+                     subtree.iter().flat_map(|&b| enclosing_holds[b].pins.iter().copied()).collect();
++                if std::env::var_os("DBGH").is_some() && (uncovered || !local_pins.is_empty()) { eprintln!("DBGH ROOT {}@{} uncovered={uncovered} movers={} local={local_pins:?}", String::from_utf8_lossy(file), ordered[r].0, subtree_movers[r].len()); }
+                 if !uncovered && local_pins.is_empty() {
+                     continue;
+                 }

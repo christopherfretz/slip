@@ -1,0 +1,74 @@
+diff --git a/crates/slip_digest/src/nominee.rs b/crates/slip_digest/src/nominee.rs
+index bba90736af..10dd5d51b7 100644
+--- a/crates/slip_digest/src/nominee.rs
++++ b/crates/slip_digest/src/nominee.rs
+@@ -178,6 +178,17 @@ pub(crate) fn write(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, kind: DeclKind)
+     // A stream that is not kept as the unit's own (a type's, a key's, a
+     // numbering's) is read by every unit that asks for it.
+     let form = if w.in_own_stream() { form(w) } else { Form::InPlace };
++    let form = if form == Form::InPlace
++        && w.unit.operands.writing > 0
++        && std::env::var_os("DBG_OPMARK").is_some()
++    {
++        if std::env::var_os("DBG_OPLOG").is_some() {
++            eprintln!("OPMARK {:?}", w.ast.decls.get(d).loc());
++        }
++        Form::Instance
++    } else {
++        form
++    };
+     #[cfg(debug_assertions)]
+     record(w, d, form);
+     match form {
+diff --git a/crates/slip_digest/src/ns_refs.rs b/crates/slip_digest/src/ns_refs.rs
+index 174f9e7c54..3167b5d44f 100644
+--- a/crates/slip_digest/src/ns_refs.rs
++++ b/crates/slip_digest/src/ns_refs.rs
+@@ -1147,6 +1147,14 @@ impl Walk<'_> {
+         }
+     }
+ 
++    pub(crate) fn dbg_either(&mut self, d: DeclId, want: Digest) -> bool {
++        let Some(t) = self.ast.using_target(d) else { return false };
++        let ns = self.entity(self.ast.resolve_alias(t));
++        self.ns_rules()
++            && self.directive_scope(d).is_none()
++            && self.ns_view_keys(ns).iter().any(|&(_, k)| k == want)
++    }
++
+     /// The key the reading of `d` (a using-directive or a namespace
+     /// alias) is written with for its target, when that reading is whole
+     /// and formed without a cause; `None` for a reading that is `part`
+diff --git a/crates/slip_digest/src/query.rs b/crates/slip_digest/src/query.rs
+index 4b32a0a3d5..e3c52f954e 100644
+--- a/crates/slip_digest/src/query.rs
++++ b/crates/slip_digest/src/query.rs
+@@ -394,6 +394,11 @@ impl<'a> Keys<'a> {
+         self.w.ns_whole_key(d)
+     }
+ 
++    pub(crate) fn dbg_either(&mut self, d: DeclId, want: Digest) -> bool {
++        self.w.ensure_ns_table();
++        self.w.dbg_either(d, want)
++    }
++
+     /// The key itself (digest §3): `key(e)?.id() == key_id(e)?`, and the
+     /// two refuse alike. Under `with_rules` it is the mapped key. Its
+     /// `parent` is a key id: the key of the enclosing entity is `key` of
+diff --git a/crates/slip_digest/src/spelling.rs b/crates/slip_digest/src/spelling.rs
+index 186fae5206..e29049135c 100644
+--- a/crates/slip_digest/src/spelling.rs
++++ b/crates/slip_digest/src/spelling.rs
+@@ -1250,6 +1250,12 @@ impl Check<'_, '_> {
+         match p.role {
+             Role::UsingDirective | Role::NamespaceAlias => {
+                 let Some(d) = self.referring_decl(p, ns)? else { return Err(None) };
++                if std::env::var_os("DBG_BLOCK").is_some()
++                    && self.keys.dbg_either(d, want)
++                    && !self.walk().collides(&want)
++                {
++                    return Ok(());
++                }
+                 let k = self.keys.ns_whole_key(d);
+                 single(self, k)
+             }

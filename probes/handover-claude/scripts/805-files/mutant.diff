@@ -1,0 +1,13 @@
+diff --git a/crates/slip_reduce/src/directives.rs b/crates/slip_reduce/src/directives.rs
+index 1b44ff241a..cda1f55207 100644
+--- a/crates/slip_reduce/src/directives.rs
++++ b/crates/slip_reduce/src/directives.rs
+@@ -139,7 +139,7 @@ pub fn decide(
+     ns_stays: &NsStays<'_>,
+ ) -> DirectiveAfter {
+     let Some(first) = seen.first() else { return DirectiveAfter::Keep };
+-    if residents || seen.iter().any(|s| s.nominated != first.nominated) {
++    if (residents && std::env::var_os("SLIP_MUT_RES").is_none()) || seen.iter().any(|s| s.nominated != first.nominated) {
+         return DirectiveAfter::Keep;
+     }
+     let mut moves = false;

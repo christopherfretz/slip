@@ -1,0 +1,7 @@
+#!/bin/bash
+# mut.sh <slip>: the chain. Each mutant over the cases it bears on; results in mut-<name>.out.
+cd "$(dirname "$0")"; P=$PWD
+C="k01-static-assert k01-static-assert-two k02-using-directive-two k03-using-enum k03-using-enum-two k05-using-declaration-two k07-static-assert-in-extern-c-two k09-static-assert-in-nested-namespace-two k10-static-assert-in-inline-namespace-two k11-static-assert-in-anonymous-namespace-two k30-static-assert-in-header-two k32-lambda-in-static-assert-two k33-lambda-in-enum-underlying-two 27-static-assert 49-enum-underlying 52-explicit-inst-arg 87-static-assert-two-units 96-no-lambda-static-assert e96-no-lambda-static-assert-two-units c3-static-assert-stringized-site-two c4-using-directive-direct-two m1-static-assert-beside-mover-two m2-static-assert-between-movers-two m3-static-assert-beside-stayer-two m4-static-assert-beside-stayer-and-mover-two m5-two-static-asserts-two s1-silent-rebind-two w1-other-opening-without-unit-two w2-other-opening-without-unit-two w4-other-opening-without-unit-two w7-other-opening-without-unit-two x1-same-assert-two-openings x2-same-assert-macro-and-direct x3-same-assert-macro-and-direct-two x4-same-plain-assert-other-tu-two x5-control-function-stayer-same-assert-two x6-same-using-directive-two x7-plain-assert-beside-refused-two c1-static-assert-direct-site-two c2-static-assert-no-site-two"
+for m in none M1 M1B M2 NS M2,UE M2,M1,UE; do
+  export SLIP_MUT=$m; bash all.sh $1 $P/out-mut-$m $P/mut-$m.out $C
+done; echo done > mut.done

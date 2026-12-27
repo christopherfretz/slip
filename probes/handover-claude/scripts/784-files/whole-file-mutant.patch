@@ -1,0 +1,74 @@
+diff --git a/crates/slip_cli/tests/verify.rs b/crates/slip_cli/tests/verify.rs
+index 29034ec752..528a85640d 100644
+--- a/crates/slip_cli/tests/verify.rs
++++ b/crates/slip_cli/tests/verify.rs
+@@ -3356,10 +3356,21 @@ fn wp218_fr2_ranges_cxx23_libcxx_verifies() {
+         assert_eq!(states[3..], [0, 0, 0, 0], "parsed: {out:?}");
+         assert_eq!(u64_at(&report, "findings.listed"), u64_at(&report, "findings.total"));
+         let [(o, _)] = f.observers(&plan).try_into().expect("one observer");
+-        let hidden = ["map", "verify"].map(|phase| hidden_causes(&f.shard(&plan, phase, 0, &o).0));
+-        (out, report, hidden)
++        let shards = ["map", "verify"].map(|phase| f.shard(&plan, phase, 0, &o).0);
++        let hidden = shards.each_ref().map(hidden_causes);
++        // A cause of the whole file, whatever its name, makes every unit
++        // indeterminate.
++        let units = shards.each_ref().map(|s| {
++            let count = |name| counter(s, name).expect(name);
++            (count("digest.indeterminate"), count("digest.units"))
++        });
++        (out, report, hidden, units)
+     };
+-    let (out, report, hidden) = run(
++    let not_refused_whole = |units: [(u64, u64); 2]| {
++        eprintln!("UNITS {units:?}");
++        assert!(units.iter().all(|&(open, all)| open < all), "refused as a whole: {units:?}");
++    };
++    let (out, report, hidden, units) = run(
+         "wp218-var-ctad-gate",
+         "template <class T> struct H2 { H2(T) {} };\n\
+          template <class T> inline H2 vt2 = T{};\nauto *use = &vt2<int>;\n",
+@@ -3367,11 +3378,12 @@ fn wp218_fr2_ranges_cxx23_libcxx_verifies() {
+     );
+     assert_verdict(&out, &report, "verified");
+     assert_eq!(hidden, [BTreeMap::new(), BTreeMap::new()]);
++    not_refused_whole(units);
+     assert!(
+         Path::new("/usr/lib/llvm-19/include/c++/v1/ranges").exists(),
+         "libc++ 19 headers missing (/usr/lib/llvm-19/include/c++/v1/ranges); install libc++-19-dev libc++abi-19-dev"
+     );
+-    let (out, _, hidden) = run(
++    let (out, _, hidden, units) = run(
+         "wp218-ranges",
+         "#include <ranges>\nint main() { return 0; }\n",
+         "-std=c++23 -stdlib=libc++",
+@@ -3386,6 +3398,7 @@ fn wp218_fr2_ranges_cxx23_libcxx_verifies() {
+     let want: BTreeMap<String, u64> =
+         [("unaccounted.substitution.unaccounted".to_owned(), 2)].into();
+     assert_eq!(hidden, [want.clone(), want], "{}", out.stdout);
++    not_refused_whole(units);
+ }
+ 
+ /// The causes with a text that a shard's keys have behind their first
+diff --git a/crates/slip_digest/src/walk.rs b/crates/slip_digest/src/walk.rs
+index 0d88bf5878..ee557485c6 100644
+--- a/crates/slip_digest/src/walk.rs
++++ b/crates/slip_digest/src/walk.rs
+@@ -2056,6 +2056,18 @@ fn run_decided<R>(
+     let collisions = crate::units::mark_collisions(&mut written, &runs)
+         + crate::keys::mark_mapped_collisions(&w, input, &mut written);
+     let collisions = collisions + crate::units::mark_part_collisions(&mut written, &runs);
++    if w.ast.decls.len() > 5000 {
++        let c = match std::env::var("SLIP_MUT").as_deref() {
++            Ok("E") => Some(Cause::Error),
++            Ok("U") => Some(Cause::Unsupported("mutant/whole-file")),
++            _ => None,
++        };
++        if let Some(c) = c {
++            for u in written.iter_mut() {
++                u.add_cause(c);
++            }
++        }
++    }
+     // Before the alternates, so an indeterminate unit never gets one.
+     crate::operands::inherit_causes(&mut written);
+     crate::ns_refs::alternates(&mut w, &mut written);

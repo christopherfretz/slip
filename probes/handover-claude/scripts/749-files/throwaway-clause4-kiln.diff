@@ -1,0 +1,31 @@
+diff --git a/crates/kiln_diag/src/json.rs b/crates/kiln_diag/src/json.rs
+index 65743c63de..44dadc335f 100644
+--- a/crates/kiln_diag/src/json.rs
++++ b/crates/kiln_diag/src/json.rs
+@@ -231,6 +231,8 @@ pub struct DiagRecord {
+     /// The caret token's full provenance (spec/diag.md §10.6): where it
+     /// is spelled and every macro expansion it came through, uncut.
+     pub caret: TokenSite,
++    /// 749 THROWAWAY: the `#include` directives around the caret, innermost first.
++    pub includes: Vec<crate::PhysicalLoc>,
+     /// The highlighted primary range: the diagnostic's first label.
+     pub range: PrimaryRange,
+     /// The written names the error is about (the head only; a note's is
+@@ -304,6 +306,17 @@ fn record_of(sm: &SourceManager, e: &Entry, src: Option<&Diagnostic>, head: bool
+         location,
+         physical,
+         notes: Vec::new(),
++        includes: {
++            let mut out = Vec::new();
++            let mut at = sm.include_loc(e.raw_loc);
++            while at.is_file() && out.len() < 128 {
++                if let Some((file, offset)) = sm.offset_of(at) {
++                    out.push(crate::PhysicalLoc { file, path: sm.file_name(file).to_owned(), offset });
++                }
++                at = sm.include_loc(at);
++            }
++            out
++        },
+         caret: attribution::token_site(sm, e.raw_loc),
+         range: attribution::range_of(sm, src.and_then(|d| d.labels.first()).map(|l| l.span)),
+         subject,

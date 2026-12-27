@@ -1,0 +1,4 @@
+# marksvl.sh <binary> <tag> <workers>: every unit's lookups of the library slice (157 observers), no judging
+set -u; unset MAKEFLAGS CARGO_MAKEFLAGS JOBSERVER_FIFO; export SLIP_HARNESS=1; R=$BUILD/corpus/llvm; O=$BUILD/802-scratch/ends/marks-$2; mkdir -p $O
+$1 migrate survey --db $R/migrate/llvm-mason-1832639-1798174889891765989/compile_commands.json --from llvm --to mason --owned $BUILD/corpus/llvm/src/llvm/include/llvm/ADT --owned $BUILD/corpus/llvm/src/llvm/include/llvm/Config --owned $BUILD/corpus/llvm/src/llvm/include/llvm/Demangle --owned $BUILD/corpus/llvm/src/llvm/include/llvm/Support --owned $BUILD/corpus/llvm/src/llvm/lib/Demangle --owned $BUILD/corpus/llvm/src/llvm/lib/Support --readonly $BUILD/corpus/llvm/src/llvm/lib/Support/BLAKE3 --readonly $BUILD/corpus/llvm/src/llvm/lib/Support/rpmalloc --rebuilt $BUILD/corpus/llvm$BUILD --store $O/st -j $3 --format json --relative-to $R/src > $O/o.json 2> $O/err
+echo "rc $? $(date +%T)" > $O/rc

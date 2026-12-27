@@ -1,0 +1,39 @@
+diff --git a/crates/slip_cli/tests/migrate_run/refused_opening_reports.rs b/crates/slip_cli/tests/migrate_run/refused_opening_reports.rs
+index ff1887fd3b..96cfc7a477 100644
+--- a/crates/slip_cli/tests/migrate_run/refused_opening_reports.rs
++++ b/crates/slip_cli/tests/migrate_run/refused_opening_reports.rs
+@@ -132,7 +132,7 @@ inline bool operator==(const Other &a, const Other &b) { return a.o == b.o; }\n"
+     let main = [SIZED, main].concat();
+     files.extend([("c.h", SIZES.into()), main_file(&["a.h", "c.h"], &main)]);
+     let ends: [(_, u64, End); 3] = [
+-        (ENGINE, 0, ("base_verified", &[])),
++        (ENGINE, 4, ("refusal_free", &["a.h", "c.h", "m.cpp"])),
+         (LADDERS, 4, ("refusal_free", &["a.h", "c.h", "m.cpp"])),
+         (ORDINARY, 0, ("refusal_free", &[])),
+     ];
+diff --git a/crates/slip_cli/tests/migrate_run/refused_openings_judged.rs b/crates/slip_cli/tests/migrate_run/refused_openings_judged.rs
+index 4ed512d575..4f96c5e8ec 100644
+--- a/crates/slip_cli/tests/migrate_run/refused_openings_judged.rs
++++ b/crates/slip_cli/tests/migrate_run/refused_openings_judged.rs
+@@ -133,17 +133,12 @@ fn an_image_that_the_rule_does_not_reach_is_answered_by_the_engine() {
+ 
+         let ran = run("engine-answer", &files, standard, ENGINE, &gcc);
+         let kept = stays(&ran.summary);
+-        let [(mask, "opening", _), (units, "inputs", mains)] = &kept[..] else {
++        let [(mask, "opening", _), (units, "lookup_apart", mains)] = &kept[..] else {
+             panic!("{standard}: {kept:?}")
+         };
+         assert_eq!((&mask[..], &mains[..]), (&["legacy::Mask"][..], &["m.cpp"][..]), "{standard}");
+-        let mut units = units.clone();
+-        units.sort_unstable();
+-        let read = [
+-            "legacy::operator==(const legacy::Mask &, const legacy::Mask &)",
+-            "legacy::size(const legacy::Mask &)",
+-        ];
+-        assert_eq!(units, read, "{standard}");
+-        assert_eq!((ran.stop(), &ran.published(&files)[..]), ("base_verified", &[][..]));
++        let read = ["legacy::operator==(const legacy::Mask &, const legacy::Mask &)"];
++        assert_eq!(units[..], read, "{standard}");
++        assert_eq!((ran.stop(), &ran.published(&files)[..]), ("refusal_free", &["c.h", "m.cpp"][..]));
+     }
+ }

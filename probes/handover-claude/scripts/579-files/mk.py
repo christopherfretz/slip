@@ -1,0 +1,53 @@
+import os
+P={}
+def p(n,policy='stay legacy::keep\n',**f): P[n]=(policy,f)
+def simple(n,decl,body,extra='',pre=''):
+    P[n]=('stay legacy::keep\n',{'fwd.h':'%snamespace legacy {\n#define BOTH %s void keep();\nBOTH\n}\n'%(pre,decl),'m.cpp':'#include "fwd.h"\nnamespace legacy { %s }\n%s'%(body,extra)})
+P['min']=('stay legacy::keep\n',{'fwd.h':'namespace legacy {\n#define BOTH class Str; void keep(Str *);\nBOTH\n}\n','m.cpp':'#include "fwd.h"\nnamespace legacy { class Str { }; }\n'})
+simple('func','int f();','int f() { return 1; }')
+simple('var','extern int x;','int x = 1;')
+simple('enumdef','enum class E : int;','enum class E : int { a };')
+simple('enumplain','enum E : int;','enum E : int { a };')
+simple('enumopaque','enum class E : int;','enum class E : int;')
+simple('refwd','class S;','class S;')
+simple('union','union U;','union U { int a; };')
+simple('struct','struct U;','struct U { int a; };')
+simple('tmpl','template<class T> struct V;','template<class T> struct V { };')
+simple('ftmpl','template<class T> int f(T);','template<class T> int f(T) { return 1; }')
+simple('partial','template<class T> struct V { };','template<class T> struct V<T *> { };')
+simple('spec','template<class T> struct V;','template<> struct V<int> { };')
+simple('specf','template<class T> int f(T);','template<> int f<int>(int) { return 1; }')
+simple('inst','template<class T> struct V { };','template struct V<int>;')
+simple('use','class S;','class S *p;')
+simple('useboth','class S;','class S { }; class S *p; S *q;')
+simple('friendc','class S;','class K { friend class S; };')
+simple('friendf','int f();','class K { friend int f(); };')
+simple('guide','template<class T> struct G { G(T); };','G(int) -> G<long>;')
+simple('members','class S;','class S { S(); ~S(); S &operator=(const S &); operator int(); }; S::S() { } S::~S() { }')
+simple('using','class S;','using T = S; class K : S2 { using S2::S2; };'.replace('class K','struct S2 { S2(int); }; class K'))
+simple('alias','using A = int;','using A = int;')
+simple('attr','class S;','class [[nodiscard]] S { };')
+simple('hbody','class S;','HEAD;',pre='#define HEAD class S { }\n')
+simple('harg','class S;','HEAD(S) { };',pre='#define HEAD(x) class x\n')
+simple('hargf','int f();','int HEAD(f)() { return 1; }',pre='#define HEAD(x) x\n')
+# qualified heads
+simple('qclass','class A { class B; };','class A::B { };')
+P['qout']=('stay legacy::keep\n',{'fwd.h':'namespace legacy {\n#define BOTH class S; int f(); template<class T> struct T1; void keep();\nBOTH\n}\n','m.cpp':'#include "fwd.h"\nclass legacy::S { };\nint legacy::f() { return 1; }\ntemplate<> struct legacy::T1<int> { };\n'})
+P['qmove']=('',{'fwd.h':'namespace legacy { class S; int f(); template<class T> struct T1; }\n','m.cpp':'#include "fwd.h"\nclass legacy::S { };\nint legacy::f() { return 1; }\ntemplate<> struct legacy::T1<int> { };\n'})
+for k,b in dict(spec='template<> struct V<int> { };',partial='template<class T> struct V<T *> { };',var='template<> int w<int> = 2;').items():
+    P['ud'+k]=('',{'dep@old.h':'namespace legacy { int old(); }\nusing namespace legacy;\n','fwd.h':'namespace legacy { template<class T> struct V { }; template<class T> int w = 1; }\n','m.cpp':'#include "dep/old.h"\n#include "fwd.h"\n'+b+'\n'})
+# StringRef shape
+P['strref']=('stay legacy::keep\n',{'fwd.h':'namespace legacy {\n#define BOTH template<class T> class Ref; void keep();\nBOTH\n}\n','ref.h':'#define PTR [[gsl::Pointer]]\n#include "fwd.h"\nnamespace legacy {\ntemplate<class T> class PTR Ref {\npublic:\n  const T *data = nullptr;\n};\n}\n','user.h':'#include "ref.h"\nnamespace legacy { struct Meta { Ref<char> s; }; }\n','m.cpp':'#include "user.h"\nconst char *f(legacy::Meta m) { return m.s.data; }\n','b.cpp':'#include "ref.h"\nconst char *g(legacy::Ref<char> s) { return s.data; }\n'})
+
+P['linkf']=('stay legacy::keep\n',{'fwd.h':'namespace legacy {\n#define BOTH int f(); inline int keep() { return f(); }\nBOTH\n}\n','m.cpp':'#include "fwd.h"\nnamespace legacy { int f() { return 0; } }\n','b.cpp':'#include "fwd.h"\nint main() { return legacy::keep(); }\n'})
+P['linkarg']=('stay legacy::keep\n',{'fwd.h':'#define HEAD(x) x\nnamespace legacy {\n#define BOTH int f(); inline int keep() { return f(); }\nBOTH\n}\n','m.cpp':'#include "fwd.h"\nnamespace legacy { int HEAD(f)() { return 0; } }\n','b.cpp':'#include "fwd.h"\nint main() { return legacy::keep(); }\n'})
+P['linkx']=('stay legacy::keep\n',{'fwd.h':'namespace legacy {\n#define BOTH extern int x; inline int keep() { return x; }\nBOTH\n}\n','m.cpp':'#include "fwd.h"\nnamespace legacy { int x = 0; }\n','b.cpp':'#include "fwd.h"\nint main() { return legacy::keep(); }\n'})
+P['usestr']=('stay legacy::keep\n',{'fwd.h':'namespace legacy {\n#define BOTH class Str; void keep(Str *);\nBOTH\n}\n','str.h':'#include "fwd.h"\nnamespace legacy { class Str { public: int a; }; }\n','m.cpp':'#include "str.h"\nint f(legacy::Str *s) { legacy::keep(s); return s->a; }\n'})
+P['usestr2']=('stay legacy::keep\n',{'fwd.h':'namespace legacy {\n#define BOTH class Str; void keep(Str *);\nBOTH\n}\n','str.h':'#include "fwd.h"\nnamespace legacy { class Str { public: int a; }; }\n','m.cpp':'#include "str.h"\nint f(legacy::Str *s) { return s->a; }\n'})
+P['mainok']=('stay legacy::keep\n',{'fwd.h':P['min'][1]['fwd.h'],'m.cpp':'#include "fwd.h"\nnamespace legacy { class Str { }; }\nnamespace legacy { int other() { return 1; } }\n'})
+P['udspec2']=('',{'dep@old.h':'namespace legacy { int old(); }\nusing namespace legacy;\n','fwd.h':'namespace legacy { template<class T> struct V { }; }\n','m.cpp':'#include "dep/old.h"\n#include "fwd.h"\ntemplate<> struct V<int> { };\nnamespace legacy { int other() { return 1; } }\n'})
+P['sub']=('',{'m.cpp':'namespace legacy { namespace a { template<class T> struct V { }; } using namespace a; template<> struct V<int> { }; }\n'})
+for n,(pol,f) in P.items():
+    os.makedirs('q/'+n,exist_ok=True)
+    f=dict(f); f['policy']=pol
+    for k,t in f.items(): open('q/%s/%s'%(n,k),'w').write(t)

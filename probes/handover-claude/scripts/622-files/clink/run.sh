@@ -1,0 +1,7 @@
+L=$BUILD/scratch; O=$L/clink/out; MAIN=$BUILD/target/617m/release/slip; ENG=$1; JARGS="--judged-control"
+prog(){ echo $L/clink/$1/src; }
+for n in fd-tmpl fd-inline fd-plain; do s=$(prog $n); for std in 20 23; do for bm in main:ord main:lad eng:jud; do b=${bm%:*}; m=${bm#*:}; W=$O/$n-$std-$b-$m; mkdir -p $W; cp -r $s $W/; cd $W
+python3 -c "import json,glob;print(json.dumps([{'directory':'$W/src','file':f.split('/')[-1],'arguments':['clang++-19','-std=c++$std','-I$W/src/dep','-c',f.split('/')[-1]]} for f in sorted(glob.glob('$W/src/*.cpp'))]))" > cdb.json
+a=; x=$MAIN; [ $m = lad ] && a="--site-ladders --judge-rounds 10"; [ $m = jud ] && { x=$ENG; a="$JARGS"; }
+env -u MAKEFLAGS -u CARGO_MAKEFLAGS -u SLIP_JOBSERVER_FIFO -u JOBSERVER_FIFO SLIP_HARNESS=1 $x migrate run -j 1 --from legacy --to acme --db cdb.json --owned src --readonly src/dep --store st $a --relative-to src --patch p.patch --summary s.json > log 2>&1; r=$?; pub=nothing; cp -r src a; [ -s p.patch ] && { pub=PUBLISHED; (cd a; patch -s -p0 -i ../p.patch); }
+v=; for c in clang++-19 g++-13 g++-14; do for f in src a; do $c -w -std=c++$std -I$f/dep $f/*.cpp -o x 2>/dev/null && { ./x; v="$v $?"; } || v="$v CE"; done; done; echo "$n c++$std $m rc$r $pub:$v $(grep -ohE 'startup_order_unproven|reader_not_accepted|part_not_written|base_verified|not_accepted' log s.json | sort -u | tr '\n' ' ')$([ $r = 0 ] || head -2 log | cut -c1-150)"; done; done; done

@@ -1,0 +1,57 @@
+diff -ru $BUILD/625-scratch/x1/crates/slip_refactor/src/relocate/requalify/mod.rs $BUILD/625-scratch/c2/crates/slip_refactor/src/relocate/requalify/mod.rs
+--- $BUILD/625-scratch/x1/crates/slip_refactor/src/relocate/requalify/mod.rs	2026-12-23 05:25:40.000000000 -0500
++++ $BUILD/625-scratch/c2/crates/slip_refactor/src/relocate/requalify/mod.rs	2026-12-23 05:58:40.470558367 -0500
+@@ -437,10 +437,12 @@
+     let sm = unit.sm();
+     let mut out: BTreeMap<Digest, String> = BTreeMap::new();
+     let mut texts: BTreeMap<Digest, String> = BTreeMap::new();
++    let mut written: Option<HashSet<Digest>> = None;
+     let mut set_aside = false;
+     let mut stayed = false;
+     for e in units {
+         let Some(e) = world.text_unit(keys, e) else { continue };
++        throwaway_log(&format!("MOV {:?} {} side {:?} key {:?} at {:?}", ast.decls.get(e).kind(), slip_digest::display_name(ast, e), world.side(e), unit_key(ast, sm, keys, file_cache, e), sm.offset_of(ast.decls.get(e).loc()).map(|(f, o)| (file_cache.path(f).map(|p| String::from_utf8_lossy(p).into_owned()), o))));
+         if world.side(e) == Side::Out {
+             continue;
+         }
+@@ -465,6 +467,16 @@
+             set_aside = true;
+             continue;
+         }
++        if std::env::var_os("T_KEEP").is_none()
++            && world.side(e) == Side::S
++        {
++            let w = written.get_or_insert_with(|| throwaway_written(ast, sm, keys, file_cache));
++            throwaway_log(&format!("LEFT-OUT-CANDIDATE written={} {}", w.contains(&k), slip_digest::display_name(ast, e)));
++            if !w.contains(&k) {
++                stayed = true;
++                continue;
++            }
++        }
+         out.insert(k, slip_digest::display_name(ast, e));
+     }
+     let keys = if out.is_empty() { texts } else { out };
+@@ -1525,3 +1537,23 @@
+         assert!(c.windows(2).all(|w| w[0].0 < w[1].0), "sorted: {c:?}");
+     }
+ }
++
++fn throwaway_log(l: &str) {
++    use std::io::Write;
++    if let Some(p) = std::env::var_os("T_LOG") {
++        let mut f = std::fs::OpenOptions::new().append(true).create(true).open(p).unwrap();
++        writeln!(f, "{l}").unwrap();
++    }
++}
++
++fn throwaway_written(ast: &Ast, sm: &slip_kiln::kiln::source::SourceManager, keys: &mut Keys<'_>, file_cache: &mut FileCache<'_>) -> HashSet<Digest> {
++    let mut out = HashSet::new();
++    for d in ast.decls.ids() {
++        if matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) || no_unit(ast, d) || keys.entity(d) != namespace_scope_unit(ast, keys, d) { continue; }
++        if matches!(file_cache.expansion_file(sm, ast.decls.get(d).loc()), Some((_, super::FileClass::Owned))) {
++            let e = keys.entity(d);
++            out.extend(unit_key(ast, sm, keys, file_cache, e));
++        }
++    }
++    out
++}

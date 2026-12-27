@@ -1,0 +1,157 @@
+diff --git a/crates/slip_refactor/src/relocate/requalify/claims.rs b/crates/slip_refactor/src/relocate/requalify/claims.rs
+index 435b872e13..17c37fd8bf 100644
+--- a/crates/slip_refactor/src/relocate/requalify/claims.rs
++++ b/crates/slip_refactor/src/relocate/requalify/claims.rs
+@@ -683,6 +683,25 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                 .map_err(|defect| format!("requalify: {defect}"))
+                 .map(|proof| proof.as_ref().and_then(retained::PlanSession::for_keep_verdict))
+         };
++        // Throwaway: why there is no split session: `refused` for the destination
++        // that is open already, `absent` for want of one beside such a
++        // destination, `None` where there is one or the destination is new.
++        let root_open = {
++            let to = rule.to.first().and_then(|t| std::str::from_utf8(t).ok());
++            to.is_some_and(|to| {
++                let name = slip_kiln::kiln::ast::names::DeclName::ident(ast.symbols().intern(to));
++                ast.lookup_local(ast.tu, name).iter().next().is_some()
++            })
++        };
++        let session_group = || -> Result<Option<&'static str>, String> {
++            let session: Option<Result<_, &SplitSegmentRefusal>> = retained_session(true)?;
++            Ok(match session {
++                _ if !root_open => None,
++                Some(Ok(_)) => None,
++                Some(Err(refusal)) => Some(if refusal.decl.is_none() { "refused" } else { "refused_at_decl" }),
++                None => Some("absent"),
++            })
++        };
+         let judge_enabled = builder.judge_sites.is_some();
+         let spell_reference =
+             |ask: &Ask<'_>, keys: &mut Keys<'_>, rung, side, view, notes: &mut Vec<_>| {
+@@ -1055,6 +1074,20 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                             {
+                                 planned = Ok(spell::Spelled::Replace(write));
+                             }
++                            if builder.judged
++                                && let Err(why) = planned
++                                && let Some(group) = row_try!(session_group())
++                            {
++                                let target = match row.proposal {
++                                    Proposal::Spell { side, view } => Some((side, view)),
++                                    _ => None,
++                                };
++                                if let Some(write) =
++                                    spell::no_session_offer(&ask, keys, target, why, group)
++                                {
++                                    planned = Ok(spell::Spelled::Replace(write));
++                                }
++                            }
+                             if builder.judged
+                                 && tier == Tier::MacroArgument
+                                 && matches!(planned, Err(Why::Spell(SpellRejected::AnchorUnnamed)))
+@@ -1308,6 +1341,22 @@ pub fn write_claims_declining<L: BasisPartLoader>(
+                                     }
+                                     other => other,
+                                 };
++                                let planned = match planned {
++                                    Err(why)
++                                        if builder.judged
++                                            && let Some(group) = session_group()?
++                                            && let Some(write) = spell::no_session_offer(
++                                                &ask,
++                                                keys,
++                                                Some((target_side, view)),
++                                                why,
++                                                group,
++                                            ) =>
++                                    {
++                                        Ok(spell::Spelled::Replace(write))
++                                    }
++                                    other => other,
++                                };
+                                 match planned {
+                                     // H5, before the pieces join into one.
+                                     Ok(spell::Spelled::Replace(s))
+diff --git a/crates/slip_refactor/src/relocate/requalify/spell.rs b/crates/slip_refactor/src/relocate/requalify/spell.rs
+index f8c5f6cc27..b5e224e054 100644
+--- a/crates/slip_refactor/src/relocate/requalify/spell.rs
++++ b/crates/slip_refactor/src/relocate/requalify/spell.rs
+@@ -553,6 +553,78 @@ pub(super) fn body_rooted(
+     Some(replacement)
+ }
+ 
++/// The rooted spelling of a name refused with `why` for want of the split
++/// session alone, whatever kind of name it is: a re-root renames the written
++/// root, a `Spell` takes its view's recorded path. The judged search alone
++/// writes it, and the judge decides.
++pub(super) fn no_session_offer(
++    ask: &Ask<'_>,
++    keys: &mut Keys<'_>,
++    target: Option<(Side, DeclId)>,
++    why: Why,
++    group: &str,
++) -> Option<Replacement> {
++    let waits = match why {
++        Why::Spell(R::AdmitImageLookupFailed) => split_lookup_site(ask),
++        Why::Spell(R::MacroSplitNoSession) => true,
++        Why::Other(Reason::DeclaratorPlacementUnknown | Reason::MacroBody) => true,
++        _ => false,
++    };
++    let ast = ask.unit.ast();
++    let terminal = ast.written_refs.get(ask.terminal);
++    let mut path = || -> Option<Replacement> {
++        let path = match target {
++            Some((side, view)) => {
++                let image = image_path(ask, side, view).ok()?;
++                if matches!(image.lookup, Err(ImageLookupError::Structure(_))) {
++                    return None;
++                }
++                image_spelling(ask, Form::FullRooted, false, &image.components).ok()?.1
++            }
++            None => reroot(ask, true).ok()?.1,
++        };
++        let replacement = if ask.head {
++            head_replacement(path)
++        } else {
++            let dependent = terminal.flags & REF_DEPENDENT != 0;
++            spelled(true, path, anchor_piece(ask, keys, dependent).ok()?, 3)
++        };
++        writable(ask, &replacement).ok()?;
++        Some(replacement)
++    };
++    let dir = std::path::Path::new("$BUILD/755-scratch/offers");
++    let narrow = group != "refused" && dir.join("narrow").exists();
++    let write = if waits && !narrow { path() } else { None };
++    if let Ok(mut log) =
++        std::fs::OpenOptions::new().append(true).create(true).open(dir.join("log"))
++    {
++        use std::io::Write as _;
++        let (file, lo, hi) = ask.site;
++        let _ = log.write_all(
++            format!(
++                "{group}\t{}\t{why:?}\t{:?}{}{}\t{:?}\t{}:{lo}-{hi}\t{}\n",
++                if write.is_some() {
++                    "offered"
++                } else if !waits {
++                    "other_reason"
++                } else if narrow {
++                    "withheld"
++                } else {
++                    "no_spelling"
++                },
++                terminal.role,
++                if terminal.flags & REF_DEPENDENT != 0 { "+dependent" } else { "" },
++                if ask.head { "+head" } else { "" },
++                ask.tier,
++                ask.unit.sm().file_name(file),
++                std::process::id(),
++            )
++            .as_bytes(),
++        );
++    }
++    write
++}
++
+ /// A refused argument has no mapped write. Ask for P0's physical form
+ /// without its lookup prediction. The judge checks the anchor at every
+ /// delivery of the resulting range, including the stringized copy.

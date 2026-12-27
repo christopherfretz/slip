@@ -1,0 +1,41 @@
+## as_written g++-13/clang++-19 compile [False, False] table is []
+   c++17 verdict not_verified rc 1
+    recorded part differs: not counted (0)
+   c++23 verdict not_verified rc 1
+    recorded part differs: not counted (0)
+## A_two_directives g++-13/clang++-19 compile [True, True] table is ['_ZN3old4info5tableE']
+   c++17 verdict not_verified rc 1
+    changed f()
+    recorded part differs: not counted (0)
+   c++23 verdict not_verified rc 1
+    changed f()
+    recorded part differs: not counted (0)
+## A2_two_rooted g++-13/clang++-19 compile [True, True] table is ['_ZN3old4info5tableE']
+   c++17 verdict not_verified rc 1
+    changed f()
+    recorded part differs: not counted (0)
+   c++23 verdict not_verified rc 1
+    changed f()
+    recorded part differs: not counted (0)
+## B_old_only g++-13/clang++-19 compile [True, True] table is ['_ZN3old4info5tableE']
+   c++17 verdict not_verified rc 1
+    recorded part differs: not counted (0)
+   c++23 verdict not_verified rc 1
+    recorded part differs: not counted (0)
+## C_old_only_and_pair g++-13/clang++-19 compile [True, True] table is ['_ZN3old4info5tableE']
+   c++17 verdict not_verified rc 1
+    recorded part differs: not counted (0)
+   c++23 verdict not_verified rc 1
+    recorded part differs: not counted (0)
+## D_neu_only g++-13/clang++-19 compile [True, True] table is ['_ZN3old4info5tableE']
+   c++17 verdict not_verified rc 1
+    recorded part differs: not counted (0)
+   c++23 verdict not_verified rc 1
+    recorded part differs: not counted (0)
+## E_two_and_pair g++-13/clang++-19 compile [True, True] table is ['_ZN3old4info5tableE']
+   c++17 verdict not_verified rc 1
+    changed f()
+    recorded part differs: not counted (0)
+   c++23 verdict not_verified rc 1
+    changed f()
+    recorded part differs: not counted (0)

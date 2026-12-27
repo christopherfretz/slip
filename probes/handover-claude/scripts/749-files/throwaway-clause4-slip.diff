@@ -1,0 +1,152 @@
+diff --git a/crates/slip_cli/src/migrate_run/blame.rs b/crates/slip_cli/src/migrate_run/blame.rs
+index ad43e9a8ce..ec5130ef8b 100644
+--- a/crates/slip_cli/src/migrate_run/blame.rs
++++ b/crates/slip_cli/src/migrate_run/blame.rs
+@@ -95,6 +95,15 @@ impl Survey {
+         Ok(())
+     }
+ 
++    pub fn dump_749(&self, out: &mut String) {
++        use std::fmt::Write as _;
++        for (path, members) in &self.members {
++            for m in members {
++                let _ = writeln!(out, "M\t{}\t{}\t{}\t{}", String::from_utf8_lossy(path), m.lo, m.hi, m.key);
++            }
++        }
++    }
++
+     /// The smallest declarations of `path` around an offset before the edits,
+     /// if they move.
+     pub fn enclosing(
+@@ -464,7 +473,7 @@ impl<'a> Index<'a> {
+                     self.declaration(&mut found, at);
+                     continue;
+                 }
+-                Kind::Range | Kind::Note | Kind::Expansion | Kind::StringizedToken => continue,
++                Kind::Range | Kind::Note | Kind::Expansion | Kind::StringizedToken | Kind::Outer => continue,
+             };
+             self.add(&mut found, at, rank);
+         }
+@@ -474,9 +483,17 @@ impl<'a> Index<'a> {
+     /// The units around each error of a reader that has any, in the order of
+     /// the file. An error can cause those after it.
+     fn around(&self, unit: &crate::verify_diagnostics::UnitEvidence) -> Vec<BTreeSet<Digest>> {
++        let on = |name: &str| std::env::var_os(name).is_some();
++        let (order, outer) = (on("SLIP_749_ORDER"), on("SLIP_749_OUTER"));
+         let mut found = BTreeMap::new();
+-        for d in &unit.diagnostics {
+-            let kinds = [&[Kind::Subject, Kind::Caret][..], &[Kind::Frame], &[Kind::Expansion]];
++        for (ordinal, d) in unit.diagnostics.iter().enumerate() {
++            let ordinal = if order { ordinal } else { 0 };
++            let kinds = [
++                &[Kind::Subject, Kind::Caret][..],
++                &[Kind::Frame],
++                &[Kind::Expansion],
++                if outer { &[Kind::Outer] } else { &[] },
++            ];
+             let hit = kinds.into_iter().find_map(|kinds| {
+                 let mut sites = d.sites.iter().filter(|s| kinds.contains(&s.kind));
+                 sites.find_map(|s| {
+@@ -487,9 +504,13 @@ impl<'a> Index<'a> {
+                     }
+                     let offset = before(self.image, path, s.lo.into());
+                     let units = self.survey.enclosing(path, offset, self.movers);
+-                    (!units.is_empty()).then_some(((path, offset), units))
++                    (!units.is_empty()).then_some(((ordinal, path, offset), units))
+                 })
+             });
++            if on("SLIP_749_TRACE") {
++                let sites: Vec<_> = d.sites.iter().map(|s| format!("{:?} {}:{}", s.kind, String::from_utf8_lossy(&s.file.path).rsplit('/').next().unwrap_or(""), s.lo)).collect();
++                eprintln!("749 #{ordinal} {} {sites:?} -> {:?}", d.message, hit.as_ref().map(|(_, u)| u.iter().map(|k| k.to_string()[..8].to_owned()).collect::<Vec<_>>()));
++            }
+             found.extend(hit);
+         }
+         found.into_values().collect()
+diff --git a/crates/slip_cli/src/migrate_run/sweep/control.rs b/crates/slip_cli/src/migrate_run/sweep/control.rs
+index 04fc3a429c..5343b29a4f 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/control.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/control.rs
+@@ -205,7 +205,26 @@ impl Engine<'_, '_> {
+             return Ok(Err("incomplete_verification".into()));
+         }
+         match self.prepare(Some(first_id))? {
+-            Ok(first) => self.search(first).map(Ok),
++            Ok(first) => {
++                if let Some(dir) = std::env::var_os("SLIP_749") {
++                    use std::fmt::Write as _;
++                    let mut out = String::new();
++                    self.p.survey.dump_749(&mut out);
++                    for t in self.basis.tracks {
++                        let _ = writeln!(out, "T\t{}\t{}", t.observer, String::from_utf8_lossy(&t.main_path));
++                        for i in &t.inputs {
++                            let _ = writeln!(out, "I\t{}\t{}", t.observer, String::from_utf8_lossy(i));
++                        }
++                    }
++                    for k in &self.movers {
++                        let _ = writeln!(out, "K\t{k}\t{}", self.context.table.label(k).unwrap_or("?"));
++                    }
++                    let _ = writeln!(out, "O\t{}", Digest(first.id.overlay));
++                    std::fs::write(std::path::Path::new(&dir).join(format!("dump.{}", self.basis.round)), out).unwrap();
++                    return Err(crate::commands::Failure::Input("plan only: stopped before the judgment".into()));
++                }
++                self.search(first).map(Ok)
++            }
+             Err(why) => Ok(Err(why)),
+         }
+     }
+diff --git a/crates/slip_cli/src/migrate_run/sweep/gate.rs b/crates/slip_cli/src/migrate_run/sweep/gate.rs
+index 037f1eddf5..eaaf3410e0 100644
+--- a/crates/slip_cli/src/migrate_run/sweep/gate.rs
++++ b/crates/slip_cli/src/migrate_run/sweep/gate.rs
+@@ -102,7 +102,11 @@ impl Projection {
+             report,
+             &evidence.diagnosed,
+         );
++        let first_only = std::env::var_os("SLIP_749_FIRST").is_some();
+         for (at, &why) in &blame.failures {
++            if first_only && why == "diagnostic" {
++                continue;
++            }
+             let (path, lo, ..) = coordinates(at);
+             let near = self.survey.enclosing(path, lo, movers);
+             blame.around.extend(near.into_iter().map(|key| (key, why)));
+diff --git a/crates/slip_cli/src/verify_diagnostics.rs b/crates/slip_cli/src/verify_diagnostics.rs
+index 211f17adea..44d4edf293 100644
+--- a/crates/slip_cli/src/verify_diagnostics.rs
++++ b/crates/slip_cli/src/verify_diagnostics.rs
+@@ -116,6 +116,7 @@ const KINDS: &[Kind] = &[
+     Kind::Note,
+     Kind::Expansion,
+     Kind::StringizedToken,
++    Kind::Outer,
+ ];
+ 
+ /// Bind every site to an input of this exact verify shard. Even a record
+diff --git a/crates/slip_kiln/src/parse/diagnostics.rs b/crates/slip_kiln/src/parse/diagnostics.rs
+index 8fb34cdfc6..7b3f988557 100644
+--- a/crates/slip_kiln/src/parse/diagnostics.rs
++++ b/crates/slip_kiln/src/parse/diagnostics.rs
+@@ -63,6 +63,7 @@ pub enum Kind {
+     Note,
+     Expansion,
+     StringizedToken,
++    Outer,
+ }
+ 
+ impl UnitEvidence {
+@@ -144,6 +145,15 @@ impl DiagnosticInputs {
+         {
+             self.expansions.append(record, at, &inputs[*index], &mut sites);
+         }
++        let outer = record.caret.outermost_expansion();
++        for at in outer.into_iter().chain(&record.includes) {
++            if let Some((index, path)) = self.by_buffer.get(&at.file)
++                && at.path == *path
++                && u64::from(at.offset) < inputs[*index].size
++            {
++                sites.push(Site { file: inputs[*index].clone(), lo: at.offset, hi: at.offset, kind: Kind::Outer });
++            }
++        }
+         sites
+     }
+ }
