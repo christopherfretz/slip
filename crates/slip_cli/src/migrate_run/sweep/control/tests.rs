@@ -600,6 +600,79 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
     assert_eq!(p.pins, BTreeSet::from([UNIT, own]));
 }
 
+/// WP-858. Of a failed place the refusal of a name in an unnamed namespace alone
+/// says what stays: no other refusal does, nor that one at a place that did
+/// not fail, nor for a unit that does not move. What is around a place goes
+/// first.
+#[test]
+fn wp858_only_a_refused_name_in_an_unnamed_namespace_holds_what_it_found() {
+    let (own, near) = (Digest([7; 32]), Digest([8; 32]));
+    for (reason, subject, failed, around, stays) in [
+        (Reason::UnnamedView, UNIT, 10, None, UNIT),
+        (Reason::SpellRejected, UNIT, 10, None, own),
+        (Reason::UnnamedView, UNIT, 30, None, own),
+        (Reason::UnnamedView, ENTITY, 10, None, own),
+        (Reason::UnnamedView, UNIT, 10, Some(near), near),
+    ] {
+        let mut p = projection();
+        p.survey = blame::Survey::with_member(b"/src/m.cpp", own);
+        let ladder = p.ladders.sites.get_mut(&at(10)).unwrap();
+        ladder.subjects = BTreeSet::from([subject]);
+        ladder.reasons = BTreeSet::from([reason]);
+        let around = around.map(|key| (key, "diagnostic")).into_iter().collect();
+        // The reader without an answer names no unit: its own file is next.
+        let unread = BTreeMap::from([(READER, RecheckFailure::Unavailable)]);
+        let m = Measured { around, unread, ..measured(&p, &[at(failed)], &[]) };
+        let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+        let round = with_basis("wp858-refused-name", |basis| {
+            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let tracks = [track(READER, &["/src/m.cpp"])];
+            let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+            let (table, driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &BTreeSet::from([UNIT, own, near]), &table, &basis, &driver, 0).unwrap()
+        });
+        assert!(round.is_some(), "{reason:?} {failed}");
+        assert_eq!(p.pins, BTreeSet::from([stays]), "{reason:?} {failed}");
+    }
+}
+
+/// WP-858, for the origin of WP-820. The hold for a refused name answers the
+/// readers whose rows name its place. A reader that failed elsewhere is in no
+/// such origin.
+#[test]
+fn wp858_the_hold_of_a_refused_name_answers_the_readers_that_failed_there() {
+    let other = Digest([9; 32]);
+    for (there, offsets) in
+        [(vec![READER], vec![10]), (vec![other], vec![20]), (vec![READER, other], vec![10, 20])]
+    {
+        let mut p = projection();
+        let ladder = p.ladders.sites.get_mut(&at(10)).unwrap();
+        ladder.subjects = BTreeSet::from([UNIT]);
+        ladder.reasons = BTreeSet::from([Reason::UnnamedView]);
+        let mut m = measured(&p, &[at(10)], &[]);
+        for (reader, lo) in [(READER, 10), (other, 20)] {
+            let row = Digest([5; 32]);
+            m.rows.add(reader, row, "binding", Value::Null);
+            let place = Some(holds::Place::of_site(&at(lo)));
+            m.rows.place(row, holds::RowId { place, ..holds::RowId::bare(reader, "binding") });
+        }
+        let rows = protocol::Readers::from([Digest([5; 32]).0]);
+        m.requests.insert(at(10), there.iter().map(|id| (id.0, rows.clone())).collect());
+        let mut result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+        let judgment = Rc::get_mut(&mut result.control.as_mut().unwrap().judgment).unwrap();
+        judgment.readers = [READER, other].map(|id| (id.0, protocol::Reader::default())).into();
+        assert!(next_plan(&mut p, &result).0);
+        let report: BTreeMap<_, _> = p.stayed().collect();
+        let [hold] = report["holds"].as_array().unwrap() else { panic!("{report:?}") };
+        let rows = |field| hold.get(field).unwrap().as_array().unwrap().iter();
+        let why: Vec<_> = rows("keys").map(|key| key.get("why").unwrap().as_str()).collect();
+        assert_eq!(why, [Some("unnamed_view")]);
+        let origin: Vec<_> =
+            rows("origin").map(|row| row.get("offset").unwrap().as_u64().unwrap()).collect();
+        assert_eq!(origin, offsets, "{there:?}");
+    }
+}
+
 /// The next plan starts at the image that was rejected. A trial after it that
 /// was refused leaves no pin and no spelling to that plan or to the report.
 #[test]
