@@ -67,7 +67,9 @@ impl Projection {
             // its reader has errors after that, then they are all taken: each
             // stay costs a plan.
             let again = m.errors.iter().filter(|(reader, _)| self.trace.erred.contains(reader));
-            units.extend(again.flat_map(|(_, near)| near).map(|&key| (key, "diagnostic")));
+            let again: Vec<_> = again.filter(|(_, near)| !near.is_empty()).collect();
+            answered.extend(again.iter().map(|(reader, _)| **reader));
+            units.extend(again.iter().flat_map(|(_, near)| *near).map(|&key| (key, "diagnostic")));
             self.trace.erred.extend(m.errors.keys());
         }
         if units.is_empty() {
@@ -114,9 +116,12 @@ impl Projection {
             ("files", files),
             ("unpublished", why),
         ]));
-        // An issue of the whole image can name a unit too, and is no reader's.
         let answered: protocol::Readers = answered.iter().map(|reader| reader.0).collect();
-        let answered = answered.intersection(rejected).copied().collect();
+        let mut answered: protocol::Readers = answered.intersection(rejected).copied().collect();
+        if answered.is_empty() {
+            // An issue of the whole image names the units, and no reader does.
+            answered.clone_from(rejected);
+        }
         let keys = units.iter().map(|(key, &why)| (key, why.to_owned()));
         let hold = StayHold::new(basis.round + 1, keys, &follows, table);
         self.trace.run.push(hold.rows(m.rows.ids(&answered)), basis.tracks);

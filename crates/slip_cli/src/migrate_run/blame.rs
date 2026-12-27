@@ -805,12 +805,16 @@ impl Round {
             let near = evidence.get(&id).map(|unit| index.around(unit)).unwrap_or_default();
             if let Some(first) = near.first() {
                 self.around.extend(first.iter().map(|&key| (key, "diagnostic")));
-                first.iter().for_each(|&key| self.near(key, id));
+                for &key in first {
+                    self.near(key, id);
+                }
                 self.errors.insert(id, near.into_iter().flatten().collect());
             }
             for f in findings {
                 let near = survey.finding_units(f, image, movers);
-                near.iter().for_each(|&key| self.near(key, id));
+                for &key in &near {
+                    self.near(key, id);
+                }
                 self.around.extend(near.into_iter().map(|key| (key, "finding")));
             }
             if self.rows.len() == before {

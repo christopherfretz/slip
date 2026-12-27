@@ -169,12 +169,12 @@ fn wp820_an_opening_that_is_not_written_is_an_origin() {
             let control = control(&run.summary);
             assert_eq!(get_u64(control, "judgments"), Some(1));
             let [hold] = rows(control, "holds") else { panic!("{control:?}") };
-            let ties: Vec<_> = rows(hold, "tied")
+            let edges: Vec<_> = rows(hold, "tied")
                 .iter()
                 .map(|t| (text(t, "name"), text(t, "from_name"), text(t, "edge")))
                 .collect();
             let with: Vec<_> = with.iter().map(|&name| (name, "legacy::f()", "other")).collect();
-            assert_eq!(ties, with, "{name} {standard}");
+            assert_eq!(edges, with, "{name} {standard}");
         }
     }
 }

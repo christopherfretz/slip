@@ -545,6 +545,46 @@ fn wp636_a_refused_trial_leaves_nothing_to_the_next_plan() {
     assert_eq!((&p.pins, &p.ladders), (&kept, &control));
 }
 
+/// WP-820. The origin of a hold is the rows of the readers that the step
+/// answers, and of all rejected ones if no row of a reader names the unit.
+#[test]
+fn wp820_a_hold_has_the_rows_of_the_readers_that_it_answers() {
+    let other = Digest([9; 32]);
+    let origin = |change: fn(&mut Measured)| {
+        let mut p = projection();
+        let mut m = measured(&p, &[], &[]);
+        for (reader, lo) in [(READER, 10), (other, 20)] {
+            let row = Digest([5; 32]);
+            m.rows.add(reader, row, "binding", Value::Null);
+            let place = Some(holds::Place::of_site(&at(lo)));
+            m.rows.place(row, holds::RowId { place, ..holds::RowId::bare(reader, "binding") });
+        }
+        change(&mut m);
+        let mut result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+        let judgment = Rc::get_mut(&mut result.control.as_mut().unwrap().judgment).unwrap();
+        judgment.readers = [READER, other].map(|id| (id.0, protocol::Reader::default())).into();
+        assert!(next_plan(&mut p, &result).0);
+        let report: BTreeMap<_, _> = p.stayed().collect();
+        let [hold] = report["holds"].as_array().unwrap() else { panic!("{report:?}") };
+        let rows = hold.get("origin").unwrap().as_array().unwrap().iter();
+        rows.map(|row| row.get("offset").and_then(Value::as_u64).unwrap()).collect::<Vec<_>>()
+    };
+    let around = |m: &mut Measured| {
+        m.around.insert(UNIT, "finding");
+        m.rows.near.insert(UNIT, BTreeSet::from([Digest([9; 32])]));
+    };
+    assert_eq!(origin(around), [20]);
+    let named = |m: &mut Measured| {
+        m.units.insert(UNIT, "finding");
+        m.rows.named.insert(UNIT, BTreeSet::from([READER]));
+    };
+    assert_eq!(origin(named), [10]);
+    let split = |m: &mut Measured| {
+        m.units.insert(UNIT, "split");
+    };
+    assert_eq!(origin(split), [10, 20]);
+}
+
 /// If the fold refuses the plan in which the unit stays, the search's answer
 /// stands: there is no next plan, no pin is left, and the report and the
 /// printed text have the unit and the fold's own words. No program is known
