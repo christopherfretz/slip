@@ -22,7 +22,7 @@
 //! (WP-623).
 use super::built::{gcc, with_linker};
 use super::emitted_images::{Compiler, compiled_by, gccs};
-use super::equal_undecided::NOT_CLOSED;
+use super::equal_undecided::{NOT_CLOSED, OTHER};
 use super::wp438_judge::{run_fixture, run_text, run_with_standard};
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::{causes, first_rejection};
@@ -235,8 +235,9 @@ fn inside_in_the_closed_world(
                 let refused = if judged { "base_verified" } else { "reader_not_accepted" };
                 assert_eq!(stop, refused, "{at}");
                 let [reader] = rows(&summary, "unconfirmed") else { panic!("{at}") };
-                let reason = "the compiler emits something else: the operand 7 became 50";
-                assert_eq!(get_str(reader, "reason"), Some(reason), "{at}");
+                // Which instruction differs first is the machine's.
+                let reason = get_str(reader, "reason").unwrap();
+                assert!(reason.starts_with(OTHER), "{at}: {reason}");
             } else {
                 assert_eq!((stop, movers(&summary)), ("refusal_free", Some(2)), "{at}");
                 ends(&root, &published(&root), by_gcc);
