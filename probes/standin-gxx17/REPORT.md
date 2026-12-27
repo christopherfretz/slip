@@ -94,3 +94,43 @@ elapsed. See [parse results](parse.txt).
 cargo build --release -p slip_cli --bin slip
 SLIP_HARNESS=1 slip parse --db "$WORK/compile_commands.json" --store "$WORK/census-store" -j 4
 ```
+
+## Closed-world migration into the populated LLVM namespace
+
+The migration starts from an empty store, using the same database and
+release binary as the parse census. `OWNED_FLAGS` consists of 318 separate
+`--owned` file arguments, one per path from the dependency lists above,
+including the generated Clang files. No directory is declared owned.
+Generated Clang files take precedence over the read-only build directory.
+The policy contains the single line `moves clang::PreprocessedEntity`.
+
+```sh
+export SLIP_HARNESS=1 SLIP_REQUAL_CENSUS=1 SLIP_MUT_ADL=none
+slip migrate run --db "$WORK/compile_commands.json" --from clang --to llvm \
+  --closed-world --placement-assumptions --judged-control \
+  --judge-rounds 40 --max-rounds 12 \
+  --policy "$WORK/moves-preprocessed-entity.policy" --relative-to "$ROOT" \
+  "${OWNED_FLAGS[@]}" --readonly "$ROOT/src/llvm" \
+  --readonly "$ROOT/src/third-party" --readonly "$ROOT/build" \
+  --store "$OUT/store" --patch "$OUT/final.patch" --vfs "$OUT/vfs.json" \
+  --declared "$OUT/declared" --rounds-dir "$OUT/rounds" \
+  --summary "$OUT/summary.json" -j 4 --memory 9G
+```
+
+The run allows 40 judgments and 12 planning rounds. A monitor samples
+process RSS and shared pool usage every minute. Its stop condition is
+pool usage above 15 GiB, including cache. The 9 GiB worker budget is
+separate from this pool-wide limit.
+
+[Completed judgments](judgments.txt) are counted from each reader's
+verify shard. Acceptance requires an OK outcome and either a verified
+verdict or a mismatch with no unwaived causes (`vbo`). The rejected count
+includes unverified verdicts. Refused is rejected plus not parsed.
+Stays count distinct stay keys in the plan's explanation, excluding
+separate reach-loss and incomplete-use diagnostics. The first five
+counts agree with the declared plans' kept counts.
+
+At judgments 2, 4, 6 and 8, 21 of 104 readers were accepted each time
+(5 verified, 16 by outcome). This matches the earlier clang 19 command
+run with Kiln `c8b9d3935437` at these judgments. Both runs had 0, 3,
+34 and 79 stays in the first four plans. These are intermediate results.
