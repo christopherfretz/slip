@@ -698,6 +698,10 @@ fn wp862_a_pair_by_order_is_asked_of_every_reader() {
                             assert_eq!(first.as_deref(), Some("_ZN3old1fEv"), "{at} {n}");
                         }
                     }
+                    // WP-863 §4: a refusal has its symbols, for whatever reason.
+                    if let Answer::Refused { nameless, .. } = said {
+                        assert!(nameless.contains_key("_ZN3old1fEv"), "{at} {n}: {said:?}");
+                    }
                 }
                 let count = |why| expected.iter().filter(|e| **e == why).count() as u64;
                 let refused = [

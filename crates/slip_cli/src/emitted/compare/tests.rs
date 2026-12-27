@@ -327,11 +327,13 @@ fn wp862_a_type_descriptor_is_no_answer_by_its_order() {
         };
         let found = said(&program("6legacy"), &program("4acme"), &map);
         assert_eq!(found.rule, Some(Rule::TypeName));
-        let Verdict::NoAnswer { first, why, movers, .. } = &found.verdict else {
+        let Verdict::NoAnswer { first, why, movers, nameless } = &found.verdict else {
             panic!("{found:?}")
         };
         assert_eq!(*first, format!("{kind}N6legacy1EE"));
         assert_eq!(why, Rule::TypeName.why());
+        // WP-863 §4.
+        assert_eq!(*nameless, [(first.clone(), Owned::default())].into());
         assert_eq!(movers, &keys(&["legacy::f()"]));
         // With a row it is one like any other.
         let row = self::map(&["legacy::f()"], &[])

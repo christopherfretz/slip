@@ -65,6 +65,32 @@ fn wp862_a_pair_is_the_same_change_in_every_compared_reader() {
     }
 }
 
+/// WP-863 §2: what refuses a pair names its owners if it has any, and else those
+/// that use it, which are movers then. A pair that is right is not among them.
+#[test]
+fn wp863_a_refused_pair_is_of_its_owner() {
+    let owned = Pair { owners: [id(7), id(8)].into(), ..pair("_Zb", true) };
+    let pairs = [("_Za", owned), ("_Zc", pair("_Zd", true)), ("_Ze", pair("_Zf", true))];
+    let mut seen = Seen::default();
+    // Another reader keeps the first two.
+    let kept = symbols(&["_Za", "_Zc"]);
+    seen.note(&kept, &kept);
+    let named = |pairs: &[(&str, Pair)]| {
+        let readers = [(id(1), own(pairs))].into();
+        let [(_, guess)] = &unconfirmed(&readers, &seen).into_iter().collect::<Vec<_>>()[..] else {
+            panic!()
+        };
+        assert_eq!((guess.rule, guess.first), (Rule::Elsewhere, "_Za"));
+        (guess.movers.clone(), guess.nameless.clone())
+    };
+    let first = Owned { units: [id(7), id(8)].into(), users: [id(100)].into() };
+    let (movers, nameless) = named(&pairs[..1]);
+    assert_eq!((movers, nameless), ([].into(), [("_Za".to_owned(), first.clone())].into()));
+    let (movers, nameless) = named(&pairs);
+    let both = [("_Za".to_owned(), first), ("_Zc".to_owned(), Owned::default())];
+    assert_eq!((movers, nameless), ([id(100)].into(), both.into()));
+}
+
 /// The pairs that the front end's rows give keep their rule: a forwarder may
 /// keep the old name.
 #[test]
