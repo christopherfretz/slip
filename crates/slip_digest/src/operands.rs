@@ -3907,7 +3907,8 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
     // WP-261: a namespace's `attrs` by class (`spec/digest-kinds.md` §10.1
     // "A namespace"); both sources hold namespaces. WP-353: every
     // expression's `templ::expr_maps` gains the `dependent_using_owner` row,
-    // and WP-362 the `dependent_member_found` row.
+    // and WP-362 the `dependent_member_found` row. WP-802: a `sizeof` and an
+    // `alignof` write the alignment they keep.
     #[test]
     fn operand_unit_digests_are_pinned() {
         use std::fmt::Write as _;
@@ -3923,8 +3924,8 @@ __attribute__((sysv_abi)) void h() noexcept(make(2));
                 // `sizeof(S_n)` reads `S_n`, whose extent the replay of the
                 // exception specification (`noexcept(sizeof(q::W<S_n>) ==
                 // 1)`) re-opens and records a miss in.
-                "1e00f305d4b96e293a70ed09127ea91027ef68b80e41a0936c232bf89a4407b2",
-                "3cae9305d3d279e571b0eba0b4da1281472c26fac866ba7c25792d6a5ad7fc5a",
+                "4332d39af38ec707f26142d188956f757caf83491d72095f535464983dc63f44",
+                "22c3ef3f2639bdab7b293c7452e8c72c4fc242fbf130cee30a430227c2fc5a72",
             ),
             (
                 "friend specialisation rows",
@@ -3943,8 +3944,8 @@ int use(n::S *p, decltype(sizeof(n::R)) k) noexcept(sizeof(G<n::S>) > 0);
                 // default constructors, adding their two definition units.
                 // WP-475 pairs each content-keyed friend with its written
                 // operand digest when computing the friend key.
-                "ee766336fcad89821eb1331557bb88cc56095e7abc496b9fc104b4b85ea60895",
-                "7e539d4ee6571aa91c4a603a470736179478c116166b0cdcc4a6355ecf097618",
+                "3a04b0f9b4a1817f0eff46fc2a405784e242343074286090a1658112e26c08d2",
+                "b642aa644c390b723d4a5371e777af5691dfe4dce4ffcbcf4be9c05c6fd1a823",
             ),
         ];
         let mut got = String::new();

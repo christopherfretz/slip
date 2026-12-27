@@ -527,6 +527,16 @@ fn check_import(source: &str, resolved: bool) {
 }
 
 fn check_import_with(source: &str, record: bool, resolved: bool) {
+    check_import_amended(source, record, resolved, |_| {});
+}
+
+/// [`check_import_with`] of a record that `amend` changes by hand.
+fn check_import_amended(
+    source: &str,
+    record: bool,
+    resolved: bool,
+    amend: fn(&mut slip_kiln::kiln::ast::Ast),
+) {
     use slip_model::migrate::MigrateRule;
     common::on_walk_stack(|| {
         let rules =
@@ -539,9 +549,10 @@ fn check_import_with(source: &str, record: bool, resolved: bool) {
             include: &[""],
             std: "c++20",
         };
-        slip_kiln::snippet::parse_with_tables(
+        slip_kiln::snippet::parse_amended(
             &snippet,
             &slip_kiln::snippet::Extra::default(),
+            amend,
             |p| {
                 assert_eq!(p.errors, 0, "{}", p.diagnostics);
                 let path = |f| p.path(f).map(|s: &str| s.as_bytes().to_vec()).unwrap_or_default();
@@ -621,6 +632,62 @@ fn wp557_instantiation_gives_a_dependent_member_qualifier_no_row() {
              struct Y : acme::{base} {{}}; int k(legacy::D<Y> d) {{ return d.g(); }}"
         );
         check_import(&source, false);
+    }
+}
+
+/// The same on an object of a local class, whose own `Name` Kiln asks for at each
+/// instantiation (`RequalReason::ObjectClassLookup`, WP-5770): the injected class
+/// name, or an alias of another class. There is no route here either.
+#[test]
+fn wp802_a_name_that_a_local_class_has_is_no_use_of_the_import() {
+    for class in ["L : acme::Name {}", "L : Other { using Name = Other; }"] {
+        let source = format!(
+            "namespace acme {{ struct Name {{ int m(); }}; }} struct Other {{ int m(); }}; \
+             namespace legacy {{ using ::acme::Name; \
+             template <class T> int g(T) {{ struct {class} l; return l.Name::m(); }} }} \
+             int k() {{ return legacy::g(0); }}"
+        );
+        check_import(&source, false);
+    }
+}
+
+/// The other half of that rule (`RequalReason::ObjectClassLookup`): if such a name had a
+/// route, it would still be no evidence. The routes are set by hand: the qualifier gets
+/// those of the base's name, which gets the import's own, so that it is no evidence
+/// itself. No program is known in which a first name of a member access has a route
+/// (Kiln WP-5523). Kiln keeps the route's answer for `l.Name::m()`, so there the
+/// same route is a use; for a template-id it does not know what the class has.
+#[test]
+fn wp802_a_route_of_a_name_that_the_objects_class_may_have_is_no_evidence() {
+    use slip_kiln::kiln::ast::Ast;
+    use slip_kiln::kiln::ast::written_refs::{RefQualifier, RefRole};
+    let by_hand = |ast: &mut Ast| {
+        let refs = &ast.written_refs;
+        let shadow = |id| refs.routes(id).iter().any(|r| ast.shadow_using(r.found).is_some());
+        let of_role = |role| refs.iter().filter(move |(_, r)| r.role == role).map(|(id, _)| id);
+        let base = of_role(RefRole::Base).find(|&id| shadow(id)).expect("the base's name");
+        let first = of_role(RefRole::Nns)
+            .filter(|&id| {
+                refs.get(id).qualifier == RefQualifier::NONE && refs.routes(id).is_empty()
+            })
+            .last()
+            .expect("the qualifier of the access");
+        let import = of_role(RefRole::UsingDecl).last().expect("the import");
+        let routes = refs.route_set_id(base).expect("its routes");
+        let direct = refs.route_set_id(import).expect("the import's routes");
+        ast.written_refs.set_routes(first, routes);
+        ast.written_refs.set_routes(base, direct);
+    };
+    for (class, name, resolved) in [
+        ("struct Name { int m(); };", "Name", true),
+        ("template <class> struct Name { int m(); };", "Name<int>", false),
+    ] {
+        let source = format!(
+            "namespace acme {{ {class} }} namespace legacy {{ using ::acme::Name; \
+             template <class T> int g(T) {{ struct L : {name} {{}} l; return l.{name}::m(); }} }} \
+             int k() {{ return legacy::g(0); }}"
+        );
+        check_import_amended(&source, true, resolved, by_hand);
     }
 }
 

@@ -1128,7 +1128,7 @@ missing endpoints apply.
 - *Rows.* A row whose route set is complete and non-empty gets a hold unless it is a named call in editable text outside a macro body, `how` `Unqualified` or `Both`, no route through an explicit block-scope using-directive under `from` to a `found` in editable text (WP-346), every route's `found` a declaration of the entity itself (otherwise failing closed with `lookup_unknown`), and the entity a keyed fold unit under `from` (`09` R2–R6a and R9 decide it). A `c_linkage`-keyed entity under `from` that is not owned has no fold entity (and no requalifier currently rewrites calls to it), so `uref` treats it as `pinned` and the row is classified `h_ent` (fail closed; narrowed back when the requalification engine handles `c_linkage` rows). Classes: `h_op` (role `Operator`, `UdSuffix`), `h_imp` (token-less), `h_ro` (read-only text or a macro body), `h_ent` (a route found a using-shadow, or the entity is keyless, a hidden friend, an unowned `c_linkage` entity, or outside `from`, or a named call's route passes through a block-scope using-directive under `from` to a `found` in editable text), `h_dep` (a per-specialisation or substitution row found by `Adl` alone), `h_named` (an entry found by `Adl` alone); the first that applies.
 - *Units.* `found` is the unit of the declaration lookup returned (a using-shadow's using-declaration); bringers are `AdlSet::bringers(ns)`; the holder is the entry's (`holders`, `enclosing`), the pattern entry's for a per-specialisation or substitution row, and the token-less row's `holder`. A declaration outside `from` is `fixed`, a keyless unit or an unowned declaration under `from` with no fold entity (a dependency `c_linkage` entity, using-declaration, or namespace alias) is `pinned`, a content-keyed holder `pinned` with an `unkeyed` entry at the site (when the row has an `adl_ns` route its ordinary routes are dropped instead and it has no holder). An explicit namespace-scope using-directive under `from` is content-keyed and recorded `pinned` with an `unkeyed` entry at its span (dropping its ordinary route when an `adl_ns` route is present); an implicit using-directive of an unnamed namespace (`DeclFlags::IMPLICIT`) has no separate declaration and is translated as `ord_ns`.
 - *Routes.* `AdlFriend` and a block-scope `Ordinary` route are always alive. `AdlNamespace { ns }` is `adl_ns(found, bringers)`. `Ordinary { scope, udir }` is `ord_ns(found, holder)` or `ord_udir(found, directives, holder)`, `directives` the units of **every** directive on the route's using-directive path (`route_udirs`, Kiln `spec/ast.md` §18.16.4; WP-245: a path of more than one directive no longer fails closed), deduplicated and ascending; when `found` is `fixed` it is always alive iff `scope` is the translation unit or a namespace whose path is `to` or a proper prefix of it, and with directives it is then `ord_ns(directive, holder)` when the path has exactly one directive (counted **before** deduplication: two directives of one unit give `ord_udir(d, {d}, holder)`), else `ord_udir(d, directives, holder)` with `d` the least directive unit standing in for `found`. A route whose units are all constant (`fixed`, `pinned`) or all one unit is always alive, as is an `adl_ns` route whose `found` is one of its bringers. A row with an always-alive route is not written.
-- *Fail closed* (`lookup_unknown`): (1) a route set that is not complete; (2) `how` `Adl` or `Both` with no route set; (3) a call (an ADL set is recorded) not found as a member or by a qualified name, with no route set; (4) an `Operator` or `UdSuffix` row selecting a non-member function, not qualified, with no route set; (5) a token-less row needing a holder that Kiln does not give; (6) an associated namespace with no bringer, or a bringer, found declaration or directive that no declaration holds; (7) a non-shadow route `found` that is not a declaration of the row's `entity`.
+- *Fail closed* (`lookup_unknown`): (1) a route set that is not complete; (2) `how` `Adl` or `Both` with no route set; (3) a call (an ADL set is recorded) not found as a member or by a qualified name, with no route set; (4) an `Operator` or `UdSuffix` row selecting a non-member function, not qualified, with no route set; (5) a token-less row needing a holder that Kiln does not give; (6) an associated namespace with no bringer, or a bringer, found declaration or directive that no declaration holds; (7) a non-shadow route `found` that is not a declaration of the row's `entity`; (8) an argument-dependent lookup whose recorded set Kiln marks as not whole (`FOUND_INCOMPLETE_*`; `… has an argument-dependent lookup that is not whole (<cause>)`), whatever its route set says: a candidate can be missing from the set, so also from the routes. (8) is tested before (1) to (7). As each of the others it is an error of the extraction and stops the whole run: no file is published, also none that has no such lookup (WP-802; to hold the file alone is WP-807).
 - *Boundary.* A template that no observer instantiates (or whose only instantiations select built-ins) has no row; because `slip_digest` digests the pattern's definition-context found set, verify reports `changed` on the template pattern when a declaration in that found set moves away from the staying pattern.
 
 *Version rule (WP-226).* Kind 7 is added under `FACT_BLOB_FORMAT = 1` via
@@ -3083,16 +3083,11 @@ publishes the rest, if anything is left.
 **Limits: reflections.** Each is pinned in
 `wp609_gate::reflected_template_argument`:
 
-- a function, a variable, a namespace or a template without arguments that has
-  a qualifier in a `^^` (`^^legacy::f`), in a file the run may edit, ends the
-  run: the front end records a reference for the qualifier and none for the
-  name after it. A qualified type has the row, as has the unqualified name of
-  a function, a variable or a template;
-- the moved namespace itself (`^^legacy`) has no row either, so the planned
-  image keeps the name and does not parse;
-- a specialisation of a variable template in the moved namespace
-  (`^^object<int>`) is not moved, since the planned image does not parse. The
-  engine leaves it and what uses it in place; the other modes publish nothing;
+- a reflection of the global namespace (`^^::`) in a read-only header: the engine
+  and the ladders publish nothing, and the ordinary mode publishes
+  (`known_loss_a_reflection_of_the_global_namespace_holds_the_file`);
+- `^^legacy::n` of a namespace that moves keeps its text, and no mode publishes
+  the image (`known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file`);
 - a type whose qualifier finds a namespace of the destination after the move
   (`dep::Class` where `acme::dep` has a `Class` too) keeps its user in the old
   namespace, with a reflection and without: the engine does not offer the
@@ -3905,7 +3900,8 @@ Normative rules of this section:
   of it, Kiln K-g, is one step with two routes, which must agree.) Components before it are **prefix** rows, aliases included; after
   it **tail** rows. A name with no anchor ends in a namespace or an alias: its
   terminal's role must be `using-directive` or `ns-alias` (a target the fold
-  decides), else it fits no class (RQ-2).
+  decides), or its terminal is the operand of a `^^` (class N, Kiln
+  `is_reflect_operand`, WP-802), else it fits no class (RQ-2).
 - **Step.** A declaration on a component's route that is not its found
   declaration: a namespace alias (found as a prefix), a using-directive. The
   implicit directive of an unnamed namespace (Kiln `DeclFlags::IMPLICIT`) is

@@ -564,28 +564,33 @@ fn wp801_a_call_beside_a_using_declaration_that_moves_is_published() {
 }
 
 /// The call finds `third::isa` only through a using-directive of `acme`, and
-/// `legacy` has `using acme::isa;`. With this pin the using-declaration moves
-/// and `Token` too, and the caller stays. A front end that counts the moved
-/// `using acme::isa;` as a declaration of `acme` changes what the call finds
-/// there, and this end with it. The ladders publish nothing. The moved
-/// using-declaration stands in `acme` and answers the call before the
-/// using-directive does, so no reader may state the set as it is (WP-798).
-/// In `directive-whole` the using-declaration alone leaves the readers without
-/// a movement: the front end finds `third::isa` in `acme` and counts it as
-/// declared there. No class collides.
+/// `legacy` has a using-declaration of the same function, by the name in `acme`
+/// or in `third`. The using-declaration and `Token` move, and the caller stays.
+/// A front end that counts the moved using-declaration as a declaration of
+/// `acme` changes what the call finds there, and this end with it. The ladders
+/// publish nothing. The moved using-declaration stands in `acme` and answers
+/// the call before the using-directive does, so no reader may state the set as
+/// it is (WP-798). In the `-whole` programs the using-declaration alone leaves
+/// the readers without a movement: the front end finds `third::isa` in `acme`
+/// and counts it as declared there. No class collides.
 #[test]
 fn wp801_a_call_that_a_using_directive_answers_ends_as_this_pin_has_it() {
     let dep = format!(
         "#pragma once\nnamespace third {{ {ISA} }}\nnamespace acme {{ using namespace third; }}\n\
          namespace acme {{ {OPT} }}\n"
     );
-    let own = format!("using acme::isa;\n{TOKEN}");
     let go = "template <class T> int go(const T &v) { return acme::isa<Token>(v) + 1; }\n";
     let stays = In(&[("struct Token", "acme"), ("int go(", "legacy")]);
-    let program = |name| Program::new(name, "", &own, go).with("dep/d.h", dep.as_str()).value(7);
-    program("directive").ends(ALL, [stays, Nothing("verify_rejected")]);
-    let two = "#include \"a.h\"\nint two() { return 5; }\n";
-    program("directive-whole").with("c.cpp", two).ends(ALL, [stays, REFUSED]);
+    for (name, whole, using) in [
+        ("directive", "directive-whole", "using acme::isa;\n"),
+        ("directive-third", "directive-third-whole", "using third::isa;\n"),
+    ] {
+        let own = format!("{using}{TOKEN}");
+        let partial = Program::new(name, "", &own, go).with("dep/d.h", dep.clone()).value(7);
+        partial.ends(ALL, [stays, Nothing("verify_rejected")]);
+        let whole = Program::new(whole, "", &own, go).with("dep/d.h", dep.clone()).value(7);
+        whole.with("c.cpp", "int two() { return 5; }\n").ends(ALL, [stays, REFUSED]);
+    }
 }
 
 /// Wrong twins of that program. No reader without a movement has a key at the
@@ -710,22 +715,31 @@ fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
     }
 }
 
-/// A known limit of the engine, not of this rule: `acme` and `legacy` name the
-/// same function of a third namespace with a using-declaration each. The
-/// ladders publish.
+/// A known limit of the engine, not of this rule: `legacy` has a
+/// using-declaration of a function of a third namespace, a template names it as
+/// `legacy::isa`, and `acme` has that name too. The ladders keep the
+/// using-declaration back and move the rest. In `better-overload` it must stay:
+/// with all of the old root renamed by hand the program gives 1.
 #[test]
 fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
-    let dep = format!(
-        "#pragma once\nnamespace other {{ {ISA} }}\nnamespace acme {{ using other::isa; }}\n"
-    );
-    let own = format!("using other::isa;\n{TOKEN}");
+    const OTHER: &str = "#pragma once\nnamespace other {";
     let go = "template <class T> int go(const T &v) { return legacy::isa<Token>(v) + 1; }\n";
-    let program = Program::new("same-using", "", &own, go)
-        .with("dep/d.h", dep)
-        .with(
-            "m.cpp",
-            "#include \"a.h\"\nint main() { legacy::Token t{3}; return legacy::go(t); }\n",
-        )
-        .with("c.cpp", "int two() { return 5; }\n");
-    program.value(2).ends(ALL, [REFUSED, MOVED]);
+    let main = "#include \"a.h\"\nint main() { legacy::Token t{3}; return legacy::go(t); }\n";
+    let own = format!("using other::isa;\n{TOKEN}");
+    let program = |name, acme: &str| {
+        Program::new(name, "", &own, go)
+            .with("dep/d.h", format!("{OTHER} {ISA} }}\nnamespace acme {{ {acme} }}\n"))
+            .with("m.cpp", main)
+            .with("c.cpp", "int two() { return 5; }\n")
+            .value(2)
+    };
+    program("same-using", "using other::isa;").ends(ALL, [REFUSED, MOVED]);
+    program("same-directive", "using namespace other;").ends(ALL, [REFUSED, MOVED]);
+    let unlike = "template <class To> bool isa(int f) { return f == To::K; }";
+    program("other-overload", unlike).ends(ALL, [REFUSED, MOVED]);
+    let better = "template <class To, class From> requires (sizeof(From) > 1) \
+                  bool isa(const From &f) { return false; }";
+    let better = program("better-overload", better);
+    better.by_hand(CONCEPTS, Some(1));
+    better.ends(CONCEPTS, [REFUSED, MOVED]);
 }
