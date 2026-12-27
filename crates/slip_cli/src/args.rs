@@ -559,6 +559,9 @@ pub struct MigrateRunArgs {
     pub(crate) compilers: Compilers,
     /// `--records-only`: what is emitted is not compared (WP-794).
     pub records_only: bool,
+    /// `--hold-unseen-rows`: a row that differs in code that its reader does
+    /// not compile holds the reader (WP-799).
+    pub hold_unseen_rows: bool,
     /// `--publish-unconfirmed`: one reader each (WP-713).
     pub(crate) unconfirmed: Vec<Vec<u8>>,
     pub no_old_spelling_aliases: bool,
@@ -713,6 +716,7 @@ const FLAGS: &[&str] = &[
     "--site-ladders",
     "--judged-control",
     "--records-only",
+    "--hold-unseen-rows",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -1671,6 +1675,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--allow-not-compiled",
         "--allow-not-asked",
         "--publish-unconfirmed",
+        "--hold-unseen-rows",
         "--records-only",
         "--no-old-spelling-aliases",
         "--patch",
@@ -1749,6 +1754,13 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
              `--allow-not-compiled`, `--allow-not-asked` and `--publish-unconfirmed`",
         );
     }
+    let hold_unseen_rows = values.flag("--hold-unseen-rows");
+    if hold_unseen_rows && (!site_ladders || records_only) {
+        return usage(
+            "`--hold-unseen-rows` requires `--judged-control` or `--site-ladders`, \
+             and excludes `--records-only`",
+        );
+    }
     let passes = values.number("--passes", 1)?;
     if passes.is_some() && !site_ladders {
         return usage("`--passes` requires `--site-ladders`");
@@ -1797,6 +1809,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         site_ladders,
         judged_control,
         records_only,
+        hold_unseen_rows,
         compilers,
         unconfirmed,
         no_old_spelling_aliases,

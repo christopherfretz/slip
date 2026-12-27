@@ -76,9 +76,9 @@ fn refused_by_verify(
     verdict: &publication::Verdict,
 ) -> BTreeSet<Digest> {
     let splits = super::issues::split_movers(report, fold, tracks);
-    let rejected = verdict.rejected.keys().chain(splits.keys());
-    let refused = verdict.unaccepted.iter().filter(|id| !verdict.undecided.contains_key(id));
-    rejected.chain(refused).copied().collect()
+    let refused = verdict.rejected.keys().chain(&verdict.unaccepted);
+    let refused = refused.filter(|id| !verdict.undecided.contains_key(id));
+    refused.chain(splits.keys()).copied().collect()
 }
 
 impl Default for Driver {
@@ -1036,6 +1036,15 @@ pub(super) mod tests {
         let fold = fold_with_movers(&[left]);
         let found = refused_by_verify(&report, (&fold, &[]), &verdict);
         assert_eq!(found, BTreeSet::from([reader, other, late]));
+        // WP-799: also one that only rows speak against. Without the split it
+        // is asked about, although verify rejects it.
+        verdict.rejected.insert(reader, publication::Rejection::default());
+        verdict.undecided.insert(reader, slip_verify::run::migration::Undecided::default());
+        for (mover, refused) in [(left, vec![reader, other, late]), (other, vec![other, late])] {
+            let fold = fold_with_movers(&[mover]);
+            let found = refused_by_verify(&report, (&fold, &[]), &verdict);
+            assert_eq!(found, refused.into_iter().collect());
+        }
     }
 
     /// WP-713 §1: an image is compared once every reader was asked about,

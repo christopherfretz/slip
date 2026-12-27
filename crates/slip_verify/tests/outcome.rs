@@ -140,7 +140,8 @@ impl Case {
         let (a, b) = ([&self.pre_group], [&self.post_group]);
         let pre = Image { keys: &self.pre, groups: &a, counters: &self.pre_counters };
         let post = Image { keys: &self.post, groups: &b, counters: &self.post_counters };
-        outcome::equal_undecided(&self.findings, &pre, &post, pairs)
+        let undecided = outcome::undecided(&self.findings, &pre, &post, pairs)?;
+        undecided.differing.is_empty().then_some(undecided.equal)
     }
 
     /// What each rule did not waive (§4 step 5 "What was not waived").
@@ -1340,4 +1341,98 @@ fn wp794_undecided_rows_are_equal_only_as_a_whole() {
     assert_eq!(c.equal_undecided(pairs), None, "a side used twice");
     c.findings.pop();
     assert_eq!(c.equal_undecided(&[pair.clone(), pair]), None, "one pair listed twice");
+}
+
+/// Makes the first row one of an own declaration. Its units are (key,
+/// digest); those with a digest from 50 on are closed.
+fn own(c: &mut Case, pre: &[(u8, u8)], post: &[(u8, u8)]) {
+    c.findings[0].kind = FindingKind::Indeterminate;
+    for (to, units) in [(&mut c.pre_group, pre), (&mut c.post_group, post)] {
+        *to = group(&[units, &[(2, 20), (3, 30)]].concat());
+        for unit in to.units.iter_mut().flatten().filter(|u| u.digest >= d(50)) {
+            unit.flags = 0;
+            to.indeterminate -= 1;
+        }
+    }
+}
+
+/// WP-799: a row that is not equal goes to the comparison and does not refuse
+/// the observer by itself, unless it is a declaration of its own. Each case
+/// changes one thing; what is expected is the equal rows and the other keys.
+#[test]
+fn rows_of_what_a_template_could_find_may_differ() {
+    type Edit = fn(&mut Case);
+    let undecided = |edit: Edit| {
+        let mut c = Case::good();
+        c.pre = vec![facts(1, &[UNACC], "vector"), facts(2, &[DIVERGED], "map")];
+        c.post = c.pre.clone();
+        edit(&mut c);
+        let (a, b) = ([&c.pre_group], [&c.post_group]);
+        let pre = Image { keys: &c.pre, groups: &a, counters: &c.pre_counters };
+        let post = Image { keys: &c.post, groups: &b, counters: &c.post_counters };
+        let found = outcome::undecided(&c.findings, &pre, &post, &[])?;
+        let keys = found.differing.iter().map(|f| f.key.unwrap()).collect::<Vec<_>>();
+        Some((found.equal, keys))
+    };
+    let differ: [(&str, Edit, u64, &[u8]); 7] = [
+        ("nothing", |_| {}, 2, &[]),
+        ("changed", |c| c.findings.push(finding(FindingKind::DerivedChanged, 3)), 2, &[3]),
+        ("another cause", |c| c.post[0].causes = vec![DIVERGED.into()], 1, &[1]),
+        ("decided in the source", |c| drop(c.pre.remove(0)), 1, &[1]),
+        ("decided in the image", |c| drop(c.post.remove(1)), 1, &[2]),
+        ("another unit", |c| c.post_group = group(&[(1, 11), (2, 20), (3, 30)]), 1, &[1]),
+        ("a unit of the source only", |c| c.post_group = group(&[(2, 20), (3, 30)]), 1, &[1]),
+    ];
+    for (what, edit, equal, keys) in differ {
+        let keys = keys.iter().map(|&k| d(k)).collect();
+        assert_eq!(undecided(edit), Some((equal, keys)), "{what}");
+    }
+    // A declaration of its own is undecided in the same way, or it refuses.
+    let equal: Edit = |c| own(c, &[(1, 10), (1, 50)], &[(1, 10), (1, 50)]);
+    assert_eq!(undecided(equal), Some((2, vec![])), "equal in both images");
+    let refused: [(&str, Edit); 16] = [
+        ("its own, open in the source only", |c| {
+            own(c, &[(1, 10)], &[(1, 50)]);
+            c.post.remove(0);
+        }),
+        ("its own, open in the image only", |c| {
+            own(c, &[(1, 50)], &[(1, 10)]);
+            c.pre.remove(0);
+        }),
+        ("its own, another closed unit beside the open one", |c| {
+            own(c, &[(1, 10), (1, 50)], &[(1, 10), (1, 51)]);
+        }),
+        ("its own, one more open unit", |c| own(c, &[(1, 10)], &[(1, 10), (1, 11)])),
+        ("its own, one more closed unit", |c| own(c, &[(1, 10), (1, 50)], &[(1, 10)])),
+        ("its own, for another cause", |c| {
+            own(c, &[(1, 10)], &[(1, 10)]);
+            c.post[0].causes = vec![DIVERGED.into()];
+        }),
+        ("a direct difference", |c| c.findings.push(finding(FindingKind::Changed, 3))),
+        ("a definition removed", |c| c.findings.push(finding(FindingKind::Removed, 3))),
+        ("a definition added", |c| c.findings.push(finding(FindingKind::Added, 3))),
+        ("its own, that differs", |c| own(c, &[(1, 10)], &[(1, 11)])),
+        ("its own, in one image", |c| own(c, &[(1, 10)], &[])),
+        ("a changed row without a key", |c| {
+            c.findings.push(Finding { key: None, ..finding(FindingKind::DerivedChanged, 3) });
+        }),
+        ("a changed row counted twice", |c| {
+            c.findings.push(finding(FindingKind::DerivedChanged, 1));
+        }),
+        ("a table that is not whole", |c| {
+            c.findings.push(finding(FindingKind::DerivedChanged, 3));
+            c.post_counters = counters(1);
+        }),
+        ("a lookup that can lack a candidate, beside a row that differs", |c| {
+            c.findings.push(finding(FindingKind::DerivedChanged, 3));
+            c.pre[1].causes = vec![LOOKUP_INCOMPLETE.into()];
+            c.post[1].causes = vec![LOOKUP_INCOMPLETE.into()];
+        }),
+        ("such a lookup in the row that differs", |c| {
+            c.post[0].causes = vec![LOOKUP_INCOMPLETE.into()];
+        }),
+    ];
+    for (what, edit) in refused {
+        assert_eq!(undecided(edit), None, "{what}");
+    }
 }

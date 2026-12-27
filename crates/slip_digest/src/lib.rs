@@ -262,6 +262,7 @@ mod refs;
 pub mod relax;
 pub mod relax_str;
 mod rule_use;
+mod sites;
 pub mod spelling;
 pub mod start_up;
 mod stmt;

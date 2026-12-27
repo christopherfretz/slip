@@ -170,6 +170,11 @@ pub struct Shard {
     /// Section 52 (critical): content id of all pending ownership opener
     /// evidence for this observer. Only for successful map or verify jobs.
     pub pending_sites: Option<Digest>,
+    /// Section 56 (critical): the rows that verify leaves to the comparison of
+    /// the compiled code, and where each happened (`spec/model.md` §8.15,
+    /// WP-799); only for phase `Verify`, status `Ok` and a `Mismatch` verdict,
+    /// and not empty.
+    pub differing_rows: Option<Vec<crate::differing::DifferingRow>>,
     /// Section 57 (critical): content id of the fact blob of the main file
     /// with the front end's symbols of the image the job parsed
     /// ([`crate::migrate::symbols`], WP-713). Only for successful map or

@@ -52,7 +52,7 @@ impl Case {
 
     /// The database has the commands `more` too: the words, the last of which
     /// is the file. The result has the exit code and the output.
-    fn run_beside(
+    pub(super) fn run_beside(
         &self,
         compiler: &Compiler,
         standard: &str,
@@ -214,7 +214,7 @@ fn array(name: &str) -> Case {
     asking("array", name, G, VALUES, rest)
 }
 
-fn compilers() -> Vec<Compiler> {
+pub(super) fn compilers() -> Vec<Compiler> {
     let mut all = gccs("rows that verify cannot decide");
     all.push(clang());
     all
@@ -270,7 +270,7 @@ fn wp794_without_the_comparison_the_reader_stays_refused() {
 }
 
 /// The end of a refusal for the want of a name.
-const NO_NAME: &str = "the front end has no name for the symbol";
+pub(super) const NO_NAME: &str = "the front end has no name for the symbol";
 
 /// §2: a symbol that changed and that the front end does not name leaves the
 /// comparison without an answer, and that never accepts a reader. What the
@@ -611,7 +611,7 @@ int b() { return legacy::V().v; }
 }
 
 /// Nothing is published, as the comparison refused `m.cpp`.
-fn left_out(ran: &Ran, why: &str) {
+pub(super) fn left_out(ran: &Ran, why: &str) {
     assert_eq!(ran.patch, "", "{}", ran.at);
     let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}: {}", ran.at, ran.said) };
     let reason = get_str(reader, "reason").unwrap();
@@ -955,7 +955,7 @@ int main() { char a[ASK]; return sizeof a + TRY(legacy::g()); }
 
 /// A program in `dir` that runs `compiler` with `flag` too, and says of itself
 /// `version` if there is one.
-fn wrapper(dir: &Path, compiler: &Compiler, flag: &str, version: Option<&str>) -> PathBuf {
+pub(super) fn wrapper(dir: &Path, compiler: &Compiler, flag: &str, version: Option<&str>) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let program = dir.join(if version.is_some() { "other-g++" } else { "own-g++" });
     let said = version.map_or_else(String::new, |version| {

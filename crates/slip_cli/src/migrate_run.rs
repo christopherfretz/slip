@@ -651,7 +651,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_trace = sweep::Trace::default();
     let mut judge_driver = judge::Driver::new(a.site_ladders, a.records_only);
     judge_driver.second =
-        second.map(|judge| second::Second::new(judge, &ownership, entities, released));
+        second.map(|judge| {
+            second::Second::new(judge, &ownership, entities, released, a.hold_unseen_rows)
+        });
     judge_driver.images.outside = outside;
 
     let blob_store = StoreFactBlobs(&store);
@@ -2289,6 +2291,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let (emitted_readers, compared) = images.readers(judged, a.records_only);
     let proposed = images.proposed_line(judged);
     let (unconfirmed, doubts) = images.unconfirmed(judged, final_edit_set.is_some(), &selected);
+    let (released_rows, released) =
+        judged.map_or((Value::Null, Vec::new()), |id| images.released_rows(id, &selected));
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
     // What apply did to line numbers (`spec/landed/edits/WP-390.md` §3, §4).
@@ -2515,6 +2519,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fields.push(("emitted_readers".into(), emitted_readers));
             let spent = judge_driver.second.as_ref().map_or(Value::Null, second::Second::spent);
             fields.push(("emitted_time".into(), spent));
+            fields.push(("released_by_code_comparison".into(), released_rows));
             fields.push(("unconfirmed".into(), unconfirmed));
             let outside = judge_driver.images.outside_json(judged);
             fields.push(("not_taken_by_the_front_end".into(), outside));
@@ -2584,9 +2589,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         format!("not compared: {} reader(s) that --only or --limit leaves out", not_selected.len())
     });
     let asked = judge_driver.images.outside.output();
-    let released = judge_driver.images.not_compared(judged);
-    let lines = compared.iter().chain(&proposed).chain(&released).chain(&left_out);
-    let lines = lines.chain(&asked).chain(&doubts);
+    let not_compared = judge_driver.images.not_compared(judged);
+    let lines = compared.iter().chain(&proposed).chain(&not_compared).chain(&left_out);
+    let lines = lines.chain(&asked).chain(&released).chain(&doubts);
     for line in lines.chain(&exceptions) {
         let _ = writeln!(out, "{line}");
     }

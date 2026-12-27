@@ -2,6 +2,8 @@
 //! (`spec/landed/migrate/WP-713.md` §1, §7 and §8): which readers it is
 //! asked about, the entities of each, and what it said of each image.
 
+mod rows;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::io::Write;
@@ -19,7 +21,7 @@ use slip_model::overlay::Overlay;
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
-use slip_verify::run::migration::MigrationReport;
+use slip_verify::run::migration::{MigrationReport, Undecided as OpenRows};
 
 use super::super::emitted::{Answer, Judge, Outside, Reader, Same, build};
 use super::super::symbols::Compilers;
@@ -95,10 +97,11 @@ impl Said {
     }
 }
 
-/// A reader that only equal undecided rows speak against (WP-794).
+/// A reader against which only rows speak that say what a template could find
+/// (WP-794, WP-799).
 #[derive(Debug)]
 struct Undecided {
-    rows: u64,
+    rows: OpenRows,
     /// How many of its listed findings have which cause.
     causes: BTreeMap<String, u64>,
     /// Why the comparison does not accept it; `None`: it does.
@@ -113,8 +116,14 @@ pub(super) struct Covered(Digest);
 
 impl Covered {
     /// More is asked than of a reader that verify accepts, as nothing else
-    /// speaks for this one. The error says what is missing.
-    fn of(reader: Digest, answer: &Answer) -> std::result::Result<Self, String> {
+    /// speaks for this one: also that no row of `rows` bars it
+    /// ([`rows::held`]). The error says what is missing.
+    fn of(
+        reader: Digest,
+        answer: &Answer,
+        rows: &OpenRows,
+        hold: bool,
+    ) -> std::result::Result<Self, String> {
         match answer {
             Answer::Same(Same { instead: Some(who), .. }) => {
                 Err(format!("only the compiler of the command decides it, not {who}"))
@@ -122,7 +131,7 @@ impl Covered {
             Answer::Same(same) if same.moved == 0 => {
                 Err("the compiler emits nothing that is written with a moved name".to_owned())
             }
-            Answer::Same(_) => Ok(Self(reader)),
+            Answer::Same(_) => rows::held(rows, hold).map_or(Ok(Self(reader)), Err),
             Answer::NotCompiled { compiler } => Err(format!("{compiler} is not on this machine")),
             Answer::Refused { why, .. } => Err(why.clone()),
         }
@@ -263,6 +272,8 @@ pub(super) struct Second {
     ownership: Ownership,
     entities: Entities,
     released: BTreeSet<Digest>,
+    /// `--hold-unseen-rows`.
+    hold: bool,
 }
 
 fn main_of(observer: &Observer) -> String {
@@ -396,13 +407,14 @@ fn doubt(doubts: &mut BTreeMap<Digest, Doubt>, reader: Digest, refusal: &Refusal
 /// decide, whose answer is [`Covered`], and says of the others why not.
 fn settle_undecided(
     basis: &Basis<'_>,
-    marked: Vec<Digest>,
+    (marked, hold): (Vec<Digest>, bool),
     answers: &BTreeMap<Digest, Answer>,
     said: &mut Said,
     verdict: &mut Verdict,
 ) {
     for reader in marked {
-        let covered = answers.get(&reader).map(|answer| Covered::of(reader, answer));
+        let rows = verdict.undecided[&reader].clone();
+        let covered = answers.get(&reader).map(|answer| Covered::of(reader, answer, &rows, hold));
         let causes = verdict.why.get(&reader).map(|why| why.findings.causes.clone());
         let open = match covered {
             Some(Ok(_)) if !every_build_is_seen(basis) => Some(
@@ -424,7 +436,7 @@ fn settle_undecided(
             });
             verdict.held_back_by.explain(reader, why, first);
         }
-        let (rows, causes) = (verdict.undecided[&reader], causes.unwrap_or_default());
+        let causes = causes.unwrap_or_default();
         said.undecided.insert(reader, Undecided { rows, causes, open });
     }
 }
@@ -435,8 +447,9 @@ impl Second {
         ownership: &Ownership,
         entities: Entities,
         released: BTreeSet<Digest>,
+        hold: bool,
     ) -> Self {
-        Self { judge, ownership: ownership.clone(), entities, released }
+        Self { judge, ownership: ownership.clone(), entities, released, hold }
     }
 
     /// Asks about the readers of an image that moves the units `movers`,
@@ -507,7 +520,7 @@ impl Second {
         said.proposed.extend(proposed.into_inner().unwrap_or_else(PoisonError::into_inner));
         let marked = |reader: &&Reader<'_>| verdict.undecided.contains_key(&reader.observer.id);
         let marked: Vec<Digest> = readers.iter().filter(marked).map(|r| r.observer.id).collect();
-        settle_undecided(basis, marked, &answers, said, verdict);
+        settle_undecided(basis, (marked, self.hold), &answers, said, verdict);
         let none = BTreeSet::new();
         for (observer, answer) in &answers {
             let undecided = said.undecided.contains_key(observer);
@@ -620,9 +633,9 @@ impl Images {
     pub fn by_records(&mut self, image: Digest, readers: &[Observer], verdict: &Verdict) {
         self.last = Some(image);
         let accepted = readers.iter().filter(|o| !verdict.unaccepted.contains(&o.id));
-        let undecided = verdict.undecided.iter().map(|(&reader, &rows)| {
+        let undecided = verdict.undecided.iter().map(|(&reader, rows)| {
             let open = Some("the comparison of what is emitted is off".to_owned());
-            (reader, Undecided { rows, causes: BTreeMap::new(), open })
+            (reader, Undecided { rows: rows.clone(), causes: BTreeMap::new(), open })
         });
         let said = Said {
             readers: readers.len(),
@@ -898,6 +911,16 @@ impl Images {
         })
     }
 
+    /// The rows that differ in the readers of `image` that this comparison
+    /// alone accepts, for the summary and as lines of the output.
+    pub fn released_rows(&self, image: Digest, observers: &[Observer]) -> (Value, Vec<String>) {
+        let said = self.said.get(&image).into_iter().flat_map(|said| &said.undecided);
+        let accepted = said.filter(|(_, u)| u.open.is_none()).map(|(id, u)| (*id, &u.rows));
+        let main = |id| observers.iter().find(|o| o.id == id).map_or_else(String::new, main_of);
+        let released = rows::Released::of(accepted, main);
+        (released.json(), released.lines())
+    }
+
     /// The same for a run with `--records-only`.
     fn records(&self, image: Option<Digest>) -> (Value, Option<String>) {
         let off = "compared nothing that is emitted (--records-only)";
@@ -955,13 +978,15 @@ impl Images {
     }
 }
 
-/// The equal rows that verify could not decide, and what the comparison lacks
-/// to accept their reader.
+/// The rows that verify could not decide, those that differ one by one, and
+/// what the comparison lacks to accept their reader.
 fn undecided_json(undecided: &Undecided) -> Value {
     let Undecided { rows, causes, open } = undecided;
     let causes = causes.iter().map(|(cause, n)| (cause.clone(), json_u64(*n)));
     json_obj(vec![
-        ("rows", json_u64(*rows)),
+        ("rows", json_u64(rows.rows())),
+        ("equal", json_u64(rows.equal)),
+        ("differing", Value::Array(rows.differing.iter().map(rows::json).collect())),
         ("causes", Value::Object(causes.collect())),
         ("accepted", Value::Bool(open.is_none())),
         ("reason", open.clone().map_or(Value::Null, Value::Str)),
@@ -989,7 +1014,9 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
 #[cfg(test)]
 pub(super) mod tests {
     use slip_exec::store::Access;
+    use slip_model::verdict::FindingKind;
     use slip_model::{Command, FileRef, Language, Origin};
+    use slip_verify::run::migration::{JudgedRow, RowClass};
 
     use super::*;
 
@@ -1030,15 +1057,16 @@ pub(super) mod tests {
     }
 
     pub fn covered(reader: Digest) -> Covered {
-        Covered::of(reader, &same(1)).unwrap()
+        Covered::of(reader, &same(1), &OpenRows::default(), false).unwrap()
     }
 
     /// Accepts the undecided `reader` of an image by `answer`, as
     /// [`Second::compare`] does, and notes the answer.
     pub fn decide(images: &mut Images, image: Digest, reader: Digest, answer: Answer) {
         images.forget(image, [reader]);
-        let open = Covered::of(reader, &answer).err();
-        let undecided = Undecided { rows: 1, causes: BTreeMap::new(), open };
+        let rows = OpenRows { equal: 1, differing: Vec::new() };
+        let open = Covered::of(reader, &answer, &rows, false).err();
+        let undecided = Undecided { rows, causes: BTreeMap::new(), open };
         images.said.entry(image).or_default().undecided.insert(reader, undecided);
         images.add(image, 1, [reader], [(reader, answer)].into());
     }
@@ -1048,7 +1076,8 @@ pub(super) mod tests {
     #[test]
     fn wp794_only_a_full_comparison_decides_a_reader() {
         let reader = Digest([1; 32]);
-        let open = |answer| Covered::of(reader, &answer).map(|c| c.reader()).err();
+        let rows = OpenRows::default();
+        let open = |answer| Covered::of(reader, &answer, &rows, false).map(|c| c.reader()).err();
         assert_eq!(open(same(1)), None);
         for (answer, part) in [
             (same(0), "nothing that is written with a moved name"),
@@ -1060,6 +1089,41 @@ pub(super) mod tests {
         ] {
             let why = open(answer).unwrap();
             assert!(why.contains(part), "{why}");
+        }
+    }
+
+    /// WP-799: a row that differs asks for no less. Its known place accepts it
+    /// only with the comparison by the command's own compiler, and a row without
+    /// one bars the reader whatever the comparison says.
+    #[test]
+    fn a_row_that_differs_needs_the_full_comparison_and_a_place() {
+        let reader = Digest([1; 32]);
+        let rows = |class| {
+            let row = JudgedRow {
+                key: Digest([3; 32]),
+                kind: FindingKind::DerivedChanged,
+                name: "f<int>".into(),
+                class,
+                file: b"/s/a.h".to_vec(),
+                line: 7,
+                why: String::new(),
+                further: false,
+            };
+            OpenRows { equal: 0, differing: vec![row] }
+        };
+        for class in RowClass::ALL {
+            let open = |answer| Covered::of(reader, &answer, &rows(class), false).err();
+            assert_eq!(open(same(1)).is_none(), class != RowClass::Unknown, "{class:?}");
+            for (answer, part) in [
+                (same(0), "nothing that is written with a moved name"),
+                (by_another(), "not c++ by /other/c++ (another 1.0)"),
+                (nameless([]), "the front end has no name for the symbol"),
+                (said("no compiler"), "/no/c++ is not on this machine"),
+                (said("it differs"), "it differs"),
+            ] {
+                let why = open(answer).unwrap();
+                assert!(why.contains(part), "{class:?}: {why}");
+            }
         }
     }
 

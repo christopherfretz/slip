@@ -3617,7 +3617,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  22; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  23; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -4170,6 +4170,11 @@ made beside it). No stream, key or table row changes, and no digest: a
 shard now names the front end's symbols of its image (`spec/model.md` §8,
 section 57), and a store without them must not be read as one in which no
 symbol changed.
+
+WP-799 moves `scheme` to **23**. No stream, key or table row changes, and no
+digest: a verify shard of a run with ladders now names the rows that differ and
+their places (`spec/model.md` §8.15, section 56), and an older store, which has
+none, must not be read as one that says so of the same observer.
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
