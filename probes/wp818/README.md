@@ -1,7 +1,7 @@
 # WP-818: what rejected the images of the four units
 
 From the stored runs of `docs/wp/WP-818.md`, "Figures"; nothing was run again.
-Paths are relative to the source root. `<out>` and `<standin>` are folders of
+Paths are relative to the source root. `<out>`, `<standin>` and `<source>` are folders of
 the runs.
 
 - `judgments.tsv`: all 12 judgments of the `best,wide,print` run: each reader's
