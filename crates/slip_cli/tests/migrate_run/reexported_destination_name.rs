@@ -605,7 +605,8 @@ fn wp793_an_import_of_any_kind_is_held_alone() {
 
 /// The front end names one collision at a time. After `look` stays, the plan has
 /// still no movement for `m.cpp`, because of `other`, and does not write the call of
-/// `zip`. The file stays, in both modes. `four.cpp` moves.
+/// `zip`. `go`, `zip` and both imports stay in both modes; only the engine keeps
+/// `Token` too. `four.cpp` moves.
 #[test]
 fn wp793_known_loss_two_imports_keep_their_file() {
     let using = "using third::look;\nusing third::other;\n";
