@@ -1,0 +1,646 @@
+#!/usr/bin/env python3
+"""Counts of one census (`slip parse`) and of one run (`slip migrate run`).
+
+    counts.py --parse-out F --parse-err F
+              [--summary F] [--rounds-dir D --store D --slip BIN]
+
+Every printed word is a word of this file, and every value is a whole number.
+A word that a file holds is printed only if it is in the list below for its
+field. Anything else is counted under `other`. So no path, no name and no
+source text can come out, and an error prints a fixed text only.
+
+It needs Python 3.6 and nothing else, and it writes no file.
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+
+def words(text):
+    return frozenset(text.split())
+
+
+def by_family(text):
+    """The words `family/word` of a list that names each family once."""
+    found, family = set(), ""
+    for word in text.split():
+        if word.endswith(":"):
+            family = word[:-1]
+        else:
+            found.add(family + "/" + word)
+    return frozenset(found)
+
+
+# The words of `slip parse`.
+EXCLUDED = words("""
+    not_a_compile unsupported_language unsupported_flag missing_file malformed_entry
+    unsupported_compiler
+""")
+STATUSES = words("ok diagnosed rejected failed")
+ENDS = words("completed crashed killed_memory killed_time cancelled")
+
+# The class of the first message of a refused unit. The first pattern that
+# matches decides. Quoted text is taken out first, except for RAW_CLASSES.
+RAW_CLASSES = [
+    ("timeout", r"exceeded the observer timeout"),
+    ("memory", r"exceeded the cap of|out of memory|bad_alloc"),
+    ("crash", r"worker ended without|protocol violation|panicked|stack overflow"
+              r"|SIG[A-Z]{3,}|internal error"),
+    ("missing_header", r"file not found|cannot open (source )?file|no such file"),
+    ("builtin_or_attribute", r"'__(builtin|is|has|reference|make|add|remove|type)_\w+'"
+                             r"|unknown builtin|unsupported builtin"),
+]
+CLASSES = [
+    ("unknown_option", r"(unknown|unsupported|unrecognized|invalid|unused) "
+                       r"(command[- ]line )?(argument|option|value)|-gcc-install-dir"),
+    ("static_assertion", r"static assertion|static_assert"),
+    ("no_member", r"no (member|type|template) named|no member"),
+    ("no_matching_call", r"no matching|no viable|too (few|many) arguments"),
+    ("ambiguous", r"ambiguous"),
+    ("incomplete_type", r"incomplete|undefined template|forward declaration"),
+    ("constant_expression", r"constant expression|constexpr|consteval|constinit"),
+    ("undeclared", r"undeclared|unknown type name|unknown class name|does not name"),
+    ("redefinition", r"redefinition|redeclar|conflicting types"),
+    ("deleted_or_access", r"deleted|private|protected|inaccessible"),
+    ("deduction", r"deduc"),
+    ("conversion", r"cannot (convert|initialize|bind)|conversion|not assignable"
+                   r"|invalid operands"),
+    ("template_argument", r"template (argument|parameter)|constraints? not satisfied"),
+    ("builtin_or_attribute", r"builtin|attribute|intrinsic"),
+    ("assembler", r"\basm\b|assembl"),
+    ("unsupported", r"unsupported|not supported|not implemented|unimplemented"),
+    ("preprocessor", r"macro|#(error|include|if)|preprocess|directive"),
+    ("syntax", r"\bexpected\b"),
+]
+RAW_CLASSES = [(name, re.compile(text)) for name, text in RAW_CLASSES]
+CLASSES = [(name, re.compile(text, re.I)) for name, text in CLASSES]
+CLASS_NAMES = frozenset(name for name, _ in RAW_CLASSES + CLASSES)
+
+# The words of a run's `summary.json`.
+STOPS = words("""
+    base_verified budget budget_exhausted continue fold_error gate_rejected
+    incomplete_verification judgments_disagreed map_incomplete max_pins max_rounds no_rounds
+    nothing_to_propose pin_none published reader_not_accepted reader_retry_disagreed
+    refusal_free regression_without_difference rejected residue rounds_without_judgment
+    rq_unemitted stuck unattributed_ownership unattributed_ownership_and_spelling
+    unattributed_spelling unattributed_split unresolved_ownership unresolved_refutation
+    unresolved_spelling unresolved_split verify_rejected
+""")
+RULES = words("- S1 S2 S3 S4 S5 S6 S7 S8 S1g PhysicalFriend stop hold")
+ARMS = words("""
+    adl block_scope declared_only dependency dependent_to_primary explicit_instantiation fold
+    friend_first frozen guide h_dep h_ent h_imp h_named h_op h_reach h_ro member ordinary_lookup
+    other outside_only physical_friend pin policy primary_specialization primary_to_dependent
+    rebuilt_opening shared_text tie unexplained unit_text unnamed_positional unrecorded
+    unwritable_opening
+""")
+SITES = words("""
+    captured_at_instance comment_in_name crossing declarator_placement_unknown directive
+    directive_visibility_unknown file_recoded found_split include_split inline_mismatch
+    inline_view instantiated linkage_identity macro_body mixed_instances mixed_set
+    nested_opening none not_a_file not_owned not_plain outcome_only pasted rebuilt route_unseen
+    shadow_declined spell_rejected stay_not_honoured stringized_argument_mismatch tag_declares
+    to_ambiguous unattributed unkeyed_unit unnamed_view unsupported_role uses_disagree view_split
+""")
+WHYS = words("""
+    around binding bringer definition_recheck diagnostic file finding frozen inputs judge
+    map_failed name no_verdict opening ownership ownership_merge ownership_pending
+    ownership_split reach rejected_reader rollback spelling split unverifiable unverified
+    unwritten_name unwritten_opening
+""")
+HOLD_STATES = words("proposed cleared not_cleared released")
+PHASES = ("survey", "plan", "apply", "coordinator")
+
+# The words of `sections.causes.not_waived` of a verify shard.
+NOT_WAIVED_RULES = words("inputs r1 r2 r3 r4 r5")
+CAUSE_STATES = words("""
+    unsupported unaccounted pending error collision undeclared_local visibility_by_use
+""")
+CAUSE_AREAS = words("decl_data local stmt expr value templ attrs other order")
+FIXED_CAUSES = words("""
+    no_key duplicate_key no_walk no_finding no_cause digest.instantiated.unheld
+    digest.operands.names.unclaimed
+""")
+FINDINGS = words("""
+    changed removed added indeterminate derived_changed derived_indeterminate derived_only_pre
+    derived_only_post side_effect_unplaced
+""")
+NOT_WAIVED_KINDS = words("""
+    pre post no_kind operands_beside_relaxed sentinel partial_match satisfaction default_arg
+    alias deduction nttp_type base_clause var_init constexpr_body unknown
+""")
+CAUSES = by_family("""
+    ParamData: chain flags flags-default-arg-pending index
+    arglist: limit
+    assoc: dependent-or-error depth-limit kiln-set-incomplete kiln-walk-disagreement
+        missing-namespace missing-std-meta no-kiln-set uninstantiated-specialization
+        unresolved-overload-set unsupported-type-kind
+    attempt: no-context no-feed no-holder not-attempt
+    decl: class-partial-ambiguity kind limit subst-failed-depth trapped
+    default: reach-limit
+    digest: body-unheld instantiation-unheld
+    effects: injected-friend
+    enclosing: chain opening visibility
+    existing: probe
+    expr: limit
+    flags: overflow
+    holder: differs indeterminate
+    key: content-cycle cycle function-template function-type local local-ref local-shared
+        name name-independent none parent patterns-disagree refused-rule
+        rule-on-instantiated-member template view
+    kiln: bit-int-width fold-arrow-star-no-oper-set friend-form-not-carried macro-state
+        missing-implicit-virtual-dtor missing-virtual-dtor-override new-ctad-undeduced
+        per-inclusion-reading reflected-c-linkage skipped-extents spec-row-miss
+        var-template-ctad-undeduced written-refs-not-recorded
+    local: closure-owner deferred-exception-spec detached-scope-names in-numbering
+        lambda-in-key lambda-in-type late-numbering member numbering numbering-cycle owner
+        requires-scope
+    members: limit
+    nesting: limit
+    nomination: clear
+    operands: dependent-body limit param splice unclaimed-name unread-holder unwalked-local
+    operator: dependent-operator-call kiln-walk-disagreement no-extent no-kiln-row
+        unexpected-kiln-row unplaceable-kiln-row unresolved-callee unwalked-dependent-row
+        unwalked-main-row unwalked-spec-row
+    order: depth kind
+    outer: unproven
+    owned: incomplete-inclusions no-inclusions unmatched-skipped-inclusion
+    owned_lists: abort ownership-cycle space-chain unkeyed
+    ownership: skipped-group-in-tainted-file skipped-group-reads-owned-macro
+        skipped-include-of-macro skipped-include-of-owned-file
+    place: incomplete no-construct no-holder-unit no-outer-unit no-selection none
+        not-selection unswept
+    profile: AddrLabelExpr.a ArrayTypeTraitExpr.aux BinaryOperator.aux CXXFoldExpr.aux
+        CXXOperatorCallExpr.aux CharacterLiteral.aux CompoundAssignOperator.aux
+        ExpressionTraitExpr.aux PredefinedExpr.aux SourceLocExpr.aux StringLiteral.a
+        TypeTraitExpr.aux UnaryExprOrTypeTraitExpr.aux UnaryOperator.aux cast.aux literal
+        local-mix name param transparent.a
+    query: key-again
+    reach: locator-broken no-extents
+    redecls: limit
+    ref: failed-substitution namespace-view no-key template-param
+    relax: no-pattern-nodes no-pp-record no-spec-rows no-written-refs
+    spelling: addr-space arg array-bound array-size bit-int bit-int-width conversion-name
+        converted-argument decltype deduced destructor-name friend-name full nns-splice
+        noexcept pack-index profile pseudo-destructor-qualifier specialisation-arguments
+        subst-pack typeof unreached using-enum vector-size
+    stmt: limit
+    substitution: attempt-entry deduction-key delegation-unlinked diverged failure folded
+        head-operand incomplete kind local lookup-incomplete module-keys
+        module-keys-left-out no-account off outcome pack-root parameter parent prefix-keys
+        root-argument root-tag row-miss row-namespace row-unresolved unaccounted unkeyed
+    tree: indeterminate nesting-limit no-decl-extents no-flat-unit node-limit
+        pattern-mem-initializers
+    typedef: alignment-by-declaration
+    unit: file
+    value: order size source-location source-location.function-name
+    walk: depth
+""")
+CAUSE_FAMILIES = words("""
+    AnnotArena AsmData Ast AttrArena AttrKind AttrNode BitInt BuiltinType ColdDeclData
+    ColdExprData CompoundAssignExtra ConstArray CoroutineBodyData CtorInit DeclKind DeclMisc
+    DeclNode DefinitionBits EnumData EnumeratorData ExcSpec ExpansionData ExprDeps ExprKind
+    ExprNode ExprOperand FieldData FloatKind FnSpec FpOverride FriendForm FriendFormFlags
+    FriendTarget FuncInfo LambdaData MemberKind NamespaceData NewExtra Nns NullKind
+    OffsetofComponent OffsetofNode OffsetofStep Owner ParamData PatternMemInitId
+    PatternMemInits ProfileEntry PtrBase RecordData Reflectee SanitizerSet ScopeData
+    SpecKind StaticAssertData StmtNode TemplLink TemplateInfo TemplateName TemplateParmInfo
+    TemplateTables TypeOfOperand TypeView TypedefData UnitInfo ValueKind VarData
+    VarEvalState VarSpec Vector arglist assoc attempt decl default digest effects enclosing
+    existing expr flags holder key kiln local members nesting nomination operands operator
+    order outer owned owned_lists ownership place profile query reach redecls ref relax
+    spelling stmt substitution tree typedef unit value walk
+""")
+SPELL_CODES = words("""
+    admit_image_lookup_failed admit_names_nothing admit_names_other admit_new_ns_overflow
+    admit_to_lookup_failed anchor_body_token_unlocated anchor_not_at_site_start
+    anchor_offset_overflow anchor_outside_site anchor_token_refused anchor_token_unlocated
+    anchor_unnamed declined_by_hand dependent_member_qualifier destructor_conflict
+    head_extent_mismatch image_lookup_failed image_names_nothing image_names_other
+    image_view_path_unknown in_place_kiln_refused in_place_no_declaration
+    in_place_no_openings in_place_no_session in_place_not_namespace_member
+    in_place_not_redecl in_place_openings_unknown in_place_rule_not_simple
+    in_place_to_not_utf8 judge_binding_unkeyed leader_view_path_unknown
+    macro_split_kiln_refused macro_split_no_session macro_split_too_deep moved_lookup_failed
+    moved_to_not_utf8 moved_view_outside_from operator_keyword_end_unknown
+    operator_keyword_unlocated operator_not_qualified_redecl operator_range_mismatch
+    operator_range_unlocated operator_unkeyed qualifier_count_mismatch
+    qualifier_token_outside_site qualifier_token_unlocated qualifier_too_deep
+    requal_declarator_id requal_dependent_name requal_friend_declares
+    requal_injected_class_name requal_no_evidence requal_no_session
+    requal_not_namespace_member requal_unanswered reroot_chain_broken_above
+    reroot_chain_broken_below reroot_empty_path reroot_empty_spelling
+    reroot_no_root_component reroot_qualifier_alias reroot_qualifier_not_namespace
+    reroot_root_too_deep reroot_view_path_unknown rooted_keep_certified rooted_no_target
+    specifier_qualifier spell_rejected splice_joins_tokens
+""")
+KEY_KINDS = words("""
+    namespace class enumeration enumerator function variable field alias class_template
+    function_template variable_template alias_template concept specialisation
+    partial_specialisation deduction_guide using_declaration using_enum namespace_alias
+    binding decomposition using_directive static_assert explicit_instantiation friend
+    file_scope_asm consteval_block resolved order default_argument template_param_object
+    using_shadow unresolved_if_exists substitution operands nominee injected_friend
+""")
+# The words that this script puts around those.
+OWN = words("""
+    accepted attempted by_class by_rule by_state census command control excluded forward_stop hold holds
+    job judged_control judgment_1 judgments listed no_outcome not_parsed not_waived origin
+    peak_rss_mib phase plan_1 plans reader readers refused_unit rejected round rounds run
+    run_stop shard sites_by_reason stay_file stay_seeds_by_rule stay_unit stays stop taken tied
+    total unpublished vbo verified verify_round wall_ms
+    movers stayers followers unexplained survey plan apply coordinator other
+""") | CLASS_NAMES
+
+ALL_WORDS = frozenset().union(
+    EXCLUDED, STATUSES, ENDS, STOPS, RULES, ARMS, SITES, WHYS, HOLD_STATES, NOT_WAIVED_RULES,
+    CAUSE_STATES, CAUSE_AREAS, FIXED_CAUSES, FINDINGS, NOT_WAIVED_KINDS, CAUSES,
+    CAUSE_FAMILIES, SPELL_CODES, KEY_KINDS, OWN,
+)
+
+# An error prints one of these and nothing else.
+ERRORS = {
+    "usage": "counts.py: wrong options; see the runbook",
+    "parse_out": "counts.py: cannot read the file of --parse-out",
+    "parse_err": "counts.py: cannot read the file of --parse-err",
+    "summary": "counts.py: cannot read the file of --summary as JSON",
+    "rounds": "counts.py: no readable site-ladders file with a verify round in --rounds-dir",
+    "store": "counts.py: not exactly one plan of --store has that verify round",
+    "slip": "counts.py: --slip cannot read a shard of --store",
+    "label": "counts.py: refused to print a word or a value that is not allowed",
+    "internal": "counts.py: stopped by an error in the script or in the form of a file",
+}
+
+
+class Stop(Exception):
+    """Ends the script with the fixed text `ERRORS[key]`."""
+
+    def __init__(self, key):
+        Exception.__init__(self, key)
+        self.key = key
+
+
+def emit(label, number):
+    """Prints one line. All output of this script but the errors goes through here."""
+    if type(number) is not int or type(label) is not str:
+        raise Stop("label")
+    for word in re.split("[ +:]+", label):
+        if word not in ALL_WORDS:
+            raise Stop("label")
+    sys.stdout.write("%-64s %d\n" % (label, number))
+
+
+def number(value):
+    """`value` if it is a whole number, else None."""
+    return value if type(value) is int else None
+
+
+def emit_number(label, value):
+    """Prints `value` if the file has a whole number there."""
+    if number(value) is not None:
+        emit(label, value)
+
+
+def known(allowed, word):
+    return word if isinstance(word, str) and word in allowed else "other"
+
+
+def add(tally, key, n=1):
+    tally[key] = tally.get(key, 0) + n
+
+
+def emit_tally(label, tally):
+    for key in sorted(tally, key=lambda k: (-tally[k], k)):
+        emit(label + " " + key, tally[key])
+
+
+def obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def rows(value):
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
+def read_text(path, key):
+    try:
+        with open(path, "rb") as f:
+            return f.read().decode("utf-8", "replace")
+    except (OSError, ValueError, TypeError):
+        raise Stop(key)
+
+
+def read_json(path, key):
+    try:
+        return json.loads(read_text(path, key))
+    except (ValueError, RecursionError):
+        raise Stop(key)
+
+
+# The census.
+
+def message_class(message):
+    # What stands before `error: ` names a place.
+    message = message.split("error: ", 1)[-1]
+    for name, pattern in RAW_CLASSES:
+        if pattern.search(message):
+            return name
+    plain = re.sub(r"'[^']*'|\"[^\"]*\"|`[^`]*`", " ", message)
+    for name, pattern in CLASSES:
+        if pattern.search(plain):
+            return name
+    return "other"
+
+
+def count_parse(out, err):
+    excluded, shards, jobs, single = {}, {}, {}, {}
+    tables = {
+        "excluded": (excluded, EXCLUDED),
+        "shard": (shards, STATUSES),
+        "job": (jobs, ENDS),
+    }
+    for line in out.split("\n"):
+        part = line.split(" ")
+        if len(part) == 3 and part[0] in tables and re.match(r"[0-9]{1,15}\Z", part[2]):
+            tally, allowed = tables[part[0]]
+            add(tally, known(allowed, part[1]), int(part[2]))
+        elif len(part) >= 2 and part[0] in ("selected", "peak_rss") \
+                and re.match(r"[0-9]{1,18}\Z", part[1]):
+            single[part[0]] = int(part[1])
+        elif len(part) == 2 and part[0] == "wall" \
+                and re.match(r"[0-9]{1,12}\.[0-9]{3}\Z", part[1]):
+            single["wall"] = int(part[1].replace(".", ""))
+    if "selected" in single:
+        emit("command listed", single["selected"] + sum(excluded.values()))
+    emit_tally("command excluded", excluded)
+    if "selected" in single:
+        emit("command taken", single["selected"])
+    emit_tally("shard", shards)
+    emit_tally("job", jobs)
+    if "wall" in single:
+        emit("census wall_ms", single["wall"])
+    if "peak_rss" in single:
+        emit("census peak_rss_mib", single["peak_rss"] >> 20)
+
+    refused = {}
+    for line in err.split("\n"):
+        part = line.split(": ", 3)
+        if len(part) >= 3 and part[0] == "slip" and part[1] in STATUSES:
+            message = part[3] if len(part) == 4 else ""
+            add(refused, part[1] + " " + message_class(message))
+    emit("refused_unit total", sum(refused.values()))
+    emit_tally("refused_unit", refused)
+
+
+# The run.
+
+def split_key(allowed, key, sep):
+    """The words of `key` that `allowed` has. The rest is one `other`."""
+    parts = [known(allowed, part) for part in key.split(sep)]
+    return sep.join(p for i, p in enumerate(parts) if p != "other" or "other" not in parts[:i])
+
+
+def site_words(key):
+    # Some keys join two or more classes with a comma.
+    parts = sorted(set(known(SITES | SPELL_CODES | WHYS | FINDINGS, p) for p in key.split(",")))
+    return "+".join(parts)
+
+
+def rule_words(key):
+    rule, _, arm = key.partition(":")
+    allowed = ARMS | STOPS | SITES | SPELL_CODES | WHYS | FINDINGS
+    return known(RULES, rule) + (":" + split_key(allowed, arm, ":") if arm else "")
+
+
+def why_words(key):
+    return split_key(WHYS | SITES | SPELL_CODES | ARMS | FINDINGS, key, ":")
+
+
+def map_keys(value, name):
+    tally = {}
+    for key, n in obj(value).items():
+        if number(n) is not None:
+            add(tally, name(key), n)
+    return tally
+
+
+def tally_field(items, field, name):
+    tally = {}
+    for item in items:
+        value = item.get(field)
+        add(tally, name(value) if isinstance(value, str) else "other")
+    return tally
+
+
+def count_control(control, ladders):
+    emit("judged_control stop " + known(STOPS, control.get("stop")), 1)
+    if control.get("forward_stop") is not None:
+        emit("judged_control forward_stop " + known(STOPS, control["forward_stop"]), 1)
+    emit_number("judged_control judgments", control.get("judgments"))
+    if control.get("unpublished") is not None:
+        emit("judged_control unpublished", 1)
+    stays = rows(control.get("stays"))
+    emit("judged_control stays", len(stays))
+    for field, label in (("units", "stay_unit"), ("files", "stay_file")):
+        items = [row for stay in stays for row in rows(stay.get(field))]
+        emit_tally("judged_control " + label, tally_field(items, "reason", why_words))
+    # A hold has no `reason`: it has the `why` of its entities, the `edge` of
+    # those that follow them, and the `kind` of what it answers.
+    holds = rows(control.get("holds")) or rows(ladders.get("holds"))
+    emit("judged_control holds", len(holds))
+    emit_tally("judged_control hold by_state",
+               tally_field(holds, "state", lambda word: known(HOLD_STATES, word)))
+    for field, key, label in (("keys", "why", "hold"), ("tied", "edge", "hold tied"),
+                              ("origin", "kind", "hold origin")):
+        items = [row for hold in holds for row in rows(hold.get(field))]
+        emit_tally("judged_control " + label, tally_field(items, key, why_words))
+
+
+def count_summary(summary):
+    rounds = rows(summary.get("rounds"))
+    emit("run_stop " + known(STOPS, summary.get("stop_reason")), 1)
+    emit("run rounds", len(rounds))
+    if rounds:
+        first = rounds[0]
+        attempted = obj(first.get("attempted"))
+        if attempted:
+            count_sides("plan_1 attempted", attempted)
+        else:
+            count_sides("plan_1", first)
+        emit_tally("plan_1 stay_seeds_by_rule",
+                   map_keys(first.get("stay_seeds_by_rule"), rule_words))
+        emit_tally("plan_1 sites_by_reason", map_keys(first.get("sites_by_reason"), site_words))
+    count_sides("census", obj(summary.get("stayer_census")))
+    for i, item in enumerate(rounds, 1):
+        ladders = obj(item.get("site_ladders"))
+        control = ladders.get("judged_control")
+        if isinstance(control, dict):
+            emit("run round", i)
+            count_control(control, ladders)
+    phases = obj(summary.get("phases"))
+    for name in PHASES:
+        phase = obj(phases.get(name))
+        if number(phase.get("wall_ns")) is not None:
+            emit("phase %s wall_ms" % name, phase["wall_ns"] // 1000000)
+        if number(phase.get("peak_rss_max")) is not None:
+            emit("phase %s peak_rss_mib" % name, phase["peak_rss_max"] >> 20)
+
+
+def count_sides(label, sides):
+    for name in ("movers", "stayers", "followers", "unexplained"):
+        emit_number(label + " " + name, sides.get(name))
+    emit_tally(label + " by_rule", map_keys(sides.get("by_rule"), rule_words))
+    emit_tally(label + " by_class", map_keys(sides.get("pinned_by_class"), site_words))
+
+
+# Judgment 1.
+
+def first_round(folder):
+    found = []
+    try:
+        names = os.listdir(folder)
+    except (OSError, ValueError):
+        raise Stop("rounds")
+    for name in names:
+        if re.match(r"site-ladders-[0-9]+\.json\Z", name):
+            value = number(obj(read_json(os.path.join(folder, name), "rounds"))
+                           .get("verify_round"))
+            if value is not None:
+                found.append(value)
+    if not found:
+        raise Stop("rounds")
+    return min(found)
+
+
+def shard_files(store, verify_round):
+    try:
+        top = os.path.join(store, "shards")
+        found = [os.path.join(top, plan, "verify.%d" % verify_round) for plan in os.listdir(top)]
+        found = [folder for folder in found if os.path.isdir(folder)]
+        if len(found) != 1:
+            raise Stop("store")
+        paths = [os.path.join(found[0], name) for name in sorted(os.listdir(found[0]))]
+        return [path for path in paths if os.path.isfile(path)]
+    except (OSError, ValueError):
+        raise Stop("store")
+
+
+def dump(slip, path):
+    env = dict(os.environ, SLIP_HARNESS="1")
+    try:
+        done = subprocess.run([slip, "dump", path], env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        if done.returncode != 0:
+            raise Stop("slip")
+        return obj(obj(json.loads(done.stdout.decode("utf-8", "replace"))).get("sections"))
+    except (OSError, ValueError, RecursionError):
+        raise Stop("slip")
+
+
+def cause_words(text):
+    if not isinstance(text, str):
+        return "other"
+    if text in FIXED_CAUSES or text in FINDINGS or text in CAUSE_STATES:
+        return text
+    state, _, word = text.rpartition(" ")
+    if state not in CAUSE_STATES:
+        state = "" if not state else "other"
+    if word in CAUSES:
+        shown = word
+    elif state == "pending" and word in CAUSE_AREAS:
+        shown = word
+    elif word.split("/", 1)[0] in CAUSE_FAMILIES and "/" in word:
+        shown = word.split("/", 1)[0] + " other"
+    else:
+        shown = "other"
+    return (state + " " + shown).strip()
+
+
+def kind_words(text):
+    if not isinstance(text, str):
+        return "other"
+    allowed = NOT_WAIVED_KINDS | FINDINGS | KEY_KINDS
+    return "+".join(sorted(set(known(allowed, part) for part in text.split("+"))))
+
+
+def count_judgment(rounds_dir, store, slip):
+    verify_round = first_round(rounds_dir)
+    counts = dict.fromkeys(("verified", "vbo", "rejected", "not_parsed"), 0)
+    refused = {}
+    paths = shard_files(store, verify_round)
+    for path in paths:
+        sections = dump(slip, path)
+        kind = obj(sections.get("verdict")).get("kind")
+        not_waived = rows(obj(sections.get("causes")).get("not_waived"))
+        if obj(sections.get("outcome")).get("status") != "ok":
+            add(counts, "not_parsed")
+        elif kind == "verified":
+            add(counts, "verified")
+        elif kind == "mismatch" and not not_waived:
+            add(counts, "vbo")
+        else:
+            add(counts, "rejected")
+            triples = set()
+            for row in not_waived:
+                triples.add("%s : %s : %s" % (known(NOT_WAIVED_RULES, row.get("rule")),
+                                              cause_words(row.get("cause")),
+                                              kind_words(row.get("kind"))))
+            for triple in triples:
+                add(refused, triple)
+    emit("judgment_1 verify_round", verify_round)
+    emit("judgment_1 readers", len(paths))
+    emit("judgment_1 accepted", counts["verified"] + counts["vbo"])
+    for name in ("verified", "vbo", "rejected", "not_parsed"):
+        emit("judgment_1 " + name, counts[name])
+    # One reader counts once under each of its triples (rule, cause, kind).
+    emit_tally("judgment_1 not_waived", refused)
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Stop("usage")
+
+
+def main(argv):
+    parser = Parser(prog="counts.py", add_help=False, allow_abbrev=False)
+    for name in ("parse-out", "parse-err", "summary", "rounds-dir", "store", "slip"):
+        parser.add_argument("--" + name)
+    args = parser.parse_args(argv)
+    judgment = (args.rounds_dir, args.store, args.slip)
+    if (args.parse_out is None) != (args.parse_err is None) \
+            or any(judgment) != all(judgment) \
+            or not (args.parse_out or args.summary or all(judgment)):
+        raise Stop("usage")
+    if args.parse_out is not None:
+        count_parse(read_text(args.parse_out, "parse_out"),
+                    read_text(args.parse_err, "parse_err"))
+    if args.summary is not None:
+        summary = read_json(args.summary, "summary")
+        if not isinstance(summary, dict):
+            raise Stop("summary")
+        count_summary(summary)
+    if all(judgment):
+        count_judgment(*judgment)
+
+
+def run(argv):
+    try:
+        main(argv)
+        sys.stdout.flush()
+        return 0
+    except Stop as stop:
+        key = stop.key
+    except KeyboardInterrupt:
+        key = "internal"
+    except Exception:  # the text of an exception can hold a path or a name
+        key = "internal"
+    sys.stderr.write(ERRORS[key] + "\n")
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(run(sys.argv[1:]))

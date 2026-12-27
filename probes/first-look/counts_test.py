@@ -1,0 +1,305 @@
+#!/usr/bin/env python3
+"""Tests of counts.py: `python3 counts_test.py`.
+
+The leak test puts paths, names and quoted code into every field and every key
+of every file that counts.py reads, and checks that none comes out.
+"""
+
+import contextlib
+import io
+import json
+import os
+import re
+import stat
+import sys
+import tempfile
+import unittest
+
+import counts
+
+HOSTILE = [
+    "/srv/secret_project/SecretFile.cpp",
+    "secretns::SecretClass::secretMember<int>",
+    "no member named 'secretMember' in 'secretns::SecretClass'",
+    "ok secretWord", "S6:secretArm", "secret,macro_body", "unaccounted secret/word",
+    "ExprKind/SecretExpr", "secret: secret", "\u0441\u0435\u043a\u0440\u0435\u0442 secret",
+    "secret\nsecret 5", "",
+]
+
+PARSE_OUT = """plan 0123abcd
+observers 3
+closed_world true
+excluded not_a_compile 0
+excluded missing_file 2
+selected 3
+shard ok 1
+shard diagnosed 1
+shard rejected 0
+shard failed 1
+job completed 2
+job killed_time 1
+wall 12.345
+peak_rss 2097152 secret/a.cpp
+run /secret/run
+"""
+
+PARSE_ERR = """slip: diagnosed: secret/a.cpp: secret/a.h:3:4: error: no member named 'secret' in 'ambiguous'
+slip: failed: secret/b.cpp: killed: exceeded the observer timeout of 3s
+"""
+
+SUMMARY = {
+    "stop_reason": "verify_rejected",
+    "from": "secret", "changed_files": ["secret/a.h"],
+    "rounds": [
+        {
+            "attempted": {
+                "movers": 10, "stayers": 4, "moved_pct": 71.4,
+                "by_rule": {"S6:pin": 3, "S4:adl:h_op": 1},
+                "pinned_by_class": {"judge": 2, "macro_body,diagnostic": 1},
+            },
+            "movers": 9, "stayers": 5,
+            "stay_seeds_by_rule": {"S1": 1, "S6": 3},
+            "sites_by_reason": {"macro_body": 7, "requal_no_evidence": 2},
+            "site_ladders": {
+                "judged_control": {
+                    "stop": "budget_exhausted", "forward_stop": "budget", "judgments": 2,
+                    "unpublished": {"readers": "secret"},
+                    "stays": [{
+                        "units": [{"key": "secret", "name": "secret", "reason": "finding"}],
+                        "files": [{"main": "secret", "reason": "file", "why": "secret"}],
+                    }],
+                    "holds": [{
+                        "plan": 2, "state": "cleared",
+                        "keys": [{"name": "secret", "key": "secret", "why": "finding"}],
+                        "tied": [{"name": "secret", "edge": "friend_first"}],
+                        "origin": [{"reader": "secret", "kind": "diagnostic"}],
+                    }],
+                },
+            },
+        },
+        {"movers": 8, "stayers": 6},
+    ],
+    "stayer_census": {
+        "movers": 8, "stayers": 6, "followers": 0, "unexplained": 0,
+        "by_rule": {"hold:tie:friend_first": 2, "-:unexplained": 1},
+        "pinned_by_class": {"judge": 2},
+        "rows": [{"name": "secret"}],
+    },
+    "phases": {"plan": {"wall_ns": 5000000, "peak_rss_max": 1048576, "peak_rss_sum": 1}},
+}
+
+LADDERS = {"map_round": 1, "verify_round": 4, "site_ladders": {"secret": "secret"}}
+
+SHARDS = [
+    {"sections": {"outcome": {"status": "ok"}, "verdict": {"kind": "verified"}}},
+    {"sections": {"outcome": {"status": "ok"}, "verdict": {"kind": "mismatch"}, "causes": {}}},
+    {"sections": {"outcome": {"status": "diagnosed", "message": "secret"}}},
+    {"sections": {
+        "outcome": {"status": "ok"}, "verdict": {"kind": "mismatch"},
+        "causes": {"names": ["secret"], "not_waived": [
+            {"rule": "r3", "cause": "unaccounted substitution/row-miss",
+             "kind": "deduction", "keys": 9},
+            {"rule": "r2", "cause": "unsupported ExprKind/CXXSpliceExpr",
+             "kind": "operands+function", "keys": 1},
+        ]},
+    }},
+]
+
+FAKE_SLIP = """#!%s
+import os, sys
+assert os.environ["SLIP_HARNESS"] == "1" and sys.argv[1] == "dump"
+sys.stdout.write(open(sys.argv[2]).read())
+""" % sys.executable
+
+
+def spoil(value, text):
+    """Every copy of `value` in which one string, key or number is `text`."""
+    if isinstance(value, dict):
+        for key in value:
+            changed = {(text if k == key else k): v for k, v in value.items()}
+            yield changed
+            for inner in spoil(value[key], text):
+                yield dict(value, **{key: inner})
+    elif isinstance(value, list):
+        for i in range(len(value)):
+            for inner in spoil(value[i], text):
+                yield value[:i] + [inner] + value[i + 1:]
+    yield text
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(prefix="secret")
+        self.addCleanup(folder.cleanup)
+        self.dir = folder.name
+        os.makedirs(self.at("rounds"))
+        os.makedirs(self.at("store/shards/0123/verify.4"))
+        os.makedirs(self.at("store/shards/0123/verify.5"))
+        self.write("slip", FAKE_SLIP)
+        os.chmod(self.at("slip"), stat.S_IRWXU)
+        self.fill()
+
+    def at(self, name):
+        return os.path.join(self.dir, name)
+
+    def write(self, name, text):
+        with open(self.at(name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def fill(self, out=PARSE_OUT, err=PARSE_ERR, summary=SUMMARY, ladders=LADDERS,
+             shards=SHARDS):
+        self.write("out", out)
+        self.write("err", err)
+        self.write("summary", json.dumps(summary))
+        self.write("rounds/site-ladders-7.json", json.dumps(dict(LADDERS, verify_round=5)))
+        self.write("rounds/site-ladders-4.json", json.dumps(ladders))
+        for i, shard in enumerate(shards):
+            self.write("store/shards/0123/verify.4/%d" % i, json.dumps(shard))
+
+    CENSUS = ["--parse-out", "out", "--parse-err", "err"]
+    RUN = ["--summary", "summary"]
+    JUDGMENT = ["--rounds-dir", "rounds", "--store", "store", "--slip", "slip"]
+
+    def counts(self, options):
+        args = [a if a.startswith("--") else self.at(a) for a in options]
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = counts.run(args)
+        return code, out.getvalue(), err.getvalue()
+
+    def check_clean(self, options):
+        code, out, err = self.counts(options)
+        for line in out.splitlines():
+            label, _, value = line.rpartition(" ")
+            self.assertRegex(value, r"\A-?[0-9]+\Z")
+            for word in re.split("[ +:]+", label.strip()):
+                self.assertIn(word, counts.ALL_WORDS)
+        self.assertNotIn("secret", (out + err).lower())
+        self.assertEqual(code == 0, err == "")
+        if err:
+            self.assertIn(err.rstrip("\n"), counts.ERRORS.values())
+        return code
+
+
+class Leaks(Case):
+    def test_every_field_of_every_json_file(self):
+        for text in HOSTILE:
+            for summary in spoil(SUMMARY, text):
+                self.write("summary", json.dumps(summary))
+                self.check_clean(self.RUN)
+
+    def test_every_field_of_the_judgment(self):
+        # The dump of a shard is read in this process: a process for each is slow.
+        real = counts.dump
+        self.addCleanup(setattr, counts, "dump", real)
+        counts.dump = lambda slip, path: counts.obj(
+            counts.obj(counts.read_json(path, "slip")).get("sections"))
+        for text in HOSTILE:
+            for ladders in spoil(LADDERS, text):
+                self.fill(ladders=ladders)
+                self.check_clean(self.JUDGMENT)
+            self.fill()
+            for i in range(len(SHARDS)):
+                for shard in spoil(SHARDS[i], text):
+                    self.write("store/shards/0123/verify.4/%d" % i, json.dumps(shard))
+                    self.check_clean(self.JUDGMENT)
+
+    def test_every_word_of_the_census(self):
+        for name, whole in (("out", PARSE_OUT), ("err", PARSE_ERR)):
+            for match in re.finditer(r"[^\s:]+", whole):
+                for text in HOSTILE:
+                    self.fill()
+                    self.write(name, whole[:match.start()] + text + whole[match.end():])
+                    self.check_clean(self.CENSUS)
+
+    def test_errors_print_a_fixed_text(self):
+        for options in (
+            ["--parse-out", "secret-none", "--parse-err", "err"],
+            ["--parse-out", "out"],
+            ["--summary", "secret-none"],
+            ["--summary", "out"],
+            ["--secret-option", "secret"],
+            ["--rounds-dir", "store", "--store", "store", "--slip", "slip"],
+            ["--rounds-dir", "rounds", "--store", "rounds", "--slip", "slip"],
+            ["--rounds-dir", "rounds", "--store", "store", "--slip", "secret-none"],
+            ["--rounds-dir", "rounds", "--store", "store", "--slip", "out"],
+            [],
+        ):
+            self.assertEqual(self.check_clean(options), 1, options)
+
+    def test_emit_refuses(self):
+        for label, value in (("secret", 1), ("shard secret", 1), ("shard ok", "1"),
+                             ("shard ok", 1.5), ("shard ok", True), ("shard ok", None),
+                             (None, 1), ("shard ok\nsecret", 1), ("shard/ok", 1)):
+            with self.assertRaises(counts.Stop):
+                counts.emit(label, value)
+
+    def test_every_word_is_in_the_script(self):
+        with open(counts.__file__, encoding="utf-8") as f:
+            text = f.read()
+        for word in counts.ALL_WORDS:
+            for part in word.split("/"):
+                self.assertIn(part, text)
+
+
+class Values(Case):
+    def lines(self, options):
+        code, out, err = self.counts(options)
+        self.assertEqual((code, err), (0, ""))
+        return dict(re.match(r"(.*?) +(-?[0-9]+)\Z", line).groups()
+                    for line in out.splitlines())
+
+    def test_census(self):
+        got = self.lines(self.CENSUS)
+        want = {"command listed": "5", "command taken": "3", "command excluded missing_file": "2",
+                "shard ok": "1", "job killed_time": "1", "census wall_ms": "12345",
+                "census peak_rss_mib": "2", "refused_unit total": "2",
+                "refused_unit diagnosed no_member": "1", "refused_unit failed timeout": "1"}
+        self.assertEqual({k: got.get(k) for k in want}, want)
+
+    def test_run(self):
+        got = self.lines(self.RUN)
+        want = {"run_stop verify_rejected": "1", "run rounds": "2",
+                "plan_1 attempted movers": "10", "plan_1 attempted by_rule S4:adl:h_op": "1",
+                "plan_1 attempted by_class diagnostic+macro_body": "1",
+                "plan_1 stay_seeds_by_rule S6": "3", "plan_1 sites_by_reason macro_body": "7",
+                "census by_rule hold:tie:friend_first": "2",
+                "judged_control stop budget_exhausted": "1", "judged_control judgments": "2",
+                "judged_control forward_stop budget": "1", "judged_control unpublished": "1",
+                "judged_control stay_unit finding": "1", "judged_control stay_file file": "1",
+                "judged_control hold finding": "1", "judged_control hold tied friend_first": "1",
+                "judged_control hold origin diagnostic": "1",
+                "phase plan wall_ms": "5", "phase plan peak_rss_mib": "1"}
+        self.assertEqual({k: got.get(k) for k in want}, want)
+        self.assertFalse([k for k in got if "other" in k.split()], got)
+
+    def test_judgment(self):
+        got = self.lines(self.JUDGMENT)
+        want = {"judgment_1 verify_round": "4", "judgment_1 readers": "4",
+                "judgment_1 accepted": "2", "judgment_1 verified": "1", "judgment_1 vbo": "1",
+                "judgment_1 rejected": "1", "judgment_1 not_parsed": "1",
+                "judgment_1 not_waived r3 : unaccounted substitution/row-miss : deduction": "1",
+                "judgment_1 not_waived r2 : unsupported ExprKind other : function+operands": "1"}
+        self.assertEqual(got, want)
+
+    def test_message_classes(self):
+        for message, name in (
+            ("a.h:1:1: error: 'b.h' file not found", "missing_header"),
+            ("error: unknown argument: '-fsecret'", "unknown_option"),
+            ("error: implicit instantiation of undefined template 'a'", "incomplete_type"),
+            ("error: no matching function for call to 'ambiguous'", "no_matching_call"),
+            ("error: call to 'f' is ambiguous", "ambiguous"),
+            ("error: constexpr variable 'x' must be initialized by a constant expression",
+             "constant_expression"),
+            ("error: static assertion failed due to requirement 'a'", "static_assertion"),
+            ("error: use of undeclared identifier '__builtin_x'", "builtin_or_attribute"),
+            ("error: use of undeclared identifier 'x'", "undeclared"),
+            ("killed: resident size 1 bytes exceeded the cap of 1 bytes", "memory"),
+            ("the worker ended without answering (SIGSEGV)", "crash"),
+            ("error: something new", "other"),
+        ):
+            self.assertEqual(counts.message_class(message), name, message)
+
+
+if __name__ == "__main__":
+    unittest.main()
