@@ -972,8 +972,8 @@ inline int other(int x) { return x + 1; }
 }
 
 /// `five` is called in the body of a macro, by a member of a class that stays.
-/// Ordinary lookup finds it and the plan can qualify the call, so the row of
-/// this use holds nothing.
+/// Ordinary lookup alone finds it, so the row has that route and holds nothing:
+/// the plan can qualify the call.
 #[test]
 fn wp857_a_call_in_a_macro_body_holds_nothing() {
     let inside = "inline int five(int l) { return l * 5; }
@@ -1136,9 +1136,10 @@ fn wp857_an_operator_in_a_read_only_file_holds_its_function() {
     }
 }
 
-/// LIMIT. A call by name in a read-only file (`h_ro`) that ordinary lookup
-/// finds holds nothing. The judge decides about the image with the function
-/// moved: it refuses it, and nothing is published, as with the switch off.
+/// LIMIT. A call by name in a read-only file (`h_ro`), made from a member
+/// function and found by ordinary lookup, holds nothing. The judge decides about
+/// the image with the function moved: it refuses it, and nothing is published,
+/// as with the switch off.
 #[test]
 fn wp857_limit_a_call_by_name_in_a_read_only_file_holds_nothing() {
     for standard in SINCE_17 {
@@ -1182,7 +1183,8 @@ fn wp857_limit_an_operator_called_by_its_name_is_not_held() {
 
 /// LIMIT. In a template that nothing instantiates, `t + 1` has only the row of
 /// a candidate (`h_dep`, `spec/migrate.md` §2.2, kind 35), which does not say
-/// whether an operator or a name found it. An instance has a use of its own.
+/// whether an operator or a name found it. An instance that picks the operator
+/// has a use of its own.
 #[test]
 fn wp857_limit_an_operator_in_a_template_holds_only_from_an_instance() {
     let inside = format!(
@@ -1221,5 +1223,132 @@ namespace llvm {
         assert_eq!((end.stop, end.movers, end.plans), ("refusal_free", 1, 1), "{}", on.out);
         assert!(on.reached().contains(&"1: llvm::any(dep::Any) < llvm::Loc".to_owned()));
         assert_eq!(on.reached().len(), comparisons().len() + 1, "{:?}", on.reached());
+    }
+}
+
+/// LIMIT, the same over-holding for a holder that has a key. Ordinary lookup
+/// finds `gen` through `using namespace detail;`, and so does the class `Tag`,
+/// which stays. The row then leaves the ordinary route out (`spec/migrate.md`
+/// §2.2, kind 7, "Units"), reads as a call that only the class finds, and holds
+/// `gen`. The cost: nothing is published, where without the rule three units
+/// move. A row that kept its ordinary route beside the route through the class
+/// would cure it.
+#[test]
+fn wp857_limit_a_macro_call_found_through_a_using_directive_holds_its_function() {
+    let header = "#pragma once
+namespace llvm {
+namespace detail {
+class Tag { public: friend int th(const Tag &); };
+int th(const Tag &);
+template <class T> int gen(const T &) { return 5; }
+}
+using namespace detail;
+#define GEN(x) gen(x)
+class Keep { public: int go() { return GEN(detail::Tag()); } };
+inline int other(int x) { return x + 1; }
+}
+";
+    let main = "#include \"u.h\"
+int llvm::detail::th(const Tag &) { return 1; }
+int main() { return llvm::other(1) == 2 && llvm::Keep().go() == 5 ? 0 : 1; }
+";
+    let files = [("u.h", header), ("m.cpp", main)];
+    let policy = "stay llvm::detail::th(const llvm::detail::Tag &)\n";
+    for standard in SINCE_17 {
+        let on = run("directive", &files, policy, true, standard);
+        let end = on.end();
+        assert_eq!((end.stop, end.movers), ("base_verified", 0), "{}", on.out);
+        assert_eq!(on.reached(), ["1: llvm::detail::gen < llvm::detail::Tag"], "{}", on.out);
+        assert!(on.patch().is_empty(), "{}", on.patch());
+
+        let off = run("directive", &files, policy, false, standard);
+        let stayers = vec!["llvm::detail::Tag", "llvm::detail::th(const llvm::detail::Tag &)"];
+        let end = End { stop: "refusal_free", stayers, movers: 3, plans: 1, judgments: 1 };
+        assert_eq!(off.end(), end, "{}", off.out);
+        assert!(off.reached().is_empty(), "{}", off.out);
+    }
+}
+
+/// LIMIT, the same row in a read-only file. The `static_assert` has no key, so
+/// its row leaves out that ordinary lookup finds `any` too, and holds it. The
+/// same call in a member function has a holder with a key: its row has
+/// the ordinary route and holds nothing. Nothing is published then, as for both
+/// with the switch off.
+#[test]
+fn wp857_limit_a_call_in_a_read_only_static_assert_holds_its_function() {
+    let dep = "#pragma once
+namespace mason {}
+namespace dep { struct Any { template <class T> constexpr Any(const T &) {} }; }
+";
+    let header = "#pragma once
+#include \"dep/p.h\"
+namespace llvm {
+class Loc { public: friend int hash_value(const Loc &); constexpr Loc(int) {} };
+int hash_value(const Loc &);
+int any(dep::Any);
+inline int other(int x) { return x + 1; }
+}
+";
+    let assertion = "#pragma once
+namespace llvm { static_assert(sizeof(any(Loc(1))) == sizeof(int), \"\"); }
+";
+    let member = "#pragma once
+namespace llvm { struct Fixed { int go() { return sizeof(any(Loc(1))); } }; }
+";
+    let main = "#include \"h.h\"
+#include \"dep/fixed.h\"
+int llvm::hash_value(const Loc &) { return 1; }
+int main() { return llvm::other(1) == 2 && hash_value(llvm::Loc(1)) == 1 ? 0 : 1; }
+";
+    let any = "llvm::any(dep::Any)";
+    for standard in SINCE_17 {
+        let files =
+            |fixed| [("dep/p.h", dep), ("h.h", header), ("dep/fixed.h", fixed), ("m.cpp", main)];
+        let on = run("ro-assert", &files(assertion), STAY_LOC, true, standard);
+        let stayers = vec!["llvm::Loc", any, "llvm::hash_value(const llvm::Loc &)"];
+        let end = End { stop: "refusal_free", stayers, movers: 1, plans: 1, judgments: 1 };
+        assert_eq!(on.end(), end, "{}", on.out);
+        assert_eq!(on.reached(), [format!("1: {any} < llvm::Loc")], "{}", on.out);
+
+        for (tag, fixed, on) in [
+            ("ro-assert", assertion, false),
+            ("ro-member", member, true),
+            ("ro-member", member, false),
+        ] {
+            let ran = run(tag, &files(fixed), STAY_LOC, on, standard);
+            let end = ran.end();
+            assert_eq!((end.stop, end.movers), ("base_verified", 0), "{tag} {on}: {}", ran.out);
+            assert!(ran.reached().is_empty(), "{tag} {on}: {}", ran.out);
+        }
+    }
+}
+
+/// LIMIT. `t + 1` depends on `T`, and the only instance, with `int`, picks no
+/// function. So `operator+` has only the row of a candidate here too, with its
+/// ordinary route (`h_dep`), and is not held although `Keep` stays. The judge
+/// refuses the image, and nothing is published, as with the switch off.
+#[test]
+fn wp857_limit_an_operator_on_dependent_operands_that_no_instance_picks_is_not_held() {
+    let header = "namespace dep { struct P { int n; }; }
+namespace llvm { inline int operator+(const dep::P &p, int x) { return p.n + x; }
+class Loc { public: friend int hash_value(const Loc &); };
+int hash_value(const Loc &);
+class Keep { public: template <class T> int add(T t) { return t + 1; } friend int hash_value(const Loc &); };
+inline int other(int x) { return x + 1; } }
+";
+    let main = "#include \"x.h\"
+int llvm::hash_value(const Loc &) { return 1; }
+int main() { return llvm::other(1) == 2 && llvm::Keep().add(1) == 2 ? 0 : 1; }
+";
+    let files = [("x.h", header), ("m.cpp", main)];
+    for standard in SINCE_17 {
+        for on in [true, false] {
+            let ran = run("no-pick", &files, STAY_LOC, on, standard);
+            let end = ran.end();
+            assert_eq!((end.stop, end.movers), ("base_verified", 0), "{}", ran.out);
+            assert!(end.stayers.contains(&PLUS_NAME), "{}", ran.out);
+            assert!(ran.reached().is_empty(), "{}", ran.out);
+            assert!(ran.patch().is_empty(), "{}", ran.patch());
+        }
     }
 }
