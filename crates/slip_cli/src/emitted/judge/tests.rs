@@ -20,7 +20,7 @@ fn wp713_a_changed_text_is_refused_and_named() {
     let first = || "_Z1av".to_owned();
     let text = "a string constant changed, \"legacy::f()\" -> \"acme::f()\", and a changed text \
                 is not accepted yet";
-    for (verdict, begin) in [
+    for (verdict, begin, differ) in [
         (
             Verdict::Strings {
                 first: Some(first()),
@@ -28,18 +28,21 @@ fn wp713_a_changed_text_is_refused_and_named() {
                 after: "acme::f()".into(),
             },
             text,
+            true,
         ),
         (
             Verdict::Differs { first: first(), why: "one".into(), movers: BTreeSet::new() },
             "the compiler emits something else: one",
+            true,
         ),
         (
             Verdict::NoAnswer { first: first(), why: "two".into(), movers: BTreeSet::new() },
             "what the compiler emits cannot be compared: two",
+            false,
         ),
     ] {
-        let Answer::Refused { why, first, .. } = settle(verdict) else { panic!() };
-        assert_eq!((&*why, first.as_deref()), (begin, Some("_Z1av")));
+        let Answer::Refused { why, first, differs, .. } = settle(verdict) else { panic!() };
+        assert_eq!((&*why, first.as_deref(), differs), (begin, Some("_Z1av"), differ));
     }
 }
 

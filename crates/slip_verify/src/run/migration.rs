@@ -512,6 +512,51 @@ impl Report {
             .collect()
     }
 
+    /// The readers that verify does not accept for undecided rows alone, which
+    /// are equal in both images, each with the number of these rows (WP-794).
+    ///
+    /// They are NOT accepted: here, and in [`Report::acceptance`], which every
+    /// other consumer reads. Only a comparison of what the compiler emits for
+    /// the reader may accept one. A reason that bars the run and not the
+    /// reader (stale, spelling, ownership) is left to the gates, as it is for
+    /// an accepted reader.
+    pub fn migration_equal_undecided(&self) -> BTreeMap<Digest, u64> {
+        if self.pattern_premise.requested && !self.closed_world_complete() {
+            return BTreeMap::new();
+        }
+        let acceptance = self.acceptance();
+        let refused = acceptance.observers.iter().filter(|o| o.tier == Tier::NotAccepted);
+        let rows = refused.filter_map(|o| {
+            let entry = self.not_verified.get(&o.position)?;
+            let alone = o.reasons.iter().all(|reason| {
+                matches!(
+                    reason,
+                    Reason::Finding { .. }
+                        | Reason::TierRule { .. }
+                        | Reason::StringsChanged { .. }
+                        | Reason::Stale { .. }
+                        | Reason::Spelling { .. }
+                        | Reason::OwnershipPending
+                )
+            });
+            let mismatch = entry.state == State::Mismatch && entry.independent.is_none();
+            (mismatch && alone && entry.recorded == 0 && entry.equal_undecided > 0)
+                .then_some((o.observer, entry.equal_undecided))
+        });
+        rows.collect()
+    }
+
+    /// The readers that an edit reaches and in which a row is undecided,
+    /// accepted by outcome or not.
+    pub fn migration_with_undecided_rows(&self) -> BTreeSet<Digest> {
+        let base = self.migration_base_readers();
+        let kinds = [super::FindingKind::Indeterminate, super::FindingKind::DerivedIndeterminate];
+        let open = self.not_verified.values().filter(|entry| {
+            entry.state == State::Mismatch && kinds.iter().any(|&k| entry.kinds[kind_index(k)] > 0)
+        });
+        open.map(|entry| entry.observer).filter(|reader| !base.contains(reader)).collect()
+    }
+
     /// Definite rejections, outside the outcome tier (WP-250).
     pub fn migration_definite_rejections(&self) -> DefiniteRejections {
         let outcome = self.outcome_observers();

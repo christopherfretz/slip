@@ -347,6 +347,26 @@ mod tests {
         assert!(!rollback.holds(&verdict, false));
     }
 
+    /// WP-794: a reader that verify cannot decide holds back a strict rollback
+    /// until the comparison of what is emitted accepts it, and only that one.
+    #[test]
+    fn wp794_a_strict_rollback_holds_with_a_covered_reader() {
+        let rollback = Rollback { strict: true, repaired: true, ..Rollback::default() };
+        let readers = [track().observer, Digest([77; 32])];
+        let mut verdict = publication::Verdict { checked: true, ..Default::default() };
+        verdict.unverified.extend(readers);
+        verdict.unaccepted.extend(readers);
+        verdict.nomination_only.extend(readers);
+        for (left, reader) in [(1, readers[0]), (0, readers[1])] {
+            assert!(!rollback.holds(&verdict, false));
+            verdict.accept(&second::tests::covered(reader));
+            assert!(!verdict.unaccepted.contains(&reader));
+            let lists = [&verdict.unaccepted, &verdict.unverified, &verdict.nomination_only];
+            assert_eq!(lists.map(BTreeSet::len), [left; 3]);
+        }
+        assert!(rollback.holds(&verdict, false));
+    }
+
     #[test]
     fn wp474_subject_then_reader_then_selection() {
         let mut set = refused(Cause::NameTaken);

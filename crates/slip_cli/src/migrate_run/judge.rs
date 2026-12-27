@@ -60,13 +60,16 @@ pub(super) struct Driver {
     /// Whether the run publishes only an image of which what every reader's
     /// compiler emits was compared (WP-713): with ladders always.
     needs_second: bool,
+    /// Nothing that is emitted is compared: verify alone decides (WP-794).
+    records_only: bool,
     pub(super) second: Option<Second>,
     pub(super) images: Images,
 }
 
 /// The readers that verify does not accept, which the second judge is not
-/// asked about. A stale row of a split mover counts: such an image has the
-/// mover in both places, and no map of names fits it.
+/// asked about, apart from those that verify cannot decide (WP-794). A stale
+/// row of a split mover counts: such an image has the mover in both places,
+/// and no map of names fits it.
 fn refused_by_verify(
     report: &slip_verify::run::Report,
     (fold, tracks): (&super::FoldOutput, &[UnitTrack]),
@@ -74,7 +77,8 @@ fn refused_by_verify(
 ) -> BTreeSet<Digest> {
     let splits = super::issues::split_movers(report, fold, tracks);
     let rejected = verdict.rejected.keys().chain(splits.keys());
-    rejected.chain(&verdict.unaccepted).copied().collect()
+    let refused = verdict.unaccepted.iter().filter(|id| !verdict.undecided.contains_key(id));
+    rejected.chain(refused).copied().collect()
 }
 
 impl Default for Driver {
@@ -88,6 +92,7 @@ impl Default for Driver {
             accepted: BTreeSet::new(),
             unaccepted: BTreeMap::new(),
             needs_second: false,
+            records_only: false,
             second: None,
             images: Images::default(),
         }
@@ -95,8 +100,9 @@ impl Default for Driver {
 }
 
 impl Driver {
-    pub fn new(site_ladders: bool) -> Self {
-        Self { every_reader: site_ladders, needs_second: site_ladders, ..Self::default() }
+    pub fn new(site_ladders: bool, records_only: bool) -> Self {
+        let needs_second = site_ladders && !records_only;
+        Self { every_reader: site_ladders, needs_second, records_only, ..Self::default() }
     }
 
     /// Asks the second judge, if the run has one, about the readers of an
@@ -110,17 +116,22 @@ impl Driver {
         (report, checked): (&slip_verify::run::Report, &MigrationReport),
         verdict: &mut publication::Verdict,
     ) -> Result<()> {
+        if self.records_only {
+            self.images.by_records(image.0, basis.selected, verdict);
+            self.images.note_undecided_rows(image.0, report);
+        }
         let Some(second) = &self.second else { return Ok(()) };
         let refused = refused_by_verify(report, (basis.fold, basis.tracks), verdict);
         let none = BTreeMap::new();
         let inputs = evidence.inputs.as_ref().unwrap_or(&none);
         let refused = (checked, &refused, verdict);
-        second.compare(&mut self.images, basis, image, inputs, round, refused)
+        second.compare(&mut self.images, basis, image, inputs, round, refused)?;
+        self.images.note_undecided_rows(image.0, report);
+        Ok(())
     }
 
     /// Whether the compiler of `reader` emits the same for `image` as for
     /// the source. It is for a rule that accepts more only on that ground.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no rule accepts on this ground yet"))]
     pub fn emits_the_same(&self, image: Digest, reader: Digest) -> bool {
         self.images.same(image, reader)
     }
@@ -138,7 +149,7 @@ impl Driver {
         if accepted {
             self.accepted.insert(image);
         } else {
-            self.unaccepted.insert(image, readers.clone());
+            self.unaccepted.insert(image, readers.bounded());
         }
     }
 
@@ -154,14 +165,18 @@ impl Driver {
     /// the plan too, so those runs publish only an image of which verify
     /// accepts every reader. A set refused in `state` keeps its own stop.
     /// This is the one place that asks whether what is emitted was compared,
-    /// whichever way the image took (WP-713).
+    /// whichever way the image took (WP-713). A reader that verify cannot
+    /// decide is asked about once more, as `accepted` is for the image and may
+    /// come from a comparison of one reader (WP-794).
     pub fn withholds(&self, state: SetState, image: Option<Digest>) -> bool {
         state == SetState::Accepted
             && self.every_reader
             && !image.is_some_and(|id| {
+                let decided = |(reader, covered)| covered && self.emits_the_same(id, reader);
                 self.accepted.contains(&id)
                     && (!self.needs_second || self.images.compared(id))
                     && self.images.outside_passes(id)
+                    && self.images.undecided(id).all(decided)
             })
     }
 
@@ -992,7 +1007,7 @@ pub(super) mod tests {
         // A refused set publishes nothing already, for a reason of its own.
         assert!(!driver.withholds(SetState::Refused, None));
         // With ladders no split is needed.
-        let mut ladders = Driver::new(true);
+        let mut ladders = Driver::new(true, false);
         assert!(withholds(&ladders, None));
         ladders.record(refused, false, &verdict.held_back_by);
         ladders.record(accepted, true, &verdict.held_back_by);
@@ -1000,7 +1015,7 @@ pub(super) mod tests {
         assert!(withholds(&ladders, Some(refused)) && withholds(&ladders, Some(accepted)));
         ladders.images.add(accepted, 0, [], BTreeMap::new());
         assert!(withholds(&ladders, Some(refused)) && !withholds(&ladders, Some(accepted)));
-        assert!(!withholds(&Driver::new(false), None));
+        assert!(!withholds(&Driver::new(false, false), None));
     }
 
     /// WP-713 §1: both callers of [`Driver::compare`] leave out a reader with
@@ -1030,7 +1045,7 @@ pub(super) mod tests {
         use crate::migrate_run::second::tests::said;
         let [image, other] = [1, 2].map(|n| Digest([n; 32]));
         let [same, missing, refused, unread, late] = [3, 4, 5, 6, 7].map(|n| Digest([n; 32]));
-        let mut driver = Driver::new(true);
+        let mut driver = Driver::new(true, false);
         let withheld = |driver: &Driver| driver.withholds(SetState::Accepted, Some(image));
         let first = [(same, said("equal")), (missing, said("no compiler")), (refused, said("no"))];
         driver.record(image, true, &publication::Verdict::default().held_back_by);
@@ -1042,6 +1057,27 @@ pub(super) mod tests {
         let emits = readers.map(|reader| driver.emits_the_same(image, reader));
         assert_eq!(emits, [true, false, false, false, true]);
         assert!(!driver.emits_the_same(other, same));
+    }
+
+    /// WP-794: whichever comparison accepted the image, each reader that
+    /// verify cannot decide needs its own answer, and the last one counts.
+    #[test]
+    fn wp794_an_image_needs_the_answer_for_each_undecided_reader() {
+        use crate::migrate_run::second::tests::{decide, said, same};
+        let [image, reader] = [1, 2].map(|n| Digest([n; 32]));
+        let mut driver = Driver::new(true, false);
+        driver.record(image, true, &publication::Verdict::default().held_back_by);
+        for (answer, withheld) in [
+            (same(1), false),
+            (same(0), true),
+            (same(1), false),
+            (said("no compiler"), true),
+            (said("no"), true),
+        ] {
+            decide(&mut driver.images, image, reader, answer);
+            assert!(driver.images.compared(image));
+            assert_eq!(driver.withholds(SetState::Accepted, Some(image)), withheld);
+        }
     }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.

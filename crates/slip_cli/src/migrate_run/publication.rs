@@ -126,12 +126,16 @@ pub(super) struct Verdict {
     /// may be unable to decide a reader whose files no edit reached.
     /// Whoever asks for the acceptance of every reader reads this set.
     pub unaccepted: BTreeSet<Digest>,
+    /// The readers of `unaccepted` that only equal undecided rows speak
+    /// against, and how many of these each has. They stay in `unaccepted`
+    /// until [`Verdict::accept`]; an ordinary run has nothing that calls it.
+    pub undecided: BTreeMap<Digest, u64>,
     /// The same readers, for the report of a run they hold back.
     pub held_back_by: super::unaccepted::Unaccepted,
     /// Why each rejected or unverified reader is not verified.
     pub why: BTreeMap<Digest, Why>,
     /// The readers of `unaccepted` that the comparison of what is emitted
-    /// refuses, and verify does not (WP-713).
+    /// refuses, and verify does not, or cannot decide (WP-713, WP-794).
     pub emitted: BTreeMap<Digest, super::second::Refusal>,
 }
 
@@ -186,6 +190,16 @@ impl Verdict {
             && self.missing.is_empty()
             && self.rejected.is_empty()
             && self.issues.is_empty()
+    }
+
+    /// Accepts a reader that verify cannot decide, by what its compiler emits
+    /// (`spec/landed/migrate/WP-794.md`). The one way out of `unaccepted`.
+    pub fn accept(&mut self, covered: &super::second::Covered) {
+        let reader = covered.reader();
+        self.unaccepted.remove(&reader);
+        self.unverified.remove(&reader);
+        self.nomination_only.remove(&reader);
+        self.held_back_by.remove(reader);
     }
 
     pub fn attribute(&mut self, fold: &super::FoldOutput, image: &Overlay, set: &EditSet) {
@@ -352,6 +366,8 @@ pub(super) fn verdict_of(
             (row.observer, Why { reasons, findings })
         })
         .collect();
+    let mut undecided = report.migration_equal_undecided();
+    undecided.retain(|id, _| !rejected.contains_key(id) && !no_pre_image.contains(id));
     let (missing, complete) = report.migration_coverage();
     let acceptance = report.acceptance();
     issues.extend(super::issues::collect(report, checked, image, !rejected.is_empty()));
@@ -372,6 +388,7 @@ pub(super) fn verdict_of(
             .filter(|o| o.tier == Tier::NotAccepted)
             .map(|o| o.observer)
             .collect(),
+        undecided,
         held_back_by: super::unaccepted::Unaccepted::of(acceptance),
         why,
         emitted: BTreeMap::new(),

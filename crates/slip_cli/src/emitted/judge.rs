@@ -78,8 +78,10 @@ pub(crate) enum Answer {
     NotCompiled { compiler: String },
     /// The image is not to be published: why, and the first name if there
     /// is one. `movers` are the entities it is about, if the comparison names
-    /// any, moved or not.
-    Refused { why: String, first: Option<String>, movers: BTreeSet<Digest> },
+    /// any, moved or not. `differs`: the two sides are not the same.
+    /// Otherwise there was no comparison, as for a command that does not
+    /// compile or a symbol without a name, and nothing is known.
+    Refused { why: String, first: Option<String>, movers: BTreeSet<Digest>, differs: bool },
 }
 
 /// What a comparison that found no difference covers.
@@ -100,7 +102,7 @@ pub(crate) struct Same {
 
 /// The answer that `found` is. `same` names the compiler.
 pub(super) fn settle(found: Comparison, same: Same) -> Answer {
-    let refused = |why, first, movers| Answer::Refused { why, first, movers };
+    let refused = |why, first, movers, differs| Answer::Refused { why, first, movers, differs };
     match found.verdict {
         Verdict::Equal => Answer::Same(Same {
             entities: found.entities,
@@ -114,20 +116,20 @@ pub(super) fn settle(found: Comparison, same: Same) -> Answer {
                 "a string constant changed, \"{before}\" -> \"{after}\", and a changed text is \
                  not accepted yet"
             );
-            refused(why, first, BTreeSet::new())
+            refused(why, first, BTreeSet::new(), true)
         }
         Verdict::Differs { first, why, movers } => {
-            refused(format!("the compiler emits something else: {why}"), Some(first), movers)
+            refused(format!("the compiler emits something else: {why}"), Some(first), movers, true)
         }
         Verdict::NoAnswer { first, why, movers } => {
             let why = format!("what the compiler emits cannot be compared: {why}");
-            refused(why, Some(first), movers)
+            refused(why, Some(first), movers, false)
         }
     }
 }
 
 fn refused(why: impl Into<String>) -> Answer {
-    Answer::Refused { why: why.into(), first: None, movers: BTreeSet::new() }
+    Answer::Refused { why: why.into(), first: None, movers: BTreeSet::new(), differs: false }
 }
 
 fn not_compiled(observer: &Observer) -> Answer {
@@ -486,7 +488,7 @@ impl Judge {
             for (id, symbol) in conflicts(pairs.iter().map(|(id, own)| (*id, own))) {
                 let why = "two commands do not agree on the name that a symbol has in the image";
                 let (why, first) = (why.to_owned(), Some(symbol.to_owned()));
-                answer(id, Answer::Refused { why, first, movers: BTreeSet::new() });
+                answer(id, Answer::Refused { why, first, movers: BTreeSet::new(), differs: true });
             }
         }
         Ok(answers.into_inner().unwrap_or_else(PoisonError::into_inner))

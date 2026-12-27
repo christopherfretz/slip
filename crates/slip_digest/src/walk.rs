@@ -2593,6 +2593,7 @@ fn outcome_keys(
             kinds: Vec::new(),
             subst_kind: "",
             template: String::new(),
+            choices: Vec::new(),
         })
         .collect();
     for u in written {
@@ -2613,6 +2614,7 @@ fn outcome_keys(
             }
         }
         if let Some(part) = u.substitution() {
+            crate::subst::add_choices(w, part, &mut o.choices);
             if o.subst_kind.is_empty() || o.subst_kind == OPERANDS_WORD {
                 (o.subst_kind, o.template) = crate::subst::outcome_facts(w, part);
             }

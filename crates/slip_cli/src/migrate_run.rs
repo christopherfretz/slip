@@ -398,8 +398,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let (outside, left_out) = outside::of_plan(&plan, &a.run);
     let released = second::released(a, &selected, &outside)?;
+    let with_second = a.site_ladders && !a.records_only;
     let readers = (selected.as_slice(), outside.as_slice());
-    let second = a.site_ladders.then(|| second::judge(a, &store, readers, err)).transpose()?;
+    let second = with_second.then(|| second::judge(a, &store, readers, err)).transpose()?;
+    // Without a second judge no compiler is asked anything, and none is named.
     let named = second.as_ref().map(|judge| second::name_compilers(a, &store, &selected, judge));
     let named = named.transpose()?;
     let a = named.as_ref().unwrap_or(a);
@@ -456,7 +458,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         {
             track.round0_status = shard.outcome.status;
             if a.site_ladders && shard.outcome.status == Status::Ok {
-                entities.observe(&store, &shard)?;
+                if with_second {
+                    entities.observe(&store, &shard)?;
+                }
                 ladder_survey.observe(&store, &shard)?;
             }
             track.pending_sites = pending::Survey::from_shard(&shard);
@@ -645,7 +649,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_created = BTreeSet::new();
     let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
-    let mut judge_driver = judge::Driver::new(a.site_ladders);
+    let mut judge_driver = judge::Driver::new(a.site_ladders, a.records_only);
     judge_driver.second =
         second.map(|judge| second::Second::new(judge, &ownership, entities, released));
     judge_driver.images.outside = outside;
@@ -2282,7 +2286,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let by_another = published.map_or_else(Vec::new, |image| images.compiled_by_another(image));
     let exceptions = [&*not_confirmed, &*not_compiled, &*by_another].concat();
     let not_selected = outside::not_selected(&plan, &selected, &left_out);
-    let (emitted_readers, compared) = images.readers(judged);
+    let (emitted_readers, compared) = images.readers(judged, a.records_only);
     let proposed = images.proposed_line(judged);
     let (unconfirmed, doubts) = images.unconfirmed(judged, final_edit_set.is_some(), &selected);
     let mut overlay_id: Option<Digest> = None;
@@ -2506,6 +2510,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             fields.push(("old_spelling_aliases".into(), Value::Bool(!a.no_old_spelling_aliases)));
             fields.push(("alias_count".into(), json_u64(alias_count)));
             let emitted = judged.map_or(Value::Null, |id| judge_driver.images.json(id, &selected));
+            fields.push(("records_only".into(), Value::Bool(a.records_only)));
             fields.push(("emitted".into(), emitted));
             fields.push(("emitted_readers".into(), emitted_readers));
             let spent = judge_driver.second.as_ref().map_or(Value::Null, second::Second::spent);
@@ -2579,7 +2584,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         format!("not compared: {} reader(s) that --only or --limit leaves out", not_selected.len())
     });
     let asked = judge_driver.images.outside.output();
-    let lines = compared.iter().chain(&proposed).chain(&left_out).chain(&asked).chain(&doubts);
+    let released = judge_driver.images.not_compared(judged);
+    let lines = compared.iter().chain(&proposed).chain(&released).chain(&left_out);
+    let lines = lines.chain(&asked).chain(&doubts);
     for line in lines.chain(&exceptions) {
         let _ = writeln!(out, "{line}");
     }

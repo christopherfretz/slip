@@ -557,6 +557,8 @@ pub struct MigrateRunArgs {
     pub judged_control: bool,
     /// `--compiler`, `--allow-not-compiled` and `--allow-not-asked` (WP-713).
     pub(crate) compilers: Compilers,
+    /// `--records-only`: what is emitted is not compared (WP-794).
+    pub records_only: bool,
     /// `--publish-unconfirmed`: one reader each (WP-713).
     pub(crate) unconfirmed: Vec<Vec<u8>>,
     pub no_old_spelling_aliases: bool,
@@ -710,6 +712,7 @@ const FLAGS: &[&str] = &[
     "--assert-flatten-i4",
     "--site-ladders",
     "--judged-control",
+    "--records-only",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -1668,6 +1671,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--allow-not-compiled",
         "--allow-not-asked",
         "--publish-unconfirmed",
+        "--records-only",
         "--no-old-spelling-aliases",
         "--patch",
         "--vfs",
@@ -1735,6 +1739,16 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
             "`--compiler`, `--allow-not-compiled` and `--allow-not-asked` require `--site-ladders`",
         );
     }
+    let records_only = values.flag("--records-only");
+    if records_only && !site_ladders {
+        return usage("`--records-only` requires `--judged-control` or `--site-ladders`");
+    }
+    if records_only && (compilers != Compilers::default() || !unconfirmed.is_empty()) {
+        return usage(
+            "`--records-only` compares nothing: it excludes `--compiler`, \
+             `--allow-not-compiled`, `--allow-not-asked` and `--publish-unconfirmed`",
+        );
+    }
     let passes = values.number("--passes", 1)?;
     if passes.is_some() && !site_ladders {
         return usage("`--passes` requires `--site-ladders`");
@@ -1778,6 +1792,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         judge_rounds,
         site_ladders,
         judged_control,
+        records_only,
         compilers,
         unconfirmed,
         no_old_spelling_aliases,

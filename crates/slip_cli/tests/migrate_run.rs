@@ -3546,6 +3546,8 @@ mod wp623_unedited;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/closed_world_limits.rs"]
+mod closed_world_limits;
 #[path = "migrate_run/emitted_ends.rs"]
 mod emitted_ends;
 #[path = "migrate_run/emitted_images.rs"]
@@ -3558,6 +3560,8 @@ mod emitted_rows;
 mod emitted_texts;
 #[path = "migrate_run/emitted_unlisted.rs"]
 mod emitted_unlisted;
+#[path = "migrate_run/equal_undecided.rs"]
+mod equal_undecided;
 #[path = "migrate_run/kept_callee.rs"]
 mod kept_callee;
 #[path = "migrate_run/lost_calls.rs"]
