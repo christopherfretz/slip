@@ -708,7 +708,7 @@ fn wp862_a_pair_by_order_is_asked_of_every_reader() {
                 let refused = refused.map(|(rule, why)| (rule, count(why)));
                 let refused = refused.into_iter().filter(|(_, n)| *n > 0).collect();
                 let pairs = 1 + u64::from(expected.contains(&split));
-                assert_eq!(by_order, ByOrder { pairs, refused }, "{at}");
+                assert_eq!(by_order, ByOrder { pairs, refused, in_vain: 0 }, "{at}");
             }
         }
     }

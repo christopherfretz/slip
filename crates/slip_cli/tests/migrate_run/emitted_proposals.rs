@@ -161,3 +161,45 @@ int main() { try { throw legacy::E::a; } catch (legacy::E) { return 7; } }
         }
     }
 }
+
+/// §1: a name that no text of g++ holds, of the front end's list for `v<int>`,
+/// whose tag g++ leaves out, and proposed for what calls the closure through a
+/// pointer. The symbol that g++ writes is then one without a name, and the
+/// entity is counted.
+#[test]
+fn wp862_a_wrong_name_leaves_a_symbol_without_a_name() {
+    let forms = [
+        (
+            "wrong-tag",
+            "namespace legacy {
+template <class T> __attribute__((abi_tag(\"t\"))) inline int v = 1;
+template <> inline int v<int> = 7;
+}
+int main() { return legacy::v<int>; }
+",
+        ),
+        (
+            "wrong-closure",
+            "namespace legacy {
+inline int k() { int (*p)(int) = [](int x) { return x + 4; }; return p(3); }
+}
+int main() { return legacy::k(); }
+",
+        ),
+    ];
+    for (tag, main) in forms {
+        let program = Program { tag, dep: "", main };
+        for compiler in &compilers("a wrong name") {
+            for standard in STANDARDS {
+                let ran = program.run_with(compiler, standard, JUDGED, O0);
+                ran.published(compiler, standard, [7, 7]);
+                let readers = ran.summary.get("emitted_readers").unwrap();
+                let counts = readers.get("paired_by_order").unwrap();
+                let in_vain = get_u64(counts, "named_not_in_text").unwrap();
+                let gcc = compiler.name != "clang";
+                assert_eq!(by_order(&ran, "undefined"), [u64::from(gcc), 0], "{}", ran.at);
+                assert_eq!(in_vain > 0, gcc, "{}: {in_vain}", ran.at);
+            }
+        }
+    }
+}

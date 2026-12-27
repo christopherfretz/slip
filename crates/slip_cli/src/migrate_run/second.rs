@@ -655,10 +655,15 @@ impl Images {
     /// refused for such a symbol by each rule.
     fn by_order(&self, image: Option<Digest>) -> Value {
         let said = image.and_then(|image| self.said.get(&image));
-        let ByOrder { pairs, refused } = said.map(|s| s.by_order.clone()).unwrap_or_default();
+        let ByOrder { pairs, refused, in_vain } =
+            said.map(|s| s.by_order.clone()).unwrap_or_default();
         let count = |rule: Rule| json_u64(refused.get(&rule).copied().unwrap_or(0));
         let rules = Rule::ALL.map(|rule| (rule.name(), count(rule))).to_vec();
-        json_obj(vec![("pairs", json_u64(pairs)), ("refused", json_obj(rules))])
+        json_obj(vec![
+            ("pairs", json_u64(pairs)),
+            ("refused", json_obj(rules)),
+            ("named_not_in_text", json_u64(in_vain)),
+        ])
     }
 
     /// The compared readers with a name in the rows of their source that is not

@@ -23,7 +23,7 @@ use super::Sides;
 use super::build::{Builder, Compiler, Family, OfImage, Side, find_program, library, said_by_name};
 use super::compare::{Comparison, Verdict, compare_symbols};
 use super::identity::{Pair, Symbols, conflicts};
-use super::order::{ByOrder, Own, Rule, Seen, forget_refuted, unconfirmed};
+use super::order::{ByOrder, Own, Rule, Seen, forget_refuted, named_in_vain, unconfirmed};
 use super::tree::Tree;
 
 /// What the command line says of compilers.
@@ -494,6 +494,8 @@ impl Judge {
             let pairs = own.values().flat_map(|own| &own.pairs);
             let pairs = pairs.filter(|(_, pair)| pair.by_order).map(|(a, pair)| (a, &pair.now));
             by_order.pairs = pairs.collect::<BTreeSet<_>>().len() as u64;
+            let in_vain = own.values().flat_map(|own| &own.in_vain);
+            by_order.in_vain = in_vain.collect::<BTreeSet<_>>().len() as u64;
             forget_refuted(&mut own);
             let split: BTreeMap<Digest, (String, BTreeSet<Digest>)> =
                 conflicts(own.iter().map(|(id, own)| (*id, &own.pairs)))
@@ -611,6 +613,7 @@ impl Judge {
         let more: BTreeSet<PathBuf> =
             read_too.filter(|f| !front_end_read.contains(*f)).cloned().collect();
         let known = known(observer)?;
+        let in_vain = named_in_vain(&known.source, &symbols[0]);
         let mut found =
             compare_symbols([&source.text, &after.text], symbols.each_ref(), known.both());
         // The front end names nothing in a file that it did not read.
@@ -621,7 +624,13 @@ impl Judge {
         }
         let equal = found.verdict == Verdict::Equal;
         let differs = matches!(found.verdict, Verdict::Differs { .. });
-        let own = Own { pairs: std::mem::take(&mut found.pairs), equal, differs, rule: found.rule };
+        let own = Own {
+            pairs: std::mem::take(&mut found.pairs),
+            equal,
+            differs,
+            rule: found.rule,
+            in_vain,
+        };
         let same = Same {
             compiler: compiler.program.display().to_string(),
             version: compiler.version.clone(),

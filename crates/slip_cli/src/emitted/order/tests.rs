@@ -13,7 +13,7 @@ fn pair(now: &str, defined: bool) -> Pair {
 
 fn own(pairs: &[(&str, Pair)]) -> Own {
     let pairs = pairs.iter().map(|(a, pair)| ((*a).to_owned(), pair.clone())).collect();
-    Own { pairs, equal: true, differs: false, rule: None }
+    Own { pairs, equal: true, differs: false, rule: None, in_vain: BTreeSet::new() }
 }
 
 fn symbols<'a>(all: &[&'a str]) -> Symbols<'a> {
@@ -26,7 +26,7 @@ fn refused(readers: &[(Own, [&[&str]; 2])]) -> Vec<(u8, Rule, String)> {
     let mut all = BTreeMap::new();
     for (n, (own, [source, image])) in (1..).zip(readers) {
         seen.note(&symbols(source), &symbols(image));
-        all.insert(id(n), Own { pairs: own.pairs.clone(), ..*own });
+        all.insert(id(n), Own { pairs: own.pairs.clone(), in_vain: BTreeSet::new(), ..*own });
     }
     let found = unconfirmed(&all, &seen).into_iter();
     found
@@ -123,4 +123,22 @@ fn wp862_only_a_refuted_guess_about_a_symbol_with_a_row_is_forgotten() {
         assert_eq!(left(guess, true, true), 2);
     }
     assert_eq!(left(("_Zc", "_Zd"), true, false), 2);
+}
+
+/// A name that the text does not hold counts once for its entity, unless another
+/// name of the entity is there. Those of a class are never asked.
+#[test]
+fn wp862_an_entity_that_no_name_places_in_the_text_is_counted() {
+    let row = |n: u8, role, symbol: &str| SymbolRow { key: id(n), role, symbol: symbol.into() };
+    let rows = [
+        row(1, SymbolRole::Declaration, "_Za"),
+        row(2, SymbolRole::CompleteStructor, "_ZC1"),
+        row(2, SymbolRole::BaseStructor, "_ZC2"),
+        row(3, SymbolRole::CompleteStructor, "_ZD1"),
+        row(3, SymbolRole::BaseStructor, "_ZD2"),
+        row(4, SymbolRole::Vtable, "_ZTV"),
+    ];
+    let found = |all: &[&str]| named_in_vain(&rows, &symbols(all));
+    assert_eq!(found(&["_Za", "_ZC2"]), [id(3)].into());
+    assert_eq!(found(&["_ZC1", "_ZD1", "_Zother"]), [id(1)].into());
 }

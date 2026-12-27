@@ -8,6 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use slip_model::Digest;
+use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
 
 use super::identity::{Pair, Pairs, Symbols};
 
@@ -64,6 +65,23 @@ pub(crate) struct ByOrder {
     /// The readers that each rule refuses. One is counted for the reason that
     /// its answer gives.
     pub refused: BTreeMap<Rule, u64>,
+    /// The entities that [`named_in_vain`] gives for the sources, each once.
+    pub in_vain: u64,
+}
+
+/// The functions and variables of `rows` of which `text` holds no symbol. The
+/// compiler wrote none, or the front end has a wrong name for it. The symbol
+/// that the text has instead is then one without a name.
+pub(super) fn named_in_vain(rows: &[SymbolRow], text: &Symbols<'_>) -> BTreeSet<Digest> {
+    use SymbolRole as R;
+    let own =
+        |row: &&SymbolRow| !matches!(row.role, R::Vtable | R::Vtt | R::TypeInfo | R::TypeInfoName);
+    let held = |row: &SymbolRow| {
+        std::str::from_utf8(&row.symbol).is_ok_and(|symbol| text.all.contains(symbol))
+    };
+    let (held, not): (Vec<_>, Vec<_>) = rows.iter().filter(own).partition(|row| held(row));
+    let held: BTreeSet<Digest> = held.into_iter().map(|row| row.key).collect();
+    not.into_iter().map(|row| row.key).filter(|key| !held.contains(key)).collect()
 }
 
 /// Whether the contents of `symbol` say nothing but its own name, so that two
@@ -109,6 +127,8 @@ pub(super) struct Own {
     pub differs: bool,
     /// The rule that gives the reader alone no answer.
     pub rule: Option<Rule>,
+    /// [`named_in_vain`] in its source.
+    pub in_vain: BTreeSet<Digest>,
 }
 
 /// Takes from the readers whose texts differ the guesses about a symbol that a
