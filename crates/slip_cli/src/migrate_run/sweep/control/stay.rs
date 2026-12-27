@@ -37,7 +37,7 @@ enum Step {
 impl Trace {
     /// WP-819: the units that a trial kept back before the first plan, or was
     /// to, had the fold not refused that plan. No image was judged for them.
-    pub(in crate::migrate_run) fn stay_at_plan(
+    pub(in super::super::super) fn stay_at_plan(
         &mut self,
         units: Vec<Value>,
         folds: u64,

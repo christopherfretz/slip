@@ -77,6 +77,11 @@ impl Ran {
     }
 }
 
+fn units<'a>(files: &[(&'a str, &str)]) -> Vec<&'a str> {
+    let names = files.iter().map(|f| f.0);
+    names.filter(|name| Path::new(name).extension().is_some_and(|e| e == "cpp")).collect()
+}
+
 /// One run of the engine from `llvm` to `mason`. The files below `dep/` are
 /// read-only.
 fn run(tag: &str, files: &[(&str, &str)], policy: &str, on: bool, standard: &str) -> Ran {
@@ -86,7 +91,7 @@ fn run(tag: &str, files: &[(&str, &str)], policy: &str, on: bool, standard: &str
     for (path, text) in files {
         fs::write(src.join(path), text).unwrap();
     }
-    let units: Vec<_> = files.iter().map(|f| f.0).filter(|name| name.ends_with(".cpp")).collect();
+    let units = units(files);
     let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
@@ -124,8 +129,7 @@ fn is_wrong(tag: &str, files: &[(&str, &str)]) {
     for (path, text) in files {
         fs::write(root.join(path), text).unwrap();
     }
-    let units = files.iter().map(|f| f.0).filter(|name| name.ends_with(".cpp"));
-    let units: Vec<_> = units.map(|name| root.join(name)).collect();
+    let units: Vec<_> = units(files).iter().map(|name| root.join(name)).collect();
     for mut compiler in [oracle::oracle().link()].into_iter().chain(gccs()) {
         compiler.args(["-std=c++20", "-w", "-I"]).arg(&*root).args(&units);
         let out = compiler.arg("-o").arg(root.join("prog")).output().unwrap();
@@ -346,10 +350,12 @@ int hash_value(const Vec &);
             "==" | "!=" | "<" | ">" => ("bool", ""),
             _ => ("Vec", "Vec"),
         };
-        vec += &format!(
+        writeln!(
+            vec,
             "inline {result} operator{op}(const Vec &a, const Vec &b) \
-             {{ return {made}(a.get() {op} b.get()); }}\n"
-        );
+             {{ return {made}(a.get() {op} b.get()); }}"
+        )
+        .unwrap();
         stayers.push(format!("llvm::operator{op}(const llvm::Vec &, const llvm::Vec &)"));
     }
     stayers.push("llvm::operator<<(Out &, const llvm::Vec &)".into());
@@ -450,8 +456,8 @@ inline int other(const Free &f) { return f.n; }
 /// judge refuses that image, and keeps what the reader reads.
 #[test]
 fn wp819_a_function_that_stays_does_not_hold_its_class() {
-    let members: String =
-        (0..9).map(|i| format!("  int m{i}() const {{ return v + {i}; }}\n")).collect();
+    let member = |i| format!("  int m{i}() const {{ return v + {i}; }}\n");
+    let members: String = (0..9).map(member).collect();
     let big = format!(
         "#pragma once
 namespace llvm {{
@@ -495,5 +501,34 @@ int main() {{
                 }
             }
         }
+    }
+}
+
+/// KNOWN COST. A row says which class brings a function, not that a call needs
+/// it. `twice` is only called by its qualified name: it moves on main, and the
+/// rule keeps it.
+#[test]
+fn wp819_known_cost_a_function_that_no_call_finds_through_the_class_stays_too() {
+    let num = NUM
+        .replace("  Num abs() const { if (v < 0) return -(*this); return *this; }\n", "")
+        .replace("inline Num operator-(Num);\n", "")
+        .replace(
+            "inline Num operator-(Num n) { n.flip(); return n; }",
+            "inline int twice(const Num &n) { return n.get() * 2; }",
+        );
+    let main = "#include \"num.h\"
+int a();
+int main() {
+  return a() == 62 && llvm::twice(llvm::Num(4)) == 8 && llvm::other(1) == 2 ? 0 : 1;
+}
+";
+    let files = [("num.h", &*num), ("a.cpp", NUM_A), ("m.cpp", main)];
+    let twice = "llvm::twice(const llvm::Num &)";
+    for (on, stayers, movers) in
+        [(false, vec!["llvm::Num", HASH], 2), (true, vec!["llvm::Num", HASH, twice], 1)]
+    {
+        let ran = run("qualified-only", &files, STAY_HASH, on, "c++20");
+        let end = End { stop: "refusal_free", stayers, movers, plans: 1, judgments: 1 };
+        assert_eq!(ran.end(), end, "{}", ran.out);
     }
 }
