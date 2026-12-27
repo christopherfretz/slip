@@ -519,6 +519,7 @@ fn a_reflected_declaration_moves_with_the_namespace() {
 /// its own name and by one with a qualifier.
 #[test]
 fn a_namespace_that_a_read_only_header_reflects_holds_nothing_back() {
+    let refused = refused_for(NO_REFLECTION);
     for (name, operand) in [("plain", "dep"), ("qualified", "dep::n")] {
         let dep = format!(
             "namespace dep {{ namespace n {{}} }}\ntemplate <auto R> constexpr int Q = 50;\n\
@@ -531,11 +532,13 @@ fn a_namespace_that_a_read_only_header_reflects_holds_nothing_back() {
             ran.publishes(&main.replace("legacy", "acme"));
         }
     }
+    refused.runs(4);
 }
 
 /// A namespace that does not move, in the file that is edited.
 #[test]
 fn a_reflected_namespace_that_does_not_move_keeps_its_name() {
+    let refused = refused_for(NO_REFLECTION);
     let dep = "namespace dep { namespace n {} }\n";
     let main = format!(
         "#include \"dep/d.h\"\n{TAKE}template <> constexpr int Q<^^dep> = 7;\n\
@@ -546,6 +549,7 @@ fn a_reflected_namespace_that_does_not_move_keeps_its_name() {
     for mode in EVERY_MODE {
         migrated("namespace-beside", mode, dep, &main).publishes(&main.replace("legacy", "acme"));
     }
+    refused.runs(2);
 }
 
 /// A limit that is no older and no newer than these rows: `^^::` in a read-only header.
@@ -576,6 +580,7 @@ fn reflects_qualified(declared: &str) -> String {
 /// row was recorded for the name after the qualifier, and it ended the run.
 #[test]
 fn a_qualified_name_of_a_function_or_an_alias_moves() {
+    let refused = refused_for(NO_REFLECTION);
     for (name, declared) in
         [("function", "void n();"), ("alias", "namespace k {} namespace n = k;")]
     {
@@ -585,6 +590,7 @@ fn a_qualified_name_of_a_function_or_an_alias_moves() {
             ran.publishes(&main.replace("legacy", "acme"));
         }
     }
+    refused.runs(4);
 }
 
 /// A limit, and no wrong image: `^^legacy::n` of a namespace keeps its text, as the
@@ -604,6 +610,7 @@ fn known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file() {
 /// the ordinary mode refuses.
 #[test]
 fn a_reflected_declaration_that_another_one_replaces_keeps_its_user() {
+    let refused = refused_for(NO_REFLECTION);
     for (name, dep, operand) in [
         (
             "function",
@@ -642,6 +649,7 @@ fn a_reflected_declaration_that_another_one_replaces_keeps_its_user() {
         let kept = format!("namespace legacy {{ constexpr int a = Q<^^{operand}>; }}");
         assert!(ran.image.as_deref().is_some_and(|image| image.contains(&kept)), "{}", ran.at);
     }
+    refused.runs(8);
 }
 
 /// A loss without a wrong row: the moved namespace itself, `^^legacy`. The
@@ -709,16 +717,19 @@ fn a_reflected_specialisation_of_a_variable_template_moves_with_its_users() {
 /// The other modes publish the same. Until Kiln WP-5560 they published nothing.
 #[test]
 fn a_reflected_specialisation_of_a_variable_template_moves_in_the_other_modes() {
+    let refused = refused_for(NO_REFLECTION);
     for mode in [LADDERS, ORDINARY] {
         let main = reflected_variable_specialisation();
         names_the_template_that_stays(&migrated("variable-specialisation", mode, "", &main));
     }
+    refused.runs(1);
 }
 
 /// `acme` has an `object` too. A `^^object<int>` that keeps its text in `acme` is
 /// that one, 50 for 7 with g++ 16.1. No mode writes it.
 #[test]
 fn a_reflected_specialisation_that_stays_is_not_taken_for_the_destinations() {
+    let refused = refused_for(NO_REFLECTION);
     let dep = "namespace acme { template <class T> extern int object; }\n";
     let main = format!("#include \"dep/d.h\"\n{}", reflected_variable_specialisation());
     let stays = "template <class T> extern int object;\n";
@@ -733,6 +744,7 @@ fn a_reflected_specialisation_that_stays_is_not_taken_for_the_destinations() {
     for mode in EVERY_MODE {
         names_the_template_that_stays(&migrated("variable-beside", mode, dep, &main));
     }
+    refused.runs(2);
 }
 
 /// A constraint that names a member through a reflection chooses another

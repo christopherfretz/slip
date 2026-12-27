@@ -629,9 +629,7 @@ fn befriended(name: &str, holder: &str) -> String {
 /// to its friend through the declaration that holds the lambda, and a friend
 /// that is a closure, or local to a lambda, through the one that holds it. The
 /// closure itself is in no members fact and stopped the run. Judged or not,
-/// everything moves. The site ladders are not given the two lambdas that are
-/// templates: the front end has no name for the friends of these
-/// (`wp713_known_loss_a_function_that_a_template_declares_again`).
+/// everything moves.
 #[test]
 fn wp569_a_friend_tie_names_the_declaration_that_holds_the_lambda() {
     let body = [
@@ -666,12 +664,10 @@ fn wp569_a_friend_tie_names_the_declaration_that_holds_the_lambda() {
     ]
     .concat();
     let all = format!("{templated}{body} + legacy::generic(0) + legacy::of<int>(); }}");
-    let plain = format!("{body}; }}");
-    let runs = [("friends", &[][..], all, 10), ("friends-judged", &JUDGED, plain, 8)];
-    for (tag, options, body, holders) in runs {
-        let run = ran(tag, &body, &[], holders * 7, options);
+    for (tag, options) in [("friends", &[][..]), ("friends-judged", &JUDGED)] {
+        let run = ran(tag, &all, &[], 10 * 7, options);
         assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-        let mut moved: Vec<String> = body
+        let mut moved: Vec<String> = all
             .lines()
             .filter(|l| l.contains("legacy"))
             .map(|l| l.replace("legacy", "acme"))

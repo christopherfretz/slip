@@ -830,19 +830,18 @@ int main() { return legacy::k(); }
     }
 }
 
-/// §2, a limit: a template declares a function or a variable of the namespace
-/// again at block scope, after the first declaration of it. Then the front end
-/// takes it for templated, it has no row, and this right image is held. With
-/// the template first, or a plain function in its place, it has its name and
-/// the image is published.
+/// §2, a limit: a template declares a variable of the namespace again at block
+/// scope, after the first declaration of it. Then it is taken for templated, it
+/// has no row, and this right image is held. A function declared again so has its
+/// name, and the image is published, also with the template first or a plain
+/// function in its place.
 #[test]
-fn wp713_known_loss_a_function_that_a_template_declares_again() {
+fn wp713_known_loss_a_variable_that_a_template_declares_again() {
     let defined = "int h() { return 3; }\n";
     let templated = "template <class T> int g(T) { int h(); return 4 + h(); }\n";
-    let function = Some("_ZN4acme1hEv");
     let forms = [
-        ("again", [defined, templated, ""], function),
-        ("again-declared", ["int h();\n", templated, defined], function),
+        ("again", [defined, templated, ""], None),
+        ("again-declared", ["int h();\n", templated, defined], None),
         (
             "again-variable",
             ["int v = 3;\n", "template <class T> int g(T) { extern int v; return 4 + v; }\n", ""],
@@ -851,7 +850,7 @@ fn wp713_known_loss_a_function_that_a_template_declares_again() {
         ("again-before", [templated, defined, ""], None),
         ("again-plain", [defined, "inline int g(int) { int h(); return 4 + h(); }\n", ""], None),
     ];
-    let mut compilers = gccs("a function that a template declares again");
+    let mut compilers = gccs("a variable that a template declares again");
     compilers.push(clang());
     for (tag, parts, unnamed) in forms {
         let parts = parts.concat();
