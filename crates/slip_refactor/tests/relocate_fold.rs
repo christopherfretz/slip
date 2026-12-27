@@ -8934,6 +8934,22 @@ fn wp805_an_entry_says_whether_its_file_defines_the_entity() {
     }
 }
 
+// WP-805: a comparison that is defaulted has no body until it is used, and is defined.
+#[test]
+fn wp805_a_defaulted_comparison_is_defined() {
+    let src = "namespace acme {\n\
+        struct A { friend bool operator==(const A &, const A &) = default; };\n\
+        struct B { friend bool operator==(const B &, const B &); };\n\
+        }\n\
+        namespace legacy { int g(); }\n";
+    let fx = Fixture::build("wp805-default", &[("m.cpp", src)], &[("m.cpp", &["-std=c++20"])]);
+    let entries = wp532_single_file_residents(&fx);
+    let mut said: Vec<_> =
+        entries.iter().filter(|e| e.name.contains("operator==")).map(|e| e.declared_only).collect();
+    said.sort_unstable();
+    assert_eq!(said, [false, true], "{entries:?}");
+}
+
 // WP-805: a file that defines the entity is enough, wherever another only declares it.
 // A specialization of a template that a dependency defines is no entry of its own.
 #[test]

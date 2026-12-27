@@ -3,7 +3,10 @@
 //! of a reader that is published and not verified. At C++17, C++20 and C++23,
 //! in the ordinary mode and with the site ladders.
 
+use super::built::with_linker;
 use super::wp571_split::{LADDERS, migrate_at};
+use super::wp584_compilers::code_at;
+use super::wp630_known_base::{both_gcc, only_image};
 use super::wp636_stays::{causes, refused_an_image, same_value};
 use super::*;
 
@@ -970,20 +973,37 @@ const DIRECTIVE: &str = "struct E {};\n\
     struct L { E e; bool operator==(const L &) const = default; };\n\
     int main() { return L{} == L{} ? 7 : 50; }\n";
 
-/// The run writes no using-directive for a destination that is declared
-/// before the move. The gate refuses the image, which returns 50, and the
-/// right move with the directive is lost until WP-647 writes it.
+/// An entity that an owned file defines in the destination keeps the using-directives as
+/// written, so the image has none for the destination. The gate refuses that image, which
+/// returns 50.
+///
+/// An entity that is only declared there keeps no directive (WP-805). The run writes the
+/// one for the destination, and the right move is published: 7 and 7, with GCC too.
 #[test]
 fn a_missing_directive_of_a_declared_destination_is_refused() {
     for standard in ["c++20", "c++23"] {
         for (mode, options) in MODES {
             let run = |tag: &str, main: &str| {
                 let tag = format!("{tag}-{mode}");
-                migrate_by_policy(&tag, standard, options, "stay legacy::s\n", "", main)
+                let exit = |root: &Path, image: Option<&Path>| {
+                    let value = exit(root, standard, image);
+                    let text = root.join("text.cpp");
+                    let main = root.join("src/m.cpp");
+                    fs::copy(image.and_then(only_image).unwrap_or(main), &text).unwrap();
+                    for gcc in both_gcc() {
+                        let gcc = code_at(standard, root, with_linker(&gcc), &text).unwrap();
+                        assert_eq!(gcc, value, "{tag} {standard}: {image:?}");
+                    }
+                    value
+                };
+                migrate_and(&tag, standard, options, "stay legacy::s\n", "", main, exit)
             };
-            let end = run("declared", &format!("namespace acme {{ struct Z; }}\n{DIRECTIVE}"));
+            let end = run("defined", &format!("namespace acme {{ struct Z {{}}; }}\n{DIRECTIVE}"));
             assert_eq!(end.exits, (7, None), "{mode} {standard}: {}", end.patch);
             assert_eq!(end.frozen, ["verify_rejected"], "{mode} {standard}");
+            let end = run("declared", &format!("namespace acme {{ struct Z; }}\n{DIRECTIVE}"));
+            assert_eq!(end.exits, (7, Some(7)), "{mode} {standard}: {}", end.patch);
+            assert!(end.patch.contains("using namespace ::acme;"), "{}", end.patch);
             let twin = run("undeclared", DIRECTIVE);
             assert_eq!(twin.exits, (7, Some(7)), "{mode} {standard}");
             assert!(twin.patch.contains("using namespace ::acme;"), "{}", twin.patch);

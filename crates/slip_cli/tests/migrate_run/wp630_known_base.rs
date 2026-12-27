@@ -191,7 +191,7 @@ pub(super) fn migrated_with(
 }
 
 /// The file that the overlay `vfs` puts in place of `a.cpp`, if the run changed it.
-fn only_image(vfs: &Path) -> Option<PathBuf> {
+pub(super) fn only_image(vfs: &Path) -> Option<PathBuf> {
     let overlay = fs::read_to_string(vfs).unwrap();
     let mut images = overlay.split("\"external-contents\": \"").skip(1);
     let image = images.next()?.split('"').next()?;
