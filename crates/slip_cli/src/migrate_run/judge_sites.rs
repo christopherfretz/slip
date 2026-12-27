@@ -938,6 +938,26 @@ pub(super) mod tests {
         assert_eq!(check(Some(Err(named))), Err(named));
     }
 
+    /// WP-793 ("When a set cannot be read again"). A reader without a key counts
+    /// only at a place that nothing decided. A place with an answer is no reason to
+    /// hold what its reader names.
+    #[test]
+    fn wp793_only_a_place_that_nothing_decided_has_unread_readers() {
+        let file = FileRef { path: b"/m.cpp".to_vec(), size: 9, content: Digest([4; 32]) };
+        let [a, b] = [0, 4].map(|lo| Site { file: file.clone(), lo, hi: lo + 3 });
+        let [first, second] = [Digest([1; 32]), Digest([2; 32])];
+        let why = RecheckFailure::Unavailable;
+        let unkeyed = Unkeyed::from([
+            (a.clone(), BTreeMap::from([(first, why)])),
+            (b.clone(), BTreeMap::from([(second, why)])),
+        ]);
+        for decided in [SiteAnswer::Refuted, SiteAnswer::Blinded, SiteAnswer::Confirmed] {
+            let answers = [SiteAnswer::Unobserved, decided];
+            let open = unread(&unkeyed, [&a, &b], &answers);
+            assert_eq!(open, BTreeMap::from([(first, why)]), "{decided:?}");
+        }
+    }
+
     #[test]
     fn wp465_late_recheck_failure_leaves_every_reader_at_the_previous_movement() {
         let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("wp465-readers").unwrap();

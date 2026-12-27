@@ -615,6 +615,72 @@ fn wp793_known_loss_two_imports_keep_their_file() {
     holds(&program, &engine, &ladders);
 }
 
+/// The two imports are in a header that every unit reads. The engine publishes
+/// nothing, not even the class of `four.cpp`. The ladders publish three files.
+#[test]
+fn wp793_known_loss_two_imports_in_a_shared_header() {
+    let opt = format!(
+        "#include \"dep/dep.h\"\nnamespace legacy {{\nusing std::swap;\nusing std::move;\n{}\
+         struct Own {{ int n; }};\n}}\n\
+         #ifdef MORE\nnamespace NS {{ struct Late {{ int n; }}; }}\n#endif\n",
+        go("")
+    );
+    let mut program = stays_in_the_image("two-imports-shared", "", "");
+    for (path, text) in &mut program.files {
+        *text = match *path {
+            "dep/dep.h" => "#pragma once\n#include <utility>\n\
+                            namespace acme { using std::swap; using std::move; }\n"
+                .to_owned(),
+            "opt.h" => opt.clone(),
+            "m.cpp" => "#include \"opt.h\"\nint two();\nint three();\nint four();\n\
+                        int main() { legacy::Own o{2};\n\
+                        return legacy::go(3) + o.n + two() + three() + four(); }\n"
+                .to_owned(),
+            "four.cpp" => "#include \"opt.h\"\nnamespace legacy { struct Far { int n; }; }\n\
+                           int four() { return legacy::Far{4}.n + legacy::go(1); }\n"
+                .to_owned(),
+            _ => text.replace("return o.n;", "return o.n + legacy::go(1);"),
+        };
+    }
+    let some = ["Late", "go", "swap", "zip"];
+    let all = ["Far", "Late", "Own", "Token", "go", "move", "swap", "zip"];
+    let ends = [(&[][..], &all[..]), (&["four.cpp", "m.cpp", "opt.h"], &some)];
+    for std in STANDARDS {
+        for (mode, (files, names)) in MODES.into_iter().zip(ends) {
+            let (root, summary, published) = judge(&program, mode, std);
+            let tag = format!("{} {std}", mode.0);
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
+            assert_eq!(changed, files, "{tag}\n{patch}");
+            let names = names.iter().map(|name| format!("legacy::{name}")).collect();
+            assert_eq!(stays(&summary), names, "{tag}");
+            if published {
+                verified(&root, &summary, false, &tag);
+            }
+        }
+    }
+}
+
+/// Both namespaces import through one macro. `go`, `zip` and `Token` of the same file
+/// stay with the import, in both modes.
+#[test]
+fn wp793_known_loss_an_import_written_by_a_macro_in_both_namespaces() {
+    const FILE: &str = "-:stay_not_honoured";
+    let members = "#define IMPORT(x) using third::x;\nIMPORT(look)";
+    let body = format!("IMPORT(look)\n{}", go(" + look(1)"));
+    let program = stays_in_the_image("macro-import", members, &body);
+    let rows = [
+        ("legacy::Late", "-:include_split"),
+        ("legacy::Token", FILE),
+        ("legacy::go", FILE),
+        ("legacy::look", "S6:pin"),
+        ("legacy::zip", FILE),
+    ];
+    for mode in MODES {
+        loses(&program, mode, true, &rows);
+    }
+}
+
 /// `legacy::tpl(v)` in a template is a call by the old name through the import. The
 /// engine keeps its file (see the known loss above), the ladders hold the import.
 #[test]
