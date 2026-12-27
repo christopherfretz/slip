@@ -128,9 +128,15 @@ fn a_flag_behind_xclang_counts_as_clang_takes_it() {
 /// hold a flag in another written form names no compiler, wherever it is.
 #[test]
 fn unit_symbols_abi_flag_in_another_written_form() {
-    let forms: [&[&str]; 6] = [
+    let forms: [&[&str]; 12] = [
         &["--config", "flags.cfg"],
         &["--config=flags.cfg"],
+        &["--config-user-dir=dir"],
+        &["--config-system-dir=dir"],
+        &["-Wp,-fabi-version=11"],
+        &["-Wp,--abi-version=11"],
+        &["-Wp,-fclang-abi-compat=17"],
+        &["-Wp,-DX,-fclang-abi-compat=17"],
         &["-Xclang=-fclang-abi-compat=17"],
         &["-Xclang=-disable-llvm-passes"],
         &["--abi-version=11"],
@@ -145,6 +151,10 @@ fn unit_symbols_abi_flag_in_another_written_form() {
             let read = [form, &["-fclang-abi-compat=latest", "-fabi-version=0"]].concat();
             assert_eq!(of(&read), None, "{family:?}: {form:?}");
         }
+    }
+    // A flag of the preprocessor alone, and a word that only holds the text.
+    for words in [["-Wp,-DX", "-Wp,-MD,a.d"], ["-DX=-Wp,-fabi-version", "-DY=--config="]] {
+        assert_eq!(flags(&words), Some((None, None)), "{words:?}");
     }
     // The program is no word of its options.
     let mut program = command(&["-c", "a.cpp"]);
