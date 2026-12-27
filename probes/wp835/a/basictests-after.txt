@@ -1,17 +1,5 @@
 # the 104 units compiled again from the patched copy, then linked and run
-clangBasic.dir
-install-clangBasic-stripped.dir
-install-clangBasic.dir
-obj.clangBasic.dir
-clangLex.dir
-install-clangLex-stripped.dir
-install-clangLex.dir
-obj.clangLex.dir
-clangSupport.dir
-install-clangSupport-stripped.dir
-install-clangSupport.dir
-obj.clangSupport.dir
-objects removed 9
+objects left from an earlier try removed: 9 (the other 95 were removed before it)
 obj.clangSupport rc 0 compiled 1 errors 0
 clangSupport rc 0 compiled 0 errors 0
 obj.clangBasic rc 0 compiled 71 errors 0
