@@ -25,7 +25,7 @@ fn refused(readers: &[(Own, [&[&str]; 2])]) -> Vec<(u8, Rule, String)> {
     let mut seen = Seen::default();
     let mut all = BTreeMap::new();
     for (n, (own, [source, image])) in (1..).zip(readers) {
-        seen.note(&symbols(source), &symbols(image));
+        seen.note(id(n), &symbols(source), &symbols(image));
         all.insert(id(n), Own { pairs: own.pairs.clone(), in_vain: BTreeSet::new(), ..*own });
     }
     let found = unconfirmed(&all, &seen).into_iter();

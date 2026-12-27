@@ -301,8 +301,9 @@ fn wp862_a_trial_that_breaks_the_only_definer_does_not_stop_the_run() {
 
 /// The other way round: a trial has a second file accepted by verify, and so
 /// compared, which has the new symbol in its source. `b.cpp` is refused for
-/// that, although no file that it reads changes. Its unit stays, the run goes
-/// on, and the rest is published.
+/// that, although no file that it reads changes. The run goes on and publishes
+/// what has nothing to do with it. The unit of `b.cpp` stays, also in an image
+/// that does not reach `m.cpp` any more.
 #[test]
 fn wp862_a_trial_that_shows_the_symbol_elsewhere_does_not_stop_the_run() {
     let main = "int taken __asm__(\"_ZZN4acme1cEvE1n\") = 1;
@@ -314,13 +315,104 @@ int main() { return legacy::k(); }
     let local = "namespace legacy { inline int c() { static int n = 6; return ++n; } }
 int b() { return legacy::c(); }
 ";
+    let apart = "namespace legacy { inline int solo() { return 1; } }
+int d() { return legacy::solo(); }
+";
     let program = Program { tag: "shown-elsewhere", dep: "", main };
+    let beside = [("b.cpp", local), ("d.cpp", apart)];
     for compiler in &compilers("a trial that shows the symbol elsewhere") {
         for standard in STANDARDS {
-            let ran = program.run_beside(compiler, standard, JUDGED, O0, &[("b.cpp", local)]);
-            let stop = get_str(&ran.summary, "stop_reason");
-            assert_eq!(stop, Some("refusal_free"), "{}", ran.said);
-            assert_eq!(by_order(&ran, "elsewhere")[1], 1, "{}", ran.said);
+            let ran = program.run_beside(compiler, standard, JUDGED, O0, &beside);
+            assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.said);
+            assert!(by_order(&ran, "elsewhere")[1] > 0, "{}", ran.said);
+            let changed: Vec<_> = ran.patch.lines().filter(|l| l.starts_with("+++ ")).collect();
+            assert_eq!(changed, ["+++ d.cpp"], "{}", ran.at);
+            let files = ["m.cpp", "b.cpp", "d.cpp"];
+            assert_eq!(values(&ran, compiler, standard, &files), [Some(7); 2], "{}", ran.at);
+        }
+    }
+}
+
+/// The commands compiled only for the pairs, and the readers without a text.
+fn compiled_for_pairs(ran: &Ran) -> (u64, usize) {
+    let readers = ran.summary.get("emitted_readers").unwrap();
+    let rest = readers.get("compiled_for_pairs").unwrap();
+    assert!(rest.get("compiler_cpu_seconds").is_some(), "{}", ran.said);
+    (get_u64(rest, "commands").unwrap(), rows(rest, "without_text").len())
+}
+
+/// Two templates with one body. `m.cpp` calls the first in the source and the
+/// second in the image.
+const ALIKE: &str = "#pragma once
+template <class T> __attribute__((noipa)) int f(T) { static int n = 0; return ++n; }
+template <class T> __attribute__((noipa)) int f(int) { static int n = 0; return ++n; }
+namespace acme { namespace { typedef int S; } }
+";
+const CALLS_ONE: &str =
+    "namespace legacy { namespace v1 { struct S { int v; }; } using namespace v1; }
+char kind(legacy::v1::S *);
+long kind(void *);
+int main() {
+  struct legacy::S *p = nullptr;
+  if constexpr (sizeof(kind(p)) == 1) return f(1);
+  else return f<int>(1);
+}
+";
+
+/// §2, rule 2: `b.cpp` calls the first template too, and no edit reaches it. In
+/// the source the two files count in one static local, so the program returns 2,
+/// and in the image each in its own. `m.cpp` alone is equal under its pairs.
+/// The same with an edit that reaches both files, and the mirror: there `b.cpp`
+/// calls the second template, and the image would return 2 and not 1.
+#[test]
+fn wp862_an_unreached_command_that_keeps_the_symbol_holds_the_pair() {
+    let y = ("y.h", "#pragma once\nnamespace legacy { struct Y {}; }\n");
+    let reached = format!("#include \"y.h\"\n{CALLS_ONE}");
+    let cases = [
+        ("unreached", CALLS_ONE, "int seed = f(1);\n", &[][..], 2),
+        ("reached", &reached, "#include \"y.h\"\nint seed = f(1);\n", &[y], 2),
+        ("mirror", CALLS_ONE, "int seed = f<int>(1);\n", &[], 1),
+    ];
+    for (tag, main, beside, more, value) in cases {
+        let program = Program { tag: &format!("alike-{tag}"), dep: ALIKE, main };
+        let b = format!("#include \"dep/dep.h\"\n{beside}");
+        let files = [&[("b.cpp", &*b)], more].concat();
+        for compiler in &compilers("a command that no edit reaches") {
+            for standard in STANDARDS {
+                let ran = program.run_beside(compiler, standard, JUDGED, O0, &files);
+                let at = format!("{}: {}", ran.at, ran.said);
+                let changed: Vec<_> = ran.patch.lines().filter(|l| l.starts_with("+++ ")).collect();
+                let header = if more.is_empty() { &[][..] } else { &["+++ y.h"] };
+                assert_eq!(changed, header, "{at}");
+                // clang++ calls the two templates in another order of the
+                // text, and finds a difference in `m.cpp` itself.
+                let gcc = compiler.name != "clang";
+                assert_eq!(by_order(&ran, "elsewhere")[1], u64::from(gcc), "{at}");
+                let compiled = u64::from(gcc && more.is_empty());
+                assert_eq!(compiled_for_pairs(&ran), (compiled, 0), "{at}");
+                let names =
+                    ["m.cpp", "b.cpp"].into_iter().chain(more.iter().map(|(name, _)| *name));
+                let names: Vec<&str> = names.collect();
+                assert_eq!(values(&ran, compiler, standard, &names), [Some(value); 2], "{at}");
+            }
+        }
+    }
+}
+
+/// §2, rule 2: without a pair by order no command is compiled for one.
+#[test]
+fn wp862_an_image_without_a_pair_by_order_compiles_no_other_command() {
+    let main = "namespace legacy { inline int k() { return 7; } }
+int main() { return legacy::k(); }
+";
+    let program = Program { tag: "no-pair", dep: "", main };
+    let beside = [("b.cpp", "int b() { static int n = 0; return ++n; }\n")];
+    for compiler in &compilers("an image without a pair by order") {
+        for standard in STANDARDS {
+            let ran = program.run_beside(compiler, standard, JUDGED, O0, &beside);
+            assert!(ran.patch.contains("namespace acme"), "{}", ran.said);
+            assert_eq!(by_order(&ran, "elsewhere"), [0, 0], "{}", ran.at);
+            assert_eq!(compiled_for_pairs(&ran), (0, 0), "{}", ran.said);
         }
     }
 }

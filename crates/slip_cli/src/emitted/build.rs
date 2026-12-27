@@ -171,6 +171,8 @@ pub(crate) struct Builder {
     digests: Mutex<HashMap<PathBuf, (SystemTime, u64, Digest)>>,
     /// Images kept, the oldest first, with their sizes.
     images: Mutex<Vec<(PathBuf, u64)>>,
+    /// How many compiles were started.
+    compiled: AtomicU64,
 }
 
 /// How many bytes of texts of images are kept.
@@ -185,6 +187,7 @@ impl Builder {
             next: AtomicU64::new(0),
             digests: Mutex::default(),
             images: Mutex::default(),
+            compiled: AtomicU64::new(0),
         }
     }
 
@@ -263,7 +266,7 @@ impl Builder {
     ) -> Result<BTreeSet<PathBuf>, String> {
         let mut line = Line::of(command);
         let files = self.files();
-        let [_, depends, errors] = &files.0;
+        let [_, depends, errors, _] = &files.0;
         line.add([b"-M".to_vec(), b"-MF".to_vec(), words(depends)]);
         self.run(&line, command, compiler, errors, None)?;
         listed(depends, &line)?.map(|path| real(&path)).collect()
@@ -356,7 +359,7 @@ impl Builder {
         let mut line = tree.line(&Line::of(command));
         line.add([b"-fsyntax-only".to_vec(), b"-H".to_vec()]);
         let files = self.files();
-        let [_, _, errors] = &files.0;
+        let [_, _, errors, _] = &files.0;
         self.run(&line, command, compiler, errors, None).ok()?;
         let said = fs::read(errors).ok()?;
         let said = String::from_utf8_lossy(&said);
@@ -366,7 +369,7 @@ impl Builder {
     /// Names for what one run of a compiler writes.
     fn files(&self) -> Files {
         let n = self.next.fetch_add(1, Ordering::Relaxed);
-        Files(["s", "d", "err"].map(|ending| self.dir.join(format!("{n}.{ending}"))))
+        Files(["s", "d", "err", "out"].map(|ending| self.dir.join(format!("{n}.{ending}"))))
     }
 
     /// Runs `line`, the errors of which go to the file `errors`, and what it
@@ -406,17 +409,27 @@ impl Builder {
         Ok(exit)
     }
 
+    /// How many texts were not in the cache so far.
+    pub fn compiled(&self) -> u64 {
+        self.compiled.load(Ordering::Relaxed)
+    }
+
     fn compile(
         &self,
         mut line: Line,
         command: &Command,
         compiler: &Compiler,
     ) -> Result<Side, String> {
+        self.compiled.fetch_add(1, Ordering::Relaxed);
         let files = self.files();
-        let [text, depends, errors] = &files.0;
+        let [text, depends, errors, printed] = &files.0;
         line.add([b"-MD".to_vec(), b"-MF".to_vec(), words(depends), b"-o".to_vec(), words(text)]);
-        let exit = self.run(&line, command, compiler, errors, None)?;
-        let asm = fs::read(text).map_err(|e| format!("the compiler wrote no text: {e}"))?;
+        let exit = self.run(&line, command, compiler, errors, Some(printed))?;
+        // GCC prints what it makes of an assembler file.
+        let printed = || fs::read(printed).ok().filter(|text| !text.is_empty());
+        let asm = fs::read(text)
+            .or_else(|e| printed().ok_or(e))
+            .map_err(|e| format!("the compiler wrote no text: {e}"))?;
         let read = listed(depends, &line)?.map(|path| (path, Digest([0; 32]))).collect();
         Ok(Side {
             text: String::from_utf8(asm).map_err(|_| "the text is not UTF-8".to_owned())?,
@@ -524,7 +537,7 @@ fn listed(depends: &Path, line: &Line) -> Result<impl Iterator<Item = PathBuf>, 
 }
 
 /// Files that go with the value.
-struct Files([PathBuf; 3]);
+struct Files([PathBuf; 4]);
 
 impl Drop for Files {
     fn drop(&mut self) {

@@ -21,7 +21,7 @@ use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::MigrationReport;
 
-use super::super::emitted::{Answer, ByOrder, Judge, Outside, Reader, Rule, Same, build};
+use super::super::emitted::{Answer, ByOrder, Judge, Outside, Reader, Rest, Rule, Same, build};
 use super::super::symbols::Compilers;
 use super::MigrateRunArgs;
 use super::judge::{Basis, FIRST_JUDGE_ROUND};
@@ -60,6 +60,8 @@ pub(super) struct Images {
     doubts: BTreeMap<Digest, Doubt>,
     /// The commands that the front end does not take.
     pub outside: Rows,
+    /// What was compiled for the pairs by order alone.
+    rest: Rest,
 }
 
 /// A reader that the comparison refused, and its price.
@@ -389,6 +391,7 @@ impl Second {
             return Err(Failure::Interrupted);
         }
         let said = images.said.entry(id).or_default();
+        images.rest = self.judge.rest();
         // Of all the readers, also if the image is asked about again.
         said.by_order = by_order;
         said.proposed.extend(proposed.into_inner().unwrap_or_else(PoisonError::into_inner));
@@ -690,6 +693,7 @@ impl Images {
         ]);
         fields.push(("proposed_without_row", without));
         fields.push(("paired_by_order", self.by_order(image)));
+        fields.push(("compiled_for_pairs", self.compiled_for_pairs()));
         (json_obj(fields), (unread < readers).then_some(line))
     }
 
@@ -708,6 +712,24 @@ impl Images {
             ("pairs", json_u64(pairs)),
             ("refused", json_obj(rules)),
             ("named_not_in_text", json_u64(in_vain)),
+        ])
+    }
+
+    /// The commands of the run that were compiled only to see which symbols
+    /// they have, and those that give no text.
+    fn compiled_for_pairs(&self) -> Value {
+        let silent = self.rest.silent.iter().map(|((main, id), why)| {
+            json_obj(vec![
+                ("main", Value::Str(main.clone())),
+                ("command", Value::Str(id.to_string())),
+                ("reason", Value::Str(why.clone())),
+            ])
+        });
+        let cpu = self.rest.cpu.map_or(Value::Null, |t| Value::Float(t.as_secs_f64()));
+        json_obj(vec![
+            ("commands", json_u64(self.rest.compiled)),
+            ("compiler_cpu_seconds", cpu),
+            ("without_text", Value::Array(silent.collect())),
         ])
     }
 

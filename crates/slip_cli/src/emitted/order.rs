@@ -17,8 +17,8 @@ use super::identity::{Pair, Pairs, Symbols};
 pub(crate) enum Rule {
     /// One text has more of them than the other.
     Numbers,
-    /// Another compared reader keeps the old symbol, or its source has the
-    /// new one.
+    /// Another command keeps the old symbol, or its source has the new one, or
+    /// it has no text that says so.
     Elsewhere,
     /// No compared reader shows what the symbol stands for.
     Undefined,
@@ -92,28 +92,41 @@ pub(super) fn shows_only_its_name(symbol: &str) -> bool {
     symbol[at..].starts_with("_ZTI") || symbol[at..].starts_with("_ZTS")
 }
 
-/// The symbols in the sources of all compared readers, and whether one of
-/// these keeps the symbol in its image.
+/// What the commands of the database emit, for the pairs by order.
 #[derive(Debug, Default)]
-pub(super) struct Seen(HashMap<Box<str>, bool>);
+pub(super) struct Seen {
+    /// The symbols in the sources, and whether a command keeps the symbol in
+    /// its image.
+    symbols: HashMap<Box<str>, bool>,
+    /// The readers whose two texts are noted.
+    pub compared: BTreeSet<Digest>,
+    /// A command that has no text, and why.
+    pub silent: Option<(String, String)>,
+}
 
 impl Seen {
     /// Notes the two texts of one reader.
-    pub fn note(&mut self, source: &Symbols<'_>, image: &Symbols<'_>) {
+    pub fn note(&mut self, reader: Digest, source: &Symbols<'_>, image: &Symbols<'_>) {
+        self.compared.insert(reader);
         for &symbol in &source.all {
-            let kept = image.all.contains(symbol);
-            if let Some(before) = self.0.get_mut(symbol) {
-                *before |= kept;
-            } else {
-                self.0.insert(symbol.into(), kept);
-            }
+            self.add(symbol, image.all.contains(symbol));
+        }
+    }
+
+    /// Notes a symbol in the source of a command, and whether its image keeps
+    /// it.
+    pub fn add(&mut self, symbol: &str, kept: bool) {
+        if let Some(before) = self.symbols.get_mut(symbol) {
+            *before |= kept;
+        } else {
+            self.symbols.insert(symbol.into(), kept);
         }
     }
 
     /// Whether what `symbol` becomes `now` for is one thing in all sources: no
     /// reader keeps `symbol`, and none had `now` before.
     fn allows(&self, symbol: &str, now: &str) -> bool {
-        self.0.get(symbol) != Some(&true) && !self.0.contains_key(now)
+        self.symbols.get(symbol) != Some(&true) && !self.symbols.contains_key(now)
     }
 }
 
@@ -152,8 +165,16 @@ pub(super) fn forget_refuted(readers: &mut BTreeMap<Digest, Own>) {
 pub(super) struct Guess<'a> {
     pub rule: Rule,
     pub first: &'a str,
+    /// Why nobody knows what `first` emits, which is then a command.
+    pub silent: Option<&'a str>,
     /// The entities that use a symbol of such a pair.
     pub movers: BTreeSet<Digest>,
+}
+
+/// The pairs by order that an answer rests on.
+pub(super) fn relied_on(readers: &BTreeMap<Digest, Own>) -> BTreeSet<(&str, &str)> {
+    let pairs = readers.values().filter(|own| own.equal).flat_map(|own| &own.pairs);
+    pairs.filter(|(_, pair)| pair.by_order).map(|(a, pair)| (&**a, &*pair.now)).collect()
 }
 
 /// The readers with equal texts whose pairs by order all the readers together
@@ -161,7 +182,7 @@ pub(super) struct Guess<'a> {
 /// for.
 pub(super) fn unconfirmed<'a>(
     readers: &'a BTreeMap<Digest, Own>,
-    seen: &Seen,
+    seen: &'a Seen,
 ) -> BTreeMap<Digest, Guess<'a>> {
     let mut out: BTreeMap<Digest, Guess<'a>> = BTreeMap::new();
     let failing = |own: &'a Own, rule, fails: &dyn Fn(&str, &Pair) -> bool| {
@@ -169,11 +190,16 @@ pub(super) fn unconfirmed<'a>(
         let pairs: Vec<_> = pairs.collect();
         let first = pairs.first()?.0;
         let movers = pairs.iter().flat_map(|(_, pair)| pair.users.iter().copied()).collect();
-        Some(Guess { rule, first, movers })
+        Some(Guess { rule, first, silent: None, movers })
     };
     for (id, own) in readers.iter().filter(|(_, own)| own.equal) {
         let guess = failing(own, Rule::Elsewhere, &|a, pair| !seen.allows(a, &pair.now));
-        out.extend(guess.map(|guess| (*id, guess)));
+        let silent = || {
+            let (command, why) = seen.silent.as_ref()?;
+            let all = failing(own, Rule::Elsewhere, &|_, _| true)?;
+            Some(Guess { first: command, silent: Some(why), ..all })
+        };
+        out.extend(guess.or_else(silent).map(|guess| (*id, guess)));
     }
     loop {
         let equal = || readers.iter().filter(|(id, own)| own.equal && !out.contains_key(*id));
