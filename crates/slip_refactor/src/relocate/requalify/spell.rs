@@ -1624,9 +1624,10 @@ pub(super) fn qualified_operator_anchor(ast: &Ast, id: WrittenRefId, row: &Writt
         return false;
     }
     let require_selected = row.entity.is_some();
-    let named = row.found.or(row.entity).or_else(|| {
-        refs.found_at_definition(id).and_then(|set| set.decls.first().map(|c| c.found))
-    });
+    let named = row
+        .found
+        .or(row.entity)
+        .or_else(|| refs.whole_definition_set(id)?.ok()?.decls.first().map(|c| c.found));
     let is_operator = named.is_some_and(|decl| {
         let name = ast.decls.get(decl).name();
         name.as_operator().is_some() || name.as_literal_operator().is_some()
