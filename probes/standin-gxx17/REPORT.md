@@ -82,3 +82,15 @@ A separate probe using the first command and `<version>` instantiated
 an undefined template with `_GLIBCXX_RELEASE` and `__GLIBCXX__`.
 GCC and Kiln both diagnosed `front_end_reads<13, 20250514>`. The
 front end used clang compatibility level 22.
+
+## Parse census
+
+The release binary parsed all 104 commands with no exclusions, diagnostics,
+rejections, worker crashes or failures. This leaves the entire database for
+migration. The census used a fresh store and took 140.62 CPU s, 35.52 s
+elapsed. See [parse results](parse.txt).
+
+```sh
+cargo build --release -p slip_cli --bin slip
+SLIP_HARNESS=1 slip parse --db "$WORK/compile_commands.json" --store "$WORK/census-store" -j 4
+```
