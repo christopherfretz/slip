@@ -970,3 +970,256 @@ inline int other(int x) { return x + 1; }
         assert_eq!(off.end(), end, "{}", off.out);
     }
 }
+
+/// `five` is called in the body of a macro, by a member of a class that stays.
+/// Ordinary lookup finds it and the plan can qualify the call, so the row of
+/// this use holds nothing.
+#[test]
+fn wp857_a_call_in_a_macro_body_holds_nothing() {
+    let inside = "inline int five(int l) { return l * 5; }
+#define FIVE(l) five(l)
+class Keep {
+public:
+  int go() { return FIVE(1); }
+  friend int hash_value(const Loc &);
+};
+";
+    let p = [inside, "", "llvm::Keep().go() == 5"];
+    for on in holds_with_loc("m", p, &[], &["llvm::Keep"], 2) {
+        assert!(on.patch().contains("mason::five"));
+    }
+}
+
+/// The same for a call that finds its function through a using-declaration:
+/// the declaration moves.
+#[test]
+fn wp857_a_call_through_a_using_declaration_holds_nothing() {
+    let inside = "using dep::shown;
+class Keep {
+public:
+  int go() { return shown(1); }
+  friend int hash_value(const Loc &);
+};
+";
+    let p = [inside, "", "llvm::Keep().go() == 9"];
+    for on in holds_with_loc("u", p, &[], &["llvm::Keep"], 2) {
+        assert!(on.patch().contains("mason::shown"), "{}", on.patch());
+    }
+}
+
+const PLUS: &str = "inline int operator+(const dep::P &p, int x) { return p.n + x; }\n";
+/// A using-declaration of another namespace's operator.
+const OPS: &str = "}
+namespace ops { inline int operator-(const dep::P &p, int x) { return p.n - x; } }
+namespace llvm {
+using ops::operator-;
+";
+const PLUS_NAME: &str = "llvm::operator+(const dep::P &, int)";
+
+/// `Keep`, which stays, with `body` as the body of its member, after `before`.
+fn keep(before: &str, body: &str) -> String {
+    format!(
+        "{before}class Keep {{
+public:
+  int go() {{ {body} }}
+  friend int hash_value(const Loc &);
+}};
+"
+    )
+}
+
+/// An operator in the body of a macro is a use in operator notation too
+/// (`h_op`), and holds its function. Written in the same function without the
+/// macro as well, both uses have one row.
+#[test]
+fn wp857_an_operator_in_a_macro_body_holds_its_function() {
+    let plus = format!("{PLUS}#define ADD(p) ((p) + 1)\n");
+    for (tag, body, value) in [
+        ("op-macro", "return ADD(dep::P{1});", 2),
+        ("op-both", "dep::P p{1}; return ADD(p) + (p + 2);", 5),
+    ] {
+        let inside = keep(&plus, body);
+        let test = format!("llvm::Keep().go() == {value}");
+        holds_with_loc(tag, [&inside, "", &test], &[(PLUS_NAME, "llvm::Keep")], &["llvm::Keep"], 1);
+    }
+}
+
+/// One function is used in operator notation and by its name, with the same
+/// routes and holder: in a macro body, through a using-declaration, and where
+/// only the class finds it. One row is left of the two, and it is the
+/// operator's (`LookupHoldsFact::from_rows`).
+#[test]
+fn wp857_a_call_by_name_does_not_hide_the_operator_notation_beside_it() {
+    let plus = format!("{PLUS}#define ADD(p) operator+(p, 1)\n");
+    let inside = keep(&plus, "dep::P p{1}; return ADD(p) + (p + 2);");
+    let held = [(PLUS_NAME, "llvm::Keep")];
+    let kept = ["llvm::Keep"];
+    holds_with_loc("name-macro", [&inside, "", "llvm::Keep().go() == 5"], &held, &kept, 1);
+
+    let inside = keep(OPS, "dep::P p{9}; return operator-(p, 1) + (p - 2);");
+    let held = [("llvm::operator-", "llvm::Keep")];
+    holds_with_loc("name-using", [&inside, "", "llvm::Keep().go() == 15"], &held, &kept, 1);
+
+    let inside = "inline bool same(const Loc &a, const Loc &b) { return a == b; }\n";
+    let outside = "#define EQ(a, b) operator==(a, b)
+namespace user {
+inline bool eq(llvm::Loc a, llvm::Loc b) { return a == b && EQ(b, a); }
+}
+";
+    let test = "llvm::same(x, x) && user::eq(x, x)";
+    let held = [("llvm::same(const llvm::Loc &, const llvm::Loc &)", "llvm::Loc")];
+    holds_with_loc("name-class", [inside, outside, test], &held, &[], 1);
+}
+
+/// A range-`for` applies `!=`, `++` and `*` without writing them, and no plan
+/// can qualify them. Ordinary lookup from inside `Keep` finds them (`h_imp`).
+#[test]
+fn wp857_the_operators_of_a_range_for_stay_with_the_class_that_has_it() {
+    let it = "}
+namespace dep {
+struct It { int n; };
+struct Upto { int n; It begin() const { return {0}; } It end() const { return {n}; } };
+}
+namespace llvm {
+inline bool operator!=(const dep::It &a, const dep::It &b) { return a.n != b.n; }
+inline dep::It &operator++(dep::It &i) { ++i.n; return i; }
+inline int operator*(const dep::It &i) { return i.n; }
+";
+    let inside = keep(it, "int s = 0; for (int i : dep::Upto{4}) s += i; return s;");
+    let held = [
+        ("llvm::operator!=(const dep::It &, const dep::It &)", "llvm::Keep"),
+        ("llvm::operator++(dep::It &)", "llvm::Keep"),
+        ("llvm::operator*(const dep::It &)", "llvm::Keep"),
+    ];
+    let program = [&*inside, "", "llvm::Keep().go() == 6"];
+    holds_with_loc("range-ops", program, &held, &["llvm::Keep"], 1);
+}
+
+/// Text that cannot be written, in the namespace: a class of a read-only file
+/// uses `+` in operator notation, or calls `five` by name.
+fn run_read_only(tag: &str, body: &str, value: i32, on: bool, standard: &str) -> Ran {
+    let header = format!(
+        "#pragma once
+#include \"dep/p.h\"
+namespace llvm {{
+{PLUS}inline int five(int x) {{ return x * 5; }}
+inline int other(int x) {{ return x + 1; }}
+}}
+"
+    );
+    let fixed =
+        format!("#pragma once\nnamespace llvm {{ struct Fixed {{ int go() {{ {body} }} }}; }}\n");
+    let main = format!(
+        "#include \"h.h\"
+#include \"dep/fixed.h\"
+int main() {{ return llvm::Fixed().go() == {value} && llvm::other(1) == 2 ? 0 : 1; }}
+"
+    );
+    let files = [("dep/p.h", DEP), ("h.h", &*header), ("dep/fixed.h", &*fixed), ("m.cpp", &main)];
+    run(tag, &files, "", on, standard)
+}
+
+/// An operator in a read-only file has the class `h_op` too, and holds its
+/// function.
+#[test]
+fn wp857_an_operator_in_a_read_only_file_holds_its_function() {
+    for standard in SINCE_17 {
+        let on = run_read_only("ro-op", "return dep::P{1} + 1;", 2, true, standard);
+        let stayers = vec![PLUS_NAME];
+        let end = End { stop: "refusal_free", stayers, movers: 2, plans: 1, judgments: 1 };
+        assert_eq!(on.end(), end, "{}", on.out);
+        assert_eq!(on.reached(), [format!("1: {PLUS_NAME} < llvm::Fixed")]);
+
+        let off = run_read_only("ro-op", "return dep::P{1} + 1;", 2, false, standard);
+        let end = off.end();
+        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, 2), "{}", off.out);
+    }
+}
+
+/// LIMIT. A call by name in a read-only file (`h_ro`) that ordinary lookup
+/// finds holds nothing. The judge decides about the image with the function
+/// moved: it refuses it, and nothing is published, as with the switch off.
+#[test]
+fn wp857_limit_a_call_by_name_in_a_read_only_file_holds_nothing() {
+    for standard in SINCE_17 {
+        for on in [true, false] {
+            let ran = run_read_only("ro-name", "return five(1);", 5, on, standard);
+            let stayers = vec!["llvm::five(int)", PLUS_NAME, OTHER];
+            let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+            assert_eq!(ran.end(), end, "{}", ran.out);
+            assert!(ran.reached().is_empty(), "{}", ran.out);
+        }
+    }
+}
+
+/// With `Keep` staying, `function` is not held although no spelling of the plan
+/// makes the image right: the judge refuses it, and nothing is published.
+fn is_not_held(tag: &str, program: [&str; 3], function: &str) {
+    for standard in SINCE_17 {
+        let ran = run_loc(tag, program, STAY_LOC, true, standard);
+        let end = ran.end();
+        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, 2), "{}", ran.out);
+        assert!(end.stayers.contains(&function), "{}", ran.out);
+        assert_eq!(ran.reached().len(), comparisons().len(), "{:?}", ran.reached());
+        assert!(ran.reached().iter().all(|unit| !unit.contains(function)), "{}", ran.out);
+    }
+}
+
+/// LIMIT. `operator+(p, 1)` is a call by name, so it holds nothing: not in the
+/// text, not in a macro body, not through a using-declaration. Unlike a call
+/// of `five` the plan does not respell it.
+#[test]
+fn wp857_limit_an_operator_called_by_its_name_is_not_held() {
+    let test = "llvm::Keep().go() == 2";
+    let inside = keep(PLUS, "return operator+(dep::P{1}, 1);");
+    is_not_held("name-plain", [&inside, "", test], PLUS_NAME);
+    let plus = format!("{PLUS}#define ADD(p) operator+(p, 1)\n");
+    let inside = keep(&plus, "return ADD(dep::P{1});");
+    is_not_held("name-macro-alone", [&inside, "", test], PLUS_NAME);
+    let inside = keep(OPS, "return operator-(dep::P{3}, 1);");
+    is_not_held("name-using-alone", [&inside, "", test], "llvm::operator-");
+}
+
+/// LIMIT. In a template that nothing instantiates, `t + 1` has only the row of
+/// a candidate (`h_dep`, `spec/migrate.md` §2.2, kind 35), which does not say
+/// whether an operator or a name found it. An instance has a use of its own.
+#[test]
+fn wp857_limit_an_operator_in_a_template_holds_only_from_an_instance() {
+    let inside = format!(
+        "{PLUS}class Keep {{
+public:
+  template <class T> int add(T t) {{ return t + 1; }}
+  friend int hash_value(const Loc &);
+}};
+"
+    );
+    is_not_held("no-instance", [&inside, "", "sizeof(llvm::Keep) == 1"], PLUS_NAME);
+    let held = [(PLUS_NAME, "llvm::Keep")];
+    let program = [&*inside, "", "llvm::Keep().add(dep::P{1}) == 2"];
+    holds_with_loc("instance", program, &held, &["llvm::Keep"], 1);
+}
+
+/// LIMIT, the other way round. A `static_assert` has no key, so the row of a
+/// use in it leaves out what ordinary lookup finds if a class finds it too
+/// (`spec/migrate.md` §2.2, kind 7, "Units"). It reads as a call that only the
+/// class finds, and holds `any`, whose call in a macro body could be left alone.
+#[test]
+fn wp857_limit_a_call_in_a_macro_body_of_an_assertion_holds_its_function() {
+    let inside = "}
+namespace dep { struct Any { template <class T> Any(const T &) {} }; }
+namespace llvm {
+inline int any(dep::Any) { return 3; }
+#define ANY(x) any(x)
+}
+namespace llvm { static_assert(sizeof(ANY(Loc(1))) == sizeof(int), \"\"); }
+namespace llvm {
+";
+    let program = [inside, "", "llvm::any(1) == 3"];
+    for standard in SINCE_17 {
+        let on = run_loc("assert-name", program, STAY_LOC, true, standard);
+        let end = on.end();
+        assert_eq!((end.stop, end.movers, end.plans), ("refusal_free", 1, 1), "{}", on.out);
+        assert!(on.reached().contains(&"1: llvm::any(dep::Any) < llvm::Loc".to_owned()));
+        assert_eq!(on.reached().len(), comparisons().len() + 1, "{:?}", on.reached());
+    }
+}

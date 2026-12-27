@@ -49,6 +49,28 @@ pub struct Physical {
     pub lookups: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<HoldRow>>>,
 }
 
+/// Whether the trial of WP-819 holds a function by `row` (`docs/wp/WP-857.md`,
+/// the rule): only what is found through classes alone, or used as an operator.
+/// A call by name that ordinary lookup finds too has a row in some places,
+/// among them a macro body, read-only text and a use of a using-declaration. It
+/// holds nothing: the plan respells the call, or the judge decides.
+fn trial_reads(row: &HoldRow) -> bool {
+    match row.class {
+        // A use of an operator has one of these two classes whatever text it is
+        // in, and they are the least: no other use replaces it in its file.
+        // `h_imp` with an ordinary route is an operator that no token writes,
+        // such as the `!=` of a range-`for`.
+        HoldClass::HOp | HoldClass::HImp => true,
+        HoldClass::HDep
+        | HoldClass::HRo
+        | HoldClass::HEnt
+        | HoldClass::HNamed
+        | HoldClass::HReach => {
+            row.routes.iter().all(|route| matches!(route.kind, RouteKind::AdlNs { .. }))
+        }
+    }
+}
+
 /// One member extent, regardless of observer count or template expansion
 /// multiplicity. The closing brace is an insertion anchor only for a simple,
 /// file-written root opening.
@@ -264,10 +286,11 @@ impl Physical {
     /// WP-819 and WP-857, for the trial `SLIP_TRIAL_REACH_HOLDS` alone. The
     /// functions that move although a row needs them to stay, each with what
     /// stays and finds them: the bringers, or the holder of an ordinary route.
-    /// A row is a function's potential reach or a use in the run. In one file
-    /// a use replaces the potential reach with the same route
-    /// (`LookupHoldsFact::from_rows`), so both are read. A call by name that
-    /// ordinary lookup finds has no row: the plan respells it. What is added
+    /// A row is a function's potential reach or a use in the run, and the
+    /// trial reads those that `trial_reads` names, no call by name that ordinary
+    /// lookup finds too. In
+    /// one file a use replaces the potential reach with the same route
+    /// (`LookupHoldsFact::from_rows`), so the uses are read too. What is added
     /// stays for the rows after it, up to a fixed point. A bringer or a holder
     /// is never added, and a unit that is tied to a function is the fold's to
     /// add: ask again after it did.
@@ -276,7 +299,8 @@ impl Physical {
         stays: &dyn Fn(&Digest) -> bool,
     ) -> BTreeMap<Digest, BTreeSet<UnitRef>> {
         let uses = self.lookups.values().flat_map(BTreeMap::values).flatten();
-        let rows: Vec<_> = self.reaches.iter().map(|(_, row)| row).chain(uses).collect();
+        let rows = self.reaches.iter().map(|(_, row)| row).chain(uses);
+        let rows: Vec<_> = rows.filter(|row| trial_reads(row)).collect();
         let mut group = BTreeMap::<Digest, BTreeSet<UnitRef>>::new();
         loop {
             let mut next = group.clone();
@@ -647,8 +671,10 @@ fn wp819_a_function_joins_the_group_when_every_bringer_of_a_row_stays() {
 
 /// WP-857 (`docs/wp/WP-857.md`, the rule). In one file a use replaces the
 /// potential reach with the same route (`spec/migrate.md` §2.2, kind 7), so the
-/// uses are read too, whatever their class. A function joins only if a use has
-/// no other route that lives, and only the first that would cure it.
+/// uses that only a class finds are read too, whatever their class. A function
+/// joins only if a use has no other route that lives, and only the first that
+/// would cure it. With an ordinary route a use holds only as an operator, and
+/// no other use of the same routes and holder hides that one.
 #[test]
 fn wp857_a_use_holds_its_function_like_the_potential_reach_that_it_replaces() {
     use super::{Derived, FoldOptions, Ownership, Wraps, macro_openings::Decisions};
@@ -710,6 +736,23 @@ fn wp857_a_use_holds_its_function_like_the_potential_reach_that_it_replaces() {
     // A function that stays holds neither its bringer nor the holder.
     assert!(group(plain(), &[function]).is_empty());
     assert!(group(two(), &[function]).is_empty());
+    // The ordinary routes of a use, by its class.
+    for used in (1..=6).map(|code| HoldClass::from_code(code).unwrap()) {
+        let operator = matches!(used, HoldClass::HOp | HoldClass::HImp);
+        for routes in [
+            vec![ordinary(function)],
+            vec![through(function)],
+            vec![adl(function, &[class]), ordinary(function)],
+        ] {
+            let stays = [class, holder, directive];
+            let by = if routes.len() == 2 { class } else { holder };
+            let of = |class| row(class, Some(holder), routes.clone());
+            let expected = if operator { held(function, &[by]) } else { BTreeMap::new() };
+            assert_eq!(group(vec![of(used)], &stays), expected, "{used:?} {routes:?}");
+            let beside = group(vec![of(used), of(HoldClass::HOp)], &stays);
+            assert_eq!(beside, held(function, &[by]), "{used:?} {routes:?}");
+        }
+    }
 }
 
 #[test]
