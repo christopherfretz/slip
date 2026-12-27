@@ -793,7 +793,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let refused = loop {
                 let last = next.as_ref().map_or(&fold_out, |(_, folded)| folded);
                 let table = last.physical.as_ref().expect("ladder fold");
-                let held = table.reach_group(&|key| last.stay_set.contains(key));
+                let held = table
+                    .reach_group(&|key| last.stay_set.contains(key) || reached.contains_key(key));
                 if held.is_empty() {
                     break None;
                 }
