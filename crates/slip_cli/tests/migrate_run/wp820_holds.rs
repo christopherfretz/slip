@@ -3,7 +3,7 @@
 use super::wp463_ladders::rows;
 use super::wp571_split::{OPEN, Run, USER as SPLIT_USER, migrate_limited};
 use super::wp636_rejected_readers::{ALONE, chain};
-use super::wp636_stays::{control, same_value};
+use super::wp636_stays::{control, kept_by_the_ledger, same_value};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control", "--closed-world"];
@@ -147,6 +147,33 @@ fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
         assert_eq!(run.side("movers").len(), 2, "{standard}");
         let new = ["+namespace acme { int solo() ", " struct Alone { int v; }; }"];
         assert!(new.iter().all(|text| run.patch.contains(text)), "{}", run.patch);
+    }
+}
+
+/// The census names the first hold that keeps each entity. No entity is counted
+/// twice.
+#[test]
+fn wp820_the_census_says_which_hold_keeps_an_entity() {
+    for standard in STANDARDS {
+        let run = nameless("census", standard, &[]);
+        kept_by_the_ledger(&run.summary, &[]);
+        let census = get_field(&run.summary, "stayer_census").unwrap();
+        let mut causes: Vec<_> = rows(census, "rows")
+            .iter()
+            .map(|row| (text(row, "name"), text(row, "cause")))
+            .collect();
+        causes.sort_unstable();
+        let want = [
+            ("legacy::Extra", "hold:inputs"),
+            ("legacy::h()", "hold:inputs"),
+            ("legacy::mine()", "hold:file"),
+            ("legacy::spare()", "hold:inputs"),
+        ];
+        assert_eq!(causes, want, "{standard}");
+        let classes = get_field(census, "pinned_by_class").unwrap();
+        let count = |class| get_u64(classes, class);
+        assert_eq!([count("hold:file"), count("hold:inputs")], [Some(1), Some(3)]);
+        assert_eq!(run.side("movers").len(), 2, "{standard}");
     }
 }
 

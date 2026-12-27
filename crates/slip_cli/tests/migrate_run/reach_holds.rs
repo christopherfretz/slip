@@ -82,7 +82,7 @@ impl Ran {
     /// How many units the census counts as kept for `reach`.
     fn pinned_by_reach(&self) -> Option<u64> {
         let census = get_field(&self.summary, "stayer_census").unwrap();
-        get_u64(get_field(census, "pinned_by_class").unwrap(), "reach")
+        get_u64(get_field(census, "pinned_by_class").unwrap(), "hold:reach")
     }
 
     fn patch(&self) -> String {
@@ -597,7 +597,7 @@ fn wp819_the_census_has_the_cause_of_a_hold_before_the_first_plan() {
     for standard in STANDARDS {
         let ran = run("plan-cause", &files, STAY_HASH, true, standard);
         assert_eq!(ran.reached(), [format!("1: {MINUS} < llvm::Num")]);
-        assert_eq!(ran.cause(MINUS), Some("reach"));
+        assert_eq!(ran.cause(MINUS), Some("hold:reach"));
         assert_eq!(ran.pinned_by_reach(), Some(1));
     }
 }
@@ -621,7 +621,7 @@ int main() { llvm::Num n; return twice(n) == 8 && llvm::other(1) == 2 ? 0 : 1; }
     for standard in STANDARDS {
         let ran = run("stay-cause", &[("h.h", h), ("m.cpp", main)], "", true, standard);
         assert_eq!(ran.reached(), [format!("2: {twice} < llvm::Num")], "{}", ran.out);
-        assert_eq!(ran.cause(twice), Some("reach"));
+        assert_eq!(ran.cause(twice), Some("hold:reach"));
         assert_eq!(ran.pinned_by_reach(), Some(1));
     }
 }

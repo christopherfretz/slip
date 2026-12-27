@@ -548,13 +548,17 @@ fn what_is_tied_to_a_mover_that_stays_is_counted_apart() {
             let mask = row("legacy::Mask");
             let cause =
                 "unwritten_opening:stay_not_honoured:placement:conditional_arm_changes_scope";
+            // WP-820 §4: the judged control says which hold keeps each of them.
+            let held = format!("hold:{cause}");
+            let (cause, tie) =
+                if mode == ENGINE { (&*held, Some("hold:tie:other")) } else { (cause, None) };
             assert_eq!(get_str(mask, "cause"), Some(cause), "{standard} {mode:?}");
             assert!(mask.get("follows").is_none(), "{standard} {mode:?}");
             for (name, of) in
                 [("legacy::Second", "legacy::Mask"), ("legacy::Third", "legacy::Second")]
             {
                 assert_eq!(get_str(row(name), "follows"), get_str(row(of), "key"), "{name}");
-                assert!(row(name).get("cause").is_none(), "{name}");
+                assert_eq!(get_str(row(name), "cause"), tie, "{name}");
             }
             assert_eq!(get_u64(census, "followers"), Some(2), "{standard} {mode:?}");
             let by_cause = census.get("pinned_by_class").unwrap();

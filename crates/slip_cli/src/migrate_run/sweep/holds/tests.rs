@@ -195,8 +195,7 @@ fn wp820_the_same_step_for_the_same_origin_is_an_internal_error() {
 #[test]
 fn wp820_what_stays_is_the_base_set_and_the_keys_of_the_holds() {
     let [base, tied, asked] = [6, 7, 8].map(|n| Digest([n; 32]));
-    let mut run = RunLedger::default();
-    run.base = Some(BTreeSet::from([base]));
+    let mut run = RunLedger { base: Some(BTreeSet::from([base])), ..RunLedger::default() };
     let on = |keys: &[Digest], lo| {
         let keys = keys.iter().map(|key| (key, "file".to_owned()));
         let follows = Follows::from([(tied, (String::new(), Some(UNIT)))]);

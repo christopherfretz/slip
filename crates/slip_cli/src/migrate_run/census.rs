@@ -375,7 +375,9 @@ fn list(
             unexplained += u64::from(rule == "-:unexplained");
             let finding =
                 if rule == "-:rung_zero" { finding_id(rounds, &key) } else { Value::Null };
-            let pinned = (rule == "S6:pin").then(|| pinned_by.get(&key)).flatten();
+            // What is tied to a pin has the rule of that tie.
+            let kept = rule == "S6:pin" || follows.contains_key(&key);
+            let pinned = kept.then(|| pinned_by.get(&key)).flatten();
             let mut row = row(key, name, rule, finding);
             if let Value::Object(fields) = &mut row {
                 if let Some(causes) = pinned {
