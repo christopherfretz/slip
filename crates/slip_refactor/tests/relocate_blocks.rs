@@ -387,7 +387,7 @@ fn an_edit_names_a_specialization_only_if_its_template_is_in_the_root() {
             false,
         ),
     ] {
-        let line = format!("template <> struct legacy::q::H<char> {{ int v = 7; }};\n");
+        let line = "template <> struct legacy::q::H<char> { int v = 7; };\n";
         let pre = format!("{before}\n{line}");
         let post = pre.replace("legacy", "acme");
         let files = [("a.cpp", pre.as_str())];
