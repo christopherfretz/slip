@@ -439,6 +439,17 @@ fn wp827_a_line_that_only_finds_its_friend_declares_no_class() {
     }
 }
 
+/// WP-827: not only the first line that names a class template declares it. No declaration
+/// at namespace scope comes before the second line either.
+#[test]
+fn wp827_each_line_that_names_a_class_template_declares_it() {
+    let text = "namespace legacy { class A { template <class T> friend class W; };\n\
+                class B { template <class T> friend class W; }; }\n";
+    let [off, mut on] = soft_tags(&[("a.cpp", text)], &[]);
+    on.sort_unstable();
+    assert_eq!([off, on], [vec![], vec!["W-A".to_owned(), "W-B".to_owned()]]);
+}
+
 /// WP-827: a line in a file that is not owned declares no class for the run. No edit
 /// writes that file, so nothing there moves.
 #[test]

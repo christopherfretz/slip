@@ -522,3 +522,47 @@ fn wp827_limit_a_friend_function_of_a_read_only_file_ends_the_run() {
         same_value("c++20", &root, &summary, p.value);
     }
 }
+
+/// Runs a program in which the read-only `dep/d.h` defines `legacy::f` and the owned class
+/// `A` names it in a friend line. With the switch off and on the run ends with status 0 and
+/// no fold error. It has nothing to move, so it publishes no image.
+fn read_only_function_does_not_end(name: &str, dep: &str, a: &str) {
+    let p = Program {
+        name,
+        main: "#include \"a.h\"\nint main() { legacy::A a; return a.get() + 6; }\n",
+        files: &[("dep/d.h", dep), ("a.h", a)],
+        policy: "",
+        value: 7,
+    };
+    for switch in [None, Some("1")] {
+        let (root, said, summary) = run(&p, switch);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{switch:?}: {said}");
+        same_value("c++20", &root, &summary, p.value);
+    }
+}
+
+/// `spec/landed/migrate/WP-827.md`, "Limits": the run ends early only where the owned files
+/// declare the function in friend lines alone. Here an owned file also declares it at
+/// namespace scope.
+#[test]
+fn wp827_a_read_only_function_declared_again_does_not_end_the_run() {
+    read_only_function_does_not_end(
+        "declared-again",
+        "#pragma once\nnamespace legacy { class A; inline int f(const A &) { return 0; } }\n",
+        "#pragma once\n#include \"dep/d.h\"\nnamespace legacy { int f(const A &);\n\
+         class A { friend int f(const A &); int n = 1; public: int get() const { return n; } }; }\n",
+    );
+}
+
+/// The same bullet: the friend line comes before the read-only definition, so it does not
+/// find the function declared before.
+#[test]
+fn wp827_a_friend_line_before_the_read_only_definition_does_not_end_the_run() {
+    read_only_function_does_not_end(
+        "friend-first",
+        "#pragma once\nnamespace legacy { inline int f(const A &) { return 0; } }\n",
+        "#pragma once\nnamespace legacy {\n\
+         class A { friend int f(const A &); int n = 1; public: int get() const { return n; } }; }\n\
+         #include \"dep/d.h\"\n",
+    );
+}
