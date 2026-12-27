@@ -181,6 +181,9 @@ pub(crate) struct LocalState {
     /// Where the declarations with a `using-decl` row stand
     /// (`operands::unnamed_using_enum`).
     pub(crate) named_using_enums: Option<HashSet<slip_kiln::kiln::source::Loc>>,
+    /// Per member function, the classes its noexcept-specifier first declares
+    /// ([`crate::placed::by_signature`]); of [`number_all`].
+    signature_types: crate::walk::FastMap<DeclId, Vec<DeclId>>,
     /// Tests only: each local type the walk declared in place, with its
     /// owner, in the order written.
     #[cfg(test)]
@@ -571,6 +574,10 @@ pub(crate) fn numbering<'a>(w: &'a mut Walk<'_>, owner: DeclId) -> &'a Numbering
 /// translation unit without such references or local types numbers nothing.
 pub(crate) fn number_all(w: &mut Walk<'_>) {
     let ast = w.ast;
+    for (f, t) in crate::placed::by_signature(ast) {
+        let f = w.entity(f);
+        w.local.signature_types.entry(f).or_default().push(t);
+    }
     for d in ast.decls.ids() {
         if crate::units::in_failed_substitution(ast, d) {
             continue;
@@ -807,6 +814,12 @@ pub(crate) fn write_placed(w: &mut Walk<'_>, s: &mut Stream, ds: &[DeclId]) {
         }
         write_decl(w, s, d);
     }
+}
+
+/// The classes that the noexcept-specifier of function `f` first declares.
+pub(crate) fn placed_in_signature(w: &mut Walk<'_>, f: DeclId) -> Vec<DeclId> {
+    let f = w.entity(f);
+    w.local.signature_types.get(&f).cloned().unwrap_or_default()
 }
 
 /// The number of local type `t` if its owner is numbered already (for

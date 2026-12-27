@@ -8,7 +8,9 @@
 //! (`Ast::stmt_declared_classes`), or with the class body it stands in
 //! (`Ast::lexical_members`). A class first declared in the body of a local
 //! class is a class of the block, not a member, so it is declared by the
-//! statement that holds the body.
+//! statement that holds the body. One in the noexcept-specifier of a member
+//! function is that function's (its semantic context), so the function's own
+//! payload declares it ([`of_signature`]).
 //!
 //! An empty list says nothing about a class that is in none: the front end
 //! lists no class an instantiation makes. Nothing here is read as "this
@@ -51,14 +53,42 @@ pub(crate) fn in_declaration(ast: &Ast, st: StmtId, own: &[DeclId]) -> Vec<DeclI
     all
 }
 
+/// The member function whose noexcept-specifier first declares the placed
+/// class `tag`: the class body lists the two side by side, and the function is
+/// the class's context.
+fn of_signature(ast: &Ast, tag: DeclId) -> Option<DeclId> {
+    let f = ast.decls.get(tag).ctx()?;
+    let around = ast.lexical_owner(tag).ok()??;
+    let member = ast.decls.get(f).kind().is_function() && ast.lexical_owner(f) == Ok(Some(around));
+    member.then_some(f)
+}
+
+/// The classes that the noexcept-specifiers of member functions declare, by
+/// the function ([`of_signature`]), in the order declared.
+pub(crate) fn by_signature(ast: &Ast) -> Vec<(DeclId, DeclId)> {
+    #[cfg(test)]
+    if tests::OFF.with(std::cell::Cell::get) {
+        return Vec::new();
+    }
+    let placed = ast.decls.ids().filter(|&d| ast.is_lexically_placed_tag(d));
+    placed.filter_map(|d| Some((of_signature(ast, d)?, d))).collect()
+}
+
 /// `list` with, in front of each class whose body stands there, the classes
-/// that body places, and the bodies of the classes in it.
+/// of the block that body places, and the bodies of the classes in it.
+///
+/// Without a class that a friend declaration in a local class declared before
+/// (`struct L { friend struct Q; }; struct Q *p;`). That declaration is in no
+/// list, so an image whose friend names another class has no such place. A
+/// number on one side alone would hide the change from verify, which compares
+/// what two indeterminate units recorded.
 fn with_bodies(ast: &Ast, list: impl Iterator<Item = DeclId>) -> Vec<DeclId> {
     let class = |d: DeclId| ast.decls.get(d).kind() == DeclKind::CXXRecord;
+    let befriended = |d: DeclId| ast.is_lexically_placed_tag(d) && ast.first(d) != d;
     let mut out = Vec::new();
     // The classes whose bodies are still to read, the next one last.
     let mut bodies = Vec::new();
-    for d in list {
+    for d in list.filter(|&d| !befriended(d)) {
         if class(d) {
             bodies.push(d);
         }
@@ -67,7 +97,9 @@ fn with_bodies(ast: &Ast, list: impl Iterator<Item = DeclId>) -> Vec<DeclId> {
             let at = bodies.len();
             for m in members {
                 if ast.is_lexically_placed_tag(m) {
-                    out.push(m);
+                    if of_signature(ast, m).is_none() && !befriended(m) {
+                        out.push(m);
+                    }
                 } else if class(m) {
                     bodies.push(m);
                 }
@@ -98,8 +130,11 @@ pub(crate) mod tests {
     }
 
     /// The digests of `src` as they are written, and as they would be if no
-    /// placed class were read.
-    fn with_and_without(src: &str, std: &str) -> [slip_model::digests::Digests; 2] {
+    /// placed class were read; and the locating trees of its functions.
+    fn with_and_without(
+        src: &str,
+        std: &str,
+    ) -> [(slip_model::digests::Digests, Vec<slip_model::Digest>); 2] {
         let files = [("main.cpp", src)];
         let snippet =
             slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
@@ -129,8 +164,14 @@ pub(crate) mod tests {
                     owned_lists: false,
                 };
                 let digests = crate::digest(&input, &options).digests;
+                let mut trees = crate::tree::TreeContext::new(&input, p.unit().tokens(), &rules);
+                let functions = p.ast.decls.ids().filter(|&d| {
+                    p.ast.decls.function(d).is_some_and(|f| f.body.is_some())
+                        && !p.ast.decls.get(d).has(slip_kiln::kiln::ast::decl::DeclFlags::IMPLICIT)
+                });
+                let roots = functions.map(|d| trees.entity_tree(d).t_root).collect();
                 OFF.with(|c| c.set(false));
-                digests
+                (digests, roots)
             })
         })
         .expect("the snippet parses")
@@ -146,6 +187,10 @@ pub(crate) mod tests {
             "struct Q; int f() { struct Q *p = nullptr; return sizeof(struct Q *) + (p != nullptr); }",
             "int f() { struct A { int m; } a{1}, *b = &a; enum { E = 2 }; return b->m + E; }",
             "int f() { struct Q; Q *p = nullptr; { struct Q { int m; } q{1}; return q.m; } }",
+            "int f() { struct L { friend struct Q; int m; }; struct Q *p = nullptr; return !p; }",
+            "int f() { struct L { friend struct Q; int m; }; return sizeof(struct Q *); }",
+            "int f() { struct L { friend struct Q; struct Q *q; }; return sizeof(L); }",
+            "struct Q; int f() { struct L { void m() noexcept(sizeof(struct Q *) == 8) {} }; return noexcept(L().m()); }",
             "int f() { struct L { struct M { int m; } m; int g() { return m.m; } }; L l{}; return l.g(); }",
             "int f(int i) { auto l = [&](auto x) { return x + i; }; switch (i) { case 1: return l(1); } return 0; }",
             "namespace n { struct S { struct Q *p; }; struct Q { int m; }; int f(struct R *) { return 1; } }",
@@ -158,6 +203,7 @@ pub(crate) mod tests {
             "int f() { struct Q *p = nullptr; return p ? 1 : 0; }",
             "int f() { return sizeof(struct Q *); }",
             "int f() { struct L { struct Q *q; int m; }; L l{}; return l.m; }",
+            "int f() { struct L { void m() noexcept(sizeof(struct Q *) == 8) {} }; return noexcept(L().m()); }",
             "template <class T> int o(T) { return sizeof(struct Q *); }",
         ];
         for std in ["c++17", "c++20", "c++23"] {
@@ -167,9 +213,36 @@ pub(crate) mod tests {
             }
             for src in some {
                 let [with, without] = with_and_without(src, std);
-                assert_ne!(with, without, "{std}: {src}");
+                assert_ne!(with.0, without.0, "{std}: {src}");
+                assert_ne!(with.1, without.1, "{std}: {src}");
             }
         }
+    }
+
+    /// The row is absent where there is no class, and no count of zero.
+    #[test]
+    fn the_tree_has_no_row_for_no_class() {
+        let files = [("main.cpp", "int f() { return 1; }")];
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &files,
+            main: "main.cpp",
+            include: &[""],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse(&snippet, |p| {
+            let input = crate::Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &|_| Vec::new(),
+                inclusions: None,
+            };
+            let rules = slip_model::keys::RuleTable::empty();
+            let mut w = crate::walk::Walk::new(&input, &rules);
+            let mut s = crate::stream::Stream::new();
+            crate::local::write_placed(&mut w, &mut s, &[]);
+            assert!(s.as_bytes().is_empty());
+        })
+        .expect("the snippet parses");
     }
 
     /// A module image records no lists. Its declaration statement is read

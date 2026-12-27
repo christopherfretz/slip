@@ -6,24 +6,25 @@ use super::wp630_kiln_pin::{ENGINE, LADDERS};
 use super::wp630_known_base::both_gcc;
 use super::*;
 
-const CXX: [&str; 3] = ["c++17", "c++20", "c++23"];
-const MODES: [(&str, &[&str]); 3] = [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])];
+pub(super) const CXX: [&str; 3] = ["c++17", "c++20", "c++23"];
+pub(super) const MODES: [(&str, &[&str]); 3] =
+    [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])];
 
 /// What moves, in a file that names no such class. The program returns 4.
-const MOVES: &str = "namespace legacy { int f() { return 4; } int k() { return 0; } }\n\
+pub(super) const MOVES: &str = "namespace legacy { int f() { return 4; } int k() { return 0; } }\n\
                      int main() { return legacy::f() + legacy::k(); }\n";
 
 /// One run: its patch, the report of verify, its summary, and the values of the program and of
 /// its image. A row has Clang's value and those of each GCC.
-struct Run {
-    patch: String,
-    report: Value,
-    summary: Value,
-    values: Vec<Vec<i32>>,
+pub(super) struct Run {
+    pub(super) patch: String,
+    pub(super) report: Value,
+    pub(super) summary: Value,
+    pub(super) values: Vec<Vec<i32>>,
 }
 
 /// Migrates `files`. Those in `dep/` are read-only.
-fn migrated(tag: &str, standard: &str, options: &[&str], files: &[(&str, &str)]) -> Run {
+pub(super) fn migrated(tag: &str, standard: &str, options: &[&str], files: &[(&str, &str)]) -> Run {
     let values = std::cell::RefCell::new(Vec::new());
     let units: Vec<_> =
         files.iter().map(|f| f.0).filter(|p| Path::new(p).extension().unwrap() == "cpp").collect();
@@ -83,7 +84,7 @@ fn migrated(tag: &str, standard: &str, options: &[&str], files: &[(&str, &str)])
 }
 
 /// The run publishes, verify accepts the image, and each compiler gives `before` and `after`.
-fn publishes(tag: &str, run: &Run, [before, after]: [i32; 2]) {
+pub(super) fn publishes(tag: &str, run: &Run, [before, after]: [i32; 2]) {
     assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{tag}");
     assert!(run.patch.contains("+namespace acme"), "{tag}: {}", run.patch);
     wp343_verified(tag, &run.report, &run.patch);
@@ -160,7 +161,7 @@ fn wp652_limit_an_instantiated_template_of_a_header_stops_the_run() {
         format!("#include \"dep/dep.h\"\n{}", MOVES.replace("return 0;", "return other::o(1);"));
     for standard in CXX {
         for (mode, options, stop) in
-            [("engine", ENGINE, "rejected"), ("ladders", LADDERS, "reader_not_accepted")]
+            [("engine", ENGINE, "base_verified"), ("ladders", LADDERS, "reader_not_accepted")]
         {
             let tag = format!("instantiated-{mode}-{standard}");
             let run =
@@ -183,11 +184,13 @@ fn wp652_limit_an_instantiated_template_of_a_header_stops_the_run() {
     }
 }
 
-/// The kind, node and text of each row that the engine's last judgment refuses a reader for.
+/// The kind, node and text of each row for which the engine refuses a reader of its first image.
+/// It answers with stays (WP-636).
 pub(super) fn refused_rows(summary: &Value) -> Vec<[&str; 3]> {
     let ladders = get_field(rounds_of(summary).last().unwrap(), "site_ladders").unwrap();
     let control = get_field(ladders, "judged_control").unwrap();
-    let unpublished = get_field(control, "unpublished").unwrap();
+    let stays = get_field(control, "stays").and_then(Value::as_array).unwrap();
+    let unpublished = get_field(&stays[0], "unpublished").unwrap();
     let readers = get_field(unpublished, "readers").and_then(Value::as_array).unwrap();
     let mut rows: Vec<_> = readers
         .iter()
@@ -217,7 +220,7 @@ fn wp652_a_class_that_an_instantiation_does_not_show_is_refused_on_its_template(
     for standard in CXX {
         let tag = format!("bound-{standard}");
         let run = migrated(&tag, standard, ENGINE, &[("a.cpp", source), ("dep/dep.h", dependency)]);
-        assert_eq!(get_str(&run.summary, "stop_reason"), Some("rejected"), "{tag}");
+        assert_eq!(get_str(&run.summary, "stop_reason"), Some("base_verified"), "{tag}");
         assert_eq!(run.patch, "", "{tag}");
         assert_eq!(refused_rows(&run.summary), [["Changed", "DeclStmt", ""]], "{tag}");
     }

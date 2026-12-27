@@ -12,6 +12,7 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use slip_digest::tree::{ByteRange, EntityTree, TreeContext, holed_at_places};
 use slip_digest::{Cause, Detail, Input, Options, ReadOnly};
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::DeclKind;
@@ -508,6 +509,162 @@ fn the_front_end_rejects_three_instantiations_with_a_placed_class() {
                     .expect("parses");
             assert_eq!(errors, 1, "{std}: {text}\n{said}");
             assert!(said.contains(&format!("error: {diagnostic}")), "{std}: {text}\n{said}");
+        }
+    }
+}
+
+/// Functions whose noexcept-specifier declares the class, with the unit that
+/// has the function: of a local class's member the unit of the block.
+const SIGNATURES: &[(&str, &str, &str)] = &[
+    (
+        "member of a local class",
+        "int f() { struct L { void m() noexcept(sizeof(struct Q *) == 8) {} }; return noexcept(L().m()); }",
+        "f()",
+    ),
+    (
+        "constructor",
+        "int f() { struct L { L() noexcept(sizeof(struct Q *) == 8) {} }; return noexcept(L()); }",
+        "f()",
+    ),
+    (
+        "destructor",
+        "int f() { struct L { ~L() noexcept(sizeof(struct Q *) == 8) {} }; return noexcept(L()); }",
+        "f()",
+    ),
+    (
+        "conversion function",
+        "int f() { struct L { operator int() noexcept(sizeof(struct Q *) == 8) { return 1; } }; return L(); }",
+        "f()",
+    ),
+    (
+        "member of a class in a local class",
+        "int f() { struct L { struct M { void m() noexcept(sizeof(struct Q *) == 8) {} }; }; return noexcept(L::M().m()); }",
+        "f()",
+    ),
+    (
+        "beside a class of the block",
+        "int f() { struct L { void m(struct R *) noexcept(sizeof(struct Q *) == 8) {} }; return noexcept(L().m(nullptr)); }",
+        "f()",
+    ),
+    (
+        "behind a class of a default argument",
+        "int f() { struct L { int m(int n = [] { return 2; }()) noexcept(sizeof(struct Q *) == 8) { return n; } }; return L().m(); }",
+        "f()",
+    ),
+    (
+        "in front of a class of the body",
+        "int f() { struct L { int m() noexcept(sizeof(struct Q *) == 8) { struct R { int k; } r{1}; return r.k; } }; return L().m(); }",
+        "f()",
+    ),
+    (
+        "member of a class of the namespace",
+        "struct L { void m() noexcept(sizeof(struct Q *) == 8) {} }; int f() { return noexcept(L().m()); }",
+        "L::m()",
+    ),
+    (
+        "declared alone",
+        "struct L { void m() noexcept(sizeof(struct Q *) == 8); }; int f() { return noexcept(L().m()); }",
+        "L::m()",
+    ),
+    (
+        "friend",
+        "struct L { friend void m(L) noexcept(sizeof(struct Q *) == 8) {} }; int f() { return noexcept(m(L())); }",
+        "m(L)",
+    ),
+];
+
+/// A class that the noexcept-specifier of a member function first declares is
+/// that function's own: the front end lists it with the class body and gives
+/// it the function as its context. The function declares it. The function
+/// around a local class does not, and keeps its digest's meaning: before, it
+/// had a class in its list that its numbering lacked, and was indeterminate as
+/// a whole.
+#[test]
+fn a_class_of_a_noexcept_specifier_is_the_member_function_s() {
+    for &(what, text, unit) in SIGNATURES {
+        for std in CXX {
+            let own = units(&format!("{text}\nstruct Q;\n"), std);
+            let named = units(&format!("struct Q;\n{text}\n"), std);
+            assert_eq!(indeterminate(&own), [], "{what} {std}");
+            assert_eq!(indeterminate(&named), [], "{what} {std}");
+            let expected = [unit.to_owned(), format!("{unit}::<operands>")];
+            assert_eq!(differences(&own, &named), expected.into(), "{what} {std}");
+        }
+    }
+}
+
+/// The locating tree of function `name` in `text`.
+fn tree(text: &str, std: &str, name: &str) -> EntityTree {
+    common::on_walk_stack(|| {
+        let files = [("main.cpp", text)];
+        let snippet =
+            slip_kiln::snippet::Snippet { files: &files, main: "main.cpp", include: &[""], std };
+        let extra = slip_kiln::snippet::Extra::default();
+        slip_kiln::snippet::parse_with_tables(&snippet, &extra, |p| {
+            assert_eq!(p.errors, 0, "{std}: {text}\n{}", p.diagnostics);
+            let input = Input {
+                ast: p.ast,
+                sm: p.sm,
+                subject_path: &|_| Vec::new(),
+                inclusions: Some(p.inclusions()),
+            };
+            let named = |d: DeclId| {
+                p.ast.decls.function(d).is_some()
+                    && p.ast.decls.get(d).name().as_ident().map(|s| p.ast.symbols().as_str(s))
+                        == Some(name)
+            };
+            let function = p.ast.decls.ids().find(|&d| named(d)).expect("the function");
+            let rules = RuleTable::empty();
+            TreeContext::new(&input, p.unit().tokens(), &rules).entity_tree(function)
+        })
+        .expect("parses")
+    })
+}
+
+/// The digest of `name`'s tree with a hole at its one call `k()`.
+fn holed(text: &str, std: &str, name: &str) -> Digest {
+    let tree = tree(text, std, name);
+    assert_eq!(tree.cause, None, "{std}: {text}");
+    let at = u32::try_from(text.rfind("k()").unwrap()).unwrap() - tree.base_offset;
+    holed_at_places(&tree, &[ByteRange::new(at, 3)]).unwrap()
+}
+
+/// What verify compares outside the holes of an accepted edit is the tree. In
+/// none of these does another node show the class: the type holds only the
+/// bound, and the call `k()` is the hole.
+#[test]
+fn the_locating_tree_shows_a_placed_class_outside_the_hole() {
+    for (what, name, function) in [
+        ("declaration", "f", "int f() { int a[sizeof(struct E *)] = {}; return a[0] + k(); }"),
+        ("statement", "f", "int f() { return sizeof(int[sizeof(struct E *)]) + k(); }"),
+        (
+            "behind another local type",
+            "f",
+            "int f() { struct A { int m; } x{1}; int a[sizeof(struct E *)] = {}; return a[0] + x.m + k(); }",
+        ),
+        (
+            "statement behind another local type",
+            "f",
+            "int f() { struct A { int m; } x{1}; return sizeof(int[sizeof(struct E *)]) + x.m + k(); }",
+        ),
+        (
+            "noexcept-specifier",
+            "m",
+            "struct L { int m() noexcept(sizeof(struct E *) == 8) { return k(); } };",
+        ),
+        (
+            "noexcept-specifier behind another local type",
+            "m",
+            "struct L { int m(int n = [] { return 2; }()) noexcept(sizeof(struct E *) == 8) { return n + k(); } };",
+        ),
+    ] {
+        for std in CXX {
+            let own = format!("int k();\n{function}\nstruct E;\n");
+            let named = format!("int k();\nstruct E;\n{function}\n");
+            assert_ne!(holed(&own, std, name), holed(&named, std, name), "{what} {std}");
+            // The class itself, and not only that there is one.
+            let other = own.replace("struct E", "union E");
+            assert_ne!(holed(&own, std, name), holed(&other, std, name), "{what} {std}");
         }
     }
 }

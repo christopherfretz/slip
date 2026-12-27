@@ -26,13 +26,8 @@ const FORMS: [(&str, &str); 10] = [
 /// `E` is a class of the block, and `pick` of it is the template, 5. The destination has an
 /// `E` too, so where `f` moves, `struct E` names that one, and `pick` is the other overload, 3.
 /// The ordinary mode published that image until the function had a digest (WP-652). Now verify
-/// refuses it, `f` stays, and the ordinary mode and the site ladders publish an image that
-/// returns 5.
-///
-/// A LOST MOVE in the engine, not a wanted result: it publishes nothing for these. Its one
-/// image moves `f`, where `struct E` names the destination's class and the program returns 3.
-/// Verify refuses it rightly, and the engine has no second proposal, since no spelling of the
-/// call cures it and it does not let a rejected function stay. The site ladders lose `handler`.
+/// refuses it, `f` stays, and each mode publishes an image that returns 5. The site ladders
+/// publish nothing for `handler`.
 ///
 /// Where the destination has no `E`, all three modes publish, 5.
 #[test]
@@ -63,8 +58,7 @@ fn wp734_a_class_of_a_block_does_not_become_the_destinations() {
         for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS), ("engine", ENGINE)] {
             let stop = match (form, mode) {
                 ("handler", "ladders") => "base_verified",
-                ("free", _) | (_, "ordinary" | "ladders") => "refusal_free",
-                _ => "rejected",
+                _ => "refusal_free",
             };
             for standard in ["c++17", "c++20", "c++23"] {
                 // The site ladders end alike at the three; one run is enough.
@@ -84,7 +78,7 @@ fn wp734_a_class_of_a_block_does_not_become_the_destinations() {
                 } else {
                     assert_eq!(patch, "", "{tag}");
                 }
-                if stop == "rejected" {
+                if mode == "engine" && form != "free" {
                     assert_eq!(refused_rows(&summary), [["Changed", node, ""]], "{tag}");
                 }
             }

@@ -1632,6 +1632,8 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 let param_ids: Vec<DeclId> = ast.lists.iter::<DeclId>(params).collect();
                 self.alias_function_params(e, &param_ids);
                 children.push(self.push_param_list_task(d, &param_ids));
+                let placed = crate::local::placed_in_signature(self.w, d);
+                crate::local::write_placed(self.w, s, &placed);
                 if definition_class {
                     s.opt(false);
                 } else {
