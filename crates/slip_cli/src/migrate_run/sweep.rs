@@ -1409,18 +1409,17 @@ impl Projection {
                     .map(|t| t.observer)
                     .collect();
                 let live = movers.difference(applied).copied().collect();
-                if let Some(failure) =
-                    offers.recheck_definitions(basis, context.rule, &live, &affected)?
+                let rechecked =
+                    offers.recheck_definitions(basis, context.rule, &live, &affected)?;
+                let round = gate.as_ref().map(|v| v.verify_round);
+                if let Some(failure) = rechecked.failure()
+                    && self.repair_recheck(failure, context.table, &live, round)
                 {
-                    let round = gate.as_ref().map(|v| v.verify_round);
-                    if self.repair_recheck(failure, context.table, &live, round) {
-                        // Keep the previous successful baseline. The next
-                        // attempt rechecks all readers of the cumulative delta.
-                        continue;
-                    }
-                    stop = "pass_abandoned";
-                    break;
+                    // Keep the previous successful baseline. The next
+                    // attempt rechecks all readers of the cumulative delta.
+                    continue;
                 }
+                offers.adopt(rechecked);
                 previous_stays.clone_from(applied);
             }
             let built = self.build(basis, offers, (id, &set, unchanged), applied, &declare)?;

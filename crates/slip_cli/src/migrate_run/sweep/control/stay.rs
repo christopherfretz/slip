@@ -2,10 +2,10 @@
 //! needs a new plan, since the names in the unit and those of its users are
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
-use super::holds::StayHold;
+use super::holds::{Place, RowId, StayHold};
 use super::{
-    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, Value, compare, json_obj, json_u64,
-    protocol,
+    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, RecheckFailure, Value, compare,
+    json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
@@ -19,6 +19,23 @@ struct Whole {
     reason: &'static str,
     why: String,
     held: usize,
+}
+
+impl Measured {
+    /// The rows of those of `readers` that are `rejected`, and one for each
+    /// that has no key at a place that nothing decided.
+    fn row_ids(&self, rejected: &protocol::Readers, readers: &protocol::Readers) -> Vec<RowId> {
+        let rejected = readers.intersection(rejected).copied().collect();
+        let unread = self.unread.iter().filter(|(id, _)| readers.contains(&id.0));
+        let unread = unread.map(|(&reader, why)| {
+            let place = match why {
+                RecheckFailure::Unit(key) => Some(Place::Key(*key)),
+                RecheckFailure::Unavailable => None,
+            };
+            RowId { place, ..RowId::bare(reader, "definition_recheck") }
+        });
+        self.rows.ids(&rejected).chain(unread).collect()
+    }
 }
 
 impl Projection {
@@ -47,11 +64,14 @@ impl Projection {
         let (m, rejected) = (&control.judgment.evidence, &control.rejected());
         // A trial that was refused leaves no pin for the next plan.
         m.frame.restore(self);
+        // A reader without a key at a place that nothing decided is no better
+        // than a rejected one: the image cannot be published with either.
+        let open = rejected.iter().copied().chain(m.unread.keys().map(|id| id.0)).collect();
         // The units that are named come first, then those around the names,
         // then whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
-            (units, files) = self.whole_files(m, rejected, movers, basis.tracks, true);
+            (units, files) = self.whole_files(m, &open, movers, basis.tracks, true);
         }
         let mut answered: BTreeSet<_> = files.iter().map(|file| file.reader).collect();
         if units.is_empty() {
@@ -72,8 +92,20 @@ impl Projection {
             units.extend(again.iter().flat_map(|(_, near)| *near).map(|&key| (key, "diagnostic")));
             self.trace.erred.extend(m.errors.keys());
         }
+        // No error and no finding names a unit. A place that no reader could
+        // answer for is as it was written, and what took the answer stays.
         if units.is_empty() {
-            (units, files) = self.whole_files(m, rejected, movers, basis.tracks, false);
+            let live = m.unread.iter().filter_map(|(&reader, why)| match why {
+                RecheckFailure::Unit(key) => Some((reader, *key)),
+                RecheckFailure::Unavailable => None,
+            });
+            let live: Vec<_> =
+                live.filter(|(_, key)| movers.contains(key) && !self.pins.contains(key)).collect();
+            answered = live.iter().map(|&(reader, _)| reader).collect();
+            units.extend(live.iter().map(|&(_, key)| (key, "definition_recheck")));
+        }
+        if units.is_empty() {
+            (units, files) = self.whole_files(m, &open, movers, basis.tracks, false);
             answered = files.iter().map(|file| file.reader).collect();
         }
         if units.is_empty() {
@@ -117,14 +149,14 @@ impl Projection {
             ("unpublished", why),
         ]));
         let answered: protocol::Readers = answered.iter().map(|reader| reader.0).collect();
-        let mut answered: protocol::Readers = answered.intersection(rejected).copied().collect();
+        let mut answered: protocol::Readers = answered.intersection(&open).copied().collect();
         if answered.is_empty() {
             // An issue of the whole image names the units, and no reader does.
-            answered.clone_from(rejected);
+            answered.clone_from(&open);
         }
         let keys = units.iter().map(|(key, &why)| (key, why.to_owned()));
         let hold = StayHold::new(basis.round + 1, keys, &follows, table);
-        self.trace.run.push(hold.rows(m.rows.ids(&answered)), basis.tracks);
+        self.trace.run.push(hold.rows(m.row_ids(rejected, &answered)), basis.tracks);
         self.pin_related(&units, round);
         Some(round)
     }
@@ -139,9 +171,10 @@ impl Projection {
     ) {
         let Some(control) = &result.control else { return };
         let (m, rejected) = (&control.judgment.evidence, control.rejected());
+        let open = rejected.iter().copied().chain(m.unread.keys().map(|id| id.0)).collect();
         if m.verdict.missing.is_empty() {
             let published = result.stop == protocol::Stop::Published;
-            self.trace.run.read(plan, m.rows.ids(&rejected), movers, published);
+            self.trace.run.read(plan, m.row_ids(&rejected, &open), movers, published);
         }
     }
 
@@ -174,19 +207,24 @@ impl Projection {
             all.collect::<BTreeSet<_>>()
         };
         let rejected = || tracks.iter().filter(|t| rejected.contains(&t.observer.0));
+        let cause = |id| {
+            let why = m.rows.cause(id);
+            let unread = why.is_empty() && m.unread.contains_key(&id);
+            if unread { "definition_recheck".into() } else { why }
+        };
         let first = rejected().map(|track| {
             let id = track.observer;
             let own: BTreeSet<_> = self.survey.moving(&track.main_path, movers).collect();
             match m.unverifiable.get(&id).filter(|u| !u.differs || own.is_empty()) {
                 Some(u) => (id, "unverifiable", u.why.clone(), read(track)),
-                None => (id, "file", m.rows.cause(id), own),
+                None => (id, "file", cause(id), own),
             }
         });
         let mut held: Vec<_> = if last { Vec::new() } else { first.collect() };
         if held.iter().all(|(.., units)| units.is_empty()) {
             let all = rejected().map(|track| {
                 let id = track.observer;
-                (id, "inputs", m.rows.cause(id), read(track))
+                (id, "inputs", cause(id), read(track))
             });
             held = all.collect();
         }

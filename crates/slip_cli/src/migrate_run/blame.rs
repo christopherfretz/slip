@@ -156,6 +156,13 @@ impl Survey {
         survey
     }
 
+    #[cfg(test)]
+    pub(super) fn with_member(path: &[u8], key: Digest) -> Self {
+        let member = MemberUnit { lo: 0, hi: 1, key };
+        let members = BTreeMap::from([(path.to_vec(), BTreeSet::from([member]))]);
+        Self { members, ..Self::default() }
+    }
+
     pub fn unit(&self, key: Digest) -> Option<Digest> {
         let Some(units) = self.units.get(&key) else { return Some(key) };
         (units.len() == 1).then(|| *units.first().unwrap())

@@ -24,6 +24,9 @@ pub(super) struct Measured {
     pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
     /// The readers that no edit can cure.
     pub unverifiable: BTreeMap<Digest, Unverifiable>,
+    /// The readers without a key at a place that nothing decided, and why each
+    /// has none (WP-793).
+    pub unread: BTreeMap<Digest, RecheckFailure>,
     /// The rows of each rejected reader that name a site.
     pub requests: Requests,
     pub rows: Rows,
@@ -341,6 +344,7 @@ impl Engine<'_, '_> {
             around: judged.blame.around,
             errors: judged.blame.errors,
             unverifiable,
+            unread: judge_sites::unread(&image.unkeyed, &image.choices, &checked.sites),
             requests,
             rows,
             refutations: judged.blame.refutations,

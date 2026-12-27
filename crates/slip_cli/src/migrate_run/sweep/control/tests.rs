@@ -445,6 +445,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
         unverifiable: BTreeMap::new(),
+        unread: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
         rows: compare::Rows::default(),
         verdict: publication::Verdict::default(),
@@ -527,6 +528,65 @@ fn wp636_only_a_search_without_a_step_left_makes_a_unit_stay() {
     }
 }
 
+/// WP-793. No reader was rejected, but one could not answer for a place. The
+/// unit that took its answer stays. If none is named, or the one that is does not
+/// move, then the movers of that reader's own file stay. With one judgment left
+/// all that it reads stays at once.
+#[test]
+fn wp793_a_reader_without_an_answer_makes_something_stay() {
+    let named = |key| RecheckFailure::Unit(key);
+    let own = Digest([7; 32]);
+    for (why, judges, movers, stays) in [
+        (named(UNIT), 0, [UNIT, own], UNIT),
+        (named(UNIT), 0, [own, own], own),
+        (RecheckFailure::Unavailable, 0, [UNIT, own], own),
+        (named(UNIT), 1, [UNIT, own], own),
+    ] {
+        let mut p = projection();
+        p.survey = blame::Survey::with_member(b"/src/m.cpp", own);
+        let m = Measured { unread: BTreeMap::from([(READER, why)]), ..measured(&p, &[], &[]) };
+        let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+        let round = with_basis("wp793-unread", |basis| {
+            let refold =
+                |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let tracks = [track(READER, &["/src/m.cpp"])];
+            let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+            let (table, driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &BTreeSet::from(movers), &table, &basis, &driver, judges)
+        });
+        assert!(round.is_some(), "{why:?}");
+        assert_eq!(p.pins, BTreeSet::from([stays]), "{why:?}");
+        let Value::Array(rows) = p.stayed().next().unwrap().1 else { panic!("{why:?}") };
+        let files = rows[0].get("files").and_then(Value::as_array).unwrap();
+        let words: Vec<_> = files.iter().map(|f| f.get("why").unwrap().as_str().unwrap()).collect();
+        let expected: &[&str] = if stays == own { &["definition_recheck"] } else { &[] };
+        assert_eq!(words, expected, "{why:?}");
+    }
+}
+
+/// WP-793. The front end can name a unit that stays already. That holds nothing
+/// more, so the movers of the reader's own file stay.
+#[test]
+fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
+    let own = Digest([7; 32]);
+    let mut p = projection();
+    p.pins.insert(UNIT);
+    p.survey = blame::Survey::with_member(b"/src/m.cpp", own);
+    let unread = BTreeMap::from([(READER, RecheckFailure::Unit(UNIT))]);
+    let m = Measured { unread, ..measured(&p, &[], &[]) };
+    let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+    let round = with_basis("wp793-pinned", |basis| {
+        let refold =
+            |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let tracks = [track(READER, &["/src/m.cpp"])];
+        let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+        let (table, driver) = (Physical::default(), Driver::default());
+        p.stay(&result, &BTreeSet::from([UNIT, own]), &table, &basis, &driver, 0)
+    });
+    assert!(round.is_some());
+    assert_eq!(p.pins, BTreeSet::from([UNIT, own]));
+}
+
 /// The next plan starts at the image that was rejected. A trial after it that
 /// was refused leaves no pin and no spelling to that plan or to the report.
 #[test]
@@ -567,22 +627,27 @@ fn wp820_a_hold_has_the_rows_of_the_readers_that_it_answers() {
         let report: BTreeMap<_, _> = p.stayed().collect();
         let [hold] = report["holds"].as_array().unwrap() else { panic!("{report:?}") };
         let rows = hold.get("origin").unwrap().as_array().unwrap().iter();
-        rows.map(|row| row.get("offset").and_then(Value::as_u64).unwrap()).collect::<Vec<_>>()
+        rows.map(|row| row.get("offset").and_then(Value::as_u64)).collect::<Vec<_>>()
     };
     let around = |m: &mut Measured| {
         m.around.insert(UNIT, "finding");
         m.rows.near.insert(UNIT, BTreeSet::from([Digest([9; 32])]));
     };
-    assert_eq!(origin(around), [20]);
+    assert_eq!(origin(around), [Some(20)]);
     let named = |m: &mut Measured| {
         m.units.insert(UNIT, "finding");
         m.rows.named.insert(UNIT, BTreeSet::from([READER]));
     };
-    assert_eq!(origin(named), [10]);
+    assert_eq!(origin(named), [Some(10)]);
     let split = |m: &mut Measured| {
         m.units.insert(UNIT, "split");
     };
-    assert_eq!(origin(split), [10, 20]);
+    assert_eq!(origin(split), [Some(10), Some(20)]);
+    // A reader without a key is not rejected. Its row has the unit for a place.
+    let unread = |m: &mut Measured| {
+        m.unread.insert(Digest([8; 32]), RecheckFailure::Unit(UNIT));
+    };
+    assert_eq!(origin(unread), [None]);
 }
 
 /// If the fold refuses the plan in which the unit stays, the search's answer
