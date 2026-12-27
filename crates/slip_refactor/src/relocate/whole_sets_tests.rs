@@ -8,6 +8,7 @@ use slip_kiln::kiln::ast::written_refs::FOUND_INCOMPLETE_UNMAPPED;
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::snippet::{Extra, Snippet, mark_lookup_sets, parse_amended};
 use slip_model::migrate::{AdlUseEntry, MigrateRule};
+use slip_model::migrate_survey::FACT_KIND_ADL_USES;
 use slip_model::transform::Ownership;
 
 use super::{FileCache, FriendTies, NsCache, holds, keyless, survey_adl, survey_owned_refs};
@@ -143,5 +144,66 @@ fn a_marked_definition_set_is_refused() {
             "{ties}"
         );
         assert!(marked.owned_incomplete, "{std}: the file's references are incomplete");
+    }
+}
+
+/// A row of a read-only file that names nothing of either root is kept for the survey
+/// when its associated set is marked, because the set can reach the old root. The use is
+/// then recorded with no set.
+#[test]
+fn wp802_a_marked_set_in_a_read_only_file_is_surveyed() {
+    let header = |friends: &str| {
+        format!(
+            "namespace o {{ int touch(const int &, ...); }}
+namespace d {{ struct F {{ {friends} }}; int touch(F); }}
+inline int a() {{ return touch(d::F{{}}); }}"
+        )
+    };
+    let uses = |header: &str, std| {
+        let files = [("dep.h", header), ("m.cpp", "#include \"dep.h\"\n")];
+        let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std };
+        parse_amended(
+            &snippet,
+            &Extra::default(),
+            |_| {},
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let path = |f: FileId| {
+                    let file: &[u8] = if f == p.main_file { b"/src/m.cpp" } else { b"/dep/dep.h" };
+                    file.to_vec()
+                };
+                let input = slip_digest::Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &path,
+                    inclusions: None,
+                };
+                let rule = MigrateRule::parse("legacy", "acme").unwrap();
+                let owned = vec![b"/src".to_vec()];
+                let ownership = Ownership { owned, readonly: Vec::new(), rebuilt: Vec::new() };
+                let mut keys = Keys::new(&input);
+                let mut ns = NsCache::new(&rule);
+                let mut files = FileCache::new(&ownership, &path);
+                let mut rows = std::collections::BTreeMap::new();
+                super::collect_survey_rows(
+                    p.unit(),
+                    &rule,
+                    &[],
+                    &mut keys,
+                    &mut ns,
+                    &mut files,
+                    &mut rows,
+                )
+                .unwrap();
+                let rows = rows.remove(&b"/dep/dep.h"[..]).unwrap_or_default();
+                rows.iter().filter(|r| r.kind == FACT_KIND_ADL_USES).count()
+            },
+        )
+        .unwrap()
+    };
+    for std in STANDARDS {
+        assert_eq!(uses(&header(""), std), 0, "{std}: the whole set reaches nothing");
+        let marked = header("friend int o::touch(const int &, ...);");
+        assert_eq!(uses(&marked, std), 1, "{std}: the marked set");
     }
 }

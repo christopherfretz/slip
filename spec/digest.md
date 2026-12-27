@@ -1552,6 +1552,15 @@ Inside a unit, these make the unit indeterminate:
   no failure record, a failing child without a key, a deduction edge
   without its step; `substitution/attempt-entry`: an entry from another
   pattern);
+- a row of a failed or rejected attempt whose argument-dependent lookup has a
+  recorded set that Kiln marks as not whole (`substitution/lookup-incomplete`;
+  WP-802). The marks are `FOUND_INCOMPLETE_*` on the set's candidates, among
+  them `not-searched`: one compiler searches a namespace and the others do
+  not, as for a friend of a namespace that is not associated. What is
+  missing can differ between two equal records. The cause is in the class
+  `unaccounted` and not among the waivable ones (`verify.md` §4 step 5 R3),
+  so verification by outcome refuses it, with equal units too. The set of a
+  completed key's row is not read here;
 - a value in a root whose expression Kiln did not keep (`substitution/folded`);
 - an expression operand in a non-type parameter type of `D` that the match
   substitutes (`substitution/head-operand`).
