@@ -50,15 +50,17 @@ pub struct Physical {
 }
 
 /// Whether the trial of WP-819 holds a function by `row` (`docs/wp/WP-857.md`,
-/// the rule): the row has routes through classes alone, or is a use of an
-/// operator. A call by name that ordinary lookup finds too has a row in some
+/// the rule): the row has routes through classes alone, or its class is `h_op`
+/// or `h_imp`. A call by name that ordinary lookup finds too has a row in some
 /// places, among them a macro body, read-only text and a use of a
 /// using-declaration. If the row has the ordinary route it holds nothing: the
-/// plan respells the call, or the judge decides about the image.
+/// plan respells the call, or the judge decides about the image. Some rows
+/// leave that route out when a class finds the function too, and hold.
 fn trial_reads(row: &HoldRow) -> bool {
     match row.class {
-        // A use of an operator has one of these two classes whatever text it is
-        // in, and they are the least: no other use replaces it in its file.
+        // An operator that is not on dependent operands has `h_op` or `h_imp`
+        // whatever text it is in. They are the least classes: no other use
+        // replaces it in its file.
         // `h_imp` with an ordinary route is an operator that no token writes,
         // such as the `!=` of a range-`for`.
         HoldClass::HOp | HoldClass::HImp => true,
