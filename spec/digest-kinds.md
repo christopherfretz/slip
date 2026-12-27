@@ -7495,9 +7495,14 @@ uses was not seen:
 int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { enum { K = 1 } k; })))) d = {1}; return d.x; }
 ```
 
-`K = 1` changed to `K = 2` compared equal (the program returns 1 with both). Now
-no image with one of the three is accepted: the first two are `changed`, and with
-such an enumerator the function is indeterminate, as before WP-5596.
+`K = 1` changed to `K = 2` compared equal (the program returns 1 with both). With
+a use of `K` every such image was still refused. Where the use is a value
+(`return K;`), the function was indeterminate as before. Where it is in a type
+(`char a[K];`), the function was compared and `changed`, and its operands unit,
+`main()::<operands>`, was indeterminate.
+
+Now no image with one of the three is accepted: the first two are `changed`, and
+with such an enumerator the function is indeterminate, as before WP-5596.
 
 No such change that alters a program's value had been found. That was a search,
 not a proof. The changes tried, in C11, C17 and C23, with the values of clang 19

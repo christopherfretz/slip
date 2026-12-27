@@ -71,6 +71,18 @@ fn wp734_a_class_of_a_block_does_not_become_the_destinations() {
                 assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}");
                 // A mode that publishes nothing can leave an image, the program as it was.
                 assert!(values.iter().all(|value| *value == five), "{tag}: {values:?}");
+                // Refused where it moves, so it stays: another round, with it as a pin.
+                let ended = (get_u64(&summary, "rounds_run"), get_u64(&summary, "pins_added"));
+                let (rounds, pins) = match (form, mode) {
+                    ("free", _) => (1, 0),
+                    ("handler", "ladders") => (1, 3),
+                    (_, "ordinary") => (2, 1),
+                    (_, "ladders") => (1, 2),
+                    _ => (1, 1),
+                };
+                assert_eq!(ended, (Some(rounds), Some(pins)), "{tag}");
+                let stays = patch.contains("namespace legacy { int f() {");
+                assert_eq!(stays, form != "free" && stop == "refusal_free", "{tag}: {patch}");
                 if stop == "refusal_free" {
                     assert!(patch.contains("+namespace acme {"), "{tag}: {patch}");
                     wp343_verified(&tag, &report, &patch);

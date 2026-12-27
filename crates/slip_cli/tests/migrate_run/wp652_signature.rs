@@ -167,7 +167,9 @@ fn wp652_limit_a_class_that_a_friend_declares_first() {
                         assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"));
                         assert!(run.patch.contains("+} namespace legacy { int f()"), "{tag}");
                         assert_eq!(get_str(&run.report, "verdict"), Some("not_verified"), "{tag}");
-                        assert_eq!(run.values, [[5; 3], [5; 3]], "{tag}");
+                        // One value for each compiler that the host has.
+                        let row = vec![5; run.values[0].len()];
+                        assert_eq!(run.values, [row.clone(), row], "{tag}");
                     }
                 }
             }
