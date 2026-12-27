@@ -92,9 +92,10 @@ pub(super) fn publishes(tag: &str, run: &Run, [before, after]: [i32; 2]) {
     assert_eq!(run.values, [row(before), row(after)], "{tag}");
 }
 
-/// One harmless line in code that no move touches cost the engine and the site ladders the
-/// whole run: the function around it had no digest, so its reader was refused. Now all three
-/// modes publish. `Y` stands at each kind of place. The engine runs at C++17, C++20 and
+/// One harmless line in code that no move touches cost the site ladders the whole run: the
+/// function around it had no digest, so its reader was refused. The engine publishes without
+/// the digest too as long as no edit reaches the file; in a file that is edited it lost the
+/// run (the test after this one). Now all three modes publish. `Y` stands at each kind of place. The engine runs at C++17, C++20 and
 /// C++23, and so does the first form in all modes. The rest runs at C++23.
 #[test]
 fn wp652_a_class_that_a_block_declares_elsewhere_does_not_stop_the_run() {
@@ -123,8 +124,9 @@ fn wp652_a_class_that_a_block_declares_elsewhere_does_not_stop_the_run() {
     }
 }
 
-/// The same line in an inline function or an unused function template of a read-only header,
-/// and in a function that moves.
+/// The same line beside the movers in one file, in an inline function or an unused function
+/// template of a read-only header, and in a function that moves. Without the digest of this unit
+/// the engine and the site ladders publish nothing for these.
 #[test]
 fn wp652_a_class_that_a_block_declares_in_a_header_or_a_mover_moves() {
     let header =
@@ -132,7 +134,9 @@ fn wp652_a_class_that_a_block_declares_in_a_header_or_a_mover_moves() {
     let template = header.replace("inline int o()", "template <class T> int o(T)");
     let with_header = format!("#include \"dep/dep.h\"\n{MOVES}");
     let mover = MOVES.replace("return 4;", "struct Y *p = nullptr; return p ? 1 : 4;");
+    let beside = format!("{}{MOVES}", header.replace("inline ", ""));
     for (form, source, dependency) in [
+        ("beside", &beside, ""),
         ("header", &with_header, header),
         ("template", &with_header, &template),
         ("mover", &mover, ""),
@@ -226,26 +230,31 @@ fn wp652_a_class_that_an_instantiation_does_not_show_is_refused_on_its_template(
     }
 }
 
-/// LIMIT (WP-720): a function that a block of a moving function declares. The class in its
-/// parameter no longer stops the fold (`unit_unknown`), and the run then ends where the same
-/// program with `int g(int)` ends: such a function is counted as a mover, and no write covers
-/// it.
+/// A function that a block of a moving function declares, with a class of the block in its
+/// parameter. Without the digest of this unit the fold stops the run in all three modes
+/// (`unit_unknown`); with `int` for the class the run always published. Where the destination
+/// has a class `E`, the function stays.
 #[test]
-fn wp652_limit_a_block_function_of_a_mover_stops_at_the_count_of_movers() {
+fn wp652_a_class_in_a_function_that_a_block_of_a_mover_declares() {
     for parameter in ["struct Y *", "int"] {
         let source = MOVES.replace("return 4;", &format!("int g({parameter}); return 4;"));
         for standard in CXX {
             for (mode, options) in MODES {
-                let (code, err) = stopped(
-                    &format!("block-function-{}-{mode}-{standard}", parameter.len()),
-                    standard,
-                    options,
-                    &source,
-                );
-                assert_eq!(code, 3, "{err}");
-                assert!(err.contains("reported movers, "), "{parameter} {mode} {standard}: {err}");
+                let tag = format!("block-function-{}-{mode}-{standard}", parameter.len());
+                publishes(&tag, &migrated(&tag, standard, options, &[("a.cpp", &source)]), [4, 4]);
             }
         }
+    }
+    let dependency = "namespace acme { struct E { char c[3]; }; }\n";
+    let source = "#include \"dep/dep.h\"\nnamespace legacy {\n\
+                  template <class T> int pick(T *) { return 5; }\n\
+                  int pick(acme::E *) { return 3; }\n\
+                  int f() { int g(struct E *); struct E *p = nullptr; return pick(p); }\n}\n\
+                  int main() { return legacy::f(); }\n";
+    for (mode, options) in MODES {
+        let tag = format!("block-function-taken-{mode}");
+        let files = [("a.cpp", source), ("dep/dep.h", dependency)];
+        publishes(&tag, &migrated(&tag, "c++23", options, &files), [5, 5]);
     }
 }
 

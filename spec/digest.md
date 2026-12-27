@@ -2251,8 +2251,8 @@ is the owner of what its own body or initialiser declares.
   `local(n)`, `n` counting the local types of that owner in the order
   the walk of the owner's stream meets their **declarations** (the
   declaration statement of a class or enumeration, or the statement an
-  elaborated type specifier first declares it in,
-  `digest-kinds.md` §6 "Placed classes"; the lambda-expression of a closure). A reference never numbers a local
+  elaborated type specifier first declares it in, or the member function
+  whose noexcept-specifier does, `digest-kinds.md` §6 "Placed classes"; the lambda-expression of a closure). A reference never numbers a local
   type: a function's own return type can name one before the body is
   walked. The members of a local type have ordinary keys under it.
 - A local type is digested in place, at its declaration, in the stream
@@ -4128,7 +4128,8 @@ and other bytes. An older store has the unit marked instead, so nothing in it
 can be compared with an image of this scheme.
 
 WP-652 numbers and writes a class that an elaborated type specifier first
-declares in a block (`spec/digest-kinds.md` §6 "Placed classes") and moves
+declares in a block or in the noexcept-specifier of a member function
+(`spec/digest-kinds.md` §6 "Placed classes") and moves
 `scheme` to **18**. The function that holds such a class was indeterminate, or
 had the class numbered at a later declaration, or missed it (in C). A store that
 says so must not meet one that does not. No byte changes for a function without

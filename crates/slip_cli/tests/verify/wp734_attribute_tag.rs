@@ -44,19 +44,23 @@ pub(super) fn verdict(
 /// there (`spec/digest-kinds.md` §6 "Placed classes"): a changed member type is a change, as
 /// at every other place. From Kiln's WP-5596 to WP-652 it was `verified` here only.
 ///
-/// For the row `member-type` the refusal is stricter than the program needs. The type did
-/// change, but the value is the same, 5, and so is Clang's and GCC's assembly. No move of a
-/// namespace writes such an edit. In the row `member-type-used` the block uses the structure,
+/// For the rows `member-type`, `bit-field` and `enumerator` (nothing uses `K`) the refusal is
+/// stricter than the program needs: the type did change, but the value is the same, 5, and for
+/// `member-type` so is Clang's and GCC's assembly. With an enumerator `main` is indeterminate.
+/// No move of a namespace writes such an edit. In the row `member-type-used` the block uses the structure,
 /// and the same edit changes the value. That row was refused before WP-652 too.
 #[test]
 fn wp734_a_member_type_in_an_attribute_of_a_c_block_is_compared() {
     let main = [("changed", "main()")];
+    let undecided = [("indeterminate", "main()")];
     let returned = "return (int)_Alignof(d) + d.x;";
     let used = "struct M m; m.k = -1; return m.k > 0 ? 7 : d.x;";
     for (name, tag, before, after, end, ends, found) in [
         ("member-type", "", "int k;", "unsigned k;", returned, [5, 5], &main[..]),
         ("member-type-used", "M", "int k;", "unsigned k;", used, [1, 7], &main),
         ("size", "", "int k;", "char k[16];", returned, [5, 17], &main),
+        ("bit-field", "", "int k : 3;", "int k : 4;", returned, [5, 5], &main),
+        ("enumerator", "", "enum { K = 1 } k;", "enum { K = 2 } k;", returned, [5, 5], &undecided),
         ("comment", "", "int k;", "/* k */ int k;", returned, [5, 5], &[]),
     ] {
         for standard in ["c11", "c17", "c23"] {

@@ -217,7 +217,7 @@ gives each as a constant of `walk_row`.
 |---|---|---|
 | 1537 | `backref` | in place of a statement or expression node that the stream has written already in the same state: `tag 1537`, then `uv` the node's count (digest §4.3 "Back-references"); the node's rows and children are not written again |
 | 1538 | `enclosing` | at the end of the stream of a unit at namespace scope (§5.1 item 6): what the entity takes from its enclosing namespaces other than their names (rule below) |
-| 1539 | `placed` | in front of the tag of a statement that is no `DeclStmt` and declares classes inside itself: `tag 1539`, `count`, then each class as `decl` (§6 "Placed classes") |
+| 1539 | `placed` | in front of the tag of a statement that is no `DeclStmt` and declares classes inside itself: `tag 1539`, `count`, then each class as `decl` (§6 "Placed classes"); also behind the parameters of a function whose noexcept-specifier declares classes (§5.4 `FunctionData`) |
 
 The row `enclosing` is written for the unit (not a declaration walked
 in place, §2.4) of every entity that is not a namespace, not
@@ -2677,6 +2677,10 @@ Further rules:
 A function's stream also holds its language linkage (`ScopeData`,
 `aux-lang`).
 
+Between `params` and `body` stands the row `placed` (§1.7) with the classes that
+the noexcept-specifier of a member function declares first (§6 "Placed
+classes"), and nothing if there is none.
+
 ### `kiln_ast::decl::FnSpec`
 
 `kind=struct; pin=schema`
@@ -3492,7 +3496,19 @@ declares it: it takes the owner's next number there and is written there
   `struct L { struct Q *q; };` `Q` is a class of the block and no member of
   `L`: `L`'s own member lists do not have it.
 
-A statement with no such class is written as it was. An empty list is not read
+A class that the noexcept-specifier of a member function declares first
+(`struct L { void m() noexcept(sizeof(struct Q *) == 8); };`) is that
+function's, not one of the block around `L`. Kiln lists it with the class body
+and gives it the function as its context, by which the digest tells it from the
+others of that body. The function takes its number and writes it (§5.4
+`FunctionData`), also where `L` is a class of a namespace.
+
+Two classes of a block are not covered: one that `friend struct Q;` in a local
+class declares first, also where the block names it again, and in C a named tag
+first declared in the body of a block's structure. The function that uses it
+stays indeterminate.
+
+A statement or a function with no such class is written as it was. An empty list is not read
 as "declares none": Kiln lists no class that an instantiation makes, and none
 of a statement that a module image restored. A use of such a class has no
 number and is indeterminate (`undeclared_local`), and nothing else of the
@@ -3501,7 +3517,7 @@ where the digest reads a type (`int a[sizeof(struct Q *)];` holds only the
 bound) is determinate and does not show it. The unit of its pattern does.
 
 In the locating tree (digest §15.1) a placed class has no node. The node of its
-statement holds the row and the class.
+statement or function holds the row and the class.
 
 ### `kiln_ast::stmt::StmtKind`
 
@@ -6991,7 +7007,7 @@ compared: the fact is refused, not digested
 | `tu` | entity | out | - | the translation unit's declaration: `Parent::root` |
 | `modules` | bookkeeping | out | - | `ModuleTable` (§10.7) |
 | `odr_uses` | bookkeeping | out | - | opt-in `OdrUses` witnesses (§10.10) |
-| `lexical_lists` | location | out | - | `LexicalLists` (§10.11), not written itself: where a class is written that an elaborated type specifier first declares. Read by statement for a class of a block (§6 "Placed classes"); a namespace's class is read from `members` |
+| `lexical_lists` | location | out | - | `LexicalLists` (§10.11), not written itself: where a class is written that an elaborated type specifier first declares. Read by statement for a class of a block, and with the class's context for one of a member function's noexcept-specifier (§6 "Placed classes"); a namespace's class is read from `members` |
 | `contract_semantic` | flag | out | - | an option of the compilation: rule above |
 | `lang_c` | flag | out | - | an option of the compilation: rule above |
 | `freestanding` | flag | out | - | an option of the compilation: rule above |
@@ -7480,7 +7496,8 @@ int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { enum
 ```
 
 `K = 1` changed to `K = 2` compared equal (the program returns 1 with both). Now
-all three are seen.
+no image with one of the three is accepted: the first two are `changed`, and with
+such an enumerator the function is indeterminate, as before WP-5596.
 
 No such change that alters a program's value had been found. That was a search,
 not a proof. The changes tried, in C11, C17 and C23, with the values of clang 19

@@ -1,7 +1,7 @@
 //! WP-652 (`docs/wp/WP-652.md`): a class that the noexcept-specifier of a member function
 //! first declares is that function's own, not one of the block around a local class; and the
 //! limits of the places where a class can be declared.
-use super::wp652_placed_class::{CXX, MODES, MOVES, migrated, publishes};
+use super::wp652_placed_class::{CXX, MODES, MOVES, Run, migrated, publishes};
 use super::*;
 
 /// The member function whose noexcept-specifier declares the class `E`, by form. `pick` of it is
@@ -76,7 +76,7 @@ fn taken(functions: &str) -> String {
 }
 
 /// The run publishes nothing, with `stop`, and an image that it left is the program as it was.
-fn publishes_nothing(tag: &str, run: &super::wp652_placed_class::Run, stop: &str, value: i32) {
+fn publishes_nothing(tag: &str, run: &Run, stop: &str, value: i32) {
     assert_eq!(get_str(&run.summary, "stop_reason"), Some(stop), "{tag}");
     assert_eq!(run.patch, "", "{tag}");
     assert!(run.values.iter().flatten().all(|v| *v == value), "{tag}: {:?}", run.values);
@@ -87,8 +87,7 @@ fn publishes_nothing(tag: &str, run: &super::wp652_placed_class::Run, stop: &str
 /// digest, and the ordinary mode published the image that returns 3.
 ///
 /// Without the digest of this unit the engine and the site ladders publish nothing for any of
-/// these. The ordinary mode publishes 5, not verified, for each but `method` and
-/// `class-of-the-namespace`, for which it ends `verify_rejected`.
+/// these, and the ordinary mode never the value 3.
 ///
 /// Now verify refuses the image that moves the function, it stays, and the other image is
 /// verified. In the ordinary mode nothing is left to publish for the two.
@@ -114,9 +113,9 @@ fn wp652_a_class_of_a_member_s_noexcept_specifier_does_not_become_the_destinatio
     }
 }
 
-/// The harmless form, in code that no move touches. Without the digest of this unit the engine
-/// and the site ladders publish nothing, and the ordinary mode an image that is not verified.
-/// Now all three publish.
+/// The harmless form, in code that no move touches, beside the movers in one file. Without the
+/// digest of this unit the engine and the site ladders publish nothing, and the ordinary mode an
+/// image that is not verified. Now all three publish.
 #[test]
 fn wp652_a_harmless_class_of_a_noexcept_specifier_elsewhere_does_not_stop_the_run() {
     for (form, functions) in [
@@ -129,14 +128,14 @@ fn wp652_a_harmless_class_of_a_noexcept_specifier_elsewhere_does_not_stop_the_ru
             "struct L { void m() noexcept(sizeof(struct Y *) == 8) {} }; int o() { return noexcept(L().m()); }",
         ),
     ] {
-        let other = format!("namespace other {{ {functions} }}\n");
+        let source = format!("namespace other {{ {functions} }}\n{MOVES}");
         for (mode, options) in MODES {
             for standard in CXX {
                 if standard != "c++23" && mode != "engine" {
                     continue;
                 }
                 let tag = format!("signature-elsewhere-{form}-{mode}-{standard}");
-                let files = [("a.cpp", MOVES), ("b.cpp", other.as_str())];
+                let files = [("a.cpp", source.as_str())];
                 publishes(&tag, &migrated(&tag, standard, options, &files), [4, 4]);
             }
         }
