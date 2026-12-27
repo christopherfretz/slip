@@ -2,13 +2,89 @@
 //! §8, WP-713): the source's from a map job without a request, the image's
 //! from a verify job.
 
-use slip_digest::symbols::Symbol;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use slip_cdb::check::FrontEndCheck;
+use slip_digest::symbols::{Asked, Symbol};
 use slip_exec::store::Store;
+use slip_kiln::unit_symbols::{Compiler, Family, compiler_of};
+use slip_kiln::{KilnCheck, clang_level};
+use slip_model::keys::RuleTable;
 use slip_model::migrate::FactBlob;
 use slip_model::migrate::symbols::{FACT_KIND_SYMBOLS, SymbolRow};
-use slip_model::{Digest, Shard};
+use slip_model::wire::{self, Decoder, Encoder};
+use slip_model::{Digest, Observer, Shard};
 
 use super::emitted::Sides;
+
+/// By observer the compiler that writes its texts: the family and the major
+/// version, as the second judge found them before the run started its workers
+/// (`spec/landed/migrate/WP-852.md`). An observer that is not here has none.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Compilers(pub BTreeMap<Digest, (Family, u32)>);
+
+impl Compilers {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Encoder::new();
+        out.count(self.0.len());
+        for (observer, (family, major)) in &self.0 {
+            let family = match family {
+                Family::Clang => 0,
+                Family::Gnu => 1,
+            };
+            out.digest(observer).u8(family).uv(u64::from(*major));
+        }
+        out.into_bytes()
+    }
+
+    fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let read = || -> Result<Self, wire::Error> {
+            let (mut from, mut out) = (Decoder::new(bytes), BTreeMap::new());
+            for _ in 0..from.count()? {
+                let observer = from.digest()?;
+                let malformed =
+                    |offset, what| wire::Error::new(wire::ErrorKind::Malformed, offset, what);
+                let at = from.offset();
+                let family = match from.u8()? {
+                    0 => Family::Clang,
+                    1 => Family::Gnu,
+                    _ => return Err(malformed(at, "family")),
+                };
+                let at = from.offset();
+                let major = u32::try_from(from.uv()?);
+                let major = major.map_err(|_| malformed(at, "major version"))?;
+                if out.last_key_value().is_some_and(|(last, _)| *last >= observer) {
+                    return Err(malformed(at, "the order of the observers"));
+                }
+                out.insert(observer, (family, major));
+            }
+            from.finish()?;
+            Ok(Self(out))
+        };
+        read().map_err(|e| e.to_string())
+    }
+
+    pub fn read(file: &Path) -> Result<Self, String> {
+        let at = |e: &dyn std::fmt::Display| format!("the compilers {}: {e}", file.display());
+        Self::from_bytes(&std::fs::read(file).map_err(|e| at(&e))?).map_err(|e| at(&e))
+    }
+
+    /// What the walk of `observer`'s source or image is asked for: both have
+    /// the same compiler.
+    pub fn asked<'a>(&self, observer: &Observer, touch: &'a RuleTable) -> Asked<'a> {
+        Asked { touch, compiler: self.compiler(observer), level: clang_level(&observer.command) }
+    }
+
+    /// `compiler_of` knows not every word that can change a name: it is asked
+    /// about a command only that the command check accepts, which every
+    /// command of a plan is.
+    fn compiler(&self, observer: &Observer) -> Option<Compiler> {
+        let (family, major) = *self.0.get(&observer.id)?;
+        KilnCheck.check(&observer.command, &observer.main.path).ok()?;
+        compiler_of(&observer.command, family, major)
+    }
+}
 
 /// Publishes the rows of the unit whose main file is `main`: those that it
 /// needs in any case ([`Symbol::always`]). All of them would be about a hundred

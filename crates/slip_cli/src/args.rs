@@ -237,6 +237,9 @@ pub struct RunArgs {
     /// workers keep the front end's symbols (WP-713). No option of a command
     /// line.
     pub symbols: Option<(String, String)>,
+    /// The file that says whose names these are (`crate::symbols::Compilers`),
+    /// once the run has looked the compilers up. No option of a command line.
+    pub symbols_compilers: Option<PathBuf>,
     /// Whether the workers see the trial switch of WP-827: only those of a
     /// `migrate run --judged-control` do. No option of its own.
     pub trial_friend_lines: bool,
@@ -606,6 +609,8 @@ pub struct WorkerArgs {
     pub migrate_pre: bool,
     /// `--symbols-from`, `--symbols-to`: [`RunArgs::symbols`].
     pub symbols: Option<(String, String)>,
+    /// `--symbols-compilers`: [`RunArgs::symbols_compilers`].
+    pub symbols_compilers: Option<PathBuf>,
     /// `--start-up-census`: every map job writes what its unit starts to
     /// this directory, and nothing else (`spec/landed/exec/WP-651.md`).
     pub start_up_census: Option<PathBuf>,
@@ -936,6 +941,7 @@ impl Values {
             worker_jobs: self.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
             worker_stack: self.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
             symbols: None,
+            symbols_compilers: None,
             trial_friend_lines: false,
         })
     }
@@ -1896,6 +1902,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--start-up-census",
             "--symbols-from",
             "--symbols-to",
+            "--symbols-compilers",
         ],
         &[
             "--survey-cover-records",
@@ -1923,6 +1930,10 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         (Some(from), Some(to)) => Some((from, to)),
         _ => return usage("`--symbols-from` and `--symbols-to` must be given together"),
     };
+    let symbols_compilers = values.one("--symbols-compilers").map(PathBuf::from);
+    if symbols.is_some() != symbols_compilers.is_some() {
+        return usage("`--symbols-from` and `--symbols-compilers` must be given together");
+    }
     if survey_from.is_some() != survey_to.is_some() {
         return usage("`--survey-from` and `--survey-to` must be given together");
     }
@@ -1976,6 +1987,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_census,
         migrate_pre: values.flag("--migrate-pre"),
         symbols,
+        symbols_compilers,
         verify_ladders: values.flag("--verify-ladders"),
         start_up_census: values.one("--start-up-census").map(PathBuf::from),
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),

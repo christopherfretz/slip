@@ -400,6 +400,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let released = second::released(a, &selected, &outside)?;
     let readers = (selected.as_slice(), outside.as_slice());
     let second = a.site_ladders.then(|| second::judge(a, &store, readers, err)).transpose()?;
+    let named = second.as_ref().map(|judge| second::name_compilers(a, &store, &selected, judge));
+    let named = named.transpose()?;
+    let a = named.as_ref().unwrap_or(a);
     let mut outside = second
         .as_ref()
         .map_or_else(outside::Rows::default, |judge| outside::Rows::ask(judge, &outside, err));
@@ -2280,6 +2283,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let exceptions = [&*not_confirmed, &*not_compiled, &*by_another].concat();
     let not_selected = outside::not_selected(&plan, &selected, &left_out);
     let (emitted_readers, compared) = images.readers(judged);
+    let proposed = images.proposed_line(judged);
     let (unconfirmed, doubts) = images.unconfirmed(judged, final_edit_set.is_some(), &selected);
     let mut overlay_id: Option<Digest> = None;
     let mut changed_files: BTreeSet<Vec<u8>> = BTreeSet::new();
@@ -2575,7 +2579,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         format!("not compared: {} reader(s) that --only or --limit leaves out", not_selected.len())
     });
     let asked = judge_driver.images.outside.output();
-    let lines = compared.iter().chain(&left_out).chain(&asked).chain(&doubts);
+    let lines = compared.iter().chain(&proposed).chain(&left_out).chain(&asked).chain(&doubts);
     for line in lines.chain(&exceptions) {
         let _ = writeln!(out, "{line}");
     }

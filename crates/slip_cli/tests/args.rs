@@ -56,6 +56,7 @@ fn default_run() -> RunArgs {
         worker_jobs: DEFAULT_WORKER_JOBS,
         worker_stack: DEFAULT_WORKER_STACK,
         symbols: None,
+        symbols_compilers: None,
         trial_friend_lines: false,
     }
 }
@@ -158,6 +159,7 @@ fn s8_option_spellings() {
             worker_jobs: 2,
             worker_stack: 64 << 20,
             symbols: None,
+            symbols_compilers: None,
             trial_friend_lines: false,
         },
     };
@@ -228,6 +230,7 @@ fn s8_4_worker_options() {
             verify_ladders: false,
             migrate_pre: false,
             symbols: None,
+            symbols_compilers: None,
             start_up_census: None,
         }))
     );
@@ -254,6 +257,7 @@ fn s8_4_worker_options() {
             verify_ladders: false,
             migrate_pre: false,
             symbols: None,
+            symbols_compilers: None,
             start_up_census: None,
         }))
     );
@@ -284,6 +288,7 @@ fn s8_4_worker_findings_and_locate() {
             verify_ladders: false,
             migrate_pre: false,
             symbols: None,
+            symbols_compilers: None,
             start_up_census: None,
         }))
     );
@@ -310,6 +315,7 @@ fn s8_4_worker_findings_and_locate() {
             verify_ladders: false,
             migrate_pre: false,
             symbols: None,
+            symbols_compilers: None,
             start_up_census: None,
         }))
     );
@@ -683,6 +689,7 @@ fn s8_7_verify_options() {
                 worker_jobs: 2,
                 worker_stack: 64 << 20,
                 symbols: None,
+                symbols_compilers: None,
                 trial_friend_lines: false,
             },
         }

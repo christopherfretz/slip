@@ -697,6 +697,9 @@ pub(crate) fn worker_command(a: &RunArgs) -> Result<WorkerCommand> {
     if let Some((from, to)) = &a.symbols {
         args.extend(["--symbols-from".into(), from.into(), "--symbols-to".into(), to.into()]);
     }
+    if let Some(file) = &a.symbols_compilers {
+        args.extend(["--symbols-compilers".into(), file.into()]);
+    }
     Ok(WorkerCommand { program, args, env_remove })
 }
 

@@ -20,7 +20,7 @@ use slip_model::{Command, Digest, Observer};
 use slip_spelling::real_path;
 
 use super::Sides;
-use super::build::{Builder, Compiler, OfImage, Side, find_program, library, said_by_name};
+use super::build::{Builder, Compiler, Family, OfImage, Side, find_program, library, said_by_name};
 use super::compare::{Comparison, Verdict, compare};
 use super::identity::conflicts;
 use super::tree::Tree;
@@ -517,6 +517,13 @@ impl Judge {
     /// is not on the machine.
     fn compiler(&self, observer: &Observer) -> Result<Option<&Compiler>, String> {
         self.compiler_of(&named(observer))
+    }
+
+    /// The family and the major version of the compiler that runs for
+    /// `observer`, as far as both are known.
+    pub fn family(&self, observer: &Observer) -> Option<(Family, u32)> {
+        let compiler = self.compiler(observer).ok()??;
+        Some((compiler.family?, compiler.major()?.parse().ok()?))
     }
 
     fn compiler_of(&self, name: &Named) -> Result<Option<&Compiler>, String> {

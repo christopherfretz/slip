@@ -259,7 +259,7 @@ mod tests {
                 declared_id: content_id(&declared.to_bytes()).unwrap(),
                 declared,
                 image: Image::identity(),
-                symbols: false,
+                symbols: None,
                 limit: 64,
                 locate: 16,
             };

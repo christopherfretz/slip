@@ -7,7 +7,9 @@ mod case_scratch;
 use std::collections::BTreeSet;
 
 use slip_digest::map::with_input;
+use slip_digest::symbols::Asked;
 use slip_digest::{Detail, Options, Output, ReadOnly, digest};
+use slip_kiln::unit_symbols::{Family, compiler_of};
 use slip_kiln::{ParseOptions, parse_observer_with};
 use slip_model::keys::{KeyKind, Rule, RuleTable};
 use slip_model::migrate::MigrateRule;
@@ -44,11 +46,30 @@ fn walk_in(
     walk_for(dir, text, argv, rule, symbols.then(|| rule_of(rule.unwrap_or(("legacy", "acme")))))
 }
 
-/// The walk under `rule`, with the names that `touch` can change if given.
+/// The walk under `rule`, with the names that `touch` can change if given, for
+/// the compiler that the command says: `clang` is clang 22, the level of a
+/// program without a version.
 fn walk_for(
     dir: &std::path::Path,
     text: &str,
     argv: &[&str],
+    rule: Option<(&str, &str)>,
+    touch: Option<Rule>,
+) -> Output {
+    let compiler = match argv[0] {
+        "clang++-19" => (Family::Clang, 19),
+        "clang" => (Family::Clang, 22),
+        _ => (Family::Gnu, 14),
+    };
+    walk_by(dir, text, argv, compiler, rule, touch)
+}
+
+/// The same for the compiler `family` of version `major`.
+fn walk_by(
+    dir: &std::path::Path,
+    text: &str,
+    argv: &[&str],
+    (family, major): (Family, u32),
     rule: Option<(&str, &str)>,
     touch: Option<Rule>,
 ) -> Output {
@@ -68,6 +89,11 @@ fn walk_for(
         cost_hint: 1,
         origins: vec![Origin { configuration: 0, entry: 0 }],
     };
+    let asked = |touch| Asked {
+        touch,
+        compiler: compiler_of(&observer.command, family, major),
+        level: slip_kiln::clang_level(&observer.command),
+    };
     let rules = rule.map(rule_of);
     let rules = RuleTable::new(rules.into_iter().collect()).unwrap();
     let options = Options {
@@ -81,7 +107,7 @@ fn walk_for(
         rule_use: false,
         reach_net: false,
         owned_lists: false,
-        symbols: touch.as_ref(),
+        symbols: touch.as_ref().map(asked),
         tokens: &[],
     };
     let parse = ParseOptions::default();
@@ -90,7 +116,11 @@ fn walk_for(
     })
     .unwrap();
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
-    read.unwrap()
+    let read = read.unwrap();
+    // Each kept name of g++ is a proposal, and none of clang (WP-852).
+    let proposed = if family == Family::Gnu { counter(&read, "rows") } else { 0 };
+    assert_eq!(counter(&read, "proposed.not_asked"), proposed);
+    read
 }
 
 fn named(output: &Output) -> Vec<(R, String)> {
@@ -106,12 +136,25 @@ fn counter(output: &Output, name: &str) -> u64 {
     output.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
 }
 
+/// The compiler for which the front end's list is read (WP-852).
+const LISTED: &str = COMPILERS[0];
+
+/// Whether clang++ 19 writes a symbol like this for the classes of these tests:
+/// not the deleting variant of a destructor that is not virtual, and not the
+/// group of the variants, at each of the three standards and with and without
+/// optimisation. The list has no row for them; a proposal for g++ stays.
+fn is_written(role: R) -> bool {
+    !matches!(role, R::DeletingStructor | R::StructorComdat)
+}
+
 /// Asserts the rows of `text` in every form, under any rule.
 fn rows(text: &str, want: &[(R, &str)]) -> Output {
-    let mut want: Vec<_> = want.iter().map(|(r, s)| (*r, (*s).to_owned())).collect();
-    want.sort();
+    let mut all: Vec<_> = want.iter().map(|(r, s)| (*r, (*s).to_owned())).collect();
+    all.sort();
     let mut last = None;
     for compiler in COMPILERS {
+        let mut want = all.clone();
+        want.retain(|(role, _)| compiler != LISTED || is_written(*role));
         for standard in STANDARDS {
             let out = walk(text, &[compiler, &format!("-std={standard}")], None, true);
             assert_eq!(named(&out), want, "{compiler} {standard}");
@@ -243,7 +286,7 @@ int use() { return legacy::twice(1) + legacy::constant<int> + legacy::f(1) + leg
 /// which the names are written: `one` and `two` would each be `$_0` when
 /// asked first.
 #[test]
-fn a_name_that_depends_on_the_order_of_the_names_has_no_row() {
+fn a_name_that_depends_on_the_order_has_a_row_only_from_the_list() {
     let text = "\
 static auto one = [](int a) { return a; };
 static auto two = [](int a) { return a + 1; };
@@ -256,7 +299,11 @@ int more() { return each(1); }
             let out = walk(text, &[compiler, &format!("-std={standard}")], None, true);
             let names = named(&out);
             let holds = |s: &str| names.iter().any(|(_, n)| n == s);
-            assert!(!names.iter().any(|(_, n)| n.contains('$')), "{names:?}");
+            // Within one function the list knows the number that clang gives.
+            let numbered: Vec<_> =
+                names.iter().map(|(_, n)| &**n).filter(|n| n.contains('$')).collect();
+            let known: &[&str] = if compiler == LISTED { &["_ZZ3useiENK3$_0clEi"] } else { &[] };
+            assert_eq!(numbered, known, "{compiler} {standard}");
             // The number of a lambda in an inline function is the program's.
             assert!(holds("_ZZ4eachiENKUliE_clEi"), "{names:?}");
             assert!(!holds("_ZZ3useiE4kept"), "{names:?}");
@@ -320,7 +367,7 @@ fn a_unit_in_c_has_plain_names() {
 /// A variable that is automatic, a pattern, and a variable of C without a
 /// name have no symbol. What a block declares and a namespace has does.
 #[test]
-fn a_variable_without_a_symbol_has_no_row() {
+fn a_variable_has_a_row_only_with_a_symbol_and_its_own_name() {
     let text = "\
 namespace legacy {
 template <class T> T pattern = T(1);
@@ -340,7 +387,12 @@ int use(int n) {
             let names = named(&out);
             let names: Vec<_> =
                 names.iter().filter(|(r, _)| *r == R::Declaration).map(|(_, n)| &**n).collect();
-            let want = ["_Z3usei", "_ZN6legacy1WIiE5countE", "_ZN6legacy7patternIiEE", "elsewhere"];
+            let mut want =
+                vec!["_Z3usei", "_ZN6legacy1WIiE5countE", "_ZN6legacy7patternIiEE", "elsewhere"];
+            if compiler == LISTED {
+                // The body of `twice`, a function, which clang numbers.
+                want.insert(3, "_ZZ3useiENK3$_0clIiEEDaT_");
+            }
             assert_eq!(names, want, "{compiler} {standard}");
         }
     }
@@ -601,7 +653,9 @@ fn a_used_implicit_special_member_has_its_names() {
                 let prefix = format!("_ZN6legacy{class}");
                 let ours: Vec<_> =
                     rows.iter().filter(|(_, n)| n.starts_with(&prefix)).cloned().collect();
-                assert_eq!(ours, special_members(class, own), "{compiler} {standard}");
+                let mut want = special_members(class, own);
+                want.retain(|(role, _)| compiler != LISTED || is_written(*role));
+                assert_eq!(ours, want, "{compiler} {standard}");
             }
         }
     }
@@ -663,7 +717,9 @@ void copy(const legacy::outer &o) { legacy::outer c(o); c = o; }
                 .filter(|s| s.always)
                 .map(|s| std::str::from_utf8(&s.row.symbol).unwrap())
                 .collect();
-            for name in written {
+            // The groups are g++'s alone.
+            let group = |name: &str| name.contains("C5E") || name.contains("D5E");
+            for name in written.into_iter().filter(|n| compiler != LISTED || !group(n)) {
                 assert!(always.contains(name), "{name} {compiler} {standard}");
             }
             let unused = ["4heldC", "4heldaS", "5innerC1EO", "5inneraSEO", "5outerC1Ev"];
@@ -695,6 +751,80 @@ fn used_implicit_special_members_join_by_key_and_role() {
             }
             // 15 of each of the five classes, and those of `part` and `each`.
             assert!(moved > 75, "{moved}");
+        }
+    }
+}
+
+const TAGGED: &[&str] = &[
+    "_ZN6legacy6holderIiE3getB2v2Ev",
+    "_ZN6legacy6holderIiEC1Ev",
+    "_ZN6legacy6holderIiEC2Ev",
+    "_ZN6legacy6holderIiEC5Ev",
+    "_ZTIN6legacy6holderIiEE",
+    "_ZTSN6legacy6holderIiEE",
+];
+const LIST: &[&str] = &[
+    "_ZN6legacy1DD0Ev",
+    "_ZN6legacy1DD1Ev",
+    "_ZN6legacy1DD2Ev",
+    "_ZN6legacy1DD5Ev",
+    "_ZN6legacy2ilE",
+    "_ZNKSt16initializer_listIN6legacy1DEE3endEv",
+    "_ZNKSt16initializer_listIN6legacy1DEE4sizeEv",
+    "_ZNKSt16initializer_listIN6legacy1DEE5beginEv",
+    "_ZNSt16initializer_listIN6legacy1DEEC1EPKS1_m",
+    "_ZNSt16initializer_listIN6legacy1DEEC1Ev",
+    "_ZNSt16initializer_listIN6legacy1DEEC2EPKS1_m",
+    "_ZNSt16initializer_listIN6legacy1DEEC2Ev",
+    "_ZNSt16initializer_listIN6legacy1DEEC5EPKS1_m",
+    "_ZNSt16initializer_listIN6legacy1DEEC5Ev",
+    "_ZTIN6legacy1DE",
+    "_ZTISt16initializer_listIN6legacy1DEE",
+    "_ZTSN6legacy1DE",
+    "_ZTSSt16initializer_listIN6legacy1DEE",
+];
+
+/// WP-852 rule 3: the front end's list has names for g++ that g++ does not
+/// write, so none is read: each name is the proposal that it was before, and
+/// is counted as one. With the list read, both programs lose or change a row.
+#[test]
+fn no_row_of_the_list_is_read_for_gcc() {
+    let tagged = "\
+namespace legacy {
+template <class T> struct holder { int get(); };
+template <> struct holder<int> { __attribute__((abi_tag(\"v2\"))) int get(); };
+int holder<int>::get() { return 1; }
+}
+int use() { return legacy::holder<int>().get(); }
+";
+    let list = "\
+#include <initializer_list>
+namespace legacy {
+struct D { int v; ~D(); };
+inline std::initializer_list<D> il = {D{1}};
+}
+unsigned long use() { return legacy::il.size(); }
+";
+    let of = |text: &str| {
+        let mut all = Vec::new();
+        for major in [13, 14] {
+            for standard in STANDARDS {
+                let argv = ["g++", &format!("-std={standard}")];
+                let touch = Some(rule_of(("legacy", "acme")));
+                let out = walk_by(&scratch(), text, &argv, (Family::Gnu, major), None, touch);
+                let kept = out.symbols.iter().filter(|s| s.always);
+                let kept: BTreeSet<_> =
+                    kept.map(|s| String::from_utf8(s.row.symbol.clone()).unwrap()).collect();
+                assert_eq!(counter(&out, "proposed.not_asked"), counter(&out, "rows"));
+                assert!(!out.counters.iter().any(|c| c.name.contains(".reason.")));
+                all.push(kept);
+            }
+        }
+        all
+    };
+    for (text, want) in [(tagged, TAGGED), (list, LIST)] {
+        for kept in of(text) {
+            assert_eq!(kept.iter().map(String::as_str).collect::<Vec<_>>(), want);
         }
     }
 }

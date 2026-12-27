@@ -57,3 +57,60 @@ fn wp713_rows_join_only_for_the_shards_that_verify_compared() {
     none(&Shard { symbols: None, ..source.clone() }, key(9), &image);
     none(&source, key(9), &Shard { symbols: None, ..image });
 }
+
+fn observer(n: u8, argv: &[&str]) -> Observer {
+    let argv = argv.iter().map(|word| word.as_bytes().to_vec()).collect();
+    Observer {
+        id: key(n),
+        command: slip_model::Command { directory: b"/".to_vec(), argv, env: Vec::new() },
+        language: slip_model::Language::Cxx,
+        main: slip_model::FileRef { path: b"/a.cpp".to_vec(), size: 0, content: key(0) },
+        cost_hint: 1,
+        origins: vec![slip_model::Origin { configuration: 0, entry: 0 }],
+    }
+}
+
+/// WP-852: the file has what the judge found, and one that is cut short,
+/// longer or out of order is an error that names it.
+#[test]
+fn the_compilers_of_a_run_are_read_as_they_were_written() {
+    let dir = case_scratch::Scratch::in_temp("slip-wp852-compilers").unwrap();
+    let file = dir.join("compilers");
+    let compilers = Compilers([(key(1), (Family::Clang, 19)), (key(2), (Family::Gnu, 300))].into());
+    let bytes = compilers.to_bytes();
+    let read = |bytes: &[u8]| {
+        std::fs::write(&file, bytes).unwrap();
+        Compilers::read(&file)
+    };
+    assert_eq!(read(&bytes), Ok(compilers));
+    assert_eq!(read(&Compilers::default().to_bytes()), Ok(Compilers::default()));
+    let mut family = bytes.clone();
+    family[33] = 2;
+    let mut twice = bytes.clone();
+    twice[35..67].copy_from_slice(&[1; 32]);
+    for wrong in [&bytes[..bytes.len() - 1], &[&bytes[..], b"x"].concat(), &family, &twice, b""] {
+        let why = read(wrong).unwrap_err();
+        assert!(why.starts_with(&format!("the compilers {}: ", file.display())), "{why}");
+    }
+    assert!(Compilers::read(&dir.join("none")).is_err());
+}
+
+/// WP-852: a compiler is known only for an observer of the file whose command
+/// the command check accepts, and with that command's own flags.
+#[test]
+fn a_compiler_is_asked_only_of_a_command_that_the_check_accepts() {
+    let compilers = Compilers((1..=9).map(|n| (key(n), (Family::Gnu, 13))).collect());
+    let touch = RuleTable::empty();
+    let of = |n, flags: &[&str]| {
+        let observer = observer(n, &[&["g++"], flags, &["-c", "a.cpp"]].concat());
+        let accepted = KilnCheck.check(&observer.command, &observer.main.path).is_ok();
+        let known = compiler_of(&observer.command, Family::Gnu, 13).is_some();
+        (accepted, known, compilers.asked(&observer, &touch).compiler.is_some())
+    };
+    assert_eq!(of(1, &[]), (true, true, true));
+    // In no file: nothing is known of its compiler.
+    assert_eq!(of(10, &[]), (true, true, false));
+    assert_eq!(of(1, &["-Wp,-fabi-version=11"]), (false, false, false));
+    // A word that `compiler_of` does not know: only the check refuses it.
+    assert_eq!(of(1, &["-fplugin=abi.so"]), (false, true, false));
+}

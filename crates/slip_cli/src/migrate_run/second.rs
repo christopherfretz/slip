@@ -7,10 +7,12 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
+use slip_digest::symbols::NOT_ASKED;
 use slip_exec::process::{self, Limits};
 use slip_exec::store::Store;
+use slip_kiln::unit_symbols::Family;
 use slip_model::formats::content_id;
 use slip_model::migrate::{FACT_KIND_OWNERSHIP, FactBlob, OwnershipFact, local_unit_key};
 use slip_model::overlay::Overlay;
@@ -19,7 +21,8 @@ use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::MigrationReport;
 
-use super::super::emitted::{Answer, Judge, Outside, Reader, Same};
+use super::super::emitted::{Answer, Judge, Outside, Reader, Same, build};
+use super::super::symbols::Compilers;
 use super::MigrateRunArgs;
 use super::judge::{Basis, FIRST_JUDGE_ROUND};
 use super::outside::{self, Held, Rows};
@@ -34,6 +37,9 @@ struct Said {
     asked: BTreeSet<Digest>,
     /// By reader; a reader of nothing that the image changes has none.
     answers: BTreeMap<Digest, Answer>,
+    /// By compared reader the rows of its source whose names are proposals,
+    /// not of the front end's list.
+    proposed: BTreeMap<Digest, u64>,
     /// The refused readers that the command line publishes all the same.
     released: BTreeSet<Digest>,
     /// The commands that the front end does not take and that may read a file
@@ -257,6 +263,33 @@ pub(super) fn judge(
         .map_err(|e| Failure::Input(format!("migrate run: {e}")))
 }
 
+/// Writes which compiler `judge` found for each reader, and names the file to
+/// the workers of `args`: they take the names of its symbols from it
+/// (`spec/landed/migrate/WP-852.md`).
+pub(super) fn name_compilers(
+    args: &MigrateRunArgs,
+    store: &Store,
+    readers: &[Observer],
+    judge: &Judge,
+) -> Result<MigrateRunArgs> {
+    let scratch = store.scratch_dir().map_err(|e| commands::store_failure(store.root(), &e))?;
+    let file = scratch.join("symbols-compilers");
+    let of = |observer: &Observer| {
+        let (family, major) = judge.family(observer)?;
+        let family = match family {
+            build::Family::Clang => Family::Clang,
+            build::Family::Gcc => Family::Gnu,
+        };
+        Some((observer.id, (family, major)))
+    };
+    let compilers = Compilers(readers.iter().filter_map(of).collect());
+    std::fs::write(&file, compilers.to_bytes())
+        .map_err(|e| Failure::Input(format!("migrate run: {}: {e}", file.display())))?;
+    let mut args = args.clone();
+    args.run.symbols_compilers = Some(file);
+    Ok(args)
+}
+
 impl Second {
     pub fn new(
         judge: Judge,
@@ -311,10 +344,13 @@ impl Second {
         let (store, plan) = (basis.store, basis.plan_id);
         // The walk of the source that verify compared the image with.
         let of_source = basis.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(basis.round));
+        let proposed = Mutex::new(BTreeMap::new());
         let known = |observer: &Observer| {
             let (image, _) = shard(store, (&plan, Phase::Verify, round), observer)?;
             let (source, id) = shard(store, (&plan, Phase::Map, of_source), observer)?;
             let sides = crate::symbols::sides(store, (&source, id), &image)?;
+            let rows = source.counters.iter().find(|c| c.name == NOT_ASKED).map_or(0, |c| c.value);
+            proposed.lock().unwrap_or_else(PoisonError::into_inner).insert(observer.id, rows);
             sides.ok_or_else(|| {
                 "the front end's symbols of the source and of the image are not there".to_owned()
             })
@@ -327,6 +363,7 @@ impl Second {
             return Err(Failure::Interrupted);
         }
         let said = images.said.entry(id).or_default();
+        said.proposed.extend(proposed.into_inner().unwrap_or_else(PoisonError::into_inner));
         for (observer, answer) in &answers {
             let Answer::Refused { why, first, movers: keys } = answer else { continue };
             if self.released.contains(observer) {
@@ -596,8 +633,30 @@ impl Images {
         let line = format!(
             "compared what is emitted for {compared} of {readers} reader(s); not for {unread} that read no changed file, {unaccepted} that verify does not accept, {missing} not compiled"
         );
-        let fields = counts.map(|(name, n)| (name, json_u64(n as u64)));
-        (json_obj(fields.to_vec()), (unread < readers).then_some(line))
+        let mut fields = counts.map(|(name, n)| (name, json_u64(n as u64))).to_vec();
+        let (by, rows) = self.proposed(image);
+        let without =
+            json_obj(vec![("readers", json_u64(by as u64)), ("not_asked", json_u64(rows))]);
+        fields.push(("proposed_without_row", without));
+        (json_obj(fields), (unread < readers).then_some(line))
+    }
+
+    /// The compared readers with a name in the rows of their source that is not
+    /// of the front end's list, and the number of these names.
+    fn proposed(&self, image: Option<Digest>) -> (usize, u64) {
+        let said = image.or(self.last).and_then(|image| self.said.get(&image));
+        let rows = said.into_iter().flat_map(|said| said.proposed.values());
+        rows.filter(|n| **n > 0).fold((0, 0), |(by, rows), n| (by + 1, rows + n))
+    }
+
+    /// The same as a line of the output, if there is one.
+    pub fn proposed_line(&self, image: Option<Digest>) -> Option<String> {
+        let (by, rows) = self.proposed(image);
+        (rows > 0).then(|| {
+            format!(
+                "{rows} name(s) of {by} compared reader(s) are proposed without a row of the front end's list: not_asked"
+            )
+        })
     }
 
     /// The commands that the front end does not take, for the summary.

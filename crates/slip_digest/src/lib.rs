@@ -390,11 +390,12 @@ pub struct Options<'a> {
     /// changes no byte).
     pub owned_lists: bool,
     /// Fill `Output::symbols` and count what has none (`symbols.rs`, WP-713),
-    /// and mark those that these rules can change. They are the walk's own
+    /// for the compiler that it names, and mark those that its rules can
+    /// change (`symbols::Asked::touch`). They are the walk's own
     /// `rules` in an image, and in a walk of the source, which maps nothing,
     /// those that lead to the image.
     /// Reads the keys the walk formed and forms none, so no digest moves.
-    pub symbols: Option<&'a slip_model::keys::RuleTable>,
+    pub symbols: Option<symbols::Asked<'a>>,
     /// The dependent name tokens a rename respelled (`Declared.tokens`,
     /// `spec/verify.md` §2): the walk of the post-image writes such a name
     /// as its old spelling where the rows of its entry say each instantiated

@@ -24,6 +24,7 @@ use std::ffi::OsStr;
 use std::hash::BuildHasher;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{
@@ -68,6 +69,7 @@ use slip_verify::outcome;
 
 use crate::image::{Image, Resolver, Side, show_path};
 use crate::skipped_includes::SkippedIncludes;
+use crate::symbols::Compilers;
 use crate::worker::post::{Loaded, Read, reads};
 use crate::{locate, negatives};
 
@@ -91,8 +93,8 @@ pub struct Params {
     /// (`spec/verify.md` §9.1).
     pub declared_id: Digest,
     pub image: Image,
-    /// Whether the shard gets the front end's symbols (section 57).
-    pub symbols: bool,
+    /// Whose symbols the shard gets, as the front end names them (section 57).
+    pub symbols: Option<Arc<Compilers>>,
     /// The findings a verdict keeps.
     pub limit: usize,
     /// The findings that are named (and, from WP-054, localised).
@@ -102,7 +104,7 @@ pub struct Params {
 /// The pre shard of step 0, as read from the store.
 struct Pre {
     // The exact earlier image, for span guards and the detailed pre walk.
-    buffers: BTreeMap<Vec<u8>, std::sync::Arc<[u8]>>,
+    buffers: BTreeMap<Vec<u8>, Arc<[u8]>>,
     shard: Shard,
     /// Its content id.
     id: Digest,
@@ -251,7 +253,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         return Err("the post-image parsed without error and the walk did not run".to_owned());
     };
     // Publish only after the parse and its callback have both succeeded.
-    if params.symbols {
+    if params.symbols.is_some() {
         shard.symbols = Some(crate::symbols::publish(store, &observer.main.path, &symbols)?);
     }
     if !params.declared.rules().is_empty() {
@@ -987,7 +989,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
                         reach_net: false,
                         tokens: params.declared.tokens(),
                         owned_lists: false,
-                        symbols: params.symbols.then_some(rules),
+                        symbols: params.symbols.as_ref().map(|by| by.asked(observer, rules)),
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
@@ -1170,7 +1172,7 @@ fn overlay_walk(
                         reach_net: false,
                         tokens: params.declared.tokens(),
                         owned_lists: false,
-                        symbols: params.symbols.then_some(rules),
+                        symbols: params.symbols.as_ref().map(|by| by.asked(observer, rules)),
                     };
                     let relax = tables.map(|t| {
                         Relax::for_strings(t, RelaxSide::Post, &edits)
@@ -1558,11 +1560,8 @@ fn pre_image(
     };
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
     let has_ns_rule = has_namespace_rule(&params.declared);
-    let entries: Vec<_> = pre
-        .buffers
-        .iter()
-        .map(|(path, bytes)| (path.as_slice(), std::sync::Arc::clone(bytes)))
-        .collect();
+    let entries: Vec<_> =
+        pre.buffers.iter().map(|(path, bytes)| (path.as_slice(), Arc::clone(bytes))).collect();
     let mut parse_opts = pre_image_parse_options(&params.declared, edits);
     parse_opts.overlay = &entries;
     parse_opts.decl_extents_only |= !declared_sites.pre.is_empty();
@@ -2929,7 +2928,7 @@ fn read_pre(store: &Store, job: &Job, round: u64) -> Result<Option<Pre>, String>
         loaded.index()?;
         loaded.load_all(store)?;
         for (path, bytes) in loaded.entries() {
-            buffers.insert(path.to_vec(), std::sync::Arc::clone(bytes));
+            buffers.insert(path.to_vec(), Arc::clone(bytes));
         }
     }
     Ok(Some(Pre { buffers, shard, id }))
@@ -3622,7 +3621,7 @@ mod tests {
         };
         overlay.validate().unwrap();
         let id = content_id(&overlay.to_bytes()).unwrap();
-        let image = Image::overlay(id, std::sync::Arc::new(overlay));
+        let image = Image::overlay(id, Arc::new(overlay));
         (job, image, header)
     }
 
@@ -3646,7 +3645,7 @@ mod tests {
                 declared: Declared::none(),
                 declared_id,
                 image: image.clone().with_loading_limit(limit),
-                symbols: false,
+                symbols: None,
                 limit: 64,
                 locate: 16,
             };
@@ -3724,7 +3723,7 @@ mod tests {
             declared_id: content_id(&declared.to_bytes()).unwrap(),
             declared,
             image: Image::overlay(id, overlay.into()),
-            symbols: false,
+            symbols: None,
             limit: 1,
             locate: 1,
         };
