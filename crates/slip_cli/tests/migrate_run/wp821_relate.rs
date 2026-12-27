@@ -136,6 +136,20 @@ fn relation(row: &Value) -> Relation<'_> {
     }
 }
 
+/// The mark and the text of each place of each row, for each plan.
+fn places<'a>(run: &'a Run, files: &[(&str, &'a str)]) -> Vec<Vec<Vec<(&'a str, &'a str)>>> {
+    let place = |at: &'a Value| {
+        let path = get_str(at, "path").unwrap();
+        let (_, text) = files.iter().find(|(file, _)| path.ends_with(&format!("/{file}"))).unwrap();
+        let text = &text[usize::try_from(get_u64(at, "offset").unwrap()).unwrap()..];
+        let end = text.find([')', ';']).unwrap();
+        (get_str(at, "mark").unwrap(), &text[..end])
+    };
+    let row = |row| rows(row, "places").iter().map(place).collect();
+    let plans = rows(control(&run.summary), "relations").iter();
+    plans.map(|plan| rows(plan, "rows").iter().map(row).collect()).collect()
+}
+
 fn is(row: &Value, key: &str) -> bool {
     row.get(key) == Some(&Value::Bool(true))
 }
@@ -449,5 +463,247 @@ int n() { return legacy::S{}.v; }
         }
         let want = [("m.cpp", "legacy::a()"), ("n.cpp", "legacy::b()")];
         assert_eq!(all, BTreeSet::from(want), "{standard}");
+    }
+}
+
+/// `f(t, 0)` is `gt::f`, and the image makes it ambiguous.
+const DEPENDENT: &str = "#pragma once
+namespace acme { struct D { int v; }; }
+namespace gt { inline int f(acme::D d, long) { return d.v; }
+template <class T> int call(T t) { return f(t, 0); } }
+";
+
+/// The row of an error `at` a place for which no record answers.
+fn unanswered<'a>(at: (&'a str, u64), names: &[&'a str], context: &[&'a str]) -> Vec<Relation<'a>> {
+    let moving = |names: &[&'a str]| names.iter().map(|&name| (name, true)).collect();
+    vec![Relation {
+        row: ("diagnostic", ""),
+        at: Some(at),
+        names: moving(names),
+        via: ("unknown", None),
+        found: vec![],
+        bringers: vec![],
+        context: moving(context),
+        joined: false,
+    }]
+}
+
+/// The error is in a read-only template that a moving one calls. The plan has a
+/// claim at the call in `main`, which is an instantiation frame of the error. It
+/// is of `legacy::user`, to which `f(t, 0)` does not refer. The function holds
+/// the inner frame, so it is the context. In the second plan it stays.
+#[test]
+fn wp821_an_instantiation_frame_does_not_answer_for_the_place() {
+    let h = "#pragma once
+#include \"dep/a.h\"
+namespace legacy { inline int f(acme::D d, long) { return d.v + 100; }
+template <class T> int user(T t) { return gt::call(t); } }
+";
+    let main = "#include \"h.h\"
+int main() { return legacy::user(acme::D{1}) + legacy::f(acme::D{2}, 0); }
+";
+    let place = ("a.h", at(DEPENDENT, "f(t, 0)"));
+    for standard in STANDARDS {
+        let run = run("frame", standard, main, &[("dep/a.h", DEPENDENT), ("h.h", h)], "");
+        same_value(standard, &run.root, &run.summary, 103);
+        let want = [
+            unanswered(place, &[], &["legacy::user"]),
+            unanswered(place, &["legacy::f(acme::D, long)"], &[]),
+        ];
+        assert_eq!(relations(&run), want, "{standard}");
+        let of = |call| [("subject", "f(t, 0"), ("frame", "call(t"), ("frame", call)];
+        let want = [[of("legacy::user(acme::D{1}")], [of("user(acme::D{1}")]];
+        let files = [("a.h", DEPENDENT), ("h.h", h), ("m.cpp", main)];
+        assert_eq!(places(&run, &files), want, "{standard}");
+    }
+}
+
+/// The same through one more template. The survey has a lookup at the frame
+/// `user(t)`, which is no answer for `f(t, 0)`. In the second plan `user(t)` is
+/// itself the place of the error, and there the same lookup answers.
+#[test]
+fn wp821_a_chain_of_frames_does_not_answer_for_the_place() {
+    let h = "#pragma once
+#include \"dep/a.h\"
+namespace legacy { inline int f(acme::D d, long) { return d.v + 100; }
+template <class T> int user(T t) { return gt::call(t); }
+template <class T> int outer(T t) { return user(t); } }
+";
+    let main = "#include \"h.h\"
+int main() { return legacy::outer(acme::D{1}) + legacy::f(acme::D{2}, 0); }
+";
+    let place = ("a.h", at(DEPENDENT, "f(t, 0)"));
+    for standard in STANDARDS {
+        let run = run("frames", standard, main, &[("dep/a.h", DEPENDENT), ("h.h", h)], "");
+        same_value(standard, &run.root, &run.summary, 103);
+        let called = Relation {
+            at: Some(("h.h", at(h, "user(t)"))),
+            via: ("ordinary", Some("lookup")),
+            found: vec![("legacy::user", false)],
+            ..unanswered(place, &[], &["legacy::outer"]).remove(0)
+        };
+        let want = [
+            unanswered(place, &[], &["legacy::user"]),
+            vec![called],
+            unanswered(place, &["legacy::f(acme::D, long)"], &[]),
+        ];
+        assert_eq!(relations(&run), want, "{standard}");
+        let of = |call| {
+            let frames = ["call(t", "user(t", call].map(|call| ("frame", call));
+            [("subject", "f(t, 0")].into_iter().chain(frames).collect::<Vec<_>>()
+        };
+        let want = [
+            [of("legacy::outer(acme::D{1}")],
+            [vec![("caret", "user(t"), ("frame", "legacy::outer(acme::D{1}")]],
+            [of("outer(acme::D{1}")],
+        ];
+        let files = [("a.h", DEPENDENT), ("h.h", h), ("m.cpp", main)];
+        assert_eq!(places(&run, &files), want, "{standard}");
+    }
+}
+
+/// The place has a record of its own, and the frames around it are in a function
+/// that moves. The record of the place answers.
+#[test]
+fn wp821_the_record_of_the_place_answers_inside_of_frames() {
+    let dep = "#pragma once
+namespace gt { template <class T> int print(const T &t) { return PrintTo(t); } }
+";
+    let h = "#pragma once
+#include \"dep/a.h\"
+namespace legacy { struct Holder { int n; };
+inline int PrintTo(const Holder &h) { return 10 + h.n; }
+template <class T> int user(const T &t) { return gt::print(t); } }
+";
+    let main = "#include \"h.h\"
+int main() { return legacy::user(legacy::Holder{2}); }
+";
+    let policy = "stay legacy::Holder\n";
+    for standard in STANDARDS {
+        let run = run("inside", standard, main, &[("dep/a.h", dep), ("h.h", h)], policy);
+        same_value(standard, &run.root, &run.summary, 12);
+        let of = |context: &[&'static str]| Relation {
+            via: ("adl", Some("lookup")),
+            found: vec![("legacy::PrintTo(const legacy::Holder &)", true)],
+            bringers: vec![("legacy::Holder", false)],
+            ..unanswered(("a.h", at(dep, "PrintTo(t)")), &[], context).remove(0)
+        };
+        assert_eq!(relations(&run), [[of(&["legacy::user"])], [of(&[])]], "{standard}");
+        let of = |call| [("caret", "PrintTo(t"), ("frame", "print(t"), ("frame", call)];
+        let want = [[of("legacy::user(legacy::Holder{2}")], [of("user(legacy::Holder{2}")]];
+        let files = [("a.h", dep), ("h.h", h), ("m.cpp", main)];
+        assert_eq!(places(&run, &files), want, "{standard}");
+    }
+}
+
+/// A limit, not a rule. The claim at the call of a macro is of names that its
+/// body delivers there. An error elsewhere in the body has that call for a place
+/// too, and the claim answers for it: `pick(E, 0)` does not refer to
+/// `legacy::h`. The mark says that the call of a macro answered.
+#[test]
+fn wp821_known_limit_a_macro_call_answers_for_another_name_in_its_body() {
+    let dep = "#pragma once
+namespace acme { struct D { int v; }; }
+namespace gt { inline int pick(acme::D d, long) { return d.v; } }
+namespace legacy {}
+#define TWO(F, E) (legacy::F() * 10 + pick(E, 0))
+";
+    let h = "#pragma once
+namespace legacy { inline int pick(acme::D d, long) { return d.v + 100; }
+inline int h() { return 2; } }
+";
+    let main = "#include \"dep/a.h\"
+#include \"h.h\"
+using gt::pick;
+int main() { return TWO(h, acme::D{1}) + legacy::pick(acme::D{2}, 0) - 100; }
+";
+    for standard in STANDARDS {
+        let run = run("body-names", standard, main, &[("dep/a.h", dep), ("h.h", h)], "");
+        same_value(standard, &run.root, &run.summary, 23);
+        let of = |names| Relation {
+            via: ("ordinary", Some("claim")),
+            found: vec![("legacy::h()", true)],
+            ..unanswered(("m.cpp", at(main, "TWO(h")), names, &[]).remove(0)
+        };
+        let want = [of(&["legacy::pick(acme::D, long)"]), of(&[])];
+        assert_eq!(relations(&run)[0], want, "{standard}");
+        let call = ("expansion", "TWO(h, acme::D{1}");
+        let want = [[("subject", "pick(E, 0"), call], [("caret", "h, acme::D{1}"), call]];
+        let files = [("a.h", dep), ("h.h", h), ("m.cpp", main)];
+        assert_eq!(places(&run, &files)[0], want, "{standard}");
+    }
+}
+
+/// The same limit with two arguments: each has its own error, and the claims at
+/// the call have both functions for each.
+#[test]
+fn wp821_known_limit_a_macro_call_answers_for_all_its_arguments() {
+    let dep = "#pragma once
+namespace legacy {}
+#define TWO(F, G) (legacy::F() * 10 + legacy::G())
+";
+    let h = "#pragma once
+namespace legacy { inline int f() { return 1; } inline int g() { return 2; } }
+";
+    let main = "#include \"dep/a.h\"
+#include \"h.h\"
+int main() { return TWO(f, g); }
+";
+    for standard in STANDARDS {
+        let run = run("arguments", standard, main, &[("dep/a.h", dep), ("h.h", h)], "");
+        same_value(standard, &run.root, &run.summary, 12);
+        let of = || Relation {
+            via: ("ordinary", Some("claim")),
+            found: vec![("legacy::f()", true), ("legacy::g()", true)],
+            ..unanswered(("m.cpp", at(main, "TWO(f")), &[], &[]).remove(0)
+        };
+        assert_eq!(relations(&run)[0], [of(), of()], "{standard}");
+        let call = ("expansion", "TWO(f, g");
+        let want = [[("caret", "f, g"), call], [("caret", "g"), call]];
+        let files = [("a.h", dep), ("h.h", h), ("m.cpp", main)];
+        assert_eq!(places(&run, &files)[0], want, "{standard}");
+    }
+}
+
+/// A limit, not a rule. The image selects a partial specialization, so the mark
+/// after the edits is in another declaration than the one before them. No record
+/// is at the first, and the claim at the second answers: its entities are the
+/// template and that specialization, which the primary template does not refer to.
+#[test]
+fn wp821_known_limit_a_mark_after_the_edits_answers_for_another_declaration() {
+    let dep = "#pragma once
+namespace acme { template <class T> char k(T &) { return 7; } }
+namespace gt { template <bool B> struct when {};
+template <> struct when<true> { using type = void; }; }
+";
+    let h = "#pragma once
+#include \"dep/a.h\"
+namespace legacy { struct C { int v; }; inline int k(const C &c) { return c.v; }
+template <class T, class E = void> struct X { static int go() { return 1; } }; }
+template <class T>
+struct legacy::X<T, typename gt::when<sizeof(k(*(T *)nullptr)) == 1>::type> {
+static int go() { return 2; } };
+";
+    let main = "#include \"h.h\"
+int main() { return legacy::X<legacy::C>::go(); }
+";
+    for standard in STANDARDS {
+        let run = run("marks", standard, main, &[("dep/a.h", dep), ("h.h", h)], "");
+        same_value(standard, &run.root, &run.summary, 1);
+        let plans = relations(&run);
+        let one = &plans[0][0];
+        assert_eq!(one.row, ("finding", "DerivedChanged"), "{standard}");
+        assert_eq!(one.at, Some(("h.h", at(h, "legacy::X<T"))), "{standard}");
+        assert_eq!((one.via, &*one.names), (("ordinary", Some("claim")), &[][..]));
+        let [template, special] = &one.found[..] else { panic!("{one:?}") };
+        assert_eq!(*template, ("legacy::X", true));
+        assert!(special.0.starts_with("legacy::X<type-parameter-0-0, "), "{special:?}");
+        assert_eq!(one.context, [("legacy::X", true)]);
+        let files = [("a.h", dep), ("h.h", h), ("m.cpp", main)];
+        let want = [
+            ("pre", "X { static int go("),
+            ("post", "legacy::X<T, typename gt::when<sizeof(k(*(T *"),
+        ];
+        assert_eq!(places(&run, &files)[0][0], want, "{standard}");
     }
 }
