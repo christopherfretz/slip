@@ -8,7 +8,14 @@ seen Slip.
 |---|---|
 | [`first-look.md`](first-look.md) | Does Slip's front end read this code base, and what stops a first namespace migration run? Read-only. |
 
-Scripts used by the procedures are in this folder (`mkdb.py`, `mkwhich.py`, `which.cpp`).
+Scripts used by the procedures are in this folder:
+
+| Script | What it does |
+|---|---|
+| `mkdb.py` | writes a changed copy of a compilation database |
+| `mkwhich.py`, `which.cpp` | show which standard library the front end reads |
+| `counts.py` | prints the counts of a census and of a run, with no path, name or source text |
+| `counts_test.py` | checks that |
 
 ## Rules common to every procedure
 

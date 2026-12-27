@@ -264,7 +264,7 @@ ALL_WORDS = frozenset().union(
 
 # An error prints one of these and nothing else.
 ERRORS = {
-    "usage": "counts.py: wrong options; see the runbook",
+    "usage": "counts.py: wrong options; see the procedure",
     "parse_out": "counts.py: cannot read the file of --parse-out",
     "parse_err": "counts.py: cannot read the file of --parse-err",
     "summary": "counts.py: cannot read the file of --summary as JSON",

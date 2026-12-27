@@ -71,6 +71,10 @@ python3 $K/mkdb.py compile_commands.json db.json /path/to/the/g++
 
 with the `g++` that the commands use. It keeps the C++ entries and prints counts.
 
+Two options are for later, when a step asks for them; repeat them each time you make a copy:
+`--drop=-fsome-option` leaves a compiler option out of every command, and `--std=gnu++17` changes the
+standard. Python 3.6 or later runs every script of this folder, with no package.
+
 Report: the line it prints. Check its "not C++" count against what you expect: an entry whose compiler word
 is not recognized as `g++` / `c++` (with a prefix or a version suffix, or behind `ccache`) is left out too.
 
@@ -92,15 +96,41 @@ $S parse --db db.json --store /scratch/slip-st-a --limit 50 -j 8 > parse50.out 2
 $S parse --db db.json --store /scratch/slip-st-a -j 8 > parse.out 2> parse.err                  # everything
 ```
 
-`-j` is the number of worker processes; start with 8 and report the memory you saw. Exit status 1 only means
-that some units are not `ok`. `parse.out` ends with count lines: `plan`, `observers`, `excluded <reason> <n>`,
-`selected`, `shard <status> <n>`, `job <end> <n>`, `wall`, `peak_rss <bytes> <file>`, `run <path>`.
-`parse.err` has one line for each unit that is not `ok`: `slip: <status>: <main file>: <first line of the
-message>`.
+`-j` is the number of worker processes; start with 8 and report the memory you saw. Look at the trial before
+you start the whole census: one cause for most of the refusals is nearly always the set-up (a generated header
+that is not built, a wrong GCC folder).
+
+The exit status: 0, every unit is `ok`. 1, some are not: a result, not a failure. 2, the command line is wrong.
+3, something cannot be read, and the one line on standard error says what (`the store is busy`: another `slip`
+uses it).
+
+`parse.out` ends with count lines: `plan`, `observers`, `excluded <reason> <n>`, `selected`,
+`shard <status> <n>`, `job <end> <n>`, `wall`, `peak_rss <bytes> <file>`, `run <path>`. `parse.err` has one
+line for each unit that is not `ok`: `slip: <status>: <main file>: <first line of the message>`. The statuses:
+`diagnosed`, the front end finds an error in the code; `rejected`, it does not take the command; `failed`,
+time, memory or a crash.
+
+An excluded command has no line in `parse.err`. If a reason but `not_a_compile` is not 0, this lists the
+commands, and for `unsupported_flag` the option that the front end does not know. Its output holds paths:
+
+```
+$S dump /scratch/slip-st-a/plans/* | python3 -c '
+import json, sys
+for x in json.load(sys.stdin)["sections"]["excluded"]:
+    print(x["reason"], x["detail"], x["file"])' | sort | head -50
+```
+
+(If the store holds more than one plan, name the one of the `plan` line of `parse.out`.)
 
 Report for Part A:
-- the count lines, **without** the file of `peak_rss` and without the `run` line (they hold paths);
-- the refused units, grouped by KIND of first error, with a count per kind and the error text with
+- the output of the counting script. It prints counts and no path or name (see "The counts" below):
+
+  ```
+  python3 $K/counts.py --parse-out parse.out --parse-err parse.err
+  ```
+
+- the script groups the refused units by a rough class of their first error. Where a class is large, or is
+  `other`: the units by KIND of first error, with a count per kind and the error text with
   identifiers replaced. Group by the shape of the message, for example: "unknown option `-fX`" (option names
   are fine to report), "file not found" (say whether it is a generated header, a system header or a project
   header, not its name), "no member named A in B", "call is ambiguous", "static assertion failed", a crash or
@@ -109,7 +139,7 @@ Report for Part A:
   nothing of the code base left) that shows the same error with the same compiler flags, plus those flags
   without paths (`g++ -std=gnu++17 -O2 -DNDEBUG ...`). Check that the compiler itself accepts the file. This
   is the most useful part of the report: each such file becomes a fix in the front end;
-- wall time and peak memory.
+- wall time and peak memory, if they are far from "Time and memory" below.
 
 If more than a quarter of the units are refused, stop after Part A.
 
@@ -157,26 +187,76 @@ whether the step says anything:
 - `$OUT/final.patch` holds source text of the code base. It stays on the machine.
 
 Report for Part B:
-- the exit status, wall time, peak memory;
+- the exit status;
+- the output of the counting script:
+
+  ```
+  python3 $K/counts.py --summary $OUT/summary.json --rounds-dir $OUT/rounds --store $OUT/store --slip $S
+  ```
+
+  If the run stopped before its first judgment, leave out the last three options;
 - whether `$OUT/final.patch` exists and its size in lines (not its content);
-- from `$OUT/summary.json`: only values that are numbers or Slip's own words. In particular `stop_reason`,
-  and for `rounds[0]`: `movers`, `stayers` (or `attempted`), the keys and numbers of `stay_seeds_by_rule`
-  and `sites_by_reason`. If a value contains a name or a path of the code base, leave it out;
 - the last five lines of `migrate.log` with identifiers and paths replaced;
 - `git status --short` of the checkout: unchanged.
 
-**Keep `OUT` and the stores.** A later version of this folder brings a script that prints counts only from
-them.
+**Keep `OUT` and the stores** until the report is answered.
+
+To stop a run, send SIGTERM to the `slip` process that you started (`kill <its number>`), never SIGKILL.
+
+## The counts
+
+`counts.py` prints one whole number on each line, behind words that stand in the script itself. A word of your
+files is printed only if it is in the script's list for that field, and anything else is counted as `other`. So
+no path, no name and no source text comes out, and an error prints a fixed line. `python3 $K/counts_test.py`
+checks this. Read the output before you send it all the same, and send no other file: `parse.err`,
+`migrate.log`, `summary.json` and the stores hold paths, names and source text.
+
+| Begins with | Is |
+|---|---|
+| `command` | commands of the database: listed, excluded by reason, taken |
+| `shard`, `job` | units by result; how the worker processes ended |
+| `refused_unit` | units that are not `ok`, by status and class of the first error |
+| `census wall_ms`, `census peak_rss_mib` | time of the census, and memory of its largest worker |
+| `run_stop`, `run rounds` | why the run ended, and its number of plans |
+| `plan_1` | the first plan: entities that move and that stay, by rule; places that were not written, by reason |
+| `census` with `movers`, `stayers`, `by_rule`, `by_class` | the same for the last plan |
+| `judged_control` | why the judge stopped, its judgments, and what it kept back, by reason |
+| `phase` | time and memory of each part of the run |
+| `judgment_1` | units that the first judgment accepted, and what it did not accept, by rule, cause and kind |
+
+## Time and memory
+
+Measured on 104 units of LLVM's Clang libraries and their tests, g++ 13 at `-std=gnu++17`, x86_64, 8 CPUs that
+other work shared, as figures for 100 units:
+
+| | CPU time | Wall time, 8 workers | Largest worker | Store |
+|---|---|---|---|---|
+| the census | 15 min | 2.3 min | 400 MB | 13 MB |
+
+- Without `-j` Slip takes one worker for each CPU.
+- `--memory <size>`, such as `--memory 24G`, is what all workers together may use. Without it Slip takes the
+  memory of the machine, or of the container, less a tenth and at least 2 GiB. It starts fewer workers when
+  the memory is short, so on a shared machine give this number.
+- `--observer-timeout <seconds>` ends a unit that takes longer. The default is one hour.
+
+All three work for both commands.
 
 ## If something fails
 
 | What you see | What to do |
 |---|---|
 | Slip does not build | report the first error; stop |
-| `slip: ... unknown option` for a compiler flag of the commands | report the flag; try once with that flag removed from the database copy and say so |
 | step 3 names another library version than the compiler's | stop, report the number |
+| `excluded unsupported_flag` is not 0 | list the options as in Part A and report them; try once with `mkdb.py --drop=<option>` and say so |
+| `excluded missing_file` is not 0 | the database names files that are not there: build them, or leave the entries out |
+| `excluded unsupported_compiler` is not 0 | these commands name a compiler that Slip does not know, often a wrapper script; put the real compiler into the copy |
+| many units with "file not found" | a generated header is not built, or the GCC folder is wrong |
+| `failed memory`, or `job killed_memory` is not 0 | a smaller `-j` or a larger `--memory`, with a new `--store` |
+| `failed timeout` | a larger `--observer-timeout`, with a new `--store` |
 | a parse run is killed or hangs | halve `-j`, try once more, report both |
 | `stop_reason` is `fold_error` | a unit of the database does not parse: the reduced database missed it; report the count of `observer_errors` |
+| nearly everything stays, under `S1:dependency` | code that uses `OLD` is not owned; see the first point on ownership |
+| status 2 with `unlisted_declaring_file` | `--unlisted-readonly` is missing |
 | status 2 with `closure_gap` | an owned directory has no `--unobserved`; add it and say so |
 | `migrate run` exits at once with another message about `--owned`, unlisted files or ownership | report the message with names replaced; do not guess other flags |
 | `migrate run` exits with "harness" in the message | `SLIP_HARNESS=1` was not exported |
