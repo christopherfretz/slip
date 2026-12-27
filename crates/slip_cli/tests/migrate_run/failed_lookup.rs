@@ -14,6 +14,7 @@ use super::failed_lookup_programs::{self as programs, Program, ROW, UNRESOLVED, 
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::report;
 use super::wp584_compilers::{code_at, published};
+use super::wp636_stays::lost;
 use super::*;
 
 type Mode = (&'static str, &'static [&'static str]);
@@ -128,7 +129,7 @@ fn a_function_in_the_namespace_the_class_leaves_is_not_published() {
 ///
 /// The other 9 are not published since Kiln WP-5745: an operand behind the one
 /// that failed has no account any more. That refuses right images too
-/// (`wp802_an_unrelated_function_in_the_destination_is_published`).
+/// (`wp802_known_loss_an_unrelated_function_in_the_destination`).
 #[test]
 fn known_wrong_gcc_looks_a_name_up_where_clang_does_not_and_it_is_published() {
     let (held, programs): (Vec<_>, Vec<_>) =
@@ -155,10 +156,16 @@ const HELD: [&str; 9] = [
 
 /// The right twins of `alias` and `later_class`. A read-only header already opens
 /// the destination, and declares a function there that the lookup does not ask
-/// for. Every compiler returns 7 before and after.
+/// for. Every compiler returns 7 for the program, and for the image that was
+/// published until Kiln WP-5745. An operand behind the failed one has no account
+/// since then, so the row of the alias, or of the match of `Y`, is compared with
+/// the namespace in it, and differs. No mode publishes anything, with or without
+/// `--judge-rounds`. The front end's certificate would bring the images back.
 #[test]
-fn wp802_an_unrelated_function_in_the_destination_is_published() {
-    let mut lost = Vec::new();
+fn wp802_known_loss_an_unrelated_function_in_the_destination() {
+    let [engine, ladders, ordinary] = MODES;
+    let runs = [(engine, ""), (engine, "40"), (ladders, ""), (ladders, "40"), (ordinary, "")];
+    let mut names = Vec::new();
     for mut p in programs::known_wrong() {
         if !["alias", "later_class"].contains(&&*p.name) {
             continue;
@@ -171,28 +178,21 @@ fn wp802_an_unrelated_function_in_the_destination_is_published() {
         p.dep = dep.join("\n") + "\n";
         assert!(p.dep.contains("int hat("), "{}", p.dep);
         for standard in ["c++17", "c++20", "c++23"] {
-            for (mode, options) in &MODES[..2] {
-                let at = format!("failed-lookup-unrelated-{}-{mode}-{standard}", p.name);
+            for ((mode, options), rounds) in runs {
+                let at = format!("failed-lookup-unrelated-{}-{mode}{rounds}-{standard}", p.name);
                 let root = test_root(&at);
                 let main = p.main.replace("HEADER", "dep/dep.h");
                 let dep = [("dep/dep.h", &*p.dep)];
-                let summary = run_with_standard(&root, "40", &main, "", &dep, options, standard);
+                let summary = run_with_standard(&root, rounds, &main, "", &dep, options, standard);
                 let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-                if get_str(&summary, "stop_reason") != Some("refusal_free") || patch.is_empty() {
-                    lost.push(at);
-                    continue;
-                }
-                let mut compilers = vec![oracle::oracle().link()];
-                let gcc = gcc("the programs with a failed lookup");
-                compilers.extend(gcc.map(|gcc| with_linker(&gcc)));
-                for compiler in compilers {
-                    let value = code_at(standard, &root, compiler, &published(&root));
-                    assert_eq!(value, Some(7), "{at}");
-                }
+                let why =
+                    if mode == "ordinary" { "verify_rejected" } else { "finding: DerivedChanged" };
+                assert_eq!(lost(&at, &summary, &patch), [why], "{at}");
             }
         }
+        names.push(p.name);
     }
-    assert!(lost.is_empty(), "nothing is published for {lost:?}");
+    assert_eq!(names, ["later_class", "alias"]);
 }
 
 /// Every compiler would go from 7 to 50 (`ordinary_lookup_start`) or from 50 to

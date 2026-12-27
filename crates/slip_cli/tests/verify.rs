@@ -16,6 +16,8 @@
 #[path = "../../../tests/common/built.rs"]
 mod built;
 mod common;
+#[path = "verify/completed_class.rs"]
+mod completed_class;
 #[path = "common/every_cause.rs"]
 mod every_cause;
 #[path = "verify/failed_lookup.rs"]

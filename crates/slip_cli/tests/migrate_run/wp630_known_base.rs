@@ -2,8 +2,8 @@
 //! look up again, on an object whose class the definition knows.
 use super::built::{gcc, with_linker};
 use super::wp584_compilers::code_at;
-use super::wp630_kiln_pin::{ENGINE, LADDERS, refused, run, stale};
-use super::wp636_stays::refused_an_image;
+use super::wp630_kiln_pin::{ENGINE, LADDERS, LADDERS_20, refused, run, stale};
+use super::wp636_stays::{lost, refused_an_image};
 use super::*;
 use std::io::Write as _;
 
@@ -413,7 +413,11 @@ fn wp630_a_known_base_that_hides_the_new_name_gets_a_global_qualifier() {
 /// Such a name gets no proposal either, and the engine publishes nothing. Kiln
 /// `93c1f65b6` moved all three (`refusal_free`, 4 before and after).
 ///
-/// Right twin: a base that is an ordinary class. It moves.
+/// With an ordinary class for the base the engine moved it until Kiln WP-5792, and does
+/// not now, for the same message. The front end records what the lookup finds at
+/// instantiation since then, and Slip takes no proposal from that. With and without
+/// `--judge-rounds` it ends alike. The ladders publish the move of `B` in all four, with
+/// the call as written.
 #[test]
 fn wp630_known_loss_a_harmless_dependent_base_keeps_the_file() {
     for (level, base) in [("direct", "A<T>"), ("above", "M<T>"), ("member", "P"), ("ordinary", "Z")]
@@ -429,20 +433,26 @@ fn wp630_known_loss_a_harmless_dependent_base_keeps_the_file() {
                  static int g() {{ L l; return l.legacy::B::m(); }}\n}};\n\
                  int main() {{ return O<int>::g(); }}\n"
             );
-            let tag = format!("harmless-{level}-{standard}");
-            let (patch, report, summary) = run(&tag, standard, ENGINE, &source, "");
-            let stop = get_str(&summary, "stop_reason");
-            if level == "ordinary" {
-                assert_eq!(stop, Some("refusal_free"), "{tag}");
-                wp343_verified(&tag, &report, &patch);
-                assert!(patch.contains("l.acme::B::m()"), "{tag}: {patch}");
-            } else {
-                assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
-                refused_an_image(&tag, &summary);
+            for (mode, options) in LOSING_ENGINE {
+                let tag = format!("harmless-{level}-{mode}-{standard}");
+                let (patch, _, summary) = run(&tag, standard, options, &source, "");
+                assert_eq!(lost(&tag, &summary, &patch), [UNKNOWN_LEGACY], "{tag}");
+            }
+            for (mode, options) in PUBLISHING_LADDERS {
+                let tag = format!("harmless-{level}-{mode}-{standard}");
+                let (patch, _, summary) = run(&tag, standard, options, &source, "");
+                assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+                assert!(patch.contains(&format!("+struct L : {base}, acme::B {{}};")), "{patch}");
+                assert!(patch.contains("\n static int g() { L l; return l.legacy::B::m(); }"));
             }
         }
     }
 }
+
+const LOSING_ENGINE: [(&str, &[&str]); 2] =
+    [("engine", &["--judged-control"]), ("engine-40", ENGINE)];
+const PUBLISHING_LADDERS: [(&str, &[&str]); 2] = [("ladders", LADDERS), ("ladders-20", LADDERS_20)];
+const UNKNOWN_LEGACY: &str = "diagnostic: use of undeclared identifier 'legacy'";
 
 /// The class of the object has no dependent base as the template writes it, and an
 /// explicit specialization of the member class adds one that hides the qualifier.
@@ -472,23 +482,30 @@ fn wp802_a_specialization_that_adds_a_hiding_base_is_not_published() {
 }
 
 /// The right twin: the base of the specialization hides nothing, and every compiler
-/// returns 4 before and after.
+/// returns 4 before and after. The engine published it until Kiln WP-5792. Slip takes no
+/// proposal from that record, so the image keeps `p.legacy::B::m()`, which does not
+/// compile. The ladders give that name a using-declaration and publish the rest.
 #[test]
-fn wp802_a_specialization_whose_base_hides_nothing_moves() {
+fn wp802_known_loss_a_specialization_whose_base_hides_nothing() {
     let source = format!("{HIDDEN}{HIDES_LEGACY}{}", SPECIALIZED.replace("BASE", "Plain"));
-    let mut lost = Vec::new();
     for standard in ["c++20", "c++23"] {
-        for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
+        for (mode, options) in LOSING_ENGINE {
             let tag = format!("specialized-Plain-{standard}-{mode}");
             let (patch, _, summary, values) =
                 migrated_with(&both_gcc(), &tag, standard, options, &source, "");
             unmoved(&tag, &values, 4, 4);
-            if get_str(&summary, "stop_reason") != Some("refusal_free") || patch.is_empty() {
-                lost.push(tag);
-            }
+            assert_eq!(lost(&tag, &summary, &patch), [UNKNOWN_LEGACY], "{tag}");
+        }
+        for (mode, options) in PUBLISHING_LADDERS {
+            let tag = format!("specialized-Plain-{standard}-{mode}");
+            let (patch, _, summary, values) =
+                migrated_with(&both_gcc(), &tag, standard, options, &source, "");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            assert!(patch.contains("+struct P : acme::B {};"), "{tag}: {patch}");
+            assert_eq!(values.len(), 2, "{tag}");
+            unmoved(&tag, &values, 4, 4);
         }
     }
-    assert!(lost.is_empty(), "nothing is published for {lost:?}");
 }
 
 /// Every row of `values` has `gcc` for each GCC and `clang` for Clang, whose own is last.
@@ -538,23 +555,36 @@ fn wp802_a_specialization_that_rebinds_an_alias_is_not_published() {
 }
 
 /// The right twin: `Q<char>`, whose `K` is not specialized. Every compiler returns 1
-/// before and after.
+/// before and after. The engine and the ordinary mode published it until Kiln WP-5792. In
+/// the engine's image `AL` has no declaration, and the ordinary mode refuses to spell the
+/// name (`dependent_member_qualifier`). The ladders keep `Q` in `legacy` and move nothing.
 #[test]
-fn wp802_an_alias_that_no_specialization_rebinds_moves() {
+fn wp802_known_loss_an_alias_that_no_specialization_rebinds() {
     let source = REBOUND.replace("ARGUMENT", "char");
-    let mut lost = Vec::new();
     for standard in ["c++20", "c++23"] {
-        for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])] {
+        let migrated = |mode, options| {
             let tag = format!("rebound-char-{standard}-{mode}");
             let (patch, _, summary, values) =
                 migrated_with(&both_gcc(), &tag, standard, options, &source, REBINDS);
             unmoved(&tag, &values, 1, 1);
-            if get_str(&summary, "stop_reason") != Some("refusal_free") || patch.is_empty() {
-                lost.push(tag);
-            }
+            (tag, patch, summary)
+        };
+        for (mode, options) in LOSING_ENGINE {
+            let (tag, patch, summary) = migrated(mode, options);
+            let why = "diagnostic: use of undeclared identifier 'AL'";
+            assert_eq!(lost(&tag, &summary, &patch), [why], "{tag}");
+        }
+        let (tag, patch, summary) = migrated("ordinary", &[]);
+        let stop = get_str(&summary, "stop_reason");
+        assert_eq!((stop, patch.as_str()), (Some("refusal_free"), ""), "{tag}");
+        let refusal = "spell_rejected:dependent_member_qualifier";
+        assert_eq!(refused(&summary, refusal), Some(1), "{tag}");
+        for (mode, options) in PUBLISHING_LADDERS {
+            let (tag, patch, summary) = migrated(mode, options);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            assert!(patch.contains("+} namespace legacy {  template <class T> struct Q {"));
         }
     }
-    assert!(lost.is_empty(), "nothing is published for {lost:?}");
 }
 
 /// A class template with a qualified or a `decltype` argument, as the first name after

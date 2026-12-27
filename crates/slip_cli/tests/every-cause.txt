@@ -8,6 +8,8 @@
 # Kiln WP-5026 (extent accounting) charges a constant evaluation outside its
 # closed list, such as a lambda called in a requires-clause: those keys list
 # `unaccounted substitution/unaccounted` after their first cause.
+# Kiln WP-6366 charges a class made from a template that a key completes and no
+# row names: the concepts of `friend-calls` list it after their first cause.
 relocate	adl_hold_r2/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<void *, void *>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 relocate	adl_hold_r2/zz_verify#1	pre	derived_indeterminate bindings in the satisfaction of std::__detail::__3way_builtin_ptr_cmp<void *, void *>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 relocate	fr10_kl_alone/zz_verify#1	post	derived_indeterminate bindings in the satisfaction of template <class> requires (...()) int legacy::rf(type-parameter-0-0)<int>	undeclared_local; unaccounted local/numbering; unaccounted substitution/unaccounted; unaccounted key/cycle
@@ -1626,6 +1628,8 @@ verify	wp053-failed-lookup-right-c++20#1	post	derived_indeterminate bindings in 
 verify	wp053-failed-lookup-right-c++20#1	pre	derived_indeterminate bindings in the match of X<type-parameter-0-0, typename V<decltype(sink(miss(T()), hit(T())))>::type> for <legacy::E, void>	unaccounted substitution/unaccounted; unaccounted substitution/row-miss
 verify	wp053-failed-lookup-source-c++20#1	post	derived_indeterminate bindings in the match of X<type-parameter-0-0, typename V<decltype(sink(miss(T()), hit(T())))>::type> for <legacy::E, void>	unaccounted substitution/unaccounted; unaccounted substitution/row-miss
 verify	wp053-failed-lookup-source-c++20#1	pre	derived_indeterminate bindings in the match of X<type-parameter-0-0, typename V<decltype(sink(miss(T()), hit(T())))>::type> for <legacy::E, void>	unaccounted substitution/unaccounted; unaccounted substitution/row-miss
+verify	wp053-friend-calls-0#1	post	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
+verify	wp053-friend-calls-0#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 verify	wp053-friend-calls-1#1	post	derived_indeterminate bindings in the satisfaction of C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 verify	wp053-friend-calls-1#1	post	derived_indeterminate bindings in the satisfaction of legacy::C<legacy::E>	unaccounted substitution/row-unresolved; unaccounted substitution/unaccounted
 verify	wp053-wp268-fr1-a04#1	pre	indeterminate legacy	unaccounted AttrNode/kind; unaccounted AttrNode/a; unaccounted AttrNode/b
