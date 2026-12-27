@@ -11,6 +11,7 @@
 use super::built::{gcc, with_linker};
 use super::wp630_known_base::both_gcc;
 use super::wp636_stays::stays;
+use super::wp820_holds::states;
 use super::*;
 
 pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -509,6 +510,12 @@ int main() { legacy::Mask m; legacy::Second s; legacy::Third t; legacy::Fourth f
     let steps =
         [CUT, &CUT.replace("a.h: Mask", "b.h: Second"), &CUT.replace("a.h: Mask", "c.h: Third")];
     kept("chain", &files, &[], &steps, &["kind.h"], ("max_rounds", &[]));
+    // WP-820 §3: only the third plan is judged, so the three holds share its state.
+    for standard in STANDARDS {
+        let run = run("chain-holds", &files, standard, ENGINE, &[]);
+        let want = [2, 3, 4].map(|plan| (plan, vec![(4, "cleared")]));
+        assert_eq!(states(&run.summary), want, "{standard}");
+    }
 }
 
 /// `Second` befriends `Mask` and `Third` befriends `Second`, so both stay with

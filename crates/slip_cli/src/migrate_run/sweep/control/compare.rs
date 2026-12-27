@@ -306,11 +306,11 @@ impl Engine<'_, '_> {
         let unverifiable =
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         rows.near = std::mem::take(&mut judged.blame.near);
-        let named = |key: &Digest| {
-            let readers = judged.blame.declarations.get(key).map(|signals| signals.readers.clone());
-            (*key, readers.unwrap_or_default())
-        };
-        rows.named = judged.blame.units.keys().map(named).collect();
+        for key in judged.blame.units.keys() {
+            let signals = judged.blame.declarations.get(key);
+            let readers = signals.into_iter().flat_map(|signals| &signals.readers);
+            rows.named.entry(*key).or_default().extend(readers);
+        }
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds
@@ -404,6 +404,12 @@ impl Engine<'_, '_> {
         }
         let splits = issues::split_movers(report, self.basis.fold, self.basis.tracks);
         let parts = self.split_sites(&splits.values().flatten().copied().collect());
+        // The issue of a split has no reader, but its rows here have one.
+        for (&id, units) in &splits {
+            for &unit in units {
+                rows.named.entry(unit).or_default().insert(id);
+            }
+        }
         let mut answers = Answers::new();
         for o in &checked.observers {
             let id = o.observer;

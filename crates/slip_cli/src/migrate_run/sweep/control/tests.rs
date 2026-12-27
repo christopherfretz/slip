@@ -262,9 +262,7 @@ fn answer(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named) {
 }
 
 /// [`answer`], and what each row is in every plan.
-fn answer_with_ids(
-    change: impl FnOnce(&mut Case),
-) -> (protocol::Reader, Named, Vec<holds::RowId>) {
+fn answer_with_ids(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named, Vec<holds::RowId>) {
     let mut judged = gate::Judged::default();
     judged.verdict.checked = true;
     let mut case = Case {

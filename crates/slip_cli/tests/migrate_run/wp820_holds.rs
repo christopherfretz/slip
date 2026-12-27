@@ -93,6 +93,24 @@ fn holds(run: &Run) -> Vec<Hold<'_>> {
     rows(control, "holds").iter().map(read).collect()
 }
 
+/// For each hold its plan, and the state after each judged plan.
+pub(super) fn states(summary: &Value) -> Vec<(u64, Vec<(u64, &str)>)> {
+    let states = |hold| {
+        let states = rows(hold, "states").iter();
+        states.map(|at| (get_u64(at, "plan").unwrap(), text(at, "state"))).collect()
+    };
+    let holds = rows(control(summary), "holds").iter();
+    holds.map(|hold| (get_u64(hold, "plan").unwrap(), states(hold))).collect()
+}
+
+/// The main file, the kind and the kind of the finding of each row that this
+/// hold answers.
+pub(super) fn origin(hold: &Value) -> Vec<(&str, &str, Option<&str>)> {
+    let rows = rows(hold, "origin").iter();
+    let main = |row| text(row, "reader").rsplit_once('/').unwrap().1;
+    rows.map(|row| (main(row), text(row, "kind"), get_str(row, "finding"))).collect()
+}
+
 /// The offset of `what` in `text`.
 fn at(text: &str, what: &str) -> u64 {
     text.find(what).unwrap() as u64
@@ -199,5 +217,155 @@ fn wp820_the_ledger_depends_on_neither_the_directory_nor_the_workers() {
         let first = of("a", &["-j", "1"]);
         assert_eq!(of("b", &["-j", "1"]), first, "{name}: another directory");
         assert_eq!(of("c", &["-j", "4"]), first, "{name}: four workers");
+    }
+}
+
+/// The ties of the first hold of a run in the directory `tag`.
+fn tied(tag: &str, standard: &str) -> Vec<[String; 3]> {
+    let k = "#define PAIR(N) namespace legacy { static int N##h() { return 2; } \
+             static int N##spare() { return 4; } }\n";
+    let main = "#include \"h.h\"
+namespace L = legacy;
+namespace legacy { int mine() { return 0; } }
+int n(); int p();
+int main() { return L::ah() + legacy::mine() + n() + p(); }
+";
+    let extra = [
+        ("k.h", k),
+        ("h.h", "#pragma once\n#include \"k.h\"\nPAIR(a)\n"),
+        (
+            "n.cpp",
+            "#include \"k.h\"\nPAIR(b)\nint n() { return legacy::bh() + legacy::bspare(); }\n",
+        ),
+        ("p.cpp", "#include \"h.h\"\nint p() { return legacy::aspare(); }\n"),
+    ];
+    let flags = [&*format!("-std={standard}")];
+    let run = migrate_limited("40", &flags, tag, main, &extra, "", JUDGED);
+    same_value(standard, &run.root, &run.summary, 12);
+    let hold = &rows(control(&run.summary), "holds")[0];
+    let words = |tie| ["name", "from_name", "edge"].map(|key| text(tie, key).to_owned());
+    rows(hold, "tied").iter().map(words).collect()
+}
+
+/// Rules 2 and 5. The functions of `n.cpp` are asked for, and those of `h.h`
+/// are written by the same macro text. All are local to a file, so their keys
+/// have the directory in them, and each directory puts them in another order.
+#[test]
+fn wp820_the_ties_of_a_hold_do_not_depend_on_the_directory() {
+    let want = ["legacy::ah()", "legacy::aspare()"]
+        .map(|name| [name, "legacy::bh()", "shared_text"].map(str::to_owned));
+    for n in 0..8 {
+        let standard = STANDARDS[n % 3];
+        assert_eq!(tied(&format!("wp820-tied-{n}"), standard), want, "{n} {standard}");
+    }
+}
+
+/// `q.cpp` uses `h` by the name of an alias. Its error names no unit, and only
+/// the last hold answers it.
+const OTHER: [(&str, &str); 2] = [
+    ("h.h", "#pragma once\nnamespace legacy { inline int h() { return 2; } }\n"),
+    ("q.cpp", "#include \"h.h\"\nnamespace L = legacy;\nint q() { return L::h(); }\n"),
+];
+
+/// Rule 2. Two readers are rejected, and the step makes the unit stay that the
+/// rows of `m.cpp` name or are around: an error, a finding, or a split. The
+/// other reader is not in the origin. It has a hold of its own.
+#[test]
+fn wp820_the_origin_has_only_the_readers_whose_rows_led_to_the_step() {
+    let only = "#pragma once
+namespace legacy { constexpr int only() { return 1; } }
+#define K() only()
+#define C0() f0()
+";
+    let error = "#include \"dep/dep.h\"
+namespace legacy { int f0() { return K(); } int f1() { return C0(); } }
+int q();
+int main() { return legacy::f1() + q(); }
+";
+    let size = "#pragma once
+namespace legacy { struct B { char c[4]; }; }
+namespace acme { struct B { char c[5]; }; }
+#define SIZE() sizeof(B)
+";
+    let finding = "#include \"dep/dep.h\"
+namespace legacy { int f() { return SIZE(); } int unrelated() { return 7; } }
+int q();
+int main() { return legacy::f() + legacy::unrelated() + q(); }
+";
+    // This finding has the key of `v`, the one before that of no mover.
+    let named = "#include \"dep/dep.h\"
+namespace legacy { inline constexpr int v = SIZE(); int unrelated() { return 7; } }
+int q();
+int main() { return legacy::v + legacy::unrelated() + q(); }
+";
+    let split = "#define OPEN namespace legacy
+namespace legacy { struct N { int n; }; template <class T> int hv(T) { return 9; } \
+template <class T> int look(T t) { int (*p)(T) = &hv; return p(t); } }
+#define BOTH(M) OPEN { int hv(N); } namespace M { int hv(N a) { return a.n; } }
+BOTH(legacy)
+int q();
+int main() { return legacy::look(legacy::N{3}) - 3 + q(); }
+";
+    // No digest has the type of `a`, so the finding says nothing of what is
+    // near it. Only the refuted binding does.
+    let dep = "namespace acme { struct Dep { int k() const { return 50; } }; }
+struct Dep { int k() const { return 7; } };
+";
+    let binding = "#include \"dep/dep.h\"
+namespace legacy { int h(int n) { int a[n]; a[0] = 0; return Dep().k() + a[0]; } }
+int q();
+int main() { return legacy::h(3) + q(); }
+";
+    let row = |kind, finding| ("m.cpp", kind, finding);
+    let [error_row, split_row] = ["diagnostic", "split"].map(|kind| vec![row(kind, None)]);
+    let changed = vec![row("finding", Some("Changed"))];
+    let both = vec![changed[0], row("finding", Some("DerivedChanged"))];
+    let refuted = vec![row("binding", None), row("finding", Some("Indeterminate"))];
+    let programs = [
+        ("error", only, error, ("legacy::f0()", "diagnostic"), error_row, 3),
+        ("finding", size, finding, ("legacy::f()", "finding"), changed, 13),
+        ("named", size, named, ("legacy::v", "finding"), both, 13),
+        ("binding", dep, binding, ("legacy::h(int)", "finding"), refuted, 9),
+        ("split", "", split, ("legacy::hv(legacy::N)", "split"), split_row, 8),
+    ];
+    for (name, dep, main, asked, origin_rows, value) in programs {
+        let extra = [&OTHER[..], &[("dep/dep.h", dep)]].concat();
+        for standard in STANDARDS {
+            let tag = format!("wp820-origin-{name}-{standard}");
+            let flags = [&*format!("-std={standard}")];
+            let run = migrate_limited("40", &flags, &tag, main, &extra, "", JUDGED);
+            same_value(standard, &run.root, &run.summary, value);
+            let all = rows(control(&run.summary), "holds");
+            let keys: Vec<_> =
+                rows(&all[0], "keys").iter().map(|k| (text(k, "name"), text(k, "why"))).collect();
+            assert_eq!(keys, [asked], "{tag}");
+            assert_eq!(origin(&all[0]), origin_rows, "{tag}");
+            let last = all.last().unwrap();
+            assert_eq!(origin(last), [("q.cpp", "diagnostic", None)], "{tag}");
+        }
+    }
+}
+
+/// Rule 1. Verify does not accept `m.cpp`, whose array has no digest in either
+/// image. Its findings have no place, so the key of each stands in for one.
+#[test]
+fn wp820_a_reader_that_verify_does_not_accept_has_its_findings_as_rows() {
+    let main = "namespace legacy { inline int s() { return 7; } }
+int k(int n) { int a[n]; a[0] = 0; return a[0]; }
+int main() { return legacy::s() + k(1); }
+";
+    for standard in STANDARDS {
+        let tag = format!("wp820-unverified-{standard}");
+        let flags = [&*format!("-std={standard}")];
+        let run = migrate_limited("40", &flags, &tag, main, &[], "", JUDGED);
+        same_value(standard, &run.root, &run.summary, 7);
+        let [hold] = rows(control(&run.summary), "holds") else { panic!("{:?}", run.summary) };
+        let row = |finding| ("m.cpp", "unverified", Some(finding));
+        assert_eq!(origin(hold), [row("DerivedIndeterminate"), row("Indeterminate")], "{tag}");
+        for row in rows(hold, "origin") {
+            assert!(get_str(row, "key").is_some(), "{tag}: {row:?}");
+            assert_eq!(["path", "offset"].map(|key| row.get(key)), [Some(&Value::Null); 2]);
+        }
+        assert_eq!(get_u64(control(&run.summary), "rows_without_place"), Some(2), "{tag}");
     }
 }
