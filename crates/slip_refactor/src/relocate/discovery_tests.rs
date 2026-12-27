@@ -304,14 +304,21 @@ fn the_planner_takes_only_what_is_declared_at_block_scope_alone() {
     }
 }
 
-/// The ties of each form of a friend line in `legacy::C`, as `friend`-`class` pairs, for
-/// every line and for the hard ones only (WP-827), with the links themselves.
-fn friend_links(body: &str) -> [Vec<(String, BTreeSet<Digest>)>; 2] {
-    let scratch = Scratch::in_test_root_or_temp("wp827-friend-links").unwrap();
-    let tree = Tree::new(&scratch, "case", &[("a.cpp", body.as_bytes())]).unwrap();
+/// What `take` reads from the ties of the friend lines of `a.cpp`, for every line and for
+/// the hard ones only (WP-827). It also gets the name of each unit. `readonly` names the
+/// directories that are not owned.
+fn of_friend_ties<T: Send>(
+    texts: &[(&str, &str)],
+    readonly: &[&str],
+    take: impl Fn(&FriendTies, &BTreeMap<Digest, String>) -> T + Sync,
+) -> [T; 2] {
+    let scratch = Scratch::in_test_root_or_temp("wp827-friend-ties").unwrap();
+    let files: Vec<_> = texts.iter().map(|&(path, text)| (path, text.as_bytes())).collect();
+    let tree = Tree::new(&scratch, "case", &files).unwrap();
+    let bytes = |path: &std::path::Path| path.as_os_str().as_encoded_bytes().to_vec();
     let own = Ownership {
-        owned: vec![tree.root().as_os_str().as_encoded_bytes().to_vec()],
-        readonly: vec![],
+        owned: vec![bytes(tree.root())],
+        readonly: readonly.iter().map(|dir| bytes(&tree.root().join(dir))).collect(),
         rebuilt: vec![],
     };
     let rule = MigrateRule::parse("legacy", "acme").unwrap();
@@ -319,7 +326,7 @@ fn friend_links(body: &str) -> [Vec<(String, BTreeSet<Digest>)>; 2] {
     options.pp_record = true;
     let (_, found) = tree
         .parse(&tree.observer("a.cpp", "c++20", &[]), &options, |parsed| {
-            assert_eq!(parsed.errors(), 0, "{body}");
+            assert_eq!(parsed.errors(), 0, "{texts:?}");
             let path = |f| parsed.real_path(f).unwrap_or_default().to_vec();
             let (ast, sm) = (parsed.ast(), parsed.sm());
             let input = slip_digest::Input {
@@ -339,15 +346,29 @@ fn friend_links(body: &str) -> [Vec<(String, BTreeSet<Digest>)>; 2] {
             }
             [FriendLines::Every, FriendLines::HardOnly].map(|lines| {
                 let ties = friend_ties_of(parsed, &mut keys, &mut ns, &mut files, lines).unwrap();
-                let label = |k: &Digest| names[k].clone();
-                let link = |(f, c, _): &(Digest, Digest, Vec<u8>)| {
-                    (format!("{}-{}", label(f), label(c)), BTreeSet::from([*f, *c]))
-                };
-                ties.links.iter().map(link).collect()
+                take(&ties, &names)
             })
         })
         .unwrap();
     found.expect("a parse")
+}
+
+/// The ties of each form of a friend line in `legacy::C`, as `friend`-`class` pairs, with
+/// the links themselves.
+fn friend_links(body: &str) -> [Vec<(String, BTreeSet<Digest>)>; 2] {
+    of_friend_ties(&[("a.cpp", body)], &[], |ties, names| {
+        let link = |(f, c, _): &(Digest, Digest, Vec<u8>)| {
+            (format!("{}-{}", names[f], names[c]), BTreeSet::from([*f, *c]))
+        };
+        ties.links.iter().map(link).collect()
+    })
+}
+
+/// The classes that soft friend lines declare, as `friend`-`class` pairs.
+fn soft_tags(texts: &[(&str, &str)], readonly: &[&str]) -> [Vec<String>; 2] {
+    of_friend_ties(texts, readonly, |ties, names| {
+        ties.soft_tags.iter().map(|(_, f, c)| format!("{}-{}", names[f], names[c])).collect()
+    })
 }
 
 /// WP-827: which friend lines are soft, and that the fold refuses a plan that parts the
@@ -398,4 +419,34 @@ fn wp827_only_a_function_that_the_class_declares_is_a_hard_friend() {
         assert!(every.iter().any(|(name, _)| name == tie), "{before} {line}: {every:?}");
         assert!(only.is_empty(), "{before} {line}: {only:?}");
     }
+}
+
+/// WP-827 (`spec/landed/migrate/WP-827.md`, "A class that only friend lines declare"): a
+/// soft line whose friend is declared before it declares no class. The friend has an
+/// opening of its own, or a declaration in a file that is not owned.
+#[test]
+fn wp827_a_line_that_only_finds_its_friend_declares_no_class() {
+    let tags =
+        |body: &str| soft_tags(&[("a.cpp", &format!("namespace legacy {{ {body} }}\n"))], &[]);
+    assert_eq!(tags("class A { friend class W; };"), [vec![], vec!["W-A".to_owned()]]);
+    for body in [
+        "class W; class A { friend class W; };",
+        "class W; class A { friend W; };",
+        "template <class T> class W; class A { template <class T> friend class W; };",
+        "class A; int f(const A &); class A { friend int f(const A &); };",
+    ] {
+        assert_eq!(tags(body), [Vec::<String>::new(), vec![]], "{body}");
+    }
+}
+
+/// WP-827: a line in a file that is not owned declares no class for the run. No edit
+/// writes that file, so nothing there moves.
+#[test]
+fn wp827_a_line_in_a_file_that_is_not_owned_declares_no_class() {
+    let texts = [
+        ("a.cpp", "#include \"dep/d.h\"\n"),
+        ("dep/d.h", "namespace legacy { class A { friend class W; }; }\n"),
+    ];
+    assert_eq!(soft_tags(&texts, &[]), [vec![], vec!["W-A".to_owned()]]);
+    assert_eq!(soft_tags(&texts, &["dep"]), [Vec::<String>::new(), vec![]]);
 }
