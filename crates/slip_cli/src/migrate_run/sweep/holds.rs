@@ -153,10 +153,10 @@ impl StayHold {
         let keys: BTreeMap<_, _> =
             keys.into_iter().map(|(&key, why)| (key, (name(&key), why))).collect();
         // The fold says what stays, and the table how it is tied.
-        let ties = table.nearest_ties(&keys.keys().copied().collect());
+        let nearest = table.nearest_ties(&keys.keys().copied().collect());
         let tied = follows.iter().filter(|(key, _)| !keys.contains_key(key)).map(|(key, row)| {
             let (named, of) = row;
-            let (from, edge) = match ties.get(key) {
+            let (from, edge) = match nearest.get(key) {
                 Some(&(from, edge)) => (Some(from), edge),
                 None => (*of, "fold"),
             };

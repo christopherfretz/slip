@@ -299,6 +299,12 @@ fn wp819_what_the_ties_of_a_judged_stay_add_holds_its_functions_in_the_same_plan
             assert_eq!(on.reached(), [format!("2: {MINUS} < llvm::Num")]);
             let line = format!("stays {HASH}: finding\nstays {MINUS}: reach\nfound only through");
             assert!(on.out.contains(&line), "{}", on.out);
+            // WP-820 §2: what the trial adds to a step is one of its keys.
+            let [hold] = rows(control(&on.summary), "holds") else { panic!("{}", on.out) };
+            let keys = rows(hold, "keys").iter();
+            let mut keys: Vec<_> = keys.map(|k| (name(k), get_str(k, "why").unwrap())).collect();
+            keys.sort_unstable();
+            assert_eq!(keys, [(HASH, "finding"), (MINUS, "reach")], "{tag}");
 
             let off = run(tag, &files, "", false, standard);
             let stayers = vec!["llvm::Num", HASH, MINUS, OTHER];
@@ -638,6 +644,9 @@ int main() { llvm::Big b{0}; return pick(b); }
         let ran = run("text", &[("big.h", h), ("m.cpp", main)], policy, true, standard);
         assert!(ran.out.contains("judged control: nothing to publish"), "{}", ran.out);
         assert!(ran.out.contains("\nfirst rejected "), "{}", ran.out);
+        // WP-820 §2: a hold answers a rejection, and the first plan has none.
+        let control = control(&ran.summary);
+        assert_eq!(rows(control, "stays").len(), rows(control, "holds").len() + 1, "{}", ran.out);
     }
 }
 

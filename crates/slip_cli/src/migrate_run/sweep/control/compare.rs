@@ -74,6 +74,15 @@ impl Rows {
         self.ids.insert((id.reader.0, row.0), id);
     }
 
+    /// The issue of a split has no reader, but its rows here have one.
+    fn name_splits(&mut self, splits: &BTreeMap<Digest, BTreeSet<Digest>>) {
+        for (&id, units) in splits {
+            for &unit in units {
+                self.named.entry(unit).or_default().insert(id);
+            }
+        }
+    }
+
     /// The rows of the `rejected` readers. One that has none gave no answer.
     pub fn ids<'a>(&'a self, rejected: &'a protocol::Readers) -> impl Iterator<Item = RowId> + 'a {
         rejected.iter().flat_map(|&reader| {
@@ -404,12 +413,7 @@ impl Engine<'_, '_> {
         }
         let splits = issues::split_movers(report, self.basis.fold, self.basis.tracks);
         let parts = self.split_sites(&splits.values().flatten().copied().collect());
-        // The issue of a split has no reader, but its rows here have one.
-        for (&id, units) in &splits {
-            for &unit in units {
-                rows.named.entry(unit).or_default().insert(id);
-            }
-        }
+        rows.name_splits(&splits);
         let mut answers = Answers::new();
         for o in &checked.observers {
             let id = o.observer;

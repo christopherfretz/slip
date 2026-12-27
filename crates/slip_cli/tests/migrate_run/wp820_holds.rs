@@ -9,8 +9,12 @@ use super::*;
 const JUDGED: &[&str] = &["--judged-control", "--closed-world"];
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 
-/// `m.cpp` uses `h` by the name of an alias, and nobody can respell that. Its
-/// error names no unit.
+/// Read-only, so nobody can respell what it expands to. `legacy` is declared in
+/// each plan, so the error is at the name after it in each.
+const CALL: (&str, &str) =
+    ("dep/call.h", "#pragma once\nnamespace legacy {}\n#define CALL(F) legacy::F()\n");
+
+/// `m.cpp` uses `h` by the text of a read-only macro. Its error names no unit.
 const SHARED: &str = "#pragma once
 namespace legacy { inline int h() { return 2; } }
 namespace legacy { inline int spare() { return 4; } }
@@ -20,10 +24,10 @@ const USER: &str = "#include \"h.h\"
 int p() { return legacy::spare() + legacy::Extra{5}.v; }
 ";
 const NAMELESS: &str = "#include \"h.h\"
-namespace L = legacy;
+#include \"dep/call.h\"
 namespace legacy { int mine() { return 0; } }
 int n(); int p();
-int main() { return L::h() + legacy::mine() + n() + p(); }
+int main() { return CALL(h) + legacy::mine() + n() + p(); }
 ";
 
 fn run(
@@ -44,7 +48,7 @@ fn run(
 }
 
 fn nameless(tag: &str, standard: &str, more: &[&str]) -> Run {
-    let extra = [("h.h", SHARED), ("n.cpp", ALONE), ("p.cpp", USER)];
+    let extra = [CALL, ("h.h", SHARED), ("n.cpp", ALONE), ("p.cpp", USER)];
     run(tag, standard, NAMELESS, &extra, more, 14)
 }
 
@@ -121,7 +125,7 @@ fn at(text: &str, what: &str) -> u64 {
 /// the first one too.
 #[test]
 fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
-    let error = ("diagnostic", "m.cpp", at(NAMELESS, "legacy;"));
+    let error = ("diagnostic", "m.cpp", at(NAMELESS, "h) +"));
     for standard in STANDARDS {
         let run = nameless("nameless", standard, &[]);
         let all = ["legacy::Extra", "legacy::h()", "legacy::spare()"];
@@ -225,12 +229,13 @@ fn tied(tag: &str, standard: &str) -> Vec<[String; 3]> {
     let k = "#define PAIR(N) namespace legacy { static int N##h() { return 2; } \
              static int N##spare() { return 4; } }\n";
     let main = "#include \"h.h\"
-namespace L = legacy;
+#include \"dep/call.h\"
 namespace legacy { int mine() { return 0; } }
 int n(); int p();
-int main() { return L::ah() + legacy::mine() + n() + p(); }
+int main() { return CALL(ah) + legacy::mine() + n() + p(); }
 ";
     let extra = [
+        CALL,
         ("k.h", k),
         ("h.h", "#pragma once\n#include \"k.h\"\nPAIR(a)\n"),
         (
@@ -260,11 +265,12 @@ fn wp820_the_ties_of_a_hold_do_not_depend_on_the_directory() {
     }
 }
 
-/// `q.cpp` uses `h` by the name of an alias. Its error names no unit, and only
-/// the last hold answers it.
-const OTHER: [(&str, &str); 2] = [
+/// `q.cpp` uses `h` by the text of a read-only macro. Its error names no unit,
+/// and only the last hold answers it.
+const OTHER: [(&str, &str); 3] = [
+    CALL,
     ("h.h", "#pragma once\nnamespace legacy { inline int h() { return 2; } }\n"),
-    ("q.cpp", "#include \"h.h\"\nnamespace L = legacy;\nint q() { return L::h(); }\n"),
+    ("q.cpp", "#include \"h.h\"\n#include \"dep/call.h\"\nint q() { return CALL(h); }\n"),
 ];
 
 /// Rule 2. Two readers are rejected, and the step makes the unit stay that the
