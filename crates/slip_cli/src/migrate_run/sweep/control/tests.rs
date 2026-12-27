@@ -21,7 +21,7 @@ use std::os::unix::ffi::OsStringExt as _;
 
 const ENTITY: Digest = Digest([1; 32]);
 /// The one reader of `publication_tests::checked`.
-const READER: Digest = Digest([1; 32]);
+pub(super) const READER: Digest = Digest([1; 32]);
 
 fn at(lo: u64) -> Site {
     site(b"/src/n.cpp", lo, lo + 6)
@@ -44,7 +44,7 @@ fn projection_in(unit: Vec<Site>) -> Projection {
     pass.finish(&Offers::default(), &ContestTally::default())
 }
 
-fn projection() -> Projection {
+pub(super) fn projection() -> Projection {
     projection_in(vec![])
 }
 
@@ -136,7 +136,7 @@ fn with_engine<R>(
     })
 }
 
-fn with_engine_over<R>(
+pub(super) fn with_engine_over<R>(
     basis: &Basis<'_>,
     movers: &[Digest],
     mut p: Projection,
@@ -443,7 +443,7 @@ fn wp636_a_reader_is_past_cure_for_the_same_cause_in_both_images() {
     }
 }
 
-fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
+pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     let rows = BTreeMap::from([(READER.0, protocol::Readers::from([ENTITY.0]))]);
     Measured {
         frame: Frame::capture(p),
@@ -465,7 +465,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
 }
 
 /// The end of a search whose last image has the answer `m`.
-fn ended(
+pub(super) fn ended(
     m: Measured,
     stop: protocol::Stop,
     forward_stop: &'static str,
@@ -491,7 +491,7 @@ fn ended(
     }
 }
 
-const UNIT: Digest = Digest([2; 32]);
+pub(super) const UNIT: Digest = Digest([2; 32]);
 
 /// Whether a unit stays after `result`, and the pins that the fold was asked
 /// about.
@@ -677,7 +677,7 @@ fn wp820_each_rejection_is_a_row_that_every_plan_knows() {
 
 /// What the ledger of `p` says of its only hold: the state after each plan, and
 /// how many rows had no place.
-fn read(p: &mut Projection) -> (Vec<(u64, String)>, u64) {
+pub(super) fn read(p: &mut Projection) -> (Vec<(u64, String)>, u64) {
     let report: BTreeMap<_, _> = p.stayed().collect();
     let [hold] = report["holds"].as_array().unwrap() else { panic!("{report:?}") };
     let states = hold.get("states").and_then(Value::as_array).unwrap().iter().map(|at| {
@@ -688,7 +688,7 @@ fn read(p: &mut Projection) -> (Vec<(u64, String)>, u64) {
 }
 
 /// A hold that answers `rows`, first in plan 2.
-fn held(rows: impl IntoIterator<Item = holds::RowId>) -> Projection {
+pub(super) fn held(rows: impl IntoIterator<Item = holds::RowId>) -> Projection {
     let mut p = projection();
     let (keys, table) = ([(&UNIT, "diagnostic".to_owned())], Physical::default());
     let follows = crate::migrate_run::census::Follows::new();
@@ -730,6 +730,47 @@ fn wp820_an_image_with_a_lost_reader_changes_no_state() {
         let read_once = (vec![(2, "not_cleared".to_owned())], 1);
         assert_eq!(read(&mut p), if lost { (vec![], 0) } else { read_once });
     }
+}
+
+/// WP-820. The row of a reader without a key has the unit for a place. The next
+/// plan has the same row while that reader still has no key, though it is not
+/// rejected.
+#[test]
+fn wp820_a_reader_that_still_has_no_key_does_not_clear_its_hold() {
+    let place = Some(holds::Place::Key(UNIT));
+    let row = holds::RowId { place, ..holds::RowId::bare(READER, "definition_recheck") };
+    for (unread, state) in [(true, "not_cleared"), (false, "cleared")] {
+        let mut p = held([row.clone()]);
+        let mut m = measured(&p, &[], &[]);
+        if unread {
+            m.unread.insert(READER, RecheckFailure::Unit(UNIT));
+        }
+        let mut result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+        let judgment = Rc::get_mut(&mut result.control.as_mut().unwrap().judgment).unwrap();
+        let accepted = protocol::Reader { accepted: true, ..Default::default() };
+        judgment.readers = [(READER.0, accepted)].into();
+        p.read_holds(2, &result, &BTreeSet::from([UNIT]));
+        assert_eq!(read(&mut p).0, [(2, state.to_owned())]);
+    }
+}
+
+/// WP-820. Two readers have no key, and the step answers the one that names a
+/// unit. The other is not in the origin.
+#[test]
+fn wp820_the_origin_leaves_out_a_reader_without_a_key_that_names_no_unit() {
+    let mut p = projection();
+    let unread = BTreeMap::from([
+        (Digest([8; 32]), RecheckFailure::Unit(UNIT)),
+        (Digest([7; 32]), RecheckFailure::Unavailable),
+    ]);
+    let m = Measured { unread, ..measured(&p, &[], &[]) };
+    let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+    assert!(next_plan(&mut p, &result).0);
+    let report: BTreeMap<_, _> = p.stayed().collect();
+    let [hold] = report["holds"].as_array().unwrap() else { panic!("{report:?}") };
+    let origin = hold.get("origin").and_then(Value::as_array).unwrap();
+    let keys: Vec<_> = origin.iter().map(|row| row.get("key").and_then(Value::as_str)).collect();
+    assert_eq!(keys, [Some(&*UNIT.to_string())]);
 }
 
 /// WP-820. A trial after the control made this reader worse, so the search ends on
