@@ -1,0 +1,57 @@
+plan	reason	cause	hold lines	entities: the most that one file of the cause holds	entities: the whole hold of this plan and reason	the file that holds the most
+12	inputs	diagnostic: no class named 'ASTReader' in namespace 'llvm'	41	450	733	src/clang/lib/Lex/Preprocessor.cpp
+12	inputs	diagnostic: no class named 'ASTWriter' in namespace 'llvm'	32	435	733	src/clang/lib/Basic/Targets.cpp
+12	inputs	finding: Changed	9	186	733	src/clang/lib/Basic/OpenMPKinds.cpp
+12	inputs	diagnostic: calling a private constructor of class 'DirectoryEntry'	1	80	733	src/clang/unittests/Basic/FileEntryTest.cpp
+4	file	diagnostic: 'CurDiagID' is a private member of 'DiagnosticsEngine'	9	4	35	src/clang/lib/Basic/Targets.cpp
+4	file	finding: Changed	6	7	35	src/clang/unittests/Basic/FileEntryTest.cpp
+2	diagnostic	named: clang::TargetOptions	1	1	1	-
+2	diagnostic	named: clang::isASCII(char)	1	1	1	-
+2	finding	named: clang::StringSizerHelper	1	1	1	-
+3	finding	named: clang::Diagnostic	1	1	1	-
+3	finding	named: clang::NumericLiteralParser	1	1	1	-
+5	diagnostic	named: clang::SourceLocation	1	1	1	-
+5	reach	named: clang::operator!=(const clang::SourceLocation &, const clang::SourceLocation &) (found through clang::SourceLocation)	1	1	1	-
+5	reach	named: clang::operator<(const clang::SourceLocation &, const clang::SourceLocation &) (found through clang::SourceLocation)	1	1	1	-
+5	reach	named: clang::operator<=(const clang::SourceLocation &, const clang::SourceLocation &) (found through clang::SourceLocation)	1	1	1	-
+5	reach	named: clang::operator==(const clang::SourceLocation &, const clang::SourceLocation &) (found through clang::SourceLocation)	1	1	1	-
+5	reach	named: clang::operator>(const clang::SourceLocation &, const clang::SourceLocation &) (found through clang::SourceLocation)	1	1	1	-
+5	reach	named: clang::operator>=(const clang::SourceLocation &, const clang::SourceLocation &) (found through clang::SourceLocation)	1	1	1	-
+6	diagnostic	named: clang::DiagnosticsEngine	1	1	1	-
+6	diagnostic	named: clang::DiagnosticsTestHelper(clang::DiagnosticsEngine &)	1	1	1	-
+6	diagnostic	named: clang::targets::DarwinTargetInfo	1	1	1	-
+6	reach	named: clang::scanSourceForDependencyDirectives(llvm::StringRef, llvm::SmallVectorImpl<clang::dependency_directives_scan::Token> &, llvm::SmallVectorImpl<clang::dependency_directives_scan::Directive> &, clang::DiagnosticsEngine *, clang::SourceLocation) (found through clang::DiagnosticsEngine)	1	1	1	-
+7	diagnostic	named: clang::DiagnosticBuilder	1	1	1	-
+7	diagnostic	named: clang::DiagnosticError	1	1	1	-
+7	diagnostic	named: clang::DiagnosticErrorTrap	1	1	1	-
+7	diagnostic	named: clang::PartialDiagnostic	1	1	1	-
+7	diagnostic	named: clang::PartialDiagnosticAt	1	1	1	-
+7	diagnostic	named: clang::Selector	1	1	1	-
+7	diagnostic	named: clang::operator<<(const clang::DiagnosticBuilder &, const clang::PartialDiagnostic &)	1	1	1	-
+8	diagnostic	named: clang::Preprocessor	1	1	1	-
+8	diagnostic	named: clang::SelectorTable	1	1	1	-
+9	diagnostic	named: clang::VAOptDefinitionContext	1	1	1	-
+9	diagnostic	named: clang::VAOptExpansionContext	1	1	1	-
+9	diagnostic	named: clang::VariadicMacroScopeGuard	1	1	1	-
+11	diagnostic	named: clang::(anonymous namespace)::encodeOpenCLVersion(unsigned int)	1	1	1	-
+11	diagnostic	named: clang::(anonymous namespace)::isOpenCLVersionContainedInMask(const clang::LangOptions &, unsigned int)	1	1	1	-
+
+# distinct entities by reason (each entity once)
+reason	entities
+inputs	733
+file	35
+diagnostic	20
+reach	7
+finding	3
+split	3
+unnamed_view	1
+
+# stayers of the last plan by rule
+rule	entities
+-:abandoned	59
+S6:pin	802
+
+# held entities by class (the tool's own count)
+class	entities
+judge	795
+reach	7

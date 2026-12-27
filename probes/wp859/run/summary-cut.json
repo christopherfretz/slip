@@ -1,0 +1,2257 @@
+{
+ "carried_pending_count": 0,
+ "carried_pending_by_cause": {},
+ "carried_pending": [],
+ "skipped_includes": {
+  "named": [],
+  "refused_observers": 0,
+  "unread_files": [
+   "/usr/include/c++/14/random",
+   "/usr/include/x86_64-linux-gnu/bits/pthread_stack_min.h",
+   "/usr/include/x86_64-linux-gnu/bits/select2.h",
+   "/usr/include/x86_64-linux-gnu/bits/stdio-ldbl.h",
+   "/usr/include/x86_64-linux-gnu/bits/stdio2-decl.h",
+   "/usr/include/x86_64-linux-gnu/bits/stdio2.h",
+   "/usr/include/x86_64-linux-gnu/bits/stdlib-ldbl.h",
+   "/usr/include/x86_64-linux-gnu/bits/stdlib.h",
+   "... [cut, 19 entries in all]"
+  ]
+ },
+ "plan": "7dbfe9db9b0d7688d45416e253c2f008fdbb3d8e3d6fde0e81192e86276025c0",
+ "closed_world": true,
+ "assumptions": {
+  "requested": true,
+  "enabled": true,
+  "disabled_by": [],
+  "excluded": [],
+  "a5": {
+   "requested": true,
+   "enabled": true,
+   "allowed": [
+    "LLVM_BUILTIN_UNREACHABLE",
+    "UINT64_MAX",
+    "format",
+    "visibility"
+   ],
+   "refused": [],
+   "unknown_dependencies": 72
+  },
+  "a6": {
+   "requested": true,
+   "enabled": true,
+   "macro_neutrality": [
+    {
+     "name": "LLVM_BUILTIN_UNREACHABLE",
+     "waived_sites": [
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 0,
+       "arm": 0,
+       "lo": 1686,
+       "hi": 1708,
+       "kind": "skipped_include",
+       "condition_text": "#include <nmmintrin.h>",
+       "observer": "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252"
+      },
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 2,
+       "arm": 1,
+       "lo": 104856,
+       "hi": 104876,
+       "kind": "skipped_include",
+       "condition_text": "#include <altivec.h>",
+       "observer": "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252"
+      },
+      {
+       "file": "src/llvm/include/llvm-c/DataTypes.h",
+       "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+       "chain": 1,
+       "arm": 1,
+       "lo": 2474,
+       "hi": 2493,
+       "kind": "skipped_include",
+       "condition_text": "#include <stdlib.h>",
+       "observer": "229b331f3bc861c0e37d5d7d1773b5e372d1859f600b9b94d8d058b19e722cbd"
+      },
+      "... [cut, 3248 entries in all]"
+     ]
+    },
+    {
+     "name": "UINT64_MAX",
+     "waived_sites": [
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 2,
+       "arm": 1,
+       "lo": 104856,
+       "hi": 104876,
+       "kind": "skipped_include",
+       "condition_text": "#include <altivec.h>",
+       "observer": "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252"
+      },
+      {
+       "file": "src/llvm/include/llvm-c/DataTypes.h",
+       "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+       "chain": 9,
+       "arm": 0,
+       "lo": 2849,
+       "hi": 2873,
+       "kind": "conditional_arm",
+       "condition_text": "#if !defined(UINT64_MAX)",
+       "observer": "0011f7306a69cc81f4738bb4d5a0a00312e09ac5e78309e4193a06b3c61b7c64"
+      },
+      {
+       "file": "src/llvm/include/llvm-c/DataTypes.h",
+       "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+       "chain": 9,
+       "arm": 0,
+       "lo": 2849,
+       "hi": 2873,
+       "kind": "conditional_arm",
+       "condition_text": "#if !defined(UINT64_MAX)",
+       "observer": "005f437c842ad2bca4cb84a773add0842d5c2383182bddca58c36c4e4f8d3c52"
+      },
+      "... [cut, 2011 entries in all]"
+     ]
+    },
+    {
+     "name": "format",
+     "waived_sites": [
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 0,
+       "arm": 0,
+       "lo": 1686,
+       "hi": 1708,
+       "kind": "skipped_include",
+       "condition_text": "#include <nmmintrin.h>",
+       "observer": "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252"
+      },
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 2,
+       "arm": 1,
+       "lo": 104856,
+       "hi": 104876,
+       "kind": "skipped_include",
+       "condition_text": "#include <altivec.h>",
+       "observer": "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252"
+      },
+      {
+       "file": "src/llvm/include/llvm-c/DataTypes.h",
+       "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+       "chain": 1,
+       "arm": 1,
+       "lo": 2474,
+       "hi": 2493,
+       "kind": "skipped_include",
+       "condition_text": "#include <stdlib.h>",
+       "observer": "229b331f3bc861c0e37d5d7d1773b5e372d1859f600b9b94d8d058b19e722cbd"
+      },
+      "... [cut, 3781 entries in all]"
+     ]
+    },
+    {
+     "name": "visibility",
+     "waived_sites": [
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 0,
+       "arm": 0,
+       "lo": 1686,
+       "hi": 1708,
+       "kind": "skipped_include",
+       "condition_text": "#include <nmmintrin.h>",
+       "observer": "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252"
+      },
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 2,
+       "arm": 1,
+       "lo": 104856,
+       "hi": 104876,
+       "kind": "skipped_include",
+       "condition_text": "#include <altivec.h>",
+       "observer": "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252"
+      },
+      {
+       "file": "src/llvm/include/llvm-c/DataTypes.h",
+       "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+       "chain": 1,
+       "arm": 1,
+       "lo": 2474,
+       "hi": 2493,
+       "kind": "skipped_include",
+       "condition_text": "#include <stdlib.h>",
+       "observer": "229b331f3bc861c0e37d5d7d1773b5e372d1859f600b9b94d8d058b19e722cbd"
+      },
+      "... [cut, 3858 entries in all]"
+     ]
+    }
+   ],
+   "closed": [
+    {
+     "file": "src/llvm/include/llvm/Support/Compiler.h",
+     "content": "9e4ad4bd45e7917d9db0bfedb48bd52dd440c4efd8e335ef5b9e89becae15906",
+     "chain": 5,
+     "arm": 0,
+     "lo": 1013,
+     "hi": 1034,
+     "kind": "conditional_arm",
+     "condition_text": "#ifndef __has_builtin",
+     "observer": null
+    },
+    {
+     "file": "src/llvm/include/llvm/Support/Compiler.h",
+     "content": "9e4ad4bd45e7917d9db0bfedb48bd52dd440c4efd8e335ef5b9e89becae15906",
+     "chain": 7,
+     "arm": 1,
+     "lo": 1481,
+     "hi": 1487,
+     "kind": "implicit_else",
+     "condition_text": "implicit #else",
+     "observer": null
+    },
+    {
+     "file": "src/llvm/include/llvm/Support/Compiler.h",
+     "content": "9e4ad4bd45e7917d9db0bfedb48bd52dd440c4efd8e335ef5b9e89becae15906",
+     "chain": 43,
+     "arm": 1,
+     "lo": 13874,
+     "hi": 13913,
+     "kind": "conditional_arm",
+     "condition_text": "#elif defined(LLVM_BUILTIN_UNREACHABLE)",
+     "observer": null
+    },
+    {
+     "file": "src/llvm/include/llvm/Support/Compiler.h",
+     "content": "9e4ad4bd45e7917d9db0bfedb48bd52dd440c4efd8e335ef5b9e89becae15906",
+     "chain": 43,
+     "arm": 2,
+     "lo": 14032,
+     "hi": 14037,
+     "kind": "conditional_arm",
+     "condition_text": "#else",
+     "observer": null
+    },
+    {
+     "file": "src/llvm/include/llvm/Support/Error.h",
+     "content": "284dbb5505d38e26c464f07d80fddf81182e3ca77aef8866595a9f824dcad747",
+     "chain": 13,
+     "arm": 0,
+     "lo": 22620,
+     "hi": 22655,
+     "kind": "conditional_arm",
+     "condition_text": "#if LLVM_ENABLE_ABI_BREAKING_CHECKS",
+     "observer": null
+    }
+   ],
+   "refused": [],
+   "waived_arms": 5,
+   "closed_cuts": 69,
+   "refused_cuts": 0,
+   "incomplete_cuts": 72
+  },
+  "a8": {
+   "requested": true,
+   "enabled": true,
+   "closed_cuts": 228,
+   "refused": [],
+   "closed_groups": 47,
+   "refused_groups": [
+    "half_live",
+    "half_live",
+    "half_live",
+    "half_live",
+    "half_live",
+    "half_live",
+    "half_live",
+    "half_live",
+    "... [cut, 241 entries in all]"
+   ],
+   "records": 4322,
+   "record_bytes": 2906463,
+   "records_omitted": 4258,
+   "hazards": [
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:13@508-532 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:13@508-532 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 138,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:14@575-599 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:14@575-599 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 138,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:15@625-649 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:15@625-649 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 138,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:16@692-716 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:16@692-716 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 138,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:17@731-755 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:17@731-755 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 138,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:18@781-805 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:18@781-805 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 138,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:19@835-859 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:19@835-859 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 138,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:20@898-922 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:20@898-922 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 138,
+     "commands": 47,
+     "instances": 47
+    },
+    "... [cut, 64 entries in all]"
+   ]
+  },
+  "skipped_groups": "A declaration in an arm no selected command enters is not seen. The carried pending rows name every such place."
+ },
+ "tool_slip": "0.0.0",
+ "tool_kiln": "1.4.0+67e0dfad1",
+ "from": "clang",
+ "to": "llvm",
+ "max_rounds": 12,
+ "rounds_run": 1,
+ "refutations": [],
+ "stop_reason": "rejected",
+ "plan_state": "incomplete",
+ "frozen_observers": [],
+ "pins_added": 802,
+ "pin_budget": 0,
+ "pins_over_budget": true,
+ "macro_held": 0,
+ "macro_pin_none": 0,
+ "macro_pin_none_by_reason": {},
+ "macro_edited_t1": 0,
+ "macro_edited_t2": 0,
+ "policy": [
+  {
+   "entry": "moves clang::PreprocessedEntity",
+   "form": "name",
+   "asked": "move",
+   "units": 1,
+   "bound": [
+    "d491b9fbd9ede4794b2ad0d70ede549823339d95fc17d6d015d965a149b93888"
+   ],
+   "achieved": 0,
+   "held": [
+    {
+     "unit": "d491b9fbd9ede4794b2ad0d70ede549823339d95fc17d6d015d965a149b93888",
+     "name": "clang::PreprocessedEntity",
+     "rule": "S6",
+     "arm": "pin"
+    }
+   ]
+  }
+ ],
+ "sides": {
+  "movers": [],
+  "stayers": [
+   "003d9f35476b10b98a4d152560af869f6acb0da2a9247c5e228ba40ec62d5991",
+   "00b50575db9218cc421d5d4e8e40c7e6c96766d4178007a004c38245d222d2e9",
+   "00cb9282c9b26918562cba39bbd3d42e2d688b17cb6f00aa23a36213e5a9fd5f",
+   "018b5fe74c997c022fb7d965b28c3ef7ee5a0ec002459b70145b05a8c6bbd4fd",
+   "01b0f2f124c41932f5ec6b6a585c7b9fb0fab880b07774d12a80b387a93ab4f8",
+   "025625371f3c2532aa29c3e599b0fd546235f5be364424c0c6ec5e55bc840d88",
+   "02581cd151782267aa1aa9c95a3de97fc6c74648e56d526c0a0dd7fedc48ea80",
+   "0269a7842a196d63348ad5b88e266237d0a389c28612b844910bf28a4e79fa70",
+   "... [cut, 925 entries in all]"
+  ]
+ },
+ "stayer_census": {
+  "movers": 0,
+  "stayers": 861,
+  "moved_pct": 0.0,
+  "by_rule": {
+   "-:abandoned": 59,
+   "S6:pin": 802
+  },
+  "pinned_by_class": {
+   "judge": 795,
+   "reach": 7
+  },
+  "written_declarations": {
+   "movers": 0,
+   "stayers": 1135,
+   "moved_pct": 0.0
+  },
+  "rows": [
+   {
+    "name": "clang::targets::AArch64beTargetInfo",
+    "key": "003d9f35476b10b98a4d152560af869f6acb0da2a9247c5e228ba40ec62d5991",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   {
+    "name": "clang::noteBottomOfStack()",
+    "key": "00b50575db9218cc421d5d4e8e40c7e6c96766d4178007a004c38245d222d2e9",
+    "rule": "-:abandoned",
+    "finding_id": null
+   },
+   {
+    "name": "clang::targets::DarwinTargetInfo",
+    "key": "00cb9282c9b26918562cba39bbd3d42e2d688b17cb6f00aa23a36213e5a9fd5f",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   {
+    "name": "clang::RISCV::RVVTypeCache",
+    "key": "018b5fe74c997c022fb7d965b28c3ef7ee5a0ec002459b70145b05a8c6bbd4fd",
+    "rule": "-:abandoned",
+    "finding_id": null
+   },
+   {
+    "name": "clang::IfStatementKind",
+    "key": "01b0f2f124c41932f5ec6b6a585c7b9fb0fab880b07774d12a80b387a93ab4f8",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   {
+    "name": "clang::ExternalPreprocessingRecordSource",
+    "key": "025625371f3c2532aa29c3e599b0fd546235f5be364424c0c6ec5e55bc840d88",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   {
+    "name": "clang::CudaNameVersionMap",
+    "key": "02581cd151782267aa1aa9c95a3de97fc6c74648e56d526c0a0dd7fedc48ea80",
+    "rule": "-:abandoned",
+    "finding_id": null
+   },
+   {
+    "name": "clang::FPOptionsOverride",
+    "key": "0269a7842a196d63348ad5b88e266237d0a389c28612b844910bf28a4e79fa70",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   "... [cut, 861 entries in all]"
+  ],
+  "followers": 0,
+  "unexplained": 0
+ },
+ "adl_reach_lost": 0,
+ "overlay": null,
+ "changed_files": [],
+ "unobserved_files": [],
+ "unobserved_count": 0,
+ "unread_owned_headers": [],
+ "unread_owned_headers_count": 0,
+ "line_directives": 0,
+ "line_shifting_edits": 0,
+ "paired_routes": 104,
+ "udir_witness": {
+  "exact": 294,
+  "gap.dependent_name": 70,
+  "unknown": 70
+ },
+ "phases": {
+  "survey": {
+   "wall_ns": 273209736835,
+   "peak_rss_max": 584687616,
+   "peak_rss_sum": 2513547264
+  },
+  "plan": {
+   "wall_ns": 4674785996017,
+   "peak_rss_max": 1316110336,
+   "peak_rss_sum": 2969935872
+  },
+  "apply": {
+   "wall_ns": 1391343751,
+   "peak_rss_max": 0,
+   "peak_rss_sum": 0
+  },
+  "coordinator": {
+   "wall_ns": 4950232744489,
+   "peak_rss_max": 1316110336,
+   "peak_rss_sum": 1316110336
+  }
+ },
+ "rounds": [
+  {
+   "round": 13,
+   "stop_reason": "rejected",
+   "planned": 104,
+   "unparsed": 0,
+   "edits": 0,
+   "edit_set_state": null,
+   "edit_set_id": null,
+   "basis_id": "a8fee8d5f395ab368a9226e3bf4b760443bcf756e55334fc64e0ea20d727320c",
+   "basis_verified": true,
+   "stay_set_size": 925,
+   "pins_added": 802,
+   "lookup_retries": 0,
+   "pins_total": 802,
+   "frozen_added": 0,
+   "frozen_total": 0,
+   "fallback_added": 0,
+   "fallback_total": 0,
+   "s8_units": 0,
+   "movers": 0,
+   "stayers": 861,
+   "stay_seeds_by_rule": {},
+   "t2_entities": [],
+   "sites_by_reason": {},
+   "pin_none_by_reason": {},
+   "pin_none_files": 0,
+   "pins_per_use": 0,
+   "pins_hf_only": 0,
+   "hf_roots": 0,
+   "hf_uncovered_stayers": 0,
+   "hf_uncovered_macro_stayers": 0,
+   "hf_span_roots": 0,
+   "macro_held": 0,
+   "macro_block_new_pins_by_cause": {},
+   "macro_pin_none": 0,
+   "macro_pin_none_by_reason": {},
+   "macro_edited_t1": 0,
+   "macro_edited_t2": 0,
+   "block_refusals": {},
+   "requalify_refusals": {},
+   "contested": {},
+   "indeterminate": {
+    "collision": 90,
+    "unaccounted": 187833
+   },
+   "h_violation": 0,
+   "stay_not_honoured": 0,
+   "wraps": 0,
+   "wrap_causes": {},
+   "placement_assumptions": {
+    "A1/A3'-unresolvable": 2,
+    "A2'-platform": 2,
+    "A6-observed-configurations": 2,
+    "A8-observed-unit": 1,
+    "a3_feature_test_operand": 2,
+    "a5_external_defs_neutral": 2,
+    "r1_paired_chains": 2,
+    "r2_head_neutral_macro": 2
+   },
+   "fold_error": null,
+   "fold_error_detail": null,
+   "blocked_by_fold": 0,
+   "wall_ns": 4673835610681,
+   "peak_rss_max": 1316110336,
+   "peak_rss_sum": 2435624960,
+   "m4.rq.judge.offered_refusals": 0,
+   "m4.rq.judge.joined": 45959,
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 23161,
+   "m4.rq.judge.refuted": 699,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 462361,
+   "m4.rq.judge.pre_pin": {},
+   "...": "[cut, 68 members in all]"
+  }
+ ],
+ "units": [
+  {
+   "observer": "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252",
+   "main_path": "src/clang/lib/Lex/Lexer.cpp",
+   "round0_status": "ok",
+   "edited": false,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "rq_unemitted",
+    "spell_rejected",
+    "verify_rejected"
+   ],
+   "final_refusal_reasons": [
+    "verify_rejected"
+   ],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "collision": 1,
+    "unaccounted": 4264
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 4264
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_s": 7
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 4264
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 41,
+      "spell_s": 11
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 4264
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 44,
+      "spell_s": 12
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 14
+     },
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 4264
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 86,
+      "spell_m": 46,
+      "spell_s": 596
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 14
+     },
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 4264
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 85,
+      "spell_m": 132,
+      "spell_s": 623
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 32,
+      "spell_s": 1
+     },
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 4264
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 73,
+      "spell_m": 148,
+      "spell_s": 629
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 32
+     },
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 4264
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 73,
+      "spell_m": 670,
+      "spell_s": 532
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 40
+     },
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 4264
+     },
+     "h_violation": 0
+    },
+    "... [cut, 13 entries in all]"
+   ]
+  },
+  {
+   "observer": "384ef7dcaed725e02063a0ca7602109d756086e74dc5cae19ebdf5c3450654be",
+   "main_path": "src/clang/lib/Lex/PPDirectives.cpp",
+   "round0_status": "ok",
+   "edited": false,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "rq_unemitted",
+    "spell_rejected",
+    "unnamed_view",
+    "verify_rejected"
+   ],
+   "final_refusal_reasons": [
+    "verify_rejected"
+   ],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "collision": 3,
+    "unaccounted": 5194
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 5194
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_s": 3
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 5194
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 41,
+      "spell_s": 7
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 5194
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 71,
+      "spell_s": 8
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 13
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 5194
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 86,
+      "spell_m": 73,
+      "spell_s": 599
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 13
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 5194
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 85,
+      "spell_m": 159,
+      "spell_s": 633
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 31,
+      "spell_s": 1
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 5194
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 73,
+      "spell_m": 173,
+      "spell_s": 640
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 31
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 5194
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 73,
+      "spell_m": 993,
+      "spell_s": 509
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 332
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 5194
+     },
+     "h_violation": 0
+    },
+    "... [cut, 13 entries in all]"
+   ]
+  },
+  {
+   "observer": "78d195403a0356d68ffab4578ba93f12df4ec10eb64012a4de9f7f8e539eeca0",
+   "main_path": "src/clang/lib/Lex/ModuleMap.cpp",
+   "round0_status": "ok",
+   "edited": false,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "rq_unemitted",
+    "spell_rejected",
+    "unnamed_view"
+   ],
+   "final_refusal_reasons": [],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "collision": 2,
+    "unaccounted": 3815
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 96
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 3815
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 96,
+      "spell_s": 3
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 3815
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 96,
+      "spell_m": 41,
+      "spell_s": 7
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 3815
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 96,
+      "spell_m": 185,
+      "spell_s": 9
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 86
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 3815
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 84,
+      "spell_m": 153,
+      "spell_s": 331
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 86
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 3815
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 83,
+      "spell_m": 237,
+      "spell_s": 360
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 104,
+      "spell_s": 1
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 3815
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 71,
+      "spell_m": 251,
+      "spell_s": 365
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 104
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 3815
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 71,
+      "spell_m": 258,
+      "spell_s": 368
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 104
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 3815
+     },
+     "h_violation": 0
+    },
+    "... [cut, 13 entries in all]"
+   ]
+  },
+  {
+   "observer": "d5c31414351f1a8f85b4cb704a04f9e6d34000a2bdb550bd612a5fdbbcb61c0f",
+   "main_path": "src/clang/lib/Basic/SourceManager.cpp",
+   "round0_status": "ok",
+   "edited": false,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "rq_unemitted",
+    "spell_rejected",
+    "verify_rejected"
+   ],
+   "final_refusal_reasons": [
+    "verify_rejected"
+   ],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "unaccounted": 2799
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 68
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 2799
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 68
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 2799
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 68,
+      "spell_m": 21,
+      "spell_s": 4
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 2799
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 68,
+      "spell_m": 24,
+      "spell_s": 5
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 2799
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 56,
+      "spell_m": 30,
+      "spell_s": 332
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 2799
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 55,
+      "spell_m": 113,
+      "spell_s": 351
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 18,
+      "spell_s": 1
+     },
+     "digest_indeterminate": {
+      "unaccounted": 2799
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 55,
+      "spell_m": 109,
+      "spell_s": 347
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 18
+     },
+     "digest_indeterminate": {
+      "unaccounted": 2799
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 55,
+      "spell_m": 109,
+      "spell_s": 348
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 18
+     },
+     "digest_indeterminate": {
+      "unaccounted": 2799
+     },
+     "h_violation": 0
+    },
+    "... [cut, 13 entries in all]"
+   ]
+  },
+  {
+   "observer": "3f4b5545b1fd5fa453a545eecc7a5d1f0c53f036ab8a62af12cf90443f46bfc8",
+   "main_path": "src/clang/lib/Lex/LiteralSupport.cpp",
+   "round0_status": "ok",
+   "edited": false,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "rq_unemitted",
+    "spell_rejected",
+    "unnamed_view",
+    "verify_rejected"
+   ],
+   "final_refusal_reasons": [
+    "verify_rejected"
+   ],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "collision": 3,
+    "unaccounted": 4467
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 4467
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101,
+      "spell_s": 3
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 4467
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101,
+      "spell_m": 73,
+      "spell_s": 8
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 16
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 4467
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101,
+      "spell_m": 103,
+      "spell_s": 9
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 58
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 4467
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 89,
+      "spell_m": 101,
+      "spell_s": 560
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 58
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 4467
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 88,
+      "spell_m": 184,
+      "spell_s": 594
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 76,
+      "spell_s": 1
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 4467
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 76,
+      "spell_m": 200,
+      "spell_s": 601
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 76
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 4467
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 76,
+      "spell_m": 722,
+      "spell_s": 504
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 84
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 4467
+     },
+     "h_violation": 0
+    },
+    "... [cut, 13 entries in all]"
+   ]
+  },
+  {
+   "observer": "ae55650d590d5f054bb0ec4d39152edd9777c390532d91f4b758273d28d58bb7",
+   "main_path": "src/clang/lib/Lex/HeaderSearch.cpp",
+   "round0_status": "ok",
+   "edited": false,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "rq_unemitted",
+    "spell_rejected"
+   ],
+   "final_refusal_reasons": [],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "unaccounted": 4369
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 4369
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 4369
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 21,
+      "spell_s": 4
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 4369
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 24,
+      "spell_s": 5
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 4
+     },
+     "digest_indeterminate": {
+      "unaccounted": 4369
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 86,
+      "spell_m": 30,
+      "spell_s": 555
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 4
+     },
+     "digest_indeterminate": {
+      "unaccounted": 4369
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 85,
+      "spell_m": 118,
+      "spell_s": 580
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 22,
+      "spell_s": 1
+     },
+     "digest_indeterminate": {
+      "unaccounted": 4369
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 73,
+      "spell_m": 134,
+      "spell_s": 586
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 22
+     },
+     "digest_indeterminate": {
+      "unaccounted": 4369
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 73,
+      "spell_m": 656,
+      "spell_s": 486
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 30
+     },
+     "digest_indeterminate": {
+      "unaccounted": 4369
+     },
+     "h_violation": 0
+    },
+    "... [cut, 13 entries in all]"
+   ]
+  },
+  {
+   "observer": "cfab075e3ff3d710cde14a58cd3cef280694e336674eabd8417307dbcdec2112",
+   "main_path": "src/clang/lib/Lex/PPMacroExpansion.cpp",
+   "round0_status": "ok",
+   "edited": false,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "rq_unemitted",
+    "spell_rejected",
+    "unnamed_view"
+   ],
+   "final_refusal_reasons": [],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "collision": 2,
+    "unaccounted": 4528
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 4528
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101,
+      "spell_s": 3
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 4528
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101,
+      "spell_m": 41,
+      "spell_s": 7
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 4528
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101,
+      "spell_m": 71,
+      "spell_s": 8
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 15
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 4528
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 89,
+      "spell_m": 73,
+      "spell_s": 576
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 15
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 4528
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 88,
+      "spell_m": 159,
+      "spell_s": 609
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 33,
+      "spell_s": 1
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 4528
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 76,
+      "spell_m": 173,
+      "spell_s": 618
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 33
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 4528
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 76,
+      "spell_m": 858,
+      "spell_s": 509
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 147
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 4528
+     },
+     "h_violation": 0
+    },
+    "... [cut, 13 entries in all]"
+   ]
+  },
+  {
+   "observer": "5357e60268029438fe1ac16eaf4061d97f116516fc8404680d32c9a59ba11a90",
+   "main_path": "src/clang/lib/Lex/Pragma.cpp",
+   "round0_status": "ok",
+   "edited": false,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "rq_unemitted",
+    "spell_rejected"
+   ],
+   "final_refusal_reasons": [],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "unaccounted": 4398
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 99
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 4398
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 99
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 4398
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 99,
+      "spell_m": 41,
+      "spell_s": 4
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 4398
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 99,
+      "spell_m": 44,
+      "spell_s": 5
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 85
+     },
+     "digest_indeterminate": {
+      "unaccounted": 4398
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 87,
+      "spell_m": 46,
+      "spell_s": 557
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 85
+     },
+     "digest_indeterminate": {
+      "unaccounted": 4398
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 86,
+      "spell_m": 132,
+      "spell_s": 583
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 103,
+      "spell_s": 1
+     },
+     "digest_indeterminate": {
+      "unaccounted": 4398
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 74,
+      "spell_m": 148,
+      "spell_s": 589
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 103
+     },
+     "digest_indeterminate": {
+      "unaccounted": 4398
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 74,
+      "spell_m": 751,
+      "spell_s": 485
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 190
+     },
+     "digest_indeterminate": {
+      "unaccounted": 4398
+     },
+     "h_violation": 0
+    },
+    "... [cut, 13 entries in all]"
+   ]
+  },
+  "... [cut, 104 entries in all]"
+ ],
+ "site_ladders": true,
+ "judge_rounds": 22,
+ "m4.rq.judge.offered_refusals": 0,
+ "m4.rq.judge.joined": 45959,
+ "m4.rq.cert.plan": 0,
+ "m4.rq.cert.post": 23161,
+ "m4.rq.judge.refuted": 699,
+ "m4.rq.judge.unobserved": 0,
+ "m4.rq.judge.blinded": 462361,
+ "m4.rq.judge.pre_pin": {},
+ "m4.rq.judge.pair_fallback": 0,
+ "m4.rq.judge.pair_pins": 0,
+ "m4.rq.judge.passes": 22,
+ "judge_passes": [
+  {
+   "verify_round": 9223372036854775808,
+   "verify_cpu_ns": 1044270000000,
+   "overlay": "94fc9e3aa727964474876c869ecab8b933083747f2e5acabddfe9265d89e9bf2",
+   "preview": false,
+   "sites_by_class": {},
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 9049,
+   "m4.rq.judge.refuted": 0,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 19553,
+   "judge_unattributed": 81,
+   "judge_unattributed_observers": [
+    "005f437c842ad2bca4cb84a773add0842d5c2383182bddca58c36c4e4f8d3c52",
+    "02f9447e4f6a244c56fe0056d903376848da26f32c4808e7e445b7620b910839",
+    "046b0535a419d382bf8a1ef0d388039709f304824b20069372152a581b4aa8fb",
+    "07be5ff95a14148077f0087db0f6030b27aa678b839d2d570ffa519c3c722991",
+    "0b20249d790a11b605c6ed83349c74a3bd33dc8efe549bfde3ccf8b5e5ed637a",
+    "10ce4268949f7be56bd3b7596a1f09e2e9ec3863d4fd9aff64f7eb60f9367e41",
+    "16f703fa375c8f06ddbbda72097c929f345cce558178e6d7287ec0c76559504d",
+    "229b331f3bc861c0e37d5d7d1773b5e372d1859f600b9b94d8d058b19e722cbd",
+    "... [cut, 81 entries in all]"
+   ]
+  },
+  {
+   "verify_round": 9223372036854775809,
+   "verify_cpu_ns": 1493290000000,
+   "overlay": "a2daf73f6c8f28d286026d2ed256978979625f30e1f2c15056d9a3ddd9d0493e",
+   "preview": false,
+   "sites_by_class": {
+    "binding": 6,
+    "diagnostic": 2,
+    "finding": 4
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 23078,
+   "m4.rq.judge.refuted": 12,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 5375,
+   "judge_unattributed": 83,
+   "judge_unattributed_observers": [
+    "005f437c842ad2bca4cb84a773add0842d5c2383182bddca58c36c4e4f8d3c52",
+    "02f9447e4f6a244c56fe0056d903376848da26f32c4808e7e445b7620b910839",
+    "046b0535a419d382bf8a1ef0d388039709f304824b20069372152a581b4aa8fb",
+    "07be5ff95a14148077f0087db0f6030b27aa678b839d2d570ffa519c3c722991",
+    "0b20249d790a11b605c6ed83349c74a3bd33dc8efe549bfde3ccf8b5e5ed637a",
+    "10ce4268949f7be56bd3b7596a1f09e2e9ec3863d4fd9aff64f7eb60f9367e41",
+    "16f703fa375c8f06ddbbda72097c929f345cce558178e6d7287ec0c76559504d",
+    "229b331f3bc861c0e37d5d7d1773b5e372d1859f600b9b94d8d058b19e722cbd",
+    "... [cut, 83 entries in all]"
+   ]
+  },
+  {
+   "verify_round": 9223372036854775810,
+   "verify_cpu_ns": 652380000000,
+   "overlay": "5f7306079fa06560cf544a91d048f9adc2aadfb779bcc63f5ce4fbbb41d0c1be",
+   "preview": false,
+   "sites_by_class": {
+    "diagnostic": 16
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 7128,
+   "m4.rq.judge.refuted": 16,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 21198,
+   "judge_unattributed": 83,
+   "judge_unattributed_observers": [
+    "005f437c842ad2bca4cb84a773add0842d5c2383182bddca58c36c4e4f8d3c52",
+    "02f9447e4f6a244c56fe0056d903376848da26f32c4808e7e445b7620b910839",
+    "046b0535a419d382bf8a1ef0d388039709f304824b20069372152a581b4aa8fb",
+    "07be5ff95a14148077f0087db0f6030b27aa678b839d2d570ffa519c3c722991",
+    "0b20249d790a11b605c6ed83349c74a3bd33dc8efe549bfde3ccf8b5e5ed637a",
+    "10ce4268949f7be56bd3b7596a1f09e2e9ec3863d4fd9aff64f7eb60f9367e41",
+    "16f703fa375c8f06ddbbda72097c929f345cce558178e6d7287ec0c76559504d",
+    "229b331f3bc861c0e37d5d7d1773b5e372d1859f600b9b94d8d058b19e722cbd",
+    "... [cut, 83 entries in all]"
+   ]
+  },
+  {
+   "verify_round": 9223372036854775811,
+   "verify_cpu_ns": 653680000000,
+   "overlay": "86b5c327a2b2760f8c66760057e846b5dc2a4df1d816d6ce05b727e2908b6a97",
+   "preview": false,
+   "sites_by_class": {
+    "diagnostic": 2
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 7128,
+   "m4.rq.judge.refuted": 2,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 21198,
+   "judge_unattributed": 83,
+   "judge_unattributed_observers": [
+    "005f437c842ad2bca4cb84a773add0842d5c2383182bddca58c36c4e4f8d3c52",
+    "02f9447e4f6a244c56fe0056d903376848da26f32c4808e7e445b7620b910839",
+    "046b0535a419d382bf8a1ef0d388039709f304824b20069372152a581b4aa8fb",
+    "07be5ff95a14148077f0087db0f6030b27aa678b839d2d570ffa519c3c722991",
+    "0b20249d790a11b605c6ed83349c74a3bd33dc8efe549bfde3ccf8b5e5ed637a",
+    "10ce4268949f7be56bd3b7596a1f09e2e9ec3863d4fd9aff64f7eb60f9367e41",
+    "16f703fa375c8f06ddbbda72097c929f345cce558178e6d7287ec0c76559504d",
+    "229b331f3bc861c0e37d5d7d1773b5e372d1859f600b9b94d8d058b19e722cbd",
+    "... [cut, 83 entries in all]"
+   ]
+  },
+  {
+   "verify_round": 9223372036854775812,
+   "verify_cpu_ns": 457100000000,
+   "overlay": "3472b216f3fe4f5cb1b6890a306fd24a6ad1ff98218290b773b1c6741c09b258",
+   "preview": false,
+   "sites_by_class": {
+    "diagnostic": 55
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 2396,
+   "m4.rq.judge.refuted": 55,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 25432,
+   "judge_unattributed": 59,
+   "judge_unattributed_observers": [
+    "005f437c842ad2bca4cb84a773add0842d5c2383182bddca58c36c4e4f8d3c52",
+    "046b0535a419d382bf8a1ef0d388039709f304824b20069372152a581b4aa8fb",
+    "07be5ff95a14148077f0087db0f6030b27aa678b839d2d570ffa519c3c722991",
+    "10ce4268949f7be56bd3b7596a1f09e2e9ec3863d4fd9aff64f7eb60f9367e41",
+    "229b331f3bc861c0e37d5d7d1773b5e372d1859f600b9b94d8d058b19e722cbd",
+    "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252",
+    "28f779749d4c5b3986f55bf27c23ba835978cad40368d97afe3567607ec7beb8",
+    "31b95b99ab0efc8d708ae16b42b21aa2d3f81cfbc9602c78b32a9173b59dc935",
+    "... [cut, 59 entries in all]"
+   ]
+  },
+  {
+   "verify_round": 9223372036854775813,
+   "verify_cpu_ns": 448780000000,
+   "overlay": "de86fa34e17aa4984fcc1b792c4bffa2c023b740b3385f869267403d5b1e5037",
+   "preview": false,
+   "sites_by_class": {
+    "diagnostic": 34
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 2411,
+   "m4.rq.judge.refuted": 34,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 25417,
+   "judge_unattributed": 59,
+   "judge_unattributed_observers": [
+    "005f437c842ad2bca4cb84a773add0842d5c2383182bddca58c36c4e4f8d3c52",
+    "046b0535a419d382bf8a1ef0d388039709f304824b20069372152a581b4aa8fb",
+    "07be5ff95a14148077f0087db0f6030b27aa678b839d2d570ffa519c3c722991",
+    "10ce4268949f7be56bd3b7596a1f09e2e9ec3863d4fd9aff64f7eb60f9367e41",
+    "229b331f3bc861c0e37d5d7d1773b5e372d1859f600b9b94d8d058b19e722cbd",
+    "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252",
+    "28f779749d4c5b3986f55bf27c23ba835978cad40368d97afe3567607ec7beb8",
+    "31b95b99ab0efc8d708ae16b42b21aa2d3f81cfbc9602c78b32a9173b59dc935",
+    "... [cut, 59 entries in all]"
+   ]
+  },
+  {
+   "verify_round": 9223372036854775814,
+   "verify_cpu_ns": 447860000000,
+   "overlay": "d351e5f7a8836be1de71a3b19dd710d13cd6d5e0e8972fa7f68e4d8df975abe5",
+   "preview": false,
+   "sites_by_class": {
+    "diagnostic": 55
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 2396,
+   "m4.rq.judge.refuted": 55,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 24505,
+   "judge_unattributed": 59,
+   "judge_unattributed_observers": [
+    "005f437c842ad2bca4cb84a773add0842d5c2383182bddca58c36c4e4f8d3c52",
+    "046b0535a419d382bf8a1ef0d388039709f304824b20069372152a581b4aa8fb",
+    "07be5ff95a14148077f0087db0f6030b27aa678b839d2d570ffa519c3c722991",
+    "10ce4268949f7be56bd3b7596a1f09e2e9ec3863d4fd9aff64f7eb60f9367e41",
+    "229b331f3bc861c0e37d5d7d1773b5e372d1859f600b9b94d8d058b19e722cbd",
+    "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252",
+    "28f779749d4c5b3986f55bf27c23ba835978cad40368d97afe3567607ec7beb8",
+    "31b95b99ab0efc8d708ae16b42b21aa2d3f81cfbc9602c78b32a9173b59dc935",
+    "... [cut, 59 entries in all]"
+   ]
+  },
+  {
+   "verify_round": 9223372036854775815,
+   "verify_cpu_ns": 444950000000,
+   "overlay": "69ede01fa6024bb28742b9efd8855641218762b4eac2b14e268217966fcd4c18",
+   "preview": false,
+   "sites_by_class": {
+    "diagnostic": 34
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 2411,
+   "m4.rq.judge.refuted": 34,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 24490,
+   "judge_unattributed": 59,
+   "judge_unattributed_observers": [
+    "005f437c842ad2bca4cb84a773add0842d5c2383182bddca58c36c4e4f8d3c52",
+    "046b0535a419d382bf8a1ef0d388039709f304824b20069372152a581b4aa8fb",
+    "07be5ff95a14148077f0087db0f6030b27aa678b839d2d570ffa519c3c722991",
+    "10ce4268949f7be56bd3b7596a1f09e2e9ec3863d4fd9aff64f7eb60f9367e41",
+    "229b331f3bc861c0e37d5d7d1773b5e372d1859f600b9b94d8d058b19e722cbd",
+    "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252",
+    "28f779749d4c5b3986f55bf27c23ba835978cad40368d97afe3567607ec7beb8",
+    "31b95b99ab0efc8d708ae16b42b21aa2d3f81cfbc9602c78b32a9173b59dc935",
+    "... [cut, 59 entries in all]"
+   ]
+  },
+  "... [cut, 22 entries in all]"
+ ],
+ "judge_unattributed": 5,
+ "judge_unattributed_observers": [
+  "005f437c842ad2bca4cb84a773add0842d5c2383182bddca58c36c4e4f8d3c52",
+  "2565a5b9ae7cf5bf25dc6e0c1d4ae784dab62afb5e2f26daa92ddf9bacd23252",
+  "66a74db26536a72fdd52284977cc38c5490f98683421e04c3029880c8d59397c",
+  "d5c31414351f1a8f85b4cb704a04f9e6d34000a2bdb550bd612a5fdbbcb61c0f",
+  "ed94967fd9de6ffb6650badcc2e1d9349d86355945842f8177cf2cce601c7156"
+ ],
+ "old_spelling_aliases": true,
+ "alias_count": 0
+}

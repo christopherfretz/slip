@@ -1,0 +1,21 @@
+judgment	readers	place	functions that joined the lookup set	of them of `clang`	functions that left	other fields the same	one that joined
+20	4	src/llvm/include/llvm/ADT/ArrayRef.h:117	7	7	0	yes	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/ArrayRef.h:556	7	7	0	yes	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/ArrayRef.h:586	35	7	0	yes	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/ArrayRef.h:551	7	7	0	yes	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/DenseMapInfo.h:321	5	5	0	yes	template <class, class> bool clang::operator==(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet
+20	4	src/llvm/include/llvm/ADT/IntrusiveRefCntPtr.h:242	7	7	0	yes	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/IntrusiveRefCntPtr.h:268	7	7	0	yes	clang::operator!=(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/IntrusiveRefCntPtr.h:258	7	7	0	yes	clang::operator!=(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/IntrusiveRefCntPtr.h:263	7	7	0	yes	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/IntrusiveRefCntPtr.h:288	7	7	0	yes	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/IntrusiveRefCntPtr.h:248	7	7	0	yes	clang::operator!=(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/IntrusiveRefCntPtr.h:283	7	7	0	yes	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/IntrusiveRefCntPtr.h:278	7	7	0	yes	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/IntrusiveRefCntPtr.h:253	7	7	0	yes	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)
+20	4	src/llvm/include/llvm/ADT/PointerIntPair.h:239	5	5	0	yes	template <class, class> bool clang::operator==(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet
+20	4	src/llvm/include/llvm/ADT/PointerIntPair.h:156	5	5	0	yes	template <class, class> bool clang::operator>(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramete
+20	4	src/llvm/include/llvm/ADT/PointerIntPair.h:159	5	5	0	yes	template <class, class> bool clang::operator<=(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet
+20	4	src/llvm/include/llvm/ADT/PointerIntPair.h:148	5	5	0	yes	template <class, class> bool clang::operator==(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet
+20	4	src/llvm/include/llvm/ADT/PointerIntPair.h:155	5	5	0	yes	template <class, class> bool clang::operator<(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramete
+20	4	src/llvm/include/llvm/ADT/PointerIntPair.h:163	5	5	0	yes	template <class, class> bool clang::operator>=(const clang::CustomizableOptional<type-parameter-0-0> &, const clang::CustomizableOptional<type-paramet

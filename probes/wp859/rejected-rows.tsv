@@ -1,0 +1,457 @@
+judgment	readers	rows	place	kind	node	cause	entities (two most frequent)	one reader
+2	64	64	llvm/Support/raw_ostream.h:427	changed	DeclRefExpr		template <class, class> typename enable_if<!std::is_reference_v<OStream> && std::is_base_of_v<raw_ostream, OStream>, type-parameter-0-0 &&>::type llvm::operator	lib/Basic/Attributes.cpp
+2	64	64	llvm/Support/raw_ostream.h:789	changed	DeclRefExpr		template <class, class> llvm::raw_ostream & llvm::operator<<(llvm::raw_ostream &, const std::optional<type-parameter-0-0> &)	lib/Basic/Attributes.cpp
+2	59	59	llvm/Support/Error.h:1289	changed	DeclRefExpr		template <class...> llvm::Error llvm::createStringError(std::error_code, const char *, const type-parameter-0-0 &...)	lib/Basic/Attributes.cpp
+2	56	56	llvm/ADT/DenseMap.h:1070	changed	DeclRefExpr		llvm::SmallDenseMap::copyFrom(const llvm::SmallDenseMap<type-parameter-0-0, type-parameter-0-1, IntBits, type-parameter-0-3, type-parameter-0-4> &); llvm::SmallDenseMap::copyFrom(const llvm::SmallDenseMap<type-parameter-0-0, type-parameter-0-1, RN, type-parameter-0-3, type-parameter-0-4> &)	lib/Basic/ASTSourceDescriptor.cpp
+2	56	56	llvm/ADT/DenseMap.h:1151	changed	CXXThisExpr		llvm::SmallDenseMap::shrink_and_clear()	lib/Basic/ASTSourceDescriptor.cpp
+2	56	56	llvm/ADT/DenseMap.h:1303	changed	DeclRefExpr		llvm::DenseMapIterator::friend llvm::operator!=(const llvm::DenseMapIterator<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-parameter-0-3, _Mo	lib/Basic/ASTSourceDescriptor.cpp
+2	56	56	llvm/ADT/DenseMap.h:311	changed	DeclRefExpr		template <class> void llvm::DenseMapBase::insert(type-parameter-1-0, type-parameter-1-0)	lib/Basic/ASTSourceDescriptor.cpp
+2	56	56	llvm/ADT/DenseMap.h:392	changed	CXXThisExpr		llvm::DenseMapBase::isPointerIntoBucketsArray(const void *) const	lib/Basic/ASTSourceDescriptor.cpp
+2	56	56	llvm/ADT/DenseMap.h:511	changed	CXXThisExpr		llvm::DenseMapBase::makeIterator(type-parameter-0-4 *, type-parameter-0-4 *, llvm::DebugEpochBase &, bool)	lib/Basic/ASTSourceDescriptor.cpp
+2	56	56	llvm/ADT/DenseMap.h:521	changed	CXXThisExpr		llvm::DenseMapBase::makeConstIterator(const type-parameter-0-4 *, const type-parameter-0-4 *, const llvm::DebugEpochBase &, bool) const	lib/Basic/ASTSourceDescriptor.cpp
+2	56	56	llvm/ADT/DenseMap.h:731	changed	DeclRefExpr		template <class, class, class, class, class> bool llvm::operator==(const llvm::DenseMapBase<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-par	lib/Basic/ASTSourceDescriptor.cpp
+2	56	56	llvm/ADT/DenseMap.h:751	changed	DeclRefExpr		template <class, class, class, class, class> bool llvm::operator!=(const llvm::DenseMapBase<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-par	lib/Basic/ASTSourceDescriptor.cpp
+2	54	108	llvm/ADT/PointerIntPair.h:0	removed			llvm::PointerIntPairInfo::<static_assert>	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerIntPair.h:148	changed	DeclRefExpr		llvm::PointerIntPair::operator==(const llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerIntPair.h:152	changed	DeclRefExpr		llvm::PointerIntPair::operator!=(const llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerIntPair.h:155	changed	DeclRefExpr		llvm::PointerIntPair::operator<(const llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerIntPair.h:156	changed	DeclRefExpr		llvm::PointerIntPair::operator>(const llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerIntPair.h:159	changed	DeclRefExpr		llvm::PointerIntPair::operator<=(const llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerIntPair.h:163	changed	DeclRefExpr		llvm::PointerIntPair::operator>=(const llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerIntPair.h:167	changed	declarations		llvm::PointerIntPairInfo	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerIntPair.h:169	added	static_assert		llvm::PointerIntPairInfo::<static_assert>	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerIntPair.h:172	added	static_assert		llvm::PointerIntPairInfo::<static_assert>	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerIntPair.h:239	changed	DeclRefExpr		llvm::DenseMapInfo<llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, llvm::PointerLikeTypeTraits<type-parameter-0-0>, llvm::PointerIntPairInfo	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerUnion.h:203	changed	DeclRefExpr		template <class...> bool llvm::operator==(llvm::PointerUnion<type-parameter-0-0...>, llvm::PointerUnion<type-parameter-0-0...>)	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerUnion.h:208	changed	DeclRefExpr		template <class...> bool llvm::operator!=(llvm::PointerUnion<type-parameter-0-0...>, llvm::PointerUnion<type-parameter-0-0...>)	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerUnion.h:213	changed	DeclRefExpr		template <class...> bool llvm::operator<(llvm::PointerUnion<type-parameter-0-0...>, llvm::PointerUnion<type-parameter-0-0...>)	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerUnion.h:230	changed	DependentScopeDeclRefExpr		template <class> bool llvm::CastInfoPointerUnionImpl::isPossible(llvm::PointerUnion<type-parameter-0-0...> &)	lib/Basic/ASTSourceDescriptor.cpp
+2	54	54	llvm/ADT/PointerUnion.h:298	changed	DeclRefExpr		llvm::DenseMapInfo<llvm::PointerUnion<type-parameter-0-0...>, void>::isEqual(const llvm::PointerUnion<type-parameter-0-0...> &, const llvm::PointerUnion<type-pa	lib/Basic/ASTSourceDescriptor.cpp
+2	46	46	llvm/Support/ErrorOr.h:184	changed	DeclRefExpr		template <class> bool llvm::ErrorOr::compareThisIfSameType(const type-parameter-1-0 &, const type-parameter-1-0 &)	lib/Basic/ASTSourceDescriptor.cpp
+2	46	46	llvm/Support/ErrorOr.h:266	changed	DeclRefExpr		template <class, class> typename enable_if<std::is_error_code_enum<E>::value || std::is_error_condition_enum<E>::value, bool>::type llvm::operator==(const llvm:	lib/Basic/ASTSourceDescriptor.cpp
+2	43	43	llvm/ADT/SmallString.h:92	changed	DeclRefExpr		llvm::SmallString::equals(llvm::StringRef) const	lib/Basic/Attributes.cpp
+2	40	40	llvm/ADT/DenseMap.h:1053	changed	DeclRefExpr		llvm::SmallDenseMap::operator=(const llvm::SmallDenseMap<type-parameter-0-0, type-parameter-0-1, IntBits, type-parameter-0-3, type-parameter-0-4> &); llvm::SmallDenseMap::operator=(const llvm::SmallDenseMap<type-parameter-0-0, type-parameter-0-1, RN, type-parameter-0-3, type-parameter-0-4> &)	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:1093	changed	DeclRefExpr		llvm::SmallDenseMap::grow(unsigned int)	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:1184	changed	CXXThisExpr		llvm::SmallDenseMap::getInlineBuckets() const	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:1195	changed	CXXThisExpr		llvm::SmallDenseMap::getLargeRep() const	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:1288	changed	IntegerLiteral		llvm::DenseMapIterator::operator->() const	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:357	changed	DeclRefExpr		llvm::DenseMapBase::erase(llvm::DenseMapIterator<type-parameter-0-1, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4, false>)	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:424	changed	DeclRefExpr		llvm::DenseMapBase::initEmpty()	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:453	changed	DeclRefExpr		llvm::DenseMapBase::moveFromOldBuckets(type-parameter-0-4 *, type-parameter-0-4 *)	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:478	changed	DeclRefExpr		template <class> void llvm::DenseMapBase::copyFrom(const llvm::DenseMapBase<type-parameter-1-0, type-parameter-0-1, type-parameter-0-2, type-parameter-0-3, type	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:593	changed	DeclRefExpr		template <class, class...> type-parameter-0-4 * llvm::DenseMapBase::InsertIntoBucket(type-parameter-0-4 *, type-parameter-1-0 &&, type-parameter-1-1 &&...)	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:603	changed	DeclRefExpr		template <class> type-parameter-0-4 * llvm::DenseMapBase::InsertIntoBucketWithLookup(type-parameter-0-4 *, type-parameter-0-1 &&, type-parameter-0-2 &&, type-pa	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:669	changed	IntegerLiteral		template <class> bool llvm::DenseMapBase::LookupBucketFor(const type-parameter-1-0 &, const type-parameter-0-4 *&) const	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:811	changed	DeclRefExpr		llvm::DenseMap::operator=(const llvm::DenseMap<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-parameter-0-3> &)	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/ADT/DenseMap.h:994	changed	DeclRefExpr		llvm::SmallDenseMap::swap(llvm::SmallDenseMap<type-parameter-0-0, type-parameter-0-1, IntBits, type-parameter-0-3, type-parameter-0-4> &); llvm::SmallDenseMap::swap(llvm::SmallDenseMap<type-parameter-0-0, type-parameter-0-1, RN, type-parameter-0-3, type-parameter-0-4> &)	lib/Basic/Diagnostic.cpp
+2	40	40	llvm/Support/Error.h:642	changed	DeclRefExpr		template <class> bool llvm::Expected::compareThisIfSameType(const type-parameter-1-0 &, const type-parameter-1-0 &)	lib/Basic/Attributes.cpp
+2	40	40	llvm/Support/TypeSize.h:288	changed	CXXThisExpr		llvm::details::FixedOrScalableQuantity::print(llvm::raw_ostream &) const	lib/Basic/Attributes.cpp
+2	38	38	llvm/ADT/STLExtras.h:1042	changed	DeclRefExpr		template <unsigned long> bool llvm::concat_iterator::incrementHelper()	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:1071	changed	DeclRefExpr		template <unsigned long> type-parameter-0-0 * llvm::concat_iterator::getHelper() const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:1115	changed	DeclRefExpr		llvm::concat_iterator::operator==(const llvm::concat_iterator<type-parameter-0-0, type-parameter-0-1...> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:1197	changed	DeclRefExpr		llvm::indexed_accessor_iterator::operator==(const llvm::indexed_accessor_iterator<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-parameter-0-3	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:1546	changed	IntegerLiteral		template <class, class> void llvm::shuffle(type-parameter-0-0, type-parameter-0-0, type-parameter-0-1 &&)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:1611	changed	IntegerLiteral		template <class> void llvm::array_pod_sort(type-parameter-0-0, type-parameter-0-0)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:1627	changed	IntegerLiteral		template <class> void llvm::array_pod_sort(type-parameter-0-0, type-parameter-0-0, int (*)(const typename iterator_traits<type-parameter-0-0>::value_type *, con	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:1780	changed	declarations		template <class, class, class> type-parameter-0-0 * llvm::find_singleton(type-parameter-0-1 &&, type-parameter-0-2, bool)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:1805	changed	declarations		template <class, class, class> std::pair<type-parameter-0-0 *, bool> llvm::find_singleton_nested(type-parameter-0-1 &&, type-parameter-0-2, bool)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:1883	changed	DeclRefExpr		template <class, class> bool llvm::is_contained(type-parameter-0-0 &&, const type-parameter-0-1 &)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:1894	changed	declarations		template <class, class> bool llvm::is_contained(std::initializer_list<type-parameter-0-0>, const type-parameter-0-1 &)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:2040	changed	DeclRefExpr		template <class> bool llvm::all_equal(type-parameter-0-0 &&)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:2092	changed	DeclRefExpr		template <class, class> void llvm::replace(type-parameter-0-0 &, typename type-parameter-0-0::iterator, typename type-parameter-0-0::iterator, type-parameter-0-	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:2129	changed	DeclRefExpr		template <class, class, class, class> void llvm::interleave(type-parameter-0-0, type-parameter-0-0, type-parameter-0-1, type-parameter-0-2)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:2475	changed	DeclRefExpr		template <class, class> bool llvm::hasNItems(type-parameter-0-0 &&, type-parameter-0-0 &&, unsigned int, type-parameter-0-1 &&, typename enable_if<!std::is_base	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:2500	changed	DeclRefExpr		template <class, class> bool llvm::hasNItemsOrMore(type-parameter-0-0 &&, type-parameter-0-0 &&, unsigned int, type-parameter-0-1 &&, typename enable_if<!std::i	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:253	changed	DeclRefExpr		llvm::callable_detail::Callable::valid() const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:303	changed	CXXNullPtrLiteralExpr		llvm::callable_detail::Callable<type-parameter-0-0, true>::valid() const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:324	changed	DeclRefExpr		template <class> bool llvm::hasSingleElement(type-parameter-0-0 &&)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:458	changed	CXXThisExpr		llvm::filter_iterator_base::findNextValid()	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:638	changed	DeclRefExpr		llvm::early_inc_iterator_impl::friend llvm::operator==(const llvm::early_inc_iterator_impl<type-parameter-0-0> &, const llvm::early_inc_iterator_impl<type-param	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:724	changed	DeclRefExpr		template <unsigned long...> bool llvm::detail::zip_common::test_all_equals(const llvm::detail::zip_common<type-parameter-0-0, type-parameter-0-1, type-parameter	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:758	changed	DeclRefExpr		llvm::detail::zip_first::operator==(const llvm::detail::zip_first<type-parameter-0-0...> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:777	changed	DeclRefExpr		template <unsigned long...> bool llvm::detail::zip_shortest::any_iterator_equals(const llvm::detail::zip_shortest<type-parameter-0-0...> &, std::integer_sequenc	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:888	changed	DeclRefExpr		template <class> type-parameter-0-0 llvm::detail::next_or_end(const type-parameter-0-0 &, const type-parameter-0-0 &)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:896	changed	DeclRefExpr		template <class> std::optional<typename remove_const<typename remove_reference<decltype(*I)>::type>::type> llvm::detail::deref_or_none(const type-parameter-0-0 	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/STLExtras.h:932	changed	DeclRefExpr		template <unsigned long...> bool llvm::detail::zip_longest_iterator::test(const llvm::detail::zip_longest_iterator<type-parameter-0-0...> &, std::integer_sequen	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/StringMap.h:255	changed	CXXThisExpr		llvm::StringMap::lookup(llvm::StringRef) const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/StringMap.h:273	changed	CXXThisExpr		llvm::StringMap::contains(llvm::StringRef) const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/StringMap.h:285	changed	DeclRefExpr		llvm::StringMap::operator==(const llvm::StringMap<type-parameter-0-0, type-parameter-0-1> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/StringMap.h:303	changed	DeclRefExpr		llvm::StringMap::operator!=(const llvm::StringMap<type-parameter-0-0, type-parameter-0-1> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/StringMap.h:342	changed	DeclRefExpr		template <class> void llvm::StringMap::insert(type-parameter-1-0, type-parameter-1-0)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/StringMap.h:424	changed	CXXThisExpr		llvm::StringMap::erase(llvm::StringRef)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/StringMap.h:454	changed	DeclRefExpr		llvm::StringMapIterBase::friend llvm::operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/iterator.h:181	changed	DeclRefExpr		llvm::iterator_facade_base::operator!=(const type-parameter-0-0 &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/iterator.h:189	changed	DeclRefExpr		llvm::iterator_facade_base::operator>(const type-parameter-0-0 &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/iterator.h:196	changed	DeclRefExpr		llvm::iterator_facade_base::operator<=(const type-parameter-0-0 &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/iterator.h:202	changed	DeclRefExpr		llvm::iterator_facade_base::operator>=(const type-parameter-0-0 &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/iterator.h:295	changed	DeclRefExpr		llvm::iterator_adaptor_base::friend llvm::operator==(const llvm::iterator_adaptor_base<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-paramete	lib/Basic/ASTSourceDescriptor.cpp
+2	38	38	llvm/ADT/iterator.h:302	changed	DeclRefExpr		llvm::iterator_adaptor_base::friend llvm::operator<(const llvm::iterator_adaptor_base<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-parameter	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/ADT/ArrayRef.h:117	changed	DeclRefExpr		llvm::ArrayRef::ArrayRef<T>(const std::initializer_list<type-parameter-0-0> &)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/ADT/ArrayRef.h:413	changed	CXXThisExpr		llvm::MutableArrayRef::take_front(unsigned long) const	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/ADT/ArrayRef.h:420	changed	CXXThisExpr		llvm::MutableArrayRef::take_back(unsigned long) const	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/ADT/ArrayRef.h:551	changed	DeclRefExpr		template <class> bool llvm::operator!=(llvm::ArrayRef<type-parameter-0-0>, llvm::ArrayRef<type-parameter-0-0>)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/ADT/ArrayRef.h:556	changed	DeclRefExpr		template <class> bool llvm::operator!=(llvm::SmallVectorImpl<type-parameter-0-0> &, llvm::ArrayRef<type-parameter-0-0>)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/ADT/ArrayRef.h:582	changed	UnresolvedLookupExpr		llvm::DenseMapInfo<llvm::ArrayRef<type-parameter-0-0>, void>::getHashValue(llvm::ArrayRef<type-parameter-0-0>)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/ADT/ArrayRef.h:586	changed	DeclRefExpr		llvm::DenseMapInfo<llvm::ArrayRef<type-parameter-0-0>, void>::isEqual(llvm::ArrayRef<type-parameter-0-0>, llvm::ArrayRef<type-parameter-0-0>)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/Support/FormatProviders.h:410	changed	DeclRefExpr		llvm::format_provider<llvm::iterator_range<type-parameter-0-0>, void>::format(const llvm::iterator_range<type-parameter-0-0> &, llvm::raw_ostream &, llvm::Strin	lib/Basic/Diagnostic.cpp
+2	37	37	llvm/Support/MathExtras.h:405	changed	IntegerLiteral		template <class, class, class> type-parameter-0-2 llvm::divideCeil(type-parameter-0-0, type-parameter-0-1)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/Support/MathExtras.h:420	changed	DependentScopeDeclRefExpr		template <class, class> bool llvm::divideSignedWouldOverflow(type-parameter-0-0, type-parameter-0-1)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/Support/MathExtras.h:433	changed	IntegerLiteral		template <class, class, class> type-parameter-0-2 llvm::divideCeilSigned(type-parameter-0-0, type-parameter-0-1)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/Support/MathExtras.h:449	changed	IntegerLiteral		template <class, class, class> type-parameter-0-2 llvm::divideFloorSigned(type-parameter-0-0, type-parameter-0-1)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/Support/MathExtras.h:461	changed	IntegerLiteral		template <class, class, class> type-parameter-0-2 llvm::mod(type-parameter-0-0, type-parameter-0-1)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/Support/MathExtras.h:471	changed	IntegerLiteral		template <class, class, class> type-parameter-0-2 llvm::divideNearest(type-parameter-0-0, type-parameter-0-1)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/Support/MathExtras.h:537	changed	IntegerLiteral		template <auto, class, class> type-parameter-0-2 llvm::alignTo(type-parameter-0-1)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/Support/MathExtras.h:593	changed	DeclRefExpr		template <class, class, class> type-parameter-0-2 llvm::AbsoluteDifference(type-parameter-0-0, type-parameter-0-1)	lib/Basic/ASTSourceDescriptor.cpp
+2	37	37	llvm/Support/MathExtras.h:606	changed	DeclRefExpr		template <class> typename enable_if<std::is_unsigned_v<T>, type-parameter-0-0>::type llvm::SaturatingAdd(type-parameter-0-0, type-parameter-0-0, bool *)	lib/Basic/ASTSourceDescriptor.cpp
+2	32	32	llvm/ADT/PagedVector.h:152	changed	declarations		llvm::PagedVector::clear()	lib/Basic/Diagnostic.cpp
+2	32	32	llvm/ADT/PagedVector.h:222	changed	DeclRefExpr		llvm::PagedVector::MaterializedIterator::friend llvm::operator!=(const llvm::PagedVector::MaterializedIterator &, const llvm::PagedVector::MaterializedIterator 	lib/Basic/Diagnostic.cpp
+2	30	30	llvm/ADT/DenseSet.h:128	changed	CXXThisExpr		llvm::detail::DenseSetImpl::Iterator::operator->()	lib/Basic/Diagnostic.cpp
+2	30	30	llvm/ADT/DenseSet.h:129	changed	CXXThisExpr		llvm::detail::DenseSetImpl::Iterator::operator->() const	lib/Basic/Diagnostic.cpp
+2	30	30	llvm/ADT/DenseSet.h:158	changed	CXXThisExpr		llvm::detail::DenseSetImpl::ConstIterator::operator->() const	lib/Basic/Diagnostic.cpp
+2	28	28	llvm/ADT/PointerIntPair.h:177	changed	DependentScopeDeclRefExpr		llvm::PointerIntPairInfo::PointerBitMask	lib/Basic/Diagnostic.cpp
+2	28	28	llvm/ADT/PointerIntPair.h:187	changed	DeclRefExpr		llvm::PointerIntPairInfo::ShiftedIntMask	lib/Basic/Diagnostic.cpp
+2	28	28	llvm/ADT/PointerIntPair.h:213	changed	DeclRefExpr		llvm::PointerIntPairInfo::updateInt(long, long)	lib/Basic/Diagnostic.cpp
+2	27	27	llvm/ADT/STLExtras.h:1058	changed	declarations		template <unsigned long...> void llvm::concat_iterator::increment(std::integer_sequence<unsigned long, _Ind...>)	lib/Basic/ASTSourceDescriptor.cpp
+2	27	27	llvm/ADT/STLExtras.h:1087	changed	declarations		template <unsigned long...> type-parameter-0-0 & llvm::concat_iterator::get(std::integer_sequence<unsigned long, _Ind...>) const	lib/Basic/ASTSourceDescriptor.cpp
+2	26	26	llvm/ADT/IntrusiveRefCntPtr.h:242	changed	DeclRefExpr		template <class, class> bool llvm::operator==(const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &, const llvm::IntrusiveRefCntPtr<type-parameter-0-1> &)	lib/Basic/Attributes.cpp
+2	26	26	llvm/ADT/IntrusiveRefCntPtr.h:248	changed	DeclRefExpr		template <class, class> bool llvm::operator!=(const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &, const llvm::IntrusiveRefCntPtr<type-parameter-0-1> &)	lib/Basic/Attributes.cpp
+2	26	26	llvm/ADT/IntrusiveRefCntPtr.h:253	changed	DeclRefExpr		template <class, class> bool llvm::operator==(const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &, type-parameter-0-1 *)	lib/Basic/Attributes.cpp
+2	26	26	llvm/ADT/IntrusiveRefCntPtr.h:258	changed	DeclRefExpr		template <class, class> bool llvm::operator!=(const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &, type-parameter-0-1 *)	lib/Basic/Attributes.cpp
+2	26	26	llvm/ADT/IntrusiveRefCntPtr.h:263	changed	DeclRefExpr		template <class, class> bool llvm::operator==(type-parameter-0-0 *, const llvm::IntrusiveRefCntPtr<type-parameter-0-1> &)	lib/Basic/Attributes.cpp
+2	26	26	llvm/ADT/IntrusiveRefCntPtr.h:268	changed	DeclRefExpr		template <class, class> bool llvm::operator!=(type-parameter-0-0 *, const llvm::IntrusiveRefCntPtr<type-parameter-0-1> &)	lib/Basic/Attributes.cpp
+2	26	26	llvm/ADT/IntrusiveRefCntPtr.h:278	changed	DeclRefExpr		template <class> bool llvm::operator==(const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &, std::nullptr_t)	lib/Basic/Attributes.cpp
+2	26	26	llvm/ADT/IntrusiveRefCntPtr.h:283	changed	DeclRefExpr		template <class> bool llvm::operator!=(std::nullptr_t, const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &)	lib/Basic/Attributes.cpp
+2	26	26	llvm/ADT/IntrusiveRefCntPtr.h:288	changed	DeclRefExpr		template <class> bool llvm::operator!=(const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &, std::nullptr_t)	lib/Basic/Attributes.cpp
+2	26	26	llvm/Support/ExtensibleRTTI.h:119	changed	DependentScopeDeclRefExpr		llvm::RTTIExtends::classID()	lib/Basic/Diagnostic.cpp
+2	26	26	llvm/Support/ExtensibleRTTI.h:121	changed	DependentScopeDeclRefExpr		llvm::RTTIExtends::dynamicClassID() const	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/ADT/StringRef.h:459	changed	DeclRefExpr		template <class> bool llvm::StringRef::getAsInteger(unsigned int, type-parameter-0-0 &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	25	25	llvm/ADT/StringRef.h:849	changed	IntegerLiteral		template <unsigned long> llvm::StringLiteral::StringLiteral(const char (&)[_Sz])	lib/Basic/ASTSourceDescriptor.cpp
+2	25	25	llvm/ADT/iterator_range.h:65	changed	CXXThisExpr		llvm::iterator_range::empty() const	lib/Basic/ASTSourceDescriptor.cpp
+2	25	25	llvm/Support/Endian.h:135	changed	IntegerLiteral		template <class, llvm::endianness, unsigned long> type-parameter-0-0 llvm::support::endian::readAtBitAlignment(const void *, unsigned long)	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/Endian.h:170	changed	IntegerLiteral		template <class, llvm::endianness, unsigned long> void llvm::support::endian::writeAtBitAlignment(void *, type-parameter-0-0, unsigned long)	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/Endian.h:247	changed	DeclRefExpr		llvm::support::detail::packed_endian_specific_integral::operator|=(type-parameter-0-0)	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/Endian.h:252	changed	DeclRefExpr		llvm::support::detail::packed_endian_specific_integral::operator&=(type-parameter-0-0)	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/Endian.h:61	changed	DeclRefExpr		template <class, unsigned long> type-parameter-0-0 llvm::support::endian::read(const void *, llvm::endianness)	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/Endian.h:96	changed	DeclRefExpr		template <class, unsigned long> void llvm::support::endian::write(void *, type-parameter-0-0, llvm::endianness)	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/Error.h:359	changed	DependentScopeDeclRefExpr		llvm::ErrorInfo::classID()	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/Error.h:361	changed	DependentScopeDeclRefExpr		llvm::ErrorInfo::dynamicClassID() const	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/Error.h:677	changed	DeclRefExpr		llvm::Expected::toPointer(std::reference_wrapper<typename remove_reference<type-parameter-0-0>::type> *)	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/Error.h:679	changed	DeclRefExpr		llvm::Expected::toPointer(const std::reference_wrapper<typename remove_reference<type-parameter-0-0>::type> *) const	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/Error.h:683	changed	CXXThisExpr		llvm::Expected::getStorage()	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/Error.h:688	changed	CXXThisExpr		llvm::Expected::getStorage() const	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/Error.h:835	changed	declarations		llvm::ErrorHandlerTraits	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/FormatVariadicDetails.h:53	changed	CXXThisExpr		llvm::support::detail::stream_operator_format_adapter::format(llvm::raw_ostream &, llvm::StringRef)	lib/Basic/Diagnostic.cpp
+2	25	25	llvm/Support/FormatVariadicDetails.h:83	changed	declarations		template <class> char llvm::support::detail::has_StreamOperator::test(typename enable_if<std::is_same_v<decltype(std::declval<llvm::raw_ostream &>() << std::dec	lib/Basic/Diagnostic.cpp
+2	24	24	llvm/ADT/DenseMapInfo.h:321	changed	DeclRefExpr		llvm::DenseMapInfo<type-parameter-0-0, typename enable_if<std::is_enum_v<T>, void>::type>::isEqual(const type-parameter-0-0 &, const type-parameter-0-0 &)	lib/Basic/ASTSourceDescriptor.cpp
+2	24	24	llvm/ADT/PointerIntPair.h:192	changed	DeclRefExpr		llvm::PointerIntPairInfo::getPointer(long)	lib/Basic/Diagnostic.cpp
+2	24	24	llvm/ADT/PointerIntPair.h:196	changed	DeclRefExpr		llvm::PointerIntPairInfo::getInt(long)	lib/Basic/Diagnostic.cpp
+2	24	24	llvm/ADT/PointerIntPair.h:205	changed	DeclRefExpr		llvm::PointerIntPairInfo::updatePointer(long, type-parameter-0-0)	lib/Basic/Diagnostic.cpp
+2	24	24	llvm/Support/FormatVariadicDetails.h:69	changed	declarations		template <class> char llvm::support::detail::has_FormatProvider::test(llvm::SameType<void (*)(const typename decay<type-parameter-0-0>::type &, llvm::raw_ostrea	lib/Basic/Diagnostic.cpp
+2	22	22	llvm/ADT/SetVector.h:167	changed	DeclRefExpr		llvm::SetVector::insert(const typename type-parameter-0-1::value_type &)	lib/Basic/ASTSourceDescriptor.cpp
+2	22	22	llvm/ADT/SetVector.h:183	changed	DeclRefExpr		template <class> void llvm::SetVector::insert(type-parameter-1-0, type-parameter-1-0)	lib/Basic/ASTSourceDescriptor.cpp
+2	22	22	llvm/ADT/SetVector.h:192	changed	CXXThisExpr		llvm::SetVector::remove(const typename type-parameter-0-1::value_type &)	lib/Basic/ASTSourceDescriptor.cpp
+2	22	22	llvm/ADT/SetVector.h:247	changed	CXXThisExpr		template <class> bool llvm::SetVector::remove_if(type-parameter-1-0)	lib/Basic/ASTSourceDescriptor.cpp
+2	22	22	llvm/ADT/SetVector.h:259	changed	CXXThisExpr		llvm::SetVector::contains(const typename type-parameter-0-2::key_type &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	22	22	llvm/ADT/SetVector.h:292	changed	DeclRefExpr		llvm::SetVector::operator==(const llvm::SetVector<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, N> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	22	22	llvm/ADT/SetVector.h:296	changed	DeclRefExpr		llvm::SetVector::operator!=(const llvm::SetVector<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, N> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	22	22	llvm/ADT/SetVector.h:306	changed	DeclRefExpr		template <class> bool llvm::SetVector::set_union(const type-parameter-1-0 &)	lib/Basic/ASTSourceDescriptor.cpp
+2	22	22	llvm/ADT/SetVector.h:319	changed	DeclRefExpr		template <class> void llvm::SetVector::set_subtract(const type-parameter-1-0 &)	lib/Basic/ASTSourceDescriptor.cpp
+2	22	22	llvm/ADT/SetVector.h:359	changed	declarations		llvm::SetVector::makeBig()	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/BitmaskEnum.h:142	changed	IntegerLiteral		template <class, class> bool llvm::BitmaskEnumDetail::any(type-parameter-0-0)	lib/Basic/Attributes.cpp
+2	21	21	llvm/ADT/SmallVector.h:1021	changed	DeclRefExpr		llvm::SmallVectorImpl::operator=(const llvm::SmallVectorImpl<type-parameter-0-0> &)	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:1068	changed	DeclRefExpr		llvm::SmallVectorImpl::operator=(llvm::SmallVectorImpl<type-parameter-0-0> &&)	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:1277	changed	DeclRefExpr		llvm::SmallVector::operator=(llvm::SmallVector<type-parameter-0-0, _Uint> &&)	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:157	changed	CXXThisExpr		llvm::SmallVectorTemplateCommon::isSmall() const	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:194	changed	CXXThisExpr		llvm::SmallVectorTemplateCommon::isSafeToReferenceAfterResize(const void *, unsigned long)	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:246	changed	DeclRefExpr		template <class> const type-parameter-0-0 * llvm::SmallVectorTemplateCommon::reserveForParamAndGetAddressImpl(type-parameter-1-0 *, const type-parameter-0-0 &, 	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:634	changed	CXXThisExpr		template <bool> void llvm::SmallVectorImpl::resizeImpl(typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && 	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:665	changed	CXXThisExpr		llvm::SmallVectorImpl::resize(typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_c	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:678	changed	DeclRefExpr		llvm::SmallVectorImpl::reserve(typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:720	changed	CXXThisExpr		llvm::SmallVectorImpl::assign(typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_c	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:789	changed	CXXThisExpr		template <class> typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_constructible<	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:831	changed	CXXThisExpr		llvm::SmallVectorImpl::insert(typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_c	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:893	changed	CXXThisExpr		template <class, class> typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_constru	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:952	changed	CXXThisExpr		template <class...> typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_constructib	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:965	changed	DeclRefExpr		llvm::SmallVectorImpl::operator==(const llvm::SmallVectorImpl<type-parameter-0-0> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:969	changed	DeclRefExpr		llvm::SmallVectorImpl::operator!=(const llvm::SmallVectorImpl<type-parameter-0-0> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:976	changed	CXXThisExpr		llvm::SmallVectorImpl::operator>(const llvm::SmallVectorImpl<type-parameter-0-0> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:977	changed	DeclRefExpr		llvm::SmallVectorImpl::operator<=(const llvm::SmallVectorImpl<type-parameter-0-0> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:978	changed	DeclRefExpr		llvm::SmallVectorImpl::operator>=(const llvm::SmallVectorImpl<type-parameter-0-0> &) const	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/ADT/SmallVector.h:983	changed	DeclRefExpr		llvm::SmallVectorImpl::swap(llvm::SmallVectorImpl<type-parameter-0-0> &)	lib/Basic/ASTSourceDescriptor.cpp
+2	21	21	llvm/Support/Casting.h:622	changed	CXXNullPtrLiteralExpr		llvm::ValueIsPresent<type-parameter-0-0, typename enable_if<IsNullable<T>, void>::type>::isPresent(const type-parameter-0-0 &)	lib/Basic/ASTSourceDescriptor.cpp
+2	20	200	llvm/Support/raw_ostream.h:426	derived_indeterminate	substitution	unaccounted substitution/unaccounted	bindings in deduction of template <class, class> typename enable_if<!std::is_reference_v<OStream> && std::is_base_of_v<raw_ostream, OStream>, type-parameter-0-0; bindings in deduction of template <class, class> typename enable_if<!std::is_reference_v<OStream> && std::is_base_of_v<raw_ostream, OStream>, type-parameter-0-0	lib/Basic/OpenCLOptions.cpp
+2	20	76	llvm/Support/HashBuilder.h:208	derived_indeterminate	substitution	unaccounted substitution/unaccounted	bindings in alias llvm::HashBuilder<llvm::hashbuilder_detail::HashCodeHasher, llvm::endianness::little>::HasAddHashT<const clang::FileEntry *>; bindings in alias llvm::HashBuilder<llvm::hashbuilder_detail::HashCodeHasher, llvm::endianness::little>::HasAddHashT<const clang::DirectoryEntry *>	lib/Basic/OpenCLOptions.cpp
+2	20	20	llvm/ADT/SmallPtrSet.h:413	changed	CXXThisExpr		llvm::SmallPtrSetImpl::count(typename add_const_past_pointer<type-parameter-0-0, void>::type) const	lib/Basic/Attributes.cpp
+2	20	20	llvm/ADT/SmallPtrSet.h:419	changed	CXXThisExpr		llvm::SmallPtrSetImpl::contains(typename add_const_past_pointer<type-parameter-0-0, void>::type) const	lib/Basic/Attributes.cpp
+2	20	20	llvm/ADT/SmallPtrSet.h:424	changed	DeclRefExpr		template <class> void llvm::SmallPtrSetImpl::insert(type-parameter-1-0, type-parameter-1-0)	lib/Basic/Attributes.cpp
+2	20	20	llvm/ADT/SmallPtrSet.h:455	changed	DeclRefExpr		template <class> bool llvm::operator==(const llvm::SmallPtrSetImpl<type-parameter-0-0> &, const llvm::SmallPtrSetImpl<type-parameter-0-0> &)	lib/Basic/Attributes.cpp
+2	20	20	llvm/ADT/SmallPtrSet.h:471	changed	DeclRefExpr		template <class> bool llvm::operator!=(const llvm::SmallPtrSetImpl<type-parameter-0-0> &, const llvm::SmallPtrSetImpl<type-parameter-0-0> &)	lib/Basic/Attributes.cpp
+2	20	20	llvm/ADT/StringSet.h:33	changed	declarations		template <class> llvm::StringSet::StringSet<AllocatorTy>(type-parameter-1-0 &&)	lib/Basic/Attributes.cpp
+2	20	20	llvm/ADT/StringSet.h:44	changed	DeclRefExpr		template <class> void llvm::StringSet::insert(type-parameter-1-0, type-parameter-1-0)	lib/Basic/Attributes.cpp
+2	20	20	llvm/ADT/StringSet.h:55	changed	IntegerLiteral		llvm::StringSet::contains(llvm::StringRef) const	lib/Basic/Attributes.cpp
+2	20	20	llvm/Support/HashBuilder.h:177	changed	declarations		template <class> llvm::HashBuilder<type-parameter-0-0, endian> & llvm::HashBuilder::add(llvm::ArrayRef<type-parameter-1-0>)	lib/Basic/Attributes.cpp
+2	20	20	llvm/Support/HashBuilder.h:369	changed	DeclRefExpr		template <class> llvm::HashBuilder<type-parameter-0-0, endian> & llvm::HashBuilder::addRangeElementsImpl(type-parameter-1-0, type-parameter-1-0, std::forward_it	lib/Basic/Attributes.cpp
+2	20	20	llvm/Support/MathExtras.h:142	changed	DeclRefExpr		template <class> type-parameter-0-0 llvm::reverseBits(type-parameter-0-0)	lib/Basic/Diagnostic.cpp
+2	20	20	llvm/Support/MathExtras.h:372	changed	DeclRefExpr		template <class, class, class> type-parameter-0-2 llvm::MinAlign(type-parameter-0-0, type-parameter-0-1)	lib/Basic/Diagnostic.cpp
+2	20	20	llvm/Support/MathExtras.h:659	changed	IntegerLiteral		template <class> typename enable_if<std::is_unsigned_v<T>, type-parameter-0-0>::type llvm::SaturatingMultiply(type-parameter-0-0, type-parameter-0-0, bool *)	lib/Basic/Diagnostic.cpp
+2	20	20	llvm/Support/MathExtras.h:695	changed	DeclRefExpr		template <class> typename enable_if<std::is_signed_v<T>, type-parameter-0-0>::type llvm::AddOverflow(type-parameter-0-0, type-parameter-0-0, type-parameter-0-0 	lib/Basic/Diagnostic.cpp
+2	20	20	llvm/Support/MathExtras.h:721	changed	DeclRefExpr		template <class> typename enable_if<std::is_signed_v<T>, type-parameter-0-0>::type llvm::SubOverflow(type-parameter-0-0, type-parameter-0-0, type-parameter-0-0 	lib/Basic/Diagnostic.cpp
+2	20	20	llvm/Support/MathExtras.h:747	changed	DeclRefExpr		template <class> typename enable_if<std::is_signed_v<T>, type-parameter-0-0>::type llvm::MulOverflow(type-parameter-0-0, type-parameter-0-0, type-parameter-0-0 	lib/Basic/Diagnostic.cpp
+2	20	20	llvm/Support/MathExtras.h:93	changed	DeclRefExpr		template <class> type-parameter-0-0 llvm::maskLeadingOnes(unsigned int)	lib/Basic/Diagnostic.cpp
+2	17	17	llvm/ADT/ArrayRef.h:74	changed	DeclRefExpr		llvm::ArrayRef::ArrayRef<T>(const type-parameter-0-0 &)	lib/Basic/Diagnostic.cpp
+2	17	17	llvm/ADT/TinyPtrVector.h:114	changed	IntegerLiteral		llvm::TinyPtrVector::TinyPtrVector<EltTy>(std::initializer_list<type-parameter-0-0>)	lib/Lex/HeaderSearch.cpp
+2	17	17	llvm/ADT/TinyPtrVector.h:126	changed	IntegerLiteral		llvm::TinyPtrVector::TinyPtrVector<EltTy>(llvm::ArrayRef<type-parameter-0-0>)	lib/Lex/HeaderSearch.cpp
+2	17	17	llvm/ADT/TinyPtrVector.h:286	changed	CXXThisExpr		llvm::TinyPtrVector::erase(type-parameter-0-0 *)	lib/Lex/HeaderSearch.cpp
+2	17	17	llvm/ADT/TinyPtrVector.h:302	changed	CXXThisExpr		llvm::TinyPtrVector::erase(type-parameter-0-0 *, type-parameter-0-0 *)	lib/Lex/HeaderSearch.cpp
+2	17	17	llvm/ADT/TinyPtrVector.h:313	changed	CXXThisExpr		llvm::TinyPtrVector::insert(type-parameter-0-0 *, const type-parameter-0-0 &)	lib/Lex/HeaderSearch.cpp
+2	17	17	llvm/ADT/TinyPtrVector.h:333	changed	DeclRefExpr		template <class> type-parameter-0-0 * llvm::TinyPtrVector::insert(type-parameter-0-0 *, type-parameter-1-0, type-parameter-1-0)	lib/Lex/HeaderSearch.cpp
+2	17	17	llvm/ADT/TinyPtrVector.h:56	changed	DeclRefExpr		llvm::TinyPtrVector::operator=(const llvm::TinyPtrVector<type-parameter-0-0> &)	lib/Lex/HeaderSearch.cpp
+2	17	17	llvm/ADT/TinyPtrVector.h:88	changed	DeclRefExpr		llvm::TinyPtrVector::operator=(llvm::TinyPtrVector<type-parameter-0-0> &&)	lib/Lex/HeaderSearch.cpp
+2	16	16	llvm/ADT/BitmaskEnum.h:147	changed	UnresolvedLookupExpr		template <class, class> type-parameter-0-0 llvm::BitmaskEnumDetail::operator~(type-parameter-0-0)	lib/Basic/IdentifierTable.cpp
+2	16	16	llvm/ADT/DenseMap.h:1053	changed	CXXThisExpr		llvm::SmallDenseMap::operator=(const llvm::SmallDenseMap<type-parameter-0-0, type-parameter-0-1, IntBits, type-parameter-0-3, type-parameter-0-4> &)	lib/Basic/ASTSourceDescriptor.cpp
+2	16	16	llvm/ADT/DenseMap.h:811	changed	CXXThisExpr		llvm::DenseMap::operator=(const llvm::DenseMap<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-parameter-0-3> &)	lib/Basic/ASTSourceDescriptor.cpp
+2	16	16	llvm/ADT/SmallPtrSet.h:520	changed	DeclRefExpr		llvm::SmallPtrSet::operator=(const llvm::SmallPtrSet<type-parameter-0-0, _Uint> &)	lib/Basic/OpenCLOptions.cpp
+2	16	16	llvm/ADT/SmallPtrSet.h:527	changed	DeclRefExpr		llvm::SmallPtrSet::operator=(llvm::SmallPtrSet<type-parameter-0-0, _Uint> &&)	lib/Basic/OpenCLOptions.cpp
+2	15	15	llvm/ADT/FunctionExtras.h:278	changed	DependentScopeDeclRefExpr		template <class, class> llvm::detail::UniqueFunctionBase::UniqueFunctionBase<ReturnT, ParamTs...>(type-parameter-1-0, llvm::detail::UniqueFunctionBase::CalledAs	lib/Lex/HeaderSearch.cpp
+2	15	15	llvm/ADT/FunctionExtras.h:329	changed	DeclRefExpr		llvm::detail::UniqueFunctionBase::operator=(llvm::detail::UniqueFunctionBase<type-parameter-0-0, type-parameter-0-1...> &&)	lib/Lex/HeaderSearch.cpp
+2	15	15	llvm/ADT/FunctionExtras.h:352	changed	UnresolvedLookupExpr		llvm::detail::UniqueFunctionBase::CallbacksHolder::Callbacks	lib/Lex/HeaderSearch.cpp
+2	15	15	llvm/ADT/FunctionExtras.h:359	changed	UnresolvedLookupExpr		llvm::detail::UniqueFunctionBase::CallbacksHolder<type-parameter-1-0, type-parameter-1-1, typename enable_if<std::is_trivially_move_constructible<type-parameter	lib/Lex/HeaderSearch.cpp
+2	15	15	llvm/Support/HashBuilder.h:357	changed	DeclRefExpr		template <class> typename enable_if<is_detected<llvm::HashBuilder::HasByteSwapT, T>::value, HashBuilder<type-parameter-0-0, endian> &>::type llvm::HashBuilder::	lib/Basic/IdentifierTable.cpp
+2	15	15	llvm/Support/Registry.h:123	changed	CXXThisExpr		llvm::Registry::Add::Add<V>(llvm::StringRef, llvm::StringRef)	lib/Lex/HeaderSearch.cpp
+2	13	13	llvm/Support/ErrorOr.h:230	changed	DeclRefExpr		llvm::ErrorOr::toPointer(std::reference_wrapper<typename remove_reference<type-parameter-0-0>::type> *)	lib/Basic/Diagnostic.cpp
+2	13	13	llvm/Support/ErrorOr.h:233	changed	DeclRefExpr		llvm::ErrorOr::toPointer(const std::reference_wrapper<typename remove_reference<type-parameter-0-0>::type> *) const	lib/Basic/Diagnostic.cpp
+2	13	13	llvm/Support/ErrorOr.h:237	changed	CXXThisExpr		llvm::ErrorOr::getStorage()	lib/Basic/Diagnostic.cpp
+2	13	13	llvm/Support/ErrorOr.h:242	changed	CXXThisExpr		llvm::ErrorOr::getStorage() const	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/Hashing.h:383	changed	DeclRefExpr		template <class> bool llvm::hashing::detail::store_and_advance(char *&, char *, const type-parameter-0-0 &, unsigned long)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/Hashing.h:514	changed	DeclRefExpr		template <class> char * llvm::hashing::detail::hash_combine_recursive_helper::combine_data(unsigned long &, char *, char *, type-parameter-0-0)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/STLExtras.h:1055	changed	UnresolvedLookupExpr		template <unsigned long...> void llvm::concat_iterator::increment(std::integer_sequence<unsigned long, _Ind...>)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/STLExtras.h:1084	changed	UnresolvedLookupExpr		template <unsigned long...> type-parameter-0-0 & llvm::concat_iterator::get(std::integer_sequence<unsigned long, _Ind...>) const	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/STLExtras.h:2153	changed	DeclRefExpr		template <class, class, class, class> void llvm::interleave(const type-parameter-0-0 &, type-parameter-0-2 &, type-parameter-0-1, const llvm::StringRef &)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/STLExtras.h:2160	changed	DeclRefExpr		template <class, class, class> void llvm::interleave(const type-parameter-0-0 &, type-parameter-0-1 &, const llvm::StringRef &)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/STLExtras.h:2172	changed	DeclRefExpr		template <class, class, class> void llvm::interleaveComma(const type-parameter-0-0 &, type-parameter-0-1 &)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/STLExtras.h:278	changed	DeclRefExpr		template <class> auto llvm::callable_detail::Callable<type-parameter-0-0, true>::convertIn(type-parameter-1-0 &&)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/STLExtras.h:86	changed	declarations		llvm::function_traits	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/StringMap.h:418	changed	DeclRefExpr		llvm::StringMap::erase(llvm::StringMapIterator<type-parameter-0-0>)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/bit.h:147	changed	IntegerLiteral		template <class, class> bool llvm::has_single_bit(type-parameter-0-0)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/bit.h:155	changed	IntegerLiteral		llvm::detail::TrailingZerosCounter::count(type-parameter-0-0)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/bit.h:297	changed	DeclRefExpr		template <class> int llvm::countl_one(type-parameter-0-0)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/bit.h:310	changed	DeclRefExpr		template <class> int llvm::countr_one(type-parameter-0-0)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/bit.h:332	changed	IntegerLiteral		template <class> type-parameter-0-0 llvm::bit_floor(type-parameter-0-0)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/bit.h:347	changed	IntegerLiteral		template <class> type-parameter-0-0 llvm::bit_ceil(type-parameter-0-0)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/bit.h:404	changed	DeclRefExpr		template <class, class> type-parameter-0-0 llvm::rotl(type-parameter-0-0, int)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/bit.h:417	changed	DeclRefExpr		template <class, class> type-parameter-0-0 llvm::rotr(type-parameter-0-0, int)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/iterator.h:125	changed	CXXThisExpr		llvm::iterator_facade_base::PointerProxy::operator->() const	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/iterator.h:344	changed	declarations		llvm::pointer_iterator	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/ADT/iterator.h:357	changed	CXXThisExpr		llvm::pointer_iterator::operator*() const	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/Support/AllocatorBase.h:47	changed	UnresolvedLookupExpr		llvm::AllocatorBase::Allocate(unsigned long, unsigned long)	lib/Basic/Diagnostic.cpp
+2	11	11	llvm/Support/AllocatorBase.h:62	changed	UnresolvedLookupExpr		llvm::AllocatorBase::Deallocate(const void *, unsigned long, unsigned long)	lib/Basic/Diagnostic.cpp
+2	9	9	llvm/ADT/SmallSet.h:115	changed	DeclRefExpr		llvm::SmallSetIterator::operator==(const llvm::SmallSetIterator<type-parameter-0-0, _Uint, type-parameter-0-2> &) const	lib/Basic/Attributes.cpp
+2	9	9	llvm/ADT/SmallSet.h:169	changed	CXXThisExpr		llvm::SmallSet::count(const type-parameter-0-0 &) const	lib/Basic/Attributes.cpp
+2	9	9	llvm/ADT/SmallSet.h:186	changed	CXXThisExpr		llvm::SmallSet::insert(const type-parameter-0-0 &)	lib/Basic/Attributes.cpp
+2	9	9	llvm/ADT/SmallSet.h:203	changed	DeclRefExpr		template <class> void llvm::SmallSet::insert(type-parameter-1-0, type-parameter-1-0)	lib/Basic/Attributes.cpp
+2	9	9	llvm/ADT/SmallSet.h:210	changed	DeclRefExpr		llvm::SmallSet::erase(const type-parameter-0-0 &)	lib/Basic/Attributes.cpp
+2	9	9	llvm/ADT/SmallSet.h:238	changed	CXXThisExpr		llvm::SmallSet::contains(const type-parameter-0-0 &) const	lib/Basic/Attributes.cpp
+2	9	9	llvm/ADT/SmallSet.h:246	changed	DeclRefExpr		llvm::SmallSet::vfind(const type-parameter-0-0 &) const	lib/Basic/Attributes.cpp
+2	9	9	llvm/ADT/SmallSet.h:268	changed	DeclRefExpr		template <class, unsigned int, unsigned int, class> bool llvm::operator==(const llvm::SmallSet<type-parameter-0-0, _Uint, type-parameter-0-3> &, const llvm::Sma	lib/Basic/Attributes.cpp
+2	9	9	llvm/ADT/SmallSet.h:280	changed	DeclRefExpr		template <class, unsigned int, unsigned int, class> bool llvm::operator!=(const llvm::SmallSet<type-parameter-0-0, _Uint, type-parameter-0-3> &, const llvm::Sma	lib/Basic/Attributes.cpp
+2	9	9	llvm/Support/TypeSize.h:149	changed	DeclRefExpr		llvm::details::FixedOrScalableQuantity::operator==(const llvm::details::FixedOrScalableQuantity<type-parameter-0-0, type-parameter-0-1> &) const	lib/Basic/Attributes.cpp
+2	9	9	llvm/Support/TypeSize.h:153	changed	DeclRefExpr		llvm::details::FixedOrScalableQuantity::operator!=(const llvm::details::FixedOrScalableQuantity<type-parameter-0-0, type-parameter-0-1> &) const	lib/Basic/Attributes.cpp
+2	9	9	llvm/Support/TypeSize.h:156	changed	IntegerLiteral		llvm::details::FixedOrScalableQuantity::isZero() const	lib/Basic/Attributes.cpp
+2	9	9	llvm/Support/TypeSize.h:158	changed	IntegerLiteral		llvm::details::FixedOrScalableQuantity::isNonZero() const	lib/Basic/Attributes.cpp
+2	9	9	llvm/Support/TypeSize.h:179	changed	IntegerLiteral		llvm::details::FixedOrScalableQuantity::isKnownEven() const	lib/Basic/Attributes.cpp
+2	9	9	llvm/Support/TypeSize.h:184	changed	IntegerLiteral		llvm::details::FixedOrScalableQuantity::isKnownMultipleOf(type-parameter-0-1) const	lib/Basic/Attributes.cpp
+2	9	9	llvm/Support/TypeSize.h:196	changed	IntegerLiteral		llvm::details::FixedOrScalableQuantity::isKnownMultipleOf(const llvm::details::FixedOrScalableQuantity<type-parameter-0-0, type-parameter-0-1> &) const	lib/Basic/Attributes.cpp
+2	9	9	llvm/Support/TypeSize.h:221	changed	DeclRefExpr		llvm::details::FixedOrScalableQuantity::isKnownLT(const llvm::details::FixedOrScalableQuantity<type-parameter-0-0, type-parameter-0-1> &, const llvm::details::F	lib/Basic/Attributes.cpp
+2	9	9	llvm/Support/TypeSize.h:228	changed	DeclRefExpr		llvm::details::FixedOrScalableQuantity::isKnownGT(const llvm::details::FixedOrScalableQuantity<type-parameter-0-0, type-parameter-0-1> &, const llvm::details::F	lib/Basic/Attributes.cpp
+2	9	9	llvm/Support/TypeSize.h:235	changed	DeclRefExpr		llvm::details::FixedOrScalableQuantity::isKnownLE(const llvm::details::FixedOrScalableQuantity<type-parameter-0-0, type-parameter-0-1> &, const llvm::details::F	lib/Basic/Attributes.cpp
+2	9	9	llvm/Support/TypeSize.h:242	changed	DeclRefExpr		llvm::details::FixedOrScalableQuantity::isKnownGE(const llvm::details::FixedOrScalableQuantity<type-parameter-0-0, type-parameter-0-1> &, const llvm::details::F	lib/Basic/Attributes.cpp
+2	9	9	llvm/Support/TypeSize.h:272	changed	DeclRefExpr		llvm::details::FixedOrScalableQuantity::hasKnownScalarFactor(const llvm::details::FixedOrScalableQuantity<type-parameter-0-0, type-parameter-0-1> &) const	lib/Basic/Attributes.cpp
+2	5	5	llvm/ADT/SmallSet.h:107	changed	CXXThisExpr		llvm::SmallSetIterator::operator=(llvm::SmallSetIterator<type-parameter-0-0, _Uint, type-parameter-0-2> &&)	lib/Basic/OpenCLOptions.cpp
+2	5	5	llvm/ADT/SmallSet.h:71	changed	CXXThisExpr		llvm::SmallSetIterator::SmallSetIterator<T, N, C>(const llvm::SmallSetIterator<type-parameter-0-0, _Uint, type-parameter-0-2> &)	lib/Basic/OpenCLOptions.cpp
+2	5	5	llvm/ADT/SmallSet.h:80	changed	CXXThisExpr		llvm::SmallSetIterator::SmallSetIterator<T, N, C>(llvm::SmallSetIterator<type-parameter-0-0, _Uint, type-parameter-0-2> &&)	lib/Basic/OpenCLOptions.cpp
+2	5	5	llvm/ADT/SmallSet.h:93	changed	CXXThisExpr		llvm::SmallSetIterator::operator=(const llvm::SmallSetIterator<type-parameter-0-0, _Uint, type-parameter-0-2> &)	lib/Basic/OpenCLOptions.cpp
+2	5	5	llvm/IR/DerivedTypes.h:173	changed	declarations		template <class, class> llvm::FunctionCallee::FunctionCallee(type-parameter-0-0 *)	lib/Basic/OpenCLOptions.cpp
+2	4	4	llvm/ADT/SmallPtrSet.h:520	changed	CXXThisExpr		llvm::SmallPtrSet::operator=(const llvm::SmallPtrSet<type-parameter-0-0, _Uint> &)	lib/Basic/Attributes.cpp
+2	4	4	llvm/ADT/SmallPtrSet.h:527	changed	CXXThisExpr		llvm::SmallPtrSet::operator=(llvm::SmallPtrSet<type-parameter-0-0, _Uint> &&)	lib/Basic/Attributes.cpp
+2	4	4	llvm/Support/TrailingObjects.h:71	changed	DeclRefExpr		llvm::trailing_objects_internal::AlignmentCalcHelper::Alignment	lib/Lex/MacroArgs.cpp
+2	3	4	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66	derived_indeterminate	substitution	unaccounted substitution/unaccounted	bindings in the match of llvm_gtest::StreamSwitch<type-parameter-0-0, decltype((void)(std::declval<llvm::raw_ostream &>() << ConvertibleTo<const T &>()))> for <; bindings in the match of llvm_gtest::StreamSwitch<type-parameter-0-0, decltype((void)(std::declval<llvm::raw_ostream &>() << ConvertibleTo<const T &>()))> for <	unittests/Basic/DiagnosticTest.cpp
+2	3	3	src/third-party/unittest/googletest/include/gtest/internal/custom/gtest-printers.h:74	changed	DeclRefExpr		template <class, class> void llvm::detail::PrintTo(const llvm::detail::DenseMapPair<type-parameter-0-0, type-parameter-0-1> &, std::basic_ostream<char> *)	unittests/Basic/DiagnosticTest.cpp
+2	2	3	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:325	derived_indeterminate	substitution	unaccounted substitution/unaccounted	bindings in the match of testing::internal::FindFirstPrinter<type-parameter-0-0, decltype(Printer::PrintValue(std::declval<const T &>(), nullptr)), type-paramet; bindings in the match of testing::internal::FindFirstPrinter<type-parameter-0-0, decltype(Printer::PrintValue(std::declval<const T &>(), nullptr)), type-paramet	unittests/Basic/FileEntryTest.cpp
+2	2	2	llvm/ADT/Bitset.h:58	changed	DeclRefExpr		llvm::Bitset::set(unsigned int)	lib/Basic/Targets.cpp
+2	2	2	llvm/ADT/Bitset.h:63	changed	DeclRefExpr		llvm::Bitset::reset(unsigned int)	lib/Basic/Targets.cpp
+2	2	2	llvm/ADT/Bitset.h:68	changed	DeclRefExpr		llvm::Bitset::flip(unsigned int)	lib/Basic/Targets.cpp
+2	2	2	llvm/ADT/Bitset.h:73	changed	DeclRefExpr		llvm::Bitset::operator[](unsigned int) const	lib/Basic/Targets.cpp
+2	2	2	src/clang/include/clang/Basic/AllDiagnostics.h:0	removed			clang::StringSizerHelper::<static_assert>	lib/Basic/DiagnosticIDs.cpp
+2	2	2	src/clang/include/clang/Basic/AllDiagnostics.h:31	changed	declarations		clang::StringSizerHelper	lib/Basic/DiagnosticIDs.cpp
+2	2	2	src/clang/include/clang/Basic/AllDiagnostics.h:33	added	static_assert		clang::StringSizerHelper::<static_assert>	lib/Basic/DiagnosticIDs.cpp
+2	1	1	llvm/ADT/MapVector.h:114	changed	CXXThisExpr		llvm::MapVector::lookup(const type-parameter-0-0 &) const	lib/Basic/SourceManager.cpp
+2	1	1	llvm/ADT/MapVector.h:163	changed	CXXThisExpr		llvm::MapVector::contains(const type-parameter-0-0 &) const	lib/Basic/SourceManager.cpp
+2	1	1	llvm/ADT/MapVector.h:169	changed	CXXThisExpr		llvm::MapVector::find(const type-parameter-0-0 &)	lib/Basic/SourceManager.cpp
+2	1	1	llvm/ADT/MapVector.h:175	changed	CXXThisExpr		llvm::MapVector::find(const type-parameter-0-0 &) const	lib/Basic/SourceManager.cpp
+2	1	1	llvm/ADT/MapVector.h:196	changed	CXXThisExpr		llvm::MapVector::erase(typename type-parameter-0-3::iterator)	lib/Basic/SourceManager.cpp
+2	1	1	llvm/ADT/MapVector.h:214	changed	CXXThisExpr		llvm::MapVector::erase(const type-parameter-0-0 &)	lib/Basic/SourceManager.cpp
+2	1	1	llvm/ADT/MapVector.h:231	changed	DeclRefExpr		template <class> void llvm::MapVector::remove_if(type-parameter-1-0)	lib/Basic/SourceManager.cpp
+2	1	1	llvm/ADT/STLFunctionalExtras.h:65	changed	DeclRefExpr		template <class> llvm::function_ref<type-parameter-0-0 (type-parameter-0-1...)>::function_ref(type-parameter-1-0 &&, typename enable_if<!std::is_same<remove_cvr	lib/Basic/DiagnosticOptions.cpp
+2	1	1	llvm/Support/raw_ostream.h:426	derived_changed	substitution		bindings in deduction of template <class, class> typename enable_if<!std::is_reference_v<OStream> && std::is_base_of_v<raw_ostream, OStream>, type-parameter-0-0	unittests/Basic/DiagnosticTest.cpp
+2	1	1	src/clang/lib/Basic/Diagnostic.cpp:576	changed	IntegerLiteral		template <unsigned long> bool ModifierIs(const char *, unsigned int, const char (&)[_Sz])	lib/Basic/Diagnostic.cpp
+2	1	1	src/clang/lib/Basic/Diagnostic.cpp:595	changed	ImplicitCastExpr		ScanFormat(const char *, const char *, char)	lib/Basic/Diagnostic.cpp
+2	1	1	src/clang/lib/Basic/Diagnostic.cpp:902	changed	ImplicitCastExpr		clang::Diagnostic::FormatDiagnostic(const char *, const char *, llvm::SmallVectorImpl<char> &) const	lib/Basic/Diagnostic.cpp
+2	1	1	src/clang/lib/Basic/Module.cpp:224	changed	DeclRefExpr		template <class> void printModuleId(llvm::raw_ostream &, type-parameter-0-0, type-parameter-0-0, bool)	lib/Basic/Module.cpp
+2	1	1	src/clang/lib/Basic/SourceManager.cpp:1219	changed	IntegerLiteral		template <class> type-parameter-0-0 likelyhasbetween(type-parameter-0-0, unsigned char, unsigned char)	lib/Basic/SourceManager.cpp
+2	1	1	src/clang/lib/Lex/Lexer.cpp:287	changed	DeclRefExpr		template <class> void StringifyImpl(type-parameter-0-0 &, char)	lib/Lex/Lexer.cpp
+2	1	1	src/clang/lib/Lex/LiteralSupport.cpp:1221	changed	ImplicitCastExpr		clang::NumericLiteralParser::ParseDecimalOrOctalCommon(clang::SourceLocation)	lib/Lex/LiteralSupport.cpp
+2	1	1	src/clang/lib/Lex/LiteralSupport.cpp:1322	changed	ImplicitCastExpr		clang::NumericLiteralParser::ParseNumberStartingWithZero(clang::SourceLocation)	lib/Lex/LiteralSupport.cpp
+2	1	1	src/clang/lib/Lex/LiteralSupport.cpp:197	changed	ImplicitCastExpr		ProcessCharEscape(const char *, const char *&, const char *, bool &, clang::FullSourceLoc, unsigned int, clang::DiagnosticsEngine *, const clang::LangOptions &,	lib/Lex/LiteralSupport.cpp
+2	1	1	src/clang/lib/Lex/LiteralSupport.cpp:473	changed	ImplicitCastExpr		ProcessNumericUCNEscape(const char *, const char *&, const char *, unsigned int &, unsigned short &, bool &, clang::FullSourceLoc, clang::DiagnosticsEngine *, c	lib/Lex/LiteralSupport.cpp
+2	1	1	src/clang/lib/Lex/PPDirectives.cpp:1445	changed	ImplicitCastExpr		GetLineValue(clang::Token &, unsigned int &, unsigned int, clang::Preprocessor &, bool)	lib/Lex/PPDirectives.cpp
+2	1	1	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:233	derived_indeterminate	substitution	unaccounted substitution/unaccounted	bindings in deduction of template <class, class> decltype((void)(*os << ::llvm_gtest::printable(value))) testing::internal::internal_stream_operator_without_lex	unittests/Basic/DiagnosticTest.cpp
+20	4	8	llvm/ADT/PointerIntPair.h:0	removed			llvm::PointerIntPairInfo::<static_assert>	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/ArrayRef.h:117	changed	DeclRefExpr		llvm::ArrayRef::ArrayRef<T>(const std::initializer_list<type-parameter-0-0> &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/ArrayRef.h:413	changed	CXXThisExpr		llvm::MutableArrayRef::take_front(unsigned long) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/ArrayRef.h:420	changed	CXXThisExpr		llvm::MutableArrayRef::take_back(unsigned long) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/ArrayRef.h:551	changed	DeclRefExpr		template <class> bool llvm::operator!=(llvm::ArrayRef<type-parameter-0-0>, llvm::ArrayRef<type-parameter-0-0>)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/ArrayRef.h:556	changed	DeclRefExpr		template <class> bool llvm::operator!=(llvm::SmallVectorImpl<type-parameter-0-0> &, llvm::ArrayRef<type-parameter-0-0>)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/ArrayRef.h:582	changed	UnresolvedLookupExpr		llvm::DenseMapInfo<llvm::ArrayRef<type-parameter-0-0>, void>::getHashValue(llvm::ArrayRef<type-parameter-0-0>)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/ArrayRef.h:586	changed	DeclRefExpr		llvm::DenseMapInfo<llvm::ArrayRef<type-parameter-0-0>, void>::isEqual(llvm::ArrayRef<type-parameter-0-0>, llvm::ArrayRef<type-parameter-0-0>)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/DenseMapInfo.h:321	changed	DeclRefExpr		llvm::DenseMapInfo<type-parameter-0-0, typename enable_if<std::is_enum_v<T>, void>::type>::isEqual(const type-parameter-0-0 &, const type-parameter-0-0 &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/IntrusiveRefCntPtr.h:242	changed	DeclRefExpr		template <class, class> bool llvm::operator==(const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &, const llvm::IntrusiveRefCntPtr<type-parameter-0-1> &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/IntrusiveRefCntPtr.h:248	changed	DeclRefExpr		template <class, class> bool llvm::operator!=(const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &, const llvm::IntrusiveRefCntPtr<type-parameter-0-1> &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/IntrusiveRefCntPtr.h:253	changed	DeclRefExpr		template <class, class> bool llvm::operator==(const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &, type-parameter-0-1 *)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/IntrusiveRefCntPtr.h:258	changed	DeclRefExpr		template <class, class> bool llvm::operator!=(const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &, type-parameter-0-1 *)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/IntrusiveRefCntPtr.h:263	changed	DeclRefExpr		template <class, class> bool llvm::operator==(type-parameter-0-0 *, const llvm::IntrusiveRefCntPtr<type-parameter-0-1> &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/IntrusiveRefCntPtr.h:268	changed	DeclRefExpr		template <class, class> bool llvm::operator!=(type-parameter-0-0 *, const llvm::IntrusiveRefCntPtr<type-parameter-0-1> &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/IntrusiveRefCntPtr.h:278	changed	DeclRefExpr		template <class> bool llvm::operator==(const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &, std::nullptr_t)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/IntrusiveRefCntPtr.h:283	changed	DeclRefExpr		template <class> bool llvm::operator!=(std::nullptr_t, const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/IntrusiveRefCntPtr.h:288	changed	DeclRefExpr		template <class> bool llvm::operator!=(const llvm::IntrusiveRefCntPtr<type-parameter-0-0> &, std::nullptr_t)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerIntPair.h:148	changed	DeclRefExpr		llvm::PointerIntPair::operator==(const llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerIntPair.h:152	changed	DeclRefExpr		llvm::PointerIntPair::operator!=(const llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerIntPair.h:155	changed	DeclRefExpr		llvm::PointerIntPair::operator<(const llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerIntPair.h:156	changed	DeclRefExpr		llvm::PointerIntPair::operator>(const llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerIntPair.h:159	changed	DeclRefExpr		llvm::PointerIntPair::operator<=(const llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerIntPair.h:163	changed	DeclRefExpr		llvm::PointerIntPair::operator>=(const llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, type-parameter-0-3, type-parameter-0-4> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerIntPair.h:167	changed	declarations		llvm::PointerIntPairInfo	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerIntPair.h:169	added	static_assert		llvm::PointerIntPairInfo::<static_assert>	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerIntPair.h:172	added	static_assert		llvm::PointerIntPairInfo::<static_assert>	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerIntPair.h:239	changed	DeclRefExpr		llvm::DenseMapInfo<llvm::PointerIntPair<type-parameter-0-0, _Uint, type-parameter-0-2, llvm::PointerLikeTypeTraits<type-parameter-0-0>, llvm::PointerIntPairInfo	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerUnion.h:203	changed	DeclRefExpr		template <class...> bool llvm::operator==(llvm::PointerUnion<type-parameter-0-0...>, llvm::PointerUnion<type-parameter-0-0...>)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerUnion.h:208	changed	DeclRefExpr		template <class...> bool llvm::operator!=(llvm::PointerUnion<type-parameter-0-0...>, llvm::PointerUnion<type-parameter-0-0...>)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerUnion.h:213	changed	DeclRefExpr		template <class...> bool llvm::operator<(llvm::PointerUnion<type-parameter-0-0...>, llvm::PointerUnion<type-parameter-0-0...>)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerUnion.h:230	changed	DependentScopeDeclRefExpr		template <class> bool llvm::CastInfoPointerUnionImpl::isPossible(llvm::PointerUnion<type-parameter-0-0...> &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/PointerUnion.h:298	changed	DeclRefExpr		llvm::DenseMapInfo<llvm::PointerUnion<type-parameter-0-0...>, void>::isEqual(const llvm::PointerUnion<type-parameter-0-0...> &, const llvm::PointerUnion<type-pa	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1042	changed	DeclRefExpr		template <unsigned long> bool llvm::concat_iterator::incrementHelper()	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1058	changed	declarations		template <unsigned long...> void llvm::concat_iterator::increment(std::integer_sequence<unsigned long, _Ind...>)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1071	changed	DeclRefExpr		template <unsigned long> type-parameter-0-0 * llvm::concat_iterator::getHelper() const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1087	changed	declarations		template <unsigned long...> type-parameter-0-0 & llvm::concat_iterator::get(std::integer_sequence<unsigned long, _Ind...>) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1115	changed	DeclRefExpr		llvm::concat_iterator::operator==(const llvm::concat_iterator<type-parameter-0-0, type-parameter-0-1...> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1197	changed	DeclRefExpr		llvm::indexed_accessor_iterator::operator==(const llvm::indexed_accessor_iterator<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-parameter-0-3	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1546	changed	IntegerLiteral		template <class, class> void llvm::shuffle(type-parameter-0-0, type-parameter-0-0, type-parameter-0-1 &&)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1611	changed	IntegerLiteral		template <class> void llvm::array_pod_sort(type-parameter-0-0, type-parameter-0-0)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1627	changed	IntegerLiteral		template <class> void llvm::array_pod_sort(type-parameter-0-0, type-parameter-0-0, int (*)(const typename iterator_traits<type-parameter-0-0>::value_type *, con	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1780	changed	declarations		template <class, class, class> type-parameter-0-0 * llvm::find_singleton(type-parameter-0-1 &&, type-parameter-0-2, bool)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1805	changed	declarations		template <class, class, class> std::pair<type-parameter-0-0 *, bool> llvm::find_singleton_nested(type-parameter-0-1 &&, type-parameter-0-2, bool)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1883	changed	DeclRefExpr		template <class, class> bool llvm::is_contained(type-parameter-0-0 &&, const type-parameter-0-1 &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:1894	changed	declarations		template <class, class> bool llvm::is_contained(std::initializer_list<type-parameter-0-0>, const type-parameter-0-1 &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:2040	changed	DeclRefExpr		template <class> bool llvm::all_equal(type-parameter-0-0 &&)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:2092	changed	DeclRefExpr		template <class, class> void llvm::replace(type-parameter-0-0 &, typename type-parameter-0-0::iterator, typename type-parameter-0-0::iterator, type-parameter-0-	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:2129	changed	DeclRefExpr		template <class, class, class, class> void llvm::interleave(type-parameter-0-0, type-parameter-0-0, type-parameter-0-1, type-parameter-0-2)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:2475	changed	DeclRefExpr		template <class, class> bool llvm::hasNItems(type-parameter-0-0 &&, type-parameter-0-0 &&, unsigned int, type-parameter-0-1 &&, typename enable_if<!std::is_base	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:2500	changed	DeclRefExpr		template <class, class> bool llvm::hasNItemsOrMore(type-parameter-0-0 &&, type-parameter-0-0 &&, unsigned int, type-parameter-0-1 &&, typename enable_if<!std::i	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:253	changed	DeclRefExpr		llvm::callable_detail::Callable::valid() const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:303	changed	CXXNullPtrLiteralExpr		llvm::callable_detail::Callable<type-parameter-0-0, true>::valid() const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:324	changed	DeclRefExpr		template <class> bool llvm::hasSingleElement(type-parameter-0-0 &&)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:458	changed	CXXThisExpr		llvm::filter_iterator_base::findNextValid()	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:638	changed	DeclRefExpr		llvm::early_inc_iterator_impl::friend llvm::operator==(const llvm::early_inc_iterator_impl<type-parameter-0-0> &, const llvm::early_inc_iterator_impl<type-param	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:724	changed	DeclRefExpr		template <unsigned long...> bool llvm::detail::zip_common::test_all_equals(const llvm::detail::zip_common<type-parameter-0-0, type-parameter-0-1, type-parameter	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:758	changed	DeclRefExpr		llvm::detail::zip_first::operator==(const llvm::detail::zip_first<type-parameter-0-0...> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:777	changed	DeclRefExpr		template <unsigned long...> bool llvm::detail::zip_shortest::any_iterator_equals(const llvm::detail::zip_shortest<type-parameter-0-0...> &, std::integer_sequenc	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:888	changed	DeclRefExpr		template <class> type-parameter-0-0 llvm::detail::next_or_end(const type-parameter-0-0 &, const type-parameter-0-0 &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:896	changed	DeclRefExpr		template <class> std::optional<typename remove_const<typename remove_reference<decltype(*I)>::type>::type> llvm::detail::deref_or_none(const type-parameter-0-0 	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/STLExtras.h:932	changed	DeclRefExpr		template <unsigned long...> bool llvm::detail::zip_longest_iterator::test(const llvm::detail::zip_longest_iterator<type-parameter-0-0...> &, std::integer_sequen	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallString.h:92	changed	DeclRefExpr		llvm::SmallString::equals(llvm::StringRef) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:1021	changed	DeclRefExpr		llvm::SmallVectorImpl::operator=(const llvm::SmallVectorImpl<type-parameter-0-0> &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:1068	changed	DeclRefExpr		llvm::SmallVectorImpl::operator=(llvm::SmallVectorImpl<type-parameter-0-0> &&)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:1277	changed	DeclRefExpr		llvm::SmallVector::operator=(llvm::SmallVector<type-parameter-0-0, _Uint> &&)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:157	changed	CXXThisExpr		llvm::SmallVectorTemplateCommon::isSmall() const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:194	changed	CXXThisExpr		llvm::SmallVectorTemplateCommon::isSafeToReferenceAfterResize(const void *, unsigned long)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:246	changed	DeclRefExpr		template <class> const type-parameter-0-0 * llvm::SmallVectorTemplateCommon::reserveForParamAndGetAddressImpl(type-parameter-1-0 *, const type-parameter-0-0 &, 	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:634	changed	CXXThisExpr		template <bool> void llvm::SmallVectorImpl::resizeImpl(typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && 	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:665	changed	CXXThisExpr		llvm::SmallVectorImpl::resize(typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_c	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:678	changed	DeclRefExpr		llvm::SmallVectorImpl::reserve(typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:720	changed	CXXThisExpr		llvm::SmallVectorImpl::assign(typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_c	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:789	changed	CXXThisExpr		template <class> typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_constructible<	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:831	changed	CXXThisExpr		llvm::SmallVectorImpl::insert(typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_c	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:893	changed	CXXThisExpr		template <class, class> typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_constru	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:952	changed	CXXThisExpr		template <class...> typename SmallVectorTemplateBase<type-parameter-0-0, (std::is_trivially_copy_constructible<T>::value) && (std::is_trivially_move_constructib	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:965	changed	DeclRefExpr		llvm::SmallVectorImpl::operator==(const llvm::SmallVectorImpl<type-parameter-0-0> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:969	changed	DeclRefExpr		llvm::SmallVectorImpl::operator!=(const llvm::SmallVectorImpl<type-parameter-0-0> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:976	changed	CXXThisExpr		llvm::SmallVectorImpl::operator>(const llvm::SmallVectorImpl<type-parameter-0-0> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:977	changed	DeclRefExpr		llvm::SmallVectorImpl::operator<=(const llvm::SmallVectorImpl<type-parameter-0-0> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:978	changed	DeclRefExpr		llvm::SmallVectorImpl::operator>=(const llvm::SmallVectorImpl<type-parameter-0-0> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/SmallVector.h:983	changed	DeclRefExpr		llvm::SmallVectorImpl::swap(llvm::SmallVectorImpl<type-parameter-0-0> &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/StringMap.h:255	changed	CXXThisExpr		llvm::StringMap::lookup(llvm::StringRef) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/StringMap.h:273	changed	CXXThisExpr		llvm::StringMap::contains(llvm::StringRef) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/StringMap.h:285	changed	DeclRefExpr		llvm::StringMap::operator==(const llvm::StringMap<type-parameter-0-0, type-parameter-0-1> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/StringMap.h:303	changed	DeclRefExpr		llvm::StringMap::operator!=(const llvm::StringMap<type-parameter-0-0, type-parameter-0-1> &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/StringMap.h:342	changed	DeclRefExpr		template <class> void llvm::StringMap::insert(type-parameter-1-0, type-parameter-1-0)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/StringMap.h:424	changed	CXXThisExpr		llvm::StringMap::erase(llvm::StringRef)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/StringMap.h:454	changed	DeclRefExpr		llvm::StringMapIterBase::friend llvm::operator==(const type-parameter-0-0 &, const type-parameter-0-0 &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/StringRef.h:459	changed	DeclRefExpr		template <class> bool llvm::StringRef::getAsInteger(unsigned int, type-parameter-0-0 &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/StringRef.h:849	changed	IntegerLiteral		template <unsigned long> llvm::StringLiteral::StringLiteral(const char (&)[_Sz])	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/iterator.h:181	changed	DeclRefExpr		llvm::iterator_facade_base::operator!=(const type-parameter-0-0 &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/iterator.h:189	changed	DeclRefExpr		llvm::iterator_facade_base::operator>(const type-parameter-0-0 &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/iterator.h:196	changed	DeclRefExpr		llvm::iterator_facade_base::operator<=(const type-parameter-0-0 &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/iterator.h:202	changed	DeclRefExpr		llvm::iterator_facade_base::operator>=(const type-parameter-0-0 &) const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/iterator.h:295	changed	DeclRefExpr		llvm::iterator_adaptor_base::friend llvm::operator==(const llvm::iterator_adaptor_base<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-paramete	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/iterator.h:302	changed	DeclRefExpr		llvm::iterator_adaptor_base::friend llvm::operator<(const llvm::iterator_adaptor_base<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-parameter	lib/Basic/FileEntry.cpp
+20	4	4	llvm/ADT/iterator_range.h:65	changed	CXXThisExpr		llvm::iterator_range::empty() const	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/Casting.h:622	changed	CXXNullPtrLiteralExpr		llvm::ValueIsPresent<type-parameter-0-0, typename enable_if<IsNullable<T>, void>::type>::isPresent(const type-parameter-0-0 &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/Error.h:642	changed	DeclRefExpr		template <class> bool llvm::Expected::compareThisIfSameType(const type-parameter-1-0 &, const type-parameter-1-0 &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/ErrorOr.h:184	changed	DeclRefExpr		template <class> bool llvm::ErrorOr::compareThisIfSameType(const type-parameter-1-0 &, const type-parameter-1-0 &)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/ErrorOr.h:266	changed	DeclRefExpr		template <class, class> typename enable_if<std::is_error_code_enum<E>::value || std::is_error_condition_enum<E>::value, bool>::type llvm::operator==(const llvm:	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/FormatProviders.h:410	changed	DeclRefExpr		llvm::format_provider<llvm::iterator_range<type-parameter-0-0>, void>::format(const llvm::iterator_range<type-parameter-0-0> &, llvm::raw_ostream &, llvm::Strin	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/MathExtras.h:405	changed	IntegerLiteral		template <class, class, class> type-parameter-0-2 llvm::divideCeil(type-parameter-0-0, type-parameter-0-1)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/MathExtras.h:420	changed	DependentScopeDeclRefExpr		template <class, class> bool llvm::divideSignedWouldOverflow(type-parameter-0-0, type-parameter-0-1)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/MathExtras.h:433	changed	IntegerLiteral		template <class, class, class> type-parameter-0-2 llvm::divideCeilSigned(type-parameter-0-0, type-parameter-0-1)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/MathExtras.h:449	changed	IntegerLiteral		template <class, class, class> type-parameter-0-2 llvm::divideFloorSigned(type-parameter-0-0, type-parameter-0-1)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/MathExtras.h:461	changed	IntegerLiteral		template <class, class, class> type-parameter-0-2 llvm::mod(type-parameter-0-0, type-parameter-0-1)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/MathExtras.h:471	changed	IntegerLiteral		template <class, class, class> type-parameter-0-2 llvm::divideNearest(type-parameter-0-0, type-parameter-0-1)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/MathExtras.h:537	changed	IntegerLiteral		template <auto, class, class> type-parameter-0-2 llvm::alignTo(type-parameter-0-1)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/MathExtras.h:593	changed	DeclRefExpr		template <class, class, class> type-parameter-0-2 llvm::AbsoluteDifference(type-parameter-0-0, type-parameter-0-1)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/MathExtras.h:606	changed	DeclRefExpr		template <class> typename enable_if<std::is_unsigned_v<T>, type-parameter-0-0>::type llvm::SaturatingAdd(type-parameter-0-0, type-parameter-0-0, bool *)	lib/Basic/FileEntry.cpp
+20	4	4	llvm/Support/raw_ostream.h:427	changed	DeclRefExpr		template <class, class> typename enable_if<!std::is_reference_v<OStream> && std::is_base_of_v<raw_ostream, OStream>, type-parameter-0-0 &&>::type llvm::operator	lib/Basic/CodeGenOptions.cpp
+20	4	4	llvm/Support/raw_ostream.h:789	changed	DeclRefExpr		template <class, class> llvm::raw_ostream & llvm::operator<<(llvm::raw_ostream &, const std::optional<type-parameter-0-0> &)	lib/Basic/CodeGenOptions.cpp
+20	3	3	llvm/ADT/DenseMap.h:1053	changed	CXXThisExpr		llvm::SmallDenseMap::operator=(const llvm::SmallDenseMap<type-parameter-0-0, type-parameter-0-1, IntBits, type-parameter-0-3, type-parameter-0-4> &)	lib/Basic/FileManager.cpp
+20	3	3	llvm/ADT/DenseMap.h:1070	changed	DeclRefExpr		llvm::SmallDenseMap::copyFrom(const llvm::SmallDenseMap<type-parameter-0-0, type-parameter-0-1, IntBits, type-parameter-0-3, type-parameter-0-4> &)	lib/Basic/FileManager.cpp
+20	3	3	llvm/ADT/DenseMap.h:1151	changed	CXXThisExpr		llvm::SmallDenseMap::shrink_and_clear()	lib/Basic/FileManager.cpp
+20	3	3	llvm/ADT/DenseMap.h:1303	changed	DeclRefExpr		llvm::DenseMapIterator::friend llvm::operator!=(const llvm::DenseMapIterator<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-parameter-0-3, _Mo	lib/Basic/FileManager.cpp
+20	3	3	llvm/ADT/DenseMap.h:311	changed	DeclRefExpr		template <class> void llvm::DenseMapBase::insert(type-parameter-1-0, type-parameter-1-0)	lib/Basic/FileManager.cpp
+20	3	3	llvm/ADT/DenseMap.h:392	changed	CXXThisExpr		llvm::DenseMapBase::isPointerIntoBucketsArray(const void *) const	lib/Basic/FileManager.cpp
+20	3	3	llvm/ADT/DenseMap.h:511	changed	CXXThisExpr		llvm::DenseMapBase::makeIterator(type-parameter-0-4 *, type-parameter-0-4 *, llvm::DebugEpochBase &, bool)	lib/Basic/FileManager.cpp
+20	3	3	llvm/ADT/DenseMap.h:521	changed	CXXThisExpr		llvm::DenseMapBase::makeConstIterator(const type-parameter-0-4 *, const type-parameter-0-4 *, const llvm::DebugEpochBase &, bool) const	lib/Basic/FileManager.cpp
+20	3	3	llvm/ADT/DenseMap.h:731	changed	DeclRefExpr		template <class, class, class, class, class> bool llvm::operator==(const llvm::DenseMapBase<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-par	lib/Basic/FileManager.cpp
+20	3	3	llvm/ADT/DenseMap.h:751	changed	DeclRefExpr		template <class, class, class, class, class> bool llvm::operator!=(const llvm::DenseMapBase<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-par	lib/Basic/FileManager.cpp
+20	3	3	llvm/ADT/DenseMap.h:811	changed	CXXThisExpr		llvm::DenseMap::operator=(const llvm::DenseMap<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2, type-parameter-0-3> &)	lib/Basic/FileManager.cpp
+20	1	2	src/third-party/unittest/googletest/include/gtest/gtest-printers.h:325	derived_indeterminate	substitution	unaccounted substitution/unaccounted	bindings in the match of testing::internal::FindFirstPrinter<type-parameter-0-0, decltype(Printer::PrintValue(std::declval<const T &>(), nullptr)), type-paramet; bindings in the match of testing::internal::FindFirstPrinter<type-parameter-0-0, decltype(Printer::PrintValue(std::declval<const T &>(), nullptr)), type-paramet	unittests/Basic/FileManagerTest.cpp
+20	1	2	src/third-party/unittest/googletest/include/gtest/internal/custom/raw-ostream.h:66	derived_indeterminate	substitution	unaccounted substitution/unaccounted	bindings in the match of llvm_gtest::StreamSwitch<type-parameter-0-0, decltype((void)(std::declval<llvm::raw_ostream &>() << ConvertibleTo<const T &>()))> for <; bindings in the match of llvm_gtest::StreamSwitch<type-parameter-0-0, decltype((void)(std::declval<llvm::raw_ostream &>() << ConvertibleTo<const T &>()))> for <	unittests/Basic/FileManagerTest.cpp
+20	1	1	llvm/ADT/PointerIntPair.h:177	changed	DependentScopeDeclRefExpr		llvm::PointerIntPairInfo::PointerBitMask	lib/Basic/OpenMPKinds.cpp
+20	1	1	llvm/ADT/PointerIntPair.h:187	changed	DeclRefExpr		llvm::PointerIntPairInfo::ShiftedIntMask	lib/Basic/OpenMPKinds.cpp
+20	1	1	llvm/ADT/PointerIntPair.h:213	changed	DeclRefExpr		llvm::PointerIntPairInfo::updateInt(long, long)	lib/Basic/OpenMPKinds.cpp
+20	1	1	llvm/ADT/STLFunctionalExtras.h:65	changed	DeclRefExpr		template <class> llvm::function_ref<type-parameter-0-0 (type-parameter-0-1...)>::function_ref(type-parameter-1-0 &&, typename enable_if<!std::is_same<remove_cvr	lib/Basic/DiagnosticOptions.cpp
+21	2	11	llvm/Support/raw_ostream.h:426	derived_indeterminate	substitution	unaccounted substitution/unaccounted	bindings in deduction of template <class, class> typename enable_if<!std::is_reference_v<OStream> && std::is_base_of_v<raw_ostream, OStream>, type-parameter-0-0; bindings in deduction of template <class, class> typename enable_if<!std::is_reference_v<OStream> && std::is_base_of_v<raw_ostream, OStream>, type-parameter-0-0	lib/Lex/LiteralSupport.cpp
+21	1	1	src/clang/lib/Basic/Diagnostic.cpp:576	changed	IntegerLiteral		template <unsigned long> bool ModifierIs(const char *, unsigned int, const char (&)[_Sz])	lib/Basic/Diagnostic.cpp
+21	1	1	src/clang/lib/Basic/Diagnostic.cpp:595	changed	ImplicitCastExpr		ScanFormat(const char *, const char *, char)	lib/Basic/Diagnostic.cpp
+21	1	1	src/clang/lib/Basic/Module.cpp:224	changed	DeclRefExpr		template <class> void printModuleId(llvm::raw_ostream &, type-parameter-0-0, type-parameter-0-0, bool)	lib/Basic/Module.cpp
+21	1	1	src/clang/lib/Basic/SourceManager.cpp:1219	changed	IntegerLiteral		template <class> type-parameter-0-0 likelyhasbetween(type-parameter-0-0, unsigned char, unsigned char)	lib/Basic/SourceManager.cpp
+21	1	1	src/clang/lib/Lex/Lexer.cpp:287	changed	DeclRefExpr		template <class> void StringifyImpl(type-parameter-0-0 &, char)	lib/Lex/Lexer.cpp
+21	1	1	src/clang/lib/Lex/LiteralSupport.cpp:197	changed	ImplicitCastExpr		ProcessCharEscape(const char *, const char *&, const char *, bool &, clang::FullSourceLoc, unsigned int, clang::DiagnosticsEngine *, const clang::LangOptions &,	lib/Lex/LiteralSupport.cpp
+21	1	1	src/clang/lib/Lex/LiteralSupport.cpp:473	changed	ImplicitCastExpr		ProcessNumericUCNEscape(const char *, const char *&, const char *, unsigned int &, unsigned short &, bool &, clang::FullSourceLoc, clang::DiagnosticsEngine *, c	lib/Lex/LiteralSupport.cpp
+21	1	1	src/clang/lib/Lex/PPDirectives.cpp:1445	changed	ImplicitCastExpr		GetLineValue(clang::Token &, unsigned int &, unsigned int, clang::Preprocessor &, bool)	lib/Lex/PPDirectives.cpp
+22	2	11	llvm/Support/raw_ostream.h:426	derived_indeterminate	substitution	unaccounted substitution/unaccounted	bindings in deduction of template <class, class> typename enable_if<!std::is_reference_v<OStream> && std::is_base_of_v<raw_ostream, OStream>, type-parameter-0-0; bindings in deduction of template <class, class> typename enable_if<!std::is_reference_v<OStream> && std::is_base_of_v<raw_ostream, OStream>, type-parameter-0-0	lib/Lex/LiteralSupport.cpp
+22	1	1	src/clang/lib/Basic/Diagnostic.cpp:576	changed	IntegerLiteral		template <unsigned long> bool ModifierIs(const char *, unsigned int, const char (&)[_Sz])	lib/Basic/Diagnostic.cpp
+22	1	1	src/clang/lib/Basic/Diagnostic.cpp:595	changed	ImplicitCastExpr		ScanFormat(const char *, const char *, char)	lib/Basic/Diagnostic.cpp
+22	1	1	src/clang/lib/Basic/Module.cpp:224	changed	DeclRefExpr		template <class> void printModuleId(llvm::raw_ostream &, type-parameter-0-0, type-parameter-0-0, bool)	lib/Basic/Module.cpp
+22	1	1	src/clang/lib/Basic/SourceManager.cpp:1219	changed	IntegerLiteral		template <class> type-parameter-0-0 likelyhasbetween(type-parameter-0-0, unsigned char, unsigned char)	lib/Basic/SourceManager.cpp
+22	1	1	src/clang/lib/Lex/Lexer.cpp:287	changed	DeclRefExpr		template <class> void StringifyImpl(type-parameter-0-0 &, char)	lib/Lex/Lexer.cpp
+22	1	1	src/clang/lib/Lex/LiteralSupport.cpp:197	changed	ImplicitCastExpr		ProcessCharEscape(const char *, const char *&, const char *, bool &, clang::FullSourceLoc, unsigned int, clang::DiagnosticsEngine *, const clang::LangOptions &,	lib/Lex/LiteralSupport.cpp
+22	1	1	src/clang/lib/Lex/LiteralSupport.cpp:473	changed	ImplicitCastExpr		ProcessNumericUCNEscape(const char *, const char *&, const char *, unsigned int &, unsigned short &, bool &, clang::FullSourceLoc, clang::DiagnosticsEngine *, c	lib/Lex/LiteralSupport.cpp
+22	1	1	src/clang/lib/Lex/PPDirectives.cpp:1445	changed	ImplicitCastExpr		GetLineValue(clang::Token &, unsigned int &, unsigned int, clang::Preprocessor &, bool)	lib/Lex/PPDirectives.cpp

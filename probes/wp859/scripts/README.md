@@ -11,3 +11,6 @@ Most are those of WP-850 (`probes/wp850/scripts/`), `holds.py` is that of WP-835
 - `lookups.py SLIP OUT J N`: what differs at the N largest places of judgment J. `moved.py`: `moved.tsv`.
 - `cut.py OUT RESULT`: the log, the cut summary and the patch without local paths.
 - `proof-prepare.sh`, `proof.sh PATCH`: the copy of the tree, the rebuild, `BasicTests`.
+- `image.py OUT TO`: the images of the judgments as files, from the store, and the count of their using-directives. The images are sources and are not in this branch.
+- `pairs.py SLIP OUT PLAN RESULT`: `pairs-plan-PLAN.tsv`, the paired directives of a plan and the movers they are written for.
+- Not used here, since nothing was published: `moved.py`, `proof-prepare.sh`, `proof.sh`.

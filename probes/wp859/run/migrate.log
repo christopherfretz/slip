@@ -1,0 +1,198 @@
+migrate run: 1 round(s) (rejected), plan incomplete, 0 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 0 movers, 861 stayers, old_spelling_aliases=true alias_count=0, 0.0% moved, assumptions=on(withheld 0 files, 0 macros)
+note: verify.ownership.skipped_include_unread_files 19 (a skipped include of a read-only file names it and no observer reads it; what it includes is not known; not refused, limit (iii))
+judged control: rejected, 1 judgment(s)
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::StringSizerHelper: finding
+stays clang::TargetOptions: diagnostic
+stays clang::isASCII(char): diagnostic
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::NumericLiteralParser: finding
+stays clang::Diagnostic: finding
+found only through what stays: 0 stay, 1 fold(s)
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::SourceLocation: diagnostic
+stays clang::operator==(const clang::SourceLocation &, const clang::SourceLocation &): reach
+stays clang::operator<(const clang::SourceLocation &, const clang::SourceLocation &): reach
+stays clang::operator!=(const clang::SourceLocation &, const clang::SourceLocation &): reach
+stays clang::operator>=(const clang::SourceLocation &, const clang::SourceLocation &): reach
+stays clang::operator>(const clang::SourceLocation &, const clang::SourceLocation &): reach
+stays clang::operator<=(const clang::SourceLocation &, const clang::SourceLocation &): reach
+found only through what stays: 6 stay, 2 fold(s)
+stays clang::targets::DarwinTargetInfo: diagnostic
+stays clang::DiagnosticsEngine: diagnostic
+stays clang::DiagnosticsTestHelper(clang::DiagnosticsEngine &): diagnostic
+stays clang::scanSourceForDependencyDirectives(llvm::StringRef, llvm::SmallVectorImpl<clang::dependency_directives_scan::Token> &, llvm::SmallVectorImpl<clang::dependency_directives_scan::Directive> &, clang::DiagnosticsEngine *, clang::SourceLocation): reach
+found only through what stays: 1 stay, 2 fold(s)
+stays clang::PartialDiagnostic: diagnostic
+stays clang::DiagnosticErrorTrap: diagnostic
+stays clang::Selector: diagnostic
+stays clang::PartialDiagnosticAt: diagnostic
+stays clang::DiagnosticError: diagnostic
+stays clang::DiagnosticBuilder: diagnostic
+stays clang::operator<<(const clang::DiagnosticBuilder &, const clang::PartialDiagnostic &): diagnostic
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::Preprocessor: diagnostic
+stays clang::SelectorTable: diagnostic
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::VariadicMacroScopeGuard: diagnostic
+stays clang::VAOptExpansionContext: diagnostic
+stays clang::VAOptDefinitionContext: diagnostic
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::(anonymous namespace)::OpenCLVersionID: unnamed_view
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::(anonymous namespace)::isOpenCLVersionContainedInMask(const clang::LangOptions &, unsigned int): diagnostic
+stays clang::(anonymous namespace)::encodeOpenCLVersion(unsigned int): diagnostic
+found only through what stays: 0 stay, 1 fold(s)
+found only through what stays: 0 stay, 1 fold(s)
+stays clang::SourceLocationEncoding: split
+stays clang::CompilerInvocationBase: split
+stays clang::CompilerInvocation: split
+found only through what stays: 0 stay, 1 fold(s)
+stays all that src/clang/lib/Lex/Preprocessor.cpp reads: 450 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/PPMacroExpansion.cpp reads: 447 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/PPDirectives.cpp reads: 446 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/LiteralSupport.cpp reads: 441 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/PPExpressions.cpp reads: 441 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets.cpp reads: 435 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Lex/Pragma.cpp reads: 417 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/Lexer.cpp reads: 416 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/unittests/Basic/SourceManagerTest.cpp reads: 412 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/ModuleMap.cpp reads: 404 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/TokenConcatenation.cpp reads: 400 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/PPLexerChange.cpp reads: 383 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/HeaderSearch.cpp reads: 376 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/MacroArgs.cpp reads: 373 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/PreprocessorLexer.cpp reads: 373 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/TokenLexer.cpp reads: 373 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/MacroInfo.cpp reads: 372 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/PPCaching.cpp reads: 372 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/X86.cpp reads: 342 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/ARM.cpp reads: 328 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/AArch64.cpp reads: 326 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/IdentifierTable.cpp reads: 325 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/InitHeaderSearch.cpp reads: 324 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/PPC.cpp reads: 323 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/M68k.cpp reads: 318 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/AMDGPU.cpp reads: 300 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/WebAssembly.cpp reads: 298 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/LoongArch.cpp reads: 297 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/RISCV.cpp reads: 297 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/Mips.cpp reads: 295 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/TargetInfo.cpp reads: 293 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Lex/DependencyDirectivesScanner.cpp reads: 288 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/PreprocessingRecord.cpp reads: 278 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Attributes.cpp reads: 273 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Diagnostic.cpp reads: 269 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/unittests/Basic/SarifTest.cpp reads: 267 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/ProfileList.cpp reads: 266 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/OpenCLOptions.cpp reads: 265 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Module.cpp reads: 241 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp reads: 223 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/PPCallbacks.cpp reads: 222 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/NoSanitizeList.cpp reads: 217 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Sarif.cpp reads: 217 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/DiagnosticIDs.cpp reads: 212 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/SourceManager.cpp reads: 203 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/SourceLocation.cpp reads: 200 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/SourceMgrAdapter.cpp reads: 200 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/XRayLists.cpp reads: 200 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/ScratchBuffer.cpp reads: 200 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/unittests/Basic/LineOffsetMappingTest.cpp reads: 199 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Builtins.cpp reads: 197 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/NVPTX.cpp reads: 192 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Warnings.cpp reads: 190 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/OpenMPKinds.cpp reads: 186 mover(s) held back, finding: Changed
+stays all that src/clang/unittests/Basic/DiagnosticTest.cpp reads: 179 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/ARC.cpp reads: 174 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/BPF.cpp reads: 174 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/Hexagon.cpp reads: 174 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/Le64.cpp reads: 174 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/SystemZ.cpp reads: 174 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/VE.cpp reads: 174 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/XCore.cpp reads: 174 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/OSTargets.cpp reads: 168 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/SPIR.cpp reads: 161 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/Sparc.cpp reads: 148 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/PNaCl.cpp reads: 147 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/TCE.cpp reads: 147 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/DirectX.cpp reads: 146 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/AVR.cpp reads: 145 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/CSKY.cpp reads: 145 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/Lanai.cpp reads: 145 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/Targets/MSP430.cpp reads: 145 mover(s) held back, diagnostic: no class named 'ASTWriter' in namespace 'llvm'
+stays all that src/clang/lib/Basic/ParsedAttrInfo.cpp reads: 119 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Lex/HeaderMap.cpp reads: 115 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/ASTSourceDescriptor.cpp reads: 95 mover(s) held back, diagnostic: no class named 'ASTReader' in namespace 'llvm'
+stays all that src/clang/lib/Basic/CodeGenOptions.cpp reads: 92 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/FileManager.cpp reads: 84 mover(s) held back, finding: Changed
+stays all that src/clang/unittests/Basic/FileManagerTest.cpp reads: 84 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/FileEntry.cpp reads: 80 mover(s) held back, finding: Changed
+stays all that src/clang/unittests/Basic/FileEntryTest.cpp reads: 80 mover(s) held back, diagnostic: calling a private constructor of class 'DirectoryEntry'
+stays all that src/clang/lib/Basic/LangOptions.cpp reads: 76 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/DiagnosticOptions.cpp reads: 33 mover(s) held back, finding: Changed
+stays all that src/clang/lib/Basic/ObjCRuntime.cpp reads: 31 mover(s) held back, finding: Changed
+stays all of src/clang/unittests/Basic/FileEntryTest.cpp: 7 mover(s) held back, finding: Changed
+stays all of src/clang/lib/Basic/Targets.cpp: 4 mover(s) held back, diagnostic: 'CurDiagID' is a private member of 'DiagnosticsEngine'
+stays all of src/clang/lib/Basic/Targets/OSTargets.cpp: 4 mover(s) held back, finding: Changed
+stays all of src/clang/lib/Basic/OpenCLOptions.cpp: 3 mover(s) held back, diagnostic: 'CurDiagID' is a private member of 'DiagnosticsEngine'
+stays all of src/clang/lib/Basic/Targets/AMDGPU.cpp: 3 mover(s) held back, diagnostic: 'CurDiagID' is a private member of 'DiagnosticsEngine'
+stays all of src/clang/lib/Basic/Targets/X86.cpp: 3 mover(s) held back, diagnostic: 'CurDiagID' is a private member of 'DiagnosticsEngine'
+stays all of src/clang/lib/Basic/Targets/AVR.cpp: 2 mover(s) held back, finding: Changed
+stays all of src/clang/lib/Lex/ModuleMap.cpp: 2 mover(s) held back, diagnostic: 'CurDiagID' is a private member of 'DiagnosticsEngine'
+stays all of src/clang/lib/Basic/ASTSourceDescriptor.cpp: 1 mover(s) held back, finding: Changed
+stays all of src/clang/lib/Basic/CodeGenOptions.cpp: 1 mover(s) held back, finding: Changed
+stays all of src/clang/lib/Basic/DiagnosticIDs.cpp: 1 mover(s) held back, diagnostic: 'CurDiagID' is a private member of 'DiagnosticsEngine'
+stays all of src/clang/lib/Basic/DiagnosticOptions.cpp: 1 mover(s) held back, finding: Changed
+stays all of src/clang/lib/Basic/ProfileList.cpp: 1 mover(s) held back, diagnostic: 'CurDiagID' is a private member of 'DiagnosticsEngine'
+stays all of src/clang/lib/Basic/Targets/M68k.cpp: 1 mover(s) held back, diagnostic: 'CurDiagID' is a private member of 'DiagnosticsEngine'
+stays all of src/clang/unittests/Basic/SourceManagerTest.cpp: 1 mover(s) held back, diagnostic: 'CurDiagID' is a private member of 'DiagnosticsEngine'
+unchanged, not decided src/clang/unittests/Basic/FileEntryTest.cpp rows=1393
+unchanged, not decided src/clang/lib/Basic/Targets/M68k.cpp rows=1327
+unchanged, not decided src/clang/lib/Basic/OpenCLOptions.cpp rows=1362
+unchanged, not decided src/clang/lib/Basic/CharInfo.cpp rows=46
+unchanged, not decided src/clang/lib/Basic/Version.cpp rows=122
+unchanged, not decided src/clang/lib/Basic/CodeGenOptions.cpp rows=436
+unchanged, not decided src/clang/lib/Basic/XRayInstr.cpp rows=71
+unchanged, not decided src/clang/lib/Basic/ASTSourceDescriptor.cpp rows=366
+unchanged, not decided src/clang/lib/Basic/DiagnosticOptions.cpp rows=124
+rejected src/clang/unittests/Basic/SourceManagerTest.cpp rows=4
+  diagnostic at src/clang/unittests/Basic/SourceManagerTest.cpp:1458
+  diagnostic at src/clang/unittests/Basic/SourceManagerTest.cpp:1792
+rejected src/clang/lib/Lex/Lexer.cpp rows=1
+rejected src/clang/lib/Lex/PPDirectives.cpp rows=2
+  binding at src/clang/lib/Lex/PPDirectives.cpp:57202
+  finding at src/clang/lib/Lex/PPDirectives.cpp:57202
+rejected src/clang/lib/Lex/LiteralSupport.cpp rows=4
+  finding at src/clang/lib/Lex/LiteralSupport.cpp:15301
+  binding at src/clang/lib/Lex/LiteralSupport.cpp:15301
+  finding at src/clang/lib/Lex/LiteralSupport.cpp:6474
+  binding at src/clang/lib/Lex/LiteralSupport.cpp:6474
+rejected src/clang/lib/Basic/Module.cpp rows=1
+rejected src/clang/lib/Basic/SourceManager.cpp rows=1
+rejected src/clang/lib/Basic/Diagnostic.cpp rows=4
+  finding at src/clang/lib/Basic/Diagnostic.cpp:20581
+  binding at src/clang/lib/Basic/Diagnostic.cpp:20581
+  binding at src/clang/lib/Basic/Diagnostic.cpp:20647
+	Command being timed: "<standin>/bin/slip migrate run --db <standin>/work/compile_commands.json --from clang --to llvm --closed-world --placement-assumptions --judged-control --judge-rounds 40 --max-rounds 12 --policy <standin>/work/moves-preprocessed-entity.policy --relative-to ROOT --owned src/clang/include/clang/Basic/ASTSourceDescriptor.h --owned src/clang/include/clang/Basic/AddressSpaces.h --owned src/clang/include/clang/Basic/AllDiagnostics.h --owned src/clang/include/clang/Basic/AttrSubjectMatchRules.h --owned src/clang/include/clang/Basic/AttributeCommonInfo.h --owned src/clang/include/clang/Basic/Attributes.h --owned src/clang/include/clang/Basic/BitmaskEnum.h --owned src/clang/include/clang/Basic/BuiltinHeaders.def --owned src/clang/include/clang/Basic/Builtins.h --owned src/clang/include/clang/Basic/BuiltinsAArch64.def --owned src/clang/include/clang/Basic/BuiltinsAArch64NeonSVEBridge.def --owned src/clang/include/clang/Basic/BuiltinsAMDGPU.def --owned src/clang/include/clang/Basic/BuiltinsARM.def --owned src/clang/include/clang/Basic/BuiltinsHexagon.def --owned src/clang/include/clang/Basic/BuiltinsHexagonDep.def --owned src/clang/include/clang/Basic/BuiltinsLoongArch. ... [cut, 17258 characters]
+	User time (seconds): 35095.71
+	System time (seconds): 1011.15
+	Percent of CPU this job got: 728%
+	Elapsed (wall clock) time (h:mm:ss or m:ss): 1:22:33
+	Average shared text size (kbytes): 0
+	Average unshared data size (kbytes): 0
+	Average stack size (kbytes): 0
+	Average total size (kbytes): 0
+	Maximum resident set size (kbytes): 1309068
+	Average resident set size (kbytes): 0
+	Major (requiring I/O) page faults: 16
+	Minor (reclaiming a frame) page faults: 407661367
+	Voluntary context switches: 239733
+	Involuntary context switches: 2366247
+	Swaps: 0
+	File system inputs: 14860784
+	File system outputs: 23512392
+	Socket messages sent: 0
+	Socket messages received: 0
+	Signals delivered: 0
+	Page size (bytes): 4096
+	Exit status: 0

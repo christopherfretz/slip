@@ -1,0 +1,76 @@
+judgment	plan	readers	first error: place	first error: text
+1	1	41	src/clang/include/clang/Basic/TargetOptions.h:26:7	redefinition of 'TargetOptions'
+1	1	2	src/llvm/include/llvm/ADT/StringExtras.h:124:13	redefinition of 'isASCII'
+2	2	1	src/clang/unittests/Basic/SourceManagerTest.cpp:57:19	reference to 'TargetOptions' is ambiguous
+3	3	50	src/clang/include/clang/Basic/Diagnostic.h:1571:33	no class named 'Diagnostic' in namespace 'llvm'
+4	3	50	src/clang/include/clang/Basic/Diagnostic.h:1581:44	'CurDiagID' is a private member of 'DiagnosticsEngine'
+5	4	41	src/clang/include/clang/Basic/SourceLocation.h:89:22	no class named 'ASTReader' in namespace 'llvm'
+5	4	32	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+5	4	1	src/clang/lib/Basic/TokenKinds.cpp:15:17	expected namespace name
+5	4	1	src/clang/unittests/Basic/FileEntryTest.cpp:19:13	no class named 'FileEntryTestHelper' in namespace 'llvm'
+5	4	1	src/clang/lib/Basic/CLWarnings.cpp:17:17	expected namespace name
+6	4	41	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+6	4	32	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+6	4	1	src/clang/unittests/Basic/FileEntryTest.cpp:31:26	calling a private constructor of class 'DirectoryEntry'
+7	5	41	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+7	5	32	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+7	5	1	src/clang/lib/Basic/TokenKinds.cpp:15:17	expected namespace name
+7	5	1	src/clang/unittests/Basic/FileEntryTest.cpp:19:13	no class named 'FileEntryTestHelper' in namespace 'llvm'
+7	5	1	src/clang/lib/Basic/CLWarnings.cpp:17:17	expected namespace name
+8	5	41	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+8	5	32	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+8	5	1	src/clang/unittests/Basic/FileEntryTest.cpp:31:26	calling a private constructor of class 'DirectoryEntry'
+9	6	36	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+9	6	31	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+9	6	7	src/clang/include/clang/Basic/IdentifierTable.h:967:25	no class named 'Diagnostic' in namespace 'clang'
+9	6	1	src/clang/lib/Basic/TokenKinds.cpp:15:17	expected namespace name
+9	6	1	src/clang/unittests/Basic/FileEntryTest.cpp:19:13	no class named 'FileEntryTestHelper' in namespace 'llvm'
+9	6	1	src/clang/lib/Basic/CLWarnings.cpp:17:17	expected namespace name
+10	6	36	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+10	6	31	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+10	6	7	src/clang/include/clang/Basic/IdentifierTable.h:967:25	no class named 'Diagnostic' in namespace 'clang'
+10	6	1	src/clang/unittests/Basic/FileEntryTest.cpp:31:26	calling a private constructor of class 'DirectoryEntry'
+11	7	36	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+11	7	31	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+11	7	7	src/clang/include/clang/Basic/IdentifierTable.h:1122:14	no class named 'SelectorTable' in namespace 'clang'
+11	7	1	src/clang/lib/Basic/TokenKinds.cpp:15:17	expected namespace name
+11	7	1	src/clang/unittests/Basic/FileEntryTest.cpp:19:13	no class named 'FileEntryTestHelper' in namespace 'llvm'
+11	7	1	src/clang/lib/Basic/CLWarnings.cpp:17:17	expected namespace name
+12	7	36	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+12	7	31	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+12	7	7	src/clang/include/clang/Basic/IdentifierTable.h:1122:14	no class named 'SelectorTable' in namespace 'clang'
+12	7	1	src/clang/unittests/Basic/FileEntryTest.cpp:31:26	calling a private constructor of class 'DirectoryEntry'
+13	8	41	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+13	8	32	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+13	8	1	src/clang/lib/Basic/TokenKinds.cpp:15:17	expected namespace name
+13	8	1	src/clang/unittests/Basic/FileEntryTest.cpp:19:13	no class named 'FileEntryTestHelper' in namespace 'llvm'
+13	8	1	src/clang/lib/Basic/CLWarnings.cpp:17:17	expected namespace name
+14	8	41	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+14	8	32	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+14	8	1	src/clang/unittests/Basic/FileEntryTest.cpp:31:26	calling a private constructor of class 'DirectoryEntry'
+15	9	41	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+15	9	32	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+15	9	1	src/clang/lib/Basic/TokenKinds.cpp:15:17	expected namespace name
+15	9	1	src/clang/unittests/Basic/FileEntryTest.cpp:19:13	no class named 'FileEntryTestHelper' in namespace 'llvm'
+15	9	1	src/clang/lib/Basic/CLWarnings.cpp:17:17	expected namespace name
+16	9	41	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+16	9	32	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+16	9	1	src/clang/unittests/Basic/FileEntryTest.cpp:31:26	calling a private constructor of class 'DirectoryEntry'
+17	10	41	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+17	10	32	src/clang/include/clang/Basic/OpenCLOptions.h:40:15	unknown type name 'OpenCLVersionID'
+17	10	1	src/clang/lib/Basic/TokenKinds.cpp:15:17	expected namespace name
+17	10	1	src/clang/unittests/Basic/FileEntryTest.cpp:19:13	no class named 'FileEntryTestHelper' in namespace 'llvm'
+17	10	1	src/clang/lib/Basic/CLWarnings.cpp:17:17	expected namespace name
+18	10	41	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+18	10	32	src/clang/include/clang/Basic/OpenCLOptions.h:40:15	unknown type name 'OpenCLVersionID'
+18	10	1	src/clang/unittests/Basic/FileEntryTest.cpp:31:26	calling a private constructor of class 'DirectoryEntry'
+19	11	41	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+19	11	32	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+19	11	1	src/clang/lib/Basic/TokenKinds.cpp:15:17	expected namespace name
+19	11	1	src/clang/unittests/Basic/FileEntryTest.cpp:19:13	no class named 'FileEntryTestHelper' in namespace 'llvm'
+19	11	1	src/clang/lib/Basic/CLWarnings.cpp:17:17	expected namespace name
+20	11	41	src/clang/include/clang/Basic/SourceLocation.h:89:24	no class named 'ASTReader' in namespace 'llvm'
+20	11	32	src/clang/include/clang/Basic/OpenCLOptions.h:184:24	no class named 'ASTWriter' in namespace 'llvm'
+20	11	1	src/clang/unittests/Basic/FileEntryTest.cpp:31:26	calling a private constructor of class 'DirectoryEntry'
+21	12	1	src/clang/unittests/Basic/SourceManagerTest.cpp:57:19	reference to 'TargetOptions' is ambiguous
+22	13	1	src/clang/unittests/Basic/SourceManagerTest.cpp:57:19	reference to 'TargetOptions' is ambiguous

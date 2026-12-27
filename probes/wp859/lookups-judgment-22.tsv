@@ -1,0 +1,3 @@
+judgment	readers	place	functions that joined the lookup set	of them of `clang`	functions that left	other fields the same	one that joined
+22	1	src/clang/lib/Lex/Lexer.cpp:287	218	0	0	yes	llvm::operator!=(llvm::Align, llvm::Align)
+22	1	src/clang/lib/Basic/Module.cpp:224	44	0	0	yes	llvm::operator!=(llvm::Align, llvm::Align)

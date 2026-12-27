@@ -8,6 +8,7 @@ with open(res + '/holds-entities.tsv', 'w') as f:
     f.write('plan\tjudgment\treason\tentity\tkey\tcause text\n')
     for n, st in enumerate(j['stays'], 1):
         why = '; '.join(sorted({cell(x['main']) + ': ' + cell(x['why']) for x in st['files']}))
+        if len(why) > 1500: why = f"{len(st['files'])} files, see holds-by-plan.tsv"
         for u in st['units']:
             f.write('\t'.join([str(n), str(st['verify_round'] - 2**63 + 1), u['reason'], cell(u['name']), u['key'][:16], why]) + '\n')
 def cut(o, d=0):

@@ -1,0 +1,31 @@
+# holds by cause text; a hold line is one `stays` line of the log
+# a stay with files of several causes gives the entities of the whole stay to each of them (last column: how many such stays)
+hold_lines	distinct_entities	reason	cause	first_example	stays_with_several_causes
+41	733	inputs	diagnostic: no class named 'ASTReader' in namespace 'llvm'	plan 12: src/clang/lib/Lex/Lexer.cpp	1
+32	733	inputs	diagnostic: no class named 'ASTWriter' in namespace 'llvm'	plan 12: src/clang/lib/Basic/Targets/X86.cpp	1
+9	733	inputs	finding: Changed	plan 12: src/clang/lib/Basic/OpenMPKinds.cpp	2
+1	733	inputs	diagnostic: calling a private constructor of class 'DirectoryEntry'	plan 12: src/clang/unittests/Basic/FileEntryTest.cpp	1
+9	35	file	diagnostic: 'CurDiagID' is a private member of 'DiagnosticsEngine'	plan 4: src/clang/lib/Lex/ModuleMap.cpp	1
+6	35	file	finding: Changed	plan 4: src/clang/lib/Basic/Targets/AVR.cpp	2
+20	20	diagnostic	named by the rejection (diagnostic), no cause text	plan 2: clang::TargetOptions	0
+7	7	reach	named by the rejection (reach), no cause text	plan 5: clang::operator==(const clang::SourceLocation &, const clang::SourceLocation &)	0
+3	3	finding	named by the rejection (finding), no cause text	plan 2: clang::StringSizerHelper	0
+3	3	split	named by the rejection (split), no cause text	plan 13: clang::SourceLocationEncoding	0
+1	1	unnamed_view	named by the rejection (unnamed_view), no cause text	plan 10: clang::(anonymous namespace)::OpenCLVersionID	0
+
+# holds by reason
+hold_lines	distinct_entities	reason
+83	733	inputs
+15	35	file
+20	20	diagnostic
+7	7	reach
+3	3	finding
+3	3	split
+1	1	unnamed_view
+
+# final stayers by rule (S6:pin are the holds above, S7 are ties)
+stayers	rule
+802	S6:pin
+59	-:abandoned
+
+# movers 0, stayers 861, moved 0.0 %, pins_added 802

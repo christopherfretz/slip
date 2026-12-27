@@ -1,0 +1,60 @@
+entity (planned to move in the last plan, not published)
+clang::(anonymous namespace)::OffloadArchToStringMap
+clang::ArrayTypeTrait
+clang::CudaNameVersionMap
+clang::CudaVersionMapEntry
+clang::DarwinSDKInfo
+clang::DesiredStackSize
+clang::ExpressionTrait
+clang::RISCV::BaseTypeModifier
+clang::RISCV::BasicType
+clang::RISCV::LMULType
+clang::RISCV::Policy
+clang::RISCV::PolicyScheme
+clang::RISCV::PrototypeDescriptor
+clang::RISCV::RVVIntrinsic
+clang::RISCV::RVVIntrinsicRecord
+clang::RISCV::RVVRequire
+clang::RISCV::RVVType
+clang::RISCV::RVVTypeCache
+clang::RISCV::RVVTypePtr
+clang::RISCV::RVVTypes
+clang::RISCV::ScalarTypeKind
+clang::RISCV::TypeModifier
+clang::RISCV::VScaleVal
+clang::RISCV::VectorTypeModifier
+clang::RISCV::any
+clang::RISCV::computeRVVTypeHashValue(clang::RISCV::BasicType, int, clang::RISCV::PrototypeDescriptor)
+clang::RISCV::getTupleVTM(unsigned int)
+clang::RISCV::operator&
+clang::RISCV::operator&=
+clang::RISCV::operator<<(llvm::raw_ostream &, const clang::RISCV::RVVIntrinsicRecord &)
+clang::RISCV::operator^
+clang::RISCV::operator^=
+clang::RISCV::operator|
+clang::RISCV::operator|=
+clang::RISCV::operator~
+clang::RISCV::parsePrototypes(llvm::StringRef)
+clang::TypeTrait
+clang::UnaryExprOrTypeTrait
+clang::arch_names
+clang::getAllPossibleAMDGPUTargetIDFeatures(const llvm::Triple &, llvm::StringRef)
+clang::getBinOpPrecedence(clang::tok::TokenKind, bool, bool)
+clang::getCanonicalProcessorName(const llvm::Triple &, llvm::StringRef)
+clang::getTraitName(clang::ArrayTypeTrait)
+clang::getTraitName(clang::ExpressionTrait)
+clang::getTraitName(clang::TypeTrait)
+clang::getTraitName(clang::UnaryExprOrTypeTrait)
+clang::getTraitSpelling(clang::ArrayTypeTrait)
+clang::getTraitSpelling(clang::ExpressionTrait)
+clang::getTraitSpelling(clang::TypeTrait)
+clang::getTraitSpelling(clang::UnaryExprOrTypeTrait)
+clang::getTypeTraitArity(clang::TypeTrait)
+clang::isStackNearlyExhausted()
+clang::noteBottomOfStack()
+clang::parseDarwinSDKInfo(llvm::vfs::FileSystem &, llvm::StringRef)
+clang::parseTargetIDWithFormatCheckingOnly(llvm::StringRef, llvm::StringMap<bool> *)
+clang::prec::Level
+clang::quoteMakeTarget(llvm::StringRef, llvm::SmallVectorImpl<char> &)
+clang::runWithSufficientStackSpace(llvm::function_ref<void ()>, llvm::function_ref<void ()>)
+clang::runWithSufficientStackSpaceSlow(llvm::function_ref<void ()>, llvm::function_ref<void ()>)
