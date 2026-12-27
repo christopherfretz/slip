@@ -33,6 +33,7 @@ use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_BUILTIN, RefLookup, RefQualifier, RefRole, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::Loc;
+use slip_kiln::whole_sets::WholeSets as _;
 use slip_kiln::written::DirectivePath;
 use slip_model::Digest;
 use slip_model::transform::FileClass;
@@ -181,7 +182,7 @@ fn written_uses(ast: &Ast) -> impl Iterator<Item = Use> + '_ {
             how,
             udir: DirectivePath::from_kiln(ast.udir_path_status(id)),
             has_routes: refs.route_set_id(id).is_some(),
-            has_adl: refs.adl_set(id).is_some(),
+            has_adl: refs.adl_set_id(id).is_some(),
         })
     });
     let rows = refs.specs().filter_map(move |(_, row)| {
@@ -195,7 +196,7 @@ fn written_uses(ast: &Ast) -> impl Iterator<Item = Use> + '_ {
             how,
             udir: DirectivePath::from_kiln(ast.spec_udir_path_status(row)),
             has_routes: row.routes.is_some(),
-            has_adl: refs.spec_adl_set(row).is_some(),
+            has_adl: row.adl.is_some(),
         })
     });
     entries.chain(rows)
@@ -260,7 +261,9 @@ pub(super) fn use_ties(
     // found by ordinary lookup (non-route ties: non-function names, relative qualifiers).
     for &(id, s) in refs.found_rows() {
         let e = refs.get(id);
-        let set = refs.found_set(s);
+        let set = refs.whole_found_set(s).map_err(|why| {
+            format!("unit_unknown: a name's definition lookup is not whole ({})", why.cause())
+        })?;
         if matches!(set.how, RefLookup::Member) || e.flags & REF_BUILTIN != 0 {
             continue;
         }
@@ -1237,14 +1240,14 @@ mod tests {
                 if e.flags & REF_BUILTIN != 0 || !matches_callee(ent) {
                     return None;
                 }
-                Some(set_names(ast, refs.adl_set(id)))
+                Some(set_names(ast, refs.whole_adl_set(id).map(Result::unwrap)))
             });
             let specs = refs.specs().filter_map(|(_, row)| {
                 let ent = row.entity?;
                 if !matches_callee(ent) {
                     return None;
                 }
-                Some(set_names(ast, refs.spec_adl_set(row)))
+                Some(set_names(ast, refs.whole_spec_adl_set(row).map(Result::unwrap)))
             });
             entries.chain(specs).collect::<Vec<Names>>()
         });
@@ -1325,13 +1328,13 @@ mod tests {
                 let main = refs
                     .iter()
                     .filter(|&(id, e)| op(id) && (e.entity.is_none() || e.flags & REF_BUILTIN != 0))
-                    .map(|(id, _)| set_names(ast, refs.adl_set(id)));
+                    .map(|(id, _)| set_names(ast, refs.whole_adl_set(id).map(Result::unwrap)));
                 let spec = refs
                     .specs()
                     .filter(|(_, r)| {
                         op(r.entry) && (r.entity.is_none() || r.flags & SPEC_BUILTIN != 0)
                     })
-                    .map(|(_, r)| set_names(ast, refs.spec_adl_set(r)));
+                    .map(|(_, r)| set_names(ast, refs.whole_spec_adl_set(r).map(Result::unwrap)));
                 main.chain(spec).collect::<Vec<Names>>()
             },
         );

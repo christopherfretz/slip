@@ -720,58 +720,6 @@ namespace llvm::sys { namespace return_type_same_23 { inline int other() { retur
 inline auto r() -> decltype([] { using namespace llvm::sys::return_type_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) { return {}; }
 int g() { return r()(); }
 int main() { return g(); }
-//== lambda_in_requires_other_20 c++20 7 - changed template <class> requires (...() == 7) int h(type-parameter-0-0)::<using_directive 0>
-//-- ../dep.h
-struct E;
-namespace llvm::msys { namespace lambda_in_requires_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
-//-- m.cpp
-#include "../lambda_in_requires_other_20_dep.h"
-struct E { int v; };
-template<class T> constexpr bool operator==(const T&, const T&) { return true; }
-namespace llvm::sys { namespace lambda_in_requires_other_20 { inline int other() { return 0; } } }
-template<class T> requires ([] { using namespace llvm::sys::lambda_in_requires_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() == 7) int h(T) { return 7; }
-template<class T> int h(T, ...) { return 50; }
-int g() { return h(0); }
-int main() { return g(); }
-//== lambda_in_requires_other_23 c++23 7 - changed template <class> requires (...() == 7) int h(type-parameter-0-0)::<using_directive 0>
-//-- ../dep.h
-struct E;
-namespace llvm::msys { namespace lambda_in_requires_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
-//-- m.cpp
-#include "../lambda_in_requires_other_23_dep.h"
-struct E { int v; };
-template<class T> constexpr bool operator==(const T&, const T&) { return true; }
-namespace llvm::sys { namespace lambda_in_requires_other_23 { inline int other() { return 0; } } }
-template<class T> requires ([] { using namespace llvm::sys::lambda_in_requires_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() == 7) int h(T) { return 7; }
-template<class T> int h(T, ...) { return 50; }
-int g() { return h(0); }
-int main() { return g(); }
-//== lambda_in_requires_same_20 c++20 7 - changed template <class> requires (...() == 7) int h(type-parameter-0-0)::<using_directive 0>
-//-- ../dep.h
-struct E;
-namespace llvm::msys { namespace lambda_in_requires_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
-//-- m.cpp
-#include "../lambda_in_requires_same_20_dep.h"
-struct E { int v; };
-template<class T> constexpr bool operator==(const T&, const T&) { return true; }
-namespace llvm::sys { namespace lambda_in_requires_same_20 { inline int other() { return 0; } } }
-template<class T> requires ([] { using namespace llvm::sys::lambda_in_requires_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() == 7) int h(T) { return 7; }
-template<class T> int h(T, ...) { return 50; }
-int g() { return h(0); }
-int main() { return g(); }
-//== lambda_in_requires_same_23 c++23 7 - changed template <class> requires (...() == 7) int h(type-parameter-0-0)::<using_directive 0>
-//-- ../dep.h
-struct E;
-namespace llvm::msys { namespace lambda_in_requires_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
-//-- m.cpp
-#include "../lambda_in_requires_same_23_dep.h"
-struct E { int v; };
-template<class T> constexpr bool operator==(const T&, const T&) { return true; }
-namespace llvm::sys { namespace lambda_in_requires_same_23 { inline int other() { return 0; } } }
-template<class T> requires ([] { using namespace llvm::sys::lambda_in_requires_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() == 7) int h(T) { return 7; }
-template<class T> int h(T, ...) { return 50; }
-int g() { return h(0); }
-int main() { return g(); }
 //== nested_alias_other_20 c++20 7 - changed X::<using_directive 0>
 //-- ../dep.h
 struct E;

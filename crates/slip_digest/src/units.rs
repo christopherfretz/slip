@@ -2737,7 +2737,17 @@ mod tests {
         label: &str,
         expected: Option<&str>,
     ) -> Option<Digest> {
-        assert_unit_causes(out, label, &[]);
+        assert_attempt_with_causes(out, label, expected, &[])
+    }
+
+    /// [`assert_deduction_attempt`], where exactly `causes` are refused.
+    fn assert_attempt_with_causes(
+        out: &crate::Output,
+        label: &str,
+        expected: Option<&str>,
+        causes: &[(&str, crate::Cause)],
+    ) -> Option<Digest> {
+        assert_unit_causes(out, label, causes);
         let deductions: Vec<_> = attempt_names(out)
             .into_iter()
             .filter(|name| name.starts_with("bindings in deduction of "))
@@ -2746,6 +2756,8 @@ mod tests {
         let name = expected?;
         Some(out.names.iter().find(|(_, n)| n == name).expect("named attempt").0)
     }
+
+    const UNACCOUNTED: crate::Cause = crate::Cause::Unaccounted("substitution/unaccounted");
 
     fn assert_unit_causes(out: &crate::Output, label: &str, expected: &[(&str, crate::Cause)]) {
         let actual: Vec<_> = out
@@ -2794,7 +2806,9 @@ CB<lib::X> cb;
     // WP-136 skips the failed declarations and leaves no unmarked invalids.
     // Kiln WP-4670 PR4 records discarded deductions, and WP-4742 places
     // their entries in the pattern (Kiln §18.14.12): each attempt compares.
-    // The trapped narrowing and variable partial controls record none.
+    // The trapped narrowing and the ambiguous variable partial have a key too
+    // (Kiln WP-5685), but neither is on Kiln's list of failures (§18.14.15,
+    // WP-5745), so the operand they fail at counts and the attempt is refused.
     #[test]
     fn wp136_kinds_1_to_3() {
         use slip_kiln::kiln::ast::decl::SubstFailedKind;
@@ -2809,6 +2823,7 @@ CB<lib::X> cb;
                 Some(
                     "bindings in deduction of template <class> decltype(t.size()) g(type-parameter-0-0)<int>",
                 ),
+                false,
             ),
             (
                 "trapped-narrowing",
@@ -2816,7 +2831,10 @@ CB<lib::X> cb;
                  long h(...);\n\
                  long u() { return h(1.5); }\n",
                 SubstFailedKind::FunctionSignature,
-                None,
+                Some(
+                    "bindings in deduction of template <class> decltype(int{t}) h(type-parameter-0-0)<double>",
+                ),
+                true,
             ),
             (
                 "kind2-explicit-specifier",
@@ -2827,6 +2845,7 @@ CB<lib::X> cb;
                  S s = 1;\n",
                 SubstFailedKind::ExplicitSpecifier,
                 Some("bindings in deduction of template <class> S::S(type-parameter-0-0)<int>"),
+                false,
             ),
             (
                 "kind3-var-partial-ambiguity",
@@ -2837,10 +2856,13 @@ CB<lib::X> cb;
                  long f(...);\n\
                  long x = f(1);\n",
                 SubstFailedKind::VariablePartialAmbiguity,
-                None,
+                Some(
+                    "bindings in deduction of template <class> decltype(v<T, int>) f(type-parameter-0-0)<int>",
+                ),
+                true,
             ),
         ];
-        for (label, src, want_kind, attempt) in cases {
+        for (label, src, want_kind, attempt, counts) in cases {
             with_walk(src, |w| {
                 let marks = w.ast.decls.subst_failed_decls();
                 assert!(
@@ -2850,7 +2872,9 @@ CB<lib::X> cb;
             });
             let (out, errors) = digest_src(src);
             assert_eq!(errors, 0, "{label}");
-            assert_deduction_attempt(&out, label, attempt);
+            let refused: Vec<_> =
+                attempt.filter(|_| counts).map(|a| (a, UNACCOUNTED)).into_iter().collect();
+            assert_attempt_with_causes(&out, label, attempt, &refused);
             assert_eq!(counter(&out, "digest.invalid.unmarked"), 0, "{label}");
             assert_eq!(counter(&out, "digest.instantiated.unheld"), 0, "{label}");
             assert_eq!(counter(&out, "digest.emitted.unplaced"), 0, "{label}");
@@ -3407,7 +3431,10 @@ CB<lib::X> cb;
                     (DeclKind::Function, SubstFailedKind::FunctionSignature),
                     (DeclKind::Var, SubstFailedKind::VariablePartialAmbiguity),
                 ],
-                &[],
+                // Kiln WP-5745: an ambiguity is not on the list of failures.
+                &[
+                    "bindings in deduction of template <class> decltype(v<T, int>) f(type-parameter-0-0)<int>",
+                ],
             ),
             (
                 "alias-template-enable-if-in-return",
@@ -3458,8 +3485,14 @@ CB<lib::X> cb;
             let (out, errors) = digest_src(src);
             assert_eq!(errors, 0, "{label}");
             // Kiln WP-4742 places every PR4 deduction entry in its pattern,
-            // so each recorded attempt compares without a refusal.
-            assert_unit_causes(&out, label, &[]);
+            // so each recorded attempt compares without a refusal, but the
+            // ambiguous one, whose failing operand counts (Kiln WP-5745).
+            let refused: Vec<_> = attempts
+                .iter()
+                .filter(|_| label == "variable-template-partial-ambiguity")
+                .map(|&a| (a, UNACCOUNTED))
+                .collect();
+            assert_unit_causes(&out, label, &refused);
             assert_eq!(attempt_names(&out), attempts, "{label}");
             assert_eq!(counter(&out, "digest.invalid.unmarked"), 0, "{label}");
             assert_eq!(counter(&out, "digest.instantiated.unheld"), 0, "{label}");

@@ -51,7 +51,9 @@ codes! {
     SpliceJoinsTokens = "splice_joins_tokens",
     /// Kiln refuses any respelling of the name: a qualifier or destructor name
     /// after `.` or `->` on a type-dependent object, looked up in the object's
-    /// class at instantiation (`RequalReason::DependentMemberQualifier`).
+    /// class at instantiation (`RequalReason::DependentMemberQualifier`), or one
+    /// for which that class is not known to keep the definition's answer in this
+    /// unit (`RequalReason::ObjectClassLookup`).
     DependentMemberQualifier = "dependent_member_qualifier",
     /// No requalification session to ask whether the name may be respelled.
     RequalNoSession = "requal_no_session",

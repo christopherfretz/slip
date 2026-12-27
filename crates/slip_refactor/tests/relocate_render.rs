@@ -2162,6 +2162,12 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "I_concept_walk" => {
             (I, "I: indeterminate: a block-scope declaration Kiln WP-5125's concept walk misses")
         }
+        // A partial specialisation that a macro writes: the match whose argument
+        // failed has no account since Kiln WP-5745. Verified before, accepted by
+        // outcome now, which the signature says (`verified_by_outcome`).
+        "by_outcome_macro_partial" => {
+            (I, "I: accepted by outcome: the match of a partial specialisation a macro writes")
+        }
         "I_reached_deduction_lookup" => {
             (I, "I: indeterminate: reached lookup during discarded deduction (Kiln WP-4530)")
         }
@@ -8678,7 +8684,10 @@ fn render_wp221_libcxx_class_traits_has_xxx() {
     let tag = "wp221_libcxx_has_xxx_macro_ns_stay_k";
     let r = converge(tag, &files, &one("m.cpp"), "stay legacy::K\n");
     check("stay_k", &r);
-    assert_t1_verified(tag, &r, &["m.cpp"]);
+    // By the records before Kiln WP-5745.
+    let row = "bindings in the match of legacy::has_pointer<type-parameter-0-0, void> \
+               for <legacy::K, void>";
+    assert_t1_accepted_by_outcome(tag, &r, &["m.cpp"], row);
     let image = engine_text(&r, "x.h");
     assert!(image.contains("#define BEGIN_NS namespace legacy {"), "{image}");
     assert!(image.contains("} namespace acme { struct false_type"), "{image}");
@@ -16775,6 +16784,16 @@ fn t1_images(done: &Done) -> String {
 /// its pre image (when the case has a `main`, linked from `mains`), and `slip
 /// verify` accepts it in the verify target.
 fn assert_t1_verified(tag: &str, done: &Done, mains: &[&str]) {
+    assert_t1_runs(tag, done, mains);
+    if verify_target() {
+        let e = engine(done);
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
+        assert_eq!(e.verified, Some(true), "{tag}: verify {outcome:?}\n{}", t1_images(done));
+    }
+}
+
+/// [`assert_t1_verified`] without the verdict.
+fn assert_t1_runs(tag: &str, done: &Done, mains: &[&str]) {
     let e = engine(done);
     let img = t1_images(done);
     assert!(e.accepted && e.edited && e.clang_ok, "{tag}: {:?}\n{img}", e.refusals);
@@ -16782,9 +16801,26 @@ fn assert_t1_verified(tag: &str, done: &Done, mains: &[&str]) {
         let (pre, post) = case_exits(done, mains);
         assert!(pre.is_some() && pre == post, "{tag}: exit pre={pre:?} post={post:?}\n{img}");
     }
+}
+
+/// As [`assert_t1_verified`], for an image that verify accepts by outcome only:
+/// `row` is undecided and equal on both sides, and nothing else is found.
+fn assert_t1_accepted_by_outcome(tag: &str, done: &Done, mains: &[&str], row: &str) {
+    assert_t1_runs(tag, done, mains);
     if verify_target() {
-        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref());
-        assert_eq!(e.verified, Some(true), "{tag}: verify {outcome:?}\n{img}");
+        let e = engine(done);
+        let outcome = e.shared.as_ref().and_then(|s| s.outcome.as_ref()).map(|(o, _)| o);
+        let want = [
+            format!("finding derived_indeterminate 1 {row}"),
+            "observers mismatch=1 indeterminate_only=1 verified_by_outcome=1".to_owned(),
+            "verdict not_verified".to_owned(),
+            format!("verified_by_outcome {} keys=1", mains[0]),
+        ];
+        assert!(
+            matches!(outcome, Some(verify_cli::Outcome::Rejected(r)) if r.lines == want),
+            "{tag}: {outcome:?}\n{}",
+            t1_images(done)
+        );
     }
 }
 

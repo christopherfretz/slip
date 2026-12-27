@@ -2425,8 +2425,9 @@ The observer is **verified** when there is no finding.
      waived: a reader failure (any cause of another class or word,
      `error`, `collision`, `unsupported …`, `pending …`), a key with no
      account (`substitution/no-account`), an outcome the kind does not
-     allow (`substitution/outcome`), and every other `substitution/…`
-     cause.
+     allow (`substitution/outcome`), an attempt with a lookup set that is
+     not whole (`substitution/lookup-incomplete`), and every other
+     `substitution/…` cause.
    - **R4. Recorded evidence equal.** The units of the key over the groups
      of `G` (§4.1), as multisets of `(digest, flags)`, are not empty and
      are equal in the two images. A key on one side only, or with another
@@ -2809,9 +2810,9 @@ changes for one of three reasons:
 | in the destination, declared before the use | at the end of the unit, for a class of another namespace that is incomplete at the use. The unit completes it behind the use, with a base that moves, and only then the destination is an associated namespace | 7, 9 | check | every mode | `other_class` |
 | in the destination, declared behind the use | at the end of the unit, in the return type of a function template that is tried | 7, 9 | check | every mode | `deduction` |
 | the same | at the end of the unit, in a `requires` expression of a function body | 7, 9 | check | every mode | `requires` |
-| the same | at the end of the unit, in an attempt that another one asks for: a partial specialisation, an alias template | 7, 9 | check | every mode | `later_class`, `later_alias` |
-| in the destination | behind an operand that failed in an attempt of its own: an alias template, also with the lookup in a call of a function template, a default argument of a class template | 7, 50 | trying | every mode | `alias`, `alias_and_call`, `class_default` |
-| the same | behind an operand that failed, in a deduction: a return type, an array bound, a default template argument, a `noexcept` in a parameter's type | 7, 50 | trying | every mode | `return_type`, `array_bound`, `template_default`, `noexcept` |
+| the same | at the end of the unit, in an attempt that another one asks for: a partial specialisation, an alias template | 7, 9 | check | no mode since Kiln WP-5745 | `later_class`, `later_alias` |
+| in the destination | behind an operand that failed in an attempt of its own: an alias template, also with the lookup in a call of a function template, a default argument of a class template | 7, 50 | trying | no mode since Kiln WP-5745 | `alias`, `alias_and_call`, `class_default` |
+| the same | behind an operand that failed, in a deduction: a return type, an array bound, a default template argument, a `noexcept` in a parameter's type | 7, 50 | trying | no mode since Kiln WP-5745 | `return_type`, `array_bound`, `template_default`, `noexcept` |
 | in the destination, found by ordinary lookup: the check moves, and the class of its argument does not | behind an operand that failed | 7, 50 | trying | every mode | `ordinary_lookup` |
 | in the destination, with a function of the moving namespace beside it | none that the compilers do differently | 7, 50 | list | every mode | `explicit_constraint`, `explicit_deduction` |
 | in the destination, found by ordinary lookup: the check moves, and the class of its argument does not | none that the compilers do differently: each tries the function and drops it | 7, 50, and so Clang | trying | no mode | `ordinary_lookup_start` |
@@ -2823,6 +2824,13 @@ inventory of the associated namespaces does not show the two forms of ordinary
 lookup. Verify refuses the last three rows with a definite finding, so no mode
 publishes them (`migrate.md`, the publication gate): in two of them one image
 only defines the static member (`derived_only_post`, `derived_only_pre`).
+
+"No mode since Kiln WP-5745" are nine forms that verify accepted until then. An
+operand beside the one that failed, or a name behind a failed qualifier, has no
+account now. The row of the attempt differs, or is indeterminate and not the
+same in both images, and refuses the image. For the same cause `source`, `source_late`,
+`second_opened`, `other_class` and `ordinary_lookup` are accepted by outcome
+only (§7.1). They are wrong images all the same.
 
 The ordinary mode alone publishes one more form, as *published, not verified*. In
 a `requires` clause or a concept, an operand names something undeclared, and the

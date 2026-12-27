@@ -132,6 +132,11 @@ fn var_type(u: &Unit<'_>, name: &str) -> QualType {
     u.ast().decls.get(d).ty().expect("var has type")
 }
 
+/// Kiln's associated set of the row `r`, which it does not mark as not whole.
+fn whole_adl(r: &DetailedRef) -> &AssocSet {
+    r.adl.as_ref().and_then(AssocSetResult::as_known).expect("a whole associated set")
+}
+
 /// Returns all `Role::Operator` detailed refs whose token text equals `tok`.
 fn op_refs_with_text(u: &Unit<'_>, src: &str, tok: &str) -> Vec<DetailedRef> {
     all_written_refs(u)
@@ -1567,7 +1572,7 @@ void f(n::S s) {
 
         let r_adl = refs.iter().find(|r| span_text(u, src, r.name) == "only_adl").unwrap();
         assert_eq!(r_adl.how, Lookup::Adl);
-        let set_adl = r_adl.adl.as_ref().expect("Adl ref has associated set");
+        let set_adl = whole_adl(r_adl);
         assert!(set_adl.namespaces.contains(&ns_n));
         assert!(set_adl.classes.contains(&rec_s));
 
@@ -1576,7 +1581,7 @@ void f(n::S s) {
             .find(|r| r.role == Role::Expr && span_text(u, src, r.name) == "both_fn")
             .unwrap();
         assert_eq!(r_both.how, Lookup::Both);
-        let set_both = r_both.adl.as_ref().expect("Both ref has associated set");
+        let set_both = whole_adl(r_both);
         assert!(set_both.namespaces.contains(&ns_n));
         assert!(set_both.classes.contains(&rec_s));
     });
@@ -1901,7 +1906,7 @@ fn assert_wp3730_disagreement_cross_check(u: &Unit<'_>, src: &str, base_ns: Decl
         let raw_rows = op_refs_with_text(u, src, tok);
         assert_eq!(raw_rows.len(), 2);
         for (i, (op, raw)) in ops.iter().zip(&raw_rows).enumerate() {
-            let kiln_adl = raw.adl.as_ref().expect("KM1 adl on non-member operator");
+            let kiln_adl = whole_adl(raw);
             assert!(kiln_adl.namespaces.contains(&base_ns), "op {i} `{tok}` missing base_ns");
             let assoc = op.assoc.as_known().expect("known assoc");
             assert!(assoc.namespaces.contains(&base_ns), "op {i} `{tok}` missing base_ns");
@@ -2214,7 +2219,8 @@ int s2 = iv - ov;
             .collect();
         let mut saw_adl = false;
         for r in &g_refs {
-            if let Some(s) = &r.adl {
+            if r.adl.is_some() {
+                let s = whole_adl(r);
                 saw_adl = true;
                 assert!(
                     s.namespaces.contains(&base_ns),
@@ -3229,7 +3235,7 @@ fn assert_both_orders_results(u: &Unit<'_>, src: &str) {
         let raw_rows = op_refs_with_text(u, src, tok);
         assert_eq!(raw_rows.len(), 2);
         for (i, (op, raw)) in ops.iter().zip(&raw_rows).enumerate() {
-            let kiln_adl = raw.adl.as_ref().expect("KM1 adl on non-member operator");
+            let kiln_adl = whole_adl(raw);
             assert!(kiln_adl.namespaces.contains(&first_base_ns), "op {i} `{tok}`");
             let known = op.assoc.as_known().expect("known assoc at WP-3730");
             assert!(known.namespaces.contains(&first_base_ns));

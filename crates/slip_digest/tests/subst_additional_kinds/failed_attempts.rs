@@ -398,3 +398,92 @@ fn deduction_entry_outside_the_pattern_refuses() {
         &[(FindingKind::DerivedIndeterminate, name)],
     );
 }
+
+/// WP-802: the parts of a pattern that Kiln's selection coverage alone reads
+/// (`EnclosingNttpType` 19 to `EnclosingArgs` 23, §18.19) are recorded, and none is in
+/// the region of a key, whose entries an attempt writes with their part. So no two
+/// images differ in one of them there. If this fails, a key has such a part: write its
+/// `differ` pair.
+#[test]
+fn wp802_no_key_has_a_part_of_the_selection_coverage() {
+    use RegionPart as P;
+    const KINDS: [SubstKind; 9] = [
+        SubstKind::PartialMatch,
+        SubstKind::Alias,
+        SubstKind::DefaultArg,
+        SubstKind::Satisfaction,
+        SubstKind::Deduction,
+        SubstKind::NttpType,
+        SubstKind::BaseClause,
+        SubstKind::VarInit,
+        SubstKind::ConstexprBody,
+    ];
+    let parts: Vec<P> = (19..=u8::MAX).map_while(P::from_u8).collect();
+    let enclosing = [P::EnclosingNttpType, P::EnclosingTtpParams, P::EnclosingConstraint];
+    let known = [&enclosing[..], &[P::AbbreviatedConstraint, P::EnclosingArgs]].concat();
+    assert_eq!(parts, known, "a new part: does a key read it?");
+    for part in parts {
+        assert!(!KINDS.iter().any(|&kind| part.belongs_to(kind)), "{part:?}");
+    }
+    // A failed constraint, a failed deduction and a failed partial match stand beside
+    // each repeated head, so the unit has keys whose regions are read.
+    let keys = "namespace k { template <class T> struct Q { using type = typename T::type; };
+template <class T> concept Has = requires { typename T::type; };
+template <class T> requires Has<T> int f(T); int f(...);
+template <class T> int g(T, typename T::type * = nullptr); int g(...);
+template <class T, class = void> struct S {};
+template <class T> struct S<T, typename T::type> {};
+int all = f(1) + g(1) + sizeof(S<int>); }
+constexpr bool ok(int) { return true; }
+template <class T> struct Id { using type = T; };
+template <class T> struct P {};
+";
+    for (part, head) in [
+        (
+            P::EnclosingNttpType,
+            "template <class T, typename Id<T>::type N> struct G { void m(); };
+             template <class T, typename Id<T>::type N> void G<T, N>::m() {}
+             void use() { G<int, 1>().m(); }",
+        ),
+        (
+            P::EnclosingTtpParams,
+            "struct V { using type = int; }; template <int> struct X {};
+             template <class T, template <typename T::type> class C> struct G { void m(); };
+             template <class T, template <typename T::type> class C> void G<T, C>::m() {}
+             void use() { G<V, X>().m(); }",
+        ),
+        (
+            P::EnclosingConstraint,
+            "template <class T> requires (ok(T{})) struct G { void m(); };
+             template <class T> requires (ok(T{})) void G<T>::m() {}
+             void use() { G<int>().m(); }",
+        ),
+        (
+            P::EnclosingArgs,
+            "template <class T, class U> struct G {};
+             template <class T> struct G<T, P<T>> { struct N; };
+             template <class T> struct G<T, P<T>>::N {};
+             G<int, P<int>>::N use;",
+        ),
+    ] {
+        let source = format!("{keys}{head}");
+        inspect(
+            &source,
+            &RuleTable::empty(),
+            false,
+            Some(&|ast: &mut Ast| {
+                let refs = &ast.written_refs;
+                let written = refs.subst_regions().flat_map(|(_, spans)| spans);
+                assert!(written.into_iter().any(|s| s.part == part), "{part:?} is recorded");
+                let mut read = 0;
+                for (id, key) in refs.subst_keys() {
+                    for (_, of_key, _) in refs.subst_region(ast, id) {
+                        assert!((of_key as u8) < 19, "{of_key:?} in a key of {:?}", key.kind);
+                        read += 1;
+                    }
+                }
+                assert!(read > 0, "no key has a region");
+            }),
+        );
+    }
+}
