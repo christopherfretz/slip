@@ -1071,7 +1071,9 @@ int main() {
         for compiler in gccs("another template of the same text") {
             let ran = case.run(&compiler, "c++23", &[ENGINE, "--closed-world"]);
             if name == "k" {
-                left_open(&ran, "`call _ZN6legacy3canI1FciEEii");
+                // The rest of the instruction is the machine's: `call ...@PLT`, `bl ...`.
+                left_open(&ran, " _ZN6legacy3canI1FciEEii");
+                left_open(&ran, " _ZN4acme3canI1FciEEiT1_");
             } else {
                 moved(&ran, &compiler, "c++23", [7, 7]);
                 decided(&ran);
