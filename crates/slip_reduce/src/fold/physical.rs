@@ -50,10 +50,11 @@ pub struct Physical {
 }
 
 /// Whether the trial of WP-819 holds a function by `row` (`docs/wp/WP-857.md`,
-/// the rule): only what is found through classes alone, or used as an operator.
-/// A call by name that ordinary lookup finds too has a row in some places,
-/// among them a macro body, read-only text and a use of a using-declaration. It
-/// holds nothing: the plan respells the call, or the judge decides.
+/// the rule): the row has routes through classes alone, or is a use of an
+/// operator. A call by name that ordinary lookup finds too has a row in some
+/// places, among them a macro body, read-only text and a use of a
+/// using-declaration. If the row has the ordinary route it holds nothing: the
+/// plan respells the call, or the judge decides about the image.
 fn trial_reads(row: &HoldRow) -> bool {
     match row.class {
         // A use of an operator has one of these two classes whatever text it is
@@ -286,14 +287,12 @@ impl Physical {
     /// WP-819 and WP-857, for the trial `SLIP_TRIAL_REACH_HOLDS` alone. The
     /// functions that move although a row needs them to stay, each with what
     /// stays and finds them: the bringers, or the holder of an ordinary route.
-    /// A row is a function's potential reach or a use in the run, and the
-    /// trial reads those that `trial_reads` names, no call by name that ordinary
-    /// lookup finds too. In
-    /// one file a use replaces the potential reach with the same route
-    /// (`LookupHoldsFact::from_rows`), so the uses are read too. What is added
-    /// stays for the rows after it, up to a fixed point. A bringer or a holder
-    /// is never added, and a unit that is tied to a function is the fold's to
-    /// add: ask again after it did.
+    /// A row is a function's potential reach or a use in the run. In one file a
+    /// use replaces the potential reach with the same route
+    /// (`LookupHoldsFact::from_rows`), so the uses are read too: those that
+    /// `trial_reads` names. What is added stays for the rows after it, up to a
+    /// fixed point. A bringer or a holder is never added, and a unit that is
+    /// tied to a function is the fold's to add: ask again after it did.
     pub fn reach_group(
         &self,
         stays: &dyn Fn(&Digest) -> bool,
