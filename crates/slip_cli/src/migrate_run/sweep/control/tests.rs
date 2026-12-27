@@ -256,8 +256,7 @@ fn wp818_a_changed_byte_in_the_kept_image_publishes_nothing() {
         Err(("kept_image_differs", why))
     };
     assert_eq!(image(|kept| kept.id.overlay[0] ^= 1), differs("id"));
-    assert_eq!(image(|kept| kept.set.files[0].path[0] ^= 1), differs("edit set"));
-    assert_eq!(image(|kept| kept.set.files[0].size ^= 1), differs("edit set"));
+    assert_eq!(image(|kept| kept.set_id.0[0] ^= 1), differs("edit set"));
     let text =
         |kept: &mut Prepared| Arc::make_mut(&mut kept.overlay).files[0].post.content.0[0] ^= 1;
     assert_eq!(image(text), differs("text"));
