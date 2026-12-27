@@ -8,7 +8,7 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::types::TemplateArg;
 use slip_kiln::kiln::ast::written_refs::{
-    DeductionExtra, DeductionStep, FailReason, RootSlot, RootTag, SpecUnkeyedKind,
+    DeductionExtra, DeductionStep, FailReason, RegionPart, RootSlot, RootTag, SpecUnkeyedKind,
     SubstAccountCommit, SubstDelegation, SubstFail, SubstKind, SubstOutcome, TokenLessRole,
 };
 use slip_kiln::kiln::ast::{Ast, DeclId, RawId};

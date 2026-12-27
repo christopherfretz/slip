@@ -2425,8 +2425,9 @@ The observer is **verified** when there is no finding.
      waived: a reader failure (any cause of another class or word,
      `error`, `collision`, `unsupported …`, `pending …`), a key with no
      account (`substitution/no-account`), an outcome the kind does not
-     allow (`substitution/outcome`), and every other `substitution/…`
-     cause.
+     allow (`substitution/outcome`), an attempt with a lookup set that is
+     not whole (`substitution/lookup-incomplete`), and every other
+     `substitution/…` cause.
    - **R4. Recorded evidence equal.** The units of the key over the groups
      of `G` (§4.1), as multisets of `(digest, flags)`, are not empty and
      are equal in the two images. A key on one side only, or with another
