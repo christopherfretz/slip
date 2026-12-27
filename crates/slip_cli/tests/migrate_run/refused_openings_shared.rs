@@ -10,6 +10,7 @@
 use super::refused_openings::{
     ALL, ASSUME, ENGINE, End, FN, Files, LADDERS, LISTED, MASK, STANDARDS, header, kept, run,
 };
+use super::wp820_holds::states;
 
 const NAMED: &str = "a.h: Mask (stay_not_honoured, named)";
 const WHOLE: &str = "a.h: Other (stay_not_honoured)";
@@ -266,6 +267,12 @@ fn an_opening_that_is_refused_again_stays_whole() {
     let mut chain = with_high(&lists, &[&low(""), high, OTHER].concat());
     chain.push(("low.def", "ITEM(Low)\nITEM(High)\n#undef ITEM\n".into()));
     kept("again-named", &chain, &[ASSUME], &[&first, &both], &["c.h", "m.cpp"], NOTHING);
+    // WP-820 §3: the plan of the first hold is replaced before a judgment.
+    for standard in STANDARDS {
+        let run = run("again-holds", &again, standard, &[ENGINE, &[ASSUME]].concat(), &[]);
+        let want = [2, 3].map(|plan| (plan, vec![(3, "cleared")]));
+        assert_eq!(states(&run.summary), want, "{standard}");
+    }
     for mode in [ENGINE, LADDERS] {
         let run = run("again-text", &again, STANDARDS[0], &[mode, &[ASSUME]].concat(), &[]);
         for step in ["named in the refusal", "the whole opening"] {

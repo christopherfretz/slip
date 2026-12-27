@@ -4,7 +4,8 @@
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, steps_change_files};
-use super::wp636_stays::answered;
+use super::wp636_stays::{answered, control};
+use super::wp820_holds::{origin, states};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -494,7 +495,12 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
                     let stays =
                         "finding: Changed: all that b.cpp reads: legacy::detail::Take(long)";
                     answered(&run.root, &run.summary, CHANGED, stop, &[stays]);
-                    let control = report(&run.summary).get("judged_control").unwrap();
+                    // WP-820 §4: `b.cpp` has an error in the next plan, so its
+                    // finding is not there and reads as gone.
+                    let holds = rows(control(&run.summary), "holds");
+                    assert_eq!(origin(&holds[0]), [("b.cpp", "finding", Some("Changed"))]);
+                    assert_eq!(states(&run.summary), [(2, vec![(2, "cleared")])], "{tag}");
+                    let control = control(&run.summary);
                     let first = rows(control, "stays")[0].get("unpublished").unwrap();
                     let [issue] = rows(first, "issues") else {
                         panic!("{tag}: {control:?}");

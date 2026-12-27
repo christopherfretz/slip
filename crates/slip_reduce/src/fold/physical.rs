@@ -366,6 +366,56 @@ impl Physical {
         edges
     }
 
+    /// The tie of every indirect key to a key one step nearer to `roots`, with
+    /// its kind, for a report. The key of an entity of one file has the
+    /// directory in it, so the name and then the first place choose between
+    /// more ties than one. The links tie the entities of a shared text to that
+    /// with the lowest key. Here all of them are tied to each other.
+    pub fn nearest_ties(
+        &self,
+        roots: &BTreeSet<Digest>,
+    ) -> BTreeMap<Digest, (Digest, &'static str)> {
+        let all = self.close(roots.iter().copied());
+        let mut texts = BTreeMap::<_, Vec<_>>::new();
+        for body in self.bodies.sites.values().filter(|body| body.reason.is_none()) {
+            for key in body.subjects.intersection(&all) {
+                texts.entry(*key).or_default().push(&body.subjects);
+            }
+        }
+        let mut places = BTreeMap::new();
+        for (path, rows) in &self.declarations {
+            for row in rows {
+                for &key in row.keys.intersection(&all) {
+                    let place = (path, row.lo);
+                    let first = places.entry(key).or_insert(place);
+                    *first = place.min(*first);
+                }
+            }
+        }
+        let mut ties = BTreeMap::new();
+        let mut last: Vec<_> = roots.iter().copied().collect();
+        while !last.is_empty() {
+            last.sort_by_key(|key| (self.label(key), places.get(key), *key));
+            let mut next = BTreeMap::new();
+            for from in last {
+                let text = texts.get(&from).into_iter().flatten().copied().flatten();
+                let links = self.links.get(&from).into_iter().flatten();
+                let links = links.map(|to| {
+                    let kind = self.edge_kinds.get(&super::unordered_link(from, *to));
+                    (to, kind.copied().unwrap_or("other"))
+                });
+                for (&to, kind) in text.map(|to| (to, "shared_text")).chain(links) {
+                    if !roots.contains(&to) && !ties.contains_key(&to) {
+                        next.entry(to).or_insert((from, kind));
+                    }
+                }
+            }
+            last = next.keys().copied().collect();
+            ties.extend(next);
+        }
+        ties
+    }
+
     /// Close a single judge repair without consulting any other site's ties.
     pub fn close(&self, roots: impl IntoIterator<Item = Digest>) -> BTreeSet<Digest> {
         let mut todo: Vec<_> = roots.into_iter().collect();
@@ -585,6 +635,62 @@ impl Physical {
         }
         counts
     }
+}
+
+/// WP-820. The tie of a key is to the step before it, and there to the first
+/// name, then to the place of the first declaration. No order of the keys
+/// changes it.
+#[test]
+fn wp820_the_name_and_then_the_place_choose_a_tie() {
+    let [a, b, both, far] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
+    let mut table = Physical::default();
+    for (x, y) in [(a, both), (b, both), (both, far)] {
+        table.tie(x, y);
+    }
+    table.edge_kinds.insert(super::unordered_link(b, both), "friend_first");
+    let of = |table: &Physical| table.nearest_ties(&BTreeSet::from([a, b]));
+    let ties = |of| BTreeMap::from([(both, of), (far, (both, "other"))]);
+    let row = |lo, key| Written {
+        lo,
+        hi: lo + 1,
+        keys: BTreeSet::from([key]),
+        root_name: None,
+        root_close: None,
+    };
+    for (first, second, tie) in [(a, b, (a, "other")), (b, a, (b, "friend_first"))] {
+        table.labels.clear();
+        table.declarations = [(b"/a.h".to_vec(), vec![row(5, first), row(9, second)])].into();
+        assert_eq!(of(&table), ties(tie));
+        // A later declaration of the first one does not change its place.
+        let again = vec![row(5, first), row(9, second), row(12, first)];
+        table.declarations = [(b"/a.h".to_vec(), again)].into();
+        assert_eq!(of(&table), ties(tie));
+        table.name_locals([(first, "f".into()), (second, "g".into())].into_iter());
+        table.declarations = [(b"/a.h".to_vec(), vec![row(9, first), row(5, second)])].into();
+        assert_eq!(of(&table), ties(tie));
+    }
+}
+
+/// WP-820. The links of a shared text all go to its lowest key, `hub`. The
+/// report has a tie to the entity that was asked for.
+#[test]
+fn wp820_the_entities_of_one_text_are_tied_to_each_other() {
+    let [hub, asked, other] = [1, 2, 3].map(|n| Digest([n; 32]));
+    let mut table = Physical::default();
+    table.tie(hub, asked);
+    table.tie(hub, other);
+    let roots = BTreeSet::from([asked]);
+    let apart = [(hub, (asked, "other")), (other, (hub, "other"))];
+    assert_eq!(table.nearest_ties(&roots), BTreeMap::from(apart));
+    let mut body = super::Body::default();
+    body.subjects.extend([hub, asked, other]);
+    let site = Range { path: b"/a.h".to_vec(), lo: 1, hi: 2 };
+    table.bodies.sites.insert(site.clone(), body);
+    let one = [hub, other].map(|key| (key, (asked, "shared_text")));
+    assert_eq!(table.nearest_ties(&roots), BTreeMap::from(one));
+    // A body that is not written ties nothing.
+    table.bodies.sites.get_mut(&site).unwrap().reason = Some("test".into());
+    assert_eq!(table.nearest_ties(&roots), BTreeMap::from(apart));
 }
 
 #[test]
