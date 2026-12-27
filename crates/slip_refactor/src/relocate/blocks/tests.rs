@@ -42,10 +42,10 @@ fn a_rebuilt_opening_reports_the_mover_that_a_staying_body_declares() {
             let mut file_cache = FileCache::new(&own, &subject_path);
             let mut keys = Keys::new(&input);
             let ties = written_elsewhere(unit, &mut keys, &mut ns_cache, &mut file_cache).unwrap();
-            let [(f, tied)] = ties.by_class.iter().collect::<Vec<_>>()[..] else {
+            let [(f, declared)] = ties.by_class.iter().collect::<Vec<_>>()[..] else {
                 panic!("one function declares another: {:?}", ties.links)
             };
-            let [g] = tied.iter().collect::<Vec<_>>()[..] else { panic!("{tied:?}") };
+            let [g] = declared.iter().collect::<Vec<_>>()[..] else { panic!("{declared:?}") };
 
             // The movers of the opening, and the verdict, when `stayers` stay.
             let mut judge = |stayers: &[&Digest]| {
