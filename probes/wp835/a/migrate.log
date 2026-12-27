@@ -1,3 +1,9 @@
 trial: image dd76dc24b0c2a164c630a380b7b397d494ace49116403ccfc02f222a5ee5e2f8 round 9223372036854775808: 104 readers: 1 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 103 held
 trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
 round 9223372036854775808: accepted 11 of 104, refused 1, not parsed 92, no answer 0; the engine passes 1
+trial: image ba095d247b266e55737bbdbdf726a1f54e36d651035e460f0a1ca3ace8d53553 round 9223372036854775809: 104 readers: 5 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 99 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775809: accepted 58 of 104, refused 3, not parsed 43, no answer 0; the engine passes 5
+trial: image 52d6893b6753ad5434dd67c6fe30af28bf5ff5d87409c76f31c2c8f6ae2c7602 round 9223372036854775810: 104 readers: 1 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 103 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775810: accepted 27 of 104, refused 5, not parsed 72, no answer 0; the engine passes 1

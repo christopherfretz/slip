@@ -106,7 +106,7 @@ number	reader	verify	errors	first error	second judge (clang)	its word
 104	src/clang/unittests/Basic/SourceManagerTest.cpp	not_parsed	49	src/clang/include/clang/Basic/TargetOptions.h:26:7: redefinition of 'TargetOptions'	not asked	{"not_parsed", "site_blinded", "spelling"}
 
 # every row of every rejected reader, the same row of several readers once
-readers	reason	kind or message	key	before: place	before: text	after: place	after: text	other places	reader numbers
+readers	reason	kind or message	key	before: place	before: text	after: place	after: text	other places	reader numbers (0: the whole run)
 41	diagnostic	no member named 'DarwinTargetVariantSDKVersion' in 'TargetOptions'	-	-	-	src/clang/include/clang/Basic/TargetInfo.h:1823:29	return !getTargetOpts().DarwinTargetVariantSDKVersion.empty()		2 3 20 23 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 77 80 84 85 87 90 104
 41	diagnostic	no member named 'DarwinTargetVariantSDKVersion' in 'TargetOptions'	-	-	-	src/clang/include/clang/Basic/TargetInfo.h:1824:34	? getTargetOpts().DarwinTargetVariantSDKVersion		2 3 20 23 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 77 80 84 85 87 90 104
 41	diagnostic	no member named 'ForceEnableInt128' in 'TargetOptions'	-	-	-	src/clang/include/clang/Basic/TargetInfo.h:657:28	getTargetOpts().ForceEnableInt128;		2 3 20 23 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63 64 65 77 80 84 85 87 90 104

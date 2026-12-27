@@ -1,6 +1,6 @@
-# judgment 1, plan 1, src/clang/lib/Basic/OpenCLOptions.cpp
+# judgment 2, plan 1, src/clang/lib/Basic/OpenCLOptions.cpp
 # verify: not_parsed, 47 error(s)
-# second judge: not asked: {"not_parsed", "site_blinded", "spelling"}
+# second judge: not asked: {"not_parsed", "ownership", "site_blinded"}
 # 47 row(s) of the engine's own list
 reason	kind or message	key	before: place	before: field and line	after: place	after: field and line	other places
 diagnostic	no member named 'DarwinTargetVariantSDKVersion' in 'TargetOptions'	-	-	-	src/clang/include/clang/Basic/TargetInfo.h:1823:29	return !getTargetOpts().DarwinTargetVariantSDKVersion.empty()	
@@ -51,4 +51,4 @@ diagnostic	no member named 'OpenCLFeaturesMap' in 'TargetOptions'	-	-	-	src/clan
 diagnostic	no member named 'SDKVersion' in 'TargetOptions'	-	-	-	src/clang/include/clang/Basic/TargetInfo.h:1796:28	return getTargetOpts().SDKVersion;	
 diagnostic	redefinition of 'TargetOptions'	-	-	-	src/clang/include/clang/Basic/TargetOptions.h:26:7	class TargetOptions {	Declaration src/clang/include/clang/Basic/TargetOptions.h:26; Declaration src/llvm/include/llvm/Target/TargetOptions.h:135
 
-# verify's findings: 0 in all, 0 listed below were not waived; not waived by (rule, cause, kind): 
+# verify's findings: 0 in all, 0 not waived by the tool's own count, 0 listed below (a row in one image only can be a failed attempt that the tool waives); the tool's count by (rule, cause, kind): 
