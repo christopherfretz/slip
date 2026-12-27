@@ -129,9 +129,11 @@ impl Projection {
         if self.trace.unwritten_off {
             return Ok(false);
         }
-        let mut unwritten = BTreeMap::new();
+        let (mut unwritten, mut origins) = (BTreeMap::new(), BTreeMap::new());
         for opening in openings {
             for (key, held) in self.held(&opening, &moved) {
+                let at = held.at.clone();
+                origins.entry(at).or_insert_with(BTreeSet::new).extend(&opening.units);
                 unwritten.entry(key).or_insert(held);
             }
         }
@@ -171,8 +173,19 @@ impl Projection {
         row.extend(refused.map(|why| ("refused", Value::Str(why))));
         self.trace.unwritten.push(json_obj(row));
         if kept {
+            // The ladder loop has the rule too, and no ledger of holds.
+            if basis.args.judged_control {
+                let keys = unwritten.iter().map(|(key, held)| (key, cause(&held.reason)));
+                let hold = holds::StayHold::new(basis.round + 1, keys, &follows, table);
+                let place = |(at, units)| {
+                    let (path, lo, ..) = coordinates(&at);
+                    ((path.to_vec(), lo), units)
+                };
+                let hold = hold.openings(origins.into_iter().map(place).collect());
+                self.trace.run.push(hold, basis.tracks);
+            }
             for (key, held) in unwritten {
-                let reason = format!("unwritten_opening:{}", held.reason);
+                let reason = cause(&held.reason);
                 let _ = writeln!(self.explain, "adopted\t{key}\topening\t0\t{reason}\tunit");
                 self.pins.insert(key);
                 self.trace.causes.insert(key, reason);
@@ -207,6 +220,11 @@ impl Projection {
         let held = || Held { at: opening.at(), reason: refused.why.clone(), named: named_only };
         stay.iter().map(|&key| (key, held())).collect()
     }
+}
+
+/// Why a mover stays, in the pins and in the ledger of holds.
+fn cause(reason: &str) -> String {
+    format!("unwritten_opening:{reason}")
 }
 
 /// The step of a mover that stays since the refusal names it.

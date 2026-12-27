@@ -164,7 +164,7 @@ impl Survey {
 
 /// The offset before the edits of one in the image. All of a written span is
 /// at its start.
-fn before(image: &Overlay, path: &[u8], offset: u64) -> u64 {
+pub(super) fn before(image: &Overlay, path: &[u8], offset: u64) -> u64 {
     let Some(i) = image.find(path) else { return offset };
     let spans = &image.files[i].spans;
     let i = spans.partition_point(|span| span.post_hi <= offset);
@@ -693,6 +693,8 @@ pub(super) struct Round {
     /// Only the judged control reads them, and only if `units` names none.
     /// Of the errors of a reader it has the first.
     pub around: BTreeMap<Digest, &'static str>,
+    /// The readers whose rows are around each of these.
+    pub near: BTreeMap<Digest, BTreeSet<Digest>>,
     /// Those around every error of a reader, by reader.
     pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
     pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
@@ -760,6 +762,10 @@ impl Round {
         ]));
     }
 
+    fn near(&mut self, key: Digest, reader: Digest) {
+        self.near.entry(key).or_default().insert(reader);
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn attribute(
         &mut self,
@@ -799,10 +805,12 @@ impl Round {
             let near = evidence.get(&id).map(|unit| index.around(unit)).unwrap_or_default();
             if let Some(first) = near.first() {
                 self.around.extend(first.iter().map(|&key| (key, "diagnostic")));
+                first.iter().for_each(|&key| self.near(key, id));
                 self.errors.insert(id, near.into_iter().flatten().collect());
             }
             for f in findings {
                 let near = survey.finding_units(f, image, movers);
+                near.iter().for_each(|&key| self.near(key, id));
                 self.around.extend(near.into_iter().map(|key| (key, "finding")));
             }
             if self.rows.len() == before {

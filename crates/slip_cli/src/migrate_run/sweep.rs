@@ -29,6 +29,7 @@ pub(super) mod control;
 mod directives;
 mod evidence;
 mod gate;
+mod holds;
 mod image;
 pub(super) mod ledger;
 mod transition;
@@ -344,6 +345,8 @@ pub(super) struct Trace {
     replans: Vec<Value>,
     repairs: Vec<Value>,
     terminal_resets: BTreeMap<Site, Rung>,
+    /// Each hold of the judged control with its origin, for the report.
+    run: holds::RunLedger,
     /// The units that the judged control kept back, for its report.
     stays: Vec<Value>,
     /// The readers for whose first error a unit stayed.

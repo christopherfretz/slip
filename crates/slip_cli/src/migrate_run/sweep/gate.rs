@@ -110,6 +110,10 @@ impl Projection {
         for (at, &why) in blame.failures.iter().filter(|(_, why)| **why != "diagnostic") {
             let (path, lo, ..) = coordinates(at);
             let near = self.survey.enclosing(path, lo, movers);
+            let readers = blame.sites.get(at).map(|signals| &signals.helped);
+            for &key in &near {
+                blame.near.entry(key).or_default().extend(readers.into_iter().flatten());
+            }
             blame.around.extend(near.into_iter().map(|key| (key, why)));
         }
         self.splits = std::mem::take(&mut blame.splits);

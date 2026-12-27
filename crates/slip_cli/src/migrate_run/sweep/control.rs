@@ -271,6 +271,9 @@ pub(super) fn run(
     };
     let searched = engine.start(complete, first_id)?;
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
+    if let Ok(result) = &searched {
+        p.read_holds(result, &movers);
+    }
     if let Ok(result) = &searched
         && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)
     {
