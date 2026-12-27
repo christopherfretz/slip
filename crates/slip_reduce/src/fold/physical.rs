@@ -602,10 +602,11 @@ fn wp501_friend_declarations_in_the_write_audit_do_not_propagate_pins() {
 #[test]
 fn wp819_a_function_joins_the_group_when_every_bringer_of_a_row_stays() {
     use slip_model::migrate::HoldRoute;
-    let [class, other, one, two, both, dependency, kept] = [1, 2, 3, 4, 5, 6, 7].map(|n| {
-        let key = Digest([n; 32]);
-        (key, UnitRef::Keyed(key))
-    });
+    let [class, other, one, two, both, dependency, kept, keyless] =
+        [1, 2, 3, 4, 5, 6, 7, 8].map(|n| {
+            let key = Digest([n; 32]);
+            (key, UnitRef::Keyed(key))
+        });
     let reach = |found: UnitRef, bringers: &[UnitRef]| HoldRow {
         class: HoldClass::HReach,
         site: 0,
@@ -620,6 +621,8 @@ fn wp819_a_function_joins_the_group_when_every_bringer_of_a_row_stays() {
         // A row that names no bringer holds nothing.
         (b"b.h".to_vec(), reach(both.1, &[])),
         (b"b.h".to_vec(), reach(dependency.1, &[UnitRef::Fixed])),
+        // A class without a key cannot move, so it stays like a dependency's.
+        (b"b.h".to_vec(), reach(keyless.1, &[UnitRef::Pinned])),
         (b"b.h".to_vec(), reach(kept.1, &[other.1])),
     ];
     let group = |rows: &[(Vec<u8>, HoldRow)], stays: &[Digest]| {
@@ -627,22 +630,28 @@ fn wp819_a_function_joins_the_group_when_every_bringer_of_a_row_stays() {
         table.reach_group(&|key| stays.contains(key))
     };
     let fixed = (dependency.0, BTreeSet::from([UnitRef::Fixed]));
+    let pinned = (keyless.0, BTreeSet::from([UnitRef::Pinned]));
     let by = |bringers: &[UnitRef]| bringers.iter().copied().collect::<BTreeSet<_>>();
     // `kept` stays and `other`, its bringer, does not follow it.
-    assert_eq!(group(&rows, &[kept.0]), BTreeMap::from([fixed.clone()]));
-    let of_class =
-        BTreeMap::from([(one.0, by(&[class.1])), (two.0, by(&[class.1])), fixed.clone()]);
+    assert_eq!(group(&rows, &[kept.0]), BTreeMap::from([fixed.clone(), pinned.clone()]));
+    let of_class = BTreeMap::from([
+        (one.0, by(&[class.1])),
+        (two.0, by(&[class.1])),
+        fixed.clone(),
+        pinned.clone(),
+    ]);
     assert_eq!(group(&rows, &[class.0, kept.0]), of_class);
     let of_both = BTreeMap::from([
         (one.0, by(&[class.1])),
         (two.0, by(&[class.1, other.1])),
         (both.0, by(&[class.1, other.1])),
         fixed,
+        pinned,
     ]);
     assert_eq!(group(&rows, &[class.0, other.0, kept.0]), of_both);
     // The first file by name is another one now.
     rows.reverse();
-    rows.iter_mut().take(4).for_each(|(file, _)| *file = b"0.h".to_vec());
+    rows.iter_mut().take(5).for_each(|(file, _)| *file = b"0.h".to_vec());
     assert_eq!(group(&rows, &[class.0, other.0, kept.0]), of_both);
     // A row whose bringer joins only in the first pass over the rows.
     let chain =
