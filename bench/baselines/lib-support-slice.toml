@@ -1,0 +1,19 @@
+# The reference of the LLVM library slice: what
+# `.github/scripts/corpus-slice.sh` compares its run with
+# (spec/landed/harness/WP-813.md).
+#
+# A pull request that changes the patch or the result line ON PURPOSE updates
+# this file in the same diff and says why in its text. The job prints the
+# values it measured, so they can be copied from its log. A job that differs
+# without such a change has found a regression: do not update the file for it.
+#
+# One table per architecture (`uname -m`) and state of the valgrind header when
+# LLVM was configured: `[<architecture>.valgrind-<absent|present>]`. The header
+# decides which half of an `#if` in llvm/lib/Support/Valgrind.cpp is live, and
+# the patch differs by it. A table nobody has measured is absent, and the job
+# then fails and prints what it measured.
+#
+#   result        the fields of the result line that must be equal; fields it
+#                 does not name (commits, times, memory) are not compared
+#   patch_bytes   the size of the kept run's final.patch
+#   patch_sha256  its sha256, all 64 digits
