@@ -63,6 +63,7 @@ fn gcc_returns_four(tag: &str, standard: &str, main: &Path, program: &Path) {
 }
 
 pub(super) const LADDERS: &[&str] = &["--site-ladders"];
+pub(super) const LADDERS_20: &[&str] = &["--site-ladders", "--judge-rounds", "20"];
 pub(super) const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];
 
 /// The judged engine publishes nothing: it rejects its first image, and after the

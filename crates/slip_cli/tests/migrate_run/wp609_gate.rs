@@ -340,8 +340,9 @@ const NOT_RECORDED: [(&str, &str, &str, Counted, Counted); 2] = [
         &[("unsupported TypeView/VariableArray", 2)],
     ),
     (
-        "undeclared-class",
-        "int h() { struct Nowhere *p = nullptr; return Dep().k() + (p != nullptr); }",
+        "befriended-class",
+        "int h() { struct L { friend struct Nowhere; }; struct Nowhere *p = nullptr;\n\
+         return Dep().k() + (p != nullptr); }",
         "h()",
         &[("indeterminate", 1)],
         &[("undeclared_local", 1)],
@@ -418,17 +419,63 @@ fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
     }
 }
 
+/// A class that only `struct Nowhere *` in a block declares is recorded
+/// (WP-652), so the function that names it has no gap. The function that changes
+/// has a `changed` row, and no mode publishes it. Without the change every mode
+/// publishes it, verified.
+///
+/// In the last program the image finds a `Nowhere` of the destination. Until
+/// WP-652 the function was indeterminate in the source only, and the ordinary
+/// mode published it, 50 for 7.
+#[test]
+fn a_class_that_a_block_declares_hides_no_change_beside_it() {
+    let programs = [
+        ("same", DEP.to_owned(), Some(7)),
+        ("changed", format!("{DEP_OF_ACME}{DEP}"), None),
+        ("one-image", format!("namespace acme {{ struct Nowhere; }}\n{DEP_OF_ACME}{DEP}"), None),
+    ];
+    let main = "#include \"dep/d.h\"\nnamespace legacy {\n\
+        int h() { struct Nowhere *p = nullptr; return Dep().k() + (p != nullptr); }\n}\n\
+        int main() { return legacy::h(); }\n";
+    for standard in STANDARDS {
+        for (name, dep, after) in &programs {
+            let root = test_root(&format!("wp609-block-class-by-hand-{name}-{standard}"));
+            let moved = main.replace("legacy", "acme");
+            for (main, value) in [(main, 7), (&moved, after.unwrap_or(50))] {
+                let exit = gnu_exit("g++-14", &root, &[&format!("-std={standard}")], dep, main);
+                assert!([None, Some(value)].contains(&exit), "{main}: {exit:?}");
+            }
+            for (mode, options) in [MODES[0], MODES[1], JUDGED] {
+                let tag = format!("block-class-{name}-{mode}");
+                let end = migrate(&tag, standard, options, dep, main);
+                let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
+                assert_eq!(end.exits, (7, *after), "{at}");
+                if after.is_some() {
+                    assert_eq!(get_u64(&end.gate, "unverified"), Some(0), "{at}");
+                } else if options.is_empty() {
+                    assert_eq!(end.rejected, [counts(&[("changed", 1)])], "{at}");
+                    assert_eq!(end.causes, [counts(&[])], "{at}");
+                } else {
+                    // The judge refutes what `Dep` names, and `h` stays.
+                    assert_eq!(end.pinned, counts(&[("judge", 1)]), "{at}");
+                }
+            }
+        }
+    }
+}
+
 /// Functions that change, where the gate has no recorded part to compare: the
 /// gap is in one image only (WP-667), or the changed name is inside the gap
 /// (WP-644).
 const HIDDEN: [(&str, &str, &str, Counted, Counted); 2] = [
     (
         "one-image",
-        "namespace acme { struct Nowhere; struct Dep { int k() const { return 50; } }; }\n\
+        "namespace acme { constexpr int N = 1; struct Dep { int k() const { return 50; } }; }\n\
+         static int N = 1;\n\
          struct Dep { int k() const { return 7; } };\n",
-        "int h() { struct Nowhere *p = 0; int z = p != 0; return z + Dep().k(); }",
-        &[("indeterminate", 1)],
-        &[("undeclared_local", 1)],
+        "int h() { int a[N]; a[0] = 0; return Dep().k() + a[0]; }",
+        &[("derived_indeterminate", 1), ("indeterminate", 1)],
+        &[("unsupported TypeView/VariableArray", 2)],
     ),
     (
         "inside",

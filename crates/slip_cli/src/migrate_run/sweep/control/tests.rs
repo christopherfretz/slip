@@ -445,6 +445,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
         unverifiable: BTreeMap::new(),
+        unread: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
         rows: compare::Rows::default(),
         verdict: publication::Verdict::default(),
@@ -525,6 +526,65 @@ fn wp636_only_a_search_without_a_step_left_makes_a_unit_stay() {
         let result = ended(m, stop, forward_stop);
         assert_eq!(next_plan(&mut p, &result), (again, asked), "{stop:?} {forward_stop}");
     }
+}
+
+/// WP-793. No reader was rejected, but one could not answer for a place. The
+/// unit that took its answer stays. If none is named, or the one that is does not
+/// move, then the movers of that reader's own file stay. With one judgment left
+/// all that it reads stays at once.
+#[test]
+fn wp793_a_reader_without_an_answer_makes_something_stay() {
+    let named = |key| RecheckFailure::Unit(key);
+    let own = Digest([7; 32]);
+    for (why, judges, movers, stays) in [
+        (named(UNIT), 0, [UNIT, own], UNIT),
+        (named(UNIT), 0, [own, own], own),
+        (RecheckFailure::Unavailable, 0, [UNIT, own], own),
+        (named(UNIT), 1, [UNIT, own], own),
+    ] {
+        let mut p = projection();
+        p.survey = blame::Survey::with_member(b"/src/m.cpp", own);
+        let m = Measured { unread: BTreeMap::from([(READER, why)]), ..measured(&p, &[], &[]) };
+        let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+        let round = with_basis("wp793-unread", |basis| {
+            let refold =
+                |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let tracks = [track(READER, &["/src/m.cpp"])];
+            let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+            let (table, driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &BTreeSet::from(movers), &table, &basis, &driver, judges)
+        });
+        assert!(round.is_some(), "{why:?}");
+        assert_eq!(p.pins, BTreeSet::from([stays]), "{why:?}");
+        let Value::Array(rows) = p.stayed().next().unwrap().1 else { panic!("{why:?}") };
+        let files = rows[0].get("files").and_then(Value::as_array).unwrap();
+        let words: Vec<_> = files.iter().map(|f| f.get("why").unwrap().as_str().unwrap()).collect();
+        let expected: &[&str] = if stays == own { &["definition_recheck"] } else { &[] };
+        assert_eq!(words, expected, "{why:?}");
+    }
+}
+
+/// WP-793. The front end can name a unit that stays already. That holds nothing
+/// more, so the movers of the reader's own file stay.
+#[test]
+fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
+    let own = Digest([7; 32]);
+    let mut p = projection();
+    p.pins.insert(UNIT);
+    p.survey = blame::Survey::with_member(b"/src/m.cpp", own);
+    let unread = BTreeMap::from([(READER, RecheckFailure::Unit(UNIT))]);
+    let m = Measured { unread, ..measured(&p, &[], &[]) };
+    let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+    let round = with_basis("wp793-pinned", |basis| {
+        let refold =
+            |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let tracks = [track(READER, &["/src/m.cpp"])];
+        let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+        let (table, driver) = (Physical::default(), Driver::default());
+        p.stay(&result, &BTreeSet::from([UNIT, own]), &table, &basis, &driver, 0)
+    });
+    assert!(round.is_some());
+    assert_eq!(p.pins, BTreeSet::from([UNIT, own]));
 }
 
 /// The next plan starts at the image that was rejected. A trial after it that

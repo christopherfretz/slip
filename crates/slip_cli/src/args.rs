@@ -237,6 +237,9 @@ pub struct RunArgs {
     /// workers keep the front end's symbols (WP-713). No option of a command
     /// line.
     pub symbols: Option<(String, String)>,
+    /// Whether the workers see the trial switch of WP-827: only those of a
+    /// `migrate run --judged-control` do. No option of its own.
+    pub trial_friend_lines: bool,
 }
 
 /// `slip verify` (§8.7).
@@ -933,6 +936,7 @@ impl Values {
             worker_jobs: self.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
             worker_stack: self.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
             symbols: None,
+            trial_friend_lines: false,
         })
     }
 
@@ -1777,7 +1781,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         rounds_dir,
         summary,
         relative_to,
-        run,
+        run: RunArgs { trial_friend_lines: judged_control, ..run },
     }))
 }
 

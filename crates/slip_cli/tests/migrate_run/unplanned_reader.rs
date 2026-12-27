@@ -2,9 +2,11 @@
 //! a kept dependent call finds, when nothing that moves is among it. Before,
 //! that reader was not asked, and one such call kept the whole patch back.
 //!
-//! In every program `two.cpp` has no movement: `using acme::Dep;` in the old
-//! root collides with the class it names, and `only` has to stay beside the
-//! destination's own `only`. Each program runs in the engine and with the site
+//! In every program `two.cpp` has no movement: the front end counts `using
+//! third::look;` in the old root as a collision with what the destination finds
+//! through a using-directive, although the image compiles. `only` has to stay
+//! beside the destination's own `only`. A using-declaration of a name of the
+//! destination itself is no collision any more (WP-793). Each program runs in the engine and with the site
 //! ladders, at C++17 and C++23, with `g++-13` as the command. The values are
 //! those of clang++ and g++ 13. `slip verify` accepts every published image.
 
@@ -14,11 +16,11 @@ use super::wp438_judge::run_configured;
 use super::wp631_friend::exit;
 use super::*;
 
-const MODES: [(&str, &[&str]); 2] = [
+pub(super) const MODES: [(&str, &[&str]); 2] = [
     ("engine", &["--closed-world", "--placement-assumptions", "--judged-control"]),
     ("ladders", &["--closed-world", "--placement-assumptions", "--site-ladders"]),
 ];
-const STANDARDS: [&str; 2] = ["c++17", "c++23"];
+pub(super) const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 
 /// `std::move`, without the rest of `<utility>`.
 const STD: &str = "#pragma once
@@ -34,18 +36,20 @@ template <class T> constexpr typename rr<T>::type &&move(T &&t) noexcept {
 const DEP: &str = "#pragma once
 namespace acme { struct Dep { int n; }; }
 namespace acme { inline int only(char) { return 2; } }
+namespace third { inline int look(int v) { return v; } }
+namespace acme { using namespace third; }
 ";
 
 /// Leaves the reader without a movement.
 const COLLISION: &str = "#pragma once
 #include \"dep/dep.h\"
 #include \"opt.h\"
-namespace legacy { using acme::Dep; }
+namespace legacy { using third::look; }
 namespace legacy { inline int only(char) { return 1; } }
 ";
 
 /// 4 in every image.
-const SUM: &str = "legacy::Dep{3}.n + legacy::only('a')";
+const SUM: &str = "legacy::look(3) + legacy::only('a')";
 
 const USE: &str = "legacy::S s{3}; legacy::Opt<legacy::S> o(static_cast<legacy::S &&>(s));";
 
@@ -131,10 +135,21 @@ fn migrate(
     mode: (&str, &[&str]),
     std: &str,
 ) -> (case_scratch::Scratch, Value, String) {
-    let root = test_root(&format!("unplanned-{}-{}-{}", program.name, mode.0, &std[3..]));
-    let main = &program.files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
-    let files: Vec<_> = program
-        .files
+    let tag = format!("unplanned-{}-{}-{}", program.name, mode.0, &std[3..]);
+    run_files(&tag, &program.files, "", mode, std)
+}
+
+/// Migrates `files` with g++ 13 as the command. Each `.cpp` file is a unit.
+pub(super) fn run_files(
+    tag: &str,
+    files: &[(&'static str, String)],
+    policy: &str,
+    mode: (&str, &[&str]),
+    std: &str,
+) -> (case_scratch::Scratch, Value, String) {
+    let root = test_root(tag);
+    let main = &files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
+    let files: Vec<_> = files
         .iter()
         .filter(|(path, _)| *path != "m.cpp")
         .map(|(path, text)| (*path, text.as_str()))
@@ -143,7 +158,7 @@ fn migrate(
     let gcc = oracle::find_subject(&["g++-14", "g++"]).expect("a g++ on the PATH");
     let declared = root.join("declared");
     let options = [mode.1, &["--declared", declared.to_str().unwrap()]].concat();
-    let summary = run_configured(&root, "20", main, "", &files, &options, |db| {
+    let summary = run_configured(&root, "20", main, policy, &files, &options, |db| {
         let raw = fs::read_to_string(db).unwrap();
         let clang = oracle::oracle().as_command_word().to_str().unwrap();
         let raw = raw.replace(clang, gcc.path().to_str().unwrap());
@@ -155,16 +170,20 @@ fn migrate(
 
 /// The exit of the program in `dir` with each compiler. They have to agree.
 fn value(root: &Path, dir: &str, std: &str) -> i32 {
+    value_of(root, dir, &["m.cpp", "two.cpp"], std)
+}
+
+pub(super) fn value_of(root: &Path, dir: &str, units: &[&str], std: &str) -> i32 {
     let gcc = oracle::find_subject(&["g++-13", "g++"]).expect("a g++ on the PATH");
     let exits: BTreeSet<_> = [oracle::oracle().link(), gcc.command()]
         .into_iter()
-        .map(|compiler| exit(root, dir, &["m.cpp", "two.cpp"], compiler, std))
+        .map(|compiler| exit(root, dir, units, compiler, std))
         .collect();
     assert_eq!(exits.len(), 1, "{dir} {std}: {exits:?}");
     *exits.first().unwrap()
 }
 
-fn apply(root: &Path) {
+pub(super) fn apply(root: &Path) {
     let mut patch = proc::tool("patch");
     patch.args(["-s", "-p0", "-d"]).arg(root.join("src"));
     assert!(patch.arg("-i").arg(root.join("final.patch")).status().unwrap().success());
@@ -195,7 +214,7 @@ fn unobserved(summary: &Value) -> Vec<String> {
 }
 
 /// The exit code of `slip verify` over the published image, and its report.
-fn verify(root: &Path, summary: &Value, harness: bool, tag: &str) -> (i32, Value) {
+pub(super) fn verify(root: &Path, summary: &Value, harness: bool, tag: &str) -> (i32, Value) {
     let plan = get_str(summary, "plan").unwrap();
     let mut parse = os(&["parse", "-j", "1", "--plan", plan]);
     parse.extend(["--store".into(), root.join("store").into()]);
@@ -220,7 +239,7 @@ fn verify(root: &Path, summary: &Value, harness: bool, tag: &str) -> (i32, Value
 }
 
 /// The report of `slip verify`, which accepts the image.
-fn verified(root: &Path, summary: &Value, harness: bool, tag: &str) -> Value {
+pub(super) fn verified(root: &Path, summary: &Value, harness: bool, tag: &str) -> Value {
     let (code, report) = verify(root, summary, harness, tag);
     let failed = get_field(&report, "spellings");
     assert_eq!((code, get_str(&report, "verdict")), (0, Some("verified")), "{tag}: {failed:?}");
@@ -494,7 +513,7 @@ namespace acme { template <class T> T hook(T &t) { T r = t; r.n += 40; return r;
     let mut program = planned_reader_uses_it("callee", class);
     program.files.iter_mut().find(|(path, _)| *path == "dep/dep.h").unwrap().1 += other;
     // `S` stays with the class.
-    program.writes = "namespace acme { using acme::Dep; }";
+    program.writes = "namespace acme { using third::look; }";
     for std in STANDARDS {
         assert_eq!(value(&by_hand(&program, std, class_moves), "hand", std), 47, "{std}");
     }
@@ -506,33 +525,83 @@ fn with_a_movement(mut program: Program, name: &'static str) -> Program {
     program.name = name;
     for (_, text) in &mut program.files {
         *text = text
-            .replace("namespace legacy { using acme::Dep; }\n", "")
-            .replace("legacy::Dep", "acme::Dep");
+            .replace("namespace legacy { using third::look; }\n", "")
+            .replace("legacy::look", "third::look");
     }
     program
 }
 
+/// The same program with a using-declaration of a class of the destination in
+/// place of the collision. It is no part of the movement (WP-793), so every reader
+/// has one as soon as `only` stays.
+fn with_a_destination_name(mut program: Program, name: &'static str) -> Program {
+    program.name = name;
+    for (_, text) in &mut program.files {
+        *text = text
+            .replace("using third::look;", "using acme::Dep;")
+            .replace("legacy::look(3)", "legacy::Dep{3}.n");
+    }
+    program
+}
+
+/// The image in which the reader without a movement finds `other` is wrong: its
+/// object has 43, and the program ends with 93 in place of 7. The compilers
+/// accept it. Nothing is published. The runs end as `stops`.
+fn never_finds_the_other(program: &Program, stops: [&str; 2]) {
+    for std in STANDARDS {
+        assert_eq!(value(&by_hand(program, std, |_, text| text.to_owned()), "hand", std), 7);
+        assert_eq!(value(&by_hand(program, std, class_moves), "hand", std), 93, "{std}");
+        for (mode, stop) in MODES.into_iter().zip(stops) {
+            let (_root, summary, patch) = migrate(program, mode, std);
+            let tag = format!("{} {} {std}", program.name, mode.0);
+            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}: {summary:?}");
+            assert!(patch.is_empty(), "{tag}\n{patch}");
+        }
+    }
+}
+
 /// The candidates are under the old root. Without a movement nothing says
 /// where they go, so this reader has no answer and the patch is kept back.
+/// Where the destination has a better `twist` that only this reader sees, the
+/// same edit gives 93 in place of 7.
 #[test]
 fn wp798_candidates_under_the_old_root_keep_the_patch_back() {
     let detail = "namespace legacy { namespace detail { template <class T> T twist(T &t) { return t; } } }\n";
     let program = planned_reader_uses_it("under", opt("", detail, "detail::twist(y)"));
     keeps_back(&program, "detail::twist");
+    let named = planned_reader_uses_it("under", opt("", detail, "detail::twist(y)"));
+    let named = with_a_destination_name(named, "under-named");
+    publishes_at(&named, "acme", &["c++17", "c++20", "c++23"]);
     publishes(&with_a_movement(program, "under-planned"), "acme");
+
+    let detail = detail.replace("T twist(T &t)", "T twist(T &&t)");
+    let other = "namespace acme { namespace detail {\n\
+                 template <class T> T twist(T &t) { T r = t; r.n += 40; return r; } } }\n";
+    let class = opt("", &detail, "detail::twist(y)");
+    let wrong = unplanned_reader_uses_it("under-wrong", ("dep/other.h", other), class, true);
+    never_finds_the_other(&wrong, ["base_verified", "verify_rejected"]);
 }
 
-/// A limit. The call finds `std::move` through a using-declaration of the old
-/// root. The function stays where it is, but the using-declaration moves, and
-/// it is part of the set. The cause is not here: the front end counts
-/// `using acme::Dep;` as a collision with `acme::Dep`, the class it names.
-/// With a movement the reader knows the set, and the patch is published.
+/// The call finds `std::move` through a using-declaration of the old root. The
+/// function stays where it is, but the using-declaration moves, and it is part
+/// of the set. Without a movement the reader has no answer. With one it knows
+/// the set, and the patch is published. Where the destination has a better
+/// `move` in the same place, the same edit gives 93 in place of 7.
 #[test]
-fn wp798_known_limit_a_using_declaration_in_the_old_root_keeps_the_patch_back() {
+fn wp798_a_set_found_through_a_using_declaration_needs_a_movement() {
     let ut = "namespace legacy { namespace ut { using std::move; } }\n";
     let program = planned_reader_uses_it("using", opt(INCLUDE, ut, "ut::move(y)"));
     keeps_back(&program, "ut::move");
+    let named = planned_reader_uses_it("using", opt(INCLUDE, ut, "ut::move(y)"));
+    let named = with_a_destination_name(named, "using-named");
+    publishes_at(&named, "acme", &["c++17", "c++20", "c++23"]);
     publishes(&with_a_movement(program, "using-planned"), "acme");
+
+    let other = "namespace acme { namespace ut {\n\
+                 template <class T> T move(T &t) { T r = t; r.n += 40; return r; } } }\n";
+    let class = opt(INCLUDE, ut, "ut::move(y)");
+    let wrong = unplanned_reader_uses_it("using-wrong", ("dep/other.h", other), class, true);
+    never_finds_the_other(&wrong, ["base_verified", "base_verified"]);
 }
 
 /// `Opt` and `S` stay, as the destination has its own. `X` moves, and only
@@ -777,7 +846,9 @@ fn wp798_a_kept_call_into_the_destination_does_not_keep_the_patch_back() {
                 "dep/dep.h",
                 "#pragma once\nnamespace acme {\n\
                  template <class To, class From> bool isa(const From &f) { return f.k == To::K; }\n\
-                 struct Opt { int d; };\nstruct Dep { int n; };\n}\n"
+                 struct Opt { int d; };\n}\n\
+                 namespace third { inline int look(int v) { return v; } }\n\
+                 namespace acme { using namespace third; }\n"
                     .to_owned(),
             ),
             (
@@ -803,8 +874,8 @@ fn wp798_a_kept_call_into_the_destination_does_not_keep_the_patch_back() {
         files: files(main),
     };
     let whole = "#include \"a.h\"\nint main() { return legacy::go(legacy::Token{6}); }\n";
-    let unplanned = "#include \"a.h\"\nnamespace legacy { using acme::Dep; struct Opt { int x; }; }\n\
-                     int main() { return legacy::go(legacy::Token{6}) + legacy::Dep{0}.n; }\n";
+    let unplanned = "#include \"a.h\"\nnamespace legacy { using third::look; struct Opt { int x; }; }\n\
+                     int main() { return legacy::go(legacy::Token{6}) + legacy::look(0); }\n";
     for program in [program("destination", whole), program("destination-unplanned", unplanned)] {
         for std in STANDARDS {
             for mode in MODES {

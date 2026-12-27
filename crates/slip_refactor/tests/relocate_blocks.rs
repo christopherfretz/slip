@@ -373,6 +373,38 @@ fn move_two_observers_one_claim() {
     assert_eq!(res.edit_set.as_ref().unwrap().edits[0].observers, 2);
 }
 
+/// The name of a specialization has a respelled qualifier in both programs. The edit moves the
+/// specialization where its template moves, and not where the name leads out of the root.
+#[test]
+fn an_edit_names_a_specialization_only_if_its_template_is_in_the_root() {
+    let template = "template <class T> struct H { int v = 1; };";
+    for (tag, before, name, moves) in [
+        ("inside", format!("namespace legacy::q {{ {template} }}"), "legacy::q::H<char>", true),
+        (
+            "outside",
+            format!("namespace app {{ {template} }} namespace legacy::q {{ using ::app::H; }}"),
+            "app::H<char>",
+            false,
+        ),
+    ] {
+        let line = "template <> struct legacy::q::H<char> { int v = 7; };\n";
+        let pre = format!("{before}\n{line}");
+        let post = pre.replace("legacy", "acme");
+        let files = [("a.cpp", pre.as_str())];
+        let image = [("a.cpp", post.as_str())];
+        let tag = format!("specialization-{tag}");
+        let res = run_inline_case(&tag, rule(), "", &files, &image, "verified", &[], None).unwrap();
+        assert!(res.passed, "{}", res.summary());
+        let set = res.edit_set.as_ref().unwrap();
+        let at = (before.len() + 1 + "template <> struct ".len()) as u64;
+        let edit = set.edits.iter().find(|edit| edit.lo == at).expect("the qualifier is written");
+        let subjects = set.subjects.iter().filter(|subject| edit.subjects.contains(&subject.id));
+        let names: Vec<_> = subjects.map(|subject| subject.display.as_str()).collect();
+        assert_eq!(names.contains(&name), moves, "{names:?}");
+        assert_eq!(names.iter().any(|name| name.contains("H<char>")), moves, "{names:?}");
+    }
+}
+
 #[test]
 fn move_mixed_block_header_renamed() {
     // SF5 until WP-252: M3's rename half renamed a mixed block's header to `acme` with the

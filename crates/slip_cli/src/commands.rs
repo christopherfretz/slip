@@ -24,6 +24,7 @@ use slip_exec::store::{Access, Store, StoreError};
 use slip_kiln::{HostToolchain, KilnCheck};
 use slip_model::text_escape::escape;
 use slip_model::{Digest, End, Observer, Phase, Plan, Reason, Status, formats, json};
+use slip_refactor::relocate::TRIAL_FRIEND_LINES_ENV;
 
 use crate::args::{self, Db, Invocation, ParseArgs, PlanArgs, PlanSource, RunArgs};
 use crate::status;
@@ -666,7 +667,8 @@ pub(crate) fn refuse_kiln_switch() -> Result<()> {
 /// The worker command (§8.2): this executable, `__worker` with the same
 /// `--worker-jobs` the pool is given and `--worker-stack`, without the
 /// coordinator's `KILN_*` variables. `verify` appends its own two options
-/// (§8.7).
+/// (§8.7). Every read of the trial switch of WP-827 is in a worker, so a run in
+/// which no judge decides withholds it here, and its facts are those without it.
 pub(crate) fn worker_command(a: &RunArgs) -> Result<WorkerCommand> {
     let program = WORKER_PROGRAM_OVERRIDE.with(|slot| slot.borrow().clone()).map_or_else(
         || {
@@ -677,7 +679,10 @@ pub(crate) fn worker_command(a: &RunArgs) -> Result<WorkerCommand> {
     )?;
     let mut env_remove: Vec<OsString> = std::env::vars_os()
         .map(|(name, _)| name)
-        .filter(|name| args::os_bytes(name).starts_with(b"KILN_"))
+        .filter(|name| {
+            args::os_bytes(name).starts_with(b"KILN_")
+                || (!a.trial_friend_lines && name == TRIAL_FRIEND_LINES_ENV)
+        })
         .collect();
     // Workers never acquire jobserver tokens (the coordinator owns the slot);
     // removing MAKEFLAGS prevents any worker or descendant from touching the FIFO.

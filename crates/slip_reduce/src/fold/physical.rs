@@ -7,7 +7,7 @@ use crate::ladder::Range;
 use slip_model::Digest;
 use slip_model::designator::Designator;
 use slip_model::edits::TokenRange;
-use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact};
+use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact, RouteKind, UnitRef};
 use std::collections::{BTreeMap, BTreeSet};
 
 type ByExtent<T> = BTreeMap<Vec<u8>, BTreeMap<(u64, u64), T>>;
@@ -261,10 +261,48 @@ impl Physical {
         )
     }
 
+    /// WP-819, for the trial `SLIP_TRIAL_REACH_HOLDS` alone. The functions that
+    /// move although every bringer of one of their reach rows stays, each with
+    /// the bringers of all such rows. What is added stays for the rows after
+    /// it, up to a fixed point. A bringer is never added, and a unit that is
+    /// tied to a function is the fold's to add: ask again after it did.
+    pub fn reach_group(
+        &self,
+        stays: &dyn Fn(&Digest) -> bool,
+    ) -> BTreeMap<Digest, BTreeSet<UnitRef>> {
+        let mut group = BTreeMap::<Digest, BTreeSet<UnitRef>>::new();
+        loop {
+            let mut next = group.clone();
+            let holds = |unit: &UnitRef| match unit {
+                UnitRef::Keyed(key) => stays(key) || group.contains_key(key),
+                UnitRef::Pinned | UnitRef::Fixed => true,
+            };
+            for route in self.reaches.iter().flat_map(|(_, row)| &row.routes) {
+                if let RouteKind::AdlNs { bringers } = &route.kind
+                    && let UnitRef::Keyed(function) = route.found
+                    && !stays(&function)
+                    && !bringers.is_empty()
+                    && bringers.iter().all(holds)
+                {
+                    next.entry(function).or_default().extend(bringers);
+                }
+            }
+            if next == group {
+                return group;
+            }
+            group = next;
+        }
+    }
+
     /// Record the same-side constraint of a primary and its dependent.
     pub fn tie(&mut self, primary: Digest, dependent: Digest) {
         self.links.entry(primary).or_default().insert(dependent);
         self.links.entry(dependent).or_default().insert(primary);
+    }
+
+    /// Whether a same-side constraint joins the two directly.
+    pub fn tied(&self, a: &Digest, b: &Digest) -> bool {
+        self.links.get(a).is_some_and(|to| to.contains(b))
     }
 
     /// One shortest path to every indirect key. The graph and its
@@ -528,6 +566,72 @@ fn wp501_friend_declarations_in_the_write_audit_do_not_propagate_pins() {
     assert_eq!(table.close([friend]), BTreeSet::from([friend]));
     assert_eq!(table.close([a]), BTreeSet::from([a]));
     assert_eq!(table.census(&[friend, a, b], &[]), (0, 0));
+}
+
+/// WP-819 (`docs/wp/WP-819.md`, the rule). A function follows its bringers if
+/// all of one row stay, whichever file the row is of. No bringer follows a
+/// function, and a function that already stays is not in the group.
+#[test]
+fn wp819_a_function_joins_the_group_when_every_bringer_of_a_row_stays() {
+    use slip_model::migrate::HoldRoute;
+    let [class, other, one, two, both, dependency, kept, keyless] =
+        [1, 2, 3, 4, 5, 6, 7, 8].map(|n| {
+            let key = Digest([n; 32]);
+            (key, UnitRef::Keyed(key))
+        });
+    let reach = |found: UnitRef, bringers: &[UnitRef]| HoldRow {
+        class: HoldClass::HReach,
+        site: 0,
+        holder: None,
+        routes: vec![HoldRoute { found, kind: RouteKind::AdlNs { bringers: bringers.to_vec() } }],
+    };
+    let mut rows = vec![
+        (b"b.h".to_vec(), reach(one.1, &[class.1])),
+        (b"b.h".to_vec(), reach(two.1, &[class.1])),
+        (b"b.h".to_vec(), reach(two.1, &[other.1])),
+        (b"b.h".to_vec(), reach(both.1, &[class.1, other.1])),
+        // A row that names no bringer holds nothing.
+        (b"b.h".to_vec(), reach(both.1, &[])),
+        (b"b.h".to_vec(), reach(dependency.1, &[UnitRef::Fixed])),
+        // A class without a key cannot move, so it stays like a dependency's.
+        (b"b.h".to_vec(), reach(keyless.1, &[UnitRef::Pinned])),
+        (b"b.h".to_vec(), reach(kept.1, &[other.1])),
+    ];
+    let group = |rows: &[(Vec<u8>, HoldRow)], stays: &[Digest]| {
+        let table = Physical { reaches: rows.to_vec(), ..Physical::default() };
+        table.reach_group(&|key| stays.contains(key))
+    };
+    let fixed = (dependency.0, BTreeSet::from([UnitRef::Fixed]));
+    let pinned = (keyless.0, BTreeSet::from([UnitRef::Pinned]));
+    let by = |bringers: &[UnitRef]| bringers.iter().copied().collect::<BTreeSet<_>>();
+    // `kept` stays and `other`, its bringer, does not follow it.
+    assert_eq!(group(&rows, &[kept.0]), BTreeMap::from([fixed.clone(), pinned.clone()]));
+    let of_class = BTreeMap::from([
+        (one.0, by(&[class.1])),
+        (two.0, by(&[class.1])),
+        fixed.clone(),
+        pinned.clone(),
+    ]);
+    assert_eq!(group(&rows, &[class.0, kept.0]), of_class);
+    let of_both = BTreeMap::from([
+        (one.0, by(&[class.1])),
+        (two.0, by(&[class.1, other.1])),
+        (both.0, by(&[class.1, other.1])),
+        fixed,
+        pinned,
+    ]);
+    assert_eq!(group(&rows, &[class.0, other.0, kept.0]), of_both);
+    // The first file by name is another one now.
+    rows.reverse();
+    rows.iter_mut().take(5).for_each(|(file, _)| *file = b"0.h".to_vec());
+    assert_eq!(group(&rows, &[class.0, other.0, kept.0]), of_both);
+    // A row whose bringer joins only in the first pass over the rows.
+    let chain =
+        [(b"b.h".to_vec(), reach(two.1, &[one.1])), (b"b.h".to_vec(), reach(one.1, &[class.1]))];
+    assert_eq!(
+        group(&chain, &[class.0]),
+        BTreeMap::from([(one.0, by(&[class.1])), (two.0, by(&[one.1]))])
+    );
 }
 
 #[test]

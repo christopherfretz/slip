@@ -55,6 +55,15 @@ fn accepted(v: &Shard) {
     assert!(v.by_outcome.is_none() && v.blame.is_none());
 }
 
+// Nothing changed, and `keys` attempts have no account: accepted by outcome.
+fn accepted_by_outcome(v: &Shard, keys: u64) {
+    let verdict = v.verdict.as_ref().unwrap();
+    assert_eq!(verdict.total, keys, "{verdict:?}");
+    assert!(verdict.findings.iter().all(|f| f.kind == DerivedIndeterminate), "{verdict:?}");
+    assert_eq!(v.by_outcome.as_ref().map(|o| o.keys), Some(keys), "{verdict:?}");
+    assert!(v.causes.as_ref().unwrap().not_waived.is_empty());
+}
+
 // Check each record and its own blame. The reason of another finding
 // in the same shard must never satisfy the check.
 fn row<'a>(
@@ -289,8 +298,11 @@ using Detail::operator|;
 }}
 "
     );
+    // `enable_if<…>::type` is a name behind a qualifier that failed. Neither the
+    // match of `enabled` nor the deduction that asks for it has an account
+    // before Kiln WP-5247.
     let v = migrate(name, &stays, source);
-    accepted(&v);
+    accepted_by_outcome(&v, 2);
     // Enabling the operator selects it pre and the built-in post.
     let twin = source.replace("enum Flags {", "enum Flags { LARGEST = 4,");
     let w = migrate(&format!("{name}w"), &stays, &twin);

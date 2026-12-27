@@ -1249,9 +1249,11 @@ impl Check<'_, '_> {
     /// origin is namespace `ns`, has key `want`: at an R1 site (the
     /// qualifier of an unresolved name, of a concept-id, the scope of a
     /// using-declaration) the single key R1 writes there, never with
-    /// `Ref::views`; at a using-directive's or alias's target a whole
-    /// reading's key; at the qualifier of any other resolved name any view
-    /// key of `ns` (nothing is written there; the next piece decides).
+    /// `Ref::views`; at a using-directive's target a whole reading's key; at
+    /// an alias's target its key in the owned view, whole or not (the one
+    /// `ns_refs::aliases` reads the alias back with); at the qualifier of any other
+    /// resolved name any view key of `ns` (nothing is written there; the
+    /// next piece decides).
     /// `Err` with the key found (`None`: none, or not one) when not.
     fn namespace(
         &mut self,
@@ -1267,7 +1269,11 @@ impl Check<'_, '_> {
             None => Err(None),
         };
         match p.role {
-            Role::UsingDirective | Role::NamespaceAlias => {
+            Role::NamespaceAlias => {
+                let k = self.keys.ns_alias_key(ns);
+                single(self, k)
+            }
+            Role::UsingDirective => {
                 let Some(d) = self.referring_decl(p, ns)? else { return Err(None) };
                 let k = self.keys.ns_whole_key(d);
                 single(self, k)

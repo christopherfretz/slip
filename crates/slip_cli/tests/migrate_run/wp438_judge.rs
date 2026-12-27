@@ -96,10 +96,26 @@ pub(super) fn run_to_end(
     source: &str,
     policy: &str,
     additional: &[(&str, &str)],
-    options: (&[&str], &str),
+    parse: (&[&str], &str),
     configure: impl FnOnce(&Path),
 ) -> (i32, String, Value) {
-    let (code, said) = run_text(root, limit, source, policy, additional, options, configure);
+    run_switched(root, limit, source, policy, additional, parse, configure, None)
+}
+
+/// The same with the trial switch of WP-827 set to `friend_lines`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_switched(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    parse: (&[&str], &str),
+    configure: impl FnOnce(&Path),
+    friend_lines: Option<&str>,
+) -> (i32, String, Value) {
+    let (code, said) =
+        text_switched(root, limit, source, policy, additional, parse, configure, friend_lines);
     let summary = fs::read(root.join("summary.json"));
     let summary = summary.unwrap_or_else(|_| panic!("no summary: {said}"));
     (code, said, json::parse(&summary).unwrap())
@@ -112,8 +128,23 @@ pub(super) fn run_text(
     source: &str,
     policy: &str,
     additional: &[(&str, &str)],
+    parse: (&[&str], &str),
+    configure: impl FnOnce(&Path),
+) -> (i32, String) {
+    text_switched(root, limit, source, policy, additional, parse, configure, None)
+}
+
+/// The same with the trial switch of WP-827 set to `friend_lines`.
+#[allow(clippy::too_many_arguments)]
+fn text_switched(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
     (options, standard): (&[&str], &str),
     configure: impl FnOnce(&Path),
+    friend_lines: Option<&str>,
 ) -> (i32, String) {
     let src = root.join("src");
     let dep = src.join("dep");
@@ -160,7 +191,7 @@ pub(super) fn run_text(
     ] {
         args.extend([flag.into(), path.into()]);
     }
-    let (code, out, err) = run_slip_env(&args, Some("1"));
+    let (code, out, err) = run_slip_switched(&args, Some("1"), friend_lines);
     fs::write(root.join("stdout"), &out).unwrap();
     fs::write(root.join("exit"), code.to_string()).unwrap();
     (code, format!("{out}\n{err}"))

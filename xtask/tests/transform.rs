@@ -609,6 +609,7 @@ fn s6_2_parse_defaults() {
     for (state, exit) in [
         ("verified", 0),
         ("verified_with_residue", 1),
+        ("verified_by_outcome", 0),
         ("not_verified", 1),
         ("refused", 1),
         ("usage", 2),
@@ -620,7 +621,11 @@ fn s6_2_parse_defaults() {
             "test.txt",
             &format!(
                 "spec: edits §1\nrun: rename --from f --to g\nstate: {state}\n{}",
-                if state == "verified" { "post: none\n" } else { "" }
+                if matches!(state, "verified" | "verified_by_outcome") {
+                    "post: none\n"
+                } else {
+                    ""
+                }
             ),
         );
         c.write("pre/a.cpp", "");
@@ -1250,6 +1255,19 @@ fn s6_3_output_structure() {
     let (e, r, s) = (hex(1), hex(2), "state verified");
     let ok = format!("edits {e}\nstate accepted\nresult {r}\n{s}\n");
     assert_eq!(check_output(&ok, true), Ok(()));
+    // Every state of `spec/edits.md` §8.5, as a result's record names it.
+    for state in [
+        State::Verified,
+        State::VerifiedWithResidue,
+        State::VerifiedByOutcome,
+        State::NotVerified,
+        State::Incomplete,
+        State::Refused,
+    ] {
+        let name = state.name();
+        assert_eq!(check_output(&format!("result {r}\nstate {name}\n"), true), Ok(()), "{name}");
+        assert!(Expected::ALL.iter().any(|(n, e)| *n == name && e.is_state()), "{name}");
+    }
     assert_eq!(check_output("plan x\n", true), Ok(()), "no result: the state check says so");
     for (out, want) in [
         (
@@ -3989,6 +4007,32 @@ fn s6_4_mutation_single_edit() {
         fail_message(&c.run())
             .starts_with("mutation `drop edit 0`: not_verified, expected refused")
     );
+}
+
+// WP-802: a run accepted by outcome is a pass like a verified one: it is
+// written, and every oracle runs. A state that `spec/edits.md` §8.5 does not
+// have is a failure, and an error in `test.txt`.
+#[test]
+fn s6_3_a_run_by_outcome_passes_and_an_unknown_state_fails() {
+    let c = Case::new("by-outcome");
+    let r = c.tree_records(State::VerifiedByOutcome, |_| {});
+    let mut script = good_script(&r);
+    for (i, ((_, m), a)) in mutations(&r.set).iter().zip(&good_answers()).enumerate() {
+        script.push_str(&check_section(&c, i + 1, m, r.declared.as_ref().unwrap(), a));
+    }
+    let test = "spec: harness §6.3\nrun: rename --from a::f --to g\nstate: verified_by_outcome\n";
+    c.write("test.txt", test);
+    c.write("pre/a.cpp", PRE);
+    c.write("pre/fake.txt", &script);
+    c.write("post/a.cpp", POST);
+    c.write("expect.txt", &golden(&main_out(&r)));
+    assert_eq!(c.run(), Outcome::Pass);
+    assert_eq!(c.log("store").len(), 7);
+    c.write("pre/fake.txt", &script.replace("state verified_by_outcome", "state by_outcome"));
+    let Outcome::Fail(why) = c.run() else { panic!("an unknown state passed") };
+    assert!(why.contains("`by_outcome` is not a state of"), "{why}");
+    c.write("test.txt", &test.replace("verified_by_outcome", "by_outcome"));
+    assert!(parse_test(&c.dir()).unwrap_err().contains("`by_outcome` is not a state"));
 }
 
 // F4 of the review (P10, P11, R29): the mutation oracle runs only for a

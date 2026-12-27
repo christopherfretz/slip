@@ -56,12 +56,13 @@ pub(crate) enum Property {
     InheritedConstructor,
     DefaultImmediates,
     Definition,
+    EvalLoops,
 }
 
 impl Property {
     /// Every property, in the order of their numbers: the order
     /// [`resolved_units`] tries them in (not behaviour: groups sort).
-    pub(crate) const ALL: [Property; 7] = [
+    pub(crate) const ALL: [Property; 8] = [
         Property::ExceptionSpec,
         Property::Value,
         Property::KeyFunction,
@@ -69,6 +70,7 @@ impl Property {
         Property::InheritedConstructor,
         Property::DefaultImmediates,
         Property::Definition,
+        Property::EvalLoops,
     ];
 
     /// Its number in §11.1, the `uv` of the name `property`.
@@ -81,6 +83,7 @@ impl Property {
             Property::InheritedConstructor => property::INHERITED_CONSTRUCTOR,
             Property::DefaultImmediates => property::DEFAULT_IMMEDIATES,
             Property::Definition => property::DEFINITION,
+            Property::EvalLoops => property::EVAL_LOOPS,
         }
     }
 
@@ -94,6 +97,7 @@ impl Property {
             Property::InheritedConstructor => "inherited_constructor",
             Property::DefaultImmediates => "default_immediates",
             Property::Definition => "definition",
+            Property::EvalLoops => "eval_loops",
         }
     }
 }
@@ -126,6 +130,7 @@ pub(crate) fn resolved_units(w: &mut Walk<'_>, e: DeclId, owner: &Written, out: 
             Property::InheritedConstructor => inherited_constructor(w, e, owner, out),
             Property::DefaultImmediates => default_immediates(w, e, owner, out),
             Property::Definition => definition(w, e, owner, out),
+            Property::EvalLoops => eval_loops(w, e, owner, out),
         }
     }
     default_arguments(w, e, owner, out);
@@ -887,6 +892,22 @@ fn inherited_constructor(w: &mut Walk<'_>, e: DeclId, owner: &Written, out: &mut
                 }
             }
         }
+    });
+    out.push(u);
+}
+
+/// Property 9, `eval_loops` (§11.1): what the loops over a range argument
+/// of the metafunction specialization `e` selected (`Ast::eval_loops`),
+/// `child*`. Kiln has them only when this unit evaluated a call of it.
+fn eval_loops(w: &mut Walk<'_>, e: DeclId, owner: &Written, out: &mut Vec<Written>) {
+    let ast = w.ast;
+    let Some(loops) = w.redecls(ast.first(e)).into_iter().find_map(|d| ast.eval_loops(d)) else {
+        return;
+    };
+    let loops: Vec<ExprId> =
+        loops.into_iter().flat_map(|l| [l.begin, l.end, l.cond, l.inc, l.elem]).collect();
+    let u = write_resolved(w, e, owner, Property::EvalLoops, None, |w, s| {
+        crate::expr::children(w, s, &loops);
     });
     out.push(u);
 }
@@ -1767,13 +1788,12 @@ mod tests {
 
     // digest-kinds §11.1 property 7: the values of a written default are
     // found by a second walk into a dropped stream; its cause is kept, as
-    // a list an indeterminate walk found may be short (a local class
-    // that `struct Q *` declares with no declaration statement is
-    // `UndeclaredLocal`, digest §4.3).
+    // a list an indeterminate walk found may be short (a variable
+    // array type is `Unsupported`).
     #[test]
     fn immediates_keep_the_walks_cause() {
         let src = "consteval int id(int x) { return x; }\n\
-                   void f(int a = id(3) + [] { struct Q *p = nullptr; return p ? 1 : 0; }());\n\
+                   void f(int a = id(3) + [] { int n = 2; int (*p)[n] = nullptr; return p ? 1 : 0; }());\n\
                    void h() { f(); }\n";
         crate::decl_func::tests::with_walk(src, |w| {
             let ast = w.ast;
@@ -1782,7 +1802,7 @@ mod tests {
             let (_, x) = crate::decl_func::written_default(w, p.expect("a"));
             let (values, cause) = super::immediates(w, x.expect("the default"));
             assert_eq!(values.len(), 1);
-            assert_eq!(cause, Some(crate::Cause::UndeclaredLocal));
+            assert_eq!(cause, Some(crate::Cause::Unsupported("TypeView/VariableArray")));
         });
     }
 

@@ -3,10 +3,11 @@
 //! whose whole readings differ. `legacy` is still opened by a read-only
 //! dependency, so the owned `acme` (keyed `legacy`) is one of two namespaces
 //! of that key: a directive naming `acme` alone is a part reading, one beside
-//! a directive naming `legacy` in the same scope and file is whole (A3), and
-//! an alias is never whole at namespace scope. Each expansion's piece is
-//! judged by its own directive or alias, and the obligation holds only when
-//! every expansion's does. A lookup that fails closed when two declarations
+//! a directive naming `legacy` in the same scope and file is whole (A3). An
+//! alias of `acme` holds at every scope: what is written through it is
+//! compared where it is written. Each expansion's piece is judged by its own
+//! directive or alias, and the obligation holds only when every expansion's
+//! does. A lookup that fails closed when two declarations
 //! match does not refuse one declaration Kiln instantiates in a function
 //! template's body (pattern and instantiation share one location).
 
@@ -132,21 +133,36 @@ const AMARK: &str = "#define A(n) namespace n = ";
 const AF: &str = "void g() { A(p) }\n";
 const AN: &str = "A(q)\n";
 
+/// A namespace with an `acme` of its own, which the expansion names.
+const AZ: &str = "namespace z { namespace acme { int f(int); } A(r) }\n";
+
+/// An alias at namespace scope failed here, because its reading never was whole.
 #[test]
 fn wp369_r2_alias_each_alone() {
     let f = ans(&format!("{AHEAD}{AF}"), AMARK);
     let n = ans(&format!("{AHEAD}{AN}"), AMARK);
-    assert_eq!(f, Spelling::Holds, "in a function: whole reading");
-    assert!(matches!(n, Spelling::Fails { .. }), "at namespace scope: never whole: {n:?}");
+    let z = ans(&format!("{AHEAD}{AZ}"), AMARK);
+    assert_eq!(f, Spelling::Holds, "in a function");
+    assert_eq!(n, Spelling::Holds, "at namespace scope");
+    assert!(matches!(z, Spelling::Fails { .. }), "the `acme` of `z`: {z:?}");
 }
 
 #[test]
 fn wp369_r2_alias_both() {
-    let fnn = ans(&format!("{AHEAD}{AF}{AN}"), AMARK);
-    let nf = ans(&format!("{AHEAD}{AN}{AF}"), AMARK);
-    // The namespace-scope expansion fails alone, so both orders fail.
-    assert!(matches!(fnn, Spelling::Fails { .. }), "function then ns: {fnn:?}");
-    assert!(matches!(nf, Spelling::Fails { .. }), "ns then function: {nf:?}");
+    for order in [[AF, AN], [AN, AF]] {
+        assert_eq!(ans(&format!("{AHEAD}{}", order.concat()), AMARK), Spelling::Holds, "{order:?}");
+    }
+}
+
+/// One expansion that names another namespace fails the obligation, in both orders.
+#[test]
+fn wp369_r2_alias_that_disagrees_fails() {
+    for holds in [AF, AN] {
+        for order in [[holds, AZ], [AZ, holds]] {
+            let got = ans(&format!("{AHEAD}{}", order.concat()), AMARK);
+            assert!(matches!(got, Spelling::Fails { .. }), "{order:?}: {got:?}");
+        }
+    }
 }
 
 // A lookup that fails when two declarations match (`one_of`) must not

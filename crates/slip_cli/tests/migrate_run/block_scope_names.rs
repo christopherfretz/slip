@@ -398,6 +398,39 @@ fn block_scope_names_of_a_split_namespace_are_published() {
     }
 }
 
+/// `g` stays and the namespace that its directive names moves whole. The directive follows, and
+/// the name found through it stays as written, also through an alias whose own text already
+/// leads there. Only a directive through an alias that turned has its names written in full.
+#[test]
+fn a_directive_in_a_function_that_stays_follows_a_whole_namespace() {
+    let moved = "namespace llvm { namespace sys { int f() { return 7; } } }\n";
+    for (tag, alias, directive, after) in [
+        ("whole", "", "sys", "using namespace ::mason::sys; return f();"),
+        (
+            "whole-alias-as-written",
+            "namespace llvm { namespace app { namespace I = sys; } }\n",
+            "app; using namespace I",
+            "using namespace ::mason::app; using namespace I; return f();",
+        ),
+        (
+            "whole-alias",
+            "namespace L = llvm::sys;\n",
+            "L",
+            "using namespace L; return ::mason::sys::f();",
+        ),
+    ] {
+        let source = format!(
+            "{moved}{alias}namespace llvm {{ int g() {{ using namespace {directive}; return f(); }} }}\n\
+             int main() {{ return llvm::g(); }}\n"
+        );
+        let policy = Some("stay llvm::g\n");
+        let ran = run(tag, ["llvm", "mason"], &[("m.cpp", &*source)], policy, true);
+        assert_eq!(ran.movers().1, 1, "{tag}");
+        assert!(ran.image("m.cpp").contains(after), "{tag}: {}", ran.image("m.cpp"));
+        assert_eq!(ran.verified(), 0, "{tag}");
+    }
+}
+
 /// The enclosing root moves and a directive written from inside it names the
 /// movers' half, in a function and in a pattern.
 #[test]
@@ -1005,10 +1038,8 @@ fn lost_move_of_a_directive_into_a_dependency_s_namespace() {
     }
 }
 
-/// An alias is lost beside the dependency too. It is lost without one as
-/// well, for another reason: a run does not retarget an alias of the
-/// namespace that moves
-/// (`wp394_known_fail_closed_shapes_alias_to_moved_and_directive_beside_destination`).
+/// An alias in the block is lost beside the dependency too. Without one it moves
+/// (`wp630_a_block_scope_alias_of_a_whole_moving_namespace_moves_with_it`).
 #[test]
 fn lost_move_of_an_alias_of_a_dependency_s_namespace() {
     for (tag, rest) in [

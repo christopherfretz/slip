@@ -12,6 +12,7 @@ use slip_kiln::kiln::ast::written_refs::{
     REF_INEXACT, RefLookup, RefRole, WrittenRef, range_fault,
 };
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
+use slip_kiln::whole_sets::WholeSets as _;
 use slip_model::Digest;
 use slip_model::migrate::OwnedRefsFact;
 
@@ -59,7 +60,9 @@ pub(super) fn collect(
         let incomplete = incomplete_range(sm, row);
         units.clear();
         let incomplete = reader.record_named(row, &mut units) || incomplete;
-        if let Some(set) = refs.found_at_definition(id) {
+        let found = refs.whole_definition_set(id);
+        let incomplete = incomplete || matches!(found, Some(Err(_)));
+        if let Some(Ok(set)) = found {
             for candidate in set.decls {
                 units.extend(reader.named_unit(candidate.decl));
                 if candidate.found != candidate.decl {

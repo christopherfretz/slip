@@ -47,7 +47,7 @@ use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
-    WrittenRefId,
+    WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, resolve_ns_path};
 use slip_kiln::kiln::definition_lookup::{
@@ -65,6 +65,7 @@ use slip_kiln::kiln::source::symbol::Symbol;
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{Tier, body_range, file_range_of_span_in, token_range_or_why};
 use slip_kiln::sites::{Located, Sites};
+use slip_kiln::whole_sets::WholeSets as _;
 use slip_model::Digest;
 use slip_model::edits::{Piece, Reason, tiers};
 
@@ -739,16 +740,16 @@ pub(super) fn refused_spellings(
     let definition = expected.requirement == Requirement::DefinitionCandidates;
     let anchor = anchor_piece(ask, keys, definition).ok()?;
     let mut spellings = Vec::new();
-    let mut add = |rung, lead, path| {
+    let mut add = |rung, lead, path, anchor| {
         let reason = if definition { PostReason::DefinitionCandidates } else { why };
         let candidate = JudgeSpelling {
-            spelling: Spelled::Replace(spelled(lead, path, anchor.clone(), 3)),
+            spelling: Spelled::Replace(spelled(lead, path, anchor, 3)),
             check: SpellingCheck::Post { expected, reason },
         };
         spellings.push((rung, checked(ask, candidate)));
     };
     if let Ok((lead, path)) = reroot(ask, global) {
-        add(JudgeRung::Reroot, lead, path);
+        add(JudgeRung::Reroot, lead, path, anchor.clone());
     }
     if let Some((side, view)) = target
         && let Ok(image) = image_path(ask, side, view)
@@ -756,12 +757,16 @@ pub(super) fn refused_spellings(
         // The rooted form of a tag's head is its full form ([`unrooted_head`]).
         let rooted = (!defines_tag(ask.unit.ast(), ask.terminal)).then_some(Form::FullRooted);
         for form in std::iter::once(Form::FullUnrooted).chain(rooted) {
-            if let Ok((lead, path)) = image_spelling(ask, form, false, &image.components) {
-                add(form.rung(), lead, path);
+            if let Ok((lead, mut path)) = image_spelling(ask, form, false, &image.components) {
+                let mut anchor = anchor.clone();
+                if names_nominee(ask) && take_nominee(&mut path, &mut anchor).is_err() {
+                    continue;
+                }
+                add(form.rung(), lead, path, anchor);
             }
         }
     } else if let Ok((lead, path)) = reroot(ask, true) {
-        add(JudgeRung::Rooted, lead, path);
+        add(JudgeRung::Rooted, lead, path, anchor);
     }
     super::judge::Offer::from_edit(spellings, expected)
 }
@@ -950,7 +955,9 @@ const fn requal_refusal(reason: RequalReason) -> Option<R> {
     use RequalReason as Q;
     match reason {
         Q::QualifierUnstable => None,
-        Q::DependentMemberQualifier => Some(R::DependentMemberQualifier),
+        // Both are the lookup in the object's class at instantiation: it can find
+        // something else, or it did in this unit or is not known to have not.
+        Q::DependentMemberQualifier | Q::ObjectClassLookup => Some(R::DependentMemberQualifier),
         Q::DependentName => Some(R::RequalDependentName),
         Q::InjectedClassName => Some(R::RequalInjectedClassName),
         Q::NoEvidence => Some(R::RequalNoEvidence),
@@ -1071,7 +1078,7 @@ fn pieces_of(
     }
     let definition =
         expected.filter(|binding| binding.requirement == Requirement::DefinitionCandidates);
-    let anchor = anchor_piece(ask, keys, definition.is_some())?;
+    let mut anchor = anchor_piece(ask, keys, definition.is_some())?;
     only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
     if ask.anchor == ask.terminal
         && checked_using(ast, ast.written_refs.get(ask.anchor), ask.tier == Tier::MacroBody)
@@ -1128,8 +1135,11 @@ fn pieces_of(
                 }
                 (Ok(()), _) => None,
             };
-            let (lead, path) =
+            let (lead, mut path) =
                 image_spelling(ask, form, !unqualified && !global, &image.components)?;
+            if names_nominee(ask) {
+                take_nominee(&mut path, &mut anchor)?;
+            }
             (lead, path, post)
         }
     };
@@ -1199,6 +1209,27 @@ fn new_root_spelling(
     })
 }
 
+/// Whether the ask's view is the namespace its anchor names, not the one that holds
+/// it: the target of a namespace alias, whose nominee can be the root itself. The anchor is
+/// the terminal, which alone has that role; the comparison is for safety.
+fn names_nominee(ask: &Ask<'_>) -> bool {
+    ask.anchor == ask.terminal
+        && ask.unit.ast().written_refs.get(ask.anchor).role == RefRole::NamespaceAlias
+}
+
+/// Splits the image `path` of a namespace that a target names ([`names_nominee`]): the last
+/// component is the anchor's name, which a renamed root changes.
+fn take_nominee(path: &mut Vec<Vec<u8>>, anchor: &mut AnchorPiece) -> Result<(), R> {
+    let name = path.pop().ok_or(R::RerootEmptySpelling)?;
+    let (Piece::Identifier { text, .. } | Piece::Spelled { text, .. }) = &anchor.piece else {
+        return Err(R::AnchorUnnamed);
+    };
+    if *text != name {
+        anchor.piece = Piece::Identifier { text: name, key: None };
+    }
+    Ok(())
+}
+
 fn image_spelling(
     ask: &Ask<'_>,
     form: Form,
@@ -1217,7 +1248,9 @@ fn image_spelling(
     let ast = ask.unit.ast();
     let written: Vec<_> =
         ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
-    if components[dropped..].iter().any(|c| c.inline && !written.contains(&c.ns)) {
+    // The anchor writes the last component of a nominee's own path.
+    let prefix = components.len() - usize::from(names_nominee(ask));
+    if components[dropped..prefix].iter().any(|c| c.inline && !written.contains(&c.ns)) {
         return Err(Reason::InlineView.into());
     }
     Ok((lead, names.into_iter().skip(dropped).collect()))
@@ -1623,9 +1656,10 @@ pub(super) fn qualified_operator_anchor(ast: &Ast, id: WrittenRefId, row: &Writt
         return false;
     }
     let require_selected = row.entity.is_some();
-    let named = row.found.or(row.entity).or_else(|| {
-        refs.found_at_definition(id).and_then(|set| set.decls.first().map(|c| c.found))
-    });
+    let named = row
+        .found
+        .or(row.entity)
+        .or_else(|| refs.whole_definition_set(id)?.ok()?.decls.first().map(|c| c.found));
     let is_operator = named.is_some_and(|decl| {
         let name = ast.decls.get(decl).name();
         name.as_operator().is_some() || name.as_literal_operator().is_some()
@@ -1711,6 +1745,12 @@ fn check_using_body(
     Ok(())
 }
 
+/// The first declaration the lookup at the template definition found for `anchor`;
+/// none when Kiln marks what it found as not whole.
+fn definition_candidate(refs: &WrittenRefs, anchor: WrittenRefId) -> Option<DeclId> {
+    refs.whole_definition_set(anchor)?.ok()?.decls.first().map(|c| c.found)
+}
+
 /// An identifier, a recorded namespace operator or literal-operator
 /// redeclaration or expression, or a namespace operator using-declarator.
 /// Resolved operator anchors retain their key; definition-set operator
@@ -1722,7 +1762,7 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
     let named = if definition {
         // The closed-set obligation proves the binding. Use a recorded candidate
         // only for the terminal identifier's spelling, checked at the token.
-        refs.found_at_definition(ask.anchor).and_then(|set| set.decls.first().map(|c| c.found))
+        definition_candidate(refs, ask.anchor)
     } else {
         r.found.or(r.entity)
     };
@@ -2864,6 +2904,7 @@ int v = sizeof(legacy::B);
         for (reason, held) in [
             (Q::QualifierUnstable, None),
             (Q::DependentMemberQualifier, Some(R::DependentMemberQualifier)),
+            (Q::ObjectClassLookup, Some(R::DependentMemberQualifier)),
             (Q::DependentName, Some(R::RequalDependentName)),
             (Q::InjectedClassName, Some(R::RequalInjectedClassName)),
             (Q::NoEvidence, Some(R::RequalNoEvidence)),
@@ -2886,6 +2927,7 @@ int v = sizeof(legacy::B);
         use RequalReason as Q;
         let held = [
             Q::DependentMemberQualifier,
+            Q::ObjectClassLookup,
             Q::DependentName,
             Q::InjectedClassName,
             Q::NoEvidence,
@@ -3010,6 +3052,76 @@ legacy::E<int> legacy::f() { return {1}; } }
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod definition_candidate_tests {
+    use slip_kiln::kiln::ast::written_refs::{
+        FOUND_INCOMPLETE_UNMAPPED, FoundDecl, RefLookup, RefQualifier,
+    };
+    use slip_kiln::kiln::source::Loc;
+
+    use super::*;
+
+    /// WP-802: a set that Kiln marks as not whole names no candidate to spell. Made by
+    /// hand: no program is known whose definition-time set has a mark.
+    #[test]
+    fn a_marked_definition_set_names_no_candidate() {
+        const FOUND: DeclId = DeclId::new(20);
+        for (mark, want) in [(0, Some(FOUND)), (FOUND_INCOMPLETE_UNMAPPED, None)] {
+            let mut refs = WrittenRefs::default();
+            refs.set_on(true);
+            let row = WrittenRef {
+                range: Span::new(Loc::INVALID, Loc::INVALID),
+                entity: None,
+                found: None,
+                enclosing: None,
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Expr,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::None,
+            };
+            let id = refs.push(row).expect("push written ref");
+            let candidate = [FoundDecl { decl: FOUND, found: FOUND }];
+            let set = refs.intern_found(&candidate, RefLookup::Unqualified, mark);
+            refs.set_found(id, set);
+            assert_eq!(definition_candidate(&refs, id), want, "mark {mark}");
+        }
+    }
+
+    /// The other reader of that set, for a qualified operator: with two candidates the
+    /// row names no declaration, and what a marked set holds does not say that the name
+    /// is an operator.
+    #[test]
+    fn wp802_a_marked_definition_set_names_no_operator() {
+        use slip_kiln::snippet::{Extra, Snippet, mark_lookup_sets, parse_amended};
+        let text = "namespace legacy { struct C {}; struct E {}; int operator+(C, C); int operator+(E, E); }\n\
+                    template <class T> int go(T a, T b) { return legacy::operator+(a, b); }\n";
+        for (mark, want) in [(0, 1), (FOUND_INCOMPLETE_UNMAPPED, 0)] {
+            let operators = parse_amended(
+                &Snippet { files: &[("m.cpp", text)], main: "m.cpp", include: &[""], std: "c++20" },
+                &Extra::default(),
+                |ast| {
+                    if mark != 0 {
+                        mark_lookup_sets(ast, mark);
+                    }
+                },
+                |parsed| {
+                    let ast = parsed.ast;
+                    ast.written_refs
+                        .iter()
+                        .filter(|(id, row)| {
+                            row.role == RefRole::Expr
+                                && row.found.or(row.entity).is_none()
+                                && qualified_operator_anchor(ast, *id, row)
+                        })
+                        .count()
+                },
+            );
+            assert_eq!(operators, Ok(want), "mark {mark}");
+        }
     }
 }
 

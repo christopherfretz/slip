@@ -19,6 +19,7 @@ use slip_kiln::kiln::ast::written_refs::{
     WrittenRefId,
 };
 use slip_kiln::kiln::source::{Loc, SourceManager};
+use slip_kiln::whole_sets::WholeSets as _;
 use slip_model::Digest;
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 
@@ -188,7 +189,9 @@ pub(crate) fn join_set_entries(
         if entry.flags & REF_DEPENDENT == 0 || entry.entity.is_some() {
             return SetJoin::NotAdmitted;
         }
-        let Some(fs) = wr.found_at_definition(id) else {
+        // A set Kiln marks as not whole is not compared: a candidate of the
+        // same name can be missing from it.
+        let Some(Ok(fs)) = wr.whole_definition_set(id) else {
             return SetJoin::NotAdmitted;
         };
         if !fs.adl() {
@@ -1615,6 +1618,39 @@ mod tests {
             );
         })
         .expect("snippet parses");
+    }
+
+    /// WP-802: a set that Kiln marks as not whole is not joined, though its elements are
+    /// the walk's. The mark is made by hand: no program is known whose definition-time set
+    /// has one, and no file without modules gives this cause.
+    #[test]
+    fn join_set_entries_rejects_a_set_that_is_not_whole() {
+        use slip_kiln::kiln::ast::written_refs::FOUND_INCOMPLETE_UNMAPPED;
+        use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
+        let src = "void f(int); template <class T> void pat(T x) { f(x); }";
+        let files = [("main.cpp", src)];
+        for std in ["c++17", "c++20", "c++23"] {
+            for (mark, joined) in [(0, true), (FOUND_INCOMPLETE_UNMAPPED, false)] {
+                let snippet = Snippet { files: &files, main: "main.cpp", include: &[""], std };
+                let amend = |ast: &mut Ast| slip_kiln::snippet::mark_lookup_sets(ast, mark);
+                slip_kiln::snippet::parse_amended(&snippet, &Extra::default(), amend, |p| {
+                    let ast = p.ast;
+                    let expr = (1..=ast.exprs.len())
+                        .filter_map(|i| ExprId::try_new(i as u32))
+                        .find(|&e| ast.exprs.get(e).kind() == ExprKind::UnresolvedLookupExpr)
+                        .expect("the call in `pat`");
+                    let kind = crate::relax::CandidateKind::UnresolvedLookup;
+                    let walk: Vec<DeclId> = ast.unresolved_decls(expr).into_iter().collect();
+                    let got = super::join_set_entries(ast, kind, expr, &walk);
+                    assert_eq!(
+                        matches!(got, super::SetJoin::Pattern { .. }),
+                        joined,
+                        "mark {mark}, {std}: {got:?}"
+                    );
+                })
+                .expect("snippet parses");
+            }
+        }
     }
 
     /// Kills §6.2 mutations: "`sel` without `kind`" (kind 2 `SPEC_BUILTIN` vs

@@ -25,7 +25,8 @@
 //! published then.
 //! A program that something else refuses is so not taken for a proof of the
 //! gate. `//stay` lines are its lines of the policy,
-//! `//cause` lines say why the digest does not cover it, and `//-- <file>`
+//! `//cause` lines say why the digest does not cover it, `//string` lines name
+//! the units with a literal that the move changed, and `//-- <file>`
 //! begins each file of a program that has several. A file `../<name>` is
 //! outside the owned tree: the migration reads it and may not edit it.
 //!
@@ -87,6 +88,8 @@ struct Program<'a> {
     stay: Vec<&'a str>,
     /// The causes of its `indeterminate` rows, sorted.
     causes: Vec<&'a str>,
+    /// The units that verify lists under `strings` for its image, sorted.
+    strings: Vec<&'a str>,
     /// The first finding of the engine's first judgment: the kind, the node and
     /// its line. For a program that the other modes keep without giving up its
     /// reader, so that `why` has no row.
@@ -134,6 +137,7 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
                     .map_or([why; 2], |(ordinary, ladders)| [ordinary, ladders]),
                 stay: Vec::new(),
                 causes: Vec::new(),
+                strings: Vec::new(),
                 engine_row: None,
                 files: Vec::new(),
             });
@@ -145,6 +149,8 @@ fn programs(fixture: &str) -> Vec<Program<'_>> {
             program.stay.push(&line[2..]);
         } else if let Some(cause) = line.strip_prefix("//cause ") {
             program.causes.push(cause);
+        } else if let Some(name) = line.strip_prefix("//string ") {
+            program.strings.push(name);
         } else if let Some(row) = line.strip_prefix("//engine ") {
             program.engine_row = Some(row);
         } else if let Some(file) = line.strip_prefix("//-- ") {
@@ -400,6 +406,70 @@ impl Run {
         files
     }
 
+    /// What `slip verify` lists under `strings` for each of `programs`, by name:
+    /// the units that it accepts with a changed literal, by the rule for a
+    /// stringised macro argument (`spec/verify.md` §4.4). It verifies each. The
+    /// list goes by the unit's key, and many programs have a `main()`, so each
+    /// program has its own report.
+    fn strings(&self, programs: &[&Program<'_>]) -> Vec<Vec<String>> {
+        let store = self.root.join("strings-store");
+        let mut args = os(&["parse", "-j", "1"]);
+        for (flag, path) in [
+            ("--db", self.root.join("compile_commands.json")),
+            ("--owned", self.root.join("src")),
+            ("--store", store.clone()),
+        ] {
+            args.extend([flag.into(), path.into()]);
+        }
+        for (file, _) in programs.iter().flat_map(|p| &p.files) {
+            if file.starts_with("../") {
+                args.extend(["--readonly".into(), self.root.join("src").join(file).into()]);
+            }
+        }
+        let (code, out, err) = run_slip_env(&args, None);
+        assert_eq!(code, 0, "{}: {out}\n{err}", self.root.display());
+        let plan = out.lines().find_map(|l| l.strip_prefix("plan ")).expect("a plan");
+        let overlay = get_str(&self.summary, "overlay").expect("an image");
+        let id = Digest::from_hex(overlay).unwrap();
+        wp343_publish_overlay(&self.root.join("store"), &store, &id);
+        let units = get_field(&self.summary, "units").unwrap().as_array().unwrap();
+        let one = |p: &&Program<'_>| {
+            let own: Vec<_> = units
+                .iter()
+                .filter(|unit| p.has(unit, "main_path"))
+                .map(|unit| get_str(unit, "observer").unwrap())
+                .collect();
+            assert!(!own.is_empty(), "{}: no unit", p.name);
+            let selection = self.root.join(format!("{}-observers", p.name));
+            fs::write(&selection, own.join("\n")).unwrap();
+            let report = self.root.join(format!("{}-report.json", p.name));
+            let mut args = os(&["verify", "--round", "1", "-j", "1", "--plan", plan]);
+            args.extend(os(&["--overlay", overlay]));
+            for (flag, path) in [
+                ("--store", &store),
+                ("--declared", &self.root.join("declared")),
+                ("--harness-selection", &selection),
+                ("--report", &report),
+            ] {
+                args.extend([flag.into(), path.into()]);
+            }
+            let (code, out, err) = run_slip_env(&args, Some("1"));
+            // The edits of the other programs have no reader here, so the whole
+            // is `not_verified`. The program's own readers are verified.
+            assert!(matches!(code, 0 | 1), "{}: {out}\n{err}", p.name);
+            let report = json::parse(&fs::read(&report).unwrap()).unwrap();
+            let observers = get_field(&report, "observers").unwrap();
+            assert_eq!(get_u64(observers, "selected"), Some(own.len() as u64), "{}", p.name);
+            assert_eq!(get_u64(observers, "verified"), Some(own.len() as u64), "{}", p.name);
+            let Some(strings) = get_field(&report, "strings") else { return Vec::new() };
+            let names = rows(strings, "listed").iter().map(|row| get_str(row, "name").unwrap());
+            let mut names: Vec<_> = names.map(str::to_owned).collect();
+            names.sort_unstable();
+            names
+        };
+        programs.iter().map(one).collect()
+    }
+
     /// The result of each program of a run that publishes. One of them has to
     /// be published, or "kept" says nothing.
     fn published(&self, programs: &[&Program<'_>]) -> Vec<After> {
@@ -532,7 +602,20 @@ fn check_with(
     }
     let root = test_root(&format!("wp609-{tag}"));
     let mut wrong = Vec::new();
+    // A fixture that names a changed literal names each of them.
+    let strings = programs.iter().any(|p| !p.strings.is_empty());
     let mut compare = |mode: usize, run: &Run, results: Vec<(&Program<'_>, After)>| {
+        if strings {
+            let is_published = |after: &After| matches!(after, After::Published(_));
+            let published: Vec<_> =
+                results.iter().filter(|(_, after)| is_published(after)).map(|(p, _)| *p).collect();
+            for (p, listed) in published.iter().zip(run.strings(&published)) {
+                if listed != p.strings {
+                    let mode = ["ordinary", "ladders", "engine"][mode];
+                    wrong.push(format!("{}, {mode}: strings {listed:?}", p.name));
+                }
+            }
+        }
         for (p, after) in results {
             let why = if after == After::Kept { run.why(p) } else { String::new() };
             let other = |expected: &&str| after == After::Kept && why != **expected;
@@ -746,7 +829,7 @@ fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
 #[test]
 fn a_recorded_part_that_differs_rejects() {
     check("recorded", include_str!("derived_rows/recorded_part_differs.txt"), |p| {
-        if p.name.starts_with("plain_") { passed(p) } else { kept(p) }
+        if p.name.starts_with("plain_") { moved(p) } else { kept(p) }
     });
 }
 
@@ -879,30 +962,55 @@ fn front_end_error(form: &str, error: &str) {
     assert_eq!(programs.len(), 2, "C++20 and C++23");
     for p in programs {
         let root = test_root(&format!("wp611-front-end-{}", p.name));
-        let src = root.join("src");
-        fs::create_dir(&src).unwrap();
-        let (file, text) = &p.files[0];
-        fs::write(src.join(file), text).unwrap();
+        write_files(&root, p, str::to_owned);
         assert_eq!(exit(&root, p, None), p.before, "{}", p.name);
-        let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &[file], p.standard);
-        let patch = root.join("patch");
-        let mut args = os(&["migrate", "run", "--from", "llvm::sys", "--to", "llvm::msys"]);
-        for (flag, path) in [
-            ("--db", &db),
-            ("--owned", &src),
-            ("--store", &root.join("store")),
-            ("--patch", &patch),
-            ("--declared", &root.join("declared")),
-            ("--summary", &root.join("summary.json")),
-        ] {
-            args.extend([flag.into(), path.into()]);
-        }
-        let (code, out, err) = run_slip_env(&args, Some("1"));
-        assert_eq!(code, 1, "{}: {out}\n{err}", p.name);
-        assert!(err.contains(error), "{}: {err}", p.name);
-        let text = fs::read_to_string(&patch).unwrap_or_default();
-        assert!(text.is_empty(), "{}: {text}", p.name);
+        stops(&root, p, "ordinary", &[], error);
     }
+}
+
+/// Writes the files of `p`, those of its owned tree after `edit`.
+fn write_files(root: &Path, p: &Program<'_>, edit: impl Fn(&str) -> String) {
+    let src = root.join("src");
+    fs::create_dir_all(&src).unwrap();
+    for (file, text) in &p.files {
+        let text = if file.starts_with("../") { text.clone() } else { edit(text) };
+        fs::write(src.join(file), text).unwrap();
+    }
+}
+
+/// The run of everything in `root` with `flags` stops with `error` and
+/// publishes nothing.
+fn stops(root: &Path, p: &Program<'_>, mode: &str, flags: &[&str], error: &str) {
+    let src = root.join("src");
+    let mut sources: Vec<_> = fs::read_dir(&src)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|file| is_source(file))
+        .collect();
+    sources.sort();
+    let sources: Vec<_> = sources.iter().map(String::as_str).collect();
+    let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &sources, p.standard);
+    let patch = root.join(format!("{mode}.patch"));
+    let mut args = os(&["migrate", "run", "--from", "llvm::sys", "--to", "llvm::msys"]);
+    args.extend(os(flags));
+    for (flag, path) in [
+        ("--db", &db),
+        ("--owned", &src),
+        ("--store", &root.join(format!("{mode}-store"))),
+        ("--patch", &patch),
+        ("--declared", &root.join("declared")),
+        ("--summary", &root.join(format!("{mode}.json"))),
+    ] {
+        args.extend([flag.into(), path.into()]);
+    }
+    for (file, _) in p.files.iter().filter(|(file, _)| file.starts_with("../")) {
+        args.extend(["--readonly".into(), src.join(file).into()]);
+    }
+    let (code, out, err) = run_slip_env(&args, Some("1"));
+    assert_eq!(code, 1, "{}, {mode}: {out}\n{err}", p.name);
+    assert!(err.contains(error), "{}, {mode}: {err}", p.name);
+    let text = fs::read_to_string(&patch).unwrap_or_default();
+    assert!(text.is_empty(), "{}, {mode}: {text}", p.name);
 }
 
 #[test]
@@ -916,6 +1024,48 @@ fn known_front_end_error_of_a_defaulted_unequal() {
         "unequal_of_a_base",
         "cannot be compared because its 'operator!=' is implicitly deleted",
     );
+}
+
+const MARKED: &str = include_str!("derived_rows/marked_lookup_sets.txt");
+const NOT_WHOLE: &str = "has an argument-dependent lookup that is not whole (not-searched;";
+
+/// KNOWN LIMIT: a lookup that the front end marks as not whole stops the run
+/// (`marked_lookup_sets.txt`; WP-807 is to hold the file alone). What the run
+/// would publish without the mark is wrong for each `_other_` program.
+#[test]
+fn known_limit_a_lookup_that_is_not_whole_stops_the_run() {
+    let programs = programs(MARKED);
+    assert_eq!(programs.len(), 20);
+    for p in &programs {
+        let root = test_root(&format!("wp802-marked-{}", p.name));
+        write_files(&root, p, str::to_owned);
+        assert_eq!(exit(&root, p, None), p.before, "{}", p.name);
+        let moved = root.join("moved");
+        write_files(&moved, p, |text| text.replace("llvm::sys", "llvm::msys"));
+        let by_hand = if is_same(p) { p.before } else { Some(50) };
+        assert_eq!(exit(&moved, p, None), by_hand, "{}", p.name);
+        for (mode, flags) in [
+            ("ordinary", &[][..]),
+            ("ladders", &["--site-ladders"]),
+            ("engine", &["--judged-control"]),
+        ] {
+            stops(&root, p, mode, flags, NOT_WHOLE);
+        }
+    }
+}
+
+/// The cost of the limit: a file beside it that moves alone stays too.
+#[test]
+fn known_limit_a_lookup_that_is_not_whole_stops_the_files_beside_it() {
+    let programs = programs(MARKED);
+    for p in programs.iter().filter(|p| p.name.starts_with("called_same_")) {
+        let root = test_root(&format!("wp802-marked-beside-{}", p.name));
+        write_files(&root, p, str::to_owned);
+        let beside = "namespace llvm::sys { inline int other() { return 0; } }\n\
+                      int use() { return llvm::sys::other(); }\n";
+        fs::write(root.join("src/beside.cpp"), beside).unwrap();
+        stops(&root, p, "ordinary", &[], NOT_WHOLE);
+    }
 }
 
 const LAMBDA_DIRECTIVES: &str = include_str!("derived_rows/lambda_directives.txt");
@@ -1094,17 +1244,18 @@ fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
     check("comparisons", include_str!("derived_rows/comparisons_in_templates.txt"), kept);
 }
 
-/// Images that no row stops: the ten strings, in any of the three modes and at
-/// their own standard with the engine too, are a stated limit of verify. The
-/// comparison of the compiled programs refuses all ten in the two modes that
-/// have it, and `--publish-unconfirmed` shows here what verify accepts. The
+/// Images that no row stops: the 28 strings, in any of the three modes and at
+/// their own standard with the engine too, are a stated limit of verify, which
+/// lists each changed literal under `strings` (the `//string` lines). The
+/// comparison of the compiled programs refuses them in the two modes that have
+/// it, and `--publish-unconfirmed` shows here what verify accepts. The
 /// default argument of a second declaration with C linkage is in no unit
 /// (ordinary mode only, no owner).
 #[test]
 fn known_wrong_publications() {
     let refused = refused_for(TEXTS);
     let strings = programs(include_str!("derived_rows/documented_strings.txt"));
-    assert_eq!(strings.len(), 10);
+    assert_eq!(strings.len(), 28);
     check_with("documented", &strings, &strings, changed);
     let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
     check_with("c-linkage", &fixture, &fixture, changed_without_ladders);

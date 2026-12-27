@@ -6,8 +6,9 @@
 use super::built::with_linker;
 use super::wp463_ladders;
 use super::wp584_compilers::code_at;
-use super::wp630_kiln_pin::{ENGINE, LADDERS, rejected};
+use super::wp630_kiln_pin::{ENGINE, LADDERS, LADDERS_20, rejected};
 use super::wp630_known_base::both_gcc;
+use super::wp636_stays::lost;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
@@ -121,12 +122,14 @@ template <class T> int show(const T &v) {
 ";
 
 /// The trait tries the operator of `legacy` for `legacy::Info`. The attempt fails, and
-/// after the move there is none. It accounts for all that it looked up, so the image is
-/// right and `verified`.
+/// after the move there is none. The image is right, 40 before and after, and `verify`
+/// said `verified` until Kiln WP-5745, as the attempt had an account of all that it looked
+/// up. It has none since then, so the three rows that differ reject the image: an attempt
+/// of the dependency's operator, of the trait, and of `std::enable_if_t`. No mode publishes
+/// anything, with or without `--judge-rounds`. The account would bring the image back.
 #[test]
-fn wp630_a_trait_whose_failed_attempt_vanishes_moves() {
+fn wp802_known_loss_a_trait_whose_failed_attempt_vanishes() {
     let gcc = both_gcc();
-    let row = vec![40; gcc.len() + 1];
     let (dependency, kit) = (format!("{STREAM}}}\n"), KIT.replace("CALL", "v"));
     let files = [
         (
@@ -139,13 +142,21 @@ fn wp630_a_trait_whose_failed_attempt_vanishes_moves() {
         ("dep/kit.h", &kit),
     ];
     for standard in STANDARDS {
-        for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
+        for (mode, options) in [
+            ("engine", &["--judged-control"][..]),
+            ("engine-40", ENGINE),
+            ("ladders", LADDERS),
+            ("ladders-20", LADDERS_20),
+            ("ordinary", &[]),
+        ] {
             let tag = format!("vanished-attempt-{mode}-{standard}");
-            let (patch, report, summary, values) = migrated(&gcc, &tag, standard, options, &files);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
-            wp343_verified(&tag, &report, &patch);
-            assert!(patch.contains("+int main() { return kit::show(acme::Info"), "{patch}");
-            assert_eq!(values, [row.clone(), row.clone()], "{tag}");
+            let (patch, _, summary, values) = migrated(&gcc, &tag, standard, options, &files);
+            let why: &[_] = match mode {
+                "ordinary" => &["verify_rejected"],
+                _ => &["finding: DerivedChanged"; 3],
+            };
+            assert_eq!(lost(&tag, &summary, &patch), why, "{tag}");
+            assert_eq!(values[0], vec![40; gcc.len() + 1], "{tag}");
         }
     }
 }

@@ -10,3 +10,9 @@ Under clang++-19 -std=c++17, the resulting 27 findings refused the outcome tier
 with R4. Kiln WP-5139 (first-parent merge 0449c57e8) closes the variable-initializer
 keys, so the same pair now verifies strictly with zero findings. clang++-19
 accepts both images. The observer names clang++-19 to match the corpus.
+
+KNOWN LOSS: this RIGHT image is refused since Kiln WP-5745. The six rows of `expect`
+have no account. The match `std::__optional_eq_t<n::M, n::M>` exists in the pre-image
+only, so R4 refuses the outcome tier. The end is the same with the headers of libstdc++
+13 and 14. It returns with Kiln WP-6780. `k2-optional-eq-default-compiler` is the same
+program without the compiler's name, and is accepted by outcome.

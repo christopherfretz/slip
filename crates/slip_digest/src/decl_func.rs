@@ -65,6 +65,14 @@ pub(crate) fn function_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     for p in params {
         crate::local::write_decl(w, s, p);
     }
+    // The classes its noexcept-specifier declares (§6 "Placed classes").
+    let placed = crate::local::placed_in_signature(w, d);
+    if !placed.is_empty() {
+        s.uv(u64::from(crate::tables::walk_row::PLACED)).count(placed.len());
+        for c in placed {
+            crate::local::write_decl(w, s, c);
+        }
+    }
     // body: child?; in `definition` for the definition class (§11.9),
     // its empty form here.
     if definition_class {
@@ -407,7 +415,9 @@ fn rebuild_var_spec(spec: VarSpec) -> VarSpec {
         .with_exception_var(spec.is_exception_var())
         .with_cxx_for_range(spec.is_cxx_for_range())
         .with_inline_implied(spec.is_inline_implied())
-        // `0-placeholder` (`out`, Kiln WP-3583): accounted for, not written.
+        // `0-retired` (`out`, Kiln WP-5619) and `0-placeholder` (`out`, Kiln
+        // WP-3583): accounted for, not written.
+        .with_retired(spec.is_retired())
         .with_placeholder(spec.placeholder())
 }
 

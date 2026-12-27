@@ -818,8 +818,12 @@ fn every_position_binds() {
             );
             let carried: &[Section] = if IN_SLOTS[i][j] { &[Slots, Rows] } else { &[Rows] };
             // Kiln WP-5018 charges a `noexcept` operand (row 3) under
-            // every wrapper.
-            if constructions_charged(i) {
+            // every wrapper. Kiln WP-6366 charges `sizeof(E<…>)` (wrapper 2)
+            // over every row: the operand completes `E<…>`, and no row names
+            // that class. The front end's WP-6780 is to record it; then the
+            // strict proof of these eight comes back. What `slip verify` says
+            // of two of them: `slip_cli`, `verify::completed_class`.
+            if constructions_charged(i) || j == 2 {
                 charged_proof_case(&source, role, &path, carried);
             } else {
                 proof_case(&source, role, &path, carried);

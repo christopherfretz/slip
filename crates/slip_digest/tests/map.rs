@@ -341,6 +341,7 @@ fn s8_5_cause_counters() {
         nomination_witnesses: Vec::new(),
         directive_nominees: Vec::new(),
         directives: BTreeMap::new(),
+        aliases: BTreeMap::new(),
         names: Vec::new(),
         rule_use: Vec::new(),
         kept: Vec::new(),

@@ -217,6 +217,7 @@ gives each as a constant of `walk_row`.
 |---|---|---|
 | 1537 | `backref` | in place of a statement or expression node that the stream has written already in the same state: `tag 1537`, then `uv` the node's count (digest §4.3 "Back-references"); the node's rows and children are not written again |
 | 1538 | `enclosing` | at the end of the stream of a unit at namespace scope (§5.1 item 6): what the entity takes from its enclosing namespaces other than their names (rule below) |
+| 1539 | `placed` | in front of the tag of a statement that is no `DeclStmt` and declares classes inside itself: `tag 1539`, `count`, then each class as `decl` (§6 "Placed classes"); also behind the parameters of a function whose noexcept-specifier declares classes (§5.4 `FunctionData`) |
 
 The row `enclosing` is written for the unit (not a declaration walked
 in place, §2.4) of every entity that is not a namespace, not
@@ -1406,7 +1407,10 @@ The rest of profile mode:
      member order can decide it where the name is in no complete-class
      context, `differ/_/dependent-using-owner-return-type`), and then,
      with a `dependent_member_found` entry, a `MemberFound` entry, the
-     declarations found, sorted (WP-362). Types inside the expression are
+     declarations found, sorted (WP-362); per `UnaryExprOrTypeTraitExpr`
+     that keeps an alignment an `Align` entry, its row `b` (WP-802: two
+     declarations of one type can keep different ones,
+     `differ/_/alignof-kept-in-a-dependent-type`). Types inside the expression are
      read as written (rule 2), an argument list and a qualifier as
      written; a parameter's and a template parameter's type are their
      declarations'. A kind walked in full has its facts in its bytes; a
@@ -2676,6 +2680,10 @@ Further rules:
 A function's stream also holds its language linkage (`ScopeData`,
 `aux-lang`).
 
+Between `params` and `body` stands the row `placed` (§1.7) with the classes that
+the noexcept-specifier of a member function declares first (§6 "Placed
+classes"), and nothing if there is none.
+
 ### `kiln_ast::decl::FnSpec`
 
 `kind=struct; pin=schema`
@@ -2793,6 +2801,7 @@ A variable's stream also holds its language linkage (`ScopeData`,
 | `0-cxx-for-range` | flag | in | bit |  |
 | `0-inline-implied` | flag | in | bit | as `0-inline` |
 | `0-placeholder` | written | out | - | bits 14-15: the placeholder (`auto`, `decltype(auto)`, `__auto_type`) the type was deduced from (Kiln WP-3583, `kiln_ast/src/decl.rs:1102`, `VarPlaceholder`): the deduced type is the fact (the declaration's type row), and an undeduced placeholder is in the type (`TypeView` `Auto`). Reading it is `docs/wp/WP-156.md`'s |
+| `0-retired` | bookkeeping | out | - | bit 24: a variable that Kiln made for a computation that is over; it has no initializer and no statement declares it (Kiln WP-5619). Only `ExpansionData` `count` and `ColdDeclData` `eval_loops` name such a variable |
 | `0-static-init-fact` | flag | out | - | bits 16-23: the static-initialization fact (`Ast::static_init_fact`, Kiln WP-3650, `kiln_ast/src/decl.rs:1047`, `:1132`): recorded only when `FrontEndOptions::static_init_facts` / `-fkiln-static-init-facts` is on, which Slip keeps off (`slip_kiln::check::not_modelled`), so these bits are always 0 (`rebuild_var_spec` leaves them unaccounted so any set bit flags `VarSpec/0`) |
 
 ### `kiln_ast::decl::VarStorage`
@@ -3022,6 +3031,7 @@ it, the stream is indeterminate
 | `flags-scoped-struct` | written | out | - | `enum struct` against `enum class` |
 | `flags-fixed` | flag | in | bit |  |
 | `flags-being-defined` | bookkeeping | out | - | state of the parse |
+| `flags-open-instance` | bookkeeping | out | - | `flags-being-defined` by an instantiation, cleared with it (Kiln WP-5944) |
 | `flags-complete` | flag | in | bit |  |
 | `templ` | entity | in | record TemplLink |  |
 
@@ -3290,6 +3300,7 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `key_function` | entity | demand | - | §11.5 |
 | `dtor_delete` | entity | demand | - | §11.5 |
 | `dtor_delete_this` | child | demand | - | §11.5 |
+| `eval_loops` | child | demand | - | §11.1, property 9 |
 | `record_pack` | value | in | uv? |  |
 | `contracts` | child | in | child* | the function's contract assertions, in order |
 | `asm_label` | name | in | string? |  |
@@ -3474,6 +3485,46 @@ has written already, in the same state, is written as `backref` (§1.7):
 "Back-references"); statements and expressions are counted in one
 sequence.
 
+**Placed classes.** An elaborated type specifier can declare a class inside a
+statement (`struct Q *p;`, `if (sizeof(struct Q *) == 8)`, `catch (struct Q
+**)`). The class is one of the block ([basic.scope.pdecl]/7), so the statement
+declares it: it takes the owner's next number there and is written there
+(digest §4.3). Kiln lists where it stands (§10.11):
+
+- a `DeclStmt` writes `Ast::stmt_lexical_decls`, which is `DeclStmt.a` with the
+  classes first declared inside it, in the order of declaration;
+- any other statement writes the row `placed` (§1.7) with
+  `Ast::stmt_declared_classes`, in front of its tag, and nothing if that is
+  empty;
+- in either list the classes that the body of a listed class places
+  (`Ast::lexical_members`, those of `Ast::is_lexically_placed_tag`), and those
+  of the class bodies in it, stand in front of that class. In
+  `struct L { struct Q *q; };` `Q` is a class of the block and no member of
+  `L`: `L`'s own member lists do not have it.
+
+A class that the noexcept-specifier of a member function declares first
+(`struct L { void m() noexcept(sizeof(struct Q *) == 8); };`) is that
+function's, not one of the block around `L`. Kiln lists it with the class body
+and gives it the function as its context, by which the digest tells it from the
+others of that body. The function takes its number and writes it (§5.4
+`FunctionData`), also where `L` is a class of a namespace.
+
+Two classes of a block are not covered: one that `friend struct Q;` in a local
+class declares first, also where the block names it again, and in C a named tag
+first declared in the body of a block's structure. The function that uses it
+stays indeterminate.
+
+A statement or a function with no such class is written as it was. An empty list is not read
+as "declares none": Kiln lists no class that an instantiation makes, and none
+of a statement that a module image restored. A use of such a class has no
+number and is indeterminate (`undeclared_local`), and nothing else of the
+function is. An instantiated body that declares such a class and never uses it
+where the digest reads a type (`int a[sizeof(struct Q *)];` holds only the
+bound) is determinate and does not show it. The unit of its pattern does.
+
+In the locating tree (digest §15.1) a placed class has no node. The node of its
+statement or function holds the row and the class.
+
 ### `kiln_ast::stmt::StmtKind`
 
 `kind=enum; pin=schema; base=512`
@@ -3518,7 +3569,7 @@ sequence.
 | `CompoundStmt.aux` | flag | in | record FpOverride | index into `StmtArena` `fp_overrides`: the floating-point pragmas in effect in the block |
 | `CompoundStmt.a` | child | in | child* |  |
 | `CompoundStmt.b` | location | out | - | the closing brace |
-| `DeclStmt.a` | entity | in | decl* |  |
+| `DeclStmt.a` | entity | in | decl* | with the classes first declared inside the statement ("Placed classes") |
 | `ExprStmt.a` | child | in | child |  |
 | `IfStmt.aux` | flag | in | enum IfKind |  |
 | `IfStmt.a` | child | in | record IfData |  |
@@ -3670,7 +3721,20 @@ Both the pattern parts and, once expanded, the expansions are written.
 | `body` | child | in | child |  |
 | `prelude` | child | in | child* |  |
 | `expansions` | child | in | child* |  |
+| `count_form` | flag | in | enum ExpansionCount |  |
+| `count` | child | in | child* | what the number of elements was computed from (Kiln WP-5619): the `end-expr`, `begin - begin`, `++b` and, by `count_form`, the comparisons. The functions they select are named nowhere else |
 | `colon` | location | out | - |  |
+
+### `kiln_ast::stmt::ExpansionCount`
+
+`kind=enum; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `None` | flag | in | tag 1 | a pattern, or a statement that is not iterating |
+| `Difference` | flag | in | tag 2 |  |
+| `Compared` | flag | in | tag 3 |  |
+| `ComparedIter` | flag | in | tag 4 |  |
 
 ### `kiln_ast::stmt::CoroutineBodyData`
 
@@ -4126,6 +4190,7 @@ Rules the rows refer to:
 | `CStyleCastExpr.aux` | flag | in | enum CastKind |  |
 | `CStyleCastExpr.a` | child | in | child |  |
 | `CStyleCastExpr.b` | entity | in | type* | as `ImplicitCastExpr.b` |
+| `CXXFunctionalCastExpr.bits-elided-list` | flag | in | bit | bit 4: `T{y}` whose element is the object itself, which is another expression than `T(y)` (Kiln WP-6087) |
 | `CXXFunctionalCastExpr.aux` | flag | in | enum CastKind |  |
 | `CXXFunctionalCastExpr.a` | child | in | child |  |
 | `CXXFunctionalCastExpr.b` | entity | in | type* | as `ImplicitCastExpr.b` |
@@ -4207,6 +4272,7 @@ Rules the rows refer to:
 | `CXXTypeidExpr.a` | child | in | enum TypeidOperand |  |
 | `UnaryExprOrTypeTraitExpr.bits-arg-is-type` | flag | in | bit | bit 4 |
 | `UnaryExprOrTypeTraitExpr.aux` | flag | in | enum TraitKind |  |
+| `UnaryExprOrTypeTraitExpr.b` | value | in | uv | log2 + 1 of the alignment an `alignof` of an enumeration not defined yet keeps, else 0 (Kiln WP-5906) |
 | `UnaryExprOrTypeTraitExpr.a-type` | type | in | type | when the operand is a type |
 | `UnaryExprOrTypeTraitExpr.a-expr` | child | in | child | when it is not |
 | `TypeTraitExpr.aux` | flag | in | enum TypeTrait |  |
@@ -6962,7 +7028,7 @@ compared: the fact is refused, not digested
 | `tu` | entity | out | - | the translation unit's declaration: `Parent::root` |
 | `modules` | bookkeeping | out | - | `ModuleTable` (§10.7) |
 | `odr_uses` | bookkeeping | out | - | opt-in `OdrUses` witnesses (§10.10) |
-| `lexical_lists` | location | out | - | `LexicalLists` (§10.11): restates where a class is written that an elaborated type specifier first declares; `members` of the namespace, which is read, still has the class |
+| `lexical_lists` | location | out | - | `LexicalLists` (§10.11), not written itself: where a class is written that an elaborated type specifier first declares. Read by statement for a class of a block, and with the class's context for one of a member function's noexcept-specifier (§6 "Placed classes"); a namespace's class is read from `members` |
 | `contract_semantic` | flag | out | - | an option of the compilation: rule above |
 | `lang_c` | flag | out | - | an option of the compilation: rule above |
 | `freestanding` | flag | out | - | an option of the compilation: rule above |
@@ -6979,6 +7045,23 @@ compared: the fact is refused, not digested
 through the rules for operands and substitutions in `digest.md` §2.4–§2.5.
 WP-318 reads `SubstRef::naming_class` for failed matches. `SpecRef::naming_class`
 and the naming class on a completed `SubstRef` await WP-152's follow-up.
+Six of its records are named here and not written (WP-802):
+- `reflect_operands` (Kiln WP-5560), the mark of a row that names the operand of a
+  `^^`: the `CXXReflectExpr` itself is written, with what it designates (§10.8,
+  `differ/_/reflected-namespace-hidden-by-a-function`);
+- `elaborated_tags` (Kiln WP-5689), which rows name the tag of an elaborated type
+  specifier and so have no routes: a note for the front end's own check;
+- `judged_checks` (Kiln WP-6214), the constraint checks whose answer was found
+  before: the answer is in the account of the key that asks, which is read;
+- `SkipStop` and `SkippedName::stop` (Kiln WP-6249), the place and the number of the
+  failed requirement that a skipped name stands behind: the account that counts the
+  name is read, and the place is a location;
+- `object_lookups` (Kiln WP-5770), what the class of the object has under the first
+  name of a member-access qualifier, for each specialization: the lookup that the
+  instantiation acts on, so its answer is in the instantiation's own definition, which
+  is written (`differ/_/object-class-has-the-qualifiers-first-name`);
+- the `MissIn…` values of `SkipReason` (Kiln WP-6254), where a counted miss of a key
+  stands: the count is in the key's account, which is read, and the place is a location.
 `decl_extents` records positions and is off unless a client turns it on.
 `Ast::static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
 transient and off by default. It is on only in the parses of
@@ -7428,42 +7511,40 @@ declaration (`struct Q *p;`) is a member of the nearest namespace or block.
 `LexicalLists` (Kiln WP-5596) restates where it is written: the class body,
 namespace part or statement around it.
 
-In C++, leaving it out loses nothing that was read before. The lists the
-digest walks (`Ast::members`, `DeclArena::lexical_ctx`,
-`StmtArena::decl_stmt_decls`) are unchanged there: such a class at namespace
-scope is still a member of its namespace, and its unit is written from there.
-One in a block is in none of those lists, so its function stays indeterminate,
-as before (`indeterminate/_/local-class-by-elaborated-type`).
+The digest reads it for a class of a block, which is in none of the other
+lists: §6 "Placed classes" (`equal`, `differ` and `placed_classes`). A class at
+namespace scope is still a member of its namespace, and its unit is written from
+there, whatever class body it is written in.
 
-**In C one detail is lost.** Since WP-5596 a tag that an attribute after a
-structure's `}` declares first is a member of the scope around the structure,
-not of the structure. The digest of such a structure, or of the function around
-it, is therefore another one than before the pin move. An unnamed structure or
-union in a block is not read from its new place, so the digest misses it:
+In C, a tag that an attribute after a structure's `}` declares first is a member
+of the scope around the structure, not of the structure:
 
 ```c
 int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { int k; })))) d = {1}; return d.x; }
 ```
 
-Two answers are lost. `int k` changed to `unsigned k` was `changed` and is
-`verified` now, and so is the width of a bit-field there. An enumerator inside
-that structure made the function `indeterminate`, so every image was refused;
-where nothing uses the enumerator, the function is not indeterminate now:
+The unnamed structure is placed in the `DeclStmt`, so the function's digest has
+its members. Between Kiln's WP-5596 and scheme 18 the lists were not read there,
+and two answers were lost. `int k` changed to `unsigned k` compared equal, and so
+did the width of a bit-field. An enumerator inside that structure which nothing
+uses was not seen:
 
 ```c
 int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { enum { K = 1 } k; })))) d = {1}; return d.x; }
 ```
 
-`K = 1` changed to `K = 2` is `verified` (the program returns 1 with both). With
-a use of `K` every such image is still refused. Where the use is a value
-(`return K;`), the function is indeterminate as before. Where it is in a type
-(`char a[K];`), the function is compared and `changed`, and its operands unit,
-`main()::<operands>`, is indeterminate. WP-652 is to read the tag from its new
-place.
+`K = 1` changed to `K = 2` compared equal (the program returns 1 with both). With
+a use of `K` every such image was still refused. Where the use is a value
+(`return K;`), the function was indeterminate as before. Where it is in a type
+(`char a[K];`), the function was compared and `changed`, and its operands unit,
+`main()::<operands>`, was indeterminate.
 
-No such change that alters a program's value was found. That is a search, not a
-proof. The changes tried, in C11, C17 and C23, with the values of clang 19 and
-gcc 13:
+Now no image with one of the three is accepted: the first two are `changed`, and
+with such an enumerator the function is indeterminate, as before WP-5596.
+
+No such change that alters a program's value had been found. That was a search,
+not a proof. The changes tried, in C11, C17 and C23, with the values of clang 19
+and gcc 13:
 
 - of an unnamed structure or union in the attribute, in a block: a member's
   type (also with `typeof` in the function, behind a typedef, and where the
@@ -7481,10 +7562,6 @@ gcc 13:
 - in a structure inside a local structure: a member's type and an enumerator;
 - at file scope: a member's type of a named and of an unnamed structure, an
   enumerator, and a tag that a function's parameter names.
-
-A store is not read across this change, although the digest scheme keeps its
-number: a plan and a map run hold Kiln's revision (`Plan.tool_kiln`), and
-`slip` refuses those of another one.
 
 ### `kiln_ast::lexical_lists::LexicalLists`
 
@@ -7549,6 +7626,7 @@ The numbers are Slip's own and are never reused.
 | 6 | `inherited_constructor` | an inheriting constructor | `ref`: `inheriting_ctor`; then `ref`: `inherited_ctor` |
 | 7 | `default_immediates` | a function, a field or a `default_argument` unit | `count`, then `value` for each (§11.4) |
 | 8 | `definition` | an entity of the definition class, one whose definition an instantiation added outside its class, or a variable whose own unit leaves its out-of-line definition out (§11.9) | the rows §11.9 lists, in its order |
+| 9 | `eval_loops` | a specialisation of a metafunction that iterates a range argument | `child*`: for each range-based `for` of the body Kiln made to evaluate a call, `begin`, `end`, `!=`, `++` and `*` as selected (`Ast::eval_loops`, Kiln WP-5619) |
 
 A resolved unit `default_immediates` has a discriminator: the index of
 the parameter as `uv`, absent for a field. A discriminator is encoded as

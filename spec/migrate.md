@@ -826,6 +826,24 @@ When Kiln cannot form the projection, the ordinary paired decision
 applies. Kiln WP-5219 tracks semantic reopenings and exact-site answers
 before a disjoint refusing opening.
 
+The U3 decision is per-file basis extension 24: the aliases of the file at
+the movers' view, `list<{ lo: uv, subjects: list<{ unit: digest, name: str }> }>`,
+strictly ascending by `lo`. An alias that is not listed keeps its text. A
+listed one denotes the movers' view in the rows' walks: its target is a site
+like any other name, spelled toward the namespace it names, and a use through
+it whose referent moves is not touched. An entry's subject is the least
+moving unit reached through the alias, else the least one declared in its
+target or below. Staying that unit turns the decision to the stayers' view, so
+a judged image that refutes the target's edit has something to withdraw. The
+fold does not ask whether the view is declared before the alias: where it is
+not, that reader's image does not parse, and the subject stays. Two
+re-declarations in different files are decided apart, and a pair that
+disagrees is refuted in the same way. An alias at block scope is at the
+movers' view only if no part of its target stays. Its target is in its
+function's digest, which `verify.md` §4 step 5 R1 does not clear, and that
+target is another one where a dependency opens the new namespace too. Kept,
+the alias is the same, and each use that moves is written in full.
+
 Decided from the reached keys alone, U3 is wrong in three shapes, each with
 a `_dep` variant where a dependency declares `acme::in::rf` and the post
 image compiles and calls it:
@@ -1631,8 +1649,8 @@ staying `g` would both read "both", and the stayers' view chosen for
 `a.cpp` names nothing once `P` has moved). A block-scope row joins only
 the same declaration seen by other observers. Whatever view U3 chooses for
 a joined alias **must** be declared before the alias in **every observer
-that reports one of its rows**; where it is not, U3 refuses the alias
-rather than choose (`09` §7 U3).
+that reports one of its rows**; the judge of the image decides that, not the
+fold (§2.2).
 
 ```
 AliasesFact := aliases: list<AliasEntry>  non-empty; strictly ascending by (lo, hi, name)
@@ -3125,16 +3143,11 @@ publishes the rest, if anything is left.
 **Limits: reflections.** Each is pinned in
 `wp609_gate::reflected_template_argument`:
 
-- a function, a variable, a namespace or a template without arguments that has
-  a qualifier in a `^^` (`^^legacy::f`), in a file the run may edit, ends the
-  run: the front end records a reference for the qualifier and none for the
-  name after it. A qualified type has the row, as has the unqualified name of
-  a function, a variable or a template;
-- the moved namespace itself (`^^legacy`) has no row either, so the planned
-  image keeps the name and does not parse;
-- a specialisation of a variable template in the moved namespace
-  (`^^object<int>`) is not moved, since the planned image does not parse. The
-  engine leaves it and what uses it in place; the other modes publish nothing;
+- a reflection of the global namespace (`^^::`) in a read-only header: the engine
+  and the ladders publish nothing, and the ordinary mode publishes
+  (`known_loss_a_reflection_of_the_global_namespace_holds_the_file`);
+- `^^legacy::n` of a namespace that moves keeps its text, and no mode publishes
+  the image (`known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file`);
 - a type whose qualifier finds a namespace of the destination after the move
   (`dep::Class` where `acme::dep` has a `Class` too) keeps its user in the old
   namespace, with a reflection and without: the engine does not offer the
@@ -3209,7 +3222,8 @@ nominations is unverified. Outside the strict rollback above, and without
 [site ladders](landed/migrate/WP-477.md), it may be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
 nomination is rejected like any other finding: a directive whose nominee
-changed (a removed and an added directive of two nominees), a namespace alias, a directive with witnesses
+changed (a removed and an added directive of two nominees), a namespace alias that `verify.md` §4 step 5
+R1 does not accept, a directive with witnesses
 reaching a moved declaration, and one Kiln cannot answer exactly
 (`revisit7/s2`..`s9`). For each rejected reader, in order:
 
@@ -3946,7 +3960,8 @@ Normative rules of this section:
   of it, Kiln K-g, is one step with two routes, which must agree.) Components before it are **prefix** rows, aliases included; after
   it **tail** rows. A name with no anchor ends in a namespace or an alias: its
   terminal's role must be `using-directive` or `ns-alias` (a target the fold
-  decides), else it fits no class (RQ-2).
+  decides), or its terminal is the operand of a `^^` (class N, Kiln
+  `is_reflect_operand`, WP-802), else it fits no class (RQ-2).
 - **Step.** A declaration on a component's route that is not its found
   declaration: a namespace alias (found as a prefix), a using-directive. The
   implicit directive of an unnamed namespace (Kiln `DeclFlags::IMPLICIT`) is

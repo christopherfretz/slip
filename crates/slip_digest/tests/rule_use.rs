@@ -626,6 +626,22 @@ fn wp557_instantiation_gives_a_dependent_member_qualifier_no_row() {
     }
 }
 
+/// The same on an object of a local class, whose own `Name` Kiln asks for at each
+/// instantiation (`RequalReason::ObjectClassLookup`, WP-5770): the injected class
+/// name, or an alias of another class. There is no route here either.
+#[test]
+fn wp802_a_name_that_a_local_class_has_is_no_use_of_the_import() {
+    for class in ["L : acme::Name {}", "L : Other { using Name = Other; }"] {
+        let source = format!(
+            "namespace acme {{ struct Name {{ int m(); }}; }} struct Other {{ int m(); }}; \
+             namespace legacy {{ using ::acme::Name; \
+             template <class T> int g(T) {{ struct {class} l; return l.Name::m(); }} }} \
+             int k() {{ return legacy::g(0); }}"
+        );
+        check_import(&source, false);
+    }
+}
+
 #[test]
 fn wp512_only_the_selected_overload_supplies_a_lookup() {
     check_import(
