@@ -1352,3 +1352,5 @@ int main() { return llvm::other(1) == 2 && llvm::Keep().add(1) == 2 ? 0 : 1; }
         }
     }
 }
+
+mod zz_reach_scope;
