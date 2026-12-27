@@ -1,0 +1,281 @@
+//! WP-827. A friend line that names a class, or a function with a declaration of
+//! its own at namespace scope, ties the class and the friend to one side. With the
+//! trial switch `SLIP_TRIAL_FRIEND_LINES=1` it does not: the judge decides about an
+//! image that parts the two. Each program states its end with the switch off beside
+//! the one with the switch on. The values are checked in `same_value`: Clang and
+//! GCC build and run the sources and the published image.
+use super::wp438_judge::run_switched;
+use super::wp463_ladders::rows;
+use super::wp636_stays::{causes, control, same_value};
+use super::*;
+
+struct Program<'a> {
+    name: &'a str,
+    main: &'a str,
+    files: &'a [(&'a str, &'a str)],
+    policy: &'a str,
+    value: i32,
+}
+
+/// The end of a run: what stays, and why the judge held something back.
+#[derive(Debug, PartialEq, Eq)]
+struct End<'a> {
+    stay: &'a [&'a str],
+    causes: &'a [&'a str],
+    /// How many judgments each plan took.
+    plans: &'a [u64],
+}
+
+/// Runs the program with the switch as given and compares its end. Returns the patch.
+fn ends(p: &Program<'_>, switch: Option<&str>, end: &End<'_>) -> String {
+    let tag = format!("{} {switch:?}", p.name);
+    let root = test_root(&format!("wp827-{}-{}", p.name, switch.unwrap_or("off")));
+    let (code, said, summary) = run_switched(
+        &root,
+        "40",
+        p.main,
+        p.policy,
+        p.files,
+        (&["--judged-control"], "c++20"),
+        |_| {},
+        switch,
+    );
+    assert_eq!(code, 0, "{tag}: {said}");
+    let census = rows(summary.get("stayer_census").unwrap(), "rows").iter();
+    let mut stay: Vec<_> = census.map(|r| get_str(r, "name").unwrap()).collect();
+    stay.sort_unstable();
+    assert_eq!(stay, end.stay, "{tag}: {said}");
+    assert_eq!(causes(&root, &summary), end.causes, "{tag}: {said}");
+    let control = control(&summary);
+    let plans = rows(control, "stays").iter().chain([control]);
+    let plans: Vec<_> = plans.map(|p| get_u64(p, "judgments").unwrap()).collect();
+    assert_eq!(plans, end.plans, "{tag}: {said}");
+    same_value("c++20", &root, &summary, p.value);
+    fs::read_to_string(root.join("final.patch")).unwrap_or_default()
+}
+
+const A: &str = "#pragma once\nnamespace legacy { class A { friend class W; int n = 1; public: int get() const { return n; } }; }\n";
+const B: &str = "#pragma once\nnamespace legacy { class B { friend class W; int n = 2; public: int get() const { return n; } }; }\n";
+const C: &str = "#pragma once\nnamespace legacy { class C { friend class W; int n = 3; public: int get() const { return n; } }; }\n";
+const USE_A: &str = "#include \"a.h\"\nint use_a() { legacy::A x; return x.get(); }\n";
+const USE_B: &str = "#include \"b.h\"\nint use_b() { legacy::B x; return x.get(); }\n";
+const USE_C: &str = "#include \"c.h\"\nint use_c() { legacy::C x; return x.get(); }\n";
+const HUB: [(&str, &str); 6] =
+    [("a.h", A), ("b.h", B), ("c.h", C), ("a.cpp", USE_A), ("b.cpp", USE_B), ("c.cpp", USE_C)];
+const HUB_MAIN: &str = "int use_a(); int use_b(); int use_c();\n\
+                        int main() { return use_a() + use_b() + use_c() + 1; }\n";
+
+const fn stay<'a>(stay: &'a [&'a str]) -> End<'a> {
+    End { stay, causes: &[], plans: &[1] }
+}
+
+/// Three classes name a class that no file defines. One of them stays by policy.
+/// The two others move, and the value is kept. Each moved line names the class of
+/// the new namespace, the line that stays names the old one: the class that they
+/// declare has no text of its own, and it counts as one that stays.
+#[test]
+fn wp827_a_named_class_that_no_file_defines_holds_no_other_class() {
+    let p =
+        Program { name: "hub", main: HUB_MAIN, files: &HUB, policy: "stay legacy::A\n", value: 7 };
+    let all = ["legacy::A", "legacy::B", "legacy::C", "legacy::W"];
+    for off in [None, Some("0")] {
+        assert_eq!(ends(&p, off, &stay(&all)), "");
+    }
+    let split =
+        End { stay: &["legacy::A", "legacy::W"], causes: &["split: legacy::W"], plans: &[1, 1] };
+    let patch = ends(&p, Some("1"), &split);
+    assert!(patch.contains("+namespace acme { class B { friend class W;"), "{patch}");
+    assert!(patch.contains("+namespace acme { class C { friend class W;"), "{patch}");
+    assert!(!patch.contains("a.h"), "{patch}");
+}
+
+/// Nothing is held, so the switch changes nothing. The class that only friend lines
+/// declare is no member of an opening. It moves with the lines, and the last check of
+/// the writes finds it.
+#[test]
+fn wp827_a_class_that_only_friend_lines_declare_moves_with_them() {
+    let p = Program { name: "all-move", main: HUB_MAIN, files: &HUB, policy: "", value: 7 };
+    let off = ends(&p, None, &stay(&[]));
+    assert!(off.contains("+namespace acme { class A { friend class W;"), "{off}");
+    assert_eq!(ends(&p, Some("1"), &stay(&[])), off);
+}
+
+const W: &str = "#pragma once\n#include \"b.h\"\n\
+                 namespace legacy { class W { public: static int read(const B &b); }; }\n";
+const USE_W: &str = "#include \"w.h\"\nint legacy::W::read(const legacy::B &b) { return b.n; }\n\
+                     int use_w() { return legacy::W::read(legacy::B()); }\n";
+const REAL_MAIN: &str = "int use_a(); int use_b(); int use_c(); int use_w();\n\
+                         int main() { return use_a() + use_b() + use_c() + use_w() - 1; }\n";
+
+/// The class is defined, stays by policy, and reads a private member of `B`. The
+/// image in which `B` moved does not compile where it is read. It is never
+/// published: `B` stays in the next plan, and the two others move.
+#[test]
+fn wp827_a_named_class_that_reads_a_private_member_holds_the_class() {
+    let files: Vec<_> = HUB.into_iter().chain([("w.h", W), ("w.cpp", USE_W)]).collect();
+    let p = Program {
+        name: "real-access",
+        main: REAL_MAIN,
+        files: &files,
+        policy: "stay legacy::W\n",
+        value: 7,
+    };
+    ends(&p, None, &stay(&["legacy::A", "legacy::B", "legacy::C", "legacy::W"]));
+    let on = End {
+        stay: &["legacy::B", "legacy::W"],
+        causes: &["diagnostic: 'n' is a private member of 'B': all that w.cpp reads: legacy::B"],
+        plans: &[2, 1],
+    };
+    let patch = ends(&p, Some("1"), &on);
+    assert!(!patch.contains("b.h") && !patch.contains("w.cpp"), "{patch}");
+    let p = Program { name: "real-access-all-move", policy: "", ..p };
+    let off = ends(&p, None, &stay(&[]));
+    assert_eq!(ends(&p, Some("1"), &stay(&[])), off);
+}
+
+/// A constraint asks for the access, so no image fails to compile: with the friend
+/// line of the moved class naming another class, `read` would return 9 for 5. The
+/// judge finds the change.
+#[test]
+fn wp827_a_lost_access_without_an_error_is_refused() {
+    let p = Program {
+        name: "asked-access",
+        main: "#include \"b.h\"\nint use_w();\nint main() { legacy::B b; return use_w() + b.get(); }\n",
+        files: &[
+            ("b.h", B),
+            (
+                "w.cpp",
+                "#include \"b.h\"\nnamespace legacy { class W { public:\n\
+                 template <class T> static int read(const T &b) {\n\
+                 if constexpr (requires { b.n; }) return 5; else return 9; } }; }\n\
+                 int use_w() { return legacy::W::read(legacy::B()); }\n",
+            ),
+        ],
+        policy: "stay legacy::W\n",
+        value: 7,
+    };
+    let both = ["legacy::B", "legacy::W"];
+    ends(&p, None, &stay(&both));
+    let on = End {
+        stay: &both,
+        causes: &["finding: DerivedChanged: all that w.cpp reads: legacy::B"],
+        plans: &[2, 1],
+    };
+    assert_eq!(ends(&p, Some("1"), &on), "");
+    // A declaration before the line: Slip writes the qualified name there, and the
+    // class keeps its friend.
+    let b = B.replace("legacy { class B", "legacy { class W; class B");
+    let p = Program { name: "asked-access-declared", files: &[("b.h", &b), p.files[1]], ..p };
+    ends(&p, None, &stay(&both));
+    let patch = ends(&p, Some("1"), &stay(&["legacy::W"]));
+    assert!(patch.contains("friend class ::legacy::W;"), "{patch}");
+}
+
+/// `friend struct Info<Num>;` in `Num`, which stays by policy. The specialisation is
+/// tied to its primary template, which is a tie of the hard kind, and so are the
+/// others. With the switch off all of them stay with `Num`, on it all of them move.
+#[test]
+fn wp827_a_named_specialisation_holds_no_primary_template() {
+    let p = Program {
+        name: "specialisation",
+        main: "#include \"num.h\"\nint use_p();\n\
+               int main() { return use_p() + legacy::Info<legacy::Num>::of({}); }\n",
+        files: &[
+            (
+                "info.h",
+                "#pragma once\nnamespace legacy {\n\
+                 template <class T> struct Info { static int of(const T &) { return 0; } };\n\
+                 struct P1 { int v = 1; }; struct P2 { int v = 2; }; struct P3 { int v = 2; };\n\
+                 template <> struct Info<P1> { static int of(const P1 &p) { return p.v; } };\n\
+                 template <> struct Info<P2> { static int of(const P2 &p) { return p.v; } };\n\
+                 template <> struct Info<P3> { static int of(const P3 &p) { return p.v; } };\n}\n",
+            ),
+            (
+                "num.h",
+                "#pragma once\n#include \"info.h\"\nnamespace legacy {\n\
+                 class Num { friend struct Info<Num>; int n = 2; };\n\
+                 template <> struct Info<Num> { static int of(const Num &x) { return x.n; } };\n}\n",
+            ),
+            (
+                "p.cpp",
+                "#include \"info.h\"\nint use_p() { return legacy::Info<legacy::P1>::of({}) +\n\
+                 legacy::Info<legacy::P2>::of({}) + legacy::Info<legacy::P3>::of({}); }\n",
+            ),
+        ],
+        policy: "stay legacy::Num\n",
+        value: 7,
+    };
+    let off = [
+        "legacy::Info",
+        "legacy::Info<legacy::Num>",
+        "legacy::Info<legacy::P1>",
+        "legacy::Info<legacy::P2>",
+        "legacy::Info<legacy::P3>",
+        "legacy::Num",
+    ];
+    ends(&p, None, &stay(&off));
+    let patch = ends(&p, Some("1"), &stay(&["legacy::Num"]));
+    assert!(patch.contains("friend struct ::acme::Info<Num>;"), "{patch}");
+}
+
+/// A function that is declared at namespace scope before the class names it. It stays
+/// by policy. With the switch the class moves, and Slip writes the qualified name in
+/// the friend line, so the definition reads the member as before.
+#[test]
+fn wp827_a_function_declared_before_holds_no_class() {
+    let p = Program {
+        name: "declared-function",
+        main: "#include \"n.h\"\nint main() { legacy::Num n; return legacy::hash_value(n); }\n",
+        files: &[
+            (
+                "n.h",
+                "#pragma once\nnamespace legacy {\nclass Num;\nint hash_value(const Num &);\n\
+                 class Num { friend int hash_value(const Num &); int v = 7; };\n}\n",
+            ),
+            (
+                "n.cpp",
+                "#include \"n.h\"\nint legacy::hash_value(const legacy::Num &n) { return n.v; }\n",
+            ),
+        ],
+        policy: "stay legacy::hash_value(const legacy::Num &)\n",
+        value: 7,
+    };
+    let function = "legacy::hash_value(const legacy::Num &)";
+    ends(&p, None, &stay(&["legacy::Num", function]));
+    let patch = ends(&p, Some("1"), &stay(&[function]));
+    assert!(patch.contains("friend int ::legacy::hash_value(const Num &);"), "{patch}");
+}
+
+/// A friend that the class defines, and a friend function that the class's line
+/// declares first: whichever of the two stays, the other stays too, with the switch
+/// off and on.
+#[test]
+fn wp827_a_hidden_friend_function_stays_with_its_class() {
+    let files = [
+        (
+            "p.h",
+            "#pragma once\nnamespace legacy {\n\
+             class P { friend bool operator==(const P &a, const P &b) { return a.n == b.n; } int n = 3; };\n\
+             class Q { friend int peek(const Q &); int n = 4; };\n}\n",
+        ),
+        ("q.cpp", "#include \"p.h\"\nnamespace legacy { int peek(const Q &q) { return q.n; } }\n"),
+    ];
+    let main = "#include \"p.h\"\nint main() { legacy::P a, b; legacy::Q q; return (a == b) + peek(q) + 2; }\n";
+    let equal = "legacy::operator==(const legacy::P &, const legacy::P &)";
+    let peek = "legacy::peek(const legacy::Q &)";
+    let first = ["legacy::P", equal];
+    let second = ["legacy::Q", peek];
+    let cases = [
+        ("hidden-class", first[0], first),
+        ("hidden-friend", first[1], first),
+        ("first-class", second[0], second),
+        ("first-friend", second[1], second),
+    ];
+    for (name, held, stays) in cases {
+        let policy = format!("stay {held}\n");
+        let p = Program { name, main, files: &files, policy: &policy, value: 7 };
+        let off = ends(&p, None, &stay(&stays));
+        assert!(off.contains("acme"), "{off}");
+        assert_eq!(ends(&p, Some("1"), &stay(&stays)), off, "{name}");
+    }
+}

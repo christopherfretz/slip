@@ -68,12 +68,26 @@ fn write_cdb_standard(dir: &Path, compiler: &Path, files: &[&str], standard: &st
 }
 
 fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, String) {
+    run_slip_switched(args, harness, None)
+}
+
+/// The same with the trial switch of WP-827 set to `friend_lines`.
+fn run_slip_switched(
+    args: &[OsString],
+    harness: Option<&str>,
+    friend_lines: Option<&str>,
+) -> (i32, String, String) {
     let mut cmd = proc::program(slip_bin());
     cmd.args(args);
     cmd.env_remove("SLIP_HARNESS");
     // The refusal-chain census is off unless a test turns it on
     // (`migrate_run/requal_chains.rs`).
     cmd.env_remove("SLIP_REQUAL_CENSUS");
+    // So is the trial switch (`migrate_run/wp827_friend_lines.rs`).
+    cmd.env_remove("SLIP_TRIAL_FRIEND_LINES");
+    if let Some(v) = friend_lines {
+        cmd.env("SLIP_TRIAL_FRIEND_LINES", v);
+    }
     if let Some(v) = harness {
         cmd.env("SLIP_HARNESS", v);
     }
@@ -3743,3 +3757,6 @@ mod failed_lookup_programs;
 
 #[path = "migrate_run/wp791_friend_outside.rs"]
 mod wp791_friend_outside;
+
+#[path = "migrate_run/wp827_friend_lines.rs"]
+mod wp827_friend_lines;
