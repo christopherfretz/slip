@@ -1145,10 +1145,11 @@ fn wp857_an_operator_in_a_read_only_file_holds_its_function() {
     }
 }
 
-/// LIMIT. A call by name in a read-only file (`h_ro`), made from a member
-/// function and found by ordinary lookup, holds nothing. The judge decides about
-/// the image with the function moved: it refuses it, and nothing is published,
-/// as with the switch off.
+/// LIMIT. In this program a member function of a class in a read-only file
+/// calls `five(1)` (`h_ro`), and the call holds nothing. Other calls by name in
+/// a read-only file can hold. The judge decides about the image with the
+/// function moved: it refuses it, and nothing is published, as with the switch
+/// off.
 #[test]
 fn wp857_limit_a_call_by_name_in_a_read_only_file_holds_nothing() {
     for standard in SINCE_17 {
@@ -1175,9 +1176,10 @@ fn is_not_held(tag: &str, program: [&str; 3], function: &str) {
     }
 }
 
-/// LIMIT. `operator+(p, 1)` is a call by name, so it holds nothing: not in the
-/// text, not in a macro body, not through a using-declaration. Unlike a call
-/// of `five` the plan does not respell it.
+/// LIMIT. In these three programs (in the text, in a macro body, through a
+/// using-declaration) an operator called by its name is not held, and unlike a
+/// call of `five` the plan does not respell it. Another call of an operator by
+/// its name can hold it.
 #[test]
 fn wp857_limit_an_operator_called_by_its_name_is_not_held() {
     let test = "llvm::Keep().go() == 2";
