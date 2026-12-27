@@ -72,6 +72,19 @@ impl Ran {
         held
     }
 
+    /// Why the census says that a unit stays.
+    fn cause(&self, unit: &str) -> &str {
+        let census = get_field(&self.summary, "stayer_census").unwrap();
+        let row = rows(census, "rows").iter().find(|row| name(row) == unit);
+        get_str(row.unwrap_or_else(|| panic!("{unit}: {census:?}")), "cause").unwrap()
+    }
+
+    /// How many units the census counts as kept for `reach`.
+    fn pinned_by_reach(&self) -> Option<u64> {
+        let census = get_field(&self.summary, "stayer_census").unwrap();
+        get_u64(get_field(census, "pinned_by_class").unwrap(), "reach")
+    }
+
     fn patch(&self) -> String {
         fs::read_to_string(self.root.join("final.patch")).unwrap_or_default()
     }
@@ -82,10 +95,23 @@ fn units<'a>(files: &[(&'a str, &str)]) -> Vec<&'a str> {
     names.filter(|name| Path::new(name).extension().is_some_and(|e| e == "cpp")).collect()
 }
 
-/// One run of the engine from `llvm` to `mason`. The files below `dep/` are
-/// read-only.
+/// One run of the engine from `llvm` to `mason`, with the switch off or on. The
+/// files below `dep/` are read-only.
 fn run(tag: &str, files: &[(&str, &str)], policy: &str, on: bool, standard: &str) -> Ran {
-    let root = test_root(&format!("reach-holds-{tag}-{standard}-{on}"));
+    run_with(tag, files, policy, on.then_some("1"), true, standard)
+}
+
+/// A run with the variable at `switch`, by the judged engine if `judged`.
+fn run_with(
+    tag: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    switch: Option<&str>,
+    judged: bool,
+    standard: &str,
+) -> Ran {
+    let value = switch.unwrap_or("unset");
+    let root = test_root(&format!("reach-holds-{tag}-{standard}-{value}-{judged}"));
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
     for (path, text) in files {
@@ -96,7 +122,10 @@ fn run(tag: &str, files: &[(&str, &str)], policy: &str, on: bool, standard: &str
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
     command.args(["migrate", "run", "--from", "llvm", "--to", "mason", "-j", "1"]);
-    command.args(["--closed-world", "--judged-control", "--judge-rounds", "40"]);
+    command.arg("--closed-world");
+    if judged {
+        command.args(["--judged-control", "--judge-rounds", "40"]);
+    }
     for (flag, path) in [
         ("--db", cdb),
         ("--owned", src.clone()),
@@ -110,8 +139,8 @@ fn run(tag: &str, files: &[(&str, &str)], policy: &str, on: bool, standard: &str
         command.arg(flag).arg(path);
     }
     command.env("SLIP_HARNESS", "1").env_remove("SLIP_REQUAL_CENSUS").env_remove(SWITCH);
-    if on {
-        command.env(SWITCH, "1");
+    if let Some(value) = switch {
+        command.env(SWITCH, value);
     }
     let out = command.output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -530,5 +559,112 @@ int main() {
         let ran = run("qualified-only", &files, STAY_HASH, on, "c++20");
         let end = End { stop: "refusal_free", stayers, movers, plans: 1, judgments: 1 };
         assert_eq!(ran.end(), end, "{}", ran.out);
+    }
+}
+
+/// The first plan holds the operator, and the judge then keeps `sz` for the
+/// macro. The second plan still holds the operator: with it moved, the readers
+/// lose `-(*this)` and nothing is published.
+#[test]
+fn wp819_what_is_held_before_the_first_plan_stays_in_the_next_plan() {
+    let b = "#include \"num.h\"
+#include \"dep/size.h\"
+namespace llvm { int sz(int x) { return x + SIZE() - 4; } }
+int b() { return llvm::Num(-llvm::Num(3)).get() + llvm::other(1) + llvm::sz(0); }
+";
+    let files =
+        [("dep/size.h", SIZE), ("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", b), ("c.cpp", NUM_C)];
+    for standard in STANDARDS {
+        let on = run("both-holds", &files, STAY_HASH, true, standard);
+        let stayers = vec!["llvm::Num", HASH, MINUS, "llvm::sz(int)"];
+        let end = End { stop: "refusal_free", stayers, movers: 1, plans: 2, judgments: 2 };
+        assert_eq!(on.end(), end, "{}", on.out);
+        assert_eq!(on.reached(), [format!("1: {MINUS} < llvm::Num")]);
+    }
+}
+
+/// `docs/wp/WP-819.md`, Interface: the census has the cause of a hold before
+/// the first plan, and counts it.
+#[test]
+fn wp819_the_census_has_the_cause_of_a_hold_before_the_first_plan() {
+    let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", NUM_B), ("c.cpp", NUM_C)];
+    for standard in STANDARDS {
+        let ran = run("plan-cause", &files, STAY_HASH, true, standard);
+        assert_eq!(ran.reached(), [format!("1: {MINUS} < llvm::Num")]);
+        assert_eq!(ran.cause(MINUS), "reach");
+        assert_eq!(ran.pinned_by_reach(), Some(1));
+    }
+}
+
+/// The same for a hold of a judged stay: the destination has another `Num`, so
+/// the first image is rejected.
+#[test]
+fn wp819_the_census_has_the_cause_of_a_hold_of_a_judged_stay() {
+    let h = "#pragma once
+namespace mason { struct Num { int w; }; }
+namespace llvm {
+struct Num { int v = 4; };
+inline int twice(const Num &n) { return n.v * 2; }
+inline int other(int x) { return x + 1; }
+}
+";
+    let main = "#include \"h.h\"
+int main() { llvm::Num n; return twice(n) == 8 && llvm::other(1) == 2 ? 0 : 1; }
+";
+    let twice = "llvm::twice(const llvm::Num &)";
+    for standard in STANDARDS {
+        let ran = run("stay-cause", &[("h.h", h), ("m.cpp", main)], "", true, standard);
+        assert_eq!(ran.reached(), [format!("2: {twice} < llvm::Num")], "{}", ran.out);
+        assert_eq!(ran.cause(twice), "reach");
+        assert_eq!(ran.pinned_by_reach(), Some(1));
+    }
+}
+
+/// The entry of the first plan is the first of the run's stays, and no image
+/// was rejected for it. The text names the first rejection all the same.
+#[test]
+fn wp819_the_text_names_the_first_rejection_after_the_entry_of_the_first_plan() {
+    let h = "#pragma once
+namespace llvm {
+class Big { public: int v; };
+inline int pick(const Big &b) { return b.v; }
+}
+";
+    let main = "#include \"big.h\"
+int main() { llvm::Big b{0}; return pick(b); }
+";
+    let policy = "stay llvm::pick(const llvm::Big &)\n";
+    for standard in STANDARDS {
+        let ran = run("text", &[("big.h", h), ("m.cpp", main)], policy, true, standard);
+        assert!(ran.out.contains("judged control: nothing to publish"), "{}", ran.out);
+        assert!(ran.out.contains("\nfirst rejected "), "{}", ran.out);
+    }
+}
+
+/// The switch is for the judged engine. Without it a run ends as it does
+/// without the variable.
+#[test]
+fn wp819_without_the_judged_engine_the_switch_does_nothing() {
+    let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", NUM_B), ("c.cpp", NUM_C)];
+    for standard in STANDARDS {
+        let [on, off] = [Some("1"), None]
+            .map(|switch| run_with("plain", &files, STAY_HASH, switch, false, standard));
+        assert_eq!((on.stayers(), on.patch()), (off.stayers(), off.patch()), "{}", on.out);
+        assert!(!on.out.contains("found only through"), "{}", on.out);
+    }
+}
+
+/// Only `1` turns the trial on.
+#[test]
+fn wp819_another_value_of_the_variable_is_off() {
+    let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", NUM_B), ("c.cpp", NUM_C)];
+    for standard in STANDARDS {
+        for value in ["false", "0", ""] {
+            let ran = run_with("value", &files, STAY_HASH, Some(value), true, standard);
+            let stayers = vec!["llvm::Num", HASH, MINUS, OTHER];
+            let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+            assert_eq!(ran.end(), end, "{value:?}: {}", ran.out);
+            assert!(!ran.out.contains("found only through"), "{}", ran.out);
+        }
     }
 }
