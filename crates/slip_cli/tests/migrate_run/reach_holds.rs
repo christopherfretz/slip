@@ -212,7 +212,6 @@ int a() { return hash_value(llvm::Num(2)); }
 ";
 const HASH: &str = "llvm::hash_value(const llvm::Num &)";
 const MINUS: &str = "llvm::operator-(llvm::Num)";
-const OTHER: &str = "llvm::other(int)";
 const STAY_HASH: &str = "stay llvm::hash_value(const llvm::Num &)\n";
 
 /// The class with a conversion to `int`: a call that no longer finds the
@@ -241,13 +240,14 @@ fn wp819_the_operator_of_a_class_that_stays_stays_with_it() {
             assert!(on.patch().contains("+namespace mason"), "{}", on.patch());
 
             let off = run(tag, &files, STAY_HASH, false, standard);
-            let stayers = vec!["llvm::Num", HASH, MINUS, OTHER];
-            let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+            // This branch holds the operator for the refuted lookup, a plan later.
+            let stayers = vec!["llvm::Num", HASH, MINUS];
+            let judgments = if tag == "num" { 2 } else { 3 };
+            let end = End { stop: "refusal_free", stayers, movers: 1, plans: 2, judgments };
             assert_eq!(off.end(), end, "{tag}: {}", off.out);
             assert!(!off.out.contains(": reach\n") && off.reached().is_empty(), "{}", off.out);
             assert!(!off.out.contains("found only through"), "{}", off.out);
-            let error = if tag == "num" { "unary expression" } else { "finding: Changed" };
-            assert!(off.out.contains(error), "{}", off.out);
+            assert!(off.out.contains(&format!("stays {MINUS}: ")), "{}", off.out);
         }
     }
 }
@@ -301,8 +301,9 @@ fn wp819_what_the_ties_of_a_judged_stay_add_holds_its_functions_in_the_same_plan
             assert!(on.out.contains(&line), "{}", on.out);
 
             let off = run(tag, &files, "", false, standard);
-            let stayers = vec!["llvm::Num", HASH, MINUS, OTHER];
-            let end = End { stop: "base_verified", stayers, movers: 0, plans: 3, judgments: 3 };
+            let stayers = vec!["llvm::Num", HASH, MINUS];
+            let judgments = if tag == "judged" { 3 } else { 4 };
+            let end = End { stop: "refusal_free", stayers, movers: 1, plans: 3, judgments };
             assert_eq!(off.end(), end, "{tag}: {}", off.out);
         }
     }
@@ -351,7 +352,8 @@ int b() {
 
             let off = run(tag, &files, policy, false, standard);
             let end = off.end();
-            assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, plan + 1));
+            assert_eq!((end.stop, end.movers), ("refusal_free", 1), "{}", off.out);
+            assert!(end.plans > plan, "{tag}: {end:?}");
         }
     }
 }
@@ -423,8 +425,8 @@ int main() { return a() == 108 && b() == 108 && hash_value(llvm::Vec(3)) == 3 ? 
 
         let off = run("twelve", &files, policy, false, standard);
         let end = off.end();
-        assert_eq!((end.stop, end.movers, end.stayers.len()), ("base_verified", 0, 16));
-        assert_eq!((end.plans, end.judgments), (2, 2), "{}", off.out);
+        assert_eq!((end.stop, end.movers, end.stayers.len()), ("refusal_free", 2, 14));
+        assert_eq!((end.plans, end.judgments), (3, 3), "{}", off.out);
     }
 }
 
@@ -461,12 +463,12 @@ inline int other(const Free &f) { return f.n; }
         assert_eq!(on.end(), end, "{}", on.out);
         assert_eq!(on.reached(), [format!("1: {print} < llvm::Holder")]);
 
-        // The judge refuses the image below, and then nothing moves.
+        // The judge refuses the image below, and the next plan holds `print`.
         let off = run("print", &files, "stay llvm::Holder\n", false, standard);
-        let stayers = vec!["llvm::Free", "llvm::Holder", print, "llvm::other(const llvm::Free &)"];
-        let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+        let stayers = vec!["llvm::Holder", print];
+        let end = End { stop: "refusal_free", stayers, movers: 2, plans: 2, judgments: 2 };
         assert_eq!(off.end(), end, "{}", off.out);
-        assert!(off.out.contains("finding: DerivedChanged"), "{}", off.out);
+        assert!(off.out.contains(&format!("stays {print}: ")), "{}", off.out);
     }
     let moved = "#pragma once
 namespace llvm { struct Holder { int n = 5; }; }
@@ -520,13 +522,15 @@ int main() {{
                 let ran = run(tag, &files, &policy, on, standard);
                 let end = ran.end();
                 assert_eq!(end.movers, movers, "{tag}: {}", ran.out);
-                assert!(ran.reached().is_empty(), "{}", ran.out);
                 if movers == 4 {
+                    assert!(ran.reached().is_empty(), "{}", ran.out);
                     assert_eq!((end.stop, end.plans), ("refusal_free", 1));
                     assert_eq!(end.stayers, [pick]);
                 } else {
-                    assert_eq!((end.stop, end.plans), ("base_verified", 2));
-                    assert!(ran.out.contains("use of undeclared identifier 'pick'"));
+                    assert_eq!((end.stop, end.plans), ("base_verified", if on { 2 } else { 4 }));
+                    // This branch keeps the class for the refuted lookup, and with the
+                    // switch its three operators follow in the same plan.
+                    assert_eq!(ran.reached().len(), if on { 3 } else { 0 }, "{}", ran.out);
                 }
             }
         }
@@ -667,8 +671,8 @@ fn wp819_another_value_of_the_variable_is_off() {
     for standard in STANDARDS {
         for value in ["false", "0", ""] {
             let ran = run_with("value", &files, STAY_HASH, Some(value), true, standard);
-            let stayers = vec!["llvm::Num", HASH, MINUS, OTHER];
-            let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+            let stayers = vec!["llvm::Num", HASH, MINUS];
+            let end = End { stop: "refusal_free", stayers, movers: 1, plans: 2, judgments: 2 };
             assert_eq!(ran.end(), end, "{value:?}: {}", ran.out);
             assert!(!ran.out.contains("found only through"), "{}", ran.out);
         }

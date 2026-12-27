@@ -1,0 +1,9 @@
+# listed
+84
+[----------] Global test environment tear-down
+[==========] 84 tests from 11 test suites ran. (4 ms total)
+[  PASSED  ] 81 tests.
+[  SKIPPED ] 3 tests, listed below:
+[  SKIPPED ] SarifDocumentWriterTest.addingResultsWillCrashIfThereIsNoRun
+[  SKIPPED ] SarifDocumentWriterTest.settingInvalidRankWillCrash
+[  SKIPPED ] SarifDocumentWriterTest.creatingResultWithDisabledRuleWillCrash

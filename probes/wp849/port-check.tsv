@@ -1,0 +1,16 @@
+program	tool	stop reason	moved	stayers	plans	judged	patch bytes	holds by plan (unit: reason)
+num	base	refusal_free	1	3	2	2	692	2: operator-(Num): lookup_apart
+num	off	refusal_free	1	3	2	2	692	2: operator-(Num): lookup_apart
+num	on	refusal_free	1	3	1	1	692	1: operator-(Num): reach
+found	base	base_verified	0	5	4	4	0	2: Big: lookup_apart | 3: operator-(Big, Big): lookup_apart, operator+(Big, Big): lookup_apart | 4: operator==(Big, Big): lookup_apart
+found	off	base_verified	0	5	4	4	0	2: Big: lookup_apart | 3: operator-(Big, Big): lookup_apart, operator+(Big, Big): lookup_apart | 4: operator==(Big, Big): lookup_apart
+found	on	base_verified	0	5	2	2	0	1: none | 2: Big: lookup_apart, operator==(Big, Big): reach, operator-(Big, Big): reach, operator+(Big, Big): reach
+judged-silent	base	refusal_free	1	3	3	4	692	2: hash_value(const Num &): finding | 3: operator-(Num): lookup_apart
+judged-silent	off	refusal_free	1	3	3	4	692	2: hash_value(const Num &): finding | 3: operator-(Num): lookup_apart
+judged-silent	on	refusal_free	1	3	2	2	692	1: none | 2: hash_value(const Num &): finding, operator-(Num): reach
+silent	base	refusal_free	1	3	2	3	692	2: operator-(Num): lookup_apart
+silent	off	refusal_free	1	3	2	3	692	2: operator-(Num): lookup_apart
+silent	on	refusal_free	1	3	1	1	692	1: operator-(Num): reach
+twelve	base	refusal_free	2	14	3	3	1371	2: operator-(const Vec &, const Vec &): lookup_apart, operator*(const Vec &, const Vec &): lookup_apart, operator!=(const Vec &, const Vec &): lookup_apart, operator>(const Vec &, const Vec &): lookup_apart, operator|(const Vec &, const Vec &): lookup_apart, operator==(const Vec &, const Vec &): lookup_apart, operator&(const Vec &, const Vec &): lookup_apart, operator%(const Vec &, const Vec &): lookup_apart, operator<(const Vec &, const Vec &): lookup_apart, operator+(const Vec &, const Vec &): lookup_apart, operator/(const Vec &, const Vec &): lookup_apart | 3: operator<<(Out &, const Vec &): lookup_apart
+twelve	off	refusal_free	2	14	3	3	1371	2: operator-(const Vec &, const Vec &): lookup_apart, operator*(const Vec &, const Vec &): lookup_apart, operator!=(const Vec &, const Vec &): lookup_apart, operator>(const Vec &, const Vec &): lookup_apart, operator|(const Vec &, const Vec &): lookup_apart, operator==(const Vec &, const Vec &): lookup_apart, operator&(const Vec &, const Vec &): lookup_apart, operator%(const Vec &, const Vec &): lookup_apart, operator<(const Vec &, const Vec &): lookup_apart, operator+(const Vec &, const Vec &): lookup_apart, operator/(const Vec &, const Vec &): lookup_apart | 3: operator<<(Out &, const Vec &): lookup_apart
+twelve	on	refusal_free	2	14	1	1	1371	1: operator-(const Vec &, const Vec &): reach, operator*(const Vec &, const Vec &): reach, operator!=(const Vec &, const Vec &): reach, operator>(const Vec &, const Vec &): reach, operator|(const Vec &, const Vec &): reach, operator==(const Vec &, const Vec &): reach, operator<<(Out &, const Vec &): reach, operator&(const Vec &, const Vec &): reach, operator%(const Vec &, const Vec &): reach, operator<(const Vec &, const Vec &): reach, operator+(const Vec &, const Vec &): reach, operator/(const Vec &, const Vec &): reach

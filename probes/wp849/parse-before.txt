@@ -1,0 +1,18 @@
+observers 104
+excluded not_a_compile 0
+excluded unsupported_language 0
+excluded unsupported_flag 0
+excluded missing_file 0
+excluded malformed_entry 0
+excluded unsupported_compiler 0
+selected 104
+shard ok 104
+shard diagnosed 0
+shard rejected 0
+shard failed 0
+job completed 104
+job crashed 0
+job killed_memory 0
+job killed_time 0
+job cancelled 0
+wall 61.194
