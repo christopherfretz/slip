@@ -1111,9 +1111,12 @@ fn a_reader_with_equal_texts_is_still_refused_by_a_changed_row() {
                 let expected = (mode != "ordinary", !finds);
                 assert_eq!((moves("EXPECT("), moves("struct S")), expected, "{tag}: {}", run.patch);
                 if finds && mode == "judged" {
-                    let kept = "finding: DerivedChanged: all of b.cpp: \
-                                legacy::S; legacy::f(legacy::S, long)";
-                    assert_eq!(causes(&run.root, &run.summary), [kept], "{tag}");
+                    // The comparison names the function first (WP-799).
+                    let kept = [
+                        "emitted: legacy::f(legacy::S, long)",
+                        "finding: DerivedChanged: all of b.cpp: legacy::S",
+                    ];
+                    assert_eq!(causes(&run.root, &run.summary), kept, "{tag}");
                     same_value(standard, &run.root, &run.summary, 0);
                 }
             }

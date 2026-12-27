@@ -461,12 +461,13 @@ inline int other(const Free &f) { return f.n; }
         assert_eq!(on.end(), end, "{}", on.out);
         assert_eq!(on.reached(), [format!("1: {print} < llvm::Holder")]);
 
-        // The judge refuses the image below, and then nothing moves.
+        // The comparison refuses the image below and names the function, which
+        // stays in a second plan (WP-799).
         let off = run("print", &files, "stay llvm::Holder\n", false, standard);
-        let stayers = vec!["llvm::Free", "llvm::Holder", print, "llvm::other(const llvm::Free &)"];
-        let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+        let stayers = vec!["llvm::Holder", print];
+        let end = End { stop: "refusal_free", stayers, movers: 2, plans: 2, judgments: 2 };
         assert_eq!(off.end(), end, "{}", off.out);
-        assert!(off.out.contains("finding: DerivedChanged"), "{}", off.out);
+        assert!(off.out.contains("not confirmed"), "{}", off.out);
     }
     let moved = "#pragma once
 namespace llvm { struct Holder { int n = 5; }; }

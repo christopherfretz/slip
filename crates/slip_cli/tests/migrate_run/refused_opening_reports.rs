@@ -240,14 +240,16 @@ class D0 { friend struct T0; public: int d = 0; };\nstruct D1 : T1 { int e = 1; 
     }
 }
 
-/// STATED LIMIT, and a KNOWN LOSS of this rule with `--site-ladders`. The cut of
-/// `a.h` is refused, so `Mask` stays before the first image. Then verify finds
-/// another meaning of `hb`, which a concept over `Mask` constrains. The finding
-/// names no edit, and the ladders have no step for it. With two passes the rule
-/// is off. The first image does not compile then, the ladders make `cc` and `hb`
-/// stay for the error, and 8 of the 12 units are published, seven of them classes
-/// that have nothing to do with `Mask`. The engine publishes 8 with the rule. The
-/// ordinary mode publishes nothing, with or without this rule.
+/// STATED LIMIT of this rule with `--site-ladders`, and a KNOWN LOSS if nothing
+/// that is compiled is compared. The cut of `a.h` is refused, so `Mask` stays
+/// before the first image. Then verify finds another meaning of `hb`, which a
+/// concept over `Mask` constrains. The compiled code is the same, so the engine
+/// and the ladders publish 9 of the 12 units (WP-799). With `--records-only` the
+/// finding decides. It names no edit, the ladders have no step for it, and they
+/// publish nothing. With two passes the rule is off. The first image does not
+/// compile then, the ladders make `cc` and `hb` stay for the error, and publish 8,
+/// seven of them classes that have nothing to do with `Mask`. The ordinary mode
+/// publishes nothing, with or without this rule.
 #[test]
 fn limit_a_concept_over_a_class_that_stays_ends_the_ladders() {
     let each = |text: fn(usize) -> String| (0..6).map(text).collect::<String>();
@@ -271,11 +273,17 @@ namespace legacy {\ntemplate <HasBits T> int hb(const T &t) { return t.bits + 5;
     ]);
     let gcc = both_gcc();
     let two = [LADDERS, &["--passes", "2"]].concat();
+    let by_records = [LADDERS, &["--records-only"]].concat();
     for standard in ["c++20", "c++23"] {
-        for (mode, moved) in [(ENGINE, 8), (LADDERS, 0), (ORDINARY, 0), (&two[..], 8)] {
+        let modes = [(ENGINE, 9), (LADDERS, 9), (&by_records[..], 0), (ORDINARY, 0), (&two[..], 8)];
+        for (mode, moved) in modes {
             let ran = run("concept", &files, standard, mode, &gcc);
             assert_eq!(moves(&ran), [moved, 12 - moved], "{standard} {mode:?}");
-            let changed = if moved == 0 { &[][..] } else { &["kind.h", "m.cpp", "t.h"] };
+            let changed = match moved {
+                0 => &[][..],
+                8 => &["kind.h", "m.cpp", "t.h"],
+                _ => &["kind.h", "m.cpp", "t.h", "x.h"],
+            };
             assert_eq!(ran.published(&files), changed, "{standard} {mode:?}");
         }
     }

@@ -716,13 +716,8 @@ fn lost_lookup(name: &str, text: &[&str], dep: &str, policy: &str, stays: &str) 
 #[test]
 fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
     // The generic one is read-only, so the first image parses.
-    let run = lost_lookup(
-        "read-only",
-        &[CALL, LATER],
-        GENERIC,
-        STAY,
-        "finding: DerivedChanged: all of m.cpp: legacy::f(legacy::A)",
-    );
+    let run =
+        lost_lookup("read-only", &[CALL, LATER], GENERIC, STAY, "emitted: legacy::f(legacy::A)");
     stopped_by_the_judge(&run, "later overload");
 
     // With the generic one moved as well, the kept call names nothing.

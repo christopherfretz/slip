@@ -212,7 +212,8 @@ fn wp802_an_unrelated_function_and_a_later_class_are_published_in_a_closed_world
 fn wp802_known_loss_an_unrelated_function_in_the_destination() {
     unrelated_function("alias", |at, root, _, summary| {
         assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"), "{at}");
-        assert!(!root.join("final.patch").exists(), "{at}");
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        assert_eq!(patch, "", "{at}");
         let [reader] = wp463_ladders::rows(summary, "unconfirmed") else {
             panic!("{at}: {summary:?}")
         };

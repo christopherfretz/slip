@@ -53,3 +53,49 @@ pub(super) fn section(
     let rows = rows.iter().map(row).collect::<Option<Vec<_>>>()?;
     (!rows.is_empty()).then_some(rows)
 }
+
+#[cfg(test)]
+mod tests {
+    use slip_model::differing::RowSites;
+
+    use super::*;
+
+    fn finding(kind: FindingKind, key: Option<u8>) -> Finding {
+        let key = key.map(|k| Digest([k; 32]));
+        let (file, name) = (b"/s/a.h".to_vec(), "f<int>".to_owned());
+        Finding { kind, key, file, pre: None, post: None, name, location: None }
+    }
+
+    /// Every row that the comparison may decide is asked for, once, and nothing
+    /// that refuses by itself.
+    #[test]
+    fn the_rows_that_a_walk_is_asked_for() {
+        let found = [
+            finding(FindingKind::DerivedIndeterminate, Some(4)),
+            finding(FindingKind::Changed, Some(3)),
+            finding(FindingKind::DerivedChanged, Some(2)),
+            finding(FindingKind::Indeterminate, Some(1)),
+            finding(FindingKind::DerivedChanged, Some(2)),
+            finding(FindingKind::DerivedChanged, None),
+        ];
+        assert_eq!(candidates(&found), [1, 2, 4].map(|k| Digest([k; 32])));
+    }
+
+    /// A row in one image is listed. With one that no image has there is no
+    /// section, and so no comparison that could accept the reader.
+    #[test]
+    fn a_row_that_no_image_has_leaves_no_section() {
+        let side = |keys: &[u8]| {
+            let sites = RowSites { unknown: "place/none".into(), ..RowSites::default() };
+            Side::of_sites(keys.iter().map(|&k| (Digest([k; 32]), sites.clone())).collect())
+        };
+        let (pre, post) = (side(&[1]), side(&[2]));
+        let rows = [1, 2, 3].map(|k| finding(FindingKind::DerivedChanged, Some(k)));
+        let listed = section(&rows[..2], Some(&pre), &post).unwrap();
+        let images: Vec<_> = listed.iter().map(|r| (r.pre.is_some(), r.post.is_some())).collect();
+        assert_eq!(images, [(true, false), (false, true)]);
+        assert_eq!(section(&rows, Some(&pre), &post), None);
+        assert_eq!(section(&rows[..2], None, &post), None);
+        assert_eq!(section(&[], Some(&pre), &post), None);
+    }
+}

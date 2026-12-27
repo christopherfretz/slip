@@ -108,6 +108,23 @@ impl Side {
         self.sites.binary_search_by(|(k, _)| k.cmp(key)).ok().map(|i| &self.sites[i].1)
     }
 
+    /// A side that has nothing but `sites`, sorted by key.
+    #[cfg(test)]
+    pub fn of_sites(sites: Vec<(Digest, RowSites)>) -> Self {
+        Self {
+            tu: Digest([0; 32]),
+            names: Vec::new(),
+            units: Vec::new(),
+            traces: Vec::new(),
+            causes: Vec::new(),
+            notes: Vec::new(),
+            skipped_group_opener: None,
+            unstable: 0,
+            panicked: false,
+            sites,
+        }
+    }
+
     /// The units of `key`.
     fn units_of(&self, key: &Digest) -> &[UnitAt] {
         let start = self.units.partition_point(|u| u.key < *key);

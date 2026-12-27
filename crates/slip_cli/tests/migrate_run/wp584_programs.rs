@@ -301,7 +301,7 @@ stay legacy::operator+(legacy::B, int)",
         first: Row("finding"),
         then: Then {
             stop: "base_verified",
-            stays: &["finding: DerivedChanged: all of m.cpp: legacy::operator+(legacy::A, int)"],
+            stays: &["emitted: legacy::operator+(legacy::A, int)"],
             value: 9,
         },
     },
@@ -317,7 +317,7 @@ int main() { return g::call(legacy::A{1}); }",
         then: Then {
             stop: "base_verified",
             stays: &[
-                "finding: DerivedChanged: all of m.cpp: legacy::swp(legacy::A &, legacy::A &)",
+                "emitted: legacy::swp(legacy::A &, legacy::A &)",
             ],
             value: 9,
         },

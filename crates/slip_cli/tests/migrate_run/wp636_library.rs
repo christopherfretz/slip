@@ -110,10 +110,11 @@ fn wp636_a_library_without_a_digest_holds_back_only_what_its_reader_reads() {
 
 /// The file compares two pairs, and the class stays while its `operator==`
 /// moves. A deduction in `<utility>` has no digest in either image, but the
-/// difference is what rejects the file. Its own movers stay, and `h` of the
-/// header that it reads moves.
+/// difference is what rejects the file. The compiled code names the operator,
+/// which stays (WP-799). The other two movers of the file and `h` of the header
+/// that it reads move.
 #[test]
-fn wp636_a_file_with_a_difference_stays_before_all_that_it_reads() {
+fn wp636_a_unit_with_a_difference_stays_before_its_file() {
     let h = "#pragma once\nnamespace legacy { inline int h() { return 1; } }\n";
     let main = "#include <utility>\n#include \"h.h\"
 namespace base { struct B { int k = 0; };
@@ -133,10 +134,9 @@ int main() { return legacy::right() ? 6 + legacy::h() : 50; }\n";
         let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
         let [stay] = &causes(&root, &summary)[..] else { panic!("{summary:?}") };
-        assert!(stay.starts_with("finding: DerivedChanged: all of m.cpp: "), "{stay}");
-        assert!(!stay.contains("legacy::h()"), "{stay}");
+        assert_eq!(stay, "emitted: legacy::operator==(const legacy::Arg &, const legacy::Arg &)");
         let census = get_field(&summary, "stayer_census").unwrap();
-        assert_eq!(get_u64(census, "movers"), Some(1));
+        assert_eq!(get_u64(census, "movers"), Some(3));
         same_value(standard, &root, &summary, 7);
     }
 }

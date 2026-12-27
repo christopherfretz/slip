@@ -491,9 +491,13 @@ fn a_row_that_differs_is_classed_by_all_of_its_places() {
     let unknown = Some(RowSites { unknown: "place/none".into(), ..RowSites::default() });
     let found = judged([sites(std::slice::from_ref(&here)), unknown], other(), true);
     assert_eq!(found, Some((RowClass::Unknown, 0, false, "place/none".into())));
-    let further = Some(RowSites { further: true, holders: vec![here], ..RowSites::default() });
-    let found = judged([None, further], other(), true);
-    assert_eq!(found, Some((RowClass::Compiled, 1, true, String::new())));
+    // One image is enough to mark the row.
+    let further =
+        Some(RowSites { further: true, holders: vec![here.clone()], ..RowSites::default() });
+    for before in [None, sites(&[here])] {
+        let found = judged([before, further.clone()], other(), true);
+        assert_eq!(found, Some((RowClass::Compiled, 1, true, String::new())));
+    }
     // A direct difference beside it: the walk lists no row.
     assert_eq!(judged(nobody(), nobody(), false), None);
 }

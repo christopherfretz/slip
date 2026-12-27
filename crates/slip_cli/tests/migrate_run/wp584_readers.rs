@@ -67,6 +67,8 @@ fn judge_within(
 const REST: &str = "legacy::helper(); \
 legacy::operator==(const legacy::Arg &, const legacy::Arg &); \
 legacy::swap(legacy::Arg &, legacy::Arg &); legacy::swaps; legacy::text()";
+/// The one stay for the `swap` that the library would replace.
+const SWAP: &str = "emitted: legacy::swap(legacy::Arg &, legacy::Arg &)";
 /// The row and the stay of a file whose comparison of two `Arg` is lost.
 const OPERANDS: &str = "invalid operands to binary expression ('legacy::Arg' and 'legacy::Arg')";
 
@@ -173,12 +175,9 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     );
     let moves = main.replace(SHOW, "");
     let library = LIBRARY.replace(PRINT, "");
-    let stays = [
-        "finding: DerivedChanged: \
-         all of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)",
-        &format!("finding: DerivedChanged: all that m.cpp reads: {REST}"),
-    ];
-    let then = ("base_verified", &stays[..]);
+    // The comparison names the `swap`, which stays with its class (WP-799).
+    let stays = [SWAP];
+    let then = ("refusal_free", &stays[..]);
     let split = first("swap-split", &main, &[("r.h", LIBRARY)], "", then);
     assert_eq!(rejection(split.why()), ["m.cpp: finding: DerivedChanged"]);
     let wanted = BTreeMap::from([("m.cpp", vec![("finding", "DerivedChanged")])]);
@@ -212,14 +211,13 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         let (main, other) = programs(swap, equal);
         first(tag, &main, &[("b.cpp", &other), ("r.h", LIBRARY)], "", then)
     };
-    let changed = "finding: DerivedChanged: all";
     let of_b = format!("diagnostic: {OPERANDS}: all that b.cpp reads");
     let lost = format!("{of_b}: {REST}");
     let row = format!("b.cpp: diagnostic: {OPERANDS}");
-    let own = format!("{changed} of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)");
-    let all = format!("{of_b}; {changed} that m.cpp reads: {REST}");
-    let stays = ["diagnostic: legacy::eq()", &own, &all];
-    let both = run("blind-changed", swap, breaks, ("base_verified", &stays[..]));
+    let rest = REST.replace("legacy::swap(legacy::Arg &, legacy::Arg &); ", "");
+    let left = format!("{of_b}: {rest}");
+    let stays = [SWAP, "diagnostic: legacy::eq()", &left];
+    let both = run("blind-changed", swap, breaks, ("refusal_free", &stays[..]));
     assert_eq!(rejection(both.why()), [&*row, "m.cpp: finding: DerivedChanged"]);
     let rejected = both.stopped("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp", &"m.cpp"]);
@@ -235,20 +233,14 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
     assert_eq!(blind.unverified(), ("site_blinded", true));
 
-    let own = format!(
-        "{changed} of m.cpp: legacy::eq(); legacy::right(); legacy::show(const legacy::Arg &)"
-    );
-    let all =
-        format!("{}; {changed} that m.cpp reads: {REST}", of_b.replace("legacy::Arg'", "Arg'"));
-    let stays = [&*own, &*all];
-    let alone = run("changed-only", swap, "a == b", ("base_verified", &stays[..]));
+    let alone = run("changed-only", swap, "a == b", ("refusal_free", &[SWAP][..]));
     assert_eq!(rejection(alone.why()), ["m.cpp: finding: DerivedChanged"]);
     assert_eq!(alone.stopped("budget_exhausted").keys().collect::<Vec<_>>(), [&"m.cpp"]);
     assert_eq!(alone.unverified(), ("mismatch", false));
 
     let (main, other) = programs("swap(a, b)", "a == b");
     judge("not-blind", &main, &[("b.cpp", &other), ("r.h", LIBRARY)]).published();
-    refused.runs(5);
+    refused.runs(6);
 }
 
 /// The target of a namespace alias names the moved namespace, also where

@@ -26,17 +26,31 @@ const CALL: &str = "int main() { return legacy::f(); }\n";
 /// 40 more. It is rejected, and what is moved in the end returns `value`: all
 /// but `n.cpp` stays.
 fn not_parted(tag: &str, main: &str, extra: &[(&str, &str)], stays: &[&str], value: i32) {
+    not_parted_but("n.cpp", tag, main, extra, stays, value);
+}
+
+/// The same where a unit of the file `moved` moves, if the program has that file.
+fn not_parted_but(
+    moved: &str,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    stays: &[&str],
+    value: i32,
+) {
     let extra: Vec<_> = extra.iter().copied().chain([("dep/dep.h", SIZES)]).collect();
     let alone = extra.iter().any(|(file, _)| *file == "n.cpp");
     let options = &["--judged-control"];
     for standard in ["c++20", "c++23"] {
         let tag = format!("wp636-comparison-{tag}-{standard}");
         let (run, _) = migrate_values(standard, &tag, main, &extra, "", options, None);
-        let stop = if alone { "refusal_free" } else { "base_verified" };
+        let rest = alone || moved == "m.cpp";
+        let stop = if rest { "refusal_free" } else { "base_verified" };
         assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
         assert_eq!(causes(&run.root, &run.summary), stays, "{tag}");
         let changed: Vec<_> = run.patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
-        assert_eq!(changed, if alone { &["n.cpp"][..] } else { &[] }, "{tag}");
+        let files: Vec<_> = rest.then_some(moved).into_iter().collect();
+        assert_eq!(changed, files, "{tag}");
         same_value(standard, &run.root, &run.summary, value);
 
         let policy = format!("stay {}\n", stays[0].strip_prefix("finding: ").unwrap());
@@ -70,8 +84,8 @@ fn function(local: &str, compare: &str) -> String {
 }
 
 const F: &str = "finding: legacy::f()";
-const OPERATOR: &str =
-    "finding: DerivedChanged: all of m.cpp: legacy::operator==(const ext::G &, const ext::G &)";
+/// The comparison of the compiled code names it (WP-799).
+const OPERATOR: &str = "emitted: legacy::operator==(const ext::G &, const ext::G &)";
 
 #[test]
 fn wp636_a_defaulted_equality_keeps_its_operator() {
@@ -96,8 +110,7 @@ namespace legacy { inline Order operator<=>(const ext::G &a, const ext::G &b) { 
 ";
     let local = "struct L { ext::G g; Order operator<=>(const L &) const = default; };";
     let main = [main, &function(local, "L{{1}} < L{{2}} ? 0 : 40"), CALL].concat();
-    let operator = "finding: DerivedChanged: all of m.cpp: \
-         legacy::operator<=>(const ext::G &, const ext::G &)";
+    let operator = "emitted: legacy::operator<=>(const ext::G &, const ext::G &)";
     not_parted("order", &main, &[], &[F, operator], 4);
 }
 
@@ -111,9 +124,8 @@ namespace legacy { inline bool operator<(const ext::G &a, const ext::G &b) { ret
     let local =
         "struct L { ext::G g; std::weak_ordering operator<=>(const L &) const = default; };";
     let main = [EQUAL, less, &function(local, "L{{1}} < L{{2}} ? 0 : 40"), CALL].concat();
-    let operators = "finding: DerivedChanged: all of m.cpp: \
-         legacy::operator<(const ext::G &, const ext::G &); \
-         legacy::operator==(const ext::G &, const ext::G &)";
+    let operators = "emitted: legacy::operator<(const ext::G &, const ext::G &); \
+         emitted: legacy::operator==(const ext::G &, const ext::G &)";
     not_parted("two-operators", &main, &[], &[F, operators], 4);
 }
 
@@ -144,10 +156,9 @@ fn wp636_a_defaulted_equality_in_a_member_of_a_staying_class_keeps_its_operator(
          return (int)sizeof(c) + (L{{{{1}}}} == L{{{{2}}}} ? 40 : 0); }} }}; \
          inline int f() {{ return K{{}}.f(); }} }}\n"
     );
-    let rest = "finding: DerivedChanged: all of m.cpp: legacy::f(); \
-         legacy::operator==(const ext::G &, const ext::G &)";
     let main = [EQUAL, &class, CALL].concat();
-    not_parted("member", &main, &[], &["finding: legacy::K", rest], 4);
+    // `f` calls the class that stays, and moves.
+    not_parted_but("m.cpp", "member", &main, &[], &["finding: legacy::K", OPERATOR], 4);
 }
 
 /// The other way round: the operator has the macro and stays, and `f` would move.
@@ -182,9 +193,7 @@ fn wp636_a_defaulted_equality_in_a_header_keeps_its_operator() {
     let alone =
         "namespace legacy { int solo() { return 1; } }\nint n() { return legacy::solo(); }\n";
     let main = "#include \"f.h\"\nint n();\nint main() { return legacy::f() + n(); }\n";
-    let operator = "finding: DerivedChanged: all that m.cpp reads: \
-         legacy::operator==(const ext::G &, const ext::G &)";
-    not_parted("header", main, &[("f.h", &header), ("n.cpp", alone)], &[F, operator], 5);
+    not_parted("header", main, &[("f.h", &header), ("n.cpp", alone)], &[F, OPERATOR], 5);
 }
 
 /// The same class at namespace scope is right: it has a digest of its own.
@@ -221,8 +230,8 @@ inline std::strong_ordering operator<=>(const ext::G &a, const ext::G &b) { retu
 /// stays and the operator moves, or the other way round. The comparison of the
 /// instantiation would then take the library's template, and the program would
 /// return 44. The front end finds the operator that the sources have, so its
-/// row differs and the image is refused. Where the operator stays (`operator`)
-/// the engine then lets the template stay with it and publishes the rest. The
+/// row differs and the image is refused. The engine then lets the other one stay
+/// too, which the compiled code names (WP-799), and publishes the rest. The
 /// ordinary run keeps the two together and moves something else.
 #[test]
 fn wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison() {
@@ -268,10 +277,9 @@ fn wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison() {
             "{head}namespace legacy {{ {class}\nusing M = N<ext::G>;\n\
              int f() {{ return {size} + ({compare} ? 40 : 0); }} }}\n{CALL}"
         );
-        let engine = if name == "operator" { "refusal_free" } else { "base_verified" };
         for standard in ["c++20", "c++23"] {
             for (mode, options, stop) in [
-                ("engine", &["--judged-control"][..], engine),
+                ("engine", &["--judged-control"][..], "refusal_free"),
                 ("ladders", &["--site-ladders"], "base_verified"),
                 ("ordinary", &[], "refusal_free"),
             ] {
@@ -280,6 +288,13 @@ fn wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison() {
                 let run = migrate_at(standard, &tag, &main, &extra, "", options, None);
                 same_value(standard, &run.root, &run.summary, 4);
                 assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+                if mode == "engine" && name != "operator" {
+                    let stays = causes(&run.root, &run.summary);
+                    let [_, .., operator] = &stays[..] else { panic!("{tag}: {stays:?}") };
+                    let named = if name == "order" { "<=>" } else { "==" };
+                    let unit = format!("emitted: legacy::operator{named}(const ext::G &");
+                    assert!(operator.starts_with(&unit), "{tag}: {stays:?}");
+                }
                 if (name, mode) == ("operator", "engine") {
                     let operator = "finding: legacy::operator==(const ext::G &, const ext::G &)";
                     let stays = [operator, "finding: legacy::N"];
