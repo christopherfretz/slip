@@ -138,7 +138,7 @@ fn at(text: &str, what: &str) -> u64 {
     text.find(what).unwrap() as u64
 }
 
-/// The brief's first program. The read-only call finds one function for each
+/// The read-only call finds one function for each
 /// type that it is made for, and both are given. The class of the lost one
 /// stays, and is what brought it.
 #[test]
@@ -163,7 +163,7 @@ fn wp821_a_dependent_call_refers_to_what_an_argument_brought() {
     }
 }
 
-/// The brief's second program: a lookup row answers, for the planner makes no
+/// A lookup row answers, for the planner makes no
 /// claim at a name that only an argument finds. The next plan has it again.
 #[test]
 fn wp821_a_call_refers_to_the_function_that_was_lost() {
@@ -185,8 +185,8 @@ fn wp821_a_call_refers_to_the_function_that_was_lost() {
     }
 }
 
-/// The brief's third program publishes its first image, so no row is there to
-/// relate.
+/// An operator called by its qualified name. The run publishes its first image,
+/// so no row is there to relate.
 #[test]
 fn wp821_a_published_image_has_no_relations() {
     for standard in STANDARDS {
@@ -196,7 +196,7 @@ fn wp821_a_published_image_has_no_relations() {
     }
 }
 
-/// The third program with a better match in the destination, which takes both
+/// The same program with a better match in the destination, which takes both
 /// calls. The name refers to the operator, and not to `main` around it or to
 /// the class of its operands.
 #[test]

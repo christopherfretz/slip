@@ -263,6 +263,14 @@ fn answer(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named) {
 
 /// [`answer`], and what each row is in every plan.
 fn answer_with_ids(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named, Vec<holds::RowId>) {
+    let (reader, named, told) = answer_told(change);
+    (reader, named, told.into_iter().map(|(id, _)| id).collect())
+}
+
+/// What each row is in every plan, and what it is about.
+type Told = Vec<(holds::RowId, relate::About)>;
+
+fn answer_told(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named, Told) {
     let mut judged = gate::Judged::default();
     judged.verdict.checked = true;
     let mut case = Case {
@@ -305,7 +313,7 @@ fn answer_with_ids(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named, 
         engine.answers(&image, &judged, &mut requests, &mut rows)
     });
     let reader = answers.remove(&READER.0).unwrap();
-    let ids = rows.ids(&protocol::Readers::from([READER.0])).collect();
+    let told = rows.told(READER.0);
     let named = rows.reasons().into_iter().map(|(row, reason)| {
         let asked = requests.iter().filter(|(_, by)| by[&READER.0].contains(&row));
         let sites: Vec<_> = asked.map(|(at, _)| at.clone()).collect();
@@ -314,7 +322,7 @@ fn answer_with_ids(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named, 
         (reason, sites)
     });
     let named = named.collect();
-    (reader, named, ids)
+    (reader, named, told)
 }
 
 /// An error can cause those after it, whatever ids their rows have.
@@ -673,6 +681,44 @@ fn wp820_each_rejection_is_a_row_that_every_plan_knows() {
     assert_eq!(split, [id(issues::SPLIT, Some(Place::Key(ENTITY)))]);
     let (_, _, none) = answer_with_ids(|_| ());
     assert_eq!(none, [id("no_answer", None)]);
+}
+
+/// WP-821. Each row is kept with what it is about: the unit that an error or a
+/// split names, and the site of a binding.
+#[test]
+fn wp821_each_row_is_kept_with_what_it_is_about() {
+    use crate::verify_diagnostics::{Diagnostic, UnitEvidence};
+    let about = |change: fn(&mut Case)| {
+        let (_, _, told) = answer_told(change);
+        told.into_iter().map(|(id, about)| (id.kind.0, about)).collect::<Vec<_>>()
+    };
+    let unit = |key| relate::About { named: Some(key), places: vec![] };
+    let errors = about(|c| {
+        let error = |text: &str| Diagnostic { message: text.into(), sites: vec![] };
+        let diagnostics = vec![error("one"), error("two")];
+        let unit = UnitEvidence { diagnostics, ..UnitEvidence::default() };
+        c.evidence.diagnosed.insert(READER, unit);
+        c.judged.verdict.rejected.insert(READER, publication::Rejection::default());
+        c.judged.blame.diagnostic_units.insert((READER, 1), UNIT);
+    });
+    let mut errors: Vec<_> = errors.into_iter().map(|(_, about)| about.named).collect();
+    errors.sort();
+    assert_eq!(errors, [None, Some(UNIT)]);
+    let split = about(|c| {
+        c.movers = vec![ENTITY];
+        (c.report, c.checked, _) = stale_reader(READER, ENTITY);
+    });
+    assert_eq!(split, [(issues::SPLIT, unit(ENTITY))]);
+    let binding = about(|c| {
+        c.movers = vec![ENTITY];
+        c.judged.bindings.insert(at(10), BTreeSet::from([READER]));
+    });
+    let [("binding", binding)] = &*binding else { panic!("{binding:?}") };
+    let place = |at: &relate::Spot| (at.path.clone(), at.offset, at.mark);
+    let places: Vec<_> = binding.places.iter().map(place).collect();
+    assert_eq!(places, [(b"/src/n.cpp".to_vec(), 10, "slot")]);
+    assert_eq!(binding.named, Some(ENTITY));
+    assert_eq!(about(|_| ()), [("no_answer", relate::About::default())]);
 }
 
 /// What the ledger of `p` says of its only hold: the state after each plan, and

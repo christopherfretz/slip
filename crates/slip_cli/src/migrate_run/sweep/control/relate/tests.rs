@@ -125,8 +125,7 @@ fn unknown() -> Got {
     (BTreeSet::new(), Via::Unknown, None)
 }
 
-/// The brief's test 4. An error is not the same as no claims: neither the name
-/// nor a lookup of the row stands beside a plan that is lost.
+/// An error is not the same as no claims: neither the name nor a lookup of the row stands beside a plan that is lost.
 #[test]
 fn wp821_a_plan_that_cannot_be_read_leaves_the_rows_unknown() {
     let table = lookups(12, &[(UnitRef::Keyed(FOUND), None)]);

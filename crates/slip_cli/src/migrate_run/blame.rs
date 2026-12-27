@@ -1458,6 +1458,20 @@ mod tests {
         assert_eq!(judged.finding(&at(5, None)), Target::Unit(KEY));
     }
 
+    /// The number is that of the error in the evidence, whatever its message.
+    #[test]
+    fn wp821_an_error_tells_the_unit_that_it_names() {
+        use crate::verify_diagnostics::UnitEvidence;
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let last = Diagnostic { message: "a".into(), ..diag(&[(Kind::Declaration, 10)]) };
+        let diagnostics = vec![diag(&[(Kind::Caret, 7)]), last];
+        let unit = UnitEvidence { diagnostics, ..UnitEvidence::default() };
+        let mut round = Round::default();
+        round.diagnostics(READER, &unit, &index, &ladders);
+        assert_eq!(round.diagnostic_units, BTreeMap::from([((READER, 1), KEY)]));
+    }
+
     #[test]
     fn wp465_conflicting_finding_sites_are_listed_unattributed_and_never_accepted() {
         let (survey, image, ladders, movers) = fixture();
