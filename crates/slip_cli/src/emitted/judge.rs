@@ -79,8 +79,9 @@ pub(crate) enum Answer {
     NotCompiled { compiler: String },
     /// The image is not to be published: why, and the first name if there
     /// is one. `movers` are the entities it is about, if the comparison names
-    /// any, moved or not.
-    Refused { why: String, first: Option<String>, movers: BTreeSet<Digest> },
+    /// any, moved or not. `together`: it is refused for what the commands emit
+    /// together, so another command's files can be the reason.
+    Refused { why: String, first: Option<String>, movers: BTreeSet<Digest>, together: bool },
 }
 
 /// What a comparison that found no difference covers.
@@ -101,7 +102,7 @@ pub(crate) struct Same {
 
 /// The answer that `found` is. `same` names the compiler.
 pub(super) fn settle(found: Comparison, same: Same) -> Answer {
-    let refused = |why, first, movers| Answer::Refused { why, first, movers };
+    let refused = |why, first, movers| Answer::Refused { why, first, movers, together: false };
     match found.verdict {
         Verdict::Equal => Answer::Same(Same {
             entities: found.entities,
@@ -131,7 +132,7 @@ pub(super) fn settle(found: Comparison, same: Same) -> Answer {
 const NO_ANSWER: &str = "what the compiler emits cannot be compared";
 
 fn refused(why: impl Into<String>) -> Answer {
-    Answer::Refused { why: why.into(), first: None, movers: BTreeSet::new() }
+    Answer::Refused { why: why.into(), first: None, movers: BTreeSet::new(), together: false }
 }
 
 fn not_compiled(observer: &Observer) -> Answer {
@@ -508,18 +509,23 @@ impl Judge {
                         (id, (symbol.to_owned(), movers.collect()))
                     })
                     .collect();
+            let together = |why, first, movers| Answer::Refused {
+                why,
+                first: Some(first),
+                movers,
+                together: true,
+            };
             for (id, (symbol, movers)) in split {
                 let why = "two commands do not agree on the name that a symbol has in the image";
                 let own = own.get_mut(&id).expect("it has the pair");
                 (own.equal, own.rule) = (false, None);
-                answer(id, Answer::Refused { why: why.to_owned(), first: Some(symbol), movers });
+                answer(id, together(why.to_owned(), symbol, movers));
             }
             let mut rules: Vec<Rule> = own.values().filter_map(|own| own.rule).collect();
             for (id, guess) in unconfirmed(&own, &seen) {
                 rules.push(guess.rule);
                 let why = format!("{NO_ANSWER}: {}", guess.rule.why());
-                let first = Some(guess.first.to_owned());
-                answer(id, Answer::Refused { why, first, movers: guess.movers });
+                answer(id, together(why, guess.first.to_owned(), guess.movers));
             }
             for rule in rules {
                 *by_order.refused.entry(rule).or_default() += 1;

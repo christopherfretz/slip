@@ -82,21 +82,25 @@ int main() { return legacy::count() + 3; }
 }
 
 /// The value of the source of a run and that of its published image, of
-/// `files`.
+/// `files`: those with a command, and the headers that change.
 fn values(ran: &Ran, compiler: &Compiler, standard: &str, files: &[&str]) -> [Option<i32>; 2] {
     let vfs = json::parse(&fs::read(ran.root.join("vfs.json")).unwrap()).unwrap();
     let changed: Vec<_> =
         rows(&vfs, "roots").iter().flat_map(|dir| rows(dir, "contents")).collect();
     let own = |image: bool| {
         let mut build = (compiler.build)();
+        let dir = ran.root.join(if image { "own-image" } else { "own-source" });
+        fs::create_dir(&dir).unwrap();
         build.arg(format!("-std={standard}")).arg("-w").arg("-I").arg(ran.root.join("src"));
         for name in files {
             let new = changed.iter().find(|file| get_str(file, "name") == Some(name));
             let new = new.filter(|_| image).map(|file| get_str(file, "external-contents").unwrap());
-            let copy = ran.root.join(format!("own-{name}"));
+            let copy = dir.join(name);
             fs::copy(new.map_or_else(|| ran.root.join("src").join(name), PathBuf::from), &copy)
                 .unwrap();
-            build.arg(copy);
+            if copy.extension().is_some_and(|ext| ext == "cpp") {
+                build.arg(copy);
+            }
         }
         let out = build.arg("-o").arg(ran.root.join("prog")).output().unwrap();
         assert!(out.status.success(), "{}: {}", ran.at, String::from_utf8_lossy(&out.stderr));
@@ -204,6 +208,119 @@ int main() { return legacy::k(); }
                 assert_eq!(by_order(&ran, "undefined"), [u64::from(gcc), 0], "{}", ran.at);
                 assert_eq!(in_vain > 0, gcc, "{}: {in_vain}", ran.at);
             }
+        }
+    }
+}
+
+/// Three readers of `m.cpp`'s program: `other.cpp` alone defines what it calls,
+/// and only g++ compiles there a line whose column the move changes.
+const DEFINER: [(&str, &str); 5] = [
+    (
+        "t.h",
+        "#pragma once
+namespace legacy { struct E { int v; }; }
+template <bool, class T> struct when {};
+template <class T> struct when<true, T> { using type = T; };
+template <bool B> using enable = typename when<B, int>::type;
+template <class T, enable<(sizeof(T) > 1)> = 0> int tg(const T &);
+",
+    ),
+    (
+        "u.h",
+        "#pragma once
+#include <source_location>
+namespace legacy { inline int k() { return 7; } }
+#ifdef WITH_COL
+consteval int col(std::source_location s = std::source_location::current()) { return s.column(); }
+#else
+constexpr int col() { return 0; }
+#endif
+",
+    ),
+    ("w.h", "#pragma once\ninline int g() { return legacy::k() * 100 + col(); }\n"),
+    (
+        "other.cpp",
+        "#ifndef __clang__
+#define WITH_COL
+#endif
+#include \"t.h\"
+#include \"u.h\"
+#include \"w.h\"
+template <class T, enable<(sizeof(T) > 1)>> int tg(const T &) { return 7; }
+int off = 0;
+template int tg(const legacy::E &);
+int b() { return g(); }
+",
+    ),
+    (
+        "third.cpp",
+        "#include \"u.h\"
+namespace other { namespace newage { int k(); } }
+using namespace other;
+#include \"w.h\"
+int c() { return g(); }
+",
+    ),
+];
+/// `::newage` is longer than `legacy`, and `newage` is not.
+const TO_NEWAGE: &str = "--judged-control --from legacy --to newage";
+const DEFINER_MAIN: &str = "#include \"t.h\"
+extern int off;
+int b();
+int main() { return off ? tg(legacy::E{}) : b() / 100; }
+";
+
+/// §2 and WP-584 §2: a trial changes `other.cpp`, which then shows nothing of
+/// the only definition of what `m.cpp` calls. The answer of `m.cpp` rests on
+/// that file, although the trial changes no file that `m.cpp` reads. The trial
+/// is lost, and the run goes on.
+#[test]
+fn wp862_a_trial_that_breaks_the_only_definer_does_not_stop_the_run() {
+    // The static local is a pair by order of its own.
+    let bodies =
+        [("only-definer", "return 1;", 1), ("counted", "static int n = 0; return ++n;", 2)];
+    for (tag, body, pairs) in bodies {
+        let solo = format!(
+            "namespace legacy {{ inline int solo() {{ {body} }} }}\nint d() {{ return legacy::solo(); }}\n"
+        );
+        let beside = [&DEFINER[..], &[("d.cpp", &solo)]].concat();
+        let program = Program { tag, dep: "", main: DEFINER_MAIN };
+        for compiler in &gccs("a trial that breaks the only definer") {
+            for standard in STANDARDS {
+                let ran = program.run_beside(compiler, standard, TO_NEWAGE, O0, &beside);
+                let stop = get_str(&ran.summary, "stop_reason");
+                assert_eq!(stop, Some("refusal_free"), "{}", ran.said);
+                assert!(ran.patch.contains("+namespace newage { inline int solo()"), "{}", ran.at);
+                assert_eq!(by_order(&ran, "undefined"), [pairs, 1], "{}", ran.at);
+                let files = ["m.cpp", "other.cpp", "third.cpp", "d.cpp", "t.h"];
+                assert_eq!(values(&ran, compiler, standard, &files), [Some(7); 2], "{}", ran.at);
+            }
+        }
+    }
+}
+
+/// The other way round: a trial has a second file accepted by verify, and so
+/// compared, which has the new symbol in its source. `b.cpp` is refused for
+/// that, although no file that it reads changes. Its unit stays, the run goes
+/// on, and the rest is published.
+#[test]
+fn wp862_a_trial_that_shows_the_symbol_elsewhere_does_not_stop_the_run() {
+    let main = "int taken __asm__(\"_ZZN4acme1cEvE1n\") = 1;
+namespace legacy { inline int k() { return 7; } }
+namespace other { namespace acme { int k(); } }
+using namespace other;
+int main() { return legacy::k(); }
+";
+    let local = "namespace legacy { inline int c() { static int n = 6; return ++n; } }
+int b() { return legacy::c(); }
+";
+    let program = Program { tag: "shown-elsewhere", dep: "", main };
+    for compiler in &compilers("a trial that shows the symbol elsewhere") {
+        for standard in STANDARDS {
+            let ran = program.run_beside(compiler, standard, JUDGED, O0, &[("b.cpp", local)]);
+            let stop = get_str(&ran.summary, "stop_reason");
+            assert_eq!(stop, Some("refusal_free"), "{}", ran.said);
+            assert_eq!(by_order(&ran, "elsewhere")[1], 1, "{}", ran.said);
         }
     }
 }

@@ -156,6 +156,8 @@ pub(super) struct Refusal {
     pub movers: BTreeSet<Digest>,
     /// The changed files that its compiler reads and the front end does not.
     pub unlisted: BTreeSet<Vec<u8>>,
+    /// What other commands emit is part of the reason.
+    pub together: bool,
     /// How verify accepts the reader.
     verify: &'static str,
 }
@@ -310,6 +312,11 @@ impl Second {
     /// compared too. A pass that edits the image of an earlier one is not
     /// asked about: the last gate compares the flat image with the original
     /// source.
+    ///
+    /// Only the question about all the readers of a run is put to the
+    /// compilers. What one emits can hold another back, so a question about
+    /// fewer gets what that one said of them, and changes no count of it
+    /// (WP-862 §2).
     pub fn compare(
         &self,
         images: &mut Images,
@@ -343,6 +350,21 @@ impl Second {
                     .map(|files| files.iter().map(|f| path(f)).collect()),
             })
             .collect();
+        if basis.selected.len() < basis.selection.len() {
+            let said = images.said.get(&id).map(|said| &said.answers);
+            let answers = readers.iter().filter_map(|r| Some((r.observer.id, said?)));
+            let answers = answers.filter_map(|(id, said)| Some((id, said.get(&id)?.clone())));
+            let answers = answers.collect();
+            self.refuse(
+                images,
+                basis,
+                (id, movers),
+                (&readers, &changed),
+                &answers,
+                (checked, verdict),
+            );
+            return Ok(());
+        }
         let near = |reader: &Observer, files: &BTreeSet<PathBuf>| self.near(reader, files);
         let (store, plan) = (basis.store, basis.plan_id);
         // The walk of the source that verify compared the image with.
@@ -367,22 +389,46 @@ impl Second {
             return Err(Failure::Interrupted);
         }
         let said = images.said.entry(id).or_default();
-        // An image that is asked about again is asked about as a whole.
+        // Of all the readers, also if the image is asked about again.
         said.by_order = by_order;
         said.proposed.extend(proposed.into_inner().unwrap_or_else(PoisonError::into_inner));
-        for (observer, answer) in &answers {
-            let Answer::Refused { why, first, movers: keys } = answer else { continue };
+        said.outside = images.outside.held(&changed);
+        self.refuse(
+            images,
+            basis,
+            (id, movers),
+            (&readers, &changed),
+            &answers,
+            (checked, verdict),
+        );
+        let asked = readers.iter().map(|r| r.observer.id);
+        images.add(id, basis.selection.len(), asked, answers);
+        Ok(())
+    }
+
+    /// Refuses in `verdict` the readers of `image` that `answers` refuses.
+    fn refuse(
+        &self,
+        images: &mut Images,
+        basis: &Basis<'_>,
+        (image, movers): (Digest, &BTreeSet<Digest>),
+        (readers, changed): (&[Reader<'_>], &BTreeMap<PathBuf, Vec<u8>>),
+        answers: &BTreeMap<Digest, Answer>,
+        (checked, verdict): (&MigrationReport, &mut Verdict),
+    ) {
+        for (observer, answer) in answers {
+            let Answer::Refused { why, first, movers: keys, together } = answer else { continue };
             if self.released.contains(observer) {
-                said.released.insert(*observer);
+                images.said.entry(image).or_default().released.insert(*observer);
                 continue;
             }
             let main = basis.selected.iter().find(|o| o.id == *observer).map(|o| &o.main.path);
             let movers = self.entities.named(*observer, keys, movers);
-            let unlisted = self.unlisted(*observer, &readers, &changed);
+            let unlisted = self.unlisted(*observer, readers, changed);
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());
             let (why, first) = (why.clone(), first.clone());
-            let refusal = Refusal { why, first, movers, unlisted, verify };
+            let refusal = Refusal { why, first, movers, unlisted, together: *together, verify };
             images
                 .doubts
                 .entry(*observer)
@@ -391,10 +437,6 @@ impl Second {
             verdict.held_back_by.add(*observer, main.map_or(&[], |m| m.as_slice()), &refusal);
             verdict.emitted.insert(*observer, refusal);
         }
-        said.outside = images.outside.held(&changed);
-        let asked = readers.iter().map(|r| r.observer.id);
-        images.add(id, basis.selection.len(), asked, answers);
-        Ok(())
     }
 
     /// The time that the comparison and the questions took in the run.
@@ -755,7 +797,12 @@ pub(super) mod tests {
         match what {
             "equal" => Answer::Same(Same { version: "a compiler 1.0".into(), ..Same::default() }),
             "no compiler" => Answer::NotCompiled { compiler: "/no/c++".into() },
-            why => Answer::Refused { why: why.into(), first: None, movers: BTreeSet::new() },
+            why => Answer::Refused {
+                why: why.into(),
+                first: None,
+                movers: BTreeSet::new(),
+                together: false,
+            },
         }
     }
 

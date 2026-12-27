@@ -69,7 +69,7 @@ impl Program<'_> {
     }
 
     /// The same with more files. One that ends in `.cpp` has a command of its
-    /// own.
+    /// own. `mode` may hold more options after the first, with spaces.
     pub fn run_beside(
         &self,
         compiler: &Compiler,
@@ -79,12 +79,13 @@ impl Program<'_> {
         beside: &[(&str, &str)],
     ) -> Ran {
         let tag = format!("{}{}", self.tag, flags.concat());
+        let options: Vec<&str> = mode.split_whitespace().collect();
+        let mode = options.first().unwrap_or(&"");
         let at = format!("wp713-{tag}-{}-{standard}{mode}", compiler.name);
         let root = test_root(&at);
-        let options: &[&str] = if mode.is_empty() { &[] } else { &[mode] };
         let extra = [&[("dep/dep.h", self.dep)], beside].concat();
         let main = format!("#include \"dep/dep.h\"\n{}", self.main);
-        let summary = run_configured(&root, "40", &main, "", &extra, options, |db| {
+        let summary = run_configured(&root, "40", &main, "", &extra, &options, |db| {
             compiled_by(db, compiler.path.to_str().unwrap());
             let raw = fs::read_to_string(db).unwrap();
             let options = [&[&*format!("-std={standard}")], flags].concat().join("\",\"");
