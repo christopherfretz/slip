@@ -55,6 +55,7 @@ fn default_run() -> RunArgs {
         estimate_per_byte: None,
         worker_jobs: DEFAULT_WORKER_JOBS,
         worker_stack: DEFAULT_WORKER_STACK,
+        trial_friend_lines: false,
     }
 }
 
@@ -155,6 +156,7 @@ fn s8_option_spellings() {
             estimate_per_byte: Some(32),
             worker_jobs: 2,
             worker_stack: 64 << 20,
+            trial_friend_lines: false,
         },
     };
     assert_eq!(separate, expected);
@@ -674,6 +676,7 @@ fn s8_7_verify_options() {
                 estimate_per_byte: Some(32),
                 worker_jobs: 2,
                 worker_stack: 64 << 20,
+                trial_friend_lines: false,
             },
         }
     );
@@ -1227,4 +1230,27 @@ fn wp584_the_judged_control_has_its_own_judge_budget() {
     assert_eq!(args("--judged-control --judge-rounds 7"), (true, true, 7));
     assert_eq!(args("--site-ladders"), (false, true, 3));
     assert_eq!(args("--site-ladders --judged-control"), (true, true, 40));
+}
+
+/// WP-827: only a run with the judged control hands the trial switch to its workers.
+#[test]
+fn wp827_only_the_judged_control_takes_the_trial_switch() {
+    let given = |line: &str| {
+        let words: Vec<_> = line.split_whitespace().collect();
+        match parse(&words).unwrap() {
+            Invocation::MigrateRun(args) => args.run.trial_friend_lines,
+            Invocation::MigrateSurvey(args) => args.run.trial_friend_lines,
+            other => panic!("{other:?}"),
+        }
+    };
+    let base = "--db c.json --owned /s --from legacy --to acme";
+    assert!(given(&format!("migrate run {base} --judged-control")));
+    for line in [
+        "migrate run",
+        "migrate run --site-ladders",
+        "migrate run --judge-rounds 7",
+        "migrate survey",
+    ] {
+        assert!(!given(&format!("{line} {base}")), "{line}");
+    }
 }

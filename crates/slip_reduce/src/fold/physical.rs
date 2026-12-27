@@ -300,6 +300,11 @@ impl Physical {
         self.links.entry(dependent).or_default().insert(primary);
     }
 
+    /// Whether a same-side constraint joins the two directly.
+    pub fn tied(&self, a: &Digest, b: &Digest) -> bool {
+        self.links.get(a).is_some_and(|to| to.contains(b))
+    }
+
     /// One shortest path to every indirect key. The graph and its
     /// traversal are independent of the proposed repair order.
     pub fn closure_edges(
