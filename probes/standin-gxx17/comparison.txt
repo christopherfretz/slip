@@ -1,0 +1,23 @@
+lib emitted
+test result: ok. 70 passed; 0 failed; 0 ignored; 0 measured; 538 filtered out; finished in 0.09s
+CPU seconds including build: 420.087
+
+migrate_run emitted
+test result: ok. 57 passed; 0 failed; 0 ignored; 0 measured; 1553 filtered out; finished in 94.52s
+CPU seconds including build: 648.680
+skipped: gcc-13 orders the slots alike in c++17
+skipped: gcc-13 orders the slots alike in c++20
+skipped: gcc-13 orders the slots alike in c++23
+skipped: gcc-14 orders the slots alike in c++17
+skipped: gcc-14 orders the slots alike in c++20
+skipped: gcc-14 orders the slots alike in c++23
+
+migrate_run wp713
+test result: ok. 54 passed; 0 failed; 0 ignored; 0 measured; 1556 filtered out; finished in 91.93s
+CPU seconds including build: 567.485
+skipped: gcc-13 orders the slots alike in c++17
+skipped: gcc-13 orders the slots alike in c++20
+skipped: gcc-13 orders the slots alike in c++23
+skipped: gcc-14 orders the slots alike in c++17
+skipped: gcc-14 orders the slots alike in c++20
+skipped: gcc-14 orders the slots alike in c++23
