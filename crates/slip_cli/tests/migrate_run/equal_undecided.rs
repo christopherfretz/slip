@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 
 use super::emitted_images::{Compiler, Ran, clang, compiled_by, failing, gccs};
-use super::wp438_judge::run_to_end;
+use super::refused::TEXTS;
+use super::wp438_judge::{run_text, run_to_end};
 use super::wp463_ladders::rows;
 use super::wp584_compilers::movers;
 use super::wp630_flipped_value::{findings_of, image_report};
@@ -903,26 +904,118 @@ fn known_wrong_wp794_what_nobody_emits_is_not_compared() {
     }
 }
 
-/// §4: a constant that is no length and stands beside the text, with the
-/// length of that text before and after: 12 and 10 with GCC, and its image is
-/// refused. In the right image the constant stays 12. GCC does not show whose
-/// text changed, so that is refused as well (`WP-713.md` §4); clang shows it.
+/// §3: a constant that is no length and stands beside the text, with the
+/// length of that text before and after: 12 and 10 with GCC. That image is
+/// refused for the number. In every other the number stays 12 and only the
+/// text changes, which no comparison accepts yet (`WP-713.md` §4).
 #[test]
 fn wp794_a_constant_like_the_length_beside_its_text() {
     let rest = "#define SAID(x, n) (said(#x, n) + x)
 int main() { char a[ASK]; return SAID(legacy::f(1), sizeof a); }
 ";
     for compiler in compilers() {
-        for (name, by_gcc) in [
-            ("k", "the operand 12 became 10"),
-            ("other", "does not show which text of the source it is"),
-        ] {
+        for name in ["k", "other"] {
             let ran = sized(name, rest).run(&compiler, "c++23", &[ENGINE, "--closed-world"]);
-            if compiler.name == "clang" {
-                moved(&ran, &compiler, "c++23", [12, 12]);
+            let number = name == "k" && compiler.name != "clang";
+            left_open(&ran, if number { "the operand 12 became 10" } else { TEXTS });
+        }
+    }
+}
+
+/// §3: a changed text beside equal undecided rows. The image is right, and the
+/// program without the macro is published
+/// ([`wp794_equal_undecided_rows_are_decided_by_the_compiler`]). The comparison
+/// does not accept a changed text, so it does not decide the reader, and no
+/// option does.
+#[test]
+fn wp794_a_changed_text_beside_undecided_rows_is_refused() {
+    let rest = "#define TRY(x) said(#x, x)
+int said(const char *s, int v) { return s[0] == 0 ? 1 : v; }
+int main() { char a[ASK]; return sizeof a + TRY(legacy::g()); }
+";
+    let case = asking("text", "other", G, VALUES, rest);
+    let text = "a string constant changed, \"legacy::g()\" -> \"acme::g()\"";
+    for standard in ["c++20", "c++23"] {
+        for compiler in compilers() {
+            for mode in [ENGINE, LADDERS] {
+                for released in [&[][..], &["--publish-unconfirmed=MAIN"]] {
+                    let options = [&[mode, "--closed-world"], released].concat();
+                    let ran = case.run(&compiler, standard, &options);
+                    left_open(&ran, TEXTS);
+                    left_open(&ran, text);
+                    let [reader] = rows(&ran.summary, "unconfirmed") else { unreachable!() };
+                    // The engine then lets all stay that the file reads.
+                    let now = if mode == LADDERS { "refused" } else { "unchanged" };
+                    assert_eq!(get_str(reader, "now"), Some(now), "{}", ran.at);
+                }
+            }
+        }
+    }
+}
+
+/// A program in `dir` that runs `compiler` with `flag` too, and says of itself
+/// `version` if there is one.
+fn wrapper(dir: &Path, compiler: &Compiler, flag: &str, version: Option<&str>) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = dir.join(if version.is_some() { "other-g++" } else { "own-g++" });
+    let said = version.map_or_else(String::new, |version| {
+        // The other lines are those by which one knows a GCC.
+        let cc = compiler.path.display();
+        format!(
+            "if [ \"$*\" = --version ]; then echo '{version}'; {cc} --version | tail -n +2; exit 0; fi\n"
+        )
+    });
+    let text = format!("#!/bin/sh\n{said}exec {} {flag} \"$@\"\n", compiler.path.display());
+    fs::write(&program, text).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    program
+}
+
+/// §2: `--compiler` names a script that runs the same GCC with one more flag.
+/// It says the family and the major version of the command's own, so what it
+/// emits decides the reader: the right image is published, and the wrong one of
+/// the same rows is refused. One that says another major version ends the run
+/// at its start. Where an option takes it all the same, it decides nothing,
+/// though it emits the same.
+#[test]
+fn wp794_a_wrapper_of_the_same_compiler_decides() {
+    let dir = test_root("wp794-wrappers");
+    for gcc in gccs("a wrapper of the compiler") {
+        let written = gcc.path.display();
+        let dir = dir.join(gcc.name);
+        fs::create_dir_all(&dir).unwrap();
+        let own = wrapper(&dir, &gcc, "-fno-ident", None);
+        let named = format!("{written}={}", own.display());
+        let other = wrapper(&dir, &gcc, "-fno-ident", Some("g++ (GCC) 99.1.0"));
+        let another = format!("{written}={}", other.display());
+        let allowed = format!("--allow-not-compiled={written}");
+        for standard in ["c++20", "c++23"] {
+            for mode in [ENGINE, LADDERS] {
+                let options = [mode, "--closed-world", "--compiler", &named];
+                let ran = array("other").run(&gcc, standard, &options);
+                moved(&ran, &gcc, standard, [7, 7]);
                 decided(&ran);
-            } else {
-                left_open(&ran, by_gcc);
+                let [row] = rows(&ran.summary, "emitted") else { panic!("{}", ran.said) };
+                assert_eq!(get_str(row, "compiler"), own.to_str(), "{}", ran.at);
+                assert_eq!(get_field(row, "instead"), Some(&Value::Null), "{}", ran.at);
+                left_open(&array("k").run(&gcc, standard, &options), OTHER);
+
+                let options = [mode, "--closed-world", "--compiler", &another];
+                let case = array("other");
+                let root = test_root(&format!("wp794-wrapper-{}-{standard}{mode}", gcc.name));
+                let extra = [("dep/dep.h", case.file("dep/dep.h"))];
+                let given = (&options[..], standard);
+                let (code, said) =
+                    run_text(&root, "40", case.file("m.cpp"), "", &extra, given, |db| {
+                        compiled_by(db, gcc.path.to_str().unwrap());
+                    });
+                let why = format!("`--compiler {another}`: another major version than ");
+                assert!(code == 3 && said.contains(&why), "{code}: {said}");
+                assert!(!root.join("final.patch").exists(), "{said}");
+
+                let options = [&options[..], &[&allowed]].concat();
+                let ran = case.run(&gcc, standard, &options);
+                left_open(&ran, "only the compiler of the command decides it, not ");
             }
         }
     }
@@ -995,6 +1088,15 @@ fn kept(tag: &str, dep: &str, more: &str, call: &str) -> Case {
 
 const OLD: &str = "namespace legacy { inline int old() { return 4; } }";
 
+/// The words of a command for `-c`, with the option that gives GCC 13 the
+/// library that it reads itself ([`only_gcc_13`], in `root`).
+fn with_its_library(compiler: &Compiler, root: &Path) -> String {
+    if compiler.name != "gcc-13" {
+        return "\"-c\"".to_owned();
+    }
+    format!("\"--sysroot={}\", \"-c\"", root.display())
+}
+
 /// WP-255 and §1: a part of `legacy` stays, so its directive stays beside a
 /// new one. The first is a cleared row and the library brings undecided ones:
 /// the two do not stand in each other's way.
@@ -1002,18 +1104,25 @@ const OLD: &str = "namespace legacy { inline int old() { return 4; } }";
 fn wp794_a_kept_directive_beside_undecided_rows_is_published() {
     let dep = format!("{OLD}\nnamespace acme {{ struct Z {{}}; }}");
     let compilers = compilers();
+    let root = test_root("wp794-kept-only-gcc-13");
+    only_gcc_13(&root);
     for (tag, more) in [("plain", ""), ("rows", UNDECIDED), ("library", STD)] {
         let case = kept(tag, &dep, more, "old()");
-        for (standard, mode) in
-            [("c++17", LADDERS), ("c++23", ENGINE), ("c++23", LADDERS), ("c++23", ORDINARY)]
-        {
+        for (standard, mode) in [
+            ("c++17", LADDERS),
+            ("c++20", ENGINE),
+            ("c++23", ENGINE),
+            ("c++23", LADDERS),
+            ("c++23", ORDINARY),
+        ] {
+            // The library has undecided rows from C++20 on.
+            if tag == "library" && standard == "c++17" {
+                continue;
+            }
             for compiler in &compilers {
-                // The front end reads the library of GCC 14.
-                if tag == "library" && (standard == "c++17" || compiler.name != "gcc-14") {
-                    continue;
-                }
                 let options: Vec<_> = mode.split_whitespace().chain(["--closed-world"]).collect();
-                let ran = case.run(compiler, standard, &options);
+                let level = with_its_library(compiler, &root);
+                let ran = case.run_with(compiler, standard, &options, &level);
                 let both = "+using namespace legacy; using namespace ::acme;";
                 assert!(ran.patch.contains(both), "{}: {}", ran.at, ran.said);
                 moved(&ran, compiler, standard, [5, 5]);
@@ -1026,27 +1135,39 @@ fn wp794_a_kept_directive_beside_undecided_rows_is_published() {
 }
 
 /// The wrong twins: with the second directive a name of the first is found
-/// twice, or is another function.
+/// twice, or is another function, which returns 9 and not 4. No image has both
+/// directives, and one that is published returns 5 as before.
 #[test]
 fn wp794_a_kept_directive_that_finds_another_name_is_refused() {
     let programs = [
-        ("lost", format!("{OLD}\nnamespace acme {{ inline int old() {{ return 40; }} }}"), "old()"),
+        ("lost", format!("{OLD}\nnamespace acme {{ inline int old() {{ return 9; }} }}"), "old()"),
         (
             "other",
             "namespace legacy { inline int old(long) { return 4; } }
-namespace acme { inline int old(int) { return 40; } }"
+namespace acme { inline int old(int) { return 9; } }"
                 .to_owned(),
             "old(0)",
         ),
     ];
     let compilers = compilers();
+    let root = test_root("wp794-kept-wrong-only-gcc-13");
+    only_gcc_13(&root);
     for (tag, dep, call) in programs {
-        let case = kept(tag, &dep, UNDECIDED, call);
-        for compiler in &compilers {
-            for mode in [ENGINE, LADDERS] {
-                let ran = case.run(compiler, "c++23", &[mode, "--closed-world"]);
-                let both = "using namespace legacy; using namespace ::acme;";
-                assert!(!ran.patch.contains(both), "{}: {}", ran.at, ran.patch);
+        for (rows, more) in [("rows", UNDECIDED), ("library", STD)] {
+            let case = kept(&format!("{tag}-{rows}"), &dep, more, call);
+            for compiler in &compilers {
+                for (standard, mode) in [("c++20", LADDERS), ("c++23", ENGINE), ("c++23", LADDERS)]
+                {
+                    let level = with_its_library(compiler, &root);
+                    let ran = case.run_with(compiler, standard, &[mode, "--closed-world"], &level);
+                    let both = "using namespace legacy; using namespace ::acme;";
+                    assert!(!ran.patch.contains(both), "{}: {}", ran.at, ran.patch);
+                    let source = ran.root.join("src");
+                    assert_eq!(value(compiler, standard, &source, "-O0"), 5, "{}", ran.at);
+                    if !ran.patch.is_empty() {
+                        moved(&ran, compiler, standard, [5, 5]);
+                    }
+                }
             }
         }
     }
