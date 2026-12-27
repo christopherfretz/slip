@@ -17,7 +17,8 @@
 //!   file (tier 1 when the site is argument text, every component then at tier
 //!   1: `Row::landing`; tier 2 when it is replacement-list text, every
 //!   component then a tier-2 token of an owned file: `Row::body`), a plain
-//!   tier-0 operator declarator-id with a selected namespace route (WP-306),
+//!   tier-0 or tier-1 operator or literal-operator declarator-id or expression
+//!   with a selected namespace route (WP-306, WP-766),
 //!   a file or replacement-list operator using-declarator checked by Kiln
 //!   (WP-5230), or a qualified identifier using-declarator with the same proof
 //!   in a replacement list. An unqualified identifier also starts its site.
@@ -35,10 +36,14 @@
 //! Kiln supplies the names. The source range checks only confirm their exact
 //! spelling and that the edit can be placed.
 
+use std::collections::HashSet;
+
 use slip_digest::query::Keys;
-use slip_digest::spelling::{Requirement, definition_set_key, definition_set_key_after_move};
+use slip_digest::spelling::{
+    Requirement, definition_set_key, definition_set_key_after_move, unmoved_definition_set_key,
+};
 use slip_kiln::Unit;
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, RefRole, RouteKind, WrittenRef,
@@ -68,7 +73,7 @@ use slip_model::migrate::MigrateRule;
 
 use crate::relocate::NsCache;
 
-use super::rows::Site;
+use super::rows::{Site, found_decls};
 use super::world::{Side, World};
 
 /// Bound on a namespace's depth and on a qualifier chain's length.
@@ -293,13 +298,24 @@ fn chain(ast: &Ast, anchor: WrittenRefId) -> Result<(Vec<WrittenRefId>, bool), W
     Err(R::QualifierTooDeep.into())
 }
 
+/// Which declarations move, for the definition set of a dependent name when not
+/// the whole namespace is renamed.
+#[derive(Clone, Copy)]
+pub(super) enum Movement<'a> {
+    /// The set is not asked for.
+    Unasked,
+    /// The declarations of this reader give no selective move.
+    Unplanned,
+    Selected(&'a DeclIdentityMove<'a>),
+}
+
 /// The inputs of one spelling.
 pub(super) struct Ask<'a> {
     pub(super) unit: &'a Unit<'a>,
     pub(super) rule: &'a MigrateRule,
     pub(super) sites: &'a Sites<'a, 'a>,
     pub(super) world: &'a World<'a>,
-    pub(super) partial_move: Option<&'a DeclIdentityMove<'a>>,
+    pub(super) partial_move: Movement<'a>,
     pub(super) requal: Option<&'a RequalSession<'a, 'static>>,
     pub(super) retained: Option<Result<&'a RequalSession<'a, 'static>, &'a SplitSegmentRefusal>>,
     /// The plan's projection with its certified directive retargets, which
@@ -533,13 +549,11 @@ pub(super) fn keep_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<Expecte
 /// the same key under every selection, and keeps it.
 fn stands_in_destination(ask: &Ask<'_>) -> bool {
     let ast = ask.unit.ast();
-    let Ok(DefinitionCandidates::Closed(set)) =
-        definition_candidates(ast, ask.unit.sm(), ask.terminal, None)
-    else {
-        return false;
-    };
+    let Some(set) = closed_set(ask.unit, ask.terminal) else { return false };
     let mut namespaces = NsCache::new(ask.rule);
-    if set.iter().any(|c| namespaces.under_from(ast, c.decl) || namespaces.under_from(ast, c.found))
+    if set
+        .iter()
+        .any(|&(d, found)| namespaces.under_from(ast, d) || namespaces.under_from(ast, found))
     {
         return false;
     }
@@ -547,6 +561,79 @@ fn stands_in_destination(ask: &Ask<'_>) -> bool {
         let rename = NamespaceRename { from: &from, to: &to };
         definition_set_key(ask.unit, ask.terminal, rename).is_none()
     })
+}
+
+/// The candidates of the call's closed set, each with the declaration found.
+fn closed_set(unit: &Unit<'_>, id: WrittenRefId) -> Option<Vec<(DeclId, DeclId)>> {
+    match definition_candidates(unit.ast(), unit.sm(), id, None) {
+        Ok(DefinitionCandidates::Closed(set)) => {
+            Some(set.into_iter().map(|c| (c.decl, c.found)).collect())
+        }
+        _ => None,
+    }
+}
+
+/// Whether a using-declaration that moves can answer in place of what the call
+/// found. In `acme::f(v)` that `namespace acme { using namespace third; }`
+/// answers, a moved `using third::f;` stands in `acme` and is found first. The
+/// function is the same and the way to it is not, which neither the rename of
+/// the whole namespace nor that of nothing shows. A member of the namespace
+/// that the call names is found first in any case. In a namespace of the old
+/// root such a declaration would have answered before the move too.
+fn moved_name_can_answer(
+    unit: &Unit<'_>,
+    id: WrittenRefId,
+    rule: &MigrateRule,
+    named: &HashSet<DeclId>,
+) -> bool {
+    if named.is_empty() {
+        return false;
+    }
+    let ast = unit.ast();
+    let mut namespaces = NsCache::new(rule);
+    let refs = &ast.written_refs;
+    let qualifier = match refs.get(id).qualifier.link() {
+        QualLink::Entry(q) => found_decls(refs, q, refs.get(q)),
+        QualLink::None | QualLink::Global | QualLink::Specifier => None,
+    };
+    let qualifier = qualifier.and_then(|found| found.first().copied());
+    if qualifier.is_some_and(|q| namespaces.under_from(ast, q)) {
+        return false;
+    }
+    closed_set(unit, id).is_some_and(|set| {
+        set.iter().any(|&(d, found)| {
+            named.contains(&ast.entity_key(d))
+                && !qualifier.is_some_and(|q| is_member_of(ast, found, q))
+        })
+    })
+}
+
+/// The key that a reader without a movement states for the call at `id`.
+/// `named` is [`named_by_old_root`](super::world::named_by_old_root).
+pub(super) fn unplanned_key(
+    unit: &Unit<'_>,
+    id: WrittenRefId,
+    rule: &MigrateRule,
+    rename: NamespaceRename<'_>,
+    named: &HashSet<DeclId>,
+) -> Option<Digest> {
+    let key = unmoved_definition_set_key(unit, id, rename)?;
+    (!moved_name_can_answer(unit, id, rule, named)).then_some(key)
+}
+
+/// Whether `d` is a member of `namespace` or of an inline namespace in it.
+fn is_member_of(ast: &Ast, d: DeclId, namespace: DeclId) -> bool {
+    let mut parent = ast.semantic_parent(d);
+    while let Some(p) = parent {
+        if ast.primary_context(p) == ast.primary_context(namespace) {
+            return true;
+        }
+        if !ast.decls.namespace(ast.first(p)).is_some_and(NamespaceData::is_inline) {
+            return false;
+        }
+        parent = ast.semantic_parent(p);
+    }
+    false
 }
 
 fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
@@ -741,11 +828,21 @@ fn dependent_binding(ask: &Ask<'_>) -> Option<ExpectedBinding> {
     if range.tier != Tier::File || (range.file, range.lo, range.hi) != ask.site {
         return None;
     }
+    let (from, to) = namespace_paths(ask.rule)?;
+    let rename = NamespaceRename { from: &from, to: &to };
     let key = if ask.world.whole_namespace_renamed() {
-        let (from, to) = namespace_paths(ask.rule)?;
-        definition_set_key(ask.unit, ask.terminal, NamespaceRename { from: &from, to: &to })?
+        definition_set_key(ask.unit, ask.terminal, rename)?
     } else {
-        definition_set_key_after_move(ask.partial_move?, ask.terminal)?
+        match ask.partial_move {
+            Movement::Unasked => return None,
+            // The reader still knows the set when no candidate depends on
+            // what moves.
+            Movement::Unplanned => {
+                let named = ask.world.named_by_old_root(ask.rule);
+                unplanned_key(ask.unit, ask.terminal, ask.rule, rename, named)?
+            }
+            Movement::Selected(movement) => definition_set_key_after_move(movement, ask.terminal)?,
+        }
     };
     Some(ExpectedBinding { key, requirement: Requirement::DefinitionCandidates })
 }
@@ -1386,8 +1483,11 @@ fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Rep
         pieces.push(Piece::Identifier { text: comp, key: None });
         pieces.push(Piece::Literal(b"::".to_vec()));
     }
-    let unkeyed = matches!(anchor.piece, Piece::Identifier { key: None, .. });
-    pieces.push(anchor.piece);
+    let unkeyed = matches!(anchor.piece, Piece::Identifier { key: None, .. } | Piece::Literal(_));
+    match (pieces.last_mut(), anchor.piece) {
+        (Some(Piece::Literal(prev)), Piece::Literal(tail)) => prev.extend_from_slice(&tail),
+        (_, piece) => pieces.push(piece),
+    }
     Replacement { pieces, rung, unkeyed }
 }
 
@@ -1514,6 +1614,29 @@ struct AnchorPiece {
     lo: u32,
 }
 
+/// Whether `row` is a qualified namespace operator or literal-operator
+/// redeclaration or expression whose multi-token name `operator_anchor` can
+/// spell (WP-306, WP-766).
+pub(super) fn qualified_operator_anchor(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> bool {
+    let refs = &ast.written_refs;
+    if !matches!(row.role, RefRole::Redecl | RefRole::Expr) {
+        return false;
+    }
+    let require_selected = row.entity.is_some();
+    let named = row.found.or(row.entity).or_else(|| {
+        refs.found_at_definition(id).and_then(|set| set.decls.first().map(|c| c.found))
+    });
+    let is_operator = named.is_some_and(|decl| {
+        let name = ast.decls.get(decl).name();
+        name.as_operator().is_some() || name.as_literal_operator().is_some()
+    });
+    is_operator
+        && refs.routes(id).iter().any(|route| {
+            matches!(route.kind, RouteKind::Qualified { .. })
+                && (!require_selected || refs.route_selected(id, route))
+        })
+}
+
 /// The multi-token using-declarators for which Kiln checks the nominated
 /// namespace, terminal spelling and complete introduced set (WP-5230).
 pub(super) fn operator_using(ast: &Ast, row: &WrittenRef) -> bool {
@@ -1588,8 +1711,10 @@ fn check_using_body(
     Ok(())
 }
 
-/// An identifier or a recorded namespace operator redeclaration or
-/// using-declarator. An operator's multi-token name must retain its key.
+/// An identifier, a recorded namespace operator or literal-operator
+/// redeclaration or expression, or a namespace operator using-declarator.
+/// Resolved operator anchors retain their key; definition-set operator
+/// anchors are written unkeyed (`Piece::Literal`).
 fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<AnchorPiece, Why> {
     let ast = ask.unit.ast();
     let refs = &ast.written_refs;
@@ -1645,18 +1770,22 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
     }
 
     let refs = &ast.written_refs;
-    if r.role != RefRole::Redecl
-        || name.as_operator().is_none()
+    let is_operator = name.as_operator().is_some() || name.as_literal_operator().is_some();
+    if !matches!(r.role, RefRole::Redecl | RefRole::Expr)
+        || !is_operator
         || !refs.routes(ask.anchor).iter().any(|route| {
             matches!(route.kind, RouteKind::Qualified { .. })
-                && refs.route_selected(ask.anchor, route)
+                && (definition || refs.route_selected(ask.anchor, route))
         })
     {
         return Err(R::OperatorNotQualifiedRedecl.into());
     }
-    let text = ast.names.simple_spelling(name, ast.symbols()).ok_or(R::OperatorNoSpelling)?;
-    let lo = operator_anchor(ask, r, text.as_bytes())?;
-    let piece = Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text: text.into_bytes() };
+    let (lo, text) = operator_anchor(ask, r)?;
+    let piece = if definition {
+        Piece::Literal(text)
+    } else {
+        Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text }
+    };
     Ok(AnchorPiece { piece, lo })
 }
 
@@ -1727,33 +1856,52 @@ fn using_operator_anchor(ask: &Ask<'_>, row: &WrittenRef, key: Digest) -> Result
     Ok(AnchorPiece { piece, lo: terminal.lo })
 }
 
-/// Checks the compiler's multi-token operator name against the exact written
-/// range. The keyword goes through the same file, ownership and macro checks
-/// as an identifier. The full range has to spell Kiln's name byte for byte.
-fn operator_anchor(ask: &Ask<'_>, row: &WrittenRef, text: &[u8]) -> Result<u32, Why> {
+/// Copies the compiler's multi-token operator name verbatim from its recorded
+/// range. The `operator` keyword goes through the same file, ownership and
+/// macro checks as an identifier; copying the recorded terminal bytes preserves
+/// valid spellings such as `operator +`, `operator and`, `operator"" _x`, and
+/// comments inside the operator-id without token walking.
+fn operator_anchor(ask: &Ask<'_>, row: &WrittenRef) -> Result<(u32, Vec<u8>), Why> {
     let (file, lo, hi) = ask.site;
     let keyword_end = ask.unit.token_end(row.range.lo).ok_or(R::OperatorKeywordEndUnknown)?;
     let keyword = Span::new(row.range.lo, keyword_end);
-    let Located::At {
-        file: keyword_file, lo: keyword_lo, tier: tiers::T0, macro_site: None, ..
-    } = ask.sites.name_token(keyword, b"operator")
-    else {
-        return Err(R::OperatorKeywordUnlocated.into());
+    let (keyword_file, keyword_lo) = match ask.sites.name_token(keyword, b"operator") {
+        Located::At { file, lo, tier: tiers::T0, macro_site: None, .. }
+            if ask.tier == Tier::File =>
+        {
+            (file, lo)
+        }
+        Located::At { file, lo, tier: tiers::T1, .. } if ask.tier == Tier::MacroArgument => {
+            (file, lo)
+        }
+        _ => return Err(R::OperatorKeywordUnlocated.into()),
     };
     let range =
         file_range_of_span_in(&ask.unit.tokens(), row.range).ok_or(R::OperatorRangeUnlocated)?;
+    let hi_tier_ok = match ask.tier {
+        Tier::File => !row.range.hi.is_macro(),
+        Tier::MacroArgument => row.range.hi.is_macro(),
+        Tier::MacroBody => false,
+    };
     if keyword_file != file
         || range.file != file
-        || range.tier != Tier::File
-        || row.range.hi.is_macro()
+        || range.tier != ask.tier
+        || !hi_tier_ok
         || u64::from(range.lo) != keyword_lo
         || range.lo < lo
         || range.hi != hi
-        || ask.unit.sm().text(file).as_bytes().get(range.lo as usize..hi as usize) != Some(text)
     {
         return Err(R::OperatorRangeMismatch.into());
     }
-    Ok(range.lo)
+    let text = ask
+        .unit
+        .sm()
+        .text(file)
+        .as_bytes()
+        .get(range.lo as usize..hi as usize)
+        .ok_or(R::OperatorRangeMismatch)?
+        .to_vec();
+    Ok((range.lo, text))
 }
 
 /// Row 110 (WP-249 FR1, length rule FR2): the claim site holds the name's
@@ -2292,7 +2440,7 @@ mod judge_tests {
                     rule: &rule,
                     sites: &sites,
                     world: &world,
-                    partial_move: None,
+                    partial_move: Movement::Unasked,
                     requal: Some(&session),
                     retained: None,
                     keep_verdict: None,
@@ -2956,7 +3104,7 @@ mod wp404_tests {
             rule,
             sites: &sites,
             world: &world,
-            partial_move: None,
+            partial_move: Movement::Unasked,
             requal: Some(&session),
             retained: None,
             keep_verdict: None,
@@ -3404,7 +3552,7 @@ int cl::flag = 1;
                         rule: &rule,
                         sites: &sites,
                         world: &world,
-                        partial_move: None,
+                        partial_move: Movement::Unasked,
                         requal: None,
                         retained: Some(Ok(&session)),
                         keep_verdict: None,
@@ -3590,7 +3738,7 @@ int cl::flag = 1;
                         rule: &rule,
                         sites: &sites,
                         world: &world,
-                        partial_move: None,
+                        partial_move: Movement::Unasked,
                         requal: None,
                         retained: Some(Ok(&session)),
                         keep_verdict: None,

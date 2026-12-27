@@ -2939,7 +2939,7 @@ pub(crate) mod expr_kind {
     pub(crate) const SHUFFLE_VECTOR_EXPR: Row = Row { tag: 859, decision: Decision::In };
     pub(crate) const CONVERT_VECTOR_EXPR: Row = Row { tag: 860, decision: Decision::In };
     pub(crate) const EXT_VECTOR_ELEMENT_EXPR: Row = Row { tag: 861, decision: Decision::In };
-    pub(crate) const CXX_REFLECT_EXPR: Row = Row { tag: 862, decision: Decision::Unsupported };
+    pub(crate) const CXX_REFLECT_EXPR: Row = Row { tag: 862, decision: Decision::In };
     pub(crate) const CXX_SPLICE_EXPR: Row = Row { tag: 863, decision: Decision::Unsupported };
     pub(crate) const RECOVERY_EXPR: Row = Row { tag: 864, decision: Decision::Unsupported };
     pub(crate) const CXX_EXPANSION_SELECT_EXPR: Row = Row { tag: 865, decision: Decision::In };
@@ -3289,9 +3289,11 @@ pub(crate) mod expr_node {
         ("ExtVectorElementExpr.bits-arrow", Decision::In),
         ("ExtVectorElementExpr.a", Decision::In),
         ("ExtVectorElementExpr.b", Decision::In),
-        ("CXXReflectExpr.aux", Decision::Unsupported),
-        ("CXXReflectExpr.a", Decision::Unsupported),
-        ("CXXReflectExpr.b", Decision::Unsupported),
+        ("CXXReflectExpr.aux", Decision::Out),
+        ("CXXReflectExpr.a-type", Decision::In),
+        ("CXXReflectExpr.a-name", Decision::Unsupported),
+        ("CXXReflectExpr.a-alias-template", Decision::Unsupported),
+        ("CXXReflectExpr.b", Decision::In),
         ("CXXSpliceExpr.aux", Decision::Unsupported),
         ("CXXSpliceExpr.a", Decision::Unsupported),
         ("CXXSpliceExpr.b", Decision::Unsupported),
@@ -4342,7 +4344,7 @@ pub(crate) mod value_kind {
     pub(crate) const NULL: Row = Row { tag: 1284, decision: Decision::In };
     pub(crate) const POINTER: Row = Row { tag: 1285, decision: Decision::In };
     pub(crate) const MEMBER_PTR: Row = Row { tag: 1286, decision: Decision::In };
-    pub(crate) const REFLECTION: Row = Row { tag: 1287, decision: Decision::Unsupported };
+    pub(crate) const REFLECTION: Row = Row { tag: 1287, decision: Decision::In };
     pub(crate) const AGGREGATE: Row = Row { tag: 1288, decision: Decision::In };
 
     pub(crate) fn row(v: &kiln::ast::consts::ValueKind) -> Row {
@@ -5906,11 +5908,11 @@ pub(crate) mod reflectee {
     use super::{Decision, Row, kiln};
 
     pub(crate) const NULL: Row = Row { tag: 1, decision: Decision::Unsupported };
-    pub(crate) const TYPE: Row = Row { tag: 2, decision: Decision::Unsupported };
-    pub(crate) const DECL: Row = Row { tag: 3, decision: Decision::Unsupported };
-    pub(crate) const NAMESPACE: Row = Row { tag: 4, decision: Decision::Unsupported };
-    pub(crate) const NAMESPACE_ALIAS: Row = Row { tag: 5, decision: Decision::Unsupported };
-    pub(crate) const TEMPLATE: Row = Row { tag: 6, decision: Decision::Unsupported };
+    pub(crate) const TYPE: Row = Row { tag: 2, decision: Decision::In };
+    pub(crate) const DECL: Row = Row { tag: 3, decision: Decision::In };
+    pub(crate) const NAMESPACE: Row = Row { tag: 4, decision: Decision::In };
+    pub(crate) const NAMESPACE_ALIAS: Row = Row { tag: 5, decision: Decision::In };
+    pub(crate) const TEMPLATE: Row = Row { tag: 6, decision: Decision::In };
     pub(crate) const VALUE: Row = Row { tag: 7, decision: Decision::Unsupported };
     pub(crate) const OBJECT: Row = Row { tag: 8, decision: Decision::Unsupported };
     pub(crate) const BASE_SPEC: Row = Row { tag: 9, decision: Decision::Unsupported };

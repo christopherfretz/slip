@@ -7,7 +7,9 @@ use super::wp463_ladders::{report, rows};
 use super::wp571_split::{LADDERS, Run, migrate_at, migrate_limited, migrate_within};
 use super::wp584_compilers::code_at;
 use super::wp584_operators::write_image;
-use super::wp636_stays::{Then, answered, bounded, first_answer, first_answer_of, parts, stays};
+use super::wp636_stays::{
+    Then, answered, bounded, causes, first_answer, first_answer_of, parts, stays,
+};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -586,34 +588,82 @@ namespace legacy { int spare(){return 4;} }
     assert_eq!(left, expected);
 }
 
-/// The plan moves `make(int)`, and the image keeps it, because a macro writes
-/// a using-declaration that names its type. The set that `legacy::make(t)`
-/// may name is read again for that image, so the call is refuted too. No pin
-/// and no withdrawal takes part.
+/// The policy keeps the opening of a using-declaration that names the type of
+/// `make(int)`. The plan moves `make(int)`, but with that opening it stays.
+/// `tied` is put before `main`.
+fn read_again(tag: &str, standard: &str, tied: &str) -> (String, Run) {
+    let main = format!(
+        "#define UE(x) using FE::x;
+namespace legacy {{
+inline auto make(int = 0) {{ enum E {{ a = 7 }}; return a; }}
+inline int make(const char *) {{ return 50; }}
+using FE = decltype(make());
+}}
+namespace legacy {{ UE(a) }}
+template <class T> auto u(T t) {{ return legacy::make(t); }}
+namespace legacy {{ inline int g() {{ return a; }} }}
+{tied}int main() {{ return legacy::g() + u(0) - 7; }}
+"
+    );
+    let policy = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
+    let tag = format!("wp584-{tag}-{standard}");
+    let run = migrate_at(standard, &tag, &main, &[], policy, JUDGED, None);
+    assert_eq!(run.code, 7, "{standard}");
+    assert!(run.patch.is_empty(), "{}", run.patch);
+    (main, run)
+}
+
+/// The openings of `F` and `T` have the same using-directive. If `make(int)`
+/// stays, its friend `F` stays with it, in an opening that is kept with its
+/// copy of the directive, and the other copy moves. The fold refuses a plan in
+/// which only one of them stays (WP-232). So the image that moves
+/// `make(int)` is judged although one of its openings is kept (WP-726). The set
+/// that `legacy::make(t)` may name is read again for that image, so the call is
+/// refuted too. No pin and no withdrawal takes part.
 #[test]
 fn wp584_a_call_of_a_definition_that_stays_is_read_again() {
-    let main = "#define UE(x) using FE::x;
-namespace legacy {
-inline auto make(int = 0) { enum E { a = 7 }; return a; }
-inline int make(const char *) { return 50; }
-using FE = decltype(make());
-}
-namespace legacy { UE(a) }
-template <class T> auto u(T t) { return legacy::make(t); }
-namespace legacy { inline int g() { return a; } }
-int main() { return legacy::g() + u(0) - 7; }
+    let tied = "namespace ext { struct E {}; }
+namespace legacy { using namespace ::ext; struct F { friend auto make(int); E e; }; }
+namespace legacy { using namespace ::ext; struct T { E e; }; }
 ";
-    let policy = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
-    let stays =
-        &["split: legacy::make(int)", "finding: Changed: all of m.cpp: legacy::make(const char *)"];
-    let then = Then { stop: "base_verified", stays, value: 7 };
-    let run = first_answer("c++23", &then, parts, |rounds, mark| {
-        let tag = format!("wp584-read-again-{mark}");
-        migrate_within(rounds, &tag, main, &[], policy, JUDGED, None)
-    });
-    assert!(run.patch.is_empty(), "{}", run.patch);
-    let [(_, rows)] = &rejected(&run.summary)[..] else { panic!("{:?}", run.summary) };
-    let call = main.find("legacy::make(t)").unwrap() as u64;
-    let binding: Vec<_> = rows.iter().filter(|(reason, _)| reason == "binding").collect();
-    assert_eq!(binding, [&("binding".to_owned(), vec![("m.cpp".to_owned(), call)])], "{rows:?}");
+    for standard in ["c++17", "c++20", "c++23"] {
+        let (main, run) = read_again("read-again", standard, tied);
+        assert_eq!(run.stop(), "rejected", "{standard}: {:?}", run.summary);
+        let [step] = rows(report(&run.summary), "unwritten_openings") else {
+            panic!("{:?}", run.summary)
+        };
+        assert!(
+            get_str(step, "refused").unwrap().starts_with("fold: content_key_split: "),
+            "{step:?}"
+        );
+        assert!(text(&run).contains("\nthey move all the same: fold: content_key_split: "));
+        assert_eq!(get_u64(&run.summary, "pins_added"), Some(0));
+        let [(_, rows)] = &rejected(&run.summary)[..] else { panic!("{:?}", run.summary) };
+        let call = main.find("legacy::make(t)").unwrap() as u64;
+        let binding: Vec<_> = rows.iter().filter(|(reason, _)| reason == "binding").collect();
+        let expected = ("binding".to_owned(), vec![("m.cpp".to_owned(), call)]);
+        assert_eq!(binding, [&expected], "{standard}: {rows:?}");
+    }
+}
+
+/// Without `F` the fold has a plan. `make(int)` stays before the first
+/// judgment, and the call, whose set is then divided, keeps the file. So it is
+/// with an `F` that has a friend of the global namespace too: that friend gives
+/// no tie (WP-791).
+#[test]
+fn wp726_a_call_of_a_definition_that_stays_before_a_judgment_keeps_its_file() {
+    let tied = "struct Gl {};
+namespace legacy { struct F { friend Gl; friend auto make(int); }; }
+";
+    for (tag, tied) in [("read-once", ""), ("read-once-friend", tied)] {
+        for standard in ["c++17", "c++20", "c++23"] {
+            let (_, run) = read_again(tag, standard, tied);
+            assert_eq!(run.stop(), "base_verified", "{tag} {standard}: {:?}", run.summary);
+            let stays = [
+                "opening: legacy::make(int)",
+                "finding: Changed: all of m.cpp: legacy::make(const char *)",
+            ];
+            assert_eq!(causes(&run.root, &run.summary), stays, "{tag} {standard}");
+        }
+    }
 }

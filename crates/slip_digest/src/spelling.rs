@@ -95,6 +95,7 @@ impl Requirement {
     }
 }
 
+#[derive(PartialEq, Eq)]
 enum DefinitionKey {
     Closed(Digest),
     Resolved,
@@ -111,6 +112,19 @@ pub fn definition_set_key(
         DefinitionKey::Closed(key) => Some(key),
         DefinitionKey::Resolved => None,
     }
+}
+
+/// Expected closed-set key when no candidate depends on where the rule puts a
+/// declaration: its identity is the same with the whole namespace renamed and
+/// with nothing renamed, so it is the same for every selection between them.
+/// A reader needs no movement for it.
+pub fn unmoved_definition_set_key(
+    unit: &Unit<'_>,
+    id: WrittenRefId,
+    rename: NamespaceRename<'_>,
+) -> Option<Digest> {
+    let key = definition_set_key(unit, id, rename)?;
+    (definition_key(unit, id, None)? == DefinitionKey::Closed(key)).then_some(key)
 }
 
 /// Expected closed-set key when only selected declarations move.

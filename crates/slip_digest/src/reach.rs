@@ -179,10 +179,12 @@ pub enum NotAuditedReason {
     LambdaOrCoroutine,
     /// GNU/C extension or pseudo-object wrapper.
     ExtensionOrPseudo,
-    /// Reflection, splice, or error-recovery node: unsupported/error when reached
-    /// (`Cause::Unsupported` / `Cause::Error`); any dependent lookup operand
-    /// inside one (e.g. a `DependentScopeDeclRefExpr` under `CXXReflectExpr`) is
-    /// audited as its own node, and `RecoveryExpr` is not part of a valid program.
+    /// Reflection: what it designates is in the stream; a dependent name in one
+    /// is unsupported, and its expression is audited as its own node.
+    Reflection,
+    /// Splice or error-recovery node: unsupported/error when reached
+    /// (`Cause::Unsupported` / `Cause::Error`); `RecoveryExpr` is not part of a
+    /// valid program.
     UnsupportedOrError,
 }
 
@@ -341,10 +343,11 @@ pub const fn audit_policy(kind: ExprKind) -> AuditPolicy {
         | K::PseudoObjectExpr
         | K::GenericSelectionExpr => P::NotAudited(R::ExtensionOrPseudo),
 
-        // ---- Not audited: reflection, splice, error recovery ----
-        K::CXXReflectExpr | K::CXXSpliceExpr | K::RecoveryExpr => {
-            P::NotAudited(R::UnsupportedOrError)
-        }
+        // ---- Not audited: reflection ----
+        K::CXXReflectExpr => P::NotAudited(R::Reflection),
+
+        // ---- Not audited: splice, error recovery ----
+        K::CXXSpliceExpr | K::RecoveryExpr => P::NotAudited(R::UnsupportedOrError),
     }
 }
 

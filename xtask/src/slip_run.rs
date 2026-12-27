@@ -315,11 +315,17 @@ pub fn remove_tree(under: &Path, dir: &Path) -> Result<(), String> {
         Err(e) => Err(format!("{}: {e}", dir.display())),
         Ok(m) if m.is_dir() => {
             // Held while the tree goes, so no run can take it meanwhile.
-            let DirLock::Free(_held) = lock_for_removal(dir)? else {
+            let DirLock::Free(held) = lock_for_removal(dir)? else {
                 eprintln!("xtask: not removing {}: a running xtask holds it", dir.display());
                 return Ok(());
             };
-            walk_remove(dir)
+            let removed = walk_remove(dir);
+            if let Some(f) = held {
+                // Unlock before closing so a forked child holding a duplicated
+                // descriptor before exec cannot keep the flock alive.
+                let _ = f.unlock();
+            }
+            removed
         }
         Ok(_) => {
             std::fs::remove_file(dir).map_err(|e| format!("cannot remove {}: {e}", dir.display()))
@@ -365,7 +371,17 @@ pub fn create_locked_dir(dir: &Path) -> std::io::Result<()> {
 /// Whether a running xtask, this one included, holds `dir`'s [`LOCK_FILE`]
 /// lock. A directory without the file is not in use.
 pub fn in_use(dir: &Path) -> Result<bool, String> {
-    try_lock_dir(dir).map(|lock| matches!(lock, DirLock::Held))
+    match try_lock_dir(dir)? {
+        DirLock::Held => Ok(true),
+        DirLock::Free(Some(f)) => {
+            // Unlock before closing so a forked child holding a duplicated
+            // descriptor before exec cannot keep the flock alive and make
+            // a subsequent `in_use` or `remove_tree` misread a free lock as held.
+            let _ = f.unlock();
+            Ok(false)
+        }
+        DirLock::Free(None) => Ok(false),
+    }
 }
 
 /// A directory's lock as one who would remove the directory finds it.

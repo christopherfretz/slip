@@ -458,8 +458,8 @@ fn wp568_ladders_hold_what_a_nested_name_opening_keeps() {
 }
 
 /// WP-568: `T` is in two nested-name openings, each kept for the macro line it shares
-/// with a stayer and its sibling. No site names `T`, so its base hold cites the first
-/// opening's root, and that is the component the rule names, not the parent before it.
+/// with a stayer and its sibling. The hold of `T` has the refusal of the first opening
+/// and cites its root: the component that the rule names, not the parent before it.
 #[test]
 fn wp568_a_nested_name_hold_cites_the_component_the_rule_names() {
     let source = "#define D1 int x1; int y1;\n#define D2 int x2; int y2;\n\
@@ -473,7 +473,7 @@ fn wp568_a_nested_name_hold_cites_the_component_the_rule_names() {
     run.assert_verified("cited", &["a.cpp"], &[("a.cpp", &post)]);
     assert_sides(&run, 5, 1);
     let first = source.find("legacy").unwrap().to_string();
-    let cited = ("base".to_owned(), "outer::legacy::T".to_owned(), first);
+    let cited = ("stay_not_honoured".to_owned(), "outer::legacy::T".to_owned(), first);
     let causes = stay_causes(&run);
     assert!(causes.contains(&cited), "{causes:?}");
 }
