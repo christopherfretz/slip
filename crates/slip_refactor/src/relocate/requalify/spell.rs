@@ -955,7 +955,9 @@ const fn requal_refusal(reason: RequalReason) -> Option<R> {
     use RequalReason as Q;
     match reason {
         Q::QualifierUnstable => None,
-        Q::DependentMemberQualifier => Some(R::DependentMemberQualifier),
+        // Both are the lookup in the object's class at instantiation: it can find
+        // something else, or it did in this unit or is not known to have not.
+        Q::DependentMemberQualifier | Q::ObjectClassLookup => Some(R::DependentMemberQualifier),
         Q::DependentName => Some(R::RequalDependentName),
         Q::InjectedClassName => Some(R::RequalInjectedClassName),
         Q::NoEvidence => Some(R::RequalNoEvidence),
@@ -2902,6 +2904,7 @@ int v = sizeof(legacy::B);
         for (reason, held) in [
             (Q::QualifierUnstable, None),
             (Q::DependentMemberQualifier, Some(R::DependentMemberQualifier)),
+            (Q::ObjectClassLookup, Some(R::DependentMemberQualifier)),
             (Q::DependentName, Some(R::RequalDependentName)),
             (Q::InjectedClassName, Some(R::RequalInjectedClassName)),
             (Q::NoEvidence, Some(R::RequalNoEvidence)),
@@ -2924,6 +2927,7 @@ int v = sizeof(legacy::B);
         use RequalReason as Q;
         let held = [
             Q::DependentMemberQualifier,
+            Q::ObjectClassLookup,
             Q::DependentName,
             Q::InjectedClassName,
             Q::NoEvidence,
