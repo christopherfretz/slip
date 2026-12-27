@@ -23,8 +23,9 @@
 #
 # It writes .build/slice-out/ (ignored by git; the job uploads it): run.log,
 # prepare.log, status.txt, report.txt, and the kept run's final.patch and
-# summary.json. It deletes only the temporary directory it made. The exit
-# status is 0 only if the run passed and equals the reference.
+# summary.json. It deletes only an earlier run's final.patch, summary.json and
+# report.txt there, and the temporary directory it made. The exit status is 0
+# only if the run passed and equals the reference.
 set -euo pipefail
 
 out=.build/slice-out
@@ -45,6 +46,14 @@ if [ -z "${KILN_LLVM_DIR:-}" ] && [ -d /usr/lib/llvm-19 ]; then
 fi
 
 scratch="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/corpus-slice.XXXXXX")"
+# The path of the fifo below is one word of MAKEFLAGS: make and xtask split or
+# refuse a path with one of these characters.
+case "$scratch" in
+  *[[:space:]\$\\\'\"\#]*)
+    rmdir "$scratch"
+    scratch="$(mktemp -d /tmp/corpus-slice.XXXXXX)"
+    ;;
+esac
 sampler=
 cleanup() {
   if [ -n "$sampler" ]; then

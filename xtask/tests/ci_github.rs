@@ -2546,8 +2546,14 @@ fn wp813_the_slice_job_is_the_reviewed_one() {
     assert!(yml.contains("    container: &container\n"), "the container the job refers to");
     // The key reads files that exist, so a renamed one does not leave it silently.
     let files = slice.split("hashFiles(").nth(1).unwrap().split(')').next().unwrap();
-    for file in files.split(',').map(|f| f.trim().trim_matches('\'')) {
+    let files: Vec<&str> = files.split(',').map(|f| f.trim().trim_matches('\'')).collect();
+    for file in &files {
         assert!(repo().join(file).is_file(), "the cache key names no file `{file}`");
+    }
+    // The corpus's stamps do not see a change of the code that prepares it.
+    for code in ["corpus.rs", "corpus/build_env.rs", "corpus/build_tree.rs", "corpus/rows.rs"] {
+        let file = format!("xtask/src/{code}");
+        assert!(files.contains(&file.as_str()), "the cache key leaves out `{file}`");
     }
 }
 
@@ -2555,7 +2561,11 @@ fn wp813_the_slice_job_is_the_reviewed_one() {
 struct SliceRun {
     /// The end of what `corpus status llvm` prints.
     generated: &'static str,
-    /// The end of the result line.
+    /// The line of LLVM's `config.h` on the valgrind header.
+    config: &'static str,
+    /// The directories with a `final.patch` that the run says it kept.
+    kept: &'static [&'static str],
+    /// The end of the result line; no such line is printed if empty.
     result: &'static str,
     /// The exit status of `corpus target run`.
     status: i32,
@@ -2580,6 +2590,8 @@ impl SliceRun {
     fn passing() -> SliceRun {
         SliceRun {
             generated: "done (53 targets)",
+            config: "/* #undef HAVE_VALGRIND_VALGRIND_H */",
+            kept: &["kept"],
             result: SLICE_RESULT,
             status: 0,
             reference: slice_reference(
@@ -2594,11 +2606,20 @@ impl SliceRun {
     /// Returns its status and all it printed.
     fn run(&self, f: &Fixture, env: &[(&str, &str)]) -> (i32, String) {
         f.write("bench/baselines/lib-support-slice.toml", &self.reference);
-        f.write("kept/final.patch", SLICE_PATCH);
-        f.write("kept/summary.json", "{\"assumptions\": {\"enabled\": true}}\n");
         f.write("work/other", "");
         std::fs::create_dir_all(f.path("tmp")).unwrap();
         let root = f.root().display();
+        let mut printed = vec![format!("kept {root}/work\n")];
+        for kept in self.kept {
+            f.write(&format!("{kept}/final.patch"), SLICE_PATCH);
+            f.write(&format!("{kept}/summary.json"), "{\"assumptions\": {\"enabled\": true}}\n");
+            printed.push(format!("kept {root}/{kept}\n"));
+        }
+        if !self.result.is_empty() {
+            printed
+                .push(format!("target=lib-support-slice commit=0123 {} wall=1.0s\n", self.result));
+        }
+        f.write("printed", &printed.concat());
         executable(
             f,
             "bin/cargo",
@@ -2609,21 +2630,24 @@ case "$*" in
   "xtask corpus list") ;;
   "xtask corpus configure llvm")
     echo "$MAKEFLAGS" >'{root}/makeflags'
+    for word in $MAKEFLAGS; do
+      case "$word" in
+        --jobserver-auth=fifo:*) [ ! -p "${{word#*fifo:}}" ] || : >'{root}/fifo-found' ;;
+      esac
+    done
     config="$SLIP_CORPUS_DIR/llvm/build/include/llvm/Config"
     mkdir -p "$config"
-    echo '/* #undef HAVE_VALGRIND_VALGRIND_H */' >"$config/config.h"
+    echo '{}' >"$config/config.h"
     ;;
   "xtask corpus status llvm") echo 'generated {}' ;;
   "xtask corpus target run lib-support-slice --judged-control --judge-rounds 40 --keep --verify-timeout 3600 --history-dir "*)
-    echo 'kept {root}/work'
-    echo 'kept {root}/kept'
-    echo 'target=lib-support-slice commit=0123 {} wall=1.0s'
+    cat '{root}/printed'
     exit {}
     ;;
   *) echo "unexpected: $*" >&2; exit 99 ;;
 esac
 "#,
-                self.generated, self.result, self.status
+                self.config, self.generated, self.status
             ),
         );
         let mut command =
@@ -2739,6 +2763,103 @@ fn wp813_a_slice_that_differs_or_is_wrong_fails_with_the_reason() {
             assert!(text.contains(&format!("corpus-slice: FAILED: {reason}")), "{tag}: {text}");
         }
         assert!(!text.contains("corpus-slice: ok"), "{tag}: {text}");
+    }
+}
+
+/// A header that LLVM's configuration found selects the table
+/// `valgrind-present`.
+#[test]
+fn wp813_a_present_header_reads_the_present_table() {
+    let f = Fixture::empty("ci-github-corpus-slice-present");
+    let ok = SliceRun::passing();
+    let reference = ok.reference.replace("valgrind-absent", "valgrind-present");
+    let config = "#define HAVE_VALGRIND_VALGRIND_H 1";
+    let (code, text) = SliceRun { config, reference, ..ok }.run(&f, &[]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.contains("valgrind header: present\n"), "{text}");
+}
+
+/// A table of another architecture is no reference, even where its values
+/// are those of the run.
+#[test]
+fn wp813_another_architectures_table_is_not_used() {
+    let f = Fixture::empty("ci-github-corpus-slice-arch");
+    let ok = SliceRun::passing();
+    let arch = std::env::consts::ARCH;
+    let other = if arch == "riscv64" { "x86_64" } else { "riscv64" };
+    let reference = ok.reference.replace(arch, other);
+    let (code, text) = SliceRun { reference, ..ok }.run(&f, &[]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains(&format!("no reference for {arch}, valgrind header absent")), "{text}");
+}
+
+/// A field of the result is compared as a whole: `units=3` is not `units=30`.
+#[test]
+fn wp813_a_result_field_is_compared_whole() {
+    let f = Fixture::empty("ci-github-corpus-slice-whole");
+    let run = SliceRun { result: "units=30 wrong=0 met=true", ..SliceRun::passing() };
+    let (code, text) = run.run(&f, &[]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("result line differs: expected units=3, found units=30\n"), "{text}");
+}
+
+/// A run whose result line lacks `wrong` or `met`, or has another spelling of
+/// 0, fails although the reference does not name the field.
+#[test]
+fn wp813_a_missing_wrong_or_met_field_fails() {
+    for (tag, result, reason) in [
+        ("no-wrong", "units=3 met=true", "wrong=None, expected wrong=0\n"),
+        ("no-met", "units=3 wrong=0", "met=None, expected met=true\n"),
+        ("wrong-01", "units=3 wrong=01 met=true", "wrong=01, expected wrong=0\n"),
+    ] {
+        let f = Fixture::empty(&format!("ci-github-corpus-slice-{tag}"));
+        let reference = slice_reference("units=3", SLICE_PATCH.len(), SLICE_PATCH_SHA256);
+        let (code, text) = SliceRun { result, reference, ..SliceRun::passing() }.run(&f, &[]);
+        assert_eq!(code, 1, "{tag}: {text}");
+        assert!(text.contains(&format!("corpus-slice: FAILED: {reason}")), "{tag}: {text}");
+    }
+}
+
+/// Two kept directories with a patch fail: which one is the run's is unknown.
+#[test]
+fn wp813_two_kept_patches_fail() {
+    let f = Fixture::empty("ci-github-corpus-slice-two");
+    let (code, text) = SliceRun { kept: &["kept", "kept2"], ..SliceRun::passing() }.run(&f, &[]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("2 kept directories hold a final.patch, expected 1\n"), "{text}");
+}
+
+/// A second run in the same checkout is judged by its own log: one that
+/// prints nothing does not pass on the first one's result.
+#[test]
+fn wp813_a_second_run_reads_only_its_own_log() {
+    let f = Fixture::empty("ci-github-corpus-slice-stale");
+    let (code, text) = SliceRun::passing().run(&f, &[]);
+    assert_eq!(code, 0, "{text}");
+    let (code, text) = SliceRun { kept: &[], result: "", ..SliceRun::passing() }.run(&f, &[]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("the run printed no result line\n"), "{text}");
+    assert!(text.contains("0 kept directories hold a final.patch, expected 1\n"), "{text}");
+}
+
+/// The path of the jobserver's fifo is one word of `MAKEFLAGS`: where the
+/// temporary directory's path cannot be, the script makes its own in `/tmp`,
+/// and removes that too.
+#[test]
+fn wp813_a_temp_directory_with_a_space_keeps_the_jobs() {
+    for (tag, name) in [("space", "runner temp"), ("dollar", "t$mp"), ("hash", "t#mp")] {
+        let f = Fixture::empty(&format!("ci-github-corpus-slice-temp-{tag}"));
+        let temp = f.path(name);
+        std::fs::create_dir_all(&temp).unwrap();
+        let env = [("RUNNER_TEMP", temp.to_str().unwrap()), ("CARGO_BUILD_JOBS", "2")];
+        let (code, text) = SliceRun::passing().run(&f, &env);
+        assert_eq!(code, 0, "{tag}: {text}");
+        assert!(f.path("fifo-found").is_file(), "{tag}: MAKEFLAGS names no fifo:\n{text}");
+        let flags = std::fs::read_to_string(f.path("makeflags")).unwrap();
+        let own = flags.trim_end().strip_prefix("-j2 --jobserver-auth=fifo:").expect(&flags);
+        assert!(own.starts_with("/tmp/corpus-slice."), "{tag}: {flags}");
+        assert!(!Path::new(own).parent().unwrap().exists(), "{tag}: {own} is left");
+        assert_eq!(std::fs::read_dir(&temp).unwrap().count(), 0, "{tag}: a file is left");
     }
 }
 
