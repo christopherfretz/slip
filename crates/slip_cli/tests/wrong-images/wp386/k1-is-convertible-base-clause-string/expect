@@ -1,1 +1,12 @@
-accept
+states indeterminate_only mismatch verified_by_outcome
+findings 4
+finding derived_indeterminate bindings in alias std::__is_nothrow_constructible_impl<std::allocator<char>>
+finding derived_indeterminate bindings in alias std::__is_nothrow_constructible_impl<std::allocator<wchar_t>>
+finding derived_indeterminate bindings in the base-clause of std::is_nothrow_default_constructible<std::allocator<char>>
+finding derived_indeterminate bindings in the base-clause of std::is_nothrow_default_constructible<std::allocator<wchar_t>>
+tier 1
+waived substitution/unaccounted alias 2
+waived substitution/unaccounted base_clause 2
+causes 1
+cause 4 unaccounted substitution/unaccounted
+not_waived none
