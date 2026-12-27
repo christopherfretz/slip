@@ -34,3 +34,51 @@ both spellings with `-O2 -fPIC -S` and found identical assembly after
 normalizing namespace names on this target. Both filters ran that probe.
 These tests exercise compiled comparison on aarch64, independently of
 whether the Clang Basic migration publishes.
+
+## Reference build
+
+The source tree was an unmodified copy of the release tag. The build and
+sources share a directory called `ROOT` here.
+
+```sh
+cmake -S "$ROOT/src/llvm" -B "$ROOT/build" \
+  -G "Unix Makefiles" \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_CXX_STANDARD=17 \
+  -DCMAKE_C_COMPILER=gcc-13 \
+  -DCMAKE_CXX_COMPILER=g++-13 \
+  -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+  -DLLVM_ENABLE_PROJECTS=clang \
+  -DLLVM_TARGETS_TO_BUILD="X86;AArch64" \
+  -DLLVM_INCLUDE_TESTS=ON \
+  -DLLVM_INCLUDE_BENCHMARKS=OFF \
+  -DLLVM_INCLUDE_EXAMPLES=OFF \
+  -DLLVM_ENABLE_ZLIB=OFF \
+  -DLLVM_ENABLE_ZSTD=OFF \
+  -DLLVM_ENABLE_LIBXML2=OFF \
+  -DLLVM_ENABLE_LIBEDIT=OFF \
+  -DLLVM_ENABLE_LIBPFM=OFF
+make -C "$ROOT/build" --output-sync=target BasicTests
+BIN="$ROOT/build/tools/clang/unittests/Basic/BasicTests"
+"$BIN" --gtest_list_tests
+"$BIN"
+```
+
+The unmodified CMake build used `-std=c++17`. It compiled 1,124 objects
+in 146.36 s elapsed (1,586.33 CPU s). BasicTests listed 84 tests.
+81 passed, none failed and three release-mode death tests skipped.
+
+The make log's object paths select the compilation database entries.
+Excluding the 999 non-Clang units and 21 TableGen units leaves 104 Clang
+commands. Running the original commands with `-M` instead of compiling
+identified 283 files under `src/clang` and 35 under `build/tools/clang`.
+None of the 999 non-Clang dependency lists included those files.
+No selected command used modules or a precompiled header.
+
+For Slip, all 104 commands replace `-std=c++17` with `-std=gnu++17`
+and insert `--gcc-install-dir=/usr/lib/gcc/aarch64-linux-gnu/13`
+directly after `g++-13`. The front end accepted `-fno-lifetime-dse`.
+A separate probe using the first command and `<version>` instantiated
+an undefined template with `_GLIBCXX_RELEASE` and `__GLIBCXX__`.
+GCC and Kiln both diagnosed `front_end_reads<13, 20250514>`. The
+front end used clang compatibility level 22.

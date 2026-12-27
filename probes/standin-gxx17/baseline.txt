@@ -1,0 +1,9 @@
+units, owned src, generated: 104 283 35
+1124 objects; 999 non-clang; 21 excluded tools
+overlap 0 []
+[==========] 84 tests from 11 test suites ran. (3 ms total)
+[  PASSED  ] 81 tests.
+[  SKIPPED ] 3 tests, listed below:
+[  SKIPPED ] SarifDocumentWriterTest.addingResultsWillCrashIfThereIsNoRun
+[  SKIPPED ] SarifDocumentWriterTest.settingInvalidRankWillCrash
+[  SKIPPED ] SarifDocumentWriterTest.creatingResultWithDisabledRuleWillCrash
