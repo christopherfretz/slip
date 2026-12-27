@@ -193,9 +193,29 @@ fn decode(
 /// What the readers of a changed movement answer ([`Offers::recheck_definitions`]).
 /// It changes no offer before [`Offers::adopt`].
 pub(super) struct Rechecked {
-    keys: Vec<(Site, Digest, Option<Digest>)>,
+    keys: Vec<(Site, Digest, Result<Digest, RecheckFailure>)>,
+}
+
+impl Rechecked {
     /// Why the first reader without an answer has none.
-    pub failure: Option<RecheckFailure>,
+    pub fn failure(&self) -> Option<RecheckFailure> {
+        self.keys.iter().find_map(|(_, _, key)| key.err())
+    }
+}
+
+/// The readers without a key at a site, and why each has none.
+pub(super) type Unkeyed = BTreeMap<Site, BTreeMap<Digest, RecheckFailure>>;
+
+/// The readers without a key at a site of an image that nothing decided, each
+/// with why it has none. `sites` and `answers` are in one order.
+pub(super) fn unread<'a>(
+    unkeyed: &Unkeyed,
+    sites: impl IntoIterator<Item = &'a Site>,
+    answers: &[SiteAnswer],
+) -> BTreeMap<Digest, RecheckFailure> {
+    let open = sites.into_iter().zip(answers).filter(|(_, a)| **a == SiteAnswer::Unobserved);
+    let readers = open.filter_map(|(site, _)| unkeyed.get(site)).flatten();
+    readers.map(|(&reader, &why)| (reader, why)).collect()
 }
 
 type DefinitionKeys = Result<BTreeMap<DefinitionSite, Digest>, RecheckFailure>;
@@ -222,7 +242,7 @@ pub(super) struct Offers {
     by_site: BTreeMap<Site, BTreeMap<Digest, Offer>>,
     /// The definition sets that a reader has no key for in the current movement.
     /// It is not asked there, as a reader that never had a key (WP-798).
-    unkeyed: BTreeSet<(Site, Digest)>,
+    pub unkeyed: Unkeyed,
     /// Spellings to try after a site's claim, with no binding to check.
     next: BTreeMap<Site, BTreeSet<Vec<u8>>>,
 }
@@ -531,6 +551,13 @@ pub(super) fn bind(
             }
             OrdinarySlots { lo, hi, indices }
         });
+        // No reader states a key here (WP-793). There is no obligation then, and
+        // no slot: nobody answers for the place, which says nothing of another one.
+        let ordinary = ordinary.filter(|slots| !slots.indices.is_empty());
+        if choice.joined.readings.is_empty() {
+            let unread = CandidateReading::Answer(SiteAnswer::Unobserved);
+            readers.extend(choice.offers.keys().map(|&id| (id, unread)));
+        }
         if ordinary.is_none() {
             readers.extend(
                 choice
@@ -738,7 +765,7 @@ impl Offers {
                 }
             }
         }
-        let mut rechecked = Rechecked { keys: Vec::new(), failure: None };
+        let mut rechecked = Rechecked { keys: Vec::new() };
         for observer in selected {
             let Some(sites) = requests.remove(&observer.id) else { continue };
             let at = |s: &Site| (s.file.path.clone(), s.lo, s.hi);
@@ -750,11 +777,8 @@ impl Offers {
                 all.ok_or(RecheckFailure::Unavailable)
             });
             let keys = match keys {
-                Ok(keys) => keys.into_iter().map(Some).collect(),
-                Err(why) => {
-                    rechecked.failure.get_or_insert(why);
-                    vec![None; sites.len()]
-                }
+                Ok(keys) => keys.into_iter().map(Ok).collect(),
+                Err(why) => vec![Err(why); sites.len()],
             };
             let rows = sites.into_iter().zip(keys);
             rechecked.keys.extend(rows.map(|(site, key)| (site, observer.id, key)));
@@ -769,9 +793,12 @@ impl Offers {
     /// without its answer.
     pub(super) fn adopt(&mut self, rechecked: Rechecked) {
         for (site, reader, key) in rechecked.keys {
-            let Some(key) = key else {
-                self.unkeyed.insert((site, reader));
-                continue;
+            let key = match key {
+                Ok(key) => key,
+                Err(why) => {
+                    self.unkeyed.entry(site).or_default().insert(reader, why);
+                    continue;
+                }
             };
             let offer = self
                 .by_site
@@ -781,7 +808,9 @@ impl Offers {
             for candidate in &mut offer.candidates {
                 candidate.expected.key = key;
             }
-            self.unkeyed.remove(&(site, reader));
+            if let Some(readers) = self.unkeyed.get_mut(&site) {
+                readers.remove(&reader);
+            }
         }
     }
 
@@ -802,9 +831,10 @@ impl Offers {
             let Some(readers) = self.readers.get(&site.file.path) else { continue };
             // decode requires a common expected binding across a reader's
             // rungs, including when that reader did not suggest this text.
+            let unkeyed = self.unkeyed.get(site);
             let readings = offers
                 .iter()
-                .filter(|&(&id, _)| !self.unkeyed.contains(&(site.clone(), id)))
+                .filter(|&(id, _)| !unkeyed.is_some_and(|readers| readers.contains_key(id)))
                 .filter_map(|(&id, offer)| offer.candidates.first().map(|c| (id, c)))
                 .collect();
             let joined = Joined { rung: JudgeRung::Keep, action, readings };
@@ -963,7 +993,7 @@ pub(super) mod tests {
                     Ok((vec![site.file.clone()], answer))
                 })
                 .unwrap();
-            assert_eq!(result.failure, (!retry).then_some(failed));
+            assert_eq!(result.failure(), (!retry).then_some(failed));
             // An answer changes nothing before it is adopted.
             check(&offers, initial);
             let mut adopted = offers.clone();
@@ -995,13 +1025,13 @@ pub(super) mod tests {
                 Ok((vec![site.file.clone()], Ok(BTreeMap::new())))
             })
             .unwrap();
-        assert_eq!(missing.failure, Some(RecheckFailure::Unavailable));
+        assert_eq!(missing.failure(), Some(RecheckFailure::Unavailable));
         let missing = offers
             .recheck_readers(&readers, &ids, |_, sites| {
                 Ok((vec![], Ok(sites.iter().cloned().map(|s| (s, initial)).collect())))
             })
             .unwrap();
-        assert_eq!(missing.failure, Some(RecheckFailure::Unavailable));
+        assert_eq!(missing.failure(), Some(RecheckFailure::Unavailable));
         check(&offers, next);
     }
 

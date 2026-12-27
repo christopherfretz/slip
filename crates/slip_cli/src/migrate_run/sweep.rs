@@ -1409,7 +1409,7 @@ impl Projection {
                 let rechecked =
                     offers.recheck_definitions(basis, context.rule, &live, &affected)?;
                 let round = gate.as_ref().map(|v| v.verify_round);
-                if let Some(failure) = rechecked.failure
+                if let Some(failure) = rechecked.failure()
                     && self.repair_recheck(failure, context.table, &live, round)
                 {
                     // Keep the previous successful baseline. The next

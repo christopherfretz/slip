@@ -7,7 +7,8 @@
 //!
 //! Each program runs in the engine and with the site ladders, at C++17 and
 //! C++23, with `g++-13` as the command. The values are those of clang++ and
-//! g++ 13, and `slip verify` accepts every published image.
+//! g++ 13, and `slip verify` accepts every published image unless a test says
+//! otherwise.
 
 use std::collections::BTreeSet;
 
@@ -493,4 +494,132 @@ fn wp793_known_loss_a_call_by_the_old_name_through_a_using_declaration() {
 
     ends(&own_stays, engine, false, &[opt, go, long], rest(PIN, &names));
     ends(&own_stays, ladders, false, &[opt, go, long], rest(REJECTED, &names));
+}
+
+/// Both namespaces import `target`. That is legal, and the front end refuses the
+/// movement of the second import. `m.cpp` is the only reader of the call in `go`,
+/// so after `legacy::Late` stays no reader has a key for that place.
+fn both_import(name: &str, target: &str, more: &str) -> Program {
+    let using = format!("using {target};\n");
+    let mut program = stays_in_the_image(name, &using, &format!("{using}{}", go(more)));
+    program.files[0].1 =
+        program.files[0].1.replace("#pragma once\n", "#pragma once\n#include <utility>\n");
+    program
+}
+
+/// The import is held as it is written. Everything else moves, `four.cpp` too,
+/// which has nothing to do with it.
+#[test]
+fn wp793_an_import_that_both_namespaces_hold_is_held_alone() {
+    let swapped = " + [] { int a = 1, b = 5; swap(a, b); return a; }()";
+    for (name, target, more, import) in [
+        ("swap", "std::swap", "", "legacy::swap"),
+        ("swap-used", "std::swap", swapped, "legacy::swap"),
+        ("import", "third::look", "", "legacy::look"),
+        ("import-used", "third::look", " + look(1)", "legacy::look"),
+    ] {
+        let stays = ["legacy::Late", import];
+        holds(&both_import(name, target, more), &stays, &stays);
+    }
+}
+
+/// The destination has an overload of its own beside the import. Both are found
+/// before and after.
+#[test]
+fn wp793_an_import_beside_another_import_and_an_overload_is_held_alone() {
+    let members = "using third::look;\ninline int look(long v) { return int(v) + 40; }";
+    let body = format!("using third::look;\n{}", go(" + look(1)"));
+    let stays = ["legacy::Late", "legacy::look"];
+    holds(&stays_in_the_image("import-overload", members, &body), &stays, &stays);
+}
+
+/// `go` is in a header that two units read. Only `m.cpp` has the import, so it
+/// alone has no key there, and what the other reader finds does not decide the
+/// place without it.
+#[test]
+fn wp793_an_import_is_held_alone_where_another_reader_has_a_key() {
+    let using = "using third::look;\n";
+    let mut program = stays_in_the_image("import-shared", using, using);
+    program.files.push(("go.h", format!("#pragma once\nnamespace legacy {{\n{}}}\n", go(""))));
+    let main = program.files.iter_mut().find(|(path, _)| *path == "m.cpp").unwrap();
+    main.1 = main.1.replace("#include \"opt.h\"\n", "#include \"opt.h\"\n#include \"go.h\"\n");
+    let four = program.files.iter_mut().find(|(path, _)| *path == "four.cpp").unwrap();
+    four.1 = format!("#include \"go.h\"\n{}", four.1.replace("far(1)", "go(1)"));
+    let stays = ["legacy::Late", "legacy::look"];
+    holds(&program, &stays, &stays);
+}
+
+/// The function is a member of the destination through an inline namespace.
+#[test]
+fn wp793_a_member_of_an_inline_namespace_is_a_member_of_the_destination() {
+    let members = "inline namespace v1 { inline int f(int v) { return v + 1; } }";
+    let body = format!("using acme::f;\n{}", go(" + f(1)"));
+    let program = stays_by_policy("inline", members, &body, "legacy::go(3)");
+    holds(&program, &["legacy::Opt"], &["legacy::Opt"]);
+}
+
+/// `legacy::late` stays because two readers need its opening written differently.
+/// The call in `go` found it, and the plan said that it would find `acme::late`.
+/// The key that `two.cpp` reads again is the one of `legacy::late`, and with it the
+/// first image is accepted. With the old key that image is rejected.
+#[test]
+fn wp793_the_engine_asks_for_the_key_that_was_read_again() {
+    let unit = |root: &str, f: &str| {
+        format!(
+            "#define NS {root}\n#include \"late.h\"\nnamespace {root} {{\n\
+             template <class T> int go_{f}(const T &v) {{ return {root}::late(v); }}\n}}\n\
+             int {f}() {{ return {root}::go_{f}(3); }}\n"
+        )
+    };
+    let program = Program {
+        name: "read-again".to_owned(),
+        policy: "",
+        files: vec![
+            (
+                "late.h",
+                "namespace NS { template <class T> int late(const T &v) { return v + 1; } }\n"
+                    .to_owned(),
+            ),
+            (
+                "m.cpp",
+                "namespace legacy { inline int far(int v) { return v; } }\n\
+                 int two();\nint three();\n\
+                 int main() { return legacy::far(1) + two() + three(); }\n"
+                    .to_owned(),
+            ),
+            ("two.cpp", unit("legacy", "two")),
+            ("three.cpp", unit("other", "three")),
+        ],
+    };
+    for std in STANDARDS {
+        let (_root, summary, published) = judge(&program, MODES[0], std);
+        assert!(published, "{std}");
+        let round = get_field(&summary, "rounds").and_then(Value::as_array).unwrap().last();
+        let ladders = get_field(round.unwrap(), "site_ladders").unwrap();
+        let control = get_field(ladders, "judged_control").unwrap();
+        assert_eq!(get_u64(control, "judgments"), Some(1), "{std}: {control:?}");
+        assert!(wp463_ladders::rows(control, "stays").is_empty(), "{std}: {control:?}");
+        assert_eq!(stays(&summary), BTreeSet::from(["legacy::late".to_owned()]), "{std}");
+    }
+}
+
+/// `using std::swap;` is in both namespaces. `four.cpp` has nothing to do with it,
+/// or with what stays, and its class is published.
+#[test]
+fn wp793_an_import_that_both_namespaces_hold_loses_no_unrelated_unit() {
+    let mut program = both_import("swap-class", "std::swap", "");
+    let four = program.files.iter_mut().find(|(path, _)| *path == "four.cpp").unwrap();
+    four.1 = "namespace legacy { struct Far { int n; }; }\n\
+              int four() { return legacy::Far{4}.n; }\n"
+        .to_owned();
+    for std in STANDARDS {
+        for mode in MODES {
+            let (root, summary, _) = judge(&program, mode, std);
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+            let tag = format!("{} {std}", mode.0);
+            assert!(patch.contains("+++ four.cpp"), "{tag}\n{patch}");
+            assert!(patch.contains("+namespace acme { struct Far"), "{tag}\n{patch}");
+            verified(&root, &summary, false, &tag);
+        }
+    }
 }

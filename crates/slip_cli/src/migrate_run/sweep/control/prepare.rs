@@ -14,6 +14,8 @@ pub(super) struct Prepared {
     pub frame: Frame,
     pub holds: BTreeMap<Digest, Hold>,
     pub unchanged: bool,
+    /// The readers that could not read their definition sets again.
+    pub unkeyed: judge_sites::Unkeyed,
 }
 
 impl Engine<'_, '_> {
@@ -95,6 +97,7 @@ impl Engine<'_, '_> {
             frame,
             holds,
             unchanged,
+            unkeyed: offers.unkeyed.clone(),
         }))
     }
 }
