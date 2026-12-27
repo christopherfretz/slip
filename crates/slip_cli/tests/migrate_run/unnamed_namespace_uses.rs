@@ -1,8 +1,9 @@
 //! WP-858 (`docs/wp/WP-858.md`): a member of an unnamed namespace of a header
 //! moves, and what uses it stays. The use is written with the path of the
 //! named namespaces around it, and the judge decides whether that names the
-//! same entity. Where it does not, the member stays with its user, and nothing
-//! else does (`spec/migrate.md` §11.5 and §11.9).
+//! same entity. Where it does not, the member stays with its user. So do the
+//! other declarations of its namespace block if a reader already declares the
+//! destination (`spec/migrate.md` §11.5 and §11.9).
 //!
 //! Each program returns 0 from the sources and from the published image, with
 //! Clang 19, GCC 14, and GCC 13 where it is installed.
@@ -88,26 +89,61 @@ class Reader { public: template <class T> static int peek(const T &o) { return o
 }
 ";
 
+/// Two readers of `header`, of which the first uses the nested class. The
+/// second one returns the sum of `main` and what the first has.
+fn nested(header: &str, main: &str) -> [(&'static str, String); 4] {
+    let a = "#include \"opt.h\"
+int a() { llvm::Lang l; llvm::Options o; return o.info.is_core(l) ? llvm::Reader::peek(o) : 1; }
+";
+    let main = format!(
+        "#include \"opt.h\"
+namespace llvm {{ inline int other(int x) {{ return x; }} }}
+int a();
+int main() {{ {main} + a() + llvm::other(0); }}
+"
+    );
+    [
+        ("dep/reader.h", READER.into()),
+        ("opt.h", header.into()),
+        ("a.cpp", a.into()),
+        ("main.cpp", main),
+    ]
+}
+const USES_NESTED: &str = "llvm::Lang l; llvm::Options o; return !o.info.is_core(l)";
+
 /// On main the call stays as it was, no declaration that moves is around the
 /// error, and all that the two readers read is held back.
 #[test]
 fn wp858_a_nested_class_that_stays_calls_the_function_that_moved() {
-    let a = "#include \"opt.h\"
-int a() { llvm::Lang l; llvm::Options o; return o.info.is_core(l) ? llvm::Reader::peek(o) : 1; }
-";
-    let main = "#include \"opt.h\"
-namespace llvm { inline int other(int x) { return x; } }
-int a();
-int main() { llvm::Lang l; llvm::Options o; return a() + !o.info.is_core(l) + llvm::other(0); }
-";
-    let files = [("dep/reader.h", READER), ("opt.h", NESTED), ("a.cpp", a), ("main.cpp", main)];
-    let files = files.map(|(path, text)| (path, text.to_owned()));
+    let files = nested(NESTED, USES_NESTED);
     for standard in STANDARDS {
         for on in [false, true] {
             let ran = at(&files, "nested", "", on, standard);
             publishes(&ran, standard, &[], 3, "available(l) && mason::in_mask(l, core)");
             assert!(ran.patch().contains("+} namespace llvm { class Options {"), "{}", ran.patch());
         }
+    }
+}
+
+/// The second reader names nothing of the class with the nested one.
+#[test]
+fn wp858_a_reader_that_does_not_use_the_nested_class_accepts_the_same_header() {
+    let files = nested(NESTED, "return 0");
+    for standard in STANDARDS {
+        let ran = at(&files, "nested-one-user", "", false, standard);
+        publishes(&ran, standard, &[], 3, "available(l) && mason::in_mask(l, core)");
+    }
+}
+
+/// The function directly in the namespace: a run on main publishes it too, and
+/// writes the same.
+#[test]
+fn wp858_a_function_directly_in_the_namespace_is_named_as_before() {
+    let direct = NESTED.replace("namespace {\n", "").replace("}\nclass Options", "class Options");
+    let files = nested(&direct, USES_NESTED);
+    for standard in STANDARDS {
+        let ran = at(&files, "nested-direct", "", false, standard);
+        publishes(&ran, standard, &[], 3, "available(l) && ::mason::in_mask(l, core)");
     }
 }
 
@@ -200,6 +236,38 @@ fn wp858_each_kind_of_member_is_named_from_a_class_that_stays() {
     }
 }
 
+/// The call is written with the old namespace, and `sub::mason` is nearer to
+/// it than the new one. Each reader can plan `mason::in_mask`, so no name is
+/// refused, and it does not compile where `sub::mason` is declared. The judge
+/// then takes `::mason::in_mask`, which the same path gives.
+#[test]
+fn wp858_a_name_that_a_nearer_namespace_hides_is_written_from_the_global_one() {
+    let nearer = "namespace sub { namespace mason { struct Z; } }\n";
+    let dependent = "class Options {\n  unsigned core = 2;\npublic:\n  template <class T> \
+                     bool call(T v) const { return llvm::in_mask(v, core); }\n};\n";
+    let plain = class("return llvm::in_mask(v, core);");
+    let users = [("both", &*plain, true), ("one", &plain, false), ("template", dependent, true)];
+    for (tag, user, both) in users {
+        let head = format!("#pragma once\n{}", if both { nearer } else { "" });
+        let mut files = program("", "");
+        files[0].1 = format!("{head}namespace llvm {{\n{IN_MASK}}}\nnamespace sub {{\n{user}}}\n");
+        for (_, text) in &mut files[1..] {
+            *text = text.replace("llvm::Options", "sub::Options");
+        }
+        if !both {
+            files[2].1.insert_str(0, nearer);
+        }
+        for standard in STANDARDS {
+            let ran = at(&files, &format!("nearer-{tag}"), "", false, standard);
+            let end =
+                End { stop: "refusal_free", stayers: vec![], movers: 2, plans: 1, judgments: 2 };
+            assert_eq!(ran.end(), end, "{tag}: {}", ran.out);
+            let patch = ran.patch();
+            assert!(patch.contains("return ::mason::in_mask(v, core);"), "{tag}: {patch}");
+        }
+    }
+}
+
 /// The reverse is as before: where the function is held, a class that calls it
 /// is not given another name for it, and stays too.
 #[test]
@@ -218,11 +286,11 @@ fn wp858_limit_a_class_stays_with_the_function_that_is_held() {
 const NAMESAKE: &str =
     "#pragma once\nnamespace mason { inline bool in_mask(int, unsigned) { return false; } }\n";
 
-/// The second plan holds the function alone, for the refused name.
-fn stays_with_its_user(ran: &Ran, tag: &str) {
-    let stayers = vec![FUNCTION, OPTIONS];
+/// The second plan holds the function alone, for the refused name. `stayers`
+/// stay in the end.
+fn held_for_its_name(ran: &Ran, tag: &str, stayers: &[&str], movers: u64) {
     let (stop, judgments) = ("refusal_free", ran.end().judgments);
-    let end = End { stop, stayers, movers: 1, plans: 2, judgments };
+    let end = End { stop, stayers: stayers.to_vec(), movers, plans: 2, judgments };
     assert_eq!(ran.end(), end, "{tag}: {}", ran.out);
     // The trial switch has a row of its own before the first plan, without a unit.
     let stays = rows(control(&ran.summary), "stays").iter();
@@ -236,7 +304,12 @@ fn stays_with_its_user(ran: &Ran, tag: &str) {
     assert!(rows(stay, "files").is_empty(), "{tag}: {stay:?}");
     let patch = ran.patch();
     assert!(patch.contains("+namespace mason { inline int other(int x)"), "{tag}: {patch}");
-    assert!(!patch.contains("+++ opt.h"), "{tag}: {patch}");
+}
+
+/// Nothing else of the header stays, for it has nothing else.
+fn stays_with_its_user(ran: &Ran, tag: &str) {
+    held_for_its_name(ran, tag, &[FUNCTION, OPTIONS], 1);
+    assert!(!ran.patch().contains("+++ opt.h"), "{tag}: {}", ran.patch());
 }
 
 /// A qualified name finds the namesake and never goes on into the unnamed
@@ -254,6 +327,31 @@ fn wp858_a_function_with_a_namesake_in_the_destination_stays_with_its_user() {
             for on in [false, true] {
                 stays_with_its_user(&at(files, tag, STAY, on, standard), tag);
             }
+        }
+    }
+}
+
+/// The function, its user and `q` are in one block of the namespace, and both
+/// readers already declare the destination: `q` stays too, although no name is
+/// refused for it. In a block of its own `q` moves.
+#[test]
+fn wp858_the_rest_of_the_namespace_block_stays_with_the_function() {
+    const Q: &str = "llvm::q(int)";
+    let q = "inline int q(int x) { return x; }\n";
+    let user = class("return in_mask(v, core) && q(v) == v;");
+    let include = "#include \"dep/namesake.h\"\n";
+    let one = program(include, &[IN_MASK, q, &user].concat());
+    let own = format!("{include}namespace llvm {{\n{q}}}\n");
+    let two = program(&own, &[IN_MASK, &user].concat());
+    let cases =
+        [("block", one, &[FUNCTION, OPTIONS, Q][..], 1), ("two", two, &[FUNCTION, OPTIONS], 2)];
+    for (tag, mut files, stayers, movers) in cases {
+        files.push(("dep/namesake.h", NAMESAKE.into()));
+        for standard in STANDARDS {
+            let ran = at(&files, &format!("rest-{tag}"), STAY, false, standard);
+            held_for_its_name(&ran, tag, stayers, movers);
+            let written = ran.patch().contains("in_mask(v, core) && ::mason::q(v) == v;");
+            assert_eq!(written, tag == "two", "{tag}: {}", ran.patch());
         }
     }
 }
@@ -315,5 +413,42 @@ fn wp858_limit_a_dependent_call_holds_all_that_its_readers_read() {
             let end = ran.end();
             assert_eq!((end.stop, end.stayers), ("base_verified", stayers), "{tag}");
         }
+    }
+}
+
+/// Not cured: a call in the argument of a macro gets no other name, so the
+/// function stays with its user. Directly in `llvm` it moves.
+#[test]
+fn wp858_known_limit_a_call_in_a_macro_argument_holds_the_function() {
+    let head = "#define ID(x) (x)\n";
+    let user = class("return ID(in_mask(v, core));");
+    let files = program(head, &[IN_MASK, &user].concat());
+    let direct = IN_MASK.replace("namespace {\n", "").replace("}\n}\n", "}\n");
+    let direct = program(head, &[&*direct, &user].concat());
+    for standard in STANDARDS {
+        stays_with_its_user(&at(&files, "argument", STAY, false, standard), standard);
+        let ran = at(&direct, "argument-direct", STAY, false, standard);
+        publishes(&ran, standard, &[OPTIONS], 2, "ID(::mason::in_mask(v, core))");
+    }
+}
+
+/// Not cured: an operator that is written as one has no name to respell, and
+/// one in an unnamed namespace holds all that its readers read. Directly in
+/// `llvm` it is found by its argument, and moves.
+#[test]
+fn wp858_known_limit_an_operator_holds_all_that_its_readers_read() {
+    const PLUS: &str = "llvm::(anonymous namespace)::operator+(llvm::V, int)";
+    let class = class("return ((V{v} + 0) & core) != 0;");
+    let plus = "inline int operator+(V a, int b) { return a.x + b; }\n";
+    let text = |plus: &str| format!("struct V {{ int x; }};\n{plus}{class}");
+    let files = program("", &text(&format!("namespace {{\n{plus}}}\n")));
+    let direct = program("", &text(plus));
+    for standard in STANDARDS {
+        let ran = at(&files, "operator", STAY, false, standard);
+        let end = ran.end();
+        let stayers = vec![PLUS, OPTIONS, "llvm::V", OTHER];
+        assert_eq!((end.stop, end.stayers), ("base_verified", stayers), "{standard}");
+        let ran = at(&direct, "operator-direct", STAY, false, standard);
+        publishes(&ran, standard, &[OPTIONS], 3, "((::mason::V{v} + 0) & core)");
     }
 }
