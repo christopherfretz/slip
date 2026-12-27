@@ -227,6 +227,9 @@ pub struct RunArgs {
     pub worker_jobs: u64,
     /// `--worker-stack`, bytes: at least 1.
     pub worker_stack: u64,
+    /// Whether the workers see the trial switch of WP-827: only those of a
+    /// `migrate run --judged-control` do. No option of its own.
+    pub trial_friend_lines: bool,
 }
 
 /// `slip verify` (§8.7).
@@ -916,6 +919,7 @@ impl Values {
             estimate_per_byte: self.number("--estimate-per-byte", 0)?,
             worker_jobs: self.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
             worker_stack: self.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
+            trial_friend_lines: false,
         })
     }
 
@@ -1727,7 +1731,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         rounds_dir,
         summary,
         relative_to,
-        run: values.run()?,
+        run: RunArgs { trial_friend_lines: judged_control, ..values.run()? },
     }))
 }
 
