@@ -2,6 +2,7 @@
 //! `struct Y *p`, has its digest at the place where it is written. The harmful twins, where
 //! the destination has a class of that name, are in `wp734_block_class.rs`.
 use super::built::with_linker;
+use super::refused::{TEXTS, refused_for};
 use super::wp630_kiln_pin::{ENGINE, LADDERS};
 use super::wp630_known_base::both_gcc;
 use super::*;
@@ -309,9 +310,12 @@ fn stopped(tag: &str, standard: &str, options: &[&str], source: &str) -> (i32, S
 /// with a changed literal.
 ///
 /// The control has no class of a block and always ended like this, in every mode. In the other
-/// six the class had no digest, which hid the limit: no mode published them.
+/// six the class had no digest, which hid the limit: no mode published them. The two judged
+/// modes compare the compiled programs and refuse these images (WP-713): they are published
+/// here because the run releases the reader.
 #[test]
 fn wp652_known_limit_a_stringized_argument_read_at_run_time() {
+    let refused = refused_for(TEXTS);
     let dependency = "namespace legacy::detail {\ninline int fixed() { return 0; }\n}\n\
                       using namespace legacy;\nusing namespace detail;\n";
     let main = |body: &str| format!("int main() {{ {body} }}\n");
@@ -367,4 +371,5 @@ fn wp652_known_limit_a_stringized_argument_read_at_run_time() {
             }
         }
     }
+    refused.runs(28);
 }

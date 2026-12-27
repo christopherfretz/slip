@@ -498,15 +498,6 @@ fn script(dir: &Path, name: &str, line: &str) -> PathBuf {
     program
 }
 
-/// The directory from which the compiler reads `<cstddef>`.
-fn library_of(compiler: &Compiler) -> PathBuf {
-    let args = ["-M", "-include", "cstddef", "-x", "c++", "/dev/null"];
-    let output = (compiler.build)().args(args).output().unwrap();
-    let text = String::from_utf8(output.stdout).unwrap();
-    let file = text.split_whitespace().find(|word| word.ends_with("/cstddef"));
-    fs::canonicalize(Path::new(file.expect("a C++ library")).parent().unwrap()).unwrap()
-}
-
 /// §7: a compiler that reads another C++ library than the front end is
 /// refused for a right image, and so is a script, for which the front end has
 /// no library at all. The same compiler behind a script that is named for it
@@ -519,11 +510,10 @@ fn wp713_a_compiler_with_another_library_is_refused() {
     for (standard, mode) in STANDARDS.into_iter().zip(LADDERS) {
         for compiler in &compilers {
             let path = compiler.path.to_str().unwrap();
-            // The front end reads the library that Clang takes, the newest.
-            let differs = library_of(compiler) != library_of(&clang());
             for (tag, why) in [
                 ("other", Some("library mismatch: ")),
-                ("same", differs.then_some("library mismatch: ")),
+                // The front end reads the library of the compiler that is written.
+                ("same", None),
                 ("wrapper", Some("is not known to be a compiler")),
             ] {
                 let root = place(&format!("library-{tag}"), compiler, standard, mode);
