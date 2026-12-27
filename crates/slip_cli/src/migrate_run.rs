@@ -1172,10 +1172,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let next_fold = RefCell::new(None);
             let adopted = &pins.adopted;
             let refold = |pins: &sweep::Pins, driver: &judge::Driver| {
-                let pins = match pins {
-                    sweep::Pins::Add(more) => more.union(adopted).copied().collect(),
-                    sweep::Pins::Exactly(all) => all.clone(),
-                };
+                let pins = pins.over(adopted);
                 let mut opts = options(&pins, true, driver);
                 let folded = fold(survey_shards, &blob_store, &file_source, &mut opts);
                 let folded = folded.map_err(|e| e.to_string())?;

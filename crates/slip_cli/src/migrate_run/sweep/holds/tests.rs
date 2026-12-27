@@ -4,6 +4,7 @@ use slip_model::overlay::{OverlayFile, OverlaySpan};
 use slip_model::verdict::{FindingKind, Site as Mark, SourcePoint, Where};
 
 use super::*;
+use crate::migrate_run::sweep::Pins;
 use crate::verify_diagnostics::Site as At;
 
 const READER: Digest = Digest([1; 32]);
@@ -216,6 +217,46 @@ fn wp820_what_stays_is_the_base_set_and_the_keys_of_the_holds() {
     assert_eq!((run.holds[0].state, &run.holds[0].states), (State::Released, &vec![]));
     run.holds[1].state = State::Released;
     assert_eq!(run.pins(), BTreeSet::from([base]));
+}
+
+/// The set of the ledger replaces the one of the plan before, also in the fold
+/// that is tried. The loop of the site ladders only adds.
+#[test]
+fn wp820_the_set_of_the_ledger_replaces_what_stayed_before() {
+    let sets = [[UNIT, OTHER].into(), [UNIT].into(), [OTHER].into()];
+    let [both, unit, other]: [BTreeSet<Digest>; 3] = sets;
+    assert_eq!(Pins::Exactly(unit.clone()).over(&both), unit);
+    assert_eq!(Pins::Add(unit.clone()).over(&other), both);
+}
+
+/// What a released hold kept loses its cause, and so does what was tied to it. A
+/// cause that no hold gave is left alone.
+#[test]
+fn wp820_what_is_no_longer_kept_has_no_cause_left() {
+    let [base, tied] = [6, 7].map(|n| Digest([n; 32]));
+    let on = |key: Digest, also: &[Digest], lo| {
+        let follows = also.iter().map(|&key| (key, (String::new(), Some(UNIT)))).collect();
+        StayHold::new(2, [(&key, "file".to_owned())], &follows, &Physical::default())
+            .rows([row("unknown", lo)])
+    };
+    let mut trace = Trace::default();
+    trace.begin(&BTreeSet::from([base]));
+    trace.run.push(on(UNIT, &[tied], 5), &[]).unwrap();
+    trace.run.push(on(OTHER, &[], 6), &[]).unwrap();
+    let mut pins = crate::migrate_run::RunPins::default();
+    pins.adopted.insert(base);
+    let word = |why: &str| BTreeSet::from([why.to_owned()]);
+    let mut causes = BTreeMap::from([(base, word("unwritten_name"))]);
+    let mut follows = BTreeMap::new();
+    pins.replace(trace.run.pins(), trace.causes(), &mut causes, &mut follows);
+    assert_eq!(pins.adopted, BTreeSet::from([base, UNIT, OTHER]));
+    assert_eq!(causes[&tied], word("hold:tie:fold"));
+    assert_eq!(follows, BTreeMap::from([(tied, Some(UNIT))]));
+    trace.run.holds[0].state = State::Released;
+    pins.replace(trace.run.pins(), trace.causes(), &mut causes, &mut follows);
+    assert_eq!(pins.adopted, BTreeSet::from([base, OTHER]));
+    let left = [(base, word("unwritten_name")), (OTHER, word("hold:file"))];
+    assert_eq!((causes, follows), (left.into(), BTreeMap::new()));
 }
 
 /// The base set is stored at the first search, without what a hold has already,

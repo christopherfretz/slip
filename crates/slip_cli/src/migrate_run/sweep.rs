@@ -352,6 +352,16 @@ pub(super) enum Pins {
     Exactly(BTreeSet<Digest>),
 }
 
+impl Pins {
+    /// All that stays in the new plan, if `adopted` stays in this one.
+    pub fn over(&self, adopted: &BTreeSet<Digest>) -> BTreeSet<Digest> {
+        match self {
+            Self::Add(more) => more | adopted,
+            Self::Exactly(all) => all.clone(),
+        }
+    }
+}
+
 pub(super) struct Replan {
     pub survey: blame::Survey,
     pub pins: Pins,
