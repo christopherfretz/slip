@@ -809,10 +809,10 @@ int main() { return legacy::k(); }
 }
 
 /// §2: a template declares a variable of the namespace again at block scope,
-/// after the first declaration of it. Then it is taken for templated and a
-/// proposal for g++ has no row, so its order places it (WP-862 §1). A function
-/// declared again so has its name, also with the template first or a plain
-/// function in its place. All are published.
+/// after the first declaration of it. Then it is taken for templated and there
+/// is no proposal for g++, but the front end's list has its name (WP-852 §3). A
+/// function declared again so has its name, also with the template first or a
+/// plain function in its place. All are published.
 #[test]
 fn wp862_a_variable_that_a_template_declares_again_is_published() {
     let defined = "int h() { return 3; }\n";
