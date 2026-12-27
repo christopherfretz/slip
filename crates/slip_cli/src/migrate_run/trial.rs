@@ -10,6 +10,7 @@ use std::ffi::OsStr;
 const ENGINE: &str = "SLIP_TRIAL_ENGINE";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools, reason = "each is a part of its own")]
 pub(super) struct Trial {
     /// Keep the best accepted image, and publish it at any other stop.
     pub best: bool,

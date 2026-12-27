@@ -64,7 +64,7 @@ pub(super) fn check<L: BasisPartLoader>(
         return Ok(());
     };
     let full_plan = DeclIdentityMove::new(ast, sm, rename, &movers, &retained).ok();
-    let mut moves =
+    let mut parts =
         Moves { ast, sm, rename, movers: &movers, retained: &retained, made: HashMap::new() };
 
     for (first, unit_decl) in candidates {
@@ -78,10 +78,10 @@ pub(super) fn check<L: BasisPartLoader>(
         let culprits = if let Ok(pre_bytes) = &pre {
             let mut found = Vec::new();
             if full_plan.is_none()
-                || !find_culprits(&mut moves, first, pre_bytes, 0..movers.len(), &mut found)
+                || !find_culprits(&mut parts, first, pre_bytes, 0..movers.len(), &mut found)
             {
                 found.clear();
-                find_culprits_individually(&mut moves, first, pre_bytes, &mut found);
+                find_culprits_individually(&mut parts, first, pre_bytes, &mut found);
             }
             if found.is_empty() {
                 if full_plan.is_none() {

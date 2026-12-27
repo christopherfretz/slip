@@ -273,9 +273,9 @@ impl Projection {
         movers: &BTreeSet<Digest>,
         tracks: &[UnitTrack],
     ) -> BTreeSet<Digest> {
-        let moves = |path: &&Vec<u8>| self.survey.moving(path, movers).next().is_some();
+        let edited = |path: &&Vec<u8>| self.survey.moving(path, movers).next().is_some();
         let own = tracks.iter().filter(|t| rejected.contains(&t.observer.0));
-        let shared: BTreeSet<_> = own.flat_map(|t| &t.inputs).filter(moves).collect();
+        let shared: BTreeSet<_> = own.flat_map(|t| &t.inputs).filter(edited).collect();
         let near = tracks.iter().filter(|t| t.inputs.iter().any(|path| shared.contains(path)));
         near.flat_map(|t| &t.inputs).flat_map(|path| self.survey.moving(path, movers)).collect()
     }

@@ -76,7 +76,7 @@ impl Best {
     }
 }
 
-/// Whether `made` is the image `kept` to the byte: only then does the judgment
+/// Whether `made` is the image `kept` to the byte (equal sets have equal bytes): only then does the judgment
 /// of `kept` speak of it.
 pub(super) fn same_image(kept: &Prepared, made: &Prepared) -> std::result::Result<(), Refused> {
     let differs = |what: &str| {
@@ -86,7 +86,7 @@ pub(super) fn same_image(kept: &Prepared, made: &Prepared) -> std::result::Resul
     if kept.id != made.id {
         return differs("id");
     }
-    if kept.set_id != made.set_id || kept.set.to_bytes() != made.set.to_bytes() {
+    if kept.set_id != made.set_id || kept.set != made.set {
         return differs("edit set");
     }
     if kept.overlay.to_bytes() != made.overlay.to_bytes() || kept.files != made.files {
