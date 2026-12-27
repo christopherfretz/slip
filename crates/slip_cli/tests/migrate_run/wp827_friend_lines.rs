@@ -5,7 +5,7 @@
 //! the one with the switch on. The values are checked in `same_value`: Clang and
 //! GCC build and run the sources and the published image.
 use super::wp438_judge::run_switched;
-use super::wp463_ladders::rows;
+use super::wp463_ladders::{report, rows};
 use super::wp636_stays::{causes, control, same_value};
 use super::*;
 
@@ -26,9 +26,8 @@ struct End<'a> {
     plans: &'a [u64],
 }
 
-/// Runs the program with the switch as given and compares its end. Returns the patch.
-fn ends(p: &Program<'_>, switch: Option<&str>, end: &End<'_>) -> String {
-    let tag = format!("{} {switch:?}", p.name);
+/// Runs the program with the switch as given: its root, output and summary.
+fn run(p: &Program<'_>, switch: Option<&str>) -> (case_scratch::Scratch, String, Value) {
     let root = test_root(&format!("wp827-{}-{}", p.name, switch.unwrap_or("off")));
     let (code, said, summary) = run_switched(
         &root,
@@ -40,7 +39,14 @@ fn ends(p: &Program<'_>, switch: Option<&str>, end: &End<'_>) -> String {
         |_| {},
         switch,
     );
-    assert_eq!(code, 0, "{tag}: {said}");
+    assert_eq!(code, 0, "{} {switch:?}: {said}", p.name);
+    (root, said, summary)
+}
+
+/// Compares the end of the program with the switch as given. Returns the patch.
+fn ends(p: &Program<'_>, switch: Option<&str>, end: &End<'_>) -> String {
+    let tag = format!("{} {switch:?}", p.name);
+    let (root, said, summary) = run(p, switch);
     let census = rows(summary.get("stayer_census").unwrap(), "rows").iter();
     let mut stay: Vec<_> = census.map(|r| get_str(r, "name").unwrap()).collect();
     stay.sort_unstable();
@@ -98,6 +104,28 @@ fn wp827_a_class_that_only_friend_lines_declare_moves_with_them() {
     let off = ends(&p, None, &stay(&[]));
     assert!(off.contains("+namespace acme { class A { friend class W;"), "{off}");
     assert_eq!(ends(&p, Some("1"), &stay(&[])), off);
+}
+
+/// The class has a definition after the line, in the same reader. Its opening is
+/// written, and no row says that it moved without a write.
+#[test]
+fn wp827_a_class_defined_after_the_line_has_a_write_of_its_own() {
+    let p = Program {
+        name: "defined-after",
+        main: "namespace legacy {\nclass B { friend class W; int n = 7; };\n\
+               class W { public: static int read(const B &b) { return b.n; } };\n}\n\
+               int main() { return legacy::W::read(legacy::B()); }\n",
+        files: &[],
+        policy: "",
+        value: 7,
+    };
+    for switch in [None, Some("1")] {
+        let (root, said, summary) = run(&p, switch);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{switch:?}: {said}");
+        let unwritten = rows(report(&summary), "moved_without_span");
+        assert!(unwritten.is_empty(), "{switch:?}: {unwritten:?}");
+        same_value("c++20", &root, &summary, 7);
+    }
 }
 
 const W: &str = "#pragma once\n#include \"b.h\"\n\
