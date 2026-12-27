@@ -3,7 +3,7 @@
 //! for which `Judged::publishes` says no.
 use super::{
     BTreeMap, BTreeSet, Basis, Context, Digest, MigrationReport, Overlay, Projection, Site,
-    SiteAnswer, blame, coordinates, publication, publishable, withdraw,
+    SiteAnswer, blame, publication, publishable, withdraw,
 };
 use crate::verify_diagnostics::Evidence;
 use slip_verify::run::Report;
@@ -105,17 +105,7 @@ impl Projection {
             report,
             &evidence.diagnosed,
         );
-        // What a diagnostic holds back is decided by the first error of
-        // its reader (`Index::around`), not by every place that has one.
-        for (at, &why) in blame.failures.iter().filter(|(_, why)| **why != "diagnostic") {
-            let (path, lo, ..) = coordinates(at);
-            let near = self.survey.enclosing(path, lo, movers);
-            let readers = blame.sites.get(at).map(|signals| &signals.helped);
-            for &key in &near {
-                blame.near.entry(key).or_default().extend(readers.into_iter().flatten());
-            }
-            blame.around.extend(near.into_iter().map(|key| (key, why)));
-        }
+        blame.around_failures(&self.survey, movers);
         self.splits = std::mem::take(&mut blame.splits);
         let undo = blame.rejected_pairs(
             std::mem::take(&mut self.paired),

@@ -292,7 +292,13 @@ namespace legacy { int f() { return SIZE(); } int unrelated() { return 7; } }
 int q();
 int main() { return legacy::f() + legacy::unrelated() + q(); }
 ";
-    // This finding has the key of `v`, the one before that of no mover.
+    // This finding has no site, and that before is at one that is not edited.
+    let class = "#include \"dep/dep.h\"
+namespace legacy { struct T { char c[SIZE()]; }; int unrelated() { return 7; } }
+int q();
+int main() { return sizeof(legacy::T) + legacy::unrelated() + q(); }
+";
+    // This one names `v`.
     let named = "#include \"dep/dep.h\"
 namespace legacy { inline constexpr int v = SIZE(); int unrelated() { return 7; } }
 int q();
@@ -319,11 +325,13 @@ int main() { return legacy::h(3) + q(); }
     let row = |kind, finding| ("m.cpp", kind, finding);
     let [error_row, split_row] = ["diagnostic", "split"].map(|kind| vec![row(kind, None)]);
     let changed = vec![row("finding", Some("Changed"))];
+    let near = changed.clone();
     let both = vec![changed[0], row("finding", Some("DerivedChanged"))];
     let refuted = vec![row("binding", None), row("finding", Some("Indeterminate"))];
     let programs = [
         ("error", only, error, ("legacy::f0()", "diagnostic"), error_row, 3),
         ("finding", size, finding, ("legacy::f()", "finding"), changed, 13),
+        ("class", size, class, ("legacy::T", "finding"), near, 13),
         ("named", size, named, ("legacy::v", "finding"), both, 13),
         ("binding", dep, binding, ("legacy::h(int)", "finding"), refuted, 9),
         ("split", "", split, ("legacy::hv(legacy::N)", "split"), split_row, 8),
@@ -367,5 +375,42 @@ int main() { return legacy::s() + k(1); }
             assert_eq!(["path", "offset"].map(|key| row.get(key)), [Some(&Value::Null); 2]);
         }
         assert_eq!(get_u64(control(&run.summary), "rows_without_place"), Some(2), "{tag}");
+    }
+}
+
+/// Rule 5. `m.cpp` has an error and `b.cpp` a finding, both only near `T`. The
+/// order of the two readers is another one in each directory, and the reason
+/// of the hold is the same.
+#[test]
+fn wp820_an_error_and_a_finding_near_one_unit_give_one_reason() {
+    let a = "#pragma once
+namespace legacy { constexpr int only() { return 4; } }
+#define SIZE() only()
+";
+    let b = "#pragma once
+namespace legacy { struct B { char c[4]; }; }
+namespace acme { struct B { char c[5]; }; }
+#define SIZE() sizeof(B)
+";
+    let shared = "#pragma once
+namespace legacy { namespace { struct T { char c[SIZE()]; }; } int unrelated(); }
+";
+    let main = "#include \"dep/a.h\"
+#include \"f.h\"
+int b();
+namespace legacy { int unrelated() { return 7; } }
+int main() { return sizeof(legacy::T) + legacy::unrelated() + b(); }
+";
+    let user = "#include \"dep/b.h\"\n#include \"f.h\"\nint b() { return sizeof(legacy::T); }\n";
+    let extra = [("dep/a.h", a), ("dep/b.h", b), ("f.h", shared), ("b.cpp", user)];
+    for n in 0..8 {
+        let standard = STANDARDS[n % 3];
+        let run = run(&format!("reason-{n}"), standard, main, &extra, &[], 15);
+        let hold = &rows(control(&run.summary), "holds")[0];
+        let keys: Vec<_> =
+            rows(hold, "keys").iter().map(|k| (text(k, "name"), text(k, "why"))).collect();
+        assert_eq!(keys, [("legacy::(anonymous namespace)::T", "finding")], "{n} {standard}");
+        let want = [("b.cpp", "finding", Some("Changed")), ("m.cpp", "diagnostic", None)];
+        assert_eq!(origin(hold), want, "{n} {standard}");
     }
 }
