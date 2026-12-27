@@ -41,7 +41,7 @@ pub struct Rows {
 /// written forms that `spec/landed/exec/WP-851.md` lists, as `--config=<file>`
 /// can. No value is read from it, and no file is opened. The list does not
 /// claim to be complete: pass only a command that [`crate::KilnCheck`]
-/// accepted, which refuses a command with one of the listed words.
+/// accepted.
 #[must_use]
 pub fn compiler_of(command: &Command, family: Family, major: u32) -> Option<Compiler> {
     if command.argv.iter().skip(1).any(|word| holds_flags_unread(word)) {
@@ -61,7 +61,8 @@ pub fn compiler_of(command: &Command, family: Family, major: u32) -> Option<Comp
 
 /// A word that can hold an ABI flag which [`last`] does not read: clang's
 /// configuration files and `-Xclang=<flag>`, g++'s `--abi-version=<n>`, which
-/// is `-fabi-version=<n>`, and a flag that `-Wp,` passes on.
+/// is `-fabi-version=<n>`, and a flag that `-Wp,` passes on, itself or in a
+/// response file (`@<file>`), which is not opened.
 fn holds_flags_unread(word: &[u8]) -> bool {
     let holds = |flag: &[u8]| word.windows(flag.len()).any(|part| part == flag);
     word == b"--config"
@@ -71,7 +72,10 @@ fn holds_flags_unread(word: &[u8]) -> bool {
         || word.starts_with(b"-Xclang=")
         || word.starts_with(b"--abi-version")
         || word.starts_with(b"-Wp,")
-            && (holds(b"-fabi-version") || holds(b"--abi-version") || holds(b"-fclang-abi-compat"))
+            && (holds(b"-fabi-version")
+                || holds(b"--abi-version")
+                || holds(b"-fclang-abi-compat")
+                || holds(b"@"))
 }
 
 /// The value of the option `name` that the compiler takes.

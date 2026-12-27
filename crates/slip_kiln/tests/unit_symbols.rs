@@ -128,7 +128,7 @@ fn a_flag_behind_xclang_counts_as_clang_takes_it() {
 /// hold a flag in another written form names no compiler, wherever it is.
 #[test]
 fn unit_symbols_abi_flag_in_another_written_form() {
-    let forms: [&[&str]; 12] = [
+    let forms: [&[&str]; 14] = [
         &["--config", "flags.cfg"],
         &["--config=flags.cfg"],
         &["--config-user-dir=dir"],
@@ -137,6 +137,8 @@ fn unit_symbols_abi_flag_in_another_written_form() {
         &["-Wp,--abi-version=11"],
         &["-Wp,-fclang-abi-compat=17"],
         &["-Wp,-DX,-fclang-abi-compat=17"],
+        &["-Wp,@flags.rsp"],
+        &["-Wp,-I,@flags.rsp"],
         &["-Xclang=-fclang-abi-compat=17"],
         &["-Xclang=-disable-llvm-passes"],
         &["--abi-version=11"],
