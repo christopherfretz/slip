@@ -5,8 +5,14 @@ use std::cell::RefCell;
 use std::env;
 
 thread_local! {
-    /// The content of each site of the first image.
+    /// The content of each site of the search's first image.
     static FIRST: RefCell<Option<BTreeMap<Site, Delta>>> = const { RefCell::new(None) };
+}
+
+/// A search starts with the plan's own image. What a search before it had is
+/// of another plan.
+pub(super) fn start() {
+    FIRST.set(None);
 }
 
 fn content(ladders: &Ladders) -> BTreeMap<Site, Delta> {

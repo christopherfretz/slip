@@ -1,0 +1,5 @@
+marked-a member<int>()::<definition>
+marked-a nested<int>()::<definition>
+marked-a in_a_lambda<int>()::<definition>
+marked-a unnamed<int>()::<definition>
+marked-a object<int>()::<definition>

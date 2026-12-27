@@ -16,7 +16,6 @@ use common::{
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Write as _;
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use xtask::{ci, test_runner};
@@ -1211,8 +1210,7 @@ fn wp258_test_processes_see_what_cargo_gives() {
     let space_dir = outer.join("with space");
     std::fs::create_dir_all(&space_dir).unwrap();
     let space_xtask = space_dir.join("xtask");
-    std::fs::copy(env!("CARGO_BIN_EXE_xtask"), &space_xtask).unwrap();
-    std::fs::set_permissions(&space_xtask, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::copy_executable(Path::new(env!("CARGO_BIN_EXE_xtask")), &space_xtask).unwrap();
 
     let runner_var = test_runner::runner_env_var(&host_target_triple());
     let modes = [

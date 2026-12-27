@@ -1,0 +1,8 @@
+$ nm --defined-only used_crtp.o
+0000000000000000 t _GLOBAL__sub_I_used_crtp.cpp
+0000000000000000 u _ZGVN3RegI1YE1rE
+0000000000000000 u _ZN3RegI1YE1rE
+$ nm --defined-only used_crtp.o | c++filt
+0000000000000000 t _GLOBAL__sub_I_used_crtp.cpp
+0000000000000000 u guard variable for Reg<Y>::r
+0000000000000000 u Reg<Y>::r

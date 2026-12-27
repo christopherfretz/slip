@@ -13,6 +13,7 @@
 mod common;
 
 use common::Fixture;
+use common::slot_server::{Form, SlotServer};
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
@@ -272,6 +273,59 @@ fn missing_path_and_regular_file() {
     // A directory is not a fifo either.
     let e = error(&["status", "--fifo", &f.root().display().to_string()], &[]);
     assert_eq!(e, format!("{}: is not a fifo", f.root().display()));
+}
+
+/// §5: a character device is refused by both commands and nothing is taken
+/// out of the pool behind it: its server counts the slots.
+#[test]
+fn character_device_is_refused_untouched() {
+    let f = Fixture::empty("js-device");
+    let mut server = SlotServer::start(Form::Terminal, 3, f.root());
+    let path = server.path().display().to_string();
+    let want = format!(
+        "{path}: is a character device: its server counts the slots, so ask the host's own \
+         status command"
+    );
+    assert_eq!(error(&["status", "--fifo", &path], &[]), want);
+    assert_eq!(error(&["refill", "--fifo", &path, "--jobs", "9"], &[]), want);
+    let makeflags = server.makeflags();
+    for command in ["status", "refill"] {
+        let (code, out, err) = xtask(&[command], &[("MAKEFLAGS", Path::new(&makeflags))]);
+        assert_eq!((code, out.as_str()), (Some(1), ""), "{err}");
+        assert_eq!(err, format!("xtask jobserver: {want}\n"));
+    }
+    let count = server.wait_held(0);
+    assert_eq!((count.high, count.returned), (0, 0));
+    assert_eq!(server.drain(0), server.all());
+}
+
+/// `spec/exec.md` §3 "Strict": a command that runs jobs ends before any work
+/// if the announced jobserver cannot be used; this one looks at a pool and
+/// is not concerned.
+#[test]
+fn strict_stops_the_commands_that_run_jobs() {
+    let f = Fixture::empty("js-strict");
+    let fifo = Fifo::new(&f, "pool", 2);
+    let run = |a: &[&str], strict: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(a)
+            .current_dir(f.root())
+            .env("MAKEFLAGS", "-j4 --jobserver-auth=3,4")
+            .env("SLIP_JOBSERVER_STRICT", strict)
+            .output()
+            .unwrap();
+        (out.status.code(), String::from_utf8(out.stderr).unwrap())
+    };
+    let said = "xtask: cannot use the jobserver `--jobserver-auth=3,4` of MAKEFLAGS: the \
+                descriptor form is not supported, only `fifo:<path>` (SLIP_JOBSERVER_STRICT is \
+                set)\n";
+    for command in ["ci", "corpus", "lint", "perf", "no-such-command"] {
+        assert_eq!(run(&[command, "--no-such-option"], "1"), (Some(1), said.to_owned()));
+        let (_, err) = run(&[command, "--no-such-option"], "0");
+        assert!(!err.contains("cannot use the jobserver"), "{command}: {err}");
+    }
+    let status = run(&["jobserver", "status", "--fifo", &fifo.shown()], "1");
+    assert_eq!(status, (Some(0), String::new()));
 }
 
 /// §5: usage errors (exit 2): an unknown option, a missing or unknown

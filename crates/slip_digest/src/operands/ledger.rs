@@ -561,12 +561,16 @@ fn first_of_each(rows: &mut Vec<Row>) {
     rows.dedup_by_key(|r| (r.unit, r.entry, r.spec));
 }
 
-/// Whether `d` is a deduction guide Kiln synthesized (from a constructor
-/// or the copy deduction candidate) or a specialisation of one: an
-/// implicit `CXXDeductionGuide`, an on-demand unit (`units::unit_class`)
-/// that no `Ref` names, so no unit of it is written (WP-218).
+/// Whether `d` is a deduction guide Kiln synthesized (from a constructor,
+/// a class or alias template, or the copy deduction candidate), a
+/// specialisation of one, or the guide's function template: an implicit
+/// `CXXDeductionGuide`, an on-demand unit (`units::unit_class`) that no
+/// `Ref` names, so no unit of it is written (WP-218). The names the guide's
+/// own constraint met are keyed by the function template (Kiln §18.9.2),
+/// whose pattern is the guide (WP-774).
 fn synthesized_guide(ast: &Ast, d: DeclId) -> bool {
-    let n = ast.decls.get(d);
+    let guide = ast.template_info(d).and_then(|t| t.pattern).unwrap_or(d);
+    let n = ast.decls.get(guide);
     n.kind() == DeclKind::CXXDeductionGuide && n.has(DeclFlags::IMPLICIT)
 }
 
@@ -631,11 +635,12 @@ pub(crate) fn build(w: &mut Walk<'_>) -> Ledger {
             .iter()
             .filter_map(|&h| spec_holder(ast, s.spec, refs.text_owner(h)));
         let Some(first) = members.next() else {
-            // A specialisation of a guide Kiln synthesized from a
-            // constructor (WP-3794 records the names its `explicit`
-            // specifier met for the deduced arguments, Kiln §18.9.2) is an
-            // on-demand unit that nothing refers to: its rows are
-            // `<order>`'s (T1), as a row no unit holds (WP-218).
+            // A guide Kiln synthesized is an on-demand unit that nothing
+            // refers to: its rows are `<order>`'s (T1), as a row no unit
+            // holds. A specialisation of it holds the names its `explicit`
+            // specifier met for the deduced arguments (WP-218), and its
+            // function template those its constraint met (WP-774; both
+            // Kiln §18.9.2).
             let u = unit_of(w, s.spec).filter(|&u| !synthesized_guide(ast, u));
             rows.push(row(u, None));
             continue;

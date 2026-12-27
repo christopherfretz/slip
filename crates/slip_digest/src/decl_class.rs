@@ -228,6 +228,9 @@ pub(crate) fn enumerator_data(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
     if let Some(v) = value {
         crate::value::value(w, s, v);
     }
+    if let Some(x) = init {
+        w.hold_expr(x);
+    }
     crate::expr::child_opt(w, s, init);
 }
 
@@ -456,6 +459,7 @@ pub(crate) fn ctor_init(w: &mut Walk<'_>, s: &mut Stream, init: &CtorInit) {
     let ast = w.ast;
     let CtorInit { target, kind, written_index: _, init, loc: _ } = *init;
     s.tag(ctor_init_kind::row(&kind));
+    w.hold_expr(init);
     crate::expr::child(w, s, init);
     match kind {
         CtorInitKind::Base | CtorInitKind::VirtualBase => {

@@ -1,0 +1,12 @@
+$ nm --defined-only function_static.o
+0000000000000000 V DW.ref.__gxx_personality_v0
+0000000000000000 T _Z1uv
+0000000000000000 t _Z1uv.cold
+0000000000000000 u _ZGVZ1gIiEivE1s
+0000000000000000 u _ZZ1gIiEivE1s
+$ nm --defined-only function_static.o | c++filt
+0000000000000000 V DW.ref.__gxx_personality_v0
+0000000000000000 T u()
+0000000000000000 t u() [clone .cold]
+0000000000000000 u guard variable for g<int>()::s
+0000000000000000 u g<int>()::s

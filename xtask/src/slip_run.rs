@@ -272,6 +272,9 @@ pub fn decode_path(encoded: &[u8]) -> Result<PathBuf, String> {
 /// alone (a note on standard error, and `Ok`): it is a running xtask's
 /// store. One this process holds ([`create_locked_dir`]) is removed, and
 /// its lock released.
+///
+/// A read-only tree, as a kept run leaves its sealed sources, goes too: its
+/// directories get their owner's bits first (`spec/landed/harness/WP-789.md`).
 pub fn remove_tree(under: &Path, dir: &Path) -> Result<(), String> {
     let refuse =
         |why: &str| Err(format!("refusing to remove {}: {why} {}", dir.display(), under.display()));
@@ -312,11 +315,17 @@ pub fn remove_tree(under: &Path, dir: &Path) -> Result<(), String> {
         Err(e) => Err(format!("{}: {e}", dir.display())),
         Ok(m) if m.is_dir() => {
             // Held while the tree goes, so no run can take it meanwhile.
-            let DirLock::Free(_held) = lock_for_removal(dir)? else {
+            let DirLock::Free(held) = lock_for_removal(dir)? else {
                 eprintln!("xtask: not removing {}: a running xtask holds it", dir.display());
                 return Ok(());
             };
-            walk_remove(dir)
+            let removed = walk_remove(dir);
+            if let Some(f) = held {
+                // Unlock before closing so a forked child holding a duplicated
+                // descriptor before exec cannot keep the flock alive.
+                let _ = f.unlock();
+            }
+            removed
         }
         Ok(_) => {
             std::fs::remove_file(dir).map_err(|e| format!("cannot remove {}: {e}", dir.display()))
@@ -362,7 +371,17 @@ pub fn create_locked_dir(dir: &Path) -> std::io::Result<()> {
 /// Whether a running xtask, this one included, holds `dir`'s [`LOCK_FILE`]
 /// lock. A directory without the file is not in use.
 pub fn in_use(dir: &Path) -> Result<bool, String> {
-    try_lock_dir(dir).map(|lock| matches!(lock, DirLock::Held))
+    match try_lock_dir(dir)? {
+        DirLock::Held => Ok(true),
+        DirLock::Free(Some(f)) => {
+            // Unlock before closing so a forked child holding a duplicated
+            // descriptor before exec cannot keep the flock alive and make
+            // a subsequent `in_use` or `remove_tree` misread a free lock as held.
+            let _ = f.unlock();
+            Ok(false)
+        }
+        DirLock::Free(None) => Ok(false),
+    }
 }
 
 /// A directory's lock as one who would remove the directory finds it.
@@ -401,8 +420,29 @@ fn try_lock_dir(dir: &Path) -> Result<DirLock, String> {
     }
 }
 
-/// Removes the directory `dir` (not a link) by walking it depth first.
+/// Gives the owner of the directory `dir` the bits it needs to list and empty
+/// it. A failure is not reported here: the removal that needed the bits fails
+/// with the reason, and one that did not need them goes on.
+fn open_to_owner(dir: &Path) {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    const OWNER: u32 = 0o700;
+    // `walk_remove` passes only paths just seen to be real directories; re-checking
+    // `symlink_metadata` + `is_dir` narrows the race window if the path is replaced
+    // by a link before `set_permissions`, and `!= OWNER` avoids a redundant chmod.
+    if let Ok(m) = std::fs::symlink_metadata(dir)
+        && m.is_dir()
+        && m.mode() & OWNER != OWNER
+    {
+        let mode = (m.mode() & 0o7777) | OWNER;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode));
+    }
+}
+
+/// Removes the directory `dir` (not a link) by walking it depth first. Only
+/// directories are made writable: removing a file does not need its own bits,
+/// and a hard link shares them with a name that may lie outside the tree.
 fn walk_remove(dir: &Path) -> Result<(), String> {
+    open_to_owner(dir);
     let entries =
         std::fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))?;
     for entry in entries {

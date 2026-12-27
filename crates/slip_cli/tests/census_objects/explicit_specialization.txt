@@ -1,0 +1,6 @@
+$ nm --defined-only explicit_specialization.o
+0000000000000000 t _GLOBAL__sub_I__ZN1XIiE1mE
+0000000000000000 B _ZN1XIiE1mE
+$ nm --defined-only explicit_specialization.o | c++filt
+0000000000000000 t _GLOBAL__sub_I__ZN1XIiE1mE
+0000000000000000 B X<int>::m

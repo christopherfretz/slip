@@ -1,0 +1,8 @@
+$ nm --defined-only explicit_instantiation.o
+0000000000000000 t _GLOBAL__sub_I_explicit_instantiation.cpp
+0000000000000000 u _ZGVN1XIiE1mE
+0000000000000000 u _ZN1XIiE1mE
+$ nm --defined-only explicit_instantiation.o | c++filt
+0000000000000000 t _GLOBAL__sub_I_explicit_instantiation.cpp
+0000000000000000 u guard variable for X<int>::m
+0000000000000000 u X<int>::m

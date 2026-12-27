@@ -1720,7 +1720,7 @@ fn wp257_preflight_probes_use_the_oracle_spawn() {
     let from = format!("InstalledDir: %s\\n' '{}'", fake_bin_real.display());
     assert!(text.contains(&from), "the stub prints its InstalledDir: {text}");
     let to = format!("InstalledDir: %s\\n' '{}'", standin_real.parent().unwrap().display());
-    std::fs::write(&inner, text.replace(&from, &to)).unwrap();
+    common::write_executable(&inner, text.replace(&from, &to)).unwrap();
     host.write_toolchain_json(&format!(
         r#"{{"target":"aarch64-unknown-linux-gnu","kiln_pin":"7445c40de","clang_compat":22,"llvm_dir":"{}","llvm_major":19,"clangxx":"{}","libcxx_include_base":"{}","libcxx_include_dirs":["{}"],"gcc":{{"path":"{}","triple":"aarch64-linux-gnu","version":"14"}},"libstdcxx_include_dirs":["{}"],"resource_dir":"{}","search":{}}}"#,
         json_escape(&host.llvm_dir.to_string_lossy()),
@@ -3419,7 +3419,7 @@ fn wp283_gate_refuses_a_probe_reporting_a_configuration_file() {
     let original = std::fs::read_to_string(&host.clangxx_path).unwrap();
     let gcc_line = "printf 'Selected GCC installation:";
     assert_eq!(original.matches(gcc_line).count(), 1);
-    std::fs::write(
+    common::write_executable(
         &host.clangxx_path,
         original.replacen(
             gcc_line,

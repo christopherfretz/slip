@@ -45,8 +45,9 @@ LLVM corpus targets that provide a whole slice declare the premise on the
 plan for that slice. An explicit target exclusion or a missing closure
 entry in the compilation database leaves the target's plan open-world.
 
-The premise changes verify's comparison and its outcome tier. Raw facts,
-the fold, the stay set and the edits use the same rules.
+The premise changes verify's comparison and its outcome tier, and one rule of
+the fold: S2 for class allocation functions (§4.3 step 3). Raw facts, every
+other rule of the fold and the edits are the same in both worlds.
 
 ## 2. Per-file raw fact blobs (`FactBlob`)
 
@@ -689,9 +690,14 @@ partner gets an `UnkeyedUnit` entry at its own spans. The partners:
   an `UnkeyedUnit` entry at the innermost member span holding its location.
 - **WJ3 (WP-304):** read Kiln's `friend_binding` for each friend of a
   class under `from`, including substituted rows. An unqualified friend
-  binds the class's unit to the recorded entity's unit. If it introduces
-  an entity, the edge comes only from an ordinary namespace-scope
-  redeclaration of that entity. A pattern with Kiln's
+  binds the class's unit to the recorded entity's unit, if a declaration of
+  that unit is under `from`, in an owned or a read-only file. Any other unit
+  never moves, so it has no side to share, and the friend adds no edge
+  ([WP-791](landed/migrate/WP-791.md)). If the friend introduces
+  an entity, the class's text is a declaration of that entity, and the edge
+  is written at the friend line itself; an ordinary namespace-scope
+  redeclaration in the same observer gives the same edge
+  ([WP-740](landed/migrate/WP-740.md)). A pattern with Kiln's
   `DeferredToInstantiation` status (WP-4560) adds no binding edge. Its
   instance rows carry the bindings, and the fold unions their edges across
   observers. An unresolved friend with neither a dependent `FriendForm`
@@ -894,7 +900,10 @@ MF-H1 writes one edge `dependent = entity, primary = writer` for each block-scop
 `extern` variable or function declaration of an entity under `from`, in every
 translation unit that has one, whatever the declaration order (`writer` as in
 kind 3; written to the file of the block declaration). The fixed point gives
-each pair one disposition across translation units. The tie guard (§4.3)
+each pair one disposition across translation units. So a function whose body
+declares `int g();` stays when `g` stays, is defined in a file that may not be
+edited, or is defined in no file of the run: moved alone, it would name another
+function and the program would not link. The tie guard (§4.3)
 checks both ends:
 
 ```
@@ -972,13 +981,15 @@ that reference its blob.
 
 #### Kind 37 — `odr_uses` (`FACT_KIND_ODR_USES`, WP-429)
 
-One row accompanies a kind 2 row with declared-only entities. Its key
-lists are strictly ascending, disjoint, and refer to declarations in
-that kind 2 row. Both may be empty.
+One row accompanies a kind 2 row with declared-only entities. Its lists
+are strictly ascending by key and may be empty. `used` and `unknown` are
+disjoint and refer to declarations in that kind 2 row. `class_allocation`
+(WP-780) holds keys of `used`.
 
 ```
-OdrUsesFact := used:    list<OdrUsed>
-               unknown: list<digest>
+OdrUsesFact := used:             list<OdrUsed>
+               unknown:          list<digest>
+               class_allocation: list<digest>
 OdrUsed     := key:     digest
                name:    str
 ```
@@ -986,6 +997,13 @@ OdrUsed     := key:     digest
 Kiln's `Ast::odr_use` reports the per-entity state for the whole observer.
 `Used` includes implicit uses. Its display name is used in the T2 report.
 `Unknown` supplies conservative evidence.
+
+A key is in `class_allocation` if the evidence of every declaration with that
+key in the observer is `Used` with the one kind `ClassAllocation`: the
+definition of a constructor or destructor uses the class's allocation or
+deallocation function, and nothing else does. A row written before WP-780
+ends before this list and does not decode (`Truncated`), and a reader from
+before finds bytes after its end (`Malformed`). Neither is read as the other.
 A key in neither list has Kiln's `NotUsed` answer. Synthetic vtable
 declarations continue to use Kiln's emission verdict and take the
 conservative arm when the vtable is emitted elsewhere.
@@ -1896,6 +1914,10 @@ The stay set maps `KeyId -> non-empty sorted set of StayReason`:
    declares the entity at namespace scope. Policy `moves` for the
    entity or its unit overrides S2. Unevaluated references go through
    the ordinary rewriting and verification rules.
+   In a closed world that holds, a declared-only member whose key is in
+   `class_allocation` in every observer that records it as `Used`, and is
+   `Unknown` in none, does not hold its class
+   (`spec/landed/migrate/WP-780.md`).
    Old declaration rows retain their legacy rule when kind 37 is absent.
    The T2 report lists entities with positive ODR-use evidence and no
    observed definition.
@@ -2915,8 +2937,10 @@ no bytes. The refused edit set stays refused and is never applied.
 A successful check of that candidate gives `base_verified`. Both the
 identity candidate and any image after a fixed-point withdrawal require
 a checked verdict without a rejected reader, a pre-image gap or an
-unverified reader. If the ordinary gate would publish and this stricter
-check fails, withdraw the still-contributing readers that verify marked
+unverified reader. Under the judged control a reader that is `unchanged`
+(`spec/landed/migrate/WP-623.md`) is not an unverified reader: no edit
+reaches any reader of the identity candidate. If the ordinary gate would
+publish and this stricter check fails, withdraw the still-contributing readers that verify marked
 unverified, including those with only a cleared nomination. Their causes
 are `unverified` and `nomination_only` respectively. Re-fold and verify the
 remainder, including the inputs of every withdrawn reader. Only a new
@@ -2966,15 +2990,146 @@ in an unvouched file when all of its readers still fail to map.
 
 **Publication gate (WP-250).** A stop that would publish an accepted edit
 set first verifies its image against the pre-image (`verify.md` §4). A reader
-is *rejected* when its post-image does not parse, or when it has a `changed`,
-`removed`, `added` or `side_effect_unplaced` finding (its *direct* findings)
-outside the outcome tier. The last kind is never in that tier and never
-cleared: Kiln's tables do not order the effect against what reads it
+is *rejected* when its post-image does not parse, or when it has a *definite*
+finding outside the outcome tier, one that says that something changed: a
+`changed`, `removed` or `added` unit, or a derived unit that is
+`derived_changed`, `derived_only_pre` or `derived_only_post` (WP-609). A
+template that a dependent use makes choose another function compares equal as
+written; only its instantiation differs, so the derived row is the only
+witness. No derived unit is exempt. An operand or a substitution unit is no
+entity, but it names the entities an answer was made of, and for a lambda in
+an unevaluated operand it is the one unit that says what the lambda calls.
+The rule is one predicate over the report, the same for an ordinary run, the
+site ladders, the judge's image and the repairs below. A conservative row
+costs a move, as a conservative `changed` row of plain code does: verify
+compares an entity by what it names, so a changed callee inside `sizeof`
+rejects although the size is the same. The tier is the reader's own (section
+49), also when another reader's failure voids it for the run.
+
+A `side_effect_unplaced` finding is definite too, never in the outcome tier and
+never cleared: Kiln's tables do not order the effect against what reads it
 (`verify.md` §4 step 1b, WP-631), so no mode publishes it. In the
 first pass a reader that reads no edited file does not have it (`verify.md`
 §5.5). In a later pass of `--passes` it keeps it, because the image before is
-itself an edited one, and that pass is not published. Derived and
-indeterminate findings and residue remain report evidence. The gate also
+itself an edited one, and that pass is not published.
+
+An `indeterminate` or `derived_indeterminate` finding also rejects when both
+images have the unit indeterminate and its *recorded part differs*
+(`verify.md` §4 step 3, WP-609): what was not recorded is the same constant in
+both, so something that was recorded is not the same. It rejects too when one
+image alone has a definition that is not recorded completely and that a program
+can miss although nothing names it (the mark *emitted unreferenced*): what is
+not recorded of it does not matter, for all of it is new. The row names either
+`recorded_part_differs`, apart from the changed kinds, because what changed is
+not known by name. The relaxed comparison of step 2r is no way out of it: it
+accepts a changed string (`strings_changed`), and beside an unrecorded part
+nothing else speaks for the reader.
+
+Any other `indeterminate` or `derived_indeterminate` finding, and residue, say
+only that something was not recorded. They are report evidence and do not
+reject: without site ladders the image is published, and the reader is
+*published, not verified*. With site ladders, or once an image split a mover,
+such a reader withholds the run instead
+([WP-477](landed/migrate/WP-477.md#every-reader-is-accepted)). So a reader
+whose findings are all indeterminate, and that verify does not accept by
+outcome, is published only when no unit that is indeterminate in both images
+has a recorded part that differs, and no marked definition is in one image
+only: in a unit indeterminate in both images, a
+part that is not recorded does not hide the rest
+(`wp609_gate::a_part_that_is_not_recorded_hides_no_change_beside_it`).
+
+**Limit: what the recorded parts cannot show.** Without site ladders the image
+is published although the program means something else in three cases, each
+pinned in `wp609_gate`:
+
+- a unit of both images is indeterminate in one of them only. The other has no
+  recorded part to compare with, so the whole unit can have changed (WP-667);
+- the changed name is inside the part that is not recorded, as the element type
+  of an array of variable length (WP-644 records it);
+- a reflection (`^^e`) of a function or a variable with C language linkage is
+  recorded in neither image, and two namespaces declare the entity. The image
+  can use the other one of g++ 16.1's two reflections (WP-772, below).
+
+The programs of the last limit below come on top of these three. They concern
+every mode.
+
+A reflection of a type or of another entity as a template argument is recorded
+(`digest-kinds.md` §10.8, WP-772). So no mode publishes an image in which it
+makes another specialisation
+(`wp609_gate::a_reflection_says_which_specialisation_a_program_uses`), except
+for a reflection of a type, a member or a specialisation that has the address of,
+or a reference to, an entity with C language linkage as a template argument (the
+last limit below). The engine leaves the reader in the old namespace and
+publishes the rest, if anything is left.
+
+**Limits: reflections.** Each is pinned in
+`wp609_gate::reflected_template_argument`:
+
+- a function, a variable, a namespace or a template without arguments that has
+  a qualifier in a `^^` (`^^legacy::f`), in a file the run may edit, ends the
+  run: the front end records a reference for the qualifier and none for the
+  name after it. A qualified type has the row, as has the unqualified name of
+  a function, a variable or a template;
+- the moved namespace itself (`^^legacy`) has no row either, so the planned
+  image keeps the name and does not parse;
+- a specialisation of a variable template in the moved namespace
+  (`^^object<int>`) is not moved, since the planned image does not parse. The
+  engine leaves it and what uses it in place; the other modes publish nothing;
+- a type whose qualifier finds a namespace of the destination after the move
+  (`dep::Class` where `acme::dep` has a `Class` too) keeps its user in the old
+  namespace, with a reflection and without: the engine does not offer the
+  spelling `::dep::Class` for a name that has a qualifier already;
+- a reflection of a function or a variable with C language linkage is undecided,
+  whether the image is right or wrong and in however many namespaces the entity
+  is declared: the front end has one reflection for all declarations, g++ 16.1
+  one for each namespace. The engine and the ladders publish no image that moves
+  the declaration that has it. One reader that reflects a system function holds
+  back its whole file in the engine, and the whole run with the ladders. The
+  ordinary mode publishes the image, also when it is wrong, and names the file as
+  not verified;
+- a declaration of the moved namespace that has such a reflection in its name has
+  an undecided key. No mode moves a specialisation with it as an argument. A
+  function with it in a parameter's type (`int g(Key<^^::cv> *)`) ends the whole
+  run in every mode with `fold_error` (`ownership_unkeyed`): nothing is
+  published, not in unrelated files either;
+- a reflection of a name that a using-declaration introduces is rejected by the
+  front end, and the run ends. That is right where the using-declarator is not
+  reflection-transparent ([expr.reflect]/5.1, [namespace.udecl]/17). It is a
+  loss where only an inline namespace is between (`using v1::cv;`);
+- a reflection substituted into an alias template, a constraint or a partial
+  specialisation has no account of the substitution, which the front end gives
+  for a value. Such a file is accepted by its outcome: every mode publishes the
+  right image, and `slip verify` alone answers `not_verified`
+  (`verify_wrong_images/reflections.rs`);
+- declarations of a function or a variable with C language linkage in two
+  namespaces declare one entity ([dcl.link]). Clang and the front end follow
+  that, g++ tells them apart. Where no reflection of the entity is in the
+  recorded part, every mode publishes the image, and with g++ it can mean
+  something else when the destination declares a `cv` too: the program returns
+  50 for 7. That is so for the array bound `a[^^cv == ^^::cv ? 7 : 50]` with g++
+  16.1, and without any reflection for `Q<&cv>` with a specialisation for
+  `&::cv`, with g++ 13.3, 14.2 and 16.1 (what g++ 13.3 or 14.2 builds without
+  optimisation does not assemble). Both were published before WP-772 too. Since
+  WP-772 it is also so for a reflection of a type, a member or a specialisation
+  that has the address of `cv`, or a reference to it, as a template argument,
+  with g++ 16.1: `^^X<&cv>`, `^^X<&cv>::s`, `^^vt<&cv>` of a variable template
+  and `^^ft<&cv>` of a function template, as in `Q<^^X<&cv>>` with a
+  specialisation for `^^X<&::cv>`. (For `Q<^^ft<&cv>>` g++ 16.1 does not compile
+  the image.) The engine and the ladders refused these images while such a
+  reflection had no digest. No recorded part shows the difference, so the judge
+  that compiles both images with g++ and compares the code must hold these
+  programs back
+  (`known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart`).
+
+The summary never leaves such a reader out. `publication.unverified` counts
+them, also in a round whose image is not published. In the last round
+`publication.published_not_verified` has one row for each whose image the run
+published, which is each that reads a file of the final edit; the run's last
+lines name the same ones. In every other round the member is empty. A row has
+the reader (`observer`, `main`), the `reasons` it is not accepted by itself
+(`verify.md` §7.1), its `findings` by kind, listed or not, and the `causes` of
+its listed findings that have one (`verify.md` §4 step 5) with their number. A row of
+`publication.rejected` has the same members. The gate also
 repairs [ownership and ordinary spelling refutations](landed/migrate/WP-477.md),
 and pins a mover that a stale row names (the image splits that entity),
 even when every reader accepts independently. Verify accepts a dropped
@@ -2989,7 +3144,7 @@ Its findings are *cleared* when Kiln's answer for every post-image
 directive of the key is exact and has no witness reaching a moved
 declaration (an owned entity whose key a declared rule made): nothing in
 the reader looks a moved declaration up through it.
-Outside the outcome tier a reader whose only direct findings are cleared
+Outside the outcome tier a reader whose only definite findings are cleared
 nominations is unverified. Outside the strict rollback above, and without
 [site ladders](landed/migrate/WP-477.md), it may be published and is counted as
 `nomination_only` (`verify.md` §7.1 `nominations_clear`). Every other
@@ -3002,10 +3157,10 @@ reaching a moved declaration, and one Kiln cannot answer exactly
    subjects to pin, except those already pinned or staying. For a parsed
    mismatch, a failed ordinary spelling with a recorded answering key in
    the bound post-image also supplies such a point. When no point identifies
-   a subject, intersect the direct finding keys with subjects of edits in
+   a subject, intersect the definite finding keys with subjects of edits in
    files the reader read. These repairs use an existing rejection. Missing
    coverage or a displayed source location alone supplies no such evidence.
-2. With no such subject, a reader whose listed direct findings name a unit
+2. With no such subject, a reader whose listed definite findings name a unit
    holding a name P0 kept past a bringer (§11.3, WP-264), not yet a bringer
    holder, makes that unit one. The next round walks its names as WP-398
    did: the name is spelled first, and only a refused spelling pins the
@@ -3043,8 +3198,10 @@ did not check, and one such reader does not withhold the rest.
 Each such round extends the round bound by one. Pins, freezes and bringer
 holders only grow, so the loop ends. When no repair is left, the run stops
 `verify_rejected` and withholds the whole edit set; this is the last resort. The round's
-`publication` object reports `checked`, `verify_round`, `rejected` and
-`no_pre_image` (observer and main file), `nomination_only`, `unverified`, `pins_added`,
+`publication` object reports `checked`, `verify_round`, `rejected` (observer,
+main file, `reasons`, `findings` and `causes`), `no_pre_image` (observer and
+main file), `nomination_only`, `unverified`, `published_not_verified` (the
+members of `rejected`), `pins_added`, `pins_withdrawn`,
 `frozen_added` and `holders_added` (WP-264). If a rejected reader lists a
 `side_effect_unplaced` finding, `unplaced` has a row for each: observer, main
 file, `finding`, the `name` of what the effect is on and its `cause`. The judge's accepted image (WP-438) is read the same way
@@ -4745,12 +4902,18 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
   `refuse(spell_rejected)` unless the out-of-line declarator query below
   admits it;
 - an identifier anchor must be the file token `Sites::name_token` locates
-  at tier 0. A namespace operator redeclaration can instead use a
-  selected `Qualified` route (WP-306). Its recorded range starts at the
-  tier-0 `operator` keyword and exactly spells Kiln's declaration name;
-  comments or different spellings within that range refuse
-  `spell_rejected`. The operator piece carries the selected declaration's
-  key. A class qualifier still anchors a member operator or conversion
+  at tier 0. A namespace operator or literal-operator redeclaration or
+  expression (`RefRole::Redecl | RefRole::Expr`) can instead use a
+  `Qualified` route (WP-306, WP-766; `route_selected` is required when a
+  single entity is bound, and skipped when spelling from the closed
+  definition set). Its recorded range starts at the `operator` keyword
+  located by `Sites::name_token` at tier 0 (plain code) or tier 1 (macro
+  argument) and ends at the site's end; its terminal bytes are copied
+  verbatim from Kiln's recorded range, preserving written spacing,
+  alternative tokens, and comments without token walking. The operator
+  piece carries the selected declaration's key when bound to a single
+  entity, and is an unkeyed literal when spelling from the definition set.
+  A class qualifier still anchors a member operator or conversion
   declarator-id, whose terminal spelling is kept. A middle component
   written by a macro makes the name class X (§11.4);
 - the claim site must hold only the name's recorded tokens (each
@@ -4763,8 +4926,8 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
   without (ledger row 110). The gaps' bytes are never read; no token
   boundary is decided by Slip.
 
-Candidate spellings come from Kiln records. The operator check compares
-the recorded source extent to the canonical name to validate the edit.
+Candidate spellings come from Kiln records. The operator anchor check validates
+the recorded source extent bounds and copies the terminal bytes verbatim.
 For D-1, distinguish lexical and structural admissibility from certification
 of the intended binding. An unresolved semantic lookup may defer to C-post.
 A candidate still needs valid written tokens, an editable range, and any

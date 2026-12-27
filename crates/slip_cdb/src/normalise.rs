@@ -136,6 +136,9 @@ pub struct Normalised {
     pub command: Command,
     /// Real path of the main file.
     pub main: PathBuf,
+    /// The value of the last `-o` that is not empty, as spelled. It is no part
+    /// of the command: entries that differ only in it are one observer.
+    pub output: Option<String>,
 }
 
 /// Expands response files (§4), then normalises the command (§5).
@@ -252,7 +255,7 @@ fn normalise_entry(
     argv.push(argv0.as_bytes().to_vec());
     for item in &items {
         match item {
-            Item::Removed => {}
+            Item::Removed | Item::Output(_) => {}
             Item::Option(arg) | Item::Input(arg) => argv.push(arg.as_bytes().to_vec()),
             Item::OptionValue(option, value) => {
                 argv.push(option.as_bytes().to_vec());
@@ -263,6 +266,10 @@ fn normalise_entry(
     Ok(Normalised {
         command: Command { directory: directory.as_bytes().to_vec(), argv, env: Vec::new() },
         main,
+        output: items.iter().rev().find_map(|item| match item {
+            Item::Output(value) => Some((*value).to_owned()),
+            _ => None,
+        }),
     })
 }
 
@@ -275,6 +282,8 @@ fn normalise_entry(
 pub(crate) enum Item<'a> {
     /// Removed, with its value if it had one.
     Removed,
+    /// Removed too: a `-o` or `--output=`, by its value, which is not empty.
+    Output(&'a str),
     /// A kept option, as one argument.
     Option(&'a str),
     /// A kept option of [`KEPT_SEPARATE`] and its separate value.
@@ -291,12 +300,13 @@ pub(crate) fn scan(arguments: &[String]) -> Result<Vec<Item<'_>>, &str> {
     while let Some(argument) = arguments.next() {
         let argument = argument.as_str();
         let item = if REMOVED_SEPARATE.contains(&argument) {
-            arguments.next().ok_or(argument)?;
-            Item::Removed
+            let value = arguments.next().ok_or(argument)?;
+            if argument == "-o" { output(value) } else { Item::Removed }
         } else if KEPT_SEPARATE.contains(&argument) {
             Item::OptionValue(argument, arguments.next().ok_or(argument)?)
         } else if is_removed(argument) {
-            Item::Removed
+            let value = argument.strip_prefix("--output=").or_else(|| argument.strip_prefix("-o"));
+            value.map_or(Item::Removed, output)
         } else if argument == "-" || !argument.starts_with('-') {
             Item::Input(argument)
         } else {
@@ -305,6 +315,10 @@ pub(crate) fn scan(arguments: &[String]) -> Result<Vec<Item<'_>>, &str> {
         items.push(item);
     }
     Ok(items)
+}
+
+fn output(value: &str) -> Item<'_> {
+    if value.is_empty() { Item::Removed } else { Item::Output(value) }
 }
 
 /// §5 step 3, "Removed": the rows "alone" and "joined".

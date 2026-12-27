@@ -2174,9 +2174,6 @@ fn p1_class(class: &str) -> (verify_cli::Class, &'static str) {
         "namespace_reference_under_rule" => {
             (P1, "P1: verify gap: namespace references under the rule (09 U1/U3)")
         }
-        "friend_declaration_in_staying_specialisation" => {
-            (P1, "P1: a declaration-only friend stays in the text of an outside specialisation")
-        }
         // (`anonymous_union_object` (2 pins) and `using_directive_unkept` (62 pins) were
         // retired by WP-232: `fold.rs` now exports every keyed unnamed unit of a staying
         // block or `Mixed` stayer run into `StaySetPart.kept`. 52 of the 64 pins verify;
@@ -2803,13 +2800,10 @@ fn render_wb4_variants() {
         "",
     );
     assert!(r.stays("legacy::TM"), "{}", r.summary());
-    // The deferred pattern is a declaration without a physical definition.
-    // Only the instantiated friend binds the separate namespace declaration.
-    // The two dispositions meet in the member span and the renderer refuses
-    // that opening in round one, then keeps its units together via pins.
-    assert!(r.refused(0, "h.h", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
-    assert!(r.refused(0, "h.h", IS), "{}", r.summary());
-    assert_eq!(r.reasons("legacy::Other"), [StayReason::S6Pin], "{}", r.summary());
+    // The pattern's friend line ties its entity to `TM`, and the instantiated friend
+    // binds the separate namespace declaration, so the opening splits in round one.
+    assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
+    assert!(!r.stays("legacy::Other"), "{}", r.summary());
 
     let r = run(
         "wb4_two_classes",
@@ -2830,9 +2824,8 @@ fn render_wb4_variants() {
         "stay legacy::A\n",
     );
     assert!(r.stays("legacy::B") && r.stays("legacy::fab"), "{}", r.summary());
-    assert!(r.refused(0, "h.h", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
-    assert!(r.refused(0, "h.h", IS), "{}", r.summary());
-    assert_eq!(r.reasons("legacy::Other"), [StayReason::S6Pin], "{}", r.summary());
+    assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
+    assert!(!r.stays("legacy::Other"), "{}", r.summary());
 
     for (tag, policy) in
         [("wb4_other_tu_pin_class", "stay legacy::Mine\n"), ("wb4_other_tu_free", "")]
@@ -2894,10 +2887,9 @@ fn render_wb4_variants() {
         &one("c.cpp"),
         "stay legacy::Bar\n",
     );
-    assert!(r.refused(0, "h.h", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
-    assert!(r.refused(0, "h.h", IS), "{}", r.summary());
-    assert_eq!(r.reasons("legacy::Mine"), [StayReason::S6Pin], "{}", r.summary());
-    assert_eq!(r.reasons("legacy::Other"), [StayReason::S6Pin], "{}", r.summary());
+    assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
+    assert_eq!(r.reasons("legacy::Mine"), [StayReason::S7Primary], "{}", r.summary());
+    assert!(!r.stays("legacy::Other"), "{}", r.summary());
 
     let r = run(
         "wb4_friend_fn_template",
@@ -2915,9 +2907,8 @@ fn render_wb4_variants() {
         "",
     );
     assert_eq!(r.reasons("legacy::Mine"), [StayReason::S2DeclaredOnly], "{}", r.summary());
-    assert!(r.refused(0, "h.h", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
-    assert!(r.refused(0, "h.h", IS), "{}", r.summary());
-    assert_eq!(r.reasons("legacy::Other"), [StayReason::S6Pin], "{}", r.summary());
+    assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
+    assert!(!r.stays("legacy::Other"), "{}", r.summary());
 
     let r = run(
         "wb4_friend_class_template",
@@ -2931,10 +2922,9 @@ fn render_wb4_variants() {
         &one("c.cpp"),
         "stay legacy::FT\n",
     );
-    assert!(r.refused(0, "h.h", BlockRefusalKind::StayNotHonoured), "{}", r.summary());
-    assert!(r.refused(0, "h.h", IS), "{}", r.summary());
-    assert_eq!(r.reasons("legacy::Mine"), [StayReason::S6Pin], "{}", r.summary());
-    assert_eq!(r.reasons("legacy::Other"), [StayReason::S6Pin], "{}", r.summary());
+    assert!(r.rounds.iter().all(Vec::is_empty), "{}", r.summary());
+    assert_eq!(r.reasons("legacy::Mine"), [StayReason::S7Primary], "{}", r.summary());
+    assert!(!r.stays("legacy::Other"), "{}", r.summary());
 }
 
 // ===================================================================================

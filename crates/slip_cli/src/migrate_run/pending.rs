@@ -8,6 +8,7 @@ use super::{
 };
 use crate::commands::{Failure, Result};
 use slip_model::overlay::Overlay;
+use slip_model::ownership::{SkippedInclude, SkippedIncludes};
 use slip_model::wire::{Decoder, Encoder, Error};
 use slip_verify::run::Report;
 use slip_verify::run::migration::{JudgeInput, MigrationReport};
@@ -23,15 +24,21 @@ struct Group {
     unknown: bool,
     causes: Vec<String>,
     definitions: Vec<Span>,
+    /// The skipped `#include` this row is, of an owned file or of a macro
+    /// (WP-242).
+    include: Option<SkippedInclude>,
 }
 
 pub(crate) fn publish(
     store: &Store,
     pending: Option<&slip_digest::OwnershipPending>,
+    skipped: &SkippedIncludes,
 ) -> std::result::Result<Option<Digest>, String> {
-    let Some(pending) = pending else { return Ok(None) };
+    if pending.is_none() && skipped.is_empty() {
+        return Ok(None);
+    }
     let mut groups = Vec::new();
-    for group in &pending.groups {
+    for group in pending.iter().flat_map(|p| &p.groups) {
         let (file, line, column, offset) = group.opener.clone().unwrap_or_default();
         let mut causes: Vec<_> = group.causes.iter().map(ToString::to_string).collect();
         causes.sort();
@@ -46,17 +53,18 @@ pub(crate) fn publish(
             causes,
             definitions,
             unknown: group.unknown_definition,
+            include: group.include.clone(),
         });
     }
     groups.sort();
     groups.dedup();
     store
-        .publish_blob(&encode(&groups))
+        .publish_blob(&encode(&groups, skipped))
         .map(Some)
         .map_err(|e| format!("publish pending groups: {e}"))
 }
 
-fn encode(groups: &[Group]) -> Vec<u8> {
+fn encode(groups: &[Group], skipped: &SkippedIncludes) -> Vec<u8> {
     let mut e = Encoder::new();
     e.count(groups.len());
     for g in groups {
@@ -69,11 +77,41 @@ fn encode(groups: &[Group]) -> Vec<u8> {
         for (file, lo, hi) in &g.definitions {
             e.bytes(file).uv(*lo).uv(*hi);
         }
+        e.bool(g.include.is_some());
+        if let Some(x) = &g.include {
+            encode_include(&mut e, x);
+        }
+    }
+    e.count(skipped.named.len());
+    for x in &skipped.named {
+        encode_include(&mut e, x);
+    }
+    e.count(skipped.unread.len());
+    for path in &skipped.unread {
+        e.bytes(path);
     }
     e.into_bytes()
 }
 
-fn decode(bytes: &[u8]) -> std::result::Result<Vec<Group>, Error> {
+fn encode_include(e: &mut Encoder, x: &SkippedInclude) {
+    e.bytes(&x.file).uv(x.line).uv(x.column).bool(x.embed).str(&x.written).bytes(&x.target);
+    e.bool(x.found).bool(x.refused);
+}
+
+fn decode_include(d: &mut Decoder<'_>) -> std::result::Result<SkippedInclude, Error> {
+    Ok(SkippedInclude {
+        file: d.bytes()?.to_vec(),
+        line: d.uv()?,
+        column: d.uv()?,
+        embed: d.bool()?,
+        written: d.str()?.to_owned(),
+        target: d.bytes()?.to_vec(),
+        found: d.bool()?,
+        refused: d.bool()?,
+    })
+}
+
+fn decode(bytes: &[u8]) -> std::result::Result<(Vec<Group>, SkippedIncludes), Error> {
     let mut d = Decoder::new(bytes);
     let mut groups = Vec::new();
     for _ in 0..d.count()? {
@@ -89,19 +127,43 @@ fn decode(bytes: &[u8]) -> std::result::Result<Vec<Group>, Error> {
         for _ in 0..d.count()? {
             definitions.push((d.bytes()?.to_vec(), d.uv()?, d.uv()?));
         }
-        groups.push(Group { directive, line, column, unknown, causes, definitions });
+        let include = if d.bool()? { Some(decode_include(&mut d)?) } else { None };
+        groups.push(Group { directive, line, column, unknown, causes, definitions, include });
+    }
+    let mut skipped = SkippedIncludes::default();
+    for _ in 0..d.count()? {
+        skipped.named.push(decode_include(&mut d)?);
+    }
+    for _ in 0..d.count()? {
+        skipped.unread.push(d.bytes()?.to_vec());
     }
     d.finish()?;
-    Ok(groups)
+    Ok((groups, skipped))
+}
+
+fn read_all(
+    store: &Store,
+    id: Option<Digest>,
+) -> std::result::Result<(Vec<Group>, SkippedIncludes), String> {
+    let Some(id) = id else { return Ok(Default::default()) };
+    let bytes = store
+        .read_blob(&id)
+        .map_err(|e| format!("pending groups {id}: {e}"))?
+        .ok_or_else(|| format!("missing pending groups {id}"))?;
+    decode(&bytes).map_err(|e| format!("pending groups {id}: {e}"))
 }
 
 fn read(store: &Store, id: Option<Digest>) -> Result<Vec<Group>> {
-    let Some(id) = id else { return Ok(Vec::new()) };
-    let bytes = store
-        .read_blob(&id)
-        .map_err(|e| Failure::Input(format!("pending groups {id}: {e}")))?
-        .ok_or_else(|| Failure::Input(format!("missing pending groups {id}")))?;
-    decode(&bytes).map_err(|e| Failure::Input(format!("pending groups {id}: {e}")))
+    read_all(store, id).map(|(groups, _)| groups).map_err(Failure::Input)
+}
+
+/// What the walk of one verify shard said of the skipped `#include`s of
+/// read-only files (WP-242), from the blob its section 52 names.
+pub(crate) fn skipped_includes(
+    store: &Store,
+    id: Option<Digest>,
+) -> std::result::Result<SkippedIncludes, String> {
+    read_all(store, id).map(|(_, skipped)| skipped)
 }
 
 fn projected(image: &Overlay, span: &Span) -> Option<Span> {
@@ -118,7 +180,11 @@ fn projected(image: &Overlay, span: &Span) -> Option<Span> {
 
 impl Group {
     fn matches(&self, post: &Self, image: &Overlay) -> bool {
-        self.line > 0
+        // An include that names or may name an owned file is a row in every
+        // mode, touched or not.
+        self.include.is_none()
+            && post.include.is_none()
+            && self.line > 0
             && self.column > 0
             && post.line > 0
             && post.column > 0
@@ -176,16 +242,18 @@ impl Group {
             ("line", json_u64(self.line)),
             ("column", json_u64(self.column)),
         ]);
-        Issue::new(
-            "ownership_pending",
-            self.source(image),
-            vec![
-                ("kind", Value::Str("pending".into())),
-                ("observer", Value::Str(observer.to_string())),
-                ("place", place),
-                ("causes", Value::Array(self.causes.iter().cloned().map(Value::Str).collect())),
-            ],
-        )
+        let mut evidence = vec![
+            ("kind", Value::Str("pending".into())),
+            ("observer", Value::Str(observer.to_string())),
+            ("place", place),
+            ("causes", Value::Array(self.causes.iter().cloned().map(Value::Str).collect())),
+        ];
+        if let Some(x) = &self.include {
+            let target = String::from_utf8_lossy(&x.target).into_owned();
+            evidence.push(("include", Value::Str(x.written.clone())));
+            evidence.push(("target", Value::Str(target)));
+        }
+        Issue::new("ownership_pending", self.source(image), evidence)
     }
 }
 
@@ -359,11 +427,15 @@ pub(super) fn summary(gate: Option<&GateRecord>) -> Vec<(&'static str, Value)> {
             }
         }
     }
-    vec![
+    let mut out = vec![
         ("carried_pending_count", json_u64(rows.len() as u64)),
         ("carried_pending_by_cause", map_to_json(&counts)),
         ("carried_pending", Value::Array(rows)),
-    ]
+    ];
+    if let Some(skipped) = gate.and_then(|g| g.skipped_includes.to_json()) {
+        out.push(("skipped_includes", skipped));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -382,6 +454,7 @@ mod tests {
             causes: vec!["skipped".into()],
             definitions: vec![(b"/a.h".to_vec(), 0, 12)],
             unknown: false,
+            include: None,
         }
     }
 
@@ -420,8 +493,26 @@ mod tests {
         assert!(!before.matches(&before, &overlay));
         after.causes.push("another".into());
         assert!(!before.matches(&after, &overlay));
-        let encoded = encode(&[before.clone(), after.clone()]);
-        assert_eq!(decode(&encoded).unwrap(), [before, after]);
+        after.causes.pop();
+        let include = SkippedInclude {
+            file: b"/dep.h".to_vec(),
+            line: 2,
+            column: 1,
+            embed: true,
+            written: "<a.h>".into(),
+            target: b"/a.h".to_vec(),
+            found: true,
+            refused: true,
+        };
+        // Neither image may hold a row of an include, however alike they are.
+        assert!(before.matches(&after, &overlay));
+        let row = |group: &Group| Group { include: Some(include.clone()), ..group.clone() };
+        assert!(!before.matches(&row(&after), &overlay));
+        assert!(!row(&before).matches(&after, &overlay));
+        after = row(&after);
+        let said = SkippedIncludes { named: vec![include], unread: vec![b"/dep2.h".to_vec()] };
+        let encoded = encode(&[before.clone(), after.clone()], &said);
+        assert_eq!(decode(&encoded).unwrap(), (vec![before, after], said));
         for end in 0..encoded.len() {
             assert!(decode(&encoded[..end]).is_err());
         }

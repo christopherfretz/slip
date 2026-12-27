@@ -5,10 +5,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::json::Value;
 use slip_model::overlay::Overlay;
 use slip_model::spellings::Spellings;
-use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
+use slip_model::{DiagnosticPoint, Digest, FileRef, MigrationDiagnostic, Shard, Status};
 
 use super::acceptance::{ObserverAcceptance, Reason, Tier};
-use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, obj, uv};
+use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, kind_index, kind_name, obj, uv};
 
 /// The canonical file, its pre-image content, and the half-open byte range.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -197,6 +197,9 @@ pub struct MigrationReport {
     pub observers: Vec<MigrationVerdict>,
     /// One result per candidate site, parallel to [`JudgeInput::sites`].
     pub sites: Vec<SiteAnswer>,
+    /// By site that has one: the readers of the place that were not asked,
+    /// because no edit reaches them.
+    pub base_readers: BTreeMap<PhysicalSite, BTreeSet<Digest>>,
     /// Readers with a determinate rejection that has no exact site association.
     pub unattributed: BTreeSet<Digest>,
     /// An edited ambiguity candidate with all competing declarations unchanged.
@@ -222,6 +225,12 @@ impl MigrationReport {
 pub(super) struct ObserverRow {
     id: Digest,
     state: State,
+    /// Its job compared the two images: also an `unchanged` reader that had
+    /// a job (Rule U, §5.5), whose sections are folded like the others'.
+    compared: bool,
+    /// No edit reaches it: `Report::edit_reaches` over its pre shard, false
+    /// for an observer given without one.
+    no_edit: bool,
     post_scope_known: bool,
     /// Section 52 is independent of the section 44 finding.
     pending_sites: Option<Digest>,
@@ -232,14 +241,52 @@ pub(super) struct ObserverRow {
     diagnostics: Option<PhysicalErrors>,
 }
 
+/// The overlay files among the inputs of an image parse, and whether each was
+/// read with the bytes of the image.
+fn post_scope(overlay: &Overlay, inputs: &[FileRef]) -> (BTreeSet<usize>, bool) {
+    let (mut read, mut known) = (BTreeSet::new(), true);
+    for input in inputs {
+        if let Ok(i) = overlay.files.binary_search_by(|f| f.path.cmp(&input.path)) {
+            let post = &overlay.files[i].post;
+            if (post.size, post.content) == (input.size, input.content) {
+                read.insert(i);
+            } else {
+                known = false;
+            }
+        }
+    }
+    (read, known)
+}
+
+fn all_unchanged(overlay: &Overlay, files: &BTreeSet<usize>) -> bool {
+    files.iter().all(|&i| overlay.files[i].pre == overlay.files[i].post)
+}
+
+/// The obligations of `overlay` that are not asked of `observer`, whose image
+/// parse read `inputs` and which no edit reaches (`spec/verify.md` §10.2,
+/// WP-798): the places that a migration asks of named readers only, and not
+/// of this one. No obligation if a file that the image parse read is changed.
+pub(super) fn not_asked<'a>(
+    overlay: &'a Overlay,
+    observer: &'a Digest,
+    inputs: Option<&[FileRef]>,
+) -> Option<impl Fn(usize) -> bool + use<'a>> {
+    let (read, known) = post_scope(overlay, inputs?);
+    (known && all_unchanged(overlay, &read)).then_some(move |index| {
+        let index = index as u64;
+        let from = overlay.spelling_roles.partition_point(|role| role.spelling < index);
+        let mut roles =
+            overlay.spelling_roles[from..].iter().take_while(|r| r.spelling == index).peekable();
+        roles.peek().is_some() && roles.all(|r| r.candidate_only && r.observer != *observer)
+    })
+}
+
 impl ObserverRow {
     fn at_base(&self, overlay: &OverlayRun) -> bool {
-        self.post_scope_known
+        self.no_edit
+            && self.post_scope_known
             && matches!(self.state, State::Verified | State::Mismatch | State::Unchanged)
-            && self.post_files.iter().all(|&index| {
-                let file = &overlay.overlay.files[index];
-                file.pre == file.post
-            })
+            && all_unchanged(&overlay.overlay, &self.post_files)
     }
 
     pub(super) fn new(
@@ -247,31 +294,22 @@ impl ObserverRow {
         state: State,
         overlay: Option<&OverlayRun>,
         post: Option<&Shard>,
+        no_edit: bool,
     ) -> Self {
         let mut post_files = BTreeSet::new();
         let mut post_scope_known = state == State::Unchanged;
         if let (Some(overlay), Some(inputs)) = (overlay, post.and_then(|s| s.inputs.as_deref())) {
-            let files = &overlay.overlay.files;
-            post_scope_known = true;
-            for file in inputs {
-                if let Ok(i) = files.binary_search_by(|f| f.path.cmp(&file.path)) {
-                    if files[i].post.size == file.size && files[i].post.content == file.content {
-                        post_files.insert(i);
-                    } else {
-                        post_scope_known = false;
-                    }
-                }
-            }
+            (post_files, post_scope_known) = post_scope(&overlay.overlay, inputs);
         }
-        let spellings = if matches!(state, State::Verified | State::Mismatch) {
-            post.and_then(|s| s.spellings.clone())
-        } else {
-            None
-        };
+        let compared = matches!(state, State::Verified | State::Mismatch)
+            || (state == State::Unchanged && post.is_some());
+        let spellings = if compared { post.and_then(|s| s.spellings.clone()) } else { None };
         let pending_sites = post.and_then(|s| s.pending_sites);
         Self {
             id,
             state,
+            compared,
+            no_edit,
             post_scope_known,
             post_files,
             spellings,
@@ -421,12 +459,13 @@ pub struct Unplaced {
 /// The publication gate's reading of a report (WP-250).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DefiniteRejections {
-    /// Readers whose post-image did not parse, or with a changed, removed or
-    /// added unit other than a dropped nomination Kiln clears, or with a
-    /// side effect nothing places (WP-631). Derived and
-    /// indeterminate findings are evidence, not a rejection.
+    /// Readers whose post-image did not parse, or with a definite finding
+    /// (`super::Definite`, WP-609) other than a dropped nomination Kiln
+    /// clears. A side effect nothing places is one (WP-631). An
+    /// indeterminate finding is evidence, not a rejection, unless its
+    /// recorded part differs.
     pub rejected: BTreeSet<Digest>,
-    /// Readers whose only direct findings are dropped nominations Kiln
+    /// Readers whose only definite findings are dropped nominations Kiln
     /// clears (WP-255): a directive whose post-image reading names a part of
     /// its namespace (its removed and added keys, paired by scope and
     /// nominee) and whose post-image directives have no witness reaching a
@@ -438,7 +477,41 @@ pub struct DefiniteRejections {
     pub nomination_only: BTreeSet<Digest>,
 }
 
+/// The cause of an indeterminate finding whose shard names none.
+pub(super) const NO_CAUSE: &str = "not recorded";
+
+/// The name of an indeterminate finding whose recorded part differs, or that
+/// is an emitted definition of one image. It is not a `changed` one: what
+/// changed is not named.
+pub const RECORDED_PART_DIFFERS: &str = "recorded_part_differs";
+
+/// What a report says of a reader that verify did not accept (WP-609).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReaderFindings {
+    /// Its findings by kind, listed or not, and of the indeterminate ones
+    /// those under [`RECORDED_PART_DIFFERS`]; no name without one.
+    pub kinds: BTreeMap<&'static str, u64>,
+    /// Its listed findings that have a cause, by cause.
+    pub causes: BTreeMap<String, u64>,
+}
+
 impl Report {
+    /// The findings of each reader that is not accepted by itself.
+    pub fn migration_reader_findings(&self) -> BTreeMap<Digest, ReaderFindings> {
+        self.not_verified
+            .values()
+            .map(|entry| {
+                let kinds = super::BY_KIND
+                    .iter()
+                    .map(|&(kind, _)| (kind_name(kind), entry.kinds[kind_index(kind)]))
+                    .chain([(RECORDED_PART_DIFFERS, entry.recorded)])
+                    .filter(|&(_, n)| n > 0)
+                    .collect();
+                (entry.observer, ReaderFindings { kinds, causes: entry.causes.clone() })
+            })
+            .collect()
+    }
+
     /// Definite rejections, outside the outcome tier (WP-250).
     pub fn migration_definite_rejections(&self) -> DefiniteRejections {
         let outcome = self.outcome_observers();
@@ -451,10 +524,10 @@ impl Report {
                 State::NotParsed => {
                     out.rejected.insert(entry.observer);
                 }
-                State::Mismatch if entry.direct > entry.nominations_clear => {
+                State::Mismatch if entry.definite > entry.nominations_clear => {
                     out.rejected.insert(entry.observer);
                 }
-                State::Mismatch if entry.direct > 0 => {
+                State::Mismatch if entry.definite > 0 => {
                     out.nomination_only.insert(entry.observer);
                 }
                 _ => {}
@@ -463,8 +536,10 @@ impl Report {
         out
     }
 
-    /// Readers whose scoped post-parse saw no changed overlay input.
-    /// Callers retiring a trial must also check their original input set.
+    /// Readers that no edit reaches (§5.5): `edit_reaches`, which Rule U asks
+    /// too, has no reason over the original inputs, and the scoped post-parse
+    /// saw no changed overlay input. An observer given without its pre shard
+    /// is not one.
     pub fn migration_base_readers(&self) -> BTreeSet<Digest> {
         let Some(overlay) = &self.overlay else { return BTreeSet::new() };
         self.migration_observers
@@ -530,9 +605,9 @@ impl Report {
         out
     }
 
-    /// The keys of each `mismatch` reader's listed direct findings (a
-    /// changed, removed or added unit), by reader (WP-264): the units its
-    /// rejection names when its post-image parsed.
+    /// The keys of each `mismatch` reader's listed definite findings, by
+    /// reader (WP-264): the units its rejection names when its post-image
+    /// parsed.
     pub fn migration_finding_keys(&self) -> BTreeMap<Digest, BTreeSet<Digest>> {
         self.migration_findings.clone()
     }
@@ -562,14 +637,14 @@ impl Report {
         self.migration_observers.get_or_insert_with(BTreeMap::new);
     }
 
-    /// Preserve the direct findings with both physical locations for each
+    /// Preserve the definite findings with both physical locations for each
     /// reader. Used by the site ladders before adding any observers.
     pub fn enable_ladder_findings(&mut self) {
         self.enable_migration_verdicts();
         self.ladder_findings.get_or_insert_with(BTreeMap::new);
     }
 
-    /// Listed direct findings of a mismatching reader. The caller must
+    /// Listed definite findings of a mismatching reader. The caller must
     /// still apply the ordinary by-outcome and publication rules.
     pub fn ladder_findings(&self, reader: &Digest) -> &[slip_model::verdict::Finding] {
         self.ladder_findings.as_ref().and_then(|m| m.get(reader)).map_or(&[], Vec::as_slice)
@@ -787,6 +862,7 @@ impl Report {
             failed_spellings,
             observers,
             sites: sites.answers,
+            base_readers: sites.base_readers,
             unattributed: self.unattributed_rejections(&readers, &sites.attributed_parse_errors),
             ambiguity_candidates,
             parsed_readers,
@@ -821,15 +897,15 @@ impl Report {
     /// can be repaired, but the image itself has no complete comparison.
     pub fn migration_coverage(&self) -> (BTreeSet<Digest>, bool) {
         // The two sections are required together on a ruled shard. Only
-        // verified and mismatching readers contribute to either fold. Check
+        // readers whose job compared contribute to either fold. Check
         // each total against that population, even when both totals are zero.
         let mut missing: BTreeSet<_> = self.observers.iter().copied().collect();
         let mut compared = 0;
         for row in self.migration_observers.iter().flat_map(BTreeMap::values) {
-            match row.state {
-                State::Verified | State::Mismatch => compared += 1,
-                State::NotParsed => {}
-                _ => continue,
+            if row.compared {
+                compared += 1;
+            } else if row.state != State::NotParsed {
+                continue;
             }
             missing.remove(&row.id);
         }
@@ -901,7 +977,7 @@ fn parse_coverage(
     let Some(overlay) = overlay else { return (BTreeSet::new(), BTreeSet::new()) };
     let (mut parsed, mut unparsed_files) = (BTreeSet::new(), BTreeSet::new());
     for row in readers.values() {
-        if row.post_scope_known && matches!(row.state, State::Verified | State::Mismatch) {
+        if row.post_scope_known && row.compared {
             parsed.insert(row.id);
         } else {
             unparsed_files.extend(
@@ -945,6 +1021,7 @@ struct CheckedSites<'a> {
     rejected_by_reader: BTreeMap<Digest, Vec<(&'a PhysicalSite, SiteAnswer)>>,
     attributed_parse_errors: AttributedErrors,
     answers: Vec<SiteAnswer>,
+    base_readers: BTreeMap<PhysicalSite, BTreeSet<Digest>>,
     unknown_scope: bool,
 }
 
@@ -1027,6 +1104,12 @@ impl<'a> CheckedSites<'a> {
                     additional.push(id);
                     answer = SiteAnswer::Refuted;
                 } else if row.saw_spelling(slots) {
+                    if row.at_base(overlay) {
+                        // WP-798: it reads the base program, where every
+                        // name means what it meant.
+                        self.base_readers.entry(physical.clone()).or_default().insert(id);
+                        continue;
+                    }
                     additional.push(id);
                     if answer == SiteAnswer::Confirmed {
                         answer = SiteAnswer::Unobserved;
@@ -1114,7 +1197,7 @@ fn site_answer(
             CandidateReading::Slot(index) => row.spelling_answer(index),
         };
         let read_file = row.post_files.contains(&file);
-        let parsed = matches!(row.state, State::Verified | State::Mismatch);
+        let parsed = row.compared;
         if answer == SiteAnswer::Refuted && read_file && (parsed || row.state == State::NotParsed) {
             refuted = true;
             if row.state == State::NotParsed {
@@ -1161,7 +1244,7 @@ mod repair_tests {
         let key = Digest([1; 32]);
         let other = Digest([2; 32]);
         let slots = [Obligation { file: 3, lo: 42, hi: 44, key }];
-        let mut row = ObserverRow::new(key, State::Mismatch, None, None);
+        let mut row = ObserverRow::new(key, State::Mismatch, None, None, false);
         row.post_files.insert(3);
         let points = |row: &ObserverRow| row.refuted_spellings(&slots).collect::<Vec<_>>();
         assert!(points(&row).is_empty());

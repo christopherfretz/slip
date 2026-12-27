@@ -241,6 +241,11 @@ impl Physical {
         unwritable
     }
 
+    /// The names of the units that are local to one file, for the reports.
+    pub(super) fn name_locals(&mut self, names: impl Iterator<Item = (Digest, String)>) {
+        self.labels.extend(names);
+    }
+
     /// Diagnostic name for a stay and the pin that caused it.
     pub fn label(&self, key: &Digest) -> Option<&str> {
         self.labels.get(key).map(String::as_str)

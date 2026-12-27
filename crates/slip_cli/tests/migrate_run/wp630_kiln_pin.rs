@@ -3,6 +3,7 @@
 //! `wp580_using_enum.rs`.
 use super::wp463_ladders::{report, rows};
 use super::wp630_known_base::{both_gcc, migrated_with};
+use super::wp636_stays::stays;
 use super::*;
 
 /// One run over `a.cpp`: its patch, verify's report and the summary. Clang and GCC
@@ -63,12 +64,23 @@ fn gcc_returns_four(tag: &str, standard: &str, main: &Path, program: &Path) {
 pub(super) const LADDERS: &[&str] = &["--site-ladders"];
 pub(super) const ENGINE: &[&str] = &["--judged-control", "--judge-rounds", "40"];
 
-/// The rows for which the judged engine publishes nothing: reason and message.
+/// The judged engine publishes nothing: it rejects its first image, and after the
+/// stays with which it answers that (WP-636) no mover is left. The rows of the
+/// first rejection: reason and message.
 pub(super) fn rejected<'a>(tag: &str, summary: &'a Value, patch: &str) -> Vec<(&'a str, &'a str)> {
-    assert_eq!(get_str(summary, "stop_reason"), Some("rejected"), "{tag}: {summary:?}");
-    assert_eq!(patch, "", "{tag}");
+    assert_eq!(patch, "", "{tag}: published");
+    assert_eq!(rows(summary, "changed_files").len(), 0, "{tag}: {summary:?}");
+    assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"), "{tag}: {summary:?}");
+    first_rejected(tag, summary)
+}
+
+/// The rows for which the judged engine rejects its first image, whatever it
+/// publishes after the stays.
+pub(super) fn first_rejected<'a>(tag: &str, summary: &'a Value) -> Vec<(&'a str, &'a str)> {
     let control = report(summary).get("judged_control").unwrap();
-    let [reader] = rows(control.get("unpublished").unwrap(), "readers") else {
+    let stays = rows(control, "stays");
+    assert!(!stays.is_empty(), "{tag}: {control:?}");
+    let [reader] = rows(stays[0].get("unpublished").unwrap(), "readers") else {
         panic!("{tag}: {control:?}")
     };
     let mut rows: Vec<_> = rows(reader, "rows")
@@ -107,7 +119,7 @@ pub(super) fn stale(report: &Value) -> Vec<&str> {
 /// also `k`, which has nothing to do with the name.
 ///
 /// The judged engine ends as at the pin before: it moves the first program and
-/// rejects the three others, whose name it cannot respell (WP-671).
+/// publishes nothing of the three others, whose name it cannot respell (WP-671).
 ///
 /// At the pin before, the first program moved and returned 4. Of the three others
 /// only what the name finds stayed (`dependent_member_qualifier`), and `k` moved.
@@ -368,14 +380,19 @@ fn argument_is_kept(tag: &str, kept: bool, patch: &str, summary: &Value) {
 ///
 /// At the pin before, the name was held. The using-declaration stayed in `legacy` as
 /// `using ::acme::E::a;`, the enumeration and `k` moved, and the image was right and
-/// `verified`. With `--site-ladders` and in the judged engine nothing was published
-/// then either.
+/// `verified`. With `--site-ladders` nothing was published then either.
+///
+/// The judged engine rejects the image for the same collision and then lets the
+/// enumeration and the using-declaration stay (WP-636). So `k` moves, and the value
+/// stays with g++ 13, g++ 14 and clang++ 19. The same units named in the policy give
+/// the same patch, byte for byte: the stay adds no image that a user could not ask for.
 #[test]
 fn wp630_known_loss_an_enumerator_whose_name_the_destination_has_keeps_the_file() {
+    let gcc = both_gcc();
     let conflict = "target of using declaration conflicts with declaration already in scope";
-    for (kind, declared) in [
-        ("scoped", "enum class E { a = 4 }; using E::a;"),
-        ("class", "struct S { enum K { a = 4 }; }; using S::a;"),
+    for (kind, declared, unit) in [
+        ("scoped", "enum class E { a = 4 }; using E::a;", "legacy::E"),
+        ("class", "struct S { enum K { a = 4 }; }; using S::a;", "legacy::S"),
     ] {
         for (other, dependency) in
             [("variable", "inline constexpr int a = 5;"), ("function", "int a();")]
@@ -391,16 +408,40 @@ fn wp630_known_loss_an_enumerator_whose_name_the_destination_has_keeps_the_file(
                 ("c++20", "ordinary", &[][..]),
                 ("c++23", "ordinary", &[]),
                 ("c++23", "ladders", LADDERS),
+                ("c++20", "engine", ENGINE),
                 ("c++23", "engine", ENGINE),
             ] {
                 let tag = format!("collision-{kind}-{other}-{standard}-{mode}");
-                let (patch, _, summary) = run(&tag, standard, options, &source, &dependency);
+                let (patch, report, summary, values) =
+                    migrated_with(&gcc, &tag, standard, options, &source, &dependency);
                 if mode == "engine" {
-                    let rows = rejected(&tag, &summary, &patch);
+                    let rows = first_rejected(&tag, &summary);
                     assert!(rows.contains(&("diagnostic", conflict)), "{tag}: {rows:?}");
                     // At the pin before, the engine did not write the name.
                     let old = rows.iter().any(|(_, m)| m.contains("identifier 'legacy'"));
                     assert!(!old, "{tag}: {rows:?}");
+                    let kept = [unit, "legacy::a"];
+                    let stays = stays(&summary);
+                    let all: Vec<_> =
+                        stays.iter().map(|(units, why, _)| (&units[..], *why)).collect();
+                    let each =
+                        kept.each_ref().map(|unit| (std::slice::from_ref(unit), "diagnostic"));
+                    assert_eq!(all, each, "{tag}");
+                    assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+                    wp343_verified(&tag, &report, &patch);
+                    assert!(patch.contains("+namespace acme { int k()"), "{tag}: {patch}");
+                    assert!(!patch.contains("-namespace legacy { enum"), "{tag}: {patch}");
+                    assert_eq!(values, vec![vec![4; gcc.len() + 1]; 2], "{tag}");
+
+                    let policies = test_root(&format!("wp630-policy-{tag}"));
+                    let policy = policies.join("policy");
+                    fs::write(&policy, kept.map(|unit| format!("stay {unit}\n")).concat()).unwrap();
+                    let options = [&["--policy", policy.to_str().unwrap()], options].concat();
+                    let tag = format!("{tag}-by-policy");
+                    let (by_policy, _, summary) =
+                        run(&tag, standard, &options, &source, &dependency);
+                    assert_eq!(wp636_stays::stays(&summary), [], "{tag}");
+                    assert_eq!(by_policy, patch, "{tag}");
                     continue;
                 }
                 assert_eq!(patch, "", "{tag}");
@@ -424,9 +465,10 @@ fn wp630_known_loss_an_enumerator_whose_name_the_destination_has_keeps_the_file(
 ///   WP-5578). Nothing collides here. A variable in place of the enumerator ends this way
 ///   at both pins, and with the directive in a block of its own everything moves.
 ///
-/// The engine rejects the first at both pins and publishes the second at both. With
-/// `--site-ladders` `k` moves in all of them, as before. Each published image returns 4
-/// as the source does, with g++ 13, g++ 14 and clang++ 19.
+/// The engine rejects the first image of the first at both pins and then lets `E` stay
+/// too (WP-636), so `k` moves. It publishes the second at both. With `--site-ladders`
+/// `k` moves in all of them, as before. Each published image returns 4 as the source
+/// does, with g++ 13, g++ 14 and clang++ 19.
 #[test]
 fn wp630_known_loss_a_staying_user_of_an_enumerator_keeps_the_file() {
     let using = "enum class E { a = 4 }; using enum E;";
@@ -478,8 +520,19 @@ fn wp630_known_loss_a_staying_user_of_an_enumerator_keeps_the_file() {
                         wp343_verified(&tag, &report, &patch);
                     }
                 } else if mode == "engine" {
-                    let rows = rejected(&tag, &summary, &patch);
+                    let rows = first_rejected(&tag, &summary);
                     assert!(rows.contains(&("diagnostic", conflict)), "{tag}: {rows:?}");
+                    let stays = stays(&summary);
+                    let [(units, "diagnostic", _)] = &stays[..] else { panic!("{tag}: {stays:?}") };
+                    assert_eq!(units, &["legacy::E"], "{tag}");
+                    assert_eq!(values.len(), 2, "{tag}: {summary:?}");
+                    assert!(patch.contains(k), "{tag}: {patch}");
+                    // Verify finds nothing. `using enum E;` is no unit, so what it
+                    // declares counts as left in the old namespace although `E` stays.
+                    // It says the same if the policy keeps `E`.
+                    assert_eq!(stale(&report), ["legacy::E", "legacy::a"], "{tag}: {report:?}");
+                    let found = get_field(&report, "findings").unwrap();
+                    assert_eq!(get_u64(found, "total"), Some(0), "{tag}: {report:?}");
                 } else {
                     assert_eq!(patch, "", "{tag}");
                     let [frozen] = rows(&summary, "frozen_observers") else {

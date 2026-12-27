@@ -1,0 +1,585 @@
+A statement expression in the operand of a `decltype` or `typeof`, or in an
+array bound, that declares an initialised variable or a class with a member
+function. `max_` has the variables from a macro; in `max_typeof` the macro stands
+in its own argument. In `_header` the function that uses the macro is in a header
+that the migration does not edit. `_same_` keeps its meaning and is held, for
+verify does not accept it (`digest/body-unheld`). `_other_` selects another
+function after the move, in the variable's initialiser or, in `max_type` and
+`type_inside`, in its type. All built and run with g++ 13, g++ 14 and clang++ 19,
+before the move and after.
+//== max_typeof_same_17 c++17 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_typeof_same_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_typeof_same_17 { int k(const msys::max_typeof_same_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_typeof_same_17::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return MAX(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1), 2); }
+int main() { return g(); }
+//== max_typeof_other_17 c++17 7 - changed g()
+namespace llvm::msys { namespace max_typeof_other_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_typeof_other_17 { int f(const msys::max_typeof_other_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_typeof_other_17::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return MAX(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1), 2); }
+int main() { return g(); }
+//== max_typeof_header_same_17 c++17 7 7/held
+//cause unaccounted digest/body-unheld
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { return MAX(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1), 2); }
+//-- m.cpp
+namespace llvm::msys { namespace max_typeof_header_same_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_typeof_header_same_17 { int k(const msys::max_typeof_header_same_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_typeof_header_same_17::E;
+#include "../max_typeof_header_same_17_dep.h"
+int main() { return g(); }
+//== max_typeof_header_other_17 c++17 7 - changed g()
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { return MAX(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1), 2); }
+//-- m.cpp
+namespace llvm::msys { namespace max_typeof_header_other_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_typeof_header_other_17 { int f(const msys::max_typeof_header_other_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_typeof_header_other_17::E;
+#include "../max_typeof_header_other_17_dep.h"
+int main() { return g(); }
+//== max_decltype_same_17 c++17 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_decltype_same_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_decltype_same_17 { int k(const msys::max_decltype_same_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_decltype_same_17::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)) x = (sizeof(f(E{}, 0)) == 1 ? 7 : 50); return x; }
+int main() { return g(); }
+//== max_decltype_other_17 c++17 7 - changed g()
+namespace llvm::msys { namespace max_decltype_other_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_decltype_other_17 { int f(const msys::max_decltype_other_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_decltype_other_17::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)) x = (sizeof(f(E{}, 0)) == 1 ? 7 : 50); return x; }
+int main() { return g(); }
+//== max_decltype_header_same_17 c++17 7 7/held
+//cause unaccounted digest/body-unheld
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)) x = (sizeof(f(E{}, 0)) == 1 ? 7 : 50); return x; }
+//-- m.cpp
+namespace llvm::msys { namespace max_decltype_header_same_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_decltype_header_same_17 { int k(const msys::max_decltype_header_same_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_decltype_header_same_17::E;
+#include "../max_decltype_header_same_17_dep.h"
+int main() { return g(); }
+//== max_decltype_header_other_17 c++17 7 - changed g()
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)) x = (sizeof(f(E{}, 0)) == 1 ? 7 : 50); return x; }
+//-- m.cpp
+namespace llvm::msys { namespace max_decltype_header_other_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_decltype_header_other_17 { int f(const msys::max_decltype_header_other_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_decltype_header_other_17::E;
+#include "../max_decltype_header_other_17_dep.h"
+int main() { return g(); }
+//== max_alias_same_17 c++17 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_alias_same_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_alias_same_17 { int k(const msys::max_alias_same_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_alias_same_17::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { using X = decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)); return X((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+int main() { return g(); }
+//== max_alias_other_17 c++17 7 - changed g()
+namespace llvm::msys { namespace max_alias_other_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_alias_other_17 { int f(const msys::max_alias_other_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_alias_other_17::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { using X = decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)); return X((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+int main() { return g(); }
+//== max_alias_header_same_17 c++17 7 7/held
+//cause unaccounted digest/body-unheld
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { using X = decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)); return X((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+//-- m.cpp
+namespace llvm::msys { namespace max_alias_header_same_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_alias_header_same_17 { int k(const msys::max_alias_header_same_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_alias_header_same_17::E;
+#include "../max_alias_header_same_17_dep.h"
+int main() { return g(); }
+//== max_alias_header_other_17 c++17 7 - changed g()
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { using X = decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)); return X((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+//-- m.cpp
+namespace llvm::msys { namespace max_alias_header_other_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_alias_header_other_17 { int f(const msys::max_alias_header_other_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_alias_header_other_17::E;
+#include "../max_alias_header_other_17_dep.h"
+int main() { return g(); }
+//== max_cast_same_17 c++17 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_cast_same_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_cast_same_17 { int k(const msys::max_cast_same_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_cast_same_17::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return static_cast<decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1))>((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+int main() { return g(); }
+//== max_cast_other_17 c++17 7 - changed g()
+namespace llvm::msys { namespace max_cast_other_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_cast_other_17 { int f(const msys::max_cast_other_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_cast_other_17::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return static_cast<decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1))>((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+int main() { return g(); }
+//== max_cast_header_same_17 c++17 7 7/held
+//cause unaccounted digest/body-unheld
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { return static_cast<decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1))>((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+//-- m.cpp
+namespace llvm::msys { namespace max_cast_header_same_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_cast_header_same_17 { int k(const msys::max_cast_header_same_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_cast_header_same_17::E;
+#include "../max_cast_header_same_17_dep.h"
+int main() { return g(); }
+//== max_cast_header_other_17 c++17 7 - changed g()
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { return static_cast<decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1))>((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+//-- m.cpp
+namespace llvm::msys { namespace max_cast_header_other_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_cast_header_other_17 { int f(const msys::max_cast_header_other_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_cast_header_other_17::E;
+#include "../max_cast_header_other_17_dep.h"
+int main() { return g(); }
+//== bound_class_same_17 c++17 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace bound_class_same_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace bound_class_same_17 { int k(const msys::bound_class_same_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::bound_class_same_17::E;
+int g() { char a[({ struct L { constexpr int r() const { return (sizeof(f(E{}, 0)) == 1 ? 7 : 50); } }; L{}.r(); })]; return sizeof a; }
+int main() { return g(); }
+//== bound_class_other_17 c++17 7 - changed g()
+namespace llvm::msys { namespace bound_class_other_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace bound_class_other_17 { int f(const msys::bound_class_other_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::bound_class_other_17::E;
+int g() { char a[({ struct L { constexpr int r() const { return (sizeof(f(E{}, 0)) == 1 ? 7 : 50); } }; L{}.r(); })]; return sizeof a; }
+int main() { return g(); }
+//== max_type_same_17 c++17 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_type_same_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_type_same_17 { int k(const msys::max_type_same_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_type_same_17::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { decltype(MAX(f(E{}, 0), 'a')) x{}; return sizeof x == 1 ? 7 : 50; }
+int main() { return g(); }
+//== max_type_other_17 c++17 7 - changed g()
+namespace llvm::msys { namespace max_type_other_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_type_other_17 { int f(const msys::max_type_other_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_type_other_17::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { decltype(MAX(f(E{}, 0), 'a')) x{}; return sizeof x == 1 ? 7 : 50; }
+int main() { return g(); }
+//== type_inside_same_17 c++17 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace type_inside_same_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace type_inside_same_17 { int k(const msys::type_inside_same_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::type_inside_same_17::E;
+int g() { decltype(({ __typeof__(f(E{}, 0)) a = 0; 7; })) x = 7; return x; }
+int main() { return g(); }
+//== type_inside_other_17 c++17 7 - derived_changed g()::<operands>
+namespace llvm::msys { namespace type_inside_other_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace type_inside_other_17 { int f(const msys::type_inside_other_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::type_inside_other_17::E;
+int g() { decltype(({ __typeof__(f(E{}, 0)) a = 0; 7; })) x = 7; return x; }
+int main() { return g(); }
+//== control_plain_17 c++17 7 7
+namespace llvm::msys { namespace control_plain_17 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace control_plain_17 { int k(const msys::control_plain_17::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::control_plain_17::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1); }
+int main() { return g(); }
+//== max_typeof_same_20 c++20 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_typeof_same_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_typeof_same_20 { int k(const msys::max_typeof_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_typeof_same_20::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return MAX(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1), 2); }
+int main() { return g(); }
+//== max_typeof_other_20 c++20 7 - changed g()
+namespace llvm::msys { namespace max_typeof_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_typeof_other_20 { int f(const msys::max_typeof_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_typeof_other_20::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return MAX(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1), 2); }
+int main() { return g(); }
+//== max_typeof_header_same_20 c++20 7 7/held
+//cause unaccounted digest/body-unheld
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { return MAX(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1), 2); }
+//-- m.cpp
+namespace llvm::msys { namespace max_typeof_header_same_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_typeof_header_same_20 { int k(const msys::max_typeof_header_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_typeof_header_same_20::E;
+#include "../max_typeof_header_same_20_dep.h"
+int main() { return g(); }
+//== max_typeof_header_other_20 c++20 7 - changed g()
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { return MAX(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1), 2); }
+//-- m.cpp
+namespace llvm::msys { namespace max_typeof_header_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_typeof_header_other_20 { int f(const msys::max_typeof_header_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_typeof_header_other_20::E;
+#include "../max_typeof_header_other_20_dep.h"
+int main() { return g(); }
+//== max_decltype_same_20 c++20 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_decltype_same_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_decltype_same_20 { int k(const msys::max_decltype_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_decltype_same_20::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)) x = (sizeof(f(E{}, 0)) == 1 ? 7 : 50); return x; }
+int main() { return g(); }
+//== max_decltype_other_20 c++20 7 - changed g()
+namespace llvm::msys { namespace max_decltype_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_decltype_other_20 { int f(const msys::max_decltype_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_decltype_other_20::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)) x = (sizeof(f(E{}, 0)) == 1 ? 7 : 50); return x; }
+int main() { return g(); }
+//== max_decltype_header_same_20 c++20 7 7/held
+//cause unaccounted digest/body-unheld
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)) x = (sizeof(f(E{}, 0)) == 1 ? 7 : 50); return x; }
+//-- m.cpp
+namespace llvm::msys { namespace max_decltype_header_same_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_decltype_header_same_20 { int k(const msys::max_decltype_header_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_decltype_header_same_20::E;
+#include "../max_decltype_header_same_20_dep.h"
+int main() { return g(); }
+//== max_decltype_header_other_20 c++20 7 - changed g()
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)) x = (sizeof(f(E{}, 0)) == 1 ? 7 : 50); return x; }
+//-- m.cpp
+namespace llvm::msys { namespace max_decltype_header_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_decltype_header_other_20 { int f(const msys::max_decltype_header_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_decltype_header_other_20::E;
+#include "../max_decltype_header_other_20_dep.h"
+int main() { return g(); }
+//== max_alias_same_20 c++20 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_alias_same_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_alias_same_20 { int k(const msys::max_alias_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_alias_same_20::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { using X = decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)); return X((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+int main() { return g(); }
+//== max_alias_other_20 c++20 7 - changed g()
+namespace llvm::msys { namespace max_alias_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_alias_other_20 { int f(const msys::max_alias_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_alias_other_20::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { using X = decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)); return X((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+int main() { return g(); }
+//== max_alias_header_same_20 c++20 7 7/held
+//cause unaccounted digest/body-unheld
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { using X = decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)); return X((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+//-- m.cpp
+namespace llvm::msys { namespace max_alias_header_same_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_alias_header_same_20 { int k(const msys::max_alias_header_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_alias_header_same_20::E;
+#include "../max_alias_header_same_20_dep.h"
+int main() { return g(); }
+//== max_alias_header_other_20 c++20 7 - changed g()
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { using X = decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)); return X((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+//-- m.cpp
+namespace llvm::msys { namespace max_alias_header_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_alias_header_other_20 { int f(const msys::max_alias_header_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_alias_header_other_20::E;
+#include "../max_alias_header_other_20_dep.h"
+int main() { return g(); }
+//== max_cast_same_20 c++20 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_cast_same_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_cast_same_20 { int k(const msys::max_cast_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_cast_same_20::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return static_cast<decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1))>((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+int main() { return g(); }
+//== max_cast_other_20 c++20 7 - changed g()
+namespace llvm::msys { namespace max_cast_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_cast_other_20 { int f(const msys::max_cast_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_cast_other_20::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return static_cast<decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1))>((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+int main() { return g(); }
+//== max_cast_header_same_20 c++20 7 7/held
+//cause unaccounted digest/body-unheld
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { return static_cast<decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1))>((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+//-- m.cpp
+namespace llvm::msys { namespace max_cast_header_same_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_cast_header_same_20 { int k(const msys::max_cast_header_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_cast_header_same_20::E;
+#include "../max_cast_header_same_20_dep.h"
+int main() { return g(); }
+//== max_cast_header_other_20 c++20 7 - changed g()
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { return static_cast<decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1))>((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+//-- m.cpp
+namespace llvm::msys { namespace max_cast_header_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_cast_header_other_20 { int f(const msys::max_cast_header_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_cast_header_other_20::E;
+#include "../max_cast_header_other_20_dep.h"
+int main() { return g(); }
+//== bound_class_same_20 c++20 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace bound_class_same_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace bound_class_same_20 { int k(const msys::bound_class_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::bound_class_same_20::E;
+int g() { char a[({ struct L { constexpr int r() const { return (sizeof(f(E{}, 0)) == 1 ? 7 : 50); } }; L{}.r(); })]; return sizeof a; }
+int main() { return g(); }
+//== bound_class_other_20 c++20 7 - changed g()
+namespace llvm::msys { namespace bound_class_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace bound_class_other_20 { int f(const msys::bound_class_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::bound_class_other_20::E;
+int g() { char a[({ struct L { constexpr int r() const { return (sizeof(f(E{}, 0)) == 1 ? 7 : 50); } }; L{}.r(); })]; return sizeof a; }
+int main() { return g(); }
+//== max_type_same_20 c++20 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_type_same_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_type_same_20 { int k(const msys::max_type_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_type_same_20::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { decltype(MAX(f(E{}, 0), 'a')) x{}; return sizeof x == 1 ? 7 : 50; }
+int main() { return g(); }
+//== max_type_other_20 c++20 7 - changed g()
+namespace llvm::msys { namespace max_type_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_type_other_20 { int f(const msys::max_type_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_type_other_20::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { decltype(MAX(f(E{}, 0), 'a')) x{}; return sizeof x == 1 ? 7 : 50; }
+int main() { return g(); }
+//== type_inside_same_20 c++20 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace type_inside_same_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace type_inside_same_20 { int k(const msys::type_inside_same_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::type_inside_same_20::E;
+int g() { decltype(({ __typeof__(f(E{}, 0)) a = 0; 7; })) x = 7; return x; }
+int main() { return g(); }
+//== type_inside_other_20 c++20 7 - derived_changed g()::<operands>
+namespace llvm::msys { namespace type_inside_other_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace type_inside_other_20 { int f(const msys::type_inside_other_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::type_inside_other_20::E;
+int g() { decltype(({ __typeof__(f(E{}, 0)) a = 0; 7; })) x = 7; return x; }
+int main() { return g(); }
+//== control_plain_20 c++20 7 7
+namespace llvm::msys { namespace control_plain_20 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace control_plain_20 { int k(const msys::control_plain_20::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::control_plain_20::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1); }
+int main() { return g(); }
+//== max_typeof_same_23 c++23 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_typeof_same_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_typeof_same_23 { int k(const msys::max_typeof_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_typeof_same_23::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return MAX(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1), 2); }
+int main() { return g(); }
+//== max_typeof_other_23 c++23 7 - changed g()
+namespace llvm::msys { namespace max_typeof_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_typeof_other_23 { int f(const msys::max_typeof_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_typeof_other_23::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return MAX(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1), 2); }
+int main() { return g(); }
+//== max_typeof_header_same_23 c++23 7 7/held
+//cause unaccounted digest/body-unheld
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { return MAX(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1), 2); }
+//-- m.cpp
+namespace llvm::msys { namespace max_typeof_header_same_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_typeof_header_same_23 { int k(const msys::max_typeof_header_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_typeof_header_same_23::E;
+#include "../max_typeof_header_same_23_dep.h"
+int main() { return g(); }
+//== max_typeof_header_other_23 c++23 7 - changed g()
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { return MAX(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1), 2); }
+//-- m.cpp
+namespace llvm::msys { namespace max_typeof_header_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_typeof_header_other_23 { int f(const msys::max_typeof_header_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_typeof_header_other_23::E;
+#include "../max_typeof_header_other_23_dep.h"
+int main() { return g(); }
+//== max_decltype_same_23 c++23 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_decltype_same_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_decltype_same_23 { int k(const msys::max_decltype_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_decltype_same_23::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)) x = (sizeof(f(E{}, 0)) == 1 ? 7 : 50); return x; }
+int main() { return g(); }
+//== max_decltype_other_23 c++23 7 - changed g()
+namespace llvm::msys { namespace max_decltype_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_decltype_other_23 { int f(const msys::max_decltype_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_decltype_other_23::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)) x = (sizeof(f(E{}, 0)) == 1 ? 7 : 50); return x; }
+int main() { return g(); }
+//== max_decltype_header_same_23 c++23 7 7/held
+//cause unaccounted digest/body-unheld
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)) x = (sizeof(f(E{}, 0)) == 1 ? 7 : 50); return x; }
+//-- m.cpp
+namespace llvm::msys { namespace max_decltype_header_same_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_decltype_header_same_23 { int k(const msys::max_decltype_header_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_decltype_header_same_23::E;
+#include "../max_decltype_header_same_23_dep.h"
+int main() { return g(); }
+//== max_decltype_header_other_23 c++23 7 - changed g()
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)) x = (sizeof(f(E{}, 0)) == 1 ? 7 : 50); return x; }
+//-- m.cpp
+namespace llvm::msys { namespace max_decltype_header_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_decltype_header_other_23 { int f(const msys::max_decltype_header_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_decltype_header_other_23::E;
+#include "../max_decltype_header_other_23_dep.h"
+int main() { return g(); }
+//== max_alias_same_23 c++23 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_alias_same_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_alias_same_23 { int k(const msys::max_alias_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_alias_same_23::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { using X = decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)); return X((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+int main() { return g(); }
+//== max_alias_other_23 c++23 7 - changed g()
+namespace llvm::msys { namespace max_alias_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_alias_other_23 { int f(const msys::max_alias_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_alias_other_23::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { using X = decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)); return X((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+int main() { return g(); }
+//== max_alias_header_same_23 c++23 7 7/held
+//cause unaccounted digest/body-unheld
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { using X = decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)); return X((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+//-- m.cpp
+namespace llvm::msys { namespace max_alias_header_same_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_alias_header_same_23 { int k(const msys::max_alias_header_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_alias_header_same_23::E;
+#include "../max_alias_header_same_23_dep.h"
+int main() { return g(); }
+//== max_alias_header_other_23 c++23 7 - changed g()
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { using X = decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1)); return X((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+//-- m.cpp
+namespace llvm::msys { namespace max_alias_header_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_alias_header_other_23 { int f(const msys::max_alias_header_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_alias_header_other_23::E;
+#include "../max_alias_header_other_23_dep.h"
+int main() { return g(); }
+//== max_cast_same_23 c++23 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_cast_same_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_cast_same_23 { int k(const msys::max_cast_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_cast_same_23::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return static_cast<decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1))>((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+int main() { return g(); }
+//== max_cast_other_23 c++23 7 - changed g()
+namespace llvm::msys { namespace max_cast_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_cast_other_23 { int f(const msys::max_cast_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_cast_other_23::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return static_cast<decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1))>((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+int main() { return g(); }
+//== max_cast_header_same_23 c++23 7 7/held
+//cause unaccounted digest/body-unheld
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { return static_cast<decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1))>((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+//-- m.cpp
+namespace llvm::msys { namespace max_cast_header_same_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_cast_header_same_23 { int k(const msys::max_cast_header_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_cast_header_same_23::E;
+#include "../max_cast_header_same_23_dep.h"
+int main() { return g(); }
+//== max_cast_header_other_23 c++23 7 - changed g()
+//-- ../dep.h
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+inline int g() { return static_cast<decltype(MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1))>((sizeof(f(E{}, 0)) == 1 ? 7 : 50)); }
+//-- m.cpp
+namespace llvm::msys { namespace max_cast_header_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_cast_header_other_23 { int f(const msys::max_cast_header_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_cast_header_other_23::E;
+#include "../max_cast_header_other_23_dep.h"
+int main() { return g(); }
+//== bound_class_same_23 c++23 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace bound_class_same_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace bound_class_same_23 { int k(const msys::bound_class_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::bound_class_same_23::E;
+int g() { char a[({ struct L { constexpr int r() const { return (sizeof(f(E{}, 0)) == 1 ? 7 : 50); } }; L{}.r(); })]; return sizeof a; }
+int main() { return g(); }
+//== bound_class_other_23 c++23 7 - changed g()
+namespace llvm::msys { namespace bound_class_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace bound_class_other_23 { int f(const msys::bound_class_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::bound_class_other_23::E;
+int g() { char a[({ struct L { constexpr int r() const { return (sizeof(f(E{}, 0)) == 1 ? 7 : 50); } }; L{}.r(); })]; return sizeof a; }
+int main() { return g(); }
+//== max_type_same_23 c++23 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace max_type_same_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_type_same_23 { int k(const msys::max_type_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_type_same_23::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { decltype(MAX(f(E{}, 0), 'a')) x{}; return sizeof x == 1 ? 7 : 50; }
+int main() { return g(); }
+//== max_type_other_23 c++23 7 - changed g()
+namespace llvm::msys { namespace max_type_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace max_type_other_23 { int f(const msys::max_type_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::max_type_other_23::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { decltype(MAX(f(E{}, 0), 'a')) x{}; return sizeof x == 1 ? 7 : 50; }
+int main() { return g(); }
+//== type_inside_same_23 c++23 7 7/held
+//cause unaccounted digest/body-unheld
+namespace llvm::msys { namespace type_inside_same_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace type_inside_same_23 { int k(const msys::type_inside_same_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::type_inside_same_23::E;
+int g() { decltype(({ __typeof__(f(E{}, 0)) a = 0; 7; })) x = 7; return x; }
+int main() { return g(); }
+//== type_inside_other_23 c++23 7 - derived_changed g()::<operands>
+namespace llvm::msys { namespace type_inside_other_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace type_inside_other_23 { int f(const msys::type_inside_other_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::type_inside_other_23::E;
+int g() { decltype(({ __typeof__(f(E{}, 0)) a = 0; 7; })) x = 7; return x; }
+int main() { return g(); }
+//== control_plain_23 c++23 7 7
+namespace llvm::msys { namespace control_plain_23 { struct E { }; template<class T> char f(const T&, ...); } }
+namespace llvm::sys { namespace control_plain_23 { int k(const msys::control_plain_23::E&, int); inline int other() { return 1; } } }
+using E = llvm::msys::control_plain_23::E;
+#define MAX(a, b) ({ __typeof__(a) _a = (a); __typeof__(b) _b = (b); _a > _b ? _a : _b; })
+int g() { return MAX((sizeof(f(E{}, 0)) == 1 ? 7 : 50), 1); }
+int main() { return g(); }

@@ -799,9 +799,7 @@ fn dispatch(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, n: &Node, out: &mut Vec
         ExprKind::UnresolvedMemberExpr => {
             s.indeterminate(Cause::Unsupported("ExprKind/UnresolvedMemberExpr"));
         }
-        ExprKind::CXXReflectExpr => {
-            s.indeterminate(Cause::Unsupported("ExprKind/CXXReflectExpr"));
-        }
+        ExprKind::CXXReflectExpr => exec(crate::value::write_reflect_expr),
         ExprKind::CXXSpliceExpr => {
             s.indeterminate(Cause::Unsupported("ExprKind/CXXSpliceExpr"));
         }

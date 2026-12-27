@@ -1,6 +1,6 @@
 //! The environment of the corpus build conductors (`spec/harness.md` §6.5).
 
-use slip_exec::jobserver::fifo_from_makeflags;
+use slip_exec::jobserver::{Unusable, announced, warn_unusable};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::FileTypeExt;
@@ -15,13 +15,29 @@ pub enum Jobserver {
 }
 
 impl Jobserver {
-    /// Only the caller's last `--jobserver-auth=` word names a FIFO.
-    /// Descriptor-based jobservers cannot be passed to these children.
+    /// The jobserver of the caller's `MAKEFLAGS` (`spec/exec.md` §3
+    /// "Forms"). One that is announced and cannot be used gives a warning
+    /// and [`Jobserver::None`], so make runs one job. A usable path that
+    /// cannot be passed on as one word of make's options is an error.
     pub fn of_caller(makeflags: Option<&OsStr>) -> Result<Self, String> {
         let Some(flags) = makeflags else { return Ok(Self::None) };
         let flags = flags.to_str().ok_or("MAKEFLAGS jobserver FIFO: expected UTF-8")?;
-        let Some(path) = fifo_from_makeflags(flags) else { return Ok(Self::None) };
+        let path = match announced(flags) {
+            Ok(Some(path)) => path,
+            Ok(None) => return Ok(Self::None),
+            Err(e) => {
+                warn_unusable(&e);
+                return Ok(Self::None);
+            }
+        };
         fifo_path(&path)?;
+        if let Err(reason) = usable(&path) {
+            warn_unusable(&Unusable {
+                word: format!("--jobserver-auth=fifo:{}", path.display()),
+                reason,
+            });
+            return Ok(Self::None);
+        }
         Ok(Self::Fifo(path))
     }
 
@@ -33,7 +49,18 @@ impl Jobserver {
     }
 }
 
-/// The FIFO name has to survive as one literal word in make's option language.
+/// Whether make can use what `path` names: a FIFO, or a character device (a
+/// pseudo-terminal whose other side the server holds).
+fn usable(path: &Path) -> Result<(), String> {
+    let kind = std::fs::metadata(path).map_err(|e| e.to_string())?.file_type();
+    if kind.is_fifo() || kind.is_char_device() {
+        Ok(())
+    } else {
+        Err("it is neither a fifo nor a character device".to_owned())
+    }
+}
+
+/// The path has to survive as one literal word in make's option language.
 fn fifo_path(path: &Path) -> Result<&str, String> {
     let invalid = |reason| format!("MAKEFLAGS jobserver FIFO `{}`: {reason}", path.display());
     if !path.is_absolute() {
@@ -44,9 +71,6 @@ fn fifo_path(path: &Path) -> Result<&str, String> {
         b.is_ascii_whitespace() || matches!(b, b'\x0b' | b'$' | b'\\' | b'\'' | b'\"' | b'#')
     }) {
         return Err(invalid("path contains a character that make would interpret"));
-    }
-    if !std::fs::metadata(path).is_ok_and(|meta| meta.file_type().is_fifo()) {
-        return Err(invalid("expected an existing FIFO"));
     }
     Ok(name)
 }
@@ -118,23 +142,28 @@ mod tests {
         std::os::unix::fs::symlink(&plain, &linked).unwrap();
         assert_eq!(parse(&flags(&linked)), Ok(Jobserver::Fifo(linked)));
 
+        // Any character device; `tests/build_env.rs` runs make on a server's.
+        let device = PathBuf::from("/dev/null");
+        assert_eq!(parse(&flags(&device)), Ok(Jobserver::Fifo(device)));
+
+        // Announced, but nothing make could use: one job, not an error and
+        // not as many as the machine has cores.
         let regular = root.join("regular");
         std::fs::write(&regular, "not a FIFO").unwrap();
-        for (path, reason) in [
-            (PathBuf::from("relative"), "absolute path"),
-            (regular, "existing FIFO"),
-            (root.join("missing"), "existing FIFO"),
-        ] {
-            let error = parse(&flags(&path)).unwrap_err();
-            assert!(
-                error.contains("MAKEFLAGS jobserver FIFO") && error.contains(reason),
-                "{error}"
-            );
+        for path in [regular, root.join("missing"), root.to_owned()] {
+            assert_eq!(parse(&flags(&path)), Ok(Jobserver::None), "{}", path.display());
         }
+        let error = parse(OsStr::new("--jobserver-auth=fifo:relative")).unwrap_err();
+        assert!(error.contains("MAKEFLAGS jobserver FIFO") && error.contains("absolute path"));
         for name in ["job s", "job\ts", "job\x0bs", "job$s", "job\\s", "job's", "job\"s", "job#s"] {
             let path = fifo(OsStr::new(name));
-            let error = parse(&flags(&path)).unwrap_err();
-            assert!(error.contains("MAKEFLAGS jobserver FIFO"), "{name:?}: {error}");
+            if name.contains([' ', '\t']) {
+                // The word ends there: it names a path that does not exist.
+                assert_eq!(parse(&flags(&path)), Ok(Jobserver::None), "{name:?}");
+            } else {
+                let error = parse(&flags(&path)).unwrap_err();
+                assert!(error.contains("MAKEFLAGS jobserver FIFO"), "{name:?}: {error}");
+            }
             // Even a typed path containing a make delimiter cannot be rendered.
             let error =
                 BuildEnv::new(OsStr::new("/bin"), root, &Jobserver::Fifo(path)).unwrap_err();

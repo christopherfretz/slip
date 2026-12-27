@@ -70,7 +70,7 @@ const CTX_LIMIT: u32 = 4096;
 /// onto it (`spec/verify.md` §2.1).
 fn at_namespace_scope(w: &Walk<'_>, e: DeclId) -> bool {
     let ast = w.ast;
-    if ast.decls.get(e).kind() == DeclKind::Namespace {
+    if ast.decls.get(e).kind() == DeclKind::Namespace || crate::local::is_local_type(w, e) {
         return false;
     }
     // A declaration a scope may repeat (a using-declaration and its

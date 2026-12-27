@@ -1,0 +1,4 @@
+$ nm --defined-only slim_lto.o
+0000000000000001 C __gnu_lto_slim
+$ nm --defined-only slim_lto.o | c++filt
+0000000000000001 C __gnu_lto_slim

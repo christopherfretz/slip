@@ -223,6 +223,7 @@ impl Tree {
         let declared_id = content_id(&declared.to_bytes()).unwrap();
         Params {
             closed_world: false,
+            skipped_includes: slip_cli::skipped_includes::SkippedIncludes::default(),
             pre: 0,
             declared,
             declared_id,
@@ -1433,6 +1434,37 @@ fn wp180_w1_located_cause_reports_opener_file_line() {
         "expected opener {xp}:2 in report:\n{}",
         ran.text
     );
+}
+
+/// Two causes on `<order>`, from groups at two places: the finding prints
+/// each cause with its own group's `file:line` (WP-242).
+#[test]
+fn wp242_each_cause_of_the_order_prints_its_own_place() {
+    let x_h = "#pragma once\n#if DEP_WANTS_Y\n#include \"y.h\"\n#endif\n#define X_ON 1\n";
+    let dep_h = "#define DEP_WANTS_Y 1\n#include \"x.h\"\n#if !X_ON\n#include \"z.h\"\n#endif\n";
+    let y = |ns: &str| format!("#pragma once\nnamespace {ns} {{ struct CondY {{ int v; }}; }}\n");
+    let main = |ns: &str| {
+        format!(
+            "#include \"x.h\"\n#include \"y.h\"\n#include \"dep.h\"\n\
+             int u({ns}::CondY* p) {{ return p->v; }}\n"
+        )
+    };
+    let flags: &[&str] = &["-I{base}/s", "-I{base}/d"];
+    let observers: &[(&str, &[&str], &str)] = &[("s/main.cpp", flags, "s")];
+    let (y_pre, y_post) = (y("old"), y("fresh"));
+    let (main_pre, main_post) = (main("old"), main("fresh"));
+    let pre = [("s/x.h", x_h), ("s/y.h", &y_pre), ("s/main.cpp", &main_pre), ("d/dep.h", dep_h)];
+    let post = [("s/y.h", &*y_post), ("s/main.cpp", &*main_post)];
+    let t = Tree::new("wp242-two-places", &pre, &post);
+    let ran = run(&t, old_to_fresh(), t.files(&["d/dep.h"], &[]), &Form::SubjectRoot, observers);
+    for (cause, file, line) in [
+        ("ownership/skipped-group-in-tainted-file", "s/x.h", 2),
+        ("ownership/skipped-group-reads-owned-macro", "d/dep.h", 3),
+    ] {
+        let said = format!("{cause} ({}:{line})", t.path(file).display());
+        assert!(ran.text.contains(&said), "{said}\n{}", ran.text);
+        assert_eq!(ran.text.matches(&format!("{cause} (")).count(), 1, "{}", ran.text);
+    }
 }
 
 /// WP-180 FR2 WA1 end-to-end: localized finding on `<order>` names both

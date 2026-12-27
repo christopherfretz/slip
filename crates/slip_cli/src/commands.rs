@@ -52,6 +52,7 @@ pub fn dispatch(invocation: Invocation, out: &mut dyn Write, err: &mut dyn Write
         | Invocation::Map(_)
         | Invocation::Rename(_)
         | Invocation::Check(_)
+        | Invocation::Census(_)
         | Invocation::MigrateSurvey(_)
         | Invocation::MigrateRun(_) => true,
         Invocation::Version
@@ -89,6 +90,7 @@ pub fn dispatch(invocation: Invocation, out: &mut dyn Write, err: &mut dyn Write
         Invocation::Reduce(a) => crate::transform::reduce::main(&a, out, err),
         Invocation::Check(a) => crate::transform::check::main(&a, out, err),
         Invocation::Apply(a) => crate::transform::apply::main(&a, out, err),
+        Invocation::Census(a) => crate::census::main(&a, out, err),
         Invocation::MigrateSurvey(a) => crate::migrate_survey::main(&a, out, err),
         Invocation::MigrateRun(a) => crate::migrate_run::main(&a, out, err),
         Invocation::Panic => panic!("slip __panic: a deliberate panic"),
@@ -196,6 +198,47 @@ pub(crate) fn token_pool(jobs: Option<usize>) -> Pool {
     match jobs {
         Some(j) => pool.with_jobs(j),
         None => pool,
+    }
+}
+
+/// Runs `f` with the number of threads it may use: one for each token of
+/// `tokens` that can be had without waiting, at least one
+/// (`spec/exec.md` §3). The tokens go back when `f` ends, however it ends.
+pub(crate) fn with_threads<T>(tokens: &Pool, f: impl FnOnce(usize) -> T) -> T {
+    let mut held = Vec::new();
+    while held.len() < tokens.jobs() {
+        match tokens.try_acquire() {
+            Some(t) => held.push(t),
+            None => break,
+        }
+    }
+    f(held.len().max(1))
+}
+
+/// The environment variable that names a directory where `migrate run`
+/// appends one line per reduce: the number of threads it was given. Unset or
+/// empty: nothing is written. A measuring aid for tests, which can see
+/// threads that live for milliseconds only by chance; no result depends on it.
+const REDUCE_THREADS_ENV: &str = "SLIP_REDUCE_THREADS";
+
+/// [`with_threads`] for a reduce of `migrate run`, which without `-j` uses
+/// one thread.
+pub(crate) fn with_reduce_threads<T>(run: &RunArgs, f: impl FnOnce(usize) -> T) -> T {
+    with_threads(&token_pool(Some(run.jobs.unwrap_or(1))), |threads| {
+        if let Some(dir) = std::env::var_os(REDUCE_THREADS_ENV).filter(|d| !d.is_empty()) {
+            record_reduce_threads(Path::new(&dir), threads);
+        }
+        f(threads)
+    })
+}
+
+/// Appends the line of one reduce to `<dir>/<pid>.tsv` ([`REDUCE_THREADS_ENV`]).
+/// A line that cannot be written is dropped.
+fn record_reduce_threads(dir: &Path, threads: usize) {
+    // test-scratch: one case owner: the CLI test supplies a private output tree.
+    let path = dir.join(format!("{}.tsv", std::process::id()));
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = f.write_all(format!("{threads}\n").as_bytes());
     }
 }
 
@@ -751,4 +794,36 @@ fn toolchain_to_json(tc: &HostToolchain) -> json::Value {
         ("resource_dir".to_owned(), json::Value::Str(tc.resource_dir.clone())),
         ("search".to_owned(), search),
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{record_reduce_threads, with_threads};
+    use slip_exec::jobserver::Pool;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use std::path::Path;
+
+    /// `spec/exec.md` §3: `-j` threads only where the jobserver gives a
+    /// token for each, and every token is back however the work ends.
+    #[test]
+    fn threads_are_the_tokens_held() {
+        let pool = |flags: &str| Pool::from_makeflags(flags).with_jobs(8);
+        // No jobserver, and one with slots without end: `-j` is the bound.
+        assert_eq!(with_threads(&pool(""), |n| n), 8);
+        assert_eq!(with_threads(&pool("--jobserver-auth=fifo:/dev/zero"), |n| n), 8);
+        // One that cannot be used: the implicit token alone.
+        let one = pool("--jobserver-auth=3,4");
+        assert_eq!(with_threads(&one, |n| (n, one.try_acquire().is_none())), (1, true));
+        assert!(catch_unwind(AssertUnwindSafe(|| with_threads(&one, |_| panic!("work")))).is_err());
+        assert!(one.try_acquire().is_some(), "the token of the work that panicked");
+        // Nothing left: the caller's own thread, which waits for no one.
+        let held = one.acquire();
+        assert_eq!(with_threads(&one, |n| n), 1);
+        drop(held);
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_written_is_dropped() {
+        record_reduce_threads(Path::new("/dev/null/no-directory"), 3);
+    }
 }

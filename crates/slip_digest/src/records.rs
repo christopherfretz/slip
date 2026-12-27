@@ -991,7 +991,7 @@ mod tests {
             ownership_pending: None,
             applied_pending: None,
             cmdline_skipped_groups: Vec::new(),
-            predefine_skipped_includes: 0,
+            skipped_includes: slip_model::ownership::SkippedIncludes::default(),
             cmdline_once_guard_skips: 0,
         }
     }
@@ -1082,7 +1082,7 @@ mod tests {
                     ownership_pending: None,
                     applied_pending: None,
                     cmdline_skipped_groups: Vec::new(),
-                    predefine_skipped_includes: 0,
+                    skipped_includes: slip_model::ownership::SkippedIncludes::default(),
                     cmdline_once_guard_skips: 0,
                     kept: Vec::new(),
                     named: Vec::new(),

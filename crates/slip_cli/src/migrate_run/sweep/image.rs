@@ -59,7 +59,7 @@ impl Projection {
                 basis.round,
                 basis.selection,
                 basis.request,
-                basis.args.run.jobs.unwrap_or(1).max(1),
+                &basis.args.run,
                 &self.ladders,
             )?;
             (id, set)

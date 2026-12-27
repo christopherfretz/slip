@@ -1,0 +1,120 @@
+A defaulted comparison in an unevaluated operand: the front end builds its body
+for the exception specification alone and drops it, and the variables it declared
+belong to no function that is run. They made the digest incomplete, so none of the
+`_same_` programs was verified. `noexcept_`: the moved operator joins the operators
+of the members and may throw, so the comparison may; its exception specification
+has the row. `used_later_`: an operator declared after the unevaluated comparison and
+before a used one, found through the member's namespace after the move, is what the
+used one alone selects (clang++ 19, 50; g++ 14 keeps its first selection, 7).
+//== noexcept_array_20 c++20 7 - changed g()
+namespace llvm::msys { namespace noexcept_array_20 { template<class T> constexpr bool operator==(const T&, const T&) noexcept { return true; } } }
+struct E { int v; }; struct F { int v; };
+namespace llvm::sys { namespace noexcept_array_20 { inline bool operator==(const E&, const E&) { return false; } } }
+namespace llvm::msys { namespace noexcept_array_20 { struct A { E e[3]; bool operator==(const A&) const = default; }; } }
+int g() { return noexcept(llvm::msys::noexcept_array_20::A{} == llvm::msys::noexcept_array_20::A{}) ? 7 : 50; }
+int main() { return g(); }
+//== noexcept_array_same_20 c++20 7 7
+namespace llvm::msys { namespace noexcept_array_same_20 { template<class T> constexpr bool operator==(const T&, const T&) noexcept { return true; } } }
+struct E { int v; }; struct F { int v; };
+namespace llvm::sys { namespace noexcept_array_same_20 { inline bool operator==(const F&, const F&) { return false; } } }
+namespace llvm::msys { namespace noexcept_array_same_20 { struct A { E e[3]; bool operator==(const A&) const = default; }; } }
+int g() { return noexcept(llvm::msys::noexcept_array_same_20::A{} == llvm::msys::noexcept_array_same_20::A{}) ? 7 : 50; }
+int main() { return g(); }
+//== concept_same_20 c++20 7 7
+#include <compare>
+namespace llvm::sys { namespace concept_same_20 { inline int value() { return 7; } } }
+struct I { int i; auto operator<=>(const I&) const = default; };
+int g() { return std::three_way_comparable<I> ? llvm::sys::concept_same_20::value() : 50; }
+int main() { return g(); }
+//== optional_same_20 c++20 7 7
+#include <optional>
+namespace llvm::sys { namespace optional_same_20 { inline int value() { return 7; } } }
+struct I { int i; auto operator<=>(const I&) const = default; };
+bool h(std::optional<I> a) { return a < a; }
+int g() { return h({}) ? 50 : llvm::sys::optional_same_20::value(); }
+int main() { return g(); }
+//== array_same_20 c++20 7 7
+namespace llvm::sys { namespace array_same_20 { inline int value() { return 7; } } }
+struct A { int i[3]; bool operator==(const A&) const = default; };
+using T = decltype(A{} == A{});
+int g() { return T(1) ? llvm::sys::array_same_20::value() : 50; }
+int main() { return g(); }
+//== then_used_same_20 c++20 7 7
+#include <compare>
+namespace llvm::sys { namespace then_used_same_20 { inline int value() { return 7; } } }
+struct I { int i; auto operator<=>(const I&) const = default; };
+using T = decltype(I{} <=> I{});
+int g() { return I{1} < I{2} ? llvm::sys::then_used_same_20::value() : 50; }
+int main() { return g(); }
+//== noexcept_array_23 c++23 7 - changed g()
+namespace llvm::msys { namespace noexcept_array_23 { template<class T> constexpr bool operator==(const T&, const T&) noexcept { return true; } } }
+struct E { int v; }; struct F { int v; };
+namespace llvm::sys { namespace noexcept_array_23 { inline bool operator==(const E&, const E&) { return false; } } }
+namespace llvm::msys { namespace noexcept_array_23 { struct A { E e[3]; bool operator==(const A&) const = default; }; } }
+int g() { return noexcept(llvm::msys::noexcept_array_23::A{} == llvm::msys::noexcept_array_23::A{}) ? 7 : 50; }
+int main() { return g(); }
+//== noexcept_array_same_23 c++23 7 7
+namespace llvm::msys { namespace noexcept_array_same_23 { template<class T> constexpr bool operator==(const T&, const T&) noexcept { return true; } } }
+struct E { int v; }; struct F { int v; };
+namespace llvm::sys { namespace noexcept_array_same_23 { inline bool operator==(const F&, const F&) { return false; } } }
+namespace llvm::msys { namespace noexcept_array_same_23 { struct A { E e[3]; bool operator==(const A&) const = default; }; } }
+int g() { return noexcept(llvm::msys::noexcept_array_same_23::A{} == llvm::msys::noexcept_array_same_23::A{}) ? 7 : 50; }
+int main() { return g(); }
+//== concept_same_23 c++23 7 7
+#include <compare>
+namespace llvm::sys { namespace concept_same_23 { inline int value() { return 7; } } }
+struct I { int i; auto operator<=>(const I&) const = default; };
+int g() { return std::three_way_comparable<I> ? llvm::sys::concept_same_23::value() : 50; }
+int main() { return g(); }
+//== optional_same_23 c++23 7 7
+#include <optional>
+namespace llvm::sys { namespace optional_same_23 { inline int value() { return 7; } } }
+struct I { int i; auto operator<=>(const I&) const = default; };
+bool h(std::optional<I> a) { return a < a; }
+int g() { return h({}) ? 50 : llvm::sys::optional_same_23::value(); }
+int main() { return g(); }
+//== array_same_23 c++23 7 7
+namespace llvm::sys { namespace array_same_23 { inline int value() { return 7; } } }
+struct A { int i[3]; bool operator==(const A&) const = default; };
+using T = decltype(A{} == A{});
+int g() { return T(1) ? llvm::sys::array_same_23::value() : 50; }
+int main() { return g(); }
+//== then_used_same_23 c++23 7 7
+#include <compare>
+namespace llvm::sys { namespace then_used_same_23 { inline int value() { return 7; } } }
+struct I { int i; auto operator<=>(const I&) const = default; };
+using T = decltype(I{} <=> I{});
+int g() { return I{1} < I{2} ? llvm::sys::then_used_same_23::value() : 50; }
+int main() { return g(); }
+//== used_later_20 c++20 7 - derived_changed I::operator<=>(const I &) const::<definition>
+#include <compare>
+namespace llvm::msys { namespace used_later_20 { struct E { int v; }; struct F { int v; }; template<class T> constexpr std::strong_ordering operator<=>(const T&, const T&) { return std::strong_ordering::equal; } } }
+struct I { llvm::msys::used_later_20::E e; auto operator<=>(const I&) const = default; };
+using T = decltype(I{} <=> I{});
+namespace llvm::sys { namespace used_later_20 { inline std::strong_ordering operator<=>(const llvm::msys::used_later_20::E&, const llvm::msys::used_later_20::E&) { return std::strong_ordering::less; } } }
+int g() { return I{} < I{} ? 50 : 7; }
+int main() { return g(); }
+//== used_later_same_20 c++20 7 7
+#include <compare>
+namespace llvm::msys { namespace used_later_same_20 { struct E { int v; }; struct F { int v; }; template<class T> constexpr std::strong_ordering operator<=>(const T&, const T&) { return std::strong_ordering::equal; } } }
+struct I { llvm::msys::used_later_same_20::E e; auto operator<=>(const I&) const = default; };
+using T = decltype(I{} <=> I{});
+namespace llvm::sys { namespace used_later_same_20 { inline std::strong_ordering operator<=>(const llvm::msys::used_later_same_20::F&, const llvm::msys::used_later_same_20::F&) { return std::strong_ordering::less; } } }
+int g() { return I{} < I{} ? 50 : 7; }
+int main() { return g(); }
+//== used_later_23 c++23 7 - derived_changed I::operator<=>(const I &) const::<definition>
+#include <compare>
+namespace llvm::msys { namespace used_later_23 { struct E { int v; }; struct F { int v; }; template<class T> constexpr std::strong_ordering operator<=>(const T&, const T&) { return std::strong_ordering::equal; } } }
+struct I { llvm::msys::used_later_23::E e; auto operator<=>(const I&) const = default; };
+using T = decltype(I{} <=> I{});
+namespace llvm::sys { namespace used_later_23 { inline std::strong_ordering operator<=>(const llvm::msys::used_later_23::E&, const llvm::msys::used_later_23::E&) { return std::strong_ordering::less; } } }
+int g() { return I{} < I{} ? 50 : 7; }
+int main() { return g(); }
+//== used_later_same_23 c++23 7 7
+#include <compare>
+namespace llvm::msys { namespace used_later_same_23 { struct E { int v; }; struct F { int v; }; template<class T> constexpr std::strong_ordering operator<=>(const T&, const T&) { return std::strong_ordering::equal; } } }
+struct I { llvm::msys::used_later_same_23::E e; auto operator<=>(const I&) const = default; };
+using T = decltype(I{} <=> I{});
+namespace llvm::sys { namespace used_later_same_23 { inline std::strong_ordering operator<=>(const llvm::msys::used_later_same_23::F&, const llvm::msys::used_later_same_23::F&) { return std::strong_ordering::less; } } }
+int g() { return I{} < I{} ? 50 : 7; }
+int main() { return g(); }

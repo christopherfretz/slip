@@ -9,6 +9,8 @@ mod build_fixture;
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 mod common;
+#[path = "../../../tests/common/executable.rs"]
+mod executable;
 #[path = "../../../tests/common/oracle.rs"]
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
@@ -540,7 +542,7 @@ fn wp283_oracle_processes_have_their_exact_shape() {
     std::fs::create_dir(&install).unwrap();
     std::fs::create_dir(scratch.0.join("caller-tmp")).unwrap();
     for name in ["clang++-19", "llvm-nm"] {
-        std::fs::copy(&exe, install.join(name)).unwrap();
+        executable::copy_executable(&exe, &install.join(name)).unwrap();
     }
     // Only the child's PATH selects this stand-in. The real oracle linked it
     // above. Each process now prints all of its own environment as NUL words.

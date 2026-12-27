@@ -1338,7 +1338,7 @@ reflection facts (`:792-837`).
 | `IntegerPackExpr` | `:733-736` | `tag K`, `child?` | `IntegerPackExpr` |
 | `RequiresExpr` | `:737-768` | `tag K`, `count` of the parameters and `type?` of each, `count` of the requirements, each: simple `uv 1`, `child`; type `uv 2`, `type`; compound `uv 3`, `uv` 1 when it is `noexcept` else 0, `child`, `child?` of the type-constraint; nested `uv 4`, `child`. A reference to a parameter is its `decl parm`. Without Kiln's `RequiresInfo`, in full | `RequiresExpr`, `RequiresExpr-compound` |
 | `ConceptSpecializationExpr` | `:769-781` | `tag K`, then the concept: absent `uv 0`; a concept template parameter `uv 1`, its `decl`; another `uv 2`, `ref` of its first declaration; then `opt` and §4.6 `enum ArgView*` of the arguments | `ConceptSpecializationExpr`, `ConceptSpecializationExpr-ttp` |
-| `CXXReflectExpr` | `:792-828` | in full (no profile form yet) | none: reflection is off in the pinned samples' language mode |
+| `CXXReflectExpr` | `:792-828` | in full | none: reflection is off in the pinned samples' language mode |
 | `CXXSpliceExpr` | `:829-837` | in full (no profile form yet) | none: as `CXXReflectExpr` |
 | `UserDefinedLiteral` | `:838` | in full (Kiln: unique) | none: Kiln builds a user-defined literal as a `CallExpr` (`kiln_sema` `literal_op.rs:332-339`) |
 | `ImaginaryLiteral` | `:839` | in full (Kiln: unique) | `ImaginaryLiteral` |
@@ -4048,7 +4048,7 @@ Rules the rows refer to:
 | `ShuffleVectorExpr` | flag | in | tag 859 |  |
 | `ConvertVectorExpr` | flag | in | tag 860 |  |
 | `ExtVectorElementExpr` | flag | in | tag 861 |  |
-| `CXXReflectExpr` | flag | unsupported | - | reflection (§12) |
+| `CXXReflectExpr` | flag | in | tag 862 |  |
 | `CXXSpliceExpr` | flag | unsupported | - | reflection (§12) |
 | `RecoveryExpr` | flag | unsupported | - | an error-recovery expression: digest §10 |
 | `CXXExpansionSelectExpr` | flag | in | tag 865 |  |
@@ -4293,9 +4293,11 @@ Rules the rows refer to:
 | `ExtVectorElementExpr.bits-arrow` | flag | in | bit | bit 4 |
 | `ExtVectorElementExpr.a` | child | in | child |  |
 | `ExtVectorElementExpr.b` | name | in | sym | the accessor, a raw `Symbol` |
-| `CXXReflectExpr.aux` | value | unsupported | - | reflection (§12) |
-| `CXXReflectExpr.a` | value | unsupported | - | reflection (§12) |
-| `CXXReflectExpr.b` | value | unsupported | - | reflection (§12) |
+| `CXXReflectExpr.aux` | bookkeeping | out | - | the kind of the operand: `b` has it, and without `b` the operand is a type (`a-type`) or unsupported |
+| `CXXReflectExpr.a-type` | type | in | enum Reflectee | while the operand is a dependent type (§10.8) |
+| `CXXReflectExpr.a-name` | name | unsupported | - | a dependent qualified name (`^^T::x`); reflection (§12) |
+| `CXXReflectExpr.a-alias-template` | type | unsupported | - | an alias template with dependent arguments (`^^Al<T>`): the type digest is that of the aliased type, and no query gives the arguments; reflection (§12) |
+| `CXXReflectExpr.b` | value | in | enum Reflectee | the reflection, when the operand is not dependent |
 | `CXXSpliceExpr.aux` | written | unsupported | - | reflection (§12) |
 | `CXXSpliceExpr.a` | child | unsupported | - | reflection (§12) |
 | `CXXSpliceExpr.b` | child | unsupported | - | reflection (§12) |
@@ -5053,7 +5055,7 @@ and a value can only name values interned before it, so this ends.
 | `Null` | value | in | tag 1284 |  |
 | `Pointer` | value | in | tag 1285 |  |
 | `MemberPtr` | value | in | tag 1286 |  |
-| `Reflection` | value | unsupported | - | reflection (§12) |
+| `Reflection` | value | in | tag 1287 |  |
 | `Aggregate` | value | in | tag 1288 |  |
 
 ### `kiln_ast::consts::value::ConstValue`
@@ -5101,9 +5103,9 @@ and a value can only name values interned before it, so this ends.
 | `MemberPtr.derived` | flag | in | bool |  |
 | `MemberPtr.path` | entity | in | ref* | the classes traversed, outermost first |
 | `Reflection` | bookkeeping | out | - | not a tag: the `ValueKind` of the same name gives the tag |
-| `Reflection.ty` | type | unsupported | - | reflection (§12) |
-| `Reflection.id` | value | unsupported | - | reflection (§12) |
-| `Reflection.alignment` | value | unsupported | - | alignment from a reflected typedef; reflection (§12) |
+| `Reflection.ty` | type | out | - | always `std::meta::info`, which the tag says |
+| `Reflection.id` | value | in | enum Reflectee |  |
+| `Reflection.alignment` | value | in | uv | the alignment of a reflected typedef |
 
 ### `kiln_ast::consts::value::FloatKind`
 
@@ -6854,9 +6856,34 @@ imports.
 
 ### 10.8 Reflection
 
-No part of reflection is digested by the first implementation (§12). The
-tables are reached only through `ReflectionId`, which only `unsupported`
-rows hold.
+A reflection of a type or of a declaration is written by what it designates,
+which is the answer of Kiln's `Ast::reflected_entity`, never by its index in
+`ReflectionTable`. The same rows serve a constant (§8.1 `Reflection.id`), so
+the specialization a reflection is an argument of, and a `CXXReflectExpr`
+(§7.4). Every other reflection is unsupported (§12).
+
+**`Type.0`** is the type digest (§4.1), the names of the local types and
+block-scope aliases in the type ([digest](digest.md) §4.3 "Names a program
+reads"), and the alias the operand names, which a type digest leaves out while `^^A` and `^^T` are two reflections
+although `A` is `T` ([expr.reflect]): `uv` 0 for no alias; 1 and the alias's
+`Ref`; 2, the alias template as a `TemplateName` and its converted arguments.
+While the operand is a dependent type: 3 and a `Ref`, of the alias that Kiln's
+`Ast::type_entity` gives, or none.
+
+**`Decl.0`, `Namespace.0`, `NamespaceAlias.0`, `Template.0`** are the `Ref` of
+the entity, then `bool`: whether it is a local entity, and if it is, the names
+of the named local types around it and its own. A specialization of a function
+or of a variable template is its own declaration, and its key says which
+template it is of.
+
+The reflection of an entity that is keyed under `c_linkage` is `unsupported`
+(`kiln/reflected-c-linkage`), whether one namespace declares the entity or two.
+The key has no namespace ([digest](digest.md) §3). Declarations in two
+namespaces are one entity ([dcl.link]/6), and Kiln's reflection holds the first
+declaration, not the one that was named. g++ 16.1, the reference for the value
+of a reflection, keeps one for each namespace: `^^::cv` and `^^acme::cv` select
+two specializations. A class member has C++ language linkage in an `extern "C"`
+block too, and its reflection is written.
 
 ### `kiln_ast::reflect::Reflectee`
 
@@ -6865,16 +6892,16 @@ rows hold.
 | Row | Class | Decision | Encoding | Note |
 |---|---|---|---|---|
 | `Null` | value | unsupported | - | reflection (§12) |
-| `Type` | value | unsupported | - | reflection (§12) |
-| `Type.0` | type | unsupported | - | reflection (§12) |
-| `Decl` | value | unsupported | - | reflection (§12) |
-| `Decl.0` | entity | unsupported | - | reflection (§12) |
-| `Namespace` | value | unsupported | - | reflection (§12) |
-| `Namespace.0` | entity | unsupported | - | reflection (§12) |
-| `NamespaceAlias` | value | unsupported | - | reflection (§12) |
-| `NamespaceAlias.0` | entity | unsupported | - | reflection (§12) |
-| `Template` | value | unsupported | - | reflection (§12) |
-| `Template.0` | entity | unsupported | - | reflection (§12) |
+| `Type` | value | in | tag 2 |  |
+| `Type.0` | type | in | type | and the alias (above) |
+| `Decl` | value | in | tag 3 |  |
+| `Decl.0` | entity | in | ref |  |
+| `Namespace` | value | in | tag 4 |  |
+| `Namespace.0` | entity | in | ref |  |
+| `NamespaceAlias` | value | in | tag 5 |  |
+| `NamespaceAlias.0` | entity | in | ref |  |
+| `Template` | value | in | tag 6 |  |
+| `Template.0` | entity | in | ref |  |
 | `Value` | value | unsupported | - | reflection (§12) |
 | `Value.0` | value | unsupported | - | reflection (§12) |
 | `Object` | value | unsupported | - | reflection (§12) |
@@ -6983,7 +7010,8 @@ WP-318 reads `SubstRef::naming_class` for failed matches. `SpecRef::naming_class
 and the naming class on a completed `SubstRef` await WP-152's follow-up.
 `decl_extents` records positions and is off unless a client turns it on.
 `Ast::static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
-transient and off by default.
+transient and off by default. It is on only in the parses of
+`slip census start-up`, which are not digested (`spec/landed/exec/WP-651.md`).
 
 ### `kiln_ast::decl_extents::DeclExtents`
 
@@ -7442,8 +7470,38 @@ int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { int 
 ```
 
 The unnamed structure is placed in the `DeclStmt`, so the function's digest has
-its members. Where the lists were not read, `int k` changed to `unsigned k`
-compared equal, and so did the width of a bit-field there.
+its members. Between Kiln's WP-5596 and scheme 18 the lists were not read there,
+and two answers were lost. `int k` changed to `unsigned k` compared equal, and so
+did the width of a bit-field. An enumerator inside that structure which nothing
+uses was not seen:
+
+```c
+int main(void) { struct A { int x; } __attribute__((aligned(sizeof(struct { enum { K = 1 } k; })))) d = {1}; return d.x; }
+```
+
+`K = 1` changed to `K = 2` compared equal (the program returns 1 with both). Now
+all three are seen.
+
+No such change that alters a program's value had been found. That was a search,
+not a proof. The changes tried, in C11, C17 and C23, with the values of clang 19
+and gcc 13:
+
+- of an unnamed structure or union in the attribute, in a block: a member's
+  type (also with `typeof` in the function, behind a typedef, and where the
+  attribute measures a pointer to it), its name, the size, a bit-field's width,
+  an enumerator or a named tag inside it; a member's type where a later unnamed
+  structure has the same change;
+- what the attribute computes from it: `offsetof`, `_Generic` over a member,
+  the sign of a member's type;
+- of a named structure there: a member's type and the order of two members,
+  with a use of the tag after it; the same in a cast and in a parameter;
+- of an enumerator there, with a use after it: of an unnamed and of a named
+  enumeration; behind a typedef; in a cast, in `sizeof`, in the head of a
+  `for` (clang only) and in a parameter; in the attribute of a union in an
+  inner block and of an enumeration;
+- in a structure inside a local structure: a member's type and an enumerator;
+- at file scope: a member's type of a named and of an unnamed structure, an
+  enumerator, and a tag that a function's parameter names.
 
 ### `kiln_ast::lexical_lists::LexicalLists`
 
@@ -7507,7 +7565,7 @@ The numbers are Slip's own and are never reused.
 | 5 | `dtor_delete` | a virtual destructor | `ref`: `ColdDeclData` `dtor_delete`; then `child?`: `dtor_delete_this` |
 | 6 | `inherited_constructor` | an inheriting constructor | `ref`: `inheriting_ctor`; then `ref`: `inherited_ctor` |
 | 7 | `default_immediates` | a function, a field or a `default_argument` unit | `count`, then `value` for each (§11.4) |
-| 8 | `definition` | an entity of the definition class, or one whose definition an instantiation added outside its class (§11.9) | the rows §11.9 lists, in its order |
+| 8 | `definition` | an entity of the definition class, one whose definition an instantiation added outside its class, or a variable whose own unit leaves its out-of-line definition out (§11.9) | the rows §11.9 lists, in its order |
 
 A resolved unit `default_immediates` has a discriminator: the index of
 the parameter as `uv`, absent for a field. A discriminator is encoded as
@@ -7896,7 +7954,7 @@ in the resolved unit `definition` (§11.1):
 |---|---|
 | every entity with a `SpecInfo` | `SpecInfo` `from`, `from_args` |
 | a function | its parameters (`FunctionData` `params`), as the own unit writes them, so that the body's local entities are numbered in this stream; `FunctionData` `body`; `ColdDeclData` `ctor_inits`; one flag word: `FnSpec` `0-implicit-inline` (clear if any declaration is `inline`), `0-has-contracts`, `0-is-coroutine`, `0-escalated`; `ColdDeclData` `contracts` of the defining declaration (a count, then each as `child`); the attributes of kinds `WEAK` and `PRAGMA_CLANG_SECTION` on the declarations made by instantiation: per declaration, first to last in chain order, a list of its nodes of those kinds in stored order, not inherited; the non-empty lists, preceded by their count, each a count then its nodes as the own unit writes them (§10.1); and, when the pattern's declared return type holds a placeholder, `DeclNode` `ty-type` and one flag word: `FnSpec` `0-return-deduced` |
-| a variable | `VarData` `init` and `VarSpec` `0-init-style` when the pattern has an initialiser, else absent and `C` (see below); one flag word: `0-inline`, `0-inline-implied`; and, when the pattern's declared type holds a placeholder or the own unit's type (of the earliest written declaration) is an array of unknown bound, `DeclNode` `ty-type` of the defining declaration |
+| a variable | `VarData` `init` and `VarSpec` `0-init-style` when the declaration that holds them is no instantiation or the pattern has an initialiser, else absent and `C` (see below); one flag word: `0-inline`, `0-inline-implied`; and, when the pattern's declared type holds a placeholder or the own unit's type (of the earliest written declaration) is an array of unknown bound, `DeclNode` `ty-type` of the defining declaration |
 | a class | `RecordData` `members-fields`, `members-virtual`, `members-other`, `bases`, `members-virtual-overrides` (§5.5, WP-207), `defn`; `ColdDeclData` `friends`, `record_pack`; every attribute on the declarations made by instantiation, as for a function, then their annotations (`AnnotArena` `of_decl`) |
 | an enumeration | `EnumData` `members`, `int_type`, `promotion_type`; one flag word: `flags-fixed`, `flags-complete` |
 
@@ -7935,7 +7993,21 @@ holds the definition at the end of the translation unit.
   `Sema::is_var_definition`), else the one that holds an initialiser (an
   in-class `static const int x = 1;` of an instantiation, whose
   initialiser Kiln substitutes on use, `subst_static_member_init`).
-  When the pattern has no initialiser, the variable is default-initialised
+  A declaration in source can be in the class with no pattern to ask, for what is
+  around it is an instantiation: a member of a partial specialisation written for
+  an implicit specialisation (`template<> template<class U> struct
+  P<long>::B<U*> { static constexpr int w = sizeof(U); };`), or a variable
+  template's partial specialisation of that kind. Its `init` and `0-init-style`
+  are written (`templ::made_by_instantiation` is false of it).
+  A member of a class specialised in its class and defined outside
+  (`int O<char>::I<int>::s = 7;`) is not in the class, for the class around it is
+  an explicit specialisation; but an instantiation made the member, and its own
+  unit leaves the definition out as one that an instantiation made. It has a
+  `definition`, read from that declaration, and its `init` is written. When the
+  initialiser is in the class (`static constexpr int c = 7;`, then
+  `constexpr int O<char>::I<int>::c;` outside), the member's own unit writes it, and
+  the `init` of `definition` is absent and its `0-init-style` `C`: the body is not written twice.
+  When an instantiation's pattern has no initialiser, the variable is default-initialised
   and Kiln adds that initialisation (a constructor call for a class
   type) only when it instantiates the definition, on use
   (`kiln_sema/src/templ/var.rs:212-221`, `instantiate_var_spec_init`).
@@ -7944,7 +8016,8 @@ holds the definition at the end of the translation unit.
   constructor default-initialisation calls is a function of the
   variable's type, which the own unit holds, and of the units of that
   type's class; two programs whose default-initialisations differ
-  differ in one of those units.
+  differ in one of those units. `definition` is its holder in the count of
+  bodies (`digest.md` §2.2).
 - A class or an enumeration: `Ast::definition`, recorded when the
   definition begins (`begin_record_definition`,
   `begin_enum_definition`, `kiln_ast/src/builder.rs:585`, `:665`).
@@ -8199,7 +8272,11 @@ in the stream it stands in. That stream does not always decide: the finding
 of an indeterminate unit is `indeterminate` whatever else differs in it, and
 a closure in a type, a template argument or a `noexcept` is in no stream of
 its unit, or only in that of the operand unit. There the declaration has a
-**nominee unit** (WP-602). A unit that is not derived has one for
+**nominee unit** (WP-602). A closure that is a derived unit of its own
+(`digest.md` §4.3 "A local type in an operand", WP-611) has none, and what
+stands in it counts here as held by the unit that declares the closure: the
+closure's own finding is `derived_indeterminate` where an image makes it
+indeterminate, which rejects nothing. A unit that is not derived has one for
 
 - each such declaration it holds, if it is indeterminate;
 - each such declaration its stream did not meet, if it is determinate.
@@ -8218,8 +8295,8 @@ assertion. (`using P = decltype([] { ... });` has one, and `using P = void
 (*)(decltype([] { ... })*);` has none.) A change there has no finding on the
 declaration. The unit that holds the type, or its operand unit, is
 indeterminate for the right image as for the wrong one. The namespace's operand
-unit can be `derived_changed`, which the publication gate does not count. This
-is a known wrong result (`verify.md` §8).
+unit can be `derived_changed`, for which the publication gate rejects the reader
+(WP-609). Where it is not, this is a known wrong result (`verify.md` §8).
 
 Its key: `KeyKind` `nominee` (§3.1), `Name` `local(n)` (§3.2), parent the
 unit's key, no discriminator. `n` counts the unit's nominee units from 0, first
@@ -8248,7 +8325,7 @@ reaches is reported even when only one parse instantiates it.
 | What | Rows | Why |
 |---|---|---|
 | Error recovery | `TypeView` `Invalid`; `BuiltinType` `Error`; `TypeFlags` `0-contains-error`; `TypeNode` `flags-contains-error`; `DeclFlags` `0-invalid`; `ExprKind` `RecoveryExpr`; `ExprDeps` `0-error` | the translation unit did not compile; what Kiln built for the erroneous part is not a program (digest §10) |
-| Reflection and splices | `TypeView` `Splice`; `Nns` `Splice`; `TemplateName` `Splice`, `SpliceProfile`; `ExprKind` `CXXReflectExpr`, `CXXSpliceExpr`; `ExprNode` `MemberExpr.bits-spliced`; `ColdExprData` `splice_args`; `ValueKind` `Reflection`; `Reflectee`; `DmsDesc` | a reflection names an entity by an interning index, and the metafunctions read names, positions and declaration order, which the digest leaves out on purpose: what a reflection evaluates to is not bounded by the digests of the units it names. It needs a design of its own |
+| Reflection and splices | `TypeView` `Splice`; `Nns` `Splice`; `TemplateName` `Splice`, `SpliceProfile`; `ExprKind` `CXXSpliceExpr`; `ExprNode` `MemberExpr.bits-spliced`, `CXXReflectExpr.a-name`, `CXXReflectExpr.a-alias-template`; `ColdExprData` `splice_args`; `Reflectee` but its rows `Type`, `Decl`, `Namespace`, `NamespaceAlias` and `Template`; `DmsDesc` | a splice turns a reflection back into a name. What is still unsupported of a reflection has no entity or type to write: a value, an object, a base, a data member description, an annotation, a parameter as `parameters_of` gives it, the null reflection; a function or variable with C language linkage that two namespaces declare (§10.8); and, while an operand depends on a template parameter, a name in the parameter and the arguments of an alias template. A reflection of a type or an entity is written (§10.8, WP-772). A metafunction can read names, positions and declaration order, which no unit holds; what it gives is a constant of the program that asks, and the unit that uses the constant writes its value |
 | Variable length arrays | `TypeView` `VariableArray` | the bound is an expression evaluated at run time inside one function, and a type digest has no unit to number its locals in |
 | Functions without a prototype | `FuncInfo` `0-no-proto` | C only |
 | Defaults too large to follow | none: the cause `default/reach-limit` | a use of a default whose own expression has more than 65,536 nodes, or past 65,536 nested defaults: what it passes on is not followed (digest §9 "Defaults at a use"), so the unit holding the use is indeterminate rather than silent |

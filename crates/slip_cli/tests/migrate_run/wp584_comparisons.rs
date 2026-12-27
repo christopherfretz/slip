@@ -1,16 +1,17 @@
-//! WP-584. KNOWN WRONG, and WP-611 is to treat it: the engine publishes an
-//! image that gives another value, and `slip verify` calls it verified.
+//! WP-584 with WP-611: an image in which a defaulted comparison takes another
+//! operator is published by no mode. The value would change from 7 to 50, with
+//! Clang 19, GCC 13 and GCC 14.
 //!
 //! The defaulted `operator==` of a local class looks up the comparison of a
 //! member where the class is defined. It finds `operator==(E, E)` through
 //! `using namespace legacy;` in the block. Either the operator moves and that
 //! directive stays, or the directive goes along and what leads on to the
-//! operator stays. The comparison then takes the template of `fb`, and nothing
-//! records which function a defaulted comparison calls. The ladder loop
-//! publishes the same images. The engine is only run on request.
+//! operator stays. The comparison would then take the template of `fb`. Before
+//! WP-611 no unit said which function a defaulted comparison calls, and
+//! `slip verify` called each image verified.
 use super::built::{gcc, with_linker};
-use super::wp438_judge::run_with_standard;
-use super::wp463_ladders::report;
+use super::wp438_judge::{run_that_stops, run_with_standard};
+use super::wp463_ladders::{report, rows};
 use super::wp584_compilers::{code_at, published};
 use super::*;
 
@@ -29,6 +30,34 @@ const USE: &str = "int g() {
 }
 int main() { return g(); }
 ";
+
+/// The summary and the patch of a run with `options`, and the values of the
+/// program with Clang and then with GCC 14.
+fn migrate(
+    at: &str,
+    standard: &str,
+    (dep, main, policy): (&str, &str, &str),
+    options: &[&str],
+    stops: bool,
+) -> (Value, String, Vec<i32>) {
+    let root = test_root(at);
+    let main = format!("#include \"dep/dep.h\"\n{main}{USE}");
+    let files = [("dep/dep.h", dep)];
+    let summary = if stops {
+        run_that_stops(&root, &main, policy, &files, options, standard)
+    } else {
+        let limit = if options.is_empty() { "" } else { "40" };
+        run_with_standard(&root, limit, &main, policy, &files, options, standard)
+    };
+    let main = root.join("src/m.cpp");
+    let mut codes = vec![code_at(standard, &root, oracle::oracle().link(), &main).unwrap()];
+    codes.extend(
+        gcc("a defaulted comparison")
+            .map(|gcc| code_at(standard, &root, with_linker(&gcc), &main).unwrap()),
+    );
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    (summary, patch, codes)
+}
 
 /// Migrates in judged mode. Returns the values before and after, with Clang
 /// and then with GCC 14, once `slip verify` has accepted the image whole.
@@ -91,7 +120,7 @@ fn verified(at: &str, root: &Path, declared: &Path, image: &Path) {
 }
 
 #[test]
-fn wp584_known_wrong_a_defaulted_comparison_takes_another_operator() {
+fn wp584_a_defaulted_comparison_that_would_take_another_operator_is_not_published() {
     let directive = "namespace legacy { using namespace third; }\n";
     let using = "namespace legacy { using third::operator==; }\n";
     let operator = "namespace legacy { inline bool operator==(E, E) { return true; } }\n";
@@ -113,8 +142,38 @@ fn wp584_known_wrong_a_defaulted_comparison_takes_another_operator() {
     let twin = with(&[E, THIRD, MOVER, using]);
     for standard in ["c++20", "c++23"] {
         for (tag, dep, main, policy) in &programs {
-            let codes = migrated(tag, standard, dep, main, policy);
-            assert!(codes.chunks(2).all(|c| c == [7, 50]), "{tag} {standard}: {codes:?}");
+            for (mode, options) in [
+                ("engine", &["--judged-control"][..]),
+                ("ladders", &["--site-ladders"]),
+                ("ordinary", &[]),
+            ] {
+                let at = format!("wp584-comparisons-{tag}-{standard}-{mode}");
+                // The gate rejects the unit, and the next round does not find
+                // the read-only header's using-declaration.
+                let stops = (*tag, mode) == ("using-dep", "ordinary");
+                let (summary, patch, codes) =
+                    migrate(&at, standard, (dep, main, policy), options, stops);
+                assert!(codes.iter().all(|&code| code == 7), "{at}: {codes:?}");
+                assert_eq!(patch, "", "{at}");
+                if stops {
+                    assert_eq!(get_str(&summary, "stop_reason"), Some("fold_error"), "{at}");
+                }
+                if mode == "engine" {
+                    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}");
+                    let control = report(&summary).get("judged_control").unwrap();
+                    let first = &rows(control, "stays")[0];
+                    let [reader] = rows(first.get("unpublished").unwrap(), "readers") else {
+                        panic!("{at}: {control:?}")
+                    };
+                    let [row] = rows(reader, "rows") else { panic!("{at}: {reader:?}") };
+                    let kind = get_str(get_field(row, "evidence").unwrap(), "kind");
+                    assert_eq!(
+                        (get_str(row, "reason"), kind),
+                        (Some("finding"), Some("DerivedChanged")),
+                        "{at}"
+                    );
+                }
+            }
         }
         let codes = migrated("using", standard, "", &twin, "");
         assert!(codes.iter().all(|&code| code == 7), "using {standard}: {codes:?}");

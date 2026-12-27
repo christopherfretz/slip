@@ -909,7 +909,7 @@ impl Frame {
             self.map_round,
             basis.selection,
             basis.request,
-            basis.args.run.jobs.unwrap_or(1).max(1),
+            &basis.args.run,
             &self.ladders,
         )?;
         let identity = set.state == slip_model::editset::SetState::Refused

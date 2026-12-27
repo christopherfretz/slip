@@ -11,6 +11,9 @@ publish.workspace = true
 slip_model.workspace = true
 signal-hook.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [lints]
 workspace = true
 

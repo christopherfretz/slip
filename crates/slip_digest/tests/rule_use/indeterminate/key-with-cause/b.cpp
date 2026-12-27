@@ -1,4 +1,5 @@
 // std: c++26
-template <auto V> struct A;
-int g(A<^^int> *);
+using info = decltype(^^int);
+template <info V> struct A;
+int g(A<info{}> *);
 int use() { return g(nullptr); }

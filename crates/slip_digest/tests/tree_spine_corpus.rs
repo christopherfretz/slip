@@ -153,7 +153,8 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
         let mut trees = 0usize;
         let mut flat_indet = 0usize;
         let mut gated_sides = 0usize;
-        let (mut flat_derived, mut def_indet, mut pinned) = (0usize, 0usize, 0usize);
+        let (mut flat_derived, mut pinned) = (0usize, 0usize);
+        let mut def_indet: Vec<(String, String)> = Vec::new();
         for dir in &dirs {
             let shown = dir.display().to_string();
             for side in [common::Side::A, common::Side::B] {
@@ -190,7 +191,7 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
                         });
                     let mut ctx = TreeContext::new(&input, p.unit().tokens(), &rules);
                     let mut out =
-                        (Vec::new(), 0usize, 0usize, 0usize, tu_gate.is_some(), 0usize, 0usize);
+                        (Vec::new(), 0usize, 0usize, 0usize, tu_gate.is_some(), 0usize, Vec::new());
                     for ent in ctx.entities() {
                         let Some(k) = ctx.entity_key(ent) else { continue };
                         let tree = ctx.entity_tree(ent);
@@ -234,7 +235,7 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
                                 )),
                                 Some(fd) => {
                                     if let Some(c) = flat.unit_cause(fd.key()) {
-                                        out.6 += 1;
+                                        out.6.push(format!("{name}: {c}"));
                                         if dt.cause.is_none() {
                                             out.0.push(format!(
                                                 "{shown}:{side:?}: `{name}` flat definition `{c}`, \
@@ -267,11 +268,12 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
                 // A side that does not parse cleanly (modules, unexpected
                 // errors) is not digested by the corpus suites either.
                 if let Ok((m, n, f, e, gated, fd, dd)) = r {
-                    if shown.ends_with(PIN) && fd + dd > 0 {
+                    if shown.ends_with(PIN) && fd + dd.len() > 0 {
                         pinned += 1;
                     }
                     flat_derived += fd;
-                    def_indet += dd;
+                    let fixture = shown.split_once("/tests/").unwrap().1;
+                    def_indet.extend(dd.into_iter().map(|name| (fixture.to_owned(), name)));
                     misses.extend(m);
                     trees += n;
                     flat_indet += f;
@@ -285,15 +287,33 @@ fn determinacy_flat_indeterminate_tree_indeterminate() {
         assert!(gated_sides > 50, "expected many TU-refused sides (got {gated_sides})");
         println!(
             "{trees} entity trees, {flat_indet} flat-indeterminate keys ({flat_derived} Derived), \
-             {def_indet} flat-indeterminate definitions, {gated_sides} TU-refused sides"
+             {} flat-indeterminate definitions, {gated_sides} TU-refused sides",
+            def_indet.len()
         );
         assert!(flat_derived > 0, "expected flat-indeterminate Derived entity units");
         // Kiln WP-3880 & WP-3912 (pin 7445c40de) cleared the whole-TU CTAD
         // refusals (rows 80 & 81) that previously made every definition unit
         // in the 6 `indeterminate/_/` + 9 `# pending` CTAD fixtures (30 sides)
-        // indeterminate (>50 total); only `PIN`'s 2 sides remain indeterminate
-        // definition units across the corpus.
-        assert_eq!(def_indet, 2, "expected exactly PIN's 2 flat-indeterminate definitions");
+        // indeterminate (>50 total). What is left, over both sides of a fixture:
+        let of_c_linkage = |name| {
+            ("indeterminate/_/reflected-c-linkage", name, "unsupported kiln/reflected-c-linkage")
+        };
+        let expected = [
+            (PIN, "f()::local(0)::operator()<int>(int) const", "undeclared_local"),
+            // Each reflects a function or a variable with C language linkage
+            // (WP-772).
+            of_c_linkage("dependent<int>()"),
+            of_c_linkage("q<^^block>"),
+            of_c_linkage("q<^^function>"),
+            of_c_linkage("q<^^n::alone>"),
+            of_c_linkage("q<^^once>"),
+            of_c_linkage("q<^^variable>"),
+        ];
+        def_indet.sort();
+        let expected = (expected.iter()).flat_map(|(fixture, name, cause)| {
+            vec![((*fixture).to_owned(), format!("{name}: {cause}")); 2]
+        });
+        assert_eq!(def_indet, expected.collect::<Vec<_>>());
         assert_eq!(
             pinned, 2,
             "both sides of `{PIN}` hold an indeterminate Derived or definition unit"

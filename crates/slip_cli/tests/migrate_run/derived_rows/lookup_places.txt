@@ -1,0 +1,425 @@
+The move makes an argument-dependent lookup of a template find the function of
+a header that is not owned, 50 for 7. Each program asks at another place: a
+default argument, a member initializer, an array bound and so on. The rows are
+on units of what the template looks up, no row is on an entity. In each
+`same_` twin the header declares something else, and the program moves.
+//== default_arg_17 c++17 7 - changed template <class> int llvm::sys::default_arg_17::h(int)
+//-- ../dep.h
+namespace llvm::msys { namespace default_arg_17 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../default_arg_17_dep.h"
+namespace llvm::sys { namespace default_arg_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(int n = g(T(), 0)) { return n; }
+int k() { return h<S>(); }
+} }
+int main() { return llvm::sys::default_arg_17::k(); }
+//== default_arg_tmpl_17 c++17 7 - changed template <class> int llvm::sys::default_arg_tmpl_17::h(int)
+//-- ../dep.h
+namespace llvm::msys { namespace default_arg_tmpl_17 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../default_arg_tmpl_17_dep.h"
+namespace llvm::sys { namespace default_arg_tmpl_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(int n = g(T(), 0)) { return n; }
+template <class U> int kk() { return h<S>(); }
+int k() { return kk<int>(); }
+} }
+int main() { return llvm::sys::default_arg_tmpl_17::k(); }
+//== member_init_17 c++17 7 - changed llvm::sys::member_init_17::H::H<T>()
+//-- ../dep.h
+namespace llvm::msys { namespace member_init_17 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../member_init_17_dep.h"
+namespace llvm::sys { namespace member_init_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> struct H { int v; H() : v(g(T(), 0)) {} };
+int k() { return H<S>().v; }
+} }
+int main() { return llvm::sys::member_init_17::k(); }
+//== var_tmpl_17 c++17 7 - changed llvm::sys::var_tmpl_17::v
+//-- ../dep.h
+namespace llvm::msys { namespace var_tmpl_17 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../var_tmpl_17_dep.h"
+namespace llvm::sys { namespace var_tmpl_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> constexpr int v = g(T(), 0);
+int k() { return v<S>; }
+} }
+int main() { return llvm::sys::var_tmpl_17::k(); }
+//== generic_lambda_17 c++17 7 - changed llvm::sys::generic_lambda_17::k()
+//-- ../dep.h
+namespace llvm::msys { namespace generic_lambda_17 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../generic_lambda_17_dep.h"
+namespace llvm::sys { namespace generic_lambda_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+int k() { return [](auto x) { return g(x, 0); }(S()); }
+} }
+int main() { return llvm::sys::generic_lambda_17::k(); }
+//== body_ctl_17 c++17 7 - changed template <class> int llvm::sys::body_ctl_17::h(type-parameter-0-0)
+//-- ../dep.h
+namespace llvm::msys { namespace body_ctl_17 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../body_ctl_17_dep.h"
+namespace llvm::sys { namespace body_ctl_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(T t) { return g(t, 0); }
+int k() { return h(S()); }
+} }
+int main() { return llvm::sys::body_ctl_17::k(); }
+//== default_member_17 c++17 7 - changed llvm::sys::default_member_17::H::v
+//-- ../dep.h
+namespace llvm::msys { namespace default_member_17 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../default_member_17_dep.h"
+namespace llvm::sys { namespace default_member_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> struct H { int v = g(T(), 0); };
+int k() { return H<S>().v; }
+} }
+int main() { return llvm::sys::default_member_17::k(); }
+//== default_arg_20 c++20 7 - changed template <class> int llvm::sys::default_arg_20::h(int)
+//-- ../dep.h
+namespace llvm::msys { namespace default_arg_20 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../default_arg_20_dep.h"
+namespace llvm::sys { namespace default_arg_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(int n = g(T(), 0)) { return n; }
+int k() { return h<S>(); }
+} }
+int main() { return llvm::sys::default_arg_20::k(); }
+//== default_arg_tmpl_20 c++20 7 - changed template <class> int llvm::sys::default_arg_tmpl_20::h(int)
+//-- ../dep.h
+namespace llvm::msys { namespace default_arg_tmpl_20 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../default_arg_tmpl_20_dep.h"
+namespace llvm::sys { namespace default_arg_tmpl_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(int n = g(T(), 0)) { return n; }
+template <class U> int kk() { return h<S>(); }
+int k() { return kk<int>(); }
+} }
+int main() { return llvm::sys::default_arg_tmpl_20::k(); }
+//== member_init_20 c++20 7 - changed llvm::sys::member_init_20::H::H<T>()
+//-- ../dep.h
+namespace llvm::msys { namespace member_init_20 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../member_init_20_dep.h"
+namespace llvm::sys { namespace member_init_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> struct H { int v; H() : v(g(T(), 0)) {} };
+int k() { return H<S>().v; }
+} }
+int main() { return llvm::sys::member_init_20::k(); }
+//== var_tmpl_20 c++20 7 - changed llvm::sys::var_tmpl_20::v
+//-- ../dep.h
+namespace llvm::msys { namespace var_tmpl_20 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../var_tmpl_20_dep.h"
+namespace llvm::sys { namespace var_tmpl_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> constexpr int v = g(T(), 0);
+int k() { return v<S>; }
+} }
+int main() { return llvm::sys::var_tmpl_20::k(); }
+//== generic_lambda_20 c++20 7 - changed llvm::sys::generic_lambda_20::k()
+//-- ../dep.h
+namespace llvm::msys { namespace generic_lambda_20 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../generic_lambda_20_dep.h"
+namespace llvm::sys { namespace generic_lambda_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+int k() { return [](auto x) { return g(x, 0); }(S()); }
+} }
+int main() { return llvm::sys::generic_lambda_20::k(); }
+//== body_ctl_20 c++20 7 - changed template <class> int llvm::sys::body_ctl_20::h(type-parameter-0-0)
+//-- ../dep.h
+namespace llvm::msys { namespace body_ctl_20 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../body_ctl_20_dep.h"
+namespace llvm::sys { namespace body_ctl_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(T t) { return g(t, 0); }
+int k() { return h(S()); }
+} }
+int main() { return llvm::sys::body_ctl_20::k(); }
+//== default_member_20 c++20 7 - changed llvm::sys::default_member_20::H::v
+//-- ../dep.h
+namespace llvm::msys { namespace default_member_20 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../default_member_20_dep.h"
+namespace llvm::sys { namespace default_member_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> struct H { int v = g(T(), 0); };
+int k() { return H<S>().v; }
+} }
+int main() { return llvm::sys::default_member_20::k(); }
+//== default_arg_23 c++23 7 - changed template <class> int llvm::sys::default_arg_23::h(int)
+//-- ../dep.h
+namespace llvm::msys { namespace default_arg_23 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../default_arg_23_dep.h"
+namespace llvm::sys { namespace default_arg_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(int n = g(T(), 0)) { return n; }
+int k() { return h<S>(); }
+} }
+int main() { return llvm::sys::default_arg_23::k(); }
+//== default_arg_tmpl_23 c++23 7 - changed template <class> int llvm::sys::default_arg_tmpl_23::h(int)
+//-- ../dep.h
+namespace llvm::msys { namespace default_arg_tmpl_23 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../default_arg_tmpl_23_dep.h"
+namespace llvm::sys { namespace default_arg_tmpl_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(int n = g(T(), 0)) { return n; }
+template <class U> int kk() { return h<S>(); }
+int k() { return kk<int>(); }
+} }
+int main() { return llvm::sys::default_arg_tmpl_23::k(); }
+//== member_init_23 c++23 7 - changed llvm::sys::member_init_23::H::H<T>()
+//-- ../dep.h
+namespace llvm::msys { namespace member_init_23 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../member_init_23_dep.h"
+namespace llvm::sys { namespace member_init_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> struct H { int v; H() : v(g(T(), 0)) {} };
+int k() { return H<S>().v; }
+} }
+int main() { return llvm::sys::member_init_23::k(); }
+//== var_tmpl_23 c++23 7 - changed llvm::sys::var_tmpl_23::v
+//-- ../dep.h
+namespace llvm::msys { namespace var_tmpl_23 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../var_tmpl_23_dep.h"
+namespace llvm::sys { namespace var_tmpl_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> constexpr int v = g(T(), 0);
+int k() { return v<S>; }
+} }
+int main() { return llvm::sys::var_tmpl_23::k(); }
+//== generic_lambda_23 c++23 7 - changed llvm::sys::generic_lambda_23::k()
+//-- ../dep.h
+namespace llvm::msys { namespace generic_lambda_23 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../generic_lambda_23_dep.h"
+namespace llvm::sys { namespace generic_lambda_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+int k() { return [](auto x) { return g(x, 0); }(S()); }
+} }
+int main() { return llvm::sys::generic_lambda_23::k(); }
+//== body_ctl_23 c++23 7 - changed template <class> int llvm::sys::body_ctl_23::h(type-parameter-0-0)
+//-- ../dep.h
+namespace llvm::msys { namespace body_ctl_23 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../body_ctl_23_dep.h"
+namespace llvm::sys { namespace body_ctl_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(T t) { return g(t, 0); }
+int k() { return h(S()); }
+} }
+int main() { return llvm::sys::body_ctl_23::k(); }
+//== default_member_23 c++23 7 - changed llvm::sys::default_member_23::H::v
+//-- ../dep.h
+namespace llvm::msys { namespace default_member_23 { template <class T, class = void> constexpr int g(T, int) { return 50; } } }
+//-- m.cpp
+#include "../default_member_23_dep.h"
+namespace llvm::sys { namespace default_member_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> struct H { int v = g(T(), 0); };
+int k() { return H<S>().v; }
+} }
+int main() { return llvm::sys::default_member_23::k(); }
+//== same_default_arg_17 c++17 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_default_arg_17 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_default_arg_17_dep.h"
+namespace llvm::sys { namespace same_default_arg_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(int n = g(T(), 0)) { return n; }
+int k() { return h<S>(); }
+} }
+int main() { return llvm::sys::same_default_arg_17::k(); }
+//== same_default_arg_tmpl_17 c++17 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_default_arg_tmpl_17 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_default_arg_tmpl_17_dep.h"
+namespace llvm::sys { namespace same_default_arg_tmpl_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(int n = g(T(), 0)) { return n; }
+template <class U> int kk() { return h<S>(); }
+int k() { return kk<int>(); }
+} }
+int main() { return llvm::sys::same_default_arg_tmpl_17::k(); }
+//== same_member_init_17 c++17 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_member_init_17 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_member_init_17_dep.h"
+namespace llvm::sys { namespace same_member_init_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> struct H { int v; H() : v(g(T(), 0)) {} };
+int k() { return H<S>().v; }
+} }
+int main() { return llvm::sys::same_member_init_17::k(); }
+//== same_var_tmpl_17 c++17 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_var_tmpl_17 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_var_tmpl_17_dep.h"
+namespace llvm::sys { namespace same_var_tmpl_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> constexpr int v = g(T(), 0);
+int k() { return v<S>; }
+} }
+int main() { return llvm::sys::same_var_tmpl_17::k(); }
+//== same_generic_lambda_17 c++17 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_generic_lambda_17 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_generic_lambda_17_dep.h"
+namespace llvm::sys { namespace same_generic_lambda_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+int k() { return [](auto x) { return g(x, 0); }(S()); }
+} }
+int main() { return llvm::sys::same_generic_lambda_17::k(); }
+//== same_body_ctl_17 c++17 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_body_ctl_17 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_body_ctl_17_dep.h"
+namespace llvm::sys { namespace same_body_ctl_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(T t) { return g(t, 0); }
+int k() { return h(S()); }
+} }
+int main() { return llvm::sys::same_body_ctl_17::k(); }
+//== same_default_member_17 c++17 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_default_member_17 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_default_member_17_dep.h"
+namespace llvm::sys { namespace same_default_member_17 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> struct H { int v = g(T(), 0); };
+int k() { return H<S>().v; }
+} }
+int main() { return llvm::sys::same_default_member_17::k(); }
+//== same_default_arg_20 c++20 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_default_arg_20 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_default_arg_20_dep.h"
+namespace llvm::sys { namespace same_default_arg_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(int n = g(T(), 0)) { return n; }
+int k() { return h<S>(); }
+} }
+int main() { return llvm::sys::same_default_arg_20::k(); }
+//== same_default_arg_tmpl_20 c++20 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_default_arg_tmpl_20 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_default_arg_tmpl_20_dep.h"
+namespace llvm::sys { namespace same_default_arg_tmpl_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(int n = g(T(), 0)) { return n; }
+template <class U> int kk() { return h<S>(); }
+int k() { return kk<int>(); }
+} }
+int main() { return llvm::sys::same_default_arg_tmpl_20::k(); }
+//== same_member_init_20 c++20 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_member_init_20 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_member_init_20_dep.h"
+namespace llvm::sys { namespace same_member_init_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> struct H { int v; H() : v(g(T(), 0)) {} };
+int k() { return H<S>().v; }
+} }
+int main() { return llvm::sys::same_member_init_20::k(); }
+//== same_var_tmpl_20 c++20 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_var_tmpl_20 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_var_tmpl_20_dep.h"
+namespace llvm::sys { namespace same_var_tmpl_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> constexpr int v = g(T(), 0);
+int k() { return v<S>; }
+} }
+int main() { return llvm::sys::same_var_tmpl_20::k(); }
+//== same_generic_lambda_20 c++20 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_generic_lambda_20 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_generic_lambda_20_dep.h"
+namespace llvm::sys { namespace same_generic_lambda_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+int k() { return [](auto x) { return g(x, 0); }(S()); }
+} }
+int main() { return llvm::sys::same_generic_lambda_20::k(); }
+//== same_body_ctl_20 c++20 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_body_ctl_20 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_body_ctl_20_dep.h"
+namespace llvm::sys { namespace same_body_ctl_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(T t) { return g(t, 0); }
+int k() { return h(S()); }
+} }
+int main() { return llvm::sys::same_body_ctl_20::k(); }
+//== same_default_member_20 c++20 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_default_member_20 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_default_member_20_dep.h"
+namespace llvm::sys { namespace same_default_member_20 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> struct H { int v = g(T(), 0); };
+int k() { return H<S>().v; }
+} }
+int main() { return llvm::sys::same_default_member_20::k(); }
+//== same_default_arg_23 c++23 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_default_arg_23 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_default_arg_23_dep.h"
+namespace llvm::sys { namespace same_default_arg_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(int n = g(T(), 0)) { return n; }
+int k() { return h<S>(); }
+} }
+int main() { return llvm::sys::same_default_arg_23::k(); }
+//== same_default_arg_tmpl_23 c++23 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_default_arg_tmpl_23 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_default_arg_tmpl_23_dep.h"
+namespace llvm::sys { namespace same_default_arg_tmpl_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(int n = g(T(), 0)) { return n; }
+template <class U> int kk() { return h<S>(); }
+int k() { return kk<int>(); }
+} }
+int main() { return llvm::sys::same_default_arg_tmpl_23::k(); }
+//== same_member_init_23 c++23 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_member_init_23 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_member_init_23_dep.h"
+namespace llvm::sys { namespace same_member_init_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> struct H { int v; H() : v(g(T(), 0)) {} };
+int k() { return H<S>().v; }
+} }
+int main() { return llvm::sys::same_member_init_23::k(); }
+//== same_var_tmpl_23 c++23 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_var_tmpl_23 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_var_tmpl_23_dep.h"
+namespace llvm::sys { namespace same_var_tmpl_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> constexpr int v = g(T(), 0);
+int k() { return v<S>; }
+} }
+int main() { return llvm::sys::same_var_tmpl_23::k(); }
+//== same_generic_lambda_23 c++23 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_generic_lambda_23 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_generic_lambda_23_dep.h"
+namespace llvm::sys { namespace same_generic_lambda_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+int k() { return [](auto x) { return g(x, 0); }(S()); }
+} }
+int main() { return llvm::sys::same_generic_lambda_23::k(); }
+//== same_body_ctl_23 c++23 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_body_ctl_23 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_body_ctl_23_dep.h"
+namespace llvm::sys { namespace same_body_ctl_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> int h(T t) { return g(t, 0); }
+int k() { return h(S()); }
+} }
+int main() { return llvm::sys::same_body_ctl_23::k(); }
+//== same_default_member_23 c++23 7 7
+//-- ../dep.h
+namespace llvm::msys { namespace same_default_member_23 { struct Unrelated; } }
+//-- m.cpp
+#include "../same_default_member_23_dep.h"
+namespace llvm::sys { namespace same_default_member_23 { struct S {}; template <class T> constexpr int g(T, long) { return 7; }
+template <class T> struct H { int v = g(T(), 0); };
+int k() { return H<S>().v; }
+} }
+int main() { return llvm::sys::same_default_member_23::k(); }

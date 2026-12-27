@@ -293,7 +293,7 @@ M4-M1b	M4-M1b	new-root-already-used	rename-owner	rename-owner	post-not-parsed	di
 M4-M1b	M4-M1b	shape-inline_ns	rename-owner	rename-owner	post-not-parsed	disk.tsv:29
 embedded-owner	embedded-owner	q2f	refuse-cure	refuse-cure	verified	disk.tsv:30
 embedded-owner	embedded-owner	q2f-relative-embed	refuse-cure	refuse-cure	verified	disk.tsv:31
-embedded-owner	embedded-owner	q2g	refuse-cure	refuse-cure	declare-refused	disk.tsv:32
+embedded-owner	embedded-owner	q2g	refuse-cure	refuse-cure	verified	disk.tsv:32
 embedded-owner	embedded-owner	q2g-text-only	rename-owner	rename-owner	verified	disk.tsv:33
 embedded-owner	embedded-owner	r2-all-movers	rename-owner	refuse-cure	verified	disk.tsv:34
 embedded-owner	embedded-owner	r2-mixed	rename-owner	refuse-cure	verified	disk.tsv:35

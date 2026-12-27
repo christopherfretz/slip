@@ -173,15 +173,15 @@ fn check_opening_pins(class: &str, source: &str, summary: &Value) {
     let sides = summary.get("sides").unwrap();
     assert!(pins.iter().all(|pin| rows(sides, "stayers").contains(pin.get("key").unwrap())));
     let blame = rows(result, "blame");
-    assert_eq!(rows(result, "replans").len(), pins.len());
-    // The new plan can wrap the neighbours of k independently. Only
-    // the fresh judgment can pin a second target in that opening.
+    // WP-609. The changed definition of k<int> names the call in the pass
+    // in which the changed template names k: one judgment gives both pins.
+    assert_eq!(rows(result, "replans").len(), 1);
     if class == "found_split" {
         let [first, second] = pins else { panic!("{pins:?}") };
         assert_eq!(first.get("unit"), Some(&Value::Bool(true)));
         assert_eq!(get_str(second, "reason"), Some("finding"));
         assert_eq!(get_u64(second, "lo"), Some(source.find("legacy::f(t)").unwrap() as u64));
-        assert_eq!(second.get("verify_round"), blame[1].get("verify_round"));
+        assert_eq!(second.get("verify_round"), blame[0].get("verify_round"));
         assert_eq!(rows(sides, "movers").len(), 1);
     } else {
         let [pin] = pins else { panic!("{pins:?}") };
@@ -211,17 +211,23 @@ fn check_tag_declares(source: &str, result: &Value) {
         assert!(pins.is_empty());
     } else {
         // WP-471. The offer for S in sizeof(S) has no observable
-        // binding, and its absence cannot authorize a pin. WP-571: the
-        // stale row of S does, since the image moves only one of its
-        // declarations.
-        let [first, last] = passes else { panic!("{result:?}") };
-        assert_eq!(get_u64(first, "sites_refuted"), Some(0));
-        let [split] = rows(first, "refutations") else { panic!("{first:?}") };
-        assert_eq!(get_str(split, "reason"), Some("split"));
-        let [pin] = pins else { panic!("{result:?}") };
-        assert_eq!(get_str(pin, "key"), get_str(split, "target"));
-        assert!(rows(last, "refutations").is_empty());
+        // binding, and its absence cannot authorize a pin. WP-726: S stays
+        // before the first judgment, since an image would move only one of
+        // its declarations.
+        let [step] = rows(result, "unwritten_openings") else { panic!("{result:?}") };
+        let [unit] = rows(step, "units") else { panic!("{step:?}") };
+        assert_eq!(get_str(unit, "name"), Some("legacy::S"));
+        assert!(pins.is_empty(), "{pins:?}");
+        assert!(passes.iter().all(|p| rows(p, "refutations").is_empty()));
     }
+}
+
+/// The units of openings that are not written stay before the first pin.
+fn check_pins_added(class: &str, summary: &Value) {
+    let result = report(summary);
+    let unwritten = rows(result, "unwritten_openings").iter().map(|step| rows(step, "units").len());
+    let added = rows(result, "pins").len() + unwritten.sum::<usize>();
+    assert_eq!(get_u64(summary, "pins_added"), Some(added as u64), "{class}");
 }
 
 #[test]
@@ -286,7 +292,7 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         assert!(get_u64(result, "judge_rounds").is_some_and(|n| (1..=3).contains(&n)));
         let pins = rows(result, "pins");
         check_opening_pins(class, source, &summary);
-        assert_eq!(get_u64(&summary, "pins_added"), Some(pins.len() as u64));
+        check_pins_added(class, &summary);
         if class == "tag_declares" {
             check_tag_declares(source, result);
         }
@@ -297,11 +303,11 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
                     assert_eq!(get_str(pin, "target"), get_str(pin, "key"));
                     continue;
                 }
-                // WP-465: the finding names the declaration of k. The
-                // split overload is considered only on the fresh image.
+                // WP-465: the finding names the declaration of k. The site
+                // is the call, which the changed k<int> names (WP-609).
                 assert_eq!(class, "found_split");
                 let first = &rows(result, "blame")[0];
-                assert_eq!(get_u64(first, "sites_refuted"), Some(0));
+                assert_eq!(get_u64(first, "sites_refuted"), Some(1));
                 assert_eq!(get_u64(first, "units_refuted"), Some(1));
                 let finding = &rows(first, "refutations")[0];
                 assert_eq!(get_str(finding, "reason"), Some("finding"));
@@ -1095,7 +1101,11 @@ namespace legacy {int unrelated(){return 3;}}
     let withdrawal = result.get("withdrawal").unwrap();
     let [first, second] = rows(withdrawal, "events") else { panic!("{withdrawal:?}") };
     assert!(!rows(first, "rejected_readers").is_empty());
-    assert!(rows(second, "rejected_readers").is_empty(), "{second:?}");
+    // WP-609. m.cpp is refused by its binding, and by the operands of the
+    // friend declaration, which is the same change.
+    let [refused] = rows(second, "rejected_readers") else { panic!("{second:?}") };
+    let [frozen] = rows(&summary, "frozen_observers") else { panic!("{summary:?}") };
+    assert_eq!(Some(refused), frozen.get("observer"));
     let [a, b] = rows(withdrawal, "recheck_rounds") else { panic!("{withdrawal:?}") };
     let slot = rows(result, "sites")
         .iter()

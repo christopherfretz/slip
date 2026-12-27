@@ -130,12 +130,12 @@ fn wp630_blocks_of_one_function_keep_their_own_names() {
     }
 }
 
-/// Without a part of `legacy` that stays, the alias has no target any more and the
-/// engine rejects the program. That is the limit of WP-576
+/// Without a part of `legacy` that stays, the alias has no target any more. The
+/// engine rejects that image and keeps the whole file. That is the limit of WP-576
 /// (`wp584_limit_an_alias_of_the_moving_namespace_rejects_the_run`), without a template
 /// too, and the same at Kiln `93c1f65b6`.
 #[test]
-fn wp630_limit_a_block_scope_alias_of_the_moving_namespace_rejects_the_run() {
+fn wp630_limit_a_block_scope_alias_of_the_moving_namespace_keeps_the_file() {
     let gcc = both_gcc();
     let namespaces = format!("namespace legacy {{\n{TYPES}}}\n");
     let body = "namespace Z = legacy;\nreturn @Z::B::m();";

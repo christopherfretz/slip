@@ -264,6 +264,7 @@ pub const GATE_ENV_EXACT: &[&str] = &[
     // Scheduling and limits
     "MAKEFLAGS",
     "SLIP_JOBSERVER_FIFO",
+    "SLIP_JOBSERVER_STRICT",
     "KILN_JOBSERVER_FIFO",
     "SLIP_JOBS",
     "SLIP_CI_JOBS",
@@ -430,7 +431,9 @@ impl StepEnv {
             rss_cap_kb: lookup_str("SLIP_TEST_RSS_CAP_KB"),
             cgroup_memory_max,
             available_cores,
-            makeflags: lookup_str("MAKEFLAGS"),
+            // Not dropped where it is not UTF-8: a jobserver it announces has
+            // to bound the run or be warned about (`spec/exec.md` §3).
+            makeflags: lookup_os("MAKEFLAGS").map(|v| v.to_string_lossy().into_owned()),
             test_root: lookup_os("SLIP_TEST_ROOT").filter(|v| !v.is_empty()).map(PathBuf::from),
             cargo_target_dir: lookup_os("CARGO_TARGET_DIR")
                 .filter(|v| !v.is_empty())

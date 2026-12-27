@@ -1,0 +1,10 @@
+$ nm --defined-only constant_with_destructor.o
+0000000000000000 t _GLOBAL__sub_I__Z1uv
+0000000000000000 T _Z1uv
+0000000000000000 u _ZGVN1XIiE1mE
+0000000000000000 u _ZN1XIiE1mE
+$ nm --defined-only constant_with_destructor.o | c++filt
+0000000000000000 t _GLOBAL__sub_I__Z1uv
+0000000000000000 T u()
+0000000000000000 u guard variable for X<int>::m
+0000000000000000 u X<int>::m

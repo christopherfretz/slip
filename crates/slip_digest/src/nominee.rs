@@ -26,7 +26,9 @@ use crate::walk::Walk;
 pub(crate) struct Named {
     /// By the closure types they stand in, at any depth.
     in_closure: HashMap<DeclId, Vec<DeclId>>,
-    /// By the entity whose unit holds them.
+    /// By the entity whose unit holds them. For one in a closure that is a
+    /// derived unit, which has none of these units, that is the entity whose
+    /// unit declares the closure.
     by_holder: HashMap<DeclId, Vec<DeclId>>,
 }
 
@@ -61,7 +63,7 @@ fn named(w: &mut Walk<'_>) -> Arc<Named> {
         }
         // One in a `static_assert` at namespace scope has the namespace for
         // its holder, and the assertion meets it.
-        if let Some(e) = crate::units::holding_unit(w, d)
+        if let Some(e) = crate::local::declaring_unit(w, d)
             && ast.decls.get(e).kind() != DeclKind::Namespace
         {
             out.by_holder.entry(e).or_default().push(d);

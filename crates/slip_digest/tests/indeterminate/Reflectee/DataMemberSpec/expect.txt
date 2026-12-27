@@ -1,3 +1,2 @@
 indeterminate r
 indeterminate r::<value>
-indeterminate std::meta::info::<operands>

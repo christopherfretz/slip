@@ -47,6 +47,14 @@ fn refused(v: &Shard, total: u64) {
     assert!(v.by_outcome.is_none());
 }
 
+// No finding is left, and nothing was decided by outcome.
+fn accepted(v: &Shard) {
+    let verdict = v.verdict.as_ref().unwrap();
+    assert_eq!(verdict.kind, VerdictKind::Verified, "{verdict:?}");
+    assert_eq!(verdict.total, 0, "{verdict:?}");
+    assert!(v.by_outcome.is_none() && v.blame.is_none());
+}
+
 // Check each record and its own blame. The reason of another finding
 // in the same shard must never satisfy the check.
 fn row<'a>(
@@ -216,23 +224,10 @@ namespace @ {
 void t() { auto l = [] { CHECK(f()); }; l(); }
 }
 ";
-    // G-str accepts the enclosing function. The lambda has no separate
-    // holder unit for either deduction of the array bound.
+    // G-str accepts the enclosing function. The lambda is written in its
+    // unit, so that unit answers for both deductions of the array bound (WP-800).
     let v = migrate("d", &stays, source);
-    refused(&v, 2);
-    for (n, pre) in [(12, true), (24, false)] {
-        let f = row(
-            &v,
-            DerivedChanged,
-            &format!(
-                "bindings in deduction of template <class, class> typename enable_if<sizeof(T) == 0, type-parameter-0-0 &&>::type old_root::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<old_root::sink &, char[{n}]>"
-            ),
-            "no_pair",
-            Some("place/no-holder-unit"),
-        );
-        assert_eq!(f.pre.is_some(), pre);
-    }
-    assert!(v.blame.as_ref().unwrap().attempts.is_empty());
+    accepted(&v);
     // At 24 the template beats the pointer conversion only post.
     let w = migrate("dw", &stays.replace("== 0", "== 24"), source);
     refused(&w, 2);
@@ -259,8 +254,8 @@ struct S {
 }
 ";
     // Like ValueInfo in ModuleSummaryIndex.h, the operator occurs in a
-    // local initializer. The unused member has a unit, but the local
-    // leaves the failed deduction without a holder unit.
+    // local initializer. The local is written in the unit of the unused
+    // member, which answers for the failed deduction (WP-800).
     bitmask("e", source, "old_root::S::isValidAccessSpecifier() const", "CXXOperatorCallExpr");
 }
 
@@ -295,23 +290,7 @@ using Detail::operator|;
 "
     );
     let v = migrate(name, &stays, source);
-    refused(&v, 2);
-    let op = row(
-        &v,
-        DerivedChanged,
-        "bindings in deduction of template <class, class> type-parameter-0-0 old_root::Detail::operator|(type-parameter-0-0, type-parameter-0-0)<old_root::S::Flags>",
-        "no_pair",
-        Some("place/no-holder-unit"),
-    );
-    let partial = row(
-        &v,
-        DerivedChanged,
-        "bindings in the match of old_root::enabled<type-parameter-0-0, typename enable_if<(sizeof (E::LARGEST) >= 0), void>::type> for <old_root::S::Flags, void>",
-        "no_pair",
-        Some("outer/unproven"),
-    );
-    assert!(op.post.is_none() && partial.post.is_none());
-    outer(&v, partial, op);
+    accepted(&v);
     // Enabling the operator selects it pre and the built-in post.
     let twin = source.replace("enum Flags {", "enum Flags { LARGEST = 4,");
     let w = migrate(&format!("{name}w"), &stays, &twin);

@@ -5,10 +5,14 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
+use slip_kiln::tree::Tree;
 use slip_model::json::{self, Value};
 
 use crate::common::migrate_driver::{cases_for_package, migrate_fixtures_dir};
-use crate::wraps_driver::{Variant, Views, observe, observe_with_declare_failure, rule};
+use crate::common::oracle::oracle;
+use crate::common::proc;
+use crate::common::verify_cli::{Image, Outcome, verify_image};
+use crate::wraps_driver::{Variant, Views, case_scratch, observe};
 
 // Each row pins the planner rounds, image bytes, and available compiler and verifier outcomes.
 // `move-two-observers-agree` wraps in round 1: view `[]` skips `#ifdef HAVE_STAYER`
@@ -145,16 +149,101 @@ const EMBED: &str =
     "constexpr unsigned char data[] = {\n#embed \"b.h\"\n};\nstatic_assert(sizeof(data) == 63);\n";
 const INCLUDER: &str = "#include \"b.h\"\nint use() { return legacy::m(); }\n";
 
+// The cure keeps `m` where it is, so both observers read the same bytes before
+// and after. Until WP-242 `slip declare` stopped here: the table of read-only
+// files asked for the path of every buffer, and Kiln only identifies the file
+// of an `#embed`.
 #[test]
-fn cross_observer_embed_cures_but_declare_fails_closed() {
+fn cross_observer_embed_cures_and_the_unedited_image_is_verified() {
     let files = [("b.h", EMBEDDED_HEADER), ("a.cpp", EMBED), ("c.cpp", INCLUDER)];
     let q2g = owner_variant("q2g", "", &files);
-    let row = observe_with_declare_failure(
-        &q2g,
-        &rule(),
-        "the run failed: slip declare: Some(3): slip: declare: a.cpp: a declaration lies in ./b.h, which is not an input",
+    assert_observation(q2g.name, &observe(&q2g));
+}
+
+const DATA: &str = "constexpr unsigned char data[] = {\n#embed \"b.h\"\n};\n";
+const PICK: &str = "template <int N> struct tag {};\nint pick(tag<108>) { return 7; }\n\
+                    template <int N> int pick(tag<N>) { return 44; }\n";
+
+/// The exit code of the program in `root`, by clang. g++ 14 has no `#embed`.
+fn exit_code(root: &Path, mains: &[&str], std: &str) -> i32 {
+    let run = |mut c: std::process::Command| {
+        let out = c.current_dir(root).output().unwrap();
+        assert!(out.status.success(), "{std}: {}", String::from_utf8_lossy(&out.stderr));
+    };
+    let mut link = oracle().link();
+    for main in mains {
+        let mut c = oracle().compile();
+        c.args([&format!("-std={std}"), "-w", "-I.", "-Idep", "-c", main, "-o"]);
+        c.arg(format!("{main}.o"));
+        run(c);
+        link.arg(format!("{main}.o"));
+    }
+    link.args(["-o", "program"]);
+    run(link);
+    proc::program(root.join("program")).status().unwrap().code().unwrap()
+}
+
+/// `legacy` renamed in every file: the exit codes before and after, and what
+/// verify says of the image.
+fn renamed_everywhere(files: &[(&str, &str)], std: &str) -> ((i32, i32), Outcome) {
+    let scratch = case_scratch("embed-renamed");
+    let post: Vec<_> = files.iter().map(|(n, t)| (*n, t.replace("legacy", "acme"))).collect();
+    let pre: Vec<_> = files.iter().map(|(n, t)| (*n, t.as_bytes())).collect();
+    let post: Vec<_> = post.iter().map(|(n, t)| (*n, t.as_bytes())).collect();
+    let pre = Tree::new(scratch.path(), "pre", &pre).unwrap();
+    let post = Tree::new(scratch.path(), "post", &post).unwrap();
+    let values = [&pre, &post].map(|tree| exit_code(tree.root(), &["a.cpp", "c.cpp"], std));
+    let image = Image {
+        pre: pre.root(),
+        post: post.root(),
+        observers: &[("a.cpp", &[]), ("c.cpp", &[])],
+        declared: "relocate legacy => :: acme\n",
+        kept_keys: &[],
+        stays: &[],
+        std,
+    };
+    ((values[0], values[1]), verify_image(&scratch.path().join("proof"), &image))
+}
+
+// The wrong twin of `q2g`: the header does change, `c.cpp` follows it, and the
+// file that only embeds it computes another value (byte 23 of `b.h` is the `l`
+// of `legacy`).
+#[test]
+fn a_changed_header_is_not_verified_for_the_file_that_embeds_it() {
+    let one = "#embed \"b.h\" limit(1) clang::offset(23)";
+    let selects = format!("{DATA}{PICK}int main() {{ return pick(tag<data[23]>{{}}); }}\n");
+    let argument = format!("{PICK}int main() {{ return pick(tag<\n{one}\n>{{}}); }}\n");
+    let computes = format!("{DATA}int main() {{ return data[23] == 'l' ? 7 : 44; }}\n");
+    let template = format!(
+        "template <class T> int h() {{\nstatic {DATA}return data[23] == 'l' ? 7 : 44; }}\n\
+         int main() {{ return h<int>(); }}\n"
     );
-    assert_observation(q2g.name, &row);
+    let moves = format!(
+        "{DATA}namespace legacy {{ inline int f() {{ return data[23] == 'l' ? 7 : 44; }} }}\n\
+         int main() {{ return legacy::f(); }}\n"
+    );
+    let dep_h = "#pragma once\nconstexpr unsigned char data[] = {\n#embed \"../b.h\"\n};\n";
+    let read_only = "#include \"dep/dep.h\"\nint main() { return data[23] == 'l' ? 7 : 44; }\n";
+    let base = [("b.h", EMBEDDED_HEADER), ("c.cpp", INCLUDER), ("dep/dep.h", dep_h)];
+    for std in ["c++17", "c++23"] {
+        for main in [&selects, &argument, &computes, &template, &moves, read_only] {
+            let files: Vec<_> = base.into_iter().chain([("a.cpp", main)]).collect();
+            let (values, outcome) = renamed_everywhere(&files, std);
+            assert_eq!(values, (7, 44), "{std}: {main}");
+            let Outcome::Rejected(rejection) = outcome else {
+                panic!("{std}: {outcome:?}\n{main}");
+            };
+            let lines = rejection.lines.join("\n");
+            // `a.cpp` alone; `c.cpp` follows the rename.
+            assert!(lines.contains("observers verified=1 mismatch=1\n"), "{std}: {lines}\n{main}");
+            assert!(lines.contains("verdict not_verified"), "{std}: {lines}\n{main}");
+        }
+        // The right program: the bytes embedded do not reach the change.
+        let main = "constexpr unsigned char data[] = {\n#embed \"b.h\" limit(12)\n};\n\
+                    int main() { return sizeof(data) == 12 && data[0] == '#' ? 7 : 44; }\n";
+        let files: Vec<_> = base.into_iter().chain([("a.cpp", main)]).collect();
+        assert_eq!(renamed_everywhere(&files, std), ((7, 7), Outcome::Verified), "{std}");
+    }
 }
 
 #[test]

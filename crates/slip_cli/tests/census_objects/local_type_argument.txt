@@ -1,0 +1,8 @@
+$ nm --defined-only local_type_argument.o
+0000000000000000 t _GLOBAL__sub_I__Z1uv
+0000000000000000 T _Z1uv
+0000000000000000 b _ZN3RegIN12_GLOBAL__N_11YEE1rE
+$ nm --defined-only local_type_argument.o | c++filt
+0000000000000000 t _GLOBAL__sub_I__Z1uv
+0000000000000000 T u()
+0000000000000000 b Reg<(anonymous namespace)::Y>::r

@@ -1063,6 +1063,37 @@ fn one_sided_derived(v: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// The `agreement.skipped_includes` member (WP-242): the skipped inclusions of
+/// read-only files that name an owned file or a macro. A listing adds no line;
+/// a reader refused because of one does.
+fn skipped_includes(v: &Value, out: &mut Vec<String>) -> Result<(), String> {
+    let at = "agreement.skipped_includes";
+    members_known(v, at, &["named", "refused_observers", "unread_files"])?;
+    for e in array_of(v, "named")? {
+        members_known(
+            e,
+            &format!("{at}.named[]"),
+            &[
+                "file",
+                "line",
+                "column",
+                "directive",
+                "written",
+                "target",
+                "found",
+                "answer",
+                "observers",
+                "first",
+            ],
+        )?;
+    }
+    let refused = uv_of(v, "refused_observers")?;
+    if refused > 0 {
+        out.push(format!("skipped includes refused={refused}"));
+    }
+    Ok(())
+}
+
 /// The `agreement` member's lines (`spec/verify.md` §9.4).
 fn agreement(v: &Value, rel: &dyn Fn(&str) -> String, out: &mut Vec<String>) -> Result<(), String> {
     let known = [
@@ -1074,8 +1105,12 @@ fn agreement(v: &Value, rel: &dyn Fn(&str) -> String, out: &mut Vec<String>) -> 
         "ownership_pending",
         "cmdline_skipped",
         "read_only_cuts",
+        "skipped_includes",
     ];
     members_known(v, "agreement", &known)?;
+    if let Some(skipped) = v.get("skipped_includes") {
+        skipped_includes(skipped, out)?;
+    }
     for s in array_of(v, "stale")? {
         let known = ["rule", "observer", "main", "direct", "kept_via", "entities", "entities_more"];
         members_known(s, "agreement.stale[]", &known)?;

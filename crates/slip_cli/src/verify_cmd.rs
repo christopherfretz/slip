@@ -29,6 +29,7 @@ use slip_verify::run::{Header, MapShard, Report};
 use crate::args::{self, VerifyArgs};
 use crate::commands::{self, Failure, Result};
 use crate::image::Image;
+use crate::migrate_run::command_files::CommandFiles;
 use crate::ownership_fold::OwnershipFolder;
 use crate::status;
 
@@ -154,8 +155,16 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         Some(path) => harness_observers(&plan, path)?,
         None => commands::select_for_phase(&plan, &a.run, err),
     };
-    let migration = a.harness_selection.is_some()
-        && image.overlay_of().is_some_and(|(_, o)| !o.spelling_roles.is_empty());
+    // The image of a migration, some of whose places are asked of named
+    // readers only (`spec/verify.md` §10.2).
+    let named_readers = image.overlay_of().is_some_and(|(_, o)| !o.spelling_roles.is_empty());
+    let migration = named_readers && a.harness_selection.is_some();
+    let command_files = CommandFiles::default();
+    let of_migration = named_readers.then_some(Migration {
+        command_files: &command_files,
+        accept: false,
+        verdicts: migration,
+    });
     let (summary, report) = verify_pass(
         a,
         &store,
@@ -164,7 +173,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         &image,
         &selected,
         0,
-        migration,
+        of_migration,
         None,
         None,
         err,
@@ -240,6 +249,18 @@ fn observation_args(
     Ok(())
 }
 
+/// How a verify pass over the image of a migration treats a reader that no
+/// edit reaches (`spec/verify.md` §5.5).
+#[derive(Clone, Copy)]
+pub(crate) struct Migration<'a> {
+    /// The response files of the readers.
+    pub command_files: &'a CommandFiles,
+    /// Such a reader is `unchanged`, whatever its comparison says (Rule U).
+    pub accept: bool,
+    /// The caller asks for the verdict of each reader (§10.5).
+    pub verdicts: bool,
+}
+
 /// Runs the verifier on an already-bound plan and image. The caller owns the
 /// store and has checked map provenance and that this round can store verify
 /// shards.
@@ -253,11 +274,12 @@ pub(crate) fn verify_pass(
     image: &Image,
     selected: &[Observer],
     pre_round: u64,
-    migration: bool,
+    migration: Option<Migration<'_>>,
     mut evidence: Option<&mut crate::verify_diagnostics::Evidence>,
     observe: Option<&slip_model::migrate::MigrateRule>,
     err: &mut dyn Write,
 ) -> Result<(pool::Summary, Report)> {
+    let verdicts = migration.is_some_and(|m| m.verdicts);
     let closed_world = plan.closed_world
         && !a.strict_patterns
         && selected.len() == plan.observers.len()
@@ -270,6 +292,7 @@ pub(crate) fn verify_pass(
     if closed_world {
         worker.args.push("--closed-world".into());
     }
+    push_declared_world(&mut worker.args, plan);
     if let Some(evidence) = &mut evidence {
         let inputs = evidence.inputs.is_some().then(Default::default);
         **evidence = crate::verify_diagnostics::Evidence {
@@ -279,7 +302,7 @@ pub(crate) fn verify_pass(
         worker.args.push("--verify-ladders".into());
     }
     observation_args(&mut worker.args, store, a.round, observe)?;
-    let diagnostics = diagnostic_dir(store, &mut worker.args, migration || evidence.is_some());
+    let diagnostics = diagnostic_dir(store, &mut worker.args, verdicts || evidence.is_some());
     let extra = JobExtra {
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
         ..JobExtra::default()
@@ -318,8 +341,14 @@ pub(crate) fn verify_pass(
     );
     if evidence.is_some() {
         report.enable_ladder_findings();
-    } else if migration {
+    } else if verdicts {
         report.enable_migration_verdicts();
+    }
+    let mut files = crate::transform::check::Identities::default();
+    let reach = migration.and_then(|m| Some((m, image.overlay_of()?.1)));
+    if let Some((migration, overlay)) = reach {
+        report.migration_edits(migration.accept);
+        report.identities(files.of_each(overlay.files.iter().map(|f| &f.path)).collect());
     }
     let positions: HashMap<Digest, u64> =
         plan.observers.iter().enumerate().map(|(i, o)| (o.id, i as u64)).collect();
@@ -336,17 +365,27 @@ pub(crate) fn verify_pass(
         }
         // The comparison needs a map for parsed or diagnosed post-images.
         // Residue grading also uses the pre-image when the post job failed.
-        let map = if report.has_residue_paths()
+        let (map, pre) = if report.has_residue_paths()
             || verify.as_ref().is_some_and(|s| {
                 matches!(s.outcome.status, Status::Ok | Status::Diagnosed | Status::Rejected)
             }) {
-            map_status(store, &plan_id, pre_round, &o.id, Some(&mut report))?
+            map_status_and_shard(store, &plan_id, pre_round, &o.id, Some(&mut report))?
         } else {
-            None
+            (None, None)
         };
         let position = positions[&o.id];
+        let pre = pre.as_deref().filter(|_| reach.is_some());
+        if let (Some((migration, _)), Some(pre)) = (reach, pre) {
+            let inputs = pre.inputs.iter().flatten().map(|i| &i.path);
+            report.more_identities(files.of_each(inputs));
+            if let Some(named) = migration.command_files.of(plan, &o.id) {
+                report.more_identities(files.of_each(named.iter().flatten()));
+                report.command_files(o.id, named.clone());
+            }
+        }
+        let main = &o.main.path;
         ownership_fold
-            .add_observer(&mut report, position, &o.id, &o.main.path, verify.as_ref(), map)
+            .add_observer_with_pre(&mut report, position, &o.id, main, verify.as_ref(), map, pre)
             .map_err(input)?;
         if let (None, Some(sidecars), Some(shard)) = (&evidence, &sidecars, &verify)
             && let Some(diagnostics) = sidecars.read(&last, &o.id, shard)
@@ -357,7 +396,7 @@ pub(crate) fn verify_pass(
         report.directory_at(position, &o.command.directory);
     }
     let peak = ownership_fold
-        .finish(&mut report, ownership_limit(a, migration), &|pos| {
+        .finish(&mut report, ownership_limit(a, verdicts), &|pos| {
             plan.observers.get(pos as usize).map_or_else(Vec::new, |o| o.main.path.clone())
         })
         .map_err(input)?;
@@ -366,6 +405,14 @@ pub(crate) fn verify_pass(
     }
 
     Ok((summary, report))
+}
+
+/// Tells the verify workers that the plan declares its closed world
+/// (`spec/verify.md` §2.1 limit (iii); WP-242).
+pub(crate) fn push_declared_world(args: &mut Vec<OsString>, plan: &slip_model::Plan) {
+    if crate::skipped_includes::declares_closed_world(plan) {
+        args.push("--closed-world-declared".into());
+    }
 }
 
 /// Set up common report policy before the first observer is added.
@@ -392,6 +439,7 @@ fn report_for_pass(
     let mut report = Report::new(header, declared);
     report.pre_round(pre_round);
     report.set_pattern_premise(plan.closed_world, closed_world, a.strict_patterns);
+    crate::skipped_includes::tell_left_out(&mut report, plan);
     if let Some((ov_id, ov)) = image.overlay_of() {
         report.overlay(ov_id, ov);
     }
@@ -610,20 +658,8 @@ pub(crate) fn read_map_shard(
 /// content id (`None`: absent; `MapShard::Unusable`: bytes that are not a
 /// valid shard of phase `map`, that round and this observer). The id is
 /// what a `verified` or `mismatch` verdict must name as its `pre`
-/// (`spec/verify.md` §9.3, WP-114).
-pub(crate) fn map_status(
-    store: &Store,
-    plan: &Digest,
-    round: u64,
-    observer: &Digest,
-    report: Option<&mut Report>,
-) -> Result<Option<MapShard>> {
-    Ok(map_status_and_shard(store, plan, round, observer, report)?.0)
-}
-
-/// [`map_status`] and, when it is a valid map shard of the observer, the
-/// shard itself, from one read: the shard whose content id the status
-/// carries (Rule U, `spec/verify.md` §5.5).
+/// (`spec/verify.md` §9.3, WP-114). A valid shard is given too, from the
+/// same read (Rule U, `spec/verify.md` §5.5).
 pub(crate) fn map_status_and_shard(
     store: &Store,
     plan: &Digest,
@@ -1173,11 +1209,11 @@ mod tests {
             bytes.outcome.status = Status::Ok;
             bytes.to_bytes()
         };
-        assert_eq!(map_status(&store, &plan, 0, &a, None).unwrap(), None, "absent");
+        assert_eq!(map_status_and_shard(&store, &plan, 0, &a, None).unwrap().0, None, "absent");
         let ok = map(a, Phase::Map, 0);
         at(&a, &ok);
         let want = MapShard::Read { status: Status::Ok, id: content_id(&ok).unwrap() };
-        assert_eq!(map_status(&store, &plan, 0, &a, None).unwrap(), Some(want));
+        assert_eq!(map_status_and_shard(&store, &plan, 0, &a, None).unwrap().0, Some(want));
         for (wrong, why) in [
             (map(b, Phase::Map, 0), "another observer's"),
             (map(a, Phase::Verify, 0), "another phase's"),
@@ -1186,7 +1222,7 @@ mod tests {
         ] {
             at(&a, &wrong);
             assert_eq!(
-                map_status(&store, &plan, 0, &a, None).unwrap(),
+                map_status_and_shard(&store, &plan, 0, &a, None).unwrap().0,
                 Some(MapShard::Unusable),
                 "{why}"
             );

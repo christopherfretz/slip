@@ -15,6 +15,7 @@
 pub(crate) mod case_scratch;
 
 pub mod args;
+pub(crate) mod census;
 pub mod commands;
 pub mod declare;
 pub(crate) mod enumerate;
@@ -24,6 +25,7 @@ pub mod migrate_run;
 pub mod migrate_survey;
 pub mod negatives;
 pub mod ownership_fold;
+pub mod skipped_includes;
 pub(crate) mod survey_key;
 pub mod transform;
 pub mod units;
@@ -93,6 +95,11 @@ pub fn run(args: &[OsString], out: &mut dyn Write, err: &mut dyn Write) -> ExitC
         let code = worker::main(w);
         survey_key::record_image_hash_count("worker");
         return code;
+    }
+    // `spec/exec.md` §3 "Strict", before any work.
+    if let Err(e) = jobserver::check_strict() {
+        let _ = writeln!(err, "slip: {e}");
+        return ExitCode::from(status::INPUT);
     }
     install_panic_hook();
     match panic::catch_unwind(AssertUnwindSafe(|| commands::dispatch(invocation, out, err))) {

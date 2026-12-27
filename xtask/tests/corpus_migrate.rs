@@ -5842,7 +5842,7 @@ fn target_run_with_tests_passes_its_filtered_database_to_migrate_and_parse() {
     let bin = fx.stage.join("cmake-bin");
     fs::create_dir_all(&bin).unwrap();
     let cmake = bin.join("cmake");
-    fs::write(
+    common::write_executable(
         &cmake,
         format!(
             "#!/bin/sh\nset -eu\nmkdir -p .cmake/api/v1/reply\ncp {}/* .cmake/api/v1/reply/\n",
@@ -5850,7 +5850,6 @@ fn target_run_with_tests_passes_its_filtered_database_to_migrate_and_parse() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&cmake, fs::Permissions::from_mode(0o755)).unwrap();
     let mut env = fx.env();
     let mut path = OsString::from(&bin);
     path.push(":");
@@ -8294,8 +8293,7 @@ fn wp480_real_slip_iteration_and_reuse_store() {
     let slip_v2 = rfx.root.join("slip-v2");
     let mut slip_bytes = fs::read(real_slip).unwrap();
     slip_bytes.push(0u8);
-    fs::write(&slip_v2, &slip_bytes).unwrap();
-    fs::set_permissions(&slip_v2, fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_executable(&slip_v2, &slip_bytes).unwrap();
 
     let real_env = Env {
         corpus_dir: Some(corpus_root.clone().into()),
@@ -9106,7 +9104,7 @@ fn wp499_target_run_closure_includes_assembly() {
     let bin = fx.stage.join("cmake-bin");
     fs::create_dir_all(&bin).unwrap();
     let cmake = bin.join("cmake");
-    fs::write(
+    common::write_executable(
         &cmake,
         format!(
             "#!/bin/sh\nset -eu\nmkdir -p .cmake/api/v1/reply\ncp {}/* .cmake/api/v1/reply/\n",
@@ -9114,7 +9112,6 @@ fn wp499_target_run_closure_includes_assembly() {
         ),
     )
     .unwrap();
-    fs::set_permissions(&cmake, fs::Permissions::from_mode(0o755)).unwrap();
     let mut env = fx.env();
     let mut path = OsString::from(&bin);
     path.push(":");
@@ -9278,6 +9275,48 @@ fn wp584_harness_forwards_the_judged_control_and_its_budget() {
         assert!(passed && over(result));
         let (result, passed) = run(target, &["--site-ladders"], 4);
         assert!(!passed && over(result));
+    }
+}
+
+/// Both corpus commands print how many units stay for how many rejected
+/// readers, and the history point has the searches that the numbers are from.
+/// What stays before the first judgment (WP-726) is not in the counts.
+#[test]
+fn wp636_harness_prints_what_stays_after_a_rejection() {
+    let trace = br#"{"judge_rounds":4,
+        "unwritten_openings":[{"units":[{"key":"d"}],"followers":[{"key":"e"}]}],
+        "judged_control":{"stop":"published","stays":[
+        {"units":[{"key":"a"}],"unpublished":{"readers":[{"observer":"m"},{"observer":"n"}]}},
+        {"units":[{"key":"b"},{"key":"c"}],"unpublished":{"readers":[{"observer":"m"}]}}]}}"#;
+    let trace = json::parse(trace).unwrap();
+    for target in [true, false] {
+        let fx = target_fixture();
+        let path = fx.stage.join("summary.json");
+        let mut summary = read_json(&path);
+        *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
+        *edit_field(&mut summary, "judge_rounds") = Value::Int(4);
+        let Value::Array(rounds) = edit_field(&mut summary, "rounds") else { unreachable!() };
+        *edit_field(rounds.last_mut().unwrap(), "site_ladders") = trace.clone();
+        write_json(&path, &summary);
+        let mut out = Vec::new();
+        let (history, prefix) = if target {
+            let slip = fx.slip.display().to_string();
+            let flags = ["mini-all", "--no-tests", "--slip", &slip, "-j", "1"];
+            let more = ["--history-dir", "curves", "--judged-control"];
+            let opts = targets::parse_run_args(&strs(&[&flags[..], &more].concat())).unwrap();
+            assert!(targets::run(&fx.repo, &opts, &fx.env(), &mut out).unwrap());
+            (fx.repo.join("curves/mini-all.jsonl"), "target=")
+        } else {
+            let args = [fixture_args(&fx, "1"), strs(&["--judged-control"])].concat();
+            assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).unwrap());
+            (history_path(&fx.repo, "mini"), "outcomes ")
+        };
+        let text = String::from_utf8(out).unwrap();
+        let line = text.lines().find(|l| l.starts_with(prefix)).unwrap();
+        assert!(line.contains(" stay_after_reject=3/2"), "{line}");
+        let judged = trace.get("judged_control").unwrap().clone();
+        let point = read_json(&history);
+        assert_eq!(point.get("judged_control"), Some(&Value::Array(vec![judged])));
     }
 }
 

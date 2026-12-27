@@ -125,6 +125,48 @@ pub struct CmdlineSkipped {
     pub macros: Vec<String>,
 }
 
+/// What a walk under rules says of the `#include`s that the preprocessor
+/// skipped in read-only files (`spec/verify.md` §2.1 limit (iii), WP-242).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SkippedIncludes {
+    /// Those that name an owned or rebuilt file, and those whose operand is a
+    /// macro, ascending, each once.
+    pub named: Vec<SkippedInclude>,
+    /// The subject paths of the read-only files other skipped includes name
+    /// and this observer did not read, strictly ascending. Not refused.
+    pub unread: Vec<Vec<u8>>,
+}
+
+impl SkippedIncludes {
+    /// Nothing to say.
+    pub fn is_empty(&self) -> bool {
+        self.named.is_empty() && self.unread.is_empty()
+    }
+}
+
+/// One entry of [`SkippedIncludes::named`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SkippedInclude {
+    /// Subject path of the file holding the directive.
+    pub file: Vec<u8>,
+    /// 1-based line of the `#`; 0 iff `column` is 0 (no place known).
+    pub line: u64,
+    /// 1-based column of the `#`; 0 iff `line` is 0.
+    pub column: u64,
+    /// The directive is an `#embed`.
+    pub embed: bool,
+    /// The operand as written, with its delimiters.
+    pub written: String,
+    /// The owned or rebuilt file it names; empty when the operand is a macro,
+    /// so that no file is known.
+    pub target: Vec<u8>,
+    /// The front end found `target` for the operand; otherwise it found no
+    /// file and `target`'s path ends with the name written.
+    pub found: bool,
+    /// It makes the observer indeterminate; `false` under a closed world.
+    pub refused: bool,
+}
+
 /// Section 64 (`read_only_cuts`, ignorable) of a verify shard (`spec/model.md`
 /// §8, `spec/verify.md` §9.3, §9.4): read-only files that cut an include chain
 /// to owned or rebuilt code (entered directly through them, or WP-180

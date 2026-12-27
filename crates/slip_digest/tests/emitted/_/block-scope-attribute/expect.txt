@@ -1,0 +1,6 @@
+marked-a undefined<int>()::<definition>
+marked-a undefined_used<int>()::<definition>
+marked-a defined<int>()::<definition>
+marked-a befriended<int>()::<definition>
+marked-a befriended_inside<int>()::<definition>
+marked-a runs()

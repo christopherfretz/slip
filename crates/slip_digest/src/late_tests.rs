@@ -205,17 +205,27 @@ mod tests {
         let extra = "#define EXTRA \"dep/extra.h\"";
         let main = format!("{y}\n{flag}\n{extra}\n#include \"dep/dep.h\"\nint use_it();\n");
         let files = [("dep/extra.h", ""), ("dep/dep.h", dep), ("main.cpp", main.as_str())];
+        // Each skipped `#include` is a row of its own, at its own place, when
+        // it may name an owned file (`spec/landed/verify/WP-242.md`).
+        let owned_named =
+            |written: &str| (written == "missing.h").then(|| b"/t/api/missing.h".to_vec());
+        let policy = crate::SkippedIncludePolicy { closed_world: false, owned_named: &owned_named };
         fixture_with(&files, &["SWITCH"], |input, ro| {
-            let output = crate::digest(input, &options(&table("nowhere"), ro));
+            let table = table("nowhere");
+            let mut options = options(&table, ro);
+            options.read_only = options.read_only.with_skipped_includes(&policy);
+            let output = crate::digest(input, &options);
             let pending = output.ownership_pending.unwrap();
             let dep_path = b"dep/dep.h".to_vec();
             assert_eq!(pending.opener, Some((dep_path.clone(), 4, 1)));
-            assert_eq!(pending.groups.len(), 5, "{pending:#?}");
+            assert_eq!(pending.groups.len(), 7, "{pending:#?}");
             assert_eq!(pending.causes.len(), 2);
             for (group, (line, root)) in pending.groups.iter().zip([
                 (4, Some(y)),
+                (5, None),
                 (8, Some(flag)),
-                (11, None),
+                (9, None),
+                (12, None),
                 (14, Some(extra)),
                 (15, Some(extra)),
             ]) {
@@ -235,7 +245,14 @@ mod tests {
                     SKIPPED
                 } else {
                     assert!(group.definitions.is_empty());
-                    "kiln/skipped-include-rows"
+                    let include = group.include.as_ref().unwrap();
+                    assert_eq!(
+                        (include.file.as_slice(), include.line, include.written.as_str()),
+                        (&dep_path[..], line as u64, "\"missing.h\"")
+                    );
+                    assert_eq!(include.target, b"/t/api/missing.h");
+                    assert!(!include.found && include.refused);
+                    "ownership/skipped-include-of-owned-file"
                 };
                 assert_eq!(group.causes.len(), 1);
                 assert_eq!(group.causes[0].to_string(), format!("unsupported {expected}"));

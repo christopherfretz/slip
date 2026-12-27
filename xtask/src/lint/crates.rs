@@ -28,7 +28,8 @@ pub const KILN_MODULE_USERS: &[&str] =
     &["crates/slip_digest/", "crates/slip_script/", "crates/slip_refactor/"];
 
 /// §3.1: the third-party crates allowed in `Cargo.lock`, any version.
-pub const ALLOWED_CRATES: &[&str] = &["signal-hook", "libc", "signal-hook-registry"];
+pub const ALLOWED_CRATES: &[&str] =
+    &["signal-hook", "libc", "signal-hook-registry", "rustix", "bitflags", "linux-raw-sys"];
 
 /// Kiln's lock file, whose third-party crates are allowed at the versions
 /// it lists (§3.1).

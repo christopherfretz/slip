@@ -1,6 +1,7 @@
 //! WP-630 (`docs/wp/WP-630.md`): a member access whose qualifier starts with, or ends
 //! in, an alias of a class or a class template. Every end is that of Kiln `93c1f65b6`.
-use super::wp630_kiln_pin::{ENGINE, rejected, run};
+use super::wp630_kiln_pin::{ENGINE, LADDERS, first_rejected, rejected, run};
+use super::wp630_known_base::{both_gcc, migrated_with};
 use super::*;
 
 const DECLARED: &str = "namespace legacy {\nstruct Base { int m() { return 4; } };\n\
@@ -122,7 +123,6 @@ fn wp630_a_qualified_alias_of_a_known_base_moves() {
 #[test]
 fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
     let undeclared = "use of undeclared identifier 'legacy'";
-    let hidden = OTHER.replace("namespace acme {", "namespace acme::sub {");
     let both = format!("{DECLARED}{OTHER}");
     let include = "#include \"dep/dep.h\"\n";
     for (tag, form, qualifier, name, space, dependency, message) in [
@@ -149,15 +149,6 @@ fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
             &both,
             "'acme::Oth::m' is not a member of class 'C<Base>'",
         ),
-        (
-            "hidden",
-            "known",
-            "",
-            "AL",
-            "legacy::sub",
-            &hidden,
-            "'acme::sub::Oth::m' is not a member of class 'ND<int>'",
-        ),
     ] {
         let (class, result) = carrier(form, qualifier, name);
         let declared = if dependency.contains("legacy") { "" } else { DECLARED };
@@ -172,5 +163,42 @@ fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
         let tag = format!("limit-{tag}");
         let (patch, _, summary) = run(&tag, "c++23", ENGINE, &source, dependency);
         assert_eq!(rejected(&tag, &summary, &patch), [("diagnostic", message)], "{tag}");
+    }
+}
+
+/// The name is written without a qualifier, and the namespace that its template moves to
+/// has another alias `AL`. The engine rejects that image and lets the template stay
+/// (WP-636). From there the name can be written with the class that moved, and the rest is
+/// published. The same end in each standard, and the ladders publish nothing.
+#[test]
+fn wp630_an_alias_that_the_destination_hides_moves_when_its_template_stays() {
+    let gcc = both_gcc();
+    let hidden = OTHER.replace("namespace acme {", "namespace acme::sub {");
+    let (class, result) = carrier("known", "", "AL");
+    let source = format!(
+        "#include \"dep/dep.h\"\n{DECLARED}namespace legacy::sub {{\n{class}\n}}\n\
+         int main() {{ return legacy::sub::{result}; }}\n"
+    );
+    for standard in ["c++17", "c++20", "c++23"] {
+        for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
+            let tag = format!("hidden-alias-{mode}-{standard}");
+            let (patch, report, summary, values) =
+                migrated_with(&gcc, &tag, standard, options, &source, &hidden);
+            let (stop, row) = (get_str(&summary, "stop_reason"), vec![4; gcc.len() + 1]);
+            if mode == "ladders" {
+                assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
+                assert!(values.iter().all(|value| *value == row), "{tag}: {values:?}");
+                continue;
+            }
+            let message = "'acme::sub::Oth::m' is not a member of class 'ND<int>'";
+            assert_eq!(first_rejected(&tag, &summary), [("diagnostic", message)], "{tag}");
+            let kept = wp636_stays::stays(&summary);
+            let [(units, "diagnostic", _)] = &kept[..] else { panic!("{tag}: {kept:?}") };
+            assert_eq!(units, &["legacy::sub::ND"], "{tag}");
+            assert_eq!(stop, Some("refusal_free"), "{tag}");
+            wp343_verified(&tag, &report, &patch);
+            assert!(patch.contains("this->::acme::AL::m()"), "{tag}: {patch}");
+            assert_eq!(values, [row.clone(), row], "{tag}");
+        }
     }
 }

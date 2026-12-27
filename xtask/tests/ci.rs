@@ -1057,6 +1057,61 @@ fn wp206_mfa_step_env_controls_concurrency() {
     assert!(text.contains("(N=2, ci_jobs=4, mem_cap=2,"), "{text}");
 }
 
+/// `spec/exec.md` §3: `SLIP_JOBSERVER_STRICT` is part of the gate's
+/// environment, and a `MAKEFLAGS` that is not UTF-8 is passed on unchanged and
+/// still announces its jobserver to the gate.
+#[test]
+fn wp637_gate_environment_keeps_the_jobserver_settings() {
+    use std::os::unix::ffi::OsStringExt as _;
+    let makeflags = OsString::from_vec(b" -j4 --jobserver-auth=fifo:/none/\xff".to_vec());
+    let vars = [
+        (OsString::from("MAKEFLAGS"), makeflags),
+        (OsString::from("SLIP_JOBSERVER_STRICT"), OsString::from("1")),
+    ];
+    let env = ci::StepEnv::from_vars(vars.clone(), None, 4);
+    for var in vars {
+        assert!(env.gate_env.contains(&var), "{var:?}");
+    }
+    assert_eq!(env.dropped_slip_kiln_vars, [""; 0]);
+    let (pool, _) = test_runner::resolve_pool(env.makeflags.as_deref(), 4);
+    assert_eq!(pool.describe().as_deref(), Some("unusable, one job at a time"));
+}
+
+/// `spec/exec.md` §3: what the test binaries see of the caller's
+/// `SLIP_JOBSERVER_STRICT`, and what the gate says of a jobserver it cannot
+/// use because its path is not UTF-8.
+#[test]
+fn wp637_gate_run_keeps_the_jobserver_settings() {
+    use std::os::unix::ffi::OsStringExt as _;
+    let env = FakeEnv::new("wp637-jobserver", &[("alpha", "echo ok")]);
+    let _ = replace_fixture_script(
+        &env.f,
+        "bins/alpha",
+        &format!(
+            ": > '{}/alpha'\n[ \"${{SLIP_JOBSERVER_STRICT-unset}}\" = \"$(cat '{}')\" ] || exit 49\n",
+            env.markers.display(),
+            env.f.path("want").display()
+        ),
+    );
+    let gate = |strict: Option<&str>, makeflags: Option<OsString>| {
+        env.f.write("want", strict.unwrap_or("unset"));
+        let mut gate = env.xtask_cmd(&["--step", "test"], "");
+        gate.envs(strict.map(|v| ("SLIP_JOBSERVER_STRICT", v)));
+        gate.envs(makeflags.map(|v| ("MAKEFLAGS", v)));
+        let out = gate.output().unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert_eq!(out.status.code(), Some(0), "{strict:?}: {stdout}");
+        std::fs::remove_file(env.markers.join("alpha")).expect("alpha did not run");
+        (stdout, String::from_utf8_lossy(&out.stderr).into_owned())
+    };
+    gate(Some("1"), None);
+    let makeflags = OsString::from_vec(b" -j4 --jobserver-auth=fifo:/none/\xff".to_vec());
+    let (stdout, stderr) = gate(None, Some(makeflags));
+    assert!(stdout.contains("unusable, one job at a time"), "{stdout}");
+    let said = "slip: warning: cannot use the jobserver `--jobserver-auth=fifo:/none/\u{fffd}` ";
+    assert_eq!(stderr.matches(said).count(), 1, "{stderr}");
+}
+
 #[allow(dead_code)]
 fn _assert_types_imported(_: &Path, _: OsString) {}
 

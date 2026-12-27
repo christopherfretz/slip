@@ -1,0 +1,942 @@
+A lambda in a type, with a class in it whose comparison is defaulted. The lambda
+names the moved namespace in a using-directive, and a header that is not owned
+opens the destination: in each `_other_` program with an `operator==` for the
+class's member, which the comparison selects after the move though no text says
+so. In its `_same_` twin the function has another name. The twin means the same
+and is a right program that stays: the row says that the directive names another
+namespace, since the dependency's part of the destination has a key of its own
+(WP-613 is to cure it). In a `control_` program the header has its part
+elsewhere, and it moves. The same comparison in a lambda in a closure is
+`nested_`. `field_`, `alias_` and the like say where the type stands.
+//== alias_other_20 c++20 7 - changed X::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace alias_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../alias_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace alias_other_20 { inline int other() { return 0; } } }
+using X = decltype([] { using namespace llvm::sys::alias_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
+int g() { return X{}(); }
+int main() { return g(); }
+//== alias_other_23 c++23 7 - changed X::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace alias_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../alias_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace alias_other_23 { inline int other() { return 0; } } }
+using X = decltype([] { using namespace llvm::sys::alias_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
+int g() { return X{}(); }
+int main() { return g(); }
+//== alias_same_20 c++20 7 - changed X::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace alias_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../alias_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace alias_same_20 { inline int other() { return 0; } } }
+using X = decltype([] { using namespace llvm::sys::alias_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
+int g() { return X{}(); }
+int main() { return g(); }
+//== alias_same_23 c++23 7 - changed X::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace alias_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../alias_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace alias_same_23 { inline int other() { return 0; } } }
+using X = decltype([] { using namespace llvm::sys::alias_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
+int g() { return X{}(); }
+int main() { return g(); }
+//== alias_in_class_other_20 c++20 7 - changed S::X::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace alias_in_class_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../alias_in_class_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace alias_in_class_other_20 { inline int other() { return 0; } } }
+struct S { using X = decltype([] { using namespace llvm::sys::alias_in_class_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }); };
+int g() { return S::X{}(); }
+int main() { return g(); }
+//== alias_in_class_other_23 c++23 7 - changed S::X::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace alias_in_class_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../alias_in_class_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace alias_in_class_other_23 { inline int other() { return 0; } } }
+struct S { using X = decltype([] { using namespace llvm::sys::alias_in_class_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }); };
+int g() { return S::X{}(); }
+int main() { return g(); }
+//== alias_in_class_same_20 c++20 7 - changed S::X::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace alias_in_class_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../alias_in_class_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace alias_in_class_same_20 { inline int other() { return 0; } } }
+struct S { using X = decltype([] { using namespace llvm::sys::alias_in_class_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }); };
+int g() { return S::X{}(); }
+int main() { return g(); }
+//== alias_in_class_same_23 c++23 7 - changed S::X::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace alias_in_class_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../alias_in_class_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace alias_in_class_same_23 { inline int other() { return 0; } } }
+struct S { using X = decltype([] { using namespace llvm::sys::alias_in_class_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }); };
+int g() { return S::X{}(); }
+int main() { return g(); }
+//== alias_local_other_20 c++20 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace alias_local_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../alias_local_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace alias_local_other_20 { inline int other() { return 0; } } }
+int g() { using X = decltype([] { using namespace llvm::sys::alias_local_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }); return X{}(); }
+int main() { return g(); }
+//== alias_local_other_23 c++23 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace alias_local_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../alias_local_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace alias_local_other_23 { inline int other() { return 0; } } }
+int g() { using X = decltype([] { using namespace llvm::sys::alias_local_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }); return X{}(); }
+int main() { return g(); }
+//== alias_local_same_20 c++20 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace alias_local_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../alias_local_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace alias_local_same_20 { inline int other() { return 0; } } }
+int g() { using X = decltype([] { using namespace llvm::sys::alias_local_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }); return X{}(); }
+int main() { return g(); }
+//== alias_local_same_23 c++23 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace alias_local_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../alias_local_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace alias_local_same_23 { inline int other() { return 0; } } }
+int g() { using X = decltype([] { using namespace llvm::sys::alias_local_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }); return X{}(); }
+int main() { return g(); }
+//== field_other_20 c++20 7 - changed S::m::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace field_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../field_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace field_other_20 { inline int other() { return 0; } } }
+struct S { decltype([] { using namespace llvm::sys::field_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) m; };
+int g() { return S{}.m(); }
+int main() { return g(); }
+//== field_other_23 c++23 7 - changed S::m::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace field_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../field_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace field_other_23 { inline int other() { return 0; } } }
+struct S { decltype([] { using namespace llvm::sys::field_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) m; };
+int g() { return S{}.m(); }
+int main() { return g(); }
+//== field_same_20 c++20 7 - changed S::m::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace field_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../field_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace field_same_20 { inline int other() { return 0; } } }
+struct S { decltype([] { using namespace llvm::sys::field_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) m; };
+int g() { return S{}.m(); }
+int main() { return g(); }
+//== field_same_23 c++23 7 - changed S::m::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace field_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../field_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace field_same_23 { inline int other() { return 0; } } }
+struct S { decltype([] { using namespace llvm::sys::field_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) m; };
+int g() { return S{}.m(); }
+int main() { return g(); }
+//== static_field_other_20 c++20 7 - changed S::m::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace static_field_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../static_field_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace static_field_other_20 { inline int other() { return 0; } } }
+struct S { static inline decltype([] { using namespace llvm::sys::static_field_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) m; };
+int g() { return S::m(); }
+int main() { return g(); }
+//== static_field_other_23 c++23 7 - changed S::m::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace static_field_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../static_field_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace static_field_other_23 { inline int other() { return 0; } } }
+struct S { static inline decltype([] { using namespace llvm::sys::static_field_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) m; };
+int g() { return S::m(); }
+int main() { return g(); }
+//== static_field_same_20 c++20 7 - changed S::m::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace static_field_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../static_field_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace static_field_same_20 { inline int other() { return 0; } } }
+struct S { static inline decltype([] { using namespace llvm::sys::static_field_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) m; };
+int g() { return S::m(); }
+int main() { return g(); }
+//== static_field_same_23 c++23 7 - changed S::m::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace static_field_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../static_field_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace static_field_same_23 { inline int other() { return 0; } } }
+struct S { static inline decltype([] { using namespace llvm::sys::static_field_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) m; };
+int g() { return S::m(); }
+int main() { return g(); }
+//== variable_other_20 c++20 7 - changed v::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace variable_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../variable_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace variable_other_20 { inline int other() { return 0; } } }
+inline decltype([] { using namespace llvm::sys::variable_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) v;
+int g() { return v(); }
+int main() { return g(); }
+//== variable_other_23 c++23 7 - changed v::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace variable_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../variable_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace variable_other_23 { inline int other() { return 0; } } }
+inline decltype([] { using namespace llvm::sys::variable_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) v;
+int g() { return v(); }
+int main() { return g(); }
+//== variable_same_20 c++20 7 - changed v::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace variable_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../variable_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace variable_same_20 { inline int other() { return 0; } } }
+inline decltype([] { using namespace llvm::sys::variable_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) v;
+int g() { return v(); }
+int main() { return g(); }
+//== variable_same_23 c++23 7 - changed v::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace variable_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../variable_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace variable_same_23 { inline int other() { return 0; } } }
+inline decltype([] { using namespace llvm::sys::variable_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) v;
+int g() { return v(); }
+int main() { return g(); }
+//== variable_local_other_20 c++20 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace variable_local_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../variable_local_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace variable_local_other_20 { inline int other() { return 0; } } }
+int g() { decltype([] { using namespace llvm::sys::variable_local_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) v; return v(); }
+int main() { return g(); }
+//== variable_local_other_23 c++23 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace variable_local_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../variable_local_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace variable_local_other_23 { inline int other() { return 0; } } }
+int g() { decltype([] { using namespace llvm::sys::variable_local_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) v; return v(); }
+int main() { return g(); }
+//== variable_local_same_20 c++20 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace variable_local_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../variable_local_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace variable_local_same_20 { inline int other() { return 0; } } }
+int g() { decltype([] { using namespace llvm::sys::variable_local_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) v; return v(); }
+int main() { return g(); }
+//== variable_local_same_23 c++23 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace variable_local_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../variable_local_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace variable_local_same_23 { inline int other() { return 0; } } }
+int g() { decltype([] { using namespace llvm::sys::variable_local_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) v; return v(); }
+int main() { return g(); }
+//== type_argument_other_20 c++20 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace type_argument_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../type_argument_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace type_argument_other_20 { inline int other() { return 0; } } }
+template<class F> struct Z { static int r() { return F{}(); } };
+int g() { return Z<decltype([] { using namespace llvm::sys::type_argument_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; })>::r(); }
+int main() { return g(); }
+//== type_argument_other_23 c++23 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace type_argument_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../type_argument_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace type_argument_other_23 { inline int other() { return 0; } } }
+template<class F> struct Z { static int r() { return F{}(); } };
+int g() { return Z<decltype([] { using namespace llvm::sys::type_argument_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; })>::r(); }
+int main() { return g(); }
+//== type_argument_same_20 c++20 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace type_argument_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../type_argument_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace type_argument_same_20 { inline int other() { return 0; } } }
+template<class F> struct Z { static int r() { return F{}(); } };
+int g() { return Z<decltype([] { using namespace llvm::sys::type_argument_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; })>::r(); }
+int main() { return g(); }
+//== type_argument_same_23 c++23 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace type_argument_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../type_argument_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace type_argument_same_23 { inline int other() { return 0; } } }
+template<class F> struct Z { static int r() { return F{}(); } };
+int g() { return Z<decltype([] { using namespace llvm::sys::type_argument_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; })>::r(); }
+int main() { return g(); }
+//== type_argument_alias_other_20 c++20 7 - changed Q::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace type_argument_alias_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../type_argument_alias_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace type_argument_alias_other_20 { inline int other() { return 0; } } }
+template<class F> struct Z { static int r() { return F{}(); } };
+using Q = Z<decltype([] { using namespace llvm::sys::type_argument_alias_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; })>;
+int g() { return Q::r(); }
+int main() { return g(); }
+//== type_argument_alias_other_23 c++23 7 - changed Q::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace type_argument_alias_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../type_argument_alias_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace type_argument_alias_other_23 { inline int other() { return 0; } } }
+template<class F> struct Z { static int r() { return F{}(); } };
+using Q = Z<decltype([] { using namespace llvm::sys::type_argument_alias_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; })>;
+int g() { return Q::r(); }
+int main() { return g(); }
+//== type_argument_alias_same_20 c++20 7 - changed Q::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace type_argument_alias_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../type_argument_alias_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace type_argument_alias_same_20 { inline int other() { return 0; } } }
+template<class F> struct Z { static int r() { return F{}(); } };
+using Q = Z<decltype([] { using namespace llvm::sys::type_argument_alias_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; })>;
+int g() { return Q::r(); }
+int main() { return g(); }
+//== type_argument_alias_same_23 c++23 7 - changed Q::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace type_argument_alias_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../type_argument_alias_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace type_argument_alias_same_23 { inline int other() { return 0; } } }
+template<class F> struct Z { static int r() { return F{}(); } };
+using Q = Z<decltype([] { using namespace llvm::sys::type_argument_alias_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; })>;
+int g() { return Q::r(); }
+int main() { return g(); }
+//== value_argument_other_20 c++20 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace value_argument_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../value_argument_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace value_argument_other_20 { inline int other() { return 0; } } }
+template<auto F> int call() { return F(); }
+int g() { return call<[] { using namespace llvm::sys::value_argument_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }>(); }
+int main() { return g(); }
+//== value_argument_other_23 c++23 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace value_argument_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../value_argument_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace value_argument_other_23 { inline int other() { return 0; } } }
+template<auto F> int call() { return F(); }
+int g() { return call<[] { using namespace llvm::sys::value_argument_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }>(); }
+int main() { return g(); }
+//== value_argument_same_20 c++20 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace value_argument_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../value_argument_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace value_argument_same_20 { inline int other() { return 0; } } }
+template<auto F> int call() { return F(); }
+int g() { return call<[] { using namespace llvm::sys::value_argument_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }>(); }
+int main() { return g(); }
+//== value_argument_same_23 c++23 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace value_argument_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../value_argument_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace value_argument_same_23 { inline int other() { return 0; } } }
+template<auto F> int call() { return F(); }
+int g() { return call<[] { using namespace llvm::sys::value_argument_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }>(); }
+int main() { return g(); }
+//== base_other_20 c++20 7 - changed S::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace base_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../base_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace base_other_20 { inline int other() { return 0; } } }
+struct S : decltype([] { using namespace llvm::sys::base_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) { };
+int g() { return S{}(); }
+int main() { return g(); }
+//== base_other_23 c++23 7 - changed S::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace base_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../base_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace base_other_23 { inline int other() { return 0; } } }
+struct S : decltype([] { using namespace llvm::sys::base_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) { };
+int g() { return S{}(); }
+int main() { return g(); }
+//== base_same_20 c++20 7 - changed S::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace base_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../base_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace base_same_20 { inline int other() { return 0; } } }
+struct S : decltype([] { using namespace llvm::sys::base_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) { };
+int g() { return S{}(); }
+int main() { return g(); }
+//== base_same_23 c++23 7 - changed S::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace base_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../base_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace base_same_23 { inline int other() { return 0; } } }
+struct S : decltype([] { using namespace llvm::sys::base_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) { };
+int g() { return S{}(); }
+int main() { return g(); }
+//== enumerator_other_20 c++20 7 - changed n::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace enumerator_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../enumerator_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace enumerator_other_20 { inline int other() { return 0; } } }
+enum N { n = [] { using namespace llvm::sys::enumerator_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() };
+int g() { return n; }
+int main() { return g(); }
+//== enumerator_other_23 c++23 7 - changed n::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace enumerator_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../enumerator_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace enumerator_other_23 { inline int other() { return 0; } } }
+enum N { n = [] { using namespace llvm::sys::enumerator_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() };
+int g() { return n; }
+int main() { return g(); }
+//== enumerator_same_20 c++20 7 - changed n::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace enumerator_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../enumerator_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace enumerator_same_20 { inline int other() { return 0; } } }
+enum N { n = [] { using namespace llvm::sys::enumerator_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() };
+int g() { return n; }
+int main() { return g(); }
+//== enumerator_same_23 c++23 7 - changed n::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace enumerator_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../enumerator_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace enumerator_same_23 { inline int other() { return 0; } } }
+enum N { n = [] { using namespace llvm::sys::enumerator_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() };
+int g() { return n; }
+int main() { return g(); }
+//== enumerator_local_other_20 c++20 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace enumerator_local_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../enumerator_local_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace enumerator_local_other_20 { inline int other() { return 0; } } }
+int g() { enum N { n = [] { using namespace llvm::sys::enumerator_local_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; return n; }
+int main() { return g(); }
+//== enumerator_local_other_23 c++23 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace enumerator_local_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../enumerator_local_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace enumerator_local_other_23 { inline int other() { return 0; } } }
+int g() { enum N { n = [] { using namespace llvm::sys::enumerator_local_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; return n; }
+int main() { return g(); }
+//== enumerator_local_same_20 c++20 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace enumerator_local_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../enumerator_local_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace enumerator_local_same_20 { inline int other() { return 0; } } }
+int g() { enum N { n = [] { using namespace llvm::sys::enumerator_local_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; return n; }
+int main() { return g(); }
+//== enumerator_local_same_23 c++23 7 - changed g()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace enumerator_local_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../enumerator_local_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace enumerator_local_same_23 { inline int other() { return 0; } } }
+int g() { enum N { n = [] { using namespace llvm::sys::enumerator_local_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() }; return n; }
+int main() { return g(); }
+//== parameter_other_20 c++20 7 - changed r((lambda))::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace parameter_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../parameter_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace parameter_other_20 { inline int other() { return 0; } } }
+inline int r(decltype([] { using namespace llvm::sys::parameter_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) f) { return f(); }
+int g() { return r({}); }
+int main() { return g(); }
+//== parameter_other_23 c++23 7 - changed r((lambda))::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace parameter_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../parameter_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace parameter_other_23 { inline int other() { return 0; } } }
+inline int r(decltype([] { using namespace llvm::sys::parameter_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) f) { return f(); }
+int g() { return r({}); }
+int main() { return g(); }
+//== parameter_same_20 c++20 7 - changed r((lambda))::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace parameter_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../parameter_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace parameter_same_20 { inline int other() { return 0; } } }
+inline int r(decltype([] { using namespace llvm::sys::parameter_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) f) { return f(); }
+int g() { return r({}); }
+int main() { return g(); }
+//== parameter_same_23 c++23 7 - changed r((lambda))::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace parameter_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../parameter_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace parameter_same_23 { inline int other() { return 0; } } }
+inline int r(decltype([] { using namespace llvm::sys::parameter_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) f) { return f(); }
+int g() { return r({}); }
+int main() { return g(); }
+//== return_type_other_20 c++20 7 - changed r()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace return_type_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../return_type_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace return_type_other_20 { inline int other() { return 0; } } }
+inline auto r() -> decltype([] { using namespace llvm::sys::return_type_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) { return {}; }
+int g() { return r()(); }
+int main() { return g(); }
+//== return_type_other_23 c++23 7 - changed r()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace return_type_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../return_type_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace return_type_other_23 { inline int other() { return 0; } } }
+inline auto r() -> decltype([] { using namespace llvm::sys::return_type_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) { return {}; }
+int g() { return r()(); }
+int main() { return g(); }
+//== return_type_same_20 c++20 7 - changed r()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace return_type_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../return_type_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace return_type_same_20 { inline int other() { return 0; } } }
+inline auto r() -> decltype([] { using namespace llvm::sys::return_type_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) { return {}; }
+int g() { return r()(); }
+int main() { return g(); }
+//== return_type_same_23 c++23 7 - changed r()::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace return_type_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../return_type_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace return_type_same_23 { inline int other() { return 0; } } }
+inline auto r() -> decltype([] { using namespace llvm::sys::return_type_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }) { return {}; }
+int g() { return r()(); }
+int main() { return g(); }
+//== lambda_in_requires_other_20 c++20 7 - changed template <class> requires (...() == 7) int h(type-parameter-0-0)::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace lambda_in_requires_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../lambda_in_requires_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace lambda_in_requires_other_20 { inline int other() { return 0; } } }
+template<class T> requires ([] { using namespace llvm::sys::lambda_in_requires_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() == 7) int h(T) { return 7; }
+template<class T> int h(T, ...) { return 50; }
+int g() { return h(0); }
+int main() { return g(); }
+//== lambda_in_requires_other_23 c++23 7 - changed template <class> requires (...() == 7) int h(type-parameter-0-0)::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace lambda_in_requires_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../lambda_in_requires_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace lambda_in_requires_other_23 { inline int other() { return 0; } } }
+template<class T> requires ([] { using namespace llvm::sys::lambda_in_requires_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() == 7) int h(T) { return 7; }
+template<class T> int h(T, ...) { return 50; }
+int g() { return h(0); }
+int main() { return g(); }
+//== lambda_in_requires_same_20 c++20 7 - changed template <class> requires (...() == 7) int h(type-parameter-0-0)::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace lambda_in_requires_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../lambda_in_requires_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace lambda_in_requires_same_20 { inline int other() { return 0; } } }
+template<class T> requires ([] { using namespace llvm::sys::lambda_in_requires_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() == 7) int h(T) { return 7; }
+template<class T> int h(T, ...) { return 50; }
+int g() { return h(0); }
+int main() { return g(); }
+//== lambda_in_requires_same_23 c++23 7 - changed template <class> requires (...() == 7) int h(type-parameter-0-0)::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace lambda_in_requires_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../lambda_in_requires_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace lambda_in_requires_same_23 { inline int other() { return 0; } } }
+template<class T> requires ([] { using namespace llvm::sys::lambda_in_requires_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() == 7) int h(T) { return 7; }
+template<class T> int h(T, ...) { return 50; }
+int g() { return h(0); }
+int main() { return g(); }
+//== nested_alias_other_20 c++20 7 - changed X::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_alias_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_alias_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_alias_other_20 { inline int other() { return 0; } } }
+using X = decltype([] { return [] { using namespace llvm::sys::nested_alias_other_20; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); });
+int g() { return X{}(); }
+int main() { return g(); }
+//== nested_alias_other_23 c++23 7 - changed X::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_alias_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_alias_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_alias_other_23 { inline int other() { return 0; } } }
+using X = decltype([] { return [] { using namespace llvm::sys::nested_alias_other_23; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); });
+int g() { return X{}(); }
+int main() { return g(); }
+//== nested_alias_same_20 c++20 7 - changed X::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_alias_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_alias_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_alias_same_20 { inline int other() { return 0; } } }
+using X = decltype([] { return [] { using namespace llvm::sys::nested_alias_same_20; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); });
+int g() { return X{}(); }
+int main() { return g(); }
+//== nested_alias_same_23 c++23 7 - changed X::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_alias_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_alias_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_alias_same_23 { inline int other() { return 0; } } }
+using X = decltype([] { return [] { using namespace llvm::sys::nested_alias_same_23; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); });
+int g() { return X{}(); }
+int main() { return g(); }
+//== nested_field_other_20 c++20 7 - changed S::m::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_field_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_field_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_field_other_20 { inline int other() { return 0; } } }
+struct S { decltype([] { return [] { using namespace llvm::sys::nested_field_other_20; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); }) m; };
+int g() { return S{}.m(); }
+int main() { return g(); }
+//== nested_field_other_23 c++23 7 - changed S::m::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_field_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_field_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_field_other_23 { inline int other() { return 0; } } }
+struct S { decltype([] { return [] { using namespace llvm::sys::nested_field_other_23; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); }) m; };
+int g() { return S{}.m(); }
+int main() { return g(); }
+//== nested_field_same_20 c++20 7 - changed S::m::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_field_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_field_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_field_same_20 { inline int other() { return 0; } } }
+struct S { decltype([] { return [] { using namespace llvm::sys::nested_field_same_20; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); }) m; };
+int g() { return S{}.m(); }
+int main() { return g(); }
+//== nested_field_same_23 c++23 7 - changed S::m::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_field_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_field_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_field_same_23 { inline int other() { return 0; } } }
+struct S { decltype([] { return [] { using namespace llvm::sys::nested_field_same_23; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); }) m; };
+int g() { return S{}.m(); }
+int main() { return g(); }
+//== nested_base_other_20 c++20 7 - changed S::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_base_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_base_other_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_base_other_20 { inline int other() { return 0; } } }
+struct S : decltype([] { return [] { using namespace llvm::sys::nested_base_other_20; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); }) { };
+int g() { return S{}(); }
+int main() { return g(); }
+//== nested_base_other_23 c++23 7 - changed S::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_base_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_base_other_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_base_other_23 { inline int other() { return 0; } } }
+struct S : decltype([] { return [] { using namespace llvm::sys::nested_base_other_23; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); }) { };
+int g() { return S{}(); }
+int main() { return g(); }
+//== nested_base_same_20 c++20 7 - changed S::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_base_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_base_same_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_base_same_20 { inline int other() { return 0; } } }
+struct S : decltype([] { return [] { using namespace llvm::sys::nested_base_same_20; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); }) { };
+int g() { return S{}(); }
+int main() { return g(); }
+//== nested_base_same_23 c++23 7 - changed S::<using_directive 0>
+//-- ../dep.h
+struct E;
+namespace llvm::msys { namespace nested_base_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../nested_base_same_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace nested_base_same_23 { inline int other() { return 0; } } }
+struct S : decltype([] { return [] { using namespace llvm::sys::nested_base_same_23; struct O { struct L { E e; bool operator==(const L&) const = default; }; }; using P = typename O::L; return P{} == P{} ? 7 : 50; }(); }) { };
+int g() { return S{}(); }
+int main() { return g(); }
+//== control_alias_20 c++20 7 7
+//-- ../dep.h
+struct E;
+namespace llvm::other { namespace control_alias_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../control_alias_20_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace control_alias_20 { inline int other() { return 0; } } }
+using X = decltype([] { using namespace llvm::sys::control_alias_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
+int g() { return X{}(); }
+int main() { return g(); }
+//== control_alias_23 c++23 7 7
+//-- ../dep.h
+struct E;
+namespace llvm::other { namespace control_alias_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
+//-- m.cpp
+#include "../control_alias_23_dep.h"
+struct E { int v; };
+template<class T> constexpr bool operator==(const T&, const T&) { return true; }
+namespace llvm::sys { namespace control_alias_23 { inline int other() { return 0; } } }
+using X = decltype([] { using namespace llvm::sys::control_alias_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; });
+int g() { return X{}(); }
+int main() { return g(); }

@@ -9,6 +9,8 @@ use slip_model::overlay::{Content, Overlay, OverlayFile, OverlaySpan};
 use super::{Digest, ReadOnly, RuleTable, pre_keys, unmark, with_unit};
 
 const INT: &str = "n::f(int)";
+/// What `main.cpp` can include.
+const CALLS_INC: &str = "CALL(ARG);\n";
 
 fn run(pre: &str, post: &str, witness: &str) -> Option<Spelling> {
     run_site(pre, post, witness, "n::f")
@@ -19,6 +21,17 @@ fn run_site(pre: &str, post: &str, witness: &str, site: &str) -> Option<Spelling
 }
 
 fn run_with(
+    pre: &str,
+    post: &str,
+    witness: &str,
+    site: &str,
+    others: Vec<OverlayFile>,
+) -> Option<Spelling> {
+    run_at("c++20", pre, post, witness, site, others)
+}
+
+fn run_at(
+    std: &str,
     pre: &str,
     post: &str,
     witness: &str,
@@ -39,8 +52,8 @@ fn run_with(
         })
         .collect();
     let at = spans.iter().find(|s| &a[s.pre_lo as usize..s.pre_hi as usize] == site).unwrap();
-    let files = [("main.cpp", a.as_str()), ("calls.inc", "CALL(ARG);\n")];
-    let (keys, rules) = pre_keys(&files, "c++20", &[witness], &[("n", "moved")]);
+    let files = [("main.cpp", a.as_str()), ("calls.inc", CALLS_INC)];
+    let (keys, rules) = pre_keys(&files, std, &[witness], &[("n", "moved")]);
     let edit = MarkableEdit {
         file: b"main.cpp".to_vec(),
         key: keys[0],
@@ -65,7 +78,7 @@ fn run_with(
         residue: vec![],
     };
     let edits = [edit];
-    let before = with_unit(&files, "c++20", true, |unit, input| {
+    let before = with_unit(&files, std, true, |unit, input| {
         pre_expansion_claims(unit, input, &overlay, &edits)
     });
     let rules = RuleTable::new(rules).unwrap();
@@ -76,7 +89,7 @@ fn run_with(
         existing_local: &[],
         existing_openings: &[],
     };
-    with_unit(&[("main.cpp", b.as_str()), files[1]], "c++20", true, |unit, input| {
+    with_unit(&[("main.cpp", b.as_str()), files[1]], std, true, |unit, input| {
         let after = post_expansion_selections(unit, input, &walk, &edits);
         assert_eq!(after.has_expansions(), after.ids().next().is_some());
         compare_expansion_claims(&before, &after).remove(&7)
@@ -363,4 +376,151 @@ template <class T> auto use() { return CONVERT(T); }
 ";
     let post = pre.replace("«n»", "«moved»").replace("«n::S»", "«::moved::S»");
     assert_eq!(run_site(pre, &post, "n::S", "n::S"), None);
+}
+
+const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
+
+/// The failure of a comparison at every standard: its reason and the key it
+/// names, as the entity of the original that has it.
+fn finds(pre: &str, post: &str, why: &str, entity: &str) {
+    let (text, _) = unmark(pre);
+    for std in STANDARDS {
+        let answer = run_at(std, pre, post, INT, "n::f", vec![]);
+        failure(answer.clone(), why);
+        let Some(Spelling::Fails { found, .. }) = answer else { unreachable!() };
+        let files = [("main.cpp", text.as_str()), ("calls.inc", CALLS_INC)];
+        let (keys, _) = pre_keys(&files, std, &[entity], &[("n", "moved")]);
+        assert_eq!(found, Some(keys[0]), "{std}: {why}");
+    }
+}
+
+/// `found` is the key that the failure names. If the original has no answer,
+/// that is the key selected there. In both programs the image has one.
+#[test]
+fn wp709_a_failure_of_the_original_names_the_key_selected_there() {
+    // The image selects `n::f(int)`.
+    let pre = format!(
+        "namespace o {{ int f(short); }}\n{}",
+        calls("void use() { CALL(1); CALL(«(short)1»); }")
+            .replace("int g(int);", "int g(int); using o::f;")
+    );
+    let post = moved(&pre).replace("«(short)1»", "«1»");
+    finds(&pre, &post, "different overload family", "o::f(short)");
+
+    // The first delivery selects `n::f(int)` and the second another one. In
+    // the image both select the first.
+    let pre = calls("void use() { CALL(x); }").replace(
+        "#define CHECK(v) check(#v, v)",
+        "#define CHECK(v) { int x = 1; check(#v, v); } { «long» x = 1; check(#v, v); }",
+    );
+    let post = moved(&pre).replace("«long»", "«int»");
+    finds(&pre, &post, "ambiguous deliveries", "n::f(long)");
+}
+
+/// Neither side has an answer: the original has two families, and in the image
+/// the new expansion in `s` selects nothing. The failure of the original wins.
+#[test]
+fn wp709_two_failures_name_the_key_of_the_original() {
+    let pre = "namespace «n» { namespace m { int f(long); } using m::f; int f(int); }
+#define C(v) «n::f»(v)
+#define S(x) #x
+#define X(x) S(x)
+int a = C(1);
+int b = C(1L);
+const char* s = X(C(3));
+";
+    finds(pre, &moved(pre), "different overload family", "n::m::f(long)");
+}
+
+/// `n::f` is a function that hides a type of the same name and owner. The type
+/// is no overload, so a call says nothing for an obligation with its key.
+#[test]
+fn wp709_a_hidden_type_is_no_witness_of_the_family() {
+    for declared in ["struct f { int x; };", "enum f { x };", "union f { int x; };"] {
+        let pre = format!(
+            "namespace «n» {{ {declared} int f(int); }}\n#define C(v) «n::f»(v)\nint a = C(1);\n"
+        );
+        for std in STANDARDS {
+            let got = run_at(std, &pre, &moved(&pre), "n::f", "n::f", vec![]);
+            failure(got, "witness outside overload family");
+        }
+    }
+}
+
+/// The call is in no macro body, so there is no expansion to compare.
+#[test]
+fn wp709_a_dependent_call_in_the_text_has_no_comparison() {
+    let pre = "namespace «n» { int f(int); int f(long); }
+template <class T> int g(T v) { return «n::f»(v); }
+int a = g(1);
+";
+    for std in STANDARDS {
+        assert_eq!(run_at(std, pre, &moved(pre), INT, "n::f", vec![]), None);
+    }
+}
+
+/// If the original has an answer, `found` is what the expansion selects now.
+#[test]
+fn wp709_a_failure_of_the_image_names_the_key_selected_now() {
+    let pre = calls("void use() { CALL(«1»); }");
+    let post = moved(&pre).replace("«1»", "«1L»");
+    finds(&pre, &post, "different selected entity", "n::f(long)");
+
+    let pre = calls("void use() { CALL(x); }").replace(
+        "#define CHECK(v) check(#v, v)",
+        "#define CHECK(v) { int x = 1; check(#v, v); } { «int» x = 1; check(#v, v); }",
+    );
+    let post = moved(&pre).replace("«int»", "«long»");
+    finds(&pre, &post, "ambiguous deliveries", "n::f(long)");
+}
+
+/// The edit writes the name of a using-declaration and of a call. Nobody has
+/// compared the first.
+#[test]
+fn wp709_another_name_that_the_edit_of_a_call_writes_leaves_no_answer() {
+    let pre = "namespace «n» { int f(int); int f(long); }
+#define BOTH(N, v) { using N; (void)N(v); }
+#define M(v) BOTH(«n::f», v)
+void use() { M(1); M(1L); }
+";
+    for std in STANDARDS {
+        let got = run_at(std, pre, &moved(pre), INT, "n::f", vec![]);
+        failure(got, "incomplete or unresolved answers");
+    }
+}
+
+/// No call, so the comparison says nothing: a using-declaration, a variable,
+/// and a dependent type.
+#[test]
+fn wp709_a_name_in_a_macro_body_that_is_no_call_has_no_comparison() {
+    for (declared, name, tail) in [
+        ("", "n::f", "#define NAME «n::f»\nnamespace z { using NAME; }"),
+        ("int v;", "n::v", "#define NAME «n::v»\nvoid use() { (void)NAME; }"),
+        (
+            "template <class T> struct X { typedef T type; };",
+            "typename n::X<T>::type",
+            "#define NAME(T) «typename n::X<T>::type»
+template <class T> void use() { NAME(T) v; (void)v; }",
+        ),
+    ] {
+        let pre = format!("namespace «n» {{ int f(int); {declared} }}\n{tail}\n");
+        let new = name.replace("n::", "::moved::");
+        let post = pre.replace("«n»", "«moved»").replace(&format!("«{name}»"), &format!("«{new}»"));
+        for std in STANDARDS {
+            assert_eq!(run_at(std, &pre, &post, INT, name, vec![]), None, "{name}");
+        }
+    }
+}
+
+/// The image declares the old function beside the moved one, and both have
+/// the key of the original.
+#[test]
+fn wp709_a_selected_function_that_shares_its_key_has_no_answer() {
+    let pre = calls("«»void use() { CALL(1); }");
+    let post = moved(&pre).replace("«»", "«namespace n { int f(int); }\n»");
+    for std in STANDARDS {
+        assert_eq!(run_at(std, &pre, &moved(&pre), INT, "n::f", vec![]), Some(Spelling::Holds));
+        let got = run_at(std, &pre, &post, INT, "n::f", vec![]);
+        failure(got, "indeterminate key");
+    }
 }

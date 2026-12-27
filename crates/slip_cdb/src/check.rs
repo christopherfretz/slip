@@ -97,7 +97,7 @@ impl FrontEndCheck for ByExtension {
                         language_name = Some(value);
                     }
                 }
-                Item::OptionValue(..) | Item::Removed => {}
+                Item::OptionValue(..) | Item::Removed | Item::Output(_) => {}
             }
         }
         let Some(input) = input else {
