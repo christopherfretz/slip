@@ -804,7 +804,12 @@ impl Round {
                 value
             }
             Target::Unit(key) => {
-                self.units.insert(key, reason);
+                // The order of the readers has the directory in it. So any
+                // other reason goes before an error.
+                let why = self.units.entry(key).or_insert(reason);
+                if reason != "diagnostic" {
+                    *why = reason;
+                }
                 digest(&key)
             }
             Target::Unattributed => {
