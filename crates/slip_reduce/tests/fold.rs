@@ -2219,11 +2219,13 @@ fn observers_to_remap_remaps_wrong_basis_and_all_part_kinds() {
                         key: d(50),
                         kind: KeyKind::Class,
                         name: "acme::R".to_owned(),
+                        declared_only: false,
                     }],
                     local: vec![ExistingEntry {
                         key: d(51),
                         kind: KeyKind::Variable,
                         name: "acme::loc".to_owned(),
+                        declared_only: false,
                     }],
                 }
                 .into_row(),
