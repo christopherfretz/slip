@@ -1,0 +1,33 @@
+# the 104 units compiled again from the patched copy, then linked and run
+clangBasic.dir
+install-clangBasic-stripped.dir
+install-clangBasic.dir
+obj.clangBasic.dir
+clangLex.dir
+install-clangLex-stripped.dir
+install-clangLex.dir
+obj.clangLex.dir
+clangSupport.dir
+install-clangSupport-stripped.dir
+install-clangSupport.dir
+obj.clangSupport.dir
+objects removed 9
+obj.clangSupport rc 0 compiled 1 errors 0
+clangSupport rc 0 compiled 0 errors 0
+obj.clangBasic rc 0 compiled 71 errors 0
+clangBasic rc 0 compiled 0 errors 0
+obj.clangLex rc 0 compiled 23 errors 0
+clangLex rc 0 compiled 0 errors 0
+BasicTests rc 0 compiled 9 errors 0
+still patched rc 0
+units: rebuilt 104 not rebuilt 0 object not found []
+listed 84
+BasicTests rc 0
+[----------] Global test environment tear-down
+[==========] 84 tests from 11 test suites ran. (1 ms total)
+[  PASSED  ] 81 tests.
+[  SKIPPED ] 3 tests, listed below:
+[  SKIPPED ] SarifDocumentWriterTest.addingResultsWillCrashIfThereIsNoRun
+[  SKIPPED ] SarifDocumentWriterTest.settingInvalidRankWillCrash
+[  SKIPPED ] SarifDocumentWriterTest.creatingResultWithDisabledRuleWillCrash
+symbols in clang: before 2048, after 1976
