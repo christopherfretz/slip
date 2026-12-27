@@ -98,7 +98,7 @@ payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
 which fails closed. Kind 32 has not been released, so the format number is not
 bumped.)
 
-### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=38`, `41`)
+### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=38`, `41`, `42`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -1319,8 +1319,8 @@ declaration extents, `NsCache` paths).
 
 #### Kind 41 — `symbols` (`FACT_KIND_SYMBOLS`, WP-713)
 
-The only row of the blob that section 57 of a shard names (`model.md` §8);
-it is in no `facts` section. The front end's linkage names of the
+One of the two rows of the blob that section 57 of a shard names (`model.md`
+§8), beside kind 42; it is in no `facts` section. The front end's linkage names of the
 functions, variables and classes of one parse, by the keys of the digest
 walk of that parse.
 
@@ -1377,6 +1377,24 @@ what rests on it is refused. An entity that has no symbol (a template, a deleted
 or immediate function, an invalid declaration) is not counted. The absence
 of the section says that nothing is known of the symbols of the parse,
 never that none changed.
+
+#### Kind 42 — `owners` (`FACT_KIND_OWNERS`, WP-863)
+
+The other row of that blob. It says of which namespace-scope unit a symbol is,
+where kind 41 does not say it. It chooses only what stays after a refusal
+(`spec/landed/migrate/WP-863.md` §1): nothing is paired or accepted by it.
+
+```
+Owners      := members: list<MemberOwner>   strictly ascending by (key, unit)
+               symbols: list<SymbolOwner>   strictly ascending by (symbol, unit)
+MemberOwner := key:     digest              as in a row of kind 41
+               unit:    digest              the unit's id, as the fold has it
+SymbolOwner := symbol:  bytes               not empty; in no row of kind 41
+               unit:    digest
+```
+
+An entity that is its own unit has no `MemberOwner`. The two lists can be empty,
+and the row is there all the same.
 
 #### Kind 36 — `macro_openings` (`FACT_KIND_MACRO_OPENINGS`, WP-426)
 
