@@ -12,20 +12,20 @@ use super::*;
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
 const SWITCH: &str = "SLIP_TRIAL_REACH_HOLDS";
 
-struct Ran {
+pub(super) struct Ran {
     root: case_scratch::Scratch,
-    summary: Value,
-    out: String,
+    pub(super) summary: Value,
+    pub(super) out: String,
 }
 
 /// What a run ends with.
 #[derive(Debug, PartialEq)]
-struct End<'a> {
-    stop: &'a str,
-    stayers: Vec<&'a str>,
-    movers: u64,
-    plans: usize,
-    judgments: u64,
+pub(super) struct End<'a> {
+    pub(super) stop: &'a str,
+    pub(super) stayers: Vec<&'a str>,
+    pub(super) movers: u64,
+    pub(super) plans: usize,
+    pub(super) judgments: u64,
 }
 
 fn name(unit: &Value) -> &str {
@@ -41,7 +41,7 @@ impl Ran {
         names
     }
 
-    fn end(&self) -> End<'_> {
+    pub(super) fn end(&self) -> End<'_> {
         let census = get_field(&self.summary, "stayer_census").unwrap();
         End {
             stop: get_str(&self.summary, "stop_reason").unwrap(),
@@ -85,7 +85,7 @@ impl Ran {
         get_u64(get_field(census, "pinned_by_class").unwrap(), "reach")
     }
 
-    fn patch(&self) -> String {
+    pub(super) fn patch(&self) -> String {
         fs::read_to_string(self.root.join("final.patch")).unwrap_or_default()
     }
 }
@@ -97,7 +97,13 @@ fn units<'a>(files: &[(&'a str, &str)]) -> Vec<&'a str> {
 
 /// One run of the engine from `llvm` to `mason`, with the switch off or on. The
 /// files below `dep/` are read-only.
-fn run(tag: &str, files: &[(&str, &str)], policy: &str, on: bool, standard: &str) -> Ran {
+pub(super) fn run(
+    tag: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    on: bool,
+    standard: &str,
+) -> Ran {
     run_with(tag, files, policy, on.then_some("1"), true, standard)
 }
 
