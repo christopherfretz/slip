@@ -362,3 +362,6 @@ fn wp821_the_report_has_at_most_200_rows_of_a_plan() {
     assert_eq!(totals, [0, 3, 0, 200]);
     assert_eq!(number(&of(&mut (0..200)), "omitted"), Some(0));
 }
+
+#[path = "zz_review.rs"]
+mod zz_review;

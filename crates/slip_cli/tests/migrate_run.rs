@@ -3780,3 +3780,5 @@ mod wp820_holds;
 mod wp821_relate;
 #[path = "migrate_run/wp827_friend_lines.rs"]
 mod wp827_friend_lines;
+#[path = "migrate_run/zz_review_relate.rs"]
+mod zz_review_relate;
