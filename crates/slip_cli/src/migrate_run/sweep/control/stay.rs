@@ -3,8 +3,8 @@
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
 use super::{
-    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, Value, compare, json_obj, json_u64,
-    protocol,
+    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, RecheckFailure, Value, compare,
+    json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
@@ -45,11 +45,14 @@ impl Projection {
         let (m, rejected) = (&control.judgment.evidence, &control.rejected());
         // A trial that was refused leaves no pin for the next plan.
         m.frame.restore(self);
+        // A reader without a key at a place that nothing decided is no better
+        // than a rejected one: the image cannot be published with either.
+        let open = rejected.iter().copied().chain(m.unread.keys().map(|id| id.0)).collect();
         // The units that are named come first, then those around the names,
         // then whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
-            (units, files) = self.whole_files(m, rejected, movers, basis.tracks, true);
+            (units, files) = self.whole_files(m, &open, movers, basis.tracks, true);
         }
         if units.is_empty() {
             units.clone_from(&m.units);
@@ -63,8 +66,18 @@ impl Projection {
             units.extend(again.flat_map(|(_, near)| near).map(|&key| (key, "diagnostic")));
             self.trace.erred.extend(m.errors.keys());
         }
+        // No error and no finding names a unit. A place that no reader could
+        // answer for is as it was written, and what took the answer stays.
         if units.is_empty() {
-            (units, files) = self.whole_files(m, rejected, movers, basis.tracks, false);
+            let named = m.unread.values().filter_map(|why| match why {
+                RecheckFailure::Unit(key) => Some(*key),
+                RecheckFailure::Unavailable => None,
+            });
+            let live = named.filter(|key| movers.contains(key) && !self.pins.contains(key));
+            units.extend(live.map(|key| (key, "definition_recheck")));
+        }
+        if units.is_empty() {
+            (units, files) = self.whole_files(m, &open, movers, basis.tracks, false);
         }
         if units.is_empty() {
             return None;
@@ -135,19 +148,24 @@ impl Projection {
             all.collect::<BTreeSet<_>>()
         };
         let rejected = || tracks.iter().filter(|t| rejected.contains(&t.observer.0));
+        let cause = |id| {
+            let why = m.rows.cause(id);
+            let unread = why.is_empty() && m.unread.contains_key(&id);
+            if unread { "definition_recheck".into() } else { why }
+        };
         let first = rejected().map(|track| {
             let id = track.observer;
             let own: BTreeSet<_> = self.survey.moving(&track.main_path, movers).collect();
             match m.unverifiable.get(&id).filter(|u| !u.differs || own.is_empty()) {
                 Some(u) => (id, "unverifiable", u.why.clone(), read(track)),
-                None => (id, "file", m.rows.cause(id), own),
+                None => (id, "file", cause(id), own),
             }
         });
         let mut held: Vec<_> = if last { Vec::new() } else { first.collect() };
         if held.iter().all(|(.., units)| units.is_empty()) {
             let all = rejected().map(|track| {
                 let id = track.observer;
-                (id, "inputs", m.rows.cause(id), read(track))
+                (id, "inputs", cause(id), read(track))
             });
             held = all.collect();
         }
