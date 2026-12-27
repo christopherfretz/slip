@@ -1536,6 +1536,36 @@ fn fr1_m11_two_configs_mover_only_in_one_config_agrees() {
     assert_post_compiles_cxx20("m11-cxx20", &res.actual_post);
 }
 
+/// WP-811: what a plan records for the functions that only a body declares
+/// (`spec/migrate.md` §2.2, kind 4). `g` is used and in no file of the run, so it stays
+/// and holds `f`; `h` moves and takes `k` along. The subjects are the movers, each by its
+/// name: no stayer enters them, and a function without a declaration at namespace scope is
+/// named as any other.
+#[test]
+fn the_subjects_of_a_plan_are_the_movers_and_name_what_only_a_body_declares() {
+    let stays = "inline int f() { int g(); return g(); }";
+    let moves = "inline int h() { int k(); return 1; }";
+    let a = format!("namespace legacy {{ {stays}\n{moves} }}\n");
+    let post = format!(
+        "namespace acme {{ }} namespace legacy {{ {stays} }} namespace acme {{\n{moves} }}\n"
+    );
+    let res = run_inline_case(
+        "wp811-subjects",
+        rule(),
+        "",
+        &[("a.cpp", &a)],
+        &[("a.cpp", &post)],
+        "verified",
+        &[],
+        None,
+    )
+    .unwrap();
+    assert!(res.passed, "{}", res.summary());
+    let set = res.edit_set.as_ref().unwrap();
+    let subjects: BTreeSet<&str> = set.subjects.iter().map(|s| s.display.as_str()).collect();
+    assert_eq!(subjects, BTreeSet::from(["legacy::h()", "legacy::k()"]));
+}
+
 use common::case_scratch;
 
 /// C5 for wraps (Kiln WP-5412, `spec/migrate.md` §9.2): a checked plan admits
