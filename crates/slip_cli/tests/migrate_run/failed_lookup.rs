@@ -10,7 +10,7 @@
 //! each family at C++17 and C++23 too. Programs with two `relocate` lines are
 //! not here, because a run takes one pair of names.
 use super::built::{gcc, with_linker};
-use super::failed_lookup_programs::{self as programs, Program, ROW, UNRESOLVED, VERIFIED};
+use super::failed_lookup_programs::{self as programs, BY_OUTCOME, Program, UNRESOLVED, VERIFIED};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::report;
 use super::wp584_compilers::{code_at, published};
@@ -42,7 +42,7 @@ fn check_at(standard: &str, modes: &[Mode], family: &str, programs: &[Program]) 
             let summary = run_with_standard(&root, "40", &main, "", &dep, options, standard);
             let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
             let stop = get_str(&summary, "stop_reason").unwrap();
-            if p.said != VERIFIED {
+            if ![VERIFIED, BY_OUTCOME].contains(&p.said) {
                 assert!(patch.is_empty(), "{at}: {patch}");
                 let expected = match (mode, p.said) {
                     // Every mover stays, and the unchanged program is verified.
@@ -125,7 +125,8 @@ fn a_function_in_the_namespace_the_class_leaves_is_not_published() {
 }
 
 /// KNOWN WRONG, a stated limit (`spec/verify.md` §4): every mode publishes
-/// 8 of the 17. Clang 19 keeps 7. GCC 13 and GCC 14 change the value.
+/// 8 of the 17 WRONG images, 4 of them accepted by outcome only. Clang 19 keeps
+/// 7. GCC 13 and GCC 14 change the value.
 ///
 /// The other 9 are not published since Kiln WP-5745: an operand behind the one
 /// that failed has no account any more. That refuses right images too
@@ -137,11 +138,10 @@ fn known_wrong_gcc_looks_a_name_up_where_clang_does_not_and_it_is_published() {
     assert_eq!((held.len(), programs.len()), (9, 8));
     check("known-wrong", &programs);
     check_at("c++20", &MODES[2..], "known-wrong", &programs);
-    let held: Vec<_> = held.into_iter().map(|p| Program { said: ROW, ..p }).collect();
     check_at("c++20", &MODES, "known-wrong", &held);
 }
 
-/// The programs of [`programs::known_wrong`] whose failed attempt has no account.
+/// The programs of [`programs::known_wrong`] that verify refuses since Kiln WP-5745.
 const HELD: [&str; 9] = [
     "later_class",
     "later_alias",
