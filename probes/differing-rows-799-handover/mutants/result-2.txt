@@ -1,0 +1,11 @@
+0 own difference passes: CAUGHT by rows_of_what_a_template_could_find_may_differ
+1 changed row equal: CAUGHT by rows_of_what_a_template_could_find_may_differ, wp794_undecided_rows_are_equal_only_as_a_whole
+2 direct change released: CAUGHT by rows_of_what_a_template_could_find_may_differ
+3 key twice: CAUGHT by rows_of_what_a_template_could_find_may_differ, wp794_undecided_rows_are_equal_only_as_a_whole
+11 no mark: UnrecordedSelection: CAUGHT by a_place_that_names_no_selected_function_is_marked
+22 equal without its units: CAUGHT by rows_of_what_a_template_could_find_may_differ, wp794_undecided_rows_are_equal_only_as_a_whole
+23 a reader to accept repairs: CAUGHT by migrate_run::judge_sites::tests::wp477_ordinary_spelling_failures_keep_the_exact_post_slot_and_expected_key
+24 a consequence is a row: CAUGHT by migration::what_else_speaks_against_a_reader_bars_its_rows
+25 a string name is a row: CAUGHT by migration::what_else_speaks_against_a_reader_bars_its_rows
+26 a split reader is asked about: CAUGHT by migrate_run::judge::tests::wp713_a_split_reader_is_not_asked_about
+27 a rejected reader is not asked about: CAUGHT by migrate_run::judge::tests::wp713_a_split_reader_is_not_asked_about

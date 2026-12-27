@@ -1,0 +1,22 @@
+0 own difference passes: CAUGHT by rows_of_what_a_template_could_find_may_differ
+1 changed row equal: CAUGHT by rows_of_what_a_template_could_find_may_differ, wp794_undecided_rows_are_equal_only_as_a_whole
+2 direct change released: CAUGHT by rows_of_what_a_template_could_find_may_differ
+3 key twice: CAUGHT by rows_of_what_a_template_could_find_may_differ, wp794_undecided_rows_are_equal_only_as_a_whole
+4 class of the source image only: CAUGHT by migration::a_row_that_differs_is_classed_by_all_of_its_places
+5 best place, not worst: CAUGHT by migration::a_row_that_differs_is_classed_by_all_of_its_places
+6 any other reader: CAUGHT by migration::a_row_that_differs_is_classed_by_all_of_its_places
+7 unknown of the source image only: CAUGHT by migration::a_row_that_differs_is_classed_by_all_of_its_places
+8 further of the source image only: CAUGHT by migration::a_row_that_differs_is_classed_by_all_of_its_places
+9 no mark: match: CAUGHT by a_deduction_against_a_specialization
+10 no mark: constraint: CAUGHT by a_match_of_a_partial_specialization_can_have_further_places
+11 no mark: UnrecordedSelection: SURVIVED
+12 incomplete place ignored: CAUGHT by differing_rows::the_code_decides_wherever_the_row_happened
+13 variable is a place: CAUGHT by a_place_that_is_not_known_says_why
+14 not used counts as compiled: CAUGHT by differing_rows::a_released_row_says_what_code_it_is_in
+15 template without its pattern: CAUGHT by a_row_of_an_entity_happened_in_it
+16 unknown place releases: CAUGHT by migrate_run::second::rows::tests::the_rows_that_hold_a_reader
+17 option ignores the mark: CAUGHT by migrate_run::second::rows::tests::the_rows_that_hold_a_reader
+18 rows not asked: CAUGHT by differing_rows::a_row_without_a_known_place_holds_its_reader
+19 open world: CAUGHT by differing_rows::without_the_comparison_a_row_that_differs_holds_its_reader, equal_undecided::wp794_without_the_comparison_the_reader_stays_refused
+20 uses not recorded: CAUGHT by verify_job::pre_cache::tests::wp500_ladder_recording_keeps_ordinary_job_identity
+21 accept keeps the rejection: CAUGHT by differing_rows::rows_that_differ_are_decided_by_the_compiled_code

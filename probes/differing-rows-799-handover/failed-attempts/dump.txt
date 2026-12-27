@@ -1,0 +1,222 @@
+== expl_value as it is exit 0
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=written:nns@7:21
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@5:26
+   keys  key=partial:S@4:27<old::Loc, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== expl_value moved by hand exit 0
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:nns@7:21
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@5:26
+   keys  key=partial:S@4:27<neu::Loc, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=decltype((void)probe(neu::Loc()))
+== adl_value as it is exit 0
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@5:1
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@6:26
+   keys  key=partial:S@4:27<old::Loc, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== adl_value moved by hand exit 0
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@5:1
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@6:26
+   keys  key=partial:S@4:27<neu::Loc, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=decltype((void)probe(neu::Loc()))
+== member_value as it is exit 0
+   keys  key=partial:S@4:27<int, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<int, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<int, void> place=written:nns@6:21
+   keys  key=partial:S@4:27<int, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<int, void> root[0]=int
+   keys  key=partial:S@4:27<int, void> root[1]=failed
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=spec-entry:nns@3:138 in=S<int>::g<old::Loc>@3:124
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@5:26
+   keys  key=partial:S@4:27<old::Loc, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== member_value moved by hand exit 0
+   keys  key=partial:S@4:27<int, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<int, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<int, void> place=written:nns@6:21
+   keys  key=partial:S@4:27<int, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<int, void> root[0]=int
+   keys  key=partial:S@4:27<int, void> root[1]=failed
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> place=spec-entry:nns@3:138 in=S<int>::g<neu::Loc>@3:124
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@5:26
+   keys  key=partial:S@4:27<neu::Loc, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=decltype((void)probe(neu::Loc()))
+== expl_size as it is exit 0
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@5:26
+   keys  key=partial:S@4:27<old::Loc, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== expl_size moved by hand exit 0
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@5:26
+   keys  key=partial:S@4:27<neu::Loc, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=decltype((void)probe(neu::Loc()))
+== fails_in_both as it is exit 0
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@5:1
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@6:26
+   keys  key=partial:S@4:27<old::Loc, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== fails_in_both moved by hand exit 0
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> fail=sema_ovl_no_viable_function_in_call at=4:47
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@5:1
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@6:26
+   keys  key=partial:S@4:27<neu::Loc, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=failed
+== expl_value_unmarked as it is exit 0
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<old::Loc, void> place=written:nns@8:21
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@6:26
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== expl_value_unmarked moved by hand exit 0
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:nns@8:21
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@6:26
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=decltype((void)probe(neu::Loc()))
+== adl_value_unmarked as it is exit 0
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@6:1
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@7:26
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== adl_value_unmarked moved by hand exit 0
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@6:1
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@7:26
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=decltype((void)probe(neu::Loc()))
+== member_value_unmarked as it is exit 0
+   keys  key=partial:S@4:27<int, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<int, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<int, void> place=written:nns@7:21
+   keys  key=partial:S@4:27<int, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<int, void> root[0]=int
+   keys  key=partial:S@4:27<int, void> root[1]=failed
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=spec-entry:nns@3:138 in=S<int>::g<old::Loc>@3:124
+   keys  key=partial:S@4:27<old::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@6:26
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== member_value_unmarked moved by hand exit 0
+   keys  key=partial:S@4:27<int, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<int, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<int, void> place=written:nns@7:21
+   keys  key=partial:S@4:27<int, void> place=unplaced reason=unrecorded-selection
+   keys  key=partial:S@4:27<int, void> root[0]=int
+   keys  key=partial:S@4:27<int, void> root[1]=failed
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> place=spec-entry:nns@3:138 in=S<int>::g<neu::Loc>@3:124
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@6:26
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=decltype((void)probe(neu::Loc()))
+== expl_size_unmarked as it is exit 0
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@6:26
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== expl_size_unmarked moved by hand exit 0
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@6:26
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=decltype((void)probe(neu::Loc()))
+== fails_in_both_unmarked as it is exit 0
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@6:1
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@7:26
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== fails_in_both_unmarked moved by hand exit 0
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> fail=sema_ovl_no_viable_function_in_call at=4:47
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@6:1
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@7:26
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=failed
+== only_member_expl as it is exit 0
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<old::Loc, void> place=written:nns@7:21
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== only_member_expl moved by hand exit 0
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:nns@7:21
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=decltype((void)probe(neu::Loc()))
+== only_member_adl as it is exit 0
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<old::Loc, void> place=written:template@8:1
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== only_member_adl moved by hand exit 0
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:template@8:1
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=decltype((void)probe(neu::Loc()))
+== only_member_fails_in_both as it is exit 0
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== only_member_fails_in_both moved by hand exit 0
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> fail=sema_ovl_no_viable_function_in_call at=4:47
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=failed
+== only_member_fails_in_both_adl as it is exit 0
+   keys  key=partial:S@4:27<old::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<old::Loc, void> fail=sema_undeclared_var_use at=4:47
+   keys  key=partial:S@4:27<old::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<old::Loc, void> root[0]=old::Loc
+   keys  key=partial:S@4:27<old::Loc, void> root[1]=failed
+== only_member_fails_in_both_adl moved by hand exit 0
+   keys  key=partial:S@4:27<neu::Loc, void> rows=1 unaccounted=0 failed cert=1
+   keys  key=partial:S@4:27<neu::Loc, void> fail=sema_ovl_no_viable_function_in_call at=4:47
+   keys  key=partial:S@4:27<neu::Loc, void> place=written:member@5:34
+   keys  key=partial:S@4:27<neu::Loc, void> root[0]=neu::Loc
+   keys  key=partial:S@4:27<neu::Loc, void> root[1]=failed
