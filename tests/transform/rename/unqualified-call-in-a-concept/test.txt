@@ -1,0 +1,5 @@
+# The strictly verified twin of `ref-lambda-and-requires`: the call in the concept is written
+# without a qualifier, so the front end records what it selects.
+spec: edits §9.3
+run: rename --from a::f --to g
+state: verified

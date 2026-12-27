@@ -432,19 +432,27 @@ fn requal_chain_pins_join_the_stay_explanation() {
 /// A root opened by a macro whose wrap Kiln certifies, but whose first cut
 /// Kiln's split session refuses (WP-426's shape): the wrap admits and the root
 /// cut carries Kiln's refusal, with the record it read.
+///
+/// The destination is an inline namespace, so the whole block is refused before that
+/// (`inline_mismatch`). With `namespace acme {}` Kiln WP-6068
+/// certifies the cut
+/// (`wp802_a_root_of_a_macro_moves_into_a_populated_destination`).
 #[test]
 fn requal_chain_root_cut_carries_kilns_refusal() {
-    let src =
-        "namespace acme {}\n#define OPEN namespace legacy {\nOPEN\nint moves() { return 1; }\n}\n";
+    let src = "inline namespace acme {}\n#define OPEN namespace legacy {\nOPEN\nint moves() { return 1; }\n}\n";
     let case = assert_census_inert("root-cut", &[("a.cpp", src)], &["a.cpp"], "");
     let round1 = case.on.chains(1);
     assert_eq!(round1.len(), 1, "{round1:?}");
     let chain = chain_at(&round1, "a.cpp", offset(src, "OPEN\nint"));
     assert_eq!(
         links(chain),
-        ["wrap=admitted", "root_cut=refused:macro_body:split_projection:QualifierUnstable"]
+        [
+            "block=refused:inline_mismatch",
+            "wrap=admitted",
+            "root_cut=refused:split_projection:QualifierUnstable"
+        ]
     );
-    assert!(chain[10].contains(";record=kiln.requal.split;"), "{chain:?}");
+    assert!(chain[11].contains(";record=kiln.requal.split;"), "{chain:?}");
 }
 
 /// WP-264 with the census (`spec/harness.md` §6.6): the pasted call of

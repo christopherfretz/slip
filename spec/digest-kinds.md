@@ -1407,7 +1407,10 @@ The rest of profile mode:
      member order can decide it where the name is in no complete-class
      context, `differ/_/dependent-using-owner-return-type`), and then,
      with a `dependent_member_found` entry, a `MemberFound` entry, the
-     declarations found, sorted (WP-362). Types inside the expression are
+     declarations found, sorted (WP-362); per `UnaryExprOrTypeTraitExpr`
+     that keeps an alignment an `Align` entry, its row `b` (WP-802: two
+     declarations of one type can keep different ones,
+     `differ/_/alignof-kept-in-a-dependent-type`). Types inside the expression are
      read as written (rule 2), an argument list and a qualifier as
      written; a parameter's and a template parameter's type are their
      declarations'. A kind walked in full has its facts in its bytes; a
@@ -2798,6 +2801,7 @@ A variable's stream also holds its language linkage (`ScopeData`,
 | `0-cxx-for-range` | flag | in | bit |  |
 | `0-inline-implied` | flag | in | bit | as `0-inline` |
 | `0-placeholder` | written | out | - | bits 14-15: the placeholder (`auto`, `decltype(auto)`, `__auto_type`) the type was deduced from (Kiln WP-3583, `kiln_ast/src/decl.rs:1102`, `VarPlaceholder`): the deduced type is the fact (the declaration's type row), and an undeduced placeholder is in the type (`TypeView` `Auto`). Reading it is `docs/wp/WP-156.md`'s |
+| `0-retired` | bookkeeping | out | - | bit 24: a variable that Kiln made for a computation that is over; it has no initializer and no statement declares it (Kiln WP-5619). Only `ExpansionData` `count` and `ColdDeclData` `eval_loops` name such a variable |
 | `0-static-init-fact` | flag | out | - | bits 16-23: the static-initialization fact (`Ast::static_init_fact`, Kiln WP-3650, `kiln_ast/src/decl.rs:1047`, `:1132`): recorded only when `FrontEndOptions::static_init_facts` / `-fkiln-static-init-facts` is on, which Slip keeps off (`slip_kiln::check::not_modelled`), so these bits are always 0 (`rebuild_var_spec` leaves them unaccounted so any set bit flags `VarSpec/0`) |
 
 ### `kiln_ast::decl::VarStorage`
@@ -3027,6 +3031,7 @@ it, the stream is indeterminate
 | `flags-scoped-struct` | written | out | - | `enum struct` against `enum class` |
 | `flags-fixed` | flag | in | bit |  |
 | `flags-being-defined` | bookkeeping | out | - | state of the parse |
+| `flags-open-instance` | bookkeeping | out | - | `flags-being-defined` by an instantiation, cleared with it (Kiln WP-5944) |
 | `flags-complete` | flag | in | bit |  |
 | `templ` | entity | in | record TemplLink |  |
 
@@ -3295,6 +3300,7 @@ map keyed by `DeclId`, and its row says what an entry's value is.
 | `key_function` | entity | demand | - | §11.5 |
 | `dtor_delete` | entity | demand | - | §11.5 |
 | `dtor_delete_this` | child | demand | - | §11.5 |
+| `eval_loops` | child | demand | - | §11.1, property 9 |
 | `record_pack` | value | in | uv? |  |
 | `contracts` | child | in | child* | the function's contract assertions, in order |
 | `asm_label` | name | in | string? |  |
@@ -3715,7 +3721,20 @@ Both the pattern parts and, once expanded, the expansions are written.
 | `body` | child | in | child |  |
 | `prelude` | child | in | child* |  |
 | `expansions` | child | in | child* |  |
+| `count_form` | flag | in | enum ExpansionCount |  |
+| `count` | child | in | child* | what the number of elements was computed from (Kiln WP-5619): the `end-expr`, `begin - begin`, `++b` and, by `count_form`, the comparisons. The functions they select are named nowhere else |
 | `colon` | location | out | - |  |
+
+### `kiln_ast::stmt::ExpansionCount`
+
+`kind=enum; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `None` | flag | in | tag 1 | a pattern, or a statement that is not iterating |
+| `Difference` | flag | in | tag 2 |  |
+| `Compared` | flag | in | tag 3 |  |
+| `ComparedIter` | flag | in | tag 4 |  |
 
 ### `kiln_ast::stmt::CoroutineBodyData`
 
@@ -4171,6 +4190,7 @@ Rules the rows refer to:
 | `CStyleCastExpr.aux` | flag | in | enum CastKind |  |
 | `CStyleCastExpr.a` | child | in | child |  |
 | `CStyleCastExpr.b` | entity | in | type* | as `ImplicitCastExpr.b` |
+| `CXXFunctionalCastExpr.bits-elided-list` | flag | in | bit | bit 4: `T{y}` whose element is the object itself, which is another expression than `T(y)` (Kiln WP-6087) |
 | `CXXFunctionalCastExpr.aux` | flag | in | enum CastKind |  |
 | `CXXFunctionalCastExpr.a` | child | in | child |  |
 | `CXXFunctionalCastExpr.b` | entity | in | type* | as `ImplicitCastExpr.b` |
@@ -4252,6 +4272,7 @@ Rules the rows refer to:
 | `CXXTypeidExpr.a` | child | in | enum TypeidOperand |  |
 | `UnaryExprOrTypeTraitExpr.bits-arg-is-type` | flag | in | bit | bit 4 |
 | `UnaryExprOrTypeTraitExpr.aux` | flag | in | enum TraitKind |  |
+| `UnaryExprOrTypeTraitExpr.b` | value | in | uv | log2 + 1 of the alignment an `alignof` of an enumeration not defined yet keeps, else 0 (Kiln WP-5906) |
 | `UnaryExprOrTypeTraitExpr.a-type` | type | in | type | when the operand is a type |
 | `UnaryExprOrTypeTraitExpr.a-expr` | child | in | child | when it is not |
 | `TypeTraitExpr.aux` | flag | in | enum TypeTrait |  |
@@ -7024,6 +7045,34 @@ compared: the fact is refused, not digested
 through the rules for operands and substitutions in `digest.md` §2.4–§2.5.
 WP-318 reads `SubstRef::naming_class` for failed matches. `SpecRef::naming_class`
 and the naming class on a completed `SubstRef` await WP-152's follow-up.
+Seven of its records are named here and not written (WP-802):
+- `reflect_operands` (Kiln WP-5560), the mark of a row that names the operand of a
+  `^^`: the `CXXReflectExpr` itself is written, with what it designates (§10.8,
+  `differ/_/reflected-namespace-hidden-by-a-function`);
+- `elaborated_tags` (Kiln WP-5689), which rows name the tag of an elaborated type
+  specifier and so have no routes: a note for the front end's own check;
+- `judged_checks` (Kiln WP-6214), the constraint checks whose answer was found
+  before: the answer is in the account of the key that asks, which is read;
+- `SkipStop` and `SkippedName::stop` (Kiln WP-6249), the place and the number of the
+  failed requirement that a skipped name stands behind: the account that counts the
+  name is read, and the place is a location;
+- `object_lookups` (Kiln WP-5770), what the class of the object has under the first
+  name of a member-access qualifier, for each specialization: the lookup that the
+  instantiation acts on, so its answer is in the instantiation's own definition, which
+  is written (`differ/_/object-class-has-the-qualifiers-first-name`);
+- the `MissIn…` values of `SkipReason` (Kiln WP-6254), where a counted miss of a key
+  stands: the count is in the key's account, which is read, and the place is a location;
+- the values 19 to 23 of `RegionPart` (Kiln WP-5691): `EnclosingNttpType`,
+  `EnclosingTtpParams`, `EnclosingConstraint` and `EnclosingArgs`, what a declaration
+  outside its class repeats of the class's template head, and `AbbreviatedConstraint`,
+  a constraint without an account. An attempt writes the part of each entry in its
+  key's region (`digest.md` §2.5), and the region has only the parts that belong to the
+  key's kind. These five belong to none (`RegionPart::belongs_to`,
+  `kiln_ast/src/written_refs.rs:4006`; Kiln `spec/ast.md` §18.19), as `DeclType` to
+  `FunctionDefault` (13 to 18) before them: only the selection coverage reads them, which
+  no digest does. So no two programs differ in one there, and there is no pair. The test
+  `subst_additional_kinds::failed_attempts::wp802_no_key_has_a_part_of_the_selection_coverage`
+  fails when a key gets one.
 `decl_extents` records positions and is off unless a client turns it on.
 `Ast::static_init_facts` (Kiln WP-3650, `kiln_ast/src/ast.rs:137`) is likewise
 transient and off by default. It is on only in the parses of
@@ -7588,6 +7637,7 @@ The numbers are Slip's own and are never reused.
 | 6 | `inherited_constructor` | an inheriting constructor | `ref`: `inheriting_ctor`; then `ref`: `inherited_ctor` |
 | 7 | `default_immediates` | a function, a field or a `default_argument` unit | `count`, then `value` for each (§11.4) |
 | 8 | `definition` | an entity of the definition class, one whose definition an instantiation added outside its class, or a variable whose own unit leaves its out-of-line definition out (§11.9) | the rows §11.9 lists, in its order |
+| 9 | `eval_loops` | a specialisation of a metafunction that iterates a range argument | `child*`: for each range-based `for` of the body Kiln made to evaluate a call, `begin`, `end`, `!=`, `++` and `*` as selected (`Ast::eval_loops`, Kiln WP-5619) |
 
 A resolved unit `default_immediates` has a discriminator: the index of
 the parameter as `uv`, absent for a field. A discriminator is encoded as

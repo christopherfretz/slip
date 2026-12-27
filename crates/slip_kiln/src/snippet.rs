@@ -310,7 +310,7 @@ pub struct Extra<'a> {
 ///
 /// It is [`parse_with`] with [`Extra::default()`].
 pub fn parse<R>(snippet: &Snippet<'_>, f: impl FnOnce(&Parsed<'_>) -> R) -> Result<R, String> {
-    parse_on(snippet, &Extra::default(), None, false, f)
+    parse_on(snippet, &Extra::default(), None, false, |_| {}, f)
 }
 
 /// [`parse`] as `kiln -std=<std> [--target=<target>] <args>
@@ -327,7 +327,7 @@ pub fn parse_with<R>(
     extra: &Extra<'_>,
     f: impl FnOnce(&Parsed<'_>) -> R,
 ) -> Result<R, String> {
-    parse_on(snippet, extra, None, false, f)
+    parse_on(snippet, extra, None, false, |_| {}, f)
 }
 
 /// [`parse_with`] with Kiln's written-reference table (Kiln `spec/ast.md`
@@ -340,12 +340,49 @@ pub fn parse_with_tables<R>(
     extra: &Extra<'_>,
     f: impl FnOnce(&Parsed<'_>) -> R,
 ) -> Result<R, String> {
-    parse_on(snippet, extra, None, true, f)
+    parse_on(snippet, extra, None, true, |_| {}, f)
+}
+
+/// [`parse_with_tables`], the finished AST changed by `amend` before `f` sees it: a
+/// record that no known program gives (a mark of a later Kiln, a module image's).
+/// A test that uses it says so.
+pub fn parse_amended<R>(
+    snippet: &Snippet<'_>,
+    extra: &Extra<'_>,
+    amend: impl FnOnce(&mut kiln::ast::Ast),
+    f: impl FnOnce(&Parsed<'_>) -> R,
+) -> Result<R, String> {
+    parse_on(snippet, extra, None, true, amend, f)
+}
+
+/// Marks the definition-time found set of every row, and the candidates of every main
+/// row's associated set, with `mark` (a `FOUND_INCOMPLETE_*` cause; Kiln `spec/ast.md`
+/// §18.13.11). For [`parse_amended`].
+#[allow(clippy::disallowed_methods, reason = "it writes the marks `whole_sets` reads")]
+pub fn mark_lookup_sets(ast: &mut kiln::ast::Ast, mark: u8) {
+    use kiln::ast::written_refs::{FoundSetId, WrittenRefs};
+    let marked = |refs: &mut WrittenRefs, set: FoundSetId| {
+        let old = refs.found_set(set);
+        let (decls, how, flags) = (old.decls.to_vec(), old.how, old.flags);
+        refs.intern_found(&decls, how, flags | mark)
+    };
+    let refs = &mut ast.written_refs;
+    for (id, set) in refs.found_rows().to_vec() {
+        let set = marked(refs, set);
+        refs.set_found(id, set);
+    }
+    let rows: Vec<_> = refs.iter().map(|(id, _)| id).collect();
+    for id in rows {
+        let Some(adl) = refs.adl_set(id).cloned() else { continue };
+        let found = adl.found().map(|set| marked(refs, set));
+        refs.set_adl(id, adl.with_found(found));
+    }
 }
 
 /// [`parse_with`] with the front end's thread given `stack` bytes instead
 /// of `kiln`'s default (`-fkiln-stack-size=`; the tests of the stack
-/// guard), and the two tables of [`parse_with_tables`] when `tables`.
+/// guard), and the two tables of [`parse_with_tables`] when `tables`; `amend` as in
+/// [`parse_amended`].
 ///
 /// [`Parsed::unit`] has the unit's preprocessing record, as
 /// [`crate::parse_observer_with`]'s unit does (`crate::ranges` answers
@@ -356,6 +393,7 @@ fn parse_on<R>(
     extra: &Extra<'_>,
     stack: Option<usize>,
     tables: bool,
+    amend: impl FnOnce(&mut kiln::ast::Ast),
     f: impl FnOnce(&Parsed<'_>) -> R,
 ) -> Result<R, String> {
     let checked = check(snippet)?;
@@ -363,9 +401,10 @@ fn parse_on<R>(
     if let Some(bytes) = stack {
         lang.line.push(format!("-fkiln-stack-size={bytes}"));
     }
-    let done = on_front_end_thread(&lang, || {
+    let mut done = on_front_end_thread(&lang, || {
         front_end(snippet, &checked, &lang, tables, !extra.subst_keys_off)
     })?;
+    amend(&mut done.ast);
     let paths: HashMap<FileId, &str> =
         done.loaded.iter().map(|&(file, index)| (file, snippet.files[index].0)).collect();
     let parsed = Parsed {
@@ -1325,6 +1364,12 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         odr_uses_off,
         drain_inst_chains,
         no_ns_layout,
+        launcher,
+        gcc_ignored_options,
+        gcc_ignored_words,
+        dump_key_entities,
+        omit_completion_places,
+        input_files,
     } = a;
     macro_rules! io {
         ($($field:ident),* $(,)?) => {
@@ -1493,6 +1538,19 @@ fn io_change(base: &Args, a: &Args) -> Option<&'static str> {
         // (`no_ns_layout`, documented in Kiln as not a command-line option).
         drain_inst_chains,
         no_ns_layout,
+        // Kiln WP-5681 / WP-6144: a compiler launcher, and the options that Kiln
+        // ignores for a GCC driver. The program `kiln` has neither.
+        launcher,
+        gcc_ignored_options,
+        gcc_ignored_words,
+        // Kiln WP-5745: a dump of the substitution keys with skipped places
+        // (`-fkiln-dump-key-entities`), and a hidden switch that leaves places
+        // out of the recorded table.
+        dump_key_entities,
+        omit_completion_places,
+        // Kiln WP-6287: the inputs that no output may be, set by the driver
+        // (no command-line option).
+        input_files,
     );
     // The parts of three option groups that are files or reports; their
     // limits and the sanitizer set are the language's.
@@ -1701,9 +1759,14 @@ mod tests {
         text.push_str(";\nint after = 2;\n");
         let files = [("deep.cpp", text.as_str())];
         let s = Snippet { files: &files, main: "deep.cpp", include: &[], std: "c++20" };
-        let (errors, diags) = parse_on(&s, &Extra::default(), Some(8 << 20), false, |p| {
-            (p.errors, p.diagnostics.clone())
-        })
+        let (errors, diags) = parse_on(
+            &s,
+            &Extra::default(),
+            Some(8 << 20),
+            false,
+            |_| {},
+            |p| (p.errors, p.diagnostics.clone()),
+        )
         .unwrap();
         assert!(errors >= 1);
         assert!(
@@ -1906,6 +1969,9 @@ mod tests {
             ("-fkiln-dump-selection-coverage", "dump_selection_coverage"),
             ("-fkiln-dump-deduction-inputs", "dump_deduction_inputs"),
             ("-fkiln-dump-odr-uses", "odr_uses"),
+            // Kiln WP-5745's dump also turns the table's own dump on.
+            ("-fkiln-dump-key-entities", "dump_written_refs"),
+            ("-fkiln-omit-completion-places-for-testing", "omit_completion_places"),
         ] {
             let actual = Args::parse_as("kiln", &[arg.to_owned()]);
             assert_eq!(io_change(&base, &actual), Some(field), "{arg}");

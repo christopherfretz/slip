@@ -6,4 +6,7 @@ charged library keys from <string>, which kept the observer out of the verified-
 (R4). Kiln WP-5033 and WP-5055 left the std::string operand charged; Kiln WP-5061's proof rules
 for the pure dependent value forms (std::basic_string's npos) close it, and the image is verified,
 as it was before Kiln WP-5018 (Kiln 500ee506e).
+Since Kiln WP-6366 a key that completes a class none of its rows names has no account. Here these are
+the four rows of <string> that `expect` lists, equal on both sides. The RIGHT image is accepted by
+outcome. It is verified again when Kiln records the class (Kiln WP-6780).
 clang++-19 -std=c++17: both images compile.

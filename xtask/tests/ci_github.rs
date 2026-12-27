@@ -2927,7 +2927,8 @@ fn wp813_the_committed_slice_reference_is_well_formed() {
     let path = repo().join("bench/baselines/lib-support-slice.toml");
     let text = std::fs::read_to_string(path).unwrap();
     let rows: Vec<&str> = text.split("\n[").skip(1).collect();
-    assert!(rows.iter().any(|r| r.starts_with("aarch64.valgrind-absent]\n")), "{text}");
+    // The architecture that was measured at this pin of the front end.
+    assert!(rows.iter().any(|r| r.starts_with("x86_64.valgrind-absent]\n")), "{text}");
     for row in rows {
         let value = |key: &str| {
             row.lines()

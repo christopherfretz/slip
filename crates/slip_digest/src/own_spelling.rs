@@ -95,6 +95,10 @@ pub(crate) enum Fact {
     /// it was written (`TemplateTables` `dependent_member_found`, Kiln
     /// WP-4869), never empty, which Kiln's profile does not hold.
     MemberFound(Vec<DeclId>),
+    /// The alignment, as log2 + 1, that an `alignof` of an enumeration not
+    /// defined yet keeps (`ExprArena::fixed_alignof`, Kiln WP-5906), which
+    /// Kiln's profile does not hold.
+    Align(u32),
 }
 
 /// The kind tags of a list entry (§4.4 "Spellings").
@@ -108,6 +112,7 @@ pub(crate) const FACT_REDECL: u64 = 7;
 pub(crate) const FACT_CONVERSION: u64 = 8;
 pub(crate) const FACT_OWNER: u64 = 9;
 pub(crate) const FACT_MEMBER_FOUND: u64 = 10;
+pub(crate) const FACT_ALIGN: u64 = 11;
 
 impl Fact {
     /// Whether the fact makes a list due: a non-empty set, or an alias
@@ -121,7 +126,8 @@ impl Fact {
             | Fact::Round(_, _)
             | Fact::Conversion(_, _)
             | Fact::Owner(_)
-            | Fact::MemberFound(_) => true,
+            | Fact::MemberFound(_)
+            | Fact::Align(_) => true,
             Fact::Redecl(bs) => !bs.is_empty(),
         }
     }
@@ -339,6 +345,55 @@ pub(crate) fn write_unit_list(w: &mut Walk<'_>, s: &mut Stream) {
     encode_facts(w, s, facts, relax_predicate, relax_prod);
 }
 
+/// Encodes a fact without a lookup set.
+fn write_plain_fact(w: &mut Walk<'_>, s: &mut Stream, fact: Fact) {
+    match fact {
+        Fact::Chosen(ds) => {
+            s.uv(FACT_CHOSEN).count(ds.len());
+            for d in ds {
+                w.write_ref_opt(s, d);
+            }
+        }
+        Fact::Alias(d) => {
+            s.uv(FACT_ALIAS);
+            w.write_ref(s, d);
+        }
+        Fact::Owner(d) => {
+            s.uv(FACT_OWNER);
+            w.write_ref(s, d);
+        }
+        Fact::MemberFound(ds) => {
+            s.uv(FACT_MEMBER_FOUND);
+            w.write_refs_sorted(s, &ds);
+        }
+        Fact::Align(log) => {
+            s.uv(FACT_ALIGN).uv(u64::from(log));
+        }
+        Fact::Profile(bytes) => {
+            s.uv(FACT_PROFILE).bytes(&bytes);
+        }
+        Fact::Round(root, modes) => {
+            s.uv(FACT_ROUND).uv(root).count(modes.len());
+            for (at, mode) in modes {
+                s.uv(at).tag(crate::tables::fp_round::row(&mode));
+            }
+        }
+        Fact::Conversion(root, targets) => {
+            s.uv(FACT_CONVERSION).uv(root).count(targets.len());
+            for (at, target) in targets {
+                s.uv(at).digest(&target);
+            }
+        }
+        Fact::Redecl(blobs) => {
+            s.uv(FACT_REDECL).count(blobs.len());
+            for b in blobs {
+                s.bytes(&b);
+            }
+        }
+        Fact::Found(_, _, _) | Fact::Oper(_, _, _) => unreachable!(),
+    }
+}
+
 /// Encodes `facts` into `s` in walk order (`write_unit_list` and rule 13's
 /// `redecl_spellings`): `relax_predicate` builds `list'` now (test-predicate
 /// mode), `relax_prod` records pending facts (production G-pat mode).
@@ -388,48 +443,7 @@ fn encode_facts(
             ),
             other => {
                 let start = s.as_bytes().len();
-                match other {
-                    Fact::Chosen(ds) => {
-                        s.uv(FACT_CHOSEN).count(ds.len());
-                        for d in ds {
-                            w.write_ref_opt(s, d);
-                        }
-                    }
-                    Fact::Alias(d) => {
-                        s.uv(FACT_ALIAS);
-                        w.write_ref(s, d);
-                    }
-                    Fact::Owner(d) => {
-                        s.uv(FACT_OWNER);
-                        w.write_ref(s, d);
-                    }
-                    Fact::MemberFound(ds) => {
-                        s.uv(FACT_MEMBER_FOUND);
-                        w.write_refs_sorted(s, &ds);
-                    }
-                    Fact::Profile(bytes) => {
-                        s.uv(FACT_PROFILE).bytes(&bytes);
-                    }
-                    Fact::Round(root, modes) => {
-                        s.uv(FACT_ROUND).uv(root).count(modes.len());
-                        for (at, mode) in modes {
-                            s.uv(at).tag(crate::tables::fp_round::row(&mode));
-                        }
-                    }
-                    Fact::Conversion(root, targets) => {
-                        s.uv(FACT_CONVERSION).uv(root).count(targets.len());
-                        for (at, target) in targets {
-                            s.uv(at).digest(&target);
-                        }
-                    }
-                    Fact::Redecl(blobs) => {
-                        s.uv(FACT_REDECL).count(blobs.len());
-                        for b in blobs {
-                            s.bytes(&b);
-                        }
-                    }
-                    Fact::Found(_, _, _) | Fact::Oper(_, _, _) => unreachable!(),
-                }
+                write_plain_fact(w, s, other);
                 let end = s.as_bytes().len();
                 if let Some(lp) = &mut list_prime {
                     for &b in &s.as_bytes()[start..end] {
@@ -551,10 +565,11 @@ fn record_pending_undue_list(w: &mut Walk<'_>, facts: &[Fact]) {
             | Fact::Conversion(_, _)
             | Fact::Redecl(_)
             | Fact::Owner(_)
-            | Fact::MemberFound(_) => {
+            | Fact::MemberFound(_)
+            | Fact::Align(_) => {
                 unreachable!(
-                    "due == false excludes Alias, Profile, Round, Conversion, Redecl, Owner and \
-                     MemberFound"
+                    "due == false excludes Alias, Profile, Round, Conversion, Redecl, Owner, \
+                     MemberFound and Align"
                 )
             }
         }
@@ -594,7 +609,8 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
             | Fact::Conversion(_, _)
             | Fact::Redecl(_)
             | Fact::Owner(_)
-            | Fact::MemberFound(_) => false,
+            | Fact::MemberFound(_)
+            | Fact::Align(_) => false,
         };
         any_site |= hit;
         is_site.push(hit);
@@ -636,10 +652,11 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
             | Fact::Conversion(_, _)
             | Fact::Redecl(_)
             | Fact::Owner(_)
-            | Fact::MemberFound(_) => {
+            | Fact::MemberFound(_)
+            | Fact::Align(_) => {
                 unreachable!(
-                    "due == false excludes Alias, Profile, Round, Conversion, Redecl, Owner and \
-                     MemberFound"
+                    "due == false excludes Alias, Profile, Round, Conversion, Redecl, Owner, \
+                     MemberFound and Align"
                 )
             }
         }
@@ -2507,6 +2524,12 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
             }
         },
         K::UnaryExprOrTypeTraitExpr => {
+            // `expr_profile`'s mark: two spellings of one profile can keep
+            // different alignments.
+            if n.b() != 0 {
+                record(e);
+                push(w, Fact::Align(n.b()));
+            }
             if n.has(ExprFlags::ARG_IS_TYPE) {
                 kids.extend(x.trait_type_arg(e).map(I::T));
             } else if let Some(o) = id(n.a()) {

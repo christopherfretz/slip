@@ -198,6 +198,8 @@ fn cold_rows(w: &mut Walk<'_>, s: &mut Stream, d: DeclId, chain: &[DeclId]) {
         dtor_delete_this: _,
         record_pack: _,
         contracts: _,
+        // `demand` (§11.1, property 9).
+        eval_loops: _,
         asm_label,
         alignment,
         deprecation,

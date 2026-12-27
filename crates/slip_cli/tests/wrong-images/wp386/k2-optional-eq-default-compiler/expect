@@ -1,0 +1,9 @@
+states indeterminate_only mismatch verified_by_outcome
+findings 2
+finding derived_indeterminate bindings in alias std::__optional_eq_t<n::M, std::optional<n::M>>
+finding derived_indeterminate bindings in alias std::__optional_eq_t<std::optional<n::M>, n::M>
+tier 1
+waived substitution/unaccounted alias 2
+causes 1
+cause 2 unaccounted substitution/unaccounted
+not_waived none

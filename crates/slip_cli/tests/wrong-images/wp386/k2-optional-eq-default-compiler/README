@@ -1,0 +1,4 @@
+Correct-image control: the program of `k2-optional-eq` with the default compiler name, which gives
+another compatibility level than clang++-19. The match `std::__optional_eq_t<n::M, n::M>` has its
+account there. Two others have none since Kiln WP-5745, and they are equal on both sides, so the
+RIGHT image is accepted by outcome. The end is the same with the headers of libstdc++ 13 and 14.
