@@ -1102,8 +1102,8 @@ fn pieces_of(
     };
     // WP-404: when the in-place fallback does not apply, preserve the
     // refusal of the image path.
-    let in_place_or_image_error = |anchor, image| match exact_spelling(anchor) {
-        Err(Why::Spell(R::InPlaceNotRedecl)) => Err(Why::from(image)),
+    let in_place_or_image_error = |anchor, image: Why| match exact_spelling(anchor) {
+        Err(Why::Spell(R::InPlaceNotRedecl)) => Err(image),
         other => other.map(BuiltSpelling::declarator),
     };
     let (lead, path, post) = match form {
@@ -1115,18 +1115,20 @@ fn pieces_of(
             let image = match image_path(ask, side, view) {
                 Ok(image) => image,
                 Err(Why::Spell(image)) if side == Side::M => {
-                    return in_place_or_image_error(anchor, image);
+                    return in_place_or_image_error(anchor, image.into());
                 }
                 Err(reason) => return Err(reason),
             };
             let post = match (image.lookup, expected) {
-                (Err(ImageLookupError::Lookup(reason)), Some(expected)) => {
-                    Some((expected, PostReason::LookupRefused(reason.into())))
-                }
+                (
+                    Err(why @ (ImageLookupError::Lookup(_) | ImageLookupError::Unnamed)),
+                    Some(expected),
+                ) => Some((expected, PostReason::LookupRefused(why.reason()))),
+                (Err(why @ ImageLookupError::Unnamed), None) => return Err(why.reason()),
                 (Err(image), _) if side == Side::M => {
                     return in_place_or_image_error(anchor, image.reason());
                 }
-                (Err(reason), _) => return Err(reason.reason().into()),
+                (Err(reason), _) => return Err(reason.reason()),
                 (Ok(()), expected) if form == Form::FullUnrooted => {
                     Some((expected.ok_or(R::JudgeBindingUnkeyed)?, PostReason::UnrootedFull))
                 }
@@ -2058,6 +2060,12 @@ struct ImagePath {
 enum ImageLookupError {
     Lookup(R),
     Structure(R),
+    /// The view is in an unnamed namespace, which no path names. The path is
+    /// that of the named namespaces around it, and qualified lookup goes on
+    /// from the last one into the unnamed one only where it finds no member of
+    /// that name first ([namespace.qual]). Nothing here says whether it does,
+    /// so only a judged image can take such a spelling (WP-858).
+    Unnamed,
 }
 
 impl ImageLookupError {
@@ -2097,23 +2105,25 @@ impl ImageLookupError {
         }
     }
 
-    fn reason(self) -> R {
+    fn reason(self) -> Why {
         match self {
-            Self::Lookup(reason) | Self::Structure(reason) => reason,
+            Self::Lookup(reason) | Self::Structure(reason) => reason.into(),
+            Self::Unnamed => Reason::UnnamedView.into(),
         }
     }
 }
 
 /// The view's path in the image (row 111): its own names for a view that
 /// stays (`S`) or is outside the root (`Out`); `--to` and the names below the
-/// root for a view that moves (`M`). The path and its lookup are separate so
+/// root for a view that moves (`M`). An unnamed namespace has no component
+/// ([`ImageLookupError::Unnamed`]). The path and its lookup are separate so
 /// D-1 can pass a known spelling to the post-parse judge.
 fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why> {
     let ast = ask.unit.ast();
-    let path = view_path(ast, view).ok_or(R::ImageViewPathUnknown)?;
-    if path.iter().any(|c| c.name.is_none()) {
-        return Err(Reason::UnnamedView.into());
-    }
+    let mut path = view_path(ast, view).ok_or(R::ImageViewPathUnknown)?;
+    let written = path.len();
+    path.retain(|c| c.name.is_some());
+    let unnamed = path.len() != written;
     let text = |c: &Component| -> Vec<u8> {
         c.name.map(|s| ast.symbols().as_str(s).as_bytes().to_vec()).unwrap_or_default()
     };
@@ -2121,9 +2131,13 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why>
     match side {
         Side::S | Side::Out => {
             let syms: Vec<Symbol> = path.iter().filter_map(|c| c.name).collect();
-            let lookup = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
-                .map_err(|error| ImageLookupError::query(R::ImageLookupFailed, error))
-                .and_then(|got| image_verdict(got, target).map_err(ImageLookupError::Lookup));
+            let lookup = if unnamed {
+                Err(ImageLookupError::Unnamed)
+            } else {
+                resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
+                    .map_err(|error| ImageLookupError::query(R::ImageLookupFailed, error))
+                    .and_then(|got| image_verdict(got, target).map_err(ImageLookupError::Lookup))
+            };
             let components = path
                 .iter()
                 .map(|c| ImageComponent { ns: c.ns, text: text(c), inline: c.inline })
@@ -2149,15 +2163,19 @@ fn image_path(ask: &Ask<'_>, side: Side, view: DeclId) -> Result<ImagePath, Why>
                 .collect::<Result<_, _>>()
                 .map_err(|_| R::MovedToNotUtf8)?;
             syms.extend(below.iter().filter_map(|c| c.name));
-            let lookup = resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
-                .map_err(|error| ImageLookupError::query(R::MovedLookupFailed, error))
-                .and_then(|got| {
-                    if got.is_some() {
-                        Ok(())
-                    } else {
-                        admit_moved(ast, &path, from.len(), &syms[..to.len()], &syms, target)
-                    }
-                });
+            let lookup = if unnamed {
+                Err(ImageLookupError::Unnamed)
+            } else {
+                resolve_ns_path(ast, &NsCounterfactual::NONE, NsRef::Real(ast.tu), &syms)
+                    .map_err(|error| ImageLookupError::query(R::MovedLookupFailed, error))
+                    .and_then(|got| {
+                        if got.is_some() {
+                            Ok(())
+                        } else {
+                            admit_moved(ast, &path, from.len(), &syms[..to.len()], &syms, target)
+                        }
+                    })
+            };
             // `--to`'s components are never inline here: the root keeps its own
             // inline-ness (WB1) and is not one of the view's written components.
             let mut out: Vec<ImageComponent> = to
