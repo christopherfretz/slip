@@ -587,6 +587,43 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
     assert_eq!(p.pins, BTreeSet::from([UNIT, own]));
 }
 
+/// WP-858. Of a failed place the refusal of a name in an unnamed namespace alone
+/// says what stays: no other refusal does, nor that one at a place that did
+/// not fail, nor for a unit that does not move. What is around a place goes
+/// first.
+#[test]
+fn wp858_only_a_refused_name_in_an_unnamed_namespace_holds_what_it_found() {
+    let (own, near) = (Digest([7; 32]), Digest([8; 32]));
+    for (reason, subject, failed, around, stays) in [
+        (Reason::UnnamedView, UNIT, 10, None, UNIT),
+        (Reason::SpellRejected, UNIT, 10, None, own),
+        (Reason::UnnamedView, UNIT, 30, None, own),
+        (Reason::UnnamedView, ENTITY, 10, None, own),
+        (Reason::UnnamedView, UNIT, 10, Some(near), near),
+    ] {
+        let mut p = projection();
+        p.survey = blame::Survey::with_member(b"/src/m.cpp", own);
+        let ladder = p.ladders.sites.get_mut(&at(10)).unwrap();
+        ladder.subjects = BTreeSet::from([subject]);
+        ladder.reasons = BTreeSet::from([reason]);
+        let around = around.map(|key| (key, "diagnostic")).into_iter().collect();
+        // The reader without an answer names no unit: its own file is next.
+        let unread = BTreeMap::from([(READER, RecheckFailure::Unavailable)]);
+        let m = Measured { around, unread, ..measured(&p, &[at(failed)], &[]) };
+        let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+        let round = with_basis("wp858-refused-name", |basis| {
+            let refold =
+                |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let tracks = [track(READER, &["/src/m.cpp"])];
+            let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+            let (table, driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &BTreeSet::from([UNIT, own, near]), &table, &basis, &driver, 0)
+        });
+        assert!(round.is_some(), "{reason:?} {failed}");
+        assert_eq!(p.pins, BTreeSet::from([stays]), "{reason:?} {failed}");
+    }
+}
+
 /// The next plan starts at the image that was rejected. A trial after it that
 /// was refused leaves no pin and no spelling to that plan or to the report.
 #[test]

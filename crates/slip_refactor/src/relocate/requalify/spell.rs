@@ -1120,12 +1120,10 @@ fn pieces_of(
                 Err(reason) => return Err(reason),
             };
             let post = match (image.lookup, expected) {
-                (
-                    Err(why @ (ImageLookupError::Lookup(_) | ImageLookupError::Unnamed)),
-                    Some(expected),
-                ) => Some((expected, PostReason::LookupRefused(why.reason()))),
-                (Err(why @ ImageLookupError::Unnamed), None) => return Err(why.reason()),
-                (Err(image), _) if side == Side::M => {
+                (Err(why), Some(expected)) if !matches!(why, ImageLookupError::Structure(_)) => {
+                    Some((expected, PostReason::LookupRefused(why.reason())))
+                }
+                (Err(image), _) if side == Side::M && image != ImageLookupError::Unnamed => {
                     return in_place_or_image_error(anchor, image.reason());
                 }
                 (Err(reason), _) => return Err(reason.reason()),
