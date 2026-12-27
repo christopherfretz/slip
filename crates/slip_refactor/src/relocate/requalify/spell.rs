@@ -1123,7 +1123,7 @@ fn pieces_of(
                 (Err(why), Some(expected)) if !matches!(why, ImageLookupError::Structure(_)) => {
                     Some((expected, PostReason::LookupRefused(why.reason())))
                 }
-                (Err(image), _) if side == Side::M && image != ImageLookupError::Unnamed => {
+                (Err(image), _) if side == Side::M => {
                     return in_place_or_image_error(anchor, image.reason());
                 }
                 (Err(reason), _) => return Err(reason.reason()),
