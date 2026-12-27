@@ -626,6 +626,7 @@ int main() { return legacy::f() + legacy::g(); }\n";
         let tag = format!("wp636-readers-passes-{standard}");
         let run = migrate_limited("40", &flags, &tag, main, &extra, "", &options);
         same_value(standard, &run.root, &run.summary, 2);
+        kept_by_the_ledger(&run.summary, &[]);
         let passes = rows(&run.summary, "passes");
         let states: Vec<_> = passes.iter().map(|pass| get_str(pass, "state").unwrap()).collect();
         assert_eq!(states, ["banked", "no_advance"]);
