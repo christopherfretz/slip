@@ -308,11 +308,10 @@ fn stopped(tag: &str, standard: &str, options: &[&str], source: &str) -> (i32, S
 /// 10 with two such calls. A run may respell such an argument, and verify NAMES each function
 /// with a changed literal.
 ///
-/// The control has no class of a block and always ended like this. In the other six the class
-/// had no digest, which hid the limit from the engine and the site ladders: they published
-/// nothing.
+/// The control has no class of a block and always ended like this, in every mode. In the other
+/// six the class had no digest, which hid the limit: no mode published them.
 #[test]
-fn wp652_limit_a_stringized_argument_read_at_run_time_beside_a_class_of_a_block() {
+fn wp652_known_limit_a_stringized_argument_read_at_run_time() {
     let dependency = "namespace legacy::detail {\ninline int fixed() { return 0; }\n}\n\
                       using namespace legacy;\nusing namespace detail;\n";
     let main = |body: &str| format!("int main() {{ {body} }}\n");

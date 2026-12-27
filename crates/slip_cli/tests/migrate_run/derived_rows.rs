@@ -745,7 +745,7 @@ fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
 #[test]
 fn a_recorded_part_that_differs_rejects() {
     check("recorded", include_str!("derived_rows/recorded_part_differs.txt"), |p| {
-        if p.name.starts_with("plain_") { passed(p) } else { kept(p) }
+        if p.name.starts_with("plain_") { moved(p) } else { kept(p) }
     });
 }
 
@@ -1091,14 +1091,14 @@ fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
     check("comparisons", include_str!("derived_rows/comparisons_in_templates.txt"), kept);
 }
 
-/// Images that no row stops: the ten strings, in any of the three modes and at
+/// Images that no row stops: the 28 strings, in any of the three modes and at
 /// their own standard with the engine too, are a stated limit of verify; the
 /// default argument of a second declaration with C linkage is in no unit
 /// (ordinary mode only, no owner).
 #[test]
 fn known_wrong_publications() {
     let strings = programs(include_str!("derived_rows/documented_strings.txt"));
-    assert_eq!(strings.len(), 10);
+    assert_eq!(strings.len(), 28);
     check_with("documented", &strings, &strings, changed);
     let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
     check_with("c-linkage", &fixture, &fixture, changed_without_ladders);
