@@ -213,7 +213,7 @@ fn wp802_known_loss_an_unrelated_function_in_the_destination() {
     unrelated_function("alias", |at, root, _, summary| {
         assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"), "{at}");
         assert!(!root.join("final.patch").exists(), "{at}");
-        let [reader] = super::wp463_ladders::rows(summary, "unconfirmed") else {
+        let [reader] = wp463_ladders::rows(summary, "unconfirmed") else {
             panic!("{at}: {summary:?}")
         };
         let why = "the compiler emits nothing that is written with a moved name";
