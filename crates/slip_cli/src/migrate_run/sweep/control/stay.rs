@@ -3,8 +3,8 @@
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
 use super::{
-    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, RecheckFailure, Trace, Value,
-    compare, json_obj, json_u64, protocol,
+    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, Reason, RecheckFailure, Trace,
+    Value, compare, json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
@@ -71,7 +71,7 @@ impl Projection {
         // than a rejected one: the image cannot be published with either.
         let open = rejected.iter().copied().chain(m.unread.keys().map(|id| id.0)).collect();
         // The units that are named come first, then those around the names,
-        // then whole files.
+        // then what a refused name was found to name, then whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
             (units, files) = self.whole_files(m, &open, movers, basis.tracks, true);
@@ -87,6 +87,17 @@ impl Projection {
             let again = m.errors.iter().filter(|(reader, _)| self.trace.erred.contains(reader));
             units.extend(again.flat_map(|(_, near)| near).map(|&key| (key, "diagnostic")));
             self.trace.erred.extend(m.errors.keys());
+        }
+        // WP-858: nothing that moves is around a rejected name whose caller
+        // stays. If the name is that of a member of an unnamed namespace, then
+        // no other path to it is left, and what the source's parse found it to
+        // name stays with the caller.
+        if units.is_empty() {
+            let unnamed = Reason::UnnamedView;
+            let sites = m.failures.iter().filter_map(|at| self.ladders.sites.get(at));
+            let refused = sites.filter(|ladder| ladder.reasons.contains(&unnamed));
+            let found = refused.flat_map(|ladder| ladder.subjects.intersection(movers));
+            units.extend(found.map(|&key| (key, unnamed.name())));
         }
         // No error and no finding names a unit. A place that no reader could
         // answer for is as it was written, and what took the answer stays.
