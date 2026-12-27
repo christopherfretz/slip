@@ -392,3 +392,37 @@ fn wp827_limit_a_policy_does_not_hold_a_class_that_only_friend_lines_declare() {
         assert_eq!(get_u64(entry, "achieved"), Some(achieved), "{} {switch:?}: {said}", p.name);
     }
 }
+
+/// A limit: the line of the class that moves is the first declaration of `W`, and the
+/// class with the second line stays. The first image has `friend class ::acme::W;` in
+/// the second line. A class that only a friend line declares is not found by its
+/// qualified name, so that image does not compile, and the judge rejects it. In the end
+/// all stays, as with the switch off.
+#[test]
+fn wp827_limit_a_qualified_name_does_not_find_a_class_that_a_friend_line_declares() {
+    let p = Program {
+        name: "second-line-stays",
+        main: "namespace legacy {\nclass A { friend class W; int n = 1; };\n\
+               class B { friend class W; int n = 2; };\n\
+               class W { public: static int read(const A &a, const B &b) { return a.n + b.n; } };\n\
+               }\nint main() { return legacy::W::read({}, {}) + 4; }\n",
+        files: &[],
+        policy: "stay legacy::B\n",
+        value: 7,
+    };
+    let all = ["legacy::A", "legacy::B", "legacy::W"];
+    ends(&p, None, &stay(&all));
+    let (_root, said, summary) = run(&p, Some("1"));
+    let first = format!("{:?}", rows(control(&summary), "stays")[0]);
+    assert!(first.contains("no class named 'W' in namespace 'acme'"), "{first}: {said}");
+    let on = End {
+        stay: &all,
+        causes: &[
+            "diagnostic: legacy::W",
+            "diagnostic: 'n' is a private member of 'A': all of m.cpp: legacy::A",
+        ],
+        plans: &[1, 2, 1],
+        stale: &[],
+    };
+    assert_eq!(ends(&p, Some("1"), &on), "");
+}
