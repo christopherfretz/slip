@@ -177,3 +177,9 @@ from the pool total before testing usage. It sends SIGTERM after two
 consecutive minute samples above 14 GiB used or a new out-of-memory kill
 in the pool. It also records the coordinating process's cumulative
 high-water RSS when each judgment file appears.
+
+The first ten [judgment rows](judgments.txt) match the first run exactly.
+The [minute samples](memory.tsv) show both the raw pool count and usage
+after subtracting inactive file cache. The [high-water marks](judgment-memory.tsv)
+are cumulative RSS in KiB for the coordinating process, read when each
+judgment file was detected by a one-second poll.

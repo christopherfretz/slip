@@ -1,0 +1,10 @@
+judgment=1 map=1 stays=0 refused=96 verify.9223372036854775808: accepted=8/104 (verified=1, vbo=7), rejected=4, not_parsed=92
+judgment=2 map=1 stays=0 refused=83 verify.9223372036854775809: accepted=21/104 (verified=5, vbo=16), rejected=40, not_parsed=43
+judgment=3 map=2 stays=3 refused=95 verify.9223372036854775810: accepted=9/104 (verified=1, vbo=8), rejected=22, not_parsed=73
+judgment=4 map=2 stays=3 refused=83 verify.9223372036854775811: accepted=21/104 (verified=5, vbo=16), rejected=80, not_parsed=3
+judgment=5 map=3 stays=34 refused=95 verify.9223372036854775812: accepted=9/104 (verified=1, vbo=8), rejected=8, not_parsed=87
+judgment=6 map=3 stays=34 refused=83 verify.9223372036854775813: accepted=21/104 (verified=5, vbo=16), rejected=14, not_parsed=69
+judgment=7 map=4 stays=79 refused=95 verify.9223372036854775814: accepted=9/104 (verified=1, vbo=8), rejected=11, not_parsed=84
+judgment=8 map=4 stays=79 refused=83 verify.9223372036854775815: accepted=21/104 (verified=5, vbo=16), rejected=14, not_parsed=69
+judgment=9 map=5 stays=80 refused=95 verify.9223372036854775816: accepted=9/104 (verified=1, vbo=8), rejected=11, not_parsed=84
+judgment=10 map=5 stays=80 refused=83 verify.9223372036854775817: accepted=21/104 (verified=5, vbo=16), rejected=14, not_parsed=69
