@@ -8,3 +8,7 @@ judgment=7 map=4 stays=79 refused=95 verify.9223372036854775814: accepted=9/104 
 judgment=8 map=4 stays=79 refused=83 verify.9223372036854775815: accepted=21/104 (verified=5, vbo=16), rejected=14, not_parsed=69
 judgment=9 map=5 stays=80 refused=95 verify.9223372036854775816: accepted=9/104 (verified=1, vbo=8), rejected=11, not_parsed=84
 judgment=10 map=5 stays=80 refused=83 verify.9223372036854775817: accepted=21/104 (verified=5, vbo=16), rejected=14, not_parsed=69
+judgment=11 map=6 stays=866 refused=3 verify.9223372036854775818: accepted=101/104 (verified=3, vbo=98), rejected=0, not_parsed=3
+judgment=12 map=6 stays=866 refused=1 verify.9223372036854775819: accepted=103/104 (verified=5, vbo=98), rejected=0, not_parsed=1
+judgment=13 map=7 stays=870 refused=2 verify.9223372036854775820: accepted=102/104 (verified=3, vbo=99), rejected=0, not_parsed=2
+judgment=14 map=7 stays=870 refused=0 verify.9223372036854775821: accepted=104/104 (verified=5, vbo=99), rejected=0, not_parsed=0
