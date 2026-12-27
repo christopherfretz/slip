@@ -2043,8 +2043,8 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         }
     }
     let image = (&after_image, &withheld, &demoted, &dir_sites);
-    let more = (&rooted_via, &fallen_unseen, &directives);
-    write_directive_edits(image, more, builder, files, &mut counters)?;
+    let more = (&rooted_via, &fallen_unseen);
+    write_directive_edits(image, more, &directives, builder, files, &mut counters)?;
     udir::refuse_unwritten_moved_targets(
         unit,
         rule,
@@ -2077,6 +2077,17 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     Ok(())
 }
 
+/// The specializations that the edit of a directive moves, by directive.
+type Respelled = HashMap<DeclId, Vec<(Digest, String)>>;
+
+/// `subjects` of a directive's edit and the specializations it moves.
+fn with_respelled(
+    subjects: &[(Digest, String)],
+    respelled: Option<&Vec<(Digest, String)>>,
+) -> BTreeMap<Digest, String> {
+    subjects.iter().chain(respelled.into_iter().flatten()).cloned().collect()
+}
+
 /// U1's directive edits (WP-305, [`udir`]), in declaration order: a `retarget` is a
 /// `replace` of the target's root components; a `pair` is an insertion after the
 /// directive's `;`, bound to it, rank 2 (design 09 §7). A `retarget` whose range the
@@ -2101,11 +2112,8 @@ fn write_directive_edits(
         &udir::AfterImage,
         &udir::DirectiveSites,
     ),
-    (rooted_via, fallen_unseen, respelled): (
-        &HashSet<DeclId>,
-        &HashMap<DeclId, Vec<Vec<u8>>>,
-        &HashMap<DeclId, Vec<(Digest, String)>>,
-    ),
+    (rooted_via, fallen_unseen): (&HashSet<DeclId>, &HashMap<DeclId, Vec<Vec<u8>>>),
+    respelled: &Respelled,
     builder: &mut MigrateClaimBuilder,
     files: &dyn Fn(FileId) -> Option<FileRef>,
     counters: &mut BTreeMap<String, u64>,
@@ -2113,9 +2121,6 @@ fn write_directive_edits(
     let mut edits: Vec<(&DeclId, &udir::Applied)> = after_image.iter().collect();
     edits.sort_unstable_by_key(|(d, _)| **d);
     for (d, applied) in edits {
-        let with_respelled = |subjects: &[(Digest, String)]| -> BTreeMap<Digest, String> {
-            subjects.iter().chain(respelled.get(d).into_iter().flatten()).cloned().collect()
-        };
         match &applied.edit {
             udir::UdirEdit::Retarget { file, lo, hi, pieces, pair } => {
                 if !builder.stances_at(*file, *lo, *hi).is_empty() {
@@ -2124,8 +2129,8 @@ fn write_directive_edits(
                          of the plan (fail closed)"
                     ));
                 }
-                let subjects =
-                    with_respelled(pair.as_ref().map_or(&[][..], |p| p.subjects.as_slice()));
+                let paired = pair.as_ref().map_or(&[][..], |p| p.subjects.as_slice());
+                let subjects = with_respelled(paired, respelled.get(d));
                 for (key, name) in &subjects {
                     builder.ensure_subject(*key, name.clone());
                 }
@@ -2177,7 +2182,7 @@ fn write_directive_edits(
             }
             udir::UdirEdit::Pair { file, at, semi_lo, pieces, subjects, old_site, .. } => {
                 keep_old_leg(builder, files, *old_site)?;
-                let subjects = with_respelled(subjects);
+                let subjects = with_respelled(subjects, respelled.get(d));
                 for (k, name) in &subjects {
                     builder.ensure_subject(*k, name.clone());
                 }
@@ -3301,8 +3306,8 @@ fn attach_respelled(
     classifier: &Classifier<'_, '_>,
     respelled: BTreeMap<WrittenRefId, Vec<(Digest, String)>>,
     claims: &mut [Claim],
-) -> HashMap<DeclId, Vec<(Digest, String)>> {
-    let mut through: HashMap<DeclId, Vec<(Digest, String)>> = HashMap::new();
+) -> Respelled {
+    let mut through = Respelled::new();
     for (name, moving) in respelled {
         let chain = components(ast, name).unwrap_or_default();
         let mut own = false;
