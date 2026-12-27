@@ -1,0 +1,237 @@
+Readers with each refusal cause by judgment. Columns are clang A, clang B, GCC 13, cause.
+judgment 1
+41 41 41 diag src/clang/include/clang/Basic/TargetOptions.h:26:7: redefinition of 'TargetOptions'
+1 1 1 diag src/clang/lib/Basic/CLWarnings.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/CharInfo.cpp:11:17: use of undeclared identifier 'clang'
+1 1 1 diag src/clang/lib/Basic/DarwinSDKInfo.cpp:16:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/DiagnosticIDs.cpp:22:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/ExpressionTraits.cpp:16:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/FileEntry.cpp:18:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/FileManager.cpp:38:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/FileSystemStatCache.cpp:20:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/IdentifierTable.cpp:34:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/LangOptions.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/LangStandards.cpp:14:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/NoSanitizeList.cpp:20:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/ObjCRuntime.cpp:21:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/OpenMPKinds.cpp:20:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/ParsedAttrInfo.cpp:19:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/ProfileList.cpp:22:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/SanitizerSpecialCaseList.cpp:15:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Sanitizers.cpp:19:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Sarif.cpp:32:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/SourceLocation.cpp:27:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/SourceManager.cpp:46:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/SourceMgrAdapter.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/TokenKinds.cpp:15:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/TypeTraits.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Warnings.cpp:30:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/XRayLists.cpp:18:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/DependencyDirectivesScanner.cpp:29:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/HeaderMap.cpp:28:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/HeaderSearch.cpp:50:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/InitHeaderSearch.cpp:31:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/MacroArgs.cpp:21:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/MacroInfo.cpp:29:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/PPCaching.cpp:15:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/PPCallbacks.cpp:12:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp:16:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/PPLexerChange.cpp:27:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/Pragma.cpp:56:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/PreprocessingRecord.cpp:37:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/PreprocessorLexer.cpp:20:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/ScratchBuffer.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/TokenConcatenation.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/TokenLexer.cpp:36:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/CharInfoTest.cpp:13:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/DarwinSDKInfoTest.cpp:15:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/DiagnosticTest.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/FileManagerTest.cpp:19:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/LineOffsetMappingTest.cpp:12:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/SanitizersTest.cpp:14:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/SarifTest.cpp:27:17: expected namespace name
+2 2 2 diag src/llvm/include/llvm/ADT/StringExtras.h:124:13: redefinition of 'isASCII'
+2 2 2 r1/added/added
+4 4 4 r1/changed/changed
+2 0 0 r1/derived_changed/derived_changed
+2 2 2 r1/removed/removed
+1 1 1 r4/unaccounted substitution/unaccounted/partial_match
+judgment 2
+41 41 41 diag src/clang/include/clang/Basic/TargetOptions.h:26:7: redefinition of 'TargetOptions'
+1 0 0 diag src/clang/unittests/Basic/DiagnosticTest.cpp:19:6: use of undeclared identifier 'clang'
+2 2 2 diag src/llvm/include/llvm/ADT/StringExtras.h:124:13: redefinition of 'isASCII'
+32 33 33 r1/added/added
+39 40 40 r1/changed/changed
+22 1 1 r1/derived_changed/derived_changed
+32 33 33 r1/removed/removed
+0 3 3 r4/unaccounted substitution/unaccounted/alias
+0 1 1 r4/unaccounted substitution/unaccounted/deduction
+2 3 3 r4/unaccounted substitution/unaccounted/partial_match
+judgment 3
+1 1 1 diag build/tools/clang/include/clang/Basic/DiagnosticCommonKinds.inc:6:59: use of undeclared identifier 'diag'
+1 1 1 diag src/clang/include/clang/Basic/TokenKinds.def:300:1: use of undeclared identifier 'tok'
+1 1 1 diag src/clang/include/clang/Basic/TokenKinds.def:469:1: use of undeclared identifier 'tok'
+1 1 1 diag src/clang/lib/Basic/CLWarnings.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/CharInfo.cpp:11:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/DarwinSDKInfo.cpp:16:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/ExpressionTraits.cpp:16:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/FileEntry.cpp:18:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/FileManager.cpp:38:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/FileSystemStatCache.cpp:20:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/LangOptions.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/LangStandards.cpp:14:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/NoSanitizeList.cpp:20:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/ObjCRuntime.cpp:21:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/OpenMPKinds.cpp:20:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/ParsedAttrInfo.cpp:19:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/ProfileList.cpp:22:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/SanitizerSpecialCaseList.cpp:15:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Sanitizers.cpp:19:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Sarif.cpp:32:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/SourceLocation.cpp:27:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/SourceManager.cpp:46:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/SourceMgrAdapter.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets.cpp:760:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/AArch64.cpp:27:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/AMDGPU.cpp:22:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/ARC.cpp:19:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/ARM.cpp:23:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/AVR.cpp:18:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/BPF.cpp:20:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/CSKY.cpp:16:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/DirectX.cpp:17:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/Hexagon.cpp:20:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/Lanai.cpp:18:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/Le64.cpp:20:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/LoongArch.cpp:21:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/MSP430.cpp:17:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/Mips.cpp:21:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/NVPTX.cpp:21:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/OSTargets.cpp:17:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/PNaCl.cpp:17:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/PPC.cpp:19:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/RISCV.cpp:23:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/SPIR.cpp:19:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/Sparc.cpp:19:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/SystemZ.cpp:21:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/TCE.cpp:18:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/VE.cpp:19:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/WebAssembly.cpp:21:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/X86.cpp:109:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Targets/XCore.cpp:19:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/TokenKinds.cpp:15:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/TypeTraits.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/XRayLists.cpp:18:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/DependencyDirectivesScanner.cpp:30:24: expected namespace name
+1 1 1 diag src/clang/lib/Lex/HeaderSearch.cpp:50:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/InitHeaderSearch.cpp:31:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/MacroArgs.cpp:21:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/MacroInfo.cpp:29:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/PPCaching.cpp:15:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/PPCallbacks.cpp:12:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp:16:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/PPLexerChange.cpp:27:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/PreprocessingRecord.cpp:37:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/PreprocessorLexer.cpp:20:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/ScratchBuffer.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/TokenLexer.cpp:36:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/DarwinSDKInfoTest.cpp:15:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/DiagnosticTest.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/FileManagerTest.cpp:19:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/LineOffsetMappingTest.cpp:12:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/SanitizersTest.cpp:14:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/SarifTest.cpp:27:17: expected namespace name
+17 17 17 r1/added/added
+22 22 22 r1/changed/changed
+17 1 1 r1/derived_changed/derived_changed
+17 17 17 r1/removed/removed
+0 8 8 r4/unaccounted substitution/unaccounted/alias
+3 3 3 r4/unaccounted substitution/unaccounted/deduction
+2 2 2 r4/unaccounted substitution/unaccounted/partial_match
+judgment 4
+1 1 1 diag build/tools/clang/include/clang/Basic/DiagnosticCommonKinds.inc:6:59: use of undeclared identifier 'diag'
+1 1 1 diag src/clang/include/clang/Basic/TokenKinds.def:300:1: use of undeclared identifier 'tok'
+1 1 1 diag src/clang/include/clang/Basic/TokenKinds.def:469:1: use of undeclared identifier 'tok'
+1 0 0 diag src/clang/unittests/Basic/DiagnosticTest.cpp:19:6: use of undeclared identifier 'clang'
+52 53 53 r1/added/added
+79 80 80 r1/changed/changed
+62 2 2 r1/derived_changed/derived_changed
+52 53 53 r1/removed/removed
+0 21 21 r4/unaccounted substitution/unaccounted/alias
+3 4 4 r4/unaccounted substitution/unaccounted/deduction
+3 4 4 r4/unaccounted substitution/unaccounted/partial_match
+judgment 5
+36 36 36 diag src/clang/include/clang/Basic/OpenCLOptions.h:123:35: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+31 31 31 diag src/clang/include/clang/Basic/SourceManager.h:1232:28: invalid operands to binary expression ('::clang::SourceLocation' and '::clang::SourceLocation')
+1 1 1 diag src/clang/include/clang/Basic/TokenKinds.def:300:1: use of undeclared identifier 'tok'
+1 1 1 diag src/clang/lib/Basic/CLWarnings.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/CharInfo.cpp:11:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/DarwinSDKInfo.cpp:16:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/ExpressionTraits.cpp:16:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/FileEntry.cpp:18:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/FileManager.cpp:38:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/FileSystemStatCache.cpp:20:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/LangOptions.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/LangStandards.cpp:14:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/ObjCRuntime.cpp:21:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/SanitizerSpecialCaseList.cpp:15:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/Sanitizers.cpp:19:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/TokenKinds.cpp:15:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/TypeTraits.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/DependencyDirectivesScanner.cpp:30:24: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/DarwinSDKInfoTest.cpp:15:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/FileManagerTest.cpp:19:17: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/SanitizersTest.cpp:14:17: expected namespace name
+1 1 1 diag src/third-party/unittest/googletest/include/gtest/gtest.h:1379:11: invalid operands to binary expression ('const clang::SourceLocation' and 'const clang::SourceLocation')
+5 5 5 r1/added/added
+8 8 8 r1/changed/changed
+3 0 0 r1/derived_changed/derived_changed
+5 5 5 r1/removed/removed
+1 1 1 r4/unaccounted substitution/unaccounted/partial_match
+judgment 6
+36 36 36 diag src/clang/include/clang/Basic/OpenCLOptions.h:123:35: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+31 31 31 diag src/clang/include/clang/Basic/SourceManager.h:1232:28: invalid operands to binary expression ('::clang::SourceLocation' and '::clang::SourceLocation')
+1 1 1 diag src/clang/include/clang/Basic/TokenKinds.def:300:1: use of undeclared identifier 'tok'
+1 1 1 diag src/third-party/unittest/googletest/include/gtest/gtest.h:1379:11: invalid operands to binary expression ('const clang::SourceLocation' and 'const clang::SourceLocation')
+9 9 9 r1/added/added
+14 14 14 r1/changed/changed
+8 0 0 r1/derived_changed/derived_changed
+9 9 9 r1/removed/removed
+2 2 2 r4/unaccounted substitution/unaccounted/partial_match
+judgment 7
+36 36 36 diag src/clang/include/clang/Basic/OpenCLOptions.h:123:35: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+1 0 0 diag src/clang/include/clang/Basic/Sanitizers.def:41:1: use of undeclared identifier 'SanitizerKind'
+31 31 31 diag src/clang/include/clang/Basic/SourceManager.h:1232:28: invalid operands to binary expression ('::clang::SourceLocation' and '::clang::SourceLocation')
+1 1 1 diag src/clang/include/clang/Basic/TokenKinds.def:300:1: use of undeclared identifier 'tok'
+1 1 1 diag src/clang/lib/Basic/CLWarnings.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/CharInfo.cpp:11:24: expected namespace name
+1 1 1 diag src/clang/lib/Basic/DarwinSDKInfo.cpp:16:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/ExpressionTraits.cpp:16:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/FileSystemStatCache.cpp:20:17: expected namespace name
+0 1 1 diag src/clang/lib/Basic/LangOptions.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/LangStandards.cpp:14:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/ObjCRuntime.cpp:21:17: expected namespace name
+0 1 1 diag src/clang/lib/Basic/SanitizerSpecialCaseList.cpp:15:17: expected namespace name
+0 1 1 diag src/clang/lib/Basic/Sanitizers.cpp:19:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/TokenKinds.cpp:15:17: expected namespace name
+1 1 1 diag src/clang/lib/Basic/TypeTraits.cpp:17:17: expected namespace name
+1 1 1 diag src/clang/lib/Lex/DependencyDirectivesScanner.cpp:30:24: expected namespace name
+1 1 1 diag src/clang/unittests/Basic/DarwinSDKInfoTest.cpp:15:17: expected namespace name
+0 1 1 diag src/clang/unittests/Basic/SanitizersTest.cpp:14:17: expected namespace name
+1 1 1 diag src/third-party/unittest/googletest/include/gtest/gtest.h:1379:11: invalid operands to binary expression ('const clang::SourceLocation' and 'const clang::SourceLocation')
+8 8 8 r1/added/added
+12 11 11 r1/changed/changed
+1 0 0 r1/derived_changed/derived_changed
+8 8 8 r1/removed/removed
+2 2 2 r4/unaccounted substitution/unaccounted/partial_match
+judgment 8
+36 36 36 diag src/clang/include/clang/Basic/OpenCLOptions.h:123:35: use of undeclared identifier 'isOpenCLVersionContainedInMask'
+1 0 0 diag src/clang/include/clang/Basic/Sanitizers.def:41:1: use of undeclared identifier 'SanitizerKind'
+31 31 31 diag src/clang/include/clang/Basic/SourceManager.h:1232:28: invalid operands to binary expression ('::clang::SourceLocation' and '::clang::SourceLocation')
+1 1 1 diag src/clang/include/clang/Basic/TokenKinds.def:300:1: use of undeclared identifier 'tok'
+1 1 1 diag src/third-party/unittest/googletest/include/gtest/gtest.h:1379:11: invalid operands to binary expression ('const clang::SourceLocation' and 'const clang::SourceLocation')
+9 9 9 r1/added/added
+14 14 14 r1/changed/changed
+2 0 0 r1/derived_changed/derived_changed
+9 9 9 r1/removed/removed
+2 2 2 r4/unaccounted substitution/unaccounted/partial_match

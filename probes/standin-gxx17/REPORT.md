@@ -7,6 +7,122 @@ and libstdc++ 13. The tool revision is
 `52449ac090a0127257677ab5ab3139e1b4a83ac4` with Kiln
 `4b3c3cae9c1e3a91525dad8657591469e6f1cb53`.
 
+## Result
+
+Slip published [a 16-file patch](final.patch) moving **55 of 861 owned
+units (6.4%)**. The remaining 806 stayed. All 104 readers passed the final
+judgment. All 104 compiled with GCC 13 after applying the patch. The linked
+BasicTests binary matched the baseline by test name and outcome, with
+81 passes, three skips and zero failures. **Wrong by these checks: 0.**
+The test and compile checks cover the BasicTests closure only.
+
+The [result lines](migrate.log) give `stop_reason=refusal_free` and
+`plan_state=complete`. The full [shard counts](count_accepted.txt) and
+`summary.judge_rounds` give **14 judgments across seven plans**. The
+short log counts one retained outer round and two judgments in the final
+control cycle. Each plan had two judgments. The last judgment used
+verification round `9223372036854775821`. The publication check found no
+missing, rejected or unverified reader. Sixteen read-only includes were
+skipped and unread by all observers, a coverage limit noted in the log.
+
+### What stayed
+
+The largest change came at plan 6. Input holds pinned 728 units, and
+acceptance at the second judgment rose from 21 to 103 readers. Four more
+file pins in plan 7 brought the final count to 104.
+
+| Owned stayers by cause | Count |
+|---|---:|
+| Input pin | 728 |
+| File pin | 37 |
+| Dependent to primary (S7) | 17 |
+| Primary to dependent (S7) | 16 |
+| Finding pin | 3 |
+| Diagnostic pin | 2 |
+| Physical friend | 2 |
+| Ownership merge pin | 1 |
+
+The six hold groups cleared with zero returned keys. The 771 held keys,
+stay-unit reasons and S6 pins have the same [class counts](stays.txt).
+The denominator uses `sides.movers` plus `stayer_census.rows`. The final
+stay set in the judgment table has 870 keys. Of these, 64 fall outside
+the owned census (50 primary-to-dependent and 14 unnamed positional keys).
+The declared kept list has 866 entries and is a separate count.
+
+### Final readers
+
+| Decided by the records alone (upper bound) | Accepted with equal undecided rows | Accepted only by the comparison | Held |
+|---:|---:|---:|---:|
+| 5 | 99 | 0 | 0 |
+
+The five verified shards had zero findings and no waived rows. This is
+an upper bound because this check relies on front-end certificates.
+The other 99 had mismatch verdicts with no unwaived causes. No outside
+compiler decided acceptance. The subsequent build tested the image
+independently. There were no final refusal classes to exemplify.
+
+Across those 99 readers, 139,588 `derived_indeterminate` findings had
+equal pre- and post-image digests. Each occurrence is counted per reader.
+The three largest sources were libstdc++ 13's `type_traits` (92,145),
+`tuple` (16,572) and `bits/stl_pair.h` (7,068). In 98 readers these were
+the only findings. In `DarwinSDKInfo.cpp` a removed and an added using
+directive were also waived as `nomination/clear`. Its unit record still
+lists `declarator_placement_unknown` and `rq_unemitted` as planning
+reasons. Its verify shard and the publication check both accepted it.
+
+### Comparison with clang commands
+
+The [cause counts](refusals.txt) compare the eight judgments common to
+the [archived clang runs](https://github.com/christopherfretz/slip/tree/3150ce3625b77d7708f4b0aa2b6d8223e67872d1/probes/standin-pin)
+and this run. The clang runs used x86_64, clang 19, C++17, libstdc++ 14,
+closed world and the same populated destination. A is Slip `4a14071977ad`
+with Kiln `3c6aabacdcc8`. B is Slip `aa853d340cab` with Kiln `c8b9d3935437`.
+Each column counts distinct readers per judgment and cause, using the
+first diagnostic or each unwaived (rule, cause, kind) triple.
+
+* **No new refusal class relative to B.** Every per-judgment count in
+  those columns matched. At judgments 2, 4, 6 and 8, B had four verified
+  and 17 accepted by outcome. GCC commands had five and 16 respectively.
+* Against A, the only additional class was `r4` with cause
+  `unaccounted substitution/unaccounted` and kind `alias`. It affected
+  3 readers at judgment 2, 8 at judgment 3 and 21 at judgment 4. B also
+  had this class, so it cannot be attributed to GCC alone.
+* Neither reference ran past judgment 8. There is no matched reference
+  here for the causes in judgments 9 through 14.
+
+### Independent build and test
+
+The [patch](final.patch) is 26,910 bytes, SHA-256
+`a8e204ccb249b10c8b69a590e93caacc1817f8451ae10615eaba2b4c2bcdd04a`.
+The verification used real copies of both trees.
+
+```sh
+mkdir "$PROOF"
+cp -a "$ROOT/src" "$ROOT/build" "$PROOF/"
+patch --batch --fuzz=0 -d "$PROOF" -p0 -i "$OUT/final.patch"
+```
+
+For each of the 104 commands, the build replaced the root with the copy,
+removed the front-end-only `--gcc-install-dir` argument, deleted the
+copied object and ran g++ 13 with `-std=gnu++17` in the copied working
+directory. All objects were regenerated. After deleting the corresponding
+copied outputs, the build replayed CMake's `link.txt` for clangSupport,
+clangBasic, clangLex and BasicTests in that order. It listed and ran
+BasicTests again and compared names and outcomes without timing fields.
+The [proof results](proof.txt) match the reference. Compile, link and
+tests used 90.43 CPU s and 23.87 s elapsed.
+
+### Full-run resources
+
+Elapsed time was 2,411.74 s. CPU time including the monitor and descendants
+was 9,295.94 s (8,983.66 user and 312.28 system). Peak coordinating RSS
+in the summary was 1,300,471,808 bytes. Across all 42 run records the
+largest worker peak was 1,264,996,352 bytes at judgment 4. The largest
+minute sample of combined process RSS was 3,687,980 KiB. Pool usage after
+subtracting inactive file cache peaked at 10.05 GiB in the samples.
+No out-of-memory kills occurred. No Slip processes remained and the
+job server reported zero lost or excess slots.
+
 ## Compiled comparison tests
 
 These tests use a separate checkout of `work/wp-852-compiler-rows`,

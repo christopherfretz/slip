@@ -1,0 +1,36 @@
+hold keys by why
+728 inputs
+37 file
+3 finding
+2 diagnostic
+1 ownership_merge
+stay units by reason
+728 inputs
+37 file
+3 finding
+2 diagnostic
+1 ownership_merge
+pins by class
+728 hold:inputs
+37 hold:file
+3 hold:finding
+2 hold:diagnostic
+1 hold:ownership_merge
+owned stayers by rule and cause
+728 S6:pin hold:inputs
+37 S6:pin hold:file
+14 S7:dependent_to_primary hold:tie:other
+10 S7:primary_to_dependent hold:tie:other
+6 S7:primary_to_dependent hold:tie:friend_first
+3 S6:pin hold:finding
+3 S7:dependent_to_primary hold:tie:friend_first
+2 S6:pin hold:diagnostic
+2 PhysicalFriend:physical_friend hold:tie:friend_first
+1 S6:pin hold:ownership_merge
+plan, hold state, keys, returned
+2 cleared 3 0
+3 cleared 2 0
+4 cleared 33 0
+5 cleared 1 0
+6 cleared 728 0
+7 cleared 4 0

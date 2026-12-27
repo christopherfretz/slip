@@ -1,0 +1,685 @@
+--- src/clang/include/clang/Basic/DarwinSDKInfo.h
++++ src/clang/include/clang/Basic/DarwinSDKInfo.h
+@@ -23,7 +23,7 @@
+ } // end namespace json
+ } // end namespace llvm
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// The information about the darwin SDK that was used during this compilation.
+ class DarwinSDKInfo {
+@@ -86,9 +86,9 @@
+   class RelatedTargetVersionMapping {
+   public:
+     RelatedTargetVersionMapping(
+-        VersionTuple MinimumKeyVersion, VersionTuple MaximumKeyVersion,
+-        VersionTuple MinimumValue, VersionTuple MaximumValue,
+-        llvm::DenseMap<VersionTuple, VersionTuple> Mapping)
++        ::clang::VersionTuple MinimumKeyVersion, ::clang::VersionTuple MaximumKeyVersion,
++        ::clang::VersionTuple MinimumValue, ::clang::VersionTuple MaximumValue,
++        llvm::DenseMap<::clang::VersionTuple, ::clang::VersionTuple> Mapping)
+         : MinimumKeyVersion(MinimumKeyVersion),
+           MaximumKeyVersion(MaximumKeyVersion), MinimumValue(MinimumValue),
+           MaximumValue(MaximumValue), Mapping(Mapping) {
+@@ -96,23 +96,23 @@
+     }
+ 
+     /// Returns the value with the lowest version in the mapping.
+-    const VersionTuple &getMinimumValue() const { return MinimumValue; }
++    const ::clang::VersionTuple &getMinimumValue() const { return MinimumValue; }
+ 
+     /// Returns the mapped key, or the appropriate Minimum / MaximumValue if
+     /// they key is outside of the mapping bounds. If they key isn't mapped, but
+     /// within the minimum and maximum bounds, std::nullopt is returned.
+-    std::optional<VersionTuple>
+-    map(const VersionTuple &Key, const VersionTuple &MinimumValue,
+-        std::optional<VersionTuple> MaximumValue) const;
++    std::optional<::clang::VersionTuple>
++    map(const ::clang::VersionTuple &Key, const ::clang::VersionTuple &MinimumValue,
++        std::optional<::clang::VersionTuple> MaximumValue) const;
+ 
+     /// Remap the 'introduced' availability version.
+     /// If None is returned, the 'unavailable' availability should be used
+     /// instead.
+-    std::optional<VersionTuple>
+-    mapIntroducedAvailabilityVersion(const VersionTuple &Key) const {
++    std::optional<::clang::VersionTuple>
++    mapIntroducedAvailabilityVersion(const ::clang::VersionTuple &Key) const {
+       // API_TO_BE_DEPRECATED is 100000.
+       if (Key.getMajor() == 100000)
+-        return VersionTuple(100000);
++        return ::clang::VersionTuple(100000);
+       // Use None for maximum to force unavailable behavior for
+       return map(Key, MinimumValue, std::nullopt);
+     }
+@@ -121,28 +121,28 @@
+     /// If None is returned for 'obsoleted', the 'unavailable' availability
+     /// should be used instead. If None is returned for 'deprecated', the
+     /// 'deprecated' version should be dropped.
+-    std::optional<VersionTuple>
+-    mapDeprecatedObsoletedAvailabilityVersion(const VersionTuple &Key) const {
++    std::optional<::clang::VersionTuple>
++    mapDeprecatedObsoletedAvailabilityVersion(const ::clang::VersionTuple &Key) const {
+       // API_TO_BE_DEPRECATED is 100000.
+       if (Key.getMajor() == 100000)
+-        return VersionTuple(100000);
++        return ::clang::VersionTuple(100000);
+       return map(Key, MinimumValue, MaximumValue);
+     }
+ 
+     static std::optional<RelatedTargetVersionMapping>
+     parseJSON(const llvm::json::Object &Obj,
+-              VersionTuple MaximumDeploymentTarget);
++              ::clang::VersionTuple MaximumDeploymentTarget);
+ 
+   private:
+-    VersionTuple MinimumKeyVersion;
+-    VersionTuple MaximumKeyVersion;
+-    VersionTuple MinimumValue;
+-    VersionTuple MaximumValue;
+-    llvm::DenseMap<VersionTuple, VersionTuple> Mapping;
++    ::clang::VersionTuple MinimumKeyVersion;
++    ::clang::VersionTuple MaximumKeyVersion;
++    ::clang::VersionTuple MinimumValue;
++    ::clang::VersionTuple MaximumValue;
++    llvm::DenseMap<::clang::VersionTuple, ::clang::VersionTuple> Mapping;
+   };
+ 
+   DarwinSDKInfo(
+-      VersionTuple Version, VersionTuple MaximumDeploymentTarget,
++      ::clang::VersionTuple Version, ::clang::VersionTuple MaximumDeploymentTarget,
+       llvm::DenseMap<OSEnvPair::StorageType,
+                      std::optional<RelatedTargetVersionMapping>>
+           VersionMappings =
+@@ -175,8 +175,8 @@
+   parseDarwinSDKSettingsJSON(const llvm::json::Object *Obj);
+ 
+ private:
+-  VersionTuple Version;
+-  VersionTuple MaximumDeploymentTarget;
++  ::clang::VersionTuple Version;
++  ::clang::VersionTuple MaximumDeploymentTarget;
+   // Need to wrap the value in an optional here as the value has to be default
+   // constructible, and std::unique_ptr doesn't like DarwinSDKInfo being
+   // Optional as Optional is trying to copy it in emplace.
+@@ -189,8 +189,8 @@
+ ///
+ /// \returns an error if the SDKSettings.json file is invalid, std::nullopt if
+ /// the SDK has no SDKSettings.json, or a valid \c DarwinSDKInfo otherwise.
+-Expected<std::optional<DarwinSDKInfo>>
+-parseDarwinSDKInfo(llvm::vfs::FileSystem &VFS, StringRef SDKRootPath);
++::clang::Expected<std::optional<DarwinSDKInfo>>
++parseDarwinSDKInfo(llvm::vfs::FileSystem &VFS, ::clang::StringRef SDKRootPath);
+ 
+ } // end namespace clang
+ 
+--- src/clang/include/clang/Basic/ExpressionTraits.h
++++ src/clang/include/clang/Basic/ExpressionTraits.h
+@@ -16,7 +16,7 @@
+ 
+ #include "llvm/Support/Compiler.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ enum ExpressionTrait {
+ #define EXPRESSION_TRAIT(Spelling, Name, Key) ET_##Name,
+--- src/clang/include/clang/Basic/MakeSupport.h
++++ src/clang/include/clang/Basic/MakeSupport.h
+@@ -12,11 +12,11 @@
+ #include "clang/Basic/LLVM.h"
+ #include "llvm/ADT/StringRef.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// Quote target names for inclusion in GNU Make dependency files.
+ /// Only the characters '$', '#', ' ', '\t' are quoted.
+-void quoteMakeTarget(StringRef Target, SmallVectorImpl<char> &Res);
++void quoteMakeTarget(::clang::StringRef Target, ::clang::SmallVectorImpl<char> &Res);
+ 
+ } // namespace clang
+ 
+--- src/clang/include/clang/Basic/OperatorPrecedence.h
++++ src/clang/include/clang/Basic/OperatorPrecedence.h
+@@ -16,7 +16,7 @@
+ 
+ #include "clang/Basic/TokenKinds.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// PrecedenceLevels - These are precedences for the binary/ternary
+ /// operators in the C99 grammar.  These have been named to relate
+@@ -44,7 +44,7 @@
+ }
+ 
+ /// Return the precedence of the specified binary operator token.
+-prec::Level getBinOpPrecedence(tok::TokenKind Kind, bool GreaterThanIsOperator,
++prec::Level getBinOpPrecedence(::clang::tok::TokenKind Kind, bool GreaterThanIsOperator,
+                                bool CPlusPlus11);
+ 
+ }  // end namespace clang
+--- src/clang/include/clang/Basic/Stack.h
++++ src/clang/include/clang/Basic/Stack.h
+@@ -19,7 +19,7 @@
+ #include "llvm/ADT/STLExtras.h"
+ #include "llvm/Support/Compiler.h"
+ 
+-namespace clang {
++namespace llvm {
+   /// The amount of stack space that Clang would like to be provided with.
+   /// If less than this much is available, we may be unable to reach our
+   /// template instantiation depth limit and other similar limits.
+--- src/clang/include/clang/Basic/TypeTraits.h
++++ src/clang/include/clang/Basic/TypeTraits.h
+@@ -16,7 +16,7 @@
+ 
+ #include "llvm/Support/Compiler.h"
+ 
+-namespace clang {
++namespace llvm {
+ /// Names for traits that operate specifically on types.
+ enum TypeTrait {
+ #define TYPE_TRAIT_1(Spelling, Name, Key) UTT_##Name,
+--- src/clang/include/clang/Support/RISCVVIntrinsicUtils.h
++++ src/clang/include/clang/Support/RISCVVIntrinsicUtils.h
+@@ -24,7 +24,7 @@
+ class raw_ostream;
+ } // end namespace llvm
+ 
+-namespace clang {
++namespace llvm {
+ namespace RISCV {
+ 
+ using VScaleVal = std::optional<unsigned>;
+--- src/clang/lib/Basic/DarwinSDKInfo.cpp
++++ src/clang/lib/Basic/DarwinSDKInfo.cpp
+@@ -15,9 +15,9 @@
+ 
+ using namespace clang;
+ 
+-std::optional<VersionTuple> DarwinSDKInfo::RelatedTargetVersionMapping::map(
+-    const VersionTuple &Key, const VersionTuple &MinimumValue,
+-    std::optional<VersionTuple> MaximumValue) const {
++std::optional<VersionTuple> llvm::DarwinSDKInfo::RelatedTargetVersionMapping::map(
++    const ::clang::VersionTuple &Key, const ::clang::VersionTuple &MinimumValue,
++    std::optional<::clang::VersionTuple> MaximumValue) const {
+   if (Key < MinimumKeyVersion)
+     return MinimumValue;
+   if (Key > MaximumKeyVersion)
+@@ -29,18 +29,18 @@
+   // a minor version number is present, to avoid recursing indefinitely into
+   // the major-only check.
+   if (Key.getMinor())
+-    return map(VersionTuple(Key.getMajor()), MinimumValue, MaximumValue);
++    return map(::clang::VersionTuple(Key.getMajor()), MinimumValue, MaximumValue);
+   // If this a major only key, return std::nullopt for a missing entry.
+   return std::nullopt;
+ }
+ 
+-std::optional<DarwinSDKInfo::RelatedTargetVersionMapping>
+-DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(
+-    const llvm::json::Object &Obj, VersionTuple MaximumDeploymentTarget) {
+-  VersionTuple Min = VersionTuple(std::numeric_limits<unsigned>::max());
+-  VersionTuple Max = VersionTuple(0);
+-  VersionTuple MinValue = Min;
+-  llvm::DenseMap<VersionTuple, VersionTuple> Mapping;
++std::optional<::llvm::DarwinSDKInfo::RelatedTargetVersionMapping>
++llvm::DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(
++    const llvm::json::Object &Obj, ::clang::VersionTuple MaximumDeploymentTarget) {
++  ::clang::VersionTuple Min = ::clang::VersionTuple(std::numeric_limits<unsigned>::max());
++  ::clang::VersionTuple Max = ::clang::VersionTuple(0);
++  ::clang::VersionTuple MinValue = Min;
++  llvm::DenseMap<::clang::VersionTuple, ::clang::VersionTuple> Mapping;
+   for (const auto &KV : Obj) {
+     if (auto Val = KV.getSecond().getAsString()) {
+       llvm::VersionTuple KeyVersion;
+@@ -73,8 +73,8 @@
+   return Version;
+ }
+ 
+-std::optional<DarwinSDKInfo>
+-DarwinSDKInfo::parseDarwinSDKSettingsJSON(const llvm::json::Object *Obj) {
++std::optional<::llvm::DarwinSDKInfo>
++llvm::DarwinSDKInfo::parseDarwinSDKSettingsJSON(const llvm::json::Object *Obj) {
+   auto Version = getVersionKey(*Obj, "Version");
+   if (!Version)
+     return std::nullopt;
+@@ -89,7 +89,7 @@
+     // FIXME: Generalize this out beyond iOS-deriving targets.
+     // Look for ios_<targetos> version mapping for targets that derive from ios.
+     for (const auto &KV : *VM) {
+-      auto Pair = StringRef(KV.getFirst()).split("_");
++      auto Pair = ::clang::StringRef(KV.getFirst()).split("_");
+       if (Pair.first.compare_insensitive("ios") == 0) {
+         llvm::Triple TT(llvm::Twine("--") + Pair.second.lower());
+         if (TT.getOS() != llvm::Triple::UnknownOS) {
+@@ -128,8 +128,8 @@
+                        std::move(VersionMappings));
+ }
+ 
+-Expected<std::optional<DarwinSDKInfo>>
+-clang::parseDarwinSDKInfo(llvm::vfs::FileSystem &VFS, StringRef SDKRootPath) {
++Expected<std::optional<::llvm::DarwinSDKInfo>>
++llvm::parseDarwinSDKInfo(llvm::vfs::FileSystem &VFS, ::clang::StringRef SDKRootPath) {
+   llvm::SmallString<256> Filepath = SDKRootPath;
+   llvm::sys::path::append(Filepath, "SDKSettings.json");
+   llvm::ErrorOr<std::unique_ptr<llvm::MemoryBuffer>> File =
+@@ -138,7 +138,7 @@
+     // If the file couldn't be read, assume it just doesn't exist.
+     return std::nullopt;
+   }
+-  Expected<llvm::json::Value> Result =
++  ::clang::Expected<llvm::json::Value> Result =
+       llvm::json::parse(File.get()->getBuffer());
+   if (!Result)
+     return Result.takeError();
+--- src/clang/lib/Basic/ExpressionTraits.cpp
++++ src/clang/lib/Basic/ExpressionTraits.cpp
+@@ -13,7 +13,7 @@
+ #include "clang/Basic/ExpressionTraits.h"
+ #include "llvm/Support/ErrorHandling.h"
+ #include <cassert>
+-using namespace clang;
++using namespace ::llvm;
+ 
+ static constexpr const char *ExpressionTraitNames[] = {
+ #define EXPRESSION_TRAIT(Spelling, Name, Key) #Name,
+@@ -25,12 +25,12 @@
+ #include "clang/Basic/TokenKinds.def"
+ };
+ 
+-const char *clang::getTraitName(ExpressionTrait T) {
++const char *llvm::getTraitName(ExpressionTrait T) {
+   assert(T <= ET_Last && "invalid enum value!");
+   return ExpressionTraitNames[T];
+ }
+ 
+-const char *clang::getTraitSpelling(ExpressionTrait T) {
++const char *llvm::getTraitSpelling(ExpressionTrait T) {
+   assert(T <= ET_Last && "invalid enum value!");
+   return ExpressionTraitSpellings[T];
+ }
+--- src/clang/lib/Basic/MakeSupport.cpp
++++ src/clang/lib/Basic/MakeSupport.cpp
+@@ -8,7 +8,7 @@
+ 
+ #include "clang/Basic/MakeSupport.h"
+ 
+-void clang::quoteMakeTarget(StringRef Target, SmallVectorImpl<char> &Res) {
++void llvm::quoteMakeTarget(::clang::StringRef Target, ::clang::SmallVectorImpl<char> &Res) {
+   for (unsigned i = 0, e = Target.size(); i != e; ++i) {
+     switch (Target[i]) {
+     case ' ':
+--- src/clang/lib/Basic/OperatorPrecedence.cpp
++++ src/clang/lib/Basic/OperatorPrecedence.cpp
+@@ -12,12 +12,12 @@
+ //===----------------------------------------------------------------------===//
+ #include "clang/Basic/OperatorPrecedence.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+-prec::Level getBinOpPrecedence(tok::TokenKind Kind, bool GreaterThanIsOperator,
++prec::Level getBinOpPrecedence(::clang::tok::TokenKind Kind, bool GreaterThanIsOperator,
+                                bool CPlusPlus11) {
+   switch (Kind) {
+-  case tok::greater:
++  case ::clang::tok::greater:
+     // C++ [temp.names]p3:
+     //   [...] When parsing a template-argument-list, the first
+     //   non-nested > is taken as the ending delimiter rather than a
+@@ -26,7 +26,7 @@
+       return prec::Relational;
+     return prec::Unknown;
+ 
+-  case tok::greatergreater:
++  case ::clang::tok::greatergreater:
+     // C++11 [temp.names]p3:
+     //
+     //   [...] Similarly, the first non-nested >> is treated as two
+@@ -38,39 +38,39 @@
+     return prec::Unknown;
+ 
+   default:                        return prec::Unknown;
+-  case tok::comma:                return prec::Comma;
+-  case tok::equal:
+-  case tok::starequal:
+-  case tok::slashequal:
+-  case tok::percentequal:
+-  case tok::plusequal:
+-  case tok::minusequal:
+-  case tok::lesslessequal:
+-  case tok::greatergreaterequal:
+-  case tok::ampequal:
+-  case tok::caretequal:
+-  case tok::pipeequal:            return prec::Assignment;
+-  case tok::question:             return prec::Conditional;
+-  case tok::pipepipe:             return prec::LogicalOr;
+-  case tok::caretcaret:
+-  case tok::ampamp:               return prec::LogicalAnd;
+-  case tok::pipe:                 return prec::InclusiveOr;
+-  case tok::caret:                return prec::ExclusiveOr;
+-  case tok::amp:                  return prec::And;
+-  case tok::exclaimequal:
+-  case tok::equalequal:           return prec::Equality;
+-  case tok::lessequal:
+-  case tok::less:
+-  case tok::greaterequal:         return prec::Relational;
+-  case tok::spaceship:            return prec::Spaceship;
+-  case tok::lessless:             return prec::Shift;
+-  case tok::plus:
+-  case tok::minus:                return prec::Additive;
+-  case tok::percent:
+-  case tok::slash:
+-  case tok::star:                 return prec::Multiplicative;
+-  case tok::periodstar:
+-  case tok::arrowstar:            return prec::PointerToMember;
++  case ::clang::tok::comma:                return prec::Comma;
++  case ::clang::tok::equal:
++  case ::clang::tok::starequal:
++  case ::clang::tok::slashequal:
++  case ::clang::tok::percentequal:
++  case ::clang::tok::plusequal:
++  case ::clang::tok::minusequal:
++  case ::clang::tok::lesslessequal:
++  case ::clang::tok::greatergreaterequal:
++  case ::clang::tok::ampequal:
++  case ::clang::tok::caretequal:
++  case ::clang::tok::pipeequal:            return prec::Assignment;
++  case ::clang::tok::question:             return prec::Conditional;
++  case ::clang::tok::pipepipe:             return prec::LogicalOr;
++  case ::clang::tok::caretcaret:
++  case ::clang::tok::ampamp:               return prec::LogicalAnd;
++  case ::clang::tok::pipe:                 return prec::InclusiveOr;
++  case ::clang::tok::caret:                return prec::ExclusiveOr;
++  case ::clang::tok::amp:                  return prec::And;
++  case ::clang::tok::exclaimequal:
++  case ::clang::tok::equalequal:           return prec::Equality;
++  case ::clang::tok::lessequal:
++  case ::clang::tok::less:
++  case ::clang::tok::greaterequal:         return prec::Relational;
++  case ::clang::tok::spaceship:            return prec::Spaceship;
++  case ::clang::tok::lessless:             return prec::Shift;
++  case ::clang::tok::plus:
++  case ::clang::tok::minus:                return prec::Additive;
++  case ::clang::tok::percent:
++  case ::clang::tok::slash:
++  case ::clang::tok::star:                 return prec::Multiplicative;
++  case ::clang::tok::periodstar:
++  case ::clang::tok::arrowstar:            return prec::PointerToMember;
+   }
+ }
+ 
+--- src/clang/lib/Basic/Stack.cpp
++++ src/clang/lib/Basic/Stack.cpp
+@@ -37,12 +37,12 @@
+ #endif
+ }
+ 
+-void clang::noteBottomOfStack() {
++void llvm::noteBottomOfStack() {
+   if (!BottomOfStack)
+     BottomOfStack = getStackPointer();
+ }
+ 
+-bool clang::isStackNearlyExhausted() {
++bool llvm::isStackNearlyExhausted() {
+   // We consider 256 KiB to be sufficient for any code that runs between checks
+   // for stack size.
+   constexpr size_t SufficientStack = 256 << 10;
+@@ -63,7 +63,7 @@
+   return StackUsage >= DesiredStackSize - SufficientStack;
+ }
+ 
+-void clang::runWithSufficientStackSpaceSlow(llvm::function_ref<void()> Diag,
++void llvm::runWithSufficientStackSpaceSlow(llvm::function_ref<void()> Diag,
+                                             llvm::function_ref<void()> Fn) {
+   llvm::CrashRecoveryContext CRC;
+   CRC.RunSafelyOnThread([&] {
+--- src/clang/lib/Basic/TargetID.cpp
++++ src/clang/lib/Basic/TargetID.cpp
+@@ -14,7 +14,7 @@
+ #include <map>
+ #include <optional>
+ 
+-namespace clang {
++namespace llvm {
+ 
+ static llvm::SmallVector<llvm::StringRef, 4>
+ getAllPossibleAMDGPUTargetIDFeatures(const llvm::Triple &T,
+@@ -34,14 +34,14 @@
+   return Ret;
+ }
+ 
+-llvm::SmallVector<llvm::StringRef, 4>
++} namespace clang { llvm::SmallVector<llvm::StringRef, 4>
+ getAllPossibleTargetIDFeatures(const llvm::Triple &T,
+                                llvm::StringRef Processor) {
+   llvm::SmallVector<llvm::StringRef, 4> Ret;
+   if (T.isAMDGPU())
+-    return getAllPossibleAMDGPUTargetIDFeatures(T, Processor);
++    return ::llvm::getAllPossibleAMDGPUTargetIDFeatures(T, Processor);
+   return Ret;
+-}
++} } namespace llvm {
+ 
+ /// Returns canonical processor name or empty string if \p Processor is invalid.
+ static llvm::StringRef getCanonicalProcessorName(const llvm::Triple &T,
+@@ -51,11 +51,11 @@
+   return Processor;
+ }
+ 
+-llvm::StringRef getProcessorFromTargetID(const llvm::Triple &T,
++} namespace clang { llvm::StringRef getProcessorFromTargetID(const llvm::Triple &T,
+                                          llvm::StringRef TargetID) {
+   auto Split = TargetID.split(':');
+-  return getCanonicalProcessorName(T, Split.first);
+-}
++  return ::llvm::getCanonicalProcessorName(T, Split.first);
++} } namespace llvm {
+ 
+ // Parse a target ID with format checking only. Do not check whether processor
+ // name or features are valid for the processor.
+@@ -101,16 +101,16 @@
+   return Processor;
+ }
+ 
+-std::optional<llvm::StringRef>
++} namespace clang { std::optional<llvm::StringRef>
+ parseTargetID(const llvm::Triple &T, llvm::StringRef TargetID,
+               llvm::StringMap<bool> *FeatureMap) {
+   auto OptionalProcessor =
+-      parseTargetIDWithFormatCheckingOnly(TargetID, FeatureMap);
++      ::llvm::parseTargetIDWithFormatCheckingOnly(TargetID, FeatureMap);
+ 
+   if (!OptionalProcessor)
+     return std::nullopt;
+ 
+-  llvm::StringRef Processor = getCanonicalProcessorName(T, *OptionalProcessor);
++  llvm::StringRef Processor = ::llvm::getCanonicalProcessorName(T, *OptionalProcessor);
+   if (Processor.empty())
+     return std::nullopt;
+ 
+@@ -150,7 +150,7 @@
+   llvm::StringMap<Info> FeatureMap;
+   for (auto &&ID : TargetIDs) {
+     llvm::StringMap<bool> Features;
+-    llvm::StringRef Proc = *parseTargetIDWithFormatCheckingOnly(ID, &Features);
++    llvm::StringRef Proc = *::llvm::parseTargetIDWithFormatCheckingOnly(ID, &Features);
+     auto Loc = FeatureMap.find(Proc);
+     if (Loc == FeatureMap.end())
+       FeatureMap[Proc] = Info{ID, Features};
+@@ -168,9 +168,9 @@
+ bool isCompatibleTargetID(llvm::StringRef Provided, llvm::StringRef Requested) {
+   llvm::StringMap<bool> ProvidedFeatures, RequestedFeatures;
+   llvm::StringRef ProvidedProc =
+-      *parseTargetIDWithFormatCheckingOnly(Provided, &ProvidedFeatures);
++      *::llvm::parseTargetIDWithFormatCheckingOnly(Provided, &ProvidedFeatures);
+   llvm::StringRef RequestedProc =
+-      *parseTargetIDWithFormatCheckingOnly(Requested, &RequestedFeatures);
++      *::llvm::parseTargetIDWithFormatCheckingOnly(Requested, &RequestedFeatures);
+   if (ProvidedProc != RequestedProc)
+     return false;
+   for (const auto &F : ProvidedFeatures) {
+@@ -184,6 +184,6 @@
+       return false;
+   }
+   return true;
+-}
++} } namespace llvm {
+ 
+ } // namespace clang
+--- src/clang/lib/Basic/TypeTraits.cpp
++++ src/clang/lib/Basic/TypeTraits.cpp
+@@ -14,7 +14,7 @@
+ #include "llvm/Support/ErrorHandling.h"
+ #include <cassert>
+ #include <cstring>
+-using namespace clang;
++using namespace ::llvm;
+ 
+ static constexpr const char *TypeTraitNames[] = {
+ #define TYPE_TRAIT_1(Spelling, Name, Key) #Name,
+@@ -65,22 +65,22 @@
+ #include "clang/Basic/TokenKinds.def"
+ };
+ 
+-const char *clang::getTraitName(TypeTrait T) {
++const char *llvm::getTraitName(TypeTrait T) {
+   assert(T <= TT_Last && "invalid enum value!");
+   return TypeTraitNames[T];
+ }
+ 
+-const char *clang::getTraitName(ArrayTypeTrait T) {
++const char *llvm::getTraitName(ArrayTypeTrait T) {
+   assert(T <= ATT_Last && "invalid enum value!");
+   return ArrayTypeTraitNames[T];
+ }
+ 
+-const char *clang::getTraitName(UnaryExprOrTypeTrait T) {
++const char *llvm::getTraitName(UnaryExprOrTypeTrait T) {
+   assert(T <= UETT_Last && "invalid enum value!");
+   return UnaryExprOrTypeTraitNames[T];
+ }
+ 
+-const char *clang::getTraitSpelling(TypeTrait T) {
++const char *llvm::getTraitSpelling(TypeTrait T) {
+   assert(T <= TT_Last && "invalid enum value!");
+   if (T == BTT_IsDeducible) {
+     // The __is_deducible is an internal-only type trait. To hide it from
+@@ -94,17 +94,17 @@
+   return TypeTraitSpellings[T];
+ }
+ 
+-const char *clang::getTraitSpelling(ArrayTypeTrait T) {
++const char *llvm::getTraitSpelling(ArrayTypeTrait T) {
+   assert(T <= ATT_Last && "invalid enum value!");
+   return ArrayTypeTraitSpellings[T];
+ }
+ 
+-const char *clang::getTraitSpelling(UnaryExprOrTypeTrait T) {
++const char *llvm::getTraitSpelling(UnaryExprOrTypeTrait T) {
+   assert(T <= UETT_Last && "invalid enum value!");
+   return UnaryExprOrTypeTraitSpellings[T];
+ }
+ 
+-unsigned clang::getTypeTraitArity(TypeTrait T) {
++unsigned llvm::getTypeTraitArity(TypeTrait T) {
+   assert(T <= TT_Last && "invalid enum value!");
+   return TypeTraitArities[T];
+ }
+--- src/clang/lib/Support/RISCVVIntrinsicUtils.cpp
++++ src/clang/lib/Support/RISCVVIntrinsicUtils.cpp
+@@ -19,7 +19,7 @@
+ 
+ using namespace llvm;
+ 
+-namespace clang {
++namespace llvm {
+ namespace RISCV {
+ 
+ const PrototypeDescriptor PrototypeDescriptor::Mask = PrototypeDescriptor(
+--- src/clang/unittests/Basic/DarwinSDKInfoTest.cpp
++++ src/clang/unittests/Basic/DarwinSDKInfoTest.cpp
+@@ -17,8 +17,8 @@
+ // Check the version mapping logic in DarwinSDKInfo.
+ TEST(DarwinSDKInfo, VersionMapping) {
+   llvm::json::Object Obj({{"3.0", "1.0"}, {"3.1", "1.2"}});
+-  std::optional<DarwinSDKInfo::RelatedTargetVersionMapping> Mapping =
+-      DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj,
++  std::optional<::llvm::DarwinSDKInfo::RelatedTargetVersionMapping> Mapping =
++      ::llvm::DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj,
+                                                             VersionTuple());
+   EXPECT_TRUE(Mapping);
+   EXPECT_EQ(Mapping->getMinimumValue(), VersionTuple(1));
+@@ -55,8 +55,8 @@
+ // Check the version mapping logic in DarwinSDKInfo.
+ TEST(DarwinSDKInfo, VersionMappingMissingKey) {
+   llvm::json::Object Obj({{"3.0", "1.0"}, {"5.0", "1.2"}});
+-  std::optional<DarwinSDKInfo::RelatedTargetVersionMapping> Mapping =
+-      DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj,
++  std::optional<::llvm::DarwinSDKInfo::RelatedTargetVersionMapping> Mapping =
++      ::llvm::DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj,
+                                                             VersionTuple());
+   EXPECT_TRUE(Mapping);
+   EXPECT_EQ(
+@@ -67,14 +67,14 @@
+ TEST(DarwinSDKInfo, VersionMappingParseEmpty) {
+   llvm::json::Object Obj({});
+   EXPECT_FALSE(
+-      DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj, VersionTuple())
++      ::llvm::DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj, VersionTuple())
+           .has_value());
+ }
+ 
+ TEST(DarwinSDKInfo, VersionMappingParseError) {
+   llvm::json::Object Obj({{"test", "1.2"}});
+   EXPECT_FALSE(
+-      DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj, VersionTuple())
++      ::llvm::DarwinSDKInfo::RelatedTargetVersionMapping::parseJSON(Obj, VersionTuple())
+           .has_value());
+ }
+ 
+@@ -90,12 +90,12 @@
+   MacOS2iOSMac["macOS_iOSMac"] = std::move(VersionMap);
+   Obj["VersionMap"] = std::move(MacOS2iOSMac);
+ 
+-  auto SDKInfo = DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj);
++  auto SDKInfo = ::llvm::DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj);
+   ASSERT_TRUE(SDKInfo);
+   EXPECT_EQ(SDKInfo->getVersion(), VersionTuple(11, 0));
+ 
+   auto Mapping = SDKInfo->getVersionMapping(
+-      DarwinSDKInfo::OSEnvPair::macOStoMacCatalystPair());
++      ::llvm::DarwinSDKInfo::OSEnvPair::macOStoMacCatalystPair());
+   ASSERT_TRUE(Mapping);
+   // Verify that the macOS versions that are present in the map are translated
+   // directly to their corresponding Mac Catalyst versions.
+@@ -136,12 +136,12 @@
+   IOSToTvOS["iOS_tvOS"] = std::move(VersionMap);
+   Obj["VersionMap"] = std::move(IOSToTvOS);
+ 
+-  auto SDKInfo = DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj);
++  auto SDKInfo = ::llvm::DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj);
+   ASSERT_TRUE(SDKInfo);
+   EXPECT_EQ(SDKInfo->getVersion(), VersionTuple(15, 0));
+ 
+   // Verify that mapping is present for platforms that derive from iOS.
+-  const auto *Mapping = SDKInfo->getVersionMapping(DarwinSDKInfo::OSEnvPair(
++  const auto *Mapping = SDKInfo->getVersionMapping(::llvm::DarwinSDKInfo::OSEnvPair(
+       llvm::Triple::IOS, llvm::Triple::UnknownEnvironment, llvm::Triple::TvOS,
+       llvm::Triple::UnknownEnvironment));
+   ASSERT_TRUE(Mapping);
+@@ -182,7 +182,7 @@
+ 
+ TEST(DarwinSDKInfoTest, MissingKeys) {
+   llvm::json::Object Obj;
+-  ASSERT_FALSE(DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj));
++  ASSERT_FALSE(::llvm::DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj));
+   Obj["Version"] = "11.0";
+-  ASSERT_FALSE(DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj));
++  ASSERT_FALSE(::llvm::DarwinSDKInfo::parseDarwinSDKSettingsJSON(&Obj));
+ }

@@ -1,0 +1,13 @@
+compiled 104 of 104
+linked clangSupport
+linked clangBasic
+linked clangLex
+linked BasicTests
+list exit 0 matches baseline True removed set() new set()
+run exit 0 matches baseline True removed set() new set()
+[==========] 84 tests from 11 test suites ran. (0 ms total)
+[  PASSED  ] 81 tests.
+[  SKIPPED ] 3 tests, listed below:
+[  SKIPPED ] SarifDocumentWriterTest.addingResultsWillCrashIfThereIsNoRun
+[  SKIPPED ] SarifDocumentWriterTest.settingInvalidRankWillCrash
+[  SKIPPED ] SarifDocumentWriterTest.creatingResultWithDisabledRuleWillCrash

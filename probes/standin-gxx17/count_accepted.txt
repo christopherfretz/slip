@@ -1,0 +1,24 @@
+Plan id: 760550fa25294e0be8d925cef9a620fe28a3d08fd77283893af75aebe3db3497  (declared plans: 7)
+  plan  1: declared=79863915f648  kept=0
+  plan  2: declared=6fe313cefcfa  kept=3
+  plan  3: declared=c5562b45d767  kept=34
+  plan  4: declared=2064f74ee0a1  kept=79
+  plan  5: declared=103fe66b0a11  kept=80
+  plan  6: declared=b3219a71c1fa  kept=862
+  plan  7: declared=d13d3c7ab3c2  kept=866
+
+Verify rounds (positive acceptance = verified + vbo):
+  verify.9223372036854775808 [jr=1 mr=1]: accepted=8/104 (verified=1, vbo=7), rejected=4, not_parsed=92
+  verify.9223372036854775809 [jr=2 mr=1]: accepted=21/104 (verified=5, vbo=16), rejected=40, not_parsed=43
+  verify.9223372036854775810 [jr=3 mr=2]: accepted=9/104 (verified=1, vbo=8), rejected=22, not_parsed=73
+  verify.9223372036854775811 [jr=4 mr=2]: accepted=21/104 (verified=5, vbo=16), rejected=80, not_parsed=3
+  verify.9223372036854775812 [jr=5 mr=3]: accepted=9/104 (verified=1, vbo=8), rejected=8, not_parsed=87
+  verify.9223372036854775813 [jr=6 mr=3]: accepted=21/104 (verified=5, vbo=16), rejected=14, not_parsed=69
+  verify.9223372036854775814 [jr=7 mr=4]: accepted=9/104 (verified=1, vbo=8), rejected=11, not_parsed=84
+  verify.9223372036854775815 [jr=8 mr=4]: accepted=21/104 (verified=5, vbo=16), rejected=14, not_parsed=69
+  verify.9223372036854775816 [jr=9 mr=5]: accepted=9/104 (verified=1, vbo=8), rejected=11, not_parsed=84
+  verify.9223372036854775817 [jr=10 mr=5]: accepted=21/104 (verified=5, vbo=16), rejected=14, not_parsed=69
+  verify.9223372036854775818 [jr=11 mr=6]: accepted=101/104 (verified=3, vbo=98), rejected=0, not_parsed=3
+  verify.9223372036854775819 [jr=12 mr=6]: accepted=103/104 (verified=5, vbo=98), rejected=0, not_parsed=1
+  verify.9223372036854775820 [jr=13 mr=7]: accepted=102/104 (verified=3, vbo=99), rejected=0, not_parsed=2
+  verify.9223372036854775821 [jr=14 mr=7]: accepted=104/104 (verified=5, vbo=99), rejected=0, not_parsed=0

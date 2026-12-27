@@ -1,1 +1,4 @@
 slip: signal 15: killed 4 child process(es), returned 3 jobserver token(s)
+migrate run: 1 round(s) (refusal_free), plan complete, 16 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 55 movers, 806 stayers, old_spelling_aliases=true alias_count=0, 6.4% moved, assumptions=on(withheld 0 files, 0 macros)
+note: verify.ownership.skipped_include_unread_files 16 (a skipped include of a read-only file names it and no observer reads it; what it includes is not known; not refused, limit (iii))
+judged control: published, 2 judgment(s)
