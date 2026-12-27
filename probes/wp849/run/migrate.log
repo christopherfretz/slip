@@ -1,0 +1,19 @@
+trial: image 41de9f810c7a915b1ba974734ae42a6e89895ea1f8c3b75199f2f960f4dc61fc round 9223372036854775808: 104 readers: 1 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 103 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775808: accepted 11 of 104, refused 1, not parsed 92, no answer 0; the engine passes 1
+trial: image 3c8bed47ad9f53536b75d66be09a11552acc034071f7a6460ece5e0a7b36d00b round 9223372036854775809: 104 readers: 5 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 99 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775809: accepted 58 of 104, refused 3, not parsed 43, no answer 0; the engine passes 5
+trial: image a58c1d8718c1336e03d35b3edc3fc7daf888a6ddf8fc31f419212247c0256096 round 9223372036854775810: 104 readers: 1 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 103 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775810: accepted 27 of 104, refused 5, not parsed 72, no answer 0; the engine passes 1
+trial: image 0c16fc22d0f2625567ec0f4978d6f4b4f0fa1524b9a1764f68b4237c33698590 round 9223372036854775811: 104 readers: 5 decided by the records alone, 92 accepted with equal undecided rows, 2 accepted only by the comparison, 5 held
+trial: the 92 with equal undecided rows: 56246 undecided row(s), 82 other row(s) set aside; most at /usr/include/c++/14/type_traits:198 x5889, /usr/include/c++/14/tuple:2032 x3210, /usr/include/c++/14/tuple:2038 x3052; their code: 92 compared, the same
+round 9223372036854775811: accepted 97 of 104, refused 7, not parsed 0, no answer 0; the engine passes 99
+released by the comparison, round 9223372036854775811: src/clang/unittests/Basic/FileManagerTest.cpp: released (rows) x986
+released by the comparison, round 9223372036854775811: src/clang/unittests/Basic/FileEntryTest.cpp: released (rows) x555
+trial: image f7d0ac5b1c52087a48c14731ab28518749a457f3d6d6d7036d4884df15b1b829 round 9223372036854775812: 104 readers: 5 decided by the records alone, 92 accepted with equal undecided rows, 2 accepted only by the comparison, 5 held
+trial: the 92 with equal undecided rows: 56246 undecided row(s), 82 other row(s) set aside; most at /usr/include/c++/14/type_traits:198 x5889, /usr/include/c++/14/tuple:2032 x3210, /usr/include/c++/14/tuple:2038 x3052; their code: 92 compared, the same
+round 9223372036854775812: accepted 97 of 104, refused 7, not parsed 0, no answer 0; the engine passes 99
+released by the comparison, round 9223372036854775812: src/clang/unittests/Basic/FileManagerTest.cpp: released (rows) x986
+released by the comparison, round 9223372036854775812: src/clang/unittests/Basic/FileEntryTest.cpp: released (rows) x555

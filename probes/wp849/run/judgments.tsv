@@ -1,0 +1,6 @@
+judgment	plan	accepted (of 104)	refused	not parsed	no answer	passed by the engine	clang asked about	held by the second judge	rejection rows	entities held when it was judged	held by reason	image
+1	1	11	1	92	0	1	1	0	2189	0	-	41de9f810c7a915b
+2	1	58	3	43	0	5	5	0	1982	0	-	3c8bed47ad9f5353
+3	2	27	5	72	0	1	1	0	184	2	diagnostic:2	a58c1d8718c1336e
+4	2	97	7	0	0	99	101	2	40	2	diagnostic:2	0c16fc22d0f26255
+5	2	97	7	0	0	99	101	2	40	2	diagnostic:2	f7d0ac5b1c52087a

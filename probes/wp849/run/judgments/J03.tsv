@@ -1,0 +1,293 @@
+# judgment 3, plan 2: accepted 27, refused 5, not parsed 72, no answer 0; the engine passes 1; image: 265 files, 15360 edits
+number	reader	verify	errors	first error	second judge (clang)	its word
+1	src/clang/lib/Basic/ASTSourceDescriptor.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+2	src/clang/lib/Basic/Attributes.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+3	src/clang/lib/Basic/Builtins.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+4	src/clang/lib/Basic/CLWarnings.cpp	not_parsed	1	src/clang/lib/Basic/CLWarnings.cpp:17:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+5	src/clang/lib/Basic/CharInfo.cpp	not_parsed	1	src/clang/lib/Basic/CharInfo.cpp:11:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+6	src/clang/lib/Basic/CodeGenOptions.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+7	src/clang/lib/Basic/Cuda.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+8	src/clang/lib/Basic/DarwinSDKInfo.cpp	not_parsed	1	src/clang/lib/Basic/DarwinSDKInfo.cpp:16:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+9	src/clang/lib/Basic/Diagnostic.cpp	rejected	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "site_refuted", "spelling"}
+10	src/clang/lib/Basic/DiagnosticIDs.cpp	not_parsed	1	src/clang/lib/Basic/DiagnosticIDs.cpp:22:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+11	src/clang/lib/Basic/DiagnosticOptions.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+12	src/clang/lib/Basic/ExpressionTraits.cpp	not_parsed	1	src/clang/lib/Basic/ExpressionTraits.cpp:16:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+13	src/clang/lib/Basic/FileEntry.cpp	not_parsed	1	src/clang/lib/Basic/FileEntry.cpp:18:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+14	src/clang/lib/Basic/FileManager.cpp	not_parsed	1	src/clang/lib/Basic/FileManager.cpp:38:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+15	src/clang/lib/Basic/FileSystemStatCache.cpp	not_parsed	1	src/clang/lib/Basic/FileSystemStatCache.cpp:20:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+16	src/clang/lib/Basic/IdentifierTable.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+17	src/clang/lib/Basic/LangOptions.cpp	not_parsed	1	src/clang/lib/Basic/LangOptions.cpp:17:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+18	src/clang/lib/Basic/LangStandards.cpp	not_parsed	1	src/clang/lib/Basic/LangStandards.cpp:14:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+19	src/clang/lib/Basic/MakeSupport.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+20	src/clang/lib/Basic/Module.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+21	src/clang/lib/Basic/NoSanitizeList.cpp	not_parsed	1	src/clang/lib/Basic/NoSanitizeList.cpp:20:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+22	src/clang/lib/Basic/ObjCRuntime.cpp	not_parsed	1	src/clang/lib/Basic/ObjCRuntime.cpp:21:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+23	src/clang/lib/Basic/OpenCLOptions.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+24	src/clang/lib/Basic/OpenMPKinds.cpp	not_parsed	1	src/clang/lib/Basic/OpenMPKinds.cpp:20:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+25	src/clang/lib/Basic/OperatorPrecedence.cpp	verified	0		-	
+26	src/clang/lib/Basic/ParsedAttrInfo.cpp	not_parsed	1	src/clang/lib/Basic/ParsedAttrInfo.cpp:19:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+27	src/clang/lib/Basic/ProfileList.cpp	not_parsed	1	src/clang/lib/Basic/ProfileList.cpp:22:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+28	src/clang/lib/Basic/SanitizerSpecialCaseList.cpp	not_parsed	1	src/clang/lib/Basic/SanitizerSpecialCaseList.cpp:15:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+29	src/clang/lib/Basic/Sanitizers.cpp	not_parsed	87	src/clang/lib/Basic/Sanitizers.cpp:19:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+30	src/clang/lib/Basic/Sarif.cpp	not_parsed	1	src/clang/lib/Basic/Sarif.cpp:32:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+31	src/clang/lib/Basic/SourceLocation.cpp	not_parsed	1	src/clang/lib/Basic/SourceLocation.cpp:27:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+32	src/clang/lib/Basic/SourceManager.cpp	not_parsed	2	src/clang/lib/Basic/SourceManager.cpp:46:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+33	src/clang/lib/Basic/SourceMgrAdapter.cpp	not_parsed	1	src/clang/lib/Basic/SourceMgrAdapter.cpp:17:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+34	src/clang/lib/Basic/Stack.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing"}
+35	src/clang/lib/Basic/TargetID.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+36	src/clang/lib/Basic/TargetInfo.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+37	src/clang/lib/Basic/Targets.cpp	not_parsed	1	src/clang/lib/Basic/Targets.cpp:760:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+38	src/clang/lib/Basic/Targets/AArch64.cpp	not_parsed	1	src/clang/lib/Basic/Targets/AArch64.cpp:27:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+39	src/clang/lib/Basic/Targets/AMDGPU.cpp	not_parsed	1	src/clang/lib/Basic/Targets/AMDGPU.cpp:22:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+40	src/clang/lib/Basic/Targets/ARC.cpp	not_parsed	1	src/clang/lib/Basic/Targets/ARC.cpp:19:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+41	src/clang/lib/Basic/Targets/ARM.cpp	not_parsed	1	src/clang/lib/Basic/Targets/ARM.cpp:23:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+42	src/clang/lib/Basic/Targets/AVR.cpp	not_parsed	1	src/clang/lib/Basic/Targets/AVR.cpp:18:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+43	src/clang/lib/Basic/Targets/BPF.cpp	not_parsed	1	src/clang/lib/Basic/Targets/BPF.cpp:20:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+44	src/clang/lib/Basic/Targets/CSKY.cpp	not_parsed	1	src/clang/lib/Basic/Targets/CSKY.cpp:16:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+45	src/clang/lib/Basic/Targets/DirectX.cpp	not_parsed	1	src/clang/lib/Basic/Targets/DirectX.cpp:17:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+46	src/clang/lib/Basic/Targets/Hexagon.cpp	not_parsed	1	src/clang/lib/Basic/Targets/Hexagon.cpp:20:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+47	src/clang/lib/Basic/Targets/Lanai.cpp	not_parsed	1	src/clang/lib/Basic/Targets/Lanai.cpp:18:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+48	src/clang/lib/Basic/Targets/Le64.cpp	not_parsed	1	src/clang/lib/Basic/Targets/Le64.cpp:20:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+49	src/clang/lib/Basic/Targets/LoongArch.cpp	not_parsed	1	src/clang/lib/Basic/Targets/LoongArch.cpp:21:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+50	src/clang/lib/Basic/Targets/M68k.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+51	src/clang/lib/Basic/Targets/MSP430.cpp	not_parsed	1	src/clang/lib/Basic/Targets/MSP430.cpp:17:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+52	src/clang/lib/Basic/Targets/Mips.cpp	not_parsed	1	src/clang/lib/Basic/Targets/Mips.cpp:21:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+53	src/clang/lib/Basic/Targets/NVPTX.cpp	not_parsed	1	src/clang/lib/Basic/Targets/NVPTX.cpp:21:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+54	src/clang/lib/Basic/Targets/OSTargets.cpp	not_parsed	1	src/clang/lib/Basic/Targets/OSTargets.cpp:17:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+55	src/clang/lib/Basic/Targets/PNaCl.cpp	not_parsed	1	src/clang/lib/Basic/Targets/PNaCl.cpp:17:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+56	src/clang/lib/Basic/Targets/PPC.cpp	not_parsed	1	src/clang/lib/Basic/Targets/PPC.cpp:19:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+57	src/clang/lib/Basic/Targets/RISCV.cpp	not_parsed	1	src/clang/lib/Basic/Targets/RISCV.cpp:23:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+58	src/clang/lib/Basic/Targets/SPIR.cpp	not_parsed	1	src/clang/lib/Basic/Targets/SPIR.cpp:19:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+59	src/clang/lib/Basic/Targets/Sparc.cpp	not_parsed	1	src/clang/lib/Basic/Targets/Sparc.cpp:19:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+60	src/clang/lib/Basic/Targets/SystemZ.cpp	not_parsed	1	src/clang/lib/Basic/Targets/SystemZ.cpp:21:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+61	src/clang/lib/Basic/Targets/TCE.cpp	not_parsed	1	src/clang/lib/Basic/Targets/TCE.cpp:18:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+62	src/clang/lib/Basic/Targets/VE.cpp	not_parsed	1	src/clang/lib/Basic/Targets/VE.cpp:19:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+63	src/clang/lib/Basic/Targets/WebAssembly.cpp	not_parsed	1	src/clang/lib/Basic/Targets/WebAssembly.cpp:21:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+64	src/clang/lib/Basic/Targets/X86.cpp	not_parsed	1	src/clang/lib/Basic/Targets/X86.cpp:109:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+65	src/clang/lib/Basic/Targets/XCore.cpp	not_parsed	1	src/clang/lib/Basic/Targets/XCore.cpp:19:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+66	src/clang/lib/Basic/TokenKinds.cpp	not_parsed	1	src/clang/lib/Basic/TokenKinds.cpp:15:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+67	src/clang/lib/Basic/TypeTraits.cpp	not_parsed	1	src/clang/lib/Basic/TypeTraits.cpp:17:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+68	src/clang/lib/Basic/Version.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+69	src/clang/lib/Basic/Warnings.cpp	not_parsed	1	src/clang/lib/Basic/Warnings.cpp:30:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+70	src/clang/lib/Basic/XRayInstr.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+71	src/clang/lib/Basic/XRayLists.cpp	not_parsed	1	src/clang/lib/Basic/XRayLists.cpp:18:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+72	src/clang/lib/Lex/DependencyDirectivesScanner.cpp	not_parsed	1	src/clang/lib/Lex/DependencyDirectivesScanner.cpp:30:24: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+73	src/clang/lib/Lex/HeaderMap.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+74	src/clang/lib/Lex/HeaderSearch.cpp	not_parsed	1	src/clang/lib/Lex/HeaderSearch.cpp:50:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+75	src/clang/lib/Lex/InitHeaderSearch.cpp	not_parsed	2	src/clang/lib/Lex/InitHeaderSearch.cpp:31:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+76	src/clang/lib/Lex/Lexer.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+77	src/clang/lib/Lex/LiteralSupport.cpp	rejected	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "site_refuted", "spelling"}
+78	src/clang/lib/Lex/MacroArgs.cpp	not_parsed	1	src/clang/lib/Lex/MacroArgs.cpp:21:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+79	src/clang/lib/Lex/MacroInfo.cpp	not_parsed	1	src/clang/lib/Lex/MacroInfo.cpp:29:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+80	src/clang/lib/Lex/ModuleMap.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+81	src/clang/lib/Lex/PPCaching.cpp	not_parsed	1	src/clang/lib/Lex/PPCaching.cpp:15:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+82	src/clang/lib/Lex/PPCallbacks.cpp	not_parsed	1	src/clang/lib/Lex/PPCallbacks.cpp:12:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+83	src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp	not_parsed	1	src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp:16:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+84	src/clang/lib/Lex/PPDirectives.cpp	rejected	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+85	src/clang/lib/Lex/PPExpressions.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+86	src/clang/lib/Lex/PPLexerChange.cpp	not_parsed	1	src/clang/lib/Lex/PPLexerChange.cpp:27:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+87	src/clang/lib/Lex/PPMacroExpansion.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+88	src/clang/lib/Lex/Pragma.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+89	src/clang/lib/Lex/PreprocessingRecord.cpp	not_parsed	1	src/clang/lib/Lex/PreprocessingRecord.cpp:37:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+90	src/clang/lib/Lex/Preprocessor.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+91	src/clang/lib/Lex/PreprocessorLexer.cpp	not_parsed	1	src/clang/lib/Lex/PreprocessorLexer.cpp:20:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+92	src/clang/lib/Lex/ScratchBuffer.cpp	not_parsed	1	src/clang/lib/Lex/ScratchBuffer.cpp:17:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+93	src/clang/lib/Lex/TokenConcatenation.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+94	src/clang/lib/Lex/TokenLexer.cpp	not_parsed	1	src/clang/lib/Lex/TokenLexer.cpp:36:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+95	src/clang/lib/Support/RISCVVIntrinsicUtils.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing"}
+96	src/clang/unittests/Basic/CharInfoTest.cpp	by_outcome	0		not asked	{"mismatch", "open_world_evidence_missing", "site_blinded"}
+97	src/clang/unittests/Basic/DarwinSDKInfoTest.cpp	not_parsed	1	src/clang/unittests/Basic/DarwinSDKInfoTest.cpp:15:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+98	src/clang/unittests/Basic/DiagnosticTest.cpp	not_parsed	1	src/clang/unittests/Basic/DiagnosticTest.cpp:17:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+99	src/clang/unittests/Basic/FileEntryTest.cpp	rejected	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded"}
+100	src/clang/unittests/Basic/FileManagerTest.cpp	not_parsed	1	src/clang/unittests/Basic/FileManagerTest.cpp:19:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+101	src/clang/unittests/Basic/LineOffsetMappingTest.cpp	not_parsed	2	src/clang/unittests/Basic/LineOffsetMappingTest.cpp:12:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+102	src/clang/unittests/Basic/SanitizersTest.cpp	not_parsed	1	src/clang/unittests/Basic/SanitizersTest.cpp:14:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+103	src/clang/unittests/Basic/SarifTest.cpp	not_parsed	1	src/clang/unittests/Basic/SarifTest.cpp:27:17: expected namespace name	not asked	{"not_parsed", "site_blinded", "spelling"}
+104	src/clang/unittests/Basic/SourceManagerTest.cpp	rejected	0		not asked	{"mismatch", "open_world_evidence_missing", "pattern_residue", "site_blinded", "spelling"}
+
+# every row of every rejected reader, the same row of several readers once
+readers	reason	kind or message	key	before: place	before: text	after: place	after: text	other places	reader numbers (0: the whole run)
+1	binding	(no evidence kept)	None	src/clang/lib/Basic/Diagnostic.cpp:902:10	if (!isDigit(DiagStr[0])) {	-			0
+1	binding	(no evidence kept)	None	src/clang/lib/Lex/LiteralSupport.cpp:1221:7	if (isHexDigit(*s) && *s != 'e' && *s != 'E' &&	-			0
+1	binding	(no evidence kept)	None	src/clang/lib/Lex/LiteralSupport.cpp:1322:36	if ((c1 == 'x' || c1 == 'X') && (isHexDigit(s[1]) || s[1] == '.')) {	-			0
+1	binding	(no evidence kept)	None	src/clang/lib/Lex/LiteralSupport.cpp:1408:16	} else if (isHexDigit(*s) &&	-			0
+1	binding	(no evidence kept)	None	src/clang/lib/Lex/LiteralSupport.cpp:1437:7	if (isDigit(*s)) {	-			0
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/CLWarnings.cpp:17:17	using namespace clang;		4
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/CharInfo.cpp:11:24	using namespace clang::charinfo;		5
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/DarwinSDKInfo.cpp:16:17	using namespace clang;		8
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/DiagnosticIDs.cpp:22:17	using namespace clang;		10
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/ExpressionTraits.cpp:16:17	using namespace clang;		12
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/FileEntry.cpp:18:17	using namespace clang;		13
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/FileManager.cpp:38:17	using namespace clang;		14
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/FileSystemStatCache.cpp:20:17	using namespace clang;		15
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/LangOptions.cpp:17:17	using namespace clang;		17
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/LangStandards.cpp:14:17	using namespace clang;		18
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/NoSanitizeList.cpp:20:17	using namespace clang;		21
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/ObjCRuntime.cpp:21:17	using namespace clang;		22
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/OpenMPKinds.cpp:20:17	using namespace clang;		24
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/ParsedAttrInfo.cpp:19:17	using namespace clang;		26
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/ProfileList.cpp:22:17	using namespace clang;		27
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/SanitizerSpecialCaseList.cpp:15:17	using namespace clang;		28
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:19:17	using namespace clang;		29
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Sarif.cpp:32:17	using namespace clang;		30
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/SourceLocation.cpp:27:17	using namespace clang;		31
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/SourceManager.cpp:46:17	using namespace clang;		32
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/SourceManager.cpp:47:17	using namespace SrcMgr;		32
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/SourceMgrAdapter.cpp:17:17	using namespace clang;		33
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets.cpp:760:24	using namespace clang::targets;		37
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/AArch64.cpp:27:24	using namespace clang::targets;		38
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/AMDGPU.cpp:22:24	using namespace clang::targets;		39
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/ARC.cpp:19:24	using namespace clang::targets;		40
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/ARM.cpp:23:24	using namespace clang::targets;		41
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/AVR.cpp:18:24	using namespace clang::targets;		42
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/BPF.cpp:20:24	using namespace clang::targets;		43
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/CSKY.cpp:16:24	using namespace clang::targets;		44
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/DirectX.cpp:17:24	using namespace clang::targets;		45
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/Hexagon.cpp:20:24	using namespace clang::targets;		46
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/Lanai.cpp:18:24	using namespace clang::targets;		47
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/Le64.cpp:20:24	using namespace clang::targets;		48
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/LoongArch.cpp:21:24	using namespace clang::targets;		49
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/MSP430.cpp:17:24	using namespace clang::targets;		51
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/Mips.cpp:21:24	using namespace clang::targets;		52
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/NVPTX.cpp:21:24	using namespace clang::targets;		53
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/OSTargets.cpp:17:24	using namespace clang::targets;		54
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/PNaCl.cpp:17:24	using namespace clang::targets;		55
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/PPC.cpp:19:24	using namespace clang::targets;		56
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/RISCV.cpp:23:24	using namespace clang::targets;		57
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/SPIR.cpp:19:24	using namespace clang::targets;		58
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/Sparc.cpp:19:24	using namespace clang::targets;		59
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/SystemZ.cpp:21:24	using namespace clang::targets;		60
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/TCE.cpp:18:24	using namespace clang::targets;		61
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/VE.cpp:19:24	using namespace clang::targets;		62
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/WebAssembly.cpp:21:24	using namespace clang::targets;		63
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/X86.cpp:109:24	using namespace clang::targets;		64
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Targets/XCore.cpp:19:24	using namespace clang::targets;		65
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/TokenKinds.cpp:15:17	using namespace clang;		66
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/TypeTraits.cpp:17:17	using namespace clang;		67
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/Warnings.cpp:30:17	using namespace clang;		69
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Basic/XRayLists.cpp:18:17	using namespace clang;		71
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/DependencyDirectivesScanner.cpp:30:24	using namespace clang::dependency_directives_scan;		72
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/HeaderSearch.cpp:50:17	using namespace clang;		74
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/InitHeaderSearch.cpp:31:17	using namespace clang;		75
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/MacroArgs.cpp:21:17	using namespace clang;		78
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/MacroInfo.cpp:29:17	using namespace clang;		79
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/PPCaching.cpp:15:17	using namespace clang;		81
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/PPCallbacks.cpp:12:17	using namespace clang;		82
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp:16:17	using namespace clang;		83
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/PPLexerChange.cpp:27:17	using namespace clang;		86
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/PreprocessingRecord.cpp:37:17	using namespace clang;		89
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/PreprocessorLexer.cpp:20:17	using namespace clang;		91
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/ScratchBuffer.cpp:17:17	using namespace clang;		92
+1	diagnostic	expected namespace name	-	-	-	src/clang/lib/Lex/TokenLexer.cpp:36:17	using namespace clang;		94
+1	diagnostic	expected namespace name	-	-	-	src/clang/unittests/Basic/DarwinSDKInfoTest.cpp:15:17	using namespace clang;		97
+1	diagnostic	expected namespace name	-	-	-	src/clang/unittests/Basic/DiagnosticTest.cpp:17:17	using namespace clang;		98
+1	diagnostic	expected namespace name	-	-	-	src/clang/unittests/Basic/FileManagerTest.cpp:19:17	using namespace clang;		100
+1	diagnostic	expected namespace name	-	-	-	src/clang/unittests/Basic/LineOffsetMappingTest.cpp:12:17	using namespace clang;		101
+1	diagnostic	expected namespace name	-	-	-	src/clang/unittests/Basic/SanitizersTest.cpp:14:17	using namespace clang;		102
+1	diagnostic	expected namespace name	-	-	-	src/clang/unittests/Basic/SarifTest.cpp:27:17	using namespace clang;		103
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:102	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:103	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:104	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:105	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:106	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:107	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:109	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:110	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:111	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:112	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:115	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:116	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:119	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:122	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:123	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:124	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:125	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:126	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:127	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:128	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:134	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:137	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:140	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:156	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:158	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:163	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:174	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:185	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:187	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:191	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:41	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:44	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:47	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:50	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:53	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:56	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:59	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:60	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:61	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:65	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:68	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:71	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:74	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:77	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:80	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:83	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:86	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:87	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:88	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:89	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:90	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:91	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:92	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:93	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:94	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:95	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:96	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:97	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:98	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:23:61	#define SANITIZER(NAME, ID) constexpr ::llvm::SanitizerMask SanitizerKind::ID;	Expansion src/clang/include/clang/Basic/Sanitizers.def:99	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:100	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:108	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:129	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:144	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:153	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:159	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:165	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:169	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:176	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:180	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:188	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:195	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:25:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID;                                   \	Expansion src/clang/include/clang/Basic/Sanitizers.def:62	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:100	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:108	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:129	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:144	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:153	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:159	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:165	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:169	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:176	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:180	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:188	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:195	29
+1	diagnostic	use of undeclared identifier 'SanitizerKind'	-	-	-	src/clang/lib/Basic/Sanitizers.cpp:26:35	constexpr ::llvm::SanitizerMask SanitizerKind::ID##Group;	Expansion src/clang/include/clang/Basic/Sanitizers.def:62	29
+1	diagnostic	use of undeclared identifier 'clang'	-	-	-	src/clang/lib/Lex/InitHeaderSearch.cpp:32:17	using namespace clang::frontend;		75
+1	diagnostic	use of undeclared identifier 'clang'	-	-	-	src/clang/unittests/Basic/LineOffsetMappingTest.cpp:13:17	using namespace clang::SrcMgr;		101
+1	finding	Added	c869ae37aaa8f849	-		src/clang/lib/Basic/Diagnostic.cpp:42:1 using_directive	does not name `llvm` (opened in src/llvm/include/llvm/Support/Unicode.h) | using namespace clang;		9
+1	finding	Added	c869ae37aaa8f849	-		src/clang/lib/Lex/LiteralSupport.cpp:38:1 using_directive	does not name `llvm` (opened in src/llvm/include/llvm/Support/Unicode.h) | using namespace clang;		77
+1	finding	Added	c869ae37aaa8f849	-		src/clang/lib/Lex/PPDirectives.cpp:58:1 using_directive	does not name `llvm` (opened in src/llvm/include/llvm/Support/SaveAndRestore.h) | using namespace clang;		84
+1	finding	Changed	38a15e0c7f7f1865	src/clang/lib/Basic/Diagnostic.cpp:595:12 ImplicitCastExpr	 | if (!isDigit(*I) && !isPunctuation(*I)) {	src/clang/lib/Basic/Diagnostic.cpp:595:20 ImplicitCastExpr	 | if (!::llvm::isDigit(*I) && !::llvm::isPunctuation(*I)) {		9
+1	finding	Changed	6108adefda15e4a9	src/clang/lib/Basic/Diagnostic.cpp:902:10 ImplicitCastExpr	 | if (!isDigit(DiagStr[0])) {	src/clang/lib/Basic/Diagnostic.cpp:902:10 ImplicitCastExpr	 | if (!isDigit(DiagStr[0])) {		9
+1	finding	Changed	71104f65e1c2f010	src/clang/lib/Lex/LiteralSupport.cpp:1221:7 ImplicitCastExpr	 | if (isHexDigit(*s) && *s != 'e' && *s != 'E' &&	src/clang/lib/Lex/LiteralSupport.cpp:1221:7 ImplicitCastExpr	 | if (isHexDigit(*s) && *s != 'e' && *s != 'E' &&		77
+1	finding	Changed	7f58ca92d132ec55	src/clang/lib/Lex/LiteralSupport.cpp:473:43 ImplicitCastExpr	 | } else if (ThisTokBuf == ThisTokEnd || !isHexDigit(*ThisTokBuf)) {	src/clang/lib/Lex/LiteralSupport.cpp:473:51 ImplicitCastExpr	 | } else if (ThisTokBuf == ThisTokEnd || !::llvm::isHexDigit(*ThisTokBuf)) {		77
+1	finding	Changed	b5b4bed265d39a9d	src/clang/lib/Lex/LiteralSupport.cpp:197:45 ImplicitCastExpr	 | } else if (ThisTokBuf == ThisTokEnd || !isHexDigit(*ThisTokBuf)) {	src/clang/lib/Lex/LiteralSupport.cpp:197:53 ImplicitCastExpr	 | } else if (ThisTokBuf == ThisTokEnd || !::llvm::isHexDigit(*ThisTokBuf)) {		77
+1	finding	Changed	c03eb195b06aad55	src/clang/lib/Lex/LiteralSupport.cpp:1322:36 ImplicitCastExpr	 | if ((c1 == 'x' || c1 == 'X') && (isHexDigit(s[1]) || s[1] == '.')) {	src/clang/lib/Lex/LiteralSupport.cpp:1322:36 ImplicitCastExpr	 | if ((c1 == 'x' || c1 == 'X') && (isHexDigit(s[1]) || s[1] == '.')) {		77
+1	finding	Changed	e8de5f9781b13794	src/clang/lib/Lex/PPDirectives.cpp:1445:10 ImplicitCastExpr	 | if (!isDigit(DigitTokBegin[i])) {	src/clang/lib/Lex/PPDirectives.cpp:1445:18 ImplicitCastExpr	 | if (!::llvm::isDigit(DigitTokBegin[i])) {		84
+1	finding	Removed	10eb607288490b35	src/clang/lib/Basic/Diagnostic.cpp:42:1 using_directive	 | using namespace clang;	-			9
+1	finding	Removed	10eb607288490b35	src/clang/lib/Lex/LiteralSupport.cpp:38:1 using_directive	 | using namespace clang;	-			77
+1	finding	Removed	10eb607288490b35	src/clang/lib/Lex/PPDirectives.cpp:58:1 using_directive	 | using namespace clang;	-			84
+1	spelling	denotes_other	9b7ec43e139ca508	src/clang/lib/Basic/Diagnostic.cpp:595:12	if (!isDigit(*I) && !isPunctuation(*I)) {	src/clang/lib/Basic/Diagnostic.cpp:595:20	if (!::llvm::isDigit(*I) && !::llvm::isPunctuation(*I)) {		0
+1	spelling	denotes_other	9b7ec43e139ca508	src/clang/lib/Basic/Diagnostic.cpp:596:30	for (I++; I != E && !isDigit(*I) && *I != '{'; I++) ;	src/clang/lib/Basic/Diagnostic.cpp:596:38	for (I++; I != E && !::llvm::isDigit(*I) && *I != '{'; I++) ;		0
+1	spelling	denotes_other	9b7ec43e139ca508	src/clang/lib/Lex/PPDirectives.cpp:1445:10	if (!isDigit(DigitTokBegin[i])) {	src/clang/lib/Lex/PPDirectives.cpp:1445:18	if (!::llvm::isDigit(DigitTokBegin[i])) {		0
+1	spelling	denotes_other	d2b3fe7391be7276	src/clang/lib/Lex/LiteralSupport.cpp:197:45	} else if (ThisTokBuf == ThisTokEnd || !isHexDigit(*ThisTokBuf)) {	src/clang/lib/Lex/LiteralSupport.cpp:197:53	} else if (ThisTokBuf == ThisTokEnd || !::llvm::isHexDigit(*ThisTokBuf)) {		0
+1	spelling	denotes_other	d2b3fe7391be7276	src/clang/lib/Lex/LiteralSupport.cpp:473:43	} else if (ThisTokBuf == ThisTokEnd || !isHexDigit(*ThisTokBuf)) {	src/clang/lib/Lex/LiteralSupport.cpp:473:51	} else if (ThisTokBuf == ThisTokEnd || !::llvm::isHexDigit(*ThisTokBuf)) {		0
