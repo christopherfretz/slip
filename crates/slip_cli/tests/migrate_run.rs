@@ -3779,3 +3779,6 @@ mod wp791_friend_outside;
 
 #[path = "migrate_run/wp827_friend_lines.rs"]
 mod wp827_friend_lines;
+
+#[path = "migrate_run/wp805_directive_rule.rs"]
+mod wp805_directive_rule;
