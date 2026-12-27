@@ -21,7 +21,7 @@ use std::os::unix::ffi::OsStringExt as _;
 
 const ENTITY: Digest = Digest([1; 32]);
 /// The one reader of `publication_tests::checked`.
-const READER: Digest = Digest([1; 32]);
+pub(super) const READER: Digest = Digest([1; 32]);
 
 fn at(lo: u64) -> Site {
     site(b"/src/n.cpp", lo, lo + 6)
@@ -44,7 +44,7 @@ fn projection_in(unit: Vec<Site>) -> Projection {
     pass.finish(&Offers::default(), &ContestTally::default())
 }
 
-fn projection() -> Projection {
+pub(super) fn projection() -> Projection {
     projection_in(vec![])
 }
 
@@ -136,7 +136,7 @@ fn with_engine<R>(
     })
 }
 
-fn with_engine_over<R>(
+pub(super) fn with_engine_over<R>(
     basis: &Basis<'_>,
     movers: &[Digest],
     mut p: Projection,
@@ -257,6 +257,12 @@ struct Case {
 type Named = Vec<(&'static str, Vec<Site>)>;
 
 fn answer(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named) {
+    let (reader, named, _) = answer_with_ids(change);
+    (reader, named)
+}
+
+/// [`answer`], and what each row is in every plan.
+fn answer_with_ids(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named, Vec<holds::RowId>) {
     let mut judged = gate::Judged::default();
     judged.verdict.checked = true;
     let mut case = Case {
@@ -299,6 +305,7 @@ fn answer(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named) {
         engine.answers(&image, &judged, &mut requests, &mut rows)
     });
     let reader = answers.remove(&READER.0).unwrap();
+    let ids = rows.ids(&protocol::Readers::from([READER.0])).collect();
     let named = rows.reasons().into_iter().map(|(row, reason)| {
         let asked = requests.iter().filter(|(_, by)| by[&READER.0].contains(&row));
         let sites: Vec<_> = asked.map(|(at, _)| at.clone()).collect();
@@ -307,7 +314,7 @@ fn answer(change: impl FnOnce(&mut Case)) -> (protocol::Reader, Named) {
         (reason, sites)
     });
     let named = named.collect();
-    (reader, named)
+    (reader, named, ids)
 }
 
 /// An error can cause those after it, whatever ids their rows have.
@@ -436,7 +443,7 @@ fn wp636_a_reader_is_past_cure_for_the_same_cause_in_both_images() {
     }
 }
 
-fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
+pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     let rows = BTreeMap::from([(READER.0, protocol::Readers::from([ENTITY.0]))]);
     Measured {
         frame: Frame::capture(p),
@@ -458,7 +465,7 @@ fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
 }
 
 /// The end of a search whose last image has the answer `m`.
-fn ended(
+pub(super) fn ended(
     m: Measured,
     stop: protocol::Stop,
     forward_stop: &'static str,
@@ -484,7 +491,15 @@ fn ended(
     }
 }
 
-const UNIT: Digest = Digest([2; 32]);
+pub(super) const UNIT: Digest = Digest([2; 32]);
+
+/// The judged engine asks for a whole set, and never for an addition to one.
+fn all(pins: &Pins) -> BTreeSet<Digest> {
+    match pins {
+        Pins::Exactly(all) => all.clone(),
+        Pins::Add(more) => panic!("{more:?}"),
+    }
+}
 
 /// Whether a unit stays after `result`, and the pins that the fold was asked
 /// about.
@@ -494,13 +509,13 @@ fn next_plan(
 ) -> (bool, Option<BTreeSet<Digest>>) {
     let asked = std::cell::RefCell::new(None);
     let again = with_basis("wp636-next-plan", |basis| {
-        let refold = |pins: &BTreeSet<Digest>, _: &Driver| {
-            *asked.borrow_mut() = Some(pins.clone());
+        let refold = |pins: &Pins, _: &Driver| {
+            *asked.borrow_mut() = Some(all(pins));
             Ok(crate::migrate_run::census::Follows::new())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
         let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).is_some()
+        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).unwrap().is_some()
     });
     (again, asked.into_inner())
 }
@@ -547,12 +562,11 @@ fn wp793_a_reader_without_an_answer_makes_something_stay() {
         let m = Measured { unread: BTreeMap::from([(READER, why)]), ..measured(&p, &[], &[]) };
         let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
         let round = with_basis("wp793-unread", |basis| {
-            let refold =
-                |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
             let tracks = [track(READER, &["/src/m.cpp"])];
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
             let (table, driver) = (Physical::default(), Driver::default());
-            p.stay(&result, &BTreeSet::from(movers), &table, &basis, &driver, judges)
+            p.stay(&result, &BTreeSet::from(movers), &table, &basis, &driver, judges).unwrap()
         });
         assert!(round.is_some(), "{why:?}");
         assert_eq!(p.pins, BTreeSet::from([stays]), "{why:?}");
@@ -576,12 +590,11 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
     let m = Measured { unread, ..measured(&p, &[], &[]) };
     let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
     let round = with_basis("wp793-pinned", |basis| {
-        let refold =
-            |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
         let tracks = [track(READER, &["/src/m.cpp"])];
         let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
         let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(&result, &BTreeSet::from([UNIT, own]), &table, &basis, &driver, 0)
+        p.stay(&result, &BTreeSet::from([UNIT, own]), &table, &basis, &driver, 0).unwrap()
     });
     assert!(round.is_some());
     assert_eq!(p.pins, BTreeSet::from([UNIT, own]));
@@ -612,12 +625,11 @@ fn wp858_only_a_refused_name_in_an_unnamed_namespace_holds_what_it_found() {
         let m = Measured { around, unread, ..measured(&p, &[at(failed)], &[]) };
         let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
         let round = with_basis("wp858-refused-name", |basis| {
-            let refold =
-                |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
             let tracks = [track(READER, &["/src/m.cpp"])];
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
             let (table, driver) = (Physical::default(), Driver::default());
-            p.stay(&result, &BTreeSet::from([UNIT, own, near]), &table, &basis, &driver, 0)
+            p.stay(&result, &BTreeSet::from([UNIT, own, near]), &table, &basis, &driver, 0).unwrap()
         });
         assert!(round.is_some(), "{reason:?} {failed}");
         assert_eq!(p.pins, BTreeSet::from([stays]), "{reason:?} {failed}");
@@ -630,6 +642,7 @@ fn wp858_only_a_refused_name_in_an_unnamed_namespace_holds_what_it_found() {
 fn wp636_a_refused_trial_leaves_nothing_to_the_next_plan() {
     let (pinned, tried) = (Digest([3; 32]), Digest([4; 32]));
     let mut p = projection();
+    p.trace.begin(&BTreeSet::from([pinned]));
     p.pins.insert(pinned);
     let units = BTreeMap::from([(UNIT, "finding")]);
     let m = Measured { units, ..measured(&p, &[], &[]) };
@@ -640,6 +653,254 @@ fn wp636_a_refused_trial_leaves_nothing_to_the_next_plan() {
     let kept = BTreeSet::from([UNIT, pinned]);
     assert_eq!(next_plan(&mut p, &result), (true, Some(kept.clone())));
     assert_eq!((&p.pins, &p.ladders), (&kept, &control));
+}
+
+/// WP-820. The origin of a hold is the rows of the readers that the step
+/// answers, and of all rejected ones if no row of a reader names the unit.
+#[test]
+fn wp820_a_hold_has_the_rows_of_the_readers_that_it_answers() {
+    let other = Digest([9; 32]);
+    let origin = |change: fn(&mut Measured)| {
+        let mut p = projection();
+        let mut m = measured(&p, &[], &[]);
+        for (reader, lo) in [(READER, 10), (other, 20)] {
+            let row = Digest([5; 32]);
+            m.rows.add(reader, row, "binding", Value::Null);
+            let place = Some(holds::Place::of_site(&at(lo)));
+            m.rows.place(row, holds::RowId { place, ..holds::RowId::bare(reader, "binding") });
+        }
+        change(&mut m);
+        let mut result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+        let judgment = Rc::get_mut(&mut result.control.as_mut().unwrap().judgment).unwrap();
+        judgment.readers = [READER, other].map(|id| (id.0, protocol::Reader::default())).into();
+        assert!(next_plan(&mut p, &result).0);
+        let report: BTreeMap<_, _> = p.stayed().collect();
+        let [hold] = report["holds"].as_array().unwrap() else { panic!("{report:?}") };
+        let rows = hold.get("origin").unwrap().as_array().unwrap().iter();
+        rows.map(|row| row.get("offset").and_then(Value::as_u64)).collect::<Vec<_>>()
+    };
+    let around = |m: &mut Measured| {
+        m.around.insert(UNIT, "finding");
+        m.rows.near.insert(UNIT, BTreeSet::from([Digest([9; 32])]));
+    };
+    assert_eq!(origin(around), [Some(20)]);
+    let named = |m: &mut Measured| {
+        m.units.insert(UNIT, "finding");
+        m.rows.named.insert(UNIT, BTreeSet::from([READER]));
+    };
+    assert_eq!(origin(named), [Some(10)]);
+    let split = |m: &mut Measured| {
+        m.units.insert(UNIT, "split");
+    };
+    assert_eq!(origin(split), [Some(10), Some(20)]);
+    // A reader without a key is not rejected. Its row has the unit for a place.
+    let unread = |m: &mut Measured| {
+        m.unread.insert(Digest([8; 32]), RecheckFailure::Unit(UNIT));
+    };
+    assert_eq!(origin(unread), [None]);
+}
+
+/// WP-820. A refuted binding is at its site, and a split has the unit for a
+/// place. A reader that is rejected and has no row has one that says so.
+#[test]
+fn wp820_each_rejection_is_a_row_that_every_plan_knows() {
+    use holds::{Place, RowId};
+    let id = |reason, place| RowId { place, ..RowId::bare(READER, reason) };
+    let (_, _, binding) =
+        answer_with_ids(|c| _ = c.judged.bindings.insert(at(10), BTreeSet::from([READER])));
+    assert_eq!(binding, [id("binding", Some(Place::At(b"/src/n.cpp".to_vec(), 10)))]);
+    let (_, _, split) = answer_with_ids(|c| {
+        c.movers = vec![ENTITY];
+        (c.report, c.checked, _) = stale_reader(READER, ENTITY);
+    });
+    assert_eq!(split, [id(issues::SPLIT, Some(Place::Key(ENTITY)))]);
+    let (_, _, none) = answer_with_ids(|_| ());
+    assert_eq!(none, [id("no_answer", None)]);
+}
+
+/// What the ledger of `p` says of its only hold: the state after each plan, and
+/// how many rows had no place.
+pub(super) fn read(p: &mut Projection) -> (Vec<(u64, String)>, u64) {
+    let report: BTreeMap<_, _> = p.stayed().collect();
+    let [hold] = report["holds"].as_array().unwrap() else { panic!("{report:?}") };
+    let states = hold.get("states").and_then(Value::as_array).unwrap().iter().map(|at| {
+        let [plan, state] = ["plan", "state"].map(|key| at.get(key).unwrap());
+        (plan.as_u64().unwrap(), state.as_str().unwrap().to_owned())
+    });
+    (states.collect(), report["rows_without_place"].as_u64().unwrap())
+}
+
+/// A hold that answers `rows`, first in plan 2.
+pub(super) fn held(rows: impl IntoIterator<Item = holds::RowId>) -> Projection {
+    let mut p = projection();
+    let (keys, table) = ([(&UNIT, "diagnostic".to_owned())], Physical::default());
+    let follows = crate::migrate_run::census::Follows::new();
+    let hold = holds::StayHold::new(2, keys, &follows, &table);
+    p.trace.run.push(hold.rows(rows), &[]).unwrap();
+    p
+}
+
+/// WP-820. A hold without an origin is not read, and a published image clears it
+/// like any other.
+#[test]
+fn wp820_only_a_published_image_clears_a_hold_without_an_origin() {
+    use protocol::Stop;
+    for (stop, states) in [(Stop::GateRejected, vec![]), (Stop::Published, vec![(2, "cleared")])] {
+        let mut p = held([]);
+        let result = ended(measured(&p, &[], &[]), stop, "nothing_to_propose");
+        p.read_holds(2, &result, &BTreeSet::from([UNIT]));
+        let states: Vec<_> = states.into_iter().map(|(n, state)| (n, state.to_owned())).collect();
+        assert_eq!(read(&mut p), (states, 0), "{stop:?}");
+    }
+}
+
+/// WP-820. An image for which a reader is lost was not judged.
+#[test]
+fn wp820_an_image_with_a_lost_reader_changes_no_state() {
+    let row = holds::RowId::bare(READER, "map_failed");
+    for lost in [true, false] {
+        let mut p = held([row.clone()]);
+        let mut m = measured(&p, &[], &[]);
+        m.rows.add(READER, ENTITY, "map_failed", Value::Null);
+        m.rows.place(ENTITY, row.clone());
+        if lost {
+            m.verdict.missing.insert(Digest([9; 32]));
+        }
+        let mut result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+        let judgment = Rc::get_mut(&mut result.control.as_mut().unwrap().judgment).unwrap();
+        judgment.readers = [(READER.0, protocol::Reader::default())].into();
+        p.read_holds(2, &result, &BTreeSet::new());
+        let read_once = (vec![(2, "not_cleared".to_owned())], 1);
+        assert_eq!(read(&mut p), if lost { (vec![], 0) } else { read_once });
+    }
+}
+
+/// WP-820. The row of a reader without a key has the unit for a place. The next
+/// plan has the same row while that reader still has no key, though it is not
+/// rejected.
+#[test]
+fn wp820_a_reader_that_still_has_no_key_does_not_clear_its_hold() {
+    let place = Some(holds::Place::Key(UNIT));
+    let row = holds::RowId { place, ..holds::RowId::bare(READER, "definition_recheck") };
+    for (unread, state) in [(true, "not_cleared"), (false, "cleared")] {
+        let mut p = held([row.clone()]);
+        let mut m = measured(&p, &[], &[]);
+        if unread {
+            m.unread.insert(READER, RecheckFailure::Unit(UNIT));
+        }
+        let mut result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+        let judgment = Rc::get_mut(&mut result.control.as_mut().unwrap().judgment).unwrap();
+        let accepted = protocol::Reader { accepted: true, ..Default::default() };
+        judgment.readers = [(READER.0, accepted)].into();
+        p.read_holds(2, &result, &BTreeSet::from([UNIT]));
+        assert_eq!(read(&mut p).0, [(2, state.to_owned())]);
+    }
+}
+
+/// WP-820. Two readers have no key, and the step answers the one that names a
+/// unit. The other is not in the origin.
+#[test]
+fn wp820_the_origin_leaves_out_a_reader_without_a_key_that_names_no_unit() {
+    let mut p = projection();
+    let unread = BTreeMap::from([
+        (Digest([8; 32]), RecheckFailure::Unit(UNIT)),
+        (Digest([7; 32]), RecheckFailure::Unavailable),
+    ]);
+    let m = Measured { unread, ..measured(&p, &[], &[]) };
+    let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+    assert!(next_plan(&mut p, &result).0);
+    let report: BTreeMap<_, _> = p.stayed().collect();
+    let [hold] = report["holds"].as_array().unwrap() else { panic!("{report:?}") };
+    let origin = hold.get("origin").and_then(Value::as_array).unwrap();
+    let keys: Vec<_> = origin.iter().map(|row| row.get("key").and_then(Value::as_str)).collect();
+    assert_eq!(keys, [Some(&*UNIT.to_string())]);
+}
+
+/// WP-820. A trial after the control made this reader worse, so the search ends on
+/// the control. Its rows are read, and not those of the last judgment.
+#[test]
+fn wp820_the_rows_are_those_of_the_image_that_the_search_ends_on() {
+    let row = |lo| {
+        let place = Some(holds::Place::of_site(&at(lo)));
+        holds::RowId { place, ..holds::RowId::bare(READER, "binding") }
+    };
+    for (lo, state) in [(10, "not_cleared"), (20, "cleared")] {
+        let mut p = held([row(lo)]);
+        let mut m = measured(&p, &[], &[]);
+        m.rows.add(READER, ENTITY, "binding", Value::Null);
+        m.rows.place(ENTITY, row(10));
+        let mut result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+        let control = result.control.as_mut().unwrap();
+        let id = control.id;
+        let judgment = Rc::get_mut(&mut control.judgment).unwrap();
+        judgment.readers = [(READER.0, protocol::Reader::default())].into();
+        let trial = protocol::Trial {
+            control: Some(id),
+            image: Some(protocol::ImageId { overlay: [1; 32], ..id }),
+            regressed: protocol::Readers::from([READER.0]),
+            ..Default::default()
+        };
+        result.generations.push(protocol::Generation { trials: vec![trial], ..Default::default() });
+        result.judgments = 2;
+        p.read_holds(2, &result, &BTreeSet::new());
+        assert_eq!(read(&mut p), (vec![(2, state.to_owned())], 0), "{lo}");
+    }
+}
+
+/// WP-820. Three readers are rejected. The origin has only those for which the
+/// step makes something stay: with whole files those that read a mover, and of
+/// the readers that had an error before, those with an error near one.
+#[test]
+fn wp820_the_origin_leaves_out_the_readers_that_a_step_does_not_answer() {
+    let readers = [(READER, "/src/a.cpp", 10), (Digest([9; 32]), "/src/b.cpp", 20)];
+    let readers = [&readers[..], &[(Digest([7; 32]), "/src/c.cpp", 30)]].concat();
+    let origin = |judges, change: fn(&mut Projection, &mut Measured)| {
+        let mut p = projection();
+        let mut m = measured(&p, &[], &[]);
+        for &(reader, _, lo) in &readers {
+            m.rows.add(reader, ENTITY, "binding", Value::Null);
+            let place = Some(holds::Place::of_site(&at(lo)));
+            m.rows.place(ENTITY, holds::RowId { place, ..holds::RowId::bare(reader, "binding") });
+        }
+        change(&mut p, &mut m);
+        let mut result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+        let judgment = Rc::get_mut(&mut result.control.as_mut().unwrap().judgment).unwrap();
+        judgment.readers =
+            readers.iter().map(|(id, ..)| (id.0, protocol::Reader::default())).collect();
+        let round = with_basis("wp820-origin", |basis| {
+            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let tracks: Vec<_> = readers.iter().map(|(id, main, _)| track(*id, &[main])).collect();
+            let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+            let (table, driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, judges).unwrap()
+        });
+        assert!(round.is_some());
+        let report: BTreeMap<_, _> = p.stayed().collect();
+        let [hold] = report["holds"].as_array().unwrap() else { panic!("{report:?}") };
+        let why = hold.get("keys").and_then(Value::as_array).unwrap()[0].get("why").unwrap();
+        let rows = hold.get("origin").and_then(Value::as_array).unwrap().iter();
+        let rows = rows.map(|row| row.get("offset").and_then(Value::as_u64).unwrap());
+        (why.as_str().unwrap().to_owned(), rows.collect::<Vec<_>>())
+    };
+    let whole = |p: &mut Projection, _: &mut Measured| {
+        p.survey = blame::Survey::with_member(b"/src/a.cpp", UNIT);
+    };
+    assert_eq!(origin(0, whole), ("file".into(), vec![10]));
+    // One judgment is left, so this is the last step.
+    assert_eq!(origin(1, whole), ("inputs".into(), vec![10]));
+    let near = |_: &mut Projection, m: &mut Measured| {
+        m.around.insert(UNIT, "diagnostic");
+        m.rows.near.insert(UNIT, BTreeSet::from([Digest([9; 32])]));
+        m.errors.insert(READER, BTreeSet::from([UNIT]));
+    };
+    assert_eq!(origin(0, near), ("diagnostic".into(), vec![20]));
+    let again = |p: &mut Projection, m: &mut Measured| {
+        p.trace.erred.insert(READER);
+        m.around.insert(UNIT, "diagnostic");
+        m.rows.near.insert(UNIT, BTreeSet::from([Digest([9; 32])]));
+        m.errors.insert(READER, BTreeSet::from([UNIT]));
+    };
+    assert_eq!(origin(0, again), ("diagnostic".into(), vec![10, 20]));
 }
 
 /// If the fold refuses the plan in which the unit stays, the search's answer
@@ -655,13 +916,13 @@ fn wp636_a_stay_that_the_fold_refuses_ends_the_run() {
     let result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
     let asked = std::cell::RefCell::new(vec![]);
     let round = with_basis("wp636-refused-plan", |basis| {
-        let refold = |pins: &BTreeSet<Digest>, _: &Driver| {
-            asked.borrow_mut().push(pins.clone());
+        let refold = |pins: &Pins, _: &Driver| {
+            asked.borrow_mut().push(all(pins));
             Err(words.to_owned())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
         let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1)
+        p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).unwrap()
     });
     assert_eq!(round, None);
     assert_eq!(asked.into_inner(), [BTreeSet::from([UNIT])]);

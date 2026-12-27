@@ -1,5 +1,6 @@
 //! Compare one prepared image, and answer for each reader by itself. A
 //! comparison never moves a rung: proposals read its evidence later.
+use super::holds::{Place, RowId};
 use super::*;
 use crate::migrate_run::{UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
@@ -54,12 +55,49 @@ pub(super) struct Rows {
     all: BTreeMap<(protocol::Digest, protocol::Digest), (&'static str, Value)>,
     /// The row that a reader got first. The order of the ids says nothing.
     first: BTreeMap<protocol::Digest, protocol::Digest>,
+    /// What each row is in every plan. One without an entry has no place.
+    ids: BTreeMap<(protocol::Digest, protocol::Digest), RowId>,
+    /// The readers whose rows name each of `Measured::units`, and those of
+    /// `Measured::around`.
+    pub named: BTreeMap<Digest, BTreeSet<Digest>>,
+    pub near: BTreeMap<Digest, BTreeSet<Digest>>,
 }
 
 impl Rows {
     pub fn add(&mut self, id: Digest, row: Digest, reason: &'static str, detail: Value) {
         self.first.entry(id.0).or_insert(row.0);
         self.all.insert((id.0, row.0), (reason, detail));
+    }
+
+    /// Say where this row is.
+    pub fn place(&mut self, row: Digest, id: RowId) {
+        self.ids.insert((id.reader.0, row.0), id);
+    }
+
+    /// The issue of a split has no reader, but its rows here have one.
+    fn name_splits(&mut self, splits: &BTreeMap<Digest, BTreeSet<Digest>>) {
+        for (&id, units) in splits {
+            for &unit in units {
+                self.named.entry(unit).or_default().insert(id);
+            }
+        }
+    }
+
+    /// The rows of the `rejected` readers. One that has none gave no answer.
+    pub fn ids<'a>(&'a self, rejected: &'a protocol::Readers) -> impl Iterator<Item = RowId> + 'a {
+        rejected.iter().flat_map(|&reader| {
+            let rows = self.all.range((reader, [0; 32])..=(reader, [0xff; 32]));
+            let mut rows: Vec<_> = rows
+                .map(|(key, (reason, _))| {
+                    let id = self.ids.get(key).cloned();
+                    id.unwrap_or_else(|| RowId::bare(Digest(reader), reason))
+                })
+                .collect();
+            if rows.is_empty() {
+                rows.push(RowId::bare(Digest(reader), "no_answer"));
+            }
+            rows
+        })
     }
 
     /// What rejected this reader first, in one line. An error comes before
@@ -276,6 +314,12 @@ impl Engine<'_, '_> {
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
         let unverifiable =
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
+        rows.near = std::mem::take(&mut judged.blame.near);
+        for key in judged.blame.units.keys() {
+            let signals = judged.blame.declarations.get(key);
+            let readers = signals.into_iter().flat_map(|signals| &signals.readers);
+            rows.named.entry(*key).or_default().extend(readers);
+        }
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds
@@ -369,6 +413,7 @@ impl Engine<'_, '_> {
         }
         let splits = issues::split_movers(report, self.basis.fold, self.basis.tracks);
         let parts = self.split_sites(&splits.values().flatten().copied().collect());
+        rows.name_splits(&splits);
         let mut answers = Answers::new();
         for o in &checked.observers {
             let id = o.observer;
@@ -393,7 +438,7 @@ impl Engine<'_, '_> {
                 inputs: self.reads(id, opened),
                 ..Default::default()
             };
-            let mut add = |row: Digest, reason, detail, at: &mut dyn Iterator<Item = &Site>| {
+            let mut add = |row: Digest, is: RowId, detail, at: &mut dyn Iterator<Item = &Site>| {
                 let mut key = row;
                 let mut n = 0;
                 while !reader.rows.insert(key.0) {
@@ -409,35 +454,40 @@ impl Engine<'_, '_> {
                 if !targeted {
                     reader.untargeted.insert(key.0);
                 }
-                rows.add(id, key, reason, detail);
+                rows.add(id, key, is.kind.0, detail);
+                rows.place(key, is);
             };
+            let placed = |reason, place| RowId { place: Some(place), ..RowId::bare(id, reason) };
             if verdict.rejected.contains_key(&id) {
                 let unit = evidence.diagnosed.get(&id);
                 for (i, d) in unit.iter().flat_map(|u| &u.diagnostics).enumerate() {
                     let at = blame.diagnostic_sites.get(&(id, i)).into_iter().flatten();
                     let detail = blame::diagnostic_detail(d);
-                    add(rows::diagnostic(d, overlay), "diagnostic", detail, &mut { at });
+                    let is = RowId::error(id, d, overlay);
+                    add(rows::diagnostic(d, overlay), is, detail, &mut { at });
                 }
                 for (i, f) in report.ladder_findings(&id).iter().enumerate() {
                     let at = blame.finding_sites.get(&(id, i)).into_iter();
-                    add(rows::finding(f, overlay), "finding", blame::finding_detail(f), &mut {
-                        at
-                    });
+                    let is = RowId::finding(id, "finding", f, overlay);
+                    add(rows::finding(f, overlay), is, blame::finding_detail(f), &mut { at });
                 }
             }
             for &at in refused.get(&id).into_iter().flatten() {
                 let ladders = &self.p.ladders;
                 let slot = proposals::site_id(ladders, at, ladders.sites[at].chosen());
-                add(rows::named("binding", slot), "binding", Value::Null, &mut [at].into_iter());
+                let is = placed("binding", Place::of_site(at));
+                add(rows::named("binding", slot), is, Value::Null, &mut [at].into_iter());
             }
             for unit in splits.get(&id).into_iter().flatten() {
                 let detail = Value::Str(unit.to_string());
                 let mut at = parts.get(unit).into_iter().flatten();
-                add(rows::named(issues::SPLIT, *unit), issues::SPLIT, detail, &mut at);
+                let is = placed(issues::SPLIT, Place::Key(*unit));
+                add(rows::named(issues::SPLIT, *unit), is, detail, &mut at);
             }
             if let Some(why) = unplanned {
                 let row = rows::named("map_failed", Digest([0; 32]));
-                add(row, "map_failed", Value::Str(why.into()), &mut std::iter::empty());
+                let is = RowId::bare(id, "map_failed");
+                add(row, is, Value::Str(why.into()), &mut std::iter::empty());
             }
             if !reader.accepted && reader.rows.is_empty() {
                 let why = reasons(o);
@@ -475,6 +525,8 @@ impl Engine<'_, '_> {
                 .iter()
                 .map(|f| (rows::finding(f, image.overlay), blame::finding_detail(f)))
                 .collect();
+            let ids: Vec<_> =
+                found.iter().map(|f| RowId::finding(id, "unverified", f, image.overlay)).collect();
             if listed.is_empty() {
                 listed.push((rows::named(&why, Digest([0; 32])), Value::Str(why.clone())));
             }
@@ -484,6 +536,9 @@ impl Engine<'_, '_> {
                 reader.rows.insert(key.0);
                 reader.untargeted.insert(key.0);
                 rows.add(id, key, "unverified", detail.clone());
+                if let Some(is) = ids.get(n) {
+                    rows.place(key, is.clone());
+                }
             }
             let listed = listed.into_iter().map(|(_, detail)| detail).collect();
             self.stopped.insert(id, (why, listed));
@@ -505,3 +560,6 @@ impl Engine<'_, '_> {
         out
     }
 }
+
+#[cfg(test)]
+mod tests;

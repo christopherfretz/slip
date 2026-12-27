@@ -456,7 +456,8 @@ fn a_class_that_a_block_declares_hides_no_change_beside_it() {
                     assert_eq!(end.causes, [counts(&[])], "{at}");
                 } else {
                     // The judge refutes what `Dep` names, and `h` stays.
-                    assert_eq!(end.pinned, counts(&[("judge", 1)]), "{at}");
+                    let cause = if mode == JUDGED.0 { "hold:finding" } else { "judge" };
+                    assert_eq!(end.pinned, counts(&[(cause, 1)]), "{at}");
                 }
             }
         }

@@ -375,13 +375,16 @@ fn list(
             unexplained += u64::from(rule == "-:unexplained");
             let finding =
                 if rule == "-:rung_zero" { finding_id(rounds, &key) } else { Value::Null };
-            let pinned = (rule == "S6:pin").then(|| pinned_by.get(&key)).flatten();
+            // What is tied to a pin has the rule of that tie.
+            let kept = rule == "S6:pin" || follows.contains_key(&key);
+            let pinned = kept.then(|| pinned_by.get(&key)).flatten();
             let mut row = row(key, name, rule, finding);
             if let Value::Object(fields) = &mut row {
                 if let Some(causes) = pinned {
                     let causes: Vec<_> = causes.iter().map(String::as_str).collect();
                     fields.push(("cause".into(), Value::Str(causes.join(","))));
-                } else if let Some(of) = follows.get(&key) {
+                }
+                if let Some(of) = follows.get(&key) {
                     followers += 1;
                     let of = of.map_or(Value::Null, |of| Value::Str(of.to_string()));
                     fields.push(("follows".into(), of));

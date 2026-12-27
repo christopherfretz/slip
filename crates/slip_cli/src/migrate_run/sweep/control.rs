@@ -248,7 +248,8 @@ pub(super) fn run(
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
     if complete && p.keep_unwritten(basis, first_id, context.table, driver)? {
-        return Ok(p.plan_again(basis.round, basis_id, 0, counts, judged));
+        let pins = Pins::Exactly(p.trace.run.pins());
+        return Ok(p.plan_again((basis.round, basis_id, 0), counts, judged, pins));
     }
     let mut engine = Engine {
         counts,
@@ -271,10 +272,14 @@ pub(super) fn run(
     };
     let searched = engine.start(complete, first_id)?;
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
+    if let Ok(result) = &searched {
+        p.read_holds(basis.round, result, &movers);
+    }
     if let Ok(result) = &searched
-        && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)
+        && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)?
     {
-        return Ok(p.plan_again(basis.round, basis_id, round, counts, judges));
+        let pins = Pins::Exactly(p.trace.run.pins());
+        return Ok(p.plan_again((basis.round, basis_id, round), counts, judges, pins));
     }
     let (mut winner, mut held, mut gate) = (None, BTreeMap::new(), None);
     let mut refutations = Vec::new();
