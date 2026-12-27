@@ -6,8 +6,9 @@
 //! (`spec/landed/migrate/WP-852.md`). For clang a function, a variable and a
 //! variant of a constructor or destructor has the name that the front end's
 //! list of the unit's symbols gives it (`slip_kiln::unit_symbols`), and else
-//! none: the [`Reason`] is counted. For g++ the list is not read yet
-//! ([`list_is_read_for`]), and every name is a proposal: what `kiln_abi`
+//! none: the [`Reason`] is counted. For g++ it has that name too, none if the
+//! list knows that g++ writes another ([`Reason::KnownDivergence`]), and for any
+//! other reason a proposal ([`proposed_without_a_row`]): what `kiln_abi`
 //! calls it, in the form of its code generator. So it is for the four roles of a
 //! class with both compilers, which the list does not compute. Nothing here
 //! corrects a name: one that the compiler does not write is found in no text,
@@ -31,7 +32,7 @@
 //!   it can be another entity's;
 //! - the front end has no name for it, or panics while it makes one.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use slip_kiln::kiln::abi::emission::{Emission, EmissionOpts, EmissionQuery, Emit, NoSymbol};
@@ -88,16 +89,15 @@ struct Missed {
     reasons: BTreeMap<&'static str, u64>,
 }
 
-/// Whether the front end's list is read for the compilers of `family`. Not for
-/// g++ at this revision of the front end: it lists some names of g++ that g++
-/// does not write (`spec/landed/migrate/WP-852.md`). The one place that decides
-/// it.
-fn list_is_read_for(family: Family) -> bool {
-    family == Family::Clang
+/// Whether what the list has no name for is proposed all the same for the
+/// compilers of `family`, but for a [`Reason::KnownDivergence`]. The front end
+/// models few forms of g++ (`spec/landed/migrate/WP-852.md` §3). The one place
+/// that decides it.
+fn proposed_without_a_row(family: Family) -> bool {
+    family == Family::Gnu
 }
 
-/// The level of the names that are proposed for g++. They stay as they are
-/// until the list is read for it.
+/// The level of the names that are proposed for g++.
 const PROPOSED_LEVEL: u32 = 19;
 
 /// The front end's list of the unit.
@@ -206,9 +206,10 @@ pub(crate) fn rows(w: &Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Counter
     // A command without a level is not parsed.
     let Some(level) = asked.level else { return (Vec::new(), Vec::new()) };
     let mut missed = Missed::default();
-    let read = asked.compiler.is_none_or(|c| list_is_read_for(c.family));
-    let list = read.then(|| List::of(ast, level, asked.compiler, &mut missed));
-    let mut mangler = Mangler::new(ast, if read { level } else { PROPOSED_LEVEL });
+    let gnu = asked.compiler.is_some_and(|c| proposed_without_a_row(c.family));
+    let list = List::of(ast, level, asked.compiler, &mut missed);
+    let mut mangler = Mangler::new(ast, if gnu { PROPOSED_LEVEL } else { level });
+    let [mut not_asked, mut unlisted] = [BTreeSet::new(), BTreeSet::new()];
     let mut touch = Touch::new(ast, asked.touch);
     let mut rows = Vec::new();
     for d in ast.decls.ids() {
@@ -225,12 +226,16 @@ pub(crate) fn rows(w: &Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Counter
         // another name than the assembly has, the symbol is refused.
         let first = ast.first(d);
         // The list's own answers but for a class.
-        let listed = list.as_ref().filter(|_| ast.decls.record(d).is_none());
-        let has_symbol = match listed {
-            Some(list) => list.has_symbol(ast, first, roles),
-            None => has_symbol(ast, d),
+        let listed = ast.decls.record(d).is_none();
+        let named = |&role: &SymbolRole| matches!(list.answer(ast, first, role), Some(Ok(_)));
+        let has_symbol = if gnu && listed {
+            has_symbol(ast, d) || roles.iter().any(named)
+        } else if listed {
+            list.has_symbol(ast, first, roles)
+        } else {
+            has_symbol(ast, d)
         };
-        if !has_symbol && listed.is_none() {
+        if !has_symbol && (gnu || !listed) {
             continue;
         }
         // A key with a cause can be that of another entity as well.
@@ -250,9 +255,9 @@ pub(crate) fn rows(w: &Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Counter
             if !has_role(ast, d, role) {
                 continue;
             }
-            let answer = list.as_ref().map(|list| (list, list.answer(ast, first, role)));
+            let answer = list.answer(ast, first, role);
             // Not in the list: the compiler makes no such symbol.
-            if listed.is_some() && matches!(answer, Some((_, None))) {
+            if listed && !gnu && answer.is_none() {
                 continue;
             }
             // Of a name of the list only what it is made of is of use here:
@@ -262,16 +267,29 @@ pub(crate) fn rows(w: &Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Counter
             missed.panicked += u64::from(made.is_none());
             let trace = made.as_ref().and_then(|m| m.trace.as_ref());
             let always = given || touch.touches(trace);
+            // For a role of a class the list has no name in any case.
+            let proposed = match answer {
+                _ if gnu && !listed => true,
+                Some(Err(Reason::KnownDivergence)) if listed => false,
+                _ if listed => gnu,
+                _ => list.modelled,
+            };
             let symbol = match answer {
-                Some((_, Some(Ok(name)))) => Some(name.as_bytes().to_vec()),
-                Some((list, answer)) => {
-                    if let Some(Err(reason)) = answer {
+                Some(Ok(name)) if listed || !gnu => Some(name.as_bytes().to_vec()),
+                answer => {
+                    // What is proposed for g++ has a counter of its own.
+                    if let Some(Err(reason)) = answer
+                        && !(gnu && proposed)
+                    {
                         missed.reason(*reason, always, made.as_ref());
                     }
-                    let proposed = listed.is_none() && list.modelled;
-                    made.filter(|_| proposed).and_then(|m| missed.proposal(m))
+                    let symbol = made.filter(|_| proposed).and_then(|m| missed.proposal(m));
+                    if let Some(symbol) = symbol.as_ref().filter(|_| gnu && always) {
+                        let rows = if listed { &mut unlisted } else { &mut not_asked };
+                        rows.insert((key, role, symbol.clone()));
+                    }
+                    symbol
                 }
-                None => made.and_then(|m| missed.proposal(m)),
             };
             if let Some(symbol) = symbol {
                 rows.push(Symbol { row: SymbolRow { key, role, symbol }, always });
@@ -287,8 +305,9 @@ pub(crate) fn rows(w: &Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Counter
         same
     });
     let always = rows.iter().filter(|s| s.always).count() as u64;
-    let not_asked = if read { 0 } else { always };
-    let counters = counters(always, rows.len() as u64 - always, not_asked, &missed);
+    let without_row = [(NOT_ASKED, not_asked), (UNLISTED, unlisted)]
+        .map(|(name, rows)| (name, rows.len() as u64));
+    let counters = counters(always, rows.len() as u64 - always, without_row, &missed);
     (rows, counters)
 }
 
@@ -403,11 +422,21 @@ impl<'a> Touch<'a> {
     }
 }
 
-/// The counter of the names that are kept and that the front end's list was
-/// not asked for (`spec/landed/migrate/WP-852.md`).
+/// The counter of the names for g++ that are of a class and that a rule
+/// touches: the front end's list does not compute these
+/// (`spec/landed/migrate/WP-852.md` §5).
 pub const NOT_ASKED: &str = "digest.symbols.proposed.not_asked";
 
-fn counters(rows: u64, untouched: u64, not_asked: u64, missed: &Missed) -> Vec<Counter> {
+/// The same of the names that the list was asked for and has none for: they are
+/// proposed without a row of it.
+pub const UNLISTED: &str = "digest.symbols.proposed.without_row";
+
+fn counters(
+    rows: u64,
+    untouched: u64,
+    proposed: [(&str, u64); 2],
+    missed: &Missed,
+) -> Vec<Counter> {
     let own = [
         ("rows", rows),
         ("untouched", untouched),
@@ -422,7 +451,7 @@ fn counters(rows: u64, untouched: u64, not_asked: u64, missed: &Missed) -> Vec<C
     let reasons = missed.reasons.iter();
     let reasons = reasons.map(|(reason, n)| (format!("digest.symbols.reason.{reason}"), *n));
     own.into_iter()
-        .chain([(NOT_ASKED.to_owned(), not_asked)])
+        .chain(proposed.map(|(name, n)| (name.to_owned(), n)))
         .chain(reasons)
         .filter(|(_, n)| *n > 0)
         .map(|(name, value)| Counter { name, value })
