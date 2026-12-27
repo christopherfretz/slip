@@ -3056,6 +3056,39 @@ mod definition_candidate_tests {
             assert_eq!(definition_candidate(&refs, id), want, "mark {mark}");
         }
     }
+
+    /// The other reader of that set, for a qualified operator: with two candidates the
+    /// row names no declaration, and what a marked set holds does not say that the name
+    /// is an operator.
+    #[test]
+    fn wp802_a_marked_definition_set_names_no_operator() {
+        use slip_kiln::snippet::{Extra, Snippet, mark_lookup_sets, parse_amended};
+        let text = "namespace legacy { struct C {}; struct E {}; int operator+(C, C); int operator+(E, E); }\n\
+                    template <class T> int go(T a, T b) { return legacy::operator+(a, b); }\n";
+        for (mark, want) in [(0, 1), (FOUND_INCOMPLETE_UNMAPPED, 0)] {
+            let operators = parse_amended(
+                &Snippet { files: &[("m.cpp", text)], main: "m.cpp", include: &[""], std: "c++20" },
+                &Extra::default(),
+                |ast| {
+                    if mark != 0 {
+                        mark_lookup_sets(ast, mark);
+                    }
+                },
+                |parsed| {
+                    let ast = parsed.ast;
+                    ast.written_refs
+                        .iter()
+                        .filter(|(id, row)| {
+                            row.role == RefRole::Expr
+                                && row.found.or(row.entity).is_none()
+                                && qualified_operator_anchor(ast, *id, row)
+                        })
+                        .count()
+                },
+            );
+            assert_eq!(operators, Ok(want), "mark {mark}");
+        }
+    }
 }
 
 #[cfg(test)]

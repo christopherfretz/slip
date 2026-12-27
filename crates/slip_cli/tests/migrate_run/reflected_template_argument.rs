@@ -455,7 +455,7 @@ const MOVED: &str = "void function(int); extern int variable; namespace inner { 
     struct C { int data; static int fixed; void method(); }; enum class E { one };\n\
     namespace other_name = inner; template <class T> struct Class;\n\
     template <class T> void call(T); template <class T> concept Any = true;\n";
-const DECLARATIONS: [&str; 11] = [
+const DECLARATIONS: [&str; 12] = [
     "function",
     "variable",
     "inner",
@@ -467,6 +467,7 @@ const DECLARATIONS: [&str; 11] = [
     "Class",
     "call",
     "call<int>",
+    "Any",
 ];
 
 /// The program that reflects each of `operands` in the moved namespace.
@@ -485,42 +486,146 @@ fn reflects(declared: &str, operands: &[&str]) -> String {
 
 #[test]
 fn a_reflected_declaration_moves_with_the_namespace() {
-    let mut operands = DECLARATIONS.to_vec();
-    operands.push("Any");
-    let main = reflects(MOVED, &operands);
+    let main = reflects(MOVED, &DECLARATIONS);
     for mode in EVERY_MODE {
         migrated("declarations", mode, "", &main).publishes(&main.replace("legacy", "acme"));
     }
 }
 
-/// A loss: `^^legacy::f` of a function or of a namespace ends the run, moved
-/// or not. The front end records a reference row for the qualifier in a `^^`
-/// and none for the name after it, and the engine does not go on without it
-/// (`spec/migrate.md` §8). A qualified type has the row.
+/// The names of namespaces in a `^^`. Kiln WP-5560 records a row for them, and a run
+/// that has no class for it ends there, whatever the namespace has to do with the move
+/// (RQ-14). A read-only header that reflects one, and is not edited: the namespace by
+/// its own name and by one with a qualifier.
 #[test]
-fn known_loss_a_qualified_name_of_a_function_or_a_namespace_ends_the_run() {
-    for (name, declared) in [("function", "void n();"), ("namespace", "namespace n {}")] {
-        let main = format!(
-            "namespace legacy {{ {declared} struct M {{}}; }}\n\
-             template <auto R> constexpr int Q = 50;\n\
-             template <> constexpr int Q<^^legacy::n> = 7;\n\
-             int main() {{ return Q<^^legacy::n>; }}\n"
+fn a_namespace_that_a_read_only_header_reflects_holds_nothing_back() {
+    for (name, operand) in [("plain", "dep"), ("qualified", "dep::n")] {
+        let dep = format!(
+            "namespace dep {{ namespace n {{}} }}\ntemplate <auto R> constexpr int Q = 50;\n\
+             template <> constexpr int Q<^^{operand}> = 7;\ninline int d() {{ return Q<^^{operand}>; }}\n"
         );
-        for (mode, stop) in [
-            (ENGINE, "pass_abandoned"),
-            (LADDERS, "verify_rejected"),
-            (ORDINARY, "verify_rejected"),
-        ] {
-            let ran = migrated(&format!("qualified-{name}"), mode, "", &main);
-            assert_eq!((&ran.stop[..], ran.image.as_deref()), (stop, None), "{}", ran.at);
-            assert!(ran.err.contains("unclassified row (RQ-2): role `nns`"), "{}", ran.at);
+        let main = "#include \"dep/d.h\"\nnamespace legacy { struct M {}; }\nlegacy::M m;\n\
+            int main() { return d(); }\n";
+        for mode in EVERY_MODE {
+            let ran = migrated(&format!("namespace-of-a-header-{name}"), mode, &dep, main);
+            ran.publishes(&main.replace("legacy", "acme"));
         }
     }
 }
 
+/// A namespace that does not move, in the file that is edited.
+#[test]
+fn a_reflected_namespace_that_does_not_move_keeps_its_name() {
+    let dep = "namespace dep { namespace n {} }\n";
+    let main = format!(
+        "#include \"dep/d.h\"\n{TAKE}template <> constexpr int Q<^^dep> = 7;\n\
+         template <> constexpr int Q<^^dep::n> = 7;\n\
+         namespace legacy {{ inline int h() {{ return (Q<^^dep> + Q<^^dep::n>) / 2; }} }}\n\
+         int main() {{ return legacy::h(); }}\n"
+    );
+    for mode in EVERY_MODE {
+        migrated("namespace-beside", mode, dep, &main).publishes(&main.replace("legacy", "acme"));
+    }
+}
+
+/// A limit that is no older and no newer than these rows: `^^::` in a read-only header.
+/// The engine and the ladders publish nothing.
+#[test]
+fn known_loss_a_reflection_of_the_global_namespace_holds_the_file() {
+    let dep = "template <auto R> constexpr int Q = 50;\ntemplate <> constexpr int Q<^^::> = 7;\n";
+    let main = "#include \"dep/d.h\"\nnamespace legacy { struct M {}; }\nlegacy::M m;\n\
+        int main() { return 7; }\n";
+    for (mode, stop) in [(ENGINE, "base_verified"), (LADDERS, "reader_not_accepted")] {
+        let ran = migrated("global-namespace", mode, dep, main);
+        assert_eq!((&ran.stop[..], ran.image.as_deref()), (stop, None), "{}", ran.at);
+    }
+    migrated("global-namespace", ORDINARY, dep, main).publishes(&main.replace("legacy", "acme"));
+}
+
+/// `^^legacy::n`, by what `n` is.
+fn reflects_qualified(declared: &str) -> String {
+    format!(
+        "namespace legacy {{ {declared} struct M {{}}; }}\n\
+         template <auto R> constexpr int Q = 50;\n\
+         template <> constexpr int Q<^^legacy::n> = 7;\n\
+         int main() {{ return Q<^^legacy::n>; }}\n"
+    )
+}
+
+/// `^^legacy::n` of a function and of an alias of a namespace. Until Kiln WP-5560 no
+/// row was recorded for the name after the qualifier, and it ended the run.
+#[test]
+fn a_qualified_name_of_a_function_or_an_alias_moves() {
+    for (name, declared) in
+        [("function", "void n();"), ("alias", "namespace k {} namespace n = k;")]
+    {
+        let main = reflects_qualified(declared);
+        for mode in EVERY_MODE {
+            let ran = migrated(&format!("qualified-{name}"), mode, "", &main);
+            ran.publishes(&main.replace("legacy", "acme"));
+        }
+    }
+}
+
+/// A limit, and no wrong image: `^^legacy::n` of a namespace keeps its text, as the
+/// target of an alias does (`namespace k = legacy::n;`), so nothing can move.
+#[test]
+fn known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file() {
+    let main = reflects_qualified("namespace n {}");
+    for mode in EVERY_MODE {
+        let ran = migrated("qualified-namespace", mode, "", &main);
+        assert_eq!((&ran.stop[..], ran.image.as_deref()), ("base_verified", None), "{}", ran.at);
+    }
+}
+
+/// A name in a `^^` that is another function, another namespace, or another
+/// specialisation of a variable template, after the move: 7 before, and the image by
+/// hand is 50 with g++ 16.1. The engine and the ladders leave its user in `legacy`, and
+/// the ordinary mode refuses.
+#[test]
+fn a_reflected_declaration_that_another_one_replaces_keeps_its_user() {
+    for (name, dep, operand) in [
+        (
+            "function",
+            "namespace legacy { void n(); }\nnamespace acme { namespace legacy { void n(); } }\n",
+            "legacy::n",
+        ),
+        ("namespace", "namespace n {}\nnamespace acme { namespace n {} }\n", "n"),
+        (
+            "qualified-namespace",
+            "namespace legacy { namespace n {} }\nnamespace acme { namespace legacy { namespace n {} } }\n",
+            "legacy::n",
+        ),
+        (
+            "variable-specialisation",
+            "template <class T> extern int object;\n\
+             namespace acme { template <class T> extern int object; }\n",
+            "object<int>",
+        ),
+    ] {
+        let main = format!(
+            "#include \"dep/d.h\"\nnamespace legacy {{ struct M {{}}; }}\n{TAKE}\
+             template <> constexpr int Q<^^::{operand}> = 7;\nnamespace legacy {{\n\
+             constexpr int a = Q<^^{operand}>;\nM m;\n}}\n\
+             int main() {{ return ::legacy::a; }}\n"
+        );
+        let wrong = main
+            .replace("namespace legacy {", "namespace acme {")
+            .replace("return ::legacy", "return ::acme");
+        let root = test_root(&format!("reflected-replaced-{name}-by-hand"));
+        let exit = gnu_exit("g++-16", &root, &["-std=c++26", "-freflection"], dep, &wrong);
+        assert!([None, Some(50)].contains(&exit), "{exit:?}: {wrong}");
+        let tag = format!("replaced-{name}");
+        migrated(&tag, ENGINE, dep, &main).leaves(&["legacy::a"], 2);
+        migrated(&tag, ORDINARY, dep, &main).refuses(None);
+        let ran = migrated(&tag, LADDERS, dep, &main);
+        let kept = format!("namespace legacy {{ constexpr int a = Q<^^{operand}>; }}");
+        assert!(ran.image.as_deref().is_some_and(|image| image.contains(&kept)), "{}", ran.at);
+    }
+}
+
 /// A loss without a wrong row: the moved namespace itself, `^^legacy`. The
-/// front end records no row for the name, so the image keeps it and does not
-/// parse, in any mode. With an `acme` in the destination, `beside`, the image
+/// image keeps the name, as that of `^^legacy::n`, and does not parse, in any
+/// mode. With an `acme` in the destination, `beside`, the image
 /// that names it would be wrong: both reflections would be of one namespace.
 #[test]
 fn known_loss_a_reflection_of_the_moved_namespace_is_refused() {
@@ -544,34 +649,66 @@ fn known_loss_a_reflection_of_the_moved_namespace_is_refused() {
     }
 }
 
-/// The image the planner writes for a specialisation of a variable template
-/// does not parse.
+/// `object`, a declaration that no file defines, stays in `legacy`.
 fn reflected_variable_specialisation() -> String {
     reflects("template <class T> extern int object;\n", &["object<int>"])
 }
 
-/// The engine leaves in `legacy` what has the reflection and what uses it, by
-/// the diagnostics of that image, and moves the alias template that is left.
-/// The two other declarations that stay are `object` and `Q`.
-#[test]
-fn a_reflected_specialisation_of_a_variable_template_stays_with_its_users() {
-    let ran = migrated("variable-stays", ENGINE, "", &reflected_variable_specialisation());
-    assert!(ran.stop == "refusal_free" && ran.image.is_some(), "{}", ran.at);
-    let kept =
-        ["Q<^^legacy::object>", "V", "X", "all()", "f"].map(|name| format!("legacy::{name}"));
-    assert_eq!(ran.stays.units, kept, "{}", ran.at);
-    ran.counts(1, 7);
-    assert!(ran.stays.has("diagnostic "), "{:?}: {}", ran.stays.evidence, ran.at);
+/// The image of that program: all but `object` moves, and each `^^` says where
+/// `object` is. Since Kiln WP-5560 the front end records a row for the name, and
+/// Slip qualifies it. Until then the planned image did not parse. The program and
+/// the image are 7 with g++ 16.1.
+fn names_the_template_that_stays(ran: &Ran) {
+    let image = ran.image.as_deref().expect(&ran.at);
+    assert_eq!(ran.stop, "refusal_free", "{}", ran.at);
+    let operand = "^^::legacy::object<int>";
+    let all = format!(
+        "template <> constexpr int Q<{operand}> = 7;\ninline int all() {{ return 0 + \
+         X<{operand}>::v + V<{operand}> + f<{operand}>(); }}\n}}\n\
+         int main() {{ return acme::all() / 3; }}\n"
+    );
+    assert!(image.ends_with(&all), "{}", ran.at);
+    let stays = "namespace legacy { template <class T> extern int object; }";
+    assert_eq!(image.matches("namespace legacy").count(), 1, "{}", ran.at);
+    assert!(image.contains(stays), "{}", ran.at);
 }
 
-/// A loss without a wrong row, in the modes that leave nothing in place.
+/// In the engine what has the reflection and what uses it moves. Until Kiln
+/// WP-5560 the engine left all of it in `legacy`.
 #[test]
-fn known_loss_a_specialisation_of_a_variable_template_is_not_moved() {
+fn a_reflected_specialisation_of_a_variable_template_moves_with_its_users() {
+    let ran = migrated("variable-moves", ENGINE, "", &reflected_variable_specialisation());
+    names_the_template_that_stays(&ran);
+    assert!(ran.stays.units.is_empty(), "{}", ran.at);
+    ran.counts(7, 1);
+}
+
+/// The other modes publish the same. Until Kiln WP-5560 they published nothing.
+#[test]
+fn a_reflected_specialisation_of_a_variable_template_moves_in_the_other_modes() {
     for mode in [LADDERS, ORDINARY] {
         let main = reflected_variable_specialisation();
-        let ran = migrated("variable-specialisation", mode, "", &main);
-        assert!(ran.stop != "refusal_free" && ran.image.is_none(), "{}", ran.at);
-        assert!(!ran.changed, "{}", ran.at);
+        names_the_template_that_stays(&migrated("variable-specialisation", mode, "", &main));
+    }
+}
+
+/// `acme` has an `object` too. A `^^object<int>` that keeps its text in `acme` is
+/// that one, 50 for 7 with g++ 16.1. No mode writes it.
+#[test]
+fn a_reflected_specialisation_that_stays_is_not_taken_for_the_destinations() {
+    let dep = "namespace acme { template <class T> extern int object; }\n";
+    let main = format!("#include \"dep/d.h\"\n{}", reflected_variable_specialisation());
+    let stays = "template <class T> extern int object;\n";
+    let wrong = main
+        .replace(stays, "")
+        .replace("namespace legacy {", &format!("namespace legacy {{ {stays}}}\nnamespace acme {{"))
+        .replace("Q<^^object<int>> = 7", "Q<^^::legacy::object<int>> = 7")
+        .replace("return legacy::", "return acme::");
+    let root = test_root("reflected-variable-beside-by-hand");
+    let exit = gnu_exit("g++-16", &root, &["-std=c++26", "-freflection"], dep, &wrong);
+    assert!([None, Some(50)].contains(&exit), "{exit:?}: {wrong}");
+    for mode in EVERY_MODE {
+        names_the_template_that_stays(&migrated("variable-beside", mode, dep, &main));
     }
 }
 

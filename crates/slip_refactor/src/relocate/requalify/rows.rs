@@ -1037,10 +1037,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let terminal = chain[chain.len() - 1];
         let tr = wr.get(terminal);
         let anchor = anchor_of(&steps);
-        if anchor.is_none() && !ends_in_namespace_target(tr.role) {
+        if anchor.is_none() && !ends_in_namespace(tr.role, wr.is_reflect_operand(terminal)) {
             // No anchor: the name ends in a namespace, a using-directive's or an
-            // alias's target, which the fold decides (class D); any other role
-            // there stops the work (RQ-2).
+            // alias's target, which the fold decides (class D), or the operand of
+            // a `^^` (class N); any other role there stops the work (RQ-2).
             return Err(RowsError::Unclassified(Unclassified {
                 id: terminal,
                 role: tr.role,
@@ -2722,13 +2722,17 @@ fn is_step_decl(ast: &Ast, d: DeclId) -> bool {
 
 /// Whether a written name with no anchor may end in a row of `role` (RQ-14): a
 /// using-directive's or a namespace alias's target, a namespace the fold
-/// decides (class D). Any other role is unclassified (RQ-2). No parsed name
-/// reaches the other arm (WP-253 probes: qualified operators, literal operators,
-/// constructors, destructors, conversions, `template` and concept names,
-/// `decltype` qualifiers, friend and using declarations, `using enum`), so it is
-/// pinned here.
-fn ends_in_namespace_target(role: RefRole) -> bool {
+/// decides (class D), or a namespace that is the operand of a `^^` (`reflected`,
+/// WP-802). That accepts the row: the namespace it names is equal after the move's
+/// mapping, which the judge compares. To rewrite such an operand (`^^legacy::n` to
+/// `^^acme::n`) is not done, and it keeps its text. Any other role is unclassified
+/// (RQ-2). No parsed name reaches the other arm (WP-253 probes: qualified operators,
+/// literal operators, constructors, destructors, conversions, `template` and concept
+/// names, `decltype` qualifiers, friend and using declarations, `using enum`), so it
+/// is pinned here.
+fn ends_in_namespace(role: RefRole, reflected: bool) -> bool {
     matches!(role, RefRole::UsingDirective | RefRole::NamespaceAlias)
+        || (reflected && role == RefRole::Nns)
 }
 
 /// A written name's anchor (RQ-14): the first component, from the leader, that
@@ -3521,7 +3525,7 @@ mod tests {
     use super::{
         AnchorFound, Cause, Component, Death, Event, FirstPath, FoundKind, Lookup, NoHolder,
         Outcome, Proposal, Read, Start, View, Walk, anchor_of, carried_by, carries,
-        definition_routes, denoted, ends_in_namespace_target, exposes, exposure, first_path_steps,
+        definition_routes, denoted, ends_in_namespace, exposes, exposure, first_path_steps,
         found_decls, is_adl, name_class, not_in_scope_unseen, outcome, p0, placement_agrees,
         route_set_unseen, spec_adl_entries, spell_toward, walk,
     };
@@ -3851,12 +3855,14 @@ mod tests {
     }
 
     /// RQ-14 (§11.1 "Anchor"): a name with no anchor ends in a using-directive's
-    /// or a namespace alias's target; any other role there is unclassified
-    /// (RQ-2), never a default. Mutant W9: the check removed.
+    /// or a namespace alias's target, or in the namespace a `^^` names; any other
+    /// role there is unclassified (RQ-2), never a default. Mutant W9: the check
+    /// removed.
     #[test]
     fn rq_name_no_anchor_roles() {
-        assert!(ends_in_namespace_target(RefRole::UsingDirective));
-        assert!(ends_in_namespace_target(RefRole::NamespaceAlias));
+        assert!(ends_in_namespace(RefRole::UsingDirective, false));
+        assert!(ends_in_namespace(RefRole::NamespaceAlias, false));
+        assert!(ends_in_namespace(RefRole::Nns, true));
         for role in [
             RefRole::Nns,
             RefRole::Expr,
@@ -3867,7 +3873,8 @@ mod tests {
             RefRole::Member,
             RefRole::Elaborated,
         ] {
-            assert!(!ends_in_namespace_target(role), "{role:?}");
+            assert!(!ends_in_namespace(role, false), "{role:?}");
+            assert!(role == RefRole::Nns || !ends_in_namespace(role, true), "{role:?}");
         }
     }
 
