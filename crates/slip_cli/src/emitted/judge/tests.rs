@@ -1,10 +1,8 @@
 use std::path::Path;
 
 use slip_exec::process;
-use slip_model::keys::KeyKind;
 
-use super::super::names::Entity;
-use super::super::tests::{functions, observer, rows, scratch, script, write};
+use super::super::tests::{observer, rows, scratch, script, write};
 use super::*;
 
 fn why(answer: &Answer) -> &str {
@@ -14,46 +12,43 @@ fn why(answer: &Answer) -> &str {
     }
 }
 
-/// What is known where no text and none but these symbols changed.
-fn known(pairs: &[(&str, &str)]) -> Known {
-    Known { texts: Recorded::default(), symbols: rows(pairs) }
-}
-
-/// WP-713 §4: only a comparison without a difference is an answer that both
-/// are the same, and it says which texts and names changed.
+/// WP-713 §4 and §9: only a comparison without a difference is an answer that
+/// both are the same. A changed text is refused, and named before and after.
 #[test]
-fn wp713_an_answer_lists_what_changed() {
-    let text = |before: &str, of_function| Text {
-        before: before.into(),
-        after: "acme::f()".into(),
-        of_function,
-    };
+fn wp713_a_changed_text_is_refused_and_named() {
     let found = |verdict| Comparison {
         verdict,
         entities: 3,
         moved: 2,
-        texts: BTreeMap::from([
-            (Some("_Z1av".into()), BTreeMap::from([(text("legacy::f()", false), 1)])),
-            (
-                Some("_Z1bv".into()),
-                BTreeMap::from([(text("legacy::f()", false), 2), (text("void f()", true), 1)]),
-            ),
-        ]),
         type_names: BTreeSet::from([("N6legacy1SE".into(), "N4acme1SE".into())]),
         pairs: BTreeMap::new(),
     };
     let settle = |verdict| settle(found(verdict), Same::default());
-    let Answer::Same(same) = settle(Verdict::Strings) else { panic!() };
+    let Answer::Same(same) = settle(Verdict::Equal) else { panic!() };
     assert_eq!((same.entities, same.moved, same.type_names.len()), (3, 2, 1));
-    let texts = [(text("legacy::f()", false), 3), (text("void f()", true), 1)];
-    assert_eq!(same.texts, BTreeMap::from(texts));
-    for verdict in [
-        Verdict::Differs { first: "acme::f()".into(), why: "one".into(), movers: BTreeSet::new() },
-        Verdict::NoAnswer { first: "acme::f()".into(), why: "two".into(), movers: BTreeSet::new() },
+    let first = || "_Z1av".to_owned();
+    let text = "a string constant changed, \"legacy::f()\" -> \"acme::f()\", and a changed text \
+                is not accepted yet";
+    for (verdict, begin) in [
+        (
+            Verdict::Strings {
+                first: Some(first()),
+                before: "legacy::f()".into(),
+                after: "acme::f()".into(),
+            },
+            text,
+        ),
+        (
+            Verdict::Differs { first: first(), why: "one".into(), movers: BTreeSet::new() },
+            "the compiler emits something else: one",
+        ),
+        (
+            Verdict::NoAnswer { first: first(), why: "two".into(), movers: BTreeSet::new() },
+            "what the compiler emits cannot be compared: two",
+        ),
     ] {
         let Answer::Refused { why, first, .. } = settle(verdict) else { panic!() };
-        assert_eq!(first.as_deref(), Some("acme::f()"));
-        assert!(why.starts_with("the compiler emits") || why.starts_with("what the compiler"));
+        assert_eq!((&*why, first.as_deref()), (begin, Some("_Z1av")));
     }
 }
 
@@ -243,10 +238,7 @@ fn wp713_a_compile_that_takes_a_precompiled_header_is_refused() {
                 );
                 let changed = [(changed.clone(), image.into_bytes())].into();
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-                let map =
-                    |_: &Observer, _: &BTreeSet<PathBuf>| Ok(functions(&["legacy::f()"], &["g()"]));
-                let said =
-                    judge.compare(&readers, &changed, &near, &map, &|_| Ok(known(&[]))).unwrap();
+                let said = judge.compare(&readers, &changed, &near, &|_| Ok(rows(&[]))).unwrap();
                 said[&reader.id].clone()
             };
             for value in [1, 2] {
@@ -304,15 +296,10 @@ fn wp713_each_reader_of_a_change_has_an_answer() {
             .map(|(observer, inputs)| Reader { observer, inputs: inputs.map(files) })
             .collect::<Vec<_>>()
     };
-    // Only the third is told of files that its front end did not read.
-    let map = |reader: &Observer, more: &BTreeSet<PathBuf>| {
-        assert_eq!(more.contains(&header), reader.id == Digest([3; 32]), "{more:?}");
-        Ok(functions(&["legacy::f()"], &["g()"]))
-    };
     let ask = |judge: &Judge, readers: &[Reader<'_>], text: &str| {
         let changed = [(header.clone(), text.as_bytes().to_vec())].into();
         let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-        judge.compare(readers, &changed, &near, &map, &|_| Ok(known(&[]))).unwrap()
+        judge.compare(readers, &changed, &near, &|_| Ok(rows(&[]))).unwrap()
     };
     let both = |value: u8| {
         format!(
@@ -411,17 +398,16 @@ fn wp713_two_readers_that_give_a_symbol_two_names_are_refused() {
                     (shared.clone(), names(a, b).into_bytes()),
                 ];
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-                let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(functions(&[], &[]));
-                let rows = |reader: &Observer| {
+                let named = |reader: &Observer| {
                     let space = if reader.id == Digest([1; 32]) { a } else { b };
                     let now = format!("_ZN{}{space}1fEi", space.len());
                     if rows {
-                        Ok(known(&[("_ZN6legacy1fEi", &now)]))
+                        Ok(self::rows(&[("_ZN6legacy1fEi", &now)]))
                     } else {
                         Err("no rows".into())
                     }
                 };
-                let said = judge.compare(&asked, &changed.into(), &near, &map, &rows).unwrap();
+                let said = judge.compare(&asked, &changed.into(), &near, &named).unwrap();
                 [1, 2].map(|n| said[&Digest([n; 32])].clone())
             };
             for same in answers("acme", "acme", true) {
@@ -451,7 +437,6 @@ int which(void *) { return 2; }
 int f() { struct legacy::S *p = nullptr; return which(p); }
 ";
     let image = text.replace("struct legacy::S *p", "struct acme::S *p");
-    let stay = ["legacy::S", "which(legacy::S*)", "which(void*)", "f()"];
     for standard in ["-std=c++17", "-std=c++20", "-std=c++23"] {
         for (compiler, expected) in [
             // The instruction before the name is another on each machine.
@@ -475,9 +460,7 @@ int f() { struct legacy::S *p = nullptr; return which(p); }
             let answer = |image: &str| {
                 let changed = [(main.clone(), image.as_bytes().to_vec())].into();
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-                let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(functions(&[], &stay));
-                let said =
-                    judge.compare(&readers, &changed, &near, &map, &|_| Ok(known(&[]))).unwrap();
+                let said = judge.compare(&readers, &changed, &near, &|_| Ok(rows(&[]))).unwrap();
                 said[&reader.id].clone()
             };
             let said = answer(&image);
@@ -515,19 +498,6 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
         .replace("friend int h", "friend int legacy::h")
         .replace("legacy::Arg()", "acme::Arg()");
     let right = wrong.replace("h<>(ARG)", "h<>(acme::ARG)");
-    let entity = |display: &'static str, kind, moved| {
-        let path = display.split('(').next().unwrap();
-        Entity { kind, path, display, moved }
-    };
-    let names = || {
-        let moved = ["legacy::Arg", "legacy::Text"].map(|n| entity(n, KeyKind::Class, true));
-        let stay = [
-            entity("legacy::h(V)", KeyKind::FunctionTemplate, false),
-            entity("f(Arg)", KeyKind::Function, false),
-            entity("main()", KeyKind::Function, false),
-        ];
-        Moved::new("legacy", "acme", moved.into_iter().chain(stay))
-    };
     let symbols = [
         ("_ZN6legacy4TextC1Ev", "_ZN4acme4TextC1Ev"),
         ("_ZN6legacy4TextC2Ev", "_ZN4acme4TextC2Ev"),
@@ -569,10 +539,8 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
             let answer = |image: &str| {
                 let changed = [(main.clone(), image.as_bytes().to_vec())].into();
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-                let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(names());
-                let said = judge
-                    .compare(&readers, &changed, &near, &map, &|_| Ok(known(&symbols)))
-                    .unwrap();
+                let said =
+                    judge.compare(&readers, &changed, &near, &|_| Ok(rows(&symbols))).unwrap();
                 said[&reader.id].clone()
             };
             let same = answer(&right);
@@ -630,10 +598,6 @@ fn wp713_a_second_changed_file_that_only_the_compiler_reads() {
             .unwrap();
             let listed = [main.clone(), first.clone()].into();
             let readers = [Reader { observer: &reader, inputs: Some(listed) }];
-            let map = |_: &Observer, more: &BTreeSet<PathBuf>| {
-                assert!(more.contains(&second), "{more:?}");
-                Ok(functions(&["legacy::f()", "legacy::h()"], &["g()"]))
-            };
             // As the run gives them: the directories of the files it knows of.
             let near = |_: &Observer, files: &BTreeSet<PathBuf>| {
                 files.iter().filter_map(|f| f.parent().map(Path::to_owned)).collect()
@@ -650,8 +614,7 @@ fn wp713_a_second_changed_file_that_only_the_compiler_reads() {
                 let changed = changed.into_iter();
                 let changed =
                     changed.map(|(path, text)| (path.clone(), text.into_bytes())).collect();
-                judge.compare(&readers, &changed, &near, &map, &|_| Ok(known(&[]))).unwrap()
-                    [&reader.id]
+                judge.compare(&readers, &changed, &near, &|_| Ok(rows(&[]))).unwrap()[&reader.id]
                     .clone()
             };
             let wrong = h.replace("NEAR + FAR", "NEAR * FAR");
@@ -692,8 +655,7 @@ fn by_hand(
     let readers = [Reader { observer: &reader, inputs: Some([main.clone()].into()) }];
     let changed = [(main, image.as_bytes().to_vec())].into();
     let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-    let map = |_: &Observer, _: &BTreeSet<PathBuf>| Ok(functions(&[], &[]));
-    let said = judge.compare(&readers, &changed, &near, &map, &|_| Ok(known(symbols))).unwrap();
+    let said = judge.compare(&readers, &changed, &near, &|_| Ok(rows(symbols))).unwrap();
     said[&reader.id].clone()
 }
 

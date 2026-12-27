@@ -563,8 +563,8 @@ fn wp636_a_stay_that_the_fold_refuses_ends_the_run() {
             Err(words.to_owned())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
-        let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1)
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &mut driver, 1)
     });
     assert_eq!(round, None);
     assert_eq!(asked.into_inner(), [BTreeSet::from([UNIT])]);

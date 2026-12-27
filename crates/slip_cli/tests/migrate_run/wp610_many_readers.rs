@@ -320,7 +320,7 @@ fn wp610_a_string_of_another_macro_without_the_call() {
 /// `EXPECT_TAKE` calls the function and gets the new name. In the source the
 /// texts are one constant, whose address the compiler loads once, and in the
 /// image they are two. So the image has other instructions, and is refused. It
-/// is right: the option publishes it, and it returns the same.
+/// is right: the option publishes it, once per file, and it returns the same.
 #[test]
 fn wp713_known_loss_one_text_that_becomes_two() {
     let header = format!("{STR}{TWO}{SHOW}");
@@ -340,7 +340,15 @@ fn wp713_known_loss_one_text_that_becomes_two() {
             let run = migrate_flags(&flags, &tag, &main, &extra, "", &[mode]);
             assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
             assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
-            let [reader] = rows(&run.summary, "unconfirmed") else { panic!("{:?}", run.summary) };
+            // The other files are held for a changed text alone (WP-713 §4).
+            let held = rows(&run.summary, "unconfirmed");
+            let [reader, others @ ..] = held else { panic!("{:?}", run.summary) };
+            assert_eq!(others.len(), 2, "{tag}: {others:?}");
+            for (other, file) in others.iter().zip(["/c.cpp", "/m.cpp"]) {
+                assert!(get_str(other, "main").unwrap().ends_with(file), "{tag}: {other:?}");
+                let why = get_str(other, "reason").unwrap();
+                assert!(why.ends_with("a changed text is not accepted yet"), "{tag}: {why}");
+            }
             assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{tag}: {reader:?}");
             assert_eq!(get_str(reader, "verify"), Some("verified"), "{tag}: {reader:?}");
             let why = get_str(reader, "reason").unwrap();
@@ -348,8 +356,9 @@ fn wp713_known_loss_one_text_that_becomes_two() {
         }
         let root = test_root(&format!("wp713-one-text-released-{standard}"));
         let src = root.join("src");
-        let release = format!("--publish-unconfirmed={}", src.join("b.cpp").display());
-        let options = ["--judged-control", &release];
+        let release = ["b.cpp", "c.cpp", "m.cpp"]
+            .map(|file| format!("--publish-unconfirmed={}", src.join(file).display()));
+        let options = ["--judged-control", &release[0], &release[1], &release[2]];
         let (code, said) = run_text(&root, "5", &main, "", &extra, (&options, standard), |db| {
             let raw = fs::read_to_string(db).unwrap();
             fs::write(db, raw.replace("\"-c\"", "\"-O2\", \"-c\"")).unwrap();

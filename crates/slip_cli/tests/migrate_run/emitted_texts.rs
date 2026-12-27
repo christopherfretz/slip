@@ -8,6 +8,8 @@ use super::wp463_ladders::rows;
 use super::*;
 
 const LEVELS: [&str; 2] = ["-O0", "-O2"];
+/// Why an image with another text is refused, right or wrong.
+const CHANGED: &str = "and a changed text is not accepted yet";
 
 /// What makes the image take the other overload. In each program `any` calls
 /// that one too, so that the source has its symbol. No rule touches it, and a
@@ -68,13 +70,13 @@ fn refused_with_gcc(tag: &str, main: &str, parts: &[&str]) {
     });
 }
 
-/// The right twin of `main` is published and keeps its value, but for g++ where
-/// a text of the source changes: its code does not show which one that is.
+/// The right twin of `main` is published and keeps its value. KNOWN LOSS: it is
+/// refused if a text changes, until a rule tells which text of the source it is.
 fn twin(tag: &str, main: &str, value: i32, text_changes: bool) {
     let main = main.replace(SECOND, "");
     each(&format!("{tag}-twin"), &main, |compiler, standard, ran| {
-        if text_changes && compiler.name != "clang" {
-            refused(ran, &["does not show which text of the source it is"]);
+        if text_changes {
+            refused(ran, &[CHANGED]);
         } else {
             ran.published(compiler, standard, [value, value]);
         }
@@ -137,16 +139,14 @@ int main() {{ {main} }}
     }
 }
 
-/// The three wrong programs below for clang. A text that changed is looked up
-/// in the code as it is written, where the other function shows.
+/// The three wrong programs below for clang.
 #[test]
 fn wp713_a_text_or_a_number_of_another_function_is_refused_with_clang() {
-    let other = "without optimisation the compiler emits something else: ";
     let text = "int n = SAID(legacy::one()); legacy::run(); return last[0] == 's' ? 7 : 50 * n;";
-    refused_with_clang("text-for", [r#"last = "seven""#, r#"last = "fifty""#], text, other);
+    refused_with_clang("text-for", [r#"last = "seven""#, r#"last = "fifty""#], text, CHANGED);
     let literal = "legacy::run(); return last[0] == 'l' ? 7 : 50;";
     let texts = [r#"last = "legacy::one() was asked""#, r#"last = "acme::one() was asked""#];
-    refused_with_clang("literal-for", texts, literal, other);
+    refused_with_clang("literal-for", texts, literal, CHANGED);
     let length = "SAID(legacy::one()); legacy::run(); return number == 13 ? 7 : 50;";
     let part = "the operand 13 became 11";
     refused_with_clang("length-for", ["number = 13", "number = 11"], length, part);
@@ -168,7 +168,7 @@ int main() {{
 }}
 "
     );
-    refused_with_gcc("text", &main, &["which", "a string constant changed"]);
+    refused_with_gcc("text", &main, &["which", CHANGED]);
     twin("text", &main, 7, true);
 }
 
@@ -188,7 +188,7 @@ int main() {{
 }}
 "
     );
-    refused_with_gcc("literal", &main, &["which", "a string constant changed"]);
+    refused_with_gcc("literal", &main, &["which", CHANGED]);
     twin("literal", &main, 7, false);
 }
 
@@ -243,10 +243,9 @@ int main() {{ volatile int one = 1; return {read} ? 7 : 50; }}
 }
 
 /// A text that changes in `main` and in a function of a namespace that does not
-/// move: neither has another name, and each has its own record. A second
-/// function without a record changes nothing.
+/// move. KNOWN LOSS: the image is right.
 #[test]
-fn wp713_a_text_of_a_function_that_stays_is_found_by_its_name() {
+fn wp713_known_loss_a_text_of_a_function_that_stays() {
     let main = format!(
         "{SAID}{SPACE}namespace other {{
 __attribute__((noinline)) int f(int v) {{ return SAID(legacy::one()) + v; }}
@@ -255,13 +254,165 @@ __attribute__((noinline)) int g(int v) {{ return v; }}
 int main() {{ return other::f(4) + other::g(1) + SAID(legacy::one()); }}
 "
     );
-    each("stays", &main, |compiler, standard, ran| {
-        if compiler.name == "clang" {
-            ran.published(compiler, standard, [7, 7]);
-        } else {
-            refused(ran, &["does not show which text of the source it is"]);
+    each("stays", &main, |_, _, ran| refused(ran, &[CHANGED]));
+}
+
+/// KNOWN LOSS: two right images. The text of an assertion names what moved, and
+/// so does the text that a compiler makes of the name of a function. The reason
+/// has the text before and after.
+#[test]
+fn wp713_known_loss_a_text_that_names_what_moved() {
+    let assertion = "const char *volatile last;
+[[noreturn]] void fails(const char *);
+#define CHECK(x) ((x) ? void() : fails(#x))
+namespace legacy { inline int one() { return 1; } }
+int main(int n, char **) { CHECK(legacy::one() == n); return 7; }
+void fails(const char *text) { last = text; throw 1; }
+";
+    let name = "const char *volatile last;
+namespace legacy { __attribute__((noinline)) int f() { last = __PRETTY_FUNCTION__; return 7; } }
+int main() { return legacy::f(); }
+";
+    for (tag, main, before, after) in [
+        ("assertion", assertion, "legacy::one() == n", "acme::one() == n"),
+        ("function-name", name, "int legacy::f()", "int acme::f()"),
+    ] {
+        let reason = format!("a string constant changed, \"{before}\" -> \"{after}\", {CHANGED}");
+        let program = Program { tag, dep: "", main };
+        for compiler in compilers("a text that names what moved") {
+            for standard in STANDARDS {
+                program.run_with(&compiler, standard, "", &[]).published(
+                    &compiler,
+                    standard,
+                    [7, 7],
+                );
+            }
         }
-    });
+        each(tag, main, |_, _, ran| refused(ran, &[&reason]));
+    }
+}
+
+/// 7 before and 50 after, in every mode without the comparison and in none with
+/// it. `compilers` are those with which the image has the other value. `other`
+/// has the first difference of each level, if it is not the text.
+fn wrong_text(
+    tag: &str,
+    compilers: &[Compiler],
+    (dep, main): (&str, &str),
+    other: Option<[&str; 2]>,
+) {
+    let program = Program { tag, dep, main };
+    for compiler in compilers {
+        for standard in ["c++17", "c++20", "c++23"] {
+            let ran = program.run_with(compiler, standard, "", &[]);
+            ran.published(compiler, standard, [7, 50]);
+            for (n, level) in LEVELS.into_iter().enumerate() {
+                let part = other.map_or(CHANGED, |other| other[n]);
+                for mode in LADDERS {
+                    refused(&program.run_with(compiler, standard, mode, &[level]), &[part]);
+                }
+            }
+        }
+    }
+}
+
+/// The image finds another `operator!=` in the range-based `for` of a generic
+/// lambda that stays, while the program is compiled: `run()` is 7 before and
+/// another number after.
+const RANGE: &str = "#pragma once
+namespace other {
+struct It { const int *p; };
+struct Any { It i; constexpr Any(It x) : i(x) {} };
+inline constexpr bool operator!=(It a, Any b) { return a.p + 1 != b.i.p; }
+inline constexpr It &operator++(It &a) { ++a.p; return a; }
+inline constexpr int operator*(It a) { return *a.p; }
+struct R {
+  int d[3] = {1, 2, 4};
+  constexpr It begin() const { return {d}; }
+  constexpr It end() const { return {d + 3}; }
+};
+}
+namespace legacy { inline constexpr bool operator!=(other::It a, other::It b) { return a.p != b.p; } }
+";
+const SUMMED: &str = "namespace legacy {
+inline constexpr auto sum = [](const auto &q) { int s = 0; for (int v : q) s += v; return s; };
+inline constexpr int one() { return 1; }
+constexpr int run() { constexpr other::R r; return sum(r); }
+}
+bool any(other::It a) { return a != other::Any(a); }
+";
+
+/// The text that a macro makes changes in a branch that is never taken. The
+/// one that changes in the output is another literal of the same function,
+/// which no rename changes.
+#[test]
+fn wp713_a_text_that_is_never_emitted_does_not_explain_another() {
+    let main = format!(
+        "{SAID}{SUMMED}int main() {{
+  if (false) SAID(legacy::one());
+  const char *w;
+  if constexpr (legacy::run() == 7) w = \"legacy::one()\"; else w = \"acme::one()\";
+  last = w;
+  return last[0] == 'l' ? 7 : 50;
+}}
+"
+    );
+    wrong_text("dead", &[clang()], (RANGE, &main), None);
+}
+
+/// The text of a macro and a literal that no rename changes are two arguments
+/// of one call. They read alike, and the code takes their address once.
+#[test]
+fn wp713_a_text_does_not_explain_another_with_the_same_address() {
+    let main = format!(
+        "{SAID}{SUMMED}#define TWO(x, y) two(#x, y) * x
+__attribute__((noinline)) static int two(const char *a, const char *b) {{
+  last = b;
+  return a[0] == b[0];
+}}
+int main() {{
+  constexpr const char *w = legacy::run() == 7 ? \"legacy::one()\" : \"acme::one()\";
+  TWO(legacy::one(), w);
+  return last[0] == 'l' ? 7 : 50;
+}}
+"
+    );
+    wrong_text("shared", &[clang()], (RANGE, &main), None);
+}
+
+/// Two objects of the program whose names hold one that g++ gives to the text
+/// that it makes of the name of a function.
+#[test]
+fn wp713_a_text_is_not_explained_by_the_name_of_its_object() {
+    let main = format!(
+        "const char *volatile last;
+{SPACE}{SECOND}static const char a__PRETTY_FUNCTION__[] = \"legacy::one() asked\";
+static const char b__PRETTY_FUNCTION__[] = \"acme::one() asked\";
+inline const char *which(legacy::v1::S *) {{ return a__PRETTY_FUNCTION__; }}
+inline const char *which(void *) {{ return b__PRETTY_FUNCTION__; }}
+const char *any(void *p) {{ return which(p); }}
+int main() {{
+  struct legacy::S *p = nullptr;
+  last = which(p);
+  return last[0] == 'l' ? 7 : 50 * legacy::one();
+}}
+"
+    );
+    let gccs = gccs("a text with a name like that of the compiler");
+    let call = "`call _Z5whichPN6legacy2v11SE` became `call _Z5whichPv`";
+    let object = "_ZL20b__PRETTY_FUNCTION__";
+    wrong_text("object-name", &gccs, ("", &main), Some([call, object]));
+}
+
+/// §3: the characters with which the comparison marks a text, in an ordinary
+/// literal. A compiler writes them as escapes, and the right image is published.
+#[test]
+fn wp713_a_text_with_the_marks_of_the_comparison_is_published() {
+    let main = r#"const char *volatile last;
+namespace legacy { __attribute__((noinline)) int f() { last = "\1\2\3"; return 7; } }
+int main() { int n = legacy::f(); return last[0] == 1 && last[1] == 2 && last[2] == 3 ? n : 50; }
+"#;
+    each("marks", main, |compiler, standard, ran| ran.published(compiler, standard, [7, 7]));
 }
 
 /// No rule touches `other::g`, whose assembler name is the one that

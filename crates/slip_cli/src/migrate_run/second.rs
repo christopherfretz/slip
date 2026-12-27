@@ -1,6 +1,6 @@
 //! The comparison of what is emitted as the second judge of a ladder run
 //! (`spec/landed/migrate/WP-713.md` §1, §7 and §8): which readers it is
-//! asked about, the entity map of each, and what it said of each image.
+//! asked about, the entities of each, and what it said of each image.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
@@ -12,19 +12,14 @@ use std::sync::Arc;
 use slip_exec::process::{self, Limits};
 use slip_exec::store::Store;
 use slip_model::formats::content_id;
-use slip_model::keys::KeyKind;
-use slip_model::migrate::{
-    FACT_KIND_OWNERSHIP, FactBlob, MigrateRule, OwnershipFact, local_unit_key,
-};
+use slip_model::migrate::{FACT_KIND_OWNERSHIP, FactBlob, OwnershipFact, local_unit_key};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::MigrationReport;
 
-use super::super::emitted::{
-    Answer, Entity, Judge, Known, Moved, Outside, Reader, Recorded, Same, Text,
-};
+use super::super::emitted::{Answer, Judge, Outside, Reader, Same};
 use super::MigrateRunArgs;
 use super::judge::{Basis, FIRST_JUDGE_ROUND};
 use super::outside::{self, Held, Rows};
@@ -75,17 +70,12 @@ struct Row {
     key: Digest,
     /// What moves it: its own unit, or the one it is part of.
     unit: Digest,
-    kind: KeyKind,
-    path: String,
-    display: String,
 }
 
 /// The entities of each command, from its own parse.
 #[derive(Debug, Default)]
 pub(super) struct Entities {
     files: HashMap<Digest, Arc<Vec<Row>>>,
-    /// The same by the path of the file. Two commands may see it in two ways.
-    paths: BTreeMap<PathBuf, BTreeSet<Digest>>,
     observers: BTreeMap<Digest, Vec<Arc<Vec<Row>>>>,
 }
 
@@ -101,10 +91,8 @@ impl Entities {
                     .read_blob(id)
                     .map_err(|e| commands::store_failure(store.root(), &e))?
                     .ok_or_else(|| Failure::Input(format!("the facts {id} are missing")))?;
-                let (file, rows) =
-                    rows(&bytes).map_err(|e| Failure::Input(format!("facts {id}: {e}")))?;
+                let rows = rows(&bytes).map_err(|e| Failure::Input(format!("facts {id}: {e}")))?;
                 let rows = Arc::new(rows);
-                self.paths.entry(path(&file)).or_default().insert(*id);
                 self.files.insert(*id, Arc::clone(&rows));
                 rows
             };
@@ -114,12 +102,6 @@ impl Entities {
         }
         self.observers.insert(shard.observer, own);
         Ok(())
-    }
-
-    /// What the parses of the run found in `file`.
-    fn in_file(&self, file: &Path) -> impl Iterator<Item = &Row> {
-        let ids = self.paths.get(file).into_iter().flatten();
-        ids.filter_map(|id| self.files.get(id)).flat_map(|rows| rows.iter())
     }
 
     /// The units of `moving` that `keys` are or are part of: by the parse of
@@ -140,8 +122,8 @@ impl Entities {
     }
 }
 
-/// The path of the file of a fact blob, and its entities.
-fn rows(bytes: &[u8]) -> std::result::Result<(Vec<u8>, Vec<Row>), String> {
+/// The entities of a fact blob.
+fn rows(bytes: &[u8]) -> std::result::Result<Vec<Row>, String> {
     let blob = FactBlob::from_bytes(bytes).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for row in blob.rows.iter().filter(|r| r.kind == FACT_KIND_OWNERSHIP) {
@@ -149,16 +131,11 @@ fn rows(bytes: &[u8]) -> std::result::Result<(Vec<u8>, Vec<Row>), String> {
         let own = fact.entities.iter().map(|e| (e.key, e));
         let local = fact.local.iter().map(|e| (local_unit_key(&e.key, &blob.file), e));
         for (key, e) in own.chain(local) {
-            // What has no path is followed by no name.
-            let (kind, path) = match &e.designator {
-                Some(d) => (e.kind, d.full_rendering_string()),
-                None => (KeyKind::Field, e.name.clone()),
-            };
             let unit = if e.is_unit { key } else { e.unit.unwrap_or(key) };
-            out.push(Row { key: e.key, unit, kind, path, display: e.name.clone() });
+            out.push(Row { key: e.key, unit });
         }
     }
-    Ok((blob.file, out))
+    Ok(out)
 }
 
 /// Why the comparison refuses a reader's image.
@@ -186,8 +163,6 @@ impl Refusal {
 #[derive(Debug)]
 pub(super) struct Second {
     judge: Judge,
-    from: String,
-    to: String,
     ownership: Ownership,
     entities: Entities,
     released: BTreeSet<Digest>,
@@ -239,10 +214,6 @@ pub(super) fn released(
     readers.map_err(|e| Failure::Input(format!("migrate run: --publish-unconfirmed: {e}")))
 }
 
-fn joined(path: &[Vec<u8>]) -> String {
-    path.iter().map(|p| String::from_utf8_lossy(p)).collect::<Vec<_>>().join("::")
-}
-
 fn path(bytes: &[u8]) -> PathBuf {
     PathBuf::from(OsString::from_vec(bytes.to_vec()))
 }
@@ -289,19 +260,11 @@ pub(super) fn judge(
 impl Second {
     pub fn new(
         judge: Judge,
-        rule: &MigrateRule,
         ownership: &Ownership,
         entities: Entities,
         released: BTreeSet<Digest>,
     ) -> Self {
-        Self {
-            judge,
-            from: joined(&rule.from),
-            to: joined(&rule.to),
-            ownership: ownership.clone(),
-            entities,
-            released,
-        }
+        Self { judge, ownership: ownership.clone(), entities, released }
     }
 
     /// Asks about the readers of an image that moves the units `movers`,
@@ -344,21 +307,6 @@ impl Second {
             })
             .collect();
         let near = |reader: &Observer, files: &BTreeSet<PathBuf>| self.near(reader, files);
-        let moved = |observer: &Observer, more: &BTreeSet<PathBuf>| {
-            let rows = self.entities.observers.get(&observer.id);
-            let rows = rows.ok_or_else(|| "the survey has no entities for it".to_owned())?;
-            let own = rows.iter().flat_map(|rows| rows.iter());
-            // What the front end did not read for this command, other
-            // commands know.
-            let more = more.iter().flat_map(|file| self.entities.in_file(file));
-            let entities = own.chain(more).map(|row| Entity {
-                kind: row.kind,
-                path: &row.path,
-                display: &row.display,
-                moved: movers.contains(&row.unit),
-            });
-            Ok(Moved::new(&self.from, &self.to, entities))
-        };
         let (store, plan) = (basis.store, basis.plan_id);
         // The walk of the source that verify compared the image with.
         let of_source = basis.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(basis.round));
@@ -366,15 +314,13 @@ impl Second {
             let (image, _) = shard(store, (&plan, Phase::Verify, round), observer)?;
             let (source, id) = shard(store, (&plan, Phase::Map, of_source), observer)?;
             let sides = crate::symbols::sides(store, (&source, id), &image)?;
-            let sides = sides.ok_or_else(|| {
+            sides.ok_or_else(|| {
                 "the front end's symbols of the source and of the image are not there".to_owned()
-            })?;
-            let accepted = image.relaxed.as_deref().unwrap_or_default();
-            Ok(Known { texts: Recorded::new(accepted, &sides), symbols: sides })
+            })
         };
         let answers = self
             .judge
-            .compare(&readers, &changed, &near, &moved, &known)
+            .compare(&readers, &changed, &near, &known)
             .map_err(|e| Failure::Input(format!("migrate run: the image for the compiler: {e}")))?;
         if process::shutting_down() {
             return Err(Failure::Interrupted);
@@ -680,16 +626,6 @@ impl Images {
 }
 
 fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
-    let text = |(text, uses): (&Text, &u64)| {
-        let of = if text.of_function { "function name" } else { "literal" };
-        json_obj(vec![
-            ("before", Value::Str(text.before.clone())),
-            ("after", Value::Str(text.after.clone())),
-            ("uses", json_u64(*uses)),
-            ("of", Value::Str(of.into())),
-        ])
-    };
-    let texts = same.texts.iter().map(text).collect();
     let type_name = |(a, b): &(String, String)| {
         json_obj(vec![("before", Value::Str(a.clone())), ("after", Value::Str(b.clone()))])
     };
@@ -703,7 +639,6 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         ("library", library.unwrap_or(Value::Null)),
         ("entities", json_u64(same.entities)),
         ("moved_entities", json_u64(same.moved)),
-        ("texts", Value::Array(texts)),
         ("type_names", Value::Array(type_names)),
     ]
 }
@@ -736,8 +671,8 @@ pub(super) mod tests {
         }
     }
 
-    /// WP-713 §4: texts are proven by a shard. Without it nothing is said of
-    /// them, and one that cannot be read is no shard without texts.
+    /// WP-713 §2: the front end's symbols are those of two shards. One that is
+    /// not there or cannot be read is no shard without symbols.
     #[test]
     fn wp713_a_shard_that_is_not_there_is_an_error_that_names_it() {
         let dir = crate::case_scratch::Scratch::in_test_root_or_temp("wp713-no-shard").unwrap();

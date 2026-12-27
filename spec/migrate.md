@@ -1352,10 +1352,6 @@ and in the image. A name has its row when one of these holds:
    row, and so has every name when a rule names no namespace.
 2. The source gives the name (`asm`). It can be the one that an entity gets
    by its move.
-3. In the image only: verify accepted another text in the entity
-   (`relaxed`, `model.md` §8), or another entity has the same name as one in
-   which it did. The name of the source is the same one if the source has no
-   row for that entity.
 
 An entity whose row is missing has an unknown name, not an unchanged one:
 what rests on it is refused. An entity that has no symbol (a template, a deleted

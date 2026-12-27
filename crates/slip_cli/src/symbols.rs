@@ -2,8 +2,6 @@
 //! §8, WP-713): the source's from a map job without a request, the image's
 //! from a verify job.
 
-use std::collections::BTreeSet;
-
 use slip_digest::symbols::Symbol;
 use slip_exec::store::Store;
 use slip_model::migrate::FactBlob;
@@ -11,33 +9,17 @@ use slip_model::migrate::symbols::{FACT_KIND_SYMBOLS, SymbolRow};
 use slip_model::{Digest, Shard};
 
 /// Publishes the rows of the unit whose main file is `main`: those that it
-/// needs in any case, and those of the entities `more`. All of them would be
-/// about a hundred times as much. Whoever misses one knows nothing of the
-/// entity's name, and refuses what rests on it.
-pub(crate) fn publish(
-    store: &Store,
-    main: &[u8],
-    symbols: &[Symbol],
-    more: &BTreeSet<Digest>,
-) -> Result<Digest, String> {
-    // With such an entity stands whatever else has a name of it: a name of
-    // two entities says of neither what it is.
-    let of_more = symbols.iter().filter(|s| more.contains(&s.row.key));
-    let names: BTreeSet<&[u8]> = of_more.map(|s| s.row.symbol.as_slice()).collect();
-    let rows: Vec<SymbolRow> = symbols
-        .iter()
-        .filter(|s| s.always || names.contains(s.row.symbol.as_slice()))
-        .map(|s| s.row.clone())
-        .collect();
+/// needs in any case ([`Symbol::always`]). All of them would be about a hundred
+/// times as much. Whoever misses one knows nothing of the entity's name, and
+/// refuses what rests on it.
+pub(crate) fn publish(store: &Store, main: &[u8], symbols: &[Symbol]) -> Result<Digest, String> {
+    let rows: Vec<SymbolRow> = symbols.iter().filter(|s| s.always).map(|s| s.row.clone()).collect();
     let blob = FactBlob::new(main.to_vec(), vec![SymbolRow::row(&rows)]);
     store.publish_blob(&blob.to_bytes()).map_err(|e| format!("publish symbols: {e}"))
 }
 
 /// The rows of one unit's source and image, by the keys of the source: of
-/// what a rule touches, of what has an assembler name, and of the entities in
-/// which verify accepted another text. Which these are is known only after
-/// the walk of the image, so the verify job alone writes them; one that no
-/// rule touches has the same name in the source, and [`sides`] adds it there.
+/// what a rule touches and of what has an assembler name.
 #[derive(Debug)]
 pub(crate) struct Sides {
     pub source: Vec<SymbolRow>,
@@ -71,24 +53,10 @@ pub(crate) fn sides(
     if !compared || source.observer != image.observer {
         return Ok(None);
     }
-    let texts: BTreeSet<Digest> = image.relaxed.iter().flatten().filter_map(|a| a.entity).collect();
-    let (Some(mut source), Some(image)) = (read(store, source)?, read(store, image)?) else {
+    let (Some(source), Some(image)) = (read(store, source)?, read(store, image)?) else {
         return Ok(None);
     };
-    complete(&mut source, &image, &texts);
     Ok(Some(Sides { source, image }))
-}
-
-/// Adds to `source` the names in `image` of the entities `texts` that no rule
-/// touches, with whatever else has such a name.
-fn complete(source: &mut Vec<SymbolRow>, image: &[SymbolRow], texts: &BTreeSet<Digest>) {
-    let known: BTreeSet<Digest> = source.iter().map(|row| row.key).collect();
-    let new = |row: &&SymbolRow| !known.contains(&row.key);
-    let of_texts = image.iter().filter(new).filter(|row| texts.contains(&row.key));
-    let names: BTreeSet<&[u8]> = of_texts.map(|row| row.symbol.as_slice()).collect();
-    let added = image.iter().filter(new).filter(|row| names.contains(row.symbol.as_slice()));
-    source.extend(added.cloned());
-    source.sort_unstable();
 }
 
 fn read(store: &Store, shard: &Shard) -> Result<Option<Vec<SymbolRow>>, String> {

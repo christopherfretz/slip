@@ -8,8 +8,6 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::names::word;
-
 /// Directives that say something about a symbol: compared as a multiset.
 const ATTRIBUTES: [&str; 11] = [
     ".globl",
@@ -31,14 +29,16 @@ const ATTRIBUTES: [&str; 11] = [
 pub(super) const LEFT_OUT: [&str; 5] = [".file", ".ident", ".size", ".addrsig", ".loc"];
 const ALIGNMENT: [&str; 3] = [".p2align", ".align", ".balign"];
 
-/// Marks around the text of a string constant, which no assembly text has.
+/// Marks around the text of a string constant. A program can write them into
+/// an assembly text itself: [`marked`].
 const OPEN: char = '\u{1}';
 const CLOSE: char = '\u{2}';
-/// Stands behind [`OPEN`] where the compiler made the text of the name of a
-/// function.
-const MADE: char = '\u{3}';
 /// What no line for a report shows.
-pub(super) const MARKS: [char; 3] = [OPEN, CLOSE, MADE];
+pub(super) const MARKS: [char; 2] = [OPEN, CLOSE];
+
+fn word(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
 
 fn label_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'$')
@@ -200,12 +200,6 @@ fn string(line: &str) -> Option<(&str, bool)> {
         _ => return None,
     };
     Some((rest.trim_start().strip_prefix('"')?.strip_suffix('"')?, ends))
-}
-
-/// Whether the constant behind `label` holds the text of `__PRETTY_FUNCTION__`.
-/// A program cannot give an object of its own this name.
-fn names_function(label: Option<&str>) -> bool {
-    label.is_some_and(|l| l.contains("__PRETTY_FUNCTION__"))
 }
 
 fn is_string(line: &str) -> bool {
@@ -647,7 +641,7 @@ impl Writer<'_> {
             text.push_str(&self.section(self.blocks[block].section));
             for line in self.contents(block) {
                 text.push_str(" ; ");
-                text.push_str(&self.constant(&line, block, places));
+                text.push_str(&self.line(&line, places));
             }
             places.open.pop();
             text.push('>');
@@ -666,14 +660,6 @@ impl Writer<'_> {
         }
         let next = places.numbers.len();
         format!(".L{}", places.numbers.entry(label.to_owned()).or_insert(next))
-    }
-
-    /// A line of `block`, which can be the text of a function's name.
-    fn constant(&mut self, line: &str, block: usize, places: &mut Places) -> String {
-        if is_string(line) && names_function(self.blocks[block].label) {
-            return format!("{OPEN}{MADE}{line}{CLOSE}");
-        }
-        self.line(line, places)
     }
 
     fn line(&mut self, line: &str, places: &mut Places) -> String {
@@ -718,7 +704,7 @@ impl Writer<'_> {
             out.type_names.insert(key.clone(), text.to_owned());
             lines = vec![line.to_owned()];
         }
-        let lines = lines.iter().map(|l| self.constant(l, i, &mut places)).collect();
+        let lines = lines.iter().map(|l| self.line(l, &mut places)).collect();
         if self.changed {
             out.moved.insert(key.clone());
         }
@@ -931,58 +917,34 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
     out
 }
 
-/// A string constant of two lines that differs, without its directive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Texts<'a> {
-    pub before: &'a str,
-    pub after: &'a str,
-    /// Both are the text of `__PRETTY_FUNCTION__`.
-    pub of_function: bool,
-}
-
-/// How an instruction names an address.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Address {
-    /// All of it, or in any other form: each such line is a use.
-    Whole,
-    /// `AArch64` takes an address in two instructions: its page (`adrp x0, S`)
-    /// and the low part (`add x0, x0, :lo12:S`).
-    Page,
-    Low,
-}
-
-/// How `line`, with the constants written out, names the address in it.
-pub(super) fn address(line: &str) -> Address {
-    // Behind the first text a program can have written anything.
-    let line = line.split_once(OPEN).map_or(line, |(line, _)| line);
-    if line.starts_with("adrp\t") {
-        Address::Page
-    } else if line.contains(":lo12:<") {
-        Address::Low
-    } else {
-        Address::Whole
+/// Why two texts cannot be compared: they differ, and one has a character that
+/// [`emitted`] writes around the text of a constant. What stands there would
+/// read as such a text.
+pub(super) fn marked(source: &str, image: &str) -> Option<String> {
+    if source == image {
+        return None;
     }
+    let mark = [source, image].iter().find_map(|text| text.chars().find(|c| MARKS.contains(c)))?;
+    Some(format!("a text has the character U+{:04X}, a mark of the comparison", u32::from(mark)))
 }
 
-/// Whether two lines are equal apart from the text of string constants; if
-/// so the constants that differ.
-pub(super) fn string_differences<'a>(a: &'a str, b: &'a str) -> Option<Vec<Texts<'a>>> {
+/// The first text of a string constant that differs between two lines, before
+/// and after and without its directive, if they differ in such texts alone.
+pub(super) fn changed_text<'a>(a: &'a str, b: &'a str) -> Option<(&'a str, &'a str)> {
     let (mut a, mut b) = (a, b);
-    let mut out = Vec::new();
+    let mut first = None;
     loop {
         match (a.split_once(OPEN), b.split_once(OPEN)) {
-            (None, None) => return (a == b).then_some(out),
+            (None, None) => return first.filter(|_| a == b),
             (Some((left, in_a)), Some((right, in_b))) if left == right => {
                 let (x, rest_a) = in_a.split_once(CLOSE)?;
                 let (y, rest_b) = in_b.split_once(CLOSE)?;
-                let own = |x: &'a str| x.strip_prefix(MADE).map_or((x, false), |x| (x, true));
-                let ((x, made_x), (y, made_y)) = (own(x), own(y));
                 if x != y {
                     let ((x, ends_x), (y, ends_y)) = (string(x)?, string(y)?);
-                    if ends_x != ends_y {
+                    if x == y || ends_x != ends_y {
                         return None;
                     }
-                    out.push(Texts { before: x, after: y, of_function: made_x && made_y });
+                    first = first.or(Some((x, y)));
                 }
                 (a, b) = (rest_a, rest_b);
             }

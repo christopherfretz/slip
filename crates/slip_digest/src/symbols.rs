@@ -9,7 +9,7 @@
 //! Most names of a unit are the same in the source and in the image: a row
 //! is of use only where a rule touches what the name is made of, or where
 //! the name is given and can be another entity's ([`Symbol::always`]). The
-//! others are for the caller to choose from.
+//! caller keeps those alone, and the counters say how many the others are.
 //!
 //! An entity has no row, and so is paired by no name, when
 //!

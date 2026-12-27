@@ -150,6 +150,14 @@ impl Ran {
         self.refused_holding(mode, level, 1);
     }
 
+    /// Nothing is published, and the reason of the one reader has `what`.
+    fn refused_for(&self, what: &str) {
+        assert_eq!(self.patch, "", "{}", self.at);
+        let [reader] = rows(&self.summary, "unconfirmed") else { panic!("{}", self.said) };
+        let why = get_str(reader, "reason").unwrap();
+        assert!(why.contains(what), "{}: {why}", self.at);
+    }
+
     /// The same, where `units` move in the reader's file.
     fn refused_holding(&self, mode: &str, level: &str, units: u64) {
         let judged = mode == "--judged-control";
@@ -340,11 +348,10 @@ int main() { return __start_regset[1]; }
 }
 
 /// §4, a limit: the text that a macro makes of its argument follows the move,
-/// and the image is right. The code of g++ does not show which text of the
-/// source a constant is, so with g++ the reader is held. With clang the
-/// recorded pair explains the text, and the image is published.
+/// and the image is right. No changed text is accepted yet, so the reader is
+/// held.
 #[test]
-fn wp713_known_loss_a_text_that_a_macro_makes_with_gcc() {
+fn wp713_known_loss_a_text_that_a_macro_makes() {
     let main = "const char *volatile last;
 namespace legacy { inline int f(int, int, int) { return 7; } }
 #define TRY(x) said(#x, x)
@@ -364,17 +371,7 @@ int main() { return TRY(legacy::f(1000, 2000000000, 3)); }
             for flags in [&["-O2"][..], &["-O2", "-ffunction-sections"]] {
                 for mode in LADDERS {
                     let ran = program.run_with(compiler, standard, mode, flags);
-                    if compiler.name == "clang" {
-                        ran.published(compiler, standard, [7, 7]);
-                        continue;
-                    }
-                    assert_eq!(ran.patch, "", "{}", ran.at);
-                    let [reader] = rows(&ran.summary, "unconfirmed") else {
-                        panic!("{}", ran.said)
-                    };
-                    let why = get_str(reader, "reason").unwrap();
-                    let part = "does not show which text of the source it is";
-                    assert!(why.contains(part), "{}: {why}", ran.at);
+                    ran.refused_for("a changed text is not accepted yet");
                 }
             }
         }
@@ -1388,4 +1385,71 @@ fn wp713_one_reader_is_published_unconfirmed_by_its_name() {
     assert!(said.contains("no command of this run compiles `m.cpp`"), "{said}");
     let said = run("two", &|root| root.join("src/m.cpp").display().to_string());
     assert!(said.contains("2 commands compile `") && said.contains("name one of "), "{said}");
+}
+
+/// Where g++ takes the other `which` in the image without a message.
+const OTHER: &str = "namespace acme { namespace { typedef int S; } }\n";
+const WHICH: &str = "namespace legacy {
+namespace v1 { struct S { int v; }; int moved(); }
+using namespace v1;
+}
+char (&which(legacy::v1::S *))[7];
+char (&which(void *))[50];
+";
+
+/// §3: g++ writes the label of an `asm` as it stands, here with characters that
+/// the comparison writes around the text of a constant. Such a label would look
+/// like one text before and after the move, and the image that returns 50 and
+/// not 7 would pass. Two texts that differ are refused if one has such a
+/// character, and KNOWN LOSS: also where the image is right. One that the
+/// comparison does not write is a character like any other.
+#[test]
+fn wp713_a_label_that_looks_like_a_string_constant_is_refused() {
+    let main = format!(
+        "{WHICH}{}",
+        r#"MOREasm(".data\n\"MARK.string \":\n.long 7, 50\n.set \"legacy::v1::S\", 0\n"
+    ".set \"acme::v1::S\", 4\n.set \"END\", 0\n.text");
+extern int seven asm("\"MARK.string \"+\"legacy::v1::S\"+\"END\"");
+extern int fifty asm("\"MARK.string \"+\"acme::v1::S\"+\"END\"");
+int main() {
+  struct legacy::S *p = nullptr;
+  return sizeof(which(p)) == 7 ? seven : fifty;
+}
+"#
+    );
+    for compiler in gccs("a label that looks like a string constant") {
+        for standard in STANDARDS {
+            for (tag, mark, end, named) in [
+                ("one", "\\1", "\\2", Some("U+0001")),
+                ("two", "\\2", "\\2", Some("U+0002")),
+                ("three", "\\3", "\\3", None),
+                ("one-three", "\\1\\3", "\\2", Some("U+0001")),
+            ] {
+                let main = main.replace("MARK", mark).replace("END", end);
+                let moved = "int legacy::v1::moved() { return 1; }\n";
+                for (image, dep, more, after) in
+                    [("wrong", OTHER, "", 50), ("right", "", "", 7), ("moved", "", moved, 7)]
+                {
+                    let main = main.replace("MORE", more);
+                    let tag = &format!("label-{tag}-{image}");
+                    let program = Program { tag, dep, main: &main };
+                    // KNOWN WRONG: a run without ladders has no comparison.
+                    let ran = program.run(&compiler, standard, "");
+                    ran.published(&compiler, standard, [7, after]);
+                    for mode in LADDERS {
+                        let ran = program.run(&compiler, standard, mode);
+                        match named {
+                            // Its two texts are the same bytes.
+                            _ if image == "right" => {
+                                ran.published(&compiler, standard, [7, 7]);
+                            }
+                            Some(named) => ran.refused_for(named),
+                            None if image == "wrong" => ran.refused_for(SAID),
+                            None => ran.published(&compiler, standard, [7, 7]),
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

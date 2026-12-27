@@ -251,9 +251,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     };
     // Publish only after the parse and its callback have both succeeded.
     if params.symbols {
-        let texts = post.relaxed.iter().filter_map(|a| a.entity).collect();
-        shard.symbols =
-            Some(crate::symbols::publish(store, &observer.main.path, &symbols, &texts)?);
+        shard.symbols = Some(crate::symbols::publish(store, &observer.main.path, &symbols)?);
     }
     if !params.declared.rules().is_empty() {
         shard.pending_sites = crate::migrate_run::pending::publish(

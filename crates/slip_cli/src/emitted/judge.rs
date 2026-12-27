@@ -18,10 +18,8 @@ use slip_model::{Command, Digest, Observer};
 use slip_spelling::real_path;
 
 use super::build::{Builder, Compiler, OfImage, Side, find_program, library, said_by_name};
-use super::compare::{Comparison, Text, Verdict, compare};
+use super::compare::{Comparison, Verdict, compare};
 use super::identity::conflicts;
-use super::names::Moved;
-use super::texts::Recorded;
 use super::tree::Tree;
 use crate::symbols::Sides;
 
@@ -37,22 +35,8 @@ pub(crate) struct Compilers {
     pub not_asked: BTreeSet<Vec<u8>>,
 }
 
-/// Gives the entity map of a command. The files are those that its compiler
-/// read and the front end did not.
-pub(crate) type Map<'a> =
-    dyn Fn(&Observer, &BTreeSet<PathBuf>) -> Result<Moved, String> + Sync + 'a;
-
-/// What the front end and verify say of one command and its image.
-#[derive(Debug)]
-pub(crate) struct Known {
-    /// The changed texts that verify accepted.
-    pub texts: Recorded,
-    /// The symbols of the source and of the image.
-    pub symbols: Sides,
-}
-
-/// Gives that for a command.
-pub(crate) type Record<'a> = dyn Fn(&Observer) -> Result<Known, String> + Sync + 'a;
+/// Gives the front end's symbols of a command's source and image.
+pub(crate) type Record<'a> = dyn Fn(&Observer) -> Result<Sides, String> + Sync + 'a;
 
 /// A command of the database that the front end does not take.
 #[derive(Clone, Debug)]
@@ -108,29 +92,27 @@ pub(crate) struct Same {
     /// Entities that hold a name that moved.
     pub moved: u64,
     pub library: Option<PathBuf>,
-    /// The changed texts and how often each is used.
-    pub texts: BTreeMap<Text, u64>,
     /// The names of types that the program can read, before and now.
     pub type_names: BTreeSet<(String, String)>,
 }
 
-/// The answer that `found` is, whose changed texts, if there are any, were
-/// proven. `same` names the compiler.
+/// The answer that `found` is. `same` names the compiler.
 pub(super) fn settle(found: Comparison, same: Same) -> Answer {
     let refused = |why, first, movers| Answer::Refused { why, first, movers };
     match found.verdict {
-        Verdict::Equal | Verdict::Strings => {
-            let mut texts: BTreeMap<Text, u64> = BTreeMap::new();
-            for (text, uses) in found.texts.into_values().flatten() {
-                *texts.entry(text).or_default() += uses;
-            }
-            Answer::Same(Same {
-                entities: found.entities,
-                moved: found.moved,
-                texts,
-                type_names: found.type_names,
-                ..same
-            })
+        Verdict::Equal => Answer::Same(Same {
+            entities: found.entities,
+            moved: found.moved,
+            type_names: found.type_names,
+            ..same
+        }),
+        // How a text reads does not prove which one of the program it is.
+        Verdict::Strings { first, before, after } => {
+            let why = format!(
+                "a string constant changed, \"{before}\" -> \"{after}\", and a changed text is \
+                 not accepted yet"
+            );
+            refused(why, first, BTreeSet::new())
         }
         Verdict::Differs { first, why, movers } => {
             refused(format!("the compiler emits something else: {why}"), Some(first), movers)
@@ -395,15 +377,13 @@ impl Judge {
     /// macros can lead it to another file.
     ///
     /// `near` gives the directories that a reader may reach by a relative
-    /// path, and `moved` its entity map; both are given files too, the
-    /// second those that the compiler read and the front end did not.
-    /// `known` is asked for each reader that is compiled.
+    /// path; it is given files too. `known` is asked for each reader that is
+    /// compiled.
     pub fn compare(
         &self,
         readers: &[Reader<'_>],
         changed: &BTreeMap<PathBuf, Vec<u8>>,
         near: &dyn Fn(&Observer, &BTreeSet<PathBuf>) -> BTreeSet<PathBuf>,
-        moved: &Map<'_>,
         known: &Record<'_>,
     ) -> io::Result<BTreeMap<Digest, Answer>> {
         let of_image = |files: &BTreeSet<PathBuf>| changed.keys().any(|f| files.contains(f));
@@ -443,7 +423,7 @@ impl Judge {
             self.each(&open, |(reader, front_end, all), peak| {
                 let (id, image) =
                     (reader.observer.id, OfImage { tree: &tree, changed: &digests, inputs: all });
-                let found = self.one(reader.observer, &image, front_end, moved, known, peak);
+                let found = self.one(reader.observer, &image, front_end, known, peak);
                 answer(
                     id,
                     match found {
@@ -508,7 +488,6 @@ impl Judge {
         observer: &Observer,
         image: &OfImage<'_>,
         front_end_read: &BTreeSet<PathBuf>,
-        moved: &Map<'_>,
         known: &Record<'_>,
         peak: &AtomicU64,
     ) -> Result<(Answer, BTreeMap<String, String>), String> {
@@ -523,11 +502,9 @@ impl Judge {
             return Err(format!("`{written}` is not known to be a compiler"));
         }
         let source =
-            self.builder.side(command, compiler, None, &[]).map_err(|e| format!("source: {e}"))?;
-        let after = self
-            .builder
-            .side(command, compiler, Some(image), &[])
-            .map_err(|e| format!("image: {e}"))?;
+            self.builder.side(command, compiler, None).map_err(|e| format!("source: {e}"))?;
+        let after =
+            self.builder.side(command, compiler, Some(image)).map_err(|e| format!("image: {e}"))?;
         peak.fetch_max(source.peak.max(after.peak), Ordering::Relaxed);
         self.read_all(observer, compiler, image, [&source, &after])?;
         let read = library(&source.read)?;
@@ -542,9 +519,8 @@ impl Judge {
         let read_too = source.read.keys().chain(after.read.keys());
         let more: BTreeSet<PathBuf> =
             read_too.filter(|f| !front_end_read.contains(*f)).cloned().collect();
-        let moved = moved(observer, &more)?;
         let known = known(observer)?;
-        let mut found = compare(&source.text, &after.text, known.symbols.both(), &moved);
+        let mut found = compare(&source.text, &after.text, known.both());
         // The front end names nothing in a file that it did not read.
         if let Verdict::NoAnswer { why, .. } = &mut found.verdict
             && let Some(file) = more.iter().find(|f| image.changed.contains_key(*f))
@@ -562,12 +538,6 @@ impl Judge {
             library: read,
             ..Same::default()
         };
-        if found.verdict == Verdict::Strings {
-            let refused = self.texts(&found, (observer, compiler, image), &moved, &known)?;
-            if let Some(refused) = refused {
-                return Ok((refused, pairs));
-            }
-        }
         Ok((settle(found, same), pairs))
     }
 
@@ -601,61 +571,6 @@ impl Judge {
             )
         });
         Err(format!("the compile of the image did not read {}{why}", file.display()))
-    }
-
-    /// The refusal of `found`, whose texts changed, unless each change is one
-    /// that verify accepted in the same function or variable, or the compiler
-    /// made the text of the name of a function. Only a compiler that does not
-    /// optimise writes a text where the program has it.
-    fn texts(
-        &self,
-        found: &Comparison,
-        (observer, compiler, image): (&Observer, &Compiler, &OfImage<'_>),
-        moved: &Moved,
-        known: &Known,
-    ) -> Result<Option<Answer>, String> {
-        let all = || found.texts.iter().flat_map(|(at, texts)| texts.keys().map(move |t| (at, t)));
-        let refused = |why, first: &Option<String>| {
-            Some(Answer::Refused { why, first: first.clone(), movers: BTreeSet::new() })
-        };
-        let Some(as_written) = compiler.as_written() else {
-            let Some((at, text)) = all().find(|(_, text)| !text.of_function) else {
-                return Ok(None);
-            };
-            let why = format!(
-                "a string constant changed, \"{}\" -> \"{}\", and `{}` does not show which text \
-                 of the source it is",
-                text.before, text.after, compiler.version
-            );
-            return Ok(refused(why, at));
-        };
-        let side = |image, of: &str| {
-            let side = self.builder.side(&observer.command, compiler, image, &as_written);
-            side.map_err(|e| format!("{of} without optimisation: {e}"))
-        };
-        let (source, after) = (side(None, "source")?, side(Some(image), "image")?);
-        let plain = compare(&source.text, &after.text, known.symbols.both(), moved);
-        if !matches!(plain.verdict, Verdict::Equal | Verdict::Strings) {
-            return Ok(Some(match settle(plain, Same::default()) {
-                Answer::Refused { why, first, movers } => {
-                    Answer::Refused { why: format!("without optimisation {why}"), first, movers }
-                }
-                other => other,
-            }));
-        }
-        let proven = match known.texts.proven(&plain.texts) {
-            Ok(proven) => proven,
-            Err((why, first)) => return Ok(refused(why, &first)),
-        };
-        let other = all().find(|(_, t)| !proven.contains(&(&*t.before, &*t.after)));
-        Ok(other.and_then(|(at, text)| {
-            let why = format!(
-                "a string constant changed, \"{}\" -> \"{}\", that the program does not have \
-                 without optimisation",
-                text.before, text.after
-            );
-            refused(why, at)
-        }))
     }
 }
 

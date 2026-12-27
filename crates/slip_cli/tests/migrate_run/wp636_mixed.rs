@@ -218,7 +218,7 @@ fn wp636_a_unit_that_reflects_a_type_holds_back_nothing() {
     let compiler = oracle::oracle().as_command_word().to_str().unwrap().to_owned();
     let arguments = [&*compiler, "-std=c++26", "-freflection", "-DREFLECT"].map(String::from);
     for (variant, (name, ..)) in VARIANTS.iter().enumerate() {
-        let run = mixed("own-reflection-digested", variant, "", DIGESTED, &arguments);
+        let run = mixed(("own-reflection-digested", false), variant, ("", DIGESTED), &arguments);
         assert_eq!(get_str(&run.summary, "stop_reason"), Some("refusal_free"), "{:?}", run.summary);
         let control = report(&run.summary).get("judged_control").unwrap();
         assert!(rows(control, "stays").is_empty(), "{control:?}");

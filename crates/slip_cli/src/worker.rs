@@ -10,7 +10,7 @@
 //! (`Job.store` is, §2 "Path"). Its standard output carries protocol
 //! messages only: nothing here prints there.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::hash::BuildHasher;
 use std::io::Write;
 use std::process::ExitCode;
@@ -852,9 +852,8 @@ fn map_shard_with_reach_net(
             shard.owned_lists = Some(section);
         }
         if let Some((store, _)) = symbols {
-            let none = BTreeSet::new();
             shard.symbols =
-                Some(crate::symbols::publish(store, &observer.main.path, &output.symbols, &none)?);
+                Some(crate::symbols::publish(store, &observer.main.path, &output.symbols)?);
         }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.digests = Some(output.digests);
@@ -1582,8 +1581,8 @@ fn map_shard_migrate_plan(
         plain.counters.extend(counters(&output));
         plain.counters.sort_by(|a, b| a.name.cmp(&b.name));
         if symbols.is_some() {
-            let (main, none) = (&observer.main.path, BTreeSet::new());
-            plain.symbols = Some(crate::symbols::publish(store, main, &output.symbols, &none)?);
+            plain.symbols =
+                Some(crate::symbols::publish(store, &observer.main.path, &output.symbols)?);
         }
         plain.digests = Some(output.digests);
         plain.names = Some(slip_model::names::Names {

@@ -187,3 +187,21 @@ fn wp713_an_object_behind_a_short_section_can_be_written() {
     assert_eq!(locals(&text(".Lb")), [".La", ".Lb"]);
     assert_eq!(locals(&text(".La")), [".La", ".La"]);
 }
+
+/// §3: a mark that stands in one of two texts that differ gives no answer, and
+/// the character is named. Two equal texts are equal whatever they hold.
+#[test]
+fn wp713_a_mark_that_a_compiler_wrote_is_found() {
+    let text = |mark: char, at: u32| format!("\t.quad\t\"{mark}row\"+{at}\n");
+    for plain in ['a', '\u{3}'] {
+        assert_eq!(marked(&text(plain, 28), &text(plain, 200)), None);
+    }
+    assert_eq!(MARKS.len(), 2);
+    for (mark, name) in [('\u{1}', "U+0001"), ('\u{2}', "U+0002")] {
+        assert_eq!(marked(&text(mark, 28), &text(mark, 28)), None, "{name}");
+        for (a, b) in [(mark, mark), (mark, 'a'), ('a', mark)] {
+            let why = marked(&text(a, 28), &text(b, 200)).unwrap_or_default();
+            assert!(why.contains(name), "{name}: {why}");
+        }
+    }
+}

@@ -10,8 +10,7 @@ use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin};
 
 use super::build::{Builder, Compiler, find_program};
-use super::compare::{Comparison, Text, Verdict, compare};
-use super::names::{Entity, Moved};
+use super::compare::{Comparison, Verdict, compare};
 use crate::case_scratch::Scratch;
 use crate::symbols::Sides;
 
@@ -62,17 +61,6 @@ pub(super) fn observer(n: u8, dir: &Path, argv: &[&str]) -> Observer {
     }
 }
 
-pub(super) fn functions(moved: &[&'static str], stayed: &[&'static str]) -> Moved {
-    let entity = |display: &'static str, moved| Entity {
-        kind: slip_model::keys::KeyKind::Function,
-        path: display.split('(').next().unwrap(),
-        display,
-        moved,
-    };
-    let moved = moved.iter().map(|n| entity(n, true));
-    Moved::new("legacy", "acme", moved.chain(stayed.iter().map(|n| entity(n, false))))
-}
-
 /// Rows of one entity for each pair of symbols, before and now.
 /// A side with an empty name has no row.
 pub(super) fn rows(pairs: &[(&str, &str)]) -> Sides {
@@ -102,15 +90,15 @@ fn emitted(name: &str, compiler: &str, flags: &[&str], texts: &[&str]) -> Vec<St
         .map(|(i, text)| {
             let own = dir.join(i.to_string());
             write(&own, "a.cpp", text);
-            let side = builder.side(&command(&own, &argv), &compiler, None, &[]);
+            let side = builder.side(&command(&own, &argv), &compiler, None);
             side.unwrap_or_else(|e| panic!("{name}: {e}\n{text}")).text
         })
         .collect()
 }
 
 /// Compares two texts of a compiler, in which the symbols of `pairs` changed.
-fn compared(before: &str, after: &str, map: &Moved, pairs: &[(&str, &str)]) -> Comparison {
-    compare(before, after, rows(pairs).both(), map)
+fn compared(before: &str, after: &str, pairs: &[(&str, &str)]) -> Comparison {
+    compare(before, after, rows(pairs).both())
 }
 
 /// §2: functions that only a constraint or the kind of a template parameter
@@ -133,7 +121,7 @@ int main() { return f(1); }
     let programs = programs.each_ref().map(String::as_str);
     let texts = emitted("overloads", "clang++-19", &["-std=c++20"], &programs);
     for pair in texts.chunks(2) {
-        let found = compared(&pair[0], &pair[1], &functions(&[], &[]), &[]);
+        let found = compared(&pair[0], &pair[1], &[]);
         assert!(matches!(found.verdict, Verdict::NoAnswer { .. }), "{found:?}");
     }
 }
@@ -151,7 +139,6 @@ fn wp713_one_change_is_seen_in_whatever_is_emitted() {
     // the start of a line only.
     let on_arm = [("popcnt", "+crc"), ("ud2", "yield"), ("jmp", "b"), (" # 1", " // 1")];
     let machine: &[_] = if cfg!(target_arch = "x86_64") { &[] } else { &on_arm };
-    let map = functions(&[], &[]);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let wrong = std::sync::Mutex::new(Vec::new());
     let same = std::sync::atomic::AtomicUsize::new(0);
@@ -181,18 +168,12 @@ fn wp713_one_change_is_seen_in_whatever_is_emitted() {
                             if texts[0] == texts[1] {
                                 same.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             } else {
-                                let found = compared(&texts[0], &texts[1], &map, &[]);
-                                // A text the program holds is another matter: §4.
-                                let seen = match found.verdict {
-                                    Verdict::Differs { .. } | Verdict::NoAnswer { .. } => true,
-                                    Verdict::Strings => !found.texts.is_empty(),
-                                    Verdict::Equal => false,
-                                };
-                                if !seen {
+                                let found = compared(&texts[0], &texts[1], &[]);
+                                if found.verdict == Verdict::Equal {
                                     wrong.lock().unwrap().push(format!("{at}: {found:?}"));
                                 }
                             }
-                            let twice = compared(&texts[0], &texts[2], &map, &[]);
+                            let twice = compared(&texts[0], &texts[2], &[]);
                             if twice.verdict != Verdict::Equal {
                                 wrong.lock().unwrap().push(format!("{at}, twice: {twice:?}"));
                             }
@@ -220,20 +201,19 @@ fn wp713_a_hash_of_the_function_name_differs() {
              int f() {{ constexpr unsigned h = hash(__PRETTY_FUNCTION__); return h; }} }}\n"
         )
     };
-    let map = functions(&["legacy::f()", "legacy::hash(char const*)"], &[]);
     for compiler in COMPILERS {
         let texts =
             emitted("hash", compiler, &["-std=c++20", "-O2"], &[&text("legacy"), &text("acme")]);
-        let found = compared(&texts[0], &texts[1], &map, &[("_ZN6legacy1fEv", "_ZN4acme1fEv")]);
+        let found = compared(&texts[0], &texts[1], &[("_ZN6legacy1fEv", "_ZN4acme1fEv")]);
         assert!(matches!(found.verdict, Verdict::Differs { .. }), "{compiler}: {found:?}");
     }
 }
 
 /// A macro whose body writes the name inside the argument of another macro,
-/// which makes a text of it: the function that uses it is found by its symbol,
-/// and the text is the one that verify has to have accepted there (§4).
+/// which makes a text of it: the function that uses it is found by its symbol
+/// (§4).
 #[test]
-fn wp713_a_text_made_inside_a_macro_body_is_listed_with_its_function() {
+fn wp713_a_text_made_inside_a_macro_body_is_named_with_its_function() {
     let text = |space: &str, name: &str| {
         format!(
             "#define SAY(e) say(#e, e)\n#define ALL(e) do {{ SAY({name}::f(e)); }} while (0)\n\
@@ -241,7 +221,6 @@ fn wp713_a_text_made_inside_a_macro_body_is_listed_with_its_function() {
              void run() {{ ALL(1); }}\n"
         )
     };
-    let map = functions(&["legacy::f(int)"], &[]);
     let source = text("legacy", "legacy");
     for compiler in COMPILERS {
         for level in ["-O0", "-O2"] {
@@ -249,12 +228,13 @@ fn wp713_a_text_made_inside_a_macro_body_is_listed_with_its_function() {
             let texts = texts.map(String::as_str);
             let texts = emitted("macro", compiler, &["-std=c++20", level], &texts);
             for (image, after) in [(&texts[1], "acme::f(1)"), (&texts[2], "::acme::f(1)")] {
-                let found = compared(&texts[0], image, &map, &[("_ZN6legacy1fEi", "_ZN4acme1fEi")]);
-                assert_eq!(found.verdict, Verdict::Strings, "{compiler} {level}");
-                let (before, after) = ("legacy::f(1)".to_owned(), after.to_owned());
-                let text = Text { before, after, of_function: false };
-                let run = Some("_Z3runv".to_owned());
-                assert_eq!(found.texts, [(run, [(text, 1)].into())].into());
+                let found = compared(&texts[0], image, &[("_ZN6legacy1fEi", "_ZN4acme1fEi")]);
+                let named = Verdict::Strings {
+                    first: Some("_Z3runv".to_owned()),
+                    before: "legacy::f(1)".to_owned(),
+                    after: after.to_owned(),
+                };
+                assert_eq!(found.verdict, named, "{compiler} {level}");
             }
         }
     }
@@ -270,7 +250,6 @@ fn wp713_two_lambdas_swapped_differ() {
              auto b = [](int x) {{ return x + {second}; }}; (void)a; (void)b; return {used}; }} }}\n"
         )
     };
-    let map = functions(&["legacy::f()"], &[]);
     for compiler in COMPILERS {
         for level in ["-O0", "-O2"] {
             let texts =
@@ -278,9 +257,9 @@ fn wp713_two_lambdas_swapped_differ() {
             let texts = texts.each_ref().map(String::as_str);
             let texts = emitted("lambdas", compiler, &["-std=c++20", level], &texts);
             let pairs = [("_ZN6legacy1fEv", "_ZN4acme1fEv")];
-            let right = compared(&texts[0], &texts[1], &map, &pairs);
+            let right = compared(&texts[0], &texts[1], &pairs);
             assert_eq!(right.verdict, Verdict::Equal, "{compiler} {level}");
-            let wrong = compared(&texts[0], &texts[2], &map, &pairs);
+            let wrong = compared(&texts[0], &texts[2], &pairs);
             assert!(matches!(wrong.verdict, Verdict::Differs { .. }), "{compiler}: {wrong:?}");
         }
     }
@@ -347,13 +326,6 @@ template <class T> auto touch() { return &run<T>; }\n",
             "void (*a)() = &run<int>;\nvoid (*b)() = &run<long>;\nint main() { return n; }\n",
         ),
     ];
-    let class = Entity {
-        kind: slip_model::keys::KeyKind::Class,
-        path: "legacy::E",
-        display: "legacy::E",
-        moved: true,
-    };
-    let map = Moved::new("legacy", "acme", [class].into_iter());
     let mut equal = Vec::new();
     for (name, own, bound, last) in &programs {
         let text = |space: &str, hit: &str| {
@@ -371,10 +343,10 @@ namespace acme {{ constexpr int {hit}(const K<int> &) {{ return 1; }} }}
             for standard in ["-std=c++20", "-std=c++23"] {
                 let at = format!("guide-{name}-{compiler}{standard}");
                 let out = emitted(&at, compiler, &[standard, "-w"], &texts);
-                if compared(&out[0], &out[1], &map, &[]).verdict == Verdict::Equal {
+                if compared(&out[0], &out[1], &[]).verdict == Verdict::Equal {
                     equal.push(at.clone());
                 }
-                let right = compared(&out[2], &out[3], &map, &[]);
+                let right = compared(&out[2], &out[3], &[]);
                 assert_eq!(right.verdict, Verdict::Equal, "{at}: {right:?}");
             }
         }
