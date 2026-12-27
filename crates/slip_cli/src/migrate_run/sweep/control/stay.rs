@@ -128,6 +128,7 @@ impl Projection {
     /// for which a reader is lost was not judged.
     pub(super) fn read_holds<I>(
         &mut self,
+        plan: u64,
         result: &protocol::Outcome<I, Measured>,
         movers: &BTreeSet<Digest>,
     ) {
@@ -135,7 +136,7 @@ impl Projection {
         let (m, rejected) = (&control.judgment.evidence, control.rejected());
         if m.verdict.missing.is_empty() {
             let published = result.stop == protocol::Stop::Published;
-            self.trace.run.read(m.rows.ids(&rejected), movers, published);
+            self.trace.run.read(plan, m.rows.ids(&rejected), movers, published);
         }
     }
 

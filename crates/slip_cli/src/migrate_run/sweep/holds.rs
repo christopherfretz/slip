@@ -132,6 +132,8 @@ pub(super) struct StayHold {
     /// The first map round in which they stay.
     plan: u64,
     state: State,
+    /// The state after each judged plan since, by plan. The last one is `state`.
+    states: Vec<(u64, State)>,
     /// How often a row came back after the hold was cleared.
     returned: u64,
     /// An earlier step asked for the same entities for the same origin.
@@ -181,18 +183,23 @@ impl StayHold {
             && self.openings.keys().eq(other.openings.keys())
     }
 
-    /// `rows` are all rows of the last image, and `movers` what moves in its
-    /// plan. A hold without an origin has nothing that could be gone.
-    fn read(&mut self, rows: &BTreeSet<RowId>, movers: &BTreeSet<Digest>) {
-        if self.rows.is_empty() && self.openings.is_empty() {
+    /// `rows` are all rows of the last image of `plan`, and `movers` what moves
+    /// in it. An image that is `published` has none. A hold without an origin has nothing that could be gone.
+    fn read(
+        &mut self,
+        plan: u64,
+        rows: &BTreeSet<RowId>,
+        movers: &BTreeSet<Digest>,
+        published: bool,
+    ) {
+        if self.rows.is_empty() && self.openings.is_empty() && !published {
             return;
         }
         let stay = self.openings.values().all(|units| units.is_disjoint(movers));
-        let cleared = stay && self.rows.is_disjoint(rows);
-        if !cleared && self.state == State::Cleared {
-            self.returned += 1;
-        }
+        let cleared = published || stay && self.rows.is_disjoint(rows);
+        self.returned += u64::from(!cleared && self.state == State::Cleared);
         self.state = if cleared { State::Cleared } else { State::NotCleared };
+        self.states.push((plan, self.state));
     }
 
     fn json(&self, mains: &BTreeMap<Digest, Vec<u8>>) -> Value {
@@ -243,9 +250,13 @@ impl StayHold {
                 ("key", Value::Null),
             ]
         });
+        let states = self.states.iter().map(|&(plan, state)| {
+            json_obj(vec![("plan", json_u64(plan)), ("state", Value::Str(state.name().into()))])
+        });
         json_obj(vec![
             ("plan", json_u64(self.plan)),
             ("state", Value::Str(self.state.name().into())),
+            ("states", Value::Array(states.collect())),
             ("returned", json_u64(self.returned)),
             ("repeated", Value::Bool(self.repeated)),
             ("keys", sorted(keys)),
@@ -294,10 +305,11 @@ impl RunLedger {
         self.holds.push(hold);
     }
 
-    /// Read the rows of the last image of one search. Holds that answer this
+    /// Read the rows of the last image of the search of one plan. Holds that answer this
     /// image are made after that.
     pub fn read(
         &mut self,
+        plan: u64,
         rows: impl IntoIterator<Item = RowId>,
         movers: &BTreeSet<Digest>,
         published: bool,
@@ -309,11 +321,7 @@ impl RunLedger {
             seen.insert(row);
         }
         for hold in &mut self.holds {
-            if published {
-                hold.state = State::Cleared;
-            } else {
-                hold.read(&seen, movers);
-            }
+            hold.read(plan, &seen, movers, published);
         }
     }
 
