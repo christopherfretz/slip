@@ -92,3 +92,18 @@ trial: the 80 with equal undecided rows: 45080 undecided row(s), 154 other row(s
 round 9223372036854775835: accepted 102 of 104, refused 2, not parsed 0, no answer 0; the engine passes 103
 released by the comparison, round 9223372036854775835: src/clang/lib/Basic/Targets/RISCV.cpp: released (rows) x448
 released by the comparison, round 9223372036854775835: src/clang/unittests/Basic/DiagnosticTest.cpp: released (rows) x693
+trial: image b16ab66aa83dd8ac6419bd1c3d7c03e354606c017a7689d0f09c5fb709a8abc7 round 9223372036854775836: 104 readers: 29 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 75 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775836: accepted 98 of 104, refused 1, not parsed 5, no answer 0; the engine passes 29
+trial: image cfd8107d64c7f2c9a40e8ac18b4affc2608b0b37d00efde4d6d6145171be2d55 round 9223372036854775837: 104 readers: 31 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 73 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775837: accepted 102 of 104, refused 1, not parsed 1, no answer 0; the engine passes 31
+trial: image 8de5d709e546e1ac7cb31311f6dd6d17d55940a8357bc5019d9b8ebecd5c9ba5 round 9223372036854775838: 104 readers: 29 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 75 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775838: accepted 98 of 104, refused 1, not parsed 5, no answer 0; the engine passes 29
+trial: image cfd63d9bb0f0ca3ffb6a5638f4efe0a28d6a542b4ce53a66c9b9500a423a9b5c round 9223372036854775839: 104 readers: 31 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 73 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775839: accepted 102 of 104, refused 1, not parsed 1, no answer 0; the engine passes 31
+trial: image 397877bd9f0fe26a441f9d4bcad645fd99c4b54bd392dce4a4cf20535b242457 round 9223372036854775840: 104 readers: 29 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 75 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775840: accepted 99 of 104, refused 1, not parsed 4, no answer 0; the engine passes 29
