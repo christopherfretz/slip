@@ -17,6 +17,7 @@ pub(super) fn checked() -> MigrationReport {
             sites: BTreeSet::new(),
         }],
         sites: vec![SiteAnswer::Confirmed],
+        base_readers: BTreeMap::new(),
         unattributed: BTreeSet::new(),
         ambiguity_candidates: BTreeSet::new(),
         parsed_readers: BTreeSet::from([READER]),

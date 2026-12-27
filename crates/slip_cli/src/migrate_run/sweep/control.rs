@@ -33,6 +33,7 @@ struct Frame {
     trials: Trials,
     withdrawal: withdraw::Withdrawal,
     checked_slots: BTreeMap<Site, SiteAnswer>,
+    base_readers: BTreeMap<Site, BTreeSet<Digest>>,
     pins: BTreeSet<Digest>,
     held: BTreeMap<Digest, Hold>,
 }
@@ -50,12 +51,15 @@ impl Frame {
             trials,
             withdrawal,
             checked_slots,
+            base_readers,
             pins,
             held,
             // Facts of the map. No comparison writes them.
             declarations: _,
             definitions: _,
             stringized: _,
+            refusals: _,
+            refused: _,
             contested: _,
             // The same, but for `directive_sites` and `alias_slots`, which each
             // comparison fills afresh before it reads them.
@@ -83,6 +87,7 @@ impl Frame {
             trials: trials.clone(),
             withdrawal: withdrawal.clone(),
             checked_slots: checked_slots.clone(),
+            base_readers: base_readers.clone(),
             pins: pins.clone(),
             held: held.clone(),
         }
@@ -98,6 +103,7 @@ impl Frame {
             trials,
             withdrawal,
             checked_slots,
+            base_readers,
             pins,
             held,
         } = self;
@@ -109,6 +115,7 @@ impl Frame {
         p.trials.clone_from(trials);
         p.withdrawal.clone_from(withdrawal);
         p.checked_slots.clone_from(checked_slots);
+        p.base_readers.clone_from(base_readers);
         p.pins.clone_from(pins);
         p.held.clone_from(held);
     }
@@ -194,6 +201,21 @@ impl protocol::Driver for Engine<'_, '_> {
 }
 
 impl Engine<'_, '_> {
+    /// Search from the image of the first edit set, if there is one.
+    fn start(
+        &mut self,
+        complete: bool,
+        first_id: Digest,
+    ) -> Result<std::result::Result<protocol::Outcome<Prepared, Measured>, Refused>> {
+        if !complete {
+            return Ok(Err("incomplete_verification".into()));
+        }
+        match self.prepare(Some(first_id))? {
+            Ok(first) => self.search(first).map(Ok),
+            Err(why) => Ok(Err(why)),
+        }
+    }
+
     fn search(&mut self, first: Prepared) -> Result<protocol::Outcome<Prepared, Measured>> {
         #[cfg(test)]
         audit::start();
@@ -225,6 +247,9 @@ pub(super) fn run(
     let mut counts = std::mem::take(&mut p.trace.counts);
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
+    if complete && p.keep_unwritten(basis, first_id, context.table, driver)? {
+        return Ok(p.plan_again(basis.round, basis_id, 0, counts, judged));
+    }
     let mut engine = Engine {
         counts,
         judges: judged,
@@ -244,15 +269,7 @@ pub(super) fn run(
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
     };
-    let first = if complete {
-        engine.prepare(Some(first_id))?
-    } else {
-        Err("incomplete_verification".into())
-    };
-    let searched = match first {
-        Ok(first) => Ok(engine.search(first)?),
-        Err(why) => Err(why),
-    };
+    let searched = engine.start(complete, first_id)?;
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
     if let Ok(result) = &searched
         && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)

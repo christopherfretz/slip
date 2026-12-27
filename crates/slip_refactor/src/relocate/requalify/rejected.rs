@@ -125,8 +125,6 @@ codes! {
     AnchorNotAtSiteStart = "anchor_not_at_site_start",
     /// A non-identifier anchor is no qualified, selected operator redeclaration.
     OperatorNotQualifiedRedecl = "operator_not_qualified_redecl",
-    /// The operator's name has no simple spelling.
-    OperatorNoSpelling = "operator_no_spelling",
     /// The operator anchor has no key.
     OperatorUnkeyed = "operator_unkeyed",
     // operator_anchor()

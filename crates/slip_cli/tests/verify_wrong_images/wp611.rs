@@ -989,10 +989,8 @@ fn wp611_an_expansion_statement_with_a_variable_in_no_statement() {
 /// A `std::meta` function that reads a range by iterating it (C++26): the front
 /// end builds a body for its own evaluation, which collects the elements into a
 /// `std::vector`, and no declaration has it. Its five variables were bodies in
-/// no unit until WP-802; Kiln WP-5619 has the body now, and the range has no
-/// cause that the array lacks, which is read by layout. Both images are refused
-/// still: `^^` in the type of `std::meta::info` is refused by itself. WP-617 has
-/// the evidence of reflection.
+/// no unit until WP-802, which alone refused the right image; Kiln WP-5619 has
+/// the body now. An array is read by layout and has no such body.
 #[test]
 fn wp611_a_range_that_a_reflection_function_iterates() {
     let library = "\
@@ -1042,16 +1040,12 @@ constexpr int v[]{7, 8};
 constexpr int first = std::meta::extract<const int*>(std::meta::__kiln_reflect_constant_array(ARG))[0];
 int g() { return first; }";
     let run = |tag: &str, arg, function| expanded(tag, &library.replace("ARG", arg), function);
-    let causes = |r: &Run| -> std::collections::BTreeSet<String> {
-        assert_eq!((r.verdict.as_str(), r.tier.0), ("not_verified", 0), "{r:?}");
-        r.causes.iter().map(|(cause, _)| cause.clone()).collect()
-    };
-    let layout = causes(&run("meta-layout", "v", "k"));
-    assert!(layout.iter().all(|c| c.contains("CXXReflectExpr")), "{layout:?}");
-    let iterated = causes(&run("meta-iterated", "R{}", "k"));
-    assert_eq!(iterated, layout);
+    for (tag, arg) in [("meta-layout", "v"), ("meta-iterated", "R{}")] {
+        let right = run(tag, arg, "k");
+        assert!(right.accepted(), "{tag}: {right:?}");
+    }
     let wrong = run("meta-iterated", "R{}", "f");
-    causes(&wrong);
+    assert_eq!((wrong.verdict.as_str(), wrong.tier.0), ("not_verified", 0), "{wrong:?}");
     let row = ("derived_changed".to_owned(), "first::<value>".to_owned());
     assert!(wrong.findings.contains(&row), "{wrong:?}");
 }

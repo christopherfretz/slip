@@ -312,7 +312,11 @@ impl Program {
 
     /// The report of the engine.
     fn engine(&self, std: &str) -> Value {
-        let root = test_root(&format!("kept-callee-{}-engine-only-{}", self.name, &std[3..]));
+        self.report(MODES[0], std)
+    }
+
+    fn report(&self, (mode, options): (&str, &[&str]), std: &str) -> Value {
+        let root = test_root(&format!("kept-callee-{}-{mode}-only-{}", self.name, &std[3..]));
         let main = &self.files.iter().find(|(path, _)| *path == "m.cpp").unwrap().1;
         let files: Vec<_> = self
             .files
@@ -320,7 +324,7 @@ impl Program {
             .filter(|(path, _)| *path != "m.cpp")
             .map(|(path, text)| (*path, text.as_str()))
             .collect();
-        run_fixture(&root, "20", main, "", &files, (MODES[0].1, std), |_| {})
+        run_fixture(&root, "20", main, "", &files, (options, std), |_| {})
     }
 
     /// The nodes that the refused images of the engine differ in.
@@ -584,6 +588,51 @@ fn wp802_known_limit_a_call_answered_by_a_using_directive_is_refused() {
     }
 }
 
+/// Wrong twins of that program. No reader without a movement has a key at the
+/// call, so the comparison of the two images has to refuse. `better`: the old
+/// root has an overload that fits better, beside the using-declaration.
+/// `hides`: the using-declaration that moves names another function than the
+/// one the using-directive gives. `reader`: only `c.cpp` reads the overload.
+#[test]
+fn wp798_a_moved_using_declaration_that_answers_with_another_function_is_not_published() {
+    let dep = format!(
+        "#pragma once\nnamespace third {{ {ISA} }}\nnamespace acme {{ using namespace third; }}\n\
+         namespace fourth {{ {} }}\nnamespace acme {{ {OPT} }}\n",
+        ISA.replace("==", "!=")
+    );
+    let go = "template <class T> int go(const T &v) { return acme::isa<Token>(v) + 1; }\n";
+    let overload = "template <class To> bool isa(const Token &f) { return f.kind != To::K; }\n";
+    let program = |name, own: &str| Program::new(name, "", own, go).with("dep/d.h", dep.as_str());
+    let used = format!("using acme::isa;\n{TOKEN}");
+    let better = program("directive-better", &format!("{used}{overload}")).value(7);
+    let nested = format!("using fourth::isa;\nnamespace d {{ using acme::isa; }}\n{TOKEN}");
+    let hides = program("directive-hides", &nested).value(7);
+    let other = format!("#pragma once\n#include \"t.h\"\nnamespace legacy {{\n{overload}}}\n");
+    let reader = program("directive-reader", &used)
+        .with("o.h", other)
+        .with("m.cpp", MAIN.replace("legacy::go(t)", "t.kind"))
+        .with(
+            "c.cpp",
+            "#include \"o.h\"\n#include \"a.h\"\nnamespace legacy { struct Opt { int x; }; }\n\
+             int two() { legacy::Token t{3}; legacy::Opt o{3}; return o.x + legacy::go(t); }\n",
+        );
+    for (program, wrong) in [(better, 6), (hides, 6), (reader, 7)] {
+        program.by_hand(ALL, Some(wrong));
+        program.ends(ALL, [REFUSED; 2]);
+        for std in ALL {
+            for mode in MODES {
+                let mut rows = BTreeSet::new();
+                collect(&program.report(mode, std), &mut rows);
+                // The lookup in the template, and the function that the
+                // instance calls.
+                for row in ["Changed UnresolvedLookupExpr", "DerivedChanged DeclRefExpr"] {
+                    assert!(rows.contains(row), "{} {} {std}: {rows:?}", program.name, mode.0);
+                }
+            }
+        }
+    }
+}
+
 const OPERATORS: &str = "struct Out { int n; };\n\
     template <class A, class B> bool operator==(const A &a, const B &b) { return a.kind == b.kind; }\n\
     template <class S, class B> S &operator<<(S &s, const B &b) { s.n += b.kind; return s; }\n";
@@ -635,6 +684,30 @@ fn wp801_known_limit_the_engine_keeps_a_function_found_through_the_old_root() {
     let own = format!("{TOKEN}namespace ut {{ using acme::take; }}\n");
     let through = Program::new("through-old-root", TAKE, &own, &GO.replace("acme::", "ut::"));
     through.ends(ALL, [Nothing("gate_rejected"), MOVED]);
+}
+
+/// A known limit: the plan edits the call. Its qualifier is an alias of the old
+/// root, and the function it finds is in `acme` already. The rule is for a call
+/// that keeps its text, so the readers with a selective move state this set,
+/// and `c.cpp`, whose own move collides, does not. The engine publishes
+/// nothing. The ladders publish and keep the text.
+#[test]
+fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
+    let take = TAKE.replace("v.kind;", "v.kind + 1;");
+    let own = format!("{TOKEN}namespace al = ::acme;\n");
+    let go = format!("}}\nnamespace user {{\n{}", GO.replace("acme::", "legacy::al::"));
+    let edited = Program::new("edited-alias", &take, &own, &go)
+        .with("m.cpp", MAIN.replace("legacy::go", "user::go"))
+        .value(9);
+    let published = In(&[
+        ("struct Token", "acme"),
+        ("int go(const T &v) { return legacy::al::take<T>(v); }", "user"),
+    ]);
+    edited.ends(ALL, [Nothing("gate_rejected"), published]);
+    for std in ALL {
+        let unobserved = get_u64(&edited.engine(std), "m4.rq.judge.unobserved");
+        assert_eq!(unobserved, Some(1), "{std}");
+    }
 }
 
 /// A known limit of both modes: `legacy` has a using-declaration of a function

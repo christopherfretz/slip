@@ -582,16 +582,19 @@ fn deferrable_absence_is_resolved() {
 }
 
 /// digest §3.4, digest-kinds §3: the cause of a key is that of every key it
-/// is built from; a member of `A<^^int>` carries `A<^^int>`'s cause, a
-/// reflection value being `unsupported` (digest-kinds §8 `ValueKind`
-/// `Reflection`; WP-024 review C, moved off `Pending(Value)` by WP-028).
+/// is built from; a member of `A<r>` carries `A<r>`'s cause, the reflection of
+/// a value being `unsupported` (digest-kinds §10.8 `Reflectee` `Value`; WP-024
+/// review C, moved off `Pending(Value)` by WP-028).
 #[test]
 fn a_key_keeps_its_parents_cause() {
     use slip_kiln::kiln::ast::decl::DeclKind;
-    const REFLECTION: Cause = Cause::Unsupported("ValueKind/Reflection");
+    const REFLECTION: Cause = Cause::Unsupported("Reflectee/Value");
+    const HEAD: &str = "namespace std { namespace meta { using info = decltype(^^int);\n\
+        template <class T> consteval info reflect_constant(const T&); } }\n\
+        using std::meta::reflect_constant;\ntemplate <auto V> struct A { struct In {}; };\n";
     let src =
-        "template <auto V> struct A { struct In {}; };\nvoid g(A<^^int>::In);\nvoid h(A<^^int>);\n";
-    with_walk_std(src, "c++26", |w| {
+        format!("{HEAD}void g(A<reflect_constant(1)>::In);\nvoid h(A<reflect_constant(1)>);\n");
+    with_walk_std(&src, "c++26", |w| {
         for name in ["g", "h"] {
             let f = decls_named(w, name, DeclKind::Function)[0];
             match w.key(f) {
@@ -603,10 +606,9 @@ fn a_key_keeps_its_parents_cause() {
         }
     });
     // Two such keys in one translation unit are one key, and marked.
-    let files = [(
-        "main.cpp",
-        "template <auto V> struct A { struct In {}; };\nvoid g(A<^^int>::In);\nvoid g(A<^^char>::In);\n",
-    )];
+    let text =
+        format!("{HEAD}void g(A<reflect_constant(1)>::In);\nvoid g(A<reflect_constant(2)>::In);\n");
+    let files = [("main.cpp", &text[..])];
     let rules = RuleTable::empty();
     let snippet = slip_kiln::snippet::Snippet {
         files: &files,
