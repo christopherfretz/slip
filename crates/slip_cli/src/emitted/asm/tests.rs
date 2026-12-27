@@ -205,3 +205,18 @@ fn wp713_a_mark_that_a_compiler_wrote_is_found() {
         }
     }
 }
+
+/// §2: a symbol is local if the text defines it, by a label or as a second
+/// name, and shows it nowhere, not even before or in the line of another.
+#[test]
+fn wp713_a_symbol_that_is_shown_is_not_local() {
+    let of = |text: &'static str| locals(text).into_iter().collect::<Vec<_>>();
+    assert_eq!(of("_Z1fv:\n\tret\n"), ["_Z1fv"]);
+    assert_eq!(of("\t.set\t_Z1gv,_Z1fv\n"), ["_Z1gv"]);
+    assert_eq!(of("\t.local\t_ZL1a\n\t.comm\t_ZL1a,4,4\n"), ["_ZL1a"]);
+    for shown in ["\t.globl\t_Z1fv\n_Z1fv:\n\tret\n", "_Z1fv:\n\tret\n\t.weak\t_Z1fv\n"] {
+        assert_eq!(of(shown), [""; 0], "{shown}");
+    }
+    assert_eq!(of("\t.weak\t_Z1gv\n\t.set\t_Z1gv,_Z1fv\n"), [""; 0]);
+    assert_eq!(of("_Z1fv:\n\tnop; .globl _Z1fv\n"), [""; 0]);
+}

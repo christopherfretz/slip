@@ -17,7 +17,7 @@ pub(super) const STANDARDS: [&str; 2] = ["c++20", "c++23"];
 const BY_OUTCOME: &str = "verified_by_outcome";
 const SAID: &str = "the compiler emits something else";
 /// No program of this name exists.
-const ABSENT: &str = "/nowhere/bin/clang++-19";
+pub(super) const ABSENT: &str = "/nowhere/bin/clang++-19";
 
 /// The compiler of the database and how to build with it.
 pub(super) struct Compiler {
@@ -872,9 +872,50 @@ fn wp713_known_loss_a_function_that_a_template_declares_again() {
     }
 }
 
-/// §2, a limit: the front end hands over no name for a thunk, for the guard of
-/// an inline variable or for the functions of a `thread_local` one, so a right
-/// image is refused where such a name changes.
+/// §2 and §3: right images with the tables of classes that move, two lambdas
+/// of one type and a function that stays under a given name. Wrong ones, by
+/// hand, are in `emitted_module/`.
+#[test]
+fn wp713_the_tables_of_a_class_and_two_lambdas_are_published() {
+    // No header, so that the front end needs no library of the compiler's version.
+    let dep = "struct A { virtual int a() { return 1; } virtual ~A() {} };
+struct B { virtual int b() { return 2; } };
+namespace dep { int r() __asm__(\"_ZN3dep1rEv\"); int r() { return 0; } }
+";
+    let main = "namespace legacy {
+struct S : A, B { int a() override { return 3; } int s = 3; };
+struct V : A, virtual B { int a() override { return 4; } };
+using F = int (*)(int);
+F f() {
+  auto a = [](int x) { return x + 1; };
+  auto b = [](int x) { return x + 2; };
+  (void)b;
+  return a;
+}
+}
+A *make(int n) { if (n) return new legacy::S; return new legacy::V; }
+int main() {
+  A *s = make(1), *v = make(0);
+  return s->a() + v->a() + legacy::f()(-1) + dep::r();
+}
+";
+    let program = Program { tag: "tables", dep, main };
+    let mut compilers = gccs("the tables of a class");
+    compilers.push(clang());
+    for standard in STANDARDS {
+        for compiler in &compilers {
+            for (mode, level) in LADDERS.into_iter().zip(["-O0", "-O2"]) {
+                let ran = program.run_with(compiler, standard, mode, &[level]);
+                ran.published(compiler, standard, [7, 7]);
+            }
+        }
+    }
+}
+
+/// §2, a limit: the front end hands over no name for a thunk, for a table that
+/// a constructor uses for a base, for the guard of an inline variable or for
+/// the functions of a `thread_local` one, so a right image is refused where
+/// such a name changes.
 #[test]
 fn wp713_limit_what_is_made_for_an_entity_has_no_name() {
     let thunk = "namespace legacy {
@@ -884,16 +925,22 @@ struct S : A, B { int b() override { return 7; } };
 }
 int main() { legacy::S s; legacy::B *b = &s; return b->b(); }
 ";
+    let construction = "struct B { virtual int b() { return 7; } };
+struct M : virtual B {};
+namespace legacy { struct S : M { int s = 3; }; struct T { int t = 0; }; }
+int main() { B *b = new legacy::S; return b->b() + legacy::T().t; }
+";
     let variable = |kind: &str| {
         format!(
             "namespace legacy {{\ninline int made() {{ return 7; }}\ninline {kind}int value = made();\n}}\n\
              int main() {{ return legacy::value; }}\n"
         )
     };
-    let mut compilers = gccs("a thunk, a guard and a thread_local");
+    let mut compilers = gccs("a thunk, a table, a guard and a thread_local");
     compilers.push(clang());
     for (tag, main, made, units) in [
         ("thunk", thunk.to_owned(), "_ZThn", [1, 0]),
+        ("construction", construction.to_owned(), "_ZTCN4acme", [1, 0]),
         ("guard", variable(""), "_ZGVN4acme", [0, 2]),
         ("thread", variable("thread_local "), "_Z", [0, 2]),
     ] {
@@ -1068,6 +1115,13 @@ int refused() { return legacy::call(legacy::E{0}); }
         assert_eq!(patch.is_empty(), code == 0, "{at}: {patch}");
         let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
         let counts = summary.get("emitted_readers").unwrap();
+        let time = ["compiler_cpu_seconds", "seconds"].map(|name| {
+            match summary.get("emitted_time").and_then(|time| time.get(name)) {
+                Some(Value::Float(seconds)) => *seconds,
+                other => panic!("{at}: {name}: {other:?}"),
+            }
+        });
+        assert!(time.iter().all(|seconds| *seconds > 0.0), "{at}: {time:?}");
         let names =
             ["readers", "compared", "no_changed_file", "not_accepted_by_verify", "not_compiled"];
         assert_eq!(names.map(|name| get_u64(counts, name)), expected.map(Some), "{at}: {counts:?}");

@@ -2,13 +2,29 @@
 //! command emits for it (`spec/landed/migrate/WP-713.md`).
 
 mod asm;
-mod build;
-mod compare;
+pub(crate) mod build;
+pub(crate) mod compare;
 mod identity;
 mod judge;
 mod tree;
 
+use slip_model::migrate::symbols::SymbolRow;
+
 pub(crate) use judge::{Answer, Asked, Compilers, Judge, Outside, Reader, Same};
 
+/// The rows of one unit's source and image, by the keys of the source: of
+/// what a rule touches and of what has an assembler name.
+#[derive(Debug)]
+pub(crate) struct Sides {
+    pub source: Vec<SymbolRow>,
+    pub image: Vec<SymbolRow>,
+}
+
+impl Sides {
+    pub fn both(&self) -> (&[SymbolRow], &[SymbolRow]) {
+        (&self.source, &self.image)
+    }
+}
+
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

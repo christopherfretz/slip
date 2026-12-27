@@ -75,6 +75,7 @@ pub(super) fn of_plan(plan: &Plan, run: &RunArgs) -> (Vec<Outside>, Vec<String>)
             continue;
         }
         let bytes = fs::read(OsStr::from_bytes(&configuration.database.path)).ok();
+        // Another database than that of the plan: its entries are not known.
         let bytes = bytes.filter(|b| content_digest(b) == configuration.database.content);
         let entries = bytes.and_then(|b| read_json(&b).ok()).unwrap_or_default();
         for row in excluded {
@@ -362,3 +363,6 @@ pub(super) fn not_selected(plan: &Plan, selected: &[Observer], outside: &[String
     mains.sort();
     mains
 }
+
+#[cfg(test)]
+mod tests;

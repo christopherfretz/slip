@@ -25,7 +25,7 @@ const FORMAT: &[u8] = b"slip.emitted.v1";
 
 /// Whose compiler a program is, by what it says of itself or by its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Family {
+pub(crate) enum Family {
     Gcc,
     Clang,
 }
@@ -45,7 +45,7 @@ impl Family {
 
 /// The family and the major version that the name of a program says, as in
 /// `x86_64-linux-gnu-g++-13`.
-pub(super) fn said_by_name(name: &[u8]) -> (Option<Family>, Option<&str>) {
+pub(crate) fn said_by_name(name: &[u8]) -> (Option<Family>, Option<&str>) {
     let name = name.rsplit(|b| *b == b'/').next().unwrap_or_default();
     let name = std::str::from_utf8(name).unwrap_or_default();
     let version = name.rsplit_once('-').filter(|(_, version)| {
@@ -67,7 +67,7 @@ pub(super) fn said_by_name(name: &[u8]) -> (Option<Family>, Option<&str>) {
 
 /// A program a command names, as this machine has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Compiler {
+pub(crate) struct Compiler {
     pub program: PathBuf,
     /// `None` for one that is neither GCC nor clang.
     pub family: Option<Family>,
@@ -77,7 +77,7 @@ pub(super) struct Compiler {
 }
 
 /// The file the program `name` of a command in `directory` is.
-pub(super) fn find_program(name: &OsStr, directory: &Path) -> Option<PathBuf> {
+pub(crate) fn find_program(name: &OsStr, directory: &Path) -> Option<PathBuf> {
     if name.as_bytes().contains(&b'/') {
         return Some(directory.join(name)).filter(|p| p.is_file());
     }
@@ -142,19 +142,18 @@ fn environment(process: &mut std::process::Command, own: &[slip_model::EnvVar]) 
 
 /// What one compile gave.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Side {
+pub(crate) struct Side {
     pub text: String,
     /// The files the compiler read, by their paths in the source, with the
     /// digests of what it read.
     pub read: BTreeMap<PathBuf, Digest>,
-    pub seconds: f64,
     /// The largest resident size seen, in bytes; 0 for one of the cache.
     pub peak: u64,
 }
 
 /// The image a command is compiled on.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct OfImage<'a> {
+pub(crate) struct OfImage<'a> {
     pub tree: &'a Tree,
     /// The files it changes, with their digests in it.
     pub changed: &'a BTreeMap<PathBuf, Digest>,
@@ -165,7 +164,7 @@ pub(super) struct OfImage<'a> {
 
 /// Compiles the sides of commands and keeps what they emit for the run.
 #[derive(Debug)]
-pub(super) struct Builder {
+pub(crate) struct Builder {
     dir: PathBuf,
     limits: Limits,
     next: AtomicU64,
@@ -422,7 +421,6 @@ impl Builder {
         Ok(Side {
             text: String::from_utf8(asm).map_err(|_| "the text is not UTF-8".to_owned())?,
             read,
-            seconds: exit.elapsed.as_secs_f64(),
             peak: exit.peak.hwm.max(exit.peak.rss),
         })
     }
@@ -550,7 +548,6 @@ fn key(command: &Command, line: &Line, compiler: &Compiler, image: Option<&OfIma
     for var in &command.env {
         e.bytes(&var.name).bytes(&var.value);
     }
-    e.bytes(std::env::var_os("PATH").unwrap_or_default().as_bytes());
     let changed: Vec<(&PathBuf, &Digest)> = image.map_or_else(Vec::new, |i| {
         i.changed.iter().filter(|(path, _)| i.inputs.contains(*path)).collect()
     });
@@ -591,7 +588,7 @@ fn read_entry(path: &Path, key: &Digest) -> Option<Side> {
         let path = PathBuf::from(OsString::from_vec(d.bytes().ok()?.to_vec()));
         read.insert(path, d.digest().ok()?);
     }
-    Some(Side { text, read, seconds: 0.0, peak: 0 })
+    Some(Side { text, read, peak: 0 })
 }
 
 /// The files of a rule a compiler wrote for `make`.
@@ -634,7 +631,7 @@ fn dependencies(rule: &[u8]) -> Vec<PathBuf> {
 /// The directory of the C++ library a compile read
 /// (`<prefix>/include/c++/<version>`), by its real path; an error if it read
 /// two.
-pub(super) fn library(read: &BTreeMap<PathBuf, Digest>) -> Result<Option<PathBuf>, String> {
+pub(crate) fn library(read: &BTreeMap<PathBuf, Digest>) -> Result<Option<PathBuf>, String> {
     let mut found: Option<PathBuf> = None;
     for path in read.keys() {
         let Some(dir) = path.ancestors().skip(1).find(|dir| {

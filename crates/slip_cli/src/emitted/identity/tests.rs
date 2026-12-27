@@ -37,6 +37,17 @@ fn left(symbols: &[(&str, Unplaced)]) -> Vec<(String, Unplaced)> {
     symbols.iter().map(|&(s, why)| (s.to_owned(), why)).collect()
 }
 
+/// A name that the compiler made of a symbol which the text does not have is
+/// a symbol itself, so another one in the image is not overlooked.
+#[test]
+fn wp713_a_made_name_without_its_symbol_is_a_symbol() {
+    let of = |text: &'static str| Symbols::of(text).all.into_iter().collect::<Vec<_>>();
+    let section = "\t.section\t.text._Z1fv,\"ax\",@progbits\n";
+    assert_eq!(of(section), [".text._Z1fv"]);
+    let whole = "\t.section\t.text._Z1fv,\"ax\",@progbits\n_Z1fv:\n\tret\n";
+    assert_eq!(of(whole), ["_Z1fv"]);
+}
+
 /// A changed name has a place only by a row of the same entity on each side,
 /// and only if both names stand in their texts.
 #[test]

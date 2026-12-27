@@ -239,6 +239,7 @@ fn exchanged(p: &Emitted, q: &Emitted) -> Option<(String, String)> {
     let start_up = (START_UP, of(Some(&p.start_up)), of(Some(&q.start_up)));
     let sections = p.order.keys().map(|n| (n.as_str(), in_section(p, n), in_section(q, n)));
     entities.chain([start_up]).chain(sections).find_map(|(entity, a, b)| {
+        // Equal texts have equally many. `zip` alone would not see that.
         let same = a.len() == b.len()
             && a.into_iter().zip(b).all(|(a, b)| {
                 *now.entry(a.clone()).or_insert_with(|| b.clone()) == b

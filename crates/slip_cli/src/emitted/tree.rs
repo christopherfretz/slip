@@ -22,7 +22,7 @@ use crate::image::{Next, path_part};
 
 /// The image of one overlay. Dropping it removes the tree.
 #[derive(Debug)]
-pub(super) struct Tree {
+pub(crate) struct Tree {
     root: PathBuf,
     /// The directories that are no links.
     dirs: BTreeSet<PathBuf>,
@@ -107,6 +107,7 @@ impl Tree {
         maps.insert(self.root.join(""), PathBuf::from("/"));
         let here = real_path(&line.directory).ok().and_then(|d| self.place(&d));
         let directory = here.unwrap_or_else(|| line.directory.clone());
+        // Only for a shorter command line: a path that maps to itself changes nothing.
         if directory != line.directory {
             maps.insert(directory.join(""), line.directory.join(""));
         }
@@ -171,7 +172,7 @@ impl Drop for Tree {
 
 /// A command line in its directory.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Line {
+pub(crate) struct Line {
     pub directory: PathBuf,
     pub argv: Vec<Vec<u8>>,
     /// Where the options end: at `--`, or at the end.

@@ -9,19 +9,21 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use slip_exec::jobserver::Pool;
 use slip_exec::process::Limits;
+use slip_exec::worker::children_cpu_ns;
 use slip_kiln::toolchain::{CompilerDoubt, cxx_library};
 use slip_model::hash::content_digest;
 use slip_model::{Command, Digest, Observer};
 use slip_spelling::real_path;
 
+use super::Sides;
 use super::build::{Builder, Compiler, OfImage, Side, find_program, library, said_by_name};
 use super::compare::{Comparison, Verdict, compare};
 use super::identity::conflicts;
 use super::tree::Tree;
-use crate::symbols::Sides;
 
 /// What the command line says of compilers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -277,6 +279,14 @@ fn shown(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
+/// What a [`Judge`] took so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Spent {
+    pub elapsed: Duration,
+    /// The CPU time of the compilers; `None` where the system does not say it.
+    pub compilers: Option<Duration>,
+}
+
 #[derive(Debug)]
 pub(crate) struct Judge {
     dir: PathBuf,
@@ -284,6 +294,7 @@ pub(crate) struct Judge {
     compilers: BTreeMap<Named, Found>,
     /// What the compiler of a command said that it reads of the source.
     lists: Mutex<BTreeMap<Digest, ReadList>>,
+    spent: Mutex<Spent>,
     pool: Pool,
     /// The memory all compiles together may use, 0 for no limit.
     budget: u64,
@@ -324,7 +335,29 @@ impl Judge {
         let compilers = look_up(commands.chain(outside), options, say)?;
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let builder = Builder::new(dir.clone(), limits);
-        Ok(Self { dir, builder, compilers, pool, budget, lists: Mutex::default() })
+        let spent = Spent { elapsed: Duration::ZERO, compilers: Some(Duration::ZERO) };
+        let (lists, spent) = (Mutex::default(), Mutex::new(spent));
+        Ok(Self { dir, builder, compilers, lists, spent, pool, budget })
+    }
+
+    /// What [`Self::ask`] and [`Self::compare`] took so far.
+    pub fn spent(&self) -> Spent {
+        *self.spent.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Adds what `work` takes. The run has no other children meanwhile that
+    /// end: its workers wait for the next job.
+    fn timed<T>(&self, work: impl FnOnce() -> T) -> T {
+        let (start, before) = (Instant::now(), children_cpu_ns());
+        let out = work();
+        let compilers = children_cpu_ns().zip(before);
+        let mut spent = self.spent.lock().unwrap_or_else(PoisonError::into_inner);
+        spent.elapsed += start.elapsed();
+        spent.compilers = spent
+            .compilers
+            .zip(compilers)
+            .map(|(all, (now, before))| all + Duration::from_nanos(now.saturating_sub(before)));
+        out
     }
 
     /// The files that the compiler of `observer` reads of the source; `None`
@@ -347,6 +380,10 @@ impl Judge {
     /// Asks the compiler of each of `outside` once which files of the source
     /// it reads, and says how many processes that took.
     pub fn ask(&self, outside: &[Outside]) -> (Vec<Asked>, u64) {
+        self.timed(|| self.ask_each(outside))
+    }
+
+    fn ask_each(&self, outside: &[Outside]) -> (Vec<Asked>, u64) {
         let runs = AtomicU64::new(0);
         let answers = Mutex::new(BTreeMap::new());
         let items: Vec<_> = outside.iter().enumerate().collect();
@@ -380,6 +417,16 @@ impl Judge {
     /// path; it is given files too. `known` is asked for each reader that is
     /// compiled.
     pub fn compare(
+        &self,
+        readers: &[Reader<'_>],
+        changed: &BTreeMap<PathBuf, Vec<u8>>,
+        near: &dyn Fn(&Observer, &BTreeSet<PathBuf>) -> BTreeSet<PathBuf>,
+        known: &Record<'_>,
+    ) -> io::Result<BTreeMap<Digest, Answer>> {
+        self.timed(|| self.compare_each(readers, changed, near, known))
+    }
+
+    fn compare_each(
         &self,
         readers: &[Reader<'_>],
         changed: &BTreeMap<PathBuf, Vec<u8>>,
@@ -557,6 +604,8 @@ impl Judge {
         if image.inputs.iter().all(|file| after.read.contains_key(file)) {
             return Ok(());
         }
+        // The list has every file of a compile. A compiler that says less there
+        // than while it compiles does not get past this by it.
         let list = self.reads(observer)?.unwrap_or_default();
         let left = image.changed.keys().find(|file| {
             !after.read.contains_key(*file)

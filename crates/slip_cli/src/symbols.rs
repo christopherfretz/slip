@@ -8,6 +8,8 @@ use slip_model::migrate::FactBlob;
 use slip_model::migrate::symbols::{FACT_KIND_SYMBOLS, SymbolRow};
 use slip_model::{Digest, Shard};
 
+use super::emitted::Sides;
+
 /// Publishes the rows of the unit whose main file is `main`: those that it
 /// needs in any case ([`Symbol::always`]). All of them would be about a hundred
 /// times as much. Whoever misses one knows nothing of the entity's name, and
@@ -16,20 +18,6 @@ pub(crate) fn publish(store: &Store, main: &[u8], symbols: &[Symbol]) -> Result<
     let rows: Vec<SymbolRow> = symbols.iter().filter(|s| s.always).map(|s| s.row.clone()).collect();
     let blob = FactBlob::new(main.to_vec(), vec![SymbolRow::row(&rows)]);
     store.publish_blob(&blob.to_bytes()).map_err(|e| format!("publish symbols: {e}"))
-}
-
-/// The rows of one unit's source and image, by the keys of the source: of
-/// what a rule touches and of what has an assembler name.
-#[derive(Debug)]
-pub(crate) struct Sides {
-    pub source: Vec<SymbolRow>,
-    pub image: Vec<SymbolRow>,
-}
-
-impl Sides {
-    pub fn both(&self) -> (&[SymbolRow], &[SymbolRow]) {
-        (&self.source, &self.image)
-    }
 }
 
 /// The rows of `image`, a verify shard, and of `source`, the map shard with

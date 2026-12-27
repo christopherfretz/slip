@@ -87,6 +87,7 @@ pub(crate) fn rows(w: &Walk<'_>, touch: &RuleTable) -> (Vec<Symbol>, Vec<Counter
         if !has_symbol(ast, d) {
             continue;
         }
+        // A key with a cause can be that of another entity as well.
         let key = match w.known_key(d) {
             Some(KeyRes::Key { id, cause: None, .. }) => id,
             Some(_) => {
@@ -128,6 +129,7 @@ pub(crate) fn rows(w: &Walk<'_>, touch: &RuleTable) -> (Vec<Symbol>, Vec<Counter
         }
     }
     // Of two declarations with one row, that which needs it is the later.
+    // Without its mark the row can be lost, and the symbol is then refused.
     rows.sort_unstable();
     rows.dedup_by(|next, kept| {
         let same = next.row == kept.row;
@@ -182,6 +184,8 @@ impl<'a> Touch<'a> {
         if let Some(&known) = self.namespaces.get(&ns) {
             return known;
         }
+        // The trace names those around it too, as far as they are written. This
+        // does not rely on it: a name too many that counts as touched is a row.
         let around = self.ast.semantic_parent(ns).is_some_and(|p| self.inside(p));
         let touched = around || self.path(ns).is_some_and(|path| self.matches(path));
         self.namespaces.insert(ns, touched);
@@ -275,6 +279,10 @@ fn has_role(ast: &Ast, d: DeclId, role: SymbolRole) -> bool {
 /// a function, and for a class whether it is one of the program: that it is
 /// not dynamic leaves its `type_info`. For a variable, one that is not templated,
 /// not automatic and formed without an error can.
+///
+/// Each condition saves rows and none lets an image pass: a row too many has a
+/// name that no assembly has, or gives a name a second entity, and such a
+/// symbol has no place.
 fn has_symbol(ast: &Ast, d: DeclId) -> bool {
     if failed_substitution(ast, d) != FailedSubst::No {
         return false;
@@ -301,7 +309,9 @@ fn has_symbol(ast: &Ast, d: DeclId) -> bool {
 }
 
 fn name(ast: &Ast, names: &mut AnonIds, d: DeclId, role: SymbolRole) -> String {
-    // The code generator names an entity by its first declaration.
+    // The code generator names an entity by its first declaration. `d` is it
+    // but for the friends that a class template declares again. With another
+    // name than the assembly has, the symbol is refused.
     let d = ast.first(d);
     match role {
         SymbolRole::Declaration => mangle_decl(ast, names, d),

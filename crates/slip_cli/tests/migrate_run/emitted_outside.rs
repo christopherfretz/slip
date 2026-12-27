@@ -3,7 +3,7 @@
 //! end does not take, another compiler than the command's own, options that
 //! write files, and precompiled headers.
 
-use super::emitted_images::{Compiler, Left, RIGHT, clang, gccs};
+use super::emitted_images::{ABSENT, Compiler, Left, RIGHT, clang, gccs};
 use super::wp438_judge::run_text;
 use super::wp463_ladders::rows;
 use super::wp584_compilers::{code_at, published};
@@ -275,6 +275,102 @@ fn wp713_commands_that_cannot_be_asked_are_released_by_their_program() {
     assert!(left.said.contains(why), "{}", left.said);
 }
 
+/// §8: `--allow-not-asked` is for the commands that do not say what they read.
+/// One of the same compiler that does say it, and reads the changed file, holds
+/// the image all the same, until its own identity is named; then the two are
+/// listed each for what it is.
+#[test]
+fn wp713_a_command_that_says_what_it_reads_is_not_released_with_the_silent_ones() {
+    let mut compilers = gccs("commands of one compiler, one of them silent");
+    compilers.push(clang());
+    for compiler in &compilers {
+        let path = compiler.path.to_str().unwrap();
+        let program = Program {
+            main: PICK,
+            // The compiler finds no such file, so it lists nothing.
+            extra: &[("bad.S", "#include \"missing.h\"\n")],
+            commands: &[
+                (path, &["-O2"], "m.cpp"),
+                (path, &["-O2", "-DOTHER", "-fprofile-generate"], "m.cpp"),
+                (path, &["-O2"], "bad.S"),
+            ],
+        };
+        for (standard, mode) in STANDARDS.into_iter().zip(LADDERS) {
+            let root = place("one-silent", compiler, standard, mode);
+            let allowed = format!("--allow-not-asked={path}");
+            let left = program.run(&root, (mode, standard), |_| vec![allowed.clone()], |_| {});
+            assert_eq!(left.patch, "", "{}", left.said);
+            let main = root.join("src/m.cpp").display().to_string();
+            let refused: Vec<_> =
+                left.said.lines().filter(|l| l.starts_with("not confirmed ")).collect();
+            let why = format!(
+                "not confirmed {main}: the front end does not take this command of {path}, whose \
+                 compiler reads {main}, which the image changes; nothing is published, \
+                 --publish-unconfirmed="
+            );
+            let [line] = refused[..] else { panic!("{}", left.said) };
+            let id = line.strip_prefix(&why).unwrap_or_else(|| panic!("{line}"));
+            let id = id.strip_suffix(" publishes it as it is").unwrap();
+            let outside = left.summary().get("not_taken_by_the_front_end").unwrap();
+            let released = |list| -> Vec<_> {
+                rows(outside, list).iter().map(|row| row.get("released").unwrap().clone()).collect()
+            };
+            assert_eq!(released("read_changed"), [Value::Bool(false)], "{outside:?}");
+            assert_eq!(released("not_asked"), [Value::Bool(true)], "{outside:?}");
+
+            fs::remove_dir_all(root.join("store")).unwrap();
+            let both = |_: &Path| vec![allowed.clone(), format!("--publish-unconfirmed={id}")];
+            let left = program.run(&root, (mode, standard), both, |_| {});
+            assert_eq!(left.code, 5, "{}", left.said);
+            let lines = [
+                format!("NOT CONFIRMED: 1 commands, {main}"),
+                format!(
+                    "NOT CONFIRMED: 1 commands, {path}, which does not say what files they read"
+                ),
+            ];
+            assert!(left.patch.starts_with(&format!("{}\n", lines.join("\n"))), "{}", left.patch);
+            assert_eq!(rows(left.summary(), "not_confirmed"), lines.map(Value::Str));
+        }
+    }
+}
+
+/// §7 and §8: where only the compiler can say whether a command reads a changed
+/// file, and it is not on the machine, the image is published with the mark
+/// that the option asks for: for a reader of which the front end lists no such
+/// file, and for a command that the front end does not take.
+#[test]
+fn wp713_a_command_that_nobody_can_ask_is_marked_not_compiled() {
+    let mut compilers = gccs("a command whose compiler is not there");
+    compilers.push(clang());
+    let other = [("n.cpp", "int other() { return 1; }\n")];
+    let commands: [(&str, &[&str], &str, &[_]); 2] = [
+        ("reader", &["-O2"], "n.cpp", &other),
+        // The database has an entry of the front end's for `m.cpp` too.
+        ("outside", &["-O2", "-DOTHER", "-fprofile-generate"], "m.cpp", &[]),
+    ];
+    for compiler in &compilers {
+        let path = compiler.path.to_str().unwrap();
+        for (tag, words, file, extra) in commands {
+            let program = Program {
+                main: RIGHT,
+                extra,
+                commands: &[(path, &["-O2"], "m.cpp"), (ABSENT, words, file)],
+            };
+            for (standard, mode) in STANDARDS.into_iter().zip(LADDERS) {
+                let root = place(&format!("absent-{tag}"), compiler, standard, mode);
+                let allow = |_: &Path| vec![format!("--allow-not-compiled={ABSENT}")];
+                let left = program.run(&root, (mode, standard), allow, |_| {});
+                assert_eq!(left.code, 4, "{tag}: {}", left.said);
+                let line = format!("NOT COMPILED: 1 commands, {ABSENT}");
+                assert!(left.patch.starts_with(&format!("{line}\n")), "{tag}: {}", left.patch);
+                assert!(left.patch.contains("namespace acme"), "{tag}: {}", left.patch);
+                assert_eq!(rows(left.summary(), "not_compiled"), [Value::Str(line)], "{tag}");
+                returns(&root, compiler, standard, None, [7, 7]);
+            }
+        }
+    }
+}
+
 /// §9: what `--only` leaves out is not compared. The run says how many
 /// readers that are, and which, and publishes nothing.
 #[test]
@@ -391,6 +487,76 @@ fn wp713_another_compiler_stands_in_only_with_a_mark() {
     let left = program.run(&root, (LADDERS[0], "c++20"), options, |_| {});
     assert_eq!(left.code, 0, "{}", left.said);
     assert!(left.patch.starts_with("---"), "{}", left.patch);
+}
+
+/// A program in `dir` that runs `line`.
+fn script(dir: &Path, name: &str, line: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let program = dir.join(name);
+    fs::write(&program, format!("#!/bin/sh\n{line}\n")).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    program
+}
+
+/// The directory from which the compiler reads `<cstddef>`.
+fn library_of(compiler: &Compiler) -> PathBuf {
+    let args = ["-M", "-include", "cstddef", "-x", "c++", "/dev/null"];
+    let output = (compiler.build)().args(args).output().unwrap();
+    let text = String::from_utf8(output.stdout).unwrap();
+    let file = text.split_whitespace().find(|word| word.ends_with("/cstddef"));
+    fs::canonicalize(Path::new(file.expect("a C++ library")).parent().unwrap()).unwrap()
+}
+
+/// §7: a compiler that reads another C++ library than the front end is
+/// refused for a right image, and so is a script, for which the front end has
+/// no library at all. The same compiler behind a script that is named for it
+/// has an answer.
+#[test]
+fn wp713_a_compiler_with_another_library_is_refused() {
+    let main = format!("#include <cstddef>\n{RIGHT}");
+    let mut compilers = gccs("another library");
+    compilers.push(clang());
+    for (standard, mode) in STANDARDS.into_iter().zip(LADDERS) {
+        for compiler in &compilers {
+            let path = compiler.path.to_str().unwrap();
+            // The front end reads the library that Clang takes, the newest.
+            let differs = library_of(compiler) != library_of(&clang());
+            for (tag, why) in [
+                ("other", Some("library mismatch: ")),
+                ("same", differs.then_some("library mismatch: ")),
+                ("wrapper", Some("is not known to be a compiler")),
+            ] {
+                let root = place(&format!("library-{tag}"), compiler, standard, mode);
+                let library = root.join("include/c++/1");
+                fs::create_dir_all(&library).unwrap();
+                fs::write(library.join("cstddef"), "#pragma once\n").unwrap();
+                let more = if tag == "other" {
+                    format!("-nostdinc++ -isystem {} ", library.display())
+                } else {
+                    String::new()
+                };
+                let own = script(&root, tag, &format!("exec {path} {more}\"$@\""));
+                let own = own.to_str().unwrap();
+                let (written, options) = if tag == "wrapper" {
+                    (own, Vec::new())
+                } else {
+                    (path, vec![format!("--compiler={path}={own}")])
+                };
+                let program =
+                    Program { main: &main, extra: &[], commands: &[(written, &["-O2"], "m.cpp")] };
+                let left = program.run(&root, (mode, standard), |_| options.clone(), |_| {});
+                let Some(why) = why else {
+                    assert_eq!(left.code, 0, "{tag}: {}", left.said);
+                    returns(&root, compiler, standard, None, [7, 7]);
+                    continue;
+                };
+                assert_eq!(left.patch, "", "{tag}: {}", left.said);
+                let [reader] = rows(left.summary(), "unconfirmed") else { panic!("{}", left.said) };
+                let said = get_str(reader, "reason").unwrap();
+                assert!(said.contains(why), "{tag}: {said}");
+            }
+        }
+    }
 }
 
 /// §5: a dependency file that `-Wp,` asks for is not written, and does not take

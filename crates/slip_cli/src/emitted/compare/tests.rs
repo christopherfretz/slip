@@ -7,8 +7,8 @@ use slip_model::Digest;
 use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
 use slip_model::relaxed::text_digest;
 
+use super::super::Sides as Rows;
 use super::*;
-use crate::symbols::Sides as Rows;
 
 /// The symbol of `legacy::f()`, `legacy::f(int)` or `legacy::v` under the root
 /// `space`. A class has none.
@@ -385,7 +385,9 @@ fn wp713_two_local_objects_that_change_places_differ() {
     };
     let empty = "\t.local\tNAME\n\t.comm\tNAME,4,4\n";
     let set = "\t.data\n\t.align\t4\nNAME:\n\t.long\t1\n";
-    for value in [empty, set] {
+    // Nobody can write to it, but it has an address.
+    let constant = "\t.section\t.rodata\n\t.align\t4\nNAME:\n\t.long\t1\n";
+    for value in [empty, set, constant] {
         let source = program("6legacy", ["a", "b", "a"], value);
         let right = said(&source, &program("4acme", ["a", "b", "a"], value), &map);
         assert_eq!(right.verdict, Verdict::Equal, "{value}");
@@ -671,90 +673,111 @@ fn wp713_objects_without_a_name_keep_their_places() {
     differs(&found, "regset", "another local object");
 }
 
-/// §3: what each condition of the comparison is for. The two texts of a line
-/// differ in one thing and have the same names; with its first text on both
-/// sides the program is equal. `|` is the end of a line.
+/// Pairs of texts that differ in one thing and have the same names. `|` is the
+/// end of a line.
+const ONE_THING: &[(&str, &str)] = &[
+    // An entry of the start-up code with another number.
+    (".section .init_array,\"aw\"|.quad 13", ".section .init_array,\"aw\"|.quad 11"),
+    // An entry of the start-up code twice.
+    (
+        "f:|ret|.section .init_array,\"aw\"|.quad f",
+        "f:|ret|.section .init_array,\"aw\"|.quad f|.section .init_array,\"aw\"|.quad f",
+    ),
+    // Whether the stack can be executed.
+    (
+        "f:|ret|.section .note.GNU-stack,\"\",@progbits",
+        "f:|ret|.section .note.GNU-stack,\"x\",@progbits",
+    ),
+    // A string with its final zero, and without.
+    (".rodata|a:|.string \"x\"", ".rodata|a:|.ascii \"x\""),
+    (
+        "f:|lea .LC0, %rax|.rodata|.LC0:|.string \"x\"",
+        "f:|lea .LC0, %rax|.rodata|.LC0:|.ascii \"x\"",
+    ),
+    // Alignment between two values of one object.
+    (".data|a:|.byte 1|.align 8|.quad 2", ".data|a:|.byte 1|.align 4|.quad 2"),
+    (
+        ".section .gcc_except_table,\"a\"|a:|.byte 1|.align 4|.long 2",
+        ".section .gcc_except_table,\"a\"|a:|.byte 1|.long 2",
+    ),
+    // A jump into another function, to another place of it.
+    ("f:|jmp .L2|g:|nop|.L1:|incl %eax|.L2:|ret", "f:|jmp .L1|g:|nop|.L1:|incl %eax|.L2:|ret"),
+    ("f:|jmp .L1|g:|.L1:|ret|h:|.L2:|ret", "f:|jmp .L2|g:|.L1:|ret|h:|.L2:|ret"),
+    // An object without a name that nothing uses.
+    (".rodata|.L5:|.long 1", ".rodata|.L5:|.long 2"),
+    // The pool of a constant that is no string.
+    (
+        "f:|lea .LC0, %rax|.section .rodata.cst8,\"aM\",@progbits,8|.LC0:|.long 1|.long 0",
+        "f:|lea .LC0, %rax|.section .rodata.cst4,\"aM\",@progbits,4|.LC0:|.long 1|.long 0",
+    ),
+    // What follows a section that was entered for a moment.
+    (
+        ".data|a:|.long 1|.pushsection .x,\"a\"|b:|.long 2|.popsection|.long 3",
+        ".data|a:|.long 1|.pushsection .x,\"a\"|b:|.long 2|.long 3|.popsection",
+    ),
+    (
+        ".data|a:|.long 1|.section .x,\"a\"|b:|.long 2|.previous|.long 3",
+        ".data|a:|.long 1|.section .x,\"a\"|b:|.long 2|.long 3|.previous",
+    ),
+    // The section to which the text comes back.
+    (
+        "f:|ret|.pushsection .x,\"a\"|b:|.long 2|.popsection|c:|.long 3",
+        "f:|ret|.data|.pushsection .x,\"a\"|b:|.long 2|.popsection|c:|.long 3",
+    ),
+    (
+        "f:|ret|.section .x,\"a\"|b:|.long 2|.previous|c:|.long 3",
+        "f:|ret|.data|.section .x,\"a\"|b:|.long 2|.previous|c:|.long 3",
+    ),
+    // Objects that point back to one of those they are reached from.
+    (
+        ".rodata|a:|.quad .L1|.L1:|.quad .L2|.L2:|.quad .L1",
+        ".rodata|a:|.quad .L1|.L1:|.quad .L2|.L2:|.quad .L2",
+    ),
+    // Which of two objects that can be written to is used: here both uses
+    // take one, there each has its own.
+    (
+        ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2",
+        ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L1",
+    ),
+    (
+        ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L1",
+        ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2",
+    ),
+    // The same for objects without a section of their own.
+    (
+        ".local .L1|.comm .L1,4,4|.local .L2|.comm .L2,4,4|f:|incl .L1|incl .L2",
+        ".local .L1|.comm .L1,4,4|.local .L2|.comm .L2,4,4|f:|incl .L1|incl .L1",
+    ),
+    (
+        ".lcomm .L1,4|.lcomm .L2,4|f:|incl .L1|incl .L2",
+        ".lcomm .L1,4|.lcomm .L2,4|f:|incl .L1|incl .L1",
+    ),
+    // The other object is gone.
+    (
+        ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2",
+        ".data|.L1:|.long 1|.text|f:|incl .L1|incl .L1",
+    ),
+    // The same between a function and the start-up code, where one object
+    // has no use there, and where both have one.
+    (
+        ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|.section .init_array,\"aw\"|.quad .L1",
+        ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L2|.section .init_array,\"aw\"|.quad .L1",
+    ),
+    (
+        ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2|.section .init_array,\"aw\"|.quad .L1",
+        ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2|.section .init_array,\"aw\"|.quad .L2",
+    ),
+    // The function that sets up one variable, by its number.
+    (
+        ".section .init_array,\"aw\"|.quad __cxx_global_var_init.1|.text|__cxx_global_var_init.1:|movl $1, a|__cxx_global_var_init.2:|movl $2, b",
+        ".section .init_array,\"aw\"|.quad __cxx_global_var_init.2|.text|__cxx_global_var_init.1:|movl $1, a|__cxx_global_var_init.2:|movl $2, b",
+    ),
+];
+
+/// §3: what each condition of the comparison is for. With the first text of a
+/// pair on both sides the program is equal.
 #[test]
 fn wp713_each_condition_sees_its_own_difference() {
-    let table = [
-        // An entry of the start-up code with another number.
-        (".section .init_array,\"aw\"|.quad 13", ".section .init_array,\"aw\"|.quad 11"),
-        // A string with its final zero, and without.
-        (".rodata|a:|.string \"x\"", ".rodata|a:|.ascii \"x\""),
-        (
-            "f:|lea .LC0, %rax|.rodata|.LC0:|.string \"x\"",
-            "f:|lea .LC0, %rax|.rodata|.LC0:|.ascii \"x\"",
-        ),
-        // Alignment between two values of one object.
-        (".data|a:|.byte 1|.align 8|.quad 2", ".data|a:|.byte 1|.align 4|.quad 2"),
-        (
-            ".section .gcc_except_table,\"a\"|a:|.byte 1|.align 4|.long 2",
-            ".section .gcc_except_table,\"a\"|a:|.byte 1|.long 2",
-        ),
-        // A jump into another function, to another place of it.
-        ("f:|jmp .L2|g:|nop|.L1:|incl %eax|.L2:|ret", "f:|jmp .L1|g:|nop|.L1:|incl %eax|.L2:|ret"),
-        ("f:|jmp .L1|g:|.L1:|ret|h:|.L2:|ret", "f:|jmp .L2|g:|.L1:|ret|h:|.L2:|ret"),
-        // An object without a name that nothing uses.
-        (".rodata|.L5:|.long 1", ".rodata|.L5:|.long 2"),
-        // The pool of a constant that is no string.
-        (
-            "f:|lea .LC0, %rax|.section .rodata.cst8,\"aM\",@progbits,8|.LC0:|.long 1|.long 0",
-            "f:|lea .LC0, %rax|.section .rodata.cst4,\"aM\",@progbits,4|.LC0:|.long 1|.long 0",
-        ),
-        // What follows a section that was entered for a moment.
-        (
-            ".data|a:|.long 1|.pushsection .x,\"a\"|b:|.long 2|.popsection|.long 3",
-            ".data|a:|.long 1|.pushsection .x,\"a\"|b:|.long 2|.long 3|.popsection",
-        ),
-        (
-            ".data|a:|.long 1|.section .x,\"a\"|b:|.long 2|.previous|.long 3",
-            ".data|a:|.long 1|.section .x,\"a\"|b:|.long 2|.long 3|.previous",
-        ),
-        // The section to which the text comes back.
-        (
-            "f:|ret|.pushsection .x,\"a\"|b:|.long 2|.popsection|c:|.long 3",
-            "f:|ret|.data|.pushsection .x,\"a\"|b:|.long 2|.popsection|c:|.long 3",
-        ),
-        (
-            "f:|ret|.section .x,\"a\"|b:|.long 2|.previous|c:|.long 3",
-            "f:|ret|.data|.section .x,\"a\"|b:|.long 2|.previous|c:|.long 3",
-        ),
-        // Objects that point back to one of those they are reached from.
-        (
-            ".rodata|a:|.quad .L1|.L1:|.quad .L2|.L2:|.quad .L1",
-            ".rodata|a:|.quad .L1|.L1:|.quad .L2|.L2:|.quad .L2",
-        ),
-        // Which of two objects that can be written to is used: here both uses
-        // take one, there each has its own.
-        (
-            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2",
-            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L1",
-        ),
-        (
-            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L1",
-            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2",
-        ),
-        // The other object is gone.
-        (
-            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2",
-            ".data|.L1:|.long 1|.text|f:|incl .L1|incl .L1",
-        ),
-        // The same between a function and the start-up code, where one object
-        // has no use there, and where both have one.
-        (
-            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|.section .init_array,\"aw\"|.quad .L1",
-            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L2|.section .init_array,\"aw\"|.quad .L1",
-        ),
-        (
-            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2|.section .init_array,\"aw\"|.quad .L1",
-            ".data|.L1:|.long 1|.L2:|.long 1|.text|f:|incl .L1|incl .L2|.section .init_array,\"aw\"|.quad .L2",
-        ),
-        // The function that sets up one variable, by its number.
-        (
-            ".section .init_array,\"aw\"|.quad __cxx_global_var_init.1|.text|__cxx_global_var_init.1:|movl $1, a|__cxx_global_var_init.2:|movl $2, b",
-            ".section .init_array,\"aw\"|.quad __cxx_global_var_init.2|.text|__cxx_global_var_init.1:|movl $1, a|__cxx_global_var_init.2:|movl $2, b",
-        ),
-    ];
     let map = map(&[], &[]);
     let text = |lines: &str| {
         let line = |l: &str| match l {
@@ -764,7 +787,7 @@ fn wp713_each_condition_sees_its_own_difference() {
         };
         format!("\t.text\n{}", lines.split('|').map(line).collect::<String>())
     };
-    for (before, after) in table {
+    for (before, after) in ONE_THING {
         let (source, image) = (text(before), text(after));
         for (a, b) in [(&source, &image), (&image, &source)] {
             assert_eq!(said(a, a, &map).verdict, Verdict::Equal, "{a}");
@@ -774,7 +797,7 @@ fn wp713_each_condition_sees_its_own_difference() {
     }
     // What the compiler counts may be counted otherwise, and constants among
     // the code may stand in another order.
-    let last = table[table.len() - 1].0;
+    let last = ONE_THING[ONE_THING.len() - 1].0;
     let numbers = [
         ("f:|jmp .L2|g:|nop|.L2:|ret", "f:|jmp .L9|g:|nop|.L9:|ret"),
         (last, &last.replace(".1", ".7")),

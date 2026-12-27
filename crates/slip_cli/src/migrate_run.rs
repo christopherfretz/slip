@@ -2425,6 +2425,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let emitted = judged.map_or(Value::Null, |id| judge_driver.images.json(id, &selected));
             fields.push(("emitted".into(), emitted));
             fields.push(("emitted_readers".into(), emitted_readers));
+            let spent = judge_driver.second.as_ref().map_or(Value::Null, second::Second::spent);
+            fields.push(("emitted_time".into(), spent));
             fields.push(("unconfirmed".into(), unconfirmed));
             let outside = judge_driver.images.outside_json(judged);
             fields.push(("not_taken_by_the_front_end".into(), outside));

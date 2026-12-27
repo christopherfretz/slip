@@ -580,6 +580,8 @@ impl Writer<'_> {
     fn has_identity(&self, block: usize) -> bool {
         let Block { section, label, lines } = &self.blocks[block];
         label.is_some_and(|l| self.names.get(l) == Some(&Name::Local))
+            // It is in no section, and `section` is the one around it. What both
+            // compilers write so has a name; the assembler asks for none.
             || lines.first().is_some_and(|l| l.starts_with(".comm") || l.starts_with(".lcomm"))
             || can_be_written(section)
     }

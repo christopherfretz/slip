@@ -283,6 +283,7 @@ impl Second {
         round: u64,
         (checked, refused, verdict): (&MigrationReport, &BTreeSet<Digest>, &mut Verdict),
     ) -> Result<()> {
+        // Only for its cost: a doubt here could hold units back, not publish more.
         if basis.pass.is_some_and(|p| p.bank.is_some()) {
             return Ok(());
         }
@@ -351,6 +352,16 @@ impl Second {
         let asked = readers.iter().map(|r| r.observer.id);
         images.add(id, basis.selection.len(), asked, answers);
         Ok(())
+    }
+
+    /// The time that the comparison and the questions took in the run.
+    pub fn spent(&self) -> Value {
+        let spent = self.judge.spent();
+        let compilers = spent.compilers.map_or(Value::Null, |t| Value::Float(t.as_secs_f64()));
+        json_obj(vec![
+            ("compiler_cpu_seconds", compilers),
+            ("seconds", Value::Float(spent.elapsed.as_secs_f64())),
+        ])
     }
 
     /// The changed files that only the compiler of `reader` reads.

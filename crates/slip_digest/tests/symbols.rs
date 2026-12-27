@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 use slip_digest::map::with_input;
 use slip_digest::{Detail, Options, Output, ReadOnly, digest};
 use slip_kiln::{ParseOptions, parse_observer_with};
-use slip_model::keys::{Rule, RuleTable};
+use slip_model::keys::{KeyKind, Rule, RuleTable};
 use slip_model::migrate::MigrateRule;
 use slip_model::migrate::symbols::SymbolRole as R;
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase, Status};
@@ -41,7 +41,18 @@ fn walk_in(
     symbols: bool,
 ) -> Output {
     // The rules that lead to the image, or the image's own back.
-    let touch = RuleTable::new(vec![rule_of(rule.unwrap_or(("legacy", "acme")))]).unwrap();
+    walk_for(dir, text, argv, rule, symbols.then(|| rule_of(rule.unwrap_or(("legacy", "acme")))))
+}
+
+/// The walk under `rule`, with the names that `touch` can change if given.
+fn walk_for(
+    dir: &std::path::Path,
+    text: &str,
+    argv: &[&str],
+    rule: Option<(&str, &str)>,
+    touch: Option<Rule>,
+) -> Output {
+    let touch = touch.map(|rule| RuleTable::new(vec![rule]).unwrap());
     let in_c = argv[0] == "clang";
     let file = if in_c { "m.c" } else { "m.cpp" };
     std::fs::write(dir.join(file), text).unwrap();
@@ -70,7 +81,7 @@ fn walk_in(
         rule_use: false,
         reach_net: false,
         owned_lists: false,
-        symbols: symbols.then_some(&touch),
+        symbols: touch.as_ref(),
         tokens: &[],
     };
     let parse = ParseOptions::default();
@@ -306,6 +317,68 @@ fn a_unit_in_c_has_plain_names() {
     assert_eq!(named(&out), want.map(|(r, n)| (r, n.to_owned())));
 }
 
+/// A variable that is automatic, a pattern, and a variable of C without a
+/// name have no symbol. What a block declares and a namespace has does.
+#[test]
+fn a_variable_without_a_symbol_has_no_row() {
+    let text = "\
+namespace legacy {
+template <class T> T pattern = T(1);
+template <class T> struct W { static int count; };
+template <class T> int W<T>::count = 0;
+}
+int use(int n) {
+    int automatic = n;
+    extern int elsewhere;
+    auto twice = [n](auto a) { int inner = a; return inner + n; };
+    return automatic + elsewhere + legacy::pattern<int> + legacy::W<int>::count + twice(1);
+}
+";
+    for compiler in COMPILERS {
+        for standard in STANDARDS {
+            let out = walk(text, &[compiler, &format!("-std={standard}")], None, true);
+            let names = named(&out);
+            let names: Vec<_> =
+                names.iter().filter(|(r, _)| *r == R::Declaration).map(|(_, n)| &**n).collect();
+            let want = ["_Z3usei", "_ZN6legacy1WIiE5countE", "_ZN6legacy7patternIiEE", "elsewhere"];
+            assert_eq!(names, want, "{compiler} {standard}");
+        }
+    }
+    let text = "int *p = (int[]){1, 2}; int f(void) { return *p + *(int[]){3}; }";
+    let out = walk(text, &["clang", "-std=c17"], None, true);
+    assert_eq!(named(&out), ["f", "p"].map(|n| (R::Declaration, n.to_owned())));
+}
+
+/// A name that the front end cannot form is none, and not a part of one.
+#[test]
+fn a_name_that_cannot_be_formed_has_no_row() {
+    let text = "\
+template <bool B> struct E { using type = int; };
+template <class T> typename E<(__builtin_bit_cast(unsigned, T(1)) > 0)>::type f(T) { return 1; }
+int g() { return f(1); }
+";
+    for compiler in COMPILERS {
+        for standard in STANDARDS {
+            let out = walk(text, &[compiler, &format!("-std={standard}")], None, true);
+            let names = named(&out);
+            let of = |role| names.iter().filter(move |(r, _)| *r == role).map(|(_, n)| &**n);
+            assert_eq!(of(R::Declaration).collect::<Vec<_>>(), ["_Z1gv"], "{compiler} {standard}");
+            assert_eq!(counter(&out, "unnamed"), 1, "{compiler} {standard}");
+        }
+    }
+}
+
+/// A signature whose substitution failed is no function of the program.
+#[test]
+fn a_failed_substitution_has_no_row() {
+    let text = "\
+template <class T> auto f(T t) -> decltype(t.none()) { return t.none(); }
+int f(...) { return 1; }
+int g() { return f(1); }
+";
+    rows(text, &[(R::Declaration, "_Z1fz"), (R::Declaration, "_Z1gv")]);
+}
+
 /// The names that the unit needs in any case, of `text` and of the image in
 /// which `legacy` is `acme`: they join, and are the names that differ, the
 /// given ones and those in `more`, which are the same.
@@ -342,8 +415,11 @@ fn touched(text: &str, want: &[(&str, &str)], more: &[&str]) {
 fn a_name_needs_its_row_for_whatever_it_is_made_of() {
     let text = "\
 namespace legacy { struct S { int v; }; inline namespace v1 { struct I {}; } enum E { e }; }
+namespace legacy { namespace inner { namespace { struct H {}; } struct N {}; } }
 namespace other {
 void parameter(legacy::S) {}
+void deep(legacy::inner::N) {}
+void hidden(legacy::inner::H) {}
 void alias(const legacy::S *const *) {}
 void member(int legacy::S::*) {}
 void nested(void (*)(legacy::I)) {}
@@ -364,6 +440,11 @@ void use() {
 ";
     let want = [
         ("_ZN5other9parameterEN6legacy1SE", "_ZN5other9parameterEN4acme1SE"),
+        ("_ZN5other4deepEN6legacy5inner1NE", "_ZN5other4deepEN4acme5inner1NE"),
+        (
+            "_ZN5other6hiddenEN6legacy5inner12_GLOBAL__N_11HE",
+            "_ZN5other6hiddenEN4acme5inner12_GLOBAL__N_11HE",
+        ),
         ("_ZN5other5aliasEPKPKN6legacy1SE", "_ZN5other5aliasEPKPKN4acme1SE"),
         ("_ZN5other6memberEMN6legacy1SEi", "_ZN5other6memberEMN4acme1SEi"),
         ("_ZN5other6nestedEPFvN6legacy2v11IEE", "_ZN5other6nestedEPFvN4acme2v11IEE"),
@@ -379,6 +460,38 @@ void use() {
     // The result type of a variable is searched for tags of the ABI, which
     // its name would have.
     touched(text, &want, &["_ZN5other5typedE"]);
+}
+
+/// A name with a part that the front end only spells, and does not say which
+/// declaration it is, counts as touched; so does every name if a rule is for
+/// something else than a namespace.
+#[test]
+fn a_name_that_is_not_known_to_be_untouched_has_its_row() {
+    let text = "\
+struct S { template <class U> struct inner {}; };
+template <class T> int member(T, typename T::template inner<int> *) { return 1; }
+int plain(int) { return 2; }
+int use() { return member(S(), nullptr) + plain(1); }
+";
+    let function = Rule { kind: KeyKind::Function, ..rule_of(("legacy", "acme")) };
+    for compiler in COMPILERS {
+        for standard in STANDARDS {
+            let argv = [compiler, &format!("-std={standard}")];
+            let always = |touch: Rule| {
+                let out = walk_for(&scratch(), text, &argv, None, Some(touch));
+                let always = out.symbols.iter().filter(|s| s.always);
+                let functions = always.filter(|s| s.row.role == R::Declaration);
+                let mut names: Vec<_> =
+                    functions.map(|s| String::from_utf8(s.row.symbol.clone()).unwrap()).collect();
+                names.sort();
+                names
+            };
+            let member = "_Z6memberI1SEiT_PNS1_5innerIiEE";
+            assert_eq!(always(rule_of(("legacy", "acme"))), [member], "{compiler} {standard}");
+            let all = ["_Z3usev", "_Z5plaini", member];
+            assert_eq!(always(function.clone()), all, "{compiler} {standard}");
+        }
+    }
 }
 
 /// The assembler name of what no rule touches can be a mover's new name.
