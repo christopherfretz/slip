@@ -1,0 +1,3 @@
+trial: image dd76dc24b0c2a164c630a380b7b397d494ace49116403ccfc02f222a5ee5e2f8 round 9223372036854775808: 104 readers: 1 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 103 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775808: accepted 11 of 104, refused 1, not parsed 92, no answer 0; the engine passes 1
