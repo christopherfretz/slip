@@ -219,7 +219,8 @@ fn wp819_the_operator_of_a_class_that_stays_stays_with_it() {
     }
 }
 
-/// Nothing stays, so nothing is held: all four move.
+/// Nothing stays, so nothing is held: all four move. The report still says that
+/// the trial ran.
 #[test]
 fn wp819_nothing_is_held_when_no_class_stays() {
     let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", NUM_B), ("c.cpp", NUM_C)];
@@ -227,6 +228,7 @@ fn wp819_nothing_is_held_when_no_class_stays() {
         let ran = run("free", &files, "", on, "c++20");
         let end = End { stop: "refusal_free", stayers: vec![], movers: 4, plans: 1, judgments: 1 };
         assert_eq!(ran.end(), end, "{}", ran.out);
+        assert_eq!(ran.out.contains("found only through what stays: 0 stay, 1 fold(s)"), on);
     }
 }
 

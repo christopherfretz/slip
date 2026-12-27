@@ -851,25 +851,24 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
                 folds += 1;
             };
-            if !reached.is_empty() {
-                let rows = reach::rows(&reached, fold_out.physical.as_ref().expect("ladder fold"));
-                if refused.is_none()
-                    && let Some(next) = next
-                {
-                    let mut inputs;
-                    (fold_opts, fold_out, inputs) = next;
-                    for &key in reached.keys() {
-                        pinned_by.entry(key).or_default().insert(reach::REASON.into());
-                    }
-                    // What the plan was folded from, for the parts of WP-818.
-                    inputs.pinned_by.clone_from(&pinned_by);
-                    inputs.follows.clone_from(&follows);
-                    inputs.tracks.clone_from(&tracks_before);
-                    plan_inputs = std::rc::Rc::new(inputs);
-                    pins.adopted.extend(reached.into_keys());
+            let rows = reach::rows(&reached, fold_out.physical.as_ref().expect("ladder fold"));
+            if refused.is_none()
+                && let Some(next) = next
+            {
+                let mut inputs;
+                (fold_opts, fold_out, inputs) = next;
+                for &key in reached.keys() {
+                    pinned_by.entry(key).or_default().insert(reach::REASON.into());
                 }
-                sweep_trace.stay_at_plan(rows, folds, refused);
+                // What the plan was folded from, for the parts of WP-818.
+                inputs.pinned_by.clone_from(&pinned_by);
+                inputs.follows.clone_from(&follows);
+                inputs.tracks.clone_from(&tracks_before);
+                plan_inputs = std::rc::Rc::new(inputs);
+                pins.adopted.extend(reached.into_keys());
             }
+            // Also if nothing is held: the report then says that the trial ran.
+            sweep_trace.stay_at_plan(rows, folds, refused);
         }
 
         // Publish basis parts and basis root.
