@@ -602,7 +602,8 @@ impl Physical {
 }
 
 /// WP-820. The tie of a key is to the step before it, and there to the first
-/// name, then to the first place. No order of the keys changes it.
+/// name, then to the place of the first declaration. No order of the keys
+/// changes it.
 #[test]
 fn wp820_the_name_and_then_the_place_choose_a_tie() {
     let [a, b, both, far] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
@@ -623,6 +624,10 @@ fn wp820_the_name_and_then_the_place_choose_a_tie() {
     for (first, second, tie) in [(a, b, (a, "other")), (b, a, (b, "friend_first"))] {
         table.labels.clear();
         table.declarations = [(b"/a.h".to_vec(), vec![row(5, first), row(9, second)])].into();
+        assert_eq!(of(&table), ties(tie));
+        // A later declaration of the first one does not change its place.
+        let again = vec![row(5, first), row(9, second), row(12, first)];
+        table.declarations = [(b"/a.h".to_vec(), again)].into();
         assert_eq!(of(&table), ties(tie));
         table.name_locals([(first, "f".into()), (second, "g".into())].into_iter());
         table.declarations = [(b"/a.h".to_vec(), vec![row(9, first), row(5, second)])].into();

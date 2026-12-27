@@ -560,3 +560,6 @@ impl Engine<'_, '_> {
         out
     }
 }
+
+#[cfg(test)]
+mod tests;

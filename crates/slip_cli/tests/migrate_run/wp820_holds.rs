@@ -411,9 +411,9 @@ int main() { return legacy::s() + k(1); }
     }
 }
 
-/// Rule 5. `m.cpp` has an error and `b.cpp` a finding, both only near `T`. The
-/// order of the two readers is another one in each directory, and the reason
-/// of the hold is the same.
+/// Rule 5. `m.cpp` has an error and `b.cpp` a finding, both only near `T`, and
+/// in the second program both name `f`. The order of the two readers is another
+/// one in each directory, and the reason of the hold is the same.
 #[test]
 fn wp820_an_error_and_a_finding_near_one_unit_give_one_reason() {
     let a = "#pragma once
@@ -445,5 +445,34 @@ int main() { return sizeof(legacy::T) + legacy::unrelated() + b(); }
         assert_eq!(keys, [("legacy::(anonymous namespace)::T", "finding")], "{n} {standard}");
         let want = [("b.cpp", "finding", Some("Changed")), ("m.cpp", "diagnostic", None)];
         assert_eq!(origin(hold), want, "{n} {standard}");
+    }
+
+    let base = "#pragma once\nnamespace legacy { inline int f(int) { return 4; } }\n";
+    let a = format!("{base}#define SIZE() 4\n#define CALL_F() f(1)\n");
+    let b = format!(
+        "{base}namespace legacy {{ struct B {{ char c[4]; }}; }}
+namespace acme {{ struct B {{ char c[5]; }}; }}
+#define SIZE() sizeof(B)
+#define CALL_F() legacy::f(1)
+"
+    );
+    let shared = "#pragma once
+namespace legacy { inline int f(char *) { return SIZE(); } inline int g() { return CALL_F(); } }
+";
+    let main = "#include \"dep/a.h\"
+#include \"f.h\"
+int b();
+int main() { return legacy::g() + legacy::f((char*)0) + b(); }
+";
+    let user = "#include \"dep/b.h\"\n#include \"f.h\"\nint b() { return legacy::f((char*)0); }\n";
+    let extra = [("dep/a.h", &*a), ("dep/b.h", &*b), ("f.h", shared), ("b.cpp", user)];
+    for n in 0..8 {
+        let options = [JUDGED, &["-j", "1"]].concat();
+        let tag = format!("wp820-named-{n}");
+        let run = migrate_limited("40", &["-std=c++20"], &tag, main, &extra, "", &options);
+        let hold = &rows(control(&run.summary), "holds")[0];
+        let keys: Vec<_> =
+            rows(hold, "keys").iter().map(|k| (text(k, "name"), text(k, "why"))).collect();
+        assert_eq!(keys, [("legacy::f(char *)", "finding")], "{n}");
     }
 }

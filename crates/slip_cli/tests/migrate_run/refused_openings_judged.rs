@@ -15,6 +15,7 @@ use super::refused_openings::{
 use super::wp463_ladders::{report, rows};
 use super::wp630_known_base::both_gcc;
 use super::wp636_stays::stays;
+use super::wp820_holds::states;
 use super::*;
 
 const TWO: [&str; 2] = ["--passes", "2"];
@@ -145,5 +146,9 @@ fn an_image_that_the_rule_does_not_reach_is_answered_by_the_engine() {
         ];
         assert_eq!(units, read, "{standard}");
         assert_eq!((ran.stop(), &ran.published(&files)[..]), ("base_verified", &[][..]));
+        // The first hold answers the opening whose `==` moves in plan 2 (WP-820).
+        let cleared = (3, "cleared");
+        let held = [(2, vec![(2, "not_cleared"), cleared]), (3, vec![cleared])];
+        assert_eq!(states(&ran.summary), held, "{standard}");
     }
 }
