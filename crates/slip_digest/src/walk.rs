@@ -2315,7 +2315,7 @@ fn run_decided<R>(
         &mut output.counters,
     );
     output.relaxed = relaxed;
-    output.attempts = crate::attempts::feeds(&w, &written);
+    output.attempts = crate::attempts::feeds(&mut w, &written);
     output.relax_missing = relax_missing;
     output.relax_scope = relax_scope;
     f(&mut w, &written, output)
