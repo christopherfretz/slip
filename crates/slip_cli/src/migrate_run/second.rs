@@ -651,13 +651,16 @@ impl Images {
         (json_obj(fields), (unread < readers).then_some(line))
     }
 
-    /// The pairs of symbols that the front end does not name, and the readers
-    /// refused for such a symbol by each rule.
+    /// The pairs of symbols that the front end does not name, in `image`, and
+    /// the refusals for such a symbol by each rule, in every image of the run:
+    /// a reader that is refused makes names stay, and the next image has none.
     fn by_order(&self, image: Option<Digest>) -> Value {
         let said = image.and_then(|image| self.said.get(&image));
-        let ByOrder { pairs, refused, in_vain } =
-            said.map(|s| s.by_order.clone()).unwrap_or_default();
-        let count = |rule: Rule| json_u64(refused.get(&rule).copied().unwrap_or(0));
+        let (pairs, in_vain) = said.map_or((0, 0), |s| (s.by_order.pairs, s.by_order.in_vain));
+        let count = |rule: Rule| {
+            let images = self.said.values();
+            json_u64(images.filter_map(|said| said.by_order.refused.get(&rule)).sum())
+        };
         let rules = Rule::ALL.map(|rule| (rule.name(), count(rule))).to_vec();
         json_obj(vec![
             ("pairs", json_u64(pairs)),

@@ -136,6 +136,7 @@ template <bool B> using enable = typename when<B, int>::type;
                     assert!(ran.patch.contains("namespace acme"), "{}", ran.said);
                 } else {
                     ran.refused_for("nothing compared defines the symbol");
+                    assert_eq!(by_order(&ran, "undefined")[1], 1, "{}", ran.at);
                 }
                 let more = [("other.cpp", &*other)];
                 let ran = beside.run_beside(compiler, standard, JUDGED, O0, &more);
@@ -160,6 +161,7 @@ int main() { try { throw legacy::E::a; } catch (legacy::E) { return 7; } }
         for standard in STANDARDS {
             let ran = program.run_with(compiler, standard, JUDGED, O0);
             ran.refused_for("a type descriptor shows nothing but its own name");
+            assert_eq!(by_order(&ran, "type_descriptor")[1], 1, "{}", ran.at);
         }
     }
 }
