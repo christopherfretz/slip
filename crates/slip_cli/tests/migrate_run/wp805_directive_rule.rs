@@ -154,15 +154,26 @@ fn only_declared(store: &Path) -> Vec<(String, bool)> {
 /// and the image returns 7 as before. With the directive edited it returns 5.
 #[test]
 fn wp805_an_owned_definition_keeps_the_directive() {
+    the_twin_keeps_its_directive("twin", "inline int g(int) { return 5; }");
+}
+
+/// The same where the file declares the function again after its definition: the last
+/// declaration does not decide.
+#[test]
+fn wp805_a_definition_that_is_declared_again_keeps_the_directive() {
+    the_twin_keeps_its_directive("again", "inline int g(int) { return 5; } int g(int);");
+}
+
+fn the_twin_keeps_its_directive(name: &str, owned: &str) {
     let gcc = both_gcc();
     let dependency = "namespace legacy { inline int g(long) { return 7; } }\n";
     let source = format!(
-        "{INCLUDE}namespace acme {{ inline int g(int) {{ return 5; }} }}\n{MOVER}{DIRECTIVE}\
+        "{INCLUDE}namespace acme {{ {owned} }}\n{MOVER}{DIRECTIVE}\
          int main() {{ return g(0) + mover(); }}\n"
     );
     for standard in STANDARDS {
         for (mode, options) in MODES {
-            let tag = format!("wp805-twin-{mode}-{standard}");
+            let tag = format!("wp805-{name}-{mode}-{standard}");
             let (patch, _, summary, values) =
                 migrated_with(&gcc, &tag, standard, options, &source, dependency);
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
@@ -170,10 +181,42 @@ fn wp805_an_owned_definition_keeps_the_directive() {
             assert!(patch.contains("+namespace acme { inline int mover()"), "{tag}: {patch}");
             assert_eq!(values, [vec![7; gcc.len() + 1], vec![7; gcc.len() + 1]], "{tag}");
         }
-        let tag = format!("wp805-twin-{standard}");
+        let tag = format!("wp805-{name}-{standard}");
         let (verdict, findings, values) = hand_image(&gcc, &tag, standard, &source, dependency);
         assert_eq!(values, vec![5; gcc.len() + 1], "{tag}: the edit changes the value");
         assert_eq!(verdict, "not_verified", "{tag}: {findings:?}");
+    }
+}
+
+/// A definition in a namespace nested in the destination, named or not, keeps the
+/// directive as written, although a directive that names the destination cannot reach what
+/// a named one holds. Where the nested class is only declared, the directive is paired.
+#[test]
+fn wp805_a_definition_in_a_nested_namespace_keeps_the_directives() {
+    let gcc = both_gcc();
+    for (name, nested, kept) in [
+        ("nested", "namespace detail { struct Z {}; }", true),
+        ("nested-declared", "namespace detail { struct Z; }", false),
+        ("unnamed", "namespace { struct Z {}; }", true),
+        ("unnamed-declared", "namespace { struct Z; }", false),
+    ] {
+        let source = format!(
+            "{INCLUDE}namespace acme {{ struct S; {nested} }}\n{MOVER}{DIRECTIVE}\
+             int main() {{ return mover() + 7; }}\n"
+        );
+        for standard in STANDARDS {
+            for (mode, options) in MODES {
+                let tag = format!("wp805-{name}-{mode}-{standard}");
+                let (patch, report, summary, values) =
+                    migrated_with(&gcc, &tag, standard, options, &source, STAYS);
+                assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+                wp343_verified(&tag, &report, &patch);
+                assert!(patch.contains("+namespace acme { inline int mover()"), "{tag}: {patch}");
+                assert_eq!(patch.contains(&format!("\n {DIRECTIVE}")), kept, "{tag}: {patch}");
+                assert_eq!(patch.contains(PAIR), !kept, "{tag}: {patch}");
+                assert_eq!(values, [vec![7; gcc.len() + 1], vec![7; gcc.len() + 1]], "{tag}");
+            }
+        }
     }
 }
 

@@ -8898,6 +8898,7 @@ fn wp532_single_file_residents(fx: &Fixture) -> Vec<slip_model::migrate::Existin
 }
 
 // WP-805: an entry says whether its file defines the entity or only declares it.
+// The order does not matter: `both` is declared first, `after` is declared again last.
 #[test]
 fn wp805_an_entry_says_whether_its_file_defines_the_entity() {
     let src = "namespace acme {\n\
@@ -8910,6 +8911,7 @@ fn wp805_an_entry_says_whether_its_file_defines_the_entity() {
         template <class T> extern int tvonly; template <class T> int tvdef = 1;\n\
         using alias = int; typedef int tydef; using ::outside;\n\
         template <class T> using talias = T;\n\
+        int fafter() { return 0; } int fafter(); struct Cafter {}; struct Cafter; int vafter; extern int vafter;\n\
         struct Out;\n}\nstruct acme::Out { int m; };\n\
         namespace legacy { int g(); }\n";
     let src = format!("int outside();\n{src}");
@@ -8928,7 +8930,8 @@ fn wp805_an_entry_says_whether_its_file_defines_the_entity() {
     let defined = names(false);
     for name in [
         "Cdef", "Cboth", "Edef", "Eboth", "fdef", "fdel", "fboth", "vdef", "vboth", "vinit",
-        "TCdef", "tfdef", "tvdef", "::alias", "tydef", "outside", "talias", "Out",
+        "TCdef", "tfdef", "tvdef", "::alias", "tydef", "outside", "talias", "Out", "fafter",
+        "Cafter", "vafter",
     ] {
         assert!(defined.iter().any(|n| n.contains(name)), "{name}: {entries:?}");
     }
