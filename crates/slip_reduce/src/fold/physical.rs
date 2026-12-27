@@ -261,30 +261,41 @@ impl Physical {
         )
     }
 
-    /// WP-819, for the trial `SLIP_TRIAL_REACH_HOLDS` alone. The functions that
-    /// move although every bringer of one of their reach rows stays, each with
-    /// the bringers of all such rows. What is added stays for the rows after
-    /// it, up to a fixed point. A bringer is never added, and a unit that is
-    /// tied to a function is the fold's to add: ask again after it did.
+    /// WP-819 and WP-857, for the trial `SLIP_TRIAL_REACH_HOLDS` alone. The
+    /// functions that move although a row needs them to stay, each with what
+    /// stays and finds them: the bringers, or the holder of an ordinary route.
+    /// A row is a function's potential reach or a use in the run. In one file
+    /// a use replaces the potential reach with the same route
+    /// (`LookupHoldsFact::from_rows`), so both are read. A call by name that
+    /// ordinary lookup finds has no row: the plan respells it. What is added
+    /// stays for the rows after it, up to a fixed point. A bringer or a holder
+    /// is never added, and a unit that is tied to a function is the fold's to
+    /// add: ask again after it did.
     pub fn reach_group(
         &self,
         stays: &dyn Fn(&Digest) -> bool,
     ) -> BTreeMap<Digest, BTreeSet<UnitRef>> {
+        let uses = self.lookups.values().flat_map(BTreeMap::values).flatten();
+        let rows: Vec<_> = self.reaches.iter().map(|(_, row)| row).chain(uses).collect();
         let mut group = BTreeMap::<Digest, BTreeSet<UnitRef>>::new();
         loop {
             let mut next = group.clone();
-            let holds = |unit: &UnitRef| match unit {
-                UnitRef::Keyed(key) => stays(key) || group.contains_key(key),
-                UnitRef::Pinned | UnitRef::Fixed => true,
-            };
-            for route in self.reaches.iter().flat_map(|(_, row)| &row.routes) {
-                if let RouteKind::AdlNs { bringers } = &route.kind
-                    && let UnitRef::Keyed(function) = route.found
-                    && !stays(&function)
-                    && !bringers.is_empty()
-                    && bringers.iter().all(holds)
-                {
-                    next.entry(function).or_default().extend(bringers);
+            let holds = |key: &Digest| stays(key) || group.contains_key(key);
+            for row in rows.iter().filter(|row| !row_is_alive(row, &holds)) {
+                // The first route that lives when its function alone stays too.
+                let cured = row.routes.iter().find_map(|route| match route.found {
+                    UnitRef::Keyed(function) if !holds(&function) => {
+                        let with = |key: &Digest| *key == function || holds(key);
+                        super::route_is_alive(route, row.holder, &with).then_some((function, route))
+                    }
+                    _ => None,
+                });
+                if let Some((function, route)) = cured {
+                    let from = next.entry(function).or_default();
+                    match &route.kind {
+                        RouteKind::AdlNs { bringers } => from.extend(bringers),
+                        RouteKind::OrdNs | RouteKind::OrdUdir { .. } => from.extend(row.holder),
+                    }
                 }
             }
             if next == group {

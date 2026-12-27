@@ -1,5 +1,6 @@
-//! WP-819, a TRIAL behind `SLIP_TRIAL_REACH_HOLDS=1`. When a class stays, the
-//! free functions that are found only through it are proposed to stay with it
+//! WP-819 and WP-857, a TRIAL behind `SLIP_TRIAL_REACH_HOLDS=1`. When a class
+//! stays, the free functions that are found only through it are proposed to
+//! stay with it, and so are those that a use finds only from inside what stays
 //! (`Physical::reach_group`). It is a proposal like any other stay: the judge
 //! decides about the image. The unit that makes the rule permanent removes the
 //! variable.
@@ -27,8 +28,9 @@ pub(super) fn enabled() -> bool {
     std::env::var_os(ENV).is_some_and(|v| v == "1")
 }
 
-/// The report of a group: each function, and the bringers that stay (`from`).
-/// The recorded rows do not name a bringer that is no unit of the namespace.
+/// The report of a group: each function, and what stays and finds it (`from`):
+/// the bringers, or the unit that holds the use for ordinary lookup. The
+/// recorded rows do not name one that is no unit of the namespace.
 pub(super) fn rows(held: &BTreeMap<Digest, BTreeSet<UnitRef>>, table: &Physical) -> Vec<Value> {
     let name = |key: &Digest| table.label(key).map_or(Value::Null, |name| Value::Str(name.into()));
     let bringer = |unit: &UnitRef| match unit {
