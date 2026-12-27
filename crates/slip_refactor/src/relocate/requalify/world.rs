@@ -106,7 +106,8 @@ fn joins_its_target(ast: &Ast, rename: NamespaceRename<'_>, d: DeclId) -> bool {
 
 /// The path of the namespace whose members include `d`, without the inline
 /// namespaces between them. None in an unnamed namespace, and for what is no
-/// namespace member. An enumerator is found where its unscoped enumeration is.
+/// namespace member. An enumerator, also of a scoped enumeration, counts as a
+/// member of the namespace its enumeration is in.
 fn lookup_home(ast: &Ast, d: DeclId) -> Option<Vec<String>> {
     let mut path = Vec::new();
     let mut at = ast.semantic_parent(d)?;
@@ -1034,5 +1035,63 @@ mod tests {
             })
             .unwrap();
         ran.unwrap();
+    }
+
+    /// WP-793, "Which declarations a movement has": a using-declaration is left
+    /// out if everything that it names is a member of the namespace that it moves
+    /// to, and only then.
+    #[test]
+    fn wp793_only_members_of_the_destination_take_a_using_declaration_out() {
+        let third = "namespace third { int f(int); }\n";
+        let programs = [
+            ("member", "", "int f(int);", "using acme::f;", true),
+            ("overloads", "", "int f(int); int f(long);", "using acme::f;", true),
+            ("inline", "", "inline namespace v { int f(int); }", "using acme::f;", true),
+            ("enumerator", "", "enum E { red };", "using acme::red;", true),
+            ("scoped", "", "enum class E { red };", "using acme::E::red;", true),
+            (
+                "nested",
+                "",
+                "namespace d { int f(int); }",
+                "namespace d { using acme::d::f; }",
+                true,
+            ),
+            ("deeper", "", "namespace d { int f(int); }", "using acme::d::f;", false),
+            ("unnamed", "", "namespace { int f(int); }", "using acme::f;", false),
+            ("another", third, "int f(long);", "using third::f;", false),
+            ("directive", third, "using namespace third;", "using third::f;", false),
+            // One of the two that `acme::f` names is no member of `acme`.
+            ("mixed", third, "using third::f; int f(long);", "using acme::f;", false),
+        ];
+        let scratch = Scratch::in_test_root_or_temp("wp793-members").unwrap();
+        let files = programs.map(|(name, before, new, old, _)| {
+            let text =
+                format!("{before}namespace acme {{ {new} }}\nnamespace legacy {{ {old} }}\n");
+            (format!("{name}.cpp"), text)
+        });
+        let files: Vec<_> = files.iter().map(|(name, text)| (&**name, text.as_bytes())).collect();
+        let tree = Tree::new(&scratch, "members", &files).unwrap();
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let mut options = ParseOptions::default();
+        options.written = true;
+        for (&(file, _), (name, .., left_out)) in files.iter().zip(programs) {
+            let observer = tree.observer(file, "c++20", &[]);
+            let (_, ran) = tree
+                .parse(&observer, &options, |unit| {
+                    let ast = unit.ast();
+                    let mut ns = NsCache::new(&rule);
+                    let using = |d: &DeclId| ast.decls.get(*d).kind() == DeclKind::Using;
+                    let mut moved: Vec<_> = identity_declarations(ast)
+                        .filter(using)
+                        .filter(|&d| ns.under_from(ast, d))
+                        .collect();
+                    assert_eq!(moved.len(), 1, "{name}");
+                    let rename = NamespaceRename { from: &["legacy"], to: &["acme"] };
+                    let _ = select(ast, unit.sm(), rename, &mut moved, &[]);
+                    assert_eq!(moved.is_empty(), left_out, "{name}");
+                })
+                .unwrap();
+            ran.unwrap();
+        }
     }
 }
