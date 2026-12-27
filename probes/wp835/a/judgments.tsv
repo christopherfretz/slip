@@ -22,3 +22,6 @@ judgment	plan	accepted (of 104)	refused	not parsed	no answer	passed by the engin
 21	10	69	1	34	0	17	17	0	6049	384	inputs:371 diagnostic:4 lookup_apart:4 binding:2 refused_name:2 file:1	9f3240b823da14af
 22	10	94	2	8	0	19	19	0	6023	384	inputs:371 diagnostic:4 lookup_apart:4 binding:2 refused_name:2 file:1	bfad3e358c74bd75
 23	11	76	1	27	0	17	17	0	6042	385	inputs:371 diagnostic:4 lookup_apart:4 refused_name:3 binding:2 file:1	2cb65fac2362a0b9
+24	11	101	2	1	0	19	19	0	6016	385	inputs:371 diagnostic:4 lookup_apart:4 refused_name:3 binding:2 file:1	a9b5bbd8fccee3c7
+25	12	77	1	26	0	19	19	0	26	398	inputs:384 diagnostic:4 lookup_apart:4 refused_name:3 binding:2 file:1	59e4d5b3beb7d8b9
+26	12	102	2	0	0	103	104	0	0	398	inputs:384 diagnostic:4 lookup_apart:4 refused_name:3 binding:2 file:1	7d6ad1ed43618d60

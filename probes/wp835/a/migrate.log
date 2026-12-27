@@ -73,3 +73,14 @@ round 9223372036854775829: accepted 94 of 104, refused 2, not parsed 8, no answe
 trial: image 2cb65fac2362a0b98565b24e74c9c13f492563e127adfff7eca4d0a97a90969b round 9223372036854775830: 104 readers: 17 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 87 held
 trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
 round 9223372036854775830: accepted 76 of 104, refused 1, not parsed 27, no answer 0; the engine passes 17
+trial: image a9b5bbd8fccee3c7312d08270e2b747412b4c10be639f7f203344fddc14c9d0c round 9223372036854775831: 104 readers: 19 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 85 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775831: accepted 101 of 104, refused 2, not parsed 1, no answer 0; the engine passes 19
+trial: image 59e4d5b3beb7d8b9dd2cfbbb05acaee90b79aa7eabbae7ac1a79f1fde706c169 round 9223372036854775832: 104 readers: 19 decided by the records alone, 0 accepted with equal undecided rows, 0 accepted only by the comparison, 85 held
+trial: the 0 with equal undecided rows: 0 undecided row(s), 0 other row(s) set aside; most at ; their code: 
+round 9223372036854775832: accepted 77 of 104, refused 1, not parsed 26, no answer 0; the engine passes 19
+trial: image 7d6ad1ed43618d60761f9e77dd7e3b1629a35cf892976ab0b825ca8dff8bd65b round 9223372036854775833: 104 readers: 21 decided by the records alone, 80 accepted with equal undecided rows, 2 accepted only by the comparison, 1 held
+trial: the 80 with equal undecided rows: 45080 undecided row(s), 134 other row(s) set aside; most at /usr/include/c++/14/type_traits:198 x4092, /usr/include/c++/14/tuple:2032 x2454, /usr/include/c++/14/bits/stl_pair.h:891 x2354; their code: 75 compared, the same, 5 compared, the same, no moved name in it
+round 9223372036854775833: accepted 102 of 104, refused 2, not parsed 0, no answer 0; the engine passes 103
+released by the comparison, round 9223372036854775833: src/clang/lib/Basic/Targets/RISCV.cpp: released (rows) x448
+released by the comparison, round 9223372036854775833: src/clang/unittests/Basic/DiagnosticTest.cpp: released (rows) x693
