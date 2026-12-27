@@ -294,7 +294,9 @@ int main() { return legacy::f(); }
 
 /// 7 before and 50 after, in every mode without the comparison and in none with
 /// it. `compilers` are those with which the image has the other value. `other`
-/// has the first difference of each level, if it is not the text.
+/// has the first difference of each level, if it is not the text. Each object has a
+/// section of its own then: on ARM g++ reaches all objects of a section from the
+/// first one, and so `any` would differ too.
 fn wrong_text(
     tag: &str,
     compilers: &[Compiler],
@@ -308,8 +310,10 @@ fn wrong_text(
             ran.published(compiler, standard, [7, 50]);
             for (n, level) in LEVELS.into_iter().enumerate() {
                 let part = other.map_or(CHANGED, |other| other[n]);
+                let own = other.map(|_| "-fdata-sections");
+                let flags: Vec<_> = [level].into_iter().chain(own).collect();
                 for mode in LADDERS {
-                    refused(&program.run_with(compiler, standard, mode, &[level]), &[part]);
+                    refused(&program.run_with(compiler, standard, mode, &flags), &[part]);
                 }
             }
         }
