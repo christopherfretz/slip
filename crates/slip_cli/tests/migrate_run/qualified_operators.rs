@@ -5,8 +5,11 @@
 //! `new[]`/`delete[]`, qualified conversion target), inline namespaces,
 //! staying read-only operators, trivia preservation, and wrong twins with
 //! competing overloads (destination, inline namespace, using-declaration).
-//! WP-814: names whose `operator` keyword a macro writes, which are refused, and
-//! the plain using-declarator of an operator, which is respelled.
+//! WP-814: four forms of the name of `operator+` written with macros
+//! (`using legacy::OPER +;`, `using legacy::ID(operator) +;`,
+//! `I(legacy::ID(operator+)(a, b))`, `legacy::OPER +(a, b)`), which are
+//! refused, and the plain using-declarator of an operator and of a literal
+//! operator, which is respelled.
 
 use std::fs;
 use std::path::Path;
