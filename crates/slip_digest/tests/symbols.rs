@@ -357,7 +357,7 @@ fn the_rows_change_nothing_else() {
         assert_eq!(counter(&without, "rows"), 0);
         let mut with = walk_in(&dir, CLASSES, &argv, rule, true);
         with.symbols.clear();
-        with.owners = Default::default();
+        with.owners = slip_model::migrate::symbols::Owners::default();
         with.counters.retain(|c| !c.name.starts_with("digest.symbols."));
         assert_eq!(with, without);
     }
@@ -891,33 +891,33 @@ int use() {{
         let member = |out: &Output, name: &str| -> Vec<Digest> {
             out.owners.of_member(key(out, name)).collect()
         };
-        let k = key(&source, "_ZTIN6legacy1KE");
-        assert_eq!(member(&source, "_ZN6legacy1K1aEv"), [k]);
-        assert_eq!(member(&source, "_ZN6legacy1K2In1bEv"), [k]);
-        assert_eq!(member(&source, "_ZTIN6legacy1K2InE"), [k]);
+        let class = key(&source, "_ZTIN6legacy1KE");
+        assert_eq!(member(&source, "_ZN6legacy1K1aEv"), [class]);
+        assert_eq!(member(&source, "_ZN6legacy1K2In1bEv"), [class]);
+        assert_eq!(member(&source, "_ZTIN6legacy1K2InE"), [class]);
         assert_eq!(member(&source, "_ZTIN6legacy1KE"), []);
         assert_eq!(member(&source, "_ZN6legacy1fEv"), []);
         // The unit of an unnamed namespace is of its file.
-        let u = key(&source, "_ZTIN6legacy12_GLOBAL__N_11UE");
+        let unnamed = key(&source, "_ZTIN6legacy12_GLOBAL__N_11UE");
         let [of_c] = member(&source, "_ZN6legacy12_GLOBAL__N_11U1cEv")[..] else { panic!() };
-        assert_ne!(of_c, u);
+        assert_ne!(of_c, unnamed);
         // The template, not its specialisation.
-        let p = key(&source, "_ZTIN6legacy1PIiEE");
+        let special = key(&source, "_ZTIN6legacy1PIiEE");
         let [of_d] = member(&source, "_ZN6legacy1PIiE1dEv")[..] else { panic!() };
-        assert_ne!(of_d, p);
+        assert_ne!(of_d, special);
         assert_eq!(member(&source, "_ZTIN6legacy1PIiEE"), [of_d]);
 
         let symbol =
             |out: &Output, name: &str| -> Vec<Digest> { out.owners.of_symbol(name).collect() };
-        let f = key(&source, "_ZN6legacy1fEv");
-        assert_eq!(symbol(&source, "_ZZN6legacy1fEvE1n"), [f]);
+        let function = key(&source, "_ZN6legacy1fEv");
+        assert_eq!(symbol(&source, "_ZZN6legacy1fEvE1n"), [function]);
         // STATED LIMIT: the list gives these a name only in a parse that records how
         // variables start, and the digest of such a parse is not to be compared.
         assert_eq!(symbol(&source, "_ZGVZN6legacy1fEvE1n"), []);
         assert_eq!(symbol(&source, "_ZTWN6legacy1tE"), []);
         // What an initialiser holds is of the variable.
-        let h = key(&source, "_ZN6legacy1hE");
-        assert_eq!(symbol(&source, "_ZZNK6legacy1hMUlvE_clEvE1m"), [h]);
+        let variable = key(&source, "_ZN6legacy1hE");
+        assert_eq!(symbol(&source, "_ZZNK6legacy1hMUlvE_clEvE1m"), [variable]);
         // It has a row.
         assert_eq!(symbol(&source, "_ZN6legacy1fEv"), []);
         // No rule moves what holds it.
@@ -931,6 +931,6 @@ int use() {{
         };
         assert_eq!(units(&source), units(&image), "{standard}");
         let none = walk(&text("legacy"), &argv, None, false);
-        assert_eq!(none.owners, Default::default());
+        assert_eq!(none.owners, slip_model::migrate::symbols::Owners::default());
     }
 }

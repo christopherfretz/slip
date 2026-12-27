@@ -2,6 +2,7 @@
 //! §3). `g++` and `clang++-19` have to be there: a machine without them has
 //! not run these tests.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use slip_exec::process::Limits;

@@ -289,8 +289,8 @@ pub(super) fn compare_symbols(
 fn of_entity(names: &Identity, sides: [&Emitted; 2], entity: &str) -> BTreeSet<Digest> {
     let parts = sides.into_iter().filter_map(|side| side.entities.get(entity)).flatten();
     let locals = parts.flat_map(|part| &part.locals).map(String::as_str);
-    let named = locals.chain([entity]).filter_map(|name| names.keys.get(name));
-    named.flatten().copied().collect()
+    let keys = locals.chain([entity]).filter_map(|name| names.keys.get(name));
+    keys.flatten().copied().collect()
 }
 
 /// No answer, for a reason that names no entity.
