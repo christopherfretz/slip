@@ -399,7 +399,8 @@ int main() {{
 "
     );
     let gccs = gccs("a text with a name like that of the compiler");
-    let call = "`call _Z5whichPN6legacy2v11SE` became `call _Z5whichPv`";
+    // `call` on x86-64, `bl` on ARM.
+    let call = " _Z5whichPN6legacy2v11SE` became `";
     let object = "_ZL20b__PRETTY_FUNCTION__";
     wrong_text("object-name", &gccs, ("", &main), Some([call, object]));
 }

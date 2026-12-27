@@ -1471,7 +1471,16 @@ int main() {
 }
 "#
     );
-    for compiler in gccs("a label that looks like a string constant") {
+    for Compiler { name, path, build } in gccs("a label that looks like a string constant") {
+        // The second value stands 4 bytes behind its label. On ARM a program
+        // that can be loaded anywhere reaches it through a table of addresses,
+        // for which the linker drops the 4.
+        let fixed = move || {
+            let mut build = build();
+            build.args(["-fno-pie", "-no-pie"]);
+            build
+        };
+        let compiler = Compiler { name, path, build: Box::new(fixed) };
         for standard in STANDARDS {
             for (tag, mark, end, named) in [
                 ("one", "\\1", "\\2", Some("U+0001")),
