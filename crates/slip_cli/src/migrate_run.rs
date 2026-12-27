@@ -807,19 +807,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 }
                 folds += 1;
             };
-            if !reached.is_empty() {
-                let rows = reach::rows(&reached, fold_out.physical.as_ref().expect("ladder fold"));
-                if refused.is_none()
-                    && let Some(next) = next
-                {
-                    (fold_opts, fold_out) = next;
-                    for &key in reached.keys() {
-                        pinned_by.entry(key).or_default().insert(reach::REASON.into());
-                    }
-                    pins.adopted.extend(reached.into_keys());
+            let rows = reach::rows(&reached, fold_out.physical.as_ref().expect("ladder fold"));
+            if refused.is_none()
+                && let Some(next) = next
+            {
+                (fold_opts, fold_out) = next;
+                for &key in reached.keys() {
+                    pinned_by.entry(key).or_default().insert(reach::REASON.into());
                 }
-                sweep_trace.stay_at_plan(rows, folds, refused);
+                pins.adopted.extend(reached.into_keys());
             }
+            // Also if nothing is held: the report then says that the trial ran.
+            sweep_trace.stay_at_plan(rows, folds, refused);
         }
 
         // Publish basis parts and basis root.

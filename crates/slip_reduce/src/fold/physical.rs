@@ -584,6 +584,8 @@ fn wp819_a_function_joins_the_group_when_every_bringer_of_a_row_stays() {
         (b"b.h".to_vec(), reach(two.1, &[class.1])),
         (b"b.h".to_vec(), reach(two.1, &[other.1])),
         (b"b.h".to_vec(), reach(both.1, &[class.1, other.1])),
+        // A row that names no bringer holds nothing.
+        (b"b.h".to_vec(), reach(both.1, &[])),
         (b"b.h".to_vec(), reach(dependency.1, &[UnitRef::Fixed])),
         (b"b.h".to_vec(), reach(kept.1, &[other.1])),
     ];
@@ -607,7 +609,7 @@ fn wp819_a_function_joins_the_group_when_every_bringer_of_a_row_stays() {
     assert_eq!(group(&rows, &[class.0, other.0, kept.0]), of_both);
     // The first file by name is another one now.
     rows.reverse();
-    rows.iter_mut().take(3).for_each(|(file, _)| *file = b"0.h".to_vec());
+    rows.iter_mut().take(4).for_each(|(file, _)| *file = b"0.h".to_vec());
     assert_eq!(group(&rows, &[class.0, other.0, kept.0]), of_both);
     // A row whose bringer joins only in the first pass over the rows.
     let chain =
