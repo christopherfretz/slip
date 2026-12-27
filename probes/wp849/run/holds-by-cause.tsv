@@ -1,0 +1,34 @@
+# holds by cause text; a hold line is one `stays` line of the log
+# a stay with files of several causes gives the entities of the whole stay to each of them (last column: how many such stays)
+hold_lines	distinct_entities	reason	cause	first_example	stays_with_several_causes
+1	411	inputs	finding: DerivedIndeterminate	plan 8: src/clang/unittests/Basic/DiagnosticTest.cpp	1
+1	411	inputs	finding: Removed	plan 8: src/clang/unittests/Basic/SourceManagerTest.cpp	1
+1	68	inputs	diagnostic: no member named 'NUM_BUILTIN_DRIVER_DIAGNOSTICS' in namespace 'clang::diag'	plan 11: src/clang/lib/Basic/DiagnosticIDs.cpp	1
+1	68	inputs	diagnostic: use of undeclared identifier 'OMPC_SCHEDULE_static'	plan 11: src/clang/lib/Basic/OpenMPKinds.cpp	1
+5	5	reach	found only through clang::SourceLocation	plan 4: clang::operator<(const clang::SourceLocation &, const clang::SourceLocation &)	0
+4	4	diagnostic	named by the rejection (diagnostic), no cause text	plan 2: clang::TargetOptions	0
+2	2	binding	named by the rejection (binding), no cause text	plan 3: clang::isDigit(unsigned char)	0
+2	2	lookup_apart	named by the rejection (lookup_apart), no cause text	plan 5: clang::operator==(const clang::SourceLocation &, const clang::SourceLocation &)	0
+2	2	reach	found only through clang::LangOptions, clang::LangOptionsBase	plan 8: clang::isFunctionLocalStringLiteralMacro(clang::tok::TokenKind, const clang::LangOptions &)	0
+2	2	refused_name	named by the rejection (refused_name), no cause text	plan 6: clang::(anonymous namespace)::OpenCLVersionID	0
+1	1	file	finding: Removed	plan 4: src/clang/unittests/Basic/SourceManagerTest.cpp	1
+1	1	reach	found only through clang::DiagnosticsEngine	plan 4: clang::scanSourceForDependencyDirectives(llvm::StringRef, llvm::SmallVectorImpl<clang::dependency_directives_scan::Token> &, llvm::SmallVectorImpl<clang::dependency_directives_scan::Directive> &, clang::DiagnosticsEngine *, clang::SourceLocation)	0
+1	1	reach	found only through clang::LangOptions, clang::LangOptionsBase, clang::Token	plan 8: clang::tokenIsLikeStringLiteral(const clang::Token &, const clang::LangOptions &)	0
+
+# holds by reason
+hold_lines	distinct_entities	reason
+4	479	inputs
+9	9	reach
+4	4	diagnostic
+2	2	binding
+2	2	lookup_apart
+2	2	refused_name
+1	1	file
+
+# final stayers by rule (S6:pin are the holds above, S7 are ties)
+stayers	rule
+499	S6:pin
+16	S7:primary_to_dependent
+13	S7:dependent_to_primary
+
+# movers 333, stayers 528, moved 38.7 %, pins_added 499

@@ -3,8 +3,9 @@
 # 104 units again and link, without the generator tools; run BasicTests
 set -uo pipefail
 source "$RECIPE_DIR/env.sh" >/dev/null; S=$RECIPE_WORK/standin; TREE=root; P=$S/proof; L=$S/logs/proof; mkdir -p "$L"; PATCH=$(realpath "$1")
+[ -s "$PATCH" ] || { echo "NO PATCH: $1"; exit 1; }
 B=$P/build/tools/clang/unittests/Basic/BasicTests
-( cd "$P" && patch -s -N -f -p0 < "$PATCH" > "$L/apply.txt" 2>&1 ); echo "patch rc $? files $(grep -c '^+++ ' "$PATCH")"
+( cd "$P" && patch -s -N -f -p0 < "$PATCH" > "$L/apply.txt" 2>&1 ); RC=$?; echo "patch rc $RC files $(grep -c '^+++ ' "$PATCH")"; [ $RC = 0 ] || { cat "$L/apply.txt"; exit 1; }
 rm -f "$B"; touch "$L/stamp"; cd "$P/build"
 python3 -I - "$P" "$S/$TREE" "$S/work/compile_commands.json" <<'R'
 import json, os, sys

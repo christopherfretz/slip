@@ -1,0 +1,14 @@
+# judgment 24, plan 11, src/clang/lib/Basic/Targets/RISCV.cpp
+# verify: rejected, 0 error(s)
+# second judge: released: 450 rows
+# 0 row(s) of the engine's own list
+reason	kind or message	key	before: place	before: field and line	after: place	after: field and line	other places
+
+# verify's findings: 450 in all, 2 not waived by the tool's own count, 6 listed below (a row in one image only can be a failed attempt that the tool waives); the tool's count by (rule, cause, kind): r4 unaccounted substitution/unaccounted base_clause x2
+cause	kind	key	entity	before: place	before: field and line	after: place	after: field and line
+removed [in one image only]	removed	10eb607288490b35	<using_directive clang>	src/clang/lib/Basic/Targets/RISCV.cpp:22:1 using_directive	 | using namespace clang;	-	
+added [in one image only]	added	c869ae37aaa8f849	<using_directive clang (the part the rule moves)>	-		src/clang/lib/Basic/Targets/RISCV.cpp:22:1 using_directive	does not name `llvm` (opened in src/llvm/include/llvm/TargetParser/RISCVTargetParser.h) | using namespace clang;
+unaccounted substitution/unaccounted [in one image only]	derived_indeterminate	562a93017b4bf347	bindings in the base-clause of llvm::ErrorHandlerTraits<(lambda)>	src/llvm/include/llvm/Support/Error.h:835:7 substitution	unaccounted substitution/unaccounted | class ErrorHandlerTraits	-	
+unaccounted substitution/unaccounted [in one image only]	derived_indeterminate	6dee0658fef88d9d	bindings in the base-clause of llvm::ErrorHandlerTraits<(lambda)>	src/llvm/include/llvm/Support/Error.h:835:7 substitution	unaccounted substitution/unaccounted | class ErrorHandlerTraits	-	
+unaccounted substitution/unaccounted [in one image only]	derived_indeterminate	45a3134c7a1cbfb5	bindings in deduction of template <class, class> typename enable_if<!std::is_reference_v<OStream> && std::is_base_of_v<raw_ostream, OStream>, type-parameter-0-0 &&>::type llvm::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<clang::DiagnosticBuilder, std::__cxx11::basic_string<char>>	-		src/llvm/include/llvm/Support/raw_ostream.h:426:1 substitution	unaccounted substitution/unaccounted | operator<<(OStream &&OS, const T &Value) {
+unaccounted substitution/unaccounted [in one image only]	derived_indeterminate	bbd840452108f9ea	bindings in deduction of template <class, class> typename enable_if<!std::is_reference_v<OStream> && std::is_base_of_v<raw_ostream, OStream>, type-parameter-0-0 &&>::type llvm::operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &)<clang::DiagnosticBuilder, char[47]>	-		src/llvm/include/llvm/Support/raw_ostream.h:426:1 substitution	unaccounted substitution/unaccounted | operator<<(OStream &&OS, const T &Value) {

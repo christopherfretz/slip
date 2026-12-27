@@ -1,0 +1,2689 @@
+{
+ "carried_pending_count": 0,
+ "carried_pending_by_cause": {},
+ "carried_pending": [],
+ "skipped_includes": {
+  "named": [],
+  "refused_observers": 0,
+  "unread_files": [
+   "/usr/include/c++/14/random",
+   "/usr/include/x86_64-linux-gnu/bits/pthread_stack_min.h",
+   "/usr/include/x86_64-linux-gnu/bits/select2.h",
+   "/usr/include/x86_64-linux-gnu/bits/stdio-ldbl.h",
+   "/usr/include/x86_64-linux-gnu/bits/stdio2-decl.h",
+   "/usr/include/x86_64-linux-gnu/bits/stdio2.h",
+   "/usr/include/x86_64-linux-gnu/bits/stdlib-ldbl.h",
+   "/usr/include/x86_64-linux-gnu/bits/stdlib.h",
+   "... [cut, 19 entries in all]"
+  ]
+ },
+ "plan": "bd36f24e8f42683384bc84819fd3da634980f6176206531cce3611c7ff19d076",
+ "closed_world": true,
+ "assumptions": {
+  "requested": true,
+  "enabled": true,
+  "disabled_by": [],
+  "excluded": [],
+  "a5": {
+   "requested": true,
+   "enabled": true,
+   "allowed": [
+    "LLVM_BUILTIN_UNREACHABLE",
+    "UINT64_MAX",
+    "format",
+    "noinline",
+    "visibility"
+   ],
+   "refused": [],
+   "unknown_dependencies": 40
+  },
+  "a6": {
+   "requested": true,
+   "enabled": true,
+   "macro_neutrality": [
+    {
+     "name": "LLVM_BUILTIN_UNREACHABLE",
+     "waived_sites": [
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 0,
+       "arm": 0,
+       "lo": 1686,
+       "hi": 1708,
+       "kind": "skipped_include",
+       "condition_text": "#include <nmmintrin.h>",
+       "observer": "801d9619328b82a67130aa94ed1409d42cc5c866ec22b34dd8b75b5fe62f4364"
+      },
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 2,
+       "arm": 1,
+       "lo": 104856,
+       "hi": 104876,
+       "kind": "skipped_include",
+       "condition_text": "#include <altivec.h>",
+       "observer": "801d9619328b82a67130aa94ed1409d42cc5c866ec22b34dd8b75b5fe62f4364"
+      },
+      {
+       "file": "src/llvm/include/llvm-c/DataTypes.h",
+       "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+       "chain": 1,
+       "arm": 1,
+       "lo": 2474,
+       "hi": 2493,
+       "kind": "skipped_include",
+       "condition_text": "#include <stdlib.h>",
+       "observer": "05c9e9785c6ac9eaa7288b00b24d95826d1bf9c4ebc2c66fb8934f7dadadb210"
+      },
+      "... [cut, 3248 entries in all]"
+     ]
+    },
+    {
+     "name": "UINT64_MAX",
+     "waived_sites": [
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 2,
+       "arm": 1,
+       "lo": 104856,
+       "hi": 104876,
+       "kind": "skipped_include",
+       "condition_text": "#include <altivec.h>",
+       "observer": "801d9619328b82a67130aa94ed1409d42cc5c866ec22b34dd8b75b5fe62f4364"
+      },
+      {
+       "file": "src/llvm/include/llvm-c/DataTypes.h",
+       "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+       "chain": 9,
+       "arm": 0,
+       "lo": 2849,
+       "hi": 2873,
+       "kind": "conditional_arm",
+       "condition_text": "#if !defined(UINT64_MAX)",
+       "observer": "02ece0fd6a702cf73a32c39b7e7ea651d6e87e25dcf0524080d6581bfd76df30"
+      },
+      {
+       "file": "src/llvm/include/llvm-c/DataTypes.h",
+       "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+       "chain": 9,
+       "arm": 0,
+       "lo": 2849,
+       "hi": 2873,
+       "kind": "conditional_arm",
+       "condition_text": "#if !defined(UINT64_MAX)",
+       "observer": "05c9e9785c6ac9eaa7288b00b24d95826d1bf9c4ebc2c66fb8934f7dadadb210"
+      },
+      "... [cut, 2011 entries in all]"
+     ]
+    },
+    {
+     "name": "format",
+     "waived_sites": [
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 0,
+       "arm": 0,
+       "lo": 1686,
+       "hi": 1708,
+       "kind": "skipped_include",
+       "condition_text": "#include <nmmintrin.h>",
+       "observer": "801d9619328b82a67130aa94ed1409d42cc5c866ec22b34dd8b75b5fe62f4364"
+      },
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 2,
+       "arm": 1,
+       "lo": 104856,
+       "hi": 104876,
+       "kind": "skipped_include",
+       "condition_text": "#include <altivec.h>",
+       "observer": "801d9619328b82a67130aa94ed1409d42cc5c866ec22b34dd8b75b5fe62f4364"
+      },
+      {
+       "file": "src/llvm/include/llvm-c/DataTypes.h",
+       "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+       "chain": 1,
+       "arm": 1,
+       "lo": 2474,
+       "hi": 2493,
+       "kind": "skipped_include",
+       "condition_text": "#include <stdlib.h>",
+       "observer": "05c9e9785c6ac9eaa7288b00b24d95826d1bf9c4ebc2c66fb8934f7dadadb210"
+      },
+      "... [cut, 3781 entries in all]"
+     ]
+    },
+    {
+     "name": "noinline",
+     "waived_sites": [
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 0,
+       "arm": 0,
+       "lo": 1686,
+       "hi": 1708,
+       "kind": "skipped_include",
+       "condition_text": "#include <nmmintrin.h>",
+       "observer": "801d9619328b82a67130aa94ed1409d42cc5c866ec22b34dd8b75b5fe62f4364"
+      },
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 2,
+       "arm": 1,
+       "lo": 104856,
+       "hi": 104876,
+       "kind": "skipped_include",
+       "condition_text": "#include <altivec.h>",
+       "observer": "801d9619328b82a67130aa94ed1409d42cc5c866ec22b34dd8b75b5fe62f4364"
+      },
+      {
+       "file": "src/llvm/include/llvm-c/DataTypes.h",
+       "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+       "chain": 1,
+       "arm": 1,
+       "lo": 2474,
+       "hi": 2493,
+       "kind": "skipped_include",
+       "condition_text": "#include <stdlib.h>",
+       "observer": "05c9e9785c6ac9eaa7288b00b24d95826d1bf9c4ebc2c66fb8934f7dadadb210"
+      },
+      "... [cut, 3781 entries in all]"
+     ]
+    },
+    {
+     "name": "visibility",
+     "waived_sites": [
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 0,
+       "arm": 0,
+       "lo": 1686,
+       "hi": 1708,
+       "kind": "skipped_include",
+       "condition_text": "#include <nmmintrin.h>",
+       "observer": "801d9619328b82a67130aa94ed1409d42cc5c866ec22b34dd8b75b5fe62f4364"
+      },
+      {
+       "file": "src/clang/lib/Lex/Lexer.cpp",
+       "content": "22703acf28fa532f0254e83910523c42439295f7c049ce6e61078a12a13dfe0f",
+       "chain": 2,
+       "arm": 1,
+       "lo": 104856,
+       "hi": 104876,
+       "kind": "skipped_include",
+       "condition_text": "#include <altivec.h>",
+       "observer": "801d9619328b82a67130aa94ed1409d42cc5c866ec22b34dd8b75b5fe62f4364"
+      },
+      {
+       "file": "src/llvm/include/llvm-c/DataTypes.h",
+       "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+       "chain": 1,
+       "arm": 1,
+       "lo": 2474,
+       "hi": 2493,
+       "kind": "skipped_include",
+       "condition_text": "#include <stdlib.h>",
+       "observer": "05c9e9785c6ac9eaa7288b00b24d95826d1bf9c4ebc2c66fb8934f7dadadb210"
+      },
+      "... [cut, 3858 entries in all]"
+     ]
+    }
+   ],
+   "closed": [
+    {
+     "file": "src/clang/include/clang/Basic/CustomizableOptional.h",
+     "content": "ad65f470edf16d34cbdc632158b5e1c3eee4838ae0797d3b2f1da80b58d34851",
+     "chain": 0,
+     "arm": 1,
+     "lo": 8158,
+     "hi": 8202,
+     "kind": "implicit_else",
+     "condition_text": "implicit #else",
+     "observer": null
+    },
+    {
+     "file": "src/clang/include/clang/Basic/DirectoryEntry.h",
+     "content": "b9130f6b1e081df474094bc9bfd090715d5a3b1f3e0425372805ddb4b38e93d2",
+     "chain": 0,
+     "arm": 1,
+     "lo": 7619,
+     "hi": 7662,
+     "kind": "implicit_else",
+     "condition_text": "implicit #else",
+     "observer": null
+    },
+    {
+     "file": "src/clang/include/clang/Basic/FileManager.h",
+     "content": "53877307752653da5a61f298c64d456abdbb20e6cc494e4db7e0064f4aa80722",
+     "chain": 0,
+     "arm": 1,
+     "lo": 14383,
+     "hi": 14423,
+     "kind": "implicit_else",
+     "condition_text": "implicit #else",
+     "observer": null
+    },
+    {
+     "file": "src/llvm/include/llvm-c/DataTypes.h",
+     "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+     "chain": 0,
+     "arm": 1,
+     "lo": 2924,
+     "hi": 2955,
+     "kind": "implicit_else",
+     "condition_text": "implicit #else",
+     "observer": null
+    },
+    {
+     "file": "src/llvm/include/llvm-c/DataTypes.h",
+     "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+     "chain": 1,
+     "arm": 1,
+     "lo": 2410,
+     "hi": 2428,
+     "kind": "skipped_include",
+     "condition_text": "#include <cstddef>",
+     "observer": null
+    },
+    {
+     "file": "src/llvm/include/llvm-c/DataTypes.h",
+     "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+     "chain": 1,
+     "arm": 1,
+     "lo": 2429,
+     "hi": 2447,
+     "kind": "skipped_include",
+     "condition_text": "#include <cstdlib>",
+     "observer": null
+    },
+    {
+     "file": "src/llvm/include/llvm-c/DataTypes.h",
+     "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+     "chain": 1,
+     "arm": 1,
+     "lo": 2454,
+     "hi": 2473,
+     "kind": "skipped_include",
+     "condition_text": "#include <stddef.h>",
+     "observer": null
+    },
+    {
+     "file": "src/llvm/include/llvm-c/DataTypes.h",
+     "content": "b73b75be82d60b87bbb28eff568e8c4ac935526313685252a02db0345e750629",
+     "chain": 1,
+     "arm": 1,
+     "lo": 2474,
+     "hi": 2493,
+     "kind": "skipped_include",
+     "condition_text": "#include <stdlib.h>",
+     "observer": null
+    },
+    "... [cut, 222 entries in all]"
+   ],
+   "refused": [],
+   "waived_arms": 222,
+   "closed_cuts": 101,
+   "refused_cuts": 0,
+   "incomplete_cuts": 40
+  },
+  "a8": {
+   "requested": true,
+   "enabled": true,
+   "closed_cuts": 222,
+   "refused": [],
+   "closed_groups": 58,
+   "refused_groups": [
+    "half_live",
+    "half_live",
+    "half_live",
+    "half_live",
+    "half_live",
+    "half_live",
+    "half_live",
+    "half_live",
+    "... [cut, 88 entries in all]"
+   ],
+   "records": 3714,
+   "record_bytes": 2427214,
+   "records_omitted": 3650,
+   "hazards": [
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:13@508-532 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:13@508-532 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 116,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:14@575-599 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:14@575-599 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 116,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:15@625-649 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:15@625-649 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 116,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:16@692-716 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:16@692-716 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 116,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:17@731-755 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:17@731-755 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 116,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:18@781-805 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:18@781-805 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 116,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:19@835-859 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:19@835-859 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 116,
+     "commands": 47,
+     "instances": 47
+    },
+    {
+     "record": "R2UnstableMacro UnknownText waived=A8-observed-unit at=src/clang/include/clang/Basic/TransformTypeTraits.def:20@898-922 opener=src/clang/include/clang/Basic/TransformTypeTraits.def:20@898-922 arms=[] observed={order=Before obligation=agreement demoted=true}",
+     "cuts": 116,
+     "commands": 47,
+     "instances": 47
+    },
+    "... [cut, 64 entries in all]"
+   ]
+  },
+  "skipped_groups": "A declaration in an arm no selected command enters is not seen. The carried pending rows name every such place."
+ },
+ "tool_slip": "0.0.0",
+ "tool_kiln": "1.4.0+98e0a8b98",
+ "from": "clang",
+ "to": "llvm",
+ "max_rounds": 12,
+ "rounds_run": 1,
+ "refutations": [],
+ "stop_reason": "refusal_free",
+ "plan_state": "complete",
+ "frozen_observers": [],
+ "pins_added": 499,
+ "pin_budget": 7,
+ "pins_over_budget": true,
+ "macro_held": 0,
+ "macro_pin_none": 0,
+ "macro_pin_none_by_reason": {},
+ "macro_edited_t1": 0,
+ "macro_edited_t2": 0,
+ "policy": [
+  {
+   "entry": "moves clang::PreprocessedEntity",
+   "form": "name",
+   "asked": "move",
+   "units": 1,
+   "bound": [
+    "d491b9fbd9ede4794b2ad0d70ede549823339d95fc17d6d015d965a149b93888"
+   ],
+   "achieved": 0,
+   "held": [
+    {
+     "unit": "d491b9fbd9ede4794b2ad0d70ede549823339d95fc17d6d015d965a149b93888",
+     "name": "clang::PreprocessedEntity",
+     "rule": "S7",
+     "arm": "dependent_to_primary"
+    }
+   ]
+  }
+ ],
+ "sides": {
+  "movers": [
+   "003d9f35476b10b98a4d152560af869f6acb0da2a9247c5e228ba40ec62d5991",
+   "00b50575db9218cc421d5d4e8e40c7e6c96766d4178007a004c38245d222d2e9",
+   "018b5fe74c997c022fb7d965b28c3ef7ee5a0ec002459b70145b05a8c6bbd4fd",
+   "022e8573d51daa0fe878320805d961dd19a9349fbdf3472ff717c58eb9b8077b",
+   "025625371f3c2532aa29c3e599b0fd546235f5be364424c0c6ec5e55bc840d88",
+   "0388d9f5d7ffd2dddac819316bbe32c48ef21a5c89db1b6a34450e0b427fd97b",
+   "047bef0594433a6d3f34e7e2a1ca4835b7e366fd2f33a8422804f6b69f52e65c",
+   "04924d4ae57341b206313973c6527bab531e5915bbc3cef94ea9b3f0dd3b04fa",
+   "... [cut, 333 entries in all]"
+  ],
+  "stayers": [
+   "00cb9282c9b26918562cba39bbd3d42e2d688b17cb6f00aa23a36213e5a9fd5f",
+   "01b0f2f124c41932f5ec6b6a585c7b9fb0fab880b07774d12a80b387a93ab4f8",
+   "0269a7842a196d63348ad5b88e266237d0a389c28612b844910bf28a4e79fa70",
+   "026bbcdf80921cb382c9baaee875496d16e68dcc46b8fcac0b55da0e6d6f30e4",
+   "0296f5968a9122006dc8099f042144e6f2aace85ba801c90297397313670c947",
+   "0345da65bad51f51a9414a8acf11a606d9e03dcd48bc6117e8c3fad22ea35f16",
+   "036e6b8b6d624175f1f61744456be60511796f3444085d81d0a524f2b145b384",
+   "0384d76271b5975dcdb49999a72e5c6603782fc7e1b98d357a3b7bb540b1bb3c",
+   "... [cut, 586 entries in all]"
+  ]
+ },
+ "stayer_census": {
+  "movers": 333,
+  "stayers": 528,
+  "moved_pct": 38.7,
+  "by_rule": {
+   "S6:pin": 499,
+   "S7:dependent_to_primary": 13,
+   "S7:primary_to_dependent": 16
+  },
+  "pinned_by_class": {
+   "judge": 490,
+   "reach": 9
+  },
+  "written_declarations": {
+   "movers": 386,
+   "stayers": 749,
+   "moved_pct": 34.0
+  },
+  "rows": [
+   {
+    "name": "clang::targets::DarwinTargetInfo",
+    "key": "00cb9282c9b26918562cba39bbd3d42e2d688b17cb6f00aa23a36213e5a9fd5f",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   {
+    "name": "clang::IfStatementKind",
+    "key": "01b0f2f124c41932f5ec6b6a585c7b9fb0fab880b07774d12a80b387a93ab4f8",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   {
+    "name": "clang::FPOptionsOverride",
+    "key": "0269a7842a196d63348ad5b88e266237d0a389c28612b844910bf28a4e79fa70",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   {
+    "name": "clang::DeclarationNameTable",
+    "key": "026bbcdf80921cb382c9baaee875496d16e68dcc46b8fcac0b55da0e6d6f30e4",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   {
+    "name": "clang::toTargetAddressSpace(clang::LangAS)",
+    "key": "0296f5968a9122006dc8099f042144e6f2aace85ba801c90297397313670c947",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   {
+    "name": "clang::operator<<(const clang::StreamingDiagnostic &, llvm::StringRef)",
+    "key": "0345da65bad51f51a9414a8acf11a606d9e03dcd48bc6117e8c3fad22ea35f16",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   {
+    "name": "clang::LangOptionsBase",
+    "key": "036e6b8b6d624175f1f61744456be60511796f3444085d81d0a524f2b145b384",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   {
+    "name": "clang::LangOptions",
+    "key": "0384d76271b5975dcdb49999a72e5c6603782fc7e1b98d357a3b7bb540b1bb3c",
+    "rule": "S6:pin",
+    "finding_id": null,
+    "cause": "judge"
+   },
+   "... [cut, 528 entries in all]"
+  ],
+  "followers": 0,
+  "unexplained": 0
+ },
+ "adl_reach_lost": 0,
+ "overlay": "553a0d2551684e4045944d23c046cc4a24b48464d5c646ffc476bf2c1d831474",
+ "changed_files": [
+  "build/tools/clang/include/clang/Basic/AttrHasAttributeImpl.inc",
+  "build/tools/clang/include/clang/Sema/AttrParsedAttrKinds.inc",
+  "src/clang/include/clang/Basic/ASTSourceDescriptor.h",
+  "src/clang/include/clang/Basic/AttrSubjectMatchRules.h",
+  "src/clang/include/clang/Basic/AttributeCommonInfo.h",
+  "src/clang/include/clang/Basic/Attributes.h",
+  "src/clang/include/clang/Basic/BuiltinsX86.def",
+  "src/clang/include/clang/Basic/BuiltinsX86_64.def",
+  "src/clang/include/clang/Basic/CLWarnings.h",
+  "src/clang/include/clang/Basic/CharInfo.h",
+  "src/clang/include/clang/Basic/Cuda.h",
+  "src/clang/include/clang/Basic/DarwinSDKInfo.h",
+  "src/clang/include/clang/Basic/ExpressionTraits.h",
+  "src/clang/include/clang/Basic/FileSystemStatCache.h",
+  "src/clang/include/clang/Basic/MakeSupport.h",
+  "src/clang/include/clang/Basic/NoSanitizeList.h",
+  "src/clang/include/clang/Basic/OperatorKinds.h",
+  "src/clang/include/clang/Basic/OperatorPrecedence.h",
+  "src/clang/include/clang/Basic/ParsedAttrInfo.h",
+  "src/clang/include/clang/Basic/PrettyStackTrace.h",
+  "src/clang/include/clang/Basic/ProfileList.h",
+  "src/clang/include/clang/Basic/SanitizerSpecialCaseList.h",
+  "src/clang/include/clang/Basic/Sarif.h",
+  "src/clang/include/clang/Basic/SourceManagerInternals.h",
+  "src/clang/include/clang/Basic/SourceMgrAdapter.h",
+  "src/clang/include/clang/Basic/Stack.h",
+  "src/clang/include/clang/Basic/TargetBuiltins.h",
+  "src/clang/include/clang/Basic/TargetID.h",
+  "src/clang/include/clang/Basic/TypeTraits.h",
+  "src/clang/include/clang/Basic/Version.h",
+  "src/clang/include/clang/Basic/XRayLists.h",
+  "src/clang/include/clang/Lex/LiteralSupport.h",
+  "src/clang/include/clang/Lex/PPConditionalDirectiveRecord.h",
+  "src/clang/include/clang/Lex/PreprocessingRecord.h",
+  "src/clang/include/clang/Lex/TokenConcatenation.h",
+  "src/clang/include/clang/Support/RISCVVIntrinsicUtils.h",
+  "src/clang/lib/Basic/ASTSourceDescriptor.cpp",
+  "src/clang/lib/Basic/Attributes.cpp",
+  "src/clang/lib/Basic/BuiltinTargetFeatures.h",
+  "src/clang/lib/Basic/Builtins.cpp",
+  "src/clang/lib/Basic/CLWarnings.cpp",
+  "src/clang/lib/Basic/CharInfo.cpp",
+  "src/clang/lib/Basic/Cuda.cpp",
+  "src/clang/lib/Basic/DarwinSDKInfo.cpp",
+  "src/clang/lib/Basic/Diagnostic.cpp",
+  "src/clang/lib/Basic/ExpressionTraits.cpp",
+  "src/clang/lib/Basic/FileSystemStatCache.cpp",
+  "src/clang/lib/Basic/IdentifierTable.cpp",
+  "src/clang/lib/Basic/MakeSupport.cpp",
+  "src/clang/lib/Basic/Module.cpp",
+  "src/clang/lib/Basic/NoSanitizeList.cpp",
+  "src/clang/lib/Basic/OpenCLOptions.cpp",
+  "src/clang/lib/Basic/OperatorPrecedence.cpp",
+  "src/clang/lib/Basic/ParsedAttrInfo.cpp",
+  "src/clang/lib/Basic/ProfileList.cpp",
+  "src/clang/lib/Basic/SanitizerSpecialCaseList.cpp",
+  "src/clang/lib/Basic/Sarif.cpp",
+  "src/clang/lib/Basic/SourceLocation.cpp",
+  "src/clang/lib/Basic/SourceManager.cpp",
+  "src/clang/lib/Basic/SourceMgrAdapter.cpp",
+  "src/clang/lib/Basic/Stack.cpp",
+  "src/clang/lib/Basic/TargetID.cpp",
+  "src/clang/lib/Basic/Targets.cpp",
+  "src/clang/lib/Basic/Targets.h",
+  "src/clang/lib/Basic/Targets/AArch64.cpp",
+  "src/clang/lib/Basic/Targets/AArch64.h",
+  "src/clang/lib/Basic/Targets/AMDGPU.cpp",
+  "src/clang/lib/Basic/Targets/AMDGPU.h",
+  "src/clang/lib/Basic/Targets/ARC.cpp",
+  "src/clang/lib/Basic/Targets/ARC.h",
+  "src/clang/lib/Basic/Targets/ARM.cpp",
+  "src/clang/lib/Basic/Targets/ARM.h",
+  "src/clang/lib/Basic/Targets/AVR.cpp",
+  "src/clang/lib/Basic/Targets/AVR.h",
+  "src/clang/lib/Basic/Targets/BPF.cpp",
+  "src/clang/lib/Basic/Targets/BPF.h",
+  "src/clang/lib/Basic/Targets/CSKY.cpp",
+  "src/clang/lib/Basic/Targets/CSKY.h",
+  "src/clang/lib/Basic/Targets/DirectX.cpp",
+  "src/clang/lib/Basic/Targets/DirectX.h",
+  "src/clang/lib/Basic/Targets/Hexagon.cpp",
+  "src/clang/lib/Basic/Targets/Hexagon.h",
+  "src/clang/lib/Basic/Targets/Lanai.cpp",
+  "src/clang/lib/Basic/Targets/Lanai.h",
+  "src/clang/lib/Basic/Targets/Le64.cpp",
+  "src/clang/lib/Basic/Targets/Le64.h",
+  "src/clang/lib/Basic/Targets/LoongArch.cpp",
+  "src/clang/lib/Basic/Targets/LoongArch.h",
+  "src/clang/lib/Basic/Targets/M68k.cpp",
+  "src/clang/lib/Basic/Targets/M68k.h",
+  "src/clang/lib/Basic/Targets/MSP430.cpp",
+  "src/clang/lib/Basic/Targets/MSP430.h",
+  "src/clang/lib/Basic/Targets/Mips.cpp",
+  "src/clang/lib/Basic/Targets/Mips.h",
+  "src/clang/lib/Basic/Targets/NVPTX.cpp",
+  "src/clang/lib/Basic/Targets/NVPTX.h",
+  "src/clang/lib/Basic/Targets/OSTargets.cpp",
+  "src/clang/lib/Basic/Targets/OSTargets.h",
+  "src/clang/lib/Basic/Targets/PNaCl.cpp",
+  "src/clang/lib/Basic/Targets/PNaCl.h",
+  "src/clang/lib/Basic/Targets/PPC.cpp",
+  "src/clang/lib/Basic/Targets/PPC.h",
+  "src/clang/lib/Basic/Targets/RISCV.cpp",
+  "src/clang/lib/Basic/Targets/RISCV.h",
+  "src/clang/lib/Basic/Targets/SPIR.cpp",
+  "src/clang/lib/Basic/Targets/SPIR.h",
+  "src/clang/lib/Basic/Targets/Sparc.cpp",
+  "src/clang/lib/Basic/Targets/Sparc.h",
+  "src/clang/lib/Basic/Targets/SystemZ.cpp",
+  "src/clang/lib/Basic/Targets/SystemZ.h",
+  "src/clang/lib/Basic/Targets/TCE.cpp",
+  "src/clang/lib/Basic/Targets/TCE.h",
+  "src/clang/lib/Basic/Targets/VE.cpp",
+  "src/clang/lib/Basic/Targets/VE.h",
+  "src/clang/lib/Basic/Targets/WebAssembly.cpp",
+  "src/clang/lib/Basic/Targets/WebAssembly.h",
+  "src/clang/lib/Basic/Targets/X86.cpp",
+  "src/clang/lib/Basic/Targets/X86.h",
+  "src/clang/lib/Basic/Targets/XCore.cpp",
+  "src/clang/lib/Basic/Targets/XCore.h",
+  "src/clang/lib/Basic/TypeTraits.cpp",
+  "src/clang/lib/Basic/Version.cpp",
+  "src/clang/lib/Basic/XRayLists.cpp",
+  "src/clang/lib/Lex/DependencyDirectivesScanner.cpp",
+  "src/clang/lib/Lex/HeaderMap.cpp",
+  "src/clang/lib/Lex/Lexer.cpp",
+  "src/clang/lib/Lex/LiteralSupport.cpp",
+  "src/clang/lib/Lex/ModuleMap.cpp",
+  "src/clang/lib/Lex/PPConditionalDirectiveRecord.cpp",
+  "src/clang/lib/Lex/PPDirectives.cpp",
+  "src/clang/lib/Lex/PPExpressions.cpp",
+  "src/clang/lib/Lex/PPMacroExpansion.cpp",
+  "src/clang/lib/Lex/Pragma.cpp",
+  "src/clang/lib/Lex/PreprocessingRecord.cpp",
+  "src/clang/lib/Lex/Preprocessor.cpp",
+  "src/clang/lib/Lex/TokenConcatenation.cpp",
+  "src/clang/lib/Support/RISCVVIntrinsicUtils.cpp",
+  "src/clang/unittests/Basic/CharInfoTest.cpp",
+  "src/clang/unittests/Basic/DarwinSDKInfoTest.cpp",
+  "src/clang/unittests/Basic/FileEntryTest.cpp",
+  "src/clang/unittests/Basic/SarifTest.cpp"
+ ],
+ "unobserved_files": [],
+ "unobserved_count": 0,
+ "unread_owned_headers": [],
+ "unread_owned_headers_count": 0,
+ "line_directives": 0,
+ "line_shifting_edits": 0,
+ "paired_routes": 104,
+ "udir_witness": {
+  "exact": 294,
+  "gap.dependent_name": 70,
+  "unknown": 70
+ },
+ "phases": {
+  "survey": {
+   "wall_ns": 263126929837,
+   "peak_rss_max": 688594944,
+   "peak_rss_sum": 2852052992
+  },
+  "plan": {
+   "wall_ns": 6317844748694,
+   "peak_rss_max": 2522996736,
+   "peak_rss_sum": 3984093184
+  },
+  "apply": {
+   "wall_ns": 8373784933,
+   "peak_rss_max": 0,
+   "peak_rss_sum": 0
+  },
+  "coordinator": {
+   "wall_ns": 6590165159451,
+   "peak_rss_max": 3361673216,
+   "peak_rss_sum": 3361673216
+  }
+ },
+ "rounds": [
+  {
+   "round": 11,
+   "stop_reason": "refusal_free",
+   "planned": 104,
+   "unparsed": 0,
+   "edits": 4772,
+   "edit_set_state": "accepted",
+   "edit_set_id": "133d29b92fc80a638bf8def1a444b8a99531fac4cf75e85fc331b55b03502cf7",
+   "basis_id": "9c2c14cbc480e51d3c0e6fc9acdba0d331d4403568a12ed77963847c2c8ca2ac",
+   "basis_verified": true,
+   "stay_set_size": 586,
+   "pins_added": 499,
+   "lookup_retries": 0,
+   "pins_total": 499,
+   "frozen_added": 0,
+   "frozen_total": 0,
+   "fallback_added": 0,
+   "fallback_total": 0,
+   "s8_units": 0,
+   "movers": 333,
+   "stayers": 528,
+   "stay_seeds_by_rule": {},
+   "t2_entities": [],
+   "sites_by_reason": {},
+   "pin_none_by_reason": {},
+   "pin_none_files": 0,
+   "pins_per_use": 0,
+   "pins_hf_only": 0,
+   "hf_roots": 0,
+   "hf_uncovered_stayers": 0,
+   "hf_uncovered_macro_stayers": 0,
+   "hf_span_roots": 0,
+   "macro_held": 0,
+   "macro_block_new_pins_by_cause": {},
+   "macro_pin_none": 0,
+   "macro_pin_none_by_reason": {},
+   "macro_edited_t1": 0,
+   "macro_edited_t2": 0,
+   "block_refusals": {},
+   "requalify_refusals": {},
+   "contested": {},
+   "indeterminate": {
+    "collision": 90,
+    "unaccounted": 63827
+   },
+   "h_violation": 0,
+   "stay_not_honoured": 0,
+   "wraps": 0,
+   "wrap_causes": {},
+   "placement_assumptions": {
+    "A1/A3'-unresolvable": 12,
+    "A2'-platform": 12,
+    "A6-observed-configurations": 12,
+    "A8-observed-unit": 47,
+    "a3_feature_test_operand": 12,
+    "a5_external_defs_neutral": 10,
+    "r1_paired_chains": 12,
+    "r2_head_neutral_macro": 12
+   },
+   "fold_error": null,
+   "fold_error_detail": null,
+   "blocked_by_fold": 0,
+   "wall_ns": 6316308617803,
+   "peak_rss_max": 2522996736,
+   "peak_rss_sum": 3984093184,
+   "m4.rq.judge.offered_refusals": 0,
+   "m4.rq.judge.joined": 45981,
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 25265,
+   "m4.rq.judge.refuted": 756,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 242378,
+   "m4.rq.judge.pre_pin": {},
+   "...": "[cut, 68 members in all]"
+  }
+ ],
+ "units": [
+  {
+   "observer": "801d9619328b82a67130aa94ed1409d42cc5c866ec22b34dd8b75b5fe62f4364",
+   "main_path": "src/clang/lib/Lex/Lexer.cpp",
+   "round0_status": "ok",
+   "edited": true,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "declarator_placement_unknown",
+    "rq_unemitted",
+    "spell_rejected"
+   ],
+   "final_refusal_reasons": [],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "collision": 1,
+    "unaccounted": 1399
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 153
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 17
+     },
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 1399
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 80,
+      "spell_s": 7
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 90
+     },
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 1399
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 82,
+      "spell_s": 9
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 90
+     },
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 1399
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 62,
+      "spell_m": 1004,
+      "spell_s": 340
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 327
+     },
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 1399
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 62,
+      "spell_m": 1004,
+      "spell_s": 338
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 327
+     },
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 1399
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 62,
+      "spell_m": 1004,
+      "spell_s": 338
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 327
+     },
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 1399
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 62,
+      "spell_m": 1004,
+      "spell_s": 338
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 327
+     },
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 1399
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "spell_m": 41,
+      "spell_s": 69
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 1,
+      "unaccounted": 1399
+     },
+     "h_violation": 0
+    },
+    "... [cut, 11 entries in all]"
+   ]
+  },
+  {
+   "observer": "312d3f27d45a5740d3cbec53d06602c124c346cce7db3b3d94e6606f331d32f8",
+   "main_path": "src/clang/lib/Lex/PPDirectives.cpp",
+   "round0_status": "ok",
+   "edited": true,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "declarator_placement_unknown",
+    "rq_unemitted",
+    "spell_rejected",
+    "unnamed_view"
+   ],
+   "final_refusal_reasons": [],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "collision": 3,
+    "unaccounted": 1566
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 115
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 29
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1566
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 126,
+      "spell_s": 3
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 18
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1566
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 127,
+      "spell_s": 5
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 18
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1566
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 62,
+      "spell_m": 1133,
+      "spell_s": 359
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 410
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1566
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 62,
+      "spell_m": 1133,
+      "spell_s": 357
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 410
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1566
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 62,
+      "spell_m": 1134,
+      "spell_s": 357
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 409,
+      "spell_s": 6
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1566
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 62,
+      "spell_m": 1134,
+      "spell_s": 357
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 408
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1566
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "spell_m": 6,
+      "spell_s": 69
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1566
+     },
+     "h_violation": 0
+    },
+    "... [cut, 11 entries in all]"
+   ]
+  },
+  {
+   "observer": "91481e2b79e2a4e8b6b3e87606dcf96780e26f2a7fa3b939ac6b407685a279d4",
+   "main_path": "src/clang/lib/Lex/ModuleMap.cpp",
+   "round0_status": "ok",
+   "edited": true,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "declarator_placement_unknown",
+    "rq_unemitted",
+    "spell_rejected",
+    "unnamed_view"
+   ],
+   "final_refusal_reasons": [],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "collision": 2,
+    "unaccounted": 1210
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 96,
+      "spell_m": 128
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 18
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1210
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 96,
+      "spell_m": 110,
+      "spell_s": 3
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 36
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1210
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 96,
+      "spell_m": 111,
+      "spell_s": 5
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 36
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1210
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected",
+      "... [cut, 4 entries in all]"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 60,
+      "spell_m": 372,
+      "spell_s": 275
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 155
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1210
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected",
+      "... [cut, 4 entries in all]"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 60,
+      "spell_m": 372,
+      "spell_s": 273
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 155
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1210
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected",
+      "... [cut, 4 entries in all]"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 60,
+      "spell_m": 373,
+      "spell_s": 273
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 154,
+      "spell_s": 6
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1210
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 60,
+      "spell_m": 373,
+      "spell_s": 273
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 153
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1210
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "spell_m": 171,
+      "spell_s": 75
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1210
+     },
+     "h_violation": 0
+    },
+    "... [cut, 11 entries in all]"
+   ]
+  },
+  {
+   "observer": "c5ff76c4f7460da43cf7412f9100263262fff7a8bf6450c805a45987b5f8afaf",
+   "main_path": "src/clang/lib/Basic/SourceManager.cpp",
+   "round0_status": "ok",
+   "edited": true,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "declarator_placement_unknown",
+    "rq_unemitted",
+    "spell_rejected"
+   ],
+   "final_refusal_reasons": [],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "unaccounted": 871
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 68,
+      "spell_m": 135
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 64
+     },
+     "digest_indeterminate": {
+      "unaccounted": 871
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 68,
+      "spell_m": 135
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 64
+     },
+     "digest_indeterminate": {
+      "unaccounted": 871
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 68,
+      "spell_m": 135
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 64
+     },
+     "digest_indeterminate": {
+      "unaccounted": 871
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 45,
+      "spell_m": 207,
+      "spell_s": 130
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 180
+     },
+     "digest_indeterminate": {
+      "unaccounted": 871
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 45,
+      "spell_m": 207,
+      "spell_s": 128
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 180
+     },
+     "digest_indeterminate": {
+      "unaccounted": 871
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 45,
+      "spell_m": 207,
+      "spell_s": 128
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 180
+     },
+     "digest_indeterminate": {
+      "unaccounted": 871
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 45,
+      "spell_m": 207,
+      "spell_s": 128
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 180
+     },
+     "digest_indeterminate": {
+      "unaccounted": 871
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "spell_m": 13,
+      "spell_s": 2
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 871
+     },
+     "h_violation": 0
+    },
+    "... [cut, 11 entries in all]"
+   ]
+  },
+  {
+   "observer": "c0a213f32402733a88df0d6072c5cc34c8644ae91837b665de22d4e81b6e85d0",
+   "main_path": "src/clang/lib/Lex/LiteralSupport.cpp",
+   "round0_status": "ok",
+   "edited": true,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "declarator_placement_unknown",
+    "rq_unemitted",
+    "spell_rejected",
+    "unnamed_view"
+   ],
+   "final_refusal_reasons": [
+    "declarator_placement_unknown",
+    "rq_unemitted"
+   ],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "collision": 3,
+    "unaccounted": 1377
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101,
+      "spell_m": 68
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 64
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1377
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101,
+      "spell_m": 120,
+      "spell_s": 3
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 12
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1377
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101,
+      "spell_m": 120,
+      "spell_s": 9
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 12
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1377
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected",
+      "... [cut, 4 entries in all]"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 65,
+      "spell_m": 834,
+      "spell_s": 381
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 167
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1377
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected",
+      "... [cut, 4 entries in all]"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 65,
+      "spell_m": 834,
+      "spell_s": 379
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 167
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1377
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected",
+      "... [cut, 4 entries in all]"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 65,
+      "spell_m": 835,
+      "spell_s": 379
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 166,
+      "spell_s": 6
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1377
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 65,
+      "spell_m": 835,
+      "spell_s": 379
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 165
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1377
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 1,
+      "spell_m": 6,
+      "spell_s": 198
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 15
+     },
+     "digest_indeterminate": {
+      "collision": 3,
+      "unaccounted": 1377
+     },
+     "h_violation": 0
+    },
+    "... [cut, 11 entries in all]"
+   ]
+  },
+  {
+   "observer": "8053f958e8157353d636ab8f1a0d59c6f35a4baada319382d8743ed336fc59f5",
+   "main_path": "src/clang/lib/Lex/HeaderSearch.cpp",
+   "round0_status": "ok",
+   "edited": false,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "declarator_placement_unknown",
+    "rq_unemitted",
+    "spell_rejected"
+   ],
+   "final_refusal_reasons": [],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "unaccounted": 1434
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 124
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 4
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1434
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 124
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 4
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1434
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 98,
+      "spell_m": 124
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 4
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1434
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 62,
+      "spell_m": 844,
+      "spell_s": 334
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 145
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1434
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 62,
+      "spell_m": 844,
+      "spell_s": 332
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 145
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1434
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 62,
+      "spell_m": 844,
+      "spell_s": 332
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 145
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1434
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 62,
+      "spell_m": 844,
+      "spell_s": 332
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 145
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1434
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {},
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 1434
+     },
+     "h_violation": 0
+    },
+    "... [cut, 11 entries in all]"
+   ]
+  },
+  {
+   "observer": "45da7f544772f8fa7f673daf9204f1393ad506892569deb2d926e8fe7e5990c2",
+   "main_path": "src/clang/lib/Lex/PPMacroExpansion.cpp",
+   "round0_status": "ok",
+   "edited": true,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "declarator_placement_unknown",
+    "rq_unemitted",
+    "spell_rejected",
+    "unnamed_view"
+   ],
+   "final_refusal_reasons": [],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "collision": 2,
+    "unaccounted": 1500
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101,
+      "spell_m": 228
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 47
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1500
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101,
+      "spell_m": 266,
+      "spell_s": 3
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 9
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1500
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 101,
+      "spell_m": 268,
+      "spell_s": 5
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 9
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1500
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 65,
+      "spell_m": 1132,
+      "spell_s": 359
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 241
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1500
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 65,
+      "spell_m": 1132,
+      "spell_s": 357
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 241
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1500
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected",
+      "unnamed_view"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 65,
+      "spell_m": 1133,
+      "spell_s": 357
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 240,
+      "spell_s": 6
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1500
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 65,
+      "spell_m": 1133,
+      "spell_s": 357
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 239
+     },
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1500
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 1,
+      "spell_m": 12,
+      "spell_s": 111
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "collision": 2,
+      "unaccounted": 1500
+     },
+     "h_violation": 0
+    },
+    "... [cut, 11 entries in all]"
+   ]
+  },
+  {
+   "observer": "7d5883da84e610d30d13b5a75e37c25aa7793a5385f8655b6714a45faa694c51",
+   "main_path": "src/clang/lib/Lex/Pragma.cpp",
+   "round0_status": "ok",
+   "edited": true,
+   "frozen": false,
+   "frozen_round": null,
+   "refusal_reasons": [
+    "declarator_placement_unknown",
+    "rq_unemitted",
+    "spell_rejected"
+   ],
+   "final_refusal_reasons": [],
+   "final_map_failed": false,
+   "survey_digest_indeterminate": {
+    "unaccounted": 1393
+   },
+   "round_evidence": [
+    {
+     "round": 1,
+     "refusal_reasons": [
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 99,
+      "spell_m": 256
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 136
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1393
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 2,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 99,
+      "spell_m": 378
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 14
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1393
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 3,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 99,
+      "spell_m": 380,
+      "spell_s": 2
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 14
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1393
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 4,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 63,
+      "spell_m": 1026,
+      "spell_s": 342
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 308
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1393
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 5,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 63,
+      "spell_m": 1026,
+      "spell_s": 340
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 308
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1393
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 6,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 63,
+      "spell_m": 1026,
+      "spell_s": 340
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 308
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1393
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 7,
+     "refusal_reasons": [
+      "declarator_placement_unknown",
+      "rq_unemitted",
+      "spell_rejected"
+     ],
+     "map_failure": null,
+     "rq_emitted": {
+      "reroot": 63,
+      "spell_m": 1026,
+      "spell_s": 340
+     },
+     "rq_retained": {},
+     "rq_dropped": {
+      "spell_m": 308
+     },
+     "digest_indeterminate": {
+      "unaccounted": 1393
+     },
+     "h_violation": 0
+    },
+    {
+     "round": 8,
+     "refusal_reasons": [],
+     "map_failure": null,
+     "rq_emitted": {
+      "spell_m": 6,
+      "spell_s": 70
+     },
+     "rq_retained": {},
+     "rq_dropped": {},
+     "digest_indeterminate": {
+      "unaccounted": 1393
+     },
+     "h_violation": 0
+    },
+    "... [cut, 11 entries in all]"
+   ]
+  },
+  "... [cut, 104 entries in all]"
+ ],
+ "site_ladders": true,
+ "judge_rounds": 24,
+ "m4.rq.judge.offered_refusals": 0,
+ "m4.rq.judge.joined": 45981,
+ "m4.rq.cert.plan": 0,
+ "m4.rq.cert.post": 25265,
+ "m4.rq.judge.refuted": 756,
+ "m4.rq.judge.unobserved": 0,
+ "m4.rq.judge.blinded": 242378,
+ "m4.rq.judge.pre_pin": {},
+ "m4.rq.judge.pair_fallback": 0,
+ "m4.rq.judge.pair_pins": 0,
+ "m4.rq.judge.passes": 24,
+ "judge_passes": [
+  {
+   "verify_round": 9223372036854775808,
+   "verify_cpu_ns": 371570000000,
+   "overlay": "41de9f810c7a915b1ba974734ae42a6e89895ea1f8c3b75199f2f960f4dc61fc",
+   "preview": false,
+   "sites_by_class": {
+    "diagnostic": 125
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 1012,
+   "m4.rq.judge.refuted": 125,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 25171,
+   "judge_unattributed": 41,
+   "judge_unattributed_observers": [
+    "02ece0fd6a702cf73a32c39b7e7ea651d6e87e25dcf0524080d6581bfd76df30",
+    "0ecf43afed6f658c37f205731e8d2677b5abae9cab09354ec2e24635535e6558",
+    "1163093296166c0006d82901926f0fe9d5a25818e75b42b7f4491803134fb069",
+    "193f7661638a291ede75b4df3b0afe1a64e921c9160eee2da5435cae56eb7396",
+    "1a55bc601ee127ea566497759cf101de317bd19a9ae8af8bf193f9c0a967fd5b",
+    "22bf2b484bb32b0b0fe901183343b657c610ccc714f9e15557aadde19a59ca48",
+    "312d3f27d45a5740d3cbec53d06602c124c346cce7db3b3d94e6606f331d32f8",
+    "3a87a2400d936396b1ffd77fde08e20b9c0bbceecb0854488b144f0057ef5c79",
+    "... [cut, 41 entries in all]"
+   ]
+  },
+  {
+   "verify_round": 9223372036854775809,
+   "verify_cpu_ns": 1108110000000,
+   "overlay": "3c8bed47ad9f53536b75d66be09a11552acc034071f7a6460ece5e0a7b36d00b",
+   "preview": false,
+   "sites_by_class": {},
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 8102,
+   "m4.rq.judge.refuted": 0,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 18081,
+   "judge_unattributed": 41,
+   "judge_unattributed_observers": [
+    "02ece0fd6a702cf73a32c39b7e7ea651d6e87e25dcf0524080d6581bfd76df30",
+    "0ecf43afed6f658c37f205731e8d2677b5abae9cab09354ec2e24635535e6558",
+    "1163093296166c0006d82901926f0fe9d5a25818e75b42b7f4491803134fb069",
+    "193f7661638a291ede75b4df3b0afe1a64e921c9160eee2da5435cae56eb7396",
+    "1a55bc601ee127ea566497759cf101de317bd19a9ae8af8bf193f9c0a967fd5b",
+    "22bf2b484bb32b0b0fe901183343b657c610ccc714f9e15557aadde19a59ca48",
+    "312d3f27d45a5740d3cbec53d06602c124c346cce7db3b3d94e6606f331d32f8",
+    "3a87a2400d936396b1ffd77fde08e20b9c0bbceecb0854488b144f0057ef5c79",
+    "... [cut, 41 entries in all]"
+   ]
+  },
+  {
+   "verify_round": 9223372036854775810,
+   "verify_cpu_ns": 821590000000,
+   "overlay": "a58c1d8718c1336e03d35b3edc3fc7daf888a6ddf8fc31f419212247c0256096",
+   "preview": false,
+   "sites_by_class": {
+    "binding": 5,
+    "diagnostic": 78,
+    "finding": 4,
+    "spelling": 1
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 9126,
+   "m4.rq.judge.refuted": 88,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 16713,
+   "judge_unattributed": 3,
+   "judge_unattributed_observers": [
+    "3097d73a05a1aa7e39e5df8f4e2b2aacb084329dc2df532cefca638103882617",
+    "312d3f27d45a5740d3cbec53d06602c124c346cce7db3b3d94e6606f331d32f8",
+    "c0a213f32402733a88df0d6072c5cc34c8644ae91837b665de22d4e81b6e85d0"
+   ]
+  },
+  {
+   "verify_round": 9223372036854775811,
+   "verify_cpu_ns": 1729850000000,
+   "overlay": "0c16fc22d0f2625567ec0f4978d6f4b4f0fa1524b9a1764f68b4237c33698590",
+   "preview": false,
+   "sites_by_class": {
+    "binding": 2,
+    "finding": 7,
+    "spelling": 1
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 25839,
+   "m4.rq.judge.refuted": 10,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 0,
+   "judge_unattributed": 5,
+   "judge_unattributed_observers": [
+    "3097d73a05a1aa7e39e5df8f4e2b2aacb084329dc2df532cefca638103882617",
+    "312d3f27d45a5740d3cbec53d06602c124c346cce7db3b3d94e6606f331d32f8",
+    "5217a564ca96a38743f77d9f8c17e8f5abc0405ef39e35ae5da5fd805a3d64a4",
+    "c0a213f32402733a88df0d6072c5cc34c8644ae91837b665de22d4e81b6e85d0",
+    "d6ab4eb5483ab6f30545fe4611b3077bf82f64d6a8c8505d944027f59d518a4b"
+   ]
+  },
+  {
+   "verify_round": 9223372036854775812,
+   "verify_cpu_ns": 1660770000000,
+   "overlay": "f7d0ac5b1c52087a48c14731ab28518749a457f3d6d6d7036d4884df15b1b829",
+   "preview": false,
+   "sites_by_class": {
+    "binding": 2,
+    "finding": 7,
+    "spelling": 1
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 25839,
+   "m4.rq.judge.refuted": 10,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 0,
+   "judge_unattributed": 5,
+   "judge_unattributed_observers": [
+    "3097d73a05a1aa7e39e5df8f4e2b2aacb084329dc2df532cefca638103882617",
+    "312d3f27d45a5740d3cbec53d06602c124c346cce7db3b3d94e6606f331d32f8",
+    "5217a564ca96a38743f77d9f8c17e8f5abc0405ef39e35ae5da5fd805a3d64a4",
+    "c0a213f32402733a88df0d6072c5cc34c8644ae91837b665de22d4e81b6e85d0",
+    "d6ab4eb5483ab6f30545fe4611b3077bf82f64d6a8c8505d944027f59d518a4b"
+   ]
+  },
+  {
+   "verify_round": 9223372036854775813,
+   "verify_cpu_ns": 1591940000000,
+   "overlay": "6683af38c91b08a0992a17b88ec8342502f31afd5a88a7eb40953015dab45f61",
+   "preview": false,
+   "sites_by_class": {
+    "diagnostic": 5
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 18959,
+   "m4.rq.judge.refuted": 5,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 6890,
+   "judge_unattributed": 0,
+   "judge_unattributed_observers": []
+  },
+  {
+   "verify_round": 9223372036854775814,
+   "verify_cpu_ns": 761030000000,
+   "overlay": "f016d749f9cf79101f166c56769e8759711ed5324ad2755677a826d164c4514e",
+   "preview": false,
+   "sites_by_class": {
+    "diagnostic": 78
+   },
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 9127,
+   "m4.rq.judge.refuted": 78,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 16713,
+   "judge_unattributed": 0,
+   "judge_unattributed_observers": []
+  },
+  {
+   "verify_round": 9223372036854775815,
+   "verify_cpu_ns": 1669170000000,
+   "overlay": "097fcdadc9b415f31204c11d5b1a0a03a154a1b3bc09eb31537776d577bbd329",
+   "preview": false,
+   "sites_by_class": {},
+   "m4.rq.cert.plan": 0,
+   "m4.rq.cert.post": 25840,
+   "m4.rq.judge.refuted": 0,
+   "m4.rq.judge.unobserved": 0,
+   "m4.rq.judge.blinded": 0,
+   "judge_unattributed": 2,
+   "judge_unattributed_observers": [
+    "5217a564ca96a38743f77d9f8c17e8f5abc0405ef39e35ae5da5fd805a3d64a4",
+    "d6ab4eb5483ab6f30545fe4611b3077bf82f64d6a8c8505d944027f59d518a4b"
+   ]
+  },
+  "... [cut, 24 entries in all]"
+ ],
+ "judge_unattributed": 0,
+ "judge_unattributed_observers": [],
+ "old_spelling_aliases": true,
+ "alias_count": 0,
+ "emitted": [
+  {
+   "observer": "801d9619328b82a67130aa94ed1409d42cc5c866ec22b34dd8b75b5fe62f4364",
+   "main": "src/clang/lib/Lex/Lexer.cpp",
+   "result": "equal",
+   "compiler": "/usr/bin/clang++-19",
+   "version": "Debian clang version 19.1.7 (3+b1)",
+   "library": "/usr/include/c++/14",
+   "entities": 150,
+   "moved_entities": 22,
+   "texts": [],
+   "further_places_possible": []
+  },
+  {
+   "observer": "312d3f27d45a5740d3cbec53d06602c124c346cce7db3b3d94e6606f331d32f8",
+   "main": "src/clang/lib/Lex/PPDirectives.cpp",
+   "result": "equal",
+   "compiler": "/usr/bin/clang++-19",
+   "version": "Debian clang version 19.1.7 (3+b1)",
+   "library": "/usr/include/c++/14",
+   "entities": 304,
+   "moved_entities": 4,
+   "texts": [],
+   "further_places_possible": []
+  },
+  {
+   "observer": "91481e2b79e2a4e8b6b3e87606dcf96780e26f2a7fa3b939ac6b407685a279d4",
+   "main": "src/clang/lib/Lex/ModuleMap.cpp",
+   "result": "equal",
+   "compiler": "/usr/bin/clang++-19",
+   "version": "Debian clang version 19.1.7 (3+b1)",
+   "library": "/usr/include/c++/14",
+   "entities": 637,
+   "moved_entities": 10,
+   "texts": [],
+   "further_places_possible": []
+  },
+  {
+   "observer": "c5ff76c4f7460da43cf7412f9100263262fff7a8bf6450c805a45987b5f8afaf",
+   "main": "src/clang/lib/Basic/SourceManager.cpp",
+   "result": "equal",
+   "compiler": "/usr/bin/clang++-19",
+   "version": "Debian clang version 19.1.7 (3+b1)",
+   "library": "/usr/include/c++/14",
+   "entities": 172,
+   "moved_entities": 11,
+   "texts": [],
+   "further_places_possible": []
+  },
+  {
+   "observer": "c0a213f32402733a88df0d6072c5cc34c8644ae91837b665de22d4e81b6e85d0",
+   "main": "src/clang/lib/Lex/LiteralSupport.cpp",
+   "result": "equal",
+   "compiler": "/usr/bin/clang++-19",
+   "version": "Debian clang version 19.1.7 (3+b1)",
+   "library": "/usr/include/c++/14",
+   "entities": 47,
+   "moved_entities": 18,
+   "texts": [],
+   "further_places_possible": []
+  },
+  {
+   "observer": "45da7f544772f8fa7f673daf9204f1393ad506892569deb2d926e8fe7e5990c2",
+   "main": "src/clang/lib/Lex/PPMacroExpansion.cpp",
+   "result": "equal",
+   "compiler": "/usr/bin/clang++-19",
+   "version": "Debian clang version 19.1.7 (3+b1)",
+   "library": "/usr/include/c++/14",
+   "entities": 274,
+   "moved_entities": 5,
+   "texts": [],
+   "further_places_possible": []
+  },
+  {
+   "observer": "7d5883da84e610d30d13b5a75e37c25aa7793a5385f8655b6714a45faa694c51",
+   "main": "src/clang/lib/Lex/Pragma.cpp",
+   "result": "equal",
+   "compiler": "/usr/bin/clang++-19",
+   "version": "Debian clang version 19.1.7 (3+b1)",
+   "library": "/usr/include/c++/14",
+   "entities": 212,
+   "moved_entities": 4,
+   "texts": [],
+   "further_places_possible": []
+  },
+  {
+   "observer": "ce7b3dab9b4326465ef90114d388854f29a36e726bdbad3d5bade0079b0864fa",
+   "main": "src/clang/lib/Lex/Preprocessor.cpp",
+   "result": "equal",
+   "compiler": "/usr/bin/clang++-19",
+   "version": "Debian clang version 19.1.7 (3+b1)",
+   "library": "/usr/include/c++/14",
+   "entities": 145,
+   "moved_entities": 3,
+   "texts": [],
+   "further_places_possible": []
+  },
+  "... [cut, 78 entries in all]"
+ ],
+ "emitted_readers": {
+  "readers": 104,
+  "compared": 78,
+  "no_changed_file": 26,
+  "not_accepted_by_verify": 0,
+  "not_compiled": 0,
+  "undecided": 1,
+  "accepted_undecided": 1,
+  "further_places_possible": 0
+ },
+ "unconfirmed": [
+  {
+   "observer": "d6ab4eb5483ab6f30545fe4611b3077bf82f64d6a8c8505d944027f59d518a4b",
+   "main": "src/clang/unittests/Basic/DiagnosticTest.cpp",
+   "verify": "unverified",
+   "reason": "without optimisation, `_ZNSt5tupleIJPN4llvm13ErrorInfoBaseESt14default_deleteIS1_EEEC2IRS2_S3_IN5clang15DiagnosticErrorEETnNSt9enable_ifIXclsr4_TCCIXntcl14__is_alloc_argIT_EEEEE29__is_implicitly_constructibleISC_T0_EEEbE4typeELb1EEEOSC_OSD_{C2}`: the entity map does not tell whether it moved",
+   "first": null,
+   "named_movers": 0,
+   "held_movers": 185,
+   "now": "unchanged",
+   "release": null
+  },
+  {
+   "observer": "5217a564ca96a38743f77d9f8c17e8f5abc0405ef39e35ae5da5fd805a3d64a4",
+   "main": "src/clang/unittests/Basic/SourceManagerTest.cpp",
+   "verify": "unverified",
+   "reason": "without optimisation, `_ZNSt4pairIN5clang14SourceLocationEN4llvm9StringRefEEC2IS1_S3_TnNSt9enable_ifIXsr6__and_ISt37__is_implicitly_default_constructibleIT_ES7_IT0_EEE5valueEbE4typeELb1EEEv{C2}`: the entity map does not tell whether it moved",
+   "first": null,
+   "named_movers": 0,
+   "held_movers": 408,
+   "now": "unchanged",
+   "release": null
+  }
+ ],
+ "not_confirmed": [],
+ "not_compiled": []
+}
