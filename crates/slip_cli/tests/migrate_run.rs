@@ -74,6 +74,8 @@ fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, Strin
     // The refusal-chain census is off unless a test turns it on
     // (`migrate_run/requal_chains.rs`).
     cmd.env_remove("SLIP_REQUAL_CENSUS");
+    // So is the trial of WP-819 (`migrate_run/reach_holds.rs`).
+    cmd.env_remove("SLIP_TRIAL_REACH_HOLDS");
     if let Some(v) = harness {
         cmd.env("SLIP_HARNESS", v);
     }
@@ -3246,6 +3248,8 @@ mod unwritten_roots;
 #[path = "migrate_run/block_scope_names.rs"]
 mod block_scope_names;
 
+#[path = "migrate_run/reach_holds.rs"]
+mod reach_holds;
 #[path = "migrate_run/refused_opening_reports.rs"]
 mod refused_opening_reports;
 #[path = "migrate_run/refused_openings.rs"]
@@ -3444,6 +3448,10 @@ mod wp630_kiln_pin;
 mod wp630_known_base;
 #[path = "migrate_run/wp630_type_first.rs"]
 mod wp630_type_first;
+#[path = "migrate_run/wp652_placed_class.rs"]
+mod wp652_placed_class;
+#[path = "migrate_run/wp652_signature.rs"]
+mod wp652_signature;
 #[path = "migrate_run/wp734_block_class.rs"]
 mod wp734_block_class;
 
@@ -3748,5 +3756,7 @@ mod failed_lookup;
 #[path = "common/failed_lookup.rs"]
 mod failed_lookup_programs;
 
+#[path = "migrate_run/reexported_destination_name.rs"]
+mod reexported_destination_name;
 #[path = "migrate_run/wp791_friend_outside.rs"]
 mod wp791_friend_outside;

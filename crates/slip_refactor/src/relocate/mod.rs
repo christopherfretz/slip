@@ -1361,9 +1361,7 @@ pub(super) fn block_scope_ties(
         let elsewhere = |x: DeclId| {
             !is_block_scope_namespace_member(ast, x) && !is_synthetic_or_invalid(ast, x)
         };
-        if wanted == BlockScope::Only
-            && std::iter::once(target).chain(ast.redecls_of(target)).any(elsewhere)
-        {
+        if wanted == BlockScope::Only && ast.redecls_of(target).any(elsewhere) {
             continue;
         }
         let name = || slip_digest::display_name(ast, target);

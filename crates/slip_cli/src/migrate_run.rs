@@ -80,6 +80,7 @@ pub(crate) mod pending;
 pub(crate) mod placement;
 pub mod protocol;
 mod publication;
+mod reach;
 
 pub(crate) fn pre_lane(pass: u64) -> u64 {
     judge::FIRST_JUDGE_ROUND + pass - 1
@@ -784,6 +785,42 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 break;
             }
         };
+
+        // WP-819, a trial: the functions found only through what the first fold
+        // keeps stay in the first plan. Each further fold closes their ties.
+        if round == 1 && a.judged_control && reach::enabled() {
+            let (mut reached, mut folds) = (BTreeMap::new(), 1);
+            let mut next: Option<(FoldOptions, FoldOutput)> = None;
+            let refused = loop {
+                let last = next.as_ref().map_or(&fold_out, |(_, folded)| folded);
+                let table = last.physical.as_ref().expect("ladder fold");
+                let held = table
+                    .reach_group(&|key| last.stay_set.contains(key) || reached.contains_key(key));
+                if held.is_empty() {
+                    break None;
+                }
+                reached.extend(held);
+                let keys = reached.keys().copied().collect();
+                let mut opts = options(&keys, true, &judge_driver);
+                match fold(survey_shards, &blob_store, &file_source, &mut opts) {
+                    Ok(folded) => next = Some((opts, folded)),
+                    Err(e) => break Some(e.to_string()),
+                }
+                folds += 1;
+            };
+            let rows = reach::rows(&reached, fold_out.physical.as_ref().expect("ladder fold"));
+            if refused.is_none()
+                && let Some(next) = next
+            {
+                (fold_opts, fold_out) = next;
+                for &key in reached.keys() {
+                    pinned_by.entry(key).or_default().insert(reach::REASON.into());
+                }
+                pins.adopted.extend(reached.into_keys());
+            }
+            // Also if nothing is held: the report then says that the trial ran.
+            sweep_trace.stay_at_plan(rows, folds, refused);
+        }
 
         // Publish basis parts and basis root.
         for (id, bytes) in &fold_out.parts_bytes {

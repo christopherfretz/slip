@@ -92,6 +92,8 @@ mod wp611_older_store;
 mod wp623_image;
 #[path = "verify/wp630_failed_attempts.rs"]
 mod wp630_failed_attempts;
+#[path = "verify/wp652_placed_class.rs"]
+mod wp652_placed_class;
 #[path = "verify/wp734_attribute_tag.rs"]
 mod wp734_attribute_tag;
 

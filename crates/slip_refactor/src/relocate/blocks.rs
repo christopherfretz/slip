@@ -2268,3 +2268,6 @@ fn collect_block_movers<L: BasisPartLoader>(
 
     Ok(movers)
 }
+
+#[cfg(test)]
+mod tests;
