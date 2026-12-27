@@ -6,7 +6,7 @@ procedure runs Slip on one component of a C++ code base **without changing any s
 short report: whether Slip's front end reads the code, which kinds of refusals it meets, and what stops a
 first migration run. It is a first look, not the migration.
 
-Status: v0.2. Rehearsed on Debian 13 with GCC 13 at `-std=gnu++17` on a small project and on LLVM; not yet on
+Status: v0.3. Rehearsed on Debian 13 with GCC 13 at `-std=gnu++17` on a small project and on LLVM; not yet on
 other distributions. If a command here is refused as written, that is a result: report the first error line
 and stop that part.
 
@@ -196,7 +196,8 @@ Report for Part B:
   ```
 
   If the run stopped before its first judgment, leave out the last three options;
-- whether `$OUT/final.patch` exists and its size in lines (not its content);
+- the size of `$OUT/final.patch` in lines (not its content). An empty file with exit status 0 is the normal end
+  of a run that used up its two judgments;
 - the last five lines of `migrate.log` with identifiers and paths replaced;
 - `git status --short` of the checkout: unchanged.
 
@@ -234,7 +235,7 @@ other work shared, as figures for 100 units:
 | | CPU time | Wall time, 8 workers | Largest worker | Store |
 |---|---|---|---|---|
 | the census | 15 min | 2.3 min | 400 MB | 13 MB |
-| the run of Part B, two judgments | 185 min | 34 min | 540 MB, and 930 MB for `slip` itself | 800 MB, and 50 MB for `summary.json` |
+| the run of Part B, two judgments | 170 to 185 min | 31 to 34 min | 550 MB, and 970 MB for `slip` itself | 800 MB, and 50 MB for `summary.json` |
 
 All processes of the run together took up to 3.4 GB. Units that include more take more of everything.
 
