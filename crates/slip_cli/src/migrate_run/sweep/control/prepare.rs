@@ -19,7 +19,7 @@ pub(super) struct Prepared {
 impl Engine<'_, '_> {
     // A recheck changes the expected keys of the offers. Confine it to a
     // copy, so that a projection which fails leaves the control intact.
-    fn rechecked(&self, applied: &BTreeSet<Digest>) -> Result<Option<Offers>> {
+    fn rechecked(&self, applied: &BTreeSet<Digest>) -> Result<Offers> {
         let affected =
             self.basis
                 .tracks
@@ -35,9 +35,12 @@ impl Engine<'_, '_> {
                 .collect();
         let live = self.movers.difference(applied).copied().collect();
         let mut offers = self.offers.clone();
-        let failure =
+        // A reader that cannot say what it would find is not asked. The image
+        // shows whether that matters: a real collision is an error there.
+        let rechecked =
             offers.recheck_definitions(self.basis, self.context.rule, &live, &affected)?;
-        Ok(failure.is_none().then_some(offers))
+        offers.adopt(rechecked);
+        Ok(offers)
     }
 
     /// The image of the projection's rungs, or why no image can hold them.
@@ -58,15 +61,7 @@ impl Engine<'_, '_> {
             let kept = self.p.pins.union(&self.p.withdrawal.entities);
             kept.chain(holds.keys()).copied().collect()
         };
-        let rechecked = if applied.is_empty() {
-            None
-        } else {
-            let Some(offers) = self.rechecked(&applied)? else {
-                let why = "a definition is not the one that was planned".into();
-                return Ok(Err(Refused { stop: "pass_abandoned", why }));
-            };
-            Some(offers)
-        };
+        let rechecked = if applied.is_empty() { None } else { Some(self.rechecked(&applied)?) };
         let offers = rechecked.as_ref().unwrap_or(self.offers);
         let edits = (set_id, &set, unchanged);
         let built = match self.p.build(basis, offers, edits, &applied, self.declare)? {

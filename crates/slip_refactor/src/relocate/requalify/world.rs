@@ -27,9 +27,10 @@ use std::collections::{HashMap, HashSet};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::decl::{DeclKind, NamespaceData};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::ast::types::TypeNames;
 use slip_kiln::kiln::definition_lookup::{
     DeclIdentityMove, DeclIdentityMoveError, NamespaceRename,
 };
@@ -69,12 +70,12 @@ pub(super) fn identity_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> +
     })
 }
 
-/// Kiln's movement of `moved`, less each using-declaration for which it finds no
-/// free place in the destination. `using acme::f;` that moves into `acme` meets
-/// the `f` it names there, and the compilers accept that. A using-declaration has
-/// no identity of its own that a key could be wrong about: only a name found
-/// *through* it needs its place, and such a name then gets a key that says it
-/// stayed. The judge of the image decides whether the declaration can stand there.
+/// Kiln's movement of `moved`, less each using-declaration that comes to stand
+/// beside what it names. `using acme::f;` that moves into `acme` declares nothing
+/// new there, and the compilers accept it; Kiln counts it as a collision with that
+/// `f`, and one collision leaves the reader without any movement. What the
+/// using-declaration names is in no doubt, but a name found *through* it is given
+/// the key of the place it leaves. The comparison of the images decides there.
 pub(super) fn select<'a>(
     ast: &'a Ast,
     sm: &'a SourceManager,
@@ -82,24 +83,58 @@ pub(super) fn select<'a>(
     moved: &mut Vec<DeclId>,
     retained: &[DeclId],
 ) -> Result<DeclIdentityMove<'a>, DeclIdentityMoveError> {
-    use DeclIdentityMoveError::{DestinationAmbiguous, DestinationCollision};
-    loop {
-        let error = match DeclIdentityMove::new(ast, sm, rename, moved, retained) {
-            Ok(movement) => return Ok(movement),
-            Err(error) => error,
-        };
-        let (DestinationCollision { incoming, .. } | DestinationAmbiguous { incoming, .. }) = error
-        else {
-            return Err(error);
-        };
-        let before = moved.len();
-        if ast.decls.get(incoming).kind() == DeclKind::Using {
-            moved.retain(|&d| d != incoming);
-        }
-        if moved.len() == before {
-            return Err(error);
-        }
+    moved.retain(|&d| !joins_its_target(ast, rename, d));
+    DeclIdentityMove::new(ast, sm, rename, moved, retained)
+}
+
+/// Whether the using-declaration `d` names only members of the namespace that
+/// the rule takes `d` to. A member that is only visible there, through a
+/// using-directive, is none.
+fn joins_its_target(ast: &Ast, rename: NamespaceRename<'_>, d: DeclId) -> bool {
+    if ast.decls.get(d).kind() != DeclKind::Using {
+        return false;
     }
+    let Some(mut home) = lookup_home(ast, d) else { return false };
+    let from = rename.from.len();
+    if home.len() < from || home.iter().zip(rename.from).any(|(own, old)| own != old) {
+        return false;
+    }
+    home.splice(..from, rename.to.iter().map(|part| (*part).to_owned()));
+    let mut targets = ast.using_shadows(d).map(|shadow| ast.strip_shadow(shadow)).peekable();
+    targets.peek().is_some() && targets.all(|t| lookup_home(ast, t).as_ref() == Some(&home))
+}
+
+/// The path of the namespace whose members include `d`, without the inline
+/// namespaces between them. None in an unnamed namespace, and for what is no
+/// namespace member. An enumerator is found where its unscoped enumeration is.
+fn lookup_home(ast: &Ast, d: DeclId) -> Option<Vec<String>> {
+    let mut path = Vec::new();
+    let mut at = ast.semantic_parent(d)?;
+    if ast.decls.get(d).kind() == DeclKind::EnumConstant {
+        at = ast.semantic_parent(at)?;
+    }
+    for _ in 0..MAX_CTX {
+        match ast.decls.get(at).kind() {
+            DeclKind::TranslationUnit => {
+                path.reverse();
+                return Some(path);
+            }
+            DeclKind::Namespace => {
+                let data = ast.decls.namespace(ast.first(at))?;
+                if data.flags & NamespaceData::ANONYMOUS != 0 {
+                    return None;
+                }
+                if !data.is_inline() {
+                    let mut name = String::new();
+                    ast.write_decl_name(at, false, &mut name);
+                    path.push(name);
+                }
+            }
+            _ => return None,
+        }
+        at = ast.semantic_parent(at)?;
+    }
+    None
 }
 
 /// What the using-declarations under `--from` name, by [`Ast::entity_key`].

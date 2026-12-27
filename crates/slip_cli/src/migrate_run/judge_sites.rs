@@ -190,6 +190,14 @@ fn decode(
     Ok(offers)
 }
 
+/// What the readers of a changed movement answer ([`Offers::recheck_definitions`]).
+/// It changes no offer before [`Offers::adopt`].
+pub(super) struct Rechecked {
+    keys: Vec<(Site, Digest, Option<Digest>)>,
+    /// Why the first reader without an answer has none.
+    pub failure: Option<RecheckFailure>,
+}
+
 type DefinitionKeys = Result<BTreeMap<DefinitionSite, Digest>, RecheckFailure>;
 
 // Even a named failure belongs to this round only on identical inputs.
@@ -212,6 +220,9 @@ pub(super) struct Offers {
     readers: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     shards: BTreeMap<Digest, Digest>,
     by_site: BTreeMap<Site, BTreeMap<Digest, Offer>>,
+    /// The definition sets that a reader has no key for in the current movement.
+    /// It is not asked there, as a reader that never had a key (WP-798).
+    unkeyed: BTreeSet<(Site, Digest)>,
     /// Spellings to try after a site's claim, with no binding to check.
     next: BTreeMap<Site, BTreeSet<Vec<u8>>>,
 }
@@ -667,12 +678,12 @@ impl Offers {
     /// A closed definition set instead embeds destination identities. Read
     /// the exact original lookup again for observers whose movement changed.
     pub(super) fn recheck_definitions(
-        &mut self,
+        &self,
         basis: &super::judge::Basis<'_>,
         rule: &slip_model::migrate::MigrateRule,
         live: &BTreeSet<Digest>,
         affected: &BTreeSet<Digest>,
-    ) -> crate::commands::Result<Option<RecheckFailure>> {
+    ) -> crate::commands::Result<Rechecked> {
         use crate::commands::Failure;
         use slip_model::Phase;
         self.recheck_readers(basis.selected, affected, |observer, sites| {
@@ -709,48 +720,59 @@ impl Offers {
     }
 
     fn recheck_readers(
-        &mut self,
+        &self,
         selected: &[Observer],
         affected: &BTreeSet<Digest>,
         mut read: impl FnMut(
             &Observer,
             &BTreeSet<DefinitionSite>,
         ) -> crate::commands::Result<(Vec<FileRef>, DefinitionKeys)>,
-    ) -> crate::commands::Result<Option<RecheckFailure>> {
+    ) -> crate::commands::Result<Rechecked> {
         let mut requests = BTreeMap::<_, BTreeSet<_>>::new();
         for (site, offers) in &self.by_site {
             for (&reader, offer) in offers {
                 if affected.contains(&reader)
                     && offer.candidates[0].expected.requirement == Requirement::DefinitionCandidates
                 {
-                    requests.entry(reader).or_default().insert((
-                        site.file.path.clone(),
-                        site.lo,
-                        site.hi,
-                    ));
+                    requests.entry(reader).or_default().insert(site.clone());
                 }
             }
         }
-        let mut updates = Vec::new();
+        let mut rechecked = Rechecked { keys: Vec::new(), failure: None };
         for observer in selected {
-            let Some(sites) = requests.get(&observer.id) else { continue };
-            let (files, keys) = read(observer, sites)?;
+            let Some(sites) = requests.remove(&observer.id) else { continue };
+            let at = |s: &Site| (s.file.path.clone(), s.lo, s.hi);
+            let (files, keys) = read(observer, &sites.iter().map(at).collect())?;
+            let known = |s: &Site| files.iter().any(|f| f.path == s.file.path);
+            let keys = keys.and_then(|keys| {
+                let key = |s: &Site| keys.get(&at(s)).copied().filter(|_| known(s));
+                let all: Option<Vec<_>> = sites.iter().map(key).collect();
+                all.ok_or(RecheckFailure::Unavailable)
+            });
             let keys = match keys {
-                Ok(keys) => keys,
-                Err(error) => return Ok(Some(error)),
+                Ok(keys) => keys.into_iter().map(Some).collect(),
+                Err(why) => {
+                    rechecked.failure.get_or_insert(why);
+                    vec![None; sites.len()]
+                }
             };
-            for at in sites {
-                let Some(&key) = keys.get(at) else { return Ok(Some(RecheckFailure::Unavailable)) };
-                let Ok(index) = files.binary_search_by(|file| file.path.cmp(&at.0)) else {
-                    return Ok(Some(RecheckFailure::Unavailable));
-                };
-                let site = Site { file: files[index].clone(), lo: at.1, hi: at.2 };
-                updates.push((site, observer.id, key));
-            }
+            let rows = sites.into_iter().zip(keys);
+            rechecked.keys.extend(rows.map(|(site, key)| (site, observer.id, key)));
         }
-        // All affected readers must describe one movement. A late failure
-        // leaves the last successful set of offers intact.
-        for (site, reader, key) in updates {
+        Ok(rechecked)
+    }
+
+    /// All affected readers describe one movement, so their keys change together.
+    /// The key that a reader had belongs to another movement: in an image where
+    /// `legacy::f` stays it would confirm `acme::f`, a different function. So a
+    /// reader that has no new key loses the old one, and the image is judged
+    /// without its answer.
+    pub(super) fn adopt(&mut self, rechecked: Rechecked) {
+        for (site, reader, key) in rechecked.keys {
+            let Some(key) = key else {
+                self.unkeyed.insert((site, reader));
+                continue;
+            };
             let offer = self
                 .by_site
                 .get_mut(&site)
@@ -759,8 +781,8 @@ impl Offers {
             for candidate in &mut offer.candidates {
                 candidate.expected.key = key;
             }
+            self.unkeyed.remove(&(site, reader));
         }
-        Ok(None)
     }
 
     /// A retirement consumes a candidate-only slot. Such a slot requires
@@ -782,6 +804,7 @@ impl Offers {
             // rungs, including when that reader did not suggest this text.
             let readings = offers
                 .iter()
+                .filter(|&(&id, _)| !self.unkeyed.contains(&(site.clone(), id)))
                 .filter_map(|(&id, offer)| offer.candidates.first().map(|c| (id, c)))
                 .collect();
             let joined = Joined { rung: JudgeRung::Keep, action, readings };
@@ -940,9 +963,31 @@ pub(super) mod tests {
                     Ok((vec![site.file.clone()], answer))
                 })
                 .unwrap();
-            assert_eq!(result, (!retry).then_some(failed));
-            check(&offers, if retry { next } else { initial });
+            assert_eq!(result.failure, (!retry).then_some(failed));
+            // An answer changes nothing before it is adopted.
+            check(&offers, initial);
+            let mut adopted = offers.clone();
+            adopted.adopt(result);
+            // The reader that failed is not asked. It never keeps the old key.
+            let actions = BTreeMap::from([(site.clone(), JudgeAction::Keep)]);
+            adopted.readers.insert(site.file.path.clone(), ids.clone());
+            let asked = adopted.sweep_choices(&actions).remove(&site).unwrap().joined.readings;
+            let keys: Vec<_> = asked.iter().map(|(&id, c)| (id, c.expected.key)).collect();
+            if retry {
+                assert_eq!(keys, ids.iter().map(|&id| (id, next)).collect::<Vec<_>>());
+                offers = adopted;
+            } else {
+                assert_eq!(keys, [(readers[0].id, Digest([3; 32]))]);
+                // The next movement that it can describe gives it a key again.
+                let again = adopted.recheck_readers(&readers, &ids, |_, sites| {
+                    let keys = sites.iter().cloned().map(|s| (s, next)).collect();
+                    Ok((vec![site.file.clone()], Ok(keys)))
+                });
+                adopted.adopt(again.unwrap());
+                assert_eq!(adopted.sweep_choices(&actions)[&site].joined.readings.len(), 2);
+            }
         }
+        check(&offers, next);
         let [a, b] = [readers[0].id, readers[1].id];
         assert_eq!(seen, [a, b, a, b]);
         let missing = offers
@@ -950,13 +995,13 @@ pub(super) mod tests {
                 Ok((vec![site.file.clone()], Ok(BTreeMap::new())))
             })
             .unwrap();
-        assert_eq!(missing, Some(RecheckFailure::Unavailable));
+        assert_eq!(missing.failure, Some(RecheckFailure::Unavailable));
         let missing = offers
             .recheck_readers(&readers, &ids, |_, sites| {
                 Ok((vec![], Ok(sites.iter().cloned().map(|s| (s, initial)).collect())))
             })
             .unwrap();
-        assert_eq!(missing, Some(RecheckFailure::Unavailable));
+        assert_eq!(missing.failure, Some(RecheckFailure::Unavailable));
         check(&offers, next);
     }
 
