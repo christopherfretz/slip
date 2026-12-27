@@ -1,0 +1,11 @@
+stay-explain.1: stays 0, pins 0, reach rows 0
+stay-explain.2: stays 3, pins 3, reach rows 0
+  S6:pin 3
+stay-explain.3: stays 5, pins 5, reach rows 0
+  S6:pin 5
+stay-explain.4: stays 56, pins 50, reach rows 2
+  S6:pin 50
+  S7:unnamed_positional 6
+stay-explain.5: stays 57, pins 51, reach rows 7
+  S6:pin 51
+  S7:unnamed_positional 6

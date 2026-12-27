@@ -1,0 +1,46 @@
+A: no switch (branch probes/standin-pin, commit b8592d8a7a79, a-short). B: SLIP_TRIAL_FRIEND_LINES=1.
+
+| Judgment | A accepted | A rejected | A not parsed | B accepted | B rejected | B not parsed |
+|---|---|---|---|---|---|---|
+| 1 | 8 (1+7) | 4 | 92 | 8 (1+7) | 4 | 92 |
+| 2 | 18 (5+13) | 42 | 44 | 18 (5+13) | 42 | 44 |
+| 3 | 9 (1+8) | 22 | 73 | 9 (1+8) | 22 | 73 |
+| 4 | 18 (5+13) | 82 | 4 | 18 (5+13) | 82 | 4 |
+| 5 | 9 (1+8) | 8 | 87 | 9 (1+8) | 8 | 87 |
+| 6 | 18 (5+13) | 17 | 69 | 18 (5+13) | 36 | 50 |
+| 7 | 11 (1+10) | 12 | 81 | 11 (1+10) | 5 | 88 |
+| 8 | 20 (5+15) | 14 | 70 | 20 (5+15) | 9 | 75 |
+| 9 | - | - | - | 0 (0+0) | 0 | 4 |
+
+Stays of A:
+stay-explain.2: stays 3, pins 3, reach rows 0
+  S6:pin 3
+stay-explain.3: stays 34, pins 5, reach rows 6
+  S6:pin 5
+  S7:dependent_to_primary 14
+  S7:primary_to_dependent 15
+stay-explain.4: stays 89, pins 48, reach rows 8
+  PhysicalFriend:physical_friend 2
+  S6:pin 48
+  S7:dependent_to_primary 17
+  S7:primary_to_dependent 16
+  S7:unnamed_positional 6
+stay-explain.5: stays 90, pins 49, reach rows 8
+  PhysicalFriend:physical_friend 2
+  S6:pin 49
+  S7:dependent_to_primary 17
+  S7:primary_to_dependent 16
+  S7:unnamed_positional 6
+
+Stays of B:
+stay-explain.1: stays 0, pins 0, reach rows 0
+stay-explain.2: stays 3, pins 3, reach rows 0
+  S6:pin 3
+stay-explain.3: stays 5, pins 5, reach rows 0
+  S6:pin 5
+stay-explain.4: stays 56, pins 50, reach rows 2
+  S6:pin 50
+  S7:unnamed_positional 6
+stay-explain.5: stays 57, pins 51, reach rows 7
+  S6:pin 51
+  S7:unnamed_positional 6
