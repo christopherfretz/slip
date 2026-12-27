@@ -3776,5 +3776,7 @@ mod reexported_destination_name;
 mod wp791_friend_outside;
 #[path = "migrate_run/wp820_holds.rs"]
 mod wp820_holds;
+#[path = "migrate_run/wp821_relate.rs"]
+mod wp821_relate;
 #[path = "migrate_run/wp827_friend_lines.rs"]
 mod wp827_friend_lines;

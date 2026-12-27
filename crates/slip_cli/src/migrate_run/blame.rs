@@ -156,6 +156,16 @@ impl Survey {
             .collect()
     }
 
+    /// The text of a file in the image, or in the files before the edits.
+    pub fn content(&self, image: &Overlay, path: &[u8], post: bool) -> Option<Content> {
+        if let Some(i) = image.find(path) {
+            let f = &image.files[i];
+            Some(if post { f.post } else { f.pre })
+        } else {
+            self.files.get(path).copied()
+        }
+    }
+
     /// The moving declarations of a file.
     pub fn moving<'a>(
         &'a self,
@@ -200,9 +210,13 @@ impl Survey {
 
     #[cfg(test)]
     pub(super) fn with_member(path: &[u8], key: Digest) -> Self {
-        let member = MemberUnit { lo: 0, hi: 1, key };
-        let members = BTreeMap::from([(path.to_vec(), BTreeSet::from([member]))]);
-        Self { members, ..Self::default() }
+        Self::with_members(path, &[(0, 1, key)])
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_members(path: &[u8], members: &[(u64, u64, Digest)]) -> Self {
+        let members = members.iter().map(|&(lo, hi, key)| MemberUnit { lo, hi, key }).collect();
+        Self { members: BTreeMap::from([(path.to_vec(), members)]), ..Self::default() }
     }
 
     pub fn unit(&self, key: Digest) -> Option<Digest> {
@@ -430,12 +444,7 @@ impl<'a> Index<'a> {
     }
 
     fn content(&self, path: &[u8], post: bool) -> Option<Content> {
-        if let Some(i) = self.image.find(path) {
-            let f = &self.image.files[i];
-            Some(if post { f.post } else { f.pre })
-        } else {
-            self.survey.files.get(path).copied()
-        }
+        self.survey.content(self.image, path, post)
     }
 
     fn add(&self, found: &mut Matches, address: Address<'_>, rank: u8) {
@@ -752,6 +761,8 @@ pub(super) struct Round {
     /// index in the evidence.
     pub diagnostic_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
     pub finding_sites: BTreeMap<(Digest, usize), Site>,
+    /// The unit that an error of a reader names, by its number.
+    pub diagnostic_units: BTreeMap<(Digest, usize), Digest>,
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
     unplaced: BTreeSet<&'static str>,
@@ -944,6 +955,9 @@ impl Round {
             }
             if let Some(at) = target.site() {
                 self.diagnostic_sites.insert((id, ordinal), BTreeSet::from([at.clone()]));
+            }
+            if let Target::Unit(key) = target {
+                self.diagnostic_units.insert((id, ordinal), key);
             }
             if first {
                 self.first.insert(id, target.clone());

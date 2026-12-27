@@ -362,6 +362,8 @@ pub(super) struct Trace {
     run: holds::RunLedger,
     /// The units that the judged control kept back, for its report.
     stays: Vec<Value>,
+    /// What the rows of each rejected image referred to, for its report.
+    relations: Vec<Value>,
     /// The readers for whose first error a unit stayed.
     erred: BTreeSet<Digest>,
     /// The units that were to stay, had the fold not refused that plan.
