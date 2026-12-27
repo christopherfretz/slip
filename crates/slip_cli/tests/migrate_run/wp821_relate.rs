@@ -4,6 +4,7 @@ use super::wp463_ladders::rows;
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::{control, first_rejection, same_value};
 use super::*;
+use std::collections::BTreeSet;
 
 const JUDGED: &[&str] = &["--judged-control", "--closed-world"];
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -84,6 +85,8 @@ fn added(standard: &str) -> Run {
 struct Relation<'a> {
     row: (&'a str, &'a str),
     at: Option<(&'a str, u64)>,
+    /// What the row itself names. It can be the holder of the place.
+    names: Vec<(&'a str, bool)>,
     via: (&'a str, Option<&'a str>),
     found: Vec<(&'a str, bool)>,
     bringers: Vec<(&'a str, bool)>,
@@ -97,10 +100,12 @@ fn relations(run: &Run) -> Vec<Vec<Relation<'_>>> {
     let plans = plans.map(|plan| {
         let listed: Vec<_> = rows(plan, "rows").iter().map(relation).collect();
         let totals = plan.get("totals").unwrap();
-        for via in ["named", "ordinary", "adl", "unknown"] {
+        for via in ["ordinary", "adl", "unknown"] {
             let count = listed.iter().filter(|r| r.via.0 == via).count() as u64;
             assert_eq!(get_u64(totals, via), Some(count), "{via}: {plan:?}");
         }
+        let naming = listed.iter().filter(|r| !r.names.is_empty()).count() as u64;
+        assert_eq!(get_u64(plan, "naming"), Some(naming));
         assert_eq!(get_u64(plan, "omitted"), Some(0));
         listed
     });
@@ -122,6 +127,7 @@ fn relation(row: &Value) -> Relation<'_> {
             let path = get_str(at, "path").unwrap();
             (path.rsplit_once('/').unwrap().1, get_u64(at, "offset").unwrap())
         }),
+        names: entities("names"),
         via: (get_str(row, "via").unwrap(), get_str(row, "record")),
         found: entities("found"),
         bringers: entities("bringers"),
@@ -150,6 +156,7 @@ fn wp821_a_dependent_call_refers_to_what_an_argument_brought() {
         let want = Relation {
             row: ("finding", "DerivedChanged"),
             at: Some(("c.h", at(PRINT, "PrintTo(t)"))),
+            names: vec![],
             via: ("adl", Some("lookup")),
             found: vec![
                 ("legacy::detail::PrintTo", true),
@@ -175,6 +182,7 @@ fn wp821_a_call_refers_to_the_function_that_was_lost() {
         let want = || Relation {
             row: ("diagnostic", ""),
             at: Some(("m.cpp", at(TAKES, "take("))),
+            names: vec![],
             via: ("adl", Some("lookup")),
             found: vec![("legacy::take(legacy::Arg)", true)],
             bringers: vec![("legacy::Arg", false)],
@@ -212,19 +220,21 @@ namespace acme { template <class T> int operator+(T &, T &) { return 7; } }
         assert_eq!(run.stop(), "base_verified");
         let first = ["m.cpp: binding x2", "m.cpp: finding: Changed"];
         assert_eq!(first_rejection(&run.summary), first);
-        let of = |row, offset, via| Relation {
+        let plus = || vec![("legacy::operator+(const legacy::C &, const legacy::C &)", true)];
+        let of = |row, offset, names| Relation {
             row,
             at: Some(("m.cpp", offset)),
-            via,
-            found: vec![("legacy::operator+(const legacy::C &, const legacy::C &)", true)],
+            names,
+            via: ("ordinary", Some("claim")),
+            found: plus(),
             bringers: vec![],
             context: vec![],
             joined: false,
         };
         let [one, two] = ["legacy::operator+(a", "legacy::operator+(b"].map(|s| at(&main, s));
-        let slot = |offset| of(("binding", ""), offset, ("named", None));
+        let slot = |offset| of(("binding", ""), offset, plus());
         let name = one + "legacy::".len() as u64;
-        let finding = of(("finding", "Changed"), name, ("ordinary", Some("claim")));
+        let finding = of(("finding", "Changed"), name, vec![]);
         assert_eq!(relations(&run), [[slot(one), slot(two), finding]], "{standard}");
     }
 }
@@ -249,6 +259,7 @@ int main() { return legacy::S{}.v; }
         let want = Relation {
             row: ("diagnostic", ""),
             at: Some(("m.cpp", at(main, "CALL(h)"))),
+            names: vec![],
             via: ("ordinary", Some("claim")),
             found: vec![("legacy::h()", true)],
             bringers: vec![],
@@ -281,6 +292,7 @@ int main() { int a = 1; long b = 2; return F(a) * 10 + F(b); }
         let want = Relation {
             row: ("diagnostic", ""),
             at: Some(("h.h", at(h, "legacy::f(X)"))),
+            names: vec![],
             via: ("ordinary", Some("claim")),
             found: vec![("legacy::f(const int &)", true), ("legacy::f(const long &)", true)],
             bringers: vec![],
@@ -315,6 +327,7 @@ int main() { legacy::Holder h{{2}}; return gt::print(h); }
         let want = Relation {
             row: ("finding", "DerivedChanged"),
             at: Some(("c.h", at(dep, "PrintTo(t)"))),
+            names: vec![],
             via: ("unknown", None),
             found: vec![],
             bringers: vec![],
@@ -322,5 +335,110 @@ int main() { legacy::Holder h{{2}}; return gt::print(h); }
             joined: false,
         };
         assert_eq!(relations(&run)[0], [want], "{standard}");
+    }
+}
+
+/// The finding is about the call `f(c)`, and names the function that holds the
+/// call. That is not what the call refers to. The plan keeps the text of the
+/// call, and its claim there has no entity, so nothing says what it refers to.
+#[test]
+fn wp821_a_finding_does_not_refer_to_the_function_that_holds_it() {
+    let dep = "#pragma once
+namespace acme { template <class T> int f(T &) { return 7; } }
+";
+    let h = "#pragma once
+namespace legacy { struct C { int v; }; inline int f(const C &c) { return c.v; }
+inline int caller() { C c{2}; return f(c); } }
+";
+    let main = "#include \"dep/a.h\"
+#include \"h.h\"
+int main() { return legacy::caller(); }
+";
+    for standard in STANDARDS {
+        let run = run("holder", standard, main, &[("dep/a.h", dep), ("h.h", h)], "");
+        same_value(standard, &run.root, &run.summary, 2);
+        let of = |row, name| Relation {
+            row,
+            at: Some(("h.h", at(h, "f(c)"))),
+            names: vec![(name, true)],
+            via: ("unknown", None),
+            found: vec![],
+            bringers: vec![],
+            context: vec![("legacy::caller()", true)],
+            joined: false,
+        };
+        let slot = of(("binding", ""), "legacy::f(const legacy::C &)");
+        let finding = of(("finding", "Changed"), "legacy::caller()");
+        assert_eq!(relations(&run), [[slot, finding]], "{standard}");
+    }
+}
+
+/// The call `f(t, 0)` is `gt::f` in the sources. The image makes it ambiguous,
+/// and the error has a note at `legacy::f`, which the old program never found
+/// there. No record says what it found.
+#[test]
+fn wp821_an_ambiguous_call_does_not_refer_to_what_it_never_found() {
+    let dep = "#pragma once
+namespace acme { struct D { int v; }; }
+namespace gt { inline int f(acme::D d, long) { return d.v; }
+template <class T> int call(T t) { return f(t, 0); } }
+";
+    let h = "#pragma once
+#include \"dep/a.h\"
+namespace legacy { inline int f(acme::D d, long) { return d.v + 100; } }
+";
+    let main = "#include \"h.h\"
+int main() { return gt::call(acme::D{1}) + legacy::f(acme::D{2}, 0); }
+";
+    for standard in STANDARDS {
+        let run = run("note", standard, main, &[("dep/a.h", dep), ("h.h", h)], "");
+        same_value(standard, &run.root, &run.summary, 103);
+        let want = Relation {
+            row: ("diagnostic", ""),
+            at: Some(("a.h", at(dep, "f(t, 0)"))),
+            names: vec![("legacy::f(acme::D, long)", true)],
+            via: ("unknown", None),
+            found: vec![],
+            bringers: vec![],
+            context: vec![],
+            joined: false,
+        };
+        assert_eq!(relations(&run), [[want]], "{standard}");
+    }
+}
+
+/// Two readers ask at one place of a shared header, and each gets the claim of
+/// its own plan.
+#[test]
+fn wp821_each_reader_has_the_claims_of_its_own_plan() {
+    let dep = "#pragma once\nnamespace legacy {}\n#define CALL(F) legacy::F()\n";
+    let h = "#pragma once
+#include \"dep/a.h\"
+namespace legacy { inline int a() { return 2; } inline int b() { return 3; } }
+namespace legacy { namespace { struct S { int v = CALL(PICK); }; } }
+";
+    let main = "#define PICK a
+#include \"h.h\"
+int n();
+int main() { return legacy::S{}.v * 10 + n(); }
+";
+    let other = "#define PICK b
+#include \"h.h\"
+int n() { return legacy::S{}.v; }
+";
+    let extra = [("dep/a.h", dep), ("h.h", h), ("n.cpp", other)];
+    for standard in STANDARDS {
+        let run = run("readers", standard, main, &extra, "");
+        same_value(standard, &run.root, &run.summary, 23);
+        let mut all = BTreeSet::new();
+        for plan in rows(control(&run.summary), "relations") {
+            for row in rows(plan, "rows") {
+                let reader = get_str(row, "reader").unwrap().rsplit('/').next().unwrap();
+                let found = relation(row).found;
+                all.extend(found.into_iter().map(|(name, _)| (reader, name)));
+            }
+        }
+        let want = [("m.cpp", "legacy::a()"), ("n.cpp", "legacy::b()")];
+        assert_eq!(all, BTreeSet::from(want), "{standard}");
     }
 }

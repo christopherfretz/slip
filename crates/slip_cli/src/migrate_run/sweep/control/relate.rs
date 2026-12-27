@@ -1,7 +1,8 @@
 //! WP-821. What each row of a rejected reader refers to: the entities that the
 //! program before the edits resolved at the place that was refuted. The planner
-//! and the survey recorded them. This reads the record and reports it. Nothing
-//! here says what a lookup would find in the image, and nothing acts on it.
+//! and the survey recorded them. This reads the record and reports it. What the
+//! row itself names is kept apart: it can be what holds the place, or what only
+//! the image's lookup finds. Nothing acts on either.
 use super::holds::{RowId, path_text, sorted};
 use super::{BTreeMap, BTreeSet, Digest, Physical, Site, Value, blame, coordinates, json_obj};
 use super::{Shard, json_u64};
@@ -29,7 +30,7 @@ pub(super) struct Spot {
 /// What a row says of what it is about.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) struct About {
-    /// The moving unit that the row names by itself.
+    /// The unit that the row names by itself. Not what is referred to there.
     pub named: Option<Digest>,
     /// Its places, in the order in which they are asked.
     pub places: Vec<Spot>,
@@ -110,8 +111,6 @@ impl About {
 /// How the program before the edits came to what it found.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(super) enum Via {
-    /// The row names it.
-    Named,
     /// The planner's claim at the place, or a lookup by scope.
     Ordinary,
     /// A lookup through the arguments, whose classes and enums are `bringers`.
@@ -120,22 +119,21 @@ pub(super) enum Via {
     Unknown,
 }
 
-const VIAS: [&str; 4] = ["named", "ordinary", "adl", "unknown"];
+const VIAS: [&str; 3] = ["ordinary", "adl", "unknown"];
 
 impl Via {
     fn name(&self) -> &'static str {
         VIAS[match self {
-            Self::Named => 0,
-            Self::Ordinary => 1,
-            Self::Adl { .. } => 2,
-            Self::Unknown => 3,
+            Self::Ordinary => 0,
+            Self::Adl { .. } => 1,
+            Self::Unknown => 2,
         }]
     }
 
     fn bringers(&self) -> impl Iterator<Item = &Digest> {
         let bringers = match self {
             Self::Adl { bringers } => Some(bringers),
-            Self::Named | Self::Ordinary | Self::Unknown => None,
+            Self::Ordinary | Self::Unknown => None,
         };
         bringers.into_iter().flatten()
     }
@@ -151,11 +149,14 @@ pub(super) struct Flags {
     pub uses_joined: bool,
 }
 
-/// What one row refers to.
+/// What one row names, and what it refers to.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Relation {
     pub row: RowId,
     pub at: Vec<Spot>,
+    /// What the row names by itself. It can be the holder of the place, or an
+    /// entity that only the lookup in the image finds.
+    pub names: BTreeSet<Digest>,
     /// Which of the places gave the answer, and from what record.
     pub from: Option<(usize, &'static str)>,
     /// All of them, those that stay too.
@@ -187,6 +188,9 @@ fn claims(
     let shard = basis.store.read_shard(&basis.plan_id, Phase::Map, basis.round, reader);
     let Some(bytes) = shard.map_err(|e| e.to_string())? else { return Ok(None) };
     let shard = Shard::from_bytes(&bytes).map_err(|e| e.to_string())?;
+    if shard.observer != *reader || shard.phase != Phase::Map || shard.round != basis.round {
+        return Err("the plan of another reader or round".into());
+    }
     let Some(edits) = shard.edits.filter(|edits| edits.failure.is_none()) else {
         return Ok(None);
     };
@@ -255,8 +259,8 @@ fn looked_up(rows: &[HoldRow], survey: &blame::Survey) -> (BTreeSet<Digest>, Via
 }
 
 /// One relation for each row of each reader. The first source that gives an
-/// entity answers for the row: its own name, then at each of its places the
-/// claims of the reader's plan and the lookups there.
+/// entity answers for the row: at each of its places in turn, the claims of the
+/// reader's plan, then the lookups there. What the row names is no source.
 pub(super) fn relate(
     readers: impl Iterator<Item = (Digest, Vec<(RowId, About)>)>,
     survey: &blame::Survey,
@@ -276,6 +280,7 @@ pub(super) fn relate(
             let context = around.find(|units| !units.is_empty()).unwrap_or_default();
             let mut relation = Relation {
                 row,
+                names: about.named.into_iter().collect(),
                 from: None,
                 found: BTreeSet::new(),
                 via: Via::Unknown,
@@ -284,7 +289,7 @@ pub(super) fn relate(
                 at: about.places,
             };
             if !unreadable {
-                relation.resolve(about.named, claims.as_ref(), survey, table);
+                relation.resolve(claims.as_ref(), survey, table);
             }
             relations.push(relation);
         }
@@ -293,17 +298,7 @@ pub(super) fn relate(
 }
 
 impl Relation {
-    fn resolve(
-        &mut self,
-        named: Option<Digest>,
-        claims: Option<&Claims>,
-        survey: &blame::Survey,
-        table: &Physical,
-    ) {
-        if let Some(key) = named {
-            (self.found, self.via) = (BTreeSet::from([key]), Via::Named);
-            return;
-        }
+    fn resolve(&mut self, claims: Option<&Claims>, survey: &blame::Survey, table: &Physical) {
         for (i, at) in self.at.iter().enumerate() {
             if let Some(claims) = claims {
                 let (found, joined) = claimed(claims, survey, at);
@@ -323,7 +318,7 @@ impl Relation {
     }
 
     fn json(&self, main: Value, table: &Physical, movers: &BTreeSet<Digest>) -> Row {
-        let names = |keys: &mut dyn Iterator<Item = &Digest>| {
+        let entities = |keys: &mut dyn Iterator<Item = &Digest>| {
             sorted(keys.map(|key| {
                 vec![
                     ("name", table.label(key).map_or(Value::Null, |name| Value::Str(name.into()))),
@@ -346,12 +341,13 @@ impl Relation {
             ("kind", Value::Str((*reason).into())),
             ("finding", finding.as_ref().map_or(Value::Null, |kind| Value::Str(kind.clone()))),
             ("places", Value::Array(places.collect())),
+            ("names", entities(&mut self.names.iter())),
             ("via", Value::Str(self.via.name().into())),
             ("record", from.map_or(Value::Null, |(_, record)| Value::Str(record.into()))),
             ("place", from.map_or(Value::Null, |(i, _)| json_u64(i as u64))),
-            ("found", names(&mut self.found.iter())),
-            ("bringers", names(&mut self.via.bringers())),
-            ("context", names(&mut self.context.iter())),
+            ("found", entities(&mut self.found.iter())),
+            ("bringers", entities(&mut self.via.bringers())),
+            ("context", entities(&mut self.context.iter())),
             ("unreadable", Value::Bool(self.flags.unreadable)),
             ("no_plan", Value::Bool(self.flags.no_plan)),
             ("uses_joined", Value::Bool(self.flags.uses_joined)),
@@ -394,6 +390,7 @@ pub(super) fn report(
     for relation in relations {
         *totals.entry(relation.via.name()).or_default() += 1;
     }
+    let naming = relations.iter().filter(|relation| !relation.names.is_empty()).count();
     let mut rows: Vec<_> = relations
         .iter()
         .map(|relation| {
@@ -412,6 +409,7 @@ pub(super) fn report(
     json_obj(vec![
         ("plan", json_u64(basis.round)),
         ("totals", json_obj(totals.into())),
+        ("naming", json_u64(naming as u64)),
         ("omitted", json_u64(omitted as u64)),
         ("rows", Value::Array(rows)),
     ])

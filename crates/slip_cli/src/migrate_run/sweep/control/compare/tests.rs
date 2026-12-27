@@ -116,3 +116,25 @@ fn wp821_a_finding_is_kept_with_the_mover_that_it_names() {
         }
     }
 }
+
+/// WP-821. Two findings that nobody could decide: each row has what its own
+/// finding names.
+#[test]
+fn wp821_each_undecided_finding_is_kept_with_its_own_mover() {
+    let other = Digest([9; 32]);
+    let undecided = |key| Finding {
+        kind: FindingKind::Indeterminate,
+        key: Some(key),
+        file: b"/src/m.cpp".to_vec(),
+        pre: Some(Digest([4; 32])),
+        post: Some(Digest([4; 32])),
+        name: "f".into(),
+        location: None,
+    };
+    let rows = rows_of(&[undecided(UNIT), undecided(other)], &[UNIT, other]);
+    let told = rows.told(READER.0);
+    let named: BTreeMap<_, _> =
+        told.into_iter().map(|(id, about)| (id.place, about.named)).collect();
+    let of = |key| (Some(Place::Key(key)), Some(key));
+    assert_eq!(named, BTreeMap::from([of(UNIT), of(other)]));
+}

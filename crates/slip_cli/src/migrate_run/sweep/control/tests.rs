@@ -721,6 +721,47 @@ fn wp821_each_row_is_kept_with_what_it_is_about() {
     assert_eq!(about(|_| ()), [("no_answer", relate::About::default())]);
 }
 
+/// WP-821. Of a rejected reader and one that could not answer for a place, only
+/// the first has a relation.
+#[test]
+fn wp821_a_reader_that_is_not_rejected_has_no_relation() {
+    let other = Digest([9; 32]);
+    let mut p = projection();
+    let units = BTreeMap::from([(UNIT, "finding")]);
+    let unread = BTreeMap::from([(other, RecheckFailure::Unit(UNIT))]);
+    let mut m = Measured { units, unread, ..measured(&p, &[], &[]) };
+    m.rows.add(READER, Digest([5; 32]), "finding", Value::Null);
+    let mut result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+    let judgment = Rc::get_mut(&mut result.control.as_mut().unwrap().judgment).unwrap();
+    judgment.readers = [(READER.0, protocol::Reader::default())].into();
+    assert!(next_plan(&mut p, &result).0);
+    let [plan] = &*p.trace.relations else { panic!("{:?}", p.trace.relations) };
+    let rows = plan.get("rows").and_then(Value::as_array).unwrap().iter();
+    let kinds: Vec<_> = rows.map(|row| row.get("kind").and_then(Value::as_str).unwrap()).collect();
+    assert_eq!(kinds, ["finding"]);
+}
+
+/// WP-821. A plan has an entry only if its search had nothing left to propose
+/// and its image was rejected, even if nothing stays after that.
+#[test]
+fn wp821_only_a_search_with_nothing_to_propose_writes_relations() {
+    use protocol::Stop;
+    let left = "nothing_to_propose";
+    for (stop, forward_stop, entries) in [
+        (Stop::Rejected, left, 1),
+        (Stop::GateRejected, left, 1),
+        (Stop::Published, left, 0),
+        (Stop::Rejected, "rounds_without_judgment", 0),
+        (Stop::Rejected, "judgments_disagreed", 0),
+        (Stop::BudgetExhausted, "budget", 0),
+    ] {
+        let mut p = projection();
+        let result = ended(measured(&p, &[], &[]), stop, forward_stop);
+        assert!(!next_plan(&mut p, &result).0);
+        assert_eq!(p.trace.relations.len(), entries, "{stop:?} {forward_stop}");
+    }
+}
+
 /// What the ledger of `p` says of its only hold: the state after each plan, and
 /// how many rows had no place.
 pub(super) fn read(p: &mut Projection) -> (Vec<(u64, String)>, u64) {
