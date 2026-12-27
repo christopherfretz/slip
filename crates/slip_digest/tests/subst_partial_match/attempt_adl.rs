@@ -71,14 +71,21 @@ fn adl_namespaces(ast: &Ast) -> Vec<String> {
     names
 }
 
-fn assert_attempt_unit(pre: &Output, post: &Output) -> String {
-    assert!(substitution_causes(pre).is_empty(), "{:?}", causes(pre));
-    assert!(substitution_causes(post).is_empty(), "{:?}", causes(post));
-    let [attempt] = unit_names(pre).try_into().expect("one failed match");
-    assert_eq!(unit_names(post), [attempt]);
-    attempt.to_owned()
+/// One failed match on each side, the same one, which counts one lookup.
+fn assert_undecided_attempt(pre: &Output, post: &Output) -> String {
+    let [(attempt, cause)] = substitution_causes(pre).try_into().expect("one undecided match");
+    assert_eq!(cause, Cause::Unaccounted("substitution/unaccounted"));
+    assert_eq!(substitution_causes(post), [(attempt.clone(), cause)]);
+    assert_eq!(unit_names(pre), [attempt.as_str()]);
+    assert_eq!(unit_names(post), [attempt.as_str()]);
+    attempt
 }
 
+/// The split alone changes no section, so nothing is seen to differ. It was
+/// verified until Kiln WP-6366: `declval<const T &>()` as an operand completes
+/// `Opt<int>`, no row of the match names that class, and the key counts one. So
+/// the match is undecided on both sides. It verifies again when the front end
+/// records the completed class.
 #[test]
 fn split_associated_namespace_with_equal_routes_verifies() {
     let (pre, a) = inspect_cpp(&whole(), &RuleTable::empty(), &[], |ast| {
@@ -87,13 +94,18 @@ fn split_associated_namespace_with_equal_routes_verifies() {
     let (post, b) = inspect_cpp(&split(""), &relocate_rule(), &[], |ast| {
         assert_eq!(adl_namespaces(ast), ["m", "n"]);
     });
-    assert_attempt_unit(&pre, &post);
+    let attempt = assert_undecided_attempt(&pre, &post);
     assert_eq!(a.streams.0.keys().collect::<Vec<_>>(), b.streams.0.keys().collect::<Vec<_>>());
     assert!(differing(&a, &b).is_empty(), "{:?}", differing(&a, &b));
     let pair = compare(&pre, &post);
-    assert_eq!(pair.kind, VerdictKind::Verified, "{pair:?}");
+    assert_eq!(pair.kind, VerdictKind::Mismatch, "{pair:?}");
+    assert_eq!(pair.findings, [(FindingKind::DerivedIndeterminate, attempt)], "{pair:?}");
 }
 
+/// The wrong image is rejected by the two declarations that it adds. The match
+/// rejected it too, as `DerivedChanged`, until Kiln WP-6366 charged the class
+/// that it completes: its section still differs, but the row is undecided. It
+/// comes back when the front end records the completed class (Kiln WP-6780).
 #[test]
 fn split_associated_namespace_with_a_new_candidate_rejects() {
     let (pre, a) = digest_cpp(&whole(), &RuleTable::empty(), &[]);
@@ -107,10 +119,16 @@ fn split_associated_namespace_with_a_new_candidate_rejects() {
             assert_eq!(adl_namespaces(ast), ["m", "n"]);
         },
     );
-    let attempt = assert_attempt_unit(&pre, &post);
+    let attempt = assert_undecided_attempt(&pre, &post);
     assert_eq!(a.streams.0.keys().collect::<Vec<_>>(), b.streams.0.keys().collect::<Vec<_>>());
     assert_eq!(differing(&a, &b), BTreeSet::from([Section::Attempt]));
     let pair = compare(&pre, &post);
     assert_eq!(pair.kind, VerdictKind::Mismatch, "{pair:?}");
-    assert!(pair.findings.contains(&(FindingKind::DerivedChanged, attempt)), "{pair:?}");
+    let tag = |name: &str| (FindingKind::Added, name.to_owned());
+    let expected = BTreeSet::from([
+        tag("m::Tag"),
+        tag("m::operator<<(m::Tag, m::Tag)"),
+        (FindingKind::DerivedIndeterminate, attempt),
+    ]);
+    assert_eq!(pair.findings.iter().cloned().collect::<BTreeSet<_>>(), expected, "{pair:?}");
 }
