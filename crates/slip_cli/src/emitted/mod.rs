@@ -6,11 +6,13 @@ pub(crate) mod build;
 pub(crate) mod compare;
 mod identity;
 mod judge;
+mod order;
 mod tree;
 
 use slip_model::migrate::symbols::SymbolRow;
 
 pub(crate) use judge::{Answer, Asked, Compilers, Judge, Outside, Reader, Same};
+pub(crate) use order::{ByOrder, Rule};
 
 /// The rows of one unit's source and image, by the keys of the source: of
 /// what a rule touches and of what has an assembler name.

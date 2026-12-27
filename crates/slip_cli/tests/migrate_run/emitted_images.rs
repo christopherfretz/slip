@@ -65,11 +65,24 @@ impl Program<'_> {
 
     /// The same with `flags` in the command.
     pub fn run_with(&self, compiler: &Compiler, standard: &str, mode: &str, flags: &[&str]) -> Ran {
+        self.run_beside(compiler, standard, mode, flags, &[])
+    }
+
+    /// The same with more files. One that ends in `.cpp` has a command of its
+    /// own.
+    pub fn run_beside(
+        &self,
+        compiler: &Compiler,
+        standard: &str,
+        mode: &str,
+        flags: &[&str],
+        beside: &[(&str, &str)],
+    ) -> Ran {
         let tag = format!("{}{}", self.tag, flags.concat());
         let at = format!("wp713-{tag}-{}-{standard}{mode}", compiler.name);
         let root = test_root(&at);
         let options: &[&str] = if mode.is_empty() { &[] } else { &[mode] };
-        let extra = [("dep/dep.h", self.dep)];
+        let extra = [&[("dep/dep.h", self.dep)], beside].concat();
         let main = format!("#include \"dep/dep.h\"\n{}", self.main);
         let summary = run_configured(&root, "40", &main, "", &extra, options, |db| {
             compiled_by(db, compiler.path.to_str().unwrap());
@@ -85,7 +98,7 @@ impl Program<'_> {
 
 pub(super) struct Ran {
     pub at: String,
-    root: case_scratch::Scratch,
+    pub root: case_scratch::Scratch,
     pub summary: Value,
     pub patch: String,
     pub said: String,
@@ -110,39 +123,6 @@ impl Ran {
         assert!(!first.starts_with("_Z3any"), "{}: {reader:?}", self.at);
     }
 
-    /// The image is refused, since it has `name`, for which there is no name.
-    /// With the judged control only what `name` names stays, if the judge finds
-    /// a unit in it, and otherwise all `units` that the reader reads.
-    fn no_name(
-        &self,
-        compiler: &Compiler,
-        standard: &str,
-        mode: &str,
-        name: &str,
-        units: [u64; 2],
-    ) {
-        let at = &self.at;
-        let [reader] = rows(&self.summary, "unconfirmed") else { panic!("{}", self.said) };
-        let why = get_str(reader, "reason").unwrap();
-        assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");
-        let first = get_str(reader, "first").unwrap();
-        assert!(first.starts_with(name), "{at}: {first}");
-        if mode == "--judged-control" {
-            let held = ["named_movers", "held_movers"].map(|key| get_u64(reader, key));
-            assert_eq!(held, units.map(Some), "{at}: {reader:?}");
-            if units[1] == 0 {
-                assert_eq!(get_str(reader, "now"), Some("equal"), "{at}: {reader:?}");
-                self.published(compiler, standard, [7, 7]);
-            } else {
-                assert_eq!(get_str(reader, "now"), Some("unchanged"), "{at}: {reader:?}");
-                assert_eq!(self.patch, "", "{at}");
-            }
-        } else {
-            assert_eq!(self.patch, "", "{at}");
-            assert_eq!(get_str(reader, "now"), Some("refused"), "{at}: {reader:?}");
-        }
-    }
-
     /// Nothing is published: verify accepts the reader, as `level` says, and
     /// the comparison refuses it. The order at start-up names no unit, so
     /// the judged control keeps all that the reader reads.
@@ -151,7 +131,7 @@ impl Ran {
     }
 
     /// Nothing is published, and the reason of the one reader has `what`.
-    fn refused_for(&self, what: &str) {
+    pub fn refused_for(&self, what: &str) {
         assert_eq!(self.patch, "", "{}", self.at);
         let [reader] = rows(&self.summary, "unconfirmed") else { panic!("{}", self.said) };
         let why = get_str(reader, "reason").unwrap();
@@ -573,7 +553,8 @@ bool any(other::It a) { return a != other::Any(a); }
 
 /// §2, a limit: the wrong image calls a function that the source calls nowhere
 /// and that no rule touches. The front end's names leave such a one out, so the
-/// image is refused for a missing name and not for what it does. A right image
+/// image is refused for a missing name and not for what it does, unless the other
+/// function is gone from it: then the two are a pair by order. A right image
 /// would be held too. None is known: in 300 generated programs with g++ 13 and 14
 /// and Clang, `-O1` to `-O3` and `-Os`, the rename changed nothing in which of the
 /// functions that stay have a symbol.
@@ -597,7 +578,8 @@ int main() { struct legacy::S *p = nullptr; return which(p); }
     // the other way round.
     let alike = format!("{ALIKE}{OTHER_TYPE}");
     let one = "cannot be compared: the symbol is in one text only";
-    let no = "cannot be compared: the front end has no name for the symbol";
+    // The two are paired by their order (WP-862 §1), and differ.
+    let no = "the compiler emits something else: the operand 7 became 50";
     let programs = [
         (Program { tag: "only-image", dep, main: which }, &gccs[..], one),
         (Program { tag: "only-image-alike", dep: &alike, main: ALIKE_MAIN }, &gccs[..], no),
@@ -800,11 +782,11 @@ fn wp713_a_call_of_a_template_that_prints_alike_is_refused() {
     }
 }
 
-/// §2, a limit: `h` moves, and its name holds the lambda in `k`, for which the
-/// front end gives no name. So this right image is refused by name with g++.
+/// WP-862 §1: `h` moves, and its name holds the lambda in `k`, for which the
+/// front end gives no name to g++. It is paired by its order, and published.
 /// With Clang verify keeps `k`, and `h` is published.
 #[test]
-fn wp713_known_loss_a_name_that_holds_a_lambda() {
+fn wp862_a_name_that_holds_a_lambda_is_published() {
     let dep = "namespace acme { constexpr int g(int) { return 1; } }\n";
     let main = "constexpr int g(int) { return 7; }
 namespace legacy {
@@ -821,40 +803,33 @@ int main() { return legacy::k(); }
             // With ladders alone verify keeps the file before anything is compared.
             let mode = "--judged-control";
             let ran = program.run_with(compiler, standard, mode, &["-O0"]);
-            if compiler.name == "clang" {
-                ran.published(compiler, standard, [7, 7]);
-            } else {
-                ran.no_name(compiler, standard, mode, "_ZN4acme1hI", [0, 1]);
-            }
+            ran.published(compiler, standard, [7, 7]);
         }
     }
 }
 
-/// §2, a limit: a template declares a variable of the namespace again at block
-/// scope, after the first declaration of it. Then it is taken for templated, a
-/// proposal for g++ has no row, and this right image is held. The front end's
-/// list has the name for clang, and the image is published (WP-852 turned that
-/// end). A function declared again so has its
-/// name, and the image is published, also with the template first or a plain
-/// function in its place.
+/// §2: a template declares a variable of the namespace again at block scope,
+/// after the first declaration of it. Then it is taken for templated and a
+/// proposal for g++ has no row, so its order places it (WP-862 §1). A function
+/// declared again so has its name, also with the template first or a plain
+/// function in its place. All are published.
 #[test]
-fn wp713_known_loss_a_variable_that_a_template_declares_again() {
+fn wp862_a_variable_that_a_template_declares_again_is_published() {
     let defined = "int h() { return 3; }\n";
     let templated = "template <class T> int g(T) { int h(); return 4 + h(); }\n";
     let forms = [
-        ("again", [defined, templated, ""], None),
-        ("again-declared", ["int h();\n", templated, defined], None),
+        ("again", [defined, templated, ""]),
+        ("again-declared", ["int h();\n", templated, defined]),
         (
             "again-variable",
             ["int v = 3;\n", "template <class T> int g(T) { extern int v; return 4 + v; }\n", ""],
-            Some("_ZN4acme1vE"),
         ),
-        ("again-before", [templated, defined, ""], None),
-        ("again-plain", [defined, "inline int g(int) { int h(); return 4 + h(); }\n", ""], None),
+        ("again-before", [templated, defined, ""]),
+        ("again-plain", [defined, "inline int g(int) { int h(); return 4 + h(); }\n", ""]),
     ];
     let mut compilers = gccs("a variable that a template declares again");
     compilers.push(clang());
-    for (tag, parts, unnamed) in forms {
+    for (tag, parts) in forms {
         let parts = parts.concat();
         let main =
             format!("namespace legacy {{\n{parts}}}\nint main() {{ return legacy::g(0); }}\n");
@@ -863,16 +838,9 @@ fn wp713_known_loss_a_variable_that_a_template_declares_again() {
             for compiler in &compilers {
                 for mode in ["--site-ladders", "--judged-control"] {
                     let ran = program.run_with(compiler, standard, mode, &["-O0"]);
-                    match unnamed {
-                        Some(name) if compiler.name != "clang" => {
-                            ran.no_name(compiler, standard, mode, name, [0, 2]);
-                        }
-                        // The published value is the same with each compiler.
-                        _ => {
-                            for builder in &compilers {
-                                ran.published(builder, standard, [7, 7]);
-                            }
-                        }
+                    // The published value is the same with each compiler.
+                    for builder in &compilers {
+                        ran.published(builder, standard, [7, 7]);
                     }
                 }
             }
@@ -920,12 +888,12 @@ int main() {
     }
 }
 
-/// §2, a limit: the front end hands over no name for a thunk, for a table that
-/// a constructor uses for a base, for the guard of an inline variable or for
-/// the functions of a `thread_local` one, so a right image is refused where
-/// such a name changes.
+/// WP-862 §1: the front end hands over no name for a thunk, for a table that a
+/// constructor uses for a base, for the guard of an inline variable or for the
+/// functions of a `thread_local` one. Each is paired by its order, and the
+/// right image is published.
 #[test]
-fn wp713_limit_what_is_made_for_an_entity_has_no_name() {
+fn wp862_what_is_made_for_an_entity_is_published() {
     let thunk = "namespace legacy {
 struct A { virtual int a() { return 1; } int x = 0; };
 struct B { virtual int b() { return 2; } int y = 0; };
@@ -946,29 +914,29 @@ int main() { B *b = new legacy::S; return b->b() + legacy::T().t; }
     };
     let mut compilers = gccs("a thunk, a table, a guard and a thread_local");
     compilers.push(clang());
-    for (tag, main, made, units) in [
-        ("thunk", thunk.to_owned(), "_ZThn", [1, 0]),
-        ("construction", construction.to_owned(), "_ZTCN4acme", [1, 0]),
-        ("guard", variable(""), "_ZGVN4acme", [0, 2]),
-        ("thread", variable("thread_local "), "_Z", [0, 2]),
+    for (tag, main) in [
+        ("thunk", thunk.to_owned()),
+        ("construction", construction.to_owned()),
+        ("guard", variable("")),
+        ("thread", variable("thread_local ")),
     ] {
         let program = Program { tag, dep: "", main: &main };
         for standard in STANDARDS {
             for compiler in &compilers {
                 for mode in LADDERS {
                     let ran = program.run_with(compiler, standard, mode, &["-O0"]);
-                    ran.no_name(compiler, standard, mode, made, units);
+                    ran.published(compiler, standard, [7, 7]);
                 }
             }
         }
     }
 }
 
-/// §2, a limit: g++ and Clang write a condition of a template in other bytes,
-/// and the front end's names are Clang's. So a right image is refused with g++
-/// where such a name holds a class that moves, and published with Clang.
+/// WP-862 §1: g++ and Clang write a condition of a template in other bytes, and
+/// the proposals for g++ have none. A name with one that holds a class that moves
+/// is paired by its order, or has the name of the front end's list.
 #[test]
-fn wp713_known_loss_a_condition_in_a_name_with_gcc() {
+fn wp862_a_condition_in_a_name_is_published_with_gcc() {
     let forms = [
         "template <class T, tr::enable_if_t<(sizeof(T) > 1), int> = 0> int f(const T &t)",
         "template <class T> requires(sizeof(T) > 1) int f(const T &t)",
@@ -997,17 +965,7 @@ template <class A, class B> inline constexpr bool is_convertible_v = is_converti
         for standard in STANDARDS {
             for compiler in &compilers {
                 let ran = program.run_with(compiler, standard, "--judged-control", &["-O0"]);
-                let at = format!("{form}: {}", ran.at);
-                if compiler.name == "clang" {
-                    ran.published(compiler, standard, [7, 7]);
-                    continue;
-                }
-                assert_eq!(ran.patch, "", "{at}");
-                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
-                let why = get_str(reader, "reason").unwrap();
-                assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");
-                let first = get_str(reader, "first").unwrap();
-                assert!(first.starts_with("_ZN3dep1fIN4acme3LocE"), "{at}: {first}");
+                ran.published(compiler, standard, [7, 7]);
             }
         }
     }

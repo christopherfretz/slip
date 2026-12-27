@@ -21,8 +21,9 @@ use slip_spelling::real_path;
 
 use super::Sides;
 use super::build::{Builder, Compiler, Family, OfImage, Side, find_program, library, said_by_name};
-use super::compare::{Comparison, Verdict, compare};
-use super::identity::conflicts;
+use super::compare::{Comparison, Verdict, compare_symbols};
+use super::identity::{Pair, Symbols, conflicts};
+use super::order::{ByOrder, Own, Rule, Seen, forget_refuted, unconfirmed};
 use super::tree::Tree;
 
 /// What the command line says of compilers.
@@ -120,11 +121,14 @@ pub(super) fn settle(found: Comparison, same: Same) -> Answer {
             refused(format!("the compiler emits something else: {why}"), Some(first), movers)
         }
         Verdict::NoAnswer { first, why, movers } => {
-            let why = format!("what the compiler emits cannot be compared: {why}");
+            let why = format!("{NO_ANSWER}: {why}");
             refused(why, Some(first), movers)
         }
     }
 }
+
+/// How a refusal begins that is about what the comparison cannot say.
+const NO_ANSWER: &str = "what the compiler emits cannot be compared";
 
 fn refused(why: impl Into<String>) -> Answer {
     Answer::Refused { why: why.into(), first: None, movers: BTreeSet::new() }
@@ -415,14 +419,14 @@ impl Judge {
     ///
     /// `near` gives the directories that a reader may reach by a relative
     /// path; it is given files too. `known` is asked for each reader that is
-    /// compiled.
+    /// compiled. The second part of the answer counts the pairs by order.
     pub fn compare(
         &self,
         readers: &[Reader<'_>],
         changed: &BTreeMap<PathBuf, Vec<u8>>,
         near: &dyn Fn(&Observer, &BTreeSet<PathBuf>) -> BTreeSet<PathBuf>,
         known: &Record<'_>,
-    ) -> io::Result<BTreeMap<Digest, Answer>> {
+    ) -> io::Result<(BTreeMap<Digest, Answer>, ByOrder)> {
         self.timed(|| self.compare_each(readers, changed, near, known))
     }
 
@@ -432,7 +436,7 @@ impl Judge {
         changed: &BTreeMap<PathBuf, Vec<u8>>,
         near: &dyn Fn(&Observer, &BTreeSet<PathBuf>) -> BTreeSet<PathBuf>,
         known: &Record<'_>,
-    ) -> io::Result<BTreeMap<Digest, Answer>> {
+    ) -> io::Result<(BTreeMap<Digest, Answer>, ByOrder)> {
         let of_image = |files: &BTreeSet<PathBuf>| changed.keys().any(|f| files.contains(f));
         let answers = Mutex::new(BTreeMap::new());
         let answer = |id, answer| {
@@ -460,36 +464,66 @@ impl Judge {
             }
         });
         let open = open.into_inner().unwrap_or_else(PoisonError::into_inner);
+        let mut by_order = ByOrder::default();
         if !open.is_empty() {
             let dirs: BTreeSet<_> =
                 open.iter().flat_map(|(reader, _, all)| near(reader.observer, all)).collect();
             let tree = Tree::build(self.dir.join("image"), changed, dirs)?;
             let digests: BTreeMap<PathBuf, Digest> =
                 changed.iter().map(|(path, bytes)| (path.clone(), content_digest(bytes))).collect();
-            let pairs = Mutex::new(BTreeMap::new());
+            let own = Mutex::new(BTreeMap::new());
+            let seen = Mutex::new(Seen::default());
             self.each(&open, |(reader, front_end, all), peak| {
                 let (id, image) =
                     (reader.observer.id, OfImage { tree: &tree, changed: &digests, inputs: all });
-                let found = self.one(reader.observer, &image, front_end, known, peak);
+                let found = self.one(reader.observer, &image, front_end, known, (peak, &seen));
                 answer(
                     id,
                     match found {
-                        Ok((said, own)) => {
-                            pairs.lock().unwrap_or_else(PoisonError::into_inner).insert(id, own);
+                        Ok((said, None)) => said,
+                        Ok((said, Some(left))) => {
+                            own.lock().unwrap_or_else(PoisonError::into_inner).insert(id, left);
                             said
                         }
                         Err(why) => refused(why),
                     },
                 );
             });
-            let pairs = pairs.into_inner().unwrap_or_else(PoisonError::into_inner);
-            for (id, symbol) in conflicts(pairs.iter().map(|(id, own)| (*id, own))) {
+            let mut own = own.into_inner().unwrap_or_else(PoisonError::into_inner);
+            let seen = seen.into_inner().unwrap_or_else(PoisonError::into_inner);
+            let pairs = own.values().flat_map(|own| &own.pairs);
+            let pairs = pairs.filter(|(_, pair)| pair.by_order).map(|(a, pair)| (a, &pair.now));
+            by_order.pairs = pairs.collect::<BTreeSet<_>>().len() as u64;
+            forget_refuted(&mut own);
+            let split: BTreeMap<Digest, (String, BTreeSet<Digest>)> =
+                conflicts(own.iter().map(|(id, own)| (*id, &own.pairs)))
+                    .into_iter()
+                    .map(|(id, symbol)| {
+                        let named =
+                            |(a, pair): &(&String, &Pair)| *a == symbol || pair.now == symbol;
+                        let pairs = own[&id].pairs.iter().filter(named);
+                        let movers = pairs.flat_map(|(_, pair)| pair.users.iter().copied());
+                        (id, (symbol.to_owned(), movers.collect()))
+                    })
+                    .collect();
+            for (id, (symbol, movers)) in split {
                 let why = "two commands do not agree on the name that a symbol has in the image";
-                let (why, first) = (why.to_owned(), Some(symbol.to_owned()));
-                answer(id, Answer::Refused { why, first, movers: BTreeSet::new() });
+                let own = own.get_mut(&id).expect("it has the pair");
+                (own.equal, own.rule) = (false, None);
+                answer(id, Answer::Refused { why: why.to_owned(), first: Some(symbol), movers });
+            }
+            let mut rules: Vec<Rule> = own.values().filter_map(|own| own.rule).collect();
+            for (id, guess) in unconfirmed(&own, &seen) {
+                rules.push(guess.rule);
+                let why = format!("{NO_ANSWER}: {}", guess.rule.why());
+                let first = Some(guess.first.to_owned());
+                answer(id, Answer::Refused { why, first, movers: guess.movers });
+            }
+            for rule in rules {
+                *by_order.refused.entry(rule).or_default() += 1;
             }
         }
-        Ok(answers.into_inner().unwrap_or_else(PoisonError::into_inner))
+        Ok((answers.into_inner().unwrap_or_else(PoisonError::into_inner), by_order))
     }
 
     /// Does `work` for each of `items`, as many at once as the run may. It
@@ -535,19 +569,20 @@ impl Judge {
         }
     }
 
-    /// The answer for one reader and [`Comparison::pairs`]. An error is the
-    /// reason of a refusal.
+    /// The answer for one reader, and what its texts leave for the others if they
+    /// were compared. An error is the reason of a refusal. The symbols of both
+    /// texts are noted once there are both.
     fn one(
         &self,
         observer: &Observer,
         image: &OfImage<'_>,
         front_end_read: &BTreeSet<PathBuf>,
         known: &Record<'_>,
-        peak: &AtomicU64,
-    ) -> Result<(Answer, BTreeMap<String, String>), String> {
+        (peak, seen): (&AtomicU64, &Mutex<Seen>),
+    ) -> Result<(Answer, Option<Own>), String> {
         let command = &observer.command;
         let Some(compiler) = self.compiler(observer)? else {
-            return Ok((not_compiled(observer), BTreeMap::new()));
+            return Ok((not_compiled(observer), None));
         };
         let front_end = cxx_library(command)
             .ok_or_else(|| "the front end cannot tell which C++ library it read".to_owned())?;
@@ -560,6 +595,8 @@ impl Judge {
         let after =
             self.builder.side(command, compiler, Some(image)).map_err(|e| format!("image: {e}"))?;
         peak.fetch_max(source.peak.max(after.peak), Ordering::Relaxed);
+        let symbols = [Symbols::of(&source.text), Symbols::of(&after.text)];
+        seen.lock().unwrap_or_else(PoisonError::into_inner).note(&symbols[0], &symbols[1]);
         self.read_all(observer, compiler, image, [&source, &after])?;
         let read = library(&source.read)?;
         let of_image = library(&after.read)?;
@@ -574,14 +611,17 @@ impl Judge {
         let more: BTreeSet<PathBuf> =
             read_too.filter(|f| !front_end_read.contains(*f)).cloned().collect();
         let known = known(observer)?;
-        let mut found = compare(&source.text, &after.text, known.both());
+        let mut found =
+            compare_symbols([&source.text, &after.text], symbols.each_ref(), known.both());
         // The front end names nothing in a file that it did not read.
         if let Verdict::NoAnswer { why, .. } = &mut found.verdict
             && let Some(file) = more.iter().find(|f| image.changed.contains_key(*f))
         {
             *why = format!("only the compiler reads `{}`, and {why}", file.display());
         }
-        let pairs = std::mem::take(&mut found.pairs);
+        let equal = found.verdict == Verdict::Equal;
+        let differs = matches!(found.verdict, Verdict::Differs { .. });
+        let own = Own { pairs: std::mem::take(&mut found.pairs), equal, differs, rule: found.rule };
         let same = Same {
             compiler: compiler.program.display().to_string(),
             version: compiler.version.clone(),
@@ -592,7 +632,7 @@ impl Judge {
             library: read,
             ..Same::default()
         };
-        Ok((settle(found, same), pairs))
+        Ok((settle(found, same), Some(own)))
     }
 
     /// Whether the compile of the image read each changed file that the

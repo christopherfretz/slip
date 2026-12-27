@@ -1,6 +1,6 @@
 //! Whose names the second judge pairs symbols by
-//! (`spec/landed/migrate/WP-852.md`): those of the front end's list for clang,
-//! and today's proposals for g++.
+//! (`spec/landed/migrate/WP-852.md`): those of the front end's list, and for g++
+//! also proposals.
 
 use super::emitted_images::{ABSENT, Compiler, clang, compiled_by, gccs};
 use super::wp438_judge::run_to_end;
@@ -12,13 +12,16 @@ const JUDGED: &str = "--judged-control";
 /// No program of this name exists.
 const PLAIN: &str = "/nowhere/bin/clang++";
 
-/// `[readers, not_asked]` of the summary, which the output says too.
+/// The readers with proposed names of the summary, and how many names these
+/// are, which the output says too.
 fn proposed(summary: &Value, said: &str) -> [u64; 2] {
     let readers = summary.get("emitted_readers").unwrap();
     let without = readers.get("proposed_without_row").unwrap();
-    let [by, names] = ["readers", "not_asked"].map(|name| get_u64(without, name).unwrap());
+    let keys = ["readers", "not_asked", "not_listed"];
+    let [by, of_classes, unlisted] = keys.map(|name| get_u64(without, name).unwrap());
+    let names = of_classes + unlisted;
     let line = format!(
-        "{names} name(s) of {by} compared reader(s) are proposed without a row of the front end's list: not_asked"
+        "{names} name(s) of {by} compared reader(s) are proposed without a row of the front end's list: not_asked {of_classes}, not_listed {unlisted}"
     );
     assert_eq!(said.contains(&line), names > 0, "{said}");
     assert_eq!(by > 0, names > 0, "{without:?}");
@@ -139,8 +142,8 @@ int main() {{ return legacy::f(0) - 1; }}
 
 /// Without a compiler, or with a clang of another version than the level at
 /// which the front end reads the command, no symbol has a name. What the
-/// absent compiler would write is not compared; the reader of the other is
-/// held for the first symbol that changed.
+/// absent compiler would write is not compared. For the other the symbols that
+/// changed are paired by their order (WP-862 §1), here the one.
 #[test]
 fn a_command_without_a_known_compiler_has_no_names() {
     let main = "namespace legacy { __attribute__((noinline)) int f(int v) { return v; } }
@@ -166,20 +169,13 @@ int main() { return legacy::f(7); }
     let named = format!("--compiler={PLAIN}={}", clang().path.display());
     let allowed = format!("--allow-not-compiled={PLAIN}");
     let (code, said, summary, patch) = run("level", &[&named, &allowed], &|_| PLAIN.into());
-    assert_eq!((code, patch.as_str()), (0, ""), "{said}");
-    let [reader] = rows(&summary, "unconfirmed") else { panic!("{summary:?}") };
-    let why = get_str(reader, "reason").unwrap();
-    assert!(why.ends_with("the front end has no name for the symbol"), "{why}");
+    assert_eq!(code, 4, "{said}");
+    assert!(patch.contains("namespace acme"), "{said}");
+    let [reader] = rows(&summary, "emitted") else { panic!("{summary:?}") };
+    assert_eq!(get_str(reader, "result"), Some("equal"), "{reader:?}");
+    let by_order = summary.get("emitted_readers").unwrap().get("paired_by_order").unwrap();
+    assert_eq!(get_u64(by_order, "pairs"), Some(1), "{by_order:?}");
 }
-
-/// How a program of [`three_programs_that_were_held_once`] ends.
-#[derive(Debug, PartialEq)]
-enum End {
-    Published,
-    /// Nothing is: the reader is held for a symbol that begins so.
-    Held(&'static str),
-}
-use End::{Held, Published};
 
 const PAIR: &str = "namespace acme {\nstruct T { T() {} };\n}\n";
 const PAIR_GET: &str = "std::pair<legacy::S, acme::T> get() { return {}; }
@@ -187,7 +183,8 @@ int main() { return get().first.id + legacy::Other().id - 1; }
 ";
 
 /// Small programs whose symbols of the standard library hold a name that moves
-/// and the destination. The ends are those of before the list was read.
+/// and the destination. All are published: with g++ the constructors of the
+/// first two are paired by their order (WP-862 §1).
 #[test]
 fn three_programs_that_were_held_once() {
     let moves = format!(
@@ -215,27 +212,10 @@ int main() { return make() ? legacy::Other().id - 1 : 1; }
         [clang()].into_iter().chain(own.into_iter().filter(|c| c.name == "gcc-13"))
     };
     for compiler in compilers() {
-        let gcc = compiler.name != "clang";
-        for (tag, dep, main, policy, end) in [
-            (
-                "pair-moves",
-                PAIR,
-                &*moves,
-                "",
-                if gcc { Held("_ZNSt4pairIN4acme1SENS0_1TEEC1") } else { Published },
-            ),
-            (
-                "unique-moves",
-                base,
-                unique,
-                "",
-                if gcc {
-                    Held("_ZNSt5tupleIJPN4acme1DESt14default_deleteIS1_EEEC1")
-                } else {
-                    Published
-                },
-            ),
-            ("pair-stays-using", PAIR, &stays, "stay legacy::S\n", Published),
+        for (tag, dep, main, policy) in [
+            ("pair-moves", PAIR, &*moves, ""),
+            ("unique-moves", base, unique, ""),
+            ("pair-stays-using", PAIR, &stays, "stay legacy::S\n"),
         ] {
             let at = format!("wp852-{tag}-{}", compiler.name);
             let root = test_root(&at);
@@ -253,27 +233,15 @@ int main() { return make() ? legacy::Other().id - 1 : 1; }
                 run_to_end(&root, "40", main, policy, &files, options, configure);
             assert_eq!(code, 0, "{at}: {said}");
             let patch = patch(&root);
-            match (end, rows(&summary, "unconfirmed")) {
-                (Published, []) => {
-                    assert!(patch.contains("namespace acme"), "{at}: {said}");
-                    let files = [root.join("src/m.cpp"), published(&root)];
-                    let include = format!("-I{}/src/dep", root.display());
-                    for file in files {
-                        let mut build = (compiler.build)();
-                        build.arg(&include);
-                        let code = code_at("c++17", &root, build, &file);
-                        assert_eq!(code, Some(0), "{at}: {}", file.display());
-                    }
-                }
-                (Held(symbol), [reader]) => {
-                    assert_eq!(patch, "", "{at}");
-                    let why = get_str(reader, "reason").unwrap();
-                    let none = "the front end has no name for the symbol";
-                    assert!(why.ends_with(none), "{at}: {why}");
-                    let first = get_str(reader, "first").unwrap();
-                    assert!(first.starts_with(symbol), "{at}: {first}");
-                }
-                (end, held) => panic!("{at}: {end:?}, {held:?}: {said}"),
+            assert!(rows(&summary, "unconfirmed").is_empty(), "{at}: {said}");
+            assert!(patch.contains("namespace acme"), "{at}: {said}");
+            let files = [root.join("src/m.cpp"), published(&root)];
+            let include = format!("-I{}/src/dep", root.display());
+            for file in files {
+                let mut build = (compiler.build)();
+                build.arg(&include);
+                let code = code_at("c++17", &root, build, &file);
+                assert_eq!(code, Some(0), "{at}: {}", file.display());
             }
         }
     }

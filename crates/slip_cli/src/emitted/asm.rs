@@ -253,6 +253,15 @@ fn one_of_several(flags: &str) -> bool {
     words.next().is_some_and(|f| f.contains(['G', '?', 'R', 'o'])) || words.any(|w| w == "unique")
 }
 
+/// The name of the group that a section is of: with `G` in its flags it stands
+/// before `comdat`, the last word.
+fn group(section: &str) -> Option<&str> {
+    let flags = named_section(section).1?.strip_prefix('"')?;
+    let (flags, rest) = flags.split_once('"')?;
+    let mut last = rest.rsplit(',').map(str::trim);
+    (flags.contains('G') && last.next() == Some("comdat")).then(|| last.next())?
+}
+
 fn is_start_up(section: &str) -> bool {
     ["init_array", "fini_array", "preinit_array", ".ctors", ".dtors"]
         .iter()
@@ -491,6 +500,27 @@ impl Emitted {
             !symbols.is_empty() && parts.iter().any(|part| part.lines.iter().any(uses))
         });
         using.map(|(name, _)| name.as_str())
+    }
+
+    /// The symbols that name a group of sections with a definition of the text
+    /// in it, as `C5` does for the variants of a constructor. What such a symbol
+    /// stands for is what the group holds.
+    pub(super) fn groups(&self) -> BTreeSet<&str> {
+        let sections = self.entities.values().flatten().map(|part| part.section.as_str());
+        sections.filter_map(group).collect()
+    }
+
+    /// Adds to each of `symbols` the entities whose lines hold it.
+    pub(super) fn add_users<'a>(&'a self, symbols: &mut BTreeMap<&str, BTreeSet<&'a str>>) {
+        for (entity, parts) in &self.entities {
+            for line in parts.iter().flat_map(|part| &part.lines) {
+                for (_, name) in names(line) {
+                    if let Some(users) = symbols.get_mut(name) {
+                        users.insert(entity);
+                    }
+                }
+            }
+        }
     }
 }
 

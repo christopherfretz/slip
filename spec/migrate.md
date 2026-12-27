@@ -1353,7 +1353,7 @@ give:
 | `static_local` | a static local has no key |
 | `numbered` | its name has a number that the front end gives in the order in which it writes the names, so here it could be another entity's |
 | `unnamed` | the front end cannot write its name |
-| `reason.<reason>` | for a compiler whose list is read: the list has this reason and no name (`spec/landed/migrate/WP-852.md`). Counted only where a rule touches the name, and also for a role of a class, whose name is a proposal all the same |
+| `reason.<reason>` | the front end's list has this reason and no name, and for g++ nothing is proposed instead (`spec/landed/migrate/WP-852.md`). Counted only where a rule touches the name, and also for a role of a class, whose name is a proposal all the same |
 | `panicked` | the front end stopped while it made the name |
 | `untouched` | it has a name that no rule touches; see below |
 

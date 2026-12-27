@@ -13,6 +13,7 @@ fn wp713_a_changed_text_is_refused_and_named() {
         moved: 2,
         type_names: BTreeSet::from([("N6legacy1SE".into(), "N4acme1SE".into())]),
         pairs: BTreeMap::new(),
+        rule: None,
     };
     let settle = |verdict| settle(found(verdict), Same::default());
     let Answer::Same(same) = settle(Verdict::Equal) else { panic!() };
