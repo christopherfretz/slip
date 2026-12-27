@@ -955,7 +955,12 @@ int main() { char a[ASK]; return sizeof a + TRY(legacy::g()); }
 
 /// A program in `dir` that runs `compiler` with `flag` too, and says of itself
 /// `version` if there is one.
-pub(super) fn wrapper(dir: &Path, compiler: &Compiler, flag: &str, version: Option<&str>) -> PathBuf {
+pub(super) fn wrapper(
+    dir: &Path,
+    compiler: &Compiler,
+    flag: &str,
+    version: Option<&str>,
+) -> PathBuf {
     use std::os::unix::fs::PermissionsExt;
     let program = dir.join(if version.is_some() { "other-g++" } else { "own-g++" });
     let said = version.map_or_else(String::new, |version| {

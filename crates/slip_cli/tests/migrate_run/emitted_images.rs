@@ -812,7 +812,9 @@ fn wp713_a_call_of_a_template_that_prints_alike_is_refused() {
 
 /// §2, a limit: `h` moves, and its name holds the lambda in `k`, for which the
 /// front end gives no name. So this right image is refused by name with g++.
-/// With Clang verify keeps `k`, and `h` is published.
+/// With Clang verify keeps `k`, and `h` is published. The image before that,
+/// in which `k` moves too, has a row that differs (WP-799): the comparison
+/// refuses it and names `k`, the one unit that is named.
 #[test]
 fn wp713_known_loss_a_name_that_holds_a_lambda() {
     let dep = "namespace acme { constexpr int g(int) { return 1; } }\n";
@@ -834,7 +836,7 @@ int main() { return legacy::k(); }
             if compiler.name == "clang" {
                 ran.published(compiler, standard, [7, 7]);
             } else {
-                ran.no_name(compiler, standard, mode, "_ZN4acme1hI", [0, 1]);
+                ran.no_name(compiler, standard, mode, "_ZN4acme1hI", [1, 1]);
             }
         }
     }

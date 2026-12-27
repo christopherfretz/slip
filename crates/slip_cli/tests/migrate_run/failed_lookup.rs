@@ -154,45 +154,71 @@ const HELD: [&str; 9] = [
     "noexcept",
 ];
 
-/// The right twins of `alias` and `later_class`. A read-only header already opens
-/// the destination, and declares a function there that the lookup does not ask
-/// for. Every compiler returns 7 for the program, and for the image that was
-/// published until Kiln WP-5745. An operand behind the failed one has no account
-/// since then, so the row of the alias, or of the match of `Y`, is compared with
-/// the namespace in it, and differs. No mode publishes anything, with or without
-/// `--judge-rounds`. The front end's certificate would bring the images back.
-#[test]
-fn wp802_known_loss_an_unrelated_function_in_the_destination() {
+/// The right twin of the program `name` of [`programs::known_wrong`]. A read-only
+/// header already opens the destination, and declares a function there that the
+/// lookup does not ask for. Every compiler returns 7 for the program, and for the
+/// image that was published until Kiln WP-5745. An operand behind the failed one
+/// has no account since then, so the row of the alias, or of the match of `Y`, is
+/// compared with the namespace in it, and differs. No mode publishes anything
+/// without a closed world, with or without `--judge-rounds`. The front end's
+/// certificate would bring the images back.
+///
+/// `closed` gets each run of the engine in a closed world, where the compiled code
+/// decides about the row (WP-799).
+fn unrelated_function(name: &str, closed: impl Fn(&str, &Path, &str, &Value)) {
     let [engine, ladders, ordinary] = MODES;
     let runs = [(engine, ""), (engine, "40"), (ladders, ""), (ladders, "40"), (ordinary, "")];
-    let mut names = Vec::new();
-    for mut p in programs::known_wrong() {
-        if !["alias", "later_class"].contains(&&*p.name) {
-            continue;
+    let mut p = programs::known_wrong().into_iter().find(|p| p.name == name).unwrap();
+    let line =
+        |l: &str| if l.contains("acme") { l.replace("int hit(", "int hat(") } else { l.into() };
+    p.dep = p.dep.lines().map(line).collect::<Vec<_>>().join("\n") + "\n";
+    assert!(p.dep.contains("int hat("), "{}", p.dep);
+    let main = p.main.replace("HEADER", "dep/dep.h");
+    for standard in ["c++17", "c++20", "c++23"] {
+        let run = |mode: &str, options: &[&str], rounds: &str| {
+            let at = format!("failed-lookup-unrelated-{name}-{mode}{rounds}-{standard}");
+            let root = test_root(&at);
+            let dep = [("dep/dep.h", &*p.dep)];
+            let summary = run_with_standard(&root, rounds, &main, "", &dep, options, standard);
+            (at, root, summary)
+        };
+        for ((mode, options), rounds) in runs {
+            let (at, root, summary) = run(mode, options, rounds);
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+            let why =
+                if mode == "ordinary" { "verify_rejected" } else { "finding: DerivedChanged" };
+            assert_eq!(lost(&at, &summary, &patch), [why], "{at}");
         }
-        let dep: Vec<_> = p
-            .dep
-            .lines()
-            .map(|l| if l.contains("acme") { l.replace("int hit(", "int hat(") } else { l.into() })
-            .collect();
-        p.dep = dep.join("\n") + "\n";
-        assert!(p.dep.contains("int hat("), "{}", p.dep);
-        for standard in ["c++17", "c++20", "c++23"] {
-            for ((mode, options), rounds) in runs {
-                let at = format!("failed-lookup-unrelated-{}-{mode}{rounds}-{standard}", p.name);
-                let root = test_root(&at);
-                let main = p.main.replace("HEADER", "dep/dep.h");
-                let dep = [("dep/dep.h", &*p.dep)];
-                let summary = run_with_standard(&root, rounds, &main, "", &dep, options, standard);
-                let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-                let why =
-                    if mode == "ordinary" { "verify_rejected" } else { "finding: DerivedChanged" };
-                assert_eq!(lost(&at, &summary, &patch), [why], "{at}");
-            }
-        }
-        names.push(p.name);
+        let (at, root, summary) = run("closed", &["--judged-control", "--closed-world"], "40");
+        closed(&at, &root, standard, &summary);
     }
-    assert_eq!(names, ["later_class", "alias"]);
+}
+
+#[test]
+fn wp802_an_unrelated_function_and_a_later_class_are_published_in_a_closed_world() {
+    unrelated_function("later_class", |at, root, standard, summary| {
+        assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{at}");
+        let image = published(root);
+        let gcc = gcc("a right image beside an unrelated function").map(|gcc| with_linker(&gcc));
+        for compiler in [oracle::oracle().link()].into_iter().chain(gcc) {
+            assert_eq!(code_at(standard, root, compiler, &image), Some(7), "{at}");
+        }
+    });
+}
+
+/// The code of this program has no moved name, so the comparison says nothing of
+/// the move, and the reader stays refused in a closed world too (WP-794 §3).
+#[test]
+fn wp802_known_loss_an_unrelated_function_in_the_destination() {
+    unrelated_function("alias", |at, root, _, summary| {
+        assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"), "{at}");
+        assert!(!root.join("final.patch").exists(), "{at}");
+        let [reader] = super::wp463_ladders::rows(summary, "unconfirmed") else {
+            panic!("{at}: {summary:?}")
+        };
+        let why = "the compiler emits nothing that is written with a moved name";
+        assert_eq!(get_str(reader, "reason"), Some(why), "{at}");
+    });
 }
 
 /// Every compiler would go from 7 to 50 (`ordinary_lookup_start`) or from 50 to

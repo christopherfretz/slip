@@ -1390,7 +1390,7 @@ fn rows_of_what_a_template_could_find_may_differ() {
     // A declaration of its own is undecided in the same way, or it refuses.
     let equal: Edit = |c| own(c, &[(1, 10), (1, 50)], &[(1, 10), (1, 50)]);
     assert_eq!(undecided(equal), Some((2, vec![])), "equal in both images");
-    let refused: [(&str, Edit); 16] = [
+    let refused: [(&str, Edit); 17] = [
         ("its own, open in the source only", |c| {
             own(c, &[(1, 10)], &[(1, 50)]);
             c.post.remove(0);
@@ -1422,6 +1422,10 @@ fn rows_of_what_a_template_could_find_may_differ() {
         ("a table that is not whole", |c| {
             c.findings.push(finding(FindingKind::DerivedChanged, 3));
             c.post_counters = counters(1);
+        }),
+        ("a table of the source that is not whole", |c| {
+            c.findings.push(finding(FindingKind::DerivedChanged, 3));
+            c.pre_counters = counters(1);
         }),
         ("a lookup that can lack a candidate, beside a row that differs", |c| {
             c.findings.push(finding(FindingKind::DerivedChanged, 3));

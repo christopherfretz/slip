@@ -12,6 +12,8 @@ const LADDERS: &str = "--site-ladders";
 const CLOSED: &str = "--closed-world";
 const HOLD: &str = "--hold-unseen-rows";
 const OTHER: &str = "the compiler emits something else";
+/// The end of another refusal: the wrong image calls another function.
+const ANOTHER: &str = "the symbol is in one text only";
 
 /// `can<K>::v` asks whether `put(Os(), K())` is a call. `other` has the function
 /// that is called.
@@ -262,10 +264,11 @@ template <class T> int print(const T &) { return prints<T>::v; }
     }
 }
 
-/// Limit: the comparison has no entity for the variable of a structured
-/// binding at namespace scope that moves, and refuses the right program.
+/// A structured binding at namespace scope beside a row that differs, in a
+/// namespace that stays and in the one that moves. The front end names its
+/// variable, so the right image is published in both.
 #[test]
-fn a_structured_binding_that_moves_is_refused() {
+fn a_structured_binding_is_no_reason_to_hold_a_row_that_differs() {
     let outside = "auto [x, y] = legacy::Two();";
     let inside = "namespace legacy { auto [x, y] = Two(); }";
     let own = format!("{CAN}namespace legacy {{ struct Two {{ int a = 4, b = 7; }}; }}\n");
@@ -280,8 +283,8 @@ fn a_structured_binding_that_moves_is_refused() {
             };
             let stays = run("binding-stays", outside, "x - y");
             moved(&stays, &compiler, standard, [0, 0]);
-            let refused = run("binding-moves", inside, "legacy::x - legacy::y");
-            left_open(&refused, "the entity map does not tell whether it moved");
+            let moves = run("binding-moves", inside, "legacy::x - legacy::y");
+            moved(&moves, &compiler, standard, [0, 0]);
         }
     }
 }
@@ -377,7 +380,11 @@ fn a_row_that_differs_needs_the_compiler_of_the_command_and_all_names() {
         for mode in [ENGINE, LADDERS] {
             let options = [mode, CLOSED, "--compiler", &another, &allowed];
             let ran = asking("instead", DROPPED, uses, "use()").run(&gcc, "c++23", &options);
-            left_open(&ran, "only the compiler of the command decides it, not ");
+            // With the ladders alone verify's rejection ends it first.
+            if mode == ENGINE {
+                left_open(&ran, "only the compiler of the command decides it, not ");
+            }
+            assert_eq!(ran.patch, "", "{}", ran.at);
         }
     }
     let guard = "namespace legacy { inline int made() { return 0; } inline int more = made(); }";
@@ -393,7 +400,13 @@ int more() { legacy::S s; legacy::B *b = &s; return b->b(); }";
         let case = asking(tag, DROPPED, &format!("{uses}\n{extra}"), value);
         for compiler in compilers() {
             let ran = case.run(&compiler, "c++23", &[LADDERS, CLOSED]);
-            left_open(&ran, NO_NAME);
+            assert_eq!(ran.patch, "", "{}", ran.at);
+            let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
+            // The variable of the guard, or the class of the thunk, stays. The
+            // image after that is compared anew.
+            let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+            assert!(get_str(reader, "reason").unwrap().ends_with(NO_NAME), "{}", ran.at);
+            moved(&ran, &compiler, "c++23", [11, 11]);
         }
     }
 }
@@ -520,14 +533,12 @@ template <class T> int combine(const T &v) {{ {using}{body} }}
                 for standard in ["c++17", "c++23"] {
                     let ran = case.run(compiler, standard, &[ENGINE, CLOSED]);
                     if end == "wrong" {
-                        left_open(&ran, OTHER);
+                        left_open(&ran, ANOTHER);
                         continue;
                     }
                     moved(&ran, compiler, standard, [112, 112]);
-                    let places = released(&ran, "/m.cpp");
-                    let here = ("compiled_here".into(), "t.h:8".into(), false);
-                    let want = if how == "adl" { vec![] } else { vec![here] };
-                    assert_eq!(places, want, "{}", ran.at);
+                    // Verify accepts it by the records: no row differs.
+                    assert!(released(&ran, "/m.cpp").is_empty(), "{}", ran.at);
                 }
             }
         }

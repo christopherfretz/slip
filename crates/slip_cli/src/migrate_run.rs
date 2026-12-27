@@ -650,10 +650,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
     let mut judge_driver = judge::Driver::new(a.site_ladders, a.records_only);
-    judge_driver.second =
-        second.map(|judge| {
-            second::Second::new(judge, &ownership, entities, released, a.hold_unseen_rows)
-        });
+    judge_driver.second = second.map(|judge| {
+        second::Second::new(judge, &ownership, entities, released, a.hold_unseen_rows)
+    });
     judge_driver.images.outside = outside;
 
     let blob_store = StoreFactBlobs(&store);
