@@ -48,6 +48,7 @@ impl Projection {
     /// before the latest stay do not fit in it, then all that the rejected
     /// readers read stays: a chain of stays does not take from the run what it
     /// does not touch.
+    #[allow(clippy::too_many_lines, reason = "one judgment: evidence, fold and report")]
     pub(super) fn stay<I>(
         &mut self,
         result: &protocol::Outcome<I, Measured>,
