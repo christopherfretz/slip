@@ -1,2 +1,5 @@
 # Kiln WP-3919/WP-3920 (`310ab1089`, pin `ad39b2f43`) now records the per-specialisation `SpecRef` row for placeholder type-constraints.
 derived-changed fb<n::S>()::<operands>
+# WP-802: a placeholder's constraint has a key since Kiln WP-5645, and Kiln does not judge its clause: one count.
+indeterminate-a bindings in the satisfaction of C<int, n::S::Z<int>> (unaccounted substitution/unaccounted)
+indeterminate-b bindings in the satisfaction of C<int, Base::Z<int>> (unaccounted substitution/unaccounted)

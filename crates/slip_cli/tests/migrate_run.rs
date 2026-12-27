@@ -3468,6 +3468,8 @@ mod wp652_placed_class;
 mod wp652_signature;
 #[path = "migrate_run/wp734_block_class.rs"]
 mod wp734_block_class;
+#[path = "migrate_run/wp802_macro_root.rs"]
+mod wp802_macro_root;
 
 #[path = "migrate_run/wp474_rollback.rs"]
 mod wp474_rollback;

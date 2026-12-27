@@ -22,6 +22,10 @@ use slip_model::verdict::VerdictKind;
 use crate::head231r::{Facts, ORDER_OPERANDS, Pair, compare, run};
 
 const UNCLAIMED: Cause = Cause::Unaccounted("operands/unclaimed-name");
+/// Kiln WP-5685 gives the constraint of a guide that no one wrote an account,
+/// and it counts the constraint itself.
+const UNACCOUNTED: Cause = Cause::Unaccounted("substitution/unaccounted");
+/// The guide of an alias template or an inherited constructor has none yet.
 const NO_ACCOUNT: Cause = Cause::Unaccounted("substitution/no-account");
 const SATISFACTION: &str = "bindings in the satisfaction of ";
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
@@ -226,15 +230,16 @@ fn order_is_decided(p: &Pair, what: &str) {
     assert!(!order(&p.pre_causes) && !order(&p.post_causes), "{what}: undecided: {p:#?}");
 }
 
-/// The satisfaction units of `p` that have no account, in the image before.
-fn without_account(p: &Pair) -> usize {
+/// The satisfaction units of `p` that `cause` leaves undecided, in the image
+/// before.
+fn unaccounted(p: &Pair, cause: Cause) -> usize {
     let guide = |n: &str| n.starts_with(SATISFACTION) && n.contains("<deduction guide for ");
-    p.pre_causes.iter().filter(|(n, c)| *c == NO_ACCOUNT && guide(n)).count()
+    p.pre_causes.iter().filter(|(n, c)| *c == cause && guide(n)).count()
 }
 
 /// The names are compared in `<order>`: a wrong twin changes it, a right twin
 /// leaves it equal. What still refuses the right twin is stated: the guide's
-/// satisfaction, for which Kiln has no region, and nothing that differs.
+/// satisfaction, whose account counts one, and nothing that differs.
 #[test]
 fn wp774_the_names_of_a_synthesized_guides_constraint_are_compared_in_order() {
     for shape in shapes() {
@@ -251,7 +256,12 @@ fn wp774_the_names_of_a_synthesized_guides_constraint_are_compared_in_order() {
 
             let p = pair_of(&twin("none", "%"), &shape.owned, std);
             order_is_decided(&p, &what);
-            assert!(without_account(&p) > 0, "{what}: the guide has an account now: {p:#?}");
+            let cause = if ["alias", "inherited"].iter().any(|w| shape.name.contains(w)) {
+                NO_ACCOUNT
+            } else {
+                UNACCOUNTED
+            };
+            assert!(unaccounted(&p, cause) > 0, "{what}: decided now: {p:#?}");
             for (kind, name) in &p.findings {
                 assert!(
                     *kind == DerivedIndeterminate && name.starts_with(SATISFACTION),
@@ -284,8 +294,11 @@ fn wp774_a_guide_used_in_one_image_only() {
 }
 
 /// A guide written in the source is a unit of its own: the names of its
-/// constraint stay there, its satisfaction has an account, and the right twin
-/// verifies.
+/// constraint stay there and its satisfaction has an account. A wrong twin
+/// changes its unit. The right twin verified until Kiln WP-6366: `dc<E>` is of
+/// a class made from a template that no row names, so the satisfaction counts
+/// one and is undecided, and nothing else is found. It verifies again when the
+/// front end records the completed class.
 #[test]
 fn wp774_a_written_guide_keeps_its_names() {
     const OWN: &str = "template <class...> requires (dc<E> * ...) tup<type-parameter-0-0...> \
@@ -299,7 +312,10 @@ fn wp774_a_written_guide_keeps_its_names() {
         assert!(p.changed(OWN), "{std}: {p:#?}");
         assert!(!p.findings.iter().any(|(_, n)| n == ORDER_OPERANDS), "{std}: {p:#?}");
         let p = pair_of(&header.replace('@', "%"), &deduces(TWO), std);
-        assert_eq!(p.verdict, VerdictKind::Verified, "{std}: {p:#?}");
+        assert_eq!(p.verdict, VerdictKind::Mismatch, "{std}: {p:#?}");
+        assert_eq!(unaccounted(&p, UNACCOUNTED), 1, "{std}: {p:#?}");
+        let [(DerivedIndeterminate, name)] = &p.findings[..] else { panic!("{std}: {p:#?}") };
+        assert!(name.starts_with(SATISFACTION), "{std}: {p:#?}");
     }
 }
 
@@ -311,8 +327,12 @@ fn wp774_a_written_guide_keeps_its_names() {
 ///
 /// Two units refuse the image, and both must go on doing so: `main`, whose
 /// deduced type changed, and the guide's satisfaction for `S`, which is
-/// undecided for want of an account. If that account ever comes, or its absence
-/// is ever accepted, the satisfaction for `S` must still be compared.
+/// undecided for what its account counts. If that count ever becomes zero, or is
+/// ever accepted, the satisfaction for `S` must still be compared.
+///
+/// Since Kiln WP-6366 the satisfactions of the chosen constructor count one too
+/// (`S` and `R`): `B<T>`, the class of `dc<T>`, is made from a template and no
+/// row names it.
 #[test]
 fn wp774_one_guide_for_three_classes_is_refused_beside_order() {
     let header = format!(
@@ -342,8 +362,11 @@ fn wp774_one_guide_for_three_classes_is_refused_beside_order() {
         assert!(has(DerivedChanged, "main()::<operands>"), "{std}: {p:#?}");
         let satisfied: Vec<_> =
             p.findings.iter().filter(|(_, n)| n.starts_with(SATISFACTION)).collect();
-        assert_eq!(satisfied.len(), 3, "{std}: one key per class: {p:#?}");
+        let of_guide =
+            satisfied.iter().filter(|(_, n)| n.contains("<deduction guide for ")).count();
+        assert_eq!(of_guide, 3, "{std}: one key per class: {p:#?}");
+        assert_eq!(satisfied.len(), 5, "{std}: two of the constructor: {p:#?}");
         assert!(satisfied.iter().all(|(k, _)| *k == DerivedIndeterminate), "{std}: {p:#?}");
-        assert_eq!(without_account(&p), 3, "{std}: {p:#?}");
+        assert_eq!(unaccounted(&p, UNACCOUNTED), 3, "{std}: {p:#?}");
     }
 }

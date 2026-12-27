@@ -177,7 +177,7 @@ using E = llvm::msys::post_inline_static::E;
 template<class T> auto k(T x) -> decltype(f(&x)) { return 0; }
 template<class T> int h(T x) { return k(x); }
 int main() { h(E{}); return count; }
-//== pre_friend_auto_tmpl c++17 50 - derived_changed bindings in deduction of template <class, class> int is(int)<llvm::msys::pre_friend_auto_tmpl::E>
+//== pre_friend_auto_tmpl c++17 50 - derived_changed flag(Tag<llvm::msys::pre_friend_auto_tmpl::E>)
 template<class T> struct Tag { friend constexpr auto flag(Tag<T>); };
 template<class T> struct Set { friend constexpr auto flag(Tag<T>) { return 1; } };
 template<class T, class = decltype(flag(Tag<T>{}))> constexpr int is(int) { return 50; }
@@ -190,7 +190,7 @@ int first() { return h(E{}); }
 template<class T> int u() { return is<T>(0); }
 int g() { return u<E>(); }
 int main() { h(E{}); return g(); }
-//== post_friend_auto_tmpl c++17 7 - derived_changed bindings in deduction of template <class, class> int is(int)<llvm::msys::post_friend_auto_tmpl::E>
+//== post_friend_auto_tmpl c++17 7 - derived_changed flag(Tag<llvm::msys::post_friend_auto_tmpl::E>)
 template<class T> struct Tag { friend constexpr auto flag(Tag<T>); };
 template<class T> struct Set { friend constexpr auto flag(Tag<T>) { return 1; } };
 template<class T, class = decltype(flag(Tag<T>{}))> constexpr int is(int) { return 50; }
@@ -225,7 +225,7 @@ int first() { return h(E{}); }
 template<class T> int u() { return __builtin_constant_p(flag(Tag<T>{})) ? 50 : 7; }
 int g() { return u<E>(); }
 int main() { h(E{}); return g(); }
-//== pre_friend_nontype c++17 50 - derived_changed bindings in deduction of template <class, class> int is(int)<llvm::msys::pre_friend_nontype::E>
+//== pre_friend_nontype c++17 50 - derived_changed flag(Tag<llvm::msys::pre_friend_nontype::E>)
 template<class T> struct Tag { friend constexpr int flag(Tag<T>); };
 template<class T> struct Set { friend constexpr int flag(Tag<T>) { return 1; } };
 template<int N> struct I { };
@@ -239,7 +239,7 @@ int first() { return h(E{}); }
 template<class T> int u() { return is<T>(0); }
 int g() { return u<E>(); }
 int main() { h(E{}); return g(); }
-//== post_friend_nontype c++17 7 - derived_changed bindings in deduction of template <class, class> int is(int)<llvm::msys::post_friend_nontype::E>
+//== post_friend_nontype c++17 7 - derived_changed flag(Tag<llvm::msys::post_friend_nontype::E>)
 template<class T> struct Tag { friend constexpr int flag(Tag<T>); };
 template<class T> struct Set { friend constexpr int flag(Tag<T>) { return 1; } };
 template<int N> struct I { };

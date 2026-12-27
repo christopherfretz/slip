@@ -381,8 +381,12 @@ const SITES_OUTSIDE: &[(&str, &[Outside])] = {
         // outside the branch, is where the bytes differ.
         ("differ/ExprNode/CXXDeleteExpr.b", &[Elsewhere]),
         ("differ/ExprNode/DeclRefExpr.bits-immediate-escalating", &[Elsewhere]),
+        ("differ/ExprNode/UnaryExprOrTypeTraitExpr.b", &[Elsewhere]),
         ("differ/ObjectKind/BitField", &[Elsewhere]),
         ("differ/OverloadedMember/naming_class", &[Elsewhere]),
+        // Side B declares the operator that counts the elements; side A's
+        // branch is empty. The statement that counts is outside it.
+        ("differ/ExpansionData/count", &[EmptyBranch, Elsewhere]),
         // The branch changes a constructor of the class: the class's own
         // rows, at its first mark.
         ("differ/ExprNode/CXXParenListInitExpr.b", &[First]),

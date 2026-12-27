@@ -7,6 +7,7 @@ use slip_kiln::kiln::ast::written_refs::{
     SubstOutcome, SubstRef, WrittenRefId,
 };
 use slip_kiln::kiln::ast::{DeclId, QualType};
+use slip_kiln::whole_sets::WholeSets as _;
 
 use crate::Cause;
 use crate::stream::Stream;
@@ -14,6 +15,7 @@ use crate::walk::{FastMap, Walk};
 
 const FAILURE: Cause = Cause::Unaccounted("substitution/failure");
 const ENTRY: Cause = Cause::Unaccounted("substitution/attempt-entry");
+const LOOKUP: Cause = Cause::Unaccounted("substitution/lookup-incomplete");
 pub(super) const DIVERGED: Cause = Cause::Unaccounted("substitution/diverged");
 
 type Entries = FastMap<WrittenRefId, (usize, RegionPart, u16)>;
@@ -123,8 +125,13 @@ fn lookup(w: &mut Walk<'_>, s: &mut Stream, row: &SubstRef) {
     w.write_ref_opt(s, row.naming_class);
     w.write_ref_opt(s, row.udir);
     s.opt(row.adl.is_some());
-    if let Some(id) = row.adl {
-        let adl = refs.adl_set_of(id);
+    if let Some(adl) = row.adl.map(|id| refs.whole_adl(id)) {
+        // What is missing from a set that is not whole can differ between two
+        // equal records.
+        let Ok(adl) = adl else {
+            s.indeterminate(LOOKUP);
+            return;
+        };
         w.write_refs_sorted(s, adl.classes());
         w.write_refs_sorted(s, adl.enums());
         // One entry per mapped scope: the namespaces a rule maps to one

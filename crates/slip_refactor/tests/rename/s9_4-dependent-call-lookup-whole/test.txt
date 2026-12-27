@@ -1,0 +1,5 @@
+spec: edits.md §9.4 row 2 (s9_4-dependent-call-lookup-not-whole without the friend: the associated set is whole and the call is renamed), WP-802
+from: n::f
+to: g
+kind: function
+dependent: offer

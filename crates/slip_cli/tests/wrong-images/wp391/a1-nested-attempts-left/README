@@ -9,3 +9,5 @@ The deduction is accepted through `use()` (WP-345), and each nested attempt thro
 Observed at `-fclang-compat=19`: at 22, `h(int)` is a perfect match and `h` is never deduced.
 The two operand units of the alias templates (`HasF`, `is_detected`) stay `derived_changed`:
 they need Kiln's record of which substitution made them.
+The match of `detector` and what depends on it are undecided since Kiln WP-5745: the front end
+counts a lookup at the `void_t` of the partial specialization.

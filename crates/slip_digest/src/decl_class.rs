@@ -107,6 +107,7 @@ const ENUM_FLAGS: u32 = EnumData::SCOPED
     | EnumData::SCOPED_STRUCT
     | EnumData::FIXED
     | EnumData::BEING_DEFINED
+    | EnumData::OPEN_INSTANCE
     | EnumData::COMPLETE;
 
 /// How many members of one class are read; a longer list is
@@ -1670,6 +1671,7 @@ mod tests {
                 "flags-scoped-struct",
                 "flags-fixed",
                 "flags-being-defined",
+                "flags-open-instance",
                 "flags-complete",
                 "templ"
             ]

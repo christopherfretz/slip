@@ -21,6 +21,7 @@ use slip_kiln::kiln::ast::written_refs::{
     RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
+use slip_kiln::whole_sets::{Whole, WholeSets as _};
 use slip_model::Digest;
 use slip_model::keys::Parent;
 use slip_model::migrate::{
@@ -54,7 +55,8 @@ struct RawRow<'a> {
     qualified: bool,
     entity: Option<DeclId>,
     how: RefLookup,
-    adl: Option<&'a AdlSet>,
+    /// The associated set, or why Kiln's record of it is not whole.
+    adl: Option<Whole<&'a AdlSet>>,
     /// Route-set state (`NotInScope | Complete | Incomplete`; WP-3959) and routes slice.
     route_state: RouteState,
     routes: &'a [KilnRoute],
@@ -181,7 +183,7 @@ fn collect_from_refs(
             qualified: e.qualifier != RefQualifier::NONE,
             entity,
             how,
-            adl: refs.adl_set(id),
+            adl: refs.whole_adl_set(id),
             route_state,
             routes,
             holders: RowHolders::for_entry(id),
@@ -219,7 +221,7 @@ fn collect_from_refs(
             qualified: e.qualifier != RefQualifier::NONE,
             entity,
             how,
-            adl: refs.spec_adl_set(spec_row),
+            adl: refs.whole_spec_adl_set(spec_row),
             route_state,
             routes,
             holders: RowHolders::for_entry(spec_row.entry),
@@ -261,7 +263,7 @@ fn collect_from_refs(
                 qualified: e.qualifier != RefQualifier::NONE,
                 entity,
                 how,
-                adl: refs.subst_adl_set(subst_row),
+                adl: refs.whole_subst_adl_set(subst_row),
                 route_state,
                 routes,
                 holders: RowHolders::for_entry(subst_row.entry),
@@ -296,7 +298,7 @@ fn collect_from_refs(
             qualified: false,
             entity: tl.entity,
             how: tl.how,
-            adl: refs.token_less_adl_set(tl),
+            adl: refs.whole_token_less_adl_set(tl),
             route_state,
             routes,
             holders: RowHolders::for_token_less(tl),
@@ -606,12 +608,13 @@ fn collect_ordinary_definition(
     {
         return Ok(());
     }
-    let Some(found) = refs.found_at_definition(id).filter(|set| set.how == RefLookup::Unqualified)
-    else {
-        return Ok(());
-    };
     let refuses =
         |cause: &str| format!("ordinary_lookup_unknown: {:?}: {cause}", sm.line_col(row.range.lo));
+    let found = match refs.whole_definition_set(id) {
+        Some(Ok(set)) if set.how == RefLookup::Unqualified => set,
+        Some(Ok(_)) | None => return Ok(()),
+        Some(Err(why)) => return Err(refuses(why.cause())),
+    };
     // `(found, the explicit using-directives of its route)`: empty for a route in
     // the enclosing namespaces (inline namespaces and the implicit directive of an
     // unnamed namespace included), else every directive of the path (WP-346).
@@ -828,6 +831,16 @@ fn process_row(
     ) {
         return Ok(());
     }
+    // The candidates and the associated entities of a set that Kiln marks as not
+    // whole do not say everything a compiler can find, so neither do the routes.
+    if let Some(Err(why)) = row.adl {
+        return Err(format!(
+            "lookup_unknown: {} has an argument-dependent lookup that is not whole ({}; \
+             `spec/migrate.md` §2.2, kind 7)",
+            row_label(ast, row),
+            why.cause(),
+        ));
+    }
     // Design 227r §2.6 rules 1–4.
     let routes = match row.route_state {
         // Rule 1: a route set that is present and not `ROUTES_COMPLETE`.
@@ -924,7 +937,7 @@ fn process_row(
                         .map_err(|cause| {
                         format!("lookup_unknown: {cause} (`spec/migrate.md` §2.2, kind 7)")
                     })?;
-                let set = row.adl.ok_or_else(|| {
+                let set = row.adl.and_then(Result::ok).ok_or_else(|| {
                     format!(
                         "lookup_unknown: {} has an AdlNamespace route with no ADL set \
                          (`spec/migrate.md` §2.2, kind 7)",
@@ -1752,6 +1765,31 @@ mod tests {
         assert_eq!(paired.reach, [(directive, None)]);
     }
 
+    /// WP-802: a row whose associated set Kiln marks as not whole, or gives with no
+    /// candidates, fails closed whatever its routes say. The marks are made by hand (each
+    /// cause; the programs that give one are in `whole_sets_tests`).
+    #[test]
+    fn a_marked_associated_set_fails_closed_for_every_cause() {
+        use slip_kiln::kiln::ast::written_refs::FOUND_INCOMPLETE_CAUSES as CAUSES;
+        let run = |mark: Option<u8>| {
+            run_hand_built_entry(RefRole::Expr, RefLookup::Unqualified, 0, |_, refs, ns, _f, id| {
+                let found = mark.map(|m| refs.intern_found(&[], RefLookup::Unqualified, m));
+                refs.set_adl(id, AdlSet::new(&[ns], &[], &[]).with_found(found));
+                let routes = refs.intern_routes(&[], &[], ROUTES_COMPLETE);
+                refs.set_routes(id, routes);
+            })
+        };
+        assert!(run(Some(0)).is_ok(), "the same row with a whole set");
+        let marks = CAUSES.iter().map(|(mark, _)| Some(*mark));
+        for mark in marks.chain([None]) {
+            let err = run(mark).expect_err("fails closed");
+            assert!(
+                err.starts_with("lookup_unknown: ") && err.contains("not whole"),
+                "{mark:?}: {err}"
+            );
+        }
+    }
+
     /// Helper: builds a minimal synthetic AST with `namespace legacy { void f(); }` and
     /// one `WrittenRef` entry configured by `configure`.
     fn run_hand_built_entry(
@@ -1864,7 +1902,8 @@ mod tests {
             RefLookup::Unqualified,
             0,
             |_, refs, ns, _f, id| {
-                refs.set_adl(id, AdlSet::new(&[ns], &[], &[]));
+                let whole = refs.intern_found(&[], RefLookup::Unqualified, 0);
+                refs.set_adl(id, AdlSet::new(&[ns], &[], &[]).with_found(Some(whole)));
             },
         )
         .expect_err("rule 3 must fail closed");
@@ -2074,7 +2113,7 @@ mod tests {
                         && row
                             .entity
                             .is_some_and(|d| slip_digest::display_name(ast, d) == "legacy::Tag");
-                    let call = row.role == RefRole::Expr && refs.found_at_definition(id).is_some();
+                    let call = row.role == RefRole::Expr && refs.has_definition_set(id);
                     if !tag && !call {
                         continue;
                     }
@@ -2138,7 +2177,7 @@ template<class T, class F = bool (*)(decltype(*::helper::value<T>()) arg)> bool 
                 .iter()
                 .filter(|(_, row)| row.role == RefRole::Operator)
                 .filter_map(|(id, row)| {
-                    recorded.found_at_definition(id).map(|found| (id, row, found))
+                    recorded.whole_definition_set(id).map(|found| (id, row, found.unwrap()))
                 })
                 .collect();
             assert_eq!(operators.len(), 2);
