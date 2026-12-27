@@ -43,7 +43,7 @@ peak_rss 2097152 secret/a.cpp
 run /secret/run
 """
 
-PARSE_ERR = """slip: diagnosed: secret/a.cpp: secret/a.h:3:4: error: no member named 'secret' in 'ambiguous'
+PARSE_ERR = """slip: diagnosed: secret/a.cpp: secret/ambiguous.h:3:4: no member named 'secret' in 'deduced'
 slip: failed: secret/b.cpp: killed: exceeded the observer timeout of 3s
 """
 
@@ -284,19 +284,19 @@ class Values(Case):
 
     def test_message_classes(self):
         for message, name in (
-            ("a.h:1:1: error: 'b.h' file not found", "missing_header"),
-            ("error: unknown argument: '-fsecret'", "unknown_option"),
-            ("error: implicit instantiation of undefined template 'a'", "incomplete_type"),
-            ("error: no matching function for call to 'ambiguous'", "no_matching_call"),
-            ("error: call to 'f' is ambiguous", "ambiguous"),
-            ("error: constexpr variable 'x' must be initialized by a constant expression",
+            ("a.h:1:1: 'b.h' file not found", "missing_header"),
+            ("unknown argument: '-fsecret'", "unknown_option"),
+            ("implicit instantiation of undefined template 'a'", "incomplete_type"),
+            ("no matching function for call to 'ambiguous'", "no_matching_call"),
+            ("call to 'f' is ambiguous", "ambiguous"),
+            ("constexpr variable 'x' must be initialized by a constant expression",
              "constant_expression"),
-            ("error: static assertion failed due to requirement 'a'", "static_assertion"),
-            ("error: use of undeclared identifier '__builtin_x'", "builtin_or_attribute"),
-            ("error: use of undeclared identifier 'x'", "undeclared"),
+            ("static assertion failed due to requirement 'a'", "static_assertion"),
+            ("use of undeclared identifier '__builtin_x'", "builtin_or_attribute"),
+            ("use of undeclared identifier 'x'", "undeclared"),
             ("killed: resident size 1 bytes exceeded the cap of 1 bytes", "memory"),
             ("the worker ended without answering (SIGSEGV)", "crash"),
-            ("error: something new", "other"),
+            ("ambiguous.h:3:4: something new", "other"),
         ):
             self.assertEqual(counts.message_class(message), name, message)
 

@@ -344,8 +344,8 @@ def read_json(path, key):
 # The census.
 
 def message_class(message):
-    # What stands before `error: ` names a place.
-    message = message.split("error: ", 1)[-1]
+    # What stands before the first `<line>:<column>: ` names a place.
+    message = re.sub(r"\A.*?:[0-9]+:[0-9]+: ", "", message)
     for name, pattern in RAW_CLASSES:
         if pattern.search(message):
             return name
