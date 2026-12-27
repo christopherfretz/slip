@@ -1,0 +1,2 @@
+# spec/verify.md §2.1, WP-783. Boundary: a using-declaration of a class is no member of a namespace; its class decides.
+relocate legacy => :: acme

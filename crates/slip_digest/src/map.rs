@@ -239,8 +239,8 @@ pub fn every_cause_name(cause: &Cause) -> String {
 /// The counter word of a cause's text (`spec/model.md` §8.5): ASCII
 /// upper-case letters made lower-case, `/` made `.`, every other byte
 /// outside `[a-z0-9_]` made `_`, and an empty word (between two `.`, or
-/// at either end) made `_`. `ExprKind/CXXReflectExpr` is
-/// `exprkind.cxxreflectexpr`; the empty text is `_`.
+/// at either end) made `_`. `ExprKind/CXXSpliceExpr` is
+/// `exprkind.cxxspliceexpr`; the empty text is `_`.
 pub fn cause_word(text: &str) -> String {
     let mapped: String = text
         .bytes()

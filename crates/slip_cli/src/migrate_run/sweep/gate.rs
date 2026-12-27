@@ -62,6 +62,7 @@ impl Projection {
         let &Compared { round, overlay, report, checked, evidence, slots, sites } = image;
         let mut blame = blame::Round::default();
         self.checked_slots.clear();
+        self.base_readers.clear();
         if !verdict.missing.is_empty() {
             // A lost reader cannot refute an edit or confirm a retired
             // reader's base image. Record this attempt without making
@@ -83,6 +84,9 @@ impl Projection {
         let found = report.migration_refuted_bindings();
         for ((at, candidate), answer) in slots.iter().zip(sites).zip(&checked.sites) {
             self.checked_slots.insert(at.clone(), *answer);
+            if let Some(readers) = checked.base_readers.get(&candidate.location) {
+                self.base_readers.insert(at.clone(), readers.clone());
+            }
             if *answer == SiteAnswer::Refuted {
                 blame.binding(at.clone(), self.ladders.sites[at].number() != 0);
                 let mut readers = BTreeSet::new();

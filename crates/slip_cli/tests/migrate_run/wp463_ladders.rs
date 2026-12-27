@@ -211,17 +211,23 @@ fn check_tag_declares(source: &str, result: &Value) {
         assert!(pins.is_empty());
     } else {
         // WP-471. The offer for S in sizeof(S) has no observable
-        // binding, and its absence cannot authorize a pin. WP-571: the
-        // stale row of S does, since the image moves only one of its
-        // declarations.
-        let [first, last] = passes else { panic!("{result:?}") };
-        assert_eq!(get_u64(first, "sites_refuted"), Some(0));
-        let [split] = rows(first, "refutations") else { panic!("{first:?}") };
-        assert_eq!(get_str(split, "reason"), Some("split"));
-        let [pin] = pins else { panic!("{result:?}") };
-        assert_eq!(get_str(pin, "key"), get_str(split, "target"));
-        assert!(rows(last, "refutations").is_empty());
+        // binding, and its absence cannot authorize a pin. WP-726: S stays
+        // before the first judgment, since an image would move only one of
+        // its declarations.
+        let [step] = rows(result, "unwritten_openings") else { panic!("{result:?}") };
+        let [unit] = rows(step, "units") else { panic!("{step:?}") };
+        assert_eq!(get_str(unit, "name"), Some("legacy::S"));
+        assert!(pins.is_empty(), "{pins:?}");
+        assert!(passes.iter().all(|p| rows(p, "refutations").is_empty()));
     }
+}
+
+/// The units of openings that are not written stay before the first pin.
+fn check_pins_added(class: &str, summary: &Value) {
+    let result = report(summary);
+    let unwritten = rows(result, "unwritten_openings").iter().map(|step| rows(step, "units").len());
+    let added = rows(result, "pins").len() + unwritten.sum::<usize>();
+    assert_eq!(get_u64(summary, "pins_added"), Some(added as u64), "{class}");
 }
 
 #[test]
@@ -286,7 +292,7 @@ int main() { return legacy::g(); }", "stay legacy::g\n"),
         assert!(get_u64(result, "judge_rounds").is_some_and(|n| (1..=3).contains(&n)));
         let pins = rows(result, "pins");
         check_opening_pins(class, source, &summary);
-        assert_eq!(get_u64(&summary, "pins_added"), Some(pins.len() as u64));
+        check_pins_added(class, &summary);
         if class == "tag_declares" {
             check_tag_declares(source, result);
         }

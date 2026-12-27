@@ -9,6 +9,8 @@ mod common;
 mod oracle;
 #[path = "../../../tests/common/proc.rs"]
 mod proc;
+#[path = "enumerate/wp783.rs"]
+mod wp783;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

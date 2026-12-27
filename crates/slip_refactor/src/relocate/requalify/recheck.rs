@@ -1,6 +1,6 @@
 //! A dependent name's closed definition set contains destination identities.
 //! Re-encode the original lookup rows when a repair changes those destinations.
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use slip_digest::map::with_input;
 use slip_digest::query::Keys;
@@ -92,7 +92,11 @@ pub fn recheck_definitions(
                     keys.unit_id(holder).ok()
                 })
                 .map_or(Failure::Unavailable, Failure::Unit)
-        })?;
+        });
+        let named = match &movement {
+            Ok(_) => HashSet::new(),
+            Err(_) => world::named_by_old_root(ast, rule),
+        };
         let mut result = BTreeMap::new();
         for (id, row) in ast.written_refs.iter() {
             if row.role != RefRole::Expr {
@@ -108,14 +112,24 @@ pub fn recheck_definitions(
             }
             let at = ((input.subject_path)(range.file), range.lo, range.hi);
             if sites.contains(&at) {
-                let key =
-                    definition_set_key_after_move(&movement, id).ok_or(Failure::Unavailable)?;
+                let key = match &movement {
+                    Ok(movement) => {
+                        definition_set_key_after_move(movement, id).ok_or(Failure::Unavailable)
+                    }
+                    Err(failure) => {
+                        spell::unplanned_key(unit, id, rule, rename, &named).ok_or(*failure)
+                    }
+                }?;
                 if result.insert(at, key).is_some() {
                     return Err(Failure::Unavailable);
                 }
             }
         }
-        Ok(result)
+        // Without a movement, a site with no key gets the reason for that.
+        match movement {
+            Err(failure) if sites.is_empty() || result.len() < sites.len() => Err(failure),
+            _ => Ok(result),
+        }
     })
     .map_err(|_| Failure::Unavailable)?
 }
@@ -177,5 +191,104 @@ mod tests {
             })
             .unwrap();
         ran.unwrap();
+    }
+
+    /// `using acme::Dep;` in the old root collides with the class it names, so
+    /// the reader has no movement. It still knows the sets that no movement
+    /// changes. For any other set the answer is the reason for the collision.
+    /// `using third::look;` collides with what `acme::look` finds through the
+    /// using-directive. It would answer that call after the move, so the call
+    /// has no key, although the set is the same.
+    #[test]
+    fn wp798_without_a_movement_only_an_unmoved_set_has_a_key() {
+        let body = "namespace lib { template<class T> T mv(T &); }
+namespace legacy { namespace d { template<class T> T tw(T); using lib::mv; }
+template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
+";
+        let collides = format!(
+            "namespace acme {{ struct Dep {{}}; }}\nnamespace legacy {{ using acme::Dep; }}\n{body}"
+        );
+        let directive = format!(
+            "namespace third {{ template<class T> T look(T); }}\nnamespace acme {{ using namespace third; }}\n\
+             namespace legacy {{ using third::look; }}\n{body}\
+             namespace legacy {{ template<class T> void g(T y) {{ acme::look(y); }} }}\n"
+        );
+        for standard in ["c++17", "c++23"] {
+            let scratch = Scratch::in_test_root_or_temp("wp798-recheck").unwrap();
+            let files = [
+                ("moves.cpp", body.as_bytes()),
+                ("collides.cpp", collides.as_bytes()),
+                ("directive.cpp", directive.as_bytes()),
+            ];
+            let tree = Tree::new(&scratch, "recheck", &files).unwrap();
+            let [with, collides, directive] = files.map(|(main, _)| {
+                let observer = tree.observer(main, standard, &[]);
+                let mut options = ParseOptions::default();
+                options.written = true;
+                options.pp_record = true;
+                options.odr_uses = true;
+                tree.parse(&observer, &options, answers).unwrap().1.unwrap()
+            });
+            // With a movement every set has a key.
+            let [mv, tw, by_using] = ["lib::mv", "d::tw", "d::mv"]
+                .map(|name| with.1.iter().find(|(text, _)| text == name).unwrap().1.unwrap());
+            assert!(with.0.is_ok() && mv != tw && mv != by_using, "{standard}: {with:?}");
+            // Without one the key of an unmoved set is the same.
+            assert_eq!(with.2, Ok(with.1.len()), "{standard}");
+            for (without, calls) in [(collides, 3), (directive, 4)] {
+                let why = without.0.unwrap_err();
+                assert!(matches!(why, Failure::Unit(_)), "{standard}: {why:?}");
+                // One set without a key takes the others with it.
+                assert_eq!(without.2, Err(why), "{standard}");
+                assert_eq!(without.1.len(), calls, "{standard}");
+                for (name, answer) in without.1 {
+                    let expected = if name == "lib::mv" { Ok(mv) } else { Err(why) };
+                    assert_eq!(answer, expected, "{standard} {name}");
+                }
+            }
+        }
+    }
+
+    /// The answer for no site, for each qualified call alone, and how many keys
+    /// the calls have together.
+    type Answers =
+        (Result<(), Failure>, Vec<(String, Result<Digest, Failure>)>, Result<usize, Failure>);
+
+    /// Everything under the old root moves.
+    fn answers(unit: &Unit<'_>) -> Answers {
+        let ast = unit.ast();
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let (movers, sites) = with_input(unit, &<[u8]>::to_vec, |input| {
+            let mut keys = Keys::new(input);
+            let mut ns = NsCache::new(&rule);
+            let movers: BTreeSet<_> = world::identity_declarations(ast)
+                .filter(|&d| ns.under_from(ast, d))
+                .filter_map(|d| {
+                    let holder = namespace_scope_unit(ast, &keys, ast.entity_key(d));
+                    keys.unit_id(holder).ok()
+                })
+                .collect();
+            let sites: Vec<DefinitionSite> = ast
+                .written_refs
+                .iter()
+                .filter(|(_, row)| row.role == RefRole::Expr)
+                .filter_map(|(id, _)| slip_kiln::written::expression_name_span(unit, id))
+                .filter_map(|span| file_range_of_span_in(&unit.tokens(), span))
+                .map(|at| ((input.subject_path)(at.file), at.lo, at.hi))
+                .collect();
+            (movers, sites)
+        })
+        .unwrap();
+        let text = |at: &DefinitionSite| {
+            let file = unit.main_file().unwrap();
+            unit.sm().text(file)[at.1 as usize..at.2 as usize].to_owned()
+        };
+        let ask = |sites| recheck_definitions(unit, &rule, &movers, &sites);
+        let calls: BTreeSet<_> = sites.into_iter().filter(|at| text(at).contains("::")).collect();
+        let each = calls
+            .iter()
+            .map(|at| (text(at), ask(BTreeSet::from([at.clone()])).map(|keys| keys[at])))
+            .collect();
+        (ask(BTreeSet::new()).map(|_| ()), each, ask(calls).map(|keys| keys.len()))
     }
 }

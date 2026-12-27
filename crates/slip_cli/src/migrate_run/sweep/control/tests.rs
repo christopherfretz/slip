@@ -495,7 +495,7 @@ fn next_plan(
     let again = with_basis("wp636-next-plan", |basis| {
         let refold = |pins: &BTreeSet<Digest>, _: &Driver| {
             *asked.borrow_mut() = Some(pins.clone());
-            Ok(())
+            Ok(crate::migrate_run::census::Follows::new())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
         let (table, driver) = (Physical::default(), Driver::default());
@@ -543,6 +543,60 @@ fn wp636_a_refused_trial_leaves_nothing_to_the_next_plan() {
     let kept = BTreeSet::from([UNIT, pinned]);
     assert_eq!(next_plan(&mut p, &result), (true, Some(kept.clone())));
     assert_eq!((&p.pins, &p.ladders), (&kept, &control));
+}
+
+/// If the fold refuses the plan in which the unit stays, the search's answer
+/// stands: there is no next plan, no pin is left, and the report and the
+/// printed text have the unit and the fold's own words. No program is known
+/// since WP-791 that comes here.
+#[test]
+fn wp636_a_stay_that_the_fold_refuses_ends_the_run() {
+    let words = "fold: unit_unknown: owned stay-set unit X is not in any members fact";
+    let mut p = projection();
+    let units = BTreeMap::from([(UNIT, "diagnostic")]);
+    let m = Measured { units, ..measured(&p, &[], &[]) };
+    let result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+    let asked = std::cell::RefCell::new(vec![]);
+    let round = with_basis("wp636-refused-plan", |basis| {
+        let refold = |pins: &BTreeSet<Digest>, _: &Driver| {
+            asked.borrow_mut().push(pins.clone());
+            Err(words.to_owned())
+        };
+        let basis = Basis { refold: Some(&refold), ..*basis };
+        let (table, driver) = (Physical::default(), Driver::default());
+        p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1)
+    });
+    assert_eq!(round, None);
+    assert_eq!(asked.into_inner(), [BTreeSet::from([UNIT])]);
+    assert!(p.pins.is_empty(), "{:?}", p.pins);
+    let report: BTreeMap<_, _> = p.stayed().collect();
+    assert_eq!(report["stays"], Value::Array(vec![]));
+    let unit = |name| {
+        json_obj(vec![
+            ("key", Value::Str(UNIT.to_string())),
+            ("name", name),
+            ("reason", Value::Str("diagnostic".into())),
+        ])
+    };
+    let refused = |name| {
+        json_obj(vec![
+            ("units", Value::Array(vec![unit(name)])),
+            ("files", Value::Array(vec![])),
+            ("why", Value::Str(words.into())),
+        ])
+    };
+    // The table here has no names, so the line gets its unit's name by hand.
+    assert_eq!(report["refused_stay"], refused(Value::Null));
+    let control = json_obj(vec![
+        ("stop", Value::Str("rejected".into())),
+        ("judgments", json_u64(1)),
+        ("refused_stay", refused(Value::Str("legacy::F".into()))),
+    ]);
+    let mut out = vec![];
+    text(&mut out, &json_obj(vec![("judged_control", control)]), false);
+    let expected =
+        format!("judged control: rejected, 1 judgment(s)\ncannot stay legacy::F: {words}\n");
+    assert_eq!(String::from_utf8(out).unwrap(), expected);
 }
 
 /// The spellings that `wanted` offers, by site.

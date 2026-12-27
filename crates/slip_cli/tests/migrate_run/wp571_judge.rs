@@ -4,6 +4,7 @@
 use super::wp438_judge::run_configured;
 use super::wp463_ladders::rows;
 use super::wp571_split::{LADDERS, OPEN, USER, WRAP, migrate, migrate_at, migrate_flags};
+use super::wp636_stays::same_value;
 use super::*;
 
 /// `f` is declared and defined by one macro, in openings only the first of
@@ -54,7 +55,8 @@ fn wp571_a_pinned_split_must_not_change_an_instantiation() {
 /// then call the generic overload: 9 instead of 3. What holds `hv` differs,
 /// and in most of them no image splits an entity. The changed row of the
 /// instantiation always rejects its reader (WP-609). Then `N` stays as well
-/// and the rest is published, or with C linkage nothing is.
+/// and the rest is published. With C linkage and two passes nothing is. With one
+/// pass `hv` stays before the first image (WP-726), and the rest is published.
 #[test]
 fn wp571_an_overload_that_stays_must_not_change_a_call() {
     let types = "namespace legacy { struct N { int n; }; template<class T> int hv(T) { return 9; } \
@@ -116,22 +118,28 @@ fn wp571_an_overload_that_stays_must_not_change_a_call() {
             let tag = format!("wp571-stays-{name}-{mode}");
             let run = migrate(&tag, &main, &extra, "", options, None);
             assert_eq!(run.code, 3, "{tag}");
-            if name == "c-linkage" {
+            if name == "c-linkage" && mode == "two" {
                 assert_eq!(run.stop(), "base_verified", "{tag}: {:?}", run.summary);
                 assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
             } else {
                 assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
                 assert!(run.patch.contains("acme::look(legacy::N{3})"), "{tag}: {}", run.patch);
             }
+            if name == "c-linkage" {
+                same_value("c++20", &run.root, &run.summary, 3);
+            }
             let issues = rows(&run.summary, "refutations");
             let found: Vec<_> = issues
                 .iter()
                 .map(|r| (get_str(r, "cause").unwrap(), get_str(r, "name").unwrap()))
                 .collect();
-            let expected: &[_] = if splits {
-                &[("split", "acme::hv(acme::N)"), ("split", "legacy::id()")]
-            } else {
-                &[]
+            let expected: &[_] = match (splits, mode) {
+                // `hv` stays before the first judgment (WP-726). The two
+                // openings of `id` are in one invocation, and only a judgment
+                // finds that one of them is not written.
+                (true, "one") => &[("split", "legacy::id()")],
+                (true, _) => &[("split", "acme::hv(acme::N)"), ("split", "legacy::id()")],
+                (false, _) => &[],
             };
             assert_eq!(found, expected, "{tag}: {:?}", run.summary);
         }
@@ -180,7 +188,8 @@ fn wp571_an_overload_beside_a_policy_stay_must_not_change_a_call() {
 
 /// The first image moves the declaration and leaves the definition. Verify
 /// accepts both of its readers, since no file has a declaration of each
-/// side, so only the split refutes it. The two rules need each other.
+/// side, so only the split refutes it. The two rules need each other. With one
+/// pass that image is not judged: `f` stays before it (WP-726).
 #[test]
 fn wp571_a_split_that_every_reader_accepts() {
     let main =
@@ -193,6 +202,10 @@ fn wp571_a_split_that_every_reader_accepts() {
         assert!(run.patch.contains("+#define OPEN namespace acme"), "{tag}: {}", run.patch);
         assert!(!run.patch.contains("BOTH(acme)"), "{tag}: {}", run.patch);
         assert!(run.side("movers").is_empty(), "{tag}: {:?}", run.summary);
+        if name == "one" {
+            assert!(rows(&run.summary, "refutations").is_empty(), "{tag}: {:?}", run.summary);
+            continue;
+        }
         let [("acme::f()", Some(_))] = run.splits("kept_via")[..] else {
             panic!("{tag}: {:?}", run.summary)
         };

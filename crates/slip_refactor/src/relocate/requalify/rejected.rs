@@ -123,20 +123,28 @@ codes! {
     AnchorOutsideSite = "anchor_outside_site",
     /// An unqualified anchor does not start the site.
     AnchorNotAtSiteStart = "anchor_not_at_site_start",
-    /// A non-identifier anchor is no qualified, selected operator redeclaration.
+    /// The anchor's name is no identifier, and the anchor is neither the
+    /// using-declarator of an operator or a literal operator
+    /// (`using_operator_anchor` takes that) nor a redeclaration or an expression
+    /// that names one through a qualified route. The route must be the selected
+    /// one, except for a name bound to a definition set.
     OperatorNotQualifiedRedecl = "operator_not_qualified_redecl",
-    /// The operator's name has no simple spelling.
-    OperatorNoSpelling = "operator_no_spelling",
     /// The operator anchor has no key.
     OperatorUnkeyed = "operator_unkeyed",
-    // operator_anchor()
+    // operator_anchor(), using_operator_anchor()
     /// The `operator` keyword's end is unknown.
     OperatorKeywordEndUnknown = "operator_keyword_end_unknown",
-    /// The `operator` keyword is not a plain file token.
+    /// The `operator` keyword of a redeclaration or an expression is not located at
+    /// the site's tier: as a plain file token for a file's site, as a token of a
+    /// macro argument for a macro argument's. No site in a macro body passes.
     OperatorKeywordUnlocated = "operator_keyword_unlocated",
     /// The operator's written range has no file range.
     OperatorRangeUnlocated = "operator_range_unlocated",
-    /// The operator's written range does not spell Kiln's name over the site.
+    /// The operator's written range and the site disagree: on the file, the tier,
+    /// the start (that of the `operator` keyword, inside the site) or the end (the
+    /// site's). What the range spells is not compared. Also: the range is not in the
+    /// file's text, or the `operator` keyword of a using-declarator is not located
+    /// at the site's tier.
     OperatorRangeMismatch = "operator_range_mismatch",
     // only_tokens()
     /// A qualifier component's token has no range.

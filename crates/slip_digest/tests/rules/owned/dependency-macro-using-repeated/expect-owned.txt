@@ -1,0 +1,6 @@
+# Every file owned: the acme of dep.h is owned as well, and the two merge.
+removed acme
+removed acme::<shadow lib::q(int)>
+removed acme::<using ::lib::q>
+changed legacy::<shadow lib::q(int)>
+changed legacy::<using ::lib::q>

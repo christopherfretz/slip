@@ -2035,6 +2035,14 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   against the union of the final edit set's replacement and insertion
   subjects. Missing coverage is an internal error reporting the number of
   movers and the number covered. Other subjects can have writes too.
+  The write that opens a unit's namespace again also has as subjects the
+  movers that friends in the text of that unit declare, and the functions
+  and `extern` variables that its bodies declare and the translation unit
+  declares nowhere else (WP-800). One that the translation unit also declares
+  at namespace scope needs a write of its own there. Limit: a mover that one
+  file declares at namespace scope and another only in a body counts as
+  covered by the write of that body, so a lost write in the first file is
+  not seen, as for any mover that two files declare.
 
   With site ladders, read the winning selection independently of that
   check. A planned mover observed only at base rungs stays. When a pin

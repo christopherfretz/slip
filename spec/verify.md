@@ -418,7 +418,14 @@ is a **dependency entity** if
   an implicit declaration and one with no name have none) is spelled in
   a read-only file: a dependency macro's body that spells the name. A
   name token spelled in no file (made by `##`, in scratch space) is
-  decided by the expansion location alone. A declaration with
+  decided by the expansion location alone. So is a **using-declaration
+  at namespace scope**, whoever spells its name (WP-783; the shadows it
+  introduces are implicit): it declares no entity and has no linkage, so no
+  binary holds that name, and the namespace it is written in is the
+  only one that has it. Linkage specifications and `export` are no
+  scopes here. Every other declaration keeps the rule, one that also
+  declares no entity (a namespace alias, a using-enum-declaration, a
+  using-declaration of a class) included. A declaration with
   no location in a file (a builtin, an implicitly declared function)
   lies in a read-only file; so does one whose expansion location is in
   a buffer that is not a file (`<built-in>`, the command line, a
@@ -993,6 +1000,25 @@ came from, and nothing about the rest:
   dependency's body and passed on through an owned macro's argument
   (`dependency-macro-name-through-owned-macro`): the token is still the
   dependency's text.
+- A using-declaration that a dependency macro writes in an owned
+  namespace (`#define ENABLE_BITS() using ::lib::operator|;`, and
+  `namespace legacy { ENABLE_BITS(); }` in an owned file) is owned
+  (WP-783, `dependency-macro-using`, `-using-repeated`,
+  `-using-nested`, `-using-in-linkage-block`): after the move it is a
+  member of `acme` as it was one of `legacy`. This says where it
+  belongs, not that the image is right: what the name stands for and
+  each use of it are compared as before. If the body names something
+  relative to where it stands (`using bits::q;`) and `acme::bits` is
+  another namespace, the declaration differs
+  (`dependency-macro-using-relative`), and if `acme` has an overload
+  that a call then selects, the caller differs
+  (`dependency-macro-using-other-overload`). With `#define ALIAS_L()
+  namespace l = ::lib;` in the place of the macro the declaration stays
+  the dependency's (`dependency-macro-namespace-alias`, and
+  `dependency-macro-using-enum` for `using enum`). In a class or a
+  block a using-declaration is part of the class or of the function,
+  which decide as before (`dependency-macro-using-class-scope`,
+  `dependency-macro-using-block-scope`).
 - An owned explicit specialisation of a dependency template, an owned
   definition of a function the dependency declares, a function a
   dependency class befriends: dependency entities. They cannot move, and
@@ -2870,7 +2896,15 @@ specialisation's `SPEC_BUILTIN` row of an operator entry; WP-298,
 `spec/landed/verify/WP-298.md`), and its holder
 (the row's enclosing declaration, a specialisation's row's
 specialisation; a template's pattern is held by the template) has a
-unit the walk wrote. Then every unit of every
+unit the walk wrote, or is a local declaration that such a unit writes in
+place: a variable, a parameter with its default argument, a closure or a
+member of a local class, held by the declaration whose text it is in: a
+function, a variable, a field, an alias, a concept, a class template or a
+deduction guide (WP-800, digest §4.3). Any other declaration
+without a unit has no holder's unit: the class or the namespace around it
+does not write what a construct in it selected. Neither has a function or
+`extern` variable that a body declares, nor a closure without an owner (in the
+initialiser of an enumerator, in a `static_assert` outside every body). Then every unit of every
 holder (its own, its operand unit, its resolved and `default_argument`
 units) must be equal and determinate, accepted by step 2r (whatever its
 sites were, a changed string site included: WP-289), or among no group
@@ -2971,7 +3005,8 @@ the key's unmatched digests, pre-image first:
   `place/no-construct` (a specialisation's own entry),
   `place/no-selection` (a row that records no selection: no function
   and no built-in operator),
-  `place/no-holder-unit` (a holder without a unit the walk wrote),
+  `place/no-holder-unit` (a holder without a unit the walk wrote that is
+  not a local declaration such a unit writes in place),
   `place/no-outer-unit` (an outer substitution without a unit the walk
   wrote), `place/not-selection` (neither a selection attempt nor a
   substitution place);
@@ -7655,8 +7690,9 @@ range, then query Kiln at the terminal expression-name token. A namespace-wide
 prefix rule covers the all-moved case. A partial move requires Kiln's
 moved-set identity rule (WP-5220) when the key contains entities that
 stay. Without the required identity correspondence, the answer is
-unobserved. Taking a subset or instantiating a template supplies no
-such proof. In the overlay, a scoped D-1 spelling role of 255 identifies
+unobserved. For a call that keeps its text, no reader states a set that is
+in the destination already (`spec/landed/migrate/WP-801.md`). Taking a subset or
+instantiating a template supplies no such proof. In the overlay, a scoped D-1 spelling role of 255 identifies
 this candidate-set check. Its key is the tagged digest
 `definition-candidates-v1` of the length-prefixed, sorted, deduplicated
 candidate tuples (lookup mode byte, declaration key bytes, found key bytes).
@@ -7666,7 +7702,19 @@ Determine the required readers from the selected plan, its map evidence and
 the verified input and written-site records. Include readers of the name
 in either image. A reader can be excluded when those records establish that
 it did not read the site in either image. A missing answer or a parse failure
-is insufficient to exclude a reader. A planned observer that could read the
+is insufficient to exclude a reader that an edit reaches.
+
+A reader that **no edit of the image reaches** is not required at a site that
+is not asked of it (WP-798): it reads the base program, where every name means
+what it meant, so it is no reader of the edit. The proof is the check of §5.5:
+no input of its base parse and no file of its command has other bytes in the
+image, by path and by identity, every file of the overlay has an identity, and
+its image parse compared and read only files that are the same in both images.
+It is required as before when any of this fails, and at a site that names it:
+there its own answer counts. The report names each reader left out
+(`base_readers`, §10.5).
+
+A planned observer that could read the
 site and whose post parse fails remains required. A failure with verified
 scope disjoint from a site does not affect the site's reader set. A missing
 or inconsistent plan, observer identity, or coverage record that prevents
@@ -7678,7 +7726,7 @@ Judge each site as follows:
 | Result | Evidence |
 |---|---|
 | `refuted` | A required reader's determinate binding or complete candidate set differs from its expected answer, or a post-parse error has a Kiln physical caret within the candidate's exact post-image range in that observer. |
-| `confirmed` | At least one required reader gives a determinate answer, and every required reader gives a matching answer for every recorded occurrence of the name at the site. |
+| `confirmed` | At least one required reader gives a determinate answer, and every required reader gives a matching answer for every recorded occurrence of the name at the site. A reader that no edit reaches is not required where the site does not name it (above). |
 | `blinded` | Diagnosed readers account for every missing answer, and there is no attributable refutation. |
 | `unobserved` | There is no determinate refutation. At least one missing answer has a cause other than a diagnosed reader, the reader set cannot be established, or there is no answering reader. |
 
@@ -7732,6 +7780,14 @@ on a transform's word alone.
 A head obligation's member (§10.1) that some observer left incomplete,
 and that none failed, is `unseen` whatever the others held
 (`spec/landed/verify/WP-385.md` §5).
+
+An answer of a reader that no edit reaches (§10.2, WP-798) counts as not seen
+at an obligation that the image asks of other readers only: every
+`spelling_roles` row of the obligation is `candidate_only`, there is at least
+one, and none names this reader. So `slip verify` over a published image gives
+the answer that the migration gave. An obligation that an ordinary edit needs
+too, or that has no such row, is judged over every reader. A run without a
+migration has no such row.
 
 The rules above govern ordinary spelling obligations. A D-1 obligation
 uses the same verify parse but is judged using the D-1 rules of §10.2,
@@ -7787,7 +7843,9 @@ Counters of the shard, beside those of §7.2: `verify.spelling.obligations`
                "failed": [ { "file": <path>, "lo": <n>, "hi": <n>, "key": <id>,
                              "why": "denotes_other" | "unseen",
                              "observers": <n>, "first": <main file, or null for unseen>,
-                             "found": <id or null>, "name": <str> }, … ] }
+                             "found": <id or null>, "name": <str> }, … ],
+               "base_readers": [ { "observer": <id>, "main": <path>,      when there is one
+                                   "obligations": <n> }, … ] }
 ```
 
 `failed` is in the obligations' order. `lo` and `hi` are offsets in the
@@ -7798,7 +7856,13 @@ of `<file>:<lo>-<hi>` (`spec/landed/verify/WP-385.md` §5). In the text, after t
 ```
 spelling obligations <n> passed <n> failed <n>
 spelling <why> <file>:<lo>-<hi> <key, first 16 digits> observers <n> <name>     at most 100, then `spelling: <n> more (see the report)`
+spelling base reader <main> obligations <n>     at most 100, then `spelling base reader: <n> more (see the report)`
 ```
+
+`base_readers` (WP-798) names each observer with an answer that was left out
+because no edit reaches it (§10.3), in plan order, with the number of those
+answers. The summary of `slip migrate run` names them at each place, in the
+place's `base_readers`.
 
 **D-1 migration verdicts.** For a D-1 migration verification report, add one
 `migration_verdicts` row per selected observer in plan order, keyed by its
