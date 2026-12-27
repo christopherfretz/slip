@@ -934,9 +934,10 @@ impl<'a> Bypass<'a> {
             return false;
         }
         match &self.session {
-            Some(session) => {
-                session.projected_ref_owner(id) == Err(RequalReason::DependentMemberQualifier)
-            }
+            Some(session) => matches!(
+                session.projected_ref_owner(id),
+                Err(RequalReason::DependentMemberQualifier | RequalReason::ObjectClassLookup)
+            ),
             None => matches!(row.role, RefRole::Nns | RefRole::Type),
         }
     }

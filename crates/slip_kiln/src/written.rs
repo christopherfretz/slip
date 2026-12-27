@@ -83,6 +83,7 @@ use crate::kiln::ast::{Ast, DeclId, QualType};
 use crate::kiln::lex::{LexMode, LexOptions, Lexer, Punct, TokKind};
 use crate::kiln::source::symbol::Symbol;
 use crate::kiln::source::{Loc, Span};
+use crate::whole_sets::WholeSets as _;
 
 pub use crate::written_assoc::{
     AssocSet, AssocSetResult, AssocUnknown, associated_set, associated_set_counted,
@@ -354,7 +355,9 @@ pub struct DetailedRef {
     /// [`OperatorExpr::assoc`] (which cross-checks Kiln's set against Slip's
     /// walk and fails closed on disagreement) instead of
     /// `DetailedRef::adl` until Slip's Kiln pin holds WP-3730.
-    pub adl: Option<AssocSet>,
+    /// [`AssocSetResult::Unknown`] when Kiln marks the set as not whole
+    /// ([`crate::whole_sets`]).
+    pub adl: Option<AssocSetResult>,
     /// The closing `]` or `)` location for `Role::Operator` subscript or call
     /// operators (Kiln §18.13).
     pub close: Option<Loc>,
@@ -681,7 +684,7 @@ fn all_written_refs_in(
         let using_shadow = using_shadow_of(ast, e.found);
         let udir_path = DirectivePath::from_kiln(ast.udir_path_status(id));
         let found_in = found_scope_of(ast, table, id, e, referent);
-        let adl = table.adl_set(id).map(AssocSet::from_kiln);
+        let adl = table.whole_adl_set(id).map(AssocSetResult::from_kiln);
         let close = table.lead(id).map(|l| l.close).filter(|l| l.is_valid());
         let rewritten = e.flags & REF_REWRITTEN != 0;
         let reversed = e.flags & REF_REVERSED != 0;
@@ -962,9 +965,7 @@ fn dependents_of_filtered(table: &WrittenRefs, skip: impl Fn(Role) -> bool) -> V
         let unresolved = (e.flags & REF_UNRESOLVED != 0) || (e.flags & REF_DEPENDENT == 0);
         let key = (e.role, span_key(e.range), unresolved);
         if let Some(&idx) = seen.get(&key) {
-            if table.found_at_definition(out[idx].entry).is_none()
-                && table.found_at_definition(id).is_some()
-            {
+            if !table.has_definition_set(out[idx].entry) && table.has_definition_set(id) {
                 out[idx].entry = id;
             }
             continue;
@@ -1542,8 +1543,8 @@ mod tests {
             0,
         );
         t.set_found(second, set);
-        assert!(t.found_at_definition(first).is_none());
-        assert!(t.found_at_definition(second).is_some());
+        assert!(!t.has_definition_set(first));
+        assert!(t.has_definition_set(second));
 
         let deps = dependents_of(&t);
         assert_eq!(deps.len(), 1);

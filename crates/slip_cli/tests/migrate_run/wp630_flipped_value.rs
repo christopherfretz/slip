@@ -16,7 +16,7 @@ use super::wp636_stays::{control, first_rejection, refused_an_image};
 use super::*;
 
 /// `slip verify` of the program with every `legacy` replaced by `acme`: the verdict, the
-/// findings as `kind name`, and what the image returns with each compiler, Clang last.
+/// findings as `kind name` (an undecided row's with its cause), and what the image returns with each compiler, Clang last.
 pub(super) fn hand_image(
     others: &[oracle::Subject],
     tag: &str,
@@ -75,8 +75,14 @@ pub(super) fn hand_image(
     let report = json::parse(&fs::read(&report).unwrap()).unwrap();
     let groups = get_field(&report, "findings").and_then(|found| get_field(found, "groups"));
     let findings = groups.and_then(Value::as_array).unwrap().iter();
-    let findings = findings
-        .map(|row| format!("{} {}", get_str(row, "kind").unwrap(), get_str(row, "name").unwrap()));
+    let findings = findings.map(|row| {
+        let (kind, name) = (get_str(row, "kind").unwrap(), get_str(row, "name").unwrap());
+        // Why a row is undecided is part of the finding.
+        match get_str(row, "cause").filter(|_| kind == "derived_indeterminate") {
+            Some(cause) => format!("{kind} {name}: {cause}"),
+            None => format!("{kind} {name}"),
+        }
+    });
     (get_str(&report, "verdict").unwrap().to_owned(), findings.collect(), values)
 }
 
@@ -271,7 +277,10 @@ fn wp630_a_flipped_noexcept_in_a_constraint_is_not_published() {
 }
 
 /// The same `noexcept`, read by a function that is not a template, through a dependent
-/// variable and an alias template over it.
+/// variable and an alias template over it. The changed value of `v<int>` refuses the image.
+/// The alias `R<int>` was a second changed row at Kiln `3c6aabacdc`, which certified its
+/// key. It is undecided since a front-end change between that commit and `d9a3ccf001`,
+/// not the later WP-6366 (`docs/wp/WP-802.md`; reported to the front end).
 #[test]
 fn wp630_a_flipped_noexcept_behind_an_alias_is_not_published() {
     let source = noexcept_program(
@@ -279,7 +288,10 @@ fn wp630_a_flipped_noexcept_behind_an_alias_is_not_published() {
          template <class T> constexpr T v = fx();\n\
          template <class T> using R = I<v<T>>;\nint a[R<int>::n];\n",
     );
-    let findings = ["derived_changed v<int>::<value>", "derived_changed bindings in alias R<int>"];
+    let findings = [
+        "derived_changed v<int>::<value>",
+        "derived_indeterminate bindings in alias R<int>: unaccounted substitution/unaccounted",
+    ];
     let programs = [("alias", source, "base_verified", &findings[..])];
     nothing_is_published("noexcept", CONCEPTS, [2, 1], NOEXCEPT_DEP, &programs);
 }
@@ -366,6 +378,9 @@ fn wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up() {
 /// file has an undecided row in every image, also the unedited one, because verify cannot
 /// place the instantiation of that friend. No edit reaches the file, so it is `unchanged`
 /// (WP-623).
+///
+/// The derived row that changes is `flag(Tag<int>)`. The deduction of `seen<int>` was a
+/// second one until Kiln WP-5745: its failure has no account now, so its row is undecided.
 #[test]
 fn wp630_a_lost_attempt_that_defines_a_friend_is_not_published() {
     let (source, dependency) = lost_attempt(
@@ -386,7 +401,7 @@ fn wp630_a_lost_attempt_that_defines_a_friend_is_not_published() {
         let expected = [
             "a.cpp: binding",
             "a.cpp: finding: Changed",
-            "a.cpp: finding: DerivedChanged x2",
+            "a.cpp: finding: DerivedChanged",
             "a.cpp: finding: SideEffectUnplaced",
         ];
         assert_eq!(first, expected);

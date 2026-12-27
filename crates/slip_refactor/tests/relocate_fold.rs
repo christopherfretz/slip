@@ -3012,31 +3012,56 @@ fn fold_w2_n3_macro_openings_and_braces() {
     assert_eq!(fp_ro.blocks[0].refusals[0].pins, vec![k_m]);
 }
 
+/// A macro opens the root, and the unit already has the destination. Kiln WP-6068
+/// certifies the cut of such a root, so the plan closes `legacy`, opens `acme` and refuses
+/// nothing. Kiln refused it before (`split_projection:QualifierUnstable`).
+///
+/// With an inline destination Slip refuses the block itself (`inline_mismatch`), and
+/// nothing is written.
 #[test]
-fn wp426_macro_cut_refuses_when_kiln_rejects_the_split() {
-    use slip_model::edits::{Reason, Stance};
+fn wp802_a_macro_cut_is_certified_beside_a_populated_destination() {
+    use slip_model::edits::{Piece, Reason, Stance};
     use slip_model::migrate::BASIS_FILE_EXT_MACRO_ROOT_CUTS;
 
-    let source = "namespace acme {}\n\
-        #define OPEN namespace legacy {\n\
-        OPEN\n\
-        int moves() { return 1; }\n\
-        }\n";
-    let fixture = Fixture::build("wp426-rejected-cut", &[("a.cpp", source)], &[("a.cpp", &[])]);
-    let folded = fixture.fold_default();
-    let file = &folded.file_parts[&fixture.path("a.cpp")];
-    assert!(file.extensions.iter().any(|row| row.kind == BASIS_FILE_EXT_MACRO_ROOT_CUTS));
-    let plan = fixture.plan_observer("a.cpp", &[], &folded.basis, &folded.parts_bytes).unwrap();
-    assert!(
-        plan.edits.claims.iter().any(|claim| {
-            claim.stance == Stance::Refuse
-                && claim.reason == Reason::MacroBody
-                && claim.notes.iter().any(|note| note == b"split_projection:QualifierUnstable")
-        }),
-        "{:?}",
-        plan.edits
-    );
-    assert!(plan.edits.insertions.is_empty(), "{:?}", plan.edits.insertions);
+    for (tag, destination, expected) in [
+        ("wp426-cut-populated", "namespace acme {}\n", None),
+        ("wp426-cut-inline", "inline namespace acme {}\n", Some(Reason::InlineMismatch)),
+    ] {
+        let source = format!(
+            "{destination}#define OPEN namespace legacy {{\nOPEN\nint moves() {{ return 1; }}\n}}\n"
+        );
+        let fixture = Fixture::build(tag, &[("a.cpp", &source)], &[("a.cpp", &[])]);
+        let folded = fixture.fold_default();
+        let file = &folded.file_parts[&fixture.path("a.cpp")];
+        assert!(file.extensions.iter().any(|row| row.kind == BASIS_FILE_EXT_MACRO_ROOT_CUTS));
+        let plan = fixture.plan_observer("a.cpp", &[], &folded.basis, &folded.parts_bytes).unwrap();
+        let refused: Vec<_> = plan
+            .edits
+            .claims
+            .iter()
+            .filter(|claim| claim.stance == Stance::Refuse)
+            .map(|claim| claim.reason)
+            .collect();
+        assert_eq!(refused, Vec::from_iter(expected), "{tag}: {:?}", plan.edits);
+        // The cut stands in front of the first declaration that moves.
+        let written: Vec<_> = plan
+            .edits
+            .insertions
+            .iter()
+            .map(|cut| {
+                let text = cut.pieces.iter().map(|piece| match piece {
+                    Piece::Literal(text) | Piece::Identifier { text, .. } => {
+                        String::from_utf8_lossy(text)
+                    }
+                    other => panic!("{tag}: {other:?}"),
+                });
+                (cut.at, text.collect::<String>())
+            })
+            .collect();
+        let at = source.find("int moves").unwrap() as u64;
+        let cut = expected.is_none().then(|| (at, "} namespace acme {".to_owned()));
+        assert_eq!(written, Vec::from_iter(cut), "{tag}");
+    }
 }
 
 /// An owned namespace macro uses file cuts for the mover portions of

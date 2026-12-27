@@ -1,5 +1,5 @@
 removed begin(const R &)
 changed f()
 added template <class> const int * begin(const type-parameter-0-0 &)
-# WP-611: the `__end` of the statement is in no unit.
-indeterminate <order> (unaccounted digest/body-unheld)
+# WP-802: Kiln WP-5619 records the expressions the elements were counted with, so the `__end` of the
+# statement is in a unit (WP-611 listed it as in none).

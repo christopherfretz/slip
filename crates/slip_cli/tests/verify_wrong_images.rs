@@ -1289,9 +1289,13 @@ wrong_images! {
     // `FileOutputBuffer.cpp`). Verified once Kiln accounts the trait:
     // WP-5033 for a class operand, WP-5061 for `std::string`.
     wp386_k1_one_sided_is_convertible_verified_since_kiln_wp5033 => "wp386/k1-is-convertible-base-clause";
-    wp386_k1_string_operand_verified_since_kiln_wp5061 => "wp386/k1-is-convertible-base-clause-string";
-    // Kiln WP-5139 closes the variable-initializer keys that charged K2.
-    wp386_k2_optional_eq_verified_since_kiln_wp5139 => "wp386/k2-optional-eq";
+    // By outcome only since Kiln WP-6366, until WP-6780.
+    wp386_k1_string_operand_accepted_by_outcome_since_kiln_wp6366 => "wp386/k1-is-convertible-base-clause-string";
+    // Kiln WP-5139 closes the variable-initializer keys that charged K2. Kiln
+    // WP-5745 takes three accounts of `std::__optional_eq_t` away: a right image is
+    // refused, until WP-6780. With the default compiler name it is accepted.
+    wp802_known_loss_k2_optional_eq_refused_since_kiln_wp5745 => "wp386/k2-optional-eq";
+    wp802_k2_optional_eq_default_compiler_accepted_by_outcome => "wp386/k2-optional-eq-default-compiler";
     // WP-345: a failed attempt on one side only is compared through the
     // selection it fed (`spec/verify.md` §4 step 3).
     wp345_operator_candidate_left => "wp345/a1-operator-candidate-left";

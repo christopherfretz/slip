@@ -1,1 +1,13 @@
-accept
+states indeterminate_only mismatch
+findings 6
+finding derived_indeterminate bindings in alias std::__optional_eq_t<n::M, n::M>
+finding derived_indeterminate bindings in alias std::__optional_eq_t<n::M, std::optional<n::M>>
+finding derived_indeterminate bindings in alias std::__optional_eq_t<std::optional<n::M>, n::M>
+finding derived_indeterminate bindings in deduction of template <class..., typename enable_if<__and_v<is_constructible<int, type-parameter-0-0...>>, bool>::type> std::optional<int>::optional(std::in_place_t, type-parameter-0-0 &&...)<false>
+finding derived_indeterminate bindings in deduction of template <class..., typename enable_if<is_constructible_v<int, _Args...>, bool>::type> std::_Optional_base<int, true, true>::_Optional_base(std::in_place_t, type-parameter-0-0 &&...)<false>
+finding derived_indeterminate bindings in deduction of template <class..., typename enable_if<is_constructible_v<n::M, _Args...>, bool>::type> std::_Optional_base<n::M, true, true>::_Optional_base(std::in_place_t, type-parameter-0-0 &&...)<false>
+tier 0
+refused r4
+causes 1
+cause 6 unaccounted substitution/unaccounted
+not_waived r4 alias 1 unaccounted substitution/unaccounted

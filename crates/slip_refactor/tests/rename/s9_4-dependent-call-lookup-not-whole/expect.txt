@@ -1,0 +1,11 @@
+subjects:
+  8fd2f49d seed - rule=yes n::f(n::Q)
+links:
+claims:
+  main.cpp:2:46+1 keep t0 votes=1 none
+  main.cpp:4:27+1 keep t0 votes=1 none
+  main.cpp:5:6+1 replace "g" t0 votes=1 none [8fd2f49d]
+  main.cpp:6:34+1 refuse t0 votes=1 captured_at_instance [8fd2f49d]
+changed:
+instances:
+  main.cpp:6:34+1 5cfd4686 n::t<n::Q>(n::Q) [8fd2f49d]
