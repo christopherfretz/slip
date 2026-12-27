@@ -812,11 +812,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             if refused.is_none()
                 && let Some(next) = next
             {
-                (fold_opts, fold_out) = next;
-                for &key in reached.keys() {
-                    pinned_by.entry(key).or_default().insert(reach::REASON.into());
-                }
-                pins.adopted.extend(reached.into_keys());
+                fold_opts = next.0;
+                let first = std::mem::replace(&mut fold_out, next.1);
+                let table = first.physical.as_ref().expect("ladder fold");
+                let keys = reached.keys().copied().collect();
+                let ties = census::follows(&first, &fold_out, &keys);
+                let kept = sweep_trace.hold_reached(&reached, (&ties, table), &pins.adopted)?;
+                pins.replace(kept, sweep_trace.causes(), &mut pinned_by, &mut follows);
             }
             // Also if nothing is held: the report then says that the trial ran.
             sweep_trace.stay_at_plan(rows, folds, refused);
@@ -1082,15 +1084,22 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             });
         let unwritten = unwritten.movers(&fold_out.mover_units, &bodies.unwrap_or_default());
         if !unwritten.is_empty() {
-            for (key, at) in unwritten {
-                if !pins.adopted.insert(key) {
-                    return Err(Failure::Input(format!(
-                        "migrate run: internal error: the staying unit {key} moves"
-                    )));
-                }
-                pinned_by.entry(key).or_default().insert("unwritten_name".into());
-                unwritten_names.insert(key, at);
+            if let Some(key) = unwritten.keys().find(|key| pins.adopted.contains(*key)) {
+                return Err(Failure::Input(format!(
+                    "migrate run: internal error: the staying unit {key} moves"
+                )));
             }
+            if a.judged_control && sweep_trace.began() {
+                let table = fold_out.physical.as_ref().expect("ladder fold");
+                let kept = sweep_trace.hold_names(round, &unwritten, table)?;
+                pins.replace(kept, sweep_trace.causes(), &mut pinned_by, &mut follows);
+            } else {
+                for &key in unwritten.keys() {
+                    pins.adopted.insert(key);
+                    pinned_by.entry(key).or_default().insert(sweep::UNWRITTEN_NAME.into());
+                }
+            }
+            unwritten_names.extend(unwritten);
             if let Some(pass) = sweep {
                 ladder_survey = pass.into_survey();
             }
@@ -1146,6 +1155,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             pass.bodies(table, &rule.to[0], |key| fold_out.stay_set.contains(key))?;
             let mut projection = pass.finish(&offers, &tally);
             projection.lookup_points(table);
+            if a.judged_control {
+                sweep_trace.begin(&pins.adopted);
+            }
             projection.resume(std::mem::take(&mut sweep_trace));
             let (id, first, _) = sweep::project(
                 &store,
@@ -1159,8 +1171,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             )?;
             let next_fold = RefCell::new(None);
             let adopted = &pins.adopted;
-            let refold = |pins: &BTreeSet<Digest>, driver: &judge::Driver| {
-                let pins = pins.union(adopted).copied().collect();
+            let refold = |pins: &sweep::Pins, driver: &judge::Driver| {
+                let pins = pins.over(adopted);
                 let mut opts = options(&pins, true, driver);
                 let folded = fold(survey_shards, &blob_store, &file_source, &mut opts);
                 let folded = folded.map_err(|e| e.to_string())?;
@@ -1214,19 +1226,29 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             )? {
                 sweep::Outcome::Done(result) => *result,
                 sweep::Outcome::Replan(next) => {
-                    // These are keys of current movers, so each return to fold
-                    // strictly grows its input. A judgment names them, or a
-                    // refusal of the planner (`sweep::unwritten`).
-                    for key in next.pins {
-                        if !pins.adopted.insert(key) {
-                            return Err(Failure::Input(format!(
-                                "site ladder: re-pinned a staying unit {key}"
-                            )));
+                    match next.pins {
+                        // These are keys of current movers, so each return to
+                        // fold strictly grows its input. A judgment names them,
+                        // or a refusal of the planner (`sweep::unwritten`).
+                        sweep::Pins::Add(more) => {
+                            for key in more {
+                                if !pins.adopted.insert(key) {
+                                    return Err(Failure::Input(format!(
+                                        "site ladder: re-pinned a staying unit {key}"
+                                    )));
+                                }
+                                let why = next.trace.causes.get(&key);
+                                let why = why.map_or("judge", String::as_str);
+                                pinned_by.entry(key).or_default().insert(why.into());
+                            }
+                            follows.clone_from(&next.trace.follows);
                         }
-                        let why = next.trace.causes.get(&key).map_or("judge", String::as_str);
-                        pinned_by.entry(key).or_default().insert(why.into());
+                        // The ledger refuses a step that it has already.
+                        sweep::Pins::Exactly(all) => {
+                            let causes = next.trace.causes();
+                            pins.replace(all, causes, &mut pinned_by, &mut follows);
+                        }
                     }
-                    follows.clone_from(&next.trace.follows);
                     ladder_survey = next.survey;
                     sweep_trace = next.trace;
                     refolded = next_fold.take();
@@ -2835,9 +2857,35 @@ struct RunPins {
     retried_openings: BTreeSet<Digest>,
     pairs: BTreeSet<Digest>,
     pair_pin_none: bool,
+    /// The causes in the census that are the ledger's of the judged engine.
+    held: BTreeMap<Digest, String>,
 }
 
 impl RunPins {
+    /// WP-820: the judged engine keeps back `all` that its ledger has. What is no
+    /// longer kept loses the cause that a hold gave it.
+    fn replace(
+        &mut self,
+        all: BTreeSet<Digest>,
+        kept: sweep::Causes,
+        pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
+        follows: &mut BTreeMap<Digest, Option<Digest>>,
+    ) {
+        self.adopted = all;
+        for (key, cause) in std::mem::take(&mut self.held) {
+            if let Some(causes) = pinned_by.get_mut(&key) {
+                causes.remove(&cause);
+                if causes.is_empty() {
+                    pinned_by.remove(&key);
+                }
+            }
+        }
+        for (key, cause) in &kept.causes {
+            pinned_by.entry(*key).or_default().insert(cause.clone());
+        }
+        (self.held, *follows) = (kept.causes, kept.follows);
+    }
+
     fn collect_judge_pair_pins(
         &mut self,
         refusal_pins: &mut RefusalPins,

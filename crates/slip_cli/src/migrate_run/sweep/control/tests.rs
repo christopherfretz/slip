@@ -493,6 +493,14 @@ pub(super) fn ended(
 
 pub(super) const UNIT: Digest = Digest([2; 32]);
 
+/// The judged engine asks for a whole set, and never for an addition to one.
+fn all(pins: &Pins) -> BTreeSet<Digest> {
+    match pins {
+        Pins::Exactly(all) => all.clone(),
+        Pins::Add(more) => panic!("{more:?}"),
+    }
+}
+
 /// Whether a unit stays after `result`, and the pins that the fold was asked
 /// about.
 fn next_plan(
@@ -501,13 +509,13 @@ fn next_plan(
 ) -> (bool, Option<BTreeSet<Digest>>) {
     let asked = std::cell::RefCell::new(None);
     let again = with_basis("wp636-next-plan", |basis| {
-        let refold = |pins: &BTreeSet<Digest>, _: &Driver| {
-            *asked.borrow_mut() = Some(pins.clone());
+        let refold = |pins: &Pins, _: &Driver| {
+            *asked.borrow_mut() = Some(all(pins));
             Ok(crate::migrate_run::census::Follows::new())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
         let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).is_some()
+        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).unwrap().is_some()
     });
     (again, asked.into_inner())
 }
@@ -554,12 +562,11 @@ fn wp793_a_reader_without_an_answer_makes_something_stay() {
         let m = Measured { unread: BTreeMap::from([(READER, why)]), ..measured(&p, &[], &[]) };
         let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
         let round = with_basis("wp793-unread", |basis| {
-            let refold =
-                |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
             let tracks = [track(READER, &["/src/m.cpp"])];
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
             let (table, driver) = (Physical::default(), Driver::default());
-            p.stay(&result, &BTreeSet::from(movers), &table, &basis, &driver, judges)
+            p.stay(&result, &BTreeSet::from(movers), &table, &basis, &driver, judges).unwrap()
         });
         assert!(round.is_some(), "{why:?}");
         assert_eq!(p.pins, BTreeSet::from([stays]), "{why:?}");
@@ -583,12 +590,11 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
     let m = Measured { unread, ..measured(&p, &[], &[]) };
     let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
     let round = with_basis("wp793-pinned", |basis| {
-        let refold =
-            |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
         let tracks = [track(READER, &["/src/m.cpp"])];
         let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
         let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(&result, &BTreeSet::from([UNIT, own]), &table, &basis, &driver, 0)
+        p.stay(&result, &BTreeSet::from([UNIT, own]), &table, &basis, &driver, 0).unwrap()
     });
     assert!(round.is_some());
     assert_eq!(p.pins, BTreeSet::from([UNIT, own]));
@@ -600,6 +606,7 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
 fn wp636_a_refused_trial_leaves_nothing_to_the_next_plan() {
     let (pinned, tried) = (Digest([3; 32]), Digest([4; 32]));
     let mut p = projection();
+    p.trace.begin(&BTreeSet::from([pinned]));
     p.pins.insert(pinned);
     let units = BTreeMap::from([(UNIT, "finding")]);
     let m = Measured { units, ..measured(&p, &[], &[]) };
@@ -693,7 +700,7 @@ pub(super) fn held(rows: impl IntoIterator<Item = holds::RowId>) -> Projection {
     let (keys, table) = ([(&UNIT, "diagnostic".to_owned())], Physical::default());
     let follows = crate::migrate_run::census::Follows::new();
     let hold = holds::StayHold::new(2, keys, &follows, &table);
-    p.trace.run.push(hold.rows(rows), &[]);
+    p.trace.run.push(hold.rows(rows), &[]).unwrap();
     p
 }
 
@@ -825,12 +832,11 @@ fn wp820_the_origin_leaves_out_the_readers_that_a_step_does_not_answer() {
         judgment.readers =
             readers.iter().map(|(id, ..)| (id.0, protocol::Reader::default())).collect();
         let round = with_basis("wp820-origin", |basis| {
-            let refold =
-                |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
             let tracks: Vec<_> = readers.iter().map(|(id, main, _)| track(*id, &[main])).collect();
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
             let (table, driver) = (Physical::default(), Driver::default());
-            p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, judges)
+            p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, judges).unwrap()
         });
         assert!(round.is_some());
         let report: BTreeMap<_, _> = p.stayed().collect();
@@ -874,13 +880,13 @@ fn wp636_a_stay_that_the_fold_refuses_ends_the_run() {
     let result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
     let asked = std::cell::RefCell::new(vec![]);
     let round = with_basis("wp636-refused-plan", |basis| {
-        let refold = |pins: &BTreeSet<Digest>, _: &Driver| {
-            asked.borrow_mut().push(pins.clone());
+        let refold = |pins: &Pins, _: &Driver| {
+            asked.borrow_mut().push(all(pins));
             Err(words.to_owned())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
         let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1)
+        p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).unwrap()
     });
     assert_eq!(round, None);
     assert_eq!(asked.into_inner(), [BTreeSet::from([UNIT])]);

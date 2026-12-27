@@ -4,7 +4,9 @@ use super::built::{gcc, with_linker};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_limited};
 use super::wp584_operators::write_image;
-use super::wp636_stays::{answered, causes, control, rejection, same_value, stays};
+use super::wp636_stays::{
+    answered, causes, control, kept_by_the_ledger, rejection, same_value, stays,
+};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -25,6 +27,9 @@ fn within(
     let flags = [&*format!("-std={standard}")];
     let run = migrate_limited(budget, &flags, &tag, main, extra, "", &["--judged-control"]);
     same_value(standard, &run.root, &run.summary, value);
+    if ["refusal_free", "base_verified"].contains(&run.stop()) {
+        kept_by_the_ledger(&run.summary, &[]);
+    }
     run
 }
 
@@ -621,6 +626,7 @@ int main() { return legacy::f() + legacy::g(); }\n";
         let tag = format!("wp636-readers-passes-{standard}");
         let run = migrate_limited("40", &flags, &tag, main, &extra, "", &options);
         same_value(standard, &run.root, &run.summary, 2);
+        kept_by_the_ledger(&run.summary, &[]);
         let passes = rows(&run.summary, "passes");
         let states: Vec<_> = passes.iter().map(|pass| get_str(pass, "state").unwrap()).collect();
         assert_eq!(states, ["banked", "no_advance"]);
