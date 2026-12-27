@@ -4,10 +4,12 @@ use slip_model::overlay::{OverlayFile, OverlaySpan};
 use slip_model::verdict::{FindingKind, Site as Mark, SourcePoint, Where};
 
 use super::*;
+use crate::migrate_run::sweep::Pins;
 use crate::verify_diagnostics::Site as At;
 
 const READER: Digest = Digest([1; 32]);
 const UNIT: Digest = Digest([2; 32]);
+const OTHER: Digest = Digest([4; 32]);
 
 fn text(byte: u8) -> Content {
     Content { size: 100, content: Digest([byte; 32]) }
@@ -38,7 +40,7 @@ fn hold(rows: impl IntoIterator<Item = RowId>) -> StayHold {
 
 fn ledger(rows: impl IntoIterator<Item = RowId>) -> RunLedger {
     let mut ledger = RunLedger::default();
-    ledger.push(hold(rows), &[]);
+    ledger.push(hold(rows), &[]).unwrap();
     ledger
 }
 
@@ -151,20 +153,176 @@ fn wp820_an_opening_is_cleared_once_its_units_stay() {
     let other = Digest([4; 32]);
     let openings = || BTreeMap::from([((b"/a.h".to_vec(), 5), BTreeSet::from([UNIT, other]))]);
     let mut run = RunLedger::default();
-    run.push(hold([]).openings(openings()), &[]);
+    run.push(hold([]).openings("opening", openings()), &[]).unwrap();
     run.read(2, [], &BTreeSet::from([other]), false);
     assert_eq!(run.holds[0].state, State::NotCleared);
     run.read(3, [], &BTreeSet::new(), false);
     assert_eq!(run.holds[0].state, State::Cleared);
 }
 
+/// The text of the error for a step that a hold is for already.
+fn refused(run: &mut RunLedger, hold: StayHold) -> String {
+    let holds = run.holds.len();
+    let Err(Failure::Input(why)) = run.push(hold, &[]) else { panic!("it is added") };
+    assert_eq!(run.holds.len(), holds, "a refused step leaves the ledger as it was");
+    why
+}
+
+/// Rule 6. The error names the hold, its origin and its plan. A hold for other
+/// entities or for another origin is none, and nor is one that was released.
 #[test]
-fn wp820_the_same_step_for_the_same_origin_is_repeated() {
+fn wp820_the_same_step_for_the_same_origin_is_an_internal_error() {
     let mut run = ledger([row("unknown", 5)]);
-    run.push(hold([row("unknown", 6)]), &[]);
-    run.push(hold([row("another message", 5)]), &[]);
+    run.push(hold([row("unknown", 6)]), &[]).unwrap();
+    let more = [&UNIT, &OTHER].map(|key| (key, "file".to_owned()));
+    let more = StayHold::new(4, more, &Follows::new(), &Physical::default());
+    run.push(more.rows([row("unknown", 5)]), &[]).unwrap();
+    let again = || StayHold { plan: 9, ..hold([row("another message", 5)]) };
+    assert_eq!(
+        refused(&mut run, again()),
+        format!(
+            "migrate run: internal error: a step for plan 9 repeats the hold of plan 2 on \
+             {UNIT} (diagnostic), whose origin is diagnostic at /a.h:5 for reader {READER}"
+        )
+    );
+    run.holds[0].state = State::Released;
+    run.push(again(), &[]).unwrap();
     let repeated: Vec<_> = run.holds.iter().map(|hold| hold.repeated).collect();
-    assert_eq!(repeated, [false, false, true]);
+    assert_eq!(repeated, [false, false, false, true]);
+}
+
+/// Rule 5. What stays is the base set and the keys of each hold that is not
+/// released. A tie is the fold's to add.
+#[test]
+fn wp820_what_stays_is_the_base_set_and_the_keys_of_the_holds() {
+    let [base, tied, asked] = [6, 7, 8].map(|n| Digest([n; 32]));
+    let mut run = RunLedger { base: Some(BTreeSet::from([base])), ..RunLedger::default() };
+    let on = |keys: &[Digest], lo| {
+        let keys = keys.iter().map(|key| (key, "file".to_owned()));
+        let follows = Follows::from([(tied, (String::new(), Some(UNIT)))]);
+        StayHold::new(2, keys, &follows, &Physical::default()).rows([row("unknown", lo)])
+    };
+    run.push(on(&[UNIT, OTHER, base], 5), &[]).unwrap();
+    run.push(on(&[UNIT], 6), &[]).unwrap();
+    let all = BTreeSet::from([base, UNIT, OTHER]);
+    assert_eq!(run.pins(), all);
+    // A step that is only tried is not in the ledger.
+    assert_eq!(run.pins_with([asked]), &all | &BTreeSet::from([asked]));
+    assert_eq!(run.pins(), all);
+    // The second hold still has `UNIT`, and none has `OTHER`. The base set stays.
+    run.holds[0].state = State::Released;
+    assert_eq!(run.pins(), BTreeSet::from([base, UNIT]));
+    // No image that is judged later takes a hold back into the plan.
+    run.read(3, [row("unknown", 5)], &BTreeSet::new(), false);
+    assert_eq!((run.holds[0].state, &run.holds[0].states), (State::Released, &vec![]));
+    run.holds[1].state = State::Released;
+    assert_eq!(run.pins(), BTreeSet::from([base]));
+}
+
+/// The set of the ledger replaces the one of the plan before, also in the fold
+/// that is tried. The loop of the site ladders only adds.
+#[test]
+fn wp820_the_set_of_the_ledger_replaces_what_stayed_before() {
+    let sets = [[UNIT, OTHER].into(), [UNIT].into(), [OTHER].into()];
+    let [both, unit, other]: [BTreeSet<Digest>; 3] = sets;
+    assert_eq!(Pins::Exactly(unit.clone()).over(&both), unit);
+    assert_eq!(Pins::Add(unit.clone()).over(&other), both);
+}
+
+/// What a released hold kept loses its cause, and so does what was tied to it. A
+/// cause that no hold gave is left alone.
+#[test]
+fn wp820_what_is_no_longer_kept_has_no_cause_left() {
+    let [base, tied] = [6, 7].map(|n| Digest([n; 32]));
+    let on = |key: Digest, also: &[Digest], lo| {
+        let follows = also.iter().map(|&key| (key, (String::new(), Some(UNIT)))).collect();
+        StayHold::new(2, [(&key, "file".to_owned())], &follows, &Physical::default())
+            .rows([row("unknown", lo)])
+    };
+    let mut trace = Trace::default();
+    trace.begin(&BTreeSet::from([base]));
+    trace.run.push(on(UNIT, &[tied], 5), &[]).unwrap();
+    trace.run.push(on(OTHER, &[], 6), &[]).unwrap();
+    let mut pins = crate::migrate_run::RunPins::default();
+    pins.adopted.insert(base);
+    let word = |why: &str| BTreeSet::from([why.to_owned()]);
+    let mut causes = BTreeMap::from([(base, word("unwritten_name"))]);
+    let mut follows = BTreeMap::new();
+    pins.replace(trace.run.pins(), trace.causes(), &mut causes, &mut follows);
+    assert_eq!(pins.adopted, BTreeSet::from([base, UNIT, OTHER]));
+    assert_eq!(causes[&tied], word("hold:tie:fold"));
+    assert_eq!(follows, BTreeMap::from([(tied, Some(UNIT))]));
+    trace.run.holds[0].state = State::Released;
+    pins.replace(trace.run.pins(), trace.causes(), &mut causes, &mut follows);
+    assert_eq!(pins.adopted, BTreeSet::from([base, OTHER]));
+    let left = [(base, word("unwritten_name")), (OTHER, word("hold:file"))];
+    assert_eq!((causes, follows), (left.into(), BTreeMap::new()));
+}
+
+/// The base set is stored at the first search, without what a hold has already,
+/// and what is kept back later does not change it.
+#[test]
+fn wp820_the_base_set_is_what_stays_at_the_first_search() {
+    let [base, later] = [6, 7].map(|n| Digest([n; 32]));
+    let mut trace = Trace { run: ledger([]), ..Trace::default() };
+    assert!(!trace.began());
+    trace.begin(&BTreeSet::from([base, UNIT]));
+    trace.begin(&BTreeSet::from([base, UNIT, later]));
+    assert!(trace.began());
+    assert_eq!(trace.run.base, Some(BTreeSet::from([base])));
+    assert_eq!(trace.run.pins(), BTreeSet::from([base, UNIT]));
+}
+
+/// Rule 7. The first hold that has an entity gives it its cause, and a tie gives
+/// one only to what no hold asked for. The base set gets none here.
+#[test]
+fn wp820_the_census_has_the_word_of_the_first_hold() {
+    let [base, tied, free] = [6, 7, 8].map(|n| Digest([n; 32]));
+    let mut table = Physical::default();
+    table.tie(UNIT, tied);
+    let on = |keys: &[(Digest, &str)], also: &[Digest], lo| {
+        let keys = keys.iter().map(|(key, why)| (key, (*why).to_owned()));
+        let follows = also.iter().map(|&key| (key, (String::new(), None))).collect();
+        StayHold::new(2, keys, &follows, &table).rows([row("unknown", lo)])
+    };
+    let mut run = RunLedger { base: Some(BTreeSet::from([base])), ..RunLedger::default() };
+    run.push(on(&[(UNIT, "file"), (base, "file")], &[tied, OTHER, free], 5), &[]).unwrap();
+    run.push(on(&[(UNIT, "inputs"), (OTHER, "inputs")], &[], 6), &[]).unwrap();
+    let words = |run: &RunLedger| {
+        let kept = run.causes();
+        assert!(kept.follows.keys().all(|key| kept.causes[key].starts_with("hold:tie:")));
+        (kept.causes, kept.follows)
+    };
+    let causes = |rows: &[(Digest, &str)]| -> BTreeMap<_, _> {
+        rows.iter().map(|&(key, why)| (key, why.to_owned())).collect()
+    };
+    let (tie, fold) = ("hold:tie:other", "hold:tie:fold");
+    let first = [(UNIT, "hold:file"), (OTHER, "hold:inputs"), (tied, tie), (free, fold)];
+    assert_eq!(words(&run), (causes(&first), [(tied, Some(UNIT)), (free, None)].into()));
+    run.holds[0].state = State::Released;
+    let second = [(UNIT, "hold:inputs"), (OTHER, "hold:inputs")];
+    assert_eq!(words(&run), (causes(&second), BTreeMap::new()));
+}
+
+/// A name that no edit writes after the first search is a hold like any other. Its
+/// place is the origin, and it is answered once the entity stays.
+#[test]
+fn wp820_a_name_that_no_edit_writes_is_a_hold_after_the_first_search() {
+    let mut trace = Trace::default();
+    trace.begin(&BTreeSet::new());
+    let names = BTreeMap::from([(UNIT, (b"/a.h".to_vec(), 5, 9))]);
+    let kept = trace.hold_names(3, &names, &Physical::default()).unwrap();
+    assert_eq!(kept, BTreeSet::from([UNIT]));
+    let cause = "hold:unwritten_name".to_owned();
+    assert_eq!(trace.causes().causes, BTreeMap::from([(UNIT, cause)]));
+    let run = &mut trace.run;
+    assert_eq!((run.holds[0].plan, run.holds[0].state), (4, State::Proposed));
+    run.read(4, [], &BTreeSet::new(), false);
+    assert_eq!(run.holds[0].state, State::Cleared);
+    let [(_, Value::Array(holds)), _] = run.report() else { panic!("no hold") };
+    let [origin] = holds[0].get("origin").and_then(Value::as_array).unwrap() else { panic!() };
+    assert_eq!(origin.get("kind").and_then(Value::as_str), Some("name"));
+    assert_eq!(origin.get("offset").and_then(Value::as_u64), Some(5));
 }
 
 #[test]
@@ -211,12 +369,14 @@ fn wp820_each_row_without_a_place_is_counted() {
 #[test]
 fn wp820_the_same_step_for_another_opening_is_not_repeated() {
     let mut run = RunLedger::default();
-    for lo in [5, 6, 5] {
+    let on = |lo| {
         let openings = BTreeMap::from([((b"/a.h".to_vec(), lo), BTreeSet::from([UNIT]))]);
-        run.push(hold([]).openings(openings), &[]);
-    }
-    let repeated: Vec<_> = run.holds.iter().map(|hold| hold.repeated).collect();
-    assert_eq!(repeated, [false, false, true]);
+        hold([]).openings("opening", openings)
+    };
+    run.push(on(5), &[]).unwrap();
+    run.push(on(6), &[]).unwrap();
+    let why = refused(&mut run, on(5));
+    assert!(why.ends_with("whose origin is opening at /a.h:5"), "{why}");
 }
 
 /// The table has no tie of the first of these, and the fold says what it is

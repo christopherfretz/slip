@@ -141,7 +141,12 @@ impl Projection {
             return Ok(false);
         }
         let name = |key: &Digest| table.label(key).unwrap_or_default().to_owned();
-        let pins = self.pins.iter().chain(unwritten.keys()).copied().collect();
+        let judged = basis.args.judged_control;
+        let pins = if judged {
+            Pins::Exactly(self.trace.run.pins_with(unwritten.keys().copied()))
+        } else {
+            Pins::Add(self.pins.iter().chain(unwritten.keys()).copied().collect())
+        };
         let Some(refold) = basis.refold else { return Ok(false) };
         let (follows, refused) = match refold(&pins, driver) {
             Ok(follows) => (follows, None),
@@ -174,23 +179,25 @@ impl Projection {
         self.trace.unwritten.push(json_obj(row));
         if kept {
             // The ladder loop has the rule too, and no ledger of holds.
-            if basis.args.judged_control {
+            if judged {
                 let keys = unwritten.iter().map(|(key, held)| (key, cause(&held.reason)));
                 let hold = holds::StayHold::new(basis.round + 1, keys, &follows, table);
                 let place = |(at, units)| {
                     let (path, lo, ..) = coordinates(&at);
                     ((path.to_vec(), lo), units)
                 };
-                let hold = hold.openings(origins.into_iter().map(place).collect());
-                self.trace.run.push(hold, basis.tracks);
+                let hold = hold.openings("opening", origins.into_iter().map(place).collect());
+                self.trace.run.push(hold, basis.tracks)?;
+            } else {
+                let causes = unwritten.iter().map(|(&key, held)| (key, cause(&held.reason)));
+                self.trace.causes.extend(causes);
+                self.trace.follows.extend(follows.into_iter().map(|(key, (_, of))| (key, of)));
             }
             for (key, held) in unwritten {
                 let reason = cause(&held.reason);
                 let _ = writeln!(self.explain, "adopted\t{key}\topening\t0\t{reason}\tunit");
                 self.pins.insert(key);
-                self.trace.causes.insert(key, reason);
             }
-            self.trace.follows.extend(follows.into_iter().map(|(key, (_, of))| (key, of)));
         }
         Ok(kept)
     }

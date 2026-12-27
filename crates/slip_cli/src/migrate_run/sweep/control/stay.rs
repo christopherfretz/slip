@@ -4,8 +4,8 @@
 //! other, and nothing here says that it is right.
 use super::holds::{Place, RowId, StayHold};
 use super::{
-    BTreeMap, BTreeSet, Digest, Measured, Physical, Projection, RecheckFailure, Trace, Value,
-    compare, json_obj, json_u64, protocol, relate,
+    BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, RecheckFailure, Result,
+    Trace, Value, compare, json_obj, json_u64, protocol, relate,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
@@ -61,7 +61,8 @@ impl Trace {
 
 impl Projection {
     /// Pin what is to stay after the search's last image was rejected, and
-    /// give the round of that judgment. None if the search ended for another
+    /// give the round of that judgment. The next plan keeps back what the ledger
+    /// has, with the hold of this step. None if the search ended for another
     /// reason, if nothing is left to stay, or if the fold refuses that plan.
     /// The searches so far took `judges` of the budget. If two more like the one
     /// before the latest stay do not fit in it, then all that the rejected
@@ -76,13 +77,13 @@ impl Projection {
         basis: &Basis<'_>,
         driver: &Driver,
         judges: u64,
-    ) -> Option<u64> {
+    ) -> Result<Option<u64>> {
         let left = basis.args.judge_rounds.saturating_sub(judges);
         let before = self.trace.stays.last().and_then(|stay| stay.get("judgments"));
         let last = left > 0 && left < 2 * before.and_then(Value::as_u64).unwrap_or(1);
         let ended = result.forward_stop == "nothing_to_propose"
             && matches!(result.stop, protocol::Stop::Rejected | protocol::Stop::GateRejected);
-        let control = result.control.as_ref().filter(|_| ended)?;
+        let Some(control) = result.control.as_ref().filter(|_| ended) else { return Ok(None) };
         let (m, rejected) = (&control.judgment.evidence, &control.rejected());
         // A trial that was refused leaves no pin for the next plan.
         m.frame.restore(self);
@@ -134,7 +135,7 @@ impl Projection {
             answered = files.iter().map(|file| file.reader).collect();
         }
         if units.is_empty() {
-            return None;
+            return Ok(None);
         }
         let rows = units.iter().map(|(key, why)| {
             let mut row = vec![
@@ -160,13 +161,13 @@ impl Projection {
         });
         let files = Value::Array(files.collect());
         // The search is over, so its answer stands if there is no such plan.
-        let mut pins: BTreeSet<_> = self.pins.iter().chain(units.keys()).copied().collect();
-        let refold = basis.refold?;
+        let Some(refold) = basis.refold else { return Ok(None) };
+        let mut pins = self.trace.run.pins_with(units.keys().copied());
         // WP-819, a trial. The fold closes the ties of what stays, and what is
         // found only through all that stays then joins it, until nothing does.
         let (mut reached, mut folds) = (BTreeMap::new(), 0);
         let follows = loop {
-            let follows = match refold(&pins, driver) {
+            let follows = match refold(&Pins::Exactly(pins.clone()), driver) {
                 Ok(follows) => follows,
                 Err(why) => break Err(why),
             };
@@ -191,7 +192,7 @@ impl Projection {
                 let why = Value::Str(why);
                 let refused = json_obj(vec![("units", rows), ("files", files), ("why", why)]);
                 self.trace.refused_stay = Some(refused);
-                return None;
+                return Ok(None);
             }
         };
         units.extend(reached.into_keys().map(|key| (key, reach::REASON)));
@@ -216,11 +217,9 @@ impl Projection {
         }
         let keys = units.iter().map(|(key, &why)| (key, why.to_owned()));
         let hold = StayHold::new(basis.round + 1, keys, &follows, table);
-        self.trace.run.push(hold.rows(m.row_ids(rejected, &answered)), basis.tracks);
+        self.trace.run.push(hold.rows(m.row_ids(rejected, &answered)), basis.tracks)?;
         self.pin_related(&units, round);
-        let reached = units.iter().filter(|(_, why)| **why == reach::REASON);
-        self.trace.causes.extend(reached.map(|(&key, &why)| (key, why.to_owned())));
-        Some(round)
+        Ok(Some(round))
     }
 
     /// What the image that a search ended on says of the holds before it. An image

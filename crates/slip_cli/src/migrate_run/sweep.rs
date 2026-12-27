@@ -30,6 +30,7 @@ mod directives;
 mod evidence;
 mod gate;
 mod holds;
+pub(super) use holds::{Causes, UNWRITTEN_NAME};
 mod image;
 pub(super) mod ledger;
 mod transition;
@@ -343,9 +344,27 @@ pub(super) enum Outcome {
     Done(Box<ResultOfPass>),
 }
 
+/// What a new plan keeps back.
+pub(super) enum Pins {
+    /// These too: the site ladders only ever keep back more.
+    Add(BTreeSet<Digest>),
+    /// These and no others: all that the ledger of the judged engine has.
+    Exactly(BTreeSet<Digest>),
+}
+
+impl Pins {
+    /// All that stays in the new plan, if `adopted` stays in this one.
+    pub fn over(&self, adopted: &BTreeSet<Digest>) -> BTreeSet<Digest> {
+        match self {
+            Self::Add(more) => more | adopted,
+            Self::Exactly(all) => all.clone(),
+        }
+    }
+}
+
 pub(super) struct Replan {
     pub survey: blame::Survey,
-    pub pins: BTreeSet<Digest>,
+    pub pins: Pins,
     pub trace: Trace,
 }
 
@@ -358,7 +377,8 @@ pub(super) struct Trace {
     replans: Vec<Value>,
     repairs: Vec<Value>,
     terminal_resets: BTreeMap<Site, Rung>,
-    /// Each hold of the judged control with its origin, for the report.
+    /// Each hold of the judged control with its origin. What that keeps back is
+    /// what these say.
     run: holds::RunLedger,
     /// The units that the judged control kept back, for its report.
     stays: Vec<Value>,
@@ -373,7 +393,8 @@ pub(super) struct Trace {
     unwritten_off: bool,
     /// The openings that kept a mover back in a plan before.
     refused_before: BTreeSet<(Vec<u8>, u64)>,
-    /// Why each of them stays, and what each unit that stays with them is tied to.
+    /// Why each of them stays, and what each unit that stays with them is tied to,
+    /// for the ladder loop. The judged control has its holds for that.
     pub causes: BTreeMap<Digest, String>,
     pub follows: BTreeMap<Digest, Option<Digest>>,
     blame: Vec<Value>,
@@ -987,14 +1008,14 @@ impl Projection {
         ]));
     }
 
-    /// Ask for a new plan in which every pin of this one stays.
+    /// Ask for a new plan that keeps back `pins`. This one is known by its map
+    /// round, its basis and its last judgment.
     fn plan_again(
         mut self,
-        map_round: u64,
-        basis_id: Digest,
-        round: u64,
+        (map_round, basis_id, round): (u64, Digest, u64),
         counts: Counts,
         judges: u64,
+        pins: Pins,
     ) -> Outcome {
         self.replan(map_round, basis_id, round);
         self.trace.counts = counts;
@@ -1005,11 +1026,7 @@ impl Projection {
         self.trace.evidence = self.evidence;
         self.trace.history = self.history;
         self.trace.repairs = self.trials.records;
-        Outcome::Replan(Box::new(Replan {
-            survey: self.survey,
-            pins: self.pins,
-            trace: self.trace,
-        }))
+        Outcome::Replan(Box::new(Replan { survey: self.survey, pins, trace: self.trace }))
     }
 
     fn undo_pinned<'a>(
@@ -1361,7 +1378,8 @@ impl Projection {
         let complete = unplanned(basis).is_empty() && complete_map(basis, driver, err)?;
         if complete && self.keep_unwritten(basis, first_id, context.table, driver)? {
             self.trace.refutations = refutations;
-            return Ok(self.plan_again(basis.round, basis_id, 0, counts, judges));
+            let pins = Pins::Add(self.pins.clone());
+            return Ok(self.plan_again((basis.round, basis_id, 0), counts, judges, pins));
         }
         let budget = basis.args.judge_rounds;
         let mut terminal = None;
@@ -1387,7 +1405,8 @@ impl Projection {
                 }
                 self.trace.ledger.audit.remove_unjudged();
                 self.trace.refutations = refutations;
-                return Ok(self.plan_again(basis.round, basis_id, round, counts, judges));
+                let pins = Pins::Add(self.pins.clone());
+                return Ok(self.plan_again((basis.round, basis_id, round), counts, judges, pins));
             }
             if !complete {
                 break;
