@@ -230,13 +230,12 @@ int main() {{
         .replace("\"legacy::one()\"", "\"legacy ::one()\"")
         .replace("\"acme::one()\"", "\"acme ::one()\"");
     refused_with_gcc_for("literal-spaced", &spaced, NO_PAIR);
-    // In `other` the image has to write `::acme::one()`.
-    let second = "namespace other {
-namespace acme { struct Hides {}; }
-__attribute__((noinline)) int two() { return SAID(legacy::one()); }
-}
+    // In the body of a macro the image writes `::acme::one()`.
+    let second = "#define PRINT(x) SAID(x)
+#define ONE legacy::one()
+__attribute__((noinline)) int two() { return PRINT(ONE) + SAID(0); }
 int main() {";
-    let two = main.replace("int main() {", second).replace("50 * n", "50 * n * other::two()");
+    let two = main.replace("int main() {", second).replace("50 * n", "50 * n * two()");
     refused_with_gcc_for("literal-two-ways", &two, TWO_WAYS);
 }
 
@@ -361,7 +360,7 @@ fn wp893_a_text_of_an_argument_from_other_macros_is_published() {
 int main() {{ return E(SUM + legacy::one()) + E(ONE) + E(SUM + 0) - 1; }}
 "
     );
-    let texts = [("1+2 + legacy::one()", "1+2 + acme::one()"), ("legacy::one()", "acme::one()")];
+    let texts = [("1+2 + legacy::one()", "1+2 + acme::one()"), ("legacy::one()", "::acme::one()")];
     each("hops", &main, |compiler, standard, ran| {
         ran.published(compiler, standard, [7, 7]);
         let found: BTreeSet<_> = changed_texts(ran).into_iter().collect();
@@ -390,16 +389,18 @@ int main() {{
 /// place in it for a space.
 #[test]
 fn wp893_known_loss_an_argument_of_one_token() {
-    let main = "const char *volatile last;
+    let main = format!(
+        "const char *volatile last;
 #define NAME(x) name(#x, sizeof(x))
-__attribute__((noinline)) static int name(const char *t, int v) { last = t; return v; }
-namespace legacy { struct One { char c[7]; }; }
-namespace other { using namespace legacy;
-int f() { return NAME(One); }
-}
-int main() { return other::f(); }
-";
-    each("one-token", main, |_, _, ran| refused(ran, &[NOT_PRINTED]));
+__attribute__((noinline)) static int name(const char *t, int v) {{ last = t; return v; }}
+{SPACE}{SECOND}namespace legacy {{ struct One {{ char c[7]; }}; }}
+namespace other {{ using namespace legacy;
+int f() {{ return NAME(One); }}
+}}
+int main() {{ return other::f(); }}
+"
+    );
+    each("one-token", &main, |_, _, ran| refused(ran, &[NOT_PRINTED]));
 }
 
 /// WP-893, KNOWN WRONG: 7 before and 50 after, and the image is published. The program
@@ -456,16 +457,13 @@ int main() {
     }
 }
 
-/// WP-893, KNOWN LOSS: the program sees the space in a column too. The image writes the
-/// name as long as it was, so that only the space moves the column.
+/// WP-893, KNOWN LOSS: the program sees the space in a column too. The move alone does
+/// not reach the number that it makes of the column.
 #[test]
 fn wp893_known_loss_a_column_behind_a_printed_argument() {
     let main = format!(
-        "{SAID}{SPACE}namespace other {{
-namespace acme {{ struct Hides {{}}; }}
-int f() {{ return SAID(legacy::one()) + __builtin_COLUMN(); }}
-}}
-int main() {{ return other::f() - 34; }}
+        "{SAID}{SPACE}int f() {{ return SAID(legacy::one()) + __builtin_COLUMN() / 41; }}
+int main() {{ return f() + 6; }}
 "
     );
     let program = Program { tag: "column", dep: "", main: &main };
