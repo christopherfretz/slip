@@ -236,3 +236,56 @@ inline int other() {{ return 0; }}
         holds(&ran, standard, &SCHED, 3, &["app::Sched"], &places);
     }
 }
+
+const FAR: &str = "#pragma once\nnamespace app { inline int far() { return 0; } }\n";
+
+/// `links` functions and a last one. Each names the next in an invocation that
+/// pastes the name, and a policy holds the first. `far` is in a header of its own.
+fn chain(links: usize) -> (String, String) {
+    let lib = format!("{LIB}#define CALL(N) f##N()\n");
+    let last = format!("inline int f{links}() {{ return 0; }}\n");
+    let each: Vec<_> = (0..links)
+        .rev()
+        .map(|i| format!("inline int f{i}() {{ return CALL({}); }}\n", i + 1))
+        .collect();
+    let main = format!(
+        "#include \"dep/lib.h\"
+#include \"far.h\"
+namespace app {{
+{last}{}inline int other() {{ return 0; }}
+}}
+int main() {{ return app::f0() + app::far() + app::other(); }}
+",
+        each.concat()
+    );
+    (lib, main)
+}
+
+/// Each function that stays loses the next name, so each link costs a plan and a
+/// judgment. Nothing else stays. Before the rule all of `main.cpp` stayed after two.
+#[test]
+fn wp898_a_chain_of_pasted_names_costs_a_plan_for_each_link() {
+    let (lib, main) = chain(3);
+    let files = [("dep/lib.h", lib.as_str()), ("far.h", FAR), ("main.cpp", &main)];
+    for standard in STANDARDS {
+        let ran = at(&files, "chain", "stay app::f0()\n", standard);
+        let stayers = vec!["app::f0()", "app::f1()", "app::f2()", "app::f3()"];
+        let end = End { stop: "refusal_free", stayers, movers: 2, plans: 4, judgments: 4 };
+        assert_eq!(ran.end(), end, "{standard}: {}", ran.out);
+    }
+}
+
+/// Known limit, and a loss. The budget of 40 judgments ends a chain of 39 links as
+/// it ends the chains of WP-884, and nothing is published. Before the rule `far`
+/// moved, for the first error held the whole of `main.cpp`.
+#[test]
+fn wp898_known_limit_a_chain_longer_than_the_budget_publishes_nothing() {
+    for (links, stop, movers, plans) in [(38, "refusal_free", 2, 39), (39, "base_verified", 0, 40)]
+    {
+        let (lib, main) = chain(links);
+        let files = [("dep/lib.h", lib.as_str()), ("far.h", FAR), ("main.cpp", &main)];
+        let ran = at(&files, &format!("chain-{links}"), "stay app::f0()\n", "c++17");
+        let end = ran.end();
+        assert_eq!((end.stop, end.movers, end.plans), (stop, movers, plans), "{}", ran.out);
+    }
+}

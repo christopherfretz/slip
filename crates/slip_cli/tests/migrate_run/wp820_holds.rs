@@ -14,6 +14,11 @@ const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const CALL: (&str, &str) =
     ("dep/call.h", "#pragma once\nnamespace legacy {}\n#define CALL(F) legacy::F()\n");
 
+/// The same for `h`, without parameters: no mark says where it is used, so an
+/// error in it has no place (WP-898).
+const BARE: (&str, &str) =
+    ("dep/call.h", "#pragma once\nnamespace legacy {}\n#define CALL_H legacy::h()\n");
+
 /// `m.cpp` uses `h` by the text of a read-only macro. Its error names no unit.
 const SHARED: &str = "#pragma once
 namespace legacy { inline int h() { return 2; } }
@@ -50,6 +55,12 @@ fn run(
 fn nameless(tag: &str, standard: &str, more: &[&str]) -> Run {
     let extra = [CALL, ("h.h", SHARED), ("n.cpp", ALONE), ("p.cpp", USER)];
     run(tag, standard, NAMELESS, &extra, more, 14)
+}
+
+/// The same program with the macro without parameters.
+fn bare(tag: &str, standard: &str) -> Run {
+    let extra = [BARE, ("h.h", SHARED), ("n.cpp", ALONE), ("p.cpp", USER)];
+    run(tag, standard, &NAMELESS.replace("CALL(h)", "CALL_H"), &extra, &[], 14)
 }
 
 fn chained(tag: &str, standard: &str, more: &[&str]) -> Run {
@@ -122,12 +133,25 @@ fn at(text: &str, what: &str) -> u64 {
 
 /// Rules 1 to 3. The first hold answers a row and does not cure it. The second
 /// answers the same row, and what it asks for does. The published image clears
-/// the first one too.
+/// the first one too. If the error is at an invocation, the first hold is for the
+/// name there and cures it (WP-898).
 #[test]
 fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
     let error = ("diagnostic", "m.cpp", at(NAMELESS, "h) +"));
     for standard in STANDARDS {
         let run = nameless("nameless", standard, &[]);
+        let want = [Hold {
+            plan: 2,
+            states: vec![(2, "cleared")],
+            keys: vec![("legacy::h()", "refuted_name")],
+            origin: vec![error],
+        }];
+        assert_eq!(holds(&run), want, "{standard}");
+        assert_eq!(run.side("movers").len(), 5, "{standard}");
+    }
+    let error = ("diagnostic", "call.h", at(BARE.1, "h()"));
+    for standard in STANDARDS {
+        let run = bare("nameless-bare", standard);
         let all = ["legacy::Extra", "legacy::h()", "legacy::spare()"];
         let want = [
             Hold {
@@ -151,11 +175,17 @@ fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
 }
 
 /// The census names the first hold that keeps each entity. No entity is counted
-/// twice.
+/// twice. For the invocation it is the hold for the name (WP-898).
 #[test]
 fn wp820_the_census_says_which_hold_keeps_an_entity() {
     for standard in STANDARDS {
         let run = nameless("census", standard, &[]);
+        kept_by_the_ledger(&run.summary, &[]);
+        let census = get_field(&run.summary, "stayer_census").unwrap();
+        let [row] = rows(census, "rows") else { panic!("{census:?}") };
+        assert_eq!([text(row, "name"), text(row, "cause")], ["legacy::h()", "hold:refuted_name"]);
+
+        let run = bare("census-bare", standard);
         kept_by_the_ledger(&run.summary, &[]);
         let census = get_field(&run.summary, "stayer_census").unwrap();
         let mut causes: Vec<_> = rows(census, "rows")

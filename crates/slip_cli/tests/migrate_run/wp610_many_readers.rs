@@ -474,13 +474,11 @@ fn wp610_a_macro_in_a_read_only_header_stays() {
             assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
             assert_eq!(reasons(&run, &header), BTreeSet::from(["diagnostic"]), "{tag}");
             if mode == "--judged-control" {
-                let undeclared = "diagnostic: use of undeclared identifier 'legacy'";
-                let stays = format!(
-                    "{undeclared}: all that b.cpp reads; {undeclared}: all that m.cpp reads: \
-                     legacy::detail::Take(int); legacy::detail::Take(long)"
-                );
+                // What the refused invocations name stays, no file (WP-898).
+                let stays = "refuted_name: legacy::detail::Take(int); \
+                             refuted_name: legacy::detail::Take(long)";
                 let first = [NO_LEGACY[0], NO_LEGACY[2]];
-                answered(&run.root, &run.summary, &first, "base_verified", &[&stays]);
+                answered(&run.root, &run.summary, &first, "base_verified", &[stays]);
             }
         }
     }

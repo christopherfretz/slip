@@ -491,21 +491,21 @@ namespace legacy { int unrelated() { return 7; } }";
 
 /// The staying unit no longer sees its moved neighbours, and nothing can
 /// respell what the macro writes. With `f` staying, its call takes another
-/// function or none: that image is refused. In the first two what the name was
-/// found to name stays next (WP-884), and in the last the whole file. The
-/// program returns 5, and the wrong image of the first two returns 9.
+/// function or none: that image is refused. What the name was found to name
+/// stays next (WP-884). In the last the error is inside the invocation, and is
+/// put on its refused place (WP-898). The program returns 5, and the wrong image
+/// of the first two returns 9.
 #[test]
 fn wp636_a_stay_that_changes_what_a_macro_names_is_refused() {
     let use_f = "namespace legacy { int f() { return SIZE(); } }
 int main() { return legacy::f(); }
 ";
-    for (name, dep, text, main, reason, file) in [
+    for (name, dep, text, main, file) in [
         (
             "overload",
             "inline int pick(long) { return 5; }",
             "(sizeof(B) + pick(0))",
             "#include \"dep/dep.h\"\nnamespace legacy { inline int pick(int) { return 1; } }\n",
-            "finding",
             &["legacy::pick(int)"][..],
         ),
         (
@@ -514,7 +514,6 @@ int main() { return legacy::f(); }
             "(sizeof(B) + k())",
             "inline int k() { return 5; }\n#include \"dep/dep.h\"
 namespace legacy { inline int k() { return 1; } }\n",
-            "finding",
             &["legacy::k()"],
         ),
         (
@@ -523,7 +522,6 @@ namespace legacy { inline int k() { return 1; } }\n",
             "(sizeof(B) + d(S{0}, 0))",
             "#include \"dep/dep.h\"
 namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
-            "diagnostic",
             &["legacy::S", "legacy::d(legacy::S, int)"],
         ),
     ] {
@@ -532,14 +530,14 @@ namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
         for standard in STANDARDS {
             let run = run(&format!("twin-{name}"), standard, &main, &[("dep/dep.h", &dep)], "");
             assert_eq!(run.code, 5, "{name}");
-            if name == "adl" {
-                is_refused(&run, name, &[&["legacy::f()"]], reason, file);
-            } else {
-                let held = [(&["legacy::f()"][..], reason), (file, "refuted_name")];
-                let held = held.map(|(units, why)| (units.to_vec(), why, vec!["m.cpp"]));
-                assert_eq!(stays(&run.summary), held, "{name}");
-                assert_eq!(run.stop(), "base_verified", "{name}");
+            let held = [(&["legacy::f()"][..], "finding"), (file, "refuted_name")];
+            let held = held.map(|(units, why)| (units.to_vec(), why, vec!["m.cpp"]));
+            let mut all = stays(&run.summary);
+            for stay in &mut all {
+                stay.0.sort_unstable();
             }
+            assert_eq!(all, held, "{name}");
+            assert_eq!(run.stop(), "base_verified", "{name}");
             assert!(run.patch.is_empty(), "{name}: {}", run.patch);
         }
     }

@@ -355,8 +355,10 @@ fn wp858_a_function_with_a_namesake_in_the_destination_stays_with_its_user() {
 }
 
 /// A third reader is rejected in the same image for another cause, a name that
-/// a read-only macro writes. That is not in the origin of the first hold, and
-/// is answered by a later one.
+/// a read-only macro writes. Its error is put on the invocation, whose place was
+/// refused (WP-898), so the same plan answers it, for its own reason. In a macro
+/// without parameters it has no place. Then it is not in the origin of the first
+/// hold, and is answered by a later one.
 #[test]
 fn wp858_the_hold_answers_only_the_readers_that_failed_at_the_name() {
     let mut files = program("", &[IN_MASK, &class("return in_mask(v, core);")].concat());
@@ -369,16 +371,39 @@ fn wp858_the_hold_answers_only_the_readers_that_failed_at_the_name() {
         ("dep/call.h", call.into()),
         ("third.cpp", third.into()),
     ]);
+    let mut bare = files.clone();
+    bare[4].1 = "#pragma once\nnamespace llvm {}\n#define CALL_H llvm::h()\n".into();
+    bare[5].1 = third.replace("CALL(h)", "CALL_H");
+    let stayers = || vec![FUNCTION, OPTIONS, "llvm::h()"];
     for standard in STANDARDS {
-        let ran = at(&files, "third", STAY, false, standard);
+        let ran = at(&bare, "third-bare", STAY, false, standard);
         let [first, second] = rows(control(&ran.summary), "holds") else { panic!("{}", ran.out) };
         held_for(first, standard, &["main.cpp"]);
         assert_eq!(origin(second), [("third.cpp", "diagnostic", None)], "{}", ran.out);
+        let judgments = ran.end().judgments;
+        let end = End { stop: "refusal_free", stayers: stayers(), movers: 1, plans: 3, judgments };
+        assert_eq!(ran.end(), end, "{}", ran.out);
+
+        let ran = at(&files, "third", STAY, false, standard);
+        let [hold] = rows(control(&ran.summary), "holds") else { panic!("{}", ran.out) };
+        let text = |key| ["name", "why"].map(|field| get_str(key, field).unwrap());
+        let keys: Vec<_> = rows(hold, "keys").iter().map(text).collect();
+        let want = [[FUNCTION, "unnamed_view"], ["llvm::h()", "refuted_name"]];
+        assert_eq!(keys, want, "{}", ran.out);
+        assert_eq!(get_str(hold, "state"), Some("cleared"), "{}", ran.out);
+        let mut origin = origin(hold);
+        origin.sort_unstable();
+        let want = [
+            ("main.cpp", "binding", None),
+            ("main.cpp", "finding", Some("Changed")),
+            ("third.cpp", "diagnostic", None),
+        ];
+        assert_eq!(origin, want, "{}", ran.out);
         let end = End {
             stop: "refusal_free",
-            stayers: vec![FUNCTION, OPTIONS, "llvm::h()"],
+            stayers: stayers(),
             movers: 1,
-            plans: 3,
+            plans: 2,
             judgments: ran.end().judgments,
         };
         assert_eq!(ran.end(), end, "{}", ran.out);
