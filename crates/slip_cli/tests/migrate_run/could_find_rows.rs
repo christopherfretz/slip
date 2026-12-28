@@ -8,6 +8,9 @@ use slip_model::Shard;
 use slip_model::differing::RowSites;
 use slip_model::verdict::FindingKind;
 
+#[path = "could_find_rows/assertion_pairs.rs"]
+mod assertion_pairs;
+
 use super::emitted_images::{Compiler, Ran, clang};
 use super::equal_undecided::{Case, compilers, left_out, moved, value};
 use super::wp463_ladders::rows;

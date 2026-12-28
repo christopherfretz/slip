@@ -75,6 +75,9 @@ impl RowClass {
 pub struct JudgedRow {
     pub key: Digest,
     pub kind: FindingKind,
+    /// A `static_assert` under two keys, or the class that lists it
+    /// ([`DifferingRow::assertion`]).
+    pub assertion: bool,
     pub name: String,
     pub class: RowClass,
     /// The place that gives the class; without one the file of the row's
@@ -90,8 +93,13 @@ pub struct JudgedRow {
 
 impl JudgedRow {
     /// The kind of its finding, as a report names it.
+    /// A `removed` row is a pair, the only one that is left to the comparison
+    /// (WP-877).
     pub fn kind_name(&self) -> &'static str {
-        super::super::kind_name(self.kind)
+        match self.kind {
+            FindingKind::Removed => "removed+added",
+            kind => super::super::kind_name(kind),
+        }
     }
 }
 
@@ -138,6 +146,7 @@ impl<'a> CompiledHere<'a> {
         let mut out = JudgedRow {
             key: row.key,
             kind: row.kind,
+            assertion: row.assertion,
             name: row.name.clone(),
             class: RowClass::Unknown,
             file: row.file.clone(),

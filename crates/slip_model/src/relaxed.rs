@@ -42,6 +42,10 @@ pub enum SiteKind {
     DeferredString = 3,
     /// Same as `DeferredString`, with only deferred holders in this unit.
     UnwitnessedString = 4,
+    /// A `static_assert` in the member list of its class (byte `3` in
+    /// `stream'`; the list follows, with the assertion's relaxed digest in
+    /// place of its key; WP-877). `payload` is that key.
+    Member = 6,
 }
 
 /// One element of a set site's found set (`spec/digest.md` §8,
@@ -138,6 +142,25 @@ pub struct RelaxedSite {
     /// Kind 2 (string): [`text_digest`] of the literal's bytes. Part of no
     /// digest.
     pub text: Option<Digest>,
+}
+
+impl RelaxedSite {
+    /// The site of the assertion `key` in the member list of its class.
+    pub fn member(key: Digest) -> RelaxedSite {
+        RelaxedSite {
+            kind: SiteKind::Member,
+            payload: key,
+            keep: false,
+            rows: 0,
+            hider: false,
+            clear: false,
+            hider_refs: Vec::new(),
+            elems: Vec::new(),
+            main: false,
+            marks: Vec::new(),
+            text: None,
+        }
+    }
 }
 
 /// One unwitnessed changed site (set or string) folded over a verify run

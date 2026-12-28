@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::compare::AssertionPair;
 use slip_model::digests::{Group, Unit};
 use slip_model::keys::{Key, KeyKind};
 use slip_model::verdict::{
@@ -431,7 +432,11 @@ pub struct Undecided<'a> {
 /// are not recorded, and with the same units ([`same_units`]). Any other row
 /// of what a template could find differs, and so does each `derived_changed`
 /// one, and each `changed` one whose key is in `sets_only`
-/// ([`crate::compare::Comparison::sets_only`], ascending; WP-875). An undecided
+/// ([`crate::compare::Comparison::sets_only`], ascending; WP-875). The `removed`
+/// and the `added` row of a pair of `assertions`
+/// ([`crate::compare::Comparison::assertion_pairs`]; WP-877) are ONE row that
+/// differs, listed as the `removed` one; a pair of which a side has no finding
+/// refuses, and so does each other `removed` or `added` row. An undecided
 /// declaration of the observer's own has to be equal, else it refuses, and so
 /// does any other `changed` row. Every other finding has to be a side of a
 /// cleared nomination, which R1 waives: each is used exactly once. R5 holds as
@@ -443,6 +448,7 @@ pub fn undecided<'a>(
     post: &Image<'_>,
     nominations: &[ClearedNomination],
     sets_only: &[Digest],
+    assertions: &[AssertionPair],
 ) -> Option<Undecided<'a>> {
     let whole = |image: &Image<'_>| {
         PRECONDITIONS.iter().all(|name| {
@@ -459,6 +465,11 @@ pub fn undecided<'a>(
     if sides.len() != 2 * nominations.len() {
         return None;
     }
+    let mut gone: BTreeSet<Digest> = assertions.iter().map(|p| p.gone).collect();
+    let mut new: BTreeSet<Digest> = assertions.iter().map(|p| p.new).collect();
+    if gone.len() != assertions.len() || new.len() != assertions.len() {
+        return None;
+    }
     let mut keys = BTreeSet::new();
     let mut out = Undecided::default();
     for f in findings {
@@ -471,6 +482,8 @@ pub fn undecided<'a>(
         }
         let same = match f.kind {
             FindingKind::DerivedChanged => false,
+            FindingKind::Removed if gone.remove(&key) => false,
+            FindingKind::Added if new.remove(&key) => continue,
             FindingKind::Changed if sets_only.binary_search(&key).is_ok() => false,
             FindingKind::DerivedIndeterminate => same_undecided(&key, pre, post),
             // The comparison of a declaration's units ends at the first open
@@ -488,7 +501,8 @@ pub fn undecided<'a>(
     // An undecided key without a finding, or a side left over: the inputs do
     // not belong together.
     let found = |image: &Image<'_>| image.keys.iter().all(|k| keys.contains(&k.key));
-    (!keys.is_empty() && sides.is_empty() && found(pre) && found(post)).then_some(out)
+    let whole = sides.is_empty() && gone.is_empty() && new.is_empty();
+    (!keys.is_empty() && whole && found(pre) && found(post)).then_some(out)
 }
 
 /// Whether both images leave `key` undecided in the same way.

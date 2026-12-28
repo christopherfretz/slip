@@ -2716,6 +2716,9 @@ fixed by node kind alone:
 - **(L) String candidates**:
   4. `StringLiteral` (the contiguous strict payload `ty`, `StringKind` tag,
      and `string` value; §9).
+- **(M) Member lists**:
+  5. the list of the other members at the end of a class's member rows, sorted by
+     key and without duplicates, of every class that is not local (WP-877).
 
 A candidate counts **only** when its bytes go directly into the unit's own
 stream hashed by `finish(UNIT_TAG)` (full walk, `in_key == 0`,
@@ -2734,7 +2737,20 @@ site byte immediately before every candidate's payload**:
 - `2`: a string site (valid only at `(L)` candidates); the marked content
   follows (`tag StringKind`, element `type` digest without array bound,
   `uv count`, then `count` parts each `uv 0, bytes` for an unmarked stretch or
-  `uv 1, bytes` for a marked run).
+  `uv 1, bytes` for a marked run);
+- `3`: a member list with member sites (valid only at an `(M)` candidate; WP-877);
+  the keys of the members that are no site follow, then the sites (`uv count`, the
+  keys as the strict list has them; `uv count`, a digest for each site, ascending).
+
+**Member sites (WP-877).** A `static_assert` has its content for a key, so a set in
+its condition changes its key, and the list of its class. A **member site** is a
+`static_assert` in the list that has a `RelaxedUnit`. Its `relaxed` digest stands in
+the list in place of its key; its `payload` is the key. Assertions of one class
+with one `relaxed` digest are no sites and stay among the keys: which of them is
+which in another image cannot be said. A list without a site gets byte `0`. The
+strict list does not change. The relaxed digest of a class is computed after those
+of its assertions, and a class without one of the two kinds of site has no
+`RelaxedUnit`, as any unit.
 
 `list'` is written when the strict fact list is due **or** at least one
 `Found`/`Oper` entry is a site; otherwise `list'` is empty.
@@ -3051,7 +3067,17 @@ same candidates and of the exact same kinds, and equal `sel`:
      element `type` (32-byte digest), `uv count`, then `count` parts each
      `uv 0, bytes` or `uv 1, bytes`.
    Then `ColdExprData` and `templ::expr_maps` follow deterministically.
-7. **Fact list `list'` (candidate S3).** If `list'` is empty (`len == 0`), the
+7. **Member list (candidate M5; WP-877).** Whether a class is local is known from
+   where its rows stand, and so whether its list is a candidate. The decoder
+   reads one site byte `b`:
+   - `b == 0`: decodes the strict list (`uv count`, then `count` 32-byte keys);
+   - `b == 3`: decodes `uv count` and `count` keys, then `uv count` and `count`
+     32-byte relaxed digests.
+   The byte is there also in the list of a class without an assertion, so a
+   strict `count` of 0 or 3 can never be read as a site byte. A relaxed digest
+   stands for the tree of the assertion outside of its own sites, by this proof for
+   that unit.
+8. **Fact list `list'` (candidate S3).** If `list'` is empty (`len == 0`), the
    unit has no relaxed fact list. Otherwise `list'` begins with `uv count`
    (`count >= 1`), and each entry begins with its `uv` kind tag:
    - `FACT_FOUND (1)` or `FACT_OPER (2)`: deterministically followed by one
@@ -3059,7 +3085,7 @@ same candidates and of the exact same kinds, and equal `sel`:
    - `FACT_ALIAS (3)`, `FACT_CHOSEN (4)`, `FACT_PROFILE (5)`, `FACT_ROUND (6)`,
      `FACT_REDECL (7)`, `FACT_CONVERSION (8)`, `FACT_OWNER (9)`: followed by
      their exact self-delimiting strict payloads unchanged.
-8. **Nested streams and grammar-determined states excluded.**
+9. **Nested streams and grammar-determined states excluded.**
    - **Distinct stream ids.** Any type digest (`type_nesting`), key (`in_key`),
      constant digest, candidate stream, sorted sub-stream, `dropped`, or `probe`
      walk writes into a distinct `Stream` (different stream id from the unit's
@@ -3089,7 +3115,7 @@ same candidates and of the exact same kinds, and equal `sel`:
      Hence at every byte offset of `stream'` the decoder knows
      deterministically whether a candidate carries a site byte or raw strict
      bytes.
-9. **Conclusion and strict-equality corollary.** By structural induction over
+10. **Conclusion and strict-equality corollary.** By structural induction over
    the prefix-free decode above, two determinate units with equal `stream'` and
    `list'` have identical trees, types, references, and values at every
    non-site position, with sites at the exact same candidates and of the same
@@ -4175,6 +4201,11 @@ WP-799 moves `scheme` to **23**. No stream, key or table row changes, and no
 digest: a verify shard of a run with ladders now names the rows that differ and
 their places (`spec/model.md` §8.15, section 56), and an older store, which has
 none, must not be read as one that says so of the same observer.
+
+WP-877 moves `scheme` to **25** (24 is taken by a change made beside it). No strict
+stream, key or table row changes, and no strict digest. The relaxed digest of
+every class does (§8.1, "Member sites"), and a row of section 56 says whether it is
+an assertion (`spec/model.md` §8.15).
 
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.

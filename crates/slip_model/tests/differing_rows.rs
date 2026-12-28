@@ -101,6 +101,7 @@ fn row(key: u8) -> DifferingRow {
     DifferingRow {
         key: d(key),
         kind: FindingKind::DerivedChanged,
+        assertion: false,
         file: b"/src/b.h".to_vec(),
         name: "bindings in the match of S for [T = int]".to_owned(),
         pre: Some(sites.clone()),
@@ -117,7 +118,7 @@ fn payload(rows: &[DifferingRow]) -> Vec<u8> {
     let mut e = Encoder::new();
     e.count(rows.len());
     for r in rows {
-        e.digest(&r.key).uv(r.kind as u64).bytes(&r.file).str(&r.name);
+        e.digest(&r.key).uv(r.kind as u64).u8(u8::from(r.assertion)).bytes(&r.file).str(&r.name);
         for sites in [&r.pre, &r.post] {
             let Some(s) = sites else {
                 e.u8(0);
@@ -156,8 +157,8 @@ fn text(rows: &[DifferingRow]) -> String {
         let (pre, post) = (sites(&r.pre), sites(&r.post));
         let name = &r.name;
         format!(
-            r#"{{"key":"{}","kind":"{kind}","file":"{file}","name":"{name}","pre":{pre},"post":{post}}}"#,
-            r.key
+            r#"{{"key":"{}","kind":"{kind}","assertion":{},"file":"{file}","name":"{name}","pre":{pre},"post":{post}}}"#,
+            r.key, r.assertion
         )
     };
     format!("[{}]", rows.iter().map(row).collect::<Vec<_>>().join(","))
