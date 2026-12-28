@@ -669,6 +669,25 @@ fn selection_outside_a_body_refuses() {
     }
 }
 
+/// The row is released in the class that `row` says, or held for the reason why
+/// its place is not known.
+fn released_or_held(
+    ran: &Ran,
+    compiler: &Compiler,
+    standard: &str,
+    value: i32,
+    row: Result<&str, &str>,
+) {
+    match row {
+        Ok(class) => released(ran, compiler, standard, value, class),
+        Err(why) => {
+            left_out(ran, "1 row(s) that differ have no known place: ");
+            left_out(ran, why);
+            assert_eq!(counter(ran, "sets_only"), 1, "{}", ran.at);
+        }
+    }
+}
+
 /// The same parts with a function that is not selected: verify never accepts
 /// the row. It is released on equal code, or held where its place is not known.
 #[test]
@@ -677,14 +696,7 @@ fn set_outside_a_body_is_released_or_held() {
     for Part { tag, standard, t, main, value, row } in PARTS {
         let text = Text { t, main, ..NOT_CHOSEN };
         let ran = text.run(&format!("part-same-{tag}"), &compiler, standard, &[]);
-        match row {
-            Ok(class) => released(&ran, &compiler, standard, value, class),
-            Err(why) => {
-                left_out(&ran, "1 row(s) that differ have no known place: ");
-                left_out(&ran, why);
-                assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
-            }
-        }
+        released_or_held(&ran, &compiler, standard, value, row);
     }
 }
 
@@ -725,4 +737,363 @@ fn row_is_never_accepted_without_the_comparison() {
         assert!(matches!(&findings[..], [(FindingKind::Changed, _)]), "{}: {findings:?}", ran.at);
         assert!(rows(&ran.summary, "emitted").is_empty(), "{}: {}", ran.at, ran.said);
     }
+}
+
+/// An iterator whose `!=` is a general template, and a range of it with the sum
+/// 3.
+const IT: &str = "struct It {
+  const int *p;
+  int operator*() const { return *p; }
+  It &operator++() { ++p; return *this; }
+};
+template <class T> bool operator!=(const T &a, const T &b) { return a.p != b.p; }
+struct R {
+  int a[2] = {1, 2};
+  It begin() const { return {a}; }
+  It end() const { return {a + 2}; }
+};";
+
+/// A range-for writes no name for the operators that it calls. The front end has
+/// one list for the statement and records what each instantiation selected
+/// (WP-876). The list gains the operator that moves in.
+const SUM: Text = Text {
+    w: IT,
+    t: "template <class C> int sum(const C &c) { int n = 0; for (const auto &x : c) n += x; return n; }",
+    own: "struct K { int k; };\nbool operator!=(K a, K b) { return a.k != b.k; }",
+    main: "int main() { int a[2] = {1, 2}; return acme::sum(a) + (legacy::K{1} != legacy::K{2}); }",
+    policy: "",
+};
+
+/// The better match for two `It`: with it each loop ends at once.
+const NE_OF_IT: &str = "bool operator!=(acme::It, acme::It) { return false; }";
+
+/// [`refused_by_verify`] for a wrong program: moved by hand, it returns something
+/// else.
+fn selection_refused(ran: &Ran, compiler: &Compiler, standard: &str, before: i32) {
+    refused_by_verify(ran, compiler, standard, before);
+    let by_hand = ran.root.join("by-hand");
+    fs::create_dir_all(by_hand.join("dep")).unwrap();
+    for file in ["own.h", "m.cpp", "dep/w.h", "dep/t.h"] {
+        let text = fs::read_to_string(ran.root.join("src").join(file)).unwrap();
+        fs::write(by_hand.join(file), text.replace("legacy", "acme")).unwrap();
+    }
+    assert_ne!(value(compiler, standard, &by_hand, "-O0"), before, "{}", ran.at);
+}
+
+#[test]
+fn range_for_list_is_released_by_equal_code() {
+    let explicit = "template int acme::sum<int[2]>(const int (&)[2]);
+int main() { int a[2] = {1, 2}; return acme::sum(a) + (legacy::K{1} != legacy::K{2}); }";
+    for compiler in compilers() {
+        for (main, class) in [(SUM.main, "not_known_compiled"), (explicit, "compiled_here")] {
+            let ran = Text { main, ..SUM }.run(&format!("loop-{class}"), &compiler, "c++17", &[]);
+            released(&ran, &compiler, "c++17", 4, class);
+            let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
+            assert!(stdout.contains(" 2 movers, 0 stayers,"), "{}: {stdout}", ran.at);
+        }
+    }
+}
+
+#[test]
+fn range_for_pattern_nobody_instantiates_is_listed() {
+    let text = Text { main: "int main() { return legacy::K{1} != legacy::K{2}; }", ..SUM };
+    for compiler in compilers() {
+        let ran = text.run("loop-nobody", &compiler, "c++17", &[]);
+        released(&ran, &compiler, "c++17", 1, "compiled_by_no_reader");
+        let held = text.run("loop-nobody-held", &compiler, "c++17", &[HOLD]);
+        left_out(&held, "--hold-unseen-rows: 1 row(s) that differ are not wholly in code");
+    }
+}
+
+/// The program after the move would select the operator that moved.
+#[test]
+fn range_for_that_selects_a_gained_operator_refuses() {
+    let main = "int main() { return acme::sum(acme::R()); }";
+    for compiler in compilers() {
+        let text = Text { own: NE_OF_IT, main, ..SUM };
+        let ran = text.run("loop-selected", &compiler, "c++17", &[]);
+        selection_refused(&ran, &compiler, "c++17", 3);
+    }
+}
+
+/// The list of the statement is the only set of the pattern.
+#[test]
+fn range_for_as_the_only_site_has_a_relaxed_unit() {
+    let t =
+        "template <class C> int count(const C &c) { int n = 0; for (auto &x : c) ++n; return n; }";
+    let main = "int main() { int a[2]; return acme::count(a) + (legacy::K{1} != legacy::K{2}); }";
+    let ran = Text { t, main, ..SUM }.run("loop-only", &clang(), "c++17", &[]);
+    released(&ran, &clang(), "c++17", 3, "not_known_compiled");
+    let (counters, _) = judged(&ran, "/m.cpp");
+    let counters: Vec<_> = counters.iter().map(|(name, n)| (&**name, *n)).collect();
+    let statement = ("digest.relax.sites.statements", 1);
+    assert_eq!(
+        counters,
+        [statement, ("gained", 1), ("refused", 1), ("sets_only", 1)],
+        "{}",
+        ran.at
+    );
+}
+
+/// The iterators of [`IT`] with a member `!=`, and with free operators and free
+/// `begin` and `end`: the rows are those of the first image. An operator that
+/// moves in and is the better match changes them.
+#[test]
+fn member_and_adl_iterators_keep_their_rows() {
+    let member = "struct It {
+  const int *p;
+  int operator*() const { return *p; }
+  It &operator++() { ++p; return *this; }
+  bool operator!=(const It &o) const { return p != o.p; }
+};
+struct R {
+  int a[2] = {1, 2};
+  It begin() const { return {a}; }
+  It end() const { return {a + 2}; }
+};";
+    let free = "struct It { const int *p; };
+int operator*(const It &i) { return *i.p; }
+It &operator++(It &i) { ++i.p; return i; }
+bool operator!=(const It &a, const It &b) { return a.p != b.p; }
+struct R { int a[2] = {1, 2}; };
+It begin(const R &r) { return {r.a}; }
+It end(const R &r) { return {r.a + 2}; }";
+    let better = [
+        "bool operator!=(acme::It &, acme::It &) { return false; }",
+        "bool operator!=(acme::It &, acme::It &) { return false; }",
+        "int operator*(acme::It &) { return 5; }",
+    ];
+    let compiler = clang();
+    for (tag, w, own) in
+        [("member", member, better[0]), ("free", free, better[1]), ("deref", free, better[2])]
+    {
+        let main = "int main() { return acme::sum(acme::R()) + (legacy::K{1} != legacy::K{2}); }";
+        let ran = Text { w, main, ..SUM }.run(&format!("loop-{tag}"), &compiler, "c++17", &[]);
+        released(&ran, &compiler, "c++17", 4, "not_known_compiled");
+        let main = "int main() { return acme::sum(acme::R()); }";
+        let text = Text { w, own, main, ..SUM };
+        let ran = text.run(&format!("loop-{tag}-changed"), &compiler, "c++17", &[]);
+        selection_refused(&ran, &compiler, "c++17", 3);
+    }
+}
+
+/// From C++20 on the list has `==` too, for `!=` can be a rewritten one.
+#[test]
+fn range_for_list_at_cxx23() {
+    let own = "struct K { int k; };\nbool operator==(K a, K b) { return a.k == b.k; }";
+    let main =
+        "int main() { int a[2] = {1, 2}; return acme::sum(a) + (legacy::K{1} != legacy::K{2}); }";
+    let it = "struct It {
+  const int *p;
+  int operator*() const { return *p; }
+  It &operator++() { ++p; return *this; }
+};
+template <class T> bool operator==(const T &a, const T &b) { return a.p == b.p; }
+struct R {
+  int a[2] = {1, 2};
+  It begin() const { return {a}; }
+  It end() const { return {a + 2}; }
+};";
+    let selected = "bool operator==(acme::It, acme::It) { return true; }";
+    for compiler in compilers() {
+        let ran = Text { own, main, ..SUM }.run("loop-23", &compiler, "gnu++23", &[]);
+        released(&ran, &compiler, "gnu++23", 4, "not_known_compiled");
+        let main = "int main() { return acme::sum(acme::R()); }";
+        let text = Text { w: it, own: selected, main, ..SUM };
+        let ran = text.run("loop-23-selected", &compiler, "gnu++23", &[]);
+        selection_refused(&ran, &compiler, "gnu++23", 3);
+    }
+}
+
+/// Places of a range-for over an [`IT`] range, each with the value 3.
+const LOOPS: [Part; 9] = [
+    Part {
+        tag: "lambda",
+        standard: "c++17",
+        t: "template <class C> int f(const C &c) {
+  return [&] { int n = 0; for (int x : c) n += x; return n; }();
+}",
+        main: "int main() { return acme::f(acme::R()); }",
+        value: 3,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "generic-lambda",
+        standard: "c++17",
+        t: "inline int f() {
+  return [](const auto &c) { int n = 0; for (int x : c) n += x; return n; }(R());
+}",
+        main: "int main() { return acme::f(); }",
+        value: 3,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "member-initializer",
+        standard: "c++17",
+        t: "template <class C> struct A {
+  C c;
+  int m = [this] { int n = 0; for (int x : c) n += x; return n; }();
+};",
+        main: "int main() { return acme::A<acme::R>().m; }",
+        value: 3,
+        row: Err("place/namespace"),
+    },
+    Part {
+        tag: "nested",
+        standard: "c++17",
+        t: "template <class C> int f(const C &c) {
+  int n = 0;
+  for (int x : c) for (int y : c) n += x * y;
+  return n / 3;
+}",
+        main: "int main() { return acme::f(acme::R()); }",
+        value: 3,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "structured-binding",
+        standard: "c++17",
+        t: "struct P { int a, b; };
+template <class C> int f(const C &c) {
+  P p[1] = {{1, 0}};
+  int n = 0;
+  for (auto [a, b] : p) for (int x : c) n += a * x + b;
+  return n;
+}",
+        main: "int main() { return acme::f(acme::R()); }",
+        value: 3,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "member-template",
+        standard: "c++17",
+        t: "template <class C> struct A {
+  template <class D> int f(const D &d) { int n = 0; for (int x : d) n += x; return n; }
+};",
+        main: "int main() { return acme::A<int>().f(acme::R()); }",
+        value: 3,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "local-class",
+        standard: "c++17",
+        t: "template <class C> int f(const C &) {
+  struct L { int g() { int n = 0; for (int x : C()) n += x; return n; } };
+  return L().g();
+}",
+        main: "int main() { return acme::f(acme::R()); }",
+        value: 3,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "variable-template",
+        standard: "c++17",
+        t: "template <class C> int v = [] { int n = 0; for (int x : C()) n += x; return n; }();",
+        main: "int main() { return acme::v<acme::R>; }",
+        value: 3,
+        row: Err("place/variable"),
+    },
+    Part {
+        tag: "default-argument",
+        standard: "c++17",
+        t: "template <class C> int f(const C &, int m = [] { int n = 0; for (int x : C()) n += x; return n; }()) {
+  return m;
+}",
+        main: "int main() { return acme::f(acme::R()); }",
+        value: 3,
+        row: Ok("not_known_compiled"),
+    },
+];
+
+/// Wrong programs: the operator that moves in is selected in each of the loops.
+#[test]
+fn range_for_selection_refuses_wherever_the_loop_stands() {
+    let compiler = clang();
+    for Part { tag, standard, t, main, value, .. } in LOOPS {
+        let text = Text { t, own: NE_OF_IT, main, ..SUM };
+        let ran = text.run(&format!("loop-part-{tag}"), &compiler, standard, &[]);
+        selection_refused(&ran, &compiler, standard, value);
+    }
+}
+
+/// The same loops with an operator that none of them selects.
+#[test]
+fn range_for_is_released_or_held_wherever_it_stands() {
+    let compiler = clang();
+    for Part { tag, standard, t, main, value, row } in LOOPS {
+        let ran =
+            Text { t, main, ..SUM }.run(&format!("loop-same-{tag}"), &compiler, standard, &[]);
+        released_or_held(&ran, &compiler, standard, value, row);
+    }
+}
+
+/// An iterator with free operators, in a range with free `begin` and `end`.
+const FREE_IT: &str = "struct It { const int *p; };
+constexpr int operator*(const It &i) { return *i.p; }
+template <class T> constexpr T &operator++(T &i) { ++i.p; return i; }
+constexpr bool operator!=(const It &a, const It &b) { return a.p != b.p; }
+struct R { int a[2] = {1, 2}; };
+constexpr It begin(const R &r) { return {r.a}; }
+template <class T> constexpr It end(const T &r) { return {r.a + 2}; }";
+
+/// Wrong programs in which the loop, or what moves in, is of another kind: a
+/// name, the header, what moves in, `main`, and what the program returns.
+const OTHER_LOOPS: [(&str, &str, &str, &str, i32); 4] = [
+    // A function that only a constant needs.
+    (
+        "constant",
+        "template <class C> constexpr int f(const C &c) { int n = 1; for (int x : c) n += x; return n; }",
+        "constexpr bool operator!=(acme::It &, acme::It &) { return false; }",
+        "int main() { char a[acme::f(acme::R())]; return sizeof a; }",
+        4,
+    ),
+    // The type of a result that only `sizeof` asks for.
+    (
+        "deduced-result",
+        "template <class C> auto f(const C &c) { for (auto x : c) return x; __builtin_abort(); }",
+        "char operator*(acme::It &) { return 1; }",
+        "int main() { return sizeof(acme::f(acme::R())); }",
+        4,
+    ),
+    // The end of the range, and not an operator; the list differs too.
+    (
+        "end",
+        SUM.t,
+        "struct K { };\nbool operator!=(K, K) { return true; }\nacme::It end(const acme::R &r) { return {r.a + 1}; }",
+        "int main() { return acme::sum(acme::R()); }",
+        3,
+    ),
+    (
+        "increment",
+        SUM.t,
+        "acme::It &operator++(acme::It &i) { i.p += 2; return i; }",
+        "int main() { return acme::sum(acme::R()); }",
+        3,
+    ),
+];
+
+#[test]
+fn other_range_for_selections_refuse() {
+    let compiler = clang();
+    for (tag, t, own, main, value) in OTHER_LOOPS {
+        let text = Text { w: FREE_IT, t, own, main, policy: "" };
+        let ran = text.run(&format!("loop-other-{tag}"), &compiler, "c++17", &[]);
+        selection_refused(&ran, &compiler, "c++17", value);
+    }
+}
+
+/// The list stays strict in an operand that is not evaluated: no site stands
+/// there. The row refuses, though nothing else is selected.
+#[test]
+fn range_for_list_in_an_unevaluated_operand_stays_strict() {
+    let t = "template <class C> int f(const C &c) {
+  return sizeof([](const auto &d) { for (auto x : d) return x; __builtin_abort(); }(c));
+}";
+    let main = "int main() { return acme::f(acme::R()) + (legacy::K{1} != legacy::K{2}); }";
+    let compiler = clang();
+    let ran = Text { t, main, ..SUM }.run("loop-operand", &compiler, "gnu++20", &[]);
+    refused_for(&ran, &compiler, "gnu++20", 5, ("refused.no_unit", 2));
+    let not_admitted = "digest.relax.sites.stmt_not_admitted";
+    assert_eq!(counter(&ran, &format!("{not_admitted}.excluded")), 2, "{}", ran.at);
+    assert_eq!(counter(&ran, not_admitted), 2, "{}", ran.at);
 }

@@ -20,8 +20,8 @@ use slip_model::relaxed::{
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
 use slip_verify::compare::{
-    CompareError, Exemptions, REASON_MAX, RelaxedContext, RelaxedStats, compare_groups_full,
-    compare_groups_relaxed, verdict,
+    CompareError, Comparison, Exemptions, REASON_MAX, RelaxedContext, RelaxedStats,
+    compare_groups_full, compare_groups_relaxed, verdict,
 };
 use slip_verify::run::{Header, MapShard, Report, RunVerdict, State};
 
@@ -2505,7 +2505,7 @@ fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
         )
         .expect("compare")
     };
-    let attempt_finding = |c: &slip_verify::compare::Comparison| {
+    let attempt_finding = |c: &Comparison| {
         c.findings.iter().any(|f| f.kind == FindingKind::DerivedChanged && f.key == Some(d(0xa0)))
     };
     // Key 3 differs and has no relaxed unit: its own `changed` finding.
@@ -2695,9 +2695,23 @@ fn wp526_unwitnessed_counts_stay_with_their_command_and_match_the_sites() {
 /// One declared row whose sites are given for each image, with the closed-world
 /// premise off: what step 2r leaves, and its counters.
 fn declared_row(
-    (pre, post): (&[RelaxedSite], &[RelaxedSite]),
+    sites: (&[RelaxedSite], &[RelaxedSite]),
     streams: (&[u8], &[u8]),
 ) -> (Vec<Digest>, RelaxedStats) {
+    let cmp = compared_row(sites, streams);
+    // Whatever step 2r says of the row, it stays a finding.
+    assert!(cmp.accepted.is_empty());
+    assert_eq!(cmp.findings.iter().map(|f| f.kind).collect::<Vec<_>>(), [FindingKind::Changed]);
+    let kind = verdict(cmp.clone(), d(0x70), d(0x71), 10).kind;
+    assert_eq!(kind, VerdictKind::Mismatch);
+    (cmp.sets_only, cmp.relaxed_stats)
+}
+
+/// The comparison of [`declared_row`].
+fn compared_row(
+    (pre, post): (&[RelaxedSite], &[RelaxedSite]),
+    streams: (&[u8], &[u8]),
+) -> Comparison {
     let class = GroupClass::Declared;
     let before = group(class, b"/a.h", vec![u(1, 0x10)]);
     let after = group(class, b"/a.h", vec![u(1, 0x11)]);
@@ -2714,14 +2728,7 @@ fn declared_row(
         pre_attempts: &[],
         post_attempts: &[],
     };
-    let cmp =
-        compare_groups_relaxed(&[&before], &[&after], &Exemptions::none(), Some(&cx)).unwrap();
-    // Whatever step 2r says of the row, it stays a finding.
-    assert!(cmp.accepted.is_empty());
-    assert_eq!(cmp.findings.iter().map(|f| f.kind).collect::<Vec<_>>(), [FindingKind::Changed]);
-    let kind = verdict(cmp.clone(), d(0x70), d(0x71), 10).kind;
-    assert_eq!(kind, VerdictKind::Mismatch);
-    (cmp.sets_only, cmp.relaxed_stats)
+    compare_groups_relaxed(&[&before], &[&after], &Exemptions::none(), Some(&cx)).unwrap()
 }
 
 /// An element whose class never passes: a declaration of the destination.
@@ -2845,5 +2852,40 @@ fn a_row_without_a_used_rule_and_a_derived_one_are_not_marked() {
         assert_eq!(cmp.sets_only, [], "{class:?} {rule} {used}");
         let stats = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };
         assert_eq!(cmp.relaxed_stats, stats, "{class:?} {rule} {used}");
+    }
+}
+
+/// WP-876: the operators that a range-for could find. The elements would let the
+/// set of an expression differ, by their class alone and with the main file. They
+/// do not let the list differ. An equal list is a site like any other.
+#[test]
+fn statement_site_never_passes_by_class() {
+    let same = (&b"sp"[..], &b"sp"[..]);
+    let marked = RelaxedStats { refused: 1, sets_only: 1, gained: 1, ..RelaxedStats::default() };
+    for scoped in [SCOPED_EXISTING, SCOPED_RULE] {
+        let elem = [SetElem { ref_bytes: b"n".to_vec(), key: Some(d(0x51)), scoped }];
+        let set = |elems: &[SetElem]| RelaxedSite { main: true, ..set_of(elems) };
+        let list = |elems: &[SetElem]| RelaxedSite { kind: SiteKind::Statement, ..set(elems) };
+        let accepted = |pre: &[RelaxedSite], post: &[RelaxedSite]| {
+            let cmp = compared_row((pre, post), same);
+            assert!(cmp.findings.is_empty() && cmp.sets_only.is_empty(), "{cmp:?}");
+            let [accepted] = &cmp.accepted[..] else { panic!("{cmp:?}") };
+            accepted.clone()
+        };
+        accepted(&[set(&[])], &[set(&elem)]);
+        assert_eq!(declared_row((&[list(&[])], &[list(&elem)]), same), (vec![d(1)], marked));
+
+        // Beside a set that passes: an equal list, which the row's pattern has,
+        // and one that differs.
+        let with = accepted(&[list(&elem), set(&[])], &[list(&elem), set(&elem)]);
+        assert_eq!(with.changed.iter().map(|c| c.index).collect::<Vec<_>>(), [1]);
+        let without = accepted(&[list(&[]), set(&[])], &[list(&[]), set(&elem)]);
+        assert_ne!(with.pattern, without.pattern);
+        let differs = ([list(&[]), set(&[])], [list(&elem), set(&elem)]);
+        assert_eq!(declared_row((&differs.0, &differs.1), same), (vec![d(1)], marked));
+
+        // The set of an expression is not the list of a statement.
+        let other = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };
+        assert_eq!(declared_row((&[set(&[])], &[list(&elem)]), same), (vec![], other));
     }
 }

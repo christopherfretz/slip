@@ -26,13 +26,14 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::odr_uses::OdrUseState;
 use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::written_refs::{
-    PlaceIncomplete, SelectionPlace, SubstKeyId, SubstKind, WrittenRefId,
+    PlaceIncomplete, SelectionPlace, SubstKeyId, SubstKind, TokenLessCause, WrittenRefId,
 };
-use slip_kiln::kiln::ast::{Ast, DeclId};
+use slip_kiln::kiln::ast::{Ast, DeclId, StmtId};
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::differing::{HolderKind, RowHolder, RowSites};
 
+use crate::gpat::range_for_slot;
 use crate::relax::RelaxTables;
 use crate::units::Written;
 use crate::walk::Walk;
@@ -64,6 +65,8 @@ pub(crate) const EMISSION: &str = "emission/unknown";
 pub(crate) const NOT_RECORDED: &str = "selection/not-recorded";
 /// Why: at a lookup of the row, a specialization's selection was missed.
 pub(crate) const MISSED: &str = "selection/missed";
+/// Why: the selections of a range-for in the row are not all recorded.
+pub(crate) const RANGE_FOR: &str = "selection/range-for";
 
 /// The versions at which the front end's emission rules differ: 19 stands for
 /// each below 22. A function that they class apart is not classed.
@@ -134,7 +137,8 @@ pub(crate) fn sites(
 struct Selections {
     /// The specialization and the place of the lookup, in recording order.
     places: Vec<(DeclId, Loc)>,
-    missed: bool,
+    /// Why they are not all.
+    missed: Option<&'static str>,
 }
 
 struct Reader<'r, 'a> {
@@ -230,8 +234,8 @@ impl Reader<'_, '_> {
         e: DeclId,
         found: &Selections,
     ) -> Result<Vec<RowHolder>, &'static str> {
-        if found.missed {
-            return Err(MISSED);
+        if let Some(why) = found.missed {
+            return Err(why);
         }
         if found.places.is_empty() {
             let (file, line) = self.file_line(self.w.ast.decls.get(e).loc());
@@ -270,6 +274,25 @@ impl Reader<'_, '_> {
                 found.places.push((s.spec, refs.get(s.entry).range.lo));
             }
         }
+        // A dependent range-for writes no name for what its instantiations select
+        // (WP-876). A row without a specialization is the pattern's own.
+        let mut complete: HashMap<StmtId, bool> = HashMap::new();
+        for (_, row) in refs.token_less_entries() {
+            let TokenLessCause::Stmt(st) = row.cause else { continue };
+            if range_for_slot(row.role).is_none()
+                || ast.dependent_stmt_oper_candidates(st).is_none()
+            {
+                continue;
+            }
+            let Some(holder) = row.holder else { continue };
+            for e in around.declaration(self, holder) {
+                let found = out.get_mut(&e).expect("one of the entities");
+                if !*complete.entry(st).or_insert_with(|| refs.stmt_oper_routes_complete(st)) {
+                    found.missed = Some(RANGE_FOR);
+                }
+                found.places.extend(row.spec.map(|spec| (spec, row.loc)));
+            }
+        }
         if refs.spec_misses().is_empty() {
             return out;
         }
@@ -285,7 +308,7 @@ impl Reader<'_, '_> {
         for miss in refs.spec_misses() {
             if miss.spec == ast.tu {
                 for found in out.values_mut() {
-                    found.missed = true;
+                    found.missed = Some(MISSED);
                 }
                 break;
             }
@@ -294,7 +317,7 @@ impl Reader<'_, '_> {
             of.extend(around.declaration(self, written));
             of.extend(at[&miss.at].iter().flat_map(|&id| around.entry(self, id)));
             for e in of {
-                out.get_mut(&e).expect("one of the entities").missed = true;
+                out.get_mut(&e).expect("one of the entities").missed = Some(MISSED);
             }
         }
         out

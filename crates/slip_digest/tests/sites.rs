@@ -366,3 +366,33 @@ int m = sizeof(miss<Agg>(0));
     let places = pattern(&text, other).unwrap();
     assert_eq!(places, [(HolderKind::NotCompiled, 4, vec![other.to_owned()])]);
 }
+
+/// A range-for writes no name for what its instantiations select, so no entry
+/// names them. The array has nothing but built-in operators (WP-876).
+#[test]
+fn token_less_specialization_is_a_place() {
+    use HolderKind::{Compiled, NotCompiled, NotRecorded};
+    let f = "template <class C> void loop(C &c) { for (auto x : c) (void)x; }\n";
+    let name = "template <class> void loop(type-parameter-0-0 &)";
+    let places = |rest: &str| pattern(&format!("{f}{rest}"), name);
+    let used = places("void g(int (&a)[2]) { loop(a); }").unwrap();
+    let [(NotRecorded, 1, units)] = &used[..] else { panic!("{used:?}") };
+    let has = |part: &str| units.iter().any(|unit| unit == part);
+    assert!(has("loop<int[2]>(int (&)[2])") && has(name), "{units:?}");
+    let explicit = places("template void loop(int (&)[2]);").unwrap();
+    assert!(matches!(explicit[..], [(Compiled, 1, _)]), "{explicit:?}");
+    assert_eq!(places("").unwrap(), [(NotCompiled, 1, vec![name.to_owned()])]);
+
+    // A loop that does not depend on the parameter has no list and says nothing.
+    let plain = "template <class T> void two(T &c) {
+  int b[2] = {}; for (auto x : b) (void)x; for (auto x : c) (void)x;
+}
+void g(int (&a)[2]) { two(a); }";
+    let two = pattern(plain, "template <class> void two(type-parameter-0-0 &)").unwrap();
+    assert!(matches!(two[..], [(NotRecorded, 2, _)]), "{two:?}");
+    // `begin` is no function: the front end marks the rows as not complete.
+    let called = "struct Fn { int *p; int *operator()() const { return p; } };
+struct R { int a[2] = {}; Fn begin{a}; Fn end{a + 2}; };
+void g(R &r) { loop(r); }";
+    assert_eq!(places(called).unwrap_err(), "selection/range-for");
+}

@@ -42,6 +42,9 @@ pub enum SiteKind {
     DeferredString = 3,
     /// Same as `DeferredString`, with only deferred holders in this unit.
     UnwitnessedString = 4,
+    /// The operator list of a dependent range-for (byte `4` in `stream'`;
+    /// nothing follows; WP-876). A set whose elements have no class.
+    Statement = 5,
 }
 
 /// One element of a set site's found set (`spec/digest.md` §8,

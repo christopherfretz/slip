@@ -1143,7 +1143,7 @@ enum SitePass {
     /// The payloads differ and pass, with the `ChangedSite::flags`.
     Changed(u64),
     /// The sets differ, and only the class of an element refuses
-    /// ([`differing_elems_pass`]).
+    /// ([`differing_elems_pass`]), or that a statement's elements have none.
     SetsOnly { gained: bool, lost: bool },
 }
 
@@ -1173,7 +1173,7 @@ fn site_passes(
         return Ok(SitePass::Equal);
     }
     match pre_s.kind {
-        SiteKind::Set => {
+        SiteKind::Set | SiteKind::Statement => {
             if pre_s.keep || post_s.keep {
                 return Err(SiteRefusal::Keep);
             }
@@ -1186,16 +1186,22 @@ fn site_passes(
             {
                 return Err(SiteRefusal::Other);
             }
+            let sets_only = SitePass::SetsOnly {
+                gained: has_more(post_s, pre_s),
+                lost: has_more(pre_s, post_s),
+            };
+            // No class says what an instantiation elsewhere would select with
+            // the operators of a range-for, so nothing passes by one (WP-876).
+            if pre_s.kind == SiteKind::Statement {
+                return Ok(sets_only);
+            }
             // Lost elements (pre-only) of classes 2 and 3, and gained movers
             // (post-only class 2), require the main-file or closed-world exemption.
             let created = exemptions.created();
             let lost = differing_elems_pass(pre_s, post_s, true, owned, created);
             let gained = differing_elems_pass(post_s, pre_s, false, owned, created);
             let (Some(lost_by_main), Some(gained_by_main)) = (lost, gained) else {
-                return Ok(SitePass::SetsOnly {
-                    gained: has_more(post_s, pre_s),
-                    lost: has_more(pre_s, post_s),
-                });
+                return Ok(sets_only);
             };
             let by_main = lost_by_main || gained_by_main;
             // N-d: every changed set site can select a user-defined
@@ -1320,7 +1326,7 @@ fn try_step_2r(
             sets_only = Some((g || gained, l || lost));
             continue;
         }
-        if pre_s.kind == SiteKind::Set {
+        if matches!(pre_s.kind, SiteKind::Set | SiteKind::Statement) {
             set_payloads.push((pre_s.payload, post_s.payload));
             if let SitePass::Changed(flags) = differs {
                 changed.push(ChangedSite { index: idx as u64, rows: post_s.rows, flags });
