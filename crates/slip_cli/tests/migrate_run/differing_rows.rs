@@ -1,20 +1,17 @@
-//! Rows that differ in what a template could find, and the comparison of the
-//! compiled code that decides them (WP-799,
-//! `spec/landed/migrate/WP-799.md`).
+//! Rows of instantiations that differ (`spec/landed/migrate/WP-799.md`), which
+//! verify refuses where something that was found may differ
+//! (`spec/landed/migrate/WP-908.md`): each wrong image, and the right ones that
+//! are lost with them.
 
+use super::changed_callee::{edges_only_loss, found_another};
 use super::emitted_images::{Compiler, Ran, clang, failing, gccs};
-use super::emitted_proposals::by_order;
-use super::equal_undecided::{Case, compilers, decided_in, left_open, moved, wrapper};
+use super::equal_undecided::{Case, compilers, left_open, moved, wrapper};
 use super::wp463_ladders::rows;
 use super::*;
 
 const ENGINE: &str = "--judged-control";
 const LADDERS: &str = "--site-ladders";
 const CLOSED: &str = "--closed-world";
-const HOLD: &str = "--hold-unseen-rows";
-const OTHER: &str = "the compiler emits something else";
-/// The end of another refusal: the wrong image calls another function.
-const ANOTHER: &str = "the symbol is in one text only";
 
 /// `can<K>::v` asks whether `put(Os(), K())` is a call. `other` has the function
 /// that is called.
@@ -80,20 +77,11 @@ fn released(ran: &Ran, main: &str) -> Vec<(String, String, bool)> {
     out
 }
 
-/// The one place of all rows that differ in `m.cpp`.
-fn place(ran: &Ran) -> (String, String, bool) {
-    let [ref one] = released(ran, "/m.cpp")[..] else { panic!("{}: {}", ran.at, ran.said) };
-    one.clone()
-}
-
-fn printed(ran: &Ran) -> String {
-    fs::read_to_string(ran.root.join("stdout")).unwrap()
-}
-
-/// The code of the reader decides: a function that drops out of the overload
-/// set changes nothing, one that makes a call ambiguous does.
+/// WP-908, a LOSS: a function that drops out of the overload set changes
+/// nothing, and the match says that it was tried. One that makes the call
+/// ambiguous makes `can<K>` another class.
 #[test]
-fn rows_that_differ_are_decided_by_the_compiled_code() {
+fn wp908_known_loss_a_dropped_substitution_behind_a_binding_edge_is_refused() {
     let uses = "int use() { return can<legacy::K>::v; }";
     for standard in ["c++17", "c++20", "c++23"] {
         for compiler in compilers() {
@@ -101,75 +89,39 @@ fn rows_that_differ_are_decided_by_the_compiled_code() {
                 let run = |tag, names| {
                     asking(tag, names, uses, "use()").run(&compiler, standard, &[mode, CLOSED])
                 };
-                let right = run("dropped", DROPPED);
-                moved(&right, &compiler, standard, [11, 11]);
-                assert_eq!(place(&right), ("compiled_here".into(), "m.cpp:2".into(), true));
-                let wrong = run("ambiguous", AMBIGUOUS);
-                assert_eq!(wrong.patch, "", "{}", wrong.at);
-                if mode == ENGINE {
-                    left_open(&wrong, OTHER);
-                }
+                edges_only_loss(&run("dropped", DROPPED), "/m.cpp");
+                found_another(&run("ambiguous", AMBIGUOUS), "/m.cpp");
             }
         }
     }
 }
 
-/// Where the row happened, and whether this command compiles it. The program
-/// is right in each; the row is released and listed.
+/// WP-908, a LOSS, whatever code the row is in.
 #[test]
-fn a_released_row_says_what_code_it_is_in() {
-    const NOT: &str = "compiled_by_no_reader";
-    // It is compiled, but the front end has no record that says so.
-    const OPEN: &str = "not_known_compiled";
-    const HERE: &str = "compiled_here";
+fn wp908_known_loss_an_edges_only_binding_row_in_any_code_is_refused() {
     let forms = [
         // Another file can call it, although nobody does.
-        ("external", "int never() { return can<legacy::K>::v; }", "11", HERE),
-        ("internal", "static int never() { return can<legacy::K>::v; }", "11", NOT),
-        ("inline", "inline int never() { return can<legacy::K>::v; }", "11", NOT),
-        ("template", "template <class T> int never() { return can<legacy::K>::v; }", "11", NOT),
-        (
-            "used-template",
-            "template <class T> int t() { return can<T>::v; }",
-            "t<legacy::K>()",
-            OPEN,
-        ),
-        ("lambda", "int use() { return [] { return can<legacy::K>::v; }(); }", "use()", OPEN),
-        (
-            "class",
-            "template <class T> struct C { char a[can<T>::v]; };",
-            "sizeof(C<legacy::K>)",
-            "site_is_a_class",
-        ),
+        ("external", "int never() { return can<legacy::K>::v; }", "11"),
+        ("internal", "static int never() { return can<legacy::K>::v; }", "11"),
+        ("inline", "inline int never() { return can<legacy::K>::v; }", "11"),
+        ("template", "template <class T> int never() { return can<legacy::K>::v; }", "11"),
+        ("used-template", "template <class T> int t() { return can<T>::v; }", "t<legacy::K>()"),
+        ("lambda", "int use() { return [] { return can<legacy::K>::v; }(); }", "use()"),
+        ("class", "template <class T> struct C { char a[can<T>::v]; };", "sizeof(C<legacy::K>)"),
     ];
-    for (i, (tag, uses, value, class)) in forms.into_iter().enumerate() {
+    for (i, (tag, uses, value)) in forms.into_iter().enumerate() {
         let all = compilers();
-        let compiler = &all[i % all.len()];
         let standard = ["c++23", "c++20", "c++17"][i % 3];
         let case = asking(tag, DROPPED, uses, value);
-        let ran = case.run(compiler, standard, &[ENGINE, CLOSED]);
-        moved(&ran, compiler, standard, [11, 11]);
-        assert_eq!(place(&ran), (class.into(), "m.cpp:2".into(), true), "{}", ran.at);
-        let counts = get_field(&ran.summary, "released_by_code_comparison").unwrap();
-        assert_eq!(get_u64(counts, "readers"), Some(1), "{}", ran.at);
-        assert_eq!(get_u64(get_field(counts, "rows").unwrap(), class), Some(2), "{}", ran.at);
-        // What the comparison does not see for certain has a line of its own.
-        let said = printed(&ran);
-        let line = format!("released, {class}: ");
-        assert_eq!(said.contains(&line), class != HERE, "{}: {said}", ran.at);
-        assert!(said.contains("further places may exist (front end WP-6645)"), "{said}");
-        // The option holds it, whatever its class.
-        let held = case.run(compiler, standard, &[ENGINE, CLOSED, HOLD]);
-        left_open(&held, HOLD);
+        edges_only_loss(&case.run(&all[i % all.len()], standard, &[ENGINE, CLOSED]), "/m.cpp");
     }
 }
 
-/// A class made from a template, a later use of a specialization, a use inside
-/// of it, a constraint: whatever the place, the comparison refuses the program
-/// whose code changes, and the same program is published where only the found
-/// set does.
+/// WP-908, a LOSS: a class made from a template, a later use of a
+/// specialization, a use inside of it, a constraint. Whatever the place, the
+/// program where only the found set changes is refused like the wrong one.
 #[test]
-fn the_code_decides_wherever_the_row_happened() {
+fn wp908_known_loss_an_edges_only_binding_row_at_any_place_is_refused() {
     const OWN: &str = "#pragma once
 #include \"dep/t.h\"
 namespace legacy { struct K { int k = 0; }; }
@@ -194,19 +146,15 @@ template <class T> requires puts<T> struct can<T> {{ static constexpr int v = 11
 int later() { return can<legacy::K>::v; }";
     let class = "template <class T> struct C { char a[can<T>::v]; };";
     let used = "int use() { return can<legacy::K>::v; }";
-    let here = Some("compiled_here");
-    // The class of the row; the places of those not compiled here are line 2.
-    let forms: [(&str, &str, &str, &str, Option<&str>); 6] = [
-        ("class", CAN, class, "sizeof(C<legacy::K>)", Some("site_is_a_class")),
-        // The second use is not recorded: only the first is listed.
-        ("later", CAN, &later, "later()", here),
-        ("later-unused", CAN, unused, "later()", Some("compiled_by_no_reader")),
-        ("itself", &itself, size, "can<legacy::K>::own()", here),
-        ("constrained", &constrained, used, "use()", here),
-        // The front end does not record the place in a template's body: a loss.
-        ("asks", &asks, "int use() { return ask<legacy::K>(); }", "use()", None),
+    let forms: [(&str, &str, &str, &str); 6] = [
+        ("class", CAN, class, "sizeof(C<legacy::K>)"),
+        ("later", CAN, &later, "later()"),
+        ("later-unused", CAN, unused, "later()"),
+        ("itself", &itself, size, "can<legacy::K>::own()"),
+        ("constrained", &constrained, used, "use()"),
+        ("asks", &asks, "int use() { return ask<legacy::K>(); }", "use()"),
     ];
-    for (i, (tag, own, uses, value, site)) in forms.into_iter().enumerate() {
+    for (i, (tag, own, uses, value)) in forms.into_iter().enumerate() {
         let standard = if i < 4 { "c++17" } else { "c++20" };
         for compiler in compilers() {
             for standard in [standard, "c++23"] {
@@ -217,19 +165,8 @@ int later() { return can<legacy::K>::v; }";
                         &[ENGINE, CLOSED],
                     )
                 };
-                left_open(&run("wrong", AMBIGUOUS), OTHER);
-                let right = run("right", DROPPED);
-                let Some(class) = site else {
-                    left_open(&right, "place/incomplete (UnsweptSpecReplay)");
-                    continue;
-                };
-                moved(&right, &compiler, standard, [11, 11]);
-                let (found, place, further) = place(&right);
-                assert_eq!((&*found, further), (class, true), "{}", right.at);
-                assert!(place.starts_with("m.cpp:"), "{}: {place}", right.at);
-                if class != "compiled_here" {
-                    assert_eq!(place, "m.cpp:2", "{}", right.at);
-                }
+                found_another(&run("wrong", AMBIGUOUS), "/m.cpp");
+                edges_only_loss(&run("right", DROPPED), "/m.cpp");
             }
         }
     }
@@ -237,9 +174,10 @@ int later() { return can<legacy::K>::v; }";
 
 /// An `operator<<` of the destination for whatever has a `message()`: a
 /// printer asks whether a moved type can be printed, and finds it. It drops
-/// out; one that takes everything makes the call ambiguous.
+/// out; one that takes everything makes the call ambiguous. WP-908: a LOSS for
+/// the first, which is right.
 #[test]
-fn an_operator_of_the_destination_that_a_printer_finds() {
+fn wp908_known_loss_an_edges_only_binding_row_of_a_printer_is_refused() {
     let own = "#pragma once
 #include \"dep/t.h\"
 namespace legacy {
@@ -259,19 +197,16 @@ template <class T> int print(const T &) { return prints<T>::v; }
                 let case = asking_with(tag, own, names, "", "print(legacy::K())");
                 case.run(&compiler, standard, &[ENGINE, CLOSED])
             };
-            left_open(&run("printer-wrong", takes), OTHER);
-            let right = run("printer", drops);
-            moved(&right, &compiler, standard, [11, 11]);
-            assert_eq!(place(&right), ("not_known_compiled".into(), "own.h:10".into(), true));
+            found_another(&run("printer-wrong", takes), "/m.cpp");
+            edges_only_loss(&run("printer", drops), "/m.cpp");
         }
     }
 }
 
 /// A structured binding at namespace scope beside a row that differs, in a
-/// namespace that stays and in the one that moves. The front end names its
-/// variable, so the right image is published in both.
+/// namespace that stays and in the one that moves. WP-908, a LOSS in both.
 #[test]
-fn a_structured_binding_is_no_reason_to_hold_a_row_that_differs() {
+fn wp908_known_loss_an_edges_only_binding_row_beside_a_structured_binding_is_refused() {
     let outside = "auto [x, y] = legacy::Two();";
     let inside = "namespace legacy { auto [x, y] = Two(); }";
     let own = format!("{CAN}namespace legacy {{ struct Two {{ int a = 4, b = 7; }}; }}\n");
@@ -284,18 +219,16 @@ fn a_structured_binding_is_no_reason_to_hold_a_row_that_differs() {
                 let case = asking_with(tag, &own, DROPPED, &uses, &value);
                 case.run(&compiler, standard, &[ENGINE, CLOSED])
             };
-            let stays = run("binding-stays", outside, "x - y");
-            moved(&stays, &compiler, standard, [0, 0]);
-            let moves = run("binding-moves", inside, "legacy::x - legacy::y");
-            moved(&moves, &compiler, standard, [0, 0]);
+            edges_only_loss(&run("binding-stays", outside, "x - y"), "/m.cpp");
+            edges_only_loss(&run("binding-moves", inside, "legacy::x - legacy::y"), "/m.cpp");
         }
     }
 }
 
-/// A specialization that one file instantiates explicitly is compiled there,
-/// and listed as such for the other file, which says that it does not.
+/// A specialization that one file instantiates explicitly is compiled there, and
+/// another file says that it does not. WP-908, a LOSS in both for the right image.
 #[test]
-fn a_row_of_code_that_another_reader_compiles_says_so() {
+fn wp908_known_loss_an_edges_only_binding_row_that_another_reader_compiles_is_refused() {
     let own = format!("{CAN}template <class T> constexpr int use() {{ return can<T>::v; }}\n");
     let a = "#include \"own.h\"\nextern template int use<legacy::K>();\nint a(legacy::K k) { return use<legacy::K>() + k.k; }\n";
     let main = "#include \"own.h\"\ntemplate int use<legacy::K>();\nint a(legacy::K);\nint main() { return a({}); }\n";
@@ -305,30 +238,25 @@ fn a_row_of_code_that_another_reader_compiles_says_so() {
         let case = Case::new(&format!("two-{value}"), &[&files[..], &[("m.cpp", main)]].concat());
         for compiler in compilers() {
             let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
-            if value == 0 {
-                assert_eq!(ran.patch, "", "{}", ran.at);
-                // No option lets the file through that compiles the function:
-                // the other one is never released on the ground of a
-                // comparison that said no.
-                let named = "--publish-unconfirmed=MAIN";
-                let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED, named]);
-                assert_eq!(ran.patch, "", "{}", ran.at);
-                let line = "released, compiled_by_another_reader";
-                assert!(!printed(&ran).contains(line), "{}", ran.at);
-                continue;
+            for file in ["/a.cpp", "/m.cpp"] {
+                if value == 0 {
+                    found_another(&ran, file);
+                } else {
+                    edges_only_loss(&ran, file);
+                }
             }
-            moved(&ran, &compiler, "c++23", [value; 2]);
-            let other = ("compiled_by_another_reader".into(), "own.h:6".into(), true);
-            assert_eq!(released(&ran, "/a.cpp"), [other], "{}", ran.at);
-            assert_eq!(place(&ran), ("compiled_here".into(), "own.h:6".into(), true));
+            // No option lets the file through that compiles the function.
+            let named = "--publish-unconfirmed=MAIN";
+            let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED, named]);
+            assert_eq!(ran.patch, "", "{}", ran.at);
         }
     }
 }
 
-/// An inline function that one file uses and another does not: no record says
-/// that the first one compiles it, and none that no file does.
+/// An inline function that one file uses and another does not. WP-908, a LOSS in
+/// both for the right image.
 #[test]
-fn a_row_of_code_that_another_reader_only_uses_is_not_known_to_be_compiled() {
+fn wp908_known_loss_an_edges_only_binding_row_that_another_reader_uses_is_refused() {
     let own = format!("{CAN}inline int use() {{ return can<legacy::K>::v; }}\n");
     let a = "#include \"own.h\"\nint a(legacy::K k) { return k.k; }\n";
     let main = "#include \"own.h\"\nint a(legacy::K);\nint main() { return a({}) + use(); }\n";
@@ -344,14 +272,13 @@ fn a_row_of_code_that_another_reader_only_uses_is_not_known_to_be_compiled() {
         let case = Case::new(&format!("used-{}", names.len()), &files);
         for compiler in compilers() {
             let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
-            if names == AMBIGUOUS {
-                assert_eq!(ran.patch, "", "{}", ran.at);
-                continue;
+            for file in ["/a.cpp", "/m.cpp"] {
+                if names == AMBIGUOUS {
+                    found_another(&ran, file);
+                } else {
+                    edges_only_loss(&ran, file);
+                }
             }
-            moved(&ran, &compiler, "c++23", [11, 11]);
-            let open = ("not_known_compiled".into(), "own.h:6".into(), true);
-            assert_eq!(released(&ran, "/a.cpp"), std::slice::from_ref(&open), "{}", ran.at);
-            assert_eq!(place(&ran), open);
         }
     }
 }
@@ -380,103 +307,51 @@ template <class T> constexpr int cn(long) { return 5; }
 
 /// Code that something names and that is not emitted: `calls` makes the
 /// compiler emit it, and `call()` then returns another value once the name has
-/// moved.
-fn named_and_not_emitted(
-    (tag, own, first): (&str, &str, &str),
-    standards: &[&str],
-    uses: &str,
-    calls: &str,
-) {
+/// moved. The records say so without the call too (WP-908).
+fn named_and_not_emitted((tag, own): (&str, &str), standards: &[&str], uses: &str, calls: &str) {
     for compiler in compilers() {
         for standard in standards {
             let silent = asking_with(tag, own, AMBIGUOUS, uses, "3");
-            let ran = silent.run(&compiler, standard, &[ENGINE, CLOSED]);
-            moved(&ran, &compiler, standard, [3, 3]);
-            let found = released(&ran, "/m.cpp");
-            let open = |(class, at, _): &(String, String, bool)| {
-                class == "not_known_compiled" && at == "m.cpp:2"
-            };
-            assert!(found.iter().any(open), "{}: {found:?}", ran.at);
-            assert!(found.iter().all(|row| row.0 != "compiled_here"), "{}: {found:?}", ran.at);
-            let counts = get_field(&ran.summary, "released_by_code_comparison").unwrap();
-            let counts = get_field(counts, "rows").unwrap();
-            assert!(get_u64(counts, "not_known_compiled").unwrap() > 0, "{}", ran.at);
-            assert_eq!(get_u64(counts, "compiled_here"), Some(0), "{}", ran.at);
-            let line = "released, not_known_compiled: ";
-            assert!(printed(&ran).contains(line), "{}", ran.at);
-            let held = silent.run(&compiler, standard, &[ENGINE, CLOSED, HOLD]);
-            left_open(&held, HOLD);
-            // The reason names one of the rows with its place and class.
-            left_open(&held, first);
+            found_another(&silent.run(&compiler, standard, &[ENGINE, CLOSED]), "/m.cpp");
             let uses = format!("{uses}\n{calls}");
             let emitted = asking_with(&format!("{tag}-emitted"), own, AMBIGUOUS, &uses, "call()");
-            let ran = emitted.run(&compiler, standard, &[ENGINE, CLOSED]);
-            left_open(&ran, "the compiler");
+            found_another(&emitted.run(&compiler, standard, &[ENGINE, CLOSED]), "/m.cpp");
         }
     }
 }
 
 /// An inline function that nobody calls names a specialization.
 #[test]
-fn a_template_that_only_an_unused_function_names_is_not_known_to_be_compiled() {
+fn wp908_another_value_that_only_an_unused_function_names_is_refused() {
     let uses = "template <class T> int probe() { return cn<T>(0); }
 inline int never() { return probe<legacy::K>(); }";
     let calls = "int call() { return never(); }";
-    named_and_not_emitted(
-        ("unused-caller", CONSTRAINED, "m.cpp:2, not_known_compiled"),
-        &["c++20"],
-        uses,
-        calls,
-    );
+    named_and_not_emitted(("unused-caller", CONSTRAINED), &["c++20"], uses, calls);
 }
 
 /// The compiler evaluates the call and emits no code for it.
 #[test]
-fn a_function_that_only_a_constant_names_is_not_known_to_be_compiled() {
+fn wp908_another_value_that_only_a_constant_names_is_refused() {
     let uses = "constexpr int c() { return can<legacy::K>::v(); }\nstatic_assert(c() > 0);";
     let calls = "int call() { return c(); }";
-    named_and_not_emitted(
-        ("constant", CALLED, "own.h:5, site_is_a_class"),
-        &["c++20"],
-        uses,
-        calls,
-    );
+    named_and_not_emitted(("constant", CALLED), &["c++20"], uses, calls);
     let uses = "template <class T> constexpr int probe() { return cn<T>(0); }
 constexpr int c() { return probe<legacy::K>(); }
 static_assert(c() > 0);";
-    named_and_not_emitted(
-        ("constant-through", CONSTRAINED, "m.cpp:2, not_known_compiled"),
-        &["c++20"],
-        uses,
-        calls,
-    );
+    named_and_not_emitted(("constant-through", CONSTRAINED), &["c++20"], uses, calls);
 }
 
-/// The function is emitted, and its default argument is not in its code.
+/// The function is emitted, and its default argument is not in its code. The
+/// value of that argument changes all the same.
 #[test]
-fn a_default_argument_that_nobody_needs_is_not_known_to_be_compiled() {
+fn wp908_another_value_in_a_default_argument_that_nobody_needs_is_refused() {
     let uses = "int g(int x = can<legacy::K>::v()) { return x; }";
     let calls = "int call() { return g(); }";
-    named_and_not_emitted(
-        ("default", CALLED, "own.h:5, site_is_a_class"),
-        &["c++17", "c++20"],
-        uses,
-        calls,
-    );
+    named_and_not_emitted(("default", CALLED), &["c++17", "c++20"], uses, calls);
     let uses = "template <class T> constexpr int probe() { return cn<T>(0); }
 int g(int x = probe<legacy::K>()) { return x; }";
-    named_and_not_emitted(
-        ("default-through", DEDUCED, "m.cpp:2, compiled_by_no_reader"),
-        &["c++17"],
-        uses,
-        calls,
-    );
-    named_and_not_emitted(
-        ("default-through", CONSTRAINED, "m.cpp:2, compiled_by_no_reader"),
-        &["c++20"],
-        uses,
-        calls,
-    );
+    named_and_not_emitted(("default-through", DEDUCED), &["c++17"], uses, calls);
+    named_and_not_emitted(("default-through", CONSTRAINED), &["c++20"], uses, calls);
 }
 
 /// Where the function itself names the specialization, another callee is a
@@ -497,28 +372,24 @@ fn another_callee_in_code_that_is_not_emitted_refuses() {
     }
 }
 
-/// The body of a function that the unit emits whether or not something calls it
-/// is known to be compiled, and its default argument is not.
+/// WP-908, a LOSS in the body of a function that the unit emits whether or not
+/// something calls it, and in its default argument.
 #[test]
-fn the_body_of_a_function_that_is_always_emitted_is_compiled() {
-    for (tag, parameter, found) in [
-        ("body", "", ("compiled_here", "m.cpp:4")),
-        ("body-default", "int n = can<legacy::K>::v", ("not_known_compiled", "m.cpp:2")),
-    ] {
+fn wp908_known_loss_an_edges_only_binding_row_of_an_emitted_body_is_refused() {
+    for (tag, parameter) in [("body", ""), ("body-default", "int n = can<legacy::K>::v")] {
         let uses = format!("int never({parameter})\n{{\n  return can<legacy::K>::v;\n}}");
         let case = asking(tag, DROPPED, &uses, "11");
         for compiler in compilers() {
-            let ran = case.run(&compiler, "c++20", &[ENGINE, CLOSED]);
-            moved(&ran, &compiler, "c++20", [11, 11]);
-            assert_eq!(place(&ran), (found.0.into(), found.1.into(), true), "{}", ran.at);
+            edges_only_loss(&case.run(&compiler, "c++20", &[ENGINE, CLOSED]), "/m.cpp");
         }
     }
 }
 
-/// The initialiser of a variable outside of functions is no code of a
-/// function: a place there is not known, and the row holds its reader.
+/// The initialiser of a variable outside of functions is no code of a function,
+/// so the comparison never released such a row. Verify refuses it before that
+/// (WP-908), and it stays a LOSS.
 #[test]
-fn a_row_without_a_known_place_holds_its_reader() {
+fn wp908_known_loss_an_edges_only_binding_row_without_a_known_place_is_refused() {
     let member = "template <class T> struct C { static constexpr int n = can<T>::v; };";
     for (tag, uses, value) in [
         ("variable", "constexpr int n = can<legacy::K>::v;", "n"),
@@ -526,29 +397,27 @@ fn a_row_without_a_known_place_holds_its_reader() {
     ] {
         let case = asking(tag, DROPPED, uses, value);
         for compiler in compilers() {
-            let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
-            left_open(&ran, "have no known place");
-            left_open(&ran, "place/variable");
+            edges_only_loss(&case.run(&compiler, "c++23", &[ENGINE, CLOSED]), "/m.cpp");
         }
     }
 }
 
-/// No comparison, or none that speaks for every build: nothing is released.
+/// WP-908, a LOSS whether or not a comparison could be made: none is asked.
 #[test]
-fn without_the_comparison_a_row_that_differs_holds_its_reader() {
+fn wp908_known_loss_an_edges_only_binding_row_is_refused_before_any_comparison() {
     let case = asking("options", DROPPED, "int use() { return can<legacy::K>::v; }", "use()");
     let absent = Compiler { path: "/nowhere/bin/clang++-19".into(), ..clang() };
     let missing = format!("--allow-not-compiled={}", absent.path.display());
     let root = test_root("wp799-options");
     let fails = format!("{}={}", absent.path.display(), failing(&root).display());
-    let runs: [(&Compiler, &[&str], &str); 3] = [
-        (&clang(), &[], "not of a closed world"),
-        (&absent, &[CLOSED, &missing], "is not on this machine"),
-        (&absent, &[CLOSED, "--compiler", &fails], "out of luck"),
+    let runs: [(&Compiler, &[&str]); 3] = [
+        (&clang(), &[]),
+        (&absent, &[CLOSED, &missing]),
+        (&absent, &[CLOSED, "--compiler", &fails]),
     ];
-    for (compiler, options, why) in runs {
+    for (compiler, options) in runs {
         let ran = case.run(compiler, "c++23", &[&[ENGINE], options].concat());
-        left_open(&ran, why);
+        edges_only_loss(&ran, "/m.cpp");
     }
     for mode in [ENGINE, LADDERS] {
         let ran = case.run(&clang(), "c++23", &[mode, CLOSED, "--records-only"]);
@@ -556,12 +425,10 @@ fn without_the_comparison_a_row_that_differs_holds_its_reader() {
     }
 }
 
-/// A row that differs asks for no less than an equal one: another compiler that
-/// emits the same decides nothing. A symbol that the front end does not name,
-/// here a guard and a thunk, is paired by its order (WP-862), and the image is
-/// published.
+/// WP-908, a LOSS with a compiler that stands in for the command's, and beside
+/// a symbol that the front end does not name, here a guard and a thunk.
 #[test]
-fn a_row_that_differs_needs_the_compiler_of_the_command() {
+fn wp908_known_loss_an_edges_only_binding_row_with_any_compiler_is_refused() {
     let uses = "int use() { return can<legacy::K>::v; }";
     let dir = test_root("wp799-wrappers");
     for gcc in gccs("a compiler that stands in, and a row that differs") {
@@ -574,11 +441,7 @@ fn a_row_that_differs_needs_the_compiler_of_the_command() {
         for mode in [ENGINE, LADDERS] {
             let options = [mode, CLOSED, "--compiler", &another, &allowed];
             let ran = asking("instead", DROPPED, uses, "use()").run(&gcc, "c++23", &options);
-            // With the ladders alone verify's rejection ends it first.
-            if mode == ENGINE {
-                left_open(&ran, "only the compiler of the command decides it, not ");
-            }
-            assert_eq!(ran.patch, "", "{}", ran.at);
+            edges_only_loss(&ran, "/m.cpp");
         }
     }
     let guard = "namespace legacy { inline int made() { return 0; } inline int more = made(); }";
@@ -594,22 +457,17 @@ int more() { legacy::S s; legacy::B *b = &s; return b->b(); }";
         let case = asking(tag, DROPPED, &format!("{uses}\n{extra}"), value);
         for compiler in compilers() {
             for mode in [ENGINE, LADDERS] {
-                let ran = case.run(&compiler, "c++23", &[mode, CLOSED]);
-                moved(&ran, &compiler, "c++23", [11, 11]);
-                decided_in(&ran, "/m.cpp");
-                assert_eq!(by_order(&ran, "elsewhere"), [1, 0], "{}", ran.at);
-                assert!(rows(&ran.summary, "unconfirmed").is_empty(), "{}", ran.said);
+                edges_only_loss(&case.run(&compiler, "c++23", &[mode, CLOSED]), "/m.cpp");
             }
         }
     }
 }
 
-/// A command that the front end does not take has no records, so it is no
-/// reader that compiles a function. With the option that takes the command, a
-/// row that differs in an inline function that only such a file could use is
-/// listed as code that no reader compiles.
+/// A command that the front end does not take has no records. WP-908, a LOSS
+/// with the option that takes the command too: a row in an inline function that
+/// only such a file could use.
 #[test]
-fn a_command_that_is_not_asked_compiles_no_row() {
+fn wp908_known_loss_an_edges_only_binding_row_beside_a_command_not_asked_is_refused() {
     let own = format!("{CAN}inline int never() {{ return can<legacy::K>::v; }}\n");
     let main = "#include \"own.h\"\nvoid named(legacy::K) { }\nint main() { return 11; }\n";
     let dep = acme(DROPPED);
@@ -630,13 +488,9 @@ fn a_command_that_is_not_asked_compiles_no_row() {
             };
             let (_, said, ran) = run(&[]);
             assert_eq!(ran.patch, "", "{}: {said}", ran.at);
-            let (code, said, ran) = run(&["--allow-not-asked=ld"]);
-            assert_eq!(code, 5, "{}: {said}", ran.at);
-            moved(&ran, &compiler, "c++23", [11, 11]);
-            let row = ("compiled_by_no_reader".into(), "own.h:6".into(), true);
-            assert_eq!(place(&ran), row, "{}", ran.at);
-            let line = "released, compiled_by_no_reader: ";
-            assert!(said.contains(line) && said.contains("not compared, released by option"));
+            let (_, said, ran) = run(&["--allow-not-asked=ld"]);
+            assert_eq!(ran.patch, "", "{}: {said}", ran.at);
+            edges_only_loss(&ran, "/m.cpp");
         }
     }
 }
@@ -683,11 +537,10 @@ inline int rem(other::W, int) { return 11; }
 
 /// A read-only template calls `hash_value`, with a using-declaration or by the
 /// argument's namespace alone. The moved overload for `Token` changes what the
-/// other calls could find, and no more; an unconstrained one takes them. The
-/// comparison refuses the image with that one and names it (WP-863 §3), so it
-/// stays, and the rest is published in the next plan.
+/// other calls could find, and no more; an unconstrained one takes them, and the
+/// records say so: verify refuses the image (WP-908).
 #[test]
-fn an_overload_that_moves_beside_a_using_declaration() {
+fn wp908_an_overload_that_takes_the_call_of_an_instantiation_is_refused() {
     let bodies = [
         ("plain", "return hash_value(v);"),
         ("lambda", "return [&] { return hash_value(v); }();"),
@@ -731,19 +584,11 @@ template <class T> int combine(const T &v) {{ {using}{body} }}
                 let compiler = &all[i % all.len()];
                 for standard in ["c++17", "c++23"] {
                     let ran = case.run(compiler, standard, &[ENGINE, CLOSED]);
-                    moved(&ran, compiler, standard, [112, 112]);
                     if end == "wrong" {
-                        let [reader] = rows(&ran.summary, "unconfirmed") else {
-                            panic!("{}: {}", ran.at, ran.said)
-                        };
-                        let why = get_str(reader, "reason").unwrap();
-                        assert!(why.contains(ANOTHER), "{}: {why}", ran.at);
-                        assert_eq!(get_str(reader, "now"), Some("equal"), "{}", ran.at);
-                        let kept =
-                            "namespace legacy { template <class T> constexpr int hash_value(";
-                        assert!(ran.patch.contains(kept), "{}: {}", ran.at, ran.patch);
+                        found_another(&ran, "/m.cpp");
                         continue;
                     }
+                    moved(&ran, compiler, standard, [112, 112]);
                     // Verify accepts it by the records: no row differs.
                     assert!(released(&ran, "/m.cpp").is_empty(), "{}", ran.at);
                 }
@@ -780,11 +625,12 @@ const OBJECT: &str = "S<legacy::Loc> s;\n";
 /// What becomes of a program whose match has a use without a place.
 #[derive(Clone, Copy)]
 enum End {
-    /// The comparison refuses it. Moved by hand, its value changes.
+    /// Verify refuses it for the match. Moved by hand, its value changes.
     Other,
     /// Verify refuses it by a direct difference, before the comparison.
     Direct,
-    /// Right, and refused all the same: a row has no known place. A loss.
+    /// Right, and refused all the same: the row of the attempt has no known place.
+    /// A loss.
     Lost,
     /// Right, and accepted by verify alone.
     Moved,
@@ -792,9 +638,10 @@ enum End {
 
 /// The front end does not record each use of a specialization that is
 /// instantiated already: not an explicit instantiation, a friend found by the
-/// argument or a deduction. Whether such a use changes, only the code says.
+/// argument or a deduction. The match itself has a record, and it refuses
+/// (WP-908).
 #[test]
-fn a_match_that_misses_a_place_is_decided_by_the_code() {
+fn wp908_another_match_that_misses_a_place_is_refused() {
     let forms: [(&str, &str, Vec<&str>, &str, End); 14] = [
         ("value", TAKES, vec![SIZE, EXPL], "S<legacy::Loc>::v", End::Direct),
         ("adl", TAKES, vec![OBJECT, SIZE, ADL], "friends(s)", End::Other),
@@ -828,7 +675,7 @@ fn a_match_that_misses_a_place_is_decided_by_the_code() {
             let compiler = &all[(i + n) % all.len()];
             let ran = case.run(compiler, standard, &[ENGINE, CLOSED]);
             match end {
-                End::Other => left_open(&ran, OTHER),
+                End::Other => found_another(&ran, "/m.cpp"),
                 End::Lost => left_open(&ran, "have no known place"),
                 End::Direct => {
                     assert_eq!(ran.patch, "", "{}", ran.at);
