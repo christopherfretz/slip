@@ -591,7 +591,7 @@ const CHOSEN: &str = "#include \"dep/d.h\"\n\
     template <class T> int h(T t) { return f(t, 0); } }\n";
 /// Each entity: its name, itself, how `g` names it, and a `main` that
 /// returns 50 when the image has it.
-const ENTITIES: [(&str, &str, &str, &str); 4] = [
+const ENTITIES: [(&str, &str, &str, &str); 5] = [
     (
         "label-function",
         "extern \"C\" __attribute__((weak)) int hook();\n\
@@ -621,6 +621,13 @@ const ENTITIES: [(&str, &str, &str, &str); 4] = [
         "(void)sizeof(Set<T>)",
         "int (*volatile p)(int) = &hook<int>; return p ? p(0) : 7;",
     ),
+    // The front end joins the two (Kiln WP-5751).
+    (
+        "block-scope",
+        "template <class T> struct Set { friend int hook(int) { return 50; } };",
+        "(void)sizeof(Set<T>)",
+        "extern int hook(int) __attribute__((weak)); return hook ? hook(0) : 7;",
+    ),
 ];
 
 fn one_image(tag: &str, entity: &str, user: &str, body: &str, row: &str) {
@@ -634,9 +641,9 @@ fn one_image(tag: &str, entity: &str, user: &str, body: &str, row: &str) {
             // The ladders' record keeps no row: their judge gives the reader up.
             if options.is_empty() {
                 let [rows] = &end.rejected[..] else { panic!("{tag}: {:?}", end.rejected) };
-                // A friend that a declaration outside a function names too has
+                // A friend that a declaration outside its class names too has
                 // the row of WP-631 beside the one of this gate.
-                let friend = user.contains("Set<T>") && !entity.starts_with("template <class T>");
+                let friend = user.contains("Set<T>");
                 let mut expected = vec![row];
                 expected.extend(friend.then_some("side_effect_unplaced"));
                 let mut definite = rows.clone();
@@ -660,9 +667,8 @@ fn a_definition_of_one_image_that_the_program_finds_is_refused() {
 
 /// Where `@VLA@` is, a function holds an array of variable length, whose type
 /// is not recorded: the definition of one image is then indeterminate. The
-/// last one is a friend that only a block-scope declaration names: the front
-/// end does not join the two, and their units collide.
-const NOT_RECORDED_ENTITIES: [(&str, &str, &str, &str); 7] = [
+/// last one is a friend that only a block-scope declaration names.
+const NOT_RECORDED_ENTITIES: [(&str, &str, &str, &str); 6] = [
     (
         "constructor",
         "inline int count = 7;\n\
@@ -704,12 +710,6 @@ const NOT_RECORDED_ENTITIES: [(&str, &str, &str, &str); 7] = [
     (
         "block-scope",
         "template <class T> struct Set { friend int hook(int) { @VLA@ return 50 + a[0]; } };",
-        "(void)sizeof(Set<T>)",
-        "extern int hook(int) __attribute__((weak)); return hook ? hook(0) : 7;",
-    ),
-    (
-        "block-scope-recorded",
-        "template <class T> struct Set { friend int hook(int) { return 50; } };",
         "(void)sizeof(Set<T>)",
         "extern int hook(int) __attribute__((weak)); return hook ? hook(0) : 7;",
     ),
@@ -900,16 +900,15 @@ fn a_definition_of_one_image_is_refused_also_where_the_program_is_right() {
     for (name, entity, user, _) in &ENTITIES[..2] {
         one_image(&format!("unnamed-{name}"), entity, user, "return x;", "derived_only_post");
     }
-    // A block-scope declaration and a friend, whose units collide: not reached,
-    // not called, and the friend that does what the program does without it.
-    let (_, entity, user, body) = NOT_RECORDED_ENTITIES[6];
+    // A block-scope declaration and a friend: not called, and the friend that does
+    // what the program does without it.
+    let (_, entity, user, body) = ENTITIES[4];
     let seven = entity.replace("return 50", "return 7");
     for (name, entity, body) in [
-        ("unreached-block-scope", entity, format!("if (x == 7) return 7; {body}")),
         ("unnamed-block-scope", entity, body.replace("return hook ? hook(0) : 7", "return x")),
         ("same-block-scope", &seven, body.to_owned()),
     ] {
-        one_image(name, entity, user, &body, "recorded_part_differs");
+        one_image(name, entity, user, &body, "derived_only_post");
     }
     // The function that the program names is in another file, not weak.
     let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);

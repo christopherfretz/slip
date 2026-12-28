@@ -509,7 +509,7 @@ int main() { return n; }
 /// image could evaluate `flag` where `pf` asks for that, and return 50. No code
 /// runs at the start. Every mode published that image until the record of the
 /// friends that an instantiation defines (WP-631). Now none publishes anything,
-/// and with the engine the class stays for it.
+/// and with the engine the class stays. The first cause is the value of `pf`.
 #[test]
 fn a_rejected_candidate_that_defines_a_friend_does_not_change_the_value() {
     let dep = "#pragma once
@@ -540,7 +540,7 @@ int main() { return pf(); }
             assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}");
             assert!(format!("{summary:?}").contains("effects/injected-friend"), "{at}");
             if mode == ["--judged-control"] {
-                let stay = "finding: SideEffectUnplaced: all of m.cpp: legacy::E";
+                let stay = "finding: DerivedChanged: all of m.cpp: legacy::E";
                 assert_eq!(causes(&root, &summary), [stay], "{at}");
             }
         }

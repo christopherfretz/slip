@@ -1092,7 +1092,8 @@ int k() { return look(legacy::N{0}); }"#)],
         policy: "",
         first: RowsFor(&[
             "k.cpp: finding: DerivedChanged",
-            "m.cpp: finding: DerivedChanged",
+            // `look<N>`, and the value of `s`.
+            "m.cpp: finding: DerivedChanged x2",
         ]),
         then: Then {
             stop: "base_verified",
