@@ -133,6 +133,7 @@ fn only_the_body_of_a_function_that_is_always_emitted_is_compiled() {
     for (text, kind) in [
         ("int f() { return P<W>::v; }".to_owned(), HERE),
         ("int f() {\n  return P<W>::v;\n}".to_owned(), HERE),
+        ("int f();\nint f() { return P<W>::v; }\nint f();".to_owned(), HERE),
         ("#define GET P<W>::v\nint f() { return GET; }".to_owned(), HERE),
         (format!("{bodies}template struct A<W>;"), HERE),
         ("static int f() { return P<W>::v; }".to_owned(), OPEN),
