@@ -6,8 +6,7 @@ namespace of the template for such a class, which the compilers do.
 In each `_other_` program the move by hand gives 50, because the lambda finds a
 function of the destination; in its `_same_` twin it stays 7. When the front end
 searches the namespace, the `_same_` twins of `called_`, `two_arguments_` and
-`trailing_` have to move, and `lambda_in_requires_` belongs in
-`defaulted_in_types.txt` again. `asked_` has the lambda in an overload that is
+`trailing_` have to move. `asked_` has the lambda in an overload that is
 only asked for.
 //== called_other_20 c++20 7 -
 //-- ../late.h
@@ -185,55 +184,3 @@ template <class T> requires ([] { struct L { int v; }; return f(L{}); }() == 1) 
 #include "../asked_same_23_late.h"
 template <class T> int ask(T t) { if constexpr (requires { llvm::sys::asked_same_23::k(t); }) return 7; else return 50; }
 int main() { return ask(0); }
-//== lambda_in_requires_other_20 c++20 7 -
-//-- ../dep.h
-struct E;
-namespace llvm::msys { namespace lambda_in_requires_other_20 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
-//-- m.cpp
-#include "../lambda_in_requires_other_20_dep.h"
-struct E { int v; };
-template<class T> constexpr bool operator==(const T&, const T&) { return true; }
-namespace llvm::sys { namespace lambda_in_requires_other_20 { inline int other() { return 0; } } }
-template<class T> requires ([] { using namespace llvm::sys::lambda_in_requires_other_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() == 7) int h(T) { return 7; }
-template<class T> int h(T, ...) { return 50; }
-int g() { return h(0); }
-int main() { return g(); }
-//== lambda_in_requires_other_23 c++23 7 -
-//-- ../dep.h
-struct E;
-namespace llvm::msys { namespace lambda_in_requires_other_23 { struct Dep { int v; }; constexpr bool operator==(const E&, const E&) { return false; } } }
-//-- m.cpp
-#include "../lambda_in_requires_other_23_dep.h"
-struct E { int v; };
-template<class T> constexpr bool operator==(const T&, const T&) { return true; }
-namespace llvm::sys { namespace lambda_in_requires_other_23 { inline int other() { return 0; } } }
-template<class T> requires ([] { using namespace llvm::sys::lambda_in_requires_other_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() == 7) int h(T) { return 7; }
-template<class T> int h(T, ...) { return 50; }
-int g() { return h(0); }
-int main() { return g(); }
-//== lambda_in_requires_same_20 c++20 7 -
-//-- ../dep.h
-struct E;
-namespace llvm::msys { namespace lambda_in_requires_same_20 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
-//-- m.cpp
-#include "../lambda_in_requires_same_20_dep.h"
-struct E { int v; };
-template<class T> constexpr bool operator==(const T&, const T&) { return true; }
-namespace llvm::sys { namespace lambda_in_requires_same_20 { inline int other() { return 0; } } }
-template<class T> requires ([] { using namespace llvm::sys::lambda_in_requires_same_20; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() == 7) int h(T) { return 7; }
-template<class T> int h(T, ...) { return 50; }
-int g() { return h(0); }
-int main() { return g(); }
-//== lambda_in_requires_same_23 c++23 7 -
-//-- ../dep.h
-struct E;
-namespace llvm::msys { namespace lambda_in_requires_same_23 { struct Dep { int v; }; constexpr bool other_eq(const E&, const E&) { return false; } } }
-//-- m.cpp
-#include "../lambda_in_requires_same_23_dep.h"
-struct E { int v; };
-template<class T> constexpr bool operator==(const T&, const T&) { return true; }
-namespace llvm::sys { namespace lambda_in_requires_same_23 { inline int other() { return 0; } } }
-template<class T> requires ([] { using namespace llvm::sys::lambda_in_requires_same_23; struct L { E e; bool operator==(const L&) const = default; }; return L{} == L{} ? 7 : 50; }() == 7) int h(T) { return 7; }
-template<class T> int h(T, ...) { return 50; }
-int g() { return h(0); }
-int main() { return g(); }

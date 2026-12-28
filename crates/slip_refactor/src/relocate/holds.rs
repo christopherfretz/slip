@@ -18,7 +18,8 @@ use slip_kiln::kiln::ast::ids::{DeclId, ListId};
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::written_refs::{
     AdlSet, QualLink, REF_BUILTIN, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
-    RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, WrittenRef, WrittenRefId, WrittenRefs,
+    RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, SpecRef, SubstRef, TokenLessSelection,
+    WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
 use slip_kiln::whole_sets::{Whole, WholeSets as _};
@@ -33,6 +34,7 @@ use slip_model::transform::FileClass;
 use super::holder::{
     Holder, HolderCache, RowHolders, definition_holders, unit_holding, using_directive_in,
 };
+use super::moved_places::MovedPlaces;
 use super::{FileCache, FriendTies, NsCache, is_synthetic_or_invalid, unit_key_why};
 
 /// Maximum macro-argument unwrapping steps (mirrors `slip_kiln::sites::MAX_STEPS`).
@@ -55,7 +57,7 @@ struct RawRow<'a> {
     qualified: bool,
     entity: Option<DeclId>,
     how: RefLookup,
-    /// The associated set, or why Kiln's record of it is not whole.
+    /// The associated set, or why Kiln's record of it is not whole for the move.
     adl: Option<Whole<&'a AdlSet>>,
     /// Route-set state (`NotInScope | Complete | Incomplete`; WP-3959) and routes slice.
     route_state: RouteState,
@@ -65,6 +67,137 @@ struct RawRow<'a> {
     holders: RowHolders,
     site_loc: Loc,
     token_span: Option<Span>,
+}
+
+impl<'a> RawRow<'a> {
+    /// A main entry.
+    fn entry(
+        refs: &'a WrittenRefs,
+        moved: &MovedPlaces<'_, '_>,
+        id: WrittenRefId,
+        e: &WrittenRef,
+    ) -> RawRow<'a> {
+        RawRow {
+            source: RowSource::Entry,
+            role: Some(e.role),
+            qualified: e.qualifier != RefQualifier::NONE,
+            entity: if e.flags & REF_BUILTIN != 0 { None } else { e.entity },
+            how: if e.how == RefLookup::None { e.default_how() } else { e.how },
+            adl: refs.adl_set_id(id).map(|set| moved.whole_for_move(refs, set)),
+            route_state: refs.route_state(id),
+            routes: refs.routes(id),
+            holders: RowHolders::for_entry(id),
+            site_loc: e.range.lo,
+            token_span: Some(e.range),
+        }
+    }
+
+    /// A per-specialisation row (`SpecRef`, §18.13.6).
+    fn spec(refs: &'a WrittenRefs, moved: &MovedPlaces<'_, '_>, row: &'a SpecRef) -> RawRow<'a> {
+        let e = refs.get(row.entry);
+        RawRow {
+            source: RowSource::Spec,
+            role: Some(e.role),
+            qualified: e.qualifier != RefQualifier::NONE,
+            entity: if row.flags & SPEC_BUILTIN != 0 { None } else { row.entity },
+            how: if row.how == RefLookup::None { row.default_how(e) } else { row.how },
+            adl: row.adl.map(|set| moved.whole_for_move(refs, set)),
+            route_state: refs.spec_route_state(row),
+            routes: refs.spec_routes(row),
+            holders: RowHolders::for_entry(row.entry),
+            site_loc: e.range.lo,
+            token_span: Some(e.range),
+        }
+    }
+
+    /// A substitution row (`SubstRef`, §18.14).
+    fn subst(refs: &'a WrittenRefs, moved: &MovedPlaces<'_, '_>, row: &'a SubstRef) -> RawRow<'a> {
+        let e = refs.get(row.entry);
+        RawRow {
+            source: RowSource::Subst,
+            role: Some(e.role),
+            qualified: e.qualifier != RefQualifier::NONE,
+            entity: if row.flags & SPEC_BUILTIN != 0 { None } else { row.entity },
+            how: if row.how == RefLookup::None { row.default_how(e) } else { row.how },
+            adl: row.adl.map(|set| moved.whole_for_move(refs, set)),
+            route_state: refs.subst_route_state(row),
+            routes: refs.subst_routes(row),
+            holders: RowHolders::for_entry(row.entry),
+            site_loc: e.range.lo,
+            token_span: Some(e.range),
+        }
+    }
+
+    /// A token-less selection (`TokenLessSelection`, §18.15; WP-3957 `holder`).
+    fn token_less(
+        refs: &'a WrittenRefs,
+        moved: &MovedPlaces<'_, '_>,
+        row: &'a TokenLessSelection,
+    ) -> RawRow<'a> {
+        RawRow {
+            source: RowSource::TokenLess,
+            role: None,
+            qualified: false,
+            entity: row.entity,
+            how: row.how,
+            adl: row.adl.map(|set| moved.whole_for_move(refs, set)),
+            route_state: refs.token_less_route_state(row),
+            routes: refs.token_less_routes(row),
+            holders: RowHolders::for_token_less(row),
+            site_loc: row.loc,
+            token_span: None,
+        }
+    }
+
+    /// Whether kind 7 decides the row ([`row_held_by_routes`]).
+    fn held_by_routes(&self, ast: &Ast) -> bool {
+        row_held_by_routes(
+            ast,
+            self.qualified,
+            self.how,
+            self.role,
+            self.adl.is_some(),
+            self.source == RowSource::TokenLess,
+            self.entity,
+        )
+    }
+
+    /// The refusal of a row whose associated set is not whole for the move: its
+    /// candidates and associated entities do not say everything a compiler can find,
+    /// so neither do the routes.
+    fn whole_lookup(&self, ast: &Ast) -> Result<(), String> {
+        let Some(Err(why)) = self.adl else { return Ok(()) };
+        Err(format!(
+            "lookup_unknown: {} has an argument-dependent lookup that is not whole ({}; \
+             `spec/migrate.md` §2.2, kind 7)",
+            row_label(ast, self),
+            why.cause(),
+        ))
+    }
+}
+
+/// Whether the lookups of `ast`, the image of a move by `rule`, are whole for it, as
+/// [`collect`] asks of the program before the move. A move can give a call an associated
+/// namespace that it did not have, `to` among them, and only the image's record says so.
+///
+/// # Errors
+///
+/// The text [`collect`] refuses such a program with; the image records no references.
+pub fn image_lookups_are_whole(ast: &Ast, rule: &MigrateRule) -> Result<(), String> {
+    let refs = &ast.written_refs;
+    if !refs.is_on() {
+        return Err("lookup_unknown: the image was parsed without its written references".into());
+    }
+    let moved = MovedPlaces::new(ast, rule);
+    let check = |row: RawRow<'_>| {
+        if row.held_by_routes(ast) { row.whole_lookup(ast) } else { Ok(()) }
+    };
+    refs.iter().try_for_each(|(id, e)| check(RawRow::entry(refs, &moved, id, e)))?;
+    refs.specs().try_for_each(|(_, row)| check(RawRow::spec(refs, &moved, row)))?;
+    refs.subst_keys()
+        .flat_map(|(key, _)| refs.subst_rows(key))
+        .try_for_each(|row| check(RawRow::subst(refs, &moved, row)))?;
+    refs.token_less_selections().try_for_each(|row| check(RawRow::token_less(refs, &moved, row)))
 }
 
 /// How a declaration maps to a [`UnitRef`] (Design 227r §2.2).
@@ -146,6 +279,7 @@ fn collect_from_refs(
     file_cache: &mut FileCache<'_>,
     ties: &mut FriendTies,
 ) -> Result<LookupFacts, String> {
+    let moved = MovedPlaces::new(ast, rule);
     let mut params = HolderCache::default();
     let mut per_file: BTreeMap<Vec<u8>, Vec<HoldRow>> = BTreeMap::new();
     let mut ordinary = BTreeMap::new();
@@ -173,23 +307,7 @@ fn collect_from_refs(
             &mut per_file,
             &mut paired_reach,
         )?;
-        let entity = if e.flags & REF_BUILTIN != 0 { None } else { e.entity };
-        let how = if e.how == RefLookup::None { e.default_how() } else { e.how };
-        let route_state = refs.route_state(id);
-        let routes = refs.routes(id);
-        let row = RawRow {
-            source: RowSource::Entry,
-            role: Some(e.role),
-            qualified: e.qualifier != RefQualifier::NONE,
-            entity,
-            how,
-            adl: refs.whole_adl_set(id),
-            route_state,
-            routes,
-            holders: RowHolders::for_entry(id),
-            site_loc: e.range.lo,
-            token_span: Some(e.range),
-        };
+        let row = RawRow::entry(refs, &moved, id, e);
         process_row(
             ast,
             sm,
@@ -209,25 +327,7 @@ fn collect_from_refs(
 
     // 2. Per-specialisation rows (`SpecRef`, §18.13.6).
     for (_, spec_row) in refs.specs() {
-        let e = refs.get(spec_row.entry);
-        let entity = if spec_row.flags & SPEC_BUILTIN != 0 { None } else { spec_row.entity };
-        let how =
-            if spec_row.how == RefLookup::None { spec_row.default_how(e) } else { spec_row.how };
-        let route_state = refs.spec_route_state(spec_row);
-        let routes = refs.spec_routes(spec_row);
-        let row = RawRow {
-            source: RowSource::Spec,
-            role: Some(e.role),
-            qualified: e.qualifier != RefQualifier::NONE,
-            entity,
-            how,
-            adl: refs.whole_spec_adl_set(spec_row),
-            route_state,
-            routes,
-            holders: RowHolders::for_entry(spec_row.entry),
-            site_loc: e.range.lo,
-            token_span: Some(e.range),
-        };
+        let row = RawRow::spec(refs, &moved, spec_row);
         process_row(
             ast,
             sm,
@@ -248,28 +348,7 @@ fn collect_from_refs(
     // 3. Substitution rows (`SubstRef`, §18.14).
     for (kid, _) in refs.subst_keys() {
         for subst_row in refs.subst_rows(kid) {
-            let e = refs.get(subst_row.entry);
-            let entity = if subst_row.flags & SPEC_BUILTIN != 0 { None } else { subst_row.entity };
-            let how = if subst_row.how == RefLookup::None {
-                subst_row.default_how(e)
-            } else {
-                subst_row.how
-            };
-            let route_state = refs.subst_route_state(subst_row);
-            let routes = refs.subst_routes(subst_row);
-            let row = RawRow {
-                source: RowSource::Subst,
-                role: Some(e.role),
-                qualified: e.qualifier != RefQualifier::NONE,
-                entity,
-                how,
-                adl: refs.whole_subst_adl_set(subst_row),
-                route_state,
-                routes,
-                holders: RowHolders::for_entry(subst_row.entry),
-                site_loc: e.range.lo,
-                token_span: Some(e.range),
-            };
+            let row = RawRow::subst(refs, &moved, subst_row);
             process_row(
                 ast,
                 sm,
@@ -290,21 +369,7 @@ fn collect_from_refs(
 
     // 4. Token-less selections (`TokenLessSelection`, §18.15; WP-3957 `holder`).
     for tl in refs.token_less_selections() {
-        let route_state = refs.token_less_route_state(tl);
-        let routes = refs.token_less_routes(tl);
-        let row = RawRow {
-            source: RowSource::TokenLess,
-            role: None,
-            qualified: false,
-            entity: tl.entity,
-            how: tl.how,
-            adl: refs.whole_token_less_adl_set(tl),
-            route_state,
-            routes,
-            holders: RowHolders::for_token_less(tl),
-            site_loc: tl.loc,
-            token_span: None,
-        };
+        let row = RawRow::token_less(refs, &moved, tl);
         process_row(
             ast,
             sm,
@@ -820,27 +885,10 @@ fn process_row(
     out: &mut BTreeMap<Vec<u8>, Vec<HoldRow>>,
     paired_reach: &mut PairedReach,
 ) -> Result<(), String> {
-    if !row_held_by_routes(
-        ast,
-        row.qualified,
-        row.how,
-        row.role,
-        row.adl.is_some(),
-        row.source == RowSource::TokenLess,
-        row.entity,
-    ) {
+    if !row.held_by_routes(ast) {
         return Ok(());
     }
-    // The candidates and the associated entities of a set that Kiln marks as not
-    // whole do not say everything a compiler can find, so neither do the routes.
-    if let Some(Err(why)) = row.adl {
-        return Err(format!(
-            "lookup_unknown: {} has an argument-dependent lookup that is not whole ({}; \
-             `spec/migrate.md` §2.2, kind 7)",
-            row_label(ast, row),
-            why.cause(),
-        ));
-    }
+    row.whole_lookup(ast)?;
     // Design 227r §2.6 rules 1–4.
     let routes = match row.route_state {
         // Rule 1: a route set that is present and not `ROUTES_COMPLETE`.

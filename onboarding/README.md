@@ -29,6 +29,27 @@ Scripts used by the procedures are in this folder:
 
 The branch only moves forward. `git pull` brings newer procedures and a newer tool; rebuild after a pull.
 
+**v0.7, 2026-12-28 (evening)** cures five causes that stopped a run or
+refused many readers. Three of the five parts are still in review.
+
+- A read-only header that includes a file through a macro
+  (`#include MACRO`) no longer refuses every reader, when only that
+  library's own text defines the macro. Closed world only.
+- A symbolic link inside a directory given as unobserved no longer stops
+  a run.
+- The front end takes GCC-only warning and code generation options in
+  `g++` commands, and parses a constructor call form it rejected.
+- A qualified name written over a line break is respelled.
+- A call whose argument-dependent lookup another compiler searches wider
+  no longer stops the run, unless the move touches a place that lookup
+  names.
+
+After the pull: rebuild, and delete the stores, baselines and precompiled
+headers of the earlier tool (the front end's formats changed). Then run
+[first-look.md](first-look.md) Part B as before, and `counts.py`.
+A policy line that names an unnamed entity by its key (`@...`) is valid
+only in the copy of the tree it was written for.
+
 **v0.6, 2026-12-28** brings the compiler comparison and its counts.
 Rebuild, then follow [first-look.md](first-look.md) for the GCC wrapper,
 two judgments in Part B and an optional longer run in Part C. Run

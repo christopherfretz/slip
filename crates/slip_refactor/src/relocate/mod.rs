@@ -20,6 +20,7 @@ mod holds;
 mod keyless;
 mod macro_openings;
 mod members;
+mod moved_places;
 mod ownership;
 mod primaries;
 mod readings;
@@ -32,6 +33,8 @@ mod survey_pp;
 mod witness_order;
 mod wrap;
 mod wrap_directives;
+
+pub use holds::image_lookups_are_whole;
 
 pub use blocks::{
     MigrateClaimBuilder, MigratePlan, RootSegment, RootSegments, plan_blocks, plan_unit,

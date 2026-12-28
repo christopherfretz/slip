@@ -1741,6 +1741,8 @@ pub struct VerifyTask {
     diagnostics_dir: Option<std::path::PathBuf>,
     ladders: bool,
     observe: Option<(MigrateRule, std::path::PathBuf)>,
+    /// The rule of the migration whose images the jobs judge (`Params::moved`).
+    moved: Option<MigrateRule>,
     /// The parameters of the last job, by its `(declared, image)`.
     kept: Option<(Digest, PostImage, Params, Sites)>,
     /// Content ids of ownership list blobs already published to `store`
@@ -1762,6 +1764,7 @@ impl VerifyTask {
             diagnostics_dir: None,
             ladders: false,
             observe: None,
+            moved: None,
             kept: None,
             published: HashSet::new(),
         }
@@ -1836,6 +1839,7 @@ pub(crate) fn make_params(
         declared,
         declared_id: id,
         image,
+        moved: None,
         limit,
         locate,
         closed_world,
@@ -1875,7 +1879,7 @@ impl Task for VerifyTask {
             self.kept = None;
         }
         let store = open_store(&mut self.store, job)?;
-        let (declared, image, params, sites) = make_params(
+        let (declared, image, mut params, sites) = make_params(
             store,
             post,
             self.limit,
@@ -1883,6 +1887,7 @@ impl Task for VerifyTask {
             (self.closed_world, self.declared_world, self.symbols.as_ref()),
             self.kept.take(),
         )?;
+        params.moved.clone_from(&self.moved);
         let mut capture = if self.ladders {
             Some(Capture::Ladder(UnitEvidence::default()))
         } else {
@@ -2042,6 +2047,7 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
         return ExitCode::FAILURE;
     }
     task.map.symbols = symbols.zip(task.verify.symbols.clone());
+    task.verify.moved.clone_from(&task.map.survey_rule);
     if args.verify_ladders {
         task.verify.observe = task.map.survey_rule.clone().zip(args.migrate_sites_dir.clone());
     }
