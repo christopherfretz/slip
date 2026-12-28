@@ -143,25 +143,40 @@ fn wp904_a_root_of_two_components_keeps_the_line() {
     moves(&case("inner-root", CAST, site), &options);
 }
 
-/// Anything else between two components is still refused, and nothing is published. The
-/// refusal is asserted in `slip_refactor`'s `rq_comment_in_name_refuses`; the same program
-/// with a line break alone is published above.
+/// Anything else between two components is still refused. The refusal is asserted in
+/// `slip_refactor`'s `rq_comment_in_name_refuses`; the same program with a line break alone
+/// is published above.
 #[test]
 fn wp904_a_comment_or_a_line_splice_in_a_name_is_still_not_respelled() {
-    let compiler = clang();
     for (name, written) in [
         ("comment", "legacy::proj::/*c*/\n Rec"),
         ("line-comment", "legacy::proj:: // c\n Rec"),
         ("splice", "legacy::proj::\\\n Rec"),
         ("break-and-comment", "legacy::\n proj::/*c*/Rec"),
     ] {
-        let case = case(name, CAST, [written, ""]);
-        let at = format!("name-gaps-{name}");
-        let root = test_root(&at);
-        let (code, said, summary) = run(&root, &case.source, ENGINE, "c++17", &compiler);
-        assert_eq!(code, 0, "{at}: {said}");
-        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}: {said}");
-        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-        assert_eq!(patch, "", "{at}: {said}");
+        nothing_is_published(name, written);
     }
+}
+
+/// Two names that lose a line break: a splice directly before a component is in the
+/// component's range, and a `\r` and a `\n` on the two sides of a `::` become one line
+/// break. The judge sees the other `__LINE__` and refuses.
+#[test]
+fn wp904_a_lost_line_break_that_the_program_sees_is_not_published() {
+    for (name, written) in
+        [("splice-in-range", "legacy::\\\nproj::Rec"), ("joined-break", "legacy::proj\r::\nRec")]
+    {
+        nothing_is_published(name, written);
+    }
+}
+
+fn nothing_is_published(name: &str, written: &'static str) {
+    let case = case("", CAST, [written, ""]);
+    let at = format!("name-gaps-{name}");
+    let root = test_root(&at);
+    let (code, said, summary) = run(&root, &case.source, ENGINE, "c++17", &clang());
+    assert_eq!(code, 0, "{at}: {said}");
+    assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}: {said}");
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    assert_eq!(patch, "", "{at}: {said}");
 }

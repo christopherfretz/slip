@@ -632,9 +632,10 @@ spelling is not admitted, §11.5), `inline_view` and `unnamed_view` (R4: the
 target's path holds an inline namespace the name did not write, or an
 unnamed one) and `shadow_declined` (a name trusted through a
 using-declaration whose own claim the plan declines). 48, `comment_in_name`
-(WP-249 fix round 1; length rule fix round 2), refuses a name whose
-recorded tokens are not separated by exactly two bytes each (a comment, a
-blank or a line break would be dropped by the respelling).
+(WP-249; WP-904), refuses a name that holds more than a `::` and white space
+between its recorded tokens (the respelling would drop a comment). White
+space alone is no refusal: the replacement keeps it before its last name, so
+the tokens behind it keep their lines (`migrate.md` §11.5).
 32 to 39 are left to WP-194's wraps. Added without a change of shard format
 version. Code 49, `directive_visibility_unknown`, is WP-319's refusal
 at a using-directive whose observer facts do not establish the prior openings

@@ -5016,14 +5016,21 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
   declarator-id, whose terminal spelling is kept. A middle component
   written by a macro makes the name class X (§11.4);
 - the claim site must hold only the name's recorded tokens (each
-  component's `range`, and the leading `::`) with exactly a `::` between
-  them: anything else (a comment, a blank, a line break or splice) is
-  `refuse(comment_in_name)`, since a respelling of the whole site would drop
-  it. Kiln records no trivia of a qualified name, so until it does (Kiln
-  WP-4309, `RequalReason::TriviaInExtent`) each gap between Kiln's token
-  ranges must be 2 bytes long, the leading gap 2 with a leading `::` and 0
-  without (ledger row 110). The gaps' bytes are never read; no token
-  boundary is decided by Slip.
+  component's `range`, and the leading `::`) with a `::` and white space
+  between them. Where each gap between Kiln's token ranges is 2 bytes long,
+  the leading gap 2 with a leading `::` and 0 without, there is nothing but
+  the `::`. For any other site Kiln's `qualified_name_gaps` is asked once
+  (ledger row 110). If it answers `WhiteSpace` for every gap, the bytes on
+  both sides of each `::`, whose place Kiln gives, are copied in source order
+  directly before the anchor, on every rung; a head site, which ends at a
+  qualifier, has them at its end. So the replacement has every line break of
+  the name, and each token from the anchor on keeps its line: a line that
+  moved would change `__LINE__` and what is derived from it. A comment, a
+  line splice, a part from a macro, any other token (the keyword `template`),
+  and a site for which Kiln has no answer are `refuse(comment_in_name)`,
+  since a respelling of the whole site would drop what is there
+  ([WP-904](landed/migrate/WP-904.md)). The bytes are copied and never read
+  for a decision; no token boundary is decided by Slip.
 
 Candidate spellings come from Kiln records. The operator anchor check validates
 the recorded source extent bounds and copies the terminal bytes verbatim.
