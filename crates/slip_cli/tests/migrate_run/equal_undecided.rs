@@ -1159,7 +1159,8 @@ fn wp794_a_kept_directive_beside_undecided_rows_is_published() {
 
 /// The wrong twins: with the second directive a name of the first is found
 /// twice, or is another function, which returns 9 and not 4. No image has both
-/// directives, and one that is published returns 5 as before.
+/// directives and the name as it was. The engine writes `legacy::old` beside them
+/// (WP-896). What is published returns 5 as before.
 #[test]
 fn wp794_a_kept_directive_that_finds_another_name_is_refused() {
     let programs = [
@@ -1188,7 +1189,15 @@ namespace acme { inline int old(int) { return 9; } }"
                     let level = with_its_library(compiler, &root);
                     let ran = case.run_with(compiler, standard, &[mode, "--closed-world"], &level);
                     let both = "using namespace legacy; using namespace ::acme;";
-                    assert!(!ran.patch.contains(both), "{}: {}", ran.at, ran.patch);
+                    let qualified = ran.patch.contains(&format!("return legacy::{call} + mv();"));
+                    assert_eq!(
+                        ran.patch.contains(both),
+                        mode == ENGINE,
+                        "{}: {}",
+                        ran.at,
+                        ran.patch
+                    );
+                    assert_eq!(qualified, mode == ENGINE, "{}: {}", ran.at, ran.patch);
                     let source = ran.root.join("src");
                     assert_eq!(value(compiler, standard, &source, "-O0"), 5, "{}", ran.at);
                     if !ran.patch.is_empty() {

@@ -680,17 +680,20 @@ impl Offers {
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::Pasted);
                     continue;
                 }
-                let rungs = offer.candidates.iter().filter_map(|c| {
-                    let JudgeAction::Replace(bytes) = &c.action else { return None };
-                    Some((1 + c.rung as u32, Rung::replace(vec![Part::Literal(bytes.clone())])))
+                let texts = offer.candidates.iter().filter_map(|c| match &c.action {
+                    JudgeAction::Replace(bytes) => Some((1 + c.rung as u32, bytes)),
+                    JudgeAction::Keep => None,
                 });
+                let rung = |(rank, bytes): (u32, &Vec<u8>)| {
+                    (rank, Rung::replace(vec![Part::Literal(bytes.clone())]))
+                };
                 if offer.original == Stance::Keep && !proposals.refused(&site.physical()) {
                     // Uncontested keeps are comparison points. A refused
                     // site may also use another reader's alternatives, and
                     // a judgment can refuse the kept text itself.
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::None);
                     if agreed {
-                        proposals.add_late(site.physical(), rungs);
+                        proposals.add_late(site.physical(), texts.map(rung));
                     }
                     continue;
                 }
@@ -698,7 +701,7 @@ impl Offers {
                 // keys. Only the shard supplies the latter.
                 proposals.add(Proposal {
                     site: site.physical(),
-                    rungs: rungs.collect(),
+                    rungs: texts.map(rung).collect(),
                     subjects: Vec::new(),
                     unit: Vec::new(),
                 });

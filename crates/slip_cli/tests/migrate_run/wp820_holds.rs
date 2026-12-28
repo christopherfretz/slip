@@ -301,18 +301,19 @@ int main() { return CALL(ah) + legacy::mine() + n() + p(); }
     let flags = [&*format!("-std={standard}")];
     let run = migrate_limited("40", &flags, tag, main, &extra, "", JUDGED);
     same_value(standard, &run.root, &run.summary, 12);
-    let hold = &rows(control(&run.summary), "holds")[0];
+    let holds = rows(control(&run.summary), "holds");
     let words = |tie| ["name", "from_name", "edge"].map(|key| text(tie, key).to_owned());
-    rows(hold, "tied").iter().map(words).collect()
+    holds.iter().flat_map(|hold| rows(hold, "tied")).map(words).collect()
 }
 
-/// Rules 2 and 5. The functions of `n.cpp` are asked for, and those of `h.h`
-/// are written by the same macro text. All are local to a file, so their keys
+/// Rules 2 and 5. The functions of `h.h` are asked for, and those of `n.cpp`
+/// are written by the same macro text. The names in `n.cpp` and `p.cpp` get
+/// their paths (WP-896), so only `m.cpp` is left to answer. All are local to a file, so their keys
 /// have the directory in them, and each directory puts them in another order.
 #[test]
 fn wp820_the_ties_of_a_hold_do_not_depend_on_the_directory() {
-    let want = ["legacy::ah()", "legacy::aspare()"]
-        .map(|name| [name, "legacy::bh()", "shared_text"].map(str::to_owned));
+    let want = ["legacy::bh()", "legacy::bspare()"]
+        .map(|name| [name, "legacy::ah()", "shared_text"].map(str::to_owned));
     for n in 0..8 {
         let standard = STANDARDS[n % 3];
         assert_eq!(tied(&format!("wp820-tied-{n}"), standard), want, "{n} {standard}");

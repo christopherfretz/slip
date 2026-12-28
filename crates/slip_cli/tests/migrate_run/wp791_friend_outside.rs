@@ -404,10 +404,11 @@ fn wp791_an_owned_base_still_shares_the_side_of_the_class() {
 /// the source ("no function template matches"), and GCC finds `other::peek`.
 /// So GCC alone builds and runs the source and the image here.
 ///
-/// A class that moves befriends the same specialization. LIMIT: if the class
-/// stays, the using-declaration moves away from it, the image has no template
-/// for the line, and nothing is published. With another `peek` in the
-/// destination the moved line names that one, and the image is refused.
+/// A class that moves befriends the same specialization. If the class stays, the
+/// using-declaration moves away from it, and the image has no template for the
+/// line. The engine then writes `other::peek<Args>` there (WP-896). LIMIT: the
+/// ladders publish nothing. With another `peek` in the destination the moved line
+/// names that one, and the image is refused.
 #[test]
 fn wp791_a_specialization_of_a_function_as_the_friend() {
     let friend = "friend int peek<Args>(const Args &);";
@@ -418,7 +419,7 @@ fn wp791_a_specialization_of_a_function_as_the_friend() {
     let refused = ["base_verified"; 2];
     for (tag, body, there, end) in [
         ("moves", MOVES, String::new(), PUBLISHED),
-        ("stays", STAYS, String::new(), refused),
+        ("stays", STAYS, String::new(), ["refusal_free", "base_verified"]),
         ("other-moves", MOVES, peek("9"), refused),
         ("other-stays", STAYS, peek("9"), ["refusal_free", "base_verified"]),
     ] {

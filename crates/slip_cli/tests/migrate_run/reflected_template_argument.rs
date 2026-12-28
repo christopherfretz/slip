@@ -146,6 +146,17 @@ impl Ran {
         assert_eq!(causes, cause.as_slice(), "{}", self.at);
     }
 
+    /// The engine writes the path of each `^^`, and nothing stays (WP-896). The value
+    /// is 7 (`migrated`).
+    fn writes_the_path(&self, operand: &str, path: &str, moved: usize) {
+        assert!(self.stop == "refusal_free", "{}", self.at);
+        let image = self.image.as_deref().expect(&self.at);
+        let (_, uses) = image.split_once("\nnamespace acme {\n").expect(&self.at);
+        assert!(uses.contains(&format!("^^{path}")), "{}", self.at);
+        assert!(!uses.contains(&format!("^^{operand}")), "{}", self.at);
+        self.counts(moved, 0);
+    }
+
     /// The engine leaves `readers` in `legacy`, each for a decided change, and
     /// publishes the rest, `moved` declarations. The value of the program and of
     /// the image is 7 (`migrated`).
@@ -327,28 +338,26 @@ fn a_qualified_type_is_right_in_every_form() {
 /// Ten programs, each of the five forms `dep::Class`,
 /// `dep::Enum`, `dep::Alias`, `dep::Tmpl<int>` and `dep::Outer::Inner` in a
 /// parameter's type and in a variable's, inside `legacy`. After the move `dep`
-/// is `acme::dep` there, which has all five. The engine does not offer the
-/// spelling `::dep::Class` for a name that has a qualifier already, so it
-/// leaves the function or the variable in `legacy` and publishes the rest, as
-/// it does for the same type as an argument without a reflection.
+/// is `acme::dep` there, which has all five. After a judgment the engine writes
+/// `::dep::Class` (WP-896), as it does for the same type as an argument without
+/// a reflection.
 #[test]
 fn the_user_of_a_type_whose_qualifier_is_taken_in_the_destination_stays() {
     let refused = refused_for(NO_REFLECTION);
     let dep = qualifier_taken();
     for place in PLACES {
-        let user = |argument: &str| match place {
-            "parameter" => format!("legacy::h0(K<{argument}>)"),
-            _ => "legacy::v0".to_owned(),
-        };
         for (n, form) in FORMS[..5].iter().enumerate() {
             let main = qualified("dep", &[form], &[place], true, "^^");
             let ran = migrated(&format!("shadowed-{place}-{n}"), ENGINE, &dep, &main);
-            ran.leaves(&[&user(&format!("^^{}", form.replace('@', "dep")))], 1);
+            let operand = form.replace('@', "dep");
+            ran.writes_the_path(&operand, &format!("::{operand}"), 2);
         }
         // The class as an argument without a reflection.
         let main = qualified("dep", &FORMS[..1], &[place], true, "");
         let ran = migrated(&format!("shadowed-type-{place}"), ENGINE, &dep, &main);
-        ran.leaves(&[&user("dep::Class")], 1);
+        assert!(ran.stop == "refusal_free", "{}", ran.at);
+        assert!(ran.image.as_deref().unwrap().contains("K<::dep::Class>"), "{}", ran.at);
+        ran.counts(2, 0);
     }
     refused.runs(10);
 }
@@ -421,9 +430,10 @@ const TAKEN: [(&str, &str, &str, [&str; 2]); 6] = [
     ),
 ];
 
-/// The engine finds the change, leaves the four users in `legacy` and publishes
-/// the rest. The site ladders publish such an image too, by their own plan. The
-/// ordinary mode refuses all.
+/// The engine finds the change. In the last two programs the planner offers the path
+/// of the name, and the engine writes it (WP-896). In the others it leaves the four
+/// users in `legacy` and publishes the rest. The site ladders publish such an image
+/// too, by their own plan. The ordinary mode refuses all.
 #[test]
 fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
     let refused = refused_for(NO_REFLECTION);
@@ -436,8 +446,12 @@ fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
         );
         assert_ne!(before, after);
         let tag = format!("taken-{name}");
-        let users = ["legacy::S", "legacy::a", "legacy::c()", "legacy::d"];
-        migrated(&tag, ENGINE, dep, &main).leaves(&users, 2);
+        let ran = migrated(&tag, ENGINE, dep, &main);
+        if ["dependency", "directive"].contains(&name) {
+            ran.writes_the_path(operand, before, 6);
+        } else {
+            ran.leaves(&["legacy::S", "legacy::a", "legacy::c()", "legacy::d"], 2);
+        }
         // `AX<^^@>`: a substitution by a reflection has no account.
         let undecided = Some("unaccounted substitution/unaccounted");
         migrated(&tag, ORDINARY, dep, &main).refuses(undecided);
@@ -607,7 +621,8 @@ fn known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file() {
 /// A name in a `^^` that is another function, another namespace, or another
 /// specialisation of a variable template, after the move: 7 before, and the image by
 /// hand is 50 with g++ 16.1. The engine and the ladders leave its user in `legacy`, and
-/// the ordinary mode refuses.
+/// the ordinary mode refuses. For the function the planner offers the name from the
+/// root, and the engine writes it (WP-896).
 #[test]
 fn a_reflected_declaration_that_another_one_replaces_keeps_its_user() {
     let refused = refused_for(NO_REFLECTION);
@@ -643,7 +658,12 @@ fn a_reflected_declaration_that_another_one_replaces_keeps_its_user() {
         let exit = gnu_exit("g++-16", &root, &["-std=c++26", "-freflection"], dep, &wrong);
         assert!([None, Some(50)].contains(&exit), "{exit:?}: {wrong}");
         let tag = format!("replaced-{name}");
-        migrated(&tag, ENGINE, dep, &main).leaves(&["legacy::a"], 2);
+        let ran = migrated(&tag, ENGINE, dep, &main);
+        if name == "function" {
+            ran.writes_the_path(operand, &format!("::{operand}"), 3);
+        } else {
+            ran.leaves(&["legacy::a"], 2);
+        }
         migrated(&tag, ORDINARY, dep, &main).refuses(None);
         let ran = migrated(&tag, LADDERS, dep, &main);
         let kept = format!("namespace legacy {{ constexpr int a = Q<^^{operand}>; }}");

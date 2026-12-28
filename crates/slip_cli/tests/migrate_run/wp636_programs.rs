@@ -1,7 +1,8 @@
 //! WP-636. One unit cannot move: a macro names it as the qualifier of its
-//! definition, or it names what a read-only file adds to a namespace. The run
-//! published nothing. Now that unit stays, and all others move, in the same
-//! file, in the files that share a header with it, and in those that use it.
+//! definition. The run published nothing. Now that unit stays, and all others
+//! move, in the same file, in the files that share a header with it, and in those
+//! that use it. A unit that names what a read-only file adds to a namespace stayed
+//! too. Since WP-896 the name is written with its path, and the unit moves.
 use super::wp571_split::migrate_at;
 use super::wp584_operators::write_image;
 use super::wp636_stays::{gccs, same_value, stays};
@@ -25,8 +26,9 @@ struct Program {
     main: &'static str,
     extra: &'static [(&'static str, &'static str)],
     value: i32,
-    /// The unit that a judgment makes stay.
-    stays: &'static str,
+    /// The unit that a judgment makes stay. None where the engine writes the path
+    /// of the name that the read-only file hides (WP-896).
+    stays: Option<&'static str>,
     movers: usize,
 }
 
@@ -38,7 +40,7 @@ namespace legacy { int f(); }\nB(legacy)
 int main() { return legacy::f() + legacy::k(); }\n",
         extra: &[("k.h", K)],
         value: 7,
-        stays: "legacy::f()",
+        stays: Some("legacy::f()"),
         movers: 2,
     },
     Program {
@@ -47,7 +49,7 @@ int main() { return legacy::f() + legacy::k(); }\n",
 int main() { return 3 + legacy::k() + legacy::z(); }\n",
         extra: &[("k.h", K), ("a.cpp", F)],
         value: 7,
-        stays: "legacy::f()",
+        stays: Some("legacy::f()"),
         movers: 3,
     },
     Program {
@@ -56,7 +58,7 @@ int main() { return 3 + legacy::k() + legacy::z(); }\n",
 int main() { return legacy::f() + legacy::k() + legacy::z(); }\n",
         extra: &[("k.h", K), ("a.cpp", F)],
         value: 7,
-        stays: "legacy::f()",
+        stays: Some("legacy::f()"),
         movers: 3,
     },
     Program {
@@ -74,7 +76,7 @@ B(legacy)\nnamespace legacy { int w() { return 0; } }\n",
             ),
         ],
         value: 0,
-        stays: "legacy::f()",
+        stays: Some("legacy::f()"),
         movers: 5,
     },
     Program {
@@ -92,7 +94,7 @@ namespace legacy { int y() { return p() + k() - 8; } }\n",
             ),
         ],
         value: 0,
-        stays: "legacy::S",
+        stays: Some("legacy::S"),
         movers: 7,
     },
     Program {
@@ -103,8 +105,8 @@ namespace legacy { int k() { return 0; } }
 int main() { return legacy::u() + legacy::k(); }\n",
         extra: &[("dep/dep.h", EXT)],
         value: 4,
-        stays: "legacy::u()",
-        movers: 1,
+        stays: None,
+        movers: 2,
     },
     Program {
         name: "read-only-enum",
@@ -115,8 +117,8 @@ namespace legacy { int k() { return 0; } }
 int main() { return legacy::u() + legacy::k(); }\n",
         extra: &[("dep/dep.h", EXT)],
         value: 4,
-        stays: "legacy::u()",
-        movers: 1,
+        stays: None,
+        movers: 2,
     },
 ];
 
@@ -132,8 +134,8 @@ fn wp636_one_unit_stays_and_the_other_files_move() {
             let run = migrate_at(standard, &tag, p.main, p.extra, "", &["--judged-control"], None);
             assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
             let stayed = stays(&run.summary);
-            let [(units, ..)] = &stayed[..] else { panic!("{tag}: {stayed:?}") };
-            assert_eq!(*units, [p.stays], "{tag}");
+            let units: Vec<_> = stayed.iter().flat_map(|(units, ..)| units).copied().collect();
+            assert_eq!(units, Vec::from_iter(p.stays), "{tag}");
             assert_eq!(run.side("movers").len(), p.movers, "{tag}");
             same_value(standard, &run.root, &run.summary, p.value);
         }

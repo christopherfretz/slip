@@ -279,13 +279,21 @@ pub(super) fn first_answer_of<R>(
     bounded
 }
 
-/// The run `all` again, with the budget that its first search had.
+/// The run `all` again, with the budget that its first search had. A search that
+/// wrote the paths of kept names (WP-896) had some of its judgments for them. A
+/// smaller budget has fewer of those steps, so the run is the largest that ends
+/// in the search.
 pub(super) fn bounded<R>(
     all: &Value,
     parts: fn(&R) -> (&Path, &Value),
     run: impl Fn(u64, &str) -> R,
 ) -> R {
-    let bounded = run(first_search(all), "first");
+    let exhausted = |rounds| {
+        let bounded = run(rounds, "first");
+        let stop = get_str(parts(&bounded).1, "stop_reason") == Some("budget_exhausted");
+        stop.then_some(bounded)
+    };
+    let bounded = (1..=first_search(all)).rev().find_map(exhausted).unwrap();
     let (_, last) = parts(&bounded);
     assert_eq!(get_str(last, "stop_reason"), Some("budget_exhausted"));
     let rejected = rejection(control(last).get("unpublished").unwrap());
@@ -716,8 +724,9 @@ namespace acme { namespace ext { inline int z() { return 9; } } }
 ";
 const PICK: &str = "namespace legacy { inline int pick(int) { return 5; } }";
 
-/// The rejection names no moving unit, only a place in one. That unit stays,
-/// and what is beside it moves. The next program is the same one, with a macro
+/// The rejection names no moving unit, only a place in one. In the first two
+/// programs that is a name, and the engine writes its path (WP-896). Before, and
+/// in the others now, the unit stays, and what is beside it moves. The next program is the same one, with a macro
 /// of the read-only header in that unit. It calls the overload that moves,
 /// and with the unit staying it would call the other one: 5 instead of 9. In
 /// the last two programs `g` moves with that overload, and the value stays 9.
@@ -733,7 +742,7 @@ fn wp636_the_unit_around_the_place_of_an_error_stays() {
 namespace legacy {{ int u() {{ return static_cast<int>(ext::a) + MORE; }} }}
 int main() {{ return legacy::u(); }}\n"
             );
-            (name, text, "", 4, vec![vec!["legacy::u()"]], 2)
+            (name, text, "", 4, vec![], 3)
         })
         .collect();
     // The opening of `f` is written and that of its declaration is not, so `f`
@@ -778,10 +787,7 @@ int main() { return legacy::g(); }\n";
             let mut kept = Vec::new();
             for (mut units, reason, mains) in stays(&right.summary) {
                 units.sort_unstable();
-                let judged = name == "plain" || name == "using-enum";
-                let why =
-                    if judged { ("diagnostic", &["m.cpp"][..]) } else { ("opening", &[][..]) };
-                assert_eq!((reason, &mains[..]), why, "{name}");
+                assert_eq!((reason, &mains[..]), ("opening", &[][..]), "{name}");
                 kept.push(units);
             }
             assert_eq!(kept, steps, "{name}");
@@ -806,7 +812,7 @@ int main() { return legacy::g(); }\n";
             gcc_agrees(standard, &right);
             let wrong = run_of("PICK()", "around-twin");
             assert_eq!(wrong.code, value + 5, "{name}");
-            if name.starts_with("kept-") {
+            if name.starts_with("kept-") || steps.is_empty() {
                 assert_eq!(wrong.stop(), "refusal_free", "{name}: {:?}", wrong.summary);
                 assert_eq!(stays(&wrong.summary), stays(&right.summary), "{name}");
                 gcc_agrees(standard, &wrong);

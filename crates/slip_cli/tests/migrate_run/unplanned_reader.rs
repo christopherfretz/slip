@@ -291,6 +291,20 @@ fn published(
     Some(root)
 }
 
+/// The engine writes `::std::move`, and `Opt` moves (WP-896). The ladders keep
+/// the call, and with it the class, or they publish nothing.
+fn engine_writes_the_call(program: &Program) {
+    for std in STANDARDS {
+        let engine = published(program, MODES[0], "refusal_free", std).unwrap();
+        assert_eq!(holder(&engine), "acme", "{} {std}", program.name);
+        let text = fs::read_to_string(engine.join("src/opt.h")).unwrap();
+        assert!(text.contains("(::std::move(y))"), "{} {std}\n{text}", program.name);
+        if let Some(ladders) = published(program, MODES[1], program.ladders, std) {
+            assert_eq!(holder(&ladders), "legacy", "{} {std}", program.name);
+        }
+    }
+}
+
 /// Runs the program everywhere. It is published with the value it had, and
 /// `Opt` ends in `namespace`. A run with the site ladders can publish nothing.
 fn publishes(program: &Program, namespace: &str) {
@@ -383,11 +397,10 @@ fn wp798_a_reader_without_a_movement_confirms_a_call_that_nothing_moves_under() 
 }
 
 /// Only the reader without a movement sees the other `move`, before it reads
-/// the class. It is asked, its own check on the image refuses, and the class
-/// stays. Everything else is published.
+/// the class. It is asked, and its own check on the image refuses the kept call.
 fn finds_another_function(name: &'static str, file: &'static str, other: &str) {
     let program = unplanned_reader_uses_it(name, (file, other), opt(INCLUDE, "", MOVE), true);
-    publishes(&program, "legacy");
+    engine_writes_the_call(&program);
     for std in STANDARDS {
         let moved = by_hand(&program, std, class_moves);
         assert_eq!(value(&moved, "hand", std), 93, "{name} {std}");
@@ -395,7 +408,7 @@ fn finds_another_function(name: &'static str, file: &'static str, other: &str) {
 }
 
 #[test]
-fn wp798_the_class_stays_where_that_reader_finds_another_function() {
+fn wp798_a_call_is_written_where_that_reader_finds_another_function() {
     let other = format!("namespace acme {{ {NESTED} }}\n");
     finds_another_function("read-only", "dep/other.h", &other);
     finds_another_function("owned", "other.h", &other);
@@ -483,23 +496,23 @@ fn wp798_that_reader_refutes_a_respelled_callee_that_finds_another_function() {
 
 /// The call still finds the function it found, and one more.
 #[test]
-fn wp798_the_class_stays_where_the_set_grows() {
+fn wp798_a_call_is_written_where_the_set_grows() {
     let grown = "namespace acme { namespace std { using ::std::move; \
                  template <class T> T move(T &t) { T r = t; r.n += 40; return r; } } }\n";
     finds_another_function("grown", "dep/other.h", grown);
     // Nobody makes an object, so nothing but the definition is there to check.
     let class = opt(INCLUDE, "", MOVE);
     let unused = unplanned_reader_uses_it("grown-unused", ("dep/other.h", grown), class, false);
-    publishes(&unused, "legacy");
+    engine_writes_the_call(&unused);
 }
 
 /// The image would not compile in that reader: `acme::std` has no `move`, or
 /// `std` is ambiguous between the real one and the one of a using-directive.
-/// The engine keeps the class and publishes the rest. The ladders have no
+/// The engine writes the call from the root. The ladders have no
 /// repair for a kept name that the front end rejects. They take back what the
 /// reader writes until nothing is left, and publish nothing.
 #[test]
-fn wp798_the_class_stays_where_that_reader_could_not_parse_it() {
+fn wp798_a_call_is_written_where_that_reader_could_not_parse_it() {
     let directive =
         format!("namespace ext {{ {NESTED} }}\nnamespace acme {{ using namespace ext; }}\n");
     for (name, other) in [
@@ -509,7 +522,7 @@ fn wp798_the_class_stays_where_that_reader_could_not_parse_it() {
         let file = ("dep/other.h", other);
         let mut program = unplanned_reader_uses_it(name, file, opt(INCLUDE, "", MOVE), true);
         program.ladders = "base_verified";
-        publishes(&program, "legacy");
+        engine_writes_the_call(&program);
     }
 }
 
