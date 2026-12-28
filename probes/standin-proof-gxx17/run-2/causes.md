@@ -163,3 +163,47 @@ its stored hold and their union matched the 717 held keys exactly.
 
 No earlier holds, dependent closures, new judgments or predictions of
 a published mover count enter these unions.
+
+## E1. Pairing the removals and additions
+
+**110 of 110 pairs are the same source construct under two keys.**
+There are 61 static assertions and 49 using directives. None is a
+specialization or a function whose parameter type moved. I found no
+case of one construct disappearing and an unrelated one appearing.
+
+I paired within a reader by file, line, node and printed name, stripping
+only the suffix ` (the part the rule moves)` for directive matching.
+Every match is unique and the line text is unchanged in every pair.
+This identifies the same occurrence, not equal semantics. All 110
+pairs have different unit digests. In particular a directive can import
+a different set of names even with identical spelling.
+
+The six most frequent key pairs follow. Counts are distinct readers
+per pair. Directive locations give one example each since the same
+key recurs across main files. Assertion locations are in LLVM's ADT
+directory. Locations apply on both sides.
+
+1. **39 readers** — `using_directive`, clang/lib/Basic/XRayLists.cpp:18
+   Removed `<using_directive clang>` — `10eb607288490b3523eb61336d2eacb0c36d045726645809ea855811ef39e716`
+   Added `<using_directive clang (the part the rule moves)>` — `c869ae37aaa8f8492fea09cf71f668f08936b8f9e997a865d02a4e1befa0499e`
+2. **24 readers** — `static_assert`, llvm/include/llvm/ADT/PointerIntPair.h:172
+   Removed `llvm::PointerIntPairInfo::<static_assert>` — `25ae5d25443eb5e99ca284e6da646320e13db208873a9e06c2520cf10ee1f506`
+   Added `llvm::PointerIntPairInfo::<static_assert>` — `623e92d7b3a0a434fa21601dce01bea35c297cecf388efac48297fbb8a145e42`
+3. **24 readers** — `static_assert`, llvm/include/llvm/ADT/PointerIntPair.h:169
+   Removed `llvm::PointerIntPairInfo::<static_assert>` — `58fb894bf7e9295186a6da234e7ad63f54981e33e13e4f7a376e99305eb6192b`
+   Added `llvm::PointerIntPairInfo::<static_assert>` — `1c626fd13c6f9afae8a360c80544c06c21ab6b2996d842f45159be9ad3deec7f`
+4. **10 readers** — `using_directive`, clang/lib/Basic/Targets/WebAssembly.cpp:21
+   Removed `<using_directive clang::targets>` — `7cb2ac0f3698f721a4f2123662196f7bcddded4cd5e4a1997e5ad3559c265ac3`
+   Added `<using_directive clang::targets (the part the rule moves)>` — `f5f8a0971d02f6ec9b081c380b881ecbdfd3f341ba331ba99802052c226b9467`
+5. **6 readers** — `static_assert`, llvm/include/llvm/ADT/PointerIntPair.h:169
+   Removed `llvm::PointerIntPairInfo::<static_assert>` — `5eb277221ad49352863a4d0c64d42eecbbecf1275b372332101b6bf338535967`
+   Added `llvm::PointerIntPairInfo::<static_assert>` — `b361e2e0b7f3f1000ec28e0f4f8e48f07dcf59d1295868954376799f36e3411e`
+6. **6 readers** — `static_assert`, llvm/include/llvm/ADT/PointerIntPair.h:172
+   Removed `llvm::PointerIntPairInfo::<static_assert>` — `61888a7d192fca277da6f7aa5a6768dfdd997e737cee7a8c95d81f72a9116c9b`
+   Added `llvm::PointerIntPairInfo::<static_assert>` — `9000671d320ea267b6959ccd1d6e8eed853147130d912bd6a5eee5c982f6ea00`
+
+The remaining pair is the static assertion in
+`clang::StringSizerHelper`, AllDiagnostics.h:33 (one reader).
+The two assertions in PointerIntPair.h each have two key pairs across
+the 30 readers. Matching by line matters because both print the same
+name and the order of the keys reverses.
