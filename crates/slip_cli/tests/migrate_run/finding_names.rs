@@ -6,6 +6,7 @@
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::{control, same_value};
 use super::*;
+use std::collections::BTreeSet;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 
@@ -260,6 +261,35 @@ int main() { app::U u; return u.f() + app::other() - 7; }
             let end = End { stop: "refusal_free", stayers: vec!["app::U"], plans: 2, judgments: 2 };
             assert_eq!(ran.end(), end, "{tag}: {}", ran.out);
         }
+    }
+}
+
+/// Two readers are rejected: one for the name, and one for a read-only macro
+/// that names what moved. The step for the name answers the first alone, so only
+/// its rows are the origin of the hold (`spec/landed/migrate/WP-820.md`).
+#[test]
+fn wp889_a_held_name_answers_the_readers_whose_finding_is_at_it() {
+    let call = "#pragma once\nnamespace app {}\n#define CALL(F) app::F()\n";
+    let user = "#include \"dep/call.h\"
+namespace app { inline int one() { return 1; } }
+int b() { return CALL(one); }
+";
+    let main = edited(&[("int main() {", "int b();\nint main() {"), ("- 2", "+ b() - 3")]);
+    let files =
+        [("dep/lib.h", DEP), ("dep/call.h", call), ("main.cpp", &*main), ("user.cpp", user)];
+    for standard in STANDARDS {
+        let ran = run_files("readers", &files, standard);
+        let control = control(&ran.summary);
+        let first = &rows(control, "stays")[0];
+        let readers = rows(first.get("unpublished").unwrap(), "readers").len();
+        assert_eq!(readers, 2, "{}", ran.out);
+        assert_eq!(ran.stays()[0], (vec![format!("finding_name: {DIGIT}")], 0), "{}", ran.out);
+        let origin = rows(&rows(control, "holds")[0], "origin").iter();
+        let origin: BTreeSet<_> = origin
+            .map(|row| get_str(row, "path").unwrap().rsplit_once('/').unwrap().1.to_owned())
+            .collect();
+        assert_eq!(origin, BTreeSet::from(["main.cpp".to_owned()]), "{control:?}");
+        assert_eq!(ran.end().stop, "refusal_free", "{}", ran.out);
     }
 }
 

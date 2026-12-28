@@ -863,9 +863,9 @@ impl Round {
             self.own.insert(unit);
             return;
         }
-        let named = self.named.entry(unit).or_default();
+        let held = self.named.entry(unit).or_default();
         for name in names {
-            named.entry(name).or_default().insert(reader);
+            held.entry(name).or_default().insert(reader);
         }
     }
 
@@ -1500,10 +1500,10 @@ mod tests {
         };
         let held = BTreeMap::from([(named, BTreeSet::from([READER]))]);
         // Of what the name named, only one moves.
-        let moves = round(&[named, other], 2, &[&at_name]);
-        assert_eq!(moves.named, BTreeMap::from([(KEY, held.clone())]));
-        assert!(moves.own.is_empty());
-        assert_eq!(moves.instead(&KEY), Some(&held));
+        let one = round(&[named, other], 2, &[&at_name]);
+        assert_eq!(one.named, BTreeMap::from([(KEY, held.clone())]));
+        assert!(one.own.is_empty());
+        assert_eq!(one.instead(&KEY), Some(&held));
         // Nothing that it named moves, or the unit itself is among it.
         for subjects in [&[][..], &[other], &[KEY], &[named, KEY]] {
             let own = round(subjects, 2, &[&at_name]);
