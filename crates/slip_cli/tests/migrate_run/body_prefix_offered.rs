@@ -97,6 +97,16 @@ impl Ran {
         }
     }
 
+    /// What each step after a refused image kept back, and why.
+    fn stays(&self) -> Vec<(&str, &str)> {
+        let search = get_field(report(&self.summary), "judged_control").unwrap();
+        let units = rows(search, "stays").iter().flat_map(|stay| rows(stay, "units"));
+        let mut all: Vec<_> =
+            units.map(|u| (get_str(u, "name").unwrap(), get_str(u, "reason").unwrap())).collect();
+        all.sort_unstable();
+        all
+    }
+
     fn patch(&self) -> String {
         fs::read_to_string(self.root.join("final.patch")).unwrap_or_default()
     }
@@ -426,7 +436,8 @@ int main() {{ return {name}::T().g() + "
 /// (`spec/landed/migrate/WP-897.md` §1). `kw_` is token 12 of `E`, and token 12
 /// of `KEY`, which holds the head, is the left operand of a paste of its own by
 /// chance only. Taken as a landing, the head would have the wrong carrier, and
-/// the gate would refuse the run; so the body is held.
+/// the gate would refuse the image (`gate_files`). It is not written: a reader
+/// refuses the image, and its file stays.
 #[test]
 fn wp897_a_token_of_another_macro_is_no_landing_of_this_head() {
     let body = "  int zz = 0;
@@ -441,7 +452,8 @@ fn wp897_a_token_of_another_macro_is_no_landing_of_this_head() {
     ]);
     for standard in STANDARDS {
         let ran = run("other-macro", &program("KEY()\nKEY()\n", main.clone()), POLICY, standard);
-        held("other-macro", &ran, &["cause use_unrecorded"], &HELD);
+        held("other-macro", &ran, &[], &HELD);
+        assert_eq!(ran.stays(), [("app::Table", "file"), ("app::other()", "file")]);
     }
 }
 
@@ -450,7 +462,7 @@ fn wp897_a_token_of_another_macro_is_no_landing_of_this_head() {
 /// front end does not know is no name, and verify cannot count its expansion.
 /// The same for an empty operand that is not the right one of two: the results
 /// of the expansions end at different operands. Written, each would fail the
-/// gate, and the names of the other files would not be published either.
+/// gate.
 #[test]
 fn wp897_a_head_with_a_copy_that_is_no_landing_stays_refused() {
     let attribute = "  [[vendor::x(KEY(a))]] int y = 0;\n  return n - 1 + y;\n";
@@ -572,12 +584,8 @@ fn unanswered() -> [(&'static str, Files); 3] {
 fn costs_its_file(tag: &str, ran: &Ran) {
     let want = End { stop: "refusal_free", stayers: HELD.to_vec(), plans: 2, judgments: 2 };
     assert_eq!(ran.end(), want, "{tag}");
-    let search = get_field(report(&ran.summary), "judged_control").unwrap();
-    let held = rows(search, "stays").iter().flat_map(|stay| rows(stay, "units"));
-    let held: Vec<_> = held.map(|u| ["name", "reason"].map(|k| get_str(u, k).unwrap())).collect();
-    let mut held = held;
-    held.sort_unstable();
-    assert_eq!(held, [["app::Table", "gate_files"], ["app::other()", "gate_files"]], "{tag}");
+    let stays = [("app::Table", "gate_files"), ("app::other()", "gate_files")];
+    assert_eq!(ran.stays(), stays, "{tag}");
     let patch = ran.patch();
     let files = ["free.h", "free.cpp"].iter().all(|file| patch.contains(file));
     assert!(files && !patch.contains("main.cpp"), "{tag}: {patch}");
