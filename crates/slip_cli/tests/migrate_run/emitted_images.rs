@@ -78,10 +78,24 @@ impl Program<'_> {
         flags: &[&str],
         beside: &[(&str, &str)],
     ) -> Ran {
+        self.run_between(["legacy", "acme"], compiler, standard, mode, flags, beside)
+    }
+
+    /// The same from one root namespace to another.
+    pub fn run_between(
+        &self,
+        [from, to]: [&str; 2],
+        compiler: &Compiler,
+        standard: &str,
+        mode: &str,
+        flags: &[&str],
+        beside: &[(&str, &str)],
+    ) -> Ran {
         let tag = format!("{}{}", self.tag, flags.concat());
         let at = format!("wp713-{tag}-{}-{standard}{mode}", compiler.name);
         let root = test_root(&at);
-        let options: &[&str] = if mode.is_empty() { &[] } else { &[mode] };
+        let options = ["--from", from, "--to", to, mode];
+        let options = &options[..if mode.is_empty() { 4 } else { 5 }];
         let extra = [&[("dep/dep.h", self.dep)], beside].concat();
         let main = format!("#include \"dep/dep.h\"\n{}", self.main);
         let summary = run_configured(&root, "40", &main, "", &extra, options, |db| {

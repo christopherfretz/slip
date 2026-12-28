@@ -3574,6 +3574,8 @@ mod equal_undecided;
 mod kept_callee;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
+#[path = "migrate_run/printed_names_hold.rs"]
+mod printed_names_hold;
 #[path = "migrate_run/refused.rs"]
 mod refused;
 

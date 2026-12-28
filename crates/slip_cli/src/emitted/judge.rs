@@ -82,13 +82,14 @@ pub(crate) enum Answer {
     /// any, moved or not, and `nameless` what it is about besides. `differs`: the
     /// two sides are not the same. Otherwise there was no comparison, as for a
     /// command that does not compile or a symbol without a name, and nothing is
-    /// known.
+    /// known. `texts`: all that the comparison found is a changed text.
     Refused {
         why: String,
         first: Option<String>,
         movers: BTreeSet<Digest>,
         nameless: Nameless,
         differs: bool,
+        texts: bool,
     },
 }
 
@@ -110,9 +111,9 @@ pub(crate) struct Same {
 
 /// The answer that `found` is. `same` names the compiler.
 pub(super) fn settle(found: Comparison, same: Same) -> Answer {
-    let refused = |why, first, movers| {
+    let refused = |why, first, movers, texts| {
         let nameless = Nameless::new();
-        Answer::Refused { why, first, movers, nameless, differs: true }
+        Answer::Refused { why, first, movers, nameless, differs: true, texts }
     };
     match found.verdict {
         Verdict::Equal => Answer::Same(Same {
@@ -127,14 +128,21 @@ pub(super) fn settle(found: Comparison, same: Same) -> Answer {
                 "a string constant changed, \"{before}\" -> \"{after}\", and a changed text is \
                  not accepted yet"
             );
-            refused(why, first, movers)
+            refused(why, first, movers, true)
         }
         Verdict::Differs { first, why, movers } => {
-            refused(format!("the compiler emits something else: {why}"), Some(first), movers)
+            refused(format!("the compiler emits something else: {why}"), Some(first), movers, false)
         }
         Verdict::NoAnswer { first, why, movers, nameless } => {
             let why = format!("{NO_ANSWER}: {why}");
-            Answer::Refused { why, first: Some(first), movers, nameless, differs: false }
+            Answer::Refused {
+                why,
+                first: Some(first),
+                movers,
+                nameless,
+                differs: false,
+                texts: false,
+            }
         }
     }
 }
@@ -144,7 +152,8 @@ const NO_ANSWER: &str = "what the compiler emits cannot be compared";
 
 fn refused(why: impl Into<String>) -> Answer {
     let (movers, nameless) = Default::default();
-    Answer::Refused { why: why.into(), first: None, movers, nameless, differs: false }
+    let why = why.into();
+    Answer::Refused { why, first: None, movers, nameless, differs: false, texts: false }
 }
 
 fn not_compiled(observer: &Observer) -> Answer {
@@ -525,7 +534,8 @@ impl Judge {
                 let own = own.get_mut(&id).expect("it has the pair");
                 (own.equal, own.rule) = (false, None);
                 let (why, first) = (why.to_owned(), Some(symbol));
-                answer(id, Answer::Refused { why, first, movers, nameless, differs: true });
+                let differs = true;
+                answer(id, Answer::Refused { why, first, movers, nameless, differs, texts: false });
             }
             let mut rules: Vec<Rule> = own.values().filter_map(|own| own.rule).collect();
             for (id, guess) in unconfirmed(&own, &seen) {
@@ -533,7 +543,8 @@ impl Judge {
                 let why = format!("{NO_ANSWER}: {}", guess.rule.why());
                 let first = Some(guess.first.to_owned());
                 let (movers, nameless) = (guess.movers, guess.nameless);
-                answer(id, Answer::Refused { why, first, movers, nameless, differs: false });
+                let differs = false;
+                answer(id, Answer::Refused { why, first, movers, nameless, differs, texts: false });
             }
             for rule in rules {
                 *by_order.refused.entry(rule).or_default() += 1;

@@ -169,6 +169,8 @@ struct Doubt {
     held: BTreeSet<Digest>,
     /// How many stays there were for what a difference names.
     narrow: u64,
+    /// How many of them were for what printed arguments name (WP-886).
+    printed: u64,
 }
 
 /// One entity under `--from` in one file.
@@ -286,6 +288,8 @@ pub(super) struct Refusal {
     pub nameless: BTreeSet<String>,
     /// The changed files that its compiler reads and the front end does not.
     pub unlisted: BTreeSet<Vec<u8>>,
+    /// All that the comparison found is a changed text (WP-886).
+    pub texts: bool,
     /// How verify accepts the reader.
     verify: &'static str,
     /// Verify cannot decide the reader, so no option releases it (WP-794).
@@ -569,11 +573,11 @@ impl Second {
         for (observer, answer) in &answers {
             let undecided = said.undecided.contains_key(observer);
             let open = said.undecided.get(observer).and_then(|u| u.open.as_ref());
-            let (why, first, (keys, nameless), differs) = match (answer, open) {
-                (Answer::Refused { why, first, movers, nameless, differs }, _) => {
-                    (why, first, (movers, nameless), *differs)
+            let (why, first, (keys, nameless), differs, texts) = match (answer, open) {
+                (Answer::Refused { why, first, movers, nameless, differs, texts }, _) => {
+                    (why, first, (movers, nameless), *differs, *texts)
                 }
-                (_, Some(why)) => (why, &None, (&none.0, &none.1), false),
+                (_, Some(why)) => (why, &None, (&none.0, &none.1), false, false),
                 _ => continue,
             };
             if self.released.contains(observer) && !undecided {
@@ -593,7 +597,7 @@ impl Second {
             let (why, first) = (why.clone(), first.clone());
             let open = undecided && !differs && movers.is_empty();
             let refusal =
-                Refusal { why, first, movers, nameless, unlisted, verify, undecided, open };
+                Refusal { why, first, movers, nameless, unlisted, texts, verify, undecided, open };
             doubt(&mut images.doubts, *observer, &refusal);
             verdict.unaccepted.insert(*observer);
             // Verify's list has it already where verify does not accept it.
@@ -754,6 +758,14 @@ impl Images {
         }
     }
 
+    /// Notes that the last stay for `reader` was for what its printed arguments
+    /// name.
+    pub fn printed(&mut self, reader: Digest) {
+        if let Some(doubt) = self.doubts.get_mut(&reader) {
+            doubt.printed += 1;
+        }
+    }
+
     /// The readers that were refused in the image the run ends with, or for
     /// which something stays, in the order of their main files. `published`:
     /// the run publishes that image. A run that ends without one ends with the
@@ -821,6 +833,7 @@ impl Images {
                 ("named_movers", json_u64(named as u64)),
                 ("held_movers", json_u64(held as u64)),
                 ("narrow_steps", json_u64(doubt.narrow)),
+                ("printed_steps", json_u64(doubt.printed)),
                 ("now", Value::Str(now.into())),
                 ("release", option.clone().map_or(Value::Null, Value::Str)),
             ]));
@@ -1104,7 +1117,14 @@ pub(super) mod tests {
             "no compiler" => Answer::NotCompiled { compiler: "/no/c++".into() },
             why => {
                 let (movers, nameless) = Default::default();
-                Answer::Refused { why: why.into(), first: None, movers, nameless, differs: true }
+                Answer::Refused {
+                    why: why.into(),
+                    first: None,
+                    movers,
+                    nameless,
+                    differs: true,
+                    texts: false,
+                }
             }
         }
     }
@@ -1125,6 +1145,7 @@ pub(super) mod tests {
             movers: movers.into_iter().collect(),
             nameless: Nameless::new(),
             differs: false,
+            texts: false,
         }
     }
 

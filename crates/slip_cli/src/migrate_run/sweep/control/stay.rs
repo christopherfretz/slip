@@ -5,7 +5,7 @@
 use super::holds::{Place, RowId, StayHold};
 use super::{
     BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, Reason, RecheckFailure,
-    Result, Trace, Value, compare, json_obj, json_u64, protocol,
+    Result, Rung, Site, Trace, Value, compare, json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
@@ -30,6 +30,10 @@ pub(in super::super) struct Narrow {
     steps: u32,
     /// The symbols that the reader was refused for at these steps.
     symbols: BTreeSet<String>,
+    /// WP-886: what stayed because printed arguments name it, and at how many
+    /// steps. They are not among `steps`.
+    printed: BTreeSet<Digest>,
+    printed_steps: u32,
     /// From here on whole files stay for the reader.
     over: bool,
 }
@@ -51,6 +55,19 @@ impl Narrow {
         self.steps += 1;
         self.symbols.extend(refusal.nameless.iter().cloned());
         true
+    }
+
+    /// WP-886: whether `names`, the [`Projection::printed_names`] of a reader
+    /// that is refused for a changed text, stay, and nothing else yet. If all of
+    /// them stayed for it before, then they did not cure it.
+    fn prints(&mut self, names: &BTreeSet<Digest>) -> bool {
+        let new = !names.is_subset(&self.printed);
+        let takes = new && self.printed_steps < Self::MOST && !self.over;
+        if takes {
+            self.printed_steps += 1;
+            self.printed.extend(names);
+        }
+        takes
     }
 }
 
@@ -130,6 +147,7 @@ impl Projection {
         }
         let mut answered: BTreeSet<_> = files.iter().map(|file| file.reader).collect();
         let mut doubts: Vec<(Digest, bool, BTreeSet<Digest>)> = Vec::new();
+        let mut printed = Vec::new();
         if units.is_empty() {
             units.clone_from(&m.units);
             answered =
@@ -137,6 +155,16 @@ impl Projection {
             // A difference in what is emitted names units too. A stay for
             // them, and the reader is compared again.
             for (&reader, refusal) in &m.verdict.emitted {
+                if refusal.texts {
+                    let names = self.printed_names(reader, refusal, movers, basis.tracks);
+                    if self.trace.unconfirmed.entry(reader).or_default().prints(&names) {
+                        units.extend(names.iter().map(|&unit| (unit, "printed_name")));
+                        answered.insert(reader);
+                        printed.push(reader);
+                        doubts.push((reader, true, names));
+                        continue;
+                    }
+                }
                 if self.trace.unconfirmed.entry(reader).or_default().takes(refusal) {
                     units.extend(refusal.movers.iter().map(|&unit| (unit, "emitted")));
                     answered.insert(reader);
@@ -260,6 +288,9 @@ impl Projection {
         for (reader, named, units) in doubts {
             driver.images.hold(reader, named, units);
         }
+        for reader in printed {
+            driver.images.printed(reader);
+        }
         units.extend(reached.into_keys().map(|key| (key, reach::REASON)));
         let round = m.verdict.verify_round;
         let why = m.unpublished(rejected, basis.tracks, self);
@@ -285,6 +316,32 @@ impl Projection {
         self.trace.run.push(hold.rows(m.row_ids(rejected, &answered)), basis.tracks)?;
         self.pin_related(&units, round);
         Ok(Some(round))
+    }
+
+    /// WP-886: the movers that the printed arguments in the files of `reader`
+    /// name, of those arguments that the judged image writes. Which places are
+    /// such arguments the front end says, and what they name the planner. The
+    /// ladders are those of the judged image once its frame is restored.
+    fn printed_names(
+        &self,
+        reader: Digest,
+        refusal: &Refusal,
+        movers: &BTreeSet<Digest>,
+        tracks: &[UnitTrack],
+    ) -> BTreeSet<Digest> {
+        let track = tracks.iter().find(|track| track.observer == reader);
+        let read = |path: &Vec<u8>| {
+            track.is_some_and(|track| track.inputs.contains(path))
+                || refusal.unlisted.contains(path)
+        };
+        let places = self.stringized.iter().filter(|at| match at {
+            Site::Range(range) => read(&range.path),
+            Site::Insert(_) => false,
+        });
+        let ladders = places.filter_map(|at| self.ladders.sites.get(at));
+        let written = ladders.filter(|ladder| ladder.chosen() != &Rung::Base);
+        let names = written.flat_map(|ladder| ladder.subjects.intersection(movers));
+        names.filter(|key| !self.pins.contains(key)).copied().collect()
     }
 
     /// What the image that a search ended on says of the holds before it. An image
