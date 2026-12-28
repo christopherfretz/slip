@@ -216,6 +216,216 @@
       "pool_used_bytes": 10774966272,
       "coordinator_peak_bytes": 2352451584,
       "cumulative_gcc_S_calls": 374
+    },
+    {
+      "judgment": 7,
+      "map": 4,
+      "verify": 9223372036854775814,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 42,
+      "not_parsed": 53,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 58,
+      "groups": {
+        "diagnostic": 53,
+        "finding": 5
+      },
+      "issues": {
+        "spelling": 10
+      },
+      "negative_shards_without_ladder_refutation": 37,
+      "counters": {
+        "verify.relaxed.sets_only": 5608,
+        "verify.relaxed.gained": 5521,
+        "verify.relaxed.lost": 88,
+        "verify.relaxed.refused.no_unit": 7,
+        "verify.relaxed.refused.digest": 0,
+        "verify.relaxed.refused.keep": 0,
+        "verify.relaxed.refused.site": 0,
+        "verify.relaxed.assertion_pairs": 71,
+        "digest.relax.sites.stmt_not_admitted": 0
+      },
+      "wall_interval_s": 297.49,
+      "pool_used_bytes": 10812469248,
+      "coordinator_peak_bytes": 2398793728,
+      "cumulative_gcc_S_calls": 407
+    },
+    {
+      "judgment": 8,
+      "map": 4,
+      "verify": 9223372036854775815,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 79,
+      "not_parsed": 4,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 9,
+      "groups": {
+        "diagnostic": 4,
+        "finding": 5
+      },
+      "issues": {
+        "spelling": 10
+      },
+      "negative_shards_without_ladder_refutation": 74,
+      "counters": {
+        "verify.relaxed.sets_only": 7221,
+        "verify.relaxed.gained": 7104,
+        "verify.relaxed.lost": 118,
+        "verify.relaxed.refused.no_unit": 7,
+        "verify.relaxed.refused.digest": 0,
+        "verify.relaxed.refused.keep": 0,
+        "verify.relaxed.refused.site": 0,
+        "verify.relaxed.assertion_pairs": 105,
+        "digest.relax.sites.stmt_not_admitted": 0
+      },
+      "wall_interval_s": 173.99,
+      "pool_used_bytes": 11214356480,
+      "coordinator_peak_bytes": 2745454592,
+      "cumulative_gcc_S_calls": 429
+    },
+    {
+      "judgment": 9,
+      "map": 5,
+      "verify": 9223372036854775816,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 31,
+      "not_parsed": 64,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 66,
+      "groups": {
+        "diagnostic": 64,
+        "finding": 2
+      },
+      "issues": {
+        "spelling": 3
+      },
+      "negative_shards_without_ladder_refutation": 29,
+      "counters": {
+        "verify.relaxed.sets_only": 4221,
+        "verify.relaxed.gained": 4156,
+        "verify.relaxed.lost": 66,
+        "verify.relaxed.refused.no_unit": 2,
+        "verify.relaxed.refused.digest": 0,
+        "verify.relaxed.refused.keep": 0,
+        "verify.relaxed.refused.site": 0,
+        "verify.relaxed.assertion_pairs": 55,
+        "digest.relax.sites.stmt_not_admitted": 0
+      },
+      "wall_interval_s": 259.45,
+      "pool_used_bytes": 11242340352,
+      "coordinator_peak_bytes": 2788630528,
+      "cumulative_gcc_S_calls": 429
+    },
+    {
+      "judgment": 10,
+      "map": 5,
+      "verify": 9223372036854775817,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 40,
+      "not_parsed": 43,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 45,
+      "groups": {
+        "diagnostic": 43,
+        "finding": 2
+      },
+      "issues": {
+        "spelling": 3
+      },
+      "negative_shards_without_ladder_refutation": 38,
+      "counters": {
+        "verify.relaxed.sets_only": 5271,
+        "verify.relaxed.gained": 5196,
+        "verify.relaxed.lost": 76,
+        "verify.relaxed.refused.no_unit": 2,
+        "verify.relaxed.refused.digest": 0,
+        "verify.relaxed.refused.keep": 0,
+        "verify.relaxed.refused.site": 0,
+        "verify.relaxed.assertion_pairs": 69,
+        "digest.relax.sites.stmt_not_admitted": 0
+      },
+      "wall_interval_s": 108.68,
+      "pool_used_bytes": 11364827136,
+      "coordinator_peak_bytes": 2853134336,
+      "cumulative_gcc_S_calls": 429
+    },
+    {
+      "judgment": 11,
+      "map": 6,
+      "verify": 9223372036854775818,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 31,
+      "not_parsed": 64,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 66,
+      "groups": {
+        "diagnostic": 64,
+        "finding": 2
+      },
+      "issues": {
+        "spelling": 3
+      },
+      "negative_shards_without_ladder_refutation": 29,
+      "counters": {
+        "verify.relaxed.sets_only": 4221,
+        "verify.relaxed.gained": 4156,
+        "verify.relaxed.lost": 66,
+        "verify.relaxed.refused.no_unit": 2,
+        "verify.relaxed.refused.digest": 0,
+        "verify.relaxed.refused.keep": 0,
+        "verify.relaxed.refused.site": 0,
+        "verify.relaxed.assertion_pairs": 55,
+        "digest.relax.sites.stmt_not_admitted": 0
+      },
+      "wall_interval_s": 258.44,
+      "pool_used_bytes": 11459973120,
+      "coordinator_peak_bytes": 2888904704,
+      "cumulative_gcc_S_calls": 429
+    },
+    {
+      "judgment": 12,
+      "map": 6,
+      "verify": 9223372036854775819,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 40,
+      "not_parsed": 43,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 45,
+      "groups": {
+        "diagnostic": 43,
+        "finding": 2
+      },
+      "issues": {
+        "spelling": 3
+      },
+      "negative_shards_without_ladder_refutation": 38,
+      "counters": {
+        "verify.relaxed.sets_only": 5271,
+        "verify.relaxed.gained": 5196,
+        "verify.relaxed.lost": 76,
+        "verify.relaxed.refused.no_unit": 2,
+        "verify.relaxed.refused.digest": 0,
+        "verify.relaxed.refused.keep": 0,
+        "verify.relaxed.refused.site": 0,
+        "verify.relaxed.assertion_pairs": 69,
+        "digest.relax.sites.stmt_not_admitted": 0
+      },
+      "wall_interval_s": 106.61,
+      "pool_used_bytes": 11660320768,
+      "coordinator_peak_bytes": 3000647680,
+      "cumulative_gcc_S_calls": 429
     }
   ]
 }
