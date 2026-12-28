@@ -103,6 +103,9 @@ pub(crate) struct Same {
     pub entities: u64,
     /// Entities that hold a name that moved.
     pub moved: u64,
+    /// How many of the files that the image changes its compile read there
+    /// ([`read_of_image`]).
+    pub image_files: u64,
     pub library: Option<PathBuf>,
     /// The names of types that the program can read, before and now.
     pub type_names: BTreeSet<(String, String)>,
@@ -650,6 +653,7 @@ impl Judge {
             in_vain,
         };
         let same = Same {
+            image_files: read_of_image(&after, image),
             compiler: compiler.program.display().to_string(),
             version: compiler.version.clone(),
             instead: match self.compilers.get(&named(observer)) {
@@ -695,6 +699,15 @@ impl Judge {
         });
         Err(format!("the compile of the image did not read {}{why}", file.display()))
     }
+}
+
+/// How many files that the image changes its compile read as they are in the
+/// image, by the compiler's own list and the digests noted with it. So it says
+/// that the image was compiled, also where nothing that the compile emits does
+/// (`spec/landed/migrate/WP-907.md` §2). A kept side has the list of its compile.
+fn read_of_image(after: &Side, image: &OfImage<'_>) -> u64 {
+    let read = |(file, digest): &(&PathBuf, &Digest)| after.read.get(*file) == Some(*digest);
+    image.changed.iter().filter(read).count() as u64
 }
 
 /// How many compiles run, held to the memory they may use.

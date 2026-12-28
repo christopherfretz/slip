@@ -41,6 +41,22 @@ pub(super) fn held(rows: &Undecided, hold: bool) -> Option<String> {
     ))
 }
 
+/// Why the rows of a reader bar its acceptance if the compiler emits nothing for
+/// it that is written with a moved name; `None`: they do not (WP-907). A
+/// decided row of an instantiation, such as another function that a constant
+/// expression calls, says that something selected another entity, and nothing
+/// that is emitted shows which.
+pub(super) fn held_without_a_name(rows: &Undecided) -> Option<String> {
+    let mut found = rows.differing.iter().filter(|row| row.kind == FindingKind::DerivedChanged);
+    let row = found.next()?;
+    Some(format!(
+        "the compiler emits nothing that is written with a moved name, and {} decided row(s) of an instantiation differ: `{}` at {}",
+        found.count() + 1,
+        row.name,
+        place(row)
+    ))
+}
+
 fn place(row: &JudgedRow) -> String {
     format!("{}:{}", String::from_utf8_lossy(&row.file), row.line)
 }

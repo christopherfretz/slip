@@ -2309,7 +2309,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let by_another = published.map_or_else(Vec::new, |image| images.compiled_by_another(image));
     let exceptions = [&*not_confirmed, &*not_compiled, &*by_another].concat();
     let not_selected = outside::not_selected(&plan, &selected, &left_out);
-    let (emitted_readers, compared) = images.readers(judged, a.records_only);
+    let (emitted_readers, compared) = images.readers(judged, a.records_only, &selected);
+    let unnamed = judged.map_or_else(Vec::new, |id| images.no_moved_name_lines(id, &selected));
     let proposed = images.proposed_line(judged);
     let (unconfirmed, doubts) = images.unconfirmed(judged, final_edit_set.is_some(), &selected);
     let (released_rows, released) =
@@ -2612,7 +2613,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let asked = judge_driver.images.outside.output();
     let not_compared = judge_driver.images.not_compared(judged);
     let lines = compared.iter().chain(&proposed).chain(&not_compared).chain(&left_out);
-    let lines = lines.chain(&asked).chain(&released).chain(&doubts);
+    let lines = lines.chain(&asked).chain(&unnamed).chain(&released).chain(&doubts);
     for line in lines.chain(&exceptions) {
         let _ = writeln!(out, "{line}");
     }
