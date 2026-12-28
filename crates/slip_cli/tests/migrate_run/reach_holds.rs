@@ -125,6 +125,22 @@ pub(super) const JUDGED: [&str; 3] = ["--judged-control", "--judge-rounds", "40"
 
 /// A run with the variable at `switch`, with the options `mode`.
 pub(super) fn run_with(
+    names: [&str; 2],
+    tag: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    switch: Option<&str>,
+    mode: &[&str],
+    standard: &str,
+) -> Ran {
+    let compiler = oracle::oracle().as_command_word();
+    run_as(compiler, names, tag, files, policy, switch, mode, standard)
+}
+
+/// The same with `compiler` as the first word of each command.
+#[allow(clippy::too_many_arguments, reason = "the inputs of `run_with` and the compiler")]
+pub(super) fn run_as(
+    compiler: &Path,
     [from, to]: [&str; 2],
     tag: &str,
     files: &[(&str, &str)],
@@ -141,7 +157,7 @@ pub(super) fn run_with(
         fs::write(src.join(path), text).unwrap();
     }
     let units = units(files);
-    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
+    let cdb = write_cdb_standard(&src, compiler, &units, standard);
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
     command.args(["migrate", "run", "--from", from, "--to", to, "-j", "1"]);

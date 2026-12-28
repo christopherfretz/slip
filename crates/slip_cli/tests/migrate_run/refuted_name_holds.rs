@@ -11,7 +11,8 @@
 //! Each program returns 0 from the sources and from the published image, with
 //! Clang 19, GCC 14, and GCC 13 where it is installed. All go from `app` to
 //! `lib`, which a read-only header has already.
-use super::reach_holds::{End, JUDGED, Ran, run_between, run_with};
+use super::emitted_images::{clang, gccs};
+use super::reach_holds::{End, JUDGED, Ran, run_as, run_between, run_with};
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::control;
 use super::*;
@@ -704,6 +705,161 @@ fn wp885_only_the_judged_engine_offers_the_path_of_an_argument() {
                 assert!(patch.contains(path), "{mode:?}: {patch}");
             }
             assert!(patch.contains("+namespace lib { inline int other()"), "{mode:?}: {patch}");
+        }
+    }
+}
+
+/// A class with a virtual function that moves, and the class of a policy that names
+/// it where the path is offered: as the qualifier of a dependent name, and in the
+/// argument of a macro. Each with its value, the class that stays and the place as it
+/// is written in the image.
+const POLYMORPHIC: [[&str; 5]; 2] = [
+    [
+        "qualifier",
+        "namespace app { namespace targets {
+template <class T> struct Base { static int c() { return 4; } virtual int v() const { return 1; } };
+template <class T> struct Darwin : Base<T> {
+  int f() const { return Base<T>::c(); }
+};
+} }
+",
+        F_IS_4,
+        "app::targets::Darwin",
+        "return lib::targets::Base<T>::c();",
+    ],
+    [
+        "argument",
+        "namespace app { namespace targets { struct Poly { virtual int v() const { return 4; } }; } }
+namespace app { struct Table { int size() const { return SIZE_OF(targets::Poly) == sizeof(void*) ? 4 : 1; } }; }
+",
+        "app::Table().size() + app::targets::Poly().v() - 8 + app::other()",
+        "app::Table",
+        "SIZE_OF(::lib::targets::Poly)",
+    ],
+];
+
+/// The run of a program as in [`POLYMORPHIC`] whose command names `compiler`.
+fn run_by([tag, text, value, stays, _]: [&str; 5], compiler: &Path, standard: &str) -> Ran {
+    let files = program("", true, &format!("{text}{OTHER}"), value);
+    let files: Vec<_> = files.iter().map(|(path, text)| (*path, text.as_str())).collect();
+    let policy = format!("stay {stays}\n{UNSPLIT_STAYS}");
+    let word = compiler.file_name().unwrap().to_str().unwrap();
+    let tag = format!("wp885-by-{tag}-{word}");
+    run_as(compiler, ["app", "lib"], &tag, &files, &policy, None, &JUDGED, standard)
+}
+
+/// The comparison of the compiled programs has to name the type descriptor of a class
+/// with a virtual function. It does for each g++ and for a clang that its word gives
+/// the version of, so the class moves and only the class of the policy stays.
+#[test]
+fn wp885_a_class_with_a_virtual_function_moves() {
+    let mut compilers = gccs("a class with a virtual function that moves");
+    compilers.push(clang());
+    for form in POLYMORPHIC {
+        for compiler in &compilers {
+            for standard in STANDARDS {
+                let ran = run_by(form, &compiler.path, standard);
+                let tag = format!("{} {} {standard}", form[0], compiler.name);
+                moves(&ran, &tag, &with_unsplit(&[form[3]]), 2);
+                assert!(ran.patch().contains(form[4]), "{tag}: {}", ran.patch());
+                assert!(rows(&ran.summary, "unconfirmed").is_empty(), "{tag}: {}", ran.out);
+            }
+        }
+    }
+}
+
+/// A link to the suite's clang under another word, and the directory that has it.
+fn linked(word: &str) -> (case_scratch::Scratch, PathBuf) {
+    let root = test_root(&format!("wp885-link-{word}"));
+    let link = root.join(word);
+    std::os::unix::fs::symlink(oracle::oracle().as_command_word(), &link).unwrap();
+    (root, link)
+}
+
+/// Not cured. The word `clang++` has no version, so the front end parses at its default
+/// level, 22, and the clang that runs is 19. For a clang of another version than the
+/// level the comparison has no name of any symbol, so it refuses the type descriptor of
+/// the class that moves. The whole file stays then. Before WP-885 the plan held the class
+/// alone, and the rest was published here. Under the word `clang++-19` the same program
+/// has the names, and the class moves.
+#[test]
+fn wp885_known_limit_a_compiler_that_is_not_the_one_its_word_says_holds_the_file() {
+    let (_versioned, versioned) = linked("clang++-19");
+    let (_plain, plain) = linked("clang++");
+    for form in POLYMORPHIC {
+        for standard in STANDARDS {
+            let tag = format!("{} {standard}", form[0]);
+            let ran = run_by(form, &versioned, standard);
+            moves(&ran, &tag, &with_unsplit(&[form[3]]), 2);
+
+            let ran = run_by(form, &plain, standard);
+            held_for_a_descriptor(&ran, &tag, "3app7targets");
+        }
+    }
+}
+
+/// Nothing is published: the comparison has no name for the type descriptor of a type
+/// that has `of` in its name, and what moves in the one file stays, two entities.
+fn held_for_a_descriptor(ran: &Ran, tag: &str, of: &str) {
+    let end = ran.end();
+    assert_eq!((end.stop, end.movers), ("base_verified", 0), "{tag}: {}", ran.out);
+    assert_eq!(ran.patch(), "", "{tag}");
+    let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{tag}: {}", ran.out) };
+    let reason = get_str(reader, "reason").unwrap();
+    let unnamed = "the front end has no name for the symbol, and a type descriptor shows \
+                   nothing but its own name";
+    assert!(reason.ends_with(unnamed), "{tag}: {reason}");
+    let first = get_str(reader, "first").unwrap();
+    assert!(first.starts_with("_ZT") && first.contains(of), "{tag}: {first}");
+    let [stay] = rows(control(&ran.summary), "stays") else { panic!("{tag}: {}", ran.out) };
+    let why: Vec<_> = rows(stay, "units").iter().map(|unit| get_str(unit, "reason")).collect();
+    assert_eq!(why, [Some("file"); 2], "{tag}: {stay:?}");
+}
+
+/// Not cured, and with each compiler. The front end's list has rows for the type
+/// descriptor of an enumeration, of a pointer and of each other type that is no class, and
+/// no name in them (`not_computed`); for a class alone Slip proposes one. So a program
+/// that throws such a type, or asks for its `typeid`, stays as a whole when the type
+/// moves, where the plan before WP-885 held the type alone and published the rest. The
+/// same program that throws the class moves it.
+#[test]
+fn wp885_known_loss_the_descriptor_of_a_type_that_is_no_class_holds_the_file() {
+    let class = "struct Kind { int a = 0; };";
+    let enumeration = "enum Kind { a, b };";
+    let caught = "return 0; } return 1; }";
+    let of_enum = "try { throw app::tok::a; } catch (app::tok::Kind) {";
+    let of_pointer = "static app::tok::Kind k; try { throw &k; } catch (app::tok::Kind *) {";
+    let of_class = "try { throw app::tok::Kind(); } catch (const app::tok::Kind &) {";
+    let typeid = "return typeid(app::tok::Kind) == typeid(int); }";
+    let mut compilers = gccs("the type descriptor of a type that is no class");
+    compilers.push(clang());
+    for (tag, kind, body, moved) in [
+        ("enumeration", enumeration, format!("{of_enum} {caught}"), false),
+        ("pointer", class, format!("{of_pointer} {caught}"), false),
+        ("typeid", enumeration, typeid.into(), false),
+        ("class", class, format!("{of_class} {caught}"), true),
+    ] {
+        let text = format!(
+            "#include <typeinfo>
+namespace app {{ namespace tok {{ {kind} }} }}
+namespace app {{ struct Table {{
+  int size() const {{ return SIZE_OF(tok::Kind) == sizeof(tok::Kind) ? 0 : 1; }}
+}}; }}
+inline int described() {{ {body}
+"
+        );
+        let value = "app::Table().size() + described() + app::other()";
+        let form = [tag, &text, value, "app::Table", ""];
+        for compiler in &compilers {
+            for standard in STANDARDS {
+                let ran = run_by(form, &compiler.path, standard);
+                let tag = format!("{tag} {} {standard}", compiler.name);
+                if moved {
+                    moves(&ran, &tag, &with_unsplit(&["app::Table"]), 2);
+                } else {
+                    held_for_a_descriptor(&ran, &tag, "3app3tok4Kind");
+                }
+            }
         }
     }
 }
