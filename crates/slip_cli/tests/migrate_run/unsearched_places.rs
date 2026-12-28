@@ -114,6 +114,24 @@ namespace legacy {{ struct X {{}}; inline int touch(X, int (*f)(int)) {{ return 
     }
 }
 
+/// The lookup of `begin` for a range that is not written as a call. A friend declaration
+/// names a function of `o`.
+#[test]
+fn a_range_for_with_a_friend_of_a_library_moves() {
+    let dep = "#pragma once
+namespace o { struct A {}; inline int *begin(A &, long); }
+";
+    let main = "#include \"dep/lib.h\"
+namespace legacy {
+struct R { int a[1] = {7}; friend int *o::begin(o::A &, long); };
+inline int *begin(R &r) { return r.a; }
+inline int *end(R &r) { return r.a + 1; }
+}
+int main() { legacy::R r; for (int i : r) return i; return 0; }
+";
+    published("unsearched-range-for", &[("dep/lib.h", dep), ("m.cpp", main)], &[]);
+}
+
 /// `P << man`, where `man` is a template on `B` of a namespace that the move touches.
 #[test]
 fn a_place_under_either_root_stops_the_run() {
