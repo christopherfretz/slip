@@ -1833,7 +1833,7 @@ fn wp896_the_search_goes_back_to_the_control_before_a_choice() {
         BTreeMap::from([
             (digest(0), reader(bits & 1 != 0, 0, 1)),
             (digest(1), reader(bits & 2 != 0, 0, 2)),
-            (digest(2), reader(bits & 0b111100 == 0b111100, 0, 100 + (bits >> 2))),
+            (digest(2), reader(bits & 0b11_1100 == 0b11_1100, 0, 100 + (bits >> 2))),
         ])
     };
     let run = |back_after| {
