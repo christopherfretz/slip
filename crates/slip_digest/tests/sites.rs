@@ -478,6 +478,26 @@ template struct P<S>;";
     assert_eq!(of("template int f(S, int); int g() { return f(S()); }"), [Compiled, NotRecorded]);
 }
 
+/// A lambda in a specialization, and a member of a class in it, are functions of
+/// their own. That the one around them is compiled does not say that they are.
+#[test]
+fn a_lookup_in_a_lambda_is_not_in_the_function_around_it() {
+    use HolderKind::{Compiled, NotRecorded};
+    let name = "template <class> int f(type-parameter-0-0)";
+    for (body, kinds) in [
+        ("auto l = [t] { return put(t, 1); }; return 3;", &[NotRecorded][..]),
+        // The call of it is in `f`.
+        ("return [t] { return put(t, 1); }();", &[Compiled, NotRecorded]),
+        ("struct L { int m() { return put(T(), 1); } }; return 3;", &[NotRecorded]),
+        ("auto l = [t] { return put(t, 1); }; return put(t, 2);", &[Compiled, NotRecorded]),
+        ("return put(t, 1);", &[Compiled]),
+    ] {
+        let text = format!("{PUT}template <class T> int f(T t) {{ {body} }}\ntemplate int f(S);");
+        let found = lookups(&text, name);
+        assert_eq!(found.iter().map(|h| h.0).collect::<Vec<_>>(), kinds, "{body}: {found:?}");
+    }
+}
+
 /// The first declaration for which `is` holds.
 #[track_caller]
 fn declared(ast: &Ast, is: impl Fn(DeclId) -> bool) -> DeclId {

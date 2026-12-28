@@ -583,8 +583,8 @@ int take(A<OS>);\nchar take(...);",
 ];
 
 /// More places of the same selection, for the wrong programs only: a name, the
-/// header and `main`, at C++17, and the counter that says why verify refuses. A
-/// generic lambda has no relaxed unit. Each program returns 1.
+/// header and `main`, at C++17, and the counter that says why verify refuses. The
+/// set in a generic lambda is no site, so no unit is relaxed. Each program returns 1.
 const OTHER_PARTS: [(&str, &str, &str, (&str, u64)); 10] = [
     (
         "body",
@@ -596,7 +596,7 @@ const OTHER_PARTS: [(&str, &str, &str, (&str, u64)); 10] = [
         "generic-lambda",
         "inline int f() { return [](auto t) { return sizeof(emit(t, 0)); }(OS()); }",
         with_emit!("int main() { return acme::f(); }"),
-        ("refused.no_unit", 2),
+        ("digest.relax.sites.not_admitted", 1),
     ),
     (
         "enumerator",
@@ -1105,12 +1105,13 @@ const UNSEEN_LOOKUPS: [(&str, &str, &str, i32, &str); 7] = [
         4,
         "compiled_by_no_reader",
     ),
+    // The lambda is a function of its own, and nothing says whether it is compiled.
     (
         "lambda",
         "template <class T> int f(T t) { auto l = [t] { return emit(t, 0); }; return helper(t); }",
         with_unseen!("template int acme::f<int>(int);\nint main() { return acme::f(3); }"),
         4,
-        "compiled_by_no_reader",
+        "not_known_compiled",
     ),
     // Two sets differ, and the one in the body is compiled.
     (
@@ -1180,7 +1181,11 @@ fn a_lookup_that_another_reader_compiles_has_its_class() {
     ];
     let compiler = clang();
     for (tag, t, main, b, [in_b, in_m]) in programs {
-        let b = format!("#include \"own.h\"\n#include \"dep/t.h\"\n{b}\n");
+        // A reader is compared only if its code has a name that moves.
+        let b = format!(
+            "#include \"own.h\"\n#include \"dep/t.h\"\n{b}
+int moves(acme::OS o) {{ return legacy::emit(o, 0); }}\n"
+        );
         let case = Text { t, main, ..UNSEEN }.case(&format!("unseen-{tag}"), &[("b.cpp", &b)]);
         let ran = case.run(&compiler, "c++17", &[ENGINE, CLOSED]);
         moved(&ran, &compiler, "c++17", [4, 4]);

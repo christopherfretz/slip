@@ -1883,7 +1883,7 @@ RowHolder    := kind: HolderKind         compiled = 0 | not_compiled = 1 | class
 
 - **Kinds.** `compiled`: the body of a function that this observer's command emits
   whether or not something uses it. `not_compiled`: a function whose code it does
-  not emit. `class`: a class, outside of its functions. `not_recorded`: a function
+  not emit, or a lookup in no such code (below). `class`: a class, outside of its functions. `not_recorded`: a function
   that is emitted only where it is used, and that something names; no record says
   whether the command emits it. Also a part of a function outside of its body,
   such as a default argument.

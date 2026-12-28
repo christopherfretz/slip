@@ -251,7 +251,10 @@ impl Reader<'_, '_> {
         // With the lookups at which each selects. The first place of equal ones stays.
         let mut holders: BTreeMap<(HolderKind, Vec<Digest>), Holder> = BTreeMap::new();
         for &(spec, entry) in &found.places {
-            let holder = self.holder(spec, refs.get(entry).range.lo)?;
+            let mut holder = self.holder(spec, refs.get(entry).range.lo)?;
+            if holder.kind == HolderKind::Compiled && self.in_a_nested_function(spec, entry) {
+                holder.kind = HolderKind::NotRecorded;
+            }
             let place = (holder.file, holder.line);
             let same = holders
                 .entry((holder.kind, holder.units))
@@ -284,6 +287,19 @@ impl Reader<'_, '_> {
         }
         out.sort_unstable();
         Ok(out)
+    }
+
+    /// Whether `entry` is written in a function inside of the one that `spec` is or
+    /// lies in, such as a lambda's: the front end gives the selections in it to the
+    /// specialization around it. That one can be compiled without it.
+    fn in_a_nested_function(&self, spec: DeclId, entry: WrittenRefId) -> bool {
+        let ast = self.w.ast;
+        let depth = |d: DeclId| {
+            let around = std::iter::successors(Some(d), |&d| enclosing_function(ast, d));
+            around.filter(|&d| ast.decls.get(d).kind().is_function()).count()
+        };
+        let written = ast.written_refs.holders(entry).iter().map(|&d| depth(d)).max();
+        written.unwrap_or(0) > depth(spec)
     }
 
     /// The entries at which the front end keeps an unresolved lookup with the set
