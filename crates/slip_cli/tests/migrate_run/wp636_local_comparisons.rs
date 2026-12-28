@@ -167,7 +167,7 @@ fn wp636_a_defaulted_equality_stays_with_its_operator() {
     let equal = EQUAL.replace("return a.v == b.v;", "return SIZE() > 0 && a.v == b.v;");
     let f = function(LOCAL, "L{{1}} == L{{2}} ? 40 : 0").replace("SIZE()", "4");
     let stays = "finding: legacy::operator==(const ext::G &, const ext::G &)";
-    not_parted("operator", &[&*equal, &f, CALL].concat(), &[], &[stays, F], 4);
+    not_parted("operator", &[&*equal, &f, CALL].concat(), &[], &[stays, "emitted: legacy::f()"], 4);
 }
 
 /// What ordinary code has instead of the template of the tests above: a
@@ -297,7 +297,7 @@ fn wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison() {
                 }
                 if (name, mode) == ("operator", "engine") {
                     let operator = "finding: legacy::operator==(const ext::G &, const ext::G &)";
-                    let stays = [operator, "finding: legacy::N"];
+                    let stays = [operator, "emitted: legacy::N"];
                     assert_eq!(causes(&run.root, &run.summary), stays, "{tag}");
                     assert!(run.patch.contains("+using M = ::legacy::N<ext::G>;"), "{tag}");
                 }

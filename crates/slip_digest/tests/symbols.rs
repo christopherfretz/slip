@@ -396,10 +396,14 @@ int use(int n) {
                 names.iter().filter(|(r, _)| *r == R::Declaration).map(|(_, n)| &**n).collect();
             let mut want =
                 vec!["_Z3usei", "_ZN6legacy1WIiE5countE", "_ZN6legacy7patternIiEE", "elsewhere"];
-            if compiler == LISTED {
-                // The body of `twice`, a function, which clang numbers.
-                want.insert(3, "_ZZ3useiENK3$_0clIiEEDaT_");
-            }
+            // The body of `twice`, a function. Clang numbers the closure, and
+            // g++ 13 and 14 write the other name.
+            let body = if compiler == LISTED {
+                "_ZZ3useiENK3$_0clIiEEDaT_"
+            } else {
+                "_ZZ3useiENKUlT_E_clIiEEDaS_"
+            };
+            want.insert(3, body);
             assert_eq!(names, want, "{compiler} {standard}");
         }
     }
@@ -840,12 +844,12 @@ int use() { return g(legacy::E{}); }
             assert_eq!(counts, [unlisted, 0]);
         }
     }
-    // `plain` has the name of the list. That of `g` holds a condition: the list
-    // knows that g++ 13 writes none, and does not know the form of g++ 14.
+    // `plain` has the name of the list. So has `g` for g++ 13, which writes no
+    // condition into it. For g++ 14, which does, the name is a proposal.
     let plain = ["_Z5plainRKN6legacy1EE", "_ZTIN6legacy1EE", "_ZTSN6legacy1EE"].map(str::to_owned);
-    let g = "_Z1gIN6legacy1EEQgtstT_Li1EEiRKS2_".to_owned();
-    let of_13 = (BTreeSet::from(plain.clone()), [0, 1]);
-    let of_14 = (plain.into_iter().chain([g]).collect(), [1, 0]);
+    let with = |g: &str| plain.iter().cloned().chain([g.to_owned()]).collect::<BTreeSet<_>>();
+    let of_13 = (with("_Z1gIN6legacy1EEEiRKT_"), [0, 0]);
+    let of_14 = (with("_Z1gIN6legacy1EEQgtstT_Li1EEiRKS2_"), [1, 0]);
     let want = [of_13.clone(), of_13, of_14.clone(), of_14];
     assert_eq!(of(constrained, &["c++20", "c++23"]), want);
 }

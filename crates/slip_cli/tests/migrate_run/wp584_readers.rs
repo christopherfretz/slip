@@ -295,7 +295,14 @@ int main() { return c(legacy::A{1}); }
             &main,
             &[],
             policy,
-            ("base_verified", &["finding: DerivedChanged: all of m.cpp: legacy::A; legacy::h"]),
+            (
+                "base_verified",
+                &[
+                    // The compiled code names `h` (WP-863), and `A` alone does not build.
+                    "emitted: legacy::h",
+                    "diagnostic: use of undeclared identifier 'h': all of m.cpp: legacy::A",
+                ],
+            ),
         );
         let row = ("finding", "DerivedChanged");
         assert_eq!(

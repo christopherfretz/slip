@@ -8,6 +8,7 @@
 //! Each program returns 0 from the sources and from the published image, with
 //! Clang 19, GCC 14, and GCC 13 where it is installed.
 use super::reach_holds::{End, Ran, run};
+use super::refused::{TEXTS, refused_for};
 use super::wp463_ladders::rows;
 use super::wp571_split::{Run, migrate_limited};
 use super::wp584_operators::write_image;
@@ -553,7 +554,8 @@ fn prints(run: &Run, flags: &[&str]) -> [Vec<String>; 2] {
 
 /// A macro that makes a string of its argument. The call is respelled through
 /// the argument, and the string changes with it, as for each name in such an
-/// argument.
+/// argument. The comparison refuses the changed string (WP-713 §4), and
+/// `--publish-unconfirmed` shows the image that verify accepts.
 #[test]
 fn wp858_a_call_in_a_stringized_argument_is_written_with_its_string() {
     let show = "#include <cstdio>\n#define SHOW(x) ((x) && puts(#x) >= 0)\n";
@@ -561,6 +563,7 @@ fn wp858_a_call_in_a_stringized_argument_is_written_with_its_string() {
         ("assert", "#include <cassert>\n", "assert(", "; return true;", ["", ""]),
         ("show", show, "return SHOW(", ";", ["in_mask(3, core)\n", "::acme::in_mask(3, core)\n"]),
     ];
+    let refused = refused_for(TEXTS);
     for (tag, head, open, rest, [before, after]) in programs {
         for standard in STANDARDS {
             let flags = [&*format!("-std={standard}")];
@@ -573,6 +576,7 @@ fn wp858_a_call_in_a_stringized_argument_is_written_with_its_string() {
             }
         }
     }
+    refused.runs(6);
 }
 
 /// With `NDEBUG` the preprocessor drops the argument, and no reader parses the

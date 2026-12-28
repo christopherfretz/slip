@@ -1231,9 +1231,9 @@ int main() {{ return old() + mv(); }}
 }
 
 /// WP-713: a class stays, and the enumeration that an attribute of its member
-/// names moves. The front end keeps no record of that name, so the image has
-/// the old spelling, and verify has no row for it. GCC 13 and 14 ignore the
-/// attribute.
+/// names moves. The front end respells the name in the attribute. Clang takes it
+/// so. GCC 13 and 14 ignore the attribute as the source has it, and reject the
+/// new spelling (`wp860_known_limit_*` in `preferred_type.rs`).
 fn preferred(tag: &str, other: &str, files: &[(&'static str, &str)]) -> Case {
     let main = format!(
         "{other}namespace legacy {{
@@ -1252,9 +1252,9 @@ int main() {{ legacy::holder h{{}}; h.bits = unsigned(legacy::kind::b); return h
 
 const ALL_STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const NO_COMPILE: &str = "does not compile";
-const UNKNOWN: &str = "unknown type name 'kind'";
+const REJECTS: &str = "expected primary-expression";
 
-/// The image that Clang refuses is not published. The other mover is in the
+/// The image that GCC refuses is not published. The other mover is in the
 /// same file and does not move either.
 #[test]
 fn wp794_a_name_in_a_preferred_type_attribute_holds_back_its_file() {
@@ -1265,13 +1265,13 @@ fn wp794_a_name_in_a_preferred_type_attribute_holds_back_its_file() {
             for mode in [ENGINE, LADDERS] {
                 let ran = case.run(&compiler, standard, &[mode]);
                 if compiler.name == "clang" {
-                    left_out(&ran, NO_COMPILE);
-                    left_out(&ran, UNKNOWN);
-                    let source = ran.root.join("src");
-                    assert_eq!(value(&compiler, standard, &source, "-O0"), 1, "{}", ran.at);
-                } else {
                     moved(&ran, &compiler, standard, [1, 1]);
                     assert_eq!(movers(&ran.summary), Some(2), "{}", ran.at);
+                } else {
+                    left_out(&ran, NO_COMPILE);
+                    left_out(&ran, REJECTS);
+                    let source = ran.root.join("src");
+                    assert_eq!(value(&compiler, standard, &source, "-O0"), 1, "{}", ran.at);
                 }
             }
         }
@@ -1289,21 +1289,21 @@ fn wp794_a_name_in_a_preferred_type_attribute_leaves_the_other_file_free() {
             for mode in [ENGINE, LADDERS] {
                 let ran = case.run(&compiler, standard, &[mode]);
                 let clang = compiler.name == "clang";
-                if clang && mode == LADDERS {
+                if !clang && mode == LADDERS {
                     left_out(&ran, NO_COMPILE);
-                    left_out(&ran, UNKNOWN);
+                    left_out(&ran, REJECTS);
                     continue;
                 }
                 moved(&ran, &compiler, standard, [1, 1]);
-                let both = if clang { 1 } else { 2 };
+                let both = if clang { 2 } else { 1 };
                 assert_eq!(movers(&ran.summary), Some(both), "{}", ran.at);
-                assert_eq!(ran.patch.contains("acme::kind::b"), !clang, "{}", ran.patch);
-                if clang {
+                assert_eq!(ran.patch.contains("acme::kind::b"), clang, "{}", ran.patch);
+                if !clang {
                     let [reader] = rows(&ran.summary, "unconfirmed") else {
                         panic!("{}", ran.said)
                     };
                     let why = get_str(reader, "reason").unwrap();
-                    assert!(why.contains(NO_COMPILE) && why.contains(UNKNOWN), "{}: {why}", ran.at);
+                    assert!(why.contains(NO_COMPILE) && why.contains(REJECTS), "{}: {why}", ran.at);
                 }
             }
         }
