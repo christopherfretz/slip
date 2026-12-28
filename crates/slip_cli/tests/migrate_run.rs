@@ -3819,6 +3819,8 @@ mod wp827_friend_lines;
 
 #[path = "migrate_run/front_end_fix_6863.rs"]
 mod front_end_fix_6863;
+#[path = "migrate_run/name_gaps.rs"]
+mod name_gaps;
 #[path = "migrate_run/static_init_5584.rs"]
 mod static_init_5584;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]

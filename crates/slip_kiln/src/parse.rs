@@ -587,6 +587,34 @@ impl<'r> Unit<'r> {
         self.oven
     }
 
+    /// Kiln's `qualified_name_gaps` for this unit: what the text of a written
+    /// qualified name holds between its components, beside the `::`.
+    /// `extent` is the name's byte range in `file`, `components` has the byte
+    /// range of each component in source order, and `leading_colons` says
+    /// that the name starts with `::`.
+    ///
+    /// # Errors
+    ///
+    /// Kiln's; `NoRecord` also for a unit without a preprocessing record.
+    pub fn name_gaps(
+        &self,
+        file: FileId,
+        extent: (u32, u32),
+        components: &[(u32, u32)],
+        leading_colons: bool,
+    ) -> Result<Vec<kiln_driver::NameGapInfo>, kiln_driver::NameGapError> {
+        let pp = self.pp_record.ok_or(kiln_driver::NameGapError::NoRecord)?;
+        kiln_driver::qualified_name_gaps(
+            self.ast,
+            self.sm,
+            pp,
+            file,
+            extent,
+            components,
+            leading_colons,
+        )
+    }
+
     /// The preprocessing record (each macro definition, each expansion
     /// with its arguments), when [`ParseOptions::pp_record`] asked for it;
     /// `None` otherwise.

@@ -1,0 +1,167 @@
+//! WP-904 (`docs/wp/WP-904.md`, `spec/landed/migrate/WP-904.md`): a qualified name with
+//! white space between its components is respelled and keeps the white space, so every token
+//! from its last name on stands on the line where it stood. The first program is reduced from
+//! real code.
+use super::emitted_images::{Compiler, clang, compiled_by, gccs};
+use super::wp438_judge::run_switched;
+use super::wp584_compilers::{code_at, published};
+use super::*;
+
+const ENGINE: &[&str] = &["--closed-world", "--judged-control"];
+/// Read-only. It keeps the old namespace alive.
+const LIB: &str = "#pragma once\nnamespace legacy { namespace vend { struct Key { int k; }; } }\n";
+
+/// A program, what the image has in place of its name, and the value of both.
+struct Case {
+    name: &'static str,
+    source: String,
+    site: [&'static str; 2],
+    value: i32,
+}
+
+/// `Rec`, a use of it with `NAME` in place of its name, and the line of a later token as a
+/// part of the value: `b[1]` is 1 where the line is the one of the source.
+fn case(name: &'static str, body: &str, site: [&'static str; 2]) -> Case {
+    let source = format!(
+        "#include \"dep/lib.h\"\n\
+         namespace legacy {{ namespace proj {{\nstruct Rec {{ int v; }};\n}} }}\n{}\n",
+        body.replace("NAME", site[0])
+    );
+    let line = 1 + source[..source.find("__LINE__").unwrap()].matches('\n').count();
+    Case { name, source, site, value: 7 + i32::try_from(line).unwrap() }
+}
+
+/// Runs the engine with each compiler in the database and checks that the whole move is
+/// published, that the image differs from the source at the name as stated, that no line
+/// break is lost or added, and that all compilers give the value for source and image.
+fn moves(case: &Case, options: &[&str]) {
+    let Case { name, source, site: [before, after], value } = case;
+    let compilers: Vec<_> = gccs("a name over a line break").into_iter().chain([clang()]).collect();
+    for standard in ["c++17", "c++23"] {
+        for database in &compilers {
+            let at = format!("name-gaps-{name}-{}-{standard}", database.name);
+            let root = test_root(&at);
+            let (code, said, summary) = run(&root, source, options, standard, database);
+            assert_eq!(code, 0, "{at}: {said}");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}: {said}");
+            let file = published(&root);
+            let image = fs::read_to_string(&file).unwrap();
+            assert!(source.contains(before), "{at}");
+            assert!(image.contains(after), "{at}: `{after}`:\n{image}");
+            // The text behind the name, and the line where it stands.
+            let last = |text: &str, name: &str| {
+                let end = text.find(name).unwrap() + name.len();
+                text[..end].matches('\n').count()
+            };
+            assert_eq!(last(&image, after), last(source, before), "{at}:\n{image}");
+            assert_eq!(image.lines().count(), source.lines().count(), "{at}:\n{image}");
+            for compiler in &compilers {
+                for text in [&root.join("src/m.cpp"), &file] {
+                    let code = code_at(standard, &root, (compiler.build)(), text);
+                    let by = &compiler.name;
+                    assert_eq!(code, Some(*value), "{at}: {} by {by}:\n{image}", text.display());
+                }
+            }
+        }
+    }
+}
+
+fn run(
+    root: &Path,
+    source: &str,
+    options: &[&str],
+    standard: &str,
+    database: &Compiler,
+) -> (i32, String, Value) {
+    let files = [("dep/lib.h", LIB)];
+    let configure = |db: &Path| compiled_by(db, database.path.to_str().unwrap());
+    run_switched(root, "40", source, "", &files, (options, standard), configure, None)
+}
+
+/// The cast of the real code. The line of the last token of the initializer is in the value.
+const CAST: &str = "namespace legacy { namespace proj {\n\
+    struct It { explicit It(char* p) : q(reinterpret_cast<NAME*>(p)), n(__LINE__) {} Rec* q; int n; };\n\
+    int use(char* p) { It i(p); return i.q->v + i.n; }\n} }\n\
+    int main() { alignas(4) char b[4] = {}; reinterpret_cast<int&>(b) = 7; return legacy::proj::use(b); }";
+
+#[test]
+fn wp904_a_name_over_a_line_break_is_respelled_and_keeps_its_line() {
+    let site = ["legacy::proj::\n                 Rec", "acme::proj::\n                 Rec"];
+    moves(&case("cast", CAST, site), ENGINE);
+}
+
+/// White space on each side of each `::`. All of it stands before the last name in the
+/// image, in its order.
+#[test]
+fn wp904_white_space_at_each_place_of_a_name_goes_before_its_last_component() {
+    for (name, site) in [
+        ("blank-before", ["legacy ::proj::Rec", "acme::proj:: Rec"]),
+        ("blank-after", ["legacy:: proj::Rec", "acme::proj:: Rec"]),
+        ("break-before", ["legacy::proj\n  ::Rec", "acme::proj::\n  Rec"]),
+        ("two-breaks", ["legacy::\n proj\n  ::\n\tRec", "acme::proj::\n \n  \n\tRec"]),
+        ("leading", ["::\n legacy::proj::Rec", "::acme::proj::\n Rec"]),
+        ("crlf", ["legacy::proj::\r\n Rec", "acme::proj::\r\n Rec"]),
+    ] {
+        moves(&case(name, CAST, site), ENGINE);
+    }
+}
+
+/// The same at a using-declaration, an alias, a base specifier, a macro argument, a class
+/// head and a declarator.
+#[test]
+fn wp904_each_kind_of_name_keeps_its_line() {
+    let site = ["legacy::proj::\n  Rec", "acme::proj::\n  Rec"];
+    let ends = "int main() { Rec r{7}; return r.v + __LINE__; }";
+    let base =
+        "struct D : NAME { int n = __LINE__; };\nint main() { D d; d.v = 7; return d.v + d.n; }";
+    let argument =
+        "#define ID(...) __VA_ARGS__\nint main() { ID(NAME) r{7}; return r.v + __LINE__; }";
+    for (name, body) in [
+        ("using", format!("using NAME;\n{ends}")),
+        ("alias", format!("using Rec = NAME; {ends}")),
+        ("base", base.to_owned()),
+        ("argument", argument.to_owned()),
+    ] {
+        moves(&case(name, &body, site), ENGINE);
+    }
+    let body = "namespace legacy { namespace proj { struct In; int f(int); } }\n\
+                struct NAME { int v = 7; }; int main() { legacy::proj::In i; return i.v + __LINE__; }";
+    let site = ["legacy::proj::\n  In", "acme::proj::\n  In"];
+    moves(&case("class-head", body, site), ENGINE);
+    let body = body.replace("struct NAME { int v = 7; };", "int NAME(int n) { return n; }");
+    let body = body.replace("legacy::proj::In i; return i.v", "return legacy::proj::f(7)");
+    let site = ["legacy::proj::\n  f", "acme::proj::\n  f"];
+    moves(&case("declarator", &body, site), ENGINE);
+}
+
+/// A `--from` of two components renames the second. A spelling with fewer qualifiers than
+/// the name is in `slip_refactor`'s `wp904_every_rung_keeps_the_white_space`.
+#[test]
+fn wp904_a_root_of_two_components_keeps_the_line() {
+    let options = [ENGINE, &["--from", "legacy::proj", "--to", "legacy::acme"]].concat();
+    let site = ["legacy::\n proj::\n  Rec", "legacy::acme::\n \n  Rec"];
+    moves(&case("inner-root", CAST, site), &options);
+}
+
+/// Anything else between two components is still refused, and nothing is published. The
+/// refusal is asserted in `slip_refactor`'s `rq_comment_in_name_refuses`; the same program
+/// with a line break alone is published above.
+#[test]
+fn wp904_a_comment_or_a_line_splice_in_a_name_is_still_not_respelled() {
+    let compiler = clang();
+    for (name, written) in [
+        ("comment", "legacy::proj::/*c*/\n Rec"),
+        ("line-comment", "legacy::proj:: // c\n Rec"),
+        ("splice", "legacy::proj::\\\n Rec"),
+        ("break-and-comment", "legacy::\n proj::/*c*/Rec"),
+    ] {
+        let case = case(name, CAST, [written, ""]);
+        let at = format!("name-gaps-{name}");
+        let root = test_root(&at);
+        let (code, said, summary) = run(&root, &case.source, ENGINE, "c++17", &compiler);
+        assert_eq!(code, 0, "{at}: {said}");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{at}: {said}");
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        assert_eq!(patch, "", "{at}: {said}");
+    }
+}
