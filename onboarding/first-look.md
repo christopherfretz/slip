@@ -1,12 +1,12 @@
 # First look: does Slip read this code base?
 
-Slip is a C++ refactoring tool. Its first large transformation moves the declarations of one root namespace
-into another across a whole code base and proves that every name still resolves to the same thing. This
-procedure runs Slip on one component of a C++ code base **without changing any source file** and produces a
-short report: whether Slip's front end reads the code, which kinds of refusals it meets, and what stops a
-first migration run. It is a first look, not the migration.
+Slip moves declarations from one C++ root namespace to another. This procedure
+checks whether Slip reads one component, what prevents a move and when the
+build compiler confirms equal code. It **does not change any source file**.
+Parts A and B give a first reading. Part C lets the search continue to its
+budget on a fresh run.
 
-Status: v0.5. Rehearsed on Debian 13 with GCC 13 at `-std=gnu++17` on a small project and on LLVM; not yet on
+Status: v0.6. Rehearsed on Debian 13 with GCC 13 at `-std=gnu++17` on an open-source C++ project. Untested on
 other distributions. If a command here is refused as written, that is a result: report the first error line
 and stop that part.
 
@@ -20,9 +20,9 @@ and stop that part.
    standard; error texts **with every identifier, path, namespace, macro and string of the code base
    replaced** (`A`, `B`, `ns1`, `file1.h`). No file names, no namespaces, no type or function names, no source
    lines, no directory layout.
-3. **A problem is reported, not worked around.** Do not patch Slip, its front end (`kiln/`, a submodule) or
+3. **Report problems as observed.** Do not patch Slip, its front end (`kiln/`, a submodule) or
    the code base to get further, except where a step says so.
-4. If a step runs longer than three times what "Time and memory" below gives for its number of units and CPUs,
+4. If a step runs longer than three times its estimate scaled for the number of units and CPUs,
    or a worker process passes about 2 GB, stop it with SIGTERM (never SIGKILL the top `slip` process: its
    workers must end with it) and report how far it got.
 
@@ -68,9 +68,9 @@ S=$PWD/target/release/slip
 K=$PWD/onboarding
 ```
 
-Run steps 2 and 3 and Part A in the folder that holds the component's `compile_commands.json` (its build
-folder), or in an empty folder with the full path of that file in the commands: `db.json`, `parse.out` and the
-other files are written where you stand.
+Run the remaining steps in a fresh scratch folder outside the source
+checkout. Use the full path to the original `compile_commands.json` in
+both `mkdb.py` commands. The generated database and logs stay in scratch.
 
 Report: did it build; the `--version` line; the commit; if it did not build, the first error.
 
@@ -80,10 +80,10 @@ On a machine with more than one GCC the front end may otherwise read another lib
 does.
 
 ```
-python3 $K/mkdb.py compile_commands.json db.json /path/to/the/g++
+python3 "$K/mkdb.py" /path/to/compile_commands.json db.json /path/to/the/g++
 ```
 
-with the `g++` that the commands use. It keeps the C++ entries and prints counts.
+Use the original build database and the `g++` that the commands use. It keeps the C++ entries and prints counts.
 
 Two options are for later, when a step asks for them; repeat them each time you make a copy:
 `--drop=-fsome-option` leaves a compiler option out of every command, and `--std=gnu++17` changes the
@@ -163,66 +163,154 @@ One unit that the census refuses stops the whole run of Part B (`stop_reason` `f
 So Part B gets a database without the files named in `parse.err`:
 
 ```
-python3 $K/mkdb.py compile_commands.json db-b.json /path/to/the/g++ parse.err
+python3 "$K/mkdb.py" /path/to/compile_commands.json db-b.json /path/to/the/g++ parse.err
 ```
 
 Check that the "named in the error file" count it prints equals the number of refused units of Part A. If it
 is lower, the paths did not match: report that and remove the entries by hand.
 
-## Part B: the first judgment
+## Part B: two judgments
 
+Use Bash 4 or later for the commands below. Run them in the folder that
+holds `db-b.json`. Slip now runs the build's compiler to compare emitted
+code for the original and proposed source. Use a trusted database and
+compiler. The scratch filesystem must permit execution.
+
+### Match the compiler spellings
+
+List the compiler words **locally**. The left side of each mapping must
+match the database exactly, including a version suffix or relative path.
+
+```bash
+python3 -c 'import json; print("\n".join(sorted({e["arguments"][0] for e in json.load(open("db-b.json"))})))'
 ```
-export SLIP_HARNESS=1
-ROOT=/path/to/the/checkout
-OUT=/scratch/slip-b            # new and empty
-mkdir -p $OUT
-$S migrate run --db db-b.json --from OLD --to NEW \
+
+`mkdb.py` adds `--gcc-install-dir=...` for Slip's front end. GCC itself
+rejects that option. The wrapper removes just that argument when Slip
+invokes GCC, including during the comparison. It reads the real compiler
+path from a sibling file because the comparison clears the caller's
+environment. Keep the wrapper, that file and the compiler fixed for the run.
+
+Set these values for your build. Use absolute paths for `ROOT`, `OUT` and
+the real compiler. Choose a new `OUT` outside the checkout.
+
+```bash
+ROOT=/path/to/checkout
+OUT=/scratch/slip-b
+OLD=old_namespace
+NEW=new_namespace
+JOBS=4
+mkdir "$OUT"
+cp "$K/gxx-wrapper.sh" "$OUT/gxx-1"
+chmod +x "$OUT/gxx-1"
+printf '%s\n' /absolute/path/to/g++-13 > "$OUT/gxx-1.compiler"
+"$OUT/gxx-1" --version
+compilers=(--compiler "g++-13=$OUT/gxx-1")
+```
+
+Replace `g++-13` to the left of `=` with the word printed above. For
+each additional spelling append a pair, for example
+`compilers+=(--compiler "/another/spelling/g++-13=$OUT/gxx-1")`.
+Only reuse a wrapper for spellings of the same compiler. For another
+executable make a second copy and sibling file with a new number.
+If the commands use different GCC installations, first make separate
+database copies for each installation with the matching `mkdb.py`
+argument and combine their JSON arrays. Check each wrapper's version
+against the compiler that built the component.
+
+### Select the owned files and run
+
+Give the component's sources, tests and generated files. For each
+directory include the matching `--unobserved` option. For an exact list
+of individual files use one `--owned` per file and omit `--unobserved`
+for those files. Replace the example array with your own.
+
+```bash
+ownership=(--owned "$ROOT/component" --unobserved "$ROOT/component")
+ownership+=(--owned "$ROOT/tests" --unobserved "$ROOT/tests")
+```
+
+* Set `SLIP_HARNESS=1` to enable the migration command.
+* Set `SLIP_TRIAL_REACH_HOLDS=1` to propose keeping free functions with declarations that still need them for lookup.
+* Leave `SLIP_REQUAL_CENSUS` unset. Setting it to `1` records extra spelling-refusal statistics without changing decisions.
+* Leave `SLIP_MUT_ADL` unset. This revision does not read the old `none` setting for argument-dependent lookup.
+
+```bash
+export SLIP_HARNESS=1 SLIP_TRIAL_REACH_HOLDS=1
+unset SLIP_REQUAL_CENSUS SLIP_MUT_ADL
+"$S" migrate run --db db-b.json --from "$OLD" --to "$NEW" \
   --closed-world --placement-assumptions --judged-control --judge-rounds 2 --max-rounds 12 \
-  --relative-to $ROOT \
-  --owned $ROOT/path/of/the/component  --unobserved $ROOT/path/of/the/component \
-  [--owned <another owned path> --unobserved <the same path> ...] \
-  --unlisted-readonly \
-  --store $OUT/store --patch $OUT/final.patch --vfs $OUT/vfs.json --declared $OUT/declared \
-  --rounds-dir $OUT/rounds --summary $OUT/summary.json -j 8 > $OUT/migrate.log 2>&1
+  "${compilers[@]}" --relative-to "$ROOT" "${ownership[@]}" --unlisted-readonly \
+  --store "$OUT/store" --patch "$OUT/final.patch" --vfs "$OUT/vfs.json" --declared "$OUT/declared" \
+  --rounds-dir "$OUT/rounds" --summary "$OUT/summary.json" -j "$JOBS" --memory 9G > "$OUT/migrate.log" 2>&1
 echo "exit $?"
 ```
 
-`--closed-world` declares that the database holds every build of this code. The run proposes to move
-everything under `OLD`, re-reads the edited image and judges it; with two judgments it will very likely
-publish nothing. That is expected and is not a failure of this step. Three things about ownership decide
-whether the step says anything:
+`--closed-world` assumes the database covers every build in scope.
+Run this procedure only if that is appropriate. A database reduced
+after Part A covers only the retained commands. A two-judgment run can
+end with exit status 0, `budget_exhausted` and an empty patch. This tells
+you the search used both judgments. It gives no final migration count.
 
-- **Own the code that USES `OLD`, not only the code that declares it.** An entity stays where it is when a
-  file that names it is read-only (`S1:dependency` in the summary). Every directory of the component, tests
-  and generated sources included, is an `--owned`; with `--unlisted-readonly` every other file is read-only.
-- **Give `--unobserved` with the same path as each `--owned`.** Without it, a source file under an owned
-  directory that no command of the database compiles (the entries left out above are such files) stops the
-  run with status 2 and the word `closure_gap`.
-- `$OUT/final.patch` holds source text of the code base. It stays on the machine. With `--patch` the run
-  writes what it would change into that file and changes no source file.
+- Own the code that uses `OLD`, including tests. A read-only user can keep a declaration in place (`S1:dependency`).
+- `--unobserved` allows files under the named directory that no retained command reads. Without it they can stop the run with `closure_gap`. It does not prove anything about those files.
+- `--unlisted-readonly` keeps other paths read-only. If a directory within an owned tree must stay read-only, list the narrower owned paths instead.
+- Keep `final.patch` local. The command writes proposed edits to that file and leaves the checkout untouched.
 
-`--readonly <path>` names a directory or a file that Slip must not edit. With `--unlisted-readonly` every
-file under no `--owned` path is read-only already, so this procedure needs no `--readonly`. If a directory
-INSIDE an owned one must not be edited (a copy of a third-party library, for example), say so in the report
-instead of trying options: the procedure was not rehearsed with that.
+### Read the result
 
-Report for Part B:
-- the exit status;
-- the output of the counting script:
+`summary.json` reports the judged image. If no image was published,
+`emitted_readers` can still describe the last comparison. Read the
+following evidence separately.
 
-  ```
-  python3 $K/counts.py --summary $OUT/summary.json --rounds-dir $OUT/rounds --store $OUT/store --slip $S
-  ```
+| Question | What to look for locally |
+|---|---|
+| How many readers needed equal compiled code to pass? | `accepted by the compiled comparison` in the log or `emitted_readers.decided_by_compiler`. A reader can also have equal code when records already suffice. |
+| What did the compiler comparison say? | In `emitted`, `result` is `equal` or `refused` for a comparison. A refusal includes a private `reason`, such as `the compiler emits something else` or `a string constant changed`. The log's `not confirmed` lines can refer to earlier images. The overall `refused` count includes other reasons too. |
+| What did it skip? | `compared what is emitted` splits out readers with no changed input, ones verify did not accept and ones `not compiled`. The last group is also reported by `NOT COMPILED` and `emitted_readers.not_compiled`. |
 
-  If the run stopped before its first judgment, leave out the last three options;
-- the size of `$OUT/final.patch` in lines (not its content). An empty file with exit status 0 is the normal end
-  of a run that used up its two judgments;
-- the last five lines of `migrate.log` with identifiers and paths replaced;
-- `git status --short` of the checkout: unchanged.
+The log groups readers that the records accept despite an undecided row
+with the other readers accepted by records. In the summary that group
+is `accepted_undecided` minus `decided_by_compiler`. If `emitted` is
+null, check `unconfirmed[].now`. A value of `refused` means a compiler
+refusal in the last judged image. An `undecided` row still lacks enough
+evidence. Do not infer compiler refusals from the total refusals.
 
-**Keep `OUT` and the stores** until the report is answered.
+If the build's compiler is unavailable, first find the matching executable
+and supply its mapping. Only give `--allow-not-compiled=<exact spelling>`
+if you explicitly accept a result without that compiler's check. It can
+also permit a substitute compiler, reported as `COMPILED BY ANOTHER`.
+Do not use it for this rehearsal or to hide an invalid flag. Equal code
+covers only what the selected commands actually compile.
 
-To stop a run, send SIGTERM to the `slip` process that you started (`kill <its number>`), never SIGKILL.
+Report the exit status, whether the checkout stayed unchanged and the
+following counts. Keep all files local. If no judgment finished, omit
+the last three options. If there is no summary, report the stop and
+the number of complete `site-ladders-*.json` files under `$OUT/rounds`.
+
+```bash
+python3 "$K/counts.py" --summary "$OUT/summary.json" --rounds-dir "$OUT/rounds" --store "$OUT/store" --slip "$S"
+if test -f "$OUT/final.patch"; then wc -l < "$OUT/final.patch"; fi
+```
+
+## Part C: run to the end
+
+If Part B worked, repeat its setup with a **new** `OUT`, including the
+wrapper files and mappings. Repeat the same migration command with
+`--judge-rounds 40` in place of `--judge-rounds 2`. This gives the
+controller time to try more plans. It can still exhaust the budget.
+A full run of this unlanded, partly unreviewed proof tool on an
+open-source C++ project with 104 commands took 5,090 seconds wall time
+with four workers. That run used project-specific settings. Use its
+time only as a sizing example.
+
+To stop either run, send SIGTERM to the top-level Slip process from
+another shell (`kill -TERM PID`). Let it and its workers exit. Leave
+the store, log and completed judgment files in place. A stopped run
+can lack a summary or patch. Do not treat partial files as a published
+change. Use a fresh output directory for a later run. Report **counts
+only**, using the Part B counting command when the files exist.
+Keep the output local until the report is answered.
 
 ## The counts
 
@@ -245,19 +333,32 @@ checks this. Read the output before you send it all the same, and send no other 
 | `by_rule -:abandoned` | what the run left where it is because its judgments were used up. With `--judge-rounds 2` this is normally every entity, with `movers 0` and `run_stop budget_exhausted`: no refusal, and nothing about how much can move |
 | `judged_control` | why the judge stopped, its judgments, and what it kept back, by reason |
 | `phase` | time and memory of each part of the run |
-| `judgment_1`, `judgment_2` | units that the first two judgments accepted, and what they did not accept, by rule, cause and kind |
+| `judgment_1`, `judgment_2` | verification outcomes before compiler comparison, by rule, cause and kind |
+| `emitted_readers` | `accepted` is `decided_by_records` plus `accepted_undecided`. The latter includes `decided_by_compiler`. Add `refused` to `accepted` for the total. The comparison coverage counts, including `not_compiled`, overlap the decision counts. |
+| `emitted_result` | compiler answers when per-reader results exist. `equal` counts equal outputs, `refused` counts compiler refusals. The summary may have only the aggregate counts. |
+| `unconfirmed_now` | current answers for readers with a refusal or a hold in the summary's `unconfirmed` list. This subset can include earlier problems that cleared. Do not add it to the totals. |
+| `released_rows` | differing rows accepted through code comparison, grouped by the evidence of where they are compiled. A `compiled_here` row has evidence in this reader. Other readers may compile it too. |
 
 ## Time and memory
 
-Measured on 104 units of LLVM's Clang libraries and their tests, g++ 13 at `-std=gnu++17`, x86_64, 8 CPUs that
-other work shared, as figures for 100 units:
+For an open-source C++ project with 104 commands at `-std=gnu++17` using
+g++ 13, the earlier parse census took 2.3 minutes with eight shared
+x86_64 workers, about 15 CPU minutes, a 400 MB peak worker and a 13 MB
+store per 100 commands.
 
-| | CPU time | Wall time, 8 workers | Largest worker | Store |
-|---|---|---|---|---|
-| the census | 15 min | 2.3 min | 400 MB | 13 MB |
-| the run of Part B, two judgments | 170 to 185 min | 31 to 34 min | 550 MB, and 970 MB for `slip` itself | 800 MB, and 50 MB for `summary.json` |
+Part B on the 104 commands took 493 seconds with four workers on
+aarch64. The compiler comparison accounted for 21.7 seconds of that
+time and 80.6 CPU seconds in the compilers. Sampling once a second
+showed up to 376 MiB for one compiler process and 1.31 GiB of combined
+compiler RSS. The largest Slip worker reached 834 MiB and the main
+process 1.32 GiB. The store reached at least 3.3 GiB during the run
+and occupied 1.3 GiB at the end. Allow extra disk space for scratch
+files, assembly and logs.
 
-All processes of the run together took up to 3.4 GB. Units that include more take more of everything.
+`emitted_time.seconds` and `emitted_time.compiler_cpu_seconds` in the
+summary measure the comparison within the run. Allow headroom for
+the coordinator, concurrent compilers and filesystem cache in addition
+to the worker budget. Larger include trees can raise all of these costs.
 
 - Without `-j` Slip takes one worker for each CPU.
 - `--memory <size>`, such as `--memory 24G`, is what all workers together may use. Without it Slip takes the
@@ -265,7 +366,7 @@ All processes of the run together took up to 3.4 GB. Units that include more tak
   the memory is short, so on a shared machine give this number.
 - `--observer-timeout <seconds>` ends a unit that takes longer. The default is one hour.
 
-All three work for both commands.
+These options apply to both `parse` and `migrate run`.
 
 ## If something fails
 
@@ -293,4 +394,5 @@ All three work for both commands.
 2. Steps 1 to 3: results as asked above.
 3. Part A.
 4. Part B.
-5. Every place where this procedure was wrong or unclear, with the form that worked.
+5. Part C counts, if attempted.
+6. Every place where this procedure was wrong or unclear, with the form that worked.

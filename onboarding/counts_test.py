@@ -50,6 +50,21 @@ slip: failed: secret/b.cpp: killed: exceeded the observer timeout of 3s
 
 SUMMARY = {
     "stop_reason": "verify_rejected",
+    "emitted_readers": {
+        "readers": 8, "compared": 4, "no_changed_file": 2,
+        "not_accepted_by_verify": 1, "not_compiled": 1, "undecided": 2,
+        "decided_by_records": 3, "accepted_undecided": 3,
+        "decided_by_compiler": 2, "refused": 2,
+    },
+    "emitted": [{"result": "equal", "main": "secret"}] * 3 + [
+        {"result": "refused", "reason": "secret", "first": "secret"},
+        {"result": "not compiled", "compiler": "secret"}],
+    "unconfirmed": [{"now": "refused", "main": "secret", "reason": "secret"},
+                    {"now": "unchanged", "first": "secret"}],
+    "released_by_code_comparison": {
+        "rows": {"compiled_here": 4, "not_known_compiled": 2},
+        "further_places_may_exist": ["secret"],
+    },
     "from": "secret", "changed_files": ["secret/a.h"],
     "rounds": [
         {
@@ -85,7 +100,7 @@ SUMMARY = {
     "stayer_census": {
         "movers": 8, "stayers": 6, "followers": 0, "unexplained": 0,
         "by_rule": {"hold:tie:friend_first": 2, "-:unexplained": 1},
-        "pinned_by_class": {"judge": 2, "hold:inputs": 84, "hold:tie:fold": 3,
+        "pinned_by_class": {"judge": 2, "hold:inputs": 84, "hold:tie:fold": 3, "hold:emitted": 1,
                             "spell_rejected:destructor_conflict": 1,
                             "spell_rejected:requal_no_evidence,anchor_unnamed": 2,
                             "spell_rejected:unnoted": 4},
@@ -300,6 +315,7 @@ class Values(Case):
                 "plan_1 attempted by_class diagnostic+macro_body": "1",
                 "plan_1 stay_seeds_by_rule S6": "3", "plan_1 sites_by_reason macro_body": "7",
                 "census by_rule hold:tie:friend_first": "2",
+                "census by_class hold:emitted": "1",
                 "census by_class hold:inputs": "84", "census by_class hold:tie:fold": "3",
                 "census by_class spell_rejected:destructor_conflict": "1",
                 "census by_class spell_rejected:anchor_unnamed+requal_no_evidence": "2",
@@ -313,6 +329,47 @@ class Values(Case):
                 "phase plan wall_ms": "5", "phase plan peak_rss_mib": "1"}
         self.assertEqual({k: got.get(k) for k in want}, want)
         self.assertFalse([k for k in got if "other" in k.split()], got)
+
+    def test_comparison(self):
+        got = self.lines(self.RUN)
+        for field, value in SUMMARY["emitted_readers"].items():
+            self.assertEqual(got["emitted_readers " + field], str(value))
+        self.assertEqual(got["emitted_readers accepted"], "6")
+        self.assertEqual(got["emitted_result equal"], "3")
+        self.assertEqual(got["emitted_result refused"], "1")
+        self.assertEqual(got["emitted_result not_compiled"], "1")
+        self.assertEqual(got["unconfirmed_now refused"], "1")
+        self.assertEqual(got["unconfirmed_now unchanged"], "1")
+        self.assertEqual(got["released_rows compiled_here"], "4")
+        self.assertEqual(got["released_rows not_known_compiled"], "2")
+
+    def test_unpublished_comparison(self):
+        self.fill(summary={"emitted": None, "unconfirmed": [
+            {"now": "refused"}, {"now": "undecided"}, {"now": "not compared"},
+            {"now": "secret"}, {"now": ["secret"]}]})
+        got = self.lines(self.RUN)
+        self.assertFalse(any(k.startswith("emitted_result") for k in got))
+        self.assertEqual(got["unconfirmed_now refused"], "1")
+        self.assertEqual(got["unconfirmed_now undecided"], "1")
+        self.assertEqual(got["unconfirmed_now not_compared"], "1")
+        self.assertEqual(got["unconfirmed_now other"], "2")
+        self.check_clean(self.RUN)
+
+    def test_missing_or_partial_comparison(self):
+        for summary in ({}, {"emitted": None, "emitted_readers": None}):
+            self.fill(summary=summary)
+            self.assertFalse(any(k.startswith("emitted") for k in self.lines(self.RUN)))
+        self.fill(summary={"emitted_readers": {"decided_by_records": True,
+                                               "accepted_undecided": 1},
+                           "emitted": [{"result": "not confirmed"},
+                                       {"result": "not compared, released by option"},
+                                       {"result": "secret"}, {"result": ["secret"]}]})
+        got = self.lines(self.RUN)
+        self.assertNotIn("emitted_readers accepted", got)
+        self.assertEqual(got["emitted_result not_confirmed"], "1")
+        self.assertEqual(got["emitted_result released_by_option"], "1")
+        self.assertEqual(got["emitted_result other"], "2")
+        self.check_clean(self.RUN)
 
     def test_judgment(self):
         got = self.lines(self.JUDGMENT)

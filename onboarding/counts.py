@@ -108,7 +108,7 @@ SITES = words("""
     to_ambiguous unattributed unkeyed_unit unnamed_view unsupported_role uses_disagree view_split
 """)
 WHYS = words("""
-    around binding bringer definition_recheck diagnostic file finding frozen inputs judge
+    around binding bringer definition_recheck diagnostic emitted file finding frozen inputs judge
     map_failed name no_answer no_verdict opening ownership ownership_merge ownership_pending
     ownership_split reach rejected_reader rollback spelling split unverifiable unverified
     unwritten_name unwritten_opening
@@ -117,7 +117,7 @@ HOLD_STATES = words("proposed cleared not_cleared released")
 # A class of the census can be `hold:<why>`, `hold:tie:<edge>` or `<class>:<code>`.
 CLASS_HEADS = words("hold tie unnoted")
 # The classes of the places of one plan.
-PLACES = words("proposed unedited")
+PLACES = SITES | words("proposed stringized unedited")
 PHASES = ("survey", "plan", "apply", "coordinator")
 
 # The words of `sections.causes.not_waived` of a verify shard.
@@ -251,6 +251,30 @@ KEY_KINDS = words("""
     file_scope_asm consteval_block resolved order default_argument template_param_object
     using_shadow unresolved_if_exists substitution operands nominee injected_friend
 """)
+# Fixed fields only. Compiler paths, symbols, refusal texts and names of
+# readers must never become labels. The two sets of counts overlap.
+READER_FIELDS = (
+    "readers", "compared", "no_changed_file", "not_accepted_by_verify",
+    "not_compiled", "undecided", "decided_by_records", "accepted_undecided",
+    "decided_by_compiler", "refused",
+)
+RESULTS = {
+    "equal": "equal",
+    "refused": "refused",
+    "not compiled": "not_compiled",
+    "not confirmed": "not_confirmed",
+    "not compared, released by option": "released_by_option",
+}
+NOW = {
+    "not compared": "not_compared", "unchanged": "unchanged", "undecided": "undecided",
+    "equal": "equal", "not compiled": "not_compiled", "not confirmed": "not_confirmed",
+    "refused": "refused",
+}
+ROW_PLACES = (
+    "compiled_here", "site_is_a_class", "compiled_by_another_reader",
+    "not_known_compiled", "compiled_by_no_reader",
+)
+
 # The words that this script puts around those.
 OWN = words("""
     accepted attempted by_class by_rule by_state census command control excluded forward_stop hold holds
@@ -259,10 +283,11 @@ OWN = words("""
     run_stop shard sites_by_reason stay_file stay_seeds_by_rule stay_unit stays stop taken tied
     total unpublished vbo verified verify_round wall_ms
     movers stayers followers unexplained survey plan apply coordinator other
-    first_plan sites
+    first_plan sites emitted_readers emitted_result unconfirmed_now released_rows
 """) | CLASS_NAMES
 
 ALL_WORDS = frozenset().union(
+    READER_FIELDS, RESULTS.values(), NOW.values(), ROW_PLACES,
     EXCLUDED, STATUSES, ENDS, STOPS, RULES, ARMS, SITES, WHYS, HOLD_STATES, NOT_WAIVED_RULES,
     CAUSE_STATES, CAUSE_AREAS, FIXED_CAUSES, FINDINGS, NOT_WAIVED_KINDS, CAUSES,
     CAUSE_FAMILIES, SPELL_CODES, KEY_KINDS, OWN, CLASS_HEADS, PLACES,
@@ -469,6 +494,35 @@ def count_control(control, ladders):
         emit_tally("judged_control " + label, tally_field(items, key, why_words))
 
 
+def count_comparison(summary):
+    readers = obj(summary.get("emitted_readers"))
+    for field in READER_FIELDS:
+        emit_number("emitted_readers " + field, readers.get(field))
+    # The by-compiler readers are already included in accepted_undecided.
+    decided = number(readers.get("decided_by_records"))
+    undecided = number(readers.get("accepted_undecided"))
+    if decided is not None and undecided is not None:
+        emit("emitted_readers accepted", decided + undecided)
+
+    # A run without a published image can have only the second list.
+    # This subset also includes earlier doubts that have since cleared.
+    for field, key, label, allowed in (
+            ("emitted", "result", "emitted_result", RESULTS),
+            ("unconfirmed", "now", "unconfirmed_now", NOW)):
+        answers = summary.get(field)
+        if isinstance(answers, list):
+            tally = dict.fromkeys(allowed.values(), 0)
+            for row in rows(answers):
+                result = row.get(key)
+                add(tally, allowed.get(result, "other") if isinstance(result, str) else "other")
+            emit_tally(label, tally)
+
+    released = obj(summary.get("released_by_code_comparison"))
+    places = obj(released.get("rows"))
+    for field in ROW_PLACES:
+        emit_number("released_rows " + field, places.get(field))
+
+
 def count_summary(summary):
     rounds = rows(summary.get("rounds"))
     emit("run_stop " + known(STOPS, summary.get("stop_reason")), 1)
@@ -490,6 +544,7 @@ def count_summary(summary):
             emit_tally("first_plan sites",
                        map_keys(replans[0].get("counts"), lambda key: known(PLACES, key)))
     count_sides("census", obj(summary.get("stayer_census")))
+    count_comparison(summary)
     for i, item in enumerate(rounds, 1):
         ladders = obj(item.get("site_ladders"))
         control = ladders.get("judged_control")
