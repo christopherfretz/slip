@@ -388,37 +388,37 @@ fn wp915_a_text_of_an_asm_statement_is_compared() {
 }
 
 /// WP-915 §2: nor what an `asm` at the scope of the file defines. Around it clang
-/// writes no mark. With both texts in the file each side has both symbols, and they
-/// are compared by their names; with one of them the text changes.
+/// writes no mark, and it writes the second spelling as the one line that the name
+/// of a type has; g++ copies either. With both texts in the file each side has both
+/// symbols, and they are compared by their names; with one of them the text changes.
 #[test]
 fn wp915_a_text_of_an_asm_declaration_is_compared() {
-    let text = |name: &str| {
-        format!(
-            "asm(\".pushsection .rodata\\n_ZTS{name}:\\n\\t.string \\\"{name}\\\"\\n\\t.popsection\");\n"
-        )
-    };
     let which = |parameter: &str, name: &str| {
         format!(
             "static const char *which({parameter}) {{ const char *r; asm(\"{}\" : \"=r\"(r)); return r; }}\n",
             address(&format!("_ZTS{name}"))
         )
     };
-    let [a, b] = ["1a", "1b"].map(text);
-    let both = format!("{READING}{a}{b}{}{}{READS}", which("int *", "1a"), which("void *", "1b"));
-    for compiler in all("an asm declaration") {
-        for level in ["-O0", "-O2"] {
-            let why = read_wrongly("both-declared", &both, &compiler, level);
-            let why = why.expect_err(compiler.name);
-            assert!(why.contains("the compiler emits something else"), "{}: {why}", compiler.name);
-        }
-    }
-    let [a, b] = [("1a", a), ("1b", b)].map(|(name, text)| text + &which("P *", name));
-    let one = format!("{READING}#ifdef WRONG\n{b}#else\n{a}#endif\n{READS}");
-    for compiler in all("an asm declaration") {
-        for level in ["-O0", "-O2"] {
-            let why = read_wrongly("one-declared", &one, &compiler, level);
-            let why = why.expect_err(compiler.name);
-            assert!(why.contains("a changed text"), "{}: {why}", compiler.name);
+    for (tag, directive, end) in [("string", ".string", ""), ("ascii", ".ascii", "\\\\0")] {
+        let [a, b] = ["1a", "1b"].map(|name| {
+            format!(
+                "asm(\".pushsection .rodata\\n_ZTS{name}:\\n\\t{directive} \\\"{name}{end}\\\"\\n\\t.popsection\");\n"
+            )
+        });
+        let functions = which("int *", "1a") + &which("void *", "1b");
+        let both = format!("{READING}{a}{b}{functions}{READS}");
+        let [a, b] = [("1a", a), ("1b", b)].map(|(name, text)| text + &which("P *", name));
+        let one = format!("{READING}#ifdef WRONG\n{b}#else\n{a}#endif\n{READS}");
+        for (declared, main, part) in
+            [("both", both, "the compiler emits something else"), ("one", one, "a changed text")]
+        {
+            for compiler in all("an asm declaration") {
+                for level in ["-O0", "-O2"] {
+                    let why = read_wrongly(&format!("{declared}-{tag}"), &main, &compiler, level);
+                    let why = why.expect_err(compiler.name);
+                    assert!(why.contains(part), "{declared} {tag} {}: {why}", compiler.name);
+                }
+            }
         }
     }
 }
