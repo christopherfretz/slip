@@ -1342,7 +1342,11 @@ fn wp892_two_slots_with_one_pair_are_two_slots() {
         let g = "_ZN6legacy1gEv";
         let h = "_ZN6legacy1hEv";
         let texts = literal(".LC0", texts[0]) + &literal(".LC1", texts[1]);
-        texts + &of(f, a) + &of(g, b) + &of(h, c)
+        // As a compiler does it, each function has labels of its own.
+        let own = |text: String, n: u8| {
+            text.replace("LFB0", &format!("LFB{n}")).replace("LFE0", &format!("LFE{n}"))
+        };
+        texts + &of(f, a) + &own(of(g, b), 1) + &own(of(h, c), 2)
     };
     let source = program("_ZN6legacy1fEv", ["one()", "same"], [".LC0", ".LC0", ".LC1"]);
     let slot = |entity: &str, image: &str| {
@@ -1364,10 +1368,11 @@ fn wp892_two_slots_with_one_pair_are_two_slots() {
     let image = literal(".LC2", "same") + &image;
     assert_eq!(slots(&said(&source, &image, &map)), [f]);
 
-    // Any other difference leaves no slot.
-    let more = image.replace("call\tputs", "call\tputs\n\tnop");
+    // Any other difference leaves no slot, also of the functions before it.
+    let at = image.rfind("call\tputs").expect("the call of `h`");
+    let more = format!("{}nop\n\t{}", &image[..at], &image[at..]);
     let found = said(&source, &more, &map);
-    assert!(matches!(found.verdict, Verdict::Differs { .. }));
+    differs(&found, "_ZN6legacy1hEv", "");
     assert_eq!(slots(&found), [[""; 4]; 0]);
 }
 
@@ -1437,6 +1442,30 @@ fn wp892_a_slot_has_one_place_against_every_image() {
         assert_eq!(places(&said(&source, &program("6legacy", texts), &stayed)), expected);
         assert_eq!(places(&said(&source, &program("4acme", texts), &moved)), expected);
     }
+}
+
+/// WP-892: a line can name a table of functions and constants. A local function in it
+/// is written there if its symbol changed. The constants behind it keep their places.
+#[test]
+fn wp892_a_local_function_in_a_table_moves_no_place() {
+    let program = |space: &str, [a, b]: [&str; 2]| {
+        let (f, l) = (format!("_ZN{space}1fEv"), format!("_ZN{space}L1lEv"));
+        literal(".LC0", a)
+            + &literal(".LC1", b)
+            + "\t.section\t.data.rel.ro.local,\"aw\"\n.L__const.t:\n"
+            + &format!("\t.quad\t{l}\n\t.quad\t.LC1\n")
+            + &format!("\t.text\n{l}:\n\tnop\n\tnop\n\tleaq\t.LC0(%rip), %rdi\n\tret\n")
+            + &function(&f, &["leaq\t.L__const.t(%rip), %rsi", "ret"])
+    };
+    let source = program("6legacy", ["a", "b"]);
+    let places = |image: &str, map: &Map| -> Vec<[String; 2]> {
+        let slots = slots(&said(&source, image, map)).into_iter();
+        slots.map(|[place, _, before, _]| [place, before]).collect()
+    };
+    let expected = [["_ZN6legacy1fEv#0:1:0", "b"], ["_ZN6legacyL1lEv#0:2:0", "a"]];
+    let (stayed, moved) = (map(&[], &["legacy::f()"]), map(&["legacy::f()"], &[]));
+    assert_eq!(places(&program("6legacy", ["x", "y"]), &stayed), expected);
+    assert_eq!(places(&program("4acme", ["x", "y"]), &moved), expected);
 }
 
 /// WP-892: two local functions that nothing uses are paired by what they hold, so a
