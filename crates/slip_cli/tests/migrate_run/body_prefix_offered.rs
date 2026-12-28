@@ -603,7 +603,7 @@ fn wp897_no_run_ends_with_less_when_an_expansion_in_the_body_cannot_answer() {
 }
 
 /// `main.cpp` reads `free.h` too, and uses its names in the second program. The
-/// first step holds what moves in the file of the body, not all that its reader
+/// first step holds what moves in the reader's own file, not all that the reader
 /// reads, so the names of `free.h` still move
 /// (`spec/landed/migrate/WP-897.md` §5).
 #[test]
@@ -630,41 +630,103 @@ fn wp897_a_header_shared_with_the_body_still_moves() {
     }
 }
 
-/// The body is in a header with a name of its own, `Key`, and its expansions are
-/// in `main.cpp`. The first step holds `Key`, and the gate refuses the next image
-/// for the same body. Nothing else moves in the header, so all that `main.cpp` reads
-/// stays (`spec/landed/migrate/WP-897.md` §5): one plan and one judgment more, and
-/// the end is an image, or none is needed if all is read there.
+/// [`OPTIONAL`] in `keys.h`, a header with a name of its own, `Key`. Its expansions
+/// are in `main.cpp`, which reads `more` as well.
+fn body_in_a_header(more: &str) -> Files {
+    let include = format!("#include \"dep/lib.h\"\n#include \"keys.h\"\n{more}");
+    let lib = "#include \"dep/lib.h\"\n";
+    let mut files = program(FIRST, main_with(&[(KIND, WITH_EMPTY), (BODY, ""), (lib, &include)]));
+    let key = "#pragma once\nnamespace app { struct Key { int v = 0; }; }\n";
+    files.push(("keys.h", format!("{key}{OPTIONAL}")));
+    files
+}
+
+/// The gate names `keys.h`, the file of the body, but the key without an answer is in
+/// `main.cpp`. The first step holds what moves there, and `Key` still moves, with
+/// `free.h` in `main.cpp` as well (`spec/landed/migrate/WP-897.md` §5).
 #[test]
-fn wp897_a_body_in_a_header_takes_the_second_step() {
-    let include = |more: &str| format!("#include \"dep/lib.h\"\n#include \"keys.h\"\n{more}");
-    let header =
-        format!("#pragma once\nnamespace app {{ struct Key {{ int v = 0; }}; }}\n{OPTIONAL}");
-    let held = ["app::Key", "app::Table", "app::other()", "app::tok::Kind"];
-    let all = [
-        "app::Free",
-        "app::Key",
-        "app::Table",
-        "app::free_one(app::Free)",
-        "app::other()",
-        "app::tok::Kind",
-    ];
+fn wp897_a_body_in_a_header_holds_the_file_of_its_keys() {
+    for (tag, more) in [("header", ""), ("header-shared", "#include \"free.h\"\n")] {
+        for standard in STANDARDS {
+            let ran = run(tag, &body_in_a_header(more), POLICY, standard);
+            let want = End { stop: "refusal_free", stayers: HELD.to_vec(), plans: 2, judgments: 2 };
+            assert_eq!(ran.end(), want, "{tag}");
+            let stays = [("app::Table", "gate_files"), ("app::other()", "gate_files")];
+            assert_eq!(ran.stays(), stays, "{tag}");
+            let patch = ran.patch();
+            let written = ["free.h", "free.cpp", "keys.h"].iter().all(|file| patch.contains(file));
+            assert!(written && !patch.contains("main.cpp"), "{tag}: {patch}");
+        }
+    }
+}
+
+/// `files` with `Table`, `other` and the keys in `table.h`, which `main.cpp` includes
+/// before `main`. The value is the same.
+fn keys_in_a_header(files: Files, main: &str) -> Files {
+    let mut files = files;
+    let text = files.iter_mut().find(|(name, _)| *name == "main.cpp").unwrap();
+    let (table, _) = text.1.split_once("int main()").unwrap();
+    let table = table.replace("int app::Table::fill()", "inline int app::Table::fill()");
+    text.1 = format!("#include \"table.h\"\n{main}");
+    files.push(("table.h", format!("#pragma once\n{table}")));
+    files
+}
+
+/// The body and its keys are in `table.h`. The first step holds `third`, in the own
+/// file of a reader, and the gate refuses the next image for the same body. Then what
+/// moves in `table.h` stays, and `free.h`, which `main.cpp` reads, still moves
+/// (`spec/landed/migrate/WP-897.md` §5).
+#[test]
+fn wp897_a_body_and_its_keys_in_a_header_take_the_second_step() {
+    let main = "#include \"free.h\"
+int two();
+int main() { return app::Table().fill() + app::other() + two(); }
+";
+    let two = "#include \"table.h\"
+namespace app { int third() { return 0; } }
+int two() { return app::Table().fill() + app::third(); }
+";
+    let files = program(FIRST, main_with(&[(KIND, WITH_EMPTY), (BODY, OPTIONAL)]));
+    let mut files = keys_in_a_header(files, main);
+    files.push(("two.cpp", two.to_owned()));
+    for standard in STANDARDS {
+        let ran = run("second-step", &files, POLICY, standard);
+        let stayers = vec!["app::Table", "app::other()", "app::third()", "app::tok::Kind"];
+        let want = End { stop: "refusal_free", stayers, plans: 3, judgments: 3 };
+        assert_eq!(ran.end(), want);
+        assert!(ran.stays().iter().all(|(_, reason)| *reason == "gate_files"));
+        let patch = ran.patch();
+        assert!(["free.h", "free.cpp"].iter().all(|file| patch.contains(file)), "{patch}");
+    }
+}
+
+/// The body is in `keys.h` with `Key`, the keys are in `table.h`, and `main.cpp` has a
+/// name of its own. No step before the last holds `Table`, whose keys need the prefix:
+/// four plans and four judgments, the worst case. With `free.h` in `main.cpp`
+/// everything that moves is read there, and nothing is left to write. The refusal of
+/// the body ended alike in both (`docs/wp/WP-897.md`).
+#[test]
+fn wp897_a_body_and_its_keys_in_two_headers_take_the_third_step() {
+    let last = "namespace app { int last() { return 0; } }
+int main() { return app::Table().fill() + app::other() + app::last(); }
+";
+    let held = ["app::Key", "app::Table", "app::last()", "app::other()", "app::tok::Kind"];
+    let all = [&held[..], &["app::Free", "app::free_one(app::Free)"]].concat();
     for (tag, more, stop, stayers) in [
-        ("header", "", "refusal_free", &held[..]),
-        ("header-shared", "#include \"free.h\"\n", "base_verified", &all),
+        ("third-step", "", "refusal_free", held.to_vec()),
+        ("third-step-shared", "#include \"free.h\"\n", "base_verified", all),
     ] {
-        let lib = "#include \"dep/lib.h\"\n";
-        let main = main_with(&[(KIND, WITH_EMPTY), (BODY, ""), (lib, &include(more))]);
-        let mut files = program(FIRST, main);
-        files.push(("keys.h", header.clone()));
+        let files = keys_in_a_header(body_in_a_header(""), &format!("{more}{last}"));
+        let mut stayers = stayers;
+        stayers.sort_unstable();
         for standard in STANDARDS {
             let ran = run(tag, &files, POLICY, standard);
-            let want = End { stop, stayers: stayers.to_vec(), plans: 3, judgments: 3 };
+            let want = End { stop, stayers: stayers.clone(), plans: 4, judgments: 4 };
             assert_eq!(ran.end(), want, "{tag}");
             assert!(ran.stays().iter().all(|(_, reason)| *reason == "gate_files"), "{tag}");
             let patch = ran.patch();
             assert_eq!(patch.contains("free.h"), stop == "refusal_free", "{tag}: {patch}");
-            assert!(!patch.contains("main.cpp") && !patch.contains("keys.h"), "{tag}: {patch}");
+            assert_eq!(patch.is_empty(), stop == "base_verified", "{tag}: {patch}");
         }
     }
 }

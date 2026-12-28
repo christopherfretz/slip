@@ -339,10 +339,12 @@ impl Projection {
     /// stays, and what shares nothing with them is still published.
     /// WP-897: verify can hold a name as an obligation of the image, the head
     /// before a paste in a macro body for one. That name has no slot, and the
-    /// gate's row says which file it is in. For such names what moves in their
-    /// own files goes first: the readers can share the other files with the rest
-    /// of the program. All that the readers read stays only if that keeps nothing
-    /// more back, and at once if this is the `last` stay.
+    /// gate's row says which file it is in, but not where it is used. For such
+    /// names less goes first, since the readers of the file can share the others
+    /// with the rest of the program: what moves in the readers' own files, then
+    /// what moves in the file of the name, then all that these readers read. A
+    /// step is taken only if the one before keeps nothing more back, and the
+    /// widest at once if this is the `last` stay.
     fn gate_files(
         &self,
         m: &Measured,
@@ -358,17 +360,28 @@ impl Projection {
             failed.filter_map(|i| i.evidence.get("file").and_then(Value::as_str)).collect();
         let failed =
             |path: &[u8]| !failed.is_empty() && failed.contains(&*String::from_utf8_lossy(path));
-        // Each file with such a name, a reader of it, and what moves there.
-        let mut own = BTreeMap::<&[u8], (Digest, BTreeSet<Digest>)>::new();
-        for track in tracks.iter().filter(|_| !last) {
-            for path in track.inputs.iter().filter(|path| failed(path)) {
-                own.entry(path.as_slice()).or_insert_with(|| {
-                    let units = self.survey.moving(path, movers);
-                    (track.observer, units.filter(|key| !self.pins.contains(key)).collect())
-                });
+        // What a step would keep back of each file, by the path and a reader of it.
+        let narrow = |of: &mut dyn Iterator<Item = (&[u8], Digest)>| {
+            let mut held = BTreeMap::<Vec<u8>, (Digest, BTreeSet<Digest>)>::new();
+            for (path, reader) in of {
+                let units = self.survey.moving(path, movers);
+                let units: BTreeSet<_> = units.filter(|key| !self.pins.contains(key)).collect();
+                if !units.is_empty() {
+                    held.entry(path.to_vec()).or_insert((reader, units));
+                }
             }
+            held
+        };
+        let reading = || tracks.iter().filter(|t| !last && t.inputs.iter().any(|p| failed(p)));
+        let mut why = "no reader answers for a name in a file that it reads";
+        let mut own = narrow(&mut reading().map(|t| (t.main_path.as_slice(), t.observer)));
+        if own.is_empty() {
+            why = "no reader answers for a name that was written in it";
+            own = narrow(&mut reading().flat_map(|t| {
+                let paths = t.inputs.iter().filter(|path| failed(path));
+                paths.map(|path| (path.as_slice(), t.observer))
+            }));
         }
-        own.retain(|_, (_, units)| !units.is_empty());
         let named = |path: &[u8]| silent.contains(path) || own.is_empty() && failed(path);
         let readers = tracks.iter().filter(|t| t.inputs.iter().any(|path| named(path)));
         let readers = readers.map(|track| track.observer.0).collect();
@@ -381,9 +394,9 @@ impl Projection {
             units.extend(keys.iter().map(|&key| (key, GATE_FILES)));
             files.push(Whole {
                 reader,
-                main: Value::Str(String::from_utf8_lossy(path).into_owned()),
+                main: Value::Str(String::from_utf8_lossy(&path).into_owned()),
                 reason: "file",
-                why: "no reader answers for a name that was written in it".into(),
+                why: why.into(),
                 held: keys.len(),
                 units: keys,
             });
