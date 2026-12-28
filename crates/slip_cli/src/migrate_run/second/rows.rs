@@ -65,13 +65,13 @@ fn equal_but_for_sets(kind: FindingKind) -> bool {
         // A marked declaration, and one assertion under two keys. No other row
         // of these kinds is left to the comparison (`SETS_ONLY`, `ASSERTION`).
         FindingKind::Changed | FindingKind::Removed => true,
-        // Another choice in an instantiation.
-        FindingKind::DerivedChanged => false,
-        // One undecided part leaves the whole row undecided, and a decided
-        // change beside it does not show.
-        FindingKind::DerivedIndeterminate => false,
-        // Verify leaves no differing row of these kinds to the comparison.
-        FindingKind::Added
+        // `DerivedChanged` is another choice in an instantiation. One undecided
+        // part makes a whole row `DerivedIndeterminate`, and a decided change
+        // beside it does not show. Verify leaves no differing row of the other
+        // kinds to the comparison.
+        FindingKind::DerivedChanged
+        | FindingKind::DerivedIndeterminate
+        | FindingKind::Added
         | FindingKind::Indeterminate
         | FindingKind::DerivedOnlyPre
         | FindingKind::DerivedOnlyPost

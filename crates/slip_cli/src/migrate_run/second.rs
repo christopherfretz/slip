@@ -1318,10 +1318,10 @@ pub(super) mod tests {
     }
 
     /// How a reader is refused for two rows of a kind that `name` names.
-    fn barred_by(name: &str) -> Option<String> {
-        Some(format!(
+    fn barred_by(name: &str) -> String {
+        format!(
             "the compiler emits nothing that is written with a moved name, and 2 row(s) differ in more than the sets of lookups: {name} `f<int>` at /s/a.h:7"
-        ))
+        )
     }
 
     /// WP-907 §1 rule 1: a declaration that differs only in what its lookups
@@ -1341,14 +1341,14 @@ pub(super) mod tests {
     #[test]
     fn wp907_a_derived_changed_row_bars_a_reader_without_a_moved_name() {
         let why = without_a_moved_name(FindingKind::DerivedChanged);
-        assert_eq!(why, barred_by("derived_changed"));
+        assert_eq!(why, Some(barred_by("derived_changed")));
     }
 
     /// So does an undecided one: it can hide a decided change.
     #[test]
     fn wp907_a_derived_indeterminate_row_bars_a_reader_without_a_moved_name() {
         let why = without_a_moved_name(FindingKind::DerivedIndeterminate);
-        assert_eq!(why, barred_by("derived_indeterminate"));
+        assert_eq!(why, Some(barred_by("derived_indeterminate")));
     }
 
     /// WP-907: a run counts the accepted readers without a moved name, and names
