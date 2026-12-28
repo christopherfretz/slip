@@ -80,3 +80,62 @@ I checked the retained source and the round-zero Targets.cpp survey
 shard in each store. Both record identical input paths, sizes and
 content digests for Compiler.h (21,204 bytes, `dc977356109f8da6`…)
 and Targets.cpp (35,374 bytes, `9f0085213f4ebc8b`…).
+
+## C. What the 51 Changed readers contain
+
+**Four of 51** meet the test on every finding that refuted the reader.
+**Zero of 51** meet it if “all” includes equal undecided rows in the
+raw verify shard. Every shard has some of those. They do not refute
+the reader. The four have 912 such rows in addition to seven refutations.
+
+| Reader in clang/lib/Basic | Refuting rows | Unedited definition and source → image lookup key count |
+|---|---:|---|
+| CodeGenOptions.cpp | 2 | raw_ostream.h:427, 3 → 4 and :789, 5 → 6 |
+| LangOptions.cpp | 2 | raw_ostream.h:427, 3 → 4 and :789, 5 → 6 |
+| ObjCRuntime.cpp | 2 | raw_ostream.h:427, 3 → 4 and :789, 5 → 6 |
+| DiagnosticOptions.cpp | 1 | STLFunctionalExtras.h:65, 0 → 1 |
+
+I replayed all seven observer/key pairs against the J20 overlay with
+`slip units --fields --diff`. Each root is a `function_template`
+definition, not an instantiation. The two stream operators and the
+`function_ref` constructor are in files absent from the edit list.
+Every source key survives. The only differences in the field streams
+are count increments and inserted keys. Both operators gain
+`bd6d951d89`… and the constructor gains `5f41bac990`… in a
+`DeclRefExpr`. At line 789 the declarations list also grows from
+four to five by the same key. The counts here are specific to these
+readers, distinct from the sample reader in the run report.
+
+**The second judge compiled none of the four for J20. There is no
+equality verdict for them.** The four had definite verify refusals,
+which the comparison excludes. The wrapper log has no assembly
+compilation for these four anywhere in the run. Their later `-S -M`
+calls are dependency scans only. The cumulative call count stayed at
+66 across J19 and J20.
+
+### Other findings
+
+I counted distinct readers per kind across the 51 J20 verify shards
+and joined the refuting rows to the judgment by observer and key.
+Rows in this table overlap.
+
+| Kind or property | Readers | Rows |
+|---|---:|---:|
+| changed | 51 | 3,537 |
+| changed in an edited file | 23 | 49 |
+| removed | 47 | 110 |
+| added | 47 | 110 |
+| derived_changed | 0 | 0 |
+| derived_indeterminate with unequal digests, raw | 9 | 35 |
+| of those, refuting | 3 | 8 |
+| derived_indeterminate with equal digests, raw | 51 | 52,125 |
+
+The same 47 have both removals and additions. All 47 also have a
+`changed` on a member function that is not itself a function template.
+Two witnesses cover them — `PointerIntPair::operator==` (PointerIntPair.h:147,
+30 readers) and `FixedOrScalableQuantity::print` (TypeSize.h:285,
+25 readers), with eight in common. These are members defined in class
+templates. Counting those as template context would still leave all
+47 with removals and additions. For refutations alone the partition is
+four with only Changed, 44 with Changed, Removed and Added, and three
+with those three kinds plus DerivedIndeterminate.
