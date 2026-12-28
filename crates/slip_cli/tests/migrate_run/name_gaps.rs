@@ -167,6 +167,31 @@ fn wp904_a_comment_or_a_line_splice_in_a_name_is_still_not_respelled() {
     }
 }
 
+/// A character that is no white space stands directly behind the `::` in a replacement list.
+/// Such a macro can only be expanded into a string. Nothing is rewritten there.
+#[test]
+fn wp904_a_character_that_is_no_white_space_is_not_lost() {
+    for (name, character) in [("copyright", '\u{a9}'), ("unicode-space", '\u{2003}')] {
+        let define = format!("#define N legacy::proj::{character}Rec\n");
+        let source = format!(
+            "#include \"dep/lib.h\"\nnamespace legacy {{ namespace proj {{ struct Rec {{ int v; }}; }} }}\n\
+             {define}#define TEXT(x) #x\n#define EXPANDED(x) TEXT(x)\n\
+             int main() {{ legacy::proj::\n Rec r{{sizeof(EXPANDED(N))}}; return r.v; }}\n"
+        );
+        let at = format!("name-gaps-{name}");
+        let root = test_root(&at);
+        let (code, said, summary) = run(&root, &source, ENGINE, "c++17", &clang());
+        assert_eq!(code, 0, "{at}: {said}");
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{at}: {said}");
+        let file = published(&root);
+        let image = fs::read_to_string(&file).unwrap();
+        assert!(image.contains(&define), "{at}:\n{image}");
+        assert!(image.contains("acme::proj::\n Rec r"), "{at}:\n{image}");
+        let value = |text: &Path| code_at("c++17", &root, (clang().build)(), text);
+        assert_eq!(value(&file), value(&root.join("src/m.cpp")), "{at}:\n{image}");
+    }
+}
+
 /// Two names that lose a line break: a splice directly before a component is in the
 /// component's range, and a `\r` and a `\n` on the two sides of a `::` become one line
 /// break. The judge sees the other `__LINE__` and refuses.

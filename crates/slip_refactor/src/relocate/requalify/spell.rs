@@ -2501,11 +2501,23 @@ mod judge_tests {
         to: &str,
         test: impl FnOnce(&mut Ask<'_>, &mut Keys<'_>, DeclId) + Send,
     ) {
+        with_name_in(true, source, name, from, to, test);
+    }
+
+    /// [`with_name`] in a unit with or without a preprocessing record.
+    fn with_name_in(
+        record: bool,
+        source: &str,
+        name: &str,
+        from: &str,
+        to: &str,
+        test: impl FnOnce(&mut Ask<'_>, &mut Keys<'_>, DeclId) + Send,
+    ) {
         let scratch = Scratch::in_test_root_or_temp("judge-spell").unwrap();
         let tree = Tree::new(&scratch, "names", &[("t.cpp", source.as_bytes())]).unwrap();
         let observer = tree.observer("t.cpp", "c++20", &[]);
         let mut options = ParseOptions::default();
-        options.pp_record = true;
+        options.pp_record = record;
         options.written = true;
         let rule = MigrateRule::parse(from, to).unwrap();
         let own = Ownership {
@@ -2541,19 +2553,16 @@ mod judge_tests {
                 let builder = MigrateClaimBuilder::new();
                 let world = World::build(unit, &rule, &own, &builder).unwrap();
                 let sites = Sites::new(unit, &own);
-                let session = RequalSession::new(
-                    ast,
-                    unit.sm(),
-                    unit.pp_record().unwrap(),
-                    &NsCounterfactual::NONE,
-                );
+                let session = unit
+                    .pp_record()
+                    .map(|pp| RequalSession::new(ast, unit.sm(), pp, &NsCounterfactual::NONE));
                 let mut ask = Ask {
                     unit,
                     rule: &rule,
                     sites: &sites,
                     world: &world,
                     partial_move: Movement::Unasked,
-                    requal: Some(&session),
+                    requal: session.as_ref(),
                     retained: None,
                     keep_verdict: None,
                     split_reference: false,
@@ -3113,6 +3122,20 @@ int f() { return o::\n p\t::al:: v; }";
                 assert_eq!(space(5), Err(Reason::CommentInName.into()));
             },
         );
+    }
+
+    /// WP-904: in a unit without a preprocessing record no token of a name has a range, so
+    /// no name is respelled there, with white space or without.
+    #[test]
+    fn wp904_a_unit_without_a_record_respells_no_name() {
+        for name in ["n::value", "n::\nvalue"] {
+            let source = format!("namespace n {{ int value; }} int f() {{ return {name}; }}");
+            with_name_in(false, &source, name, "n", "acme", |ask, keys, view| {
+                assert!(ask.unit.pp_record().is_none());
+                let spelling = spell(ask, keys, Rung::Full, Side::M, view);
+                assert_eq!(spelling.err(), Some(R::AnchorTokenRefused.into()));
+            });
+        }
     }
 
     /// The declarator of the WP-252 cases: a return type that ends in a

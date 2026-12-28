@@ -14,9 +14,17 @@ fn gaps(
     components: &[&str],
     record: bool,
 ) -> Result<Vec<(NameGap, Option<u32>)>, NameGapError> {
-    let source = format!(
-        "#define N b\nnamespace a {{ namespace b {{ int v; }} }}\nint f() {{ return {name}; }}\n"
-    );
+    gaps_in(&format!("int f() {{ return {name}; }}\n"), name, components, record)
+}
+
+/// The same for `name` in the text `user` behind the declarations.
+fn gaps_in(
+    user: &str,
+    name: &str,
+    components: &[&str],
+    record: bool,
+) -> Result<Vec<(NameGap, Option<u32>)>, NameGapError> {
+    let source = format!("#define N b\nnamespace a {{ namespace b {{ int v; }} }}\n{user}");
     let scratch = case_scratch::Scratch::in_target("name-gaps").unwrap();
     let tree = Tree::new(&scratch, "gaps", &[("t.cpp", source.as_bytes())]).unwrap();
     let mut options = ParseOptions::default();
@@ -56,4 +64,9 @@ fn wp904_the_gaps_of_a_name_are_kilns() {
     let by_macro = gaps("a::N::v", &["a", "N", "v"], true);
     assert_eq!(by_macro, Ok(vec![(NameGap::Macro, None); 2]));
     assert_eq!(gaps("a::b::v", &name, false), Err(NameGapError::NoRecord));
+    for character in ['\u{a9}', '\u{2003}', '\u{a0}'] {
+        let written = format!("a::b::{character}v");
+        let answer = gaps_in(&format!("#define M {written}\n"), &written, &name, true);
+        assert_eq!(answer, Ok(vec![white(1), (NameGap::Other, None)]), "{character:?}");
+    }
 }
