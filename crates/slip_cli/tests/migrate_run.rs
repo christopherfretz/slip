@@ -3823,3 +3823,5 @@ mod wp827_friend_lines;
 mod refuted_name_holds;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]
 mod unnamed_namespace_uses;
+#[path = "migrate_run/zz_bystander.rs"]
+mod zz_bystander;
