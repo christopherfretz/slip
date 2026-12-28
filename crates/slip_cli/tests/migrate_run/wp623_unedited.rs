@@ -665,7 +665,11 @@ fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
 
         let run = judge("second-judged", standard, &files, &["--passes", "2"]);
         run.published();
-        assert_eq!(run.unchanged(), (1, vec!["c.cpp"]), "{standard}");
+        assert_eq!(run.unchanged(), (0, vec![]), "{standard}");
+        let counts = get_field(&run.summary, "emitted_readers").unwrap();
+        let judged = rows(counts, "no_moved_name_readers");
+        let c = run.root.join("src/c.cpp").display().to_string();
+        assert_eq!(judged, [Value::Str(c)], "{standard}");
         run.values((57, 57), true);
     }
 }
