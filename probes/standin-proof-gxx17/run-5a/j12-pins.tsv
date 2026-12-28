@@ -1,0 +1,337 @@
+UNLANDED PROOF BRANCH, PARTS UNREVIEWED, HOLDS BY HAND POLICY (a decision figure: the tool did not find these holds itself).
+Slip ef30820c010c628a406b3b08d430cc90fa709721, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53
+aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full
+Proof head 735c2fd66b14 plus WP-875, WP-876 and WP-877, digest scheme 26.
+Run 5a uses the same empty branch of LLVM_PREFERRED_TYPE as run 4.
+Owned key	Name	Rule	Reader input sets containing this key	Via
+43170102b94161f25ed971ee56365981b28ee1ea457dd86a30fd100c873b99dd	clang::(anonymous enum)	inputs	IdentifierTable.cpp	-
+5b94d69b8fcf2899a553818d1b352b773194117fe01babe0ea71efd4f1ea5f19	clang::(anonymous enum)	inputs	IdentifierTable.cpp	-
+8bbcc13b7d4d0080cda833b317295ec39d4ea33e56691d6fca4d51ab07afae7f	clang::(anonymous enum)	inputs	IdentifierTable.cpp	-
+a65912fcede0b16706f4a81b049b68a69cb75f9206d0aea883b9a6eddb9135d8	clang::<deduction guide for CustomizableOptional>	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+e617796f2bae0c98b1b22ed9ed80b495bc9e9f0b636850b2cbd2efc5a0b34825	clang::AArch64::(anonymous enum)	inputs	IdentifierTable.cpp	-
+d42f030e819e9c7c6d671b07dc4d0c3bd176f97a17c61b29e59ea359f583f355	clang::AMDGPU::(anonymous enum)	inputs	IdentifierTable.cpp	-
+7f08bb046b2e1adca82bc75e6c5474fee1ba63901447734fed1821e285de5453	clang::ARM::(anonymous enum)	inputs	IdentifierTable.cpp	-
+b3d123a0db02c3e2bfed9c7224f77e830583b8885265a74f3aea78ac48b14175	clang::AccessSpecifier	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+fee66d8ca17099b03f779680251c9098b462533f17817fcf29687e6340ffc579	clang::AddFlagValue	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+0a0553af90af827b827379e9728be7e9a5a14c42d2f9a986d0639c1ec6146d92	clang::ArrayRef	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+57a57be3c06ac788318eddb8b10ee9a27d3912f5bc43c902b4821f36515a4308	clang::BPF::(anonymous enum)	inputs	IdentifierTable.cpp	-
+d159db669b21da3b828060eed5e3a7bfe5b3ae7158f0dd82f85a5ea07a1a5a67	clang::BeforeThanCompare	inputs	DiagnosticIDs.cpp	-
+32eb55d8cc7dd249031b431f632b326232d1f28bccedb4205cef651aace45931	clang::BeforeThanCompare<clang::SourceLocation>	inputs	DiagnosticIDs.cpp	-
+73f40836f81cad2c7eec669e29a06b4d8267816a9aae5235f1249c0ab0563679	clang::BeforeThanCompare<clang::SourceRange>	inputs	DiagnosticIDs.cpp	-
+4cff15068088c3db0ca3b64a69d8ed204a93ffbcd8be793522ef3b15466f801e	clang::Builtin::Context	inputs	IdentifierTable.cpp	-
+38e52a3a1d2d91833a995410c27b0b9189630d0a6c578d3b503db0be2247fda5	clang::Builtin::ID	inputs	IdentifierTable.cpp	-
+76e8722a5ef0db553598cf3bae2c00c6f02def23cc7bc0041f4d71acf0dcc627	clang::Builtin::Info	inputs	IdentifierTable.cpp	-
+9d41b7408f4dd9be0f0510f33799956ae3b9ce131694f692b66a3164e7b0e0e6	clang::Builtin::evaluateRequiredTargetFeatures(llvm::StringRef, const llvm::StringMap<bool> &)	inputs	IdentifierTable.cpp	-
+e16293d12636c5e6c5f6436b696ca87c66c01522f7a6c24c91f5f7d71ea7b724	clang::BuiltinTemplateKind	inputs	IdentifierTable.cpp	-
+7b15987cf3cfe2811d8ff0a4815f1646aae993e07744414ae60d0de7bb5bf9e2	clang::CallingConv	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+989bd077501ce1baadea95515027e8f52e141019d11f7c73d007f18a5da75614	clang::CharSourceRange	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+edeaceb9b19bf81fcad1a9836d22b8bdd0b83424f93613daeee36c3565aedd41	clang::CodeGenOptionsBase	S7:dependent_to_primary	-	clang::CompilerInvocationBase=7d70ca302dad089fcf7ee400c3d994f93f555860662b5e67cf74ae1655f5257e
+3fb6cf16d852d2d6b4db7ee962515e45e88fd29b5d9c7cb7438eb12cbceb2b07	clang::CommentOptions	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+c629d584b90f12bf247f82648d5fefb7ac120e92ce0454521aef74244ac7b42c	clang::CompilerInvocation	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+7d70ca302dad089fcf7ee400c3d994f93f555860662b5e67cf74ae1655f5257e	clang::CompilerInvocationBase	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+31b3c3211b0af3a81669059fc254a7345612fd640061a0e83d80a91dfe3c425f	clang::ConflictMarkerKind	inputs	DependencyDirectivesScanner.cpp	-
+c146f8a39f80ca590108384698a3c88e68ab10c82a551837fc7d33aff89d2fd3	clang::ConstexprSpecKind	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+e6265d880a2996bd1da9bd3df13ec555b8c70ab468dffadd8027c1fdb781d22a	clang::CustomizableOptional	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+67f16661024d4fcbc10094db34a3feaf8bc2659e0820d34a732bf8e0070a2eca	clang::DeclContext	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+026bbcdf80921cb382c9baaee875496d16e68dcc46b8fcac0b55da0e6d6f30e4	clang::DeclarationNameTable	inputs	IdentifierTable.cpp	-
+eb58a45c066421f9470740b2898fb042d064009fa4505d15f1747009c37c49d9	clang::DiagNullabilityKind	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+b0c7647f2b1ed05caf5dd843dfa72a05fa189f607f35ef9b115dd3229284c6c3	clang::DiagnosticConsumer	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+bb1bd5fa90d952cbfea3268e9b98b80184bc63a88edc7742dd5ad01044378559	clang::DiagnosticError	inputs	DiagnosticTest.cpp	-
+7bd93226b2cff35ea996bf1aa932f745da9f688a654617aeff303080eb8628c9	clang::DiagnosticLevelMask	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+1105f7b526b26713895dd2ad61cad5fea347c0d3a114a5c6f1fff843d3c54dae	clang::DiagnosticMapping	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+d17e731e850f0c702242ce76b5ed254463461eda2cf9dfed0fbfac36eb02d5f8	clang::DiagnosticOptions	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+337b616d110034cef49744ea4ac77fff05a2baa483e62d077fb96079f5fc2ef1	clang::DiagnosticStorage	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+e74d9c9c3d0c1da51bafa8638a89a040960e9f3adfdab08eb0d1736ac18816e6	clang::DirectoryEntry	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+968409e875c1d088e24e55b9dbb7af1e2a88d5536be7faa48d5246c069e5aa29	clang::DirectoryEntryRef	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+6bf34e46c624c6aca4348255c10ba81bba56b80b21c17d278b5aeb3d97a89542	clang::EmptyPragmaHandler	inputs	DependencyDirectivesScanner.cpp	-
+a29fcc4f7827d8c72c4bb99e47f2dc9d02110a70a1d5a99eba64474c0eefa912	clang::EscapeChar	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+65f258251344532b4e891d59fa6725c48a0960caa83b6611256a231705bf37f0	clang::EscapeStringForDiagnostic(llvm::StringRef, llvm::SmallVectorImpl<char> &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+bd97d4424f58acf95ce7f0286f76de0576dd6d046e02cd7be155c2156ea25a5a	clang::Expected	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+a9ec5a960bf912b8357e549239417afa69690ec396c7c38cc4cf9efcea535a90	clang::ExplicitSpecKind	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+e8f246f7f6fa42a87b9df92fa32ac3a09386a72f847c03fb662f518cd98e6735	clang::ExprObjectKind	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+b5af83021f905016c53d5fce216d49df477a2a10a6e95e50ff9c6c409c7abd07	clang::ExprValueKind	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+43565e2a6a7fb6ebeb1270d0072711e9996230e7f0c49fbfc7d9eb597d1c2087	clang::ExternalSLocEntrySource	inputs	DiagnosticIDs.cpp	-
+c5459818566db1665c93a7bc7b7a7bdc5fe2af15323296ec4d3f2f1bebfaf4dc	clang::FPOptions	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+0269a7842a196d63348ad5b88e266237d0a389c28612b844910bf28a4e79fa70	clang::FPOptionsOverride	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+6bbc2ce35d0530c2194a0bc1779a171b9c83784783efdc915729ed72ea2e9006	clang::FileEntry	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+acca47e0b3b7434c4cc1d6f3fc10b0f49f03d777643d290d7a567cb32906ef73	clang::FileEntryRef	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+231e4fdbc04352c7126bc0361e5988921688e9980cd79b51e19a07bee315c91d	clang::FileEntryTestHelper	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+253739d82486514ee3bf377f7c8f88fcb7d72a82d35f8cf4b30e24a3c17064fc	clang::FileManager	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+3800a5bf82816814b89b1ac856477815917df504314b2ddbbd1e0f925b7b56a8	clang::FileMgr::MapEntryOptionalStorage	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+82b8b273b440398542bc5d10f2e1fd50e6dd8643b52cd315126c0162b8610c26	clang::FileSystemOptions	inputs	DiagnosticIDs.cpp	-
+ddac32c39c37edea863c7fffd09d7bb7318a94252fe8d5bbd8519d5d08658b00	clang::FileSystemStatCache	inputs	DiagnosticIDs.cpp	-
+7fa3bf43ad1d199452ae312142a78a4c6e7b23385177ca817ac74d36207e3c71	clang::FixItHint	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+2d8bc776087ff0654169d50974df5c3f3bae956299afa1787044abfa48b96dd8	clang::ForwardingDiagnosticConsumer	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+f3b854c86e7073b8d5b05e0d0f10ed6440f6506f9994bc266b78b5db1196d29c	clang::FullSourceLoc	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+534c243065e2cc70fdf3f051ad8bc45304f52cd47a3133413c9f2aeb288a46c2	clang::GVALinkage	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+cf2bd7f7611288b8f8c16d64964ce5743362dd843bf3ab73d13282ef3af66696	clang::HeaderDesc	inputs	IdentifierTable.cpp	-
+cabbc448e3edf3b424a472da9ce96cbad58247f43130c86009c44eaacd766474	clang::Hexagon::(anonymous enum)	inputs	IdentifierTable.cpp	-
+ffe9be5988f70e5836e485910bf7448aaab25058854329c86f7375aba3d7653b	clang::IdentifierInfo	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+118791f44324e1af855ca0b2a9c006876f82cf86d6d93b74e232020b0368f9ae	clang::IdentifierInfoLookup	inputs	IdentifierTable.cpp	-
+716d833394e24a4f157ddbcd9f3f2a7394c550d0bceef5ddb1f2f9fbf4b87c34	clang::IdentifierIterator	inputs	IdentifierTable.cpp	-
+a02e3b217faa4cce2b1c2468f4de9ae44233e71bc9e3ab34e246104bbd7b934a	clang::IdentifierLocPair	inputs	IdentifierTable.cpp	-
+d1406010b175515227e45d78d9b3efb282a5b19cd02b0f958ada4caf5586c2fe	clang::IdentifierTable	inputs	IdentifierTable.cpp	-
+01b0f2f124c41932f5ec6b6a585c7b9fb0fab880b07774d12a80b387a93ab4f8	clang::IfStatementKind	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+e1c6d1e1daab0def1a1cb8f85a8044dd998951955986f3dc81e2cd382818151f	clang::IgnoringDiagConsumer	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+2168008632832f4a580ca1409fe3f3b55b4ba15a04996ba23c002db3e9fe6473	clang::InBeforeInTUCacheEntry	inputs	DiagnosticIDs.cpp	-
+bbe5a2eaf98de4d11c7dd20e7a9801cec758939c8cd2b8b740d3e6673d8f5671	clang::InClassInitStyle	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+cf3208e3cc3caedbee78f1445fa8743c85ca213240c300d9a77e1475e4ee23ca	clang::InterestingIdentifier	inputs	IdentifierTable.cpp	-
+8cb3c970c552a53de4eed1ba8cb020543d72063637dce8947c75e291d5d348c8	clang::InterestingIdentifierBits	inputs	IdentifierTable.cpp	-
+1263b64279533c1af6b439833d8b58bd1c4d5a8145d7953ad68bbe5de900bbe1	clang::IntrusiveRefCntPtr	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+7968d08836a50970a3b0244a7202c724058f65bf0c9469e00434ed232e77ac78	clang::IntrusiveRefCntPtrInfo	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+6e6f5a3a1234d39c062c13d156b139cff760bac85d3c563497be907894aa6cbb	clang::LangFeatures	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+0384d76271b5975dcdb49999a72e5c6603782fc7e1b98d357a3b7bb540b1bb3c	clang::LangOptions	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+036e6b8b6d624175f1f61744456be60511796f3444085d81d0a524f2b145b384	clang::LangOptionsBase	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+de3046650e1648476c4930e8f0bc3dee515cc92ec91c96e73246333bb811c7a5	clang::LangStandard	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+51f47efbe15926ff7e23d38d2357f7aa832a2717a0817174348cde31be8747ce	clang::Language	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+2bae87d2f6d731a1bcdae73c29ba31489f137430982f6afd0f3c829976c483a1	clang::LanguageID	inputs	IdentifierTable.cpp	-
+edf0f1dbaad2d22930934fd42978e4f6ea4dce29e7fa57cdbc69f4509a8a5434	clang::LanguageLinkage	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+d0cb409cf542e60000de06a50c961dabb727264f9737c4b87845ed11cf5494e7	clang::LargestBuiltinID	inputs	IdentifierTable.cpp	-
+5e7cf5291aecff090859df96362b56cfb81fa4ad7609d1eeb264d579a375eecb	clang::LineTableInfo	inputs	DiagnosticIDs.cpp	-
+f19f846fbda30110a43ea787da7c009e6ebccece83190a64e70c48a9c89974ab	clang::Linkage	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+7dfcdada74e252fa7e367cba042fe152987e1585a00e6f748a690a6eb8693a8d	clang::LinkageInfo	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+623772a039edc10824f7b85cd2f5c1aebe8337aeff9f54839fccb374f60f84de	clang::LoongArch::(anonymous enum)	inputs	IdentifierTable.cpp	-
+0e90a40ba31280226b84a503e46352de2ffb7f75cb154ccecd55b6aa7770d3ff	clang::MSInheritanceModel	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+ae292ef61fe6b55d001d8f1806f51dc6f50c8ccd7b8d3fb30d47cc75e9c36274	clang::MSVtorDispMode	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+a92c8833d16be9d6c1bbd0bf2b555c46dad132096fbad6ffeef9107501363607	clang::Mips::(anonymous enum)	inputs	IdentifierTable.cpp	-
+d489cdb59a051e53508006b39644adb23eaab0040a6b5909405bc5d420010edd	clang::ModuleBuildStack	inputs	DiagnosticIDs.cpp	-
+4d41107f3ccf3e144d8545e63c2611aaf7d98a447f8fbe39c1e93c1b836a2c00	clang::MultiKeywordSelector	inputs	IdentifierTable.cpp	-
+632d10d62687eed546a0ba8d53db58fb9ea3aa14cff036ae32e96f8552c97131	clang::MultipleIncludeOpt	inputs	DependencyDirectivesScanner.cpp	-
+f43d58745c2a74cfde3c6ec2a734e79f8ea7524c4046fc77f1160e47d3b00167	clang::MutableArrayRef	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+9dd47ba20ea40033fecb4bd26d2c3194f7a6e898d82d0b2e4380db9ead32fbd4	clang::NEON::(anonymous enum)	inputs	IdentifierTable.cpp	-
+d6217c6e1935e0f17433927c5fa6247afcbf059728a3188093482e2aa5979684	clang::NVPTX::(anonymous enum)	inputs	IdentifierTable.cpp	-
+34b1b916a385eedd9ad279fbba373245e3b81bfd01cce5dd81c0e414e19673eb	clang::NeonTypeFlags	inputs	IdentifierTable.cpp	-
+981ae7f345f41745b4803b7cd5688cf2807473adfc41a99520f6ef7fe2a9a3dc	clang::NonOdrUseReason	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+b79d4d17212c7716bdb089180351e8a345ce21716cbda48b664240bd7533ff38	clang::NullabilityKind	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+9677d9e94e7cc3ab66f4fe4537931cfe58f8bb9ad56473c6ca5e10f4f5956c6c	clang::ObjCInstanceTypeFamily	inputs	IdentifierTable.cpp	-
+5b9d3b525da9b8cdbff70caa65b5e62985099dba4798086c2524d7bfde1867b0	clang::ObjCMethodFamily	inputs	IdentifierTable.cpp	-
+dab91c800ebd09a5d4f757e774f4c12612aa054a08333d2ca6301dc87260ccd2	clang::ObjCRuntime	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+440913a9ae2f327043b7fa4a0394e6724f5d57ca521e8fbc67dfe63e10d134e7	clang::ObjCStringFormatFamily	inputs	IdentifierTable.cpp	-
+7e1fa029fb183ca2152929582f3e8977818426c064c0a72314b770f30892c54f	clang::OptionalDirectoryEntryRef	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+a126492ff6c6443779d47cbbb800fedec5bafae518e282ce35e402802b8dd3dd	clang::OptionalFileEntryRef	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+112c46c7dcfec54c73f533ee6293e595da9b2ea634a8837d0fdd2730384988e4	clang::OverloadedOperatorKind	inputs	IdentifierTable.cpp	-
+e18e3470bb3b8107b39945d19d5df94d595383d5331c71659a8a295cd431fdc2	clang::OverloadsShown	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+91abaf5867c224b02ace0c706707a3c371f5f160d174e115c97f876c631f03ff	clang::OwningArrayRef	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+46a4e97dc3459c288ae089937a61f008faa3bc4e7766b607dbcf27cd40cfe35d	clang::PPC::(anonymous enum)	inputs	IdentifierTable.cpp	-
+993ee17a6784b9ada055eb19b588420a7b6f0dfdacc55141801a414371ffd39e	clang::PPConditionalInfo	inputs	DependencyDirectivesScanner.cpp	-
+15bbb8c412805c7ce2c5fd6eb139c6dd1d3c86873bc1ac588d050036a37ae55c	clang::ParameterABI	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+30f45fd237040f0d9eb4a716aeac8fa194f9ada91fe6a6ae37b236709676cb98	clang::ParseDiagnosticArgs(clang::DiagnosticOptions &, llvm::opt::ArgList &, clang::DiagnosticsEngine *, bool)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+7831c34a67c0d20d0b808b7bb4fff24507605619e1a4472c42bce70978c4e6a1	clang::PartialDiagnosticAt	inputs	DiagnosticTest.cpp	-
+f78d6bebb2254415ca6075de3ef89d934bfefd060e6fbf72736a0b7cd0896ae4	clang::PointerAuthenticationMode	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+d8cd14aecc5c99634851a48cc94c18e9c725ccb39a2a7dc9f1ef11f856494710	clang::PoisonIdentifierRAIIObject	inputs	IdentifierTable.cpp	-
+483b2fae04210ee602277fc86e515eff228af314a6790471547bad3ce5957f49	clang::PragmaHandler	inputs	DependencyDirectivesScanner.cpp	-
+2670e8780fca43c915c8995ae745148d6342efc2bfee82a824d3dd79d831fc08	clang::PragmaIntroducer	inputs	DependencyDirectivesScanner.cpp	-
+a2840c36599625f9e3d2298a6426f100b98b5bdb33e4412624b7694ffa3c57a1	clang::PragmaIntroducerKind	inputs	DependencyDirectivesScanner.cpp	-
+7a778b3a0dc94bcbec21946874e381884d1ca4f9a0ad7181af8d51ff0d60e854	clang::PragmaLoopHintInfo	inputs	DependencyDirectivesScanner.cpp	-
+0dd4f35abb84c8829858a60cffa97692d54af25dad3dedf3ded7ab02af2bd0cd	clang::PragmaNamespace	inputs	DependencyDirectivesScanner.cpp	-
+17c0702bceb0023869aaac0e26f747ab1650618b118db23dce4b439bef56898f	clang::PreambleBounds	inputs	DependencyDirectivesScanner.cpp	-
+623228c283a975a8d621a8d13244bcd9fb59245c6d7045f71a4439f8bb850125	clang::PresumedLoc	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+ec08c2e62f39c14580b461a12deffea516b0f92f1d560a7ed5bfb89d6338b6c3	clang::ProcessWarningOptions(clang::DiagnosticsEngine &, const clang::DiagnosticOptions &, bool)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+5e7b1542d54d2cbbd16323774a8e7f333b122550e63f7c2c95dad8fcab31502d	clang::RISCV::(anonymous enum)	inputs	IdentifierTable.cpp	-
+08e72c9e9283b001dba90b1f5615fd5fcee970d2ba7f8512a1ef9a66e3639c96	clang::RISCVVector::(anonymous enum)	inputs	IdentifierTable.cpp	-
+d2634512a2cbe8c5afccfe40b86d2a1ab9105c13b083bd1dd6996fa72d1c2761	clang::RefCountedBase	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+95bea27098ed5a7dac40173f8a7ea42e1202c12db97dff5d4fc3dcbb50d1fedf	clang::ReservedIdentifierStatus	inputs	IdentifierTable.cpp	-
+fd65cdb95aa13e02cbdc543de9980f9af605059237fc4b0035717bc735aa2e6f	clang::ReservedLiteralSuffixIdStatus	inputs	IdentifierTable.cpp	-
+460132e2d1ee988170de1afefa1e201873ab37b44eb339dadd1989d4e064b5f1	clang::SME::(anonymous enum)	inputs	IdentifierTable.cpp	-
+cbdd747e79f68b07199716d72ea3bc11cfe0c85935136248a72098794a0b6052	clang::SVE::(anonymous enum)	inputs	IdentifierTable.cpp	-
+622bd1b44bdc2577e1b4b37562f06302bbc9c5382e03f5539c28049a0b855806	clang::SVETypeFlags	inputs	IdentifierTable.cpp	-
+2686b243b20ff2649427d7a4d55c2beee41929054ee04ddd9aa84c9b44642769	clang::SanitizerKind	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+53c966bd3f572f26831d9aa25e0ae455974eed47c913a63da82af8cc910119be	clang::SanitizerSet	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+8479d8ffe2dbf67a3ef2bfdd6df4bb4b8fd2844a44242402b92fe3626e052cd6	clang::SaveAndRestore	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+bdc81bfcfbbd3fb4f6c6a668eb1d4b572134772eccdd0fe4f8b501a18a05b988	clang::ShaderStage	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+7330de6986ea6449acaf76c4c901d2ceab6fb3dbbee9fb972ac43d8ad0e81c91	clang::SmallString	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+ef0b9a9d47d064449f3c6d2597d5ff7c777452a574d15030d2961eb2ab0e45b4	clang::SmallVector	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+2c94ad69dbd76f9fc6ad7ed1df387e200078b25f9e971415c3fe24b1ddf5b83f	clang::SmallVectorImpl	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+f29855058419a63939d283d06388b368eff981aab23a517047c2e0f8fc93fedb	clang::SourceManagerForFile	inputs	DiagnosticIDs.cpp	-
+69249652c6f9c499fb61df244002fc2e67b1dac419c4d35d6528f699db9ffca9	clang::SrcMgr::CharacteristicKind	inputs	DiagnosticIDs.cpp	-
+771abf420bb982a3c9c2df782da0f3c62c4792a2608453184f24ae48755a8cda	clang::SrcMgr::ExpansionInfo	inputs	DiagnosticIDs.cpp	-
+ac137902b13d93dd24f2d7d71d386451a4755a6bd8974ab412c7054bf24a3ffd	clang::SrcMgr::FileInfo	inputs	DiagnosticIDs.cpp	-
+889c0a1bbc221ae114c46cc0be56aa1ff39b0f06b6e42cba6ae638481da41f18	clang::SrcMgr::LineOffsetMapping	inputs	DiagnosticIDs.cpp	-
+9e17f45c214330bb98d0d84d86b9783112d088fd22b71845afdfd010f4281268	clang::SrcMgr::SLocEntry	inputs	DiagnosticIDs.cpp	-
+6dedf809b80f13d7737a74a86ab965bed2c45923f82a69538efc18942df1127d	clang::SrcMgr::isModuleMap(clang::SrcMgr::CharacteristicKind)	inputs	DiagnosticIDs.cpp	-
+1808376f9c386cbfb21ffb3a449d99b208d4778e20a03a7e1a778946d47c0fea	clang::SrcMgr::isSystem(clang::SrcMgr::CharacteristicKind)	inputs	DiagnosticIDs.cpp	-
+8dad323e8127192ffeddee42d5781b99f0a4a4ea09ba94174d801feb25028e56	clang::StorageClass	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+7c6f1f664cbe7b2792955fa5203abbb83eb04e45c28c7ad4c8a8d2ff8e700659	clang::StorageDuration	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+511578060a23a037cb77f0d403351d0081ffac2d3decd6876c82b23f17ac6825	clang::StoredDiagnostic	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+7460afc9b3bd04dee27cb38f0715e36d29d70c567954dd8834576d02f5541468	clang::StreamingDiagnostic	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+11add06555dfc7b99d050a5017b3377d124b614e8fc9f3a1cb2781dd034c6987	clang::StringSizerHelper	inputs	DiagnosticIDs.cpp	-
+a16b3e7444323ec4438fce211cc72f87e1a1d479650b042b7b174f3c9d8447e6	clang::SystemZ::(anonymous enum)	inputs	IdentifierTable.cpp	-
+0665233c77594ff99ab11571e8403c730d653ef9af0c944f0641f4c244fd7c16	clang::TargetCXXABI	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+a1bf00cfb7dd1078194347fe6734b1b0fa8ec4337e7b20eb64de0a6098699803	clang::TargetInfo	inputs	IdentifierTable.cpp	-
+becaf37590ff7d5838bff282ae783fdfc1ec6fb40cb7c1d15c2aa5ffdb63a788	clang::TemplateDiffTypes	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+e7600d8e27856c1ee9207053b83651442e6db97cb3111095fece3e61f02f7315	clang::TemplateSpecializationKind	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+04f65e41765385233df166aa98bf1313945cebd84b87030e0cff0c0445eef531	clang::TextDiagnosticFormat	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+3083581dfce1994229f81d9776106ac200d9564bf7fa62dc5cb1d3e7b56d45e6	clang::ThreadStorageClassSpecifier	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+f59a23a955623c4b84ee2cbc76a3b67fd2189847e4e936b455f2110037b0af65	clang::ToggleHighlight	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+4a4f855bdb1199bf6adf50078bb0348db8cee85083a35ac1df1d4b0efa5ecc75	clang::Token	inputs	DependencyDirectivesScanner.cpp	-
+dbe580da479ff14403f6aa85cd110037596a37ee723987984c1b986f95a43257	clang::TranslationUnitKind	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+2b286d15c74f8a4b83b2d0d343bdb3534f69dbec8e7aeb5cc2f93aef1a78c1c8	clang::Twine	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+9e56d4fff03c3b5248f2e6a9125927ea1641c2a1a186f8d79bdc41ca38a4542e	clang::TypeSpecifierSign	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+4d77a60c44b30da51ad1b080a34f61949c1dd7c63cd44467505b5eb4f703dd6c	clang::TypeSpecifierType	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+78ed09d00a2388b0c196174f3237466f7f423a4debed6504da29e093d9481b8f	clang::TypeSpecifierWidth	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+7107460ef1c597867a649839ecf11de16f99bf9d28c5d42f8b90efc304f01791	clang::TypeSpecifiersPipe	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+6ffd5519d6351187067c2d0cd320f9deac41b6c722323a1572cefb7ea454eea4	clang::VE::(anonymous enum)	inputs	IdentifierTable.cpp	-
+41aeae2423c16821a7f85d37bbfe4922877e3cfe295dd2b26f8cd804f8e5b970	clang::Visibility	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+c91a7c4417c9a0e823b4fc9d81f74f927ece52660b4691155b13cb011a3c49fb	clang::WebAssembly::(anonymous enum)	inputs	IdentifierTable.cpp	-
+984e8a288cf06d17b3872f1edf8e8838fad296e04605af672ec628f4c756a8c7	clang::WrittenBuiltinSpecs	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+519f9ce134f9fc7a2a03784c566814e5c840ac97312d776ddb5503ded1a22d64	clang::X86::(anonymous enum)	inputs	IdentifierTable.cpp	-
+6eee7759c199e45c857200fffb7b29848ec23f963412a464ee2e833bdd2dbe59	clang::XCore::(anonymous enum)	inputs	IdentifierTable.cpp	-
+35ddd0391825d7c2ae78acf414dd722dc3c3e1f1b3498b7e276b7c2f63dc2069	clang::addHash	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+2263f55da6342c0ffa6aa00513bcdef831af83e3493e015096f29b3d7f032e79	clang::cast	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+a12174075db30633dcb3a0a100d9db035391f407f35366aa416e7af1b531e3ba	clang::cast_if_present	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+5f7afa18d781217a657c79f7c27dcef937b7163160e4f90e2fda9acc287bdd38	clang::cast_or_null	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+2c5f2c63994f9cefaad2102ea6d93b2530bb382ce9ea2a2748c911698108ee13	clang::charinfo::(anonymous enum)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+9ea1ee5f3fc7e3816587a5d2672fef69234ddef07b262edd3d6823cd534ce2b0	clang::charinfo::(anonymous enum)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+83dad3d7df8c534cdf6f0d6694316f41ae1b962f11732e78881e96cd25606094	clang::charinfo::InfoTable	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+c19bebafa04a4eb3f7e2e1e30b3f35b29265cb6fd2639bff24da182a786ce01e	clang::dependency_directives_scan::Directive	inputs	DependencyDirectivesScanner.cpp	-
+e742ad37703609006e5738448cc803a6d9d0e7ba0a4c9229cae36f1baa80861b	clang::dependency_directives_scan::DirectiveKind	inputs	DependencyDirectivesScanner.cpp	-
+c4031e8f3fa3620436cf2d2eae380dcf0d09559a8d15ec09af2aad4e896c276f	clang::dependency_directives_scan::Token	inputs	DependencyDirectivesScanner.cpp	-
+eba376f57e0f44c65cf94d58b5d00041a64b58b5f950caff1ea94d8ffead84b9	clang::detail::DeclarationNameExtra	inputs	IdentifierTable.cpp	-
+14372d995baf5e5f9484cfe396504003d22bbf4eecb905302ec848f55c4dfa25	clang::diag::(anonymous enum)	inputs	DiagnosticIDs.cpp	-
+1504d25545474e8adb2b1f65aedc2d17fb99fff67463754b94200aec47e223f8	clang::diag::(anonymous enum)	inputs	DiagnosticIDs.cpp	-
+28ecd5a50ecc2d045a98398ca4059c11ba0e375e7b87d15133ee9064af4115c8	clang::diag::(anonymous enum)	inputs	DiagnosticIDs.cpp	-
+37f3089c01a82464d8328752b9b818f6f1e3ff63a567635c23c5cbe809d7e906	clang::diag::(anonymous enum)	inputs	DiagnosticIDs.cpp	-
+50b074ae1fea7d7070d9e3b99cba787b60cb108ebbc48046b12f31e720e40056	clang::diag::(anonymous enum)	inputs	DiagnosticIDs.cpp	-
+63e0736af86a2355d398d786d09557965c6066b164d8c2dc9d737795aadf52d7	clang::diag::(anonymous enum)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+825e5834500bd87a198a8deeb40f8ae7acac907f09929056d0b78a3efbf54159	clang::diag::(anonymous enum)	inputs	DiagnosticIDs.cpp	-
+880fbe506e4e27ad077ddeebaebd12e6e24f7fae7d545fd9c027fa0f5391adaf	clang::diag::(anonymous enum)	inputs	DiagnosticIDs.cpp	-
+8b086ef77d0da6510597838ec1878b9727ab7c37eb297f8dc4cb12f9e0c92186	clang::diag::(anonymous enum)	inputs	DiagnosticIDs.cpp	-
+926b58523857c939651d65e2edbc2a3eca107c163fb2cd32f21819f78c720ab6	clang::diag::(anonymous enum)	inputs	DiagnosticIDs.cpp	-
+9bbfffd9714e4a672ddac3892014d192beb1d04b1e28cf4549f74e6ad8732d67	clang::diag::(anonymous enum)	inputs	DiagnosticIDs.cpp	-
+aaef1140089b95a8f47447de12688372b0b0b67976a4f6190437a35ee4927d55	clang::diag::(anonymous enum)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+c3fc4efc593a994cb860d845990224f05d700db4b5648afcebec9953ff042a4c	clang::diag::(anonymous enum)	inputs	DiagnosticIDs.cpp	-
+dd32218d56648c991aef00fd825ab4a0bfbc381c492c898a574083eb4727e9ae	clang::diag::(anonymous enum)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+fa7608dc1678866eeed46ff9e6cd7b9a52f92dd28928cb3424b88d3a38632417	clang::diag::(anonymous enum)	inputs	DiagnosticIDs.cpp	-
+765c6b7874335425ea9e8c884e9cc0da73783edbe83668ab981ce562e16a53ca	clang::diag::Flavor	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+d663f5235f731e2a927915fca325d094f1ba42695e4ad2905c689ee051e13078	clang::diag::Group	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+64a788d1eadd8df9786788e27dc1c3d4ab435a4c44153048d8f9d47dd4dfe0b9	clang::diag::kind	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+2fcbeeccef1589800ba01a6318bbbc5b756088ebe92d8f6afb2632a303f656a8	clang::dyn_cast	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+248eff51bb23ace0f4b077b737482b5de938982702e2b1139c56c9623f50ac58	clang::dyn_cast_if_present	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+9e3489210af3d04a52e10e701a54cb1a18fb8415d2f0fc6c3871893b84092501	clang::dyn_cast_or_null	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+ccf04c6dd78688bf8f559c21e241a9f262979d870b5bf3da4d3c351a614e0ea8	clang::escapeCStyle	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+2fc06ef1cd0f7bd9379e731e72505b3681a2a18c71d166c3dcf122ba155181f1	clang::getAccessSpelling(clang::AccessSpecifier)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+16dc61dc84e09c4219f7a681e94bb3581cf144309637667dbbc08df47c8cbf43	clang::getDefaultLanguageStandard(clang::Language, const llvm::Triple &)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+eadf98e0e20ecbe9583291961a427cc8cf141444b94cf1991d76f9f9fd0a44ba	clang::getFormalLinkage(clang::Linkage)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+9c5256d2cfb5b626eb636233d3aa9c4b32328f9db6faad18539f97fe30346811	clang::getNullabilitySpelling(clang::NullabilityKind, bool)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+b448c35249fc7f80abba9dd6eb7a787cbb568242ca5d3ecdcf053b6cb9121a1a	clang::getOpenMPSimpleClauseType(llvm::omp::Clause, llvm::StringRef, const clang::LangOptions &)	reach	-	-
+26a2e907f8cf98833ab2012b9d4a6e346d9a3610bb731893afed8473927cf240	clang::getOperatorSpelling(clang::OverloadedOperatorKind)	inputs	IdentifierTable.cpp	-
+e2b4706679048687ecdef5410153c56fedc6380bfd0c5a72c4996d6f96b4e078	clang::getPPTransparentSanitizers()	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+ab2c1b57a05af974a808db458cf66de923150a1a08ab1608801237e0ba01c168	clang::getParameterABISpelling(clang::ParameterABI)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+d0df3429e873f31a110a89f67c80cc6b2d11986bf68e193cce4e14df9e23bc29	clang::getRewrittenOverloadedOperator(clang::OverloadedOperatorKind)	inputs	IdentifierTable.cpp	-
+517b95d5c1b008428475c14dbc9822fe50de524e23d1903c39b5192abd91cb9c	clang::hasWeakerNullability(clang::NullabilityKind, clang::NullabilityKind)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+fd86023cb99b88b21470dc6498b72341ed6514fc94e60c989882c629b5a712d2	clang::hash_value	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+a0b9e917f630d068f7d335840b3accc5c9d4b7e5f9b8b7c440574d3a956a0824	clang::hash_value(clang::DirectoryEntryRef)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+277a9833d89ff5f9428e09bfe0eda5fbbdebb7e45cce333d5d5471e85ccee0d4	clang::hash_value(clang::FileEntryRef)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+37230e8770d83b2b16a13d4cc188e02e10c665d4eadddbfbac8894ff04b741c9	clang::hash_value(const clang::ObjCRuntime &)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+6bb090e566d62f29ba9d416862d4de6caa0863446438c514207e6236d33a8a95	clang::isCompoundAssignmentOperator(clang::OverloadedOperatorKind)	inputs	IdentifierTable.cpp	-
+4c191dd7c114dcfead06fc3b094c07ad2d64eef160ea691daf6d32acae75ef22	clang::isDiscardableGVALinkage(clang::GVALinkage)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+a06cfdf3744c658e2af2c314b6ed59ea313a392bf674e6a618510aad6c0bf2ed	clang::isExternalFormalLinkage(clang::Linkage)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+46eecf6faef7a8ad01baa4d4684a36df9dc4fb463ee1e39a5c5ba7a47ca046bf	clang::isExternallyVisible(clang::Linkage)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+3696fa184a43f5b6a908864bbee41dc1746958a86555c1f91589c5bbdb446ad8	clang::isFunctionLocalStringLiteralMacro(clang::tok::TokenKind, const clang::LangOptions &)	reach	-	-
+d43ac66d951712719e1009f175e520a0079e6e457efc0ef98c83da7508e21268	clang::isLegalForFunction(clang::StorageClass)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+a3b3a7d00c86b9ca4d65778d869466c9a67edc67884a7a052e174260a356c0fb	clang::isLegalForVariable(clang::StorageClass)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+ed1b5b53e9639d99e88c377b94277878e30d61c95b504b65282a562236f6a6a4	clang::isReservedAtGlobalScope(clang::ReservedIdentifierStatus)	inputs	IdentifierTable.cpp	-
+148c290a30115d13814c73a0e368b2d3edf359abb0ff72d8a692b4d63ed2a48a	clang::isReservedInAllContexts(clang::ReservedIdentifierStatus)	inputs	IdentifierTable.cpp	-
+b244dece05548ef28e9f5725484c87d203e1de9468145caa6fbf79c464f706b5	clang::isTemplateExplicitInstantiationOrSpecialization(clang::TemplateSpecializationKind)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+9b3d6441fa94aef19d5ea1abfe38c72e16a6e42dcd01b9a5c78549cc44c3034b	clang::isTemplateInstantiation(clang::TemplateSpecializationKind)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+05387bb396e9d3a5011ce4916ae1b82ded648d1b6c8f8ab5bdf6695a55eb3408	clang::isUniqueGVALinkage(clang::GVALinkage)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+05a5dd85a25c3ff4ea4aedad8711ffdcff786b7ff29123e033755fd79d4e7d49	clang::isa	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+20d087e612a45803bfceadca11d8782c9e6b7f9a468de2be61060642506c7e83	clang::isa_and_nonnull	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+b38f166a244bb3d27c72c75ec7cde00a2963143ebb7708097a478a283cd32596	clang::isa_and_present	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+4aa1cbf02b750b228ef96c9438ae5fd2f9e5b609954d852763a175f0ec51d5bc	clang::languageToString(clang::Language)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+a736b8da3d72066327f833d50ef7debcd7b15632e3c4aabd349c4a017a6f3792	clang::minLinkage(clang::Linkage, clang::Linkage)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+21d7c02d70151fa9328c64c2f34b5ce817dea0f46cfb6a0d3f5dce50aa386199	clang::minVisibility(clang::Visibility, clang::Visibility)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+5c956b716bc1be4951401bd6c5093e8fac14c8a0495aea10c2b7f1d6b1c1fad2	clang::operator!=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+9c6db565ae9213205ec6e6fc6b7313ad65d5c91e05105748150b997f66c42521	clang::operator!=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+b031e297e5d65c5e20146a1aea4f31b17ee1bd81c3a148ae87c203d753ea6d8c	clang::operator!=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+b57cef15552248ef6cf72e9d5ff6cb0dd3d983557106811245e50908dfe30d97	clang::operator!=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+e752168dd9ed7fcde1778001a80b8214c1de30b0d326f1ec9d20f7ec0e56641e	clang::operator!=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+16cd515b30a718efa2836a90f1a093b5580e4a38bb27c31b0b84174c9a54d7e9	clang::operator!=(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+08946373b61127f1dc42ec2cde160388d53f4510ea3a0dccc0d30914e8d59327	clang::operator!=(const clang::FileEntry *, const clang::CustomizableOptional<clang::FileEntryRef> &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+e427d7c64ef5be307cf95043525cb2cf7ea28279b1245cb33ef59c7c9d9a6dd0	clang::operator!=(const clang::FileEntry *, const clang::FileEntryRef &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+ffbd7dc358545bf7bf69f2c8580386bebe168b0ca2dc24d106495a3b5aca504b	clang::operator!=(const clang::FileEntryRef &, const clang::FileEntry *)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+04b966157d8f8c5b75b209c7867e54f936b38760c7d56f077cd15ef57c7c604e	clang::operator!=(const clang::FileEntryRef &, const clang::FileEntryRef &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+f3abc57a9c7fe76adebb3f8bcf9d36d8ca9ee8c3beb05b96dd6d03b50a6fc8dd	clang::operator!=(const clang::FullSourceLoc &, const clang::FullSourceLoc &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+2cf71ab0dbd6cb2ada299342737826b1bbf2bc061590c2ed10b00a2da5ad602d	clang::operator!=(const clang::ObjCRuntime &, const clang::ObjCRuntime &)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+d214e0d965701c8db3194933efe937ffcc4db0feaad75531f7eb988120d7faeb	clang::operator!=(const clang::TargetCXXABI &, const clang::TargetCXXABI &)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+5f41bac9908fd6dd7afaf4be01a845c98534ea31e765de64c1b2a8a8d27b1d09	clang::operator&(clang::DiagnosticLevelMask, clang::DiagnosticLevelMask)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+7638e184a318a7fcfeb846852888863d95415326c2391d940d56f54048d83740	clang::operator<	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+92ae7e02044e1a56f2303876b3cdfdfd05eccb4d09f1180efd9d00dcf14a2c50	clang::operator<	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+ca1ba9ea87240484fd518a6ccf577734d7c543feaa6830c09e90bddcdbd57e51	clang::operator<	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+de0c81ca04e6e5b9d06d85abafc32491f3a682659a6e3e822ceb0a5cc2915adb	clang::operator<	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+e7f3f8b6e6d94bd683acc11014d6dd0ce3d18da133009950010734ab76b5d339	clang::operator<	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+4483a7cb93a89afda992196d882155e99067715d7baedcfa7830ae3a5601ba95	clang::operator<<	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+b3a3045649ee52f49c0ccd3f7ef8492fe45244fad49c4123fb7d85bc48223140	clang::operator<<	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+362a61dac2ce7918837cb533e7e1e33a9aa66f1d9b4f120014f2438263df73c4	clang::operator<<(const clang::DiagnosticBuilder &, clang::AddFlagValue)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+fe2e54fe67f4f9beaba20a02b4b5b96a71256a4664fe24d23e392faa2cf95dbd	clang::operator<<(const clang::DiagnosticBuilder &, const clang::PartialDiagnostic &)	inputs	DiagnosticTest.cpp	-
+ee8843506b7c1cbc5970e6eb1326a149bf3fb45605fb5cae67d73599121d8b6c	clang::operator<<(const clang::StreamingDiagnostic &, clang::SourceLocation)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+c56ca9b078c7f8623f9d1b5bd9112c521a198bd08591ba4c42ab2530e5d01ec5	clang::operator<<(const clang::StreamingDiagnostic &, clang::SourceRange)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+be586cff6b06d53aa16a046674ce7b3c95757deb0c1c9510b5ae51bafa22b422	clang::operator<<(const clang::StreamingDiagnostic &, clang::tok::TokenKind)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+c31257494a42f6443631b483ef0375cb26605ba1a4af973c7ff4cbf106a95055	clang::operator<<(const clang::StreamingDiagnostic &, const char *)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+8503021b726989dec8613641a6e3b447285c9b7e8591bd75d8a8f5da602f5904	clang::operator<<(const clang::StreamingDiagnostic &, const clang::CharSourceRange &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+418529ac534e5e0babe21f0002330cb5a4ed52acbb68ad5c621cae5499ea53cb	clang::operator<<(const clang::StreamingDiagnostic &, const clang::FixItHint &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+70cbf11afac26a48964eac478063501538d1cfdb6d9faeea82976dcec462352a	clang::operator<<(const clang::StreamingDiagnostic &, const clang::IdentifierInfo *)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+757f72804816b7dc34963c9cbf8b6d3bd43ebd4361dd21237e208be06de26951	clang::operator<<(const clang::StreamingDiagnostic &, const std::optional<clang::CharSourceRange> &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+1bdd9961384b0edbff2fcad3eae516ebb2d61824ec4486ab1f48030c171c4fef	clang::operator<<(const clang::StreamingDiagnostic &, const std::optional<clang::FixItHint> &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+4e1a06c040ea40d7b6da88776f65f62cabe694e3bf6af40a967c2bb9d326f403	clang::operator<<(const clang::StreamingDiagnostic &, const std::optional<clang::SourceRange> &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+5015d9965852df804fe42825d3e806c248075b9b5409673cc11e738f47e8baf5	clang::operator<<(const clang::StreamingDiagnostic &, int)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+12b628da6e5e59e6613515808a2c629cc37fdc80c2db05c35e32b44cb290a776	clang::operator<<(const clang::StreamingDiagnostic &, llvm::ArrayRef<clang::FixItHint>)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+42f65bc50c8c6bad6304c537b122db7c3620d266f4954bade04fa36698fbb19f	clang::operator<<(const clang::StreamingDiagnostic &, llvm::ArrayRef<clang::SourceRange>)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+174ea89ffea258567a13a553209bde5c4d2acb03d9b6c204ca9613b92a216b75	clang::operator<<(const clang::StreamingDiagnostic &, llvm::Error &&)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+0345da65bad51f51a9414a8acf11a606d9e03dcd48bc6117e8c3fad22ea35f16	clang::operator<<(const clang::StreamingDiagnostic &, llvm::StringRef)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+78ca3462a87529453af2083d651976b1aec26fc328bdf6e656f42e201fadea75	clang::operator<<(const clang::StreamingDiagnostic &, long long)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+f82988ee7d1e8bff70290a95df87ba5f6a8f5fbda72b1d3cbc68071bdbe2076e	clang::operator<<(const clang::StreamingDiagnostic &, long)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+8a1807c69a59aee69385198521e5a4d1204b626a652f0736b3b658a94fb67452	clang::operator<<(const clang::StreamingDiagnostic &, std::pair<clang::NullabilityKind, bool>)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+08a1dda2ccce4a0eb5b4021aa95f921ac4d5bf11645a16f8d3dcc749ae8e213f	clang::operator<<(const clang::StreamingDiagnostic &, unsigned int)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+b59ec3574278854d96df3ba3f277b482cd94dc402e191faa318f283ba14de11f	clang::operator<<(const clang::StreamingDiagnostic &, unsigned long long)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+b18c5066ce4db18c10661adde04b136a00cc9d9d5ae15c5a23c4416e8a42e774	clang::operator<<(const clang::StreamingDiagnostic &, unsigned long)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+92de3720b5517313723a4606643bd1edcea649c62841cdf321b06dbd4c63c29d	clang::operator<<(llvm::raw_ostream &, clang::DiagnosticLevelMask)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+dd035b708143b90851c708ade5ff20654ae101848bd6a99e358864bdd1a017ca	clang::operator<<(llvm::raw_ostream &, clang::NullabilityKind)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+bd6d951d899e2bc8404bebcc7e43292e2a38265ba01a8f74a3ef4446f6bc82c6	clang::operator<<(llvm::raw_ostream &, const clang::ObjCRuntime &)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+fc3e2bd6ebfe68148529e6e058b9d98449ebe6206554fb3a432bb52381311764	clang::operator<<(llvm::raw_ostream &, const clang::StoredDiagnostic &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+0644380a70200ebd8037dd3169623718426ff7a547da5f9b058da51774493328	clang::operator<=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+883d7dc553510e635fe0008a268bcb6b9be3ce65fb0637e5c7e7c464393dc6a3	clang::operator<=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+b2b3ff2b32deafcc37b8c8266494372a21646fe8e6afccd6049bc0e3ed7641ed	clang::operator<=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+d0f6feeeef2a2f2ba579069a71741f9bcd40d8f6fc27260630b105253ad200b4	clang::operator<=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+f6bd2ac7c89ae4a6327990ee18ae81291b1dda0f126e0a6ac24239d4804f6009	clang::operator<=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+04b23ef504fa9d6acfba1870c2fccd9d778942aeb678ee6273b2884a9815acb9	clang::operator==	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+4dbfef24a2ebc9a525ff78ead92ecd24eb424f40947bab396cfcf014adb41013	clang::operator==	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+d1f235b7bb7a8bbea3113e9e704f74827c67970ec4c21d1744605676256c459f	clang::operator==	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+de92b9a2e17ec361563b1aa8f3d0a146f183da7ecefc5fb1259c371953a9c91f	clang::operator==	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+fe47687fc827defa592819e54d25a65e45e7e603aaee7b397671db305ad99ddd	clang::operator==	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+70d81c50ee8cec5a87dfe8729cb887ac6da5a37eada0ac5f1a809721f6a28e18	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+df8dd71d8fa8b88dcde31856c2cc13eb86b0ed6f8aaa8433f9e4b399e81383b9	clang::operator==(const clang::FileEntry *, const clang::CustomizableOptional<clang::FileEntryRef> &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+75b4cdff32316da3c512bb9af7f35bc1832983e02b41f52b8999f08c09ca9977	clang::operator==(const clang::FileEntry *, const clang::FileEntryRef &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+a461945741ad0b774f25f9f1b4c8e3042de54ab4a88486dd5d7d2d26c771f85f	clang::operator==(const clang::FileEntryRef &, const clang::FileEntry *)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+5f7dbd798b0051433724df3ef887946ecd28da569f59ee2c99fdb7e251d902ba	clang::operator==(const clang::FileEntryRef &, const clang::FileEntryRef &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+2bae74688370b7a586c8e3c7611db5c7d49195d98401b436bfd80415e552fe25	clang::operator==(const clang::FullSourceLoc &, const clang::FullSourceLoc &)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+e42a5c7b4c0c2ca9422348a289884cfd4b4b94490db29e3917c24ed6d301ee78	clang::operator==(const clang::ObjCRuntime &, const clang::ObjCRuntime &)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+3270c0e00117b74c16c05ff132c023295295864fc9823c4d90447129acf11770	clang::operator==(const clang::TargetCXXABI &, const clang::TargetCXXABI &)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+2085577ec09ec2be2b80021b40e4468b0828c800ce8f42a2fb0bb58c6034d106	clang::operator>	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+50a003d4c623c350b3ab0b65badf138f90306caff244540cfc003cc5da4c270d	clang::operator>	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+7609c5cd3437bddd36ec617f3f23bb6b7af9f3f29f5eccd08e86fa0dd158c605	clang::operator>	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+9e3eaa03d431082acfd97aa8827e5e2104081defa566baecceb953adb9192361	clang::operator>	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+ea93a21ba8607b8984e98c491bcd49922fec433174d83329a9206eb8659691bc	clang::operator>	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+07f9094620b32763dca47d9ac72e18740ce1dd9c3fd33e1d08d6ed91ef2e3c3e	clang::operator>=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+47a18b5c1f45aecfd03439729ac339ea6e804e85ca7496362d9dd8f8bd9167c2	clang::operator>=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+8c66c1c2a5b84380e8985d86ffea481ef56c8cf5f559a4ceb2c4ba19f03f1dfd	clang::operator>=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+af1f27a3ff96c78719faf64a1ee2b1392ad87a7147c74cc402f57663736cebdd	clang::operator>=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+d32bc9f54c39241eb79d358f49f0c46d5ba306c27d05489824950190393512d8	clang::operator>=	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+5137c9201345519c3ac9b2ba425e159936e49efb05e8ab8229c42b3a80aa8580	clang::operator|(clang::DiagnosticLevelMask, clang::DiagnosticLevelMask)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+10799f2e80bea33e1280965ad1c37bfacc389bcec9e06a3348df828c732df80b	clang::operator~(clang::DiagnosticLevelMask)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+529643db5854fd7e47fdb35de567e14052e702039bfcc14ad3a650b380ee8161	clang::optional_detail::OptionalStorage	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+40e5bf6e4e3f1c235d7c6935a513e36fdd49f87dcec131a866368f19cd02010c	clang::optional_detail::OptionalStorage<clang::DirectoryEntryRef>	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+579b1b708bf71eea14f974c0cd08f1fd829c70c85254bb7ddbf4a1c2f214dcc0	clang::optional_detail::OptionalStorage<clang::FileEntryRef>	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+6bd721eefccd7419c4d69e1b42ce6830660b16838c5cef06944c1b0507c72379	clang::parseSanitizerValue(llvm::StringRef, bool)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+92223dfdd325a4b49a5d13f9aa757cbfc6533c6375ba8e761c21336f2ca45fb2	clang::prepare_PragmaString(llvm::SmallVectorImpl<char> &)	inputs	DependencyDirectivesScanner.cpp	-
+efa96e08ee94d9171ea8a16c4cb793502d4f51d9c18b4645d08ccd33276ca138	clang::printDependencyDirectivesAsSource(llvm::StringRef, llvm::ArrayRef<clang::dependency_directives_scan::Directive>, llvm::raw_ostream &)	inputs	DependencyDirectivesScanner.cpp	-
+1a48cd430c1958cb32df412cdceee61bee241f75c50fa4b3281de4fd45a7d11b	clang::raw_ostream	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+56fc4dc6521d1b1483865aff17886ee013cd1a37671a545f971bb13bfd5b8709	clang::raw_pwrite_stream	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+cc83d2284f4c09cd07174a4580712e9d213fd190e0c60eed7f3ab53105f8192a	clang::serializeSanitizerSet(clang::SanitizerSet, llvm::SmallVectorImpl<llvm::StringRef> &)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp, Sanitizers.cpp	-
+154f3f09a8b5755ef870dd7059c86b1d23b144c80aff0bcf407bf7efb4b2a85d	clang::supportsVariadicCall(clang::CallingConv)	inputs	DependencyDirectivesScanner.cpp, DiagnosticIDs.cpp, DiagnosticTest.cpp, IdentifierTable.cpp	-
+2c7ae9347aec8826850dff5bc063cc7103ff7e9b316bfb43b3ec02ab6596d0dd	clang::tok::NotableIdentifierKind	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+377a5d96e5cdfe7615a0d3ff62203adb1b9f882b2ec5fb5e76e69c6767f79ded	clang::tok::ObjCKeywordKind	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+babf2fb4704e4c3abb05c1bc7a2ccfd1005a9adeb573af443bf886c72bc7ea1a	clang::tok::OnOffSwitch	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+712ccb07d557b2d6148312631f0c9521e746f16f975c0e04137a3c56118ed432	clang::tok::PPKeywordKind	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+c2fb47024dafd562b38b78f40a0e3fa63f281d2da6b97c30c850cd63cbee9bd2	clang::tok::getPPKeywordSpelling(clang::tok::PPKeywordKind)	inputs	DependencyDirectivesScanner.cpp, IdentifierTable.cpp	-
+b28685b2d15f4cb94ec41a22305b0e8463c11612b03f68f4fae364dcf8ce85db	clang::tokenIsLikeStringLiteral(const clang::Token &, const clang::LangOptions &)	reach	-	-

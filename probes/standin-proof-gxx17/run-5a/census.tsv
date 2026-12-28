@@ -1,0 +1,677 @@
+UNLANDED PROOF BRANCH, PARTS UNREVIEWED, HOLDS BY HAND POLICY (a decision figure: the tool did not find these holds itself).
+Slip ef30820c010c628a406b3b08d430cc90fa709721, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53
+aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full
+Proof head 735c2fd66b14 plus WP-875, WP-876 and WP-877, digest scheme 26.
+Run 5a uses the same empty branch of LLVM_PREFERRED_TYPE as run 4.
+Owned key	Name	First plan	Cause judgment	Rule	Initial policy root or S7 predecessor
+b6aa04f6d26c62d870aff6956de4c2efaa710d8f15dff8e0d0f4e87df69480cd	clang::ASTReader	1	initial	S7:primary_to_dependent	clang::SourceLocation
+1da3830b533e91bcff733438b011b51fc7530e7b6ef4c00c0fe173126cdf6724	clang::ASTWriter	1	initial	S7:primary_to_dependent	clang::SourceLocation
+f64d6c8372b36937a171796817c8877594c7cf3d1e51cade11692abf9f2d9cab	clang::DarwinSDKInfo	1	initial	S3:policy	clang::DarwinSDKInfo
+355a2a8f7a8f644421278f69e45b147d027ebd9e249e48b369c967e6592dfc7a	clang::DeclarationName	1	initial	S7:primary_to_dependent	clang::SourceLocation
+a53818c18aff40fa4d47dbc5c25e837b0ac3f0fe3b341bc2746abfc3fad270e3	clang::Diagnostic	1	initial	S7:primary_to_dependent	clang::SourceLocation
+eba11e977d3bbfbe0e7f6694b3a0c71b6e4088ccf7cbea11e213e7ff53eb1b71	clang::DiagnosticBuilder	1	initial	S7:primary_to_dependent	clang::SourceLocation
+36700779f3df017b2a200f9faaebbd837b1ededbaf52fbebd980c1ebd4b0768f	clang::DiagnosticErrorTrap	1	initial	S7:primary_to_dependent	clang::SourceLocation
+b35927ecbb03ed966da642a2ef61cffafdb9029ac9246779ddf29f50ce50c17b	clang::DiagnosticIDs	1	initial	S7:primary_to_dependent	clang::SourceLocation
+afebcb11d80103154b4ec45589981504289e56d03de7f1efd438de6431172952	clang::DiagnosticsEngine	1	initial	S7:dependent_to_primary	clang::SourceLocation
+d7cc8fd670806143ec7dfeaead4ab6070e39150a41b538d44a55eabbf76b3962	clang::DiagnosticsTestHelper(clang::DiagnosticsEngine &)	1	initial	S7:primary_to_dependent	clang::SourceLocation
+03b9c1d782d3d653a3e04bf4a2909a032b02df2ac7f1a87031f200acc6757d49	clang::FileID	1	initial	S7:dependent_to_primary	clang::SourceLocation
+381356b54b76b2f3af63c78431ea7ee8b23e5f5147602a8681793f124e415123	clang::Lexer	1	initial	S3:policy	clang::Lexer
+4df3d453619cef9ab04a3baa50f8315663fe554e8768dd9bccef324de6b86d18	clang::MacroArgs	1	initial	S7:primary_to_dependent	clang::Lexer
+6cd39e7845fd57c528c202deed71fe979f1acca255928119988b2f5c2b672887	clang::MacroInfo	1	initial	S7:dependent_to_primary	clang::Lexer
+febcc90f9f51870a6e69bc55cf35693d2ec0379842a8aff4544255da0eabc313	clang::ModuleMacro	1	initial	S7:dependent_to_primary	clang::Lexer
+26fbe4c8daa6f701eacb17b162adefebd861452cc73747e3ef20039f4ba98f1f	clang::OpenCLOptions	1	initial	S7:dependent_to_primary	clang::SourceLocation
+03da143f7751270c94ea2f36edd2d99ddd78f35850fb52145fd21647ae22994e	clang::PartialDiagnostic	1	initial	S7:primary_to_dependent	clang::SourceLocation
+d491b9fbd9ede4794b2ad0d70ede549823339d95fc17d6d015d965a149b93888	clang::PreprocessedEntity	1	initial	S7:dependent_to_primary	clang::SourceLocation
+57b9f22e443835a27559c2354b839c822353c0daa3fa6d7a0f3a44ebf0cbfc71	clang::PreprocessingRecord	1	initial	S7:dependent_to_primary	clang::SourceLocation
+56fa1a30a489494d2958d6d7a1703e59ee7bd997182c821d1822d94c2d8f9c22	clang::Preprocessor	1	initial	S7:primary_to_dependent	clang::Lexer
+e49f982e2c6318a6aaedca7c2085d79541947522a1eec7c7d7a60e0261336391	clang::PreprocessorLexer	1	initial	S7:dependent_to_primary	clang::Lexer
+692c4ef02485ea45f7e52aaf40c424bb0935435d2443818fa9e2dff5dd9cfe53	clang::Selector	1	initial	S7:dependent_to_primary	clang::SourceLocation
+85bf753b89fbfc9fccca08dbfa6afe6c4a4f32780c4da268cf7e6986a93fef4c	clang::SelectorTable	1	initial	S7:primary_to_dependent	clang::SourceLocation
+aa5003ce519f751a5527719376870d83cbeeedb2bf868c752f5dda7a4cafd793	clang::Sema	1	initial	S7:primary_to_dependent	clang::SourceLocation
+db1d22e85d9622cd5ce83f390ce47e94fccb1fd282fbfbe4f8b595c7d35a0697	clang::SourceLocation	1	initial	S3:policy	clang::SourceLocation
+7c1b3d0e3acf15a1d1f92907462bd332d54b41d0ed611ff9c800d20577732ff2	clang::SourceLocationEncoding	1	initial	S7:primary_to_dependent	clang::SourceLocation
+a4f0921471d4ddb305cf2663c3a8036e87a83bd23a39b39de89a474fa551d246	clang::SourceManager	1	initial	S7:primary_to_dependent	clang::SourceLocation
+65ec12b0fa36c6a7e3112953df848ed9a4b9d018bf6decf7351536f0d04fb108	clang::SourceManagerTestHelper	1	initial	S7:primary_to_dependent	clang::SourceLocation
+f45a885131346073c6ce61f02408ac6734181b43fa4c69e889b2e5c4f04b105e	clang::SourceRange	1	initial	S3:policy	clang::SourceRange
+e9a979ddbcfeff3e0e2088761c5ccfff731de83e1148f690e4d46dcdb0651f8b	clang::SrcMgr::ContentCache	1	initial	S3:policy	clang::SrcMgr::ContentCache
+d9ef91004cb5e709daa4e40dcda0f63501ca222699debf5c0eda340f86ef334e	clang::StringRef	1	initial	S3:policy	clang::StringRef
+f83c1e47970d3b4f5bc3349e40717a21ab1d9cd2c1c1bbc099dca604f2fca875	clang::TokenLexer	1	initial	S7:dependent_to_primary	clang::Lexer
+5b8247f9d0dcc16157656a4f32f8a78fdaeeecc6eb80992188ada17eb502a94c	clang::VAOptDefinitionContext	1	initial	S7:primary_to_dependent	clang::Lexer
+2f30e10e522a7b75001f6d41a09b3d11cd1de65fdb94d40540279ff8f2e53040	clang::VariadicMacroScopeGuard	1	initial	S7:primary_to_dependent	clang::Lexer
+4001a07821a257e4ba7adae287b2aee00835f3e8e8a49e8579900f1ae84a2f96	clang::VersionTuple	1	initial	S3:policy	clang::VersionTuple
+9a32ff0150ace25fe7d2a3853f88b3d008202d0e0b01db5146f37191d034e5ea	clang::diag::(anonymous enum)	1	initial	S3:policy	clang::diag::(anonymous enum)
+1c87a6f1a6f083358fd685bff062ecd46f3c5b0971c45f720a02cb7d0d876ff5	clang::diag::Severity	1	initial	S3:policy	clang::diag::Severity
+56371ac027f32d3c06f1b157361fd6f1c383ff1ddafea415e68417dcd0511eb6	clang::isASCII(char)	1	initial	S3:policy	clang::isASCII(char)
+7e3d5ca7a6b3dc3810892b49d226df088da2e6b45fbc14c664cd8e3c6f3ae93f	clang::isASCII(long)	1	initial	S3:policy	clang::isASCII(long)
+7e44cfeb409751740c6da083d8fa3450017fd6d8de25f9ec15556cacae73b9ad	clang::isASCII(unsigned char)	1	initial	S3:policy	clang::isASCII(unsigned char)
+79839e55aa02b3e0e14bfd2815c0cf415cb9b62229faaae783d1471bca89aada	clang::isASCII(unsigned int)	1	initial	S3:policy	clang::isASCII(unsigned int)
+da6d36d6ef4648404d39b5156a968bdc918fd35ae7205bf56e6b62050b68b34b	clang::isAlphanumeric(unsigned char)	1	initial	S3:policy	clang::isAlphanumeric(unsigned char)
+592d57ad3ccbde9b3e986e06e24c777bae1c3ecf8594cd040390e6740d330d9f	clang::isAsciiIdentifierContinue(unsigned char)	1	initial	S3:policy	clang::isAsciiIdentifierContinue(unsigned char)
+59e946acab5e1326a3ff1ba230eca89c368611c98decf9cff8a38347d5780bbd	clang::isAsciiIdentifierContinue(unsigned char, bool)	1	initial	S3:policy	clang::isAsciiIdentifierContinue(unsigned char, bool)
+845e62aa82f1c8f46219307771a2c72807cec596ebdbda008b1ad49bfb9e3203	clang::isAsciiIdentifierStart(unsigned char, bool)	1	initial	S3:policy	clang::isAsciiIdentifierStart(unsigned char, bool)
+9b7ec43e139ca5087462ef67924e02ceecb37ae67b82dccdaac0b16e7fff76f6	clang::isDigit(unsigned char)	1	initial	S3:policy	clang::isDigit(unsigned char)
+d2b3fe7391be7276d2fe34895f8d606bc437c12dc45b7d914e1509d382ccf54c	clang::isHexDigit(unsigned char)	1	initial	S3:policy	clang::isHexDigit(unsigned char)
+8814d99927a3af79487ae27ae511db61b8fcfc961b2f7bf6b03c3437a1c684a1	clang::isHorizontalWhitespace(unsigned char)	1	initial	S3:policy	clang::isHorizontalWhitespace(unsigned char)
+d483449dd9fd4d29f1e91dc6bfbba573103c9872dfc9509a1d0f72c2afcb34d3	clang::isLetter(unsigned char)	1	initial	S3:policy	clang::isLetter(unsigned char)
+31d45c1e788b0602f87401580be669e6fdf134de02d9eaa8ea8c56ee3f715c62	clang::isLowercase(unsigned char)	1	initial	S3:policy	clang::isLowercase(unsigned char)
+b2c13508836f9c73d204b0b9e67f789a33f63800a6e10bd2dbc35e53b2585b34	clang::isPreprocessingNumberBody(unsigned char)	1	initial	S3:policy	clang::isPreprocessingNumberBody(unsigned char)
+754ecd35fa896728383b3b052dd0532d1a28f32a6b41327b1ee4805676dfb40f	clang::isPrintable(unsigned char)	1	initial	S3:policy	clang::isPrintable(unsigned char)
+528d5d63be4ab6a4fe2e181fad25200b4b5cdda1c09da12c52374a4959e780df	clang::isPunctuation(unsigned char)	1	initial	S3:policy	clang::isPunctuation(unsigned char)
+b58dbea81cf0f57c31864dceee38870f74134d33a77357f27a6ea429800793e8	clang::isRawStringDelimBody(unsigned char)	1	initial	S3:policy	clang::isRawStringDelimBody(unsigned char)
+9aefb6589243f1ddce3f175ab3e8d96aabc6b2f2e715d4633e0772becf3e92b3	clang::isUppercase(unsigned char)	1	initial	S3:policy	clang::isUppercase(unsigned char)
+423e4714fb28f82a643cda1d4875c9fbd2d97a20e5952c2e664f4d10feb0e011	clang::isValidAsciiIdentifier(llvm::StringRef, bool)	1	initial	S3:policy	clang::isValidAsciiIdentifier(llvm::StringRef, bool)
+e59ad59f811602547ef3c90d3b9c125662d24e714ffb02c1903679e753873dd7	clang::isVerticalWhitespace(unsigned char)	1	initial	S3:policy	clang::isVerticalWhitespace(unsigned char)
+d314e15afeea62893813c6c759f80d245e05276a67e82dd2bf9ce7356d4c774a	clang::isWhitespace(unsigned char)	1	initial	S3:policy	clang::isWhitespace(unsigned char)
+97cded5715d0357d439a7b398be08c346d4fd9053bb8ef13bcc476a6a3cbc106	clang::operator!=(const clang::SourceLocation &, const clang::SourceLocation &)	1	initial	reach	clang::SourceLocation
+5ee063e4d75834478832f2c22b7bb457aadd39d9769313957600f39b4b9467d9	clang::operator<(const clang::SourceLocation &, const clang::SourceLocation &)	1	initial	reach	clang::SourceLocation
+b179e0c6e18b284b3069cf4583e656dd0d9fafcab471f26ba5b9e818a4c8057e	clang::operator<=(const clang::SourceLocation &, const clang::SourceLocation &)	1	initial	reach	clang::SourceLocation
+0632e2a1c67ae6e1e89ebb20e0b87d0f423784c78e540fc368bec58b3b911fff	clang::operator==(const clang::SourceLocation &, const clang::SourceLocation &)	1	initial	reach	clang::SourceLocation
+a9af377f9376601025bdad88f0edba861990404f06a1159438424fc362593392	clang::operator>(const clang::SourceLocation &, const clang::SourceLocation &)	1	initial	reach	clang::SourceLocation
+a827ff81e6d458d5bb504a1142c1e617d2df74447bb5245fcf5941b0a94c50a7	clang::operator>=(const clang::SourceLocation &, const clang::SourceLocation &)	1	initial	reach	clang::SourceLocation
+21ac19444e7021d3ceabda41c3362268356584a7bf784dd11f9a9ff13d7c6001	clang::scanSourceForDependencyDirectives(llvm::StringRef, llvm::SmallVectorImpl<clang::dependency_directives_scan::Token> &, llvm::SmallVectorImpl<clang::dependency_directives_scan::Directive> &, clang::DiagnosticsEngine *, clang::SourceLocation)	1	initial	reach	clang::SourceLocation
+178c9bfaef162bbc040402da8cb9d7750a0e2e78cf2daa4e629a3e8a2d08011e	clang::toLowercase(char)	1	initial	S3:policy	clang::toLowercase(char)
+e403d8d819b0b5e618ecbb4e999b7c810256c87f249bfc508c0334def6f5cbfa	clang::toUppercase(char)	1	initial	S3:policy	clang::toUppercase(char)
+4f7533c26124253b48b83a25297eccfacb8bc4ab58e6ce8bf74fdf4b48987456	clang::tok::TokenKind	1	initial	S3:policy	clang::tok::TokenKind
+16e55e3a358731f7b6445348edea57a51e574ef066a2d7b11b022505a98f83b5	clang::tok::getKeywordSpelling(clang::tok::TokenKind)	1	initial	reach	clang::tok::TokenKind
+08a0f3c91bc998e9635fc4aa46c6f9382740edc7796071ba8be5d1411d7a231c	clang::tok::getPunctuatorSpelling(clang::tok::TokenKind)	1	initial	reach	clang::tok::TokenKind
+ab4339a91670ce1bc3415ded10fdcd646dd18e22f3eb1db4bdde7c9936067a44	clang::tok::getTokenName(clang::tok::TokenKind)	1	initial	reach	clang::tok::TokenKind
+a039f6ce7b320b2bde175eaacd6f2f435a80e5e98c625cd6302f9223b3c37209	clang::tok::isAnnotation(clang::tok::TokenKind)	1	initial	reach	clang::tok::TokenKind
+3de430162959a6e1b2598d85539577aa05ea4e3d7e1e81b369243da9c8d21143	clang::tok::isAnyIdentifier(clang::tok::TokenKind)	1	initial	reach	clang::tok::TokenKind
+4f5548afd6c3fd05668d36853ad6bf413492c33aa0b40d410fed5d05276fa41f	clang::tok::isLiteral(clang::tok::TokenKind)	1	initial	reach	clang::tok::TokenKind
+d50051960c768db96188b632b293aff1e0ed67192cae4a307170dfe4f6a787ab	clang::tok::isPragmaAnnotation(clang::tok::TokenKind)	1	initial	reach	clang::tok::TokenKind
+fb20d31c883acab9f3de37e651cf13acf9e6c3c79e2e540046098a049e456be1	clang::tok::isRegularKeywordAttribute(clang::tok::TokenKind)	1	initial	reach	clang::tok::TokenKind
+2fe2f6e6010e6031c59915d31e56ad672a164478db22958af20389f99d314263	clang::tok::isStringLiteral(clang::tok::TokenKind)	1	initial	reach	clang::tok::TokenKind
+493aa4291c68a1c42de1564cba5c2ab2fd3c2647c691f09351c8ab01e83cd95c	clang::TargetOptions	2	2	diagnostic	-
+7fc18adb9f1b584488f61f03ecfb140c5c31b61851f12b80f15c68dfed32ac0e	clang::(anonymous namespace)::OpenCLVersionID	3	4	unnamed_view	-
+6e971b873372c4a33272970976ac5b5c74ae7e0c6effd43b0577be1343dcd72a	clang::(anonymous namespace)::encodeOpenCLVersion(unsigned int)	4	6	diagnostic	-
+8451bfdc00c815167114308f59081704a662cead81c959282f34b88242b03b6e	clang::(anonymous namespace)::isOpenCLVersionContainedInMask(const clang::LangOptions &, unsigned int)	5	8	diagnostic	-
+de1a26394f36546ec6dc8e6e4d2d9af2c7ee37bcadfda9a6d614d6828d93f46a	clang::AsanDetectStackUseAfterReturnModeFromString(llvm::StringRef)	6	10	file	-
+967ede5dca894f6956e92dfbcc6cfbda866bcaf3bcc6e57a8b14e3bf583d5e8f	clang::AsanDetectStackUseAfterReturnModeToString(llvm::AsanDetectStackUseAfterReturnMode)	6	10	file	-
+2aff854d5b88e1f654f936bf147d8de487b8db7951ec6064e92bd2deb9c901ee	clang::AsanDtorKindFromString(llvm::StringRef)	6	10	file	-
+b3026d5d8d2fdf4fae2ea40fa0efa8a7938297b09205ada091bf04a0968ff8ff	clang::AsanDtorKindToString(llvm::AsanDtorKind)	6	10	file	-
+85b66b5a2c7b42d4cebd7f91fd780a7a52e13f5c536b9cf60c2348b53b59ec89	clang::SanitizerMask	6	10	file	-
+315cb4741667d439a2ab69511db05e03dfea3768675464a3eebd3a4c11aab682	clang::addHash	6	10	file	-
+792dc71ba093aae62f03587de5db0b6e6722a4642f4a2ee2bccd2843c02a5e51	clang::diag::CustomDiagInfo	6	10	file	-
+dc787196a54e13dbf695af81424f6d346215f8d1d3a41579c9fe2786ad8cd6a3	clang::expandSanitizerGroups(clang::SanitizerMask)	6	10	reach	-
+23ebd529d65105c8305d47cf723041c6ee09dd7e761ce9ebcb2ead189e96096e	clang::hash_value(const clang::SanitizerMask &)	6	10	file	-
+49e85a4f330ec4d2b07023f742500cb9db84331e88f27df8cb3fe1701fe83d6a	clang::operator&(clang::SanitizerMask, const clang::SanitizerMask &)	6	10	file	-
+fae99f50d764adb99cf5be4ce170f59fbe60e16b47eef073d42c486ca24dc5cc	clang::operator|(clang::SanitizerMask, const clang::SanitizerMask &)	6	10	file	-
+634b4c57df2459ef1f520eb1963b53bbaf513d4e82c468d072e6d1b796349ef8	clang::operator~(clang::SanitizerMask)	6	10	file	-
+43170102b94161f25ed971ee56365981b28ee1ea457dd86a30fd100c873b99dd	clang::(anonymous enum)	7	12	inputs	-
+5b94d69b8fcf2899a553818d1b352b773194117fe01babe0ea71efd4f1ea5f19	clang::(anonymous enum)	7	12	inputs	-
+8bbcc13b7d4d0080cda833b317295ec39d4ea33e56691d6fca4d51ab07afae7f	clang::(anonymous enum)	7	12	inputs	-
+a65912fcede0b16706f4a81b049b68a69cb75f9206d0aea883b9a6eddb9135d8	clang::<deduction guide for CustomizableOptional>	7	12	inputs	-
+e617796f2bae0c98b1b22ed9ed80b495bc9e9f0b636850b2cbd2efc5a0b34825	clang::AArch64::(anonymous enum)	7	12	inputs	-
+d42f030e819e9c7c6d671b07dc4d0c3bd176f97a17c61b29e59ea359f583f355	clang::AMDGPU::(anonymous enum)	7	12	inputs	-
+7f08bb046b2e1adca82bc75e6c5474fee1ba63901447734fed1821e285de5453	clang::ARM::(anonymous enum)	7	12	inputs	-
+b3d123a0db02c3e2bfed9c7224f77e830583b8885265a74f3aea78ac48b14175	clang::AccessSpecifier	7	12	inputs	-
+fee66d8ca17099b03f779680251c9098b462533f17817fcf29687e6340ffc579	clang::AddFlagValue	7	12	inputs	-
+0a0553af90af827b827379e9728be7e9a5a14c42d2f9a986d0639c1ec6146d92	clang::ArrayRef	7	12	inputs	-
+57a57be3c06ac788318eddb8b10ee9a27d3912f5bc43c902b4821f36515a4308	clang::BPF::(anonymous enum)	7	12	inputs	-
+d159db669b21da3b828060eed5e3a7bfe5b3ae7158f0dd82f85a5ea07a1a5a67	clang::BeforeThanCompare	7	12	inputs	-
+32eb55d8cc7dd249031b431f632b326232d1f28bccedb4205cef651aace45931	clang::BeforeThanCompare<clang::SourceLocation>	7	12	inputs	-
+73f40836f81cad2c7eec669e29a06b4d8267816a9aae5235f1249c0ab0563679	clang::BeforeThanCompare<clang::SourceRange>	7	12	inputs	-
+4cff15068088c3db0ca3b64a69d8ed204a93ffbcd8be793522ef3b15466f801e	clang::Builtin::Context	7	12	inputs	-
+38e52a3a1d2d91833a995410c27b0b9189630d0a6c578d3b503db0be2247fda5	clang::Builtin::ID	7	12	inputs	-
+76e8722a5ef0db553598cf3bae2c00c6f02def23cc7bc0041f4d71acf0dcc627	clang::Builtin::Info	7	12	inputs	-
+9d41b7408f4dd9be0f0510f33799956ae3b9ce131694f692b66a3164e7b0e0e6	clang::Builtin::evaluateRequiredTargetFeatures(llvm::StringRef, const llvm::StringMap<bool> &)	7	12	inputs	-
+e16293d12636c5e6c5f6436b696ca87c66c01522f7a6c24c91f5f7d71ea7b724	clang::BuiltinTemplateKind	7	12	inputs	-
+7b15987cf3cfe2811d8ff0a4815f1646aae993e07744414ae60d0de7bb5bf9e2	clang::CallingConv	7	12	inputs	-
+989bd077501ce1baadea95515027e8f52e141019d11f7c73d007f18a5da75614	clang::CharSourceRange	7	12	inputs	-
+edeaceb9b19bf81fcad1a9836d22b8bdd0b83424f93613daeee36c3565aedd41	clang::CodeGenOptionsBase	7	12	S7:dependent_to_primary	clang::CompilerInvocationBase=7d70ca302dad089fcf7ee400c3d994f93f555860662b5e67cf74ae1655f5257e
+3fb6cf16d852d2d6b4db7ee962515e45e88fd29b5d9c7cb7438eb12cbceb2b07	clang::CommentOptions	7	12	inputs	-
+c629d584b90f12bf247f82648d5fefb7ac120e92ce0454521aef74244ac7b42c	clang::CompilerInvocation	7	12	inputs	-
+7d70ca302dad089fcf7ee400c3d994f93f555860662b5e67cf74ae1655f5257e	clang::CompilerInvocationBase	7	12	inputs	-
+31b3c3211b0af3a81669059fc254a7345612fd640061a0e83d80a91dfe3c425f	clang::ConflictMarkerKind	7	12	inputs	-
+c146f8a39f80ca590108384698a3c88e68ab10c82a551837fc7d33aff89d2fd3	clang::ConstexprSpecKind	7	12	inputs	-
+e6265d880a2996bd1da9bd3df13ec555b8c70ab468dffadd8027c1fdb781d22a	clang::CustomizableOptional	7	12	inputs	-
+67f16661024d4fcbc10094db34a3feaf8bc2659e0820d34a732bf8e0070a2eca	clang::DeclContext	7	12	inputs	-
+026bbcdf80921cb382c9baaee875496d16e68dcc46b8fcac0b55da0e6d6f30e4	clang::DeclarationNameTable	7	12	inputs	-
+eb58a45c066421f9470740b2898fb042d064009fa4505d15f1747009c37c49d9	clang::DiagNullabilityKind	7	12	inputs	-
+b0c7647f2b1ed05caf5dd843dfa72a05fa189f607f35ef9b115dd3229284c6c3	clang::DiagnosticConsumer	7	12	inputs	-
+bb1bd5fa90d952cbfea3268e9b98b80184bc63a88edc7742dd5ad01044378559	clang::DiagnosticError	7	12	inputs	-
+7bd93226b2cff35ea996bf1aa932f745da9f688a654617aeff303080eb8628c9	clang::DiagnosticLevelMask	7	12	inputs	-
+1105f7b526b26713895dd2ad61cad5fea347c0d3a114a5c6f1fff843d3c54dae	clang::DiagnosticMapping	7	12	inputs	-
+d17e731e850f0c702242ce76b5ed254463461eda2cf9dfed0fbfac36eb02d5f8	clang::DiagnosticOptions	7	12	inputs	-
+337b616d110034cef49744ea4ac77fff05a2baa483e62d077fb96079f5fc2ef1	clang::DiagnosticStorage	7	12	inputs	-
+e74d9c9c3d0c1da51bafa8638a89a040960e9f3adfdab08eb0d1736ac18816e6	clang::DirectoryEntry	7	12	inputs	-
+968409e875c1d088e24e55b9dbb7af1e2a88d5536be7faa48d5246c069e5aa29	clang::DirectoryEntryRef	7	12	inputs	-
+6bf34e46c624c6aca4348255c10ba81bba56b80b21c17d278b5aeb3d97a89542	clang::EmptyPragmaHandler	7	12	inputs	-
+a29fcc4f7827d8c72c4bb99e47f2dc9d02110a70a1d5a99eba64474c0eefa912	clang::EscapeChar	7	12	inputs	-
+65f258251344532b4e891d59fa6725c48a0960caa83b6611256a231705bf37f0	clang::EscapeStringForDiagnostic(llvm::StringRef, llvm::SmallVectorImpl<char> &)	7	12	inputs	-
+bd97d4424f58acf95ce7f0286f76de0576dd6d046e02cd7be155c2156ea25a5a	clang::Expected	7	12	inputs	-
+a9ec5a960bf912b8357e549239417afa69690ec396c7c38cc4cf9efcea535a90	clang::ExplicitSpecKind	7	12	inputs	-
+e8f246f7f6fa42a87b9df92fa32ac3a09386a72f847c03fb662f518cd98e6735	clang::ExprObjectKind	7	12	inputs	-
+b5af83021f905016c53d5fce216d49df477a2a10a6e95e50ff9c6c409c7abd07	clang::ExprValueKind	7	12	inputs	-
+43565e2a6a7fb6ebeb1270d0072711e9996230e7f0c49fbfc7d9eb597d1c2087	clang::ExternalSLocEntrySource	7	12	inputs	-
+c5459818566db1665c93a7bc7b7a7bdc5fe2af15323296ec4d3f2f1bebfaf4dc	clang::FPOptions	7	12	inputs	-
+0269a7842a196d63348ad5b88e266237d0a389c28612b844910bf28a4e79fa70	clang::FPOptionsOverride	7	12	inputs	-
+6bbc2ce35d0530c2194a0bc1779a171b9c83784783efdc915729ed72ea2e9006	clang::FileEntry	7	12	inputs	-
+acca47e0b3b7434c4cc1d6f3fc10b0f49f03d777643d290d7a567cb32906ef73	clang::FileEntryRef	7	12	inputs	-
+231e4fdbc04352c7126bc0361e5988921688e9980cd79b51e19a07bee315c91d	clang::FileEntryTestHelper	7	12	inputs	-
+253739d82486514ee3bf377f7c8f88fcb7d72a82d35f8cf4b30e24a3c17064fc	clang::FileManager	7	12	inputs	-
+3800a5bf82816814b89b1ac856477815917df504314b2ddbbd1e0f925b7b56a8	clang::FileMgr::MapEntryOptionalStorage	7	12	inputs	-
+82b8b273b440398542bc5d10f2e1fd50e6dd8643b52cd315126c0162b8610c26	clang::FileSystemOptions	7	12	inputs	-
+ddac32c39c37edea863c7fffd09d7bb7318a94252fe8d5bbd8519d5d08658b00	clang::FileSystemStatCache	7	12	inputs	-
+7fa3bf43ad1d199452ae312142a78a4c6e7b23385177ca817ac74d36207e3c71	clang::FixItHint	7	12	inputs	-
+2d8bc776087ff0654169d50974df5c3f3bae956299afa1787044abfa48b96dd8	clang::ForwardingDiagnosticConsumer	7	12	inputs	-
+f3b854c86e7073b8d5b05e0d0f10ed6440f6506f9994bc266b78b5db1196d29c	clang::FullSourceLoc	7	12	inputs	-
+534c243065e2cc70fdf3f051ad8bc45304f52cd47a3133413c9f2aeb288a46c2	clang::GVALinkage	7	12	inputs	-
+cf2bd7f7611288b8f8c16d64964ce5743362dd843bf3ab73d13282ef3af66696	clang::HeaderDesc	7	12	inputs	-
+cabbc448e3edf3b424a472da9ce96cbad58247f43130c86009c44eaacd766474	clang::Hexagon::(anonymous enum)	7	12	inputs	-
+ffe9be5988f70e5836e485910bf7448aaab25058854329c86f7375aba3d7653b	clang::IdentifierInfo	7	12	inputs	-
+118791f44324e1af855ca0b2a9c006876f82cf86d6d93b74e232020b0368f9ae	clang::IdentifierInfoLookup	7	12	inputs	-
+716d833394e24a4f157ddbcd9f3f2a7394c550d0bceef5ddb1f2f9fbf4b87c34	clang::IdentifierIterator	7	12	inputs	-
+a02e3b217faa4cce2b1c2468f4de9ae44233e71bc9e3ab34e246104bbd7b934a	clang::IdentifierLocPair	7	12	inputs	-
+d1406010b175515227e45d78d9b3efb282a5b19cd02b0f958ada4caf5586c2fe	clang::IdentifierTable	7	12	inputs	-
+01b0f2f124c41932f5ec6b6a585c7b9fb0fab880b07774d12a80b387a93ab4f8	clang::IfStatementKind	7	12	inputs	-
+e1c6d1e1daab0def1a1cb8f85a8044dd998951955986f3dc81e2cd382818151f	clang::IgnoringDiagConsumer	7	12	inputs	-
+2168008632832f4a580ca1409fe3f3b55b4ba15a04996ba23c002db3e9fe6473	clang::InBeforeInTUCacheEntry	7	12	inputs	-
+bbe5a2eaf98de4d11c7dd20e7a9801cec758939c8cd2b8b740d3e6673d8f5671	clang::InClassInitStyle	7	12	inputs	-
+cf3208e3cc3caedbee78f1445fa8743c85ca213240c300d9a77e1475e4ee23ca	clang::InterestingIdentifier	7	12	inputs	-
+8cb3c970c552a53de4eed1ba8cb020543d72063637dce8947c75e291d5d348c8	clang::InterestingIdentifierBits	7	12	inputs	-
+1263b64279533c1af6b439833d8b58bd1c4d5a8145d7953ad68bbe5de900bbe1	clang::IntrusiveRefCntPtr	7	12	inputs	-
+7968d08836a50970a3b0244a7202c724058f65bf0c9469e00434ed232e77ac78	clang::IntrusiveRefCntPtrInfo	7	12	inputs	-
+6e6f5a3a1234d39c062c13d156b139cff760bac85d3c563497be907894aa6cbb	clang::LangFeatures	7	12	inputs	-
+0384d76271b5975dcdb49999a72e5c6603782fc7e1b98d357a3b7bb540b1bb3c	clang::LangOptions	7	12	inputs	-
+036e6b8b6d624175f1f61744456be60511796f3444085d81d0a524f2b145b384	clang::LangOptionsBase	7	12	inputs	-
+de3046650e1648476c4930e8f0bc3dee515cc92ec91c96e73246333bb811c7a5	clang::LangStandard	7	12	inputs	-
+51f47efbe15926ff7e23d38d2357f7aa832a2717a0817174348cde31be8747ce	clang::Language	7	12	inputs	-
+2bae87d2f6d731a1bcdae73c29ba31489f137430982f6afd0f3c829976c483a1	clang::LanguageID	7	12	inputs	-
+edf0f1dbaad2d22930934fd42978e4f6ea4dce29e7fa57cdbc69f4509a8a5434	clang::LanguageLinkage	7	12	inputs	-
+d0cb409cf542e60000de06a50c961dabb727264f9737c4b87845ed11cf5494e7	clang::LargestBuiltinID	7	12	inputs	-
+5e7cf5291aecff090859df96362b56cfb81fa4ad7609d1eeb264d579a375eecb	clang::LineTableInfo	7	12	inputs	-
+f19f846fbda30110a43ea787da7c009e6ebccece83190a64e70c48a9c89974ab	clang::Linkage	7	12	inputs	-
+7dfcdada74e252fa7e367cba042fe152987e1585a00e6f748a690a6eb8693a8d	clang::LinkageInfo	7	12	inputs	-
+623772a039edc10824f7b85cd2f5c1aebe8337aeff9f54839fccb374f60f84de	clang::LoongArch::(anonymous enum)	7	12	inputs	-
+0e90a40ba31280226b84a503e46352de2ffb7f75cb154ccecd55b6aa7770d3ff	clang::MSInheritanceModel	7	12	inputs	-
+ae292ef61fe6b55d001d8f1806f51dc6f50c8ccd7b8d3fb30d47cc75e9c36274	clang::MSVtorDispMode	7	12	inputs	-
+a92c8833d16be9d6c1bbd0bf2b555c46dad132096fbad6ffeef9107501363607	clang::Mips::(anonymous enum)	7	12	inputs	-
+d489cdb59a051e53508006b39644adb23eaab0040a6b5909405bc5d420010edd	clang::ModuleBuildStack	7	12	inputs	-
+4d41107f3ccf3e144d8545e63c2611aaf7d98a447f8fbe39c1e93c1b836a2c00	clang::MultiKeywordSelector	7	12	inputs	-
+632d10d62687eed546a0ba8d53db58fb9ea3aa14cff036ae32e96f8552c97131	clang::MultipleIncludeOpt	7	12	inputs	-
+f43d58745c2a74cfde3c6ec2a734e79f8ea7524c4046fc77f1160e47d3b00167	clang::MutableArrayRef	7	12	inputs	-
+9dd47ba20ea40033fecb4bd26d2c3194f7a6e898d82d0b2e4380db9ead32fbd4	clang::NEON::(anonymous enum)	7	12	inputs	-
+d6217c6e1935e0f17433927c5fa6247afcbf059728a3188093482e2aa5979684	clang::NVPTX::(anonymous enum)	7	12	inputs	-
+34b1b916a385eedd9ad279fbba373245e3b81bfd01cce5dd81c0e414e19673eb	clang::NeonTypeFlags	7	12	inputs	-
+981ae7f345f41745b4803b7cd5688cf2807473adfc41a99520f6ef7fe2a9a3dc	clang::NonOdrUseReason	7	12	inputs	-
+b79d4d17212c7716bdb089180351e8a345ce21716cbda48b664240bd7533ff38	clang::NullabilityKind	7	12	inputs	-
+9677d9e94e7cc3ab66f4fe4537931cfe58f8bb9ad56473c6ca5e10f4f5956c6c	clang::ObjCInstanceTypeFamily	7	12	inputs	-
+5b9d3b525da9b8cdbff70caa65b5e62985099dba4798086c2524d7bfde1867b0	clang::ObjCMethodFamily	7	12	inputs	-
+dab91c800ebd09a5d4f757e774f4c12612aa054a08333d2ca6301dc87260ccd2	clang::ObjCRuntime	7	12	inputs	-
+440913a9ae2f327043b7fa4a0394e6724f5d57ca521e8fbc67dfe63e10d134e7	clang::ObjCStringFormatFamily	7	12	inputs	-
+7e1fa029fb183ca2152929582f3e8977818426c064c0a72314b770f30892c54f	clang::OptionalDirectoryEntryRef	7	12	inputs	-
+a126492ff6c6443779d47cbbb800fedec5bafae518e282ce35e402802b8dd3dd	clang::OptionalFileEntryRef	7	12	inputs	-
+112c46c7dcfec54c73f533ee6293e595da9b2ea634a8837d0fdd2730384988e4	clang::OverloadedOperatorKind	7	12	inputs	-
+e18e3470bb3b8107b39945d19d5df94d595383d5331c71659a8a295cd431fdc2	clang::OverloadsShown	7	12	inputs	-
+91abaf5867c224b02ace0c706707a3c371f5f160d174e115c97f876c631f03ff	clang::OwningArrayRef	7	12	inputs	-
+46a4e97dc3459c288ae089937a61f008faa3bc4e7766b607dbcf27cd40cfe35d	clang::PPC::(anonymous enum)	7	12	inputs	-
+993ee17a6784b9ada055eb19b588420a7b6f0dfdacc55141801a414371ffd39e	clang::PPConditionalInfo	7	12	inputs	-
+15bbb8c412805c7ce2c5fd6eb139c6dd1d3c86873bc1ac588d050036a37ae55c	clang::ParameterABI	7	12	inputs	-
+30f45fd237040f0d9eb4a716aeac8fa194f9ada91fe6a6ae37b236709676cb98	clang::ParseDiagnosticArgs(clang::DiagnosticOptions &, llvm::opt::ArgList &, clang::DiagnosticsEngine *, bool)	7	12	inputs	-
+7831c34a67c0d20d0b808b7bb4fff24507605619e1a4472c42bce70978c4e6a1	clang::PartialDiagnosticAt	7	12	inputs	-
+f78d6bebb2254415ca6075de3ef89d934bfefd060e6fbf72736a0b7cd0896ae4	clang::PointerAuthenticationMode	7	12	inputs	-
+d8cd14aecc5c99634851a48cc94c18e9c725ccb39a2a7dc9f1ef11f856494710	clang::PoisonIdentifierRAIIObject	7	12	inputs	-
+483b2fae04210ee602277fc86e515eff228af314a6790471547bad3ce5957f49	clang::PragmaHandler	7	12	inputs	-
+2670e8780fca43c915c8995ae745148d6342efc2bfee82a824d3dd79d831fc08	clang::PragmaIntroducer	7	12	inputs	-
+a2840c36599625f9e3d2298a6426f100b98b5bdb33e4412624b7694ffa3c57a1	clang::PragmaIntroducerKind	7	12	inputs	-
+7a778b3a0dc94bcbec21946874e381884d1ca4f9a0ad7181af8d51ff0d60e854	clang::PragmaLoopHintInfo	7	12	inputs	-
+0dd4f35abb84c8829858a60cffa97692d54af25dad3dedf3ded7ab02af2bd0cd	clang::PragmaNamespace	7	12	inputs	-
+17c0702bceb0023869aaac0e26f747ab1650618b118db23dce4b439bef56898f	clang::PreambleBounds	7	12	inputs	-
+623228c283a975a8d621a8d13244bcd9fb59245c6d7045f71a4439f8bb850125	clang::PresumedLoc	7	12	inputs	-
+ec08c2e62f39c14580b461a12deffea516b0f92f1d560a7ed5bfb89d6338b6c3	clang::ProcessWarningOptions(clang::DiagnosticsEngine &, const clang::DiagnosticOptions &, bool)	7	12	inputs	-
+5e7b1542d54d2cbbd16323774a8e7f333b122550e63f7c2c95dad8fcab31502d	clang::RISCV::(anonymous enum)	7	12	inputs	-
+08e72c9e9283b001dba90b1f5615fd5fcee970d2ba7f8512a1ef9a66e3639c96	clang::RISCVVector::(anonymous enum)	7	12	inputs	-
+d2634512a2cbe8c5afccfe40b86d2a1ab9105c13b083bd1dd6996fa72d1c2761	clang::RefCountedBase	7	12	inputs	-
+95bea27098ed5a7dac40173f8a7ea42e1202c12db97dff5d4fc3dcbb50d1fedf	clang::ReservedIdentifierStatus	7	12	inputs	-
+fd65cdb95aa13e02cbdc543de9980f9af605059237fc4b0035717bc735aa2e6f	clang::ReservedLiteralSuffixIdStatus	7	12	inputs	-
+460132e2d1ee988170de1afefa1e201873ab37b44eb339dadd1989d4e064b5f1	clang::SME::(anonymous enum)	7	12	inputs	-
+cbdd747e79f68b07199716d72ea3bc11cfe0c85935136248a72098794a0b6052	clang::SVE::(anonymous enum)	7	12	inputs	-
+622bd1b44bdc2577e1b4b37562f06302bbc9c5382e03f5539c28049a0b855806	clang::SVETypeFlags	7	12	inputs	-
+2686b243b20ff2649427d7a4d55c2beee41929054ee04ddd9aa84c9b44642769	clang::SanitizerKind	7	12	inputs	-
+53c966bd3f572f26831d9aa25e0ae455974eed47c913a63da82af8cc910119be	clang::SanitizerSet	7	12	inputs	-
+8479d8ffe2dbf67a3ef2bfdd6df4bb4b8fd2844a44242402b92fe3626e052cd6	clang::SaveAndRestore	7	12	inputs	-
+bdc81bfcfbbd3fb4f6c6a668eb1d4b572134772eccdd0fe4f8b501a18a05b988	clang::ShaderStage	7	12	inputs	-
+7330de6986ea6449acaf76c4c901d2ceab6fb3dbbee9fb972ac43d8ad0e81c91	clang::SmallString	7	12	inputs	-
+ef0b9a9d47d064449f3c6d2597d5ff7c777452a574d15030d2961eb2ab0e45b4	clang::SmallVector	7	12	inputs	-
+2c94ad69dbd76f9fc6ad7ed1df387e200078b25f9e971415c3fe24b1ddf5b83f	clang::SmallVectorImpl	7	12	inputs	-
+f29855058419a63939d283d06388b368eff981aab23a517047c2e0f8fc93fedb	clang::SourceManagerForFile	7	12	inputs	-
+69249652c6f9c499fb61df244002fc2e67b1dac419c4d35d6528f699db9ffca9	clang::SrcMgr::CharacteristicKind	7	12	inputs	-
+771abf420bb982a3c9c2df782da0f3c62c4792a2608453184f24ae48755a8cda	clang::SrcMgr::ExpansionInfo	7	12	inputs	-
+ac137902b13d93dd24f2d7d71d386451a4755a6bd8974ab412c7054bf24a3ffd	clang::SrcMgr::FileInfo	7	12	inputs	-
+889c0a1bbc221ae114c46cc0be56aa1ff39b0f06b6e42cba6ae638481da41f18	clang::SrcMgr::LineOffsetMapping	7	12	inputs	-
+9e17f45c214330bb98d0d84d86b9783112d088fd22b71845afdfd010f4281268	clang::SrcMgr::SLocEntry	7	12	inputs	-
+6dedf809b80f13d7737a74a86ab965bed2c45923f82a69538efc18942df1127d	clang::SrcMgr::isModuleMap(clang::SrcMgr::CharacteristicKind)	7	12	inputs	-
+1808376f9c386cbfb21ffb3a449d99b208d4778e20a03a7e1a778946d47c0fea	clang::SrcMgr::isSystem(clang::SrcMgr::CharacteristicKind)	7	12	inputs	-
+8dad323e8127192ffeddee42d5781b99f0a4a4ea09ba94174d801feb25028e56	clang::StorageClass	7	12	inputs	-
+7c6f1f664cbe7b2792955fa5203abbb83eb04e45c28c7ad4c8a8d2ff8e700659	clang::StorageDuration	7	12	inputs	-
+511578060a23a037cb77f0d403351d0081ffac2d3decd6876c82b23f17ac6825	clang::StoredDiagnostic	7	12	inputs	-
+7460afc9b3bd04dee27cb38f0715e36d29d70c567954dd8834576d02f5541468	clang::StreamingDiagnostic	7	12	inputs	-
+11add06555dfc7b99d050a5017b3377d124b614e8fc9f3a1cb2781dd034c6987	clang::StringSizerHelper	7	12	inputs	-
+a16b3e7444323ec4438fce211cc72f87e1a1d479650b042b7b174f3c9d8447e6	clang::SystemZ::(anonymous enum)	7	12	inputs	-
+0665233c77594ff99ab11571e8403c730d653ef9af0c944f0641f4c244fd7c16	clang::TargetCXXABI	7	12	inputs	-
+a1bf00cfb7dd1078194347fe6734b1b0fa8ec4337e7b20eb64de0a6098699803	clang::TargetInfo	7	12	inputs	-
+becaf37590ff7d5838bff282ae783fdfc1ec6fb40cb7c1d15c2aa5ffdb63a788	clang::TemplateDiffTypes	7	12	inputs	-
+e7600d8e27856c1ee9207053b83651442e6db97cb3111095fece3e61f02f7315	clang::TemplateSpecializationKind	7	12	inputs	-
+04f65e41765385233df166aa98bf1313945cebd84b87030e0cff0c0445eef531	clang::TextDiagnosticFormat	7	12	inputs	-
+3083581dfce1994229f81d9776106ac200d9564bf7fa62dc5cb1d3e7b56d45e6	clang::ThreadStorageClassSpecifier	7	12	inputs	-
+f59a23a955623c4b84ee2cbc76a3b67fd2189847e4e936b455f2110037b0af65	clang::ToggleHighlight	7	12	inputs	-
+4a4f855bdb1199bf6adf50078bb0348db8cee85083a35ac1df1d4b0efa5ecc75	clang::Token	7	12	inputs	-
+dbe580da479ff14403f6aa85cd110037596a37ee723987984c1b986f95a43257	clang::TranslationUnitKind	7	12	inputs	-
+2b286d15c74f8a4b83b2d0d343bdb3534f69dbec8e7aeb5cc2f93aef1a78c1c8	clang::Twine	7	12	inputs	-
+9e56d4fff03c3b5248f2e6a9125927ea1641c2a1a186f8d79bdc41ca38a4542e	clang::TypeSpecifierSign	7	12	inputs	-
+4d77a60c44b30da51ad1b080a34f61949c1dd7c63cd44467505b5eb4f703dd6c	clang::TypeSpecifierType	7	12	inputs	-
+78ed09d00a2388b0c196174f3237466f7f423a4debed6504da29e093d9481b8f	clang::TypeSpecifierWidth	7	12	inputs	-
+7107460ef1c597867a649839ecf11de16f99bf9d28c5d42f8b90efc304f01791	clang::TypeSpecifiersPipe	7	12	inputs	-
+6ffd5519d6351187067c2d0cd320f9deac41b6c722323a1572cefb7ea454eea4	clang::VE::(anonymous enum)	7	12	inputs	-
+41aeae2423c16821a7f85d37bbfe4922877e3cfe295dd2b26f8cd804f8e5b970	clang::Visibility	7	12	inputs	-
+c91a7c4417c9a0e823b4fc9d81f74f927ece52660b4691155b13cb011a3c49fb	clang::WebAssembly::(anonymous enum)	7	12	inputs	-
+984e8a288cf06d17b3872f1edf8e8838fad296e04605af672ec628f4c756a8c7	clang::WrittenBuiltinSpecs	7	12	inputs	-
+519f9ce134f9fc7a2a03784c566814e5c840ac97312d776ddb5503ded1a22d64	clang::X86::(anonymous enum)	7	12	inputs	-
+6eee7759c199e45c857200fffb7b29848ec23f963412a464ee2e833bdd2dbe59	clang::XCore::(anonymous enum)	7	12	inputs	-
+35ddd0391825d7c2ae78acf414dd722dc3c3e1f1b3498b7e276b7c2f63dc2069	clang::addHash	7	12	inputs	-
+2263f55da6342c0ffa6aa00513bcdef831af83e3493e015096f29b3d7f032e79	clang::cast	7	12	inputs	-
+a12174075db30633dcb3a0a100d9db035391f407f35366aa416e7af1b531e3ba	clang::cast_if_present	7	12	inputs	-
+5f7afa18d781217a657c79f7c27dcef937b7163160e4f90e2fda9acc287bdd38	clang::cast_or_null	7	12	inputs	-
+2c5f2c63994f9cefaad2102ea6d93b2530bb382ce9ea2a2748c911698108ee13	clang::charinfo::(anonymous enum)	7	12	inputs	-
+9ea1ee5f3fc7e3816587a5d2672fef69234ddef07b262edd3d6823cd534ce2b0	clang::charinfo::(anonymous enum)	7	12	inputs	-
+83dad3d7df8c534cdf6f0d6694316f41ae1b962f11732e78881e96cd25606094	clang::charinfo::InfoTable	7	12	inputs	-
+c19bebafa04a4eb3f7e2e1e30b3f35b29265cb6fd2639bff24da182a786ce01e	clang::dependency_directives_scan::Directive	7	12	inputs	-
+e742ad37703609006e5738448cc803a6d9d0e7ba0a4c9229cae36f1baa80861b	clang::dependency_directives_scan::DirectiveKind	7	12	inputs	-
+c4031e8f3fa3620436cf2d2eae380dcf0d09559a8d15ec09af2aad4e896c276f	clang::dependency_directives_scan::Token	7	12	inputs	-
+eba376f57e0f44c65cf94d58b5d00041a64b58b5f950caff1ea94d8ffead84b9	clang::detail::DeclarationNameExtra	7	12	inputs	-
+14372d995baf5e5f9484cfe396504003d22bbf4eecb905302ec848f55c4dfa25	clang::diag::(anonymous enum)	7	12	inputs	-
+1504d25545474e8adb2b1f65aedc2d17fb99fff67463754b94200aec47e223f8	clang::diag::(anonymous enum)	7	12	inputs	-
+28ecd5a50ecc2d045a98398ca4059c11ba0e375e7b87d15133ee9064af4115c8	clang::diag::(anonymous enum)	7	12	inputs	-
+37f3089c01a82464d8328752b9b818f6f1e3ff63a567635c23c5cbe809d7e906	clang::diag::(anonymous enum)	7	12	inputs	-
+50b074ae1fea7d7070d9e3b99cba787b60cb108ebbc48046b12f31e720e40056	clang::diag::(anonymous enum)	7	12	inputs	-
+63e0736af86a2355d398d786d09557965c6066b164d8c2dc9d737795aadf52d7	clang::diag::(anonymous enum)	7	12	inputs	-
+825e5834500bd87a198a8deeb40f8ae7acac907f09929056d0b78a3efbf54159	clang::diag::(anonymous enum)	7	12	inputs	-
+880fbe506e4e27ad077ddeebaebd12e6e24f7fae7d545fd9c027fa0f5391adaf	clang::diag::(anonymous enum)	7	12	inputs	-
+8b086ef77d0da6510597838ec1878b9727ab7c37eb297f8dc4cb12f9e0c92186	clang::diag::(anonymous enum)	7	12	inputs	-
+926b58523857c939651d65e2edbc2a3eca107c163fb2cd32f21819f78c720ab6	clang::diag::(anonymous enum)	7	12	inputs	-
+9bbfffd9714e4a672ddac3892014d192beb1d04b1e28cf4549f74e6ad8732d67	clang::diag::(anonymous enum)	7	12	inputs	-
+aaef1140089b95a8f47447de12688372b0b0b67976a4f6190437a35ee4927d55	clang::diag::(anonymous enum)	7	12	inputs	-
+c3fc4efc593a994cb860d845990224f05d700db4b5648afcebec9953ff042a4c	clang::diag::(anonymous enum)	7	12	inputs	-
+dd32218d56648c991aef00fd825ab4a0bfbc381c492c898a574083eb4727e9ae	clang::diag::(anonymous enum)	7	12	inputs	-
+fa7608dc1678866eeed46ff9e6cd7b9a52f92dd28928cb3424b88d3a38632417	clang::diag::(anonymous enum)	7	12	inputs	-
+765c6b7874335425ea9e8c884e9cc0da73783edbe83668ab981ce562e16a53ca	clang::diag::Flavor	7	12	inputs	-
+d663f5235f731e2a927915fca325d094f1ba42695e4ad2905c689ee051e13078	clang::diag::Group	7	12	inputs	-
+64a788d1eadd8df9786788e27dc1c3d4ab435a4c44153048d8f9d47dd4dfe0b9	clang::diag::kind	7	12	inputs	-
+2fcbeeccef1589800ba01a6318bbbc5b756088ebe92d8f6afb2632a303f656a8	clang::dyn_cast	7	12	inputs	-
+248eff51bb23ace0f4b077b737482b5de938982702e2b1139c56c9623f50ac58	clang::dyn_cast_if_present	7	12	inputs	-
+9e3489210af3d04a52e10e701a54cb1a18fb8415d2f0fc6c3871893b84092501	clang::dyn_cast_or_null	7	12	inputs	-
+ccf04c6dd78688bf8f559c21e241a9f262979d870b5bf3da4d3c351a614e0ea8	clang::escapeCStyle	7	12	inputs	-
+2fc06ef1cd0f7bd9379e731e72505b3681a2a18c71d166c3dcf122ba155181f1	clang::getAccessSpelling(clang::AccessSpecifier)	7	12	inputs	-
+16dc61dc84e09c4219f7a681e94bb3581cf144309637667dbbc08df47c8cbf43	clang::getDefaultLanguageStandard(clang::Language, const llvm::Triple &)	7	12	inputs	-
+eadf98e0e20ecbe9583291961a427cc8cf141444b94cf1991d76f9f9fd0a44ba	clang::getFormalLinkage(clang::Linkage)	7	12	inputs	-
+9c5256d2cfb5b626eb636233d3aa9c4b32328f9db6faad18539f97fe30346811	clang::getNullabilitySpelling(clang::NullabilityKind, bool)	7	12	inputs	-
+b448c35249fc7f80abba9dd6eb7a787cbb568242ca5d3ecdcf053b6cb9121a1a	clang::getOpenMPSimpleClauseType(llvm::omp::Clause, llvm::StringRef, const clang::LangOptions &)	7	12	reach	-
+26a2e907f8cf98833ab2012b9d4a6e346d9a3610bb731893afed8473927cf240	clang::getOperatorSpelling(clang::OverloadedOperatorKind)	7	12	inputs	-
+e2b4706679048687ecdef5410153c56fedc6380bfd0c5a72c4996d6f96b4e078	clang::getPPTransparentSanitizers()	7	12	inputs	-
+ab2c1b57a05af974a808db458cf66de923150a1a08ab1608801237e0ba01c168	clang::getParameterABISpelling(clang::ParameterABI)	7	12	inputs	-
+d0df3429e873f31a110a89f67c80cc6b2d11986bf68e193cce4e14df9e23bc29	clang::getRewrittenOverloadedOperator(clang::OverloadedOperatorKind)	7	12	inputs	-
+517b95d5c1b008428475c14dbc9822fe50de524e23d1903c39b5192abd91cb9c	clang::hasWeakerNullability(clang::NullabilityKind, clang::NullabilityKind)	7	12	inputs	-
+fd86023cb99b88b21470dc6498b72341ed6514fc94e60c989882c629b5a712d2	clang::hash_value	7	12	inputs	-
+a0b9e917f630d068f7d335840b3accc5c9d4b7e5f9b8b7c440574d3a956a0824	clang::hash_value(clang::DirectoryEntryRef)	7	12	inputs	-
+277a9833d89ff5f9428e09bfe0eda5fbbdebb7e45cce333d5d5471e85ccee0d4	clang::hash_value(clang::FileEntryRef)	7	12	inputs	-
+37230e8770d83b2b16a13d4cc188e02e10c665d4eadddbfbac8894ff04b741c9	clang::hash_value(const clang::ObjCRuntime &)	7	12	inputs	-
+6bb090e566d62f29ba9d416862d4de6caa0863446438c514207e6236d33a8a95	clang::isCompoundAssignmentOperator(clang::OverloadedOperatorKind)	7	12	inputs	-
+4c191dd7c114dcfead06fc3b094c07ad2d64eef160ea691daf6d32acae75ef22	clang::isDiscardableGVALinkage(clang::GVALinkage)	7	12	inputs	-
+a06cfdf3744c658e2af2c314b6ed59ea313a392bf674e6a618510aad6c0bf2ed	clang::isExternalFormalLinkage(clang::Linkage)	7	12	inputs	-
+46eecf6faef7a8ad01baa4d4684a36df9dc4fb463ee1e39a5c5ba7a47ca046bf	clang::isExternallyVisible(clang::Linkage)	7	12	inputs	-
+3696fa184a43f5b6a908864bbee41dc1746958a86555c1f91589c5bbdb446ad8	clang::isFunctionLocalStringLiteralMacro(clang::tok::TokenKind, const clang::LangOptions &)	7	12	reach	-
+d43ac66d951712719e1009f175e520a0079e6e457efc0ef98c83da7508e21268	clang::isLegalForFunction(clang::StorageClass)	7	12	inputs	-
+a3b3a7d00c86b9ca4d65778d869466c9a67edc67884a7a052e174260a356c0fb	clang::isLegalForVariable(clang::StorageClass)	7	12	inputs	-
+ed1b5b53e9639d99e88c377b94277878e30d61c95b504b65282a562236f6a6a4	clang::isReservedAtGlobalScope(clang::ReservedIdentifierStatus)	7	12	inputs	-
+148c290a30115d13814c73a0e368b2d3edf359abb0ff72d8a692b4d63ed2a48a	clang::isReservedInAllContexts(clang::ReservedIdentifierStatus)	7	12	inputs	-
+b244dece05548ef28e9f5725484c87d203e1de9468145caa6fbf79c464f706b5	clang::isTemplateExplicitInstantiationOrSpecialization(clang::TemplateSpecializationKind)	7	12	inputs	-
+9b3d6441fa94aef19d5ea1abfe38c72e16a6e42dcd01b9a5c78549cc44c3034b	clang::isTemplateInstantiation(clang::TemplateSpecializationKind)	7	12	inputs	-
+05387bb396e9d3a5011ce4916ae1b82ded648d1b6c8f8ab5bdf6695a55eb3408	clang::isUniqueGVALinkage(clang::GVALinkage)	7	12	inputs	-
+05a5dd85a25c3ff4ea4aedad8711ffdcff786b7ff29123e033755fd79d4e7d49	clang::isa	7	12	inputs	-
+20d087e612a45803bfceadca11d8782c9e6b7f9a468de2be61060642506c7e83	clang::isa_and_nonnull	7	12	inputs	-
+b38f166a244bb3d27c72c75ec7cde00a2963143ebb7708097a478a283cd32596	clang::isa_and_present	7	12	inputs	-
+4aa1cbf02b750b228ef96c9438ae5fd2f9e5b609954d852763a175f0ec51d5bc	clang::languageToString(clang::Language)	7	12	inputs	-
+a736b8da3d72066327f833d50ef7debcd7b15632e3c4aabd349c4a017a6f3792	clang::minLinkage(clang::Linkage, clang::Linkage)	7	12	inputs	-
+21d7c02d70151fa9328c64c2f34b5ce817dea0f46cfb6a0d3f5dce50aa386199	clang::minVisibility(clang::Visibility, clang::Visibility)	7	12	inputs	-
+5c956b716bc1be4951401bd6c5093e8fac14c8a0495aea10c2b7f1d6b1c1fad2	clang::operator!=	7	12	inputs	-
+9c6db565ae9213205ec6e6fc6b7313ad65d5c91e05105748150b997f66c42521	clang::operator!=	7	12	inputs	-
+b031e297e5d65c5e20146a1aea4f31b17ee1bd81c3a148ae87c203d753ea6d8c	clang::operator!=	7	12	inputs	-
+b57cef15552248ef6cf72e9d5ff6cb0dd3d983557106811245e50908dfe30d97	clang::operator!=	7	12	inputs	-
+e752168dd9ed7fcde1778001a80b8214c1de30b0d326f1ec9d20f7ec0e56641e	clang::operator!=	7	12	inputs	-
+16cd515b30a718efa2836a90f1a093b5580e4a38bb27c31b0b84174c9a54d7e9	clang::operator!=(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)	7	12	inputs	-
+08946373b61127f1dc42ec2cde160388d53f4510ea3a0dccc0d30914e8d59327	clang::operator!=(const clang::FileEntry *, const clang::CustomizableOptional<clang::FileEntryRef> &)	7	12	inputs	-
+e427d7c64ef5be307cf95043525cb2cf7ea28279b1245cb33ef59c7c9d9a6dd0	clang::operator!=(const clang::FileEntry *, const clang::FileEntryRef &)	7	12	inputs	-
+ffbd7dc358545bf7bf69f2c8580386bebe168b0ca2dc24d106495a3b5aca504b	clang::operator!=(const clang::FileEntryRef &, const clang::FileEntry *)	7	12	inputs	-
+04b966157d8f8c5b75b209c7867e54f936b38760c7d56f077cd15ef57c7c604e	clang::operator!=(const clang::FileEntryRef &, const clang::FileEntryRef &)	7	12	inputs	-
+f3abc57a9c7fe76adebb3f8bcf9d36d8ca9ee8c3beb05b96dd6d03b50a6fc8dd	clang::operator!=(const clang::FullSourceLoc &, const clang::FullSourceLoc &)	7	12	inputs	-
+2cf71ab0dbd6cb2ada299342737826b1bbf2bc061590c2ed10b00a2da5ad602d	clang::operator!=(const clang::ObjCRuntime &, const clang::ObjCRuntime &)	7	12	inputs	-
+d214e0d965701c8db3194933efe937ffcc4db0feaad75531f7eb988120d7faeb	clang::operator!=(const clang::TargetCXXABI &, const clang::TargetCXXABI &)	7	12	inputs	-
+5f41bac9908fd6dd7afaf4be01a845c98534ea31e765de64c1b2a8a8d27b1d09	clang::operator&(clang::DiagnosticLevelMask, clang::DiagnosticLevelMask)	7	12	inputs	-
+7638e184a318a7fcfeb846852888863d95415326c2391d940d56f54048d83740	clang::operator<	7	12	inputs	-
+92ae7e02044e1a56f2303876b3cdfdfd05eccb4d09f1180efd9d00dcf14a2c50	clang::operator<	7	12	inputs	-
+ca1ba9ea87240484fd518a6ccf577734d7c543feaa6830c09e90bddcdbd57e51	clang::operator<	7	12	inputs	-
+de0c81ca04e6e5b9d06d85abafc32491f3a682659a6e3e822ceb0a5cc2915adb	clang::operator<	7	12	inputs	-
+e7f3f8b6e6d94bd683acc11014d6dd0ce3d18da133009950010734ab76b5d339	clang::operator<	7	12	inputs	-
+4483a7cb93a89afda992196d882155e99067715d7baedcfa7830ae3a5601ba95	clang::operator<<	7	12	inputs	-
+b3a3045649ee52f49c0ccd3f7ef8492fe45244fad49c4123fb7d85bc48223140	clang::operator<<	7	12	inputs	-
+362a61dac2ce7918837cb533e7e1e33a9aa66f1d9b4f120014f2438263df73c4	clang::operator<<(const clang::DiagnosticBuilder &, clang::AddFlagValue)	7	12	inputs	-
+fe2e54fe67f4f9beaba20a02b4b5b96a71256a4664fe24d23e392faa2cf95dbd	clang::operator<<(const clang::DiagnosticBuilder &, const clang::PartialDiagnostic &)	7	12	inputs	-
+ee8843506b7c1cbc5970e6eb1326a149bf3fb45605fb5cae67d73599121d8b6c	clang::operator<<(const clang::StreamingDiagnostic &, clang::SourceLocation)	7	12	inputs	-
+c56ca9b078c7f8623f9d1b5bd9112c521a198bd08591ba4c42ab2530e5d01ec5	clang::operator<<(const clang::StreamingDiagnostic &, clang::SourceRange)	7	12	inputs	-
+be586cff6b06d53aa16a046674ce7b3c95757deb0c1c9510b5ae51bafa22b422	clang::operator<<(const clang::StreamingDiagnostic &, clang::tok::TokenKind)	7	12	inputs	-
+c31257494a42f6443631b483ef0375cb26605ba1a4af973c7ff4cbf106a95055	clang::operator<<(const clang::StreamingDiagnostic &, const char *)	7	12	inputs	-
+8503021b726989dec8613641a6e3b447285c9b7e8591bd75d8a8f5da602f5904	clang::operator<<(const clang::StreamingDiagnostic &, const clang::CharSourceRange &)	7	12	inputs	-
+418529ac534e5e0babe21f0002330cb5a4ed52acbb68ad5c621cae5499ea53cb	clang::operator<<(const clang::StreamingDiagnostic &, const clang::FixItHint &)	7	12	inputs	-
+70cbf11afac26a48964eac478063501538d1cfdb6d9faeea82976dcec462352a	clang::operator<<(const clang::StreamingDiagnostic &, const clang::IdentifierInfo *)	7	12	inputs	-
+757f72804816b7dc34963c9cbf8b6d3bd43ebd4361dd21237e208be06de26951	clang::operator<<(const clang::StreamingDiagnostic &, const std::optional<clang::CharSourceRange> &)	7	12	inputs	-
+1bdd9961384b0edbff2fcad3eae516ebb2d61824ec4486ab1f48030c171c4fef	clang::operator<<(const clang::StreamingDiagnostic &, const std::optional<clang::FixItHint> &)	7	12	inputs	-
+4e1a06c040ea40d7b6da88776f65f62cabe694e3bf6af40a967c2bb9d326f403	clang::operator<<(const clang::StreamingDiagnostic &, const std::optional<clang::SourceRange> &)	7	12	inputs	-
+5015d9965852df804fe42825d3e806c248075b9b5409673cc11e738f47e8baf5	clang::operator<<(const clang::StreamingDiagnostic &, int)	7	12	inputs	-
+12b628da6e5e59e6613515808a2c629cc37fdc80c2db05c35e32b44cb290a776	clang::operator<<(const clang::StreamingDiagnostic &, llvm::ArrayRef<clang::FixItHint>)	7	12	inputs	-
+42f65bc50c8c6bad6304c537b122db7c3620d266f4954bade04fa36698fbb19f	clang::operator<<(const clang::StreamingDiagnostic &, llvm::ArrayRef<clang::SourceRange>)	7	12	inputs	-
+174ea89ffea258567a13a553209bde5c4d2acb03d9b6c204ca9613b92a216b75	clang::operator<<(const clang::StreamingDiagnostic &, llvm::Error &&)	7	12	inputs	-
+0345da65bad51f51a9414a8acf11a606d9e03dcd48bc6117e8c3fad22ea35f16	clang::operator<<(const clang::StreamingDiagnostic &, llvm::StringRef)	7	12	inputs	-
+78ca3462a87529453af2083d651976b1aec26fc328bdf6e656f42e201fadea75	clang::operator<<(const clang::StreamingDiagnostic &, long long)	7	12	inputs	-
+f82988ee7d1e8bff70290a95df87ba5f6a8f5fbda72b1d3cbc68071bdbe2076e	clang::operator<<(const clang::StreamingDiagnostic &, long)	7	12	inputs	-
+8a1807c69a59aee69385198521e5a4d1204b626a652f0736b3b658a94fb67452	clang::operator<<(const clang::StreamingDiagnostic &, std::pair<clang::NullabilityKind, bool>)	7	12	inputs	-
+08a1dda2ccce4a0eb5b4021aa95f921ac4d5bf11645a16f8d3dcc749ae8e213f	clang::operator<<(const clang::StreamingDiagnostic &, unsigned int)	7	12	inputs	-
+b59ec3574278854d96df3ba3f277b482cd94dc402e191faa318f283ba14de11f	clang::operator<<(const clang::StreamingDiagnostic &, unsigned long long)	7	12	inputs	-
+b18c5066ce4db18c10661adde04b136a00cc9d9d5ae15c5a23c4416e8a42e774	clang::operator<<(const clang::StreamingDiagnostic &, unsigned long)	7	12	inputs	-
+92de3720b5517313723a4606643bd1edcea649c62841cdf321b06dbd4c63c29d	clang::operator<<(llvm::raw_ostream &, clang::DiagnosticLevelMask)	7	12	inputs	-
+dd035b708143b90851c708ade5ff20654ae101848bd6a99e358864bdd1a017ca	clang::operator<<(llvm::raw_ostream &, clang::NullabilityKind)	7	12	inputs	-
+bd6d951d899e2bc8404bebcc7e43292e2a38265ba01a8f74a3ef4446f6bc82c6	clang::operator<<(llvm::raw_ostream &, const clang::ObjCRuntime &)	7	12	inputs	-
+fc3e2bd6ebfe68148529e6e058b9d98449ebe6206554fb3a432bb52381311764	clang::operator<<(llvm::raw_ostream &, const clang::StoredDiagnostic &)	7	12	inputs	-
+0644380a70200ebd8037dd3169623718426ff7a547da5f9b058da51774493328	clang::operator<=	7	12	inputs	-
+883d7dc553510e635fe0008a268bcb6b9be3ce65fb0637e5c7e7c464393dc6a3	clang::operator<=	7	12	inputs	-
+b2b3ff2b32deafcc37b8c8266494372a21646fe8e6afccd6049bc0e3ed7641ed	clang::operator<=	7	12	inputs	-
+d0f6feeeef2a2f2ba579069a71741f9bcd40d8f6fc27260630b105253ad200b4	clang::operator<=	7	12	inputs	-
+f6bd2ac7c89ae4a6327990ee18ae81291b1dda0f126e0a6ac24239d4804f6009	clang::operator<=	7	12	inputs	-
+04b23ef504fa9d6acfba1870c2fccd9d778942aeb678ee6273b2884a9815acb9	clang::operator==	7	12	inputs	-
+4dbfef24a2ebc9a525ff78ead92ecd24eb424f40947bab396cfcf014adb41013	clang::operator==	7	12	inputs	-
+d1f235b7bb7a8bbea3113e9e704f74827c67970ec4c21d1744605676256c459f	clang::operator==	7	12	inputs	-
+de92b9a2e17ec361563b1aa8f3d0a146f183da7ecefc5fb1259c371953a9c91f	clang::operator==	7	12	inputs	-
+fe47687fc827defa592819e54d25a65e45e7e603aaee7b397671db305ad99ddd	clang::operator==	7	12	inputs	-
+70d81c50ee8cec5a87dfe8729cb887ac6da5a37eada0ac5f1a809721f6a28e18	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)	7	12	inputs	-
+df8dd71d8fa8b88dcde31856c2cc13eb86b0ed6f8aaa8433f9e4b399e81383b9	clang::operator==(const clang::FileEntry *, const clang::CustomizableOptional<clang::FileEntryRef> &)	7	12	inputs	-
+75b4cdff32316da3c512bb9af7f35bc1832983e02b41f52b8999f08c09ca9977	clang::operator==(const clang::FileEntry *, const clang::FileEntryRef &)	7	12	inputs	-
+a461945741ad0b774f25f9f1b4c8e3042de54ab4a88486dd5d7d2d26c771f85f	clang::operator==(const clang::FileEntryRef &, const clang::FileEntry *)	7	12	inputs	-
+5f7dbd798b0051433724df3ef887946ecd28da569f59ee2c99fdb7e251d902ba	clang::operator==(const clang::FileEntryRef &, const clang::FileEntryRef &)	7	12	inputs	-
+2bae74688370b7a586c8e3c7611db5c7d49195d98401b436bfd80415e552fe25	clang::operator==(const clang::FullSourceLoc &, const clang::FullSourceLoc &)	7	12	inputs	-
+e42a5c7b4c0c2ca9422348a289884cfd4b4b94490db29e3917c24ed6d301ee78	clang::operator==(const clang::ObjCRuntime &, const clang::ObjCRuntime &)	7	12	inputs	-
+3270c0e00117b74c16c05ff132c023295295864fc9823c4d90447129acf11770	clang::operator==(const clang::TargetCXXABI &, const clang::TargetCXXABI &)	7	12	inputs	-
+2085577ec09ec2be2b80021b40e4468b0828c800ce8f42a2fb0bb58c6034d106	clang::operator>	7	12	inputs	-
+50a003d4c623c350b3ab0b65badf138f90306caff244540cfc003cc5da4c270d	clang::operator>	7	12	inputs	-
+7609c5cd3437bddd36ec617f3f23bb6b7af9f3f29f5eccd08e86fa0dd158c605	clang::operator>	7	12	inputs	-
+9e3eaa03d431082acfd97aa8827e5e2104081defa566baecceb953adb9192361	clang::operator>	7	12	inputs	-
+ea93a21ba8607b8984e98c491bcd49922fec433174d83329a9206eb8659691bc	clang::operator>	7	12	inputs	-
+07f9094620b32763dca47d9ac72e18740ce1dd9c3fd33e1d08d6ed91ef2e3c3e	clang::operator>=	7	12	inputs	-
+47a18b5c1f45aecfd03439729ac339ea6e804e85ca7496362d9dd8f8bd9167c2	clang::operator>=	7	12	inputs	-
+8c66c1c2a5b84380e8985d86ffea481ef56c8cf5f559a4ceb2c4ba19f03f1dfd	clang::operator>=	7	12	inputs	-
+af1f27a3ff96c78719faf64a1ee2b1392ad87a7147c74cc402f57663736cebdd	clang::operator>=	7	12	inputs	-
+d32bc9f54c39241eb79d358f49f0c46d5ba306c27d05489824950190393512d8	clang::operator>=	7	12	inputs	-
+5137c9201345519c3ac9b2ba425e159936e49efb05e8ab8229c42b3a80aa8580	clang::operator|(clang::DiagnosticLevelMask, clang::DiagnosticLevelMask)	7	12	inputs	-
+10799f2e80bea33e1280965ad1c37bfacc389bcec9e06a3348df828c732df80b	clang::operator~(clang::DiagnosticLevelMask)	7	12	inputs	-
+529643db5854fd7e47fdb35de567e14052e702039bfcc14ad3a650b380ee8161	clang::optional_detail::OptionalStorage	7	12	inputs	-
+40e5bf6e4e3f1c235d7c6935a513e36fdd49f87dcec131a866368f19cd02010c	clang::optional_detail::OptionalStorage<clang::DirectoryEntryRef>	7	12	inputs	-
+579b1b708bf71eea14f974c0cd08f1fd829c70c85254bb7ddbf4a1c2f214dcc0	clang::optional_detail::OptionalStorage<clang::FileEntryRef>	7	12	inputs	-
+6bd721eefccd7419c4d69e1b42ce6830660b16838c5cef06944c1b0507c72379	clang::parseSanitizerValue(llvm::StringRef, bool)	7	12	inputs	-
+92223dfdd325a4b49a5d13f9aa757cbfc6533c6375ba8e761c21336f2ca45fb2	clang::prepare_PragmaString(llvm::SmallVectorImpl<char> &)	7	12	inputs	-
+efa96e08ee94d9171ea8a16c4cb793502d4f51d9c18b4645d08ccd33276ca138	clang::printDependencyDirectivesAsSource(llvm::StringRef, llvm::ArrayRef<clang::dependency_directives_scan::Directive>, llvm::raw_ostream &)	7	12	inputs	-
+1a48cd430c1958cb32df412cdceee61bee241f75c50fa4b3281de4fd45a7d11b	clang::raw_ostream	7	12	inputs	-
+56fc4dc6521d1b1483865aff17886ee013cd1a37671a545f971bb13bfd5b8709	clang::raw_pwrite_stream	7	12	inputs	-
+cc83d2284f4c09cd07174a4580712e9d213fd190e0c60eed7f3ab53105f8192a	clang::serializeSanitizerSet(clang::SanitizerSet, llvm::SmallVectorImpl<llvm::StringRef> &)	7	12	inputs	-
+154f3f09a8b5755ef870dd7059c86b1d23b144c80aff0bcf407bf7efb4b2a85d	clang::supportsVariadicCall(clang::CallingConv)	7	12	inputs	-
+2c7ae9347aec8826850dff5bc063cc7103ff7e9b316bfb43b3ec02ab6596d0dd	clang::tok::NotableIdentifierKind	7	12	inputs	-
+377a5d96e5cdfe7615a0d3ff62203adb1b9f882b2ec5fb5e76e69c6767f79ded	clang::tok::ObjCKeywordKind	7	12	inputs	-
+babf2fb4704e4c3abb05c1bc7a2ccfd1005a9adeb573af443bf886c72bc7ea1a	clang::tok::OnOffSwitch	7	12	inputs	-
+712ccb07d557b2d6148312631f0c9521e746f16f975c0e04137a3c56118ed432	clang::tok::PPKeywordKind	7	12	inputs	-
+c2fb47024dafd562b38b78f40a0e3fa63f281d2da6b97c30c850cd63cbee9bd2	clang::tok::getPPKeywordSpelling(clang::tok::PPKeywordKind)	7	12	inputs	-
+b28685b2d15f4cb94ec41a22305b0e8463c11612b03f68f4fae364dcf8ce85db	clang::tokenIsLikeStringLiteral(const clang::Token &, const clang::LangOptions &)	7	12	reach	-
+4221dd5fcf64c1f94f90f683b944e58362c027e72a4a293f6b66d93987fab262	clang::DirectoryLookup	8	14	S7:primary_to_dependent	clang::HeaderSearch=4488b3a96e99e3053373ad21ad30ed97101bafe78c91259491a1c53c59005984
+4488b3a96e99e3053373ad21ad30ed97101bafe78c91259491a1c53c59005984	clang::HeaderSearch	8	14	S7:primary_to_dependent	clang::detail::SearchDirIteratorImpl=9cf5a0bcea70194200ed4a641a7c7caead3f430a7e4cd0d9caa1253f69b88bf5
+9cf5a0bcea70194200ed4a641a7c7caead3f430a7e4cd0d9caa1253f69b88bf5	clang::detail::SearchDirIteratorImpl	8	14	finding	-
+00cb9282c9b26918562cba39bbd3d42e2d688b17cb6f00aa23a36213e5a9fd5f	clang::targets::DarwinTargetInfo	9	16	diagnostic	-
+0e8df151a2fd0579cbed1890a772579e539faa14dc35b520a17a7bf46e57fbd4	clang::targets::DarwinAArch64TargetInfo	10	18	diagnostic	-
+17e3504b11332de81d75f8f2f8d617c67646905f581d398b0286417336ef907f	clang::targets::DarwinARMTargetInfo	10	18	diagnostic	-
+f18d8563f65149248f8835609037ac350f04e2f32b3148b2e0c3db3b6b2cc9b5	clang::targets::DarwinI386TargetInfo	10	18	diagnostic	-
+ddc4be677923370e6ca9ab589e08c98f1af41f6069fe9ccc1c7fe46eaf9b4fe2	clang::targets::DarwinX86_64TargetInfo	10	18	diagnostic	-
+9ee6ad3c6c092b62391d366e5bd20d007c92a91496dd1e2e816cbdc764faee36	clang::targets::AllocateTarget(const llvm::Triple &, const clang::TargetOptions &)	11	20	diagnostic	-
+83e7d2c357a6c1616a03d5b35cf965e4295a7fb498b7a1261649884c15a6ce8e	clang::targets::AddlRegNames	12	22	file	-
+50f284c6fcf3b729e573a85b75dbd030bf9f685dea7e3e2527afcbd96f386785	clang::targets::BuiltinInfoX86	12	22	file	-
+90ba3467c96eeff5ff2dd63b61143d1116385470019c18555ee72529a7883d46	clang::targets::DefineStd(clang::MacroBuilder &, llvm::StringRef, const clang::LangOptions &)	12	22	file	-
+5fcf69fd618ca1a3c756a745b6b7426da5de88a78328d70ae72a2566d1af0f7b	clang::targets::GCCRegNames	12	22	file	-
+936befb681ae4bec1ed0f61f5a382232e5e3d3d5d44ee04210c6e47741370f09	clang::targets::M68kTargetInfo	12	22	file	-
+ed48ffcdb859582143ccf99ad3491b7f8818ffb3c1759d3d1f6e582d262b0417	clang::targets::addCygMingDefines(const clang::LangOptions &, clang::MacroBuilder &)	12	22	file	-
+461ac212c9fc1bc49897d131f3abf959bde450f9a15dbc896f369b619d77774a	clang::targets::addMinGWDefines(const llvm::Triple &, const clang::LangOptions &, clang::MacroBuilder &)	12	22	file	-
+d642ff15f03ddc353b109e374d3b1bfd264881004f91e1a08b488127f58855a6	clang::targets::addVisualCDefines(const clang::LangOptions &, clang::MacroBuilder &)	12	22	file	-
+6c51e6ba698c863242c61fe685e7ac019f85ba6686282a37057aea0556cc6653	clang::targets::addWindowsDefines(const llvm::Triple &, const clang::LangOptions &, clang::MacroBuilder &)	12	22	file	-
+8c070bd658d32a361bbb5da6011d4106062cea96867484d4a2e7f131134f9646	clang::targets::defineCPUMacros(clang::MacroBuilder &, llvm::StringRef, bool)	12	22	file	-
+720061a4109fefb5b09904cc4648d2e1973d216fe4fd0eb9fa31f5533793546d	clang::targets::getDarwinDefines(clang::MacroBuilder &, const clang::LangOptions &, const llvm::Triple &, llvm::StringRef &, llvm::VersionTuple &)	12	22	file	-
+d8b086ee31de9a815f02de47c8324325b900a0d1d2e964d3dc5d7ae0c5ce2991	clang::CUDAFunctionTarget	13	24	inputs	-
+b7fdc675d9e1df2510d3eec2ee7a2b0f1a510fc7a4c4b45105d5d44c062169b8	clang::CodeGenOptions	13	24	inputs	-
+2716ba6c14b414cb4c872fc1d2e0daef6e1ca87486d1e084d79b923b05cc3d71	clang::CudaFeature	13	24	inputs	-
+163b4f4dbf90e055b75a1c8408256474e51aa8f960ac1e892df1ff468894b0b9	clang::CudaFeatureEnabled(clang::CudaVersion, clang::CudaFeature)	13	24	inputs	-
+66b81d127b0b4dd83718ab8e92195b98eb2abb3d9c0c301c40fc2f0237e1e05c	clang::CudaFeatureEnabled(llvm::VersionTuple, clang::CudaFeature)	13	24	inputs	-
+6f90325cb1ce0fb45aedc05dd87c3ce80596261ca8477392e12ba9752fa5cf41	clang::CudaStringToVersion(const llvm::Twine &)	13	24	inputs	-
+a72f715fd1c076c1be6f65c93ffa87ddecf9a2743b442eb2bbc4c44be21ce810	clang::CudaVersion	13	24	inputs	-
+7a8ba123c8968d347ee35699e79f21f480c66586672ec5341ecd7a6ca43503d1	clang::CudaVersionToString(clang::CudaVersion)	13	24	inputs	-
+a6dab947d455d8087e691af5514e93f698989fbfe27b0a3a7228e501b3b4822d	clang::Expr	13	24	inputs	-
+59f00e9c63eceae162eeca1424d12b04c2b03325cb5e8b147793f416bfadde03	clang::FloatModeKind	13	24	inputs	-
+ffba99ae4027ae06cbafa0c83f9c5f0615f441b25d4f2e36362a33b536f7b8b8	clang::IsAMDOffloadArch(clang::OffloadArch)	13	24	inputs	-
+8c68fdd6fbd63dfaf237f95e1e728e97fb9c753f50a93bd0dd13de93bb5977ba	clang::IsNVIDIAOffloadArch(clang::OffloadArch)	13	24	inputs	-
+e3ed01a96d0e49e7821605e2c9d92e6ef8d145b26711c5ad6914660c2ba116a7	clang::LangAS	13	24	inputs	-
+50539be9303b76aa673000152c59d9b65076aac0d6ddf10b26ca39e6a67fa929	clang::LangASMap	13	24	inputs	-
+db20e920be58dc0fdefddf6f43b5cd0bb1d76dfe7f70615dda8f35c213752721	clang::MacroBuilder	13	24	inputs	-
+0a8a38fdac1c54f6e3f79ed807d3832f37c7fe8b66bbae1482979ff9f4f6a05c	clang::MaxVersionForOffloadArch(clang::OffloadArch)	13	24	inputs	-
+66562cf65b4de31f3e2d0640a109748f55bff6cb5e4e3d21c432b437fea6dc0f	clang::MinVersionForOffloadArch(clang::OffloadArch)	13	24	inputs	-
+53c8b3592c75cbdd423c674101ff5fc2ab331cde4bb1bf6daee442c3cd55b50c	clang::NumberOfOMPMapClauseModifiers	13	24	inputs	-
+3678866e5f8f866a23e35f94edb015b75b0ebbd96973a4cce81ad56ee2f8caa8	clang::NumberOfOMPMotionModifiers	13	24	inputs	-
+c01b28e522c8b69871ae51ed238181994f6f036622b1349240a042e957cf8b3a	clang::OMPInteropInfo	13	24	inputs	-
+b35bcf73dd8aa56140249022f2abc3b246f764037158026cc97d1952e7290b6a	clang::OffloadArch	13	24	inputs	-
+3e3de3fc4ea790f3e78e170d69b679b3026f73d272eb52aa3fa563c67d8cafe1	clang::OffloadArchToString(clang::OffloadArch)	13	24	inputs	-
+5e31f034b4d9f1ab52c0a1c7126c303600fdf4641bd83e9e61b0638c6a4a4eb0	clang::OffloadArchToVirtualArchString(clang::OffloadArch)	13	24	inputs	-
+5175a3090e99ad1d3558debebccedcb42677cfdb09caa21117f97ad036ecba18	clang::OpenCLTypeKind	13	24	inputs	-
+3437c617bde745569a5dd3a1e5b853ebfd1ee2948af19390053fb5fda23ceb4c	clang::OpenMPAdjustArgsOpKind	13	24	inputs	-
+bfbd32572614e6aa6273a11c76a3c72c1d7d4c59ae08a457010bef6a2f1bed9d	clang::OpenMPAtClauseKind	13	24	inputs	-
+1f5ef53b052f0681b2a316799648367d6fb266fd0d100946c4a3b89a80cd1035	clang::OpenMPAtomicDefaultMemOrderClauseKind	13	24	inputs	-
+1b289c3faa8c2602c44a570ac7d9794b203003fc72cdee3861c00eea06c4e380	clang::OpenMPBindClauseKind	13	24	inputs	-
+9d8e14b02b72fdb5dc17ca16d3d7e1018a36930c868bfaf307ea44292c463f41	clang::OpenMPClauseKind	13	24	inputs	-
+a49386e29af58653ccbde024090ca43ea10982aef0c3665f082604e2cff69be1	clang::OpenMPDefaultmapClauseKind	13	24	inputs	-
+1d25f0544099c92cda24a39a99dc87eea65304dfabb55cfc36d2c225067a40c9	clang::OpenMPDefaultmapClauseModifier	13	24	inputs	-
+d7ff9b680c07648b26002afda600a296d6a61b372f3b2eca72d5b7c0af785d30	clang::OpenMPDependClauseKind	13	24	inputs	-
+434b98b0a2f4a7c48736414055a9126d7e0546549fc081ca49144d98178fa53c	clang::OpenMPDeviceClauseModifier	13	24	inputs	-
+bafe8a3f8f792ee29b2e091c5384685d80ba070ba05bb6a4ff276a77215023d7	clang::OpenMPDeviceType	13	24	inputs	-
+149622731856d62fe4c5a5d07c6967135df961c58599aea74818c71a8aab67a4	clang::OpenMPDirectiveKind	13	24	inputs	-
+7af012fd01f83f9b2e0065e2dd8c3dfb9d6c43e48d7b2b7d5ee2cdcbedb4443f	clang::OpenMPDistScheduleClauseKind	13	24	inputs	-
+a1ff54e695d818689b959c5a1356675459f20a77343f31554dc7d17c41ce6893	clang::OpenMPDoacrossClauseModifier	13	24	inputs	-
+3c1ca81af55f2061327e75cdbffc26e15c25e34f2828149dd01983a4e96947f8	clang::OpenMPGrainsizeClauseModifier	13	24	inputs	-
+644f47403f9ecb055cbdd38d084fe9df85103dd374f939e9e9b77499d0fc3e5c	clang::OpenMPLastprivateModifier	13	24	inputs	-
+ac539f884651a2c868c607c13ed99c523c944816a6c7d80ee0b0082c5df4a18a	clang::OpenMPLinearClauseKind	13	24	inputs	-
+dce37be0e9961aca6d3d257de030886871124ccfc27ee45dc1688d8be57a48bb	clang::OpenMPMapClauseKind	13	24	inputs	-
+df3a91c887dce1517f30f1ba2d7a8754701ae07b33f8013220ad55d6e367cbb1	clang::OpenMPMapModifierKind	13	24	inputs	-
+7a0f1d3bd26b86f3944e4616e6e7581cca9343afd252040660b0864e091e34d7	clang::OpenMPMotionModifierKind	13	24	inputs	-
+a5e1f3cde6de34fc00e50c81c3d2a4b05ea185558e381c6fc00de64dcd763d24	clang::OpenMPNumTasksClauseModifier	13	24	inputs	-
+bfcdafa1a630b173a3f655b3c4bd8dd4db8ccbb8f54398ed7540dc8aa4bc6ecc	clang::OpenMPOrderClauseKind	13	24	inputs	-
+9fdd31eccc88d061460a7d8581ce4f490ca27930cdf7691f78e259bdf7ffd0ad	clang::OpenMPOrderClauseModifier	13	24	inputs	-
+c08b91f33e280d551eaa28b47c3006c40aa13120a600898a5fd979c5ed971e21	clang::OpenMPReductionClauseModifier	13	24	inputs	-
+f35191747674ca048bee8ae0114b6ebbae196f9a96e4dd6ea21d87bebbde1262	clang::OpenMPScheduleClauseKind	13	24	inputs	-
+80ef5afc52d334d4021df06c9e19ae4a9f68a8af0104895802fca3dfa7a4cc0c	clang::OpenMPScheduleClauseModifier	13	24	inputs	-
+de48105550f07760efb8a20da2ec317ca43174df634b2080ba1edcec7df91547	clang::OpenMPScheduleTy	13	24	inputs	-
+6bf6454d1e2d4d2c1b32673c1643a2d0492dcd548fcc0a674d6e187f1eef041a	clang::OpenMPSeverityClauseKind	13	24	inputs	-
+087dea55a48c364ef893a1c4c623641461409cc8d21dbf1aedc7a554338229ec	clang::ParsedTargetAttr	13	24	inputs	-
+f7455c84a9db71eb4012f3fa177e73c9d4f53fc99e27ffe6785ce6ffc6725234	clang::PointerAuthKeyNone	13	24	inputs	-
+700b73019a7b094df2975d70c5ac5705cd64fd07965339b6423f270978eb47be	clang::PointerAuthOptions	13	24	inputs	-
+8fc2620291e867b878da2db83310fd26add114a2ae726e2be448ed9d5e377f20	clang::PointerAuthSchema	13	24	inputs	-
+9815b69a04f2b45962b75f6fcd73e37aec067de27275f1244b8fc26e59d12b8c	clang::StdTypeInfoVTablePointerConstantDiscrimination	13	24	inputs	-
+f0846445c080a60a2cacad6206ec9ede19427c57735f2068e56999821d9b5149	clang::StringToOffloadArch(llvm::StringRef)	13	24	inputs	-
+cc3e90a8729a40f17594f6bc4f2cad3c3779d65e06323510107afe1d054f4da2	clang::ToCudaVersion(llvm::VersionTuple)	13	24	inputs	-
+7fdabe5ab3a0ac97d71eea494236f6e005cf034c431db90d41bc5b0e5b71fd30	clang::TransferrableTargetInfo	13	24	inputs	-
+2553406807dc93233df0c6dd885a5f1ce05872d33c7171e61d26c0879abf75ea	clang::XRayInstrKind::All	13	24	inputs	-
+44ff02cd2caa92c0cebe969bc0509375ecc44de22276b384fa0079f16d30613b	clang::XRayInstrKind::Custom	13	24	inputs	-
+4accf3e8f28dc34390238bb0b109d90e4a2f5990babaa31f1f7781116ea3a717	clang::XRayInstrKind::FunctionEntry	13	24	inputs	-
+aff6aa497500c2af3149e45b897737582fdb1e3359d62578e411cd01c7ccd5f7	clang::XRayInstrKind::FunctionExit	13	24	inputs	-
+a7deac51904e9c0eb0cbd9e40df643cadf5bdb5122556b806233e3f47b7c29d1	clang::XRayInstrKind::None	13	24	inputs	-
+8d94bf028a8fe39413c2e3988efbc21a37c42c434d6892233b35bde4fa55aa2f	clang::XRayInstrKind::Typed	13	24	inputs	-
+cbe0d788975181280a202558ba4fe79a0ed0e0a784f21fdc857656b6abeb02b0	clang::XRayInstrKind::XRayInstrOrdinal	13	24	inputs	-
+c568bb3d5bcb167c4f1fd8ba82dd23d437d3339367a25ea1ea44938e4504e0b5	clang::XRayInstrMask	13	24	inputs	-
+4c56a10c82be48455bac85c30b93933d0a01045aaad50984e34a48181c950344	clang::XRayInstrSet	13	24	inputs	-
+8d9258bfe22615b6c785e1f9c8d76522a450c1fd625b650701b32829eeda1112	clang::any	13	24	inputs	-
+db35e11e9f003bba3c6518113c6bbd6535bbe6fe4c40a543cd0e6f451c9c3804	clang::checkFailClauseParameter(llvm::omp::Clause)	13	24	inputs	-
+fb439197ae6f3f2344f639deb56da1793cb06f80951bb3143cfbf37d6b835dcc	clang::getAllPossibleTargetIDFeatures(const llvm::Triple &, llvm::StringRef)	13	24	inputs	-
+fb08f67a86acd20a1ca0f4412e422bda0d49b6c371198d21187bef8335b8653e	clang::getCanonicalTargetID(llvm::StringRef, const llvm::StringMap<bool> &)	13	24	inputs	-
+98e0f07deee2116f36f37c40c69f9380666e829019b70885fea765a4539a18d6	clang::getConflictTargetIDCombination(const std::set<llvm::StringRef> &)	13	24	inputs	-
+9c7c7f48953001f32b55bb1d2e528c6ca915fd59dad50b960912fd72eb6c94d2	clang::getLangASFromTargetAS(unsigned int)	13	24	inputs	-
+be12c0253c956b87eb9a8101dcf4a2fdad8c1c502fd986770361899ecf524737	clang::getOpenMPCaptureRegions(llvm::SmallVectorImpl<llvm::omp::Directive> &, llvm::omp::Directive)	13	24	inputs	-
+50913ededb63ee50b1113cf01924069dcefb0282c43a01e763b6d32cea3d5ed8	clang::getOpenMPSimpleClauseTypeName(llvm::omp::Clause, unsigned int)	13	24	inputs	-
+efd83730e3ac907dbb4cd07f7fdf4dfe2fc9f3aaedf12c5c6ebf72b4d915e70c	clang::getProcessorFromTargetID(const llvm::Triple &, llvm::StringRef)	13	24	inputs	-
+c5f1ee537721d94373cbd8af21e5cc6535a999c4cfb1e23906d860d0e06f3661	clang::isCompatibleTargetID(llvm::StringRef, llvm::StringRef)	13	24	inputs	-
+59d9485983139ca3a767553a47eabd2e36c3bda045fe4542cd9f27f370044d40	clang::isOpenMPCapturingDirective(llvm::omp::Directive)	13	24	inputs	-
+a4c6ec5c649026b1aa051ab9e57d4f0c30f7aea062dbdf882c0b3115d9524439	clang::isOpenMPCombinedParallelADirective(llvm::omp::Directive)	13	24	inputs	-
+94d22e0c338d2722161947a5adb26b7a8223e311cc1f43525523ede3a6f02ff4	clang::isOpenMPDistributeDirective(llvm::omp::Directive)	13	24	inputs	-
+a3a4392bc17a065e15d5149aec5e4ee0eca26b6b65ec898e937dc3092825358c	clang::isOpenMPExecutableDirective(llvm::omp::Directive)	13	24	inputs	-
+326c53bc4031775c6b6281d156a0aa6377316be0f0dce3f27dbe6953a9e2cf9b	clang::isOpenMPGenericLoopDirective(llvm::omp::Directive)	13	24	inputs	-
+1b2ceec7101ee3517586f51877380f3a19e4032c649371a7303940fabdcd4b09	clang::isOpenMPLoopBoundSharingDirective(llvm::omp::Directive)	13	24	inputs	-
+0fe7cfc670678d54599790266224bcacf2ffc49b040ba890efd8a8c9d716acb4	clang::isOpenMPLoopDirective(llvm::omp::Directive)	13	24	inputs	-
+94e893ec14711da014bc8b8100f17939c12b1307b1d05eb1a8292fc23ea9cd85	clang::isOpenMPLoopTransformationDirective(llvm::omp::Directive)	13	24	inputs	-
+f678a1e64ca0cfc77c2f2135284f261696f5645294c4055b2cc290c25fada1e1	clang::isOpenMPNestingDistributeDirective(llvm::omp::Directive)	13	24	inputs	-
+cabf44ec1544dbe44e195d7c7b84fb6d085abff2cfe698cee48ed03c57cc8340	clang::isOpenMPNestingTeamsDirective(llvm::omp::Directive)	13	24	inputs	-
+72b6256e5cb7b5d4bc7f63c9bafd3a7ef21fde1643a6d2b3ffe855a86d7a2a57	clang::isOpenMPParallelDirective(llvm::omp::Directive)	13	24	inputs	-
+9a7b82b521f0e5b36f274ce1a6a2196a125021f01c255cc2ed509f81854f40cd	clang::isOpenMPPrivate(llvm::omp::Clause)	13	24	inputs	-
+1858a3cdd75cf7b402deba44a46dba917d81252350d207506cd1ada336bcf3e6	clang::isOpenMPSimdDirective(llvm::omp::Directive)	13	24	inputs	-
+1752d0f21689820c115ee34e663335ac6943e08e016ba8f5d4c1618a653bfdba	clang::isOpenMPTargetDataManagementDirective(llvm::omp::Directive)	13	24	inputs	-
+a0b7eb22531bb8ea5750b81be241374d2cf82d37aefbae0bfd625155a3f5d137	clang::isOpenMPTargetExecutionDirective(llvm::omp::Directive)	13	24	inputs	-
+5affb576271b198abf06c3eccd7a48b1a5433518e1cf0c7a86b7de31949ff2a5	clang::isOpenMPTaskLoopDirective(llvm::omp::Directive)	13	24	inputs	-
+1e7cef47b3176685405b030ee7268001a7c9f55f4501d134ab148998a2c3a2af	clang::isOpenMPTaskingDirective(llvm::omp::Directive)	13	24	inputs	-
+94f3fb7cd4dc8999b039763cfd110320b661587e6eed41dd6ac1d84fc5485f2a	clang::isOpenMPTeamsDirective(llvm::omp::Directive)	13	24	inputs	-
+d9c3da1240b61aa89fd854d3b7315350a3e10acf2bdc7a8c5142d1de614f12c8	clang::isOpenMPThreadPrivate(llvm::omp::Clause)	13	24	inputs	-
+de4c030274e4df6293adcb7743284a9072f6cb0d126bd511534cf5afb68d0f9d	clang::isOpenMPWorksharingDirective(llvm::omp::Directive)	13	24	inputs	-
+c6364335c1d7929a743b947751f613f656e4ae4c7a7c4b8395b3a27e103a0b0c	clang::isPtrSizeAddressSpace(clang::LangAS)	13	24	inputs	-
+b4abf20733a399ede068dbc165b75b73745e45735d42eed89bf4406cc005eb7b	clang::isTargetAddressSpace(clang::LangAS)	13	24	inputs	-
+80de9aafb02e8f9d14613c86223b9f93c7f0fbc34c0fa8773676c9d97a4f0926	clang::needsTaskBasedThreadLimit(llvm::omp::Directive)	13	24	inputs	-
+1e7557b2d7ce64ea8a0c096607987ceea7da5ec27d6afc5d3f290e3abbbac938	clang::operator&	13	24	inputs	-
+60a203176c6e64e90920114cfb4a1c29062c476677c323233e6aca58097754fa	clang::operator&=	13	24	inputs	-
+1193148cba4d245e62a415316a428eb6452979e6914bfbbf9e4f64ffe90b61dc	clang::operator^	13	24	inputs	-
+98525cbfb561e01e6cf04e92be64fa5ea9b7f61688db9421de2362ceb8bf89fe	clang::operator^=	13	24	inputs	-
+1a5c27f732cf037b2e983bcdb6951580e4360b31a657a492486a54ec6f24ff91	clang::operator|	13	24	inputs	-
+8c351204742b425b64330eb4fd7f6465fa01b90d735cccc52ff36afc120b5d93	clang::operator|=	13	24	inputs	-
+491eb9cc91e4f96401f2561e38ca2bef5eb148a12de8c45dcb08153b434fa11e	clang::operator~	13	24	inputs	-
+43c8f81265e7ec6dcbe4cba4db3fdab629daf8932be21fe173026472941e19e1	clang::parseTargetID(const llvm::Triple &, llvm::StringRef, llvm::StringMap<bool> *)	13	24	inputs	-
+61dc0d94813a4ab74d3127da02d74818067d87f942fef350452b7cb9af25bc62	clang::parseXRayInstrValue(llvm::StringRef)	13	24	inputs	-
+865714e013fac52033980a549190bd642276afbd21bd2b8958b2c49a3d37a8f3	clang::serializeXRayInstrValue(clang::XRayInstrSet, llvm::SmallVectorImpl<llvm::StringRef> &)	13	24	inputs	-
+5285cd169fed4035eb201766da87ec92138c4dcd55eaba3c6e4826355bdd269b	clang::targets::AArch64TargetInfo	13	24	inputs	-
+003d9f35476b10b98a4d152560af869f6acb0da2a9247c5e228ba40ec62d5991	clang::targets::AArch64beTargetInfo	13	24	inputs	-
+6f4d03a933d81083b41f6a15470db85256889194fc48d0156b8b1cf1d4871ee2	clang::targets::AArch64leTargetInfo	13	24	inputs	-
+e472cd446198f816a770860dce6d318227f0e376610a740333f59d98a9c395c0	clang::targets::AIXPPC32TargetInfo	13	24	inputs	-
+3fd202e9dc573d80ff01c98e0262c931a349c1fe0380d47e2f075febec560fe1	clang::targets::AIXPPC64TargetInfo	13	24	inputs	-
+169facb72b98e1912d306b4181e1fa4f08e3d68c84e6c2e0280f29aba5ec03c7	clang::targets::AIXTargetInfo	13	24	inputs	-
+443a9fe7cca776957c08986ce1806196e4b48c451fe0a5f9568eb0308d87e0d0	clang::targets::AMDGPUTargetInfo	13	24	inputs	-
+8b80c4996dbb5c8bad224a3f240d63933469ab34e2e9dd2c9ea3d9b7a4adf25b	clang::targets::ARCTargetInfo	13	24	inputs	-
+178279e72c0ce69ee73f8bb3935008ecc84f760ba2ea186d08aef1e710d62317	clang::targets::ARMTargetInfo	13	24	inputs	-
+82ed599f00395cbe140838a85c9dd8cc95eaf27ed6a46f3c25a008cd990fca85	clang::targets::ARMbeTargetInfo	13	24	inputs	-
+c3c5c668c92d01d40cf4d6a642d817338ee5af216408552a1d01aba15adfc398	clang::targets::ARMleTargetInfo	13	24	inputs	-
+b545fed3fb6d0613c62695138e0894dc13c1425e3bb9dcec87a2b0b85d291b9b	clang::targets::AVRTargetInfo	13	24	inputs	-
+3b27f03b6e3ae17b72d9b438ab38d22a71ac58c21e5f7694c0e330f030eb7973	clang::targets::AndroidX86_32TargetInfo	13	24	inputs	-
+83029db34145902660cf007150382c385b7bf4a06123212ac3c97842e4fcf464	clang::targets::AndroidX86_64TargetInfo	13	24	inputs	-
+ff05fe3a19e35c5e04055b8edee618d011b9fa70602533e48d1ab6e74b4afa79	clang::targets::BPFTargetInfo	13	24	inputs	-
+c158f8ac59765c96b810599d3f005acf32238f38fc5e583bbcb8d5e5a2d6f94b	clang::targets::BaseSPIRTargetInfo	13	24	inputs	-
+cffedb1bb4ccdf655e83ad41b3e5f61b2315d0e4340ee5833467c27d0440699f	clang::targets::BaseSPIRVTargetInfo	13	24	inputs	-
+a52a5ca852291f25ad6dab058fe72b42c55da18ccbd7715254f5d344932fc8aa	clang::targets::CSKYTargetInfo	13	24	inputs	-
+7cc23c491ba7989159466af26a6258502b846e140254c7bc1435a0d532d5143d	clang::targets::CygwinARMTargetInfo	13	24	inputs	-
+1df54f4f3a2782c81eb68da07929b2c259b85cbf7704a89b78613b43778a394b	clang::targets::CygwinX86_32TargetInfo	13	24	inputs	-
+7bcc902761eff61ae1648120a39a627928c6384df97267240d7df5b1f0cf28ae	clang::targets::CygwinX86_64TargetInfo	13	24	inputs	-
+3835c8cae0214903354b86331ee8d6a6db39406188700f5c6a050e0388369a85	clang::targets::DirectXAddrSpaceMap	13	24	inputs	-
+31ad7a17809804e76a37373df7bc13fd847a34e46d858d717b4e3580fabedc98	clang::targets::DirectXTargetInfo	13	24	inputs	-
+a9951131b7eb2d3ae1bb66591ec4d80642e63b25c5c9ac8358c593618527e0d1	clang::targets::DragonFlyBSDTargetInfo	13	24	inputs	-
+0d862212436ea69fd007d0d21b28281cd32bd5110ff5b3e390a709b8d0b2906c	clang::targets::EmscriptenTargetInfo	13	24	inputs	-
+e6c9530e41bd12597be306695a26c82e386bcb8f98143df40ef4f5c5fd133002	clang::targets::FreeBSDTargetInfo	13	24	inputs	-
+ef67e049b4b1eb7332f57153e94a4e52ac8b4fb42d39e1bcfeb06e11e4a7b491	clang::targets::FuchsiaTargetInfo	13	24	inputs	-
+fb5508bccc6f1f7ad1e9250bcd1e52623c454ec69dcbef3417bf6adda153d7f7	clang::targets::HaikuTargetInfo	13	24	inputs	-
+fc7e8d54e226a5e9ea95521560190837fbaacb189f2a66130decb16210ed39a6	clang::targets::HaikuX86_32TargetInfo	13	24	inputs	-
+24563ec5b825f6deb6c02f7d823a18697f334f1fa09d129bf44a53d54696cb7b	clang::targets::HexagonTargetInfo	13	24	inputs	-
+37e1d01abc482bbfbbbeb9a1ac7663363d6f9296e06937af0c552b050db64751	clang::targets::HurdTargetInfo	13	24	inputs	-
+91c744e50a40efb2135257b7f5a74c73fbb82e34da768f50e5f798da01b4cb34	clang::targets::ItaniumWindowsARMleTargetInfo	13	24	inputs	-
+95e39f4f0a405cc9faa068c922914a066b2fc90cd97a82db5e9725442dfa50c4	clang::targets::KFreeBSDTargetInfo	13	24	inputs	-
+9fee4877507644ff180305f0e8bad6f65c2d2f70ce86caa03944fca59aaa1149	clang::targets::LanaiTargetInfo	13	24	inputs	-
+37133b6a1028139a0ec27beac30ca499d187bd0d8e7b36a58a320c0edd385ed0	clang::targets::Le64TargetInfo	13	24	inputs	-
+ba5def94adbe6b2bb5f377fb1ea5a02ce01910d2303a9ce94a73e353f06910b1	clang::targets::LinuxTargetInfo	13	24	inputs	-
+7c135e7eb54e2174b7c703dabc41ea3d2a50d4c786df7ec901ed3fdaf22b86f3	clang::targets::LoongArch32TargetInfo	13	24	inputs	-
+6a7a92ac0b3fdd767484eb9e425d4856e1d83ffe0338501590a90bdefc40f3af	clang::targets::LoongArch64TargetInfo	13	24	inputs	-
+a1ee394cc85942aabf9147fbec3ff87afa3030fdfe975007377c141e997d0855	clang::targets::LoongArchTargetInfo	13	24	inputs	-
+ce064abb868cc2792d91b5fab374aa50e40327092cf9d183ced0775a1a1567f2	clang::targets::MCUX86_32TargetInfo	13	24	inputs	-
+72fffa103a7d93e6962c5b202137676097017db47efe823a56e955adfeacb442	clang::targets::MSP430TargetInfo	13	24	inputs	-
+58883ab25a7cf43c03476b2774db289b31ea645cdd1bc329c4c45f037d8e254f	clang::targets::MicrosoftARM64TargetInfo	13	24	inputs	-
+349b51ee233808bde9db999330d0d4decb85d67cdcd58166694cc5eb4be76eb2	clang::targets::MicrosoftARMleTargetInfo	13	24	inputs	-
+44eed447665e860dc66e3981b3be236ecfe3397823e01ab486793a2ca98ad12c	clang::targets::MicrosoftX86_32TargetInfo	13	24	inputs	-
+225dbc98664db032c13ecc324828560dc4c40fbebe03d04a422edf4b4c1b4a09	clang::targets::MicrosoftX86_64TargetInfo	13	24	inputs	-
+6aaafba1027810d6e226ea1b43aefa9986c22e3e5475ed506ea40aa2fae6e21b	clang::targets::MinGWARM64TargetInfo	13	24	inputs	-
+ee0867c156ac3f2cd086b188a405a69c17244b7dadcf14a284aa7bae5f1645a6	clang::targets::MinGWARMTargetInfo	13	24	inputs	-
+5170fcf3c9c8d30fd60372b1bfc2e1bc84cfcbb99263935b89bf2d0ae59d2daf	clang::targets::MinGWX86_32TargetInfo	13	24	inputs	-
+bc234fd0724b82b16a862f1b72089a31304cb17f0faa3aa6aaa9705a81c17eee	clang::targets::MinGWX86_64TargetInfo	13	24	inputs	-
+80887b51c84f48030c88bd6c2f9eaff00c0c1b42201dedf346c87393b50c6f4e	clang::targets::MipsTargetInfo	13	24	inputs	-
+9f54bcec298fb4d7487b22f9f0cd69f06a31d397fd3d80a52792c80f3f3ba324	clang::targets::NVPTXAddrSpaceMap	13	24	inputs	-
+aff769776b3f3bd5cc95c576eceb0f7edf4a270f18d06a4110cd0bcd7906d94c	clang::targets::NVPTXDWARFAddrSpaceMap	13	24	inputs	-
+6ff14f298135b3b08fc94074b920f74988bc4eae2456a1510b8cf9d18dd59c23	clang::targets::NVPTXTargetInfo	13	24	inputs	-
+9e17e37c39a17f6c759dc250acb289da7ade1e31fdc7079d1dcfcb4a4a9d7097	clang::targets::NaClMips32TargetInfo	13	24	inputs	-
+9e07353228dad74407b9a73fbc9b79c6fd2286a54f80ad3b1653bcd3f8594e50	clang::targets::NaClTargetInfo	13	24	inputs	-
+1cdb7ee13f41884943d817a010e988a9bb8efdb3979df5689efae7538507a4c9	clang::targets::NetBSDI386TargetInfo	13	24	inputs	-
+fb91dfc062dca9536fc446438c305b51a6ec88ac04ef02bc5e0ed88d32d5971f	clang::targets::NetBSDTargetInfo	13	24	inputs	-
+f59f242634c2ad404a0dd44c9f8575c0cdd66ed2c4e3bb60d60995115386bcc3	clang::targets::OHOSTargetInfo	13	24	inputs	-
+802beba159be2e1c66cf990e612e675e17764e63d7fdfcb77620969123b1d6e0	clang::targets::OHOSX86_32TargetInfo	13	24	inputs	-
+7c70c3c01bc54f94fd74c2dfbbceff4b60f82ccda724f89488640b3c2b28dfb0	clang::targets::OHOSX86_64TargetInfo	13	24	inputs	-
+bd1668a5efe61decac8d409f3ddb3053a6d299a63e9084213e827b15571e38cf	clang::targets::OSTargetInfo	13	24	inputs	-
+1ab484d58ab031130c3517fb96fa8ab19774b406b32636f00109ec7a4a124232	clang::targets::OpenBSDI386TargetInfo	13	24	inputs	-
+4929e82dc057eec50df0c952a6a2020230f5815b88e081a6c3d637777a76c074	clang::targets::OpenBSDTargetInfo	13	24	inputs	-
+16aa32e09186cdda5fb29be3eb4147251307afbb0b7776dc5e60a8de327dd161	clang::targets::OpenBSDX86_64TargetInfo	13	24	inputs	-
+175db511e43be4160b66c510b3cdea2436b162a4671101538088aca0e978e3ba	clang::targets::PNaClTargetInfo	13	24	inputs	-
+336fbcb721f73efa105bfde33cb95e263c317dde531178bd801d19c110f3023e	clang::targets::PPC32TargetInfo	13	24	inputs	-
+99f5e6ac651a1746165498e097698844f8c6f4d5b85ade14a5c2d2e005b6bb5f	clang::targets::PPC64TargetInfo	13	24	inputs	-
+a17efb348136b441214c5a944046621efa01b5d66963307a8d28c80da5fe5864	clang::targets::PPCTargetInfo	13	24	inputs	-
+b0850b690879544509aad366311e6d5ffef30e7887554ac5d01f7631e2006608	clang::targets::PS3PPUTargetInfo	13	24	inputs	-
+529bc4fdb8c0b7d2867c3c33cd06b58ec75cd3c0d5d2c8c3a584859347f5000b	clang::targets::PS4OSTargetInfo	13	24	inputs	-
+5b2c4a5b9e60429c942baa16fd0cc33f21a9548b603b37408c455d6e78d67a5e	clang::targets::PS5OSTargetInfo	13	24	inputs	-
+0712aaba7d650c8f6ef80aeda35a96ccaad23b119bcef3d00ac3371a3b49df53	clang::targets::PSOSTargetInfo	13	24	inputs	-
+3fc42399e1a3de031cbb0f18e1cef8f5a54efa2fb7434c5b0d92b77ec9330896	clang::targets::RISCV32TargetInfo	13	24	inputs	-
+4e2e901badfc537793f9eae92c4da107066f916a33b01884f64d234dffb385cc	clang::targets::RISCV64TargetInfo	13	24	inputs	-
+99fe5fc42e1d315b775e3bd151f4d8da8bab90d36d9b519889655aabc9cc6787	clang::targets::RISCVTargetInfo	13	24	inputs	-
+febeb1cf6c73d1bf67d9adacd59e34bc8e6ea210c3a0758209f6b1b51a9f788c	clang::targets::RTEMSTargetInfo	13	24	inputs	-
+fe29461fcc77072b928e8e03288077994f959e19e24aeab533f686ce8d980fd8	clang::targets::RTEMSX86_32TargetInfo	13	24	inputs	-
+8780edad810fbab13ff0993be62c911b55ae24783f810b561d1792d9ba87565f	clang::targets::RenderScript32TargetInfo	13	24	inputs	-
+14b70dcd730c7071bcfb31c3201a3999f422b3d7ae6ee50304ca05b746f0475d	clang::targets::RenderScript64TargetInfo	13	24	inputs	-
+10925ff2ca56cd49ddc699c65dba97e286a17d7fd6bcae7bb616d9bd2692a67b	clang::targets::SPIR32TargetInfo	13	24	inputs	-
+752867faf41992767f67f83e8717cf4bb13fffa5206d47c0a03a2d70e43a0d18	clang::targets::SPIR64TargetInfo	13	24	inputs	-
+47f890112e4e701c2e682708c0613f50d885d3e0b37dc18bfdb9f2ed21862f0a	clang::targets::SPIRDefIsGenMap	13	24	inputs	-
+dfbefc6d6928810090a479c405d72cdb4152ee899e25218b68b476b6f0a85f8b	clang::targets::SPIRDefIsPrivMap	13	24	inputs	-
+5b954c6d4fa5947f2533b1e54df140e7d80c7409d27b73213c7f64b750b9db20	clang::targets::SPIRTargetInfo	13	24	inputs	-
+cf98cd77ce2cf1c120eaf5e00898b70ce15739b6d2ff2216c59b5b0c36a5e110	clang::targets::SPIRV32TargetInfo	13	24	inputs	-
+0d3dd3cdf05e6b238a7a3da2f7769ce75aa8a3e01b55a8bdffe21c05e9ced6ef	clang::targets::SPIRV64AMDGCNTargetInfo	13	24	inputs	-
+ea17d3560e4366f658e761b687670c9069fcc13025245916db0f75593cecb603	clang::targets::SPIRV64TargetInfo	13	24	inputs	-
+67352ba81d77fc17e74189cb936205e488192622806a320f510c9fff36b64ef7	clang::targets::SPIRVTargetInfo	13	24	inputs	-
+bffc927403f9626c1c64dfe3538fe68214c1d2f724d121e2ad213bcdce0eb4de	clang::targets::SolarisTargetInfo	13	24	inputs	-
+ba3c2eda312da89f4cda94b4f15637509b12631603d2cda1f88fba03be708428	clang::targets::SparcTargetInfo	13	24	inputs	-
+8e176f83bd01397ab4c69a7f25a54bbf53e91fb1ce921888a88de1a0480d41a1	clang::targets::SparcV8TargetInfo	13	24	inputs	-
+6333efff0dae656dcd50f5d366fd7ceaab6f72020cffbd0511d467675be55e09	clang::targets::SparcV8elTargetInfo	13	24	inputs	-
+cf1cc05aa02dbd3ce61153e56e0fb327f129d35bd1e3df53f3554def7fa54a43	clang::targets::SparcV9TargetInfo	13	24	inputs	-
+949adeff141bb140b46e259698ca957157fa3222d2aba28ebff0b30e5bfe7f03	clang::targets::SystemZTargetInfo	13	24	inputs	-
+bfac7d64ee468f637fd205fa331ab836e8fa727d3fab45e5ae79ce1ea9666723	clang::targets::TCELETargetInfo	13	24	inputs	-
+fcd6328ec76f1a23df61111838989a4e931ecc49256ef0e6ebf370e4e527b9d5	clang::targets::TCEOpenCLAddrSpaceMap	13	24	inputs	-
+34efd1a87ede17baf382c916c092c37644dd4087c167a3e6292aac0dc46a3993	clang::targets::TCETargetInfo	13	24	inputs	-
+8b3bda36c07dfc608fed06098ce19bc21d3931c841df7d67c40d8ca86afd2092	clang::targets::VETargetInfo	13	24	inputs	-
+e912cf0ffd490c1ead4f0522b22ff8b6612e76becf24bc0428b874c84ca187b8	clang::targets::WASITargetInfo	13	24	inputs	-
+71016a77a5e908422dd0f82a9a480ea9d1ea7ccb2beb9f587a35f63830e3798c	clang::targets::WebAssembly32TargetInfo	13	24	inputs	-
+0be0afe8512e78d445a6ee2a64a64a79ae08582e722268132ef0106ce476b520	clang::targets::WebAssembly64TargetInfo	13	24	inputs	-
+d73e138b9a62108a59f735ab073c1f43fa99b1de7498903dee26fc6109daeda6	clang::targets::WebAssemblyAddrSpaceMap	13	24	inputs	-
+91e10c89eb1d430da0b87f4b8c874cd5bada776797c52a5ef252e85918acf6b9	clang::targets::WebAssemblyOSTargetInfo	13	24	inputs	-
+c8596d8ba96a6d4d82bad6d45a22d88f3fcca327600c1d4aa2326c2d6a5e95d2	clang::targets::WebAssemblyTargetInfo	13	24	inputs	-
+a64fe2e07d479eb16d8c3e90e396c2bacd63b45a7ccb52fed0588d22dcafc73d	clang::targets::WindowsARM64TargetInfo	13	24	inputs	-
+5345d2f27cd7a84a214364fb4503ce4bee89f606d58325e654867eb55f50534b	clang::targets::WindowsARMTargetInfo	13	24	inputs	-
+32774adba678e45652aac2009f9234576185beb12ef7b6500ed42b4b47b4d17f	clang::targets::WindowsTargetInfo	13	24	inputs	-
+346fb5b151836bf82da4b879ce996dac03490f530edfc9c57a310907249bb9ef	clang::targets::WindowsX86_32TargetInfo	13	24	inputs	-
+b43a94e53535d2267c2c5614537b6cac3896ea2525faf0d147151c9ce85e28b1	clang::targets::WindowsX86_64TargetInfo	13	24	inputs	-
+4d5f2c6647da38dfe93901ce1eb864bdf8c52687a9480d2ab4ca956d8659c368	clang::targets::X86AddrSpaceMap	13	24	inputs	-
+4788702bf30454e1f1523c5af6655ebefcbfaa1b0a2c9fa8ce97d71fb03873bb	clang::targets::X86TargetInfo	13	24	inputs	-
+838d8c75d0fb5a6decb246a2432dd3e30b25b059c7f97137e7c1828369e2dd5d	clang::targets::X86_32TargetInfo	13	24	inputs	-
+6e179e1cef0b93d2fbeca6f4e4b012e990a4be780f2fcb6bd695c798f8446f1c	clang::targets::X86_64TargetInfo	13	24	inputs	-
+b656622537ef7fbfef39a59a5ce35db424f6684b651c82e69ab831d9fa572457	clang::targets::XCoreTargetInfo	13	24	inputs	-
+98ed727b61f45a9596550781f30952d71e3082d203d96fae66e3783adda30dd5	clang::targets::ZOSTargetInfo	13	24	inputs	-
+0296f5968a9122006dc8099f042144e6f2aace85ba801c90297397313670c947	clang::toTargetAddressSpace(clang::LangAS)	13	24	inputs	-

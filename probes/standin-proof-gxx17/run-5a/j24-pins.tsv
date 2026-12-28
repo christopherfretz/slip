@@ -1,0 +1,233 @@
+UNLANDED PROOF BRANCH, PARTS UNREVIEWED, HOLDS BY HAND POLICY (a decision figure: the tool did not find these holds itself).
+Slip ef30820c010c628a406b3b08d430cc90fa709721, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53
+aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full
+Proof head 735c2fd66b14 plus WP-875, WP-876 and WP-877, digest scheme 26.
+Run 5a uses the same empty branch of LLVM_PREFERRED_TYPE as run 4.
+Owned key	Name	Rule	Reader input sets containing this key	Via
+d8b086ee31de9a815f02de47c8324325b900a0d1d2e964d3dc5d7ae0c5ce2991	clang::CUDAFunctionTarget	inputs	Targets.cpp	-
+b7fdc675d9e1df2510d3eec2ee7a2b0f1a510fc7a4c4b45105d5d44c062169b8	clang::CodeGenOptions	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+2716ba6c14b414cb4c872fc1d2e0daef6e1ca87486d1e084d79b923b05cc3d71	clang::CudaFeature	inputs	Targets.cpp	-
+163b4f4dbf90e055b75a1c8408256474e51aa8f960ac1e892df1ff468894b0b9	clang::CudaFeatureEnabled(clang::CudaVersion, clang::CudaFeature)	inputs	Targets.cpp	-
+66b81d127b0b4dd83718ab8e92195b98eb2abb3d9c0c301c40fc2f0237e1e05c	clang::CudaFeatureEnabled(llvm::VersionTuple, clang::CudaFeature)	inputs	Targets.cpp	-
+6f90325cb1ce0fb45aedc05dd87c3ce80596261ca8477392e12ba9752fa5cf41	clang::CudaStringToVersion(const llvm::Twine &)	inputs	Targets.cpp	-
+a72f715fd1c076c1be6f65c93ffa87ddecf9a2743b442eb2bbc4c44be21ce810	clang::CudaVersion	inputs	Targets.cpp	-
+7a8ba123c8968d347ee35699e79f21f480c66586672ec5341ecd7a6ca43503d1	clang::CudaVersionToString(clang::CudaVersion)	inputs	Targets.cpp	-
+a6dab947d455d8087e691af5514e93f698989fbfe27b0a3a7228e501b3b4822d	clang::Expr	inputs	OpenMPKinds.cpp	-
+59f00e9c63eceae162eeca1424d12b04c2b03325cb5e8b147793f416bfadde03	clang::FloatModeKind	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+ffba99ae4027ae06cbafa0c83f9c5f0615f441b25d4f2e36362a33b536f7b8b8	clang::IsAMDOffloadArch(clang::OffloadArch)	inputs	Targets.cpp	-
+8c68fdd6fbd63dfaf237f95e1e728e97fb9c753f50a93bd0dd13de93bb5977ba	clang::IsNVIDIAOffloadArch(clang::OffloadArch)	inputs	Targets.cpp	-
+e3ed01a96d0e49e7821605e2c9d92e6ef8d145b26711c5ad6914660c2ba116a7	clang::LangAS	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+50539be9303b76aa673000152c59d9b65076aac0d6ddf10b26ca39e6a67fa929	clang::LangASMap	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+db20e920be58dc0fdefddf6f43b5cd0bb1d76dfe7f70615dda8f35c213752721	clang::MacroBuilder	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+0a8a38fdac1c54f6e3f79ed807d3832f37c7fe8b66bbae1482979ff9f4f6a05c	clang::MaxVersionForOffloadArch(clang::OffloadArch)	inputs	Targets.cpp	-
+66562cf65b4de31f3e2d0640a109748f55bff6cb5e4e3d21c432b437fea6dc0f	clang::MinVersionForOffloadArch(clang::OffloadArch)	inputs	Targets.cpp	-
+53c8b3592c75cbdd423c674101ff5fc2ab331cde4bb1bf6daee442c3cd55b50c	clang::NumberOfOMPMapClauseModifiers	inputs	OpenMPKinds.cpp	-
+3678866e5f8f866a23e35f94edb015b75b0ebbd96973a4cce81ad56ee2f8caa8	clang::NumberOfOMPMotionModifiers	inputs	OpenMPKinds.cpp	-
+c01b28e522c8b69871ae51ed238181994f6f036622b1349240a042e957cf8b3a	clang::OMPInteropInfo	inputs	OpenMPKinds.cpp	-
+b35bcf73dd8aa56140249022f2abc3b246f764037158026cc97d1952e7290b6a	clang::OffloadArch	inputs	Targets.cpp	-
+3e3de3fc4ea790f3e78e170d69b679b3026f73d272eb52aa3fa563c67d8cafe1	clang::OffloadArchToString(clang::OffloadArch)	inputs	Targets.cpp	-
+5e31f034b4d9f1ab52c0a1c7126c303600fdf4641bd83e9e61b0638c6a4a4eb0	clang::OffloadArchToVirtualArchString(clang::OffloadArch)	inputs	Targets.cpp	-
+5175a3090e99ad1d3558debebccedcb42677cfdb09caa21117f97ad036ecba18	clang::OpenCLTypeKind	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+3437c617bde745569a5dd3a1e5b853ebfd1ee2948af19390053fb5fda23ceb4c	clang::OpenMPAdjustArgsOpKind	inputs	OpenMPKinds.cpp	-
+bfbd32572614e6aa6273a11c76a3c72c1d7d4c59ae08a457010bef6a2f1bed9d	clang::OpenMPAtClauseKind	inputs	OpenMPKinds.cpp	-
+1f5ef53b052f0681b2a316799648367d6fb266fd0d100946c4a3b89a80cd1035	clang::OpenMPAtomicDefaultMemOrderClauseKind	inputs	OpenMPKinds.cpp	-
+1b289c3faa8c2602c44a570ac7d9794b203003fc72cdee3861c00eea06c4e380	clang::OpenMPBindClauseKind	inputs	OpenMPKinds.cpp	-
+9d8e14b02b72fdb5dc17ca16d3d7e1018a36930c868bfaf307ea44292c463f41	clang::OpenMPClauseKind	inputs	OpenMPKinds.cpp	-
+a49386e29af58653ccbde024090ca43ea10982aef0c3665f082604e2cff69be1	clang::OpenMPDefaultmapClauseKind	inputs	OpenMPKinds.cpp	-
+1d25f0544099c92cda24a39a99dc87eea65304dfabb55cfc36d2c225067a40c9	clang::OpenMPDefaultmapClauseModifier	inputs	OpenMPKinds.cpp	-
+d7ff9b680c07648b26002afda600a296d6a61b372f3b2eca72d5b7c0af785d30	clang::OpenMPDependClauseKind	inputs	OpenMPKinds.cpp	-
+434b98b0a2f4a7c48736414055a9126d7e0546549fc081ca49144d98178fa53c	clang::OpenMPDeviceClauseModifier	inputs	OpenMPKinds.cpp	-
+bafe8a3f8f792ee29b2e091c5384685d80ba070ba05bb6a4ff276a77215023d7	clang::OpenMPDeviceType	inputs	OpenMPKinds.cpp	-
+149622731856d62fe4c5a5d07c6967135df961c58599aea74818c71a8aab67a4	clang::OpenMPDirectiveKind	inputs	OpenMPKinds.cpp	-
+7af012fd01f83f9b2e0065e2dd8c3dfb9d6c43e48d7b2b7d5ee2cdcbedb4443f	clang::OpenMPDistScheduleClauseKind	inputs	OpenMPKinds.cpp	-
+a1ff54e695d818689b959c5a1356675459f20a77343f31554dc7d17c41ce6893	clang::OpenMPDoacrossClauseModifier	inputs	OpenMPKinds.cpp	-
+3c1ca81af55f2061327e75cdbffc26e15c25e34f2828149dd01983a4e96947f8	clang::OpenMPGrainsizeClauseModifier	inputs	OpenMPKinds.cpp	-
+644f47403f9ecb055cbdd38d084fe9df85103dd374f939e9e9b77499d0fc3e5c	clang::OpenMPLastprivateModifier	inputs	OpenMPKinds.cpp	-
+ac539f884651a2c868c607c13ed99c523c944816a6c7d80ee0b0082c5df4a18a	clang::OpenMPLinearClauseKind	inputs	OpenMPKinds.cpp	-
+dce37be0e9961aca6d3d257de030886871124ccfc27ee45dc1688d8be57a48bb	clang::OpenMPMapClauseKind	inputs	OpenMPKinds.cpp	-
+df3a91c887dce1517f30f1ba2d7a8754701ae07b33f8013220ad55d6e367cbb1	clang::OpenMPMapModifierKind	inputs	OpenMPKinds.cpp	-
+7a0f1d3bd26b86f3944e4616e6e7581cca9343afd252040660b0864e091e34d7	clang::OpenMPMotionModifierKind	inputs	OpenMPKinds.cpp	-
+a5e1f3cde6de34fc00e50c81c3d2a4b05ea185558e381c6fc00de64dcd763d24	clang::OpenMPNumTasksClauseModifier	inputs	OpenMPKinds.cpp	-
+bfcdafa1a630b173a3f655b3c4bd8dd4db8ccbb8f54398ed7540dc8aa4bc6ecc	clang::OpenMPOrderClauseKind	inputs	OpenMPKinds.cpp	-
+9fdd31eccc88d061460a7d8581ce4f490ca27930cdf7691f78e259bdf7ffd0ad	clang::OpenMPOrderClauseModifier	inputs	OpenMPKinds.cpp	-
+c08b91f33e280d551eaa28b47c3006c40aa13120a600898a5fd979c5ed971e21	clang::OpenMPReductionClauseModifier	inputs	OpenMPKinds.cpp	-
+f35191747674ca048bee8ae0114b6ebbae196f9a96e4dd6ea21d87bebbde1262	clang::OpenMPScheduleClauseKind	inputs	OpenMPKinds.cpp	-
+80ef5afc52d334d4021df06c9e19ae4a9f68a8af0104895802fca3dfa7a4cc0c	clang::OpenMPScheduleClauseModifier	inputs	OpenMPKinds.cpp	-
+de48105550f07760efb8a20da2ec317ca43174df634b2080ba1edcec7df91547	clang::OpenMPScheduleTy	inputs	OpenMPKinds.cpp	-
+6bf6454d1e2d4d2c1b32673c1643a2d0492dcd548fcc0a674d6e187f1eef041a	clang::OpenMPSeverityClauseKind	inputs	OpenMPKinds.cpp	-
+087dea55a48c364ef893a1c4c623641461409cc8d21dbf1aedc7a554338229ec	clang::ParsedTargetAttr	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+f7455c84a9db71eb4012f3fa177e73c9d4f53fc99e27ffe6785ce6ffc6725234	clang::PointerAuthKeyNone	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+700b73019a7b094df2975d70c5ac5705cd64fd07965339b6423f270978eb47be	clang::PointerAuthOptions	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+8fc2620291e867b878da2db83310fd26add114a2ae726e2be448ed9d5e377f20	clang::PointerAuthSchema	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+9815b69a04f2b45962b75f6fcd73e37aec067de27275f1244b8fc26e59d12b8c	clang::StdTypeInfoVTablePointerConstantDiscrimination	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+f0846445c080a60a2cacad6206ec9ede19427c57735f2068e56999821d9b5149	clang::StringToOffloadArch(llvm::StringRef)	inputs	Targets.cpp	-
+cc3e90a8729a40f17594f6bc4f2cad3c3779d65e06323510107afe1d054f4da2	clang::ToCudaVersion(llvm::VersionTuple)	inputs	Targets.cpp	-
+7fdabe5ab3a0ac97d71eea494236f6e005cf034c431db90d41bc5b0e5b71fd30	clang::TransferrableTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+2553406807dc93233df0c6dd885a5f1ce05872d33c7171e61d26c0879abf75ea	clang::XRayInstrKind::All	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+44ff02cd2caa92c0cebe969bc0509375ecc44de22276b384fa0079f16d30613b	clang::XRayInstrKind::Custom	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+4accf3e8f28dc34390238bb0b109d90e4a2f5990babaa31f1f7781116ea3a717	clang::XRayInstrKind::FunctionEntry	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+aff6aa497500c2af3149e45b897737582fdb1e3359d62578e411cd01c7ccd5f7	clang::XRayInstrKind::FunctionExit	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+a7deac51904e9c0eb0cbd9e40df643cadf5bdb5122556b806233e3f47b7c29d1	clang::XRayInstrKind::None	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+8d94bf028a8fe39413c2e3988efbc21a37c42c434d6892233b35bde4fa55aa2f	clang::XRayInstrKind::Typed	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+cbe0d788975181280a202558ba4fe79a0ed0e0a784f21fdc857656b6abeb02b0	clang::XRayInstrKind::XRayInstrOrdinal	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+c568bb3d5bcb167c4f1fd8ba82dd23d437d3339367a25ea1ea44938e4504e0b5	clang::XRayInstrMask	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+4c56a10c82be48455bac85c30b93933d0a01045aaad50984e34a48181c950344	clang::XRayInstrSet	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+8d9258bfe22615b6c785e1f9c8d76522a450c1fd625b650701b32829eeda1112	clang::any	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+db35e11e9f003bba3c6518113c6bbd6535bbe6fe4c40a543cd0e6f451c9c3804	clang::checkFailClauseParameter(llvm::omp::Clause)	inputs	OpenMPKinds.cpp	-
+fb439197ae6f3f2344f639deb56da1793cb06f80951bb3143cfbf37d6b835dcc	clang::getAllPossibleTargetIDFeatures(const llvm::Triple &, llvm::StringRef)	inputs	Targets.cpp	-
+fb08f67a86acd20a1ca0f4412e422bda0d49b6c371198d21187bef8335b8653e	clang::getCanonicalTargetID(llvm::StringRef, const llvm::StringMap<bool> &)	inputs	Targets.cpp	-
+98e0f07deee2116f36f37c40c69f9380666e829019b70885fea765a4539a18d6	clang::getConflictTargetIDCombination(const std::set<llvm::StringRef> &)	inputs	Targets.cpp	-
+9c7c7f48953001f32b55bb1d2e528c6ca915fd59dad50b960912fd72eb6c94d2	clang::getLangASFromTargetAS(unsigned int)	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+be12c0253c956b87eb9a8101dcf4a2fdad8c1c502fd986770361899ecf524737	clang::getOpenMPCaptureRegions(llvm::SmallVectorImpl<llvm::omp::Directive> &, llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+50913ededb63ee50b1113cf01924069dcefb0282c43a01e763b6d32cea3d5ed8	clang::getOpenMPSimpleClauseTypeName(llvm::omp::Clause, unsigned int)	inputs	OpenMPKinds.cpp	-
+efd83730e3ac907dbb4cd07f7fdf4dfe2fc9f3aaedf12c5c6ebf72b4d915e70c	clang::getProcessorFromTargetID(const llvm::Triple &, llvm::StringRef)	inputs	Targets.cpp	-
+c5f1ee537721d94373cbd8af21e5cc6535a999c4cfb1e23906d860d0e06f3661	clang::isCompatibleTargetID(llvm::StringRef, llvm::StringRef)	inputs	Targets.cpp	-
+59d9485983139ca3a767553a47eabd2e36c3bda045fe4542cd9f27f370044d40	clang::isOpenMPCapturingDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+a4c6ec5c649026b1aa051ab9e57d4f0c30f7aea062dbdf882c0b3115d9524439	clang::isOpenMPCombinedParallelADirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+94d22e0c338d2722161947a5adb26b7a8223e311cc1f43525523ede3a6f02ff4	clang::isOpenMPDistributeDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+a3a4392bc17a065e15d5149aec5e4ee0eca26b6b65ec898e937dc3092825358c	clang::isOpenMPExecutableDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+326c53bc4031775c6b6281d156a0aa6377316be0f0dce3f27dbe6953a9e2cf9b	clang::isOpenMPGenericLoopDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+1b2ceec7101ee3517586f51877380f3a19e4032c649371a7303940fabdcd4b09	clang::isOpenMPLoopBoundSharingDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+0fe7cfc670678d54599790266224bcacf2ffc49b040ba890efd8a8c9d716acb4	clang::isOpenMPLoopDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+94e893ec14711da014bc8b8100f17939c12b1307b1d05eb1a8292fc23ea9cd85	clang::isOpenMPLoopTransformationDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+f678a1e64ca0cfc77c2f2135284f261696f5645294c4055b2cc290c25fada1e1	clang::isOpenMPNestingDistributeDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+cabf44ec1544dbe44e195d7c7b84fb6d085abff2cfe698cee48ed03c57cc8340	clang::isOpenMPNestingTeamsDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+72b6256e5cb7b5d4bc7f63c9bafd3a7ef21fde1643a6d2b3ffe855a86d7a2a57	clang::isOpenMPParallelDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+9a7b82b521f0e5b36f274ce1a6a2196a125021f01c255cc2ed509f81854f40cd	clang::isOpenMPPrivate(llvm::omp::Clause)	inputs	OpenMPKinds.cpp	-
+1858a3cdd75cf7b402deba44a46dba917d81252350d207506cd1ada336bcf3e6	clang::isOpenMPSimdDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+1752d0f21689820c115ee34e663335ac6943e08e016ba8f5d4c1618a653bfdba	clang::isOpenMPTargetDataManagementDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+a0b7eb22531bb8ea5750b81be241374d2cf82d37aefbae0bfd625155a3f5d137	clang::isOpenMPTargetExecutionDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+5affb576271b198abf06c3eccd7a48b1a5433518e1cf0c7a86b7de31949ff2a5	clang::isOpenMPTaskLoopDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+1e7cef47b3176685405b030ee7268001a7c9f55f4501d134ab148998a2c3a2af	clang::isOpenMPTaskingDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+94f3fb7cd4dc8999b039763cfd110320b661587e6eed41dd6ac1d84fc5485f2a	clang::isOpenMPTeamsDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+d9c3da1240b61aa89fd854d3b7315350a3e10acf2bdc7a8c5142d1de614f12c8	clang::isOpenMPThreadPrivate(llvm::omp::Clause)	inputs	OpenMPKinds.cpp	-
+de4c030274e4df6293adcb7743284a9072f6cb0d126bd511534cf5afb68d0f9d	clang::isOpenMPWorksharingDirective(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+c6364335c1d7929a743b947751f613f656e4ae4c7a7c4b8395b3a27e103a0b0c	clang::isPtrSizeAddressSpace(clang::LangAS)	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+b4abf20733a399ede068dbc165b75b73745e45735d42eed89bf4406cc005eb7b	clang::isTargetAddressSpace(clang::LangAS)	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+80de9aafb02e8f9d14613c86223b9f93c7f0fbc34c0fa8773676c9d97a4f0926	clang::needsTaskBasedThreadLimit(llvm::omp::Directive)	inputs	OpenMPKinds.cpp	-
+1e7557b2d7ce64ea8a0c096607987ceea7da5ec27d6afc5d3f290e3abbbac938	clang::operator&	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+60a203176c6e64e90920114cfb4a1c29062c476677c323233e6aca58097754fa	clang::operator&=	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+1193148cba4d245e62a415316a428eb6452979e6914bfbbf9e4f64ffe90b61dc	clang::operator^	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+98525cbfb561e01e6cf04e92be64fa5ea9b7f61688db9421de2362ceb8bf89fe	clang::operator^=	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+1a5c27f732cf037b2e983bcdb6951580e4360b31a657a492486a54ec6f24ff91	clang::operator|	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+8c351204742b425b64330eb4fd7f6465fa01b90d735cccc52ff36afc120b5d93	clang::operator|=	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+491eb9cc91e4f96401f2561e38ca2bef5eb148a12de8c45dcb08153b434fa11e	clang::operator~	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+43c8f81265e7ec6dcbe4cba4db3fdab629daf8932be21fe173026472941e19e1	clang::parseTargetID(const llvm::Triple &, llvm::StringRef, llvm::StringMap<bool> *)	inputs	Targets.cpp	-
+61dc0d94813a4ab74d3127da02d74818067d87f942fef350452b7cb9af25bc62	clang::parseXRayInstrValue(llvm::StringRef)	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+865714e013fac52033980a549190bd642276afbd21bd2b8958b2c49a3d37a8f3	clang::serializeXRayInstrValue(clang::XRayInstrSet, llvm::SmallVectorImpl<llvm::StringRef> &)	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+5285cd169fed4035eb201766da87ec92138c4dcd55eaba3c6e4826355bdd269b	clang::targets::AArch64TargetInfo	inputs	AArch64.cpp, Targets.cpp	-
+003d9f35476b10b98a4d152560af869f6acb0da2a9247c5e228ba40ec62d5991	clang::targets::AArch64beTargetInfo	inputs	AArch64.cpp, Targets.cpp	-
+6f4d03a933d81083b41f6a15470db85256889194fc48d0156b8b1cf1d4871ee2	clang::targets::AArch64leTargetInfo	inputs	AArch64.cpp, Targets.cpp	-
+e472cd446198f816a770860dce6d318227f0e376610a740333f59d98a9c395c0	clang::targets::AIXPPC32TargetInfo	inputs	PPC.cpp, Targets.cpp	-
+3fd202e9dc573d80ff01c98e0262c931a349c1fe0380d47e2f075febec560fe1	clang::targets::AIXPPC64TargetInfo	inputs	PPC.cpp, Targets.cpp	-
+169facb72b98e1912d306b4181e1fa4f08e3d68c84e6c2e0280f29aba5ec03c7	clang::targets::AIXTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+443a9fe7cca776957c08986ce1806196e4b48c451fe0a5f9568eb0308d87e0d0	clang::targets::AMDGPUTargetInfo	inputs	Targets.cpp	-
+8b80c4996dbb5c8bad224a3f240d63933469ab34e2e9dd2c9ea3d9b7a4adf25b	clang::targets::ARCTargetInfo	inputs	Targets.cpp	-
+178279e72c0ce69ee73f8bb3935008ecc84f760ba2ea186d08aef1e710d62317	clang::targets::ARMTargetInfo	inputs	ARM.cpp, Targets.cpp	-
+82ed599f00395cbe140838a85c9dd8cc95eaf27ed6a46f3c25a008cd990fca85	clang::targets::ARMbeTargetInfo	inputs	ARM.cpp, Targets.cpp	-
+c3c5c668c92d01d40cf4d6a642d817338ee5af216408552a1d01aba15adfc398	clang::targets::ARMleTargetInfo	inputs	ARM.cpp, Targets.cpp	-
+b545fed3fb6d0613c62695138e0894dc13c1425e3bb9dcec87a2b0b85d291b9b	clang::targets::AVRTargetInfo	inputs	Targets.cpp	-
+3b27f03b6e3ae17b72d9b438ab38d22a71ac58c21e5f7694c0e330f030eb7973	clang::targets::AndroidX86_32TargetInfo	inputs	Targets.cpp, X86.cpp	-
+83029db34145902660cf007150382c385b7bf4a06123212ac3c97842e4fcf464	clang::targets::AndroidX86_64TargetInfo	inputs	Targets.cpp, X86.cpp	-
+ff05fe3a19e35c5e04055b8edee618d011b9fa70602533e48d1ab6e74b4afa79	clang::targets::BPFTargetInfo	inputs	Targets.cpp	-
+c158f8ac59765c96b810599d3f005acf32238f38fc5e583bbcb8d5e5a2d6f94b	clang::targets::BaseSPIRTargetInfo	inputs	Targets.cpp	-
+cffedb1bb4ccdf655e83ad41b3e5f61b2315d0e4340ee5833467c27d0440699f	clang::targets::BaseSPIRVTargetInfo	inputs	Targets.cpp	-
+a52a5ca852291f25ad6dab058fe72b42c55da18ccbd7715254f5d344932fc8aa	clang::targets::CSKYTargetInfo	inputs	Targets.cpp	-
+7cc23c491ba7989159466af26a6258502b846e140254c7bc1435a0d532d5143d	clang::targets::CygwinARMTargetInfo	inputs	ARM.cpp, Targets.cpp	-
+1df54f4f3a2782c81eb68da07929b2c259b85cbf7704a89b78613b43778a394b	clang::targets::CygwinX86_32TargetInfo	inputs	Targets.cpp, X86.cpp	-
+7bcc902761eff61ae1648120a39a627928c6384df97267240d7df5b1f0cf28ae	clang::targets::CygwinX86_64TargetInfo	inputs	Targets.cpp, X86.cpp	-
+3835c8cae0214903354b86331ee8d6a6db39406188700f5c6a050e0388369a85	clang::targets::DirectXAddrSpaceMap	inputs	Targets.cpp	-
+31ad7a17809804e76a37373df7bc13fd847a34e46d858d717b4e3580fabedc98	clang::targets::DirectXTargetInfo	inputs	Targets.cpp	-
+a9951131b7eb2d3ae1bb66591ec4d80642e63b25c5c9ac8358c593618527e0d1	clang::targets::DragonFlyBSDTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+0d862212436ea69fd007d0d21b28281cd32bd5110ff5b3e390a709b8d0b2906c	clang::targets::EmscriptenTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+e6c9530e41bd12597be306695a26c82e386bcb8f98143df40ef4f5c5fd133002	clang::targets::FreeBSDTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+ef67e049b4b1eb7332f57153e94a4e52ac8b4fb42d39e1bcfeb06e11e4a7b491	clang::targets::FuchsiaTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+fb5508bccc6f1f7ad1e9250bcd1e52623c454ec69dcbef3417bf6adda153d7f7	clang::targets::HaikuTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+fc7e8d54e226a5e9ea95521560190837fbaacb189f2a66130decb16210ed39a6	clang::targets::HaikuX86_32TargetInfo	inputs	Targets.cpp, X86.cpp	-
+24563ec5b825f6deb6c02f7d823a18697f334f1fa09d129bf44a53d54696cb7b	clang::targets::HexagonTargetInfo	inputs	Targets.cpp	-
+37e1d01abc482bbfbbbeb9a1ac7663363d6f9296e06937af0c552b050db64751	clang::targets::HurdTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+91c744e50a40efb2135257b7f5a74c73fbb82e34da768f50e5f798da01b4cb34	clang::targets::ItaniumWindowsARMleTargetInfo	inputs	ARM.cpp, Targets.cpp	-
+95e39f4f0a405cc9faa068c922914a066b2fc90cd97a82db5e9725442dfa50c4	clang::targets::KFreeBSDTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+9fee4877507644ff180305f0e8bad6f65c2d2f70ce86caa03944fca59aaa1149	clang::targets::LanaiTargetInfo	inputs	Targets.cpp	-
+37133b6a1028139a0ec27beac30ca499d187bd0d8e7b36a58a320c0edd385ed0	clang::targets::Le64TargetInfo	inputs	Targets.cpp	-
+ba5def94adbe6b2bb5f377fb1ea5a02ce01910d2303a9ce94a73e353f06910b1	clang::targets::LinuxTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+7c135e7eb54e2174b7c703dabc41ea3d2a50d4c786df7ec901ed3fdaf22b86f3	clang::targets::LoongArch32TargetInfo	inputs	Targets.cpp	-
+6a7a92ac0b3fdd767484eb9e425d4856e1d83ffe0338501590a90bdefc40f3af	clang::targets::LoongArch64TargetInfo	inputs	Targets.cpp	-
+a1ee394cc85942aabf9147fbec3ff87afa3030fdfe975007377c141e997d0855	clang::targets::LoongArchTargetInfo	inputs	Targets.cpp	-
+ce064abb868cc2792d91b5fab374aa50e40327092cf9d183ced0775a1a1567f2	clang::targets::MCUX86_32TargetInfo	inputs	Targets.cpp, X86.cpp	-
+72fffa103a7d93e6962c5b202137676097017db47efe823a56e955adfeacb442	clang::targets::MSP430TargetInfo	inputs	Targets.cpp	-
+58883ab25a7cf43c03476b2774db289b31ea645cdd1bc329c4c45f037d8e254f	clang::targets::MicrosoftARM64TargetInfo	inputs	AArch64.cpp, Targets.cpp	-
+349b51ee233808bde9db999330d0d4decb85d67cdcd58166694cc5eb4be76eb2	clang::targets::MicrosoftARMleTargetInfo	inputs	ARM.cpp, Targets.cpp	-
+44eed447665e860dc66e3981b3be236ecfe3397823e01ab486793a2ca98ad12c	clang::targets::MicrosoftX86_32TargetInfo	inputs	Targets.cpp, X86.cpp	-
+225dbc98664db032c13ecc324828560dc4c40fbebe03d04a422edf4b4c1b4a09	clang::targets::MicrosoftX86_64TargetInfo	inputs	Targets.cpp, X86.cpp	-
+6aaafba1027810d6e226ea1b43aefa9986c22e3e5475ed506ea40aa2fae6e21b	clang::targets::MinGWARM64TargetInfo	inputs	AArch64.cpp, Targets.cpp	-
+ee0867c156ac3f2cd086b188a405a69c17244b7dadcf14a284aa7bae5f1645a6	clang::targets::MinGWARMTargetInfo	inputs	ARM.cpp, Targets.cpp	-
+5170fcf3c9c8d30fd60372b1bfc2e1bc84cfcbb99263935b89bf2d0ae59d2daf	clang::targets::MinGWX86_32TargetInfo	inputs	Targets.cpp, X86.cpp	-
+bc234fd0724b82b16a862f1b72089a31304cb17f0faa3aa6aaa9705a81c17eee	clang::targets::MinGWX86_64TargetInfo	inputs	Targets.cpp, X86.cpp	-
+80887b51c84f48030c88bd6c2f9eaff00c0c1b42201dedf346c87393b50c6f4e	clang::targets::MipsTargetInfo	inputs	Targets.cpp	-
+9f54bcec298fb4d7487b22f9f0cd69f06a31d397fd3d80a52792c80f3f3ba324	clang::targets::NVPTXAddrSpaceMap	inputs	Targets.cpp	-
+aff769776b3f3bd5cc95c576eceb0f7edf4a270f18d06a4110cd0bcd7906d94c	clang::targets::NVPTXDWARFAddrSpaceMap	inputs	Targets.cpp	-
+6ff14f298135b3b08fc94074b920f74988bc4eae2456a1510b8cf9d18dd59c23	clang::targets::NVPTXTargetInfo	inputs	Targets.cpp	-
+9e17e37c39a17f6c759dc250acb289da7ade1e31fdc7079d1dcfcb4a4a9d7097	clang::targets::NaClMips32TargetInfo	inputs	Targets.cpp	-
+9e07353228dad74407b9a73fbc9b79c6fd2286a54f80ad3b1653bcd3f8594e50	clang::targets::NaClTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+1cdb7ee13f41884943d817a010e988a9bb8efdb3979df5689efae7538507a4c9	clang::targets::NetBSDI386TargetInfo	inputs	Targets.cpp, X86.cpp	-
+fb91dfc062dca9536fc446438c305b51a6ec88ac04ef02bc5e0ed88d32d5971f	clang::targets::NetBSDTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+f59f242634c2ad404a0dd44c9f8575c0cdd66ed2c4e3bb60d60995115386bcc3	clang::targets::OHOSTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+802beba159be2e1c66cf990e612e675e17764e63d7fdfcb77620969123b1d6e0	clang::targets::OHOSX86_32TargetInfo	inputs	Targets.cpp, X86.cpp	-
+7c70c3c01bc54f94fd74c2dfbbceff4b60f82ccda724f89488640b3c2b28dfb0	clang::targets::OHOSX86_64TargetInfo	inputs	Targets.cpp, X86.cpp	-
+bd1668a5efe61decac8d409f3ddb3053a6d299a63e9084213e827b15571e38cf	clang::targets::OSTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+1ab484d58ab031130c3517fb96fa8ab19774b406b32636f00109ec7a4a124232	clang::targets::OpenBSDI386TargetInfo	inputs	Targets.cpp, X86.cpp	-
+4929e82dc057eec50df0c952a6a2020230f5815b88e081a6c3d637777a76c074	clang::targets::OpenBSDTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+16aa32e09186cdda5fb29be3eb4147251307afbb0b7776dc5e60a8de327dd161	clang::targets::OpenBSDX86_64TargetInfo	inputs	Targets.cpp, X86.cpp	-
+175db511e43be4160b66c510b3cdea2436b162a4671101538088aca0e978e3ba	clang::targets::PNaClTargetInfo	inputs	Targets.cpp	-
+336fbcb721f73efa105bfde33cb95e263c317dde531178bd801d19c110f3023e	clang::targets::PPC32TargetInfo	inputs	PPC.cpp, Targets.cpp	-
+99f5e6ac651a1746165498e097698844f8c6f4d5b85ade14a5c2d2e005b6bb5f	clang::targets::PPC64TargetInfo	inputs	PPC.cpp, Targets.cpp	-
+a17efb348136b441214c5a944046621efa01b5d66963307a8d28c80da5fe5864	clang::targets::PPCTargetInfo	inputs	PPC.cpp, Targets.cpp	-
+b0850b690879544509aad366311e6d5ffef30e7887554ac5d01f7631e2006608	clang::targets::PS3PPUTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+529bc4fdb8c0b7d2867c3c33cd06b58ec75cd3c0d5d2c8c3a584859347f5000b	clang::targets::PS4OSTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+5b2c4a5b9e60429c942baa16fd0cc33f21a9548b603b37408c455d6e78d67a5e	clang::targets::PS5OSTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+0712aaba7d650c8f6ef80aeda35a96ccaad23b119bcef3d00ac3371a3b49df53	clang::targets::PSOSTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+3fc42399e1a3de031cbb0f18e1cef8f5a54efa2fb7434c5b0d92b77ec9330896	clang::targets::RISCV32TargetInfo	inputs	Targets.cpp	-
+4e2e901badfc537793f9eae92c4da107066f916a33b01884f64d234dffb385cc	clang::targets::RISCV64TargetInfo	inputs	Targets.cpp	-
+99fe5fc42e1d315b775e3bd151f4d8da8bab90d36d9b519889655aabc9cc6787	clang::targets::RISCVTargetInfo	inputs	Targets.cpp	-
+febeb1cf6c73d1bf67d9adacd59e34bc8e6ea210c3a0758209f6b1b51a9f788c	clang::targets::RTEMSTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+fe29461fcc77072b928e8e03288077994f959e19e24aeab533f686ce8d980fd8	clang::targets::RTEMSX86_32TargetInfo	inputs	Targets.cpp, X86.cpp	-
+8780edad810fbab13ff0993be62c911b55ae24783f810b561d1792d9ba87565f	clang::targets::RenderScript32TargetInfo	inputs	ARM.cpp, Targets.cpp	-
+14b70dcd730c7071bcfb31c3201a3999f422b3d7ae6ee50304ca05b746f0475d	clang::targets::RenderScript64TargetInfo	inputs	AArch64.cpp, Targets.cpp	-
+10925ff2ca56cd49ddc699c65dba97e286a17d7fd6bcae7bb616d9bd2692a67b	clang::targets::SPIR32TargetInfo	inputs	Targets.cpp	-
+752867faf41992767f67f83e8717cf4bb13fffa5206d47c0a03a2d70e43a0d18	clang::targets::SPIR64TargetInfo	inputs	Targets.cpp	-
+47f890112e4e701c2e682708c0613f50d885d3e0b37dc18bfdb9f2ed21862f0a	clang::targets::SPIRDefIsGenMap	inputs	Targets.cpp	-
+dfbefc6d6928810090a479c405d72cdb4152ee899e25218b68b476b6f0a85f8b	clang::targets::SPIRDefIsPrivMap	inputs	Targets.cpp	-
+5b954c6d4fa5947f2533b1e54df140e7d80c7409d27b73213c7f64b750b9db20	clang::targets::SPIRTargetInfo	inputs	Targets.cpp	-
+cf98cd77ce2cf1c120eaf5e00898b70ce15739b6d2ff2216c59b5b0c36a5e110	clang::targets::SPIRV32TargetInfo	inputs	Targets.cpp	-
+0d3dd3cdf05e6b238a7a3da2f7769ce75aa8a3e01b55a8bdffe21c05e9ced6ef	clang::targets::SPIRV64AMDGCNTargetInfo	inputs	Targets.cpp	-
+ea17d3560e4366f658e761b687670c9069fcc13025245916db0f75593cecb603	clang::targets::SPIRV64TargetInfo	inputs	Targets.cpp	-
+67352ba81d77fc17e74189cb936205e488192622806a320f510c9fff36b64ef7	clang::targets::SPIRVTargetInfo	inputs	Targets.cpp	-
+bffc927403f9626c1c64dfe3538fe68214c1d2f724d121e2ad213bcdce0eb4de	clang::targets::SolarisTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+ba3c2eda312da89f4cda94b4f15637509b12631603d2cda1f88fba03be708428	clang::targets::SparcTargetInfo	inputs	Targets.cpp	-
+8e176f83bd01397ab4c69a7f25a54bbf53e91fb1ce921888a88de1a0480d41a1	clang::targets::SparcV8TargetInfo	inputs	Targets.cpp	-
+6333efff0dae656dcd50f5d366fd7ceaab6f72020cffbd0511d467675be55e09	clang::targets::SparcV8elTargetInfo	inputs	Targets.cpp	-
+cf1cc05aa02dbd3ce61153e56e0fb327f129d35bd1e3df53f3554def7fa54a43	clang::targets::SparcV9TargetInfo	inputs	Targets.cpp	-
+949adeff141bb140b46e259698ca957157fa3222d2aba28ebff0b30e5bfe7f03	clang::targets::SystemZTargetInfo	inputs	Targets.cpp	-
+bfac7d64ee468f637fd205fa331ab836e8fa727d3fab45e5ae79ce1ea9666723	clang::targets::TCELETargetInfo	inputs	Targets.cpp	-
+fcd6328ec76f1a23df61111838989a4e931ecc49256ef0e6ebf370e4e527b9d5	clang::targets::TCEOpenCLAddrSpaceMap	inputs	Targets.cpp	-
+34efd1a87ede17baf382c916c092c37644dd4087c167a3e6292aac0dc46a3993	clang::targets::TCETargetInfo	inputs	Targets.cpp	-
+8b3bda36c07dfc608fed06098ce19bc21d3931c841df7d67c40d8ca86afd2092	clang::targets::VETargetInfo	inputs	Targets.cpp	-
+e912cf0ffd490c1ead4f0522b22ff8b6612e76becf24bc0428b874c84ca187b8	clang::targets::WASITargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+71016a77a5e908422dd0f82a9a480ea9d1ea7ccb2beb9f587a35f63830e3798c	clang::targets::WebAssembly32TargetInfo	inputs	Targets.cpp	-
+0be0afe8512e78d445a6ee2a64a64a79ae08582e722268132ef0106ce476b520	clang::targets::WebAssembly64TargetInfo	inputs	Targets.cpp	-
+d73e138b9a62108a59f735ab073c1f43fa99b1de7498903dee26fc6109daeda6	clang::targets::WebAssemblyAddrSpaceMap	inputs	Targets.cpp	-
+91e10c89eb1d430da0b87f4b8c874cd5bada776797c52a5ef252e85918acf6b9	clang::targets::WebAssemblyOSTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+c8596d8ba96a6d4d82bad6d45a22d88f3fcca327600c1d4aa2326c2d6a5e95d2	clang::targets::WebAssemblyTargetInfo	inputs	Targets.cpp	-
+a64fe2e07d479eb16d8c3e90e396c2bacd63b45a7ccb52fed0588d22dcafc73d	clang::targets::WindowsARM64TargetInfo	inputs	AArch64.cpp, Targets.cpp	-
+5345d2f27cd7a84a214364fb4503ce4bee89f606d58325e654867eb55f50534b	clang::targets::WindowsARMTargetInfo	inputs	ARM.cpp, Targets.cpp	-
+32774adba678e45652aac2009f9234576185beb12ef7b6500ed42b4b47b4d17f	clang::targets::WindowsTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+346fb5b151836bf82da4b879ce996dac03490f530edfc9c57a310907249bb9ef	clang::targets::WindowsX86_32TargetInfo	inputs	Targets.cpp, X86.cpp	-
+b43a94e53535d2267c2c5614537b6cac3896ea2525faf0d147151c9ce85e28b1	clang::targets::WindowsX86_64TargetInfo	inputs	Targets.cpp, X86.cpp	-
+4d5f2c6647da38dfe93901ce1eb864bdf8c52687a9480d2ab4ca956d8659c368	clang::targets::X86AddrSpaceMap	inputs	Targets.cpp, X86.cpp	-
+4788702bf30454e1f1523c5af6655ebefcbfaa1b0a2c9fa8ce97d71fb03873bb	clang::targets::X86TargetInfo	inputs	Targets.cpp, X86.cpp	-
+838d8c75d0fb5a6decb246a2432dd3e30b25b059c7f97137e7c1828369e2dd5d	clang::targets::X86_32TargetInfo	inputs	Targets.cpp, X86.cpp	-
+6e179e1cef0b93d2fbeca6f4e4b012e990a4be780f2fcb6bd695c798f8446f1c	clang::targets::X86_64TargetInfo	inputs	Targets.cpp, X86.cpp	-
+b656622537ef7fbfef39a59a5ce35db424f6684b651c82e69ab831d9fa572457	clang::targets::XCoreTargetInfo	inputs	Targets.cpp	-
+98ed727b61f45a9596550781f30952d71e3082d203d96fae66e3783adda30dd5	clang::targets::ZOSTargetInfo	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
+0296f5968a9122006dc8099f042144e6f2aace85ba801c90297397313670c947	clang::toTargetAddressSpace(clang::LangAS)	inputs	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp	-
