@@ -11,7 +11,7 @@
 //! Each program returns 0 from the sources and from the published image, with
 //! Clang 19, GCC 14, and GCC 13 where it is installed. All go from `app` to
 //! `lib`, which a read-only header has already.
-use super::reach_holds::{End, Ran, run_between};
+use super::reach_holds::{End, JUDGED, Ran, run_between, run_with};
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::control;
 use super::*;
@@ -672,5 +672,35 @@ template <class T> struct Darwin {{ int d() const {{ return defines(T()); }} }};
         let ran = at(&files, "defines-int", &policy, standard);
         let end = ran.end();
         assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, 2), "{}", ran.out);
+    }
+}
+
+/// The path of an argument is for the judged engine alone, and so is the note.
+/// With the ladders and in the ordinary mode the type stays as before. The path
+/// at a qualifier is written in every mode, in the ordinary one with `::`.
+#[test]
+fn wp885_only_the_judged_engine_offers_the_path_of_an_argument() {
+    let ladders = ["--site-ladders", "--judge-rounds", "40"];
+    let call = derived("int f() const { return Base<T>::align(); }");
+    for (tag, text, value, stay, path) in [
+        ("argument", table(), "app::Table().size() + app::other()", "stay app::Table\n", ""),
+        ("qualifier", call, F_IS_4, DARWIN_STAYS, "lib::targets::Base<T>::align()"),
+    ] {
+        let files = program("", true, &text, value);
+        let texts: Vec<_> = files.iter().map(|(path, text)| (*path, text.as_str())).collect();
+        let policy = format!("{stay}{UNSPLIT_STAYS}");
+        for mode in [&JUDGED[..], &ladders, &[]] {
+            let at = format!("wp885-mode-{tag}");
+            let ran = run_with(["app", "lib"], &at, &texts, &policy, None, mode, "c++17");
+            assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.out);
+            let (judged, patch) = (mode == JUDGED, ran.patch());
+            assert_eq!(offered(&ran), judged, "{tag} {mode:?}");
+            if tag == "argument" {
+                assert_eq!(patch.contains("lib::tok::Kind"), judged, "{mode:?}: {patch}");
+            } else {
+                assert!(patch.contains(path), "{mode:?}: {patch}");
+            }
+            assert!(patch.contains("+namespace lib { inline int other()"), "{mode:?}: {patch}");
+        }
     }
 }

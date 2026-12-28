@@ -4758,7 +4758,9 @@ also offers a refused moving argument's spelling when its stringized
 copies and all its landings are accounted for. The ordinary claim remains
 unchanged. With `--judged-control`,
 [WP-603](landed/migrate/WP-603.md) gives some sites that have no answer here a
-spelling, and a directive its original text. Both modes also offer a spelling for some
+spelling, and a directive its original text, and
+[WP-885](landed/migrate/WP-885.md) gives one to an argument that is no string and to the
+qualifier of a dependent name. Both modes also offer a spelling for some
 `refuse(route_unseen)` rows: a qualifier after `.` or `->` that an instantiation can
 look up again, by what the template's definition finds
 ([WP-567](landed/migrate/WP-567.md#the-proposal-from-the-definition-wp-630)).
