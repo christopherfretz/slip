@@ -254,3 +254,172 @@ PartialDiagnostic.h. I broke that tie by filename.
 * **J6 — IdentifierInfo.** Changed, `IdentifierInfo::isStr` at IdentifierTable.h:230:53, 16 readers, key `27f3bdbf6990`… — first difference in MacroInfo.cpp is the `IntegerLiteral` count 8 → 24 at byte 1714.
 * **J14 — CustomDiagInfo.** File hold, one mover in DiagnosticIDs.cpp, first diagnostic “expected a type” at DiagnosticIDs.cpp:116 on `LLVM_PREFERRED_TYPE(diag::Severity)` — no finding or differing field was attributed to CustomDiagInfo.
 * **J17 — DarwinTargetInfo.** Changed, `DarwinTargetInfo::getOSDefines` at OSTargets.h:46:5, three readers, key `28471aa7c672`… — first difference in M68k.cpp is the `UnresolvedLookupExpr` count 1 → 0 at byte 380, losing `getDarwinDefines` (`720061a4109f`…).
+
+UNLANDED PROOF BRANCH, PARTS UNREVIEWED
+Slip e2135e274d44a5d8ba212ae8bca024febcd77622, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53
+aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full
+First merge + main, WITHOUT the second round of WP-862.
+
+## F1. Where step 2r stopped
+
+**All eight requested comparisons reached `differing_elems_pass`.** Both
+images had a relaxed unit in every case. The relaxed digests, site counts
+and ordered kinds matched. Every site was a set. No differing site had
+`keep` on either side, and all passed the namespace and payload checks.
+The same result holds for **all seven** Changed rows of the four readers
+in C, including the second stream operator. This establishes eligibility
+for an element-check change alone. The four still lack a compiler verdict.
+
+I replayed one observer at a time with the run's map, declared changes
+and overlay from the verify binding. A scratch build traced the two
+units at `try_step_2r`, the site checks and the nomination matches,
+without publishing anything. The plan declares a closed world. The
+migration judge sets `strict_patterns: true`, so `verify_pass` withholds
+the closed-world ownership exemption. This matters for losses in edited
+headers. With that exemption enabled in a control replay of XRayLists,
+both DiagnosticBuilder rows passed, contradicting the stored verdict.
+All figures below use the judge's settings.
+
+Site indices start at zero. S denotes a set on **both** sides. The digest
+column gives the common prefix after checking all 32 bytes. Gains and
+losses compare encoded references by membership. The last column gives
+the first refusal inside the element check.
+
+| Judgment and reader | Definition | Relaxed digest | Sites | Index and size before → after | Gained / lost | Refused |
+|---|---|---|---|---|---|---|
+| J20 CodeGenOptions.cpp | raw_ostream.h:427 | `a42c7585d9cb` | SSS | 0, 3 → 4 | 1 / 0 | gain, class 4 |
+| J20 CodeGenOptions.cpp | raw_ostream.h:789 | `14db5fbeff97` | SSS | 1, 5 → 6 and 2, 4 → 5 | 1 / 0 each | gain, class 4 |
+| J20 DiagnosticOptions.cpp | STLFunctionalExtras.h:65 | `7a6572a0ddd6` | SSS | 0, 0 → 1 | 1 / 0 | gain, class 4 |
+| J20 XRayLists.cpp | PointerIntPair.h:147 | `832decef3bb1` | S | 0, 2 → 7 | 5 / 0 | gain, class 4 |
+| J20 WebAssembly.cpp | TypeSize.h:285 | `4601dab8cfdd` | S | 0, 10 → 12 | 2 / 0 | gain, class 4 |
+| J20 XRayLists.cpp | Diagnostic.h:1347 | `82d46dcfb0fd` | S | 0, 2 → 1 | 0 / 1 | loss, class 4 |
+| J20 SarifTest.cpp | Diagnostic.h:1347 | `82d46dcfb0fd` | S | 0, 3 → 1 | 0 / 2 | loss, class 4 |
+| J6 MacroInfo.cpp | IdentifierTable.h:230 | `df3cd77075d1` | SSS | 1, 8 → 24 | 17 / 1 | loss, class 3 |
+| J17 M68k.cpp | OSTargets.h:46 | `7b8f34755dc9` | S | 0, 1 → 0 | 0 / 1 | loss, class 3 |
+
+Class 4 is `SCOPED_STAYER`, class 3 is `SCOPED_NON_MOVING`.
+At raw_ostream.h:789 the same new key occurs twice. The function_ref
+site has one selection row per side. The other differing sites in the
+table have zero. In `IdentifierInfo::isStr`, the byte at 1714 starts the
+operator lookup set of `memcmp(...) == 0`. The walk writes the set after
+the right operand, which explains the `IntegerLiteral` label. The zero
+itself stayed zero. Seven keys survive, `0632e2a1c67a`… drops out and
+17 class 5 keys enter. The loss fails first.
+
+The following counts cover each entire reader. The two digest walks
+agree on all three `digest.relax.sites.*` columns. The remaining columns
+are the stored `verify.relaxed.*` counters. Omitted zero counters are
+shown as 0. No other relaxation counters were nonzero. The aggregate
+`not_admitted` counter carries no reason for an individual join.
+
+| Reader | sets | not_admitted | strings | refused | accepted | patterns | strings accepted | attempts_accepted |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| CodeGenOptions.cpp | 151 | 0 | 0 | 2 | 0 | 0 | 0 | 2 |
+| LangOptions.cpp | 132 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
+| ObjCRuntime.cpp | 55 | 0 | 0 | 2 | 0 | 0 | 0 | 0 |
+| DiagnosticOptions.cpp | 36 | 0 | 0 | 1 | 0 | 0 | 0 | 0 |
+| XRayLists.cpp | 1344 | 0 | 0 | 107 | 0 | 0 | 0 | 0 |
+| WebAssembly.cpp | 681 | 142 | 0 | 47 | 34 | 34 | 0 | 6 |
+| SarifTest.cpp | 1940 | 20 | 2 | 140 | 1 | 0 | 1 | 0 |
+| MacroInfo.cpp (J6) | 2340 | 0 | 0 | 196 | 1 | 1 | 0 | 2 |
+| M68k.cpp (J17) | 671 | 0 | 0 | 49 | 38 | 38 | 0 | 4 |
+
+## F2. The directive in XRayLists.cpp
+
+**The pair formed and Kiln answered Clear.** At line 18,
+`cleared_nominations` returned removed `10eb60728849`… paired with added
+`c869ae37aaa8`…. The stored `verify.findings.nominations` and
+`nominations_clear` both count 2 findings for that one pair.
+`nominations_witnessed`, every `nomination_gap.*` and
+`nomination_excluded.moved_parent` are absent (zero).
+
+The outcome tier consumes both sides of a cleared pair. Other findings
+still prevent the reader from passing. The verdict retains the raw
+findings, and `Definite::listed` includes removals and additions when
+populating `ladder_findings`. That is how a cleared pair can appear in
+the blame for a rejected reader. Its presence there gives no evidence
+of a lookup witness.
+
+## F3. The other four changes in edited files
+
+All four are lookup sets. Both sides have equal relaxed digests and the
+same ordered set sites. Each refusal is a class 4 loss in
+`differing_elems_pass`. The first differing byte comes from the strict
+field replay. The final column covers **all** differing sites.
+
+| Definition | Reader | First differing field | Set changes |
+|---|---|---|---|
+| Module.cpp:224, `printModuleId` | Module.cpp | byte 848, `DeclRefExpr` count 8 → 1 | sites 0 and 2 of 5 each lose 7 |
+| SourceManager.cpp:1217, `likelyhasbetween` | SourceManager.cpp | byte 928, `IntegerLiteral` count 1 → 0 | 9 of 19 sites each lose 1 |
+| PartialDiagnostic.h:60, `PartialDiagnostic::operator<<(const T &)` | DiagnosticTest.cpp | byte 718, `DeclRefExpr` count 27 → 1 | site 0 of 1 loses 26 |
+| PartialDiagnostic.h:71, `PartialDiagnostic::operator<<(T &&)` | DiagnosticTest.cpp | byte 1094, `DeclRefExpr` count 27 → 1 | site 0 of 2 loses 26 |
+
+None gains an element. In the two main files both sides marked the sites
+as main-file sites. That flag alone does not admit a class 4 loss.
+
+## F4. Which of the 47 readers have only these findings?
+
+**17 of 47 have only set changes and cleared directive pairs. The
+remaining 30 all have other changes.** Including the four in C gives
+21 of 51 candidates on this test. This is a count of readers meeting
+the row conditions. It predicts neither equal machine code nor a
+number of moves.
+
+I joined the J20 refutations to the verify findings by observer and key.
+For each Changed row I required both relaxed units, equal relaxed
+digests, matching site counts and kinds, changes confined to sets and
+only element checks refusing. I counted the assertion and directive
+pairs from E1 separately. A Changed row on a parent declaration counts
+on its own even when it repeats a child's changed key. I excluded
+undecided rows outside the refutations, as in C.
+
+The 17 readers are ARC, AVR, BPF, CSKY, DirectX, Hexagon, Lanai, Le64,
+MSP430, NVPTX, PNaCl, SPIR, Sparc, SystemZ, TCE, VE and XCore (all
+`.cpp`). All 17 have `FixedOrScalableQuantity::print` and
+`createStringError` (Error.h:1289). All except CSKY also have the two
+stream operators in C. Their 66 Changed rows have 82 differing set sites, all gains of
+class 4 elements. Each of these sites has zero selection rows on both
+sides. The 17 readers have 25 directive pairs and no assertion pairs.
+
+| J20 findings among the 47 | Readers | Rows or pairs |
+|---|---:|---:|
+| Changed, only the element check refuses | 47 | 3,314 rows |
+| Changed, both relaxed units present but unequal relaxed digests | 30 | 167 rows |
+| Changed, neither side has a relaxed unit | 30 | 49 rows |
+| Static assertion | 30 | 61 pairs |
+| Using directive, paired and Clear | 39 | 49 pairs |
+| DerivedIndeterminate listed in the refutations | 3 | 8 rows |
+
+Reader counts overlap. The three Changed lines partition all 3,530
+Changed rows in the 47 readers. No row failed only on a string,
+`keep`, site count or kind. All unequal relaxed digests already differ
+in `frame`, before selection rows enter the hash.
+
+* All 30 have a Changed `PointerIntPairInfo` with no relaxed unit.
+  In XRayLists the strict declaration list replaces the two assertion
+  keys at lines 169 and 172. Warnings.cpp adds the analogous
+  `StringSizerHelper` row in E3. The remaining 18 missing-unit rows
+  are in PagedVector.h (12), SetVector.h (4) and StringSet.h (2).
+* Even folding those parent rows into their assertion pairs leaves
+  all 30 with an unequal frame. The 167 rows are in STLExtras.h (110),
+  DenseMap.h (28), StringMap.h (22), HashBuilder.h (4), SmallPtrSet.h
+  (2) and MapVector.h (1). A dependent range-for can keep a
+  strict lookup list. For example, in XRayLists, `is_contained` at
+  STLExtras.h:1894 has a `declarations` count 0 → 5 and a
+  `DeclRefExpr` count 0 → 5. Only one set site changes, and the frame
+  differs. In `PagedVector::clear` at PagedVector.h:152 the
+  `declarations` list grows from 17 to 24 and neither side has a
+  relaxed unit. In `slip_digest`, `stmt::range_for` writes the statement's
+  operator candidates directly with `write_refs_sorted`. That list
+  never goes through the expression set join. A zero
+  `not_admitted` counter therefore does not imply full coverage.
+* FileEntryTest.cpp (2), DiagnosticTest.cpp (2) and FileManagerTest.cpp
+  (4) also have derived indeterminate findings on substitutions in the
+  GoogleTest printer machinery. The eight are the listed refutations,
+  a subset of the 35 unequal derived rows in the raw shards.
+
+Across the 51 J20 readers and the two earlier readers, all 53 individual
+replays matched the stored image inputs, translation-unit digest,
+finding totals, the kind, key and source/image digests of all 59,960 findings in order,
+and the relaxation and nomination counters. No migration or compiler
+comparison was run for this reading.
