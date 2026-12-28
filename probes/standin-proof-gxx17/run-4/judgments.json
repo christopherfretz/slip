@@ -1,0 +1,221 @@
+{
+  "label": [
+    "UNLANDED PROOF BRANCH, PARTS UNREVIEWED",
+    "Slip ef30820c010c628a406b3b08d430cc90fa709721, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53",
+    "aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full",
+    "Proof head 735c2fd66b14 plus WP-875, WP-876 and WP-877, digest scheme 26.",
+    "Run 4 uses the empty branch of LLVM_PREFERRED_TYPE in the stand-in."
+  ],
+  "scope": "Accepted counts positive verify shards before the compiler comparison. Refuted counts distinct readers with ladder refutations. Compiler holds can be separate. Counters sum all verify shards per judgment, with absent values zero. The first interval includes survey and planning.",
+  "rows": [
+    {
+      "judgment": 1,
+      "map": 1,
+      "verify": 9223372036854775808,
+      "verified": 1,
+      "vbo": 7,
+      "rejected": 4,
+      "not_parsed": 92,
+      "total": 104,
+      "accepted": 8,
+      "refuted": 92,
+      "groups": {
+        "diagnostic": 92
+      },
+      "issues": {},
+      "negative_shards_without_ladder_refutation": 4,
+      "counters": {
+        "verify.relaxed.sets_only": 227,
+        "verify.relaxed.gained": 227,
+        "verify.relaxed.lost": 0,
+        "verify.relaxed.refused.no_unit": 0,
+        "verify.relaxed.refused.digest": 0,
+        "verify.relaxed.refused.keep": 0,
+        "verify.relaxed.refused.site": 0,
+        "verify.relaxed.assertion_pairs": 4,
+        "digest.relax.sites.stmt_not_admitted": 0
+      },
+      "wall_interval_s": 367.78,
+      "pool_used_bytes": 8146436096,
+      "coordinator_peak_bytes": 765796352,
+      "cumulative_gcc_S_calls": 36
+    },
+    {
+      "judgment": 2,
+      "map": 1,
+      "verify": 9223372036854775809,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 40,
+      "not_parsed": 43,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 44,
+      "groups": {
+        "diagnostic": 43,
+        "finding": 1
+      },
+      "issues": {
+        "ownership_merge": 1
+      },
+      "negative_shards_without_ladder_refutation": 39,
+      "counters": {
+        "verify.relaxed.sets_only": 5134,
+        "verify.relaxed.gained": 5132,
+        "verify.relaxed.lost": 0,
+        "verify.relaxed.refused.no_unit": 0,
+        "verify.relaxed.refused.digest": 0,
+        "verify.relaxed.refused.keep": 0,
+        "verify.relaxed.refused.site": 0,
+        "verify.relaxed.assertion_pairs": 68,
+        "digest.relax.sites.stmt_not_admitted": 0
+      },
+      "wall_interval_s": 128.65,
+      "pool_used_bytes": 8947814400,
+      "coordinator_peak_bytes": 1424330752,
+      "cumulative_gcc_S_calls": 183
+    },
+    {
+      "judgment": 3,
+      "map": 2,
+      "verify": 9223372036854775810,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 21,
+      "not_parsed": 74,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 78,
+      "groups": {
+        "diagnostic": 74,
+        "finding": 4
+      },
+      "issues": {
+        "binding": 5,
+        "spelling": 5
+      },
+      "negative_shards_without_ladder_refutation": 17,
+      "counters": {
+        "verify.relaxed.sets_only": 2468,
+        "verify.relaxed.gained": 2465,
+        "verify.relaxed.lost": 3,
+        "verify.relaxed.refused.no_unit": 7,
+        "verify.relaxed.refused.digest": 0,
+        "verify.relaxed.refused.keep": 0,
+        "verify.relaxed.refused.site": 0,
+        "verify.relaxed.assertion_pairs": 32,
+        "digest.relax.sites.stmt_not_admitted": 0
+      },
+      "wall_interval_s": 229.22,
+      "pool_used_bytes": 10534244352,
+      "coordinator_peak_bytes": 1751334912,
+      "cumulative_gcc_S_calls": 220
+    },
+    {
+      "judgment": 4,
+      "map": 2,
+      "verify": 9223372036854775811,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 81,
+      "not_parsed": 2,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 7,
+      "groups": {
+        "diagnostic": 2,
+        "finding": 5
+      },
+      "issues": {
+        "binding": 5,
+        "spelling": 5
+      },
+      "negative_shards_without_ladder_refutation": 76,
+      "counters": {
+        "verify.relaxed.sets_only": 7369,
+        "verify.relaxed.gained": 7364,
+        "verify.relaxed.lost": 3,
+        "verify.relaxed.refused.no_unit": 7,
+        "verify.relaxed.refused.digest": 0,
+        "verify.relaxed.refused.keep": 0,
+        "verify.relaxed.refused.site": 0,
+        "verify.relaxed.assertion_pairs": 110,
+        "digest.relax.sites.stmt_not_admitted": 0
+      },
+      "wall_interval_s": 187.93,
+      "pool_used_bytes": 10756128768,
+      "coordinator_peak_bytes": 2164473856,
+      "cumulative_gcc_S_calls": 306
+    },
+    {
+      "judgment": 5,
+      "map": 3,
+      "verify": 9223372036854775812,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 42,
+      "not_parsed": 53,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 58,
+      "groups": {
+        "diagnostic": 53,
+        "finding": 5
+      },
+      "issues": {
+        "spelling": 10
+      },
+      "negative_shards_without_ladder_refutation": 37,
+      "counters": {
+        "verify.relaxed.sets_only": 5607,
+        "verify.relaxed.gained": 5536,
+        "verify.relaxed.lost": 87,
+        "verify.relaxed.refused.no_unit": 7,
+        "verify.relaxed.refused.digest": 0,
+        "verify.relaxed.refused.keep": 0,
+        "verify.relaxed.refused.site": 0,
+        "verify.relaxed.assertion_pairs": 71,
+        "digest.relax.sites.stmt_not_admitted": 0
+      },
+      "wall_interval_s": 288.47,
+      "pool_used_bytes": 10730729472,
+      "coordinator_peak_bytes": 2211954688,
+      "cumulative_gcc_S_calls": 342
+    },
+    {
+      "judgment": 6,
+      "map": 3,
+      "verify": 9223372036854775813,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 79,
+      "not_parsed": 4,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 9,
+      "groups": {
+        "diagnostic": 4,
+        "finding": 5
+      },
+      "issues": {
+        "spelling": 10
+      },
+      "negative_shards_without_ladder_refutation": 74,
+      "counters": {
+        "verify.relaxed.sets_only": 7220,
+        "verify.relaxed.gained": 7120,
+        "verify.relaxed.lost": 117,
+        "verify.relaxed.refused.no_unit": 7,
+        "verify.relaxed.refused.digest": 0,
+        "verify.relaxed.refused.keep": 0,
+        "verify.relaxed.refused.site": 0,
+        "verify.relaxed.assertion_pairs": 105,
+        "digest.relax.sites.stmt_not_admitted": 0
+      },
+      "wall_interval_s": 176.81,
+      "pool_used_bytes": 10774966272,
+      "coordinator_peak_bytes": 2352451584,
+      "cumulative_gcc_S_calls": 374
+    }
+  ]
+}
