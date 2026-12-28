@@ -1293,6 +1293,7 @@ pub(super) mod tests {
     /// changes, also where the compile lists no changed file.
     #[test]
     fn wp907_a_decided_row_bars_a_reader_without_a_moved_name() {
+        use FindingKind::{Changed, DerivedChanged, DerivedIndeterminate, Removed};
         let reader = Digest([1; 32]);
         let row = |kind, name: &str| JudgedRow {
             key: Digest([3; 32]),
@@ -1305,7 +1306,6 @@ pub(super) mod tests {
             why: String::new(),
             further: false,
         };
-        use FindingKind::{Changed, DerivedChanged, DerivedIndeterminate, Removed};
         for kind in [Changed, Removed, DerivedIndeterminate, DerivedChanged] {
             let differing = vec![row(Changed, "S"), row(kind, "f<int>"), row(kind, "g<int>")];
             let rows = OpenRows { equal: 1, differing };
