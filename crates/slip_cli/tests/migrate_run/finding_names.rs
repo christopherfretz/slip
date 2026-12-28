@@ -209,3 +209,32 @@ fn wp889_of_two_overloads_the_one_that_was_called_stays() {
         assert_eq!(ran.end(), end, "{}", ran.out);
     }
 }
+
+/// The call finds the same function, and the class that a read-only macro names
+/// as its argument is another one. The function is not the cause. Its own body
+/// would no longer build if it stayed, and then the whole file.
+#[test]
+fn wp889_a_name_that_finds_the_same_does_not_stay_for_its_argument() {
+    let dep = "#pragma once
+struct P { int v; };
+struct B { char c[4]; };
+namespace lib { struct B { char c[5]; }; }
+#define MB() B{}
+";
+    let main = "#include \"dep/lib.h\"
+namespace app {
+inline int operator+(const P &a, long b) { return a.v + (int)b; }
+template <class T> inline int make(T) { return (int)sizeof(T) + (P{1} + 2L); }
+struct U { int f() { return make(MB()); } };
+inline int other() { return 0; }
+}
+int main() { app::U u; return u.f() + app::other() - 7; }
+";
+    for standard in STANDARDS {
+        let ran = run("argument", dep, main, standard);
+        assert_eq!(ran.found(main), [("unit".to_owned(), "make(MB()); } };")], "{}", ran.out);
+        assert_eq!(ran.stays(), [(vec!["finding: app::U".to_owned()], 0)], "{}", ran.out);
+        let end = End { stop: "refusal_free", stayers: vec!["app::U"], plans: 2, judgments: 2 };
+        assert_eq!(ran.end(), end, "{}", ran.out);
+    }
+}

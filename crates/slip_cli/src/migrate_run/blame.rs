@@ -760,6 +760,8 @@ pub(super) struct Round {
     pub named: BTreeMap<Digest, BTreeMap<Digest, BTreeSet<Digest>>>,
     /// The units that something else names too. They stay themselves.
     pub own: BTreeSet<Digest>,
+    /// The sites whose binding was refuted, whatever else is at them.
+    rebound: BTreeSet<Site>,
     /// The moving declarations around what no row could attribute to a unit.
     /// Only the judged control reads them, and only if `units` names none.
     /// Of the errors of a reader it has the first.
@@ -784,6 +786,7 @@ pub(super) struct Round {
 
 impl Round {
     pub fn binding(&mut self, at: Site, written: bool) {
+        self.rebound.insert(at.clone());
         self.add(
             None,
             "binding",
@@ -842,7 +845,8 @@ impl Round {
     }
 
     /// WP-889. `f` is blamed on `unit`. Keep the movers that the kept names at
-    /// its mark named, or that the unit is itself the one to stay.
+    /// its mark named, or that the unit is itself the one to stay. A name that
+    /// finds the same in the image is not the cause: an argument can be.
     fn name(
         &mut self,
         unit: Digest,
@@ -852,7 +856,8 @@ impl Round {
         ladders: &Ladders,
     ) {
         let kept = index.kept(f);
-        let subjects = kept.iter().flat_map(|at| &ladders.sites[at].subjects);
+        let kept = kept.intersection(&self.rebound);
+        let subjects = kept.flat_map(|at| &ladders.sites[at].subjects);
         let names: BTreeSet<_> = subjects.copied().filter(|k| index.movers.contains(k)).collect();
         if names.is_empty() || names.contains(&unit) {
             self.own.insert(unit);
@@ -1480,10 +1485,11 @@ mod tests {
         let (named, other) = (Digest([19; 32]), Digest([20; 32]));
         movers.insert(named);
         let at_name = finding(3, 6);
-        let mut round = |subjects: &[Digest], rows: &[&Finding]| {
+        let mut round = |subjects: &[Digest], refuted: u64, rows: &[&Finding]| {
             ladders.sites.get_mut(&range(2)).unwrap().subjects = subjects.iter().copied().collect();
             let index = Index::new(&survey, &image, &ladders, &movers);
             let mut round = Round::default();
+            round.binding(range(refuted), false);
             for f in rows {
                 assert_eq!(index.finding(f), Target::Unit(KEY));
                 round.name(KEY, READER, f, &index, &ladders);
@@ -1494,29 +1500,33 @@ mod tests {
         };
         let held = BTreeMap::from([(named, BTreeSet::from([READER]))]);
         // Of what the name named, only one moves.
-        let moves = round(&[named, other], &[&at_name]);
+        let moves = round(&[named, other], 2, &[&at_name]);
         assert_eq!(moves.named, BTreeMap::from([(KEY, held.clone())]));
         assert!(moves.own.is_empty());
         assert_eq!(moves.instead(&KEY), Some(&held));
         // Nothing that it named moves, or the unit itself is among it.
         for subjects in [&[][..], &[other], &[KEY], &[named, KEY]] {
-            let own = round(subjects, &[&at_name]);
+            let own = round(subjects, 2, &[&at_name]);
             assert_eq!((own.named.len(), &own.own), (0, &BTreeSet::from([KEY])), "{subjects:?}");
             assert_eq!(own.instead(&KEY), None);
         }
+        // The name finds the same, and another one does not.
+        let same = round(&[named], 6, &[&at_name]);
+        assert_eq!((same.named.len(), &same.own), (0, &BTreeSet::from([KEY])));
+        assert_eq!(same.instead(&KEY), None);
         // No name is at the mark of the other finding, before it or after it.
         let mut nowhere = finding(0, 0);
         nowhere.location.as_mut().unwrap().pre.source =
             Some(SourcePoint { offset: 6, spelled: None, buffer: content(PRE), directive: None });
         for rows in [[&at_name, &nowhere], [&nowhere, &at_name]] {
-            let both = round(&[named], &rows);
+            let both = round(&[named], 2, &rows);
             assert_eq!(both.named, BTreeMap::from([(KEY, held.clone())]));
             assert_eq!(both.own, BTreeSet::from([KEY]));
             assert_eq!(both.instead(&KEY), None);
         }
         // Any other row on the unit, in either order.
         for reason in ["diagnostic", "ownership"] {
-            let mut both = round(&[named], &[&at_name]);
+            let mut both = round(&[named], 2, &[&at_name]);
             both.add(Some(READER), reason, Target::Unit(KEY), Value::Null);
             assert_eq!(both.instead(&KEY), None, "{reason}");
         }
