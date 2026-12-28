@@ -2750,6 +2750,12 @@ as it ignores `notes`. Step 4, `removed`, `added`, `indeterminate`, the
 one-sided derived rules, and §4.1 (`G` computed from strict sums) are
 untouched.
 
+An accepted pair also keeps, for each string site whose payloads differ, the text of
+the literal and the gap of the printed argument (`model.md` §8.11), each from both
+images: `Accepted::texts` and `Accepted::gaps` (WP-713, WP-891). A site that lacks
+one of the two sides adds none. Step 2r reads neither, so they accept and refuse
+nothing.
+
 **Demands for derived units.** A derived unit exists because something demanded it
 (`digest.md` §2.2): a reference, an odr-use, a constant evaluation. Most
 demands are written in the stream of the unit that made them, as a
@@ -3344,7 +3350,7 @@ row 1): a shard of another build is not "no note". Under the run's `--strict-nam
 
 **Stringised macro-argument notes (`strings_changed`, WP-188).** Each pair
 accepted by step 2r (§4) with `Accepted.strings > 0` (recorded in shard
-section 54, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
+section 58, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
 `name`, `count = Accepted.strings`), folded across `verified` and `mismatch`
 shards under the fold checks of §9.3 (an `OVLY` v2 overlay with spans; since
 WP-285 with or without a namespace rule). For a claim kind 1 (spelled obligation) mark in step 2r,
@@ -4669,7 +4675,7 @@ bytes, and `rank` from the kind:
 - The report's groups (§7.1) use the same rank. `names_changed` and
   `strings_changed` (WP-188) are not `FindingKind`s and are never in a verdict:
   a `names_changed` note (§4.4) is in the shard's `names` section, and a
-  `strings_changed` note (§4.4) is in shard section 54 (`relaxed`,
+  `strings_changed` note (§4.4) is in shard section 58 (`relaxed`,
   `Accepted.strings > 0`). Only the report makes them findings, under
   `--strict-names` and `--strict-strings` (§7.1), ranked together after every
   kind of this table.
@@ -6818,7 +6824,7 @@ round 2: per how, the rows and `named_more` add up to the sum of the
 `unlisted_rowless` counter, §9.1, is no more than its rows leave out),
 an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
-rules, one whose `relaxed` section (section 54, `model.md` §8.11, WP-187)
+rules, one whose `relaxed` section (section 58, `model.md` §8.11, WP-187)
 contains an entry with both `changed` empty and `strings == 0`, has any
 non-empty `changed` when the declaration has no namespace rule (changed set
 sites are accepted only under one; `strings > 0` is accepted without one
@@ -7030,7 +7036,7 @@ meanwhile. A shard that fails before its verdict (`failed`, `diagnosed`,
 
 **Cross-observer G-pat witness fold and residue `pattern_unwitnessed`** (WP-189).
 Over every `verified` and `mismatch` shard of this run (never `unverifiable`,
-matching `rule_use` and `spellings`), each `Accepted` entry of section 54 with
+matching `rule_use` and `spellings`), each `Accepted` entry of section 58 with
 non-empty `changed` folds its changed sites, set sites and the string
 sites a pattern defers (§4.4, WP-526), by `(a.pattern, cs.index)`
 (per changed site, over the whole run, independent of observer order). A site

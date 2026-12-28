@@ -330,6 +330,7 @@ fn string_literal_candidate_replaces_type_and_bytes_and_tracks_decay() {
                             elem_type_digest: elem_ty,
                             parts: vec![MarkedPart::Marked(b"claim-1".to_vec())],
                             marks: vec![1],
+                            gap: None,
                         })
                     } else {
                         SiteDecision::NotSite
@@ -522,6 +523,7 @@ fn each_absent_recording_input_fails_closed_with_named_cause() {
                 elem_type_digest: elem_ty,
                 parts: vec![MarkedPart::Marked(b"c".to_vec())],
                 marks: vec![1],
+                gap: None,
             })
         }
     };
@@ -918,6 +920,7 @@ fn m4_marked_content_unmarked_stretch_is_length_prefixed() {
                                 elem_type_digest: elem_ty,
                                 parts: parts.clone(),
                                 marks: vec![1],
+                                gap: None,
                             })
                         } else {
                             SiteDecision::NotSite
@@ -1112,6 +1115,7 @@ fn s1_marked_and_unmarked_parts_are_distinct() {
                                 elem_type_digest: elem_ty,
                                 parts: parts.clone(),
                                 marks: vec![1],
+                                gap: None,
                             })
                         } else {
                             SiteDecision::NotSite

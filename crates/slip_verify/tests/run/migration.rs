@@ -1162,6 +1162,7 @@ fn unwaived_pattern_residue_vetoes_only_its_observer() {
         changed: vec![ChangedSite { index: 0, rows: 0, flags: 0 }],
         strings: 0,
         texts: Vec::new(),
+        gaps: Vec::new(),
         entity: None,
         file: FILE.to_vec(),
         name: "pattern".into(),

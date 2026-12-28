@@ -22,7 +22,7 @@ use slip_kiln::kiln::pp::PpRecord;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::{KeyKind, Rule, RuleTable};
-pub use slip_model::relaxed::{RelaxedSite, RelaxedUnit, SetElem, SiteKind};
+pub use slip_model::relaxed::{Gap, RelaxedSite, RelaxedUnit, SetElem, SiteKind};
 use slip_model::relaxed::{
     SCOPED_UNRELATED, frame_digest, payload_digest, relaxed_digest, set_payload_digest_checked,
     text_digest,
@@ -327,6 +327,8 @@ pub struct StringSiteData {
     pub parts: Vec<MarkedPart>,
     /// Claim indices of the markers, in order.
     pub marks: Vec<u64>,
+    /// See [`RelaxedSite::gap`].
+    pub gap: Option<Gap>,
 }
 
 /// Decision of a site predicate at one candidate.
@@ -1123,6 +1125,7 @@ impl Walk<'_> {
                     main: false,
                     marks: Vec::new(),
                     text: None,
+                    gap: None,
                 });
                 ur.set_sels.push(data.sel_rows);
             }
@@ -1242,6 +1245,7 @@ impl Walk<'_> {
                             main: false,
                             marks: data.marks,
                             text,
+                            gap: data.gap,
                         },
                     });
                 }
@@ -1277,6 +1281,7 @@ impl Walk<'_> {
                     main: false,
                     marks: data.marks,
                     text,
+                    gap: data.gap,
                 });
             }
             SiteDecision::NotSite | SiteDecision::NotAdmitted | SiteDecision::Set(_) => {
@@ -1319,6 +1324,7 @@ impl Walk<'_> {
                     main: false,
                     marks: Vec::new(),
                     text: None,
+                    gap: None,
                 });
                 ur.set_sels.push(data.sel_rows);
                 true
@@ -1766,6 +1772,7 @@ fn finalize_set_site(
                     main,
                     marks: Vec::new(),
                     text: None,
+                    gap: None,
                 },
                 sel_rows,
             ))
@@ -1836,6 +1843,7 @@ fn finalize_stmt_site(
         main: false,
         marks: Vec::new(),
         text: None,
+        gap: None,
     };
     Ok((site, sel_rows))
 }
@@ -1886,6 +1894,7 @@ mod tests {
             main: false,
             marks: Vec::new(),
             text: None,
+            gap: None,
         }
     }
 

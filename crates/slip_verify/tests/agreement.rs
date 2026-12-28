@@ -2184,6 +2184,7 @@ fn rule_u_strict_strings_note_is_information_only() {
         changed: vec![],
         strings: 1,
         texts: Vec::new(),
+        gaps: Vec::new(),
         entity: None,
         file: b"/s/x.cpp".to_vec(),
         name: "n::g()".to_owned(),

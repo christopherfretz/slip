@@ -114,6 +114,7 @@ fn string_site(payload: u8) -> RelaxedSite {
         main: true,
         marks: vec![0],
         text: Some(d(payload)),
+        gap: None,
     }
 }
 
@@ -242,6 +243,7 @@ fn wp289_without_a_used_namespace_rule_a_set_site_holder_does_not_discharge() {
         main: false,
         marks: vec![],
         text: None,
+        gap: None,
     };
     let pre = [caller_relaxed(5, 7, vec![set(vec![e_pre.clone()])])];
     let post = [caller_relaxed(6, 7, vec![set(vec![e_pre, e_post])])];

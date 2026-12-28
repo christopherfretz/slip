@@ -1,5 +1,5 @@
-//! Section 54 (`relaxed`; 42 and 45 retired) of a verify shard (`spec/model.md` §8.11; work packages
-//! WP-187 and WP-713): binary and JSON round-trips, reader guards, exact file offsets and
+//! Section 58 (`relaxed`; 42, 45 and 54 retired) of a verify shard (`spec/model.md` §8.11; work packages
+//! WP-187, WP-713 and WP-891): binary and JSON round-trips, reader guards, exact file offsets and
 //! JSON paths, and confirmation that unassigned section IDs are refused as
 //! `UnknownSection`.
 
@@ -10,7 +10,7 @@ use slip_model::formats::{MESSAGE_MAX, dump, undump};
 use slip_model::json::Value;
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_STRING, ChangedSite, frame_digest,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_STRING, ChangedSite, Gap, frame_digest,
     pattern_digest, payload_digest, relaxed_digest, text_digest,
 };
 use slip_model::verdict::{Finding, FindingKind, Verdict, VerdictKind};
@@ -73,6 +73,7 @@ fn sample_entry(class: GroupClass, key: u8) -> Accepted {
         changed: vec![ChangedSite { index: 0, rows: 3, flags: CHANGED_EXPOSED }],
         strings: 0,
         texts: Vec::new(),
+        gaps: Vec::new(),
         entity: None,
         file: b"/src/a.h".to_vec(),
         name: "f<T>".to_owned(),
@@ -136,6 +137,10 @@ fn encode_relaxed_payload(entries: &[Accepted]) -> Vec<u8> {
         for (before, after) in &a.texts {
             e.digest(before).digest(after);
         }
+        e.count(a.gaps.len());
+        for (before, after) in &a.gaps {
+            e.bytes(&before.path).uv(before.offset).bytes(&after.path).uv(after.offset);
+        }
         e.u8(u8::from(a.entity.is_some()));
         if let Some(entity) = &a.entity {
             e.digest(entity);
@@ -192,6 +197,19 @@ fn json_relaxed(entries: &[Accepted]) -> Value {
                     ])
                 });
                 let texts = texts.collect();
+                let gap = |g: &Gap| {
+                    Value::Object(vec![
+                        ("path".to_owned(), b64_or_bytes(&g.path)),
+                        ("offset".to_owned(), Value::Int(i128::from(g.offset))),
+                    ])
+                };
+                let gaps = a.gaps.iter().map(|(before, after)| {
+                    Value::Object(vec![
+                        ("before".to_owned(), gap(before)),
+                        ("after".to_owned(), gap(after)),
+                    ])
+                });
+                let gaps = gaps.collect();
                 Value::Object(vec![
                     ("class".to_owned(), Value::Str(class_str(a.class).to_owned())),
                     ("key".to_owned(), hex(&a.key)),
@@ -200,6 +218,7 @@ fn json_relaxed(entries: &[Accepted]) -> Value {
                     ("changed".to_owned(), Value::Array(changed)),
                     ("strings".to_owned(), Value::Int(i128::from(a.strings))),
                     ("texts".to_owned(), Value::Array(texts)),
+                    ("gaps".to_owned(), Value::Array(gaps)),
                     ("entity".to_owned(), a.entity.as_ref().map_or(Value::Null, &hex)),
                     ("file".to_owned(), b64_or_bytes(&a.file)),
                     ("name".to_owned(), Value::Str(a.name.clone())),
@@ -210,7 +229,7 @@ fn json_relaxed(entries: &[Accepted]) -> Value {
 }
 
 /// Builds binary and JSON forms of a shard whose only invalidity is in `relaxed`
-/// by encoding the valid base shard (without `relaxed`) and splicing section 54 in.
+/// by encoding the valid base shard (without `relaxed`) and splicing section 58 in.
 fn splice_relaxed(s: &Shard) -> (Vec<u8>, Value) {
     let mut base = s.clone();
     let entries = base.relaxed.take().expect("relaxed section to splice");
@@ -224,7 +243,7 @@ fn splice_relaxed(s: &Shard) -> (Vec<u8>, Value) {
             w.section(id, payload);
         }
     }
-    w.section(54, &encode_relaxed_payload(&entries));
+    w.section(58, &encode_relaxed_payload(&entries));
     let bin = w.finish();
 
     let mut json = base.to_json();
@@ -405,15 +424,15 @@ fn rejects_bad_order_empty_diff_bad_changed_order_and_long_name() {
 #[test]
 fn unassigned_section_ids_are_unknown() {
     // Take a valid shard's sections and append clearly unassigned critical section ids
-    // (id 30 is permanently unassigned; ids 42 and 45 are retired, `relaxed`
-    // before `ChangedSite::flags` and before the texts; id 63 is the top critical id (< 64) and unassigned).
+    // (id 30 is permanently unassigned; ids 42, 45 and 54 are retired, `relaxed`
+    // before `ChangedSite::flags`, before the texts and before the gaps; id 63 is the top critical id (< 64) and unassigned).
     // Do not pin ids 38..=41 so parallel packages can assign them without conflict.
     let base = verify_shard(Some(ok_verdict(VerdictKind::Verified)), None);
     let bin = base.to_bytes();
     let reader = Reader::open(&bin, Shard::KIND, Shard::VERSION).unwrap();
     let existing: Vec<(u64, Vec<u8>)> =
-        (1u64..=54).filter_map(|id| reader.section(id).map(|p| (id, p.to_vec()))).collect();
-    for id in [30u64, 42u64, 45u64, 63u64] {
+        (1u64..=58).filter_map(|id| reader.section(id).map(|p| (id, p.to_vec()))).collect();
+    for id in [30u64, 42u64, 45u64, 54u64, 63u64] {
         let mut w = Writer::new(Shard::KIND, Shard::VERSION);
         for (sid, payload) in &existing {
             w.section(*sid, payload);
@@ -446,12 +465,12 @@ fn set_payload_digest_binds_sorted_refs_and_rejects_duplicates() {
 }
 
 /// WP-189 FR4 (re-check c SF-c2, adopted from its `zz_c_q4_sections_44_and_45_round_trip`):
-/// sections 44 (`ownership_pending`) and 54 (`relaxed`) in one verify shard
+/// sections 44 (`ownership_pending`) and 58 (`relaxed`) in one verify shard
 /// survive the binary, JSON and dump/undump round trips, in ascending id order
 /// (the writer refuses an id out of order: kills a swap of the two sections'
 /// encoding order).
 #[test]
-fn sections_44_and_54_round_trip_in_one_shard() {
+fn sections_44_and_58_round_trip_in_one_shard() {
     let mut s = verify_shard(
         Some(ok_verdict(VerdictKind::Verified)),
         Some(vec![
@@ -472,11 +491,11 @@ fn sections_44_and_54_round_trip_in_one_shard() {
     let bytes = s.to_bytes();
     let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).expect("open");
     let ids: Vec<u64> = r.ids().collect();
-    let (at44, at54) = (
+    let (at44, at58) = (
         ids.iter().position(|&i| i == 44).expect("44"),
-        ids.iter().position(|&i| i == 54).expect("54"),
+        ids.iter().position(|&i| i == 58).expect("58"),
     );
-    assert!(at44 < at54 && !ids.contains(&42) && !ids.contains(&45), "{ids:?}");
+    assert!(at44 < at58 && ![42, 45, 54].iter().any(|id| ids.contains(id)), "{ids:?}");
     let text = dump(&bytes).expect("dump");
     assert!(text.contains("\"ownership_pending\"") && text.contains("\"relaxed\""), "{text}");
 }
@@ -511,4 +530,69 @@ fn wp713_rejects_texts_that_are_not_those_of_the_strings() {
     let mut entry = sample_entry(GroupClass::Declared, 0x10);
     entry.strings = 1;
     round_trip(&verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![entry])));
+}
+
+fn gap(path: &[u8], offset: u64) -> Gap {
+    Gap { path: path.to_vec(), offset }
+}
+
+/// `spec/model.md` §8.11: the gaps of the two images are read back as they were
+/// written, each on its own side, with a path that is no UTF-8 and two equal pairs.
+#[test]
+fn wp891_the_gaps_of_the_two_images_are_read_back_as_written() {
+    let mut entry = sample_entry(GroupClass::Declared, 0x10);
+    entry.strings = 4;
+    entry.texts = vec![(text_digest(b"a"), text_digest(b"b"))];
+    let pair = (gap(b"/src/a.cpp", 7), gap(b"/src/b.cpp", 5));
+    entry.gaps = vec![
+        (gap(b"/src/\xff.h", 1), gap(b"/src/a.cpp", 1 << 40)),
+        pair.clone(),
+        pair,
+        (gap(b"/src/a.cpp", 300), gap(b"/src/b.cpp", 0)),
+    ];
+    entry.gaps.sort_unstable();
+    let s = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![entry]));
+    round_trip(&s);
+    let (bin, json) = splice_relaxed(&s);
+    assert_eq!(s.to_bytes(), bin);
+    assert_eq!(s.to_json(), json);
+}
+
+/// `spec/model.md` §8.11, the invariants: at most `strings` gaps, ascending.
+#[test]
+fn wp891_rejects_gaps_that_are_not_those_of_the_strings() {
+    let low = (gap(b"/src/a.cpp", 7), gap(b"/src/a.cpp", 9));
+    let high = (gap(b"/src/a.cpp", 8), gap(b"/src/a.cpp", 5));
+    for (strings, gaps) in
+        [(1, vec![low.clone(), high.clone()]), (2, vec![high.clone(), low.clone()])]
+    {
+        let mut entry = sample_entry(GroupClass::Declared, 0x10);
+        entry.strings = strings;
+        entry.gaps = gaps;
+        let s = verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![entry]));
+        assert_invalid(&s, "sections.relaxed[0]", "gaps are not those of its strings");
+    }
+    let mut entry = sample_entry(GroupClass::Declared, 0x10);
+    entry.strings = 2;
+    entry.gaps = vec![low, high];
+    round_trip(&verify_shard(Some(ok_verdict(VerdictKind::Verified)), Some(vec![entry])));
+}
+
+/// A store of before WP-891 has section 54. It is refused, not read as one
+/// whose literals have no gap.
+#[test]
+fn wp891_the_section_without_gaps_is_refused() {
+    let base = verify_shard(Some(ok_verdict(VerdictKind::Verified)), None).to_bytes();
+    let reader = Reader::open(&base, Shard::KIND, Shard::VERSION).expect("open base");
+    let mut w = Writer::new(Shard::KIND, Shard::VERSION);
+    for id in reader.ids() {
+        w.section(id, reader.section(id).expect("a listed section"));
+    }
+    // One entry in the form of WP-713, without the count of the gaps.
+    let mut e = Encoder::new();
+    e.count(1).uv(0).digest(&d(1)).digest(&d(2)).digest(&d(3)).count(0).uv(1).count(0);
+    e.u8(0).bytes(b"/src/a.h").str("f()");
+    w.section(54, e.as_bytes());
+    let err = Shard::from_bytes(&w.finish()).expect_err("the retired section");
+    assert_eq!(err.kind, ErrorKind::UnknownSection, "{err:?}");
 }
