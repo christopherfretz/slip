@@ -288,12 +288,10 @@ pub(super) fn run(
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
     if let Ok(result) = &searched {
         p.read_holds(basis.round, result, &movers);
-    }
-    if let Ok(result) = &searched
-        && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)?
-    {
-        let pins = Pins::Exactly(p.trace.run.pins());
-        return Ok(p.plan_again((basis.round, basis_id, round), counts, judges, pins));
+        if let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)? {
+            let pins = Pins::Exactly(p.trace.run.pins());
+            return Ok(p.plan_again((basis.round, basis_id, round), counts, judges, pins));
+        }
     }
     let (mut winner, mut held, mut gate) = (None, BTreeMap::new(), None);
     let mut refutations = Vec::new();

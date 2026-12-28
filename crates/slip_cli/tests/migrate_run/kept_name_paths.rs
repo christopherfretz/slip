@@ -378,19 +378,20 @@ fn many(rounds: &str, tag: &str, names: &[(usize, Cure)], standard: &str) -> Ran
     let (mut dep, mut other) = (String::from("namespace app { }\n"), String::new());
     let (mut s, mut calls) = (String::from("#pragma once\n"), vec![]);
     for (n, &(uses, cure)) in names.iter().enumerate() {
-        dep +=
-            &format!("namespace lib {{ namespace ext{n} {{ inline int z() {{ return 9; }} }} }}\n");
+        writeln!(dep, "namespace lib {{ namespace ext{n} {{ inline int z() {{ return 9; }} }} }}")
+            .unwrap();
         if cure == Cure::Nothing {
-            other += &format!("namespace gone{n} {{ }}\n#define GONE{n} gone{n}\n");
+            writeln!(other, "namespace gone{n} {{ }}\n#define GONE{n} gone{n}").unwrap();
         }
         if cure != Cure::Path {
-            other += &format!("namespace lib {{ namespace outer{n} {{ struct P {{}}; }} }}\n");
+            writeln!(other, "namespace lib {{ namespace outer{n} {{ struct P {{}}; }} }}").unwrap();
         }
-        s += &format!("namespace outer{n} {{ namespace ext{n} {{ enum E {{ a = 4 }}; }} }}\n");
-        s += &format!("using namespace outer{n};\n");
-        s += &format!("#ifdef GONE{n}\n#define outer{n} GONE{n}\n#endif\n");
+        writeln!(s, "namespace outer{n} {{ namespace ext{n} {{ enum E {{ a = 4 }}; }} }}").unwrap();
+        writeln!(s, "using namespace outer{n};").unwrap();
+        writeln!(s, "#ifdef GONE{n}\n#define outer{n} GONE{n}\n#endif").unwrap();
         for i in 0..uses {
-            s += &format!("namespace app {{ inline int u{n}_{i}() {{ return ext{n}::a; }} }}\n");
+            writeln!(s, "namespace app {{ inline int u{n}_{i}() {{ return ext{n}::a; }} }}")
+                .unwrap();
             calls.push(format!("app::u{n}_{i}()"));
         }
     }
