@@ -164,15 +164,23 @@ fn refused(ran: &Ran, compiler: &Compiler, standard: &str, names: &[&str], why: 
 #[test]
 fn wp908_another_callee_in_an_assertion_is_refused_beside_a_moved_name() {
     let case = better("callee", S, "static_assert(legacy::S<1, acme::X>::size == 1);");
+    let names = ["legacy::S<1, acme::X>::<definition>::<operands>"];
     each(&STANDARDS, |compiler, standard, mode| {
         let ran = case.run(compiler, standard, &[mode, CLOSED]);
-        refused(
-            &ran,
-            compiler,
-            standard,
-            &["legacy::S<1, acme::X>::<definition>::<operands>"],
-            FOUND,
-        );
+        refused(&ran, compiler, standard, &names, FOUND);
+        // The finding is of what stays by the policy and names no edit, so the
+        // engine holds the file of the reader.
+        if mode == ENGINE {
+            assert_eq!(rows(&ran.summary, "judge_passes").len(), 2, "{}", ran.at);
+            let stay = rows(get_field(&ran.summary, "stayer_census").unwrap(), "rows");
+            let cause = |row| (get_str(row, "name").unwrap(), get_str(row, "cause"));
+            let held = stay.iter().map(cause).filter(|(_, cause)| cause.is_some());
+            let mut held: Vec<_> = held.collect();
+            held.sort_unstable();
+            let file = Some("hold:file");
+            let want = [("legacy::emitted()", file), ("legacy::operator<=", file)];
+            assert_eq!(held, want, "{}", ran.at);
+        }
     });
 }
 

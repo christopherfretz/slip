@@ -3973,9 +3973,10 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
         assert!(placed.differing_rows.is_some_and(|rows| !rows.is_empty()), "{:?}", placed.verdict);
         let judged_again = judged(16);
         assert!(equal(&judged_again).is_some_and(|n| n > 0));
-        // WP-908: a reader that is listed says what was found, a 0 too.
+        // WP-908: the row that differs is the bindings of the deduction of `acme::put`,
+        // which have no relaxed digest.
         let found = counter_of(&judged_again.counters, slip_verify::run::FOUND_DIFFERS_COUNTER);
-        assert_eq!(found, Some(0));
+        assert_eq!(found, Some(1), "{:?}", judged_again.differing_rows);
         // The job names no finding, so it places no row.
         let unplaced = judged(0);
         assert_eq!(unplaced.differing_rows, None);
