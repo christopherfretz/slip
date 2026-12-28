@@ -283,6 +283,11 @@ int b() { return CALL(one); }
         let first = &rows(control, "stays")[0];
         let readers = rows(first.get("unpublished").unwrap(), "readers").len();
         assert_eq!(readers, 2, "{}", ran.out);
+        // The row of the binding names no reader. The place is what counts.
+        let binding = rows(&rows(report(&ran.summary), "blame")[0], "refutations").iter();
+        let binding = binding.filter(|row| get_str(row, "reason") == Some("binding"));
+        let binding: Vec<_> = binding.map(|row| row.get("reader")).collect();
+        assert_eq!(binding, [Some(&Value::Null)], "{}", ran.out);
         assert_eq!(ran.stays()[0], (vec![format!("finding_name: {DIGIT}")], 0), "{}", ran.out);
         let origin = rows(&rows(control, "holds")[0], "origin").iter();
         let origin: BTreeSet<_> = origin
