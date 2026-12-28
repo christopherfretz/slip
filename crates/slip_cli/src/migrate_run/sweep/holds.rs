@@ -236,15 +236,15 @@ impl StayHold {
             self.openings.keys().map(|(path, lo)| format!("{} at {}", self.written, at(path, *lo)));
         let taken = self.taken.iter().flat_map(BTreeMap::keys).map(|site| {
             let (path, lo, ..) = coordinates(site);
-            format!("written at {}", at(path, lo))
+            format!("what is written at {}", at(path, lo))
         });
         let bringers = self.bringers.iter().map(|key| {
             let key = key.map_or_else(|| "without a key".into(), |key| key.to_string());
             format!("bringer {key}")
         });
-        let origin: Vec<_> = rows.chain(openings).chain(taken).chain(bringers).collect();
+        let origin: Vec<_> = rows.chain(openings).chain(bringers).collect();
         let origin = if origin.is_empty() { "nothing".into() } else { origin.join(", ") };
-        let keys: Vec<_> = keys.collect();
+        let keys: Vec<_> = keys.chain(taken).collect();
         format!("the hold of plan {} on {}, whose origin is {origin}", self.plan, keys.join(", "))
     }
 
