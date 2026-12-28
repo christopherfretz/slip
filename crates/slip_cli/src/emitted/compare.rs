@@ -69,8 +69,9 @@ impl Text {
     }
 }
 
-/// One string constant at one place, if its text changed. Two uses of one constant
-/// are two, for the image can have another constant for each.
+/// One string constant at one place, if its text changed. A place is a line that
+/// names the constant: two such lines are two slots, for the image can have another
+/// constant for each. A place in the source has one slot.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Slot {
     /// Where the source uses it. It is the same whatever image the source is
@@ -114,10 +115,12 @@ struct Rest<'a> {
     texts: Vec<Text>,
     /// By the number in `texts`.
     seen: BTreeMap<(&'a str, &'a str, bool), usize>,
-    /// Every place of a changed text, in the source and in the image, with its
+    /// Every place of a changed text in the source, with the place in the image, the
     /// two texts and their number in `texts`. What several entities show by its
-    /// contents is met with each.
-    slots: BTreeMap<(Spot, Spot), (&'a str, &'a str, usize)>,
+    /// contents is met with each, and an object of a named section with the section
+    /// too. The section comes last and is the one that is kept: it pairs by position,
+    /// and local definitions are paired by what they hold.
+    slots: BTreeMap<Spot, (Spot, &'a str, &'a str, usize)>,
 }
 
 impl<'a> Rest<'a> {
@@ -146,15 +149,15 @@ impl<'a> Rest<'a> {
                     self.texts.push(Text::of(p.symbol.as_deref(), *text));
                     self.texts.len() - 1
                 });
-            let spots = (p.spot(at, text.at), q.spot(at, text.at));
-            self.slots.insert(spots, (text.before, text.after, number));
+            let image = q.spot(at, text.at);
+            self.slots.insert(p.spot(at, text.at), (image, text.before, text.after, number));
         }
         texts.is_some()
     }
 
     /// The slots with the names of their places.
     fn named(&self, p: &Emitted, q: &Emitted) -> Vec<Slot> {
-        let slots = self.slots.iter().map(|((a, b), (before, after, number))| Slot {
+        let slots = self.slots.iter().map(|(a, (b, before, after, number))| Slot {
             place: p.place(*a),
             image: q.place(*b),
             before: (*before).to_owned(),
@@ -162,7 +165,7 @@ impl<'a> Rest<'a> {
             digests: self.texts[*number].digests,
         });
         let mut slots: Vec<Slot> = slots.collect();
-        slots.sort_by(|a, b| (&a.place, &a.image).cmp(&(&b.place, &b.image)));
+        slots.sort_by(|a, b| a.place.cmp(&b.place));
         slots
     }
 }

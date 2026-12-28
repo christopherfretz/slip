@@ -194,9 +194,9 @@ fn wp713_a_text_made_inside_a_macro_body_is_named_with_its_function() {
 }
 
 /// WP-892: at `-O2` both compilers write one constant for equal literals, and clang
-/// one table for equal arrays. Each use is a slot, a use that is one instruction is
-/// one, and the places of the source are the same against an image and against the
-/// source with other texts.
+/// one table for equal arrays. Each function that uses it has slots of its own, one for
+/// each line that names the constant (§3 there), and the places of the source are the
+/// same against an image and against the source with other texts.
 #[test]
 fn wp892_each_use_of_a_shared_constant_is_a_slot() {
     let text = |space: &str, printed: &str, literal: &str| {
@@ -242,9 +242,11 @@ void b() {{ TABLE({printed}(1), {printed}(2)); }}
             let of = found.iter().filter(|(place, _)| place.entity == entity);
             of.map(|(place, n)| (place.ordinal, *n)).collect()
         };
-        assert_eq!(of("_Z7printedv"), [(0, 1)], "{compiler}");
+        // One load: `adrp` and `add` on AArch64, both with the name of the constant.
+        let load = if cfg!(target_arch = "aarch64") { vec![(0, 1); 2] } else { vec![(0, 1)] };
+        assert_eq!(of("_Z7printedv"), load, "{compiler}");
         assert_eq!(of("_Z7literalv"), [], "{compiler}");
-        assert_eq!(of("_Z5twicev"), [(0, 1)], "{compiler}");
+        assert_eq!(of("_Z5twicev"), load, "{compiler}");
         // clang on x86-64 loads the whole table with one instruction.
         if compiler.starts_with("clang") && cfg!(target_arch = "x86_64") {
             for user in ["_Z1av", "_Z1bv"] {
@@ -257,6 +259,31 @@ void b() {{ TABLE({printed}(1), {printed}(2)); }}
             let texts = |user| of(user).into_iter().map(|(_, n)| n).collect::<BTreeSet<_>>();
             assert_eq!([texts("_Z1av"), texts("_Z1bv")], [[1, 2].into(), [1, 2].into()]);
         }
+    }
+}
+
+/// WP-892 §1: a place in the source has one slot. Nothing reads the two local objects,
+/// so they are paired by what they hold, here crosswise, and by their positions in the
+/// section that they are in. The slot is that of the position.
+#[test]
+fn wp892_a_source_place_has_one_slot() {
+    let text = |space: &str, a: &str, b: &str| {
+        format!(
+            "namespace {space} {{ void b() {{
+  static const char *s __attribute__((section(\"mine2\"), used)) = \"{a}\";
+  static const char *u __attribute__((section(\"mine2\"), used)) = \"{b}\";
+}} }}
+"
+        )
+    };
+    let programs = [&text("legacy", "a1", "b1")[..], &text("acme", "z1", "a2")];
+    for compiler in COMPILERS {
+        let texts = emitted("one-slot", compiler, &["-std=c++20", "-O0"], &programs);
+        let found = compared(&texts[0], &texts[1], &[("_ZN6legacy1bEv", "_ZN4acme1bEv")]);
+        let slots = found.slots.iter().map(|s| (s.before.as_str(), s.after.as_str()));
+        let mut slots: Vec<_> = slots.collect();
+        slots.sort_unstable();
+        assert_eq!(slots, [("a1", "z1"), ("b1", "a2")], "{compiler}");
     }
 }
 
