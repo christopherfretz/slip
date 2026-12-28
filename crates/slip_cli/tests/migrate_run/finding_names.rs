@@ -1,6 +1,6 @@
 //! WP-889 (`spec/landed/migrate/WP-863.md` §6). A finding on a name that no
-//! edit wrote holds the movers that the name named in the source, and not the
-//! moving class around it. Each program returns 0 from the sources and from
+//! edit wrote, and that finds something else in the image, holds the movers that
+//! the name named in the source, and not the moving class around it. Each program returns 0 from the sources and from
 //! each published image, with Clang 19, GCC 14, and GCC 13 where it is
 //! installed.
 use super::wp463_ladders::{report, rows};
@@ -10,6 +10,7 @@ use super::*;
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 
 struct Ran {
+    files: Vec<(String, String)>,
     summary: Value,
     out: String,
 }
@@ -53,28 +54,43 @@ impl Ran {
         stays.collect()
     }
 
-    /// The findings of the first judgment: what each is blamed on, and the
-    /// source from its mark on, up to the end of the line.
-    fn found<'a>(&self, main: &'a str) -> Vec<(String, &'a str)> {
+    /// The rows of the first judgment for `reason`: what each is blamed on, and
+    /// the source from its place on, up to the end of the line.
+    fn first(&self, reason: &str) -> Vec<(&str, &str)> {
         let first = &rows(report(&self.summary), "blame")[0];
         let found = rows(first, "refutations").iter();
-        let found = found.filter(|row| get_str(row, "reason") == Some("finding")).map(|row| {
-            let pre = get_field(get_field(row, "evidence").unwrap(), "pre").unwrap();
-            let at = get_u64(pre, "offset").unwrap() as usize;
-            (get_str(row, "blame").unwrap().to_owned(), main[at..].lines().next().unwrap())
+        let found = found.filter(|row| get_str(row, "reason") == Some(reason)).map(|row| {
+            let (place, key) = match reason {
+                "finding" => (get_field(get_field(row, "evidence").unwrap(), "pre"), "offset"),
+                _ => (get_field(row, "target"), "lo"),
+            };
+            let path = get_str(place.unwrap(), "path").unwrap();
+            let at = usize::try_from(get_u64(place.unwrap(), key).unwrap()).unwrap();
+            let file = self.files.iter().find(|(name, _)| path.ends_with(&format!("/{name}")));
+            (get_str(row, "blame").unwrap(), file.unwrap().1[at..].lines().next().unwrap())
         });
-        found.collect()
+        let mut found: Vec<_> = found.collect();
+        found.sort_unstable();
+        found
     }
 }
 
-/// One run of the engine from `app` to `lib`. `dep/` is read-only.
 fn run(tag: &str, dep: &str, main: &str, standard: &str) -> Ran {
+    run_files(tag, &[("dep/lib.h", dep), ("main.cpp", main)], standard)
+}
+
+/// One run of the engine from `app` to `lib`. `dep/` is read-only.
+fn run_files(tag: &str, files: &[(&str, &str)], standard: &str) -> Ran {
     let root = test_root(&format!("finding-names-{tag}-{standard}"));
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
-    fs::write(src.join("dep/lib.h"), dep).unwrap();
-    fs::write(src.join("main.cpp"), main).unwrap();
-    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &["main.cpp"], standard);
+    for (path, text) in files {
+        fs::write(src.join(path), text).unwrap();
+    }
+    let units = files.iter().map(|file| file.0);
+    let units: Vec<_> =
+        units.filter(|name| Path::new(name).extension().is_some_and(|e| e == "cpp")).collect();
+    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
     let mut command = proc::program(slip_bin());
     command.args(["migrate", "run", "--from", "app", "--to", "lib", "-j", "1"]);
     command.args(["--closed-world", "--judged-control", "--judge-rounds", "40"]);
@@ -96,7 +112,8 @@ fn run(tag: &str, dep: &str, main: &str, standard: &str) -> Ran {
     assert_eq!(out.status.code(), Some(0), "{said}\n{}", String::from_utf8_lossy(&out.stderr));
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     same_value(standard, &root, &summary, 0);
-    Ran { summary, out: said }
+    let files = files.iter().map(|&(name, text)| (name.to_owned(), text.to_owned())).collect();
+    Ran { files, summary, out: said }
 }
 
 const DEP: &str = "#pragma once
@@ -135,7 +152,8 @@ fn edited(edits: &[(&str, &str)]) -> String {
 fn wp889_a_finding_on_a_kept_name_holds_the_function_and_not_the_class() {
     for standard in STANDARDS {
         let ran = run("shape", DEP, MAIN, standard);
-        assert_eq!(ran.found(MAIN), [("unit".to_owned(), "digit(s[0]); }")], "{}", ran.out);
+        assert_eq!(ran.first("finding"), [("unit", "digit(s[0]); }")], "{}", ran.out);
+        assert_eq!(ran.first("binding"), [("unedited", "digit(s[0]); }")], "{}", ran.out);
         assert_eq!(ran.stays(), [(vec![format!("finding_name: {DIGIT}")], 0)], "{}", ran.out);
         let end = End { stop: "refusal_free", stayers: vec![DIGIT], plans: 2, judgments: 2 };
         assert_eq!(ran.end(), end, "{}", ran.out);
@@ -182,10 +200,9 @@ fn wp889_a_class_with_a_finding_that_no_kept_name_has_stays_itself() {
     let main = edited(&[(f, g), ("- 2", "+ d.g(\"7\") - 3")]);
     for standard in STANDARDS {
         let ran = run("macro", DEP, &main, standard);
-        // The finding at the macro comes first. The other one alone would hold
-        // the function.
-        let found = [("unit".to_owned(), "FIRST(s); }"), ("unit".to_owned(), "digit(s[0]); }")];
-        assert_eq!(ran.found(&main), found, "{}", ran.out);
+        // The second finding alone would hold the function.
+        let found = [("unit", "FIRST(s); }"), ("unit", "digit(s[0]); }")];
+        assert_eq!(ran.first("finding"), found, "{}", ran.out);
         let class = vec!["finding: app::Diag".to_owned()];
         let file = [DIGIT, "app::other()"].map(|name| format!("file: {name}")).to_vec();
         assert_eq!(ran.stays(), [(class, 0), (file, 1)], "{}", ran.out);
@@ -211,8 +228,10 @@ fn wp889_of_two_overloads_the_one_that_was_called_stays() {
 }
 
 /// The call finds the same function, and the class that a read-only macro names
-/// as its argument is another one. The function is not the cause. Its own body
-/// would no longer build if it stayed, and then the whole file.
+/// as its argument is another one. The function is not the cause: the judge has
+/// no refuted binding at its name. If it stayed, then the operator that its body
+/// uses would no longer be found in the second program, and the whole file would
+/// stay.
 #[test]
 fn wp889_a_name_that_finds_the_same_does_not_stay_for_its_argument() {
     let dep = "#pragma once
@@ -230,11 +249,160 @@ inline int other() { return 0; }
 }
 int main() { app::U u; return u.f() + app::other() - 7; }
 ";
+    let plain = main.replace("(P{1} + 2L)", "3");
+    assert_ne!(plain, main);
+    for (tag, main) in [("argument", &*plain), ("argument-operator", main)] {
+        for standard in STANDARDS {
+            let ran = run(tag, dep, main, standard);
+            assert_eq!(ran.first("finding"), [("unit", "make(MB()); } };")], "{}", ran.out);
+            assert!(ran.first("binding").is_empty(), "{}", ran.out);
+            assert_eq!(ran.stays(), [(vec!["finding: app::U".to_owned()], 0)], "{}", ran.out);
+            let end = End { stop: "refusal_free", stayers: vec!["app::U"], plans: 2, judgments: 2 };
+            assert_eq!(ran.end(), end, "{tag}: {}", ran.out);
+        }
+    }
+}
+
+/// Two causes at one call: what the name finds, and the class of its argument.
+/// The name comes first, and then the class around the call. An argument of a
+/// moving class is no cause. Without the first step nothing moved.
+#[test]
+fn wp889_a_call_whose_argument_differs_too_takes_a_second_step() {
+    let dep = r#"#pragma once
+struct B { char c[4]; };
+namespace lib { struct B { char c[5]; }; template <class T> inline int take(T, char) { return 50; } }
+#define MB() B{}
+"#;
+    let main = r#"#include "dep/lib.h"
+namespace app {
+struct Tag { int v = 2; };
+template <class T> inline int take(T t, int) { return (int)sizeof(T); }
+struct U { int f(const char *s) { return take(MB(), s[0]); } };
+struct V { int f(const char *s) { return take(Tag(), s[0]); } };
+inline int other() { return 0; }
+}
+int main() { return app::U().f("7") + app::V().f("7") + app::other() - 8; }
+"#;
     for standard in STANDARDS {
-        let ran = run("argument", dep, main, standard);
-        assert_eq!(ran.found(main), [("unit".to_owned(), "make(MB()); } };")], "{}", ran.out);
-        assert_eq!(ran.stays(), [(vec!["finding: app::U".to_owned()], 0)], "{}", ran.out);
-        let end = End { stop: "refusal_free", stayers: vec!["app::U"], plans: 2, judgments: 2 };
+        let ran = run("both", dep, main, standard);
+        let calls = ["take(MB(), s[0]); } };", "take(Tag(), s[0]); } };"];
+        assert_eq!(ran.first("binding"), calls.map(|at| ("unedited", at)), "{}", ran.out);
+        assert_eq!(ran.first("finding"), calls.map(|at| ("unit", at)), "{}", ran.out);
+        let steps = ["finding_name: app::take", "finding: app::U"];
+        assert_eq!(ran.stays(), steps.map(|unit| (vec![unit.to_owned()], 0)), "{}", ran.out);
+        let stayers = vec!["app::U", "app::take"];
+        let end = End { stop: "refusal_free", stayers, plans: 3, judgments: 3 };
         assert_eq!(ran.end(), end, "{}", ran.out);
+    }
+}
+
+/// The shape that the rule is for: character tests for `unsigned char` move into
+/// a namespace that has those for `char` among much else. Members of two moving
+/// classes, defined in other files, call them with a `char`: in the namespace,
+/// and under a using-directive. The judge refutes the binding at both names.
+#[test]
+fn wp889_character_tests_stay_and_the_classes_that_call_them_move() {
+    let dep = r#"#pragma once
+namespace lib {
+class StringRef {
+  const char *p; unsigned n;
+public:
+  constexpr StringRef(const char *s) : p(s), n(0) { while (s[n]) ++n; }
+  constexpr char operator[](unsigned i) const { return p[i]; }
+  constexpr unsigned size() const { return n; }
+};
+template <class T, unsigned N> struct SmallVector { T v[N]; unsigned n = 0; void push_back(T t) { v[n++] = t; } unsigned size() const { return n; } };
+inline bool isDigit(char C) { return C >= 48 && C <= 57; }
+inline bool isHexDigit(char C) { return isDigit(C) || (C >= 97 && C <= 102); }
+inline bool isAlpha(char C) { return C >= 97 && C <= 122; }
+inline bool isAlnum(char C) { return isAlpha(C) || isDigit(C); }
+inline char toLower(char C) { return C; }
+}
+"#;
+    let chars = r#"#pragma once
+namespace app {
+inline bool isASCII(unsigned char c) { return c < 128; }
+inline bool isDigit(unsigned char c) { return c >= 48 && c <= 57; }
+inline bool isHexDigit(unsigned char c) { return isDigit(c) || (c >= 97 && c <= 102); }
+}
+"#;
+    let diag = r#"#pragma once
+#include "dep/lib.h"
+namespace app {
+class Engine;
+class Diag {
+  friend class Engine;
+  const Engine *E = nullptr;
+public:
+  int format(const char *DiagStr, const char *DiagEnd, lib::SmallVector<char, 8> &Out) const;
+};
+class Engine { public: int run(const Diag &D, const char *s) const; };
+class Literal { public: int digits(lib::StringRef S) const; };
+}
+"#;
+    let format = r#"#include "charinfo.h"
+#include "diag.h"
+namespace app {
+int Diag::format(const char *DiagStr, const char *DiagEnd, lib::SmallVector<char, 8> &Out) const {
+  while (DiagStr != DiagEnd) {
+    if (isDigit(DiagStr[0])) Out.push_back(*DiagStr);
+    ++DiagStr;
+  }
+  return Out.size();
+}
+int Engine::run(const Diag &D, const char *s) const {
+  lib::SmallVector<char, 8> Out;
+  return D.format(s, s + 3, Out);
+}
+}
+"#;
+    let digits = r#"#include "charinfo.h"
+#include "diag.h"
+namespace app {
+int Literal::digits(lib::StringRef S) const {
+  int n = 0;
+  for (unsigned i = 0; i != S.size(); ++i) n += isHexDigit(S[i]);
+  return n;
+}
+}
+"#;
+    let main = r#"#include "charinfo.h"
+#include "diag.h"
+int main() {
+  app::Diag D;
+  return app::Engine().run(D, "a1b") + app::Literal().digits("1fz") + app::isASCII(1) - 4;
+}
+"#;
+    const HEX: &str = "app::isHexDigit(unsigned char)";
+    const DEC: &str = "app::isDigit(unsigned char)";
+    for form in ["namespace", "directive"] {
+        let written = |text: &str| {
+            let text = text.to_owned();
+            if form == "namespace" {
+                return text;
+            }
+            let open = text.replacen("namespace app {", "using namespace app;", 1);
+            assert_ne!(open, text);
+            open.trim_end().strip_suffix('}').unwrap().to_owned()
+        };
+        let (format, digits) = (written(format), written(digits));
+        let files = [
+            ("dep/lib.h", dep),
+            ("charinfo.h", chars),
+            ("diag.h", diag),
+            ("diag.cpp", &*format),
+            ("literal.cpp", &*digits),
+            ("main.cpp", main),
+        ];
+        for standard in STANDARDS {
+            let ran = run_files(&format!("chars-{form}"), &files, standard);
+            let calls = ["isDigit(DiagStr[0])) Out.push_back(*DiagStr);", "isHexDigit(S[i]);"];
+            assert_eq!(ran.first("binding"), calls.map(|at| ("unedited", at)), "{}", ran.out);
+            assert_eq!(ran.first("finding"), calls.map(|at| ("unit", at)), "{}", ran.out);
+            let held = [DEC, HEX].map(|name| format!("finding_name: {name}"));
+            assert_eq!(ran.stays(), [(held.to_vec(), 0)], "{form}: {}", ran.out);
+            let end = End { stop: "refusal_free", stayers: vec![DEC, HEX], plans: 2, judgments: 2 };
+            assert_eq!(ran.end(), end, "{form}: {}", ran.out);
+        }
     }
 }
