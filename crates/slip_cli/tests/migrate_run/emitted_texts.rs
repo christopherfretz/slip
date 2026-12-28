@@ -5,6 +5,7 @@
 
 use super::emitted_images::{Compiler, LADDERS, Program, Ran, STANDARDS, clang, gccs};
 use super::wp463_ladders::rows;
+use super::wp636_stays::stays;
 use super::*;
 
 const LEVELS: [&str; 2] = ["-O0", "-O2"];
@@ -70,13 +71,27 @@ fn refused_with_gcc(tag: &str, main: &str, parts: &[&str]) {
     });
 }
 
-/// The right twin of `main` is published and keeps its value. KNOWN LOSS: it is
-/// refused if a text changes, until a rule tells which text of the source it is.
+/// The right image of a program whose `SAID(legacy::one())` changes. The judged
+/// control keeps `one`, which the text names, and moves the rest (WP-863 §6). KNOWN
+/// LOSS: without it the image is refused, until a rule tells which text of the
+/// source it is.
+fn costs_its_name(compiler: &Compiler, standard: &str, ran: &Ran, value: i32) {
+    if ran.at.ends_with("--site-ladders") {
+        return refused(ran, &[CHANGED]);
+    }
+    ran.published(compiler, standard, [value, value]);
+    let stays = stays(&ran.summary);
+    let [(names, "printed_name", _)] = &stays[..] else { panic!("{}: {stays:?}", ran.at) };
+    assert_eq!(*names, ["legacy::one()"], "{}", ran.at);
+}
+
+/// The right twin of `main` is published and keeps its value, but for what the
+/// text costs if one changes.
 fn twin(tag: &str, main: &str, value: i32, text_changes: bool) {
     let main = main.replace(SECOND, "");
     each(&format!("{tag}-twin"), &main, |compiler, standard, ran| {
         if text_changes {
-            refused(ran, &[CHANGED]);
+            costs_its_name(compiler, standard, ran, value);
         } else {
             ran.published(compiler, standard, [value, value]);
         }
@@ -243,9 +258,9 @@ int main() {{ volatile int one = 1; return {read} ? 7 : 50; }}
 }
 
 /// A text that changes in `main` and in a function of a namespace that does not
-/// move. KNOWN LOSS: the image is right.
+/// move.
 #[test]
-fn wp713_known_loss_a_text_of_a_function_that_stays() {
+fn wp713_a_text_of_a_function_that_stays() {
     let main = format!(
         "{SAID}{SPACE}namespace other {{
 __attribute__((noinline)) int f(int v) {{ return SAID(legacy::one()) + v; }}
@@ -254,7 +269,7 @@ __attribute__((noinline)) int g(int v) {{ return v; }}
 int main() {{ return other::f(4) + other::g(1) + SAID(legacy::one()); }}
 "
     );
-    each("stays", &main, |_, _, ran| refused(ran, &[CHANGED]));
+    each("stays", &main, |compiler, standard, ran| costs_its_name(compiler, standard, ran, 7));
 }
 
 /// KNOWN LOSS: two right images. The text of an assertion names what moved, and

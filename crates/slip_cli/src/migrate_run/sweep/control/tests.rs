@@ -653,6 +653,105 @@ fn wp863_what_a_refusal_names_stays_while_its_symbols_are_new() {
     assert_eq!(stays(&[&[], &["a"], &["a"]]), [0x10, 0x11, 7]);
 }
 
+/// What stays for [`READER`], refused for `refusal` in the image that `frame` is
+/// of. Its own file has `0x07`, and it reads `/src/n.cpp` if `reads` says so.
+fn stays_for(
+    p: &mut Projection,
+    m: Measured,
+    refusal: crate::migrate_run::second::Refusal,
+    reads: bool,
+    movers: &[Digest],
+) -> Vec<u8> {
+    let unread = BTreeMap::from([(READER, RecheckFailure::Unavailable)]);
+    let mut m = Measured { unread, ..m };
+    m.verdict.emitted.insert(READER, refusal);
+    let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+    let movers = movers.iter().filter(|unit| !p.pins.contains(unit)).copied().collect();
+    let before = p.pins.clone();
+    let round = with_basis("wp886-stays", |basis| {
+        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let files = ["/src/m.cpp", "/src/n.cpp"];
+        let tracks = [track(READER, if reads { &files } else { &files[..1] })];
+        let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        p.stay(&result, &movers, &table, &basis, &mut driver, 0).unwrap()
+    });
+    assert!(round.is_some());
+    p.pins.difference(&before).map(|unit| unit.0[0]).collect()
+}
+
+/// WP-886. What a printed argument names stays, and else the reader's own file:
+/// if the text is not all that differs, if the place is no printed argument, if
+/// the judged image does not write it, or if the reader does not read it. The
+/// place may be in a file that only the compiler reads.
+#[test]
+fn wp886_only_a_printed_argument_that_the_image_writes_holds_its_names() {
+    let own = Digest([7; 32]);
+    let (named, file) = (UNIT.0[0], own.0[0]);
+    // The rung of the judged image is that of its frame, whatever was tried
+    // after it.
+    let (acme, base) = (write(b"acme"), Rung::Base);
+    for (texts, printed, [judged, later], [listed, unlisted], stays) in [
+        (true, true, [&acme, &acme], [true, false], named),
+        (true, true, [&acme, &base], [true, false], named),
+        (true, true, [&acme, &acme], [false, true], named),
+        (false, true, [&acme, &acme], [true, false], file),
+        (true, false, [&acme, &acme], [true, false], file),
+        (true, true, [&base, &base], [true, false], file),
+        (true, true, [&base, &acme], [true, false], file),
+        (true, true, [&acme, &acme], [false, false], file),
+    ] {
+        let mut p = projection();
+        p.survey = blame::Survey::with_member(b"/src/m.cpp", own);
+        // The entity that the place is in does not move here.
+        p.ladders.sites.get_mut(&at(10)).unwrap().subjects = BTreeSet::from([UNIT, ENTITY]);
+        p.stringized.extend(printed.then(|| at(10)));
+        assert!(p.ladders.retry(&at(10), judged));
+        let m = measured(&p, &[], &[]);
+        assert!(p.ladders.retry(&at(10), later));
+        let unlisted = unlisted.then(|| b"/src/n.cpp".to_vec()).into_iter().collect();
+        let mut refusal = crate::migrate_run::second::Refusal::default();
+        (refusal.texts, refusal.unlisted) = (texts, unlisted);
+        let stayed = stays_for(&mut p, m, refusal, listed, &[UNIT, own]);
+        assert_eq!(stayed, [stays], "{texts} {printed} {judged:?} {later:?} {listed}");
+    }
+}
+
+/// WP-886. A reader has three steps for its printed arguments, each for a name
+/// that did not stay before. They are none of the steps for what the difference
+/// itself names, and after the file there is no other one.
+#[test]
+fn wp886_printed_names_stay_at_three_steps_and_before_the_file() {
+    let own = Digest([7; 32]);
+    let unit = |n| Digest([n; 32]);
+    // The unit that the argument names, and the one that has the text.
+    let stays = |refusals: &[(u8, Option<u8>)]| -> Vec<u8> {
+        let mut p = projection();
+        p.survey = blame::Survey::with_members(&[(b"/src/m.cpp", own), (b"/src/n.cpp", unit(8))]);
+        p.stringized.insert(at(10));
+        let mut stayed = Vec::new();
+        for &(name, holder) in refusals {
+            p.ladders.sites.get_mut(&at(10)).unwrap().subjects = BTreeSet::from([unit(name)]);
+            assert!(p.ladders.retry(&at(10), &write(b"acme")));
+            let movers = holder.map(unit).into_iter().collect();
+            let mut refusal = crate::migrate_run::second::Refusal::default();
+            (refusal.texts, refusal.movers) = (true, movers);
+            let m = measured(&p, &[], &[]);
+            let movers: Vec<_> = [7, 8].into_iter().chain(0x10..0x30).map(unit).collect();
+            stayed.extend(stays_for(&mut p, m, refusal, true, &movers));
+        }
+        stayed
+    };
+    assert_eq!(stays(&[(0x10, None), (0x10, None)]), [0x10, 7]);
+    assert_eq!(stays(&[(0x10, None), (0x10, Some(0x20))]), [0x10, 0x20]);
+    let four = [0x10, 0x11, 0x12, 0x13].map(|n| (n, None));
+    assert_eq!(stays(&four), [0x10, 0x11, 0x12, 7]);
+    let held = [0x10, 0x11, 0x12, 0x13].map(|n| (n, Some(n + 0x10)));
+    assert_eq!(stays(&held), [0x10, 0x11, 0x12, 0x23]);
+    // The file is over: what the argument names is not asked for.
+    assert_eq!(stays(&[(0x10, None), (0x10, None), (0x11, None)]), [0x10, 7, 8]);
+}
+
 /// WP-858. Of a failed place the refusal of a name in an unnamed namespace alone
 /// says what stays: no other refusal does, nor that one at a place that did
 /// not fail, nor for a unit that does not move. What is around a place goes
