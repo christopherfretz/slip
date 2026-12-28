@@ -10677,7 +10677,7 @@ fn wp901_only_the_open_world_refuses(
     assert!(!closed.refused, "{name}: refused at {:?}", closed.opener);
 }
 
-/// The `#define`s of a group this reader skips, whose macros choose the file.
+/// The file this reader includes, and the one the build that differs does.
 const WP901_AB: [(&str, &str); 2] = [("dep/a.h", ""), ("dep/b.h", "#define FEATURE 1\n")];
 
 /// The build that differs is the library's own, which has no owned `#undef a`

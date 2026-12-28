@@ -512,9 +512,10 @@ fn operand_is_clean(
 
 /// Rule (2)(g) and (h), G3 and G4 of design 180r3: the first inclusion row
 /// in a read-only context whose operand was computed or which is malformed
-/// (under a closed world, unless [`operand_is_clean`]), and the first, in any context, that the guard of a
-/// read-only file skipped while its guard macro is disturbed (`ever`, or
-/// not a name the walk knows). Neither reads a position. A row whose
+/// (under a closed world, unless [`operand_is_clean`]), and the first, in any
+/// context, that the guard of a read-only file skipped while its guard macro
+/// is disturbed (`ever`, or not a name the walk knows). Neither reads a
+/// position. A row whose
 /// directive lies where the record saw nothing entered counts as in a
 /// read-only context. When the stream could not be ordered, influence is
 /// not known, so every guard counts as disturbed. Likewise (P1c fix round,
@@ -716,12 +717,59 @@ fn step_group(
 #[cfg(test)]
 mod tests {
     use slip_kiln::inclusions::{
-        PpCtx, PpEvent, PpEventKind, PpInc, PpIncOutcome, PpRead, PpStream,
+        PpCtx, PpDef, PpEvent, PpEventKind, PpInc, PpIncOutcome, PpRead, PpStream,
     };
     use slip_kiln::kiln::pp::{CondKind, CondOutcome};
     use slip_kiln::kiln::source::FileId;
 
     use super::{Classes, run};
+
+    /// Rule (2)(g) under a closed world (WP-901): a computed row is a hit when
+    /// it names no file, when the record does not say what its operand read, and
+    /// when it has no event, so no influence is known. No source program reaches
+    /// these: the front end reports an error, or always makes the record.
+    #[test]
+    fn wp901_computed_row_with_a_gap_in_its_record_is_a_hit() {
+        let sm = slip_kiln::kiln::source::SourceManager::new();
+        let f = sm.add_virtual("ro.h", String::new()).expect("virtual file");
+        let row = |file| PpInc {
+            ctx: PpCtx::Main,
+            at: Some(f),
+            file,
+            computed: true,
+            outcome: PpIncOutcome::Entered,
+            cmdline: false,
+        };
+        let at = slip_kiln::kiln::source::Loc::from_raw(1);
+        let def = PpDef { directive: (at, at), name: 0, file: Some(f), prev: None, cmdline: false };
+        let hit = |file: Option<FileId>, reads: Option<Vec<u32>>, placed: bool| {
+            let stream = PpStream {
+                incs: vec![row(file)],
+                inc_defs: reads.map(|r| (0, r)).into_iter().collect(),
+                defs: vec![def],
+                names: 1,
+                events: placed
+                    .then(|| PpEvent {
+                        ctx: PpCtx::Main,
+                        file: Some(f),
+                        kind: PpEventKind::Inc { row: 0 },
+                    })
+                    .into_iter()
+                    .collect(),
+                ..PpStream::default()
+            };
+            let mut nonro = |_: FileId| false;
+            let mut classes =
+                Classes { file_nonro: &mut nonro, row_ro: &[], main_ro: true, closed_world: true };
+            run(&stream, &mut classes, false).computed_include.is_some()
+        };
+        assert!(!hit(Some(f), Some(vec![0]), true), "the whole record");
+        assert!(hit(None, Some(vec![0]), true), "names no file");
+        assert!(hit(Some(f), None, true), "no record of the reads");
+        assert!(hit(Some(f), Some(vec![]), true), "an empty record of the reads");
+        assert!(hit(Some(f), Some(vec![1]), true), "a read of no definition");
+        assert!(hit(Some(f), Some(vec![0]), false), "no event");
+    }
 
     /// WP-235 MF-2 permanent regression test: `macro_walk::run` counts inside
     /// `inclusion_hits` and `read_hits` (never adding `stream.incs.len()` in
