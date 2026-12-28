@@ -491,7 +491,8 @@ namespace legacy { int unrelated() { return 7; } }";
 
 /// The staying unit no longer sees its moved neighbours, and nothing can
 /// respell what the macro writes. With `f` staying, its call takes another
-/// function or none: that image is refused, and then the whole file stays. The
+/// function or none: that image is refused. In the first two what the name was
+/// found to name stays next (WP-884), and in the last the whole file. The
 /// program returns 5, and the wrong image of the first two returns 9.
 #[test]
 fn wp636_a_stay_that_changes_what_a_macro_names_is_refused() {
@@ -531,7 +532,14 @@ namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
         for standard in STANDARDS {
             let run = run(&format!("twin-{name}"), standard, &main, &[("dep/dep.h", &dep)], "");
             assert_eq!(run.code, 5, "{name}");
-            is_refused(&run, name, &[&["legacy::f()"]], reason, file);
+            if name == "adl" {
+                is_refused(&run, name, &[&["legacy::f()"]], reason, file);
+            } else {
+                let held = [(&["legacy::f()"][..], reason), (file, "refuted_name")];
+                let held = held.map(|(units, why)| (units.to_vec(), why, vec!["m.cpp"]));
+                assert_eq!(stays(&run.summary), held, "{name}");
+                assert_eq!(run.stop(), "base_verified", "{name}");
+            }
             assert!(run.patch.is_empty(), "{name}: {}", run.patch);
         }
     }
