@@ -1099,8 +1099,9 @@ fn wp713_a_use_of_a_second_name_is_no_use_of_the_first() {
 }
 
 /// §3: a second name that other files see is no local one, wherever the text
-/// says that they do. Neither is one that is no plain symbol: a sum or a place.
-/// Without a row it is a guess, and has to stand for the same.
+/// says that they do. Neither is one whose value is not read, as a sum with a
+/// symbol. Without a row it is a guess, and has to stand for the same. A place
+/// in the section is read, and such a name is local.
 #[test]
 fn wp862_a_second_name_that_is_seen_or_computed_is_a_guess() {
     let map = map(&["legacy::f()", "legacy::g()"], &[]);
@@ -1127,7 +1128,9 @@ fn wp862_a_second_name_that_is_seen_or_computed_is_a_guess() {
         // What no plain symbol stands for is defined by no text.
         let plain = form.contains("\tTWO,_ZNROOT1fEv\n");
         let names = ["6legacy", "4acme"].map(|root| format!("_ZN{root}1fEv.localalias"));
-        assert_eq!(guessed(&found), [(&*names[0], &*names[1], plain)], "{form}");
+        let place = form.contains("TWO,.");
+        let guess = (!place).then_some((&*names[0], &*names[1], plain));
+        assert_eq!(guessed(&found), guess.into_iter().collect::<Vec<_>>(), "{form}");
         // It stands for another thing.
         let mut lines: Vec<&str> = form.lines().collect();
         let at = lines.iter().position(|line| line.starts_with("\t.set")).unwrap();
@@ -1150,6 +1153,95 @@ fn wp862_a_second_name_that_is_seen_or_computed_is_a_guess() {
         assert_eq!(said(&source, &source, &map).verdict, Verdict::Equal);
         let other = said(&source, &text(b.0, b.1), &map);
         assert!(matches!(other.verdict, Verdict::Differs { .. }), "{a:?} {b:?}: {other:?}");
+    }
+}
+
+/// What Clang writes at `-O3` on `AArch64` for the static locals of a function:
+/// they are one block, and each is a second name for a place in it.
+fn merged(root: &str, set: &[&str], places: [&str; 2], shown: &str) -> String {
+    let [n, guard] = ["_ZZNROOT1fEvE1n", "_ZGVZNROOT1fEvE1g"].map(|s| s.replace("ROOT", root));
+    let mut text = function(
+        &format!("_ZN{root}1fEv"),
+        &[&format!("adrp\tx0, {n}"), &format!("adrp\tx1, {guard}"), "ret"],
+    );
+    text += "\t.type\t.L_MergedGlobals,@object\n\t.data\n\t.p2align\t2, 0x0\n\
+             .L_MergedGlobals:\n\t.word\t3\n\t.word\t10\n\t.word\t0\n\t.size\t.L_MergedGlobals, 12\n";
+    for (name, place) in [n, guard].iter().zip(places) {
+        let line =
+            set[0].replace("NAME", name).replace("VALUE", &format!(".L_MergedGlobals{place}"));
+        let _ = write!(text, "{}{line}\n\t.size\t{name}, 4\n", shown.replace("NAME", name));
+    }
+    text
+}
+
+/// WP-862 §2: a name that is set to a place in a block of the compiler is
+/// defined, and is that place: another one in the same block differs. So it is
+/// for a local name and for one that other files see, which is a guess.
+#[test]
+fn wp862_a_name_set_into_a_merged_block_is_defined() {
+    let map = map(&["legacy::f()"], &[]);
+    let set = [".set NAME, VALUE"];
+    for shown in ["", "\t.weak\tNAME\n"] {
+        let text = |root: &str, places| merged(root, &set, places, shown);
+        let source = text("6legacy", ["", "+8"]);
+        let found = said(&source, &text("4acme", ["", "+8"]), &map);
+        assert_eq!(found.verdict, Verdict::Equal, "{shown}");
+        let guard = ("_ZGVZN6legacy1fEvE1g", "_ZGVZN4acme1fEvE1g", true);
+        let n = ("_ZZN6legacy1fEvE1n", "_ZZN4acme1fEvE1n", true);
+        assert_eq!(guessed(&found), if shown.is_empty() { vec![] } else { vec![guard, n] });
+        for places in [["", "+4"], ["", ""], ["+8", ""], ["+8", "+8"], ["", "-8"]] {
+            let found = said(&source, &text("4acme", places), &map);
+            assert!(matches!(found.verdict, Verdict::Differs { .. }), "{places:?}: {found:?}");
+        }
+    }
+}
+
+/// WP-862 §2: the four forms that give a name a value are read alike.
+#[test]
+fn wp862_the_forms_that_give_a_name_a_value_read_alike() {
+    let map = map(&["legacy::f()"], &[]);
+    let forms = [
+        ".set NAME, VALUE",
+        "\t.set\tNAME,VALUE",
+        ".equ NAME, VALUE",
+        ".equiv NAME, VALUE",
+        "NAME = VALUE",
+        "NAME=VALUE",
+    ];
+    let shown = "\t.globl\tNAME\n";
+    for form in forms {
+        let text = |root: &str, places| merged(root, &[form], places, shown);
+        let source = text("6legacy", ["", "+8"]);
+        let found = said(&source, &text("4acme", ["", "+8"]), &map);
+        assert_eq!(found.verdict, Verdict::Equal, "{form}");
+        assert_eq!(guessed(&found).iter().filter(|guess| guess.2).count(), 2, "{form}");
+        let other = said(&source, &text("4acme", ["", "+4"]), &map);
+        assert!(matches!(other.verdict, Verdict::Differs { .. }), "{form}: {other:?}");
+    }
+}
+
+/// WP-862 §2: a name that stands for a place in the section is that place: the
+/// same line behind another object differs, for a local name and a seen one.
+#[test]
+fn wp862_a_name_set_to_a_place_keeps_it() {
+    let map = map(&["legacy::f()"], &[]);
+    let text = |root: &str, value: &str, first: bool, shown: &str| {
+        let name = format!("_ZZN{root}1fEvE1n");
+        let set = format!("{}\t.set\t{name}, {value}\n", shown.replace("NAME", &name));
+        let words = ["\t.long\t1\n", "\t.long\t2\n"];
+        let body = if first { [&set, words[0], words[1]] } else { [words[0], &set, words[1]] };
+        let f = function(&format!("_ZN{root}1fEv"), &[&format!("movl\t{name}(%rip), %eax"), "ret"]);
+        format!("{f}\t.data\nkeep:\n{}", body.concat())
+    };
+    for value in [".", ". + 4", ".+4", ".-4"] {
+        for shown in ["", "\t.weak\tNAME\n"] {
+            let source = text("6legacy", value, true, shown);
+            let found = said(&source, &text("4acme", value, true, shown), &map);
+            assert_eq!(found.verdict, Verdict::Equal, "{value}: {shown}");
+            assert!(found.pairs.values().all(|pair| pair.defined), "{value}: {shown}");
+            let moved = said(&source, &text("4acme", value, false, shown), &map);
+            assert!(matches!(moved.verdict, Verdict::Differs { .. }), "{value}: {moved:?}");
+        }
     }
 }
 

@@ -567,8 +567,19 @@ impl Judge {
         let mut rules: Vec<Rule> = own.values().filter_map(|own| own.rule).collect();
         for (id, guess) in unconfirmed(&own, &seen) {
             rules.push(guess.rule);
+            if let Some(name) = guess.named_by {
+                *by_order.named_by.entry(name.to_owned()).or_default() += 1;
+                if by_order.named_first.is_none() {
+                    let reader = readers.iter().find(|reader| reader.observer.id == id);
+                    let main = reader.map(|reader| shown(&reader.observer.main.path));
+                    by_order.named_first = main.map(|main| format!("{main}: {name}"));
+                }
+            }
+            let named = guess.named_by.map_or_else(String::new, |name| {
+                format!("; `{name}` names it, a form that is not read")
+            });
             let why = guess.silent.map_or_else(
-                || guess.rule.why().to_owned(),
+                || format!("{}{named}", guess.rule.why()),
                 |why| {
                     format!(
                         "the front end has no name for the symbol, and nothing says whether \

@@ -127,6 +127,9 @@ pub(crate) struct Pair {
     pub by_order: bool,
     /// Both texts define it.
     pub defined: bool,
+    /// A directive that names the symbol in a form that is not read, in one of
+    /// the texts, if they do not define it.
+    pub named_by: Option<String>,
     /// For a guess the entities that use the symbol.
     pub users: BTreeSet<Digest>,
 }

@@ -202,7 +202,7 @@ pub(super) fn compare_symbols(
         entities: p.entities.values().map(|parts| parts.len() as u64).sum(),
         moved: p.moved.len() as u64,
         type_names: BTreeSet::new(),
-        pairs: described(&mut names, &p, &q),
+        pairs: described(&mut names, [source, image], &p, &q),
         rule: None,
     };
     let keys = |name: &str| names.keys.get(name).into_iter().flatten().copied();
@@ -253,7 +253,7 @@ pub(super) fn compare_symbols(
 
 /// The pairs of `names`, with whether both texts define the symbol and, for a
 /// guess, the entities that use it.
-fn described(names: &mut Identity, p: &Emitted, q: &Emitted) -> Pairs {
+fn described(names: &mut Identity, texts: [&str; 2], p: &Emitted, q: &Emitted) -> Pairs {
     let mut pairs = std::mem::take(&mut names.pairs);
     for pair in pairs.values_mut() {
         pair.defined = [p, q].iter().all(|e| e.entities.contains_key(&pair.now));
@@ -268,9 +268,14 @@ fn described(names: &mut Identity, p: &Emitted, q: &Emitted) -> Pairs {
         side.add_users(&mut users);
     }
     let groups = [p.groups(), q.groups()];
-    for pair in pairs.values_mut().filter(|pair| pair.by_order) {
+    for (symbol, pair) in pairs.iter_mut().filter(|(_, pair)| pair.by_order) {
         // The name of a group that no line uses is defined by what it holds.
         pair.defined |= groups.iter().all(|groups| groups.contains(&*pair.now));
+        if !pair.defined {
+            let before = asm::unread_form(texts[0], symbol);
+            let form = before.or_else(|| asm::unread_form(texts[1], &pair.now));
+            pair.named_by = form.map(str::to_owned);
+        }
         let entities = users.get(pair.now.as_str()).into_iter().flatten();
         pair.users = entities.filter_map(|e| names.keys.get(*e)).flatten().copied().collect();
     }

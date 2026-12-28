@@ -153,6 +153,49 @@ template <bool B> using enable = typename when<B, int>::type;
     }
 }
 
+/// §2: for `AArch64` Clang puts the static locals of a function into one block at
+/// `-O3`, and sets each symbol to a place in it. The target is given, so any host
+/// whose Clang has it runs this; only an `AArch64` one can run the program.
+#[test]
+fn wp862_merged_globals_of_clang_are_compared() {
+    let main = "__attribute__((noinline)) int seed(int k) { asm volatile(\"\"); return k; }
+namespace legacy {
+static int count(int k) {
+  static int n = 3;
+  static int m = 10;
+  static int g = seed(1);
+  n += k;
+  m += 2 * k;
+  g += n ^ m;
+  return n + m + g;
+}
+}
+int main() { return legacy::count(1) + legacy::count(1); }
+";
+    let compiler = clang();
+    let flags = &["--target=aarch64-linux-gnu", "-O3"];
+    for standard in STANDARDS {
+        let program = Program { tag: "merged-globals", dep: "", main };
+        let ran = program.run_with(&compiler, standard, JUDGED, flags);
+        let mut emits = std::process::Command::new(&compiler.path);
+        emits.args(flags).arg(format!("-std={standard}")).args(["-S", "-o", "-"]);
+        let emits = emits.arg(ran.root.join("src/m.cpp")).output().unwrap();
+        if !emits.status.success() {
+            println!("SKIP: Clang has no AArch64 target");
+            return;
+        }
+        let text = String::from_utf8(emits.stdout).unwrap();
+        let guard = text.lines().find(|line| line.starts_with(".set _ZGVZN6legacy")).unwrap();
+        assert!(guard.contains(", .L_MergedGlobals") && guard.contains('+'), "{guard}");
+        assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.said);
+        assert!(ran.patch.contains("namespace acme"), "{}", ran.said);
+        assert_eq!(by_order(&ran, "undefined"), [0, 0], "{}", ran.at);
+        if cfg!(target_arch = "aarch64") {
+            ran.published(&compiler, standard, [64, 64]);
+        }
+    }
+}
+
 /// §3: the type descriptor of an enumeration has no name, and shows nothing but
 /// its own.
 #[test]

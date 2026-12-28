@@ -247,3 +247,49 @@ fn wp713_a_symbol_that_is_shown_is_not_local() {
     assert_eq!(of("\t.weak\t_Z1gv\n\t.set\t_Z1gv,_Z1fv\n"), [""; 0]);
     assert_eq!(of("_Z1fv:\n\tnop; .globl _Z1fv\n"), [""; 0]);
 }
+
+/// WP-862 §2: which values say what a name stands for, and which line names a
+/// symbol in a form that is not read.
+#[test]
+fn wp862_a_value_that_is_not_read_defines_nothing() {
+    for value in [
+        "_Zf",
+        ".Lx",
+        ".Lx+8",
+        ".Lx - 0x10",
+        ".",
+        ".+4",
+        ". + 0",
+        ".-4",
+        "__cxx_global_var_init.1+4",
+    ] {
+        let text = format!("\t.set\t_Za, {value}\n");
+        assert_eq!(locals(&text).into_iter().collect::<Vec<_>>(), ["_Za"], "{value}");
+        assert_eq!(unread_form(&text, "_Za"), None, "{value}");
+    }
+    for value in
+        ["_Zf+4", ".Lx-.Ly", ".Lx+8+8", ".Lx+", "_Zf-_Zg", "7", ".-_Zf", ".Lx; nop", "=.Lx"]
+    {
+        for (form, line) in
+            [(".set", format!("\t.set\t_Za, {value}")), ("=", format!("_Za = {value}"))]
+        {
+            assert_eq!(locals(&line), BTreeSet::new(), "{line}");
+            assert_eq!(unread_form(&line, "_Za"), Some(form), "{line}");
+        }
+    }
+    assert_eq!(unread_form("\t.symver\t_Za, b@V1\n", "_Za"), Some(".symver"));
+    // A use, an attribute, what is left out, and another symbol.
+    for line in [
+        ".quad\t_Za",
+        ".quad\t_Zb, _Za",
+        ".type\t_Za, @object",
+        ".size\t_Za, 8",
+        ".symver\t_Zab, c@V1",
+        "call\t_Za",
+        "mov\t_Za, %eax",
+    ] {
+        assert_eq!(unread_form(line, "_Za"), None, "{line}");
+    }
+    // It goes to another place, and names nothing.
+    assert_eq!(locals(". = . + 8\n"), BTreeSet::new());
+}

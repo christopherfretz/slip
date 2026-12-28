@@ -737,9 +737,18 @@ impl Images {
             json_u64(images.filter_map(|said| said.by_order.refused.get(&rule)).sum())
         };
         let rules = Rule::ALL.map(|rule| (rule.name(), count(rule))).to_vec();
+        let mut named_by: BTreeMap<&str, u64> = BTreeMap::new();
+        for (name, n) in self.said.values().flat_map(|said| &said.by_order.named_by) {
+            *named_by.entry(name).or_default() += n;
+        }
+        let first = self.said.values().filter_map(|said| said.by_order.named_first.as_ref()).min();
+        let mut named_by: Vec<_> =
+            named_by.into_iter().map(|(name, n)| (name, json_u64(n))).collect();
+        named_by.extend(first.map(|first| ("first", Value::Str(first.clone()))));
         json_obj(vec![
             ("pairs", json_u64(pairs)),
             ("refused", json_obj(rules)),
+            ("undefined_named_by", json_obj(named_by)),
             ("named_not_in_text", json_u64(in_vain)),
             ("commands", self.commands.as_ref().map_or(Value::Null, cover)),
         ])

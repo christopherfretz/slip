@@ -709,8 +709,63 @@ fn wp862_a_pair_by_order_is_asked_of_every_reader() {
                 let refused = refused.into_iter().filter(|(_, n)| *n > 0).collect();
                 let pairs = 1 + u64::from(expected.contains(&split));
                 let commands = by_order.commands.clone();
-                assert_eq!(by_order, ByOrder { pairs, refused, in_vain: 0, commands }, "{at}");
+                assert_eq!(
+                    by_order,
+                    ByOrder { pairs, refused, commands, ..ByOrder::default() },
+                    "{at}"
+                );
             }
+        }
+    }
+}
+
+/// WP-862 §2: a line that names a symbol in a form that is not read defines
+/// nothing, and the reason and the counts have its directive. One that sets it
+/// into a block of the compiler defines it.
+#[test]
+fn wp862_a_name_in_a_form_not_read_is_named() {
+    let merged =
+        "#define SET(V) asm(\".data\\n.L_MergedGlobals:\\n.long 3, 10\\n\" V \"\\n.text\");\n";
+    let forms = [
+        (".symver SYMBOL, f@V1", Some(".symver")),
+        (".set SYMBOL, .L_MergedGlobals-.L_other\\n.L_other:", Some(".set")),
+        ("SYMBOL = .L_MergedGlobals+4+4", Some("=")),
+        (".set SYMBOL, .L_MergedGlobals+4", None),
+        (".globl SYMBOL", Some("")),
+    ];
+    let program = |name: &str, form: &str| {
+        let line = form.replace("SYMBOL", &format!("_ZN{}{name}1fEv", name.len()));
+        format!(
+            "{merged}SET(\".globl shown\\nshown: .long 1\\n{line}\")\n\
+             namespace {name} {{ int f(); }}\nint NAME() {{ return {name}::f(); }}\n"
+        )
+    };
+    for compiler in ["g++", "clang++-19"] {
+        for (n, (form, named)) in forms.iter().enumerate() {
+            let at = format!("{compiler} {form}");
+            let dir = scratch(&format!("form-{compiler}{n}"));
+            let texts = [[program("old", form), program("other", form)]];
+            let (said, by_order) = files(&dir, [compiler, "-std=c++20"], &texts);
+            let Some(named) = named else {
+                assert!(matches!(said[0], Answer::Same(_)), "{at}: {said:?}");
+                assert!(by_order.named_by.is_empty() && by_order.refused.is_empty(), "{at}");
+                continue;
+            };
+            // Clang writes the one form as the other.
+            let named = if compiler == "g++" { *named } else { &named.replace('=', ".set") };
+            assert_eq!(by_order.refused, [(Rule::Undefined, 1)].into(), "{at}: {said:?}");
+            if named.is_empty() {
+                assert!(why(&said[0]).ends_with("nothing compared defines the symbol"), "{at}");
+                assert_eq!((by_order.named_by.len(), by_order.named_first), (0, None), "{at}");
+                continue;
+            }
+            let reason = format!(
+                "nothing compared defines the symbol; `{named}` names it, a form that is not read"
+            );
+            assert!(why(&said[0]).ends_with(&reason), "{at}: {said:?}");
+            assert_eq!(by_order.named_by, [(named.to_owned(), 1)].into(), "{at}");
+            let first = by_order.named_first.unwrap();
+            assert!(first.ends_with(&format!(".cpp: {named}")), "{at}: {first}");
         }
     }
 }

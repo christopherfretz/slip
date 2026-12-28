@@ -66,6 +66,11 @@ pub(crate) struct ByOrder {
     /// The readers that each rule refuses. One is counted for the reason that
     /// its answer gives.
     pub refused: BTreeMap<Rule, u64>,
+    /// The readers refused by [`Rule::Undefined`] for a symbol that a line
+    /// names in a form that is not read, by its directive.
+    pub named_by: BTreeMap<String, u64>,
+    /// The main file and the directive of the first of these.
+    pub named_first: Option<String>,
     /// The entities that [`named_in_vain`] gives for the sources, each once.
     pub in_vain: u64,
     /// The commands that were asked about the pairs an answer rests on; `None`
@@ -171,6 +176,8 @@ pub(super) struct Guess<'a> {
     pub first: &'a str,
     /// Why nobody knows what `first` emits, which is then a command.
     pub silent: Option<&'a str>,
+    /// See [`Pair::named_by`], for `first` in any reader.
+    pub named_by: Option<&'a str>,
     /// The entities that use a symbol of such a pair.
     pub movers: BTreeSet<Digest>,
 }
@@ -194,7 +201,7 @@ pub(super) fn unconfirmed<'a>(
         let pairs: Vec<_> = pairs.collect();
         let first = pairs.first()?.0;
         let movers = pairs.iter().flat_map(|(_, pair)| pair.users.iter().copied()).collect();
-        Some(Guess { rule, first, silent: None, movers })
+        Some(Guess { rule, first, silent: None, named_by: None, movers })
     };
     for (id, own) in readers.iter().filter(|(_, own)| own.equal) {
         let guess = failing(own, Rule::Elsewhere, &|a, pair| !seen.allows(a, &pair.now));
@@ -213,7 +220,10 @@ pub(super) fn unconfirmed<'a>(
         let more: Vec<_> = equal()
             .filter_map(|(id, own)| {
                 let undefined = |a: &str, pair: &Pair| !defined.contains(&(a, &*pair.now));
-                Some((*id, failing(own, Rule::Undefined, &undefined)?))
+                let guess = failing(own, Rule::Undefined, &undefined)?;
+                let mut pairs = readers.values().filter_map(|own| own.pairs.get(guess.first));
+                let named_by = pairs.find_map(|pair| pair.named_by.as_deref());
+                Some((*id, Guess { named_by, ..guess }))
             })
             .collect();
         if more.is_empty() {
