@@ -195,6 +195,20 @@ mod tests {
         assert_eq!(held(&one, true).as_deref(), Some(why));
     }
 
+    /// A `changed` row says that only the sets differ, unless its place is not
+    /// known; then it says why.
+    #[test]
+    fn a_changed_row_says_what_differs() {
+        let of = |kind, class| {
+            let value = json(&JudgedRow { kind, ..row(class, false) });
+            value.get("why").and_then(Value::as_str).map(str::to_owned)
+        };
+        let (changed, derived) = (FindingKind::Changed, FindingKind::DerivedChanged);
+        assert_eq!(of(changed, RowClass::NotCompiled).as_deref(), Some(SETS_ONLY));
+        assert_eq!(of(changed, RowClass::Unknown).as_deref(), Some("place/none"));
+        assert_eq!(of(derived, RowClass::NotCompiled), None);
+    }
+
     /// Each released row is counted by its class, and listed once with its
     /// readers where the comparison does not see all of it.
     #[test]
