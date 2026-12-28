@@ -59,3 +59,24 @@ earlier parse could have reached every site.
 
 All three keys were proposed movers in plan 9 and enter the input
 hold at J20. All three stayed in the published plan.
+
+## B. The two source changes
+
+**Neither change was present.** [Run 1](../run-1/REPORT.md) and run 2
+both read the same g++ 13 C++17 stand-in source tree used for the main
+reference. They used separate stores. Neither used the December 24
+variant with the two edits.
+
+* Compiler.h retained the conditional definition in A. In particular,
+  the empty fallback does not mean the macro was emptied in the source.
+* clang/lib/Basic/Targets.cpp:97–98 still reads
+
+```cpp
+    const char *CCs[] = {"cdecl", "stdcall", "fastcall", "thiscall", "pascal"};
+    for (const char *CC : CCs) {
+```
+
+I checked the retained source and the round-zero Targets.cpp survey
+shard in each store. Both record identical input paths, sizes and
+content digests for Compiler.h (21,204 bytes, `dc977356109f8da6`…)
+and Targets.cpp (35,374 bytes, `9f0085213f4ebc8b`…).
