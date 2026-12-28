@@ -430,8 +430,10 @@ pub struct Undecided<'a> {
 /// the same unit kinds, causes, pending defaults and number of choices that
 /// are not recorded, and with the same units ([`same_units`]). Any other row
 /// of what a template could find differs, and so does each `derived_changed`
-/// one. An undecided declaration of the observer's own has to be equal, else it
-/// refuses. Every other finding has to be a side of a cleared nomination, which
+/// one, and each `changed` one whose key is in `sets_only`
+/// ([`crate::compare::Comparison::sets_only`], ascending; WP-875). An undecided
+/// declaration of the observer's own has to be equal, else it refuses, and so
+/// does any other `changed` row. Every other finding has to be a side of a cleared nomination, which
 /// R1 waives: each is used exactly once. R5 holds as for the tier: where a table
 /// is not whole or a counter is not 0, a missing row would not show.
 pub fn undecided<'a>(
@@ -439,6 +441,7 @@ pub fn undecided<'a>(
     pre: &Image<'_>,
     post: &Image<'_>,
     nominations: &[ClearedNomination],
+    sets_only: &[Digest],
 ) -> Option<Undecided<'a>> {
     let whole = |image: &Image<'_>| {
         PRECONDITIONS.iter().all(|name| {
@@ -467,6 +470,7 @@ pub fn undecided<'a>(
         }
         let same = match f.kind {
             FindingKind::DerivedChanged => false,
+            FindingKind::Changed if sets_only.binary_search(&key).is_ok() => false,
             FindingKind::DerivedIndeterminate => same_undecided(&key, pre, post),
             // The comparison of a declaration's units ends at the first open
             // one, so a difference in another unit does not show here.

@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use slip_model::Digest;
+use slip_model::verdict::FindingKind;
 use slip_verify::run::migration::{JudgedRow, RowClass, Undecided};
 
 use super::super::{Value, json_obj, json_u64};
@@ -44,7 +45,15 @@ fn place(row: &JudgedRow) -> String {
     format!("{}:{}", String::from_utf8_lossy(&row.file), row.line)
 }
 
+/// Why verify could not decide a `changed` row that is left to the comparison:
+/// no other `changed` row is (WP-875).
+const SETS_ONLY: &str = "sets of unresolved lookups only";
+
 pub(super) fn json(row: &JudgedRow) -> Value {
+    let why = match row.kind {
+        FindingKind::Changed if row.why.is_empty() => SETS_ONLY,
+        _ => &row.why,
+    };
     json_obj(vec![
         ("key", Value::Str(row.key.to_string())),
         ("name", Value::Str(row.name.clone())),
@@ -53,7 +62,7 @@ pub(super) fn json(row: &JudgedRow) -> Value {
         ("file", Value::Str(String::from_utf8_lossy(&row.file).into_owned())),
         ("line", json_u64(row.line)),
         ("further_places_may_exist", Value::Bool(row.further)),
-        ("why", if row.why.is_empty() { Value::Null } else { Value::Str(row.why.clone()) }),
+        ("why", if why.is_empty() { Value::Null } else { Value::Str(why.to_owned()) }),
     ])
 }
 
@@ -145,8 +154,6 @@ impl<'a> Released<'a> {
 
 #[cfg(test)]
 mod tests {
-    use slip_model::verdict::FindingKind;
-
     use super::*;
 
     fn row(class: RowClass, further: bool) -> JudgedRow {

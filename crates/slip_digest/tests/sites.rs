@@ -20,6 +20,16 @@ fn sites(
     text: &str,
     wanted: impl Fn(&str) -> bool + Send + Sync,
 ) -> Vec<(String, RowSites, Vec<String>)> {
+    asked(text, wanted, false)
+}
+
+/// [`sites`]; with `sets_only` of rows that differ only in what their
+/// unresolved lookups could find.
+fn asked(
+    text: &str,
+    wanted: impl Fn(&str) -> bool + Send + Sync,
+    sets_only: bool,
+) -> Vec<(String, RowSites, Vec<String>)> {
     let files = [("m.cpp", text)];
     let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std: "c++23" };
     parse_with_tables(&snippet, &Extra::default(), |p| {
@@ -52,7 +62,9 @@ fn sites(
             keys.sort_unstable();
             keys.dedup();
             assert!(!keys.is_empty(), "{names:?}");
-            let run = trace_with_sites(&input, &options, &[], &keys);
+            let (rows, patterns) =
+                if sets_only { (&[][..], &keys[..]) } else { (&keys[..], &[][..]) };
+            let run = trace_with_sites(&input, &options, &[], rows, patterns);
             let found = run.sites.into_iter().map(|(key, sites)| {
                 let holders = sites.holders.iter().flat_map(|h| &h.units).map(name).collect();
                 (name(&key), sites, holders)
@@ -269,4 +281,88 @@ int f(C<W> &c) { C<W> d(c); return sizeof d; }
     assert_eq!((further, &*why), (true, ""));
     let [(HolderKind::Class, 3, name)] = &holders[..] else { panic!("{holders:?}") };
     assert!(name.starts_with("C<W>"), "{name}");
+}
+
+/// The kinds, lines and units of the holders of the one pattern of `text` whose
+/// name is `name`, or why they are not known (WP-875).
+fn pattern(text: &str, name: &str) -> Result<Vec<(HolderKind, u64, Vec<String>)>, String> {
+    let found = asked(text, |n| n == name, true);
+    let [(_, sites, names)] = &found[..] else { panic!("{name}: {found:?}") };
+    assert!(!sites.further, "{name}");
+    let mut names = names.iter().cloned();
+    let holder = |h: &slip_model::differing::RowHolder| {
+        (h.kind, h.line, names.by_ref().take(h.units.len()).collect())
+    };
+    let holders: Vec<_> = sites.holders.iter().map(holder).collect();
+    if sites.unknown.is_empty() { Ok(holders) } else { Err(sites.unknown.clone()) }
+}
+
+const PUT: &str = "struct S {}; int put(S, int); int put(int, int);\n";
+
+/// The places of a pattern are the specializations for which a selection is
+/// recorded at one of its lookups. The unit of the pattern stands with those of
+/// each of them. With no such record the pattern is a place that is not
+/// compiled here.
+#[test]
+fn pattern_places_are_its_specializations() {
+    use HolderKind::{Compiled, NotCompiled, NotRecorded};
+    let f = "template <class T> int f(T t) { return put(t, 1); }\n";
+    let name = "template <class> int f(type-parameter-0-0)";
+    // Its derived units (`::<definition>`, `::<operands>`) are left out here.
+    let of = |t: &str| vec![format!("f<{t}>({t})"), name.to_owned()];
+    let places = |rest: &str| {
+        let mut found = pattern(&format!("{PUT}{f}{rest}"), name).unwrap();
+        for (_, _, units) in &mut found {
+            units.retain(|unit| !unit.contains("::<"));
+            units.sort();
+        }
+        found.sort_by(|a, b| a.2.cmp(&b.2));
+        found
+    };
+    assert_eq!(places("int g() { return f(S()); }"), [(NotRecorded, 2, of("S"))]);
+    assert_eq!(places("template int f(S);"), [(Compiled, 2, of("S"))]);
+    let two = "template int f(S); int g() { return f(1); }";
+    assert_eq!(places(two), [(Compiled, 2, of("S")), (NotRecorded, 2, of("int"))]);
+    assert_eq!(places(""), [(NotCompiled, 2, vec![name.to_owned()])]);
+
+    // A member of a class template, and a lambda inside a function.
+    let class = "template <class T> struct C { int m() { return put(T(), 1); } };\n";
+    let used = pattern(&format!("{PUT}{class}int g() {{ return C<S>().m(); }}"), "C::m()").unwrap();
+    let [(NotRecorded, 2, units)] = &used[..] else { panic!("{used:?}") };
+    assert!(units.iter().any(|unit| unit == "C<S>::m()"), "{units:?}");
+    let lambda = "int g() { auto l = [](auto t) { return put(t, 1); }; return l(S()); }";
+    let inside = pattern(&format!("{PUT}{lambda}"), "g()").unwrap();
+    let [(NotRecorded, 2, units)] = &inside[..] else { panic!("{inside:?}") };
+    assert!(units.iter().any(|unit| unit.contains("operator()<S>")), "{units:?}");
+}
+
+/// What has no code of its own has no place here: the initializer of a member
+/// and a variable template. Their rows are held.
+#[test]
+fn a_lookup_outside_a_function_has_no_known_place() {
+    let member =
+        "template <class T> struct C { int m = put(T(), 1); };\nint g() { return C<S>().m; }";
+    assert_eq!(pattern(&format!("{PUT}{member}"), "C::m").unwrap_err(), "place/namespace");
+    let variable = "template <class T> int v = put(T(), 1);\nint g() { return v<S>; }";
+    assert_eq!(pattern(&format!("{PUT}{variable}"), "v").unwrap_err(), "place/variable");
+}
+
+/// A selection that the front end says it did not record (`spec_misses`): the
+/// places of the template it belongs to are not known. The attempt that makes
+/// a closure is the one of `template_head_spec_rows.rs` `DISCARDED_SRC`.
+#[test]
+fn spec_miss_is_not_known() {
+    let text = format!(
+        "{PUT}struct Agg {{ using X = Agg; }};
+template <class T, int N = [] {{ return 1; }}()> auto miss(int) -> typename T::missing;
+template <class T> long miss(...);
+int m = sizeof(miss<Agg>(0));
+"
+    );
+    let missed = "template <class, int> typename type-parameter-0-0::missing miss(int)";
+    assert_eq!(pattern(&text, missed).unwrap_err(), "selection/missed");
+    // The other template of the name has no missed selection.
+    let other = "template <class> long miss(...)";
+    let places = pattern(&text, other).unwrap();
+    assert_eq!(places, [(HolderKind::NotCompiled, 4, vec![other.to_owned()])]);
 }

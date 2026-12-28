@@ -174,6 +174,7 @@ fn step_2r_accepts_set_and_string_pairs_and_verdict_ignores_accepted() {
             refused: 0,
             attempts_accepted: 0,
             attempts_unproven: 0,
+            ..RelaxedStats::default()
         }
     );
     assert_eq!(cmp.accepted[0].class, GroupClass::Declared);
@@ -2688,5 +2689,159 @@ fn wp526_unwitnessed_counts_stay_with_their_command_and_match_the_sites() {
             "{}",
             bad.error_lines()
         );
+    }
+}
+
+/// One declared row whose sites are given for each image, with the closed-world
+/// premise off: what step 2r leaves, and its counters.
+fn declared_row(
+    (pre, post): (&[RelaxedSite], &[RelaxedSite]),
+    streams: (&[u8], &[u8]),
+) -> (Vec<Digest>, RelaxedStats) {
+    let class = GroupClass::Declared;
+    let before = group(class, b"/a.h", vec![u(1, 0x10)]);
+    let after = group(class, b"/a.h", vec![u(1, 0x11)]);
+    let relaxed_pre = [relaxed_unit(class, 1, 0x10, streams.0, pre.to_vec())];
+    let relaxed_post = [relaxed_unit(class, 1, 0x11, streams.1, post.to_vec())];
+    let cx = RelaxedContext {
+        pre: &relaxed_pre,
+        post: &relaxed_post,
+        has_namespace_rule: true,
+        pre_alternates: &[],
+        namespace_rule_used: true,
+        closed_world: None,
+        claim_holds: &|_| true,
+        pre_attempts: &[],
+        post_attempts: &[],
+    };
+    let cmp =
+        compare_groups_relaxed(&[&before], &[&after], &Exemptions::none(), Some(&cx)).unwrap();
+    // Whatever step 2r says of the row, it stays a finding.
+    assert!(cmp.accepted.is_empty());
+    assert_eq!(cmp.findings.iter().map(|f| f.kind).collect::<Vec<_>>(), [FindingKind::Changed]);
+    let kind = verdict(cmp.clone(), d(0x70), d(0x71), 10).kind;
+    assert_eq!(kind, VerdictKind::Mismatch);
+    (cmp.sets_only, cmp.relaxed_stats)
+}
+
+/// An element whose class never passes: a declaration of the destination.
+fn stayer(name: &[u8], key: Option<u8>) -> SetElem {
+    SetElem { ref_bytes: name.to_vec(), key: key.map(d), scoped: SCOPED_STAYER }
+}
+
+fn set_of(elems: &[SetElem]) -> RelaxedSite {
+    set_site(false, 0, false, elems.to_vec())
+}
+
+/// WP-875: a row that only the classes of the elements refuse is marked, and
+/// stays `changed`.
+#[test]
+fn a_row_that_only_the_classes_refuse_is_marked() {
+    let (a, b) = (stayer(b"a", Some(0x51)), stayer(b"b", Some(0x52)));
+    let with = |elems: &[SetElem]| vec![set_of(elems)];
+    let marked = RelaxedStats { refused: 1, sets_only: 1, ..RelaxedStats::default() };
+    let (one, two) = (with(std::slice::from_ref(&a)), with(&[a.clone(), b.clone()]));
+    let same = (&b"sp"[..], &b"sp"[..]);
+    let gained = RelaxedStats { gained: 1, ..marked };
+    assert_eq!(declared_row((&one, &two), same), (vec![d(1)], gained));
+    let lost = RelaxedStats { lost: 1, ..marked };
+    assert_eq!(declared_row((&two, &one), same), (vec![d(1)], lost));
+    let both = RelaxedStats { gained: 1, lost: 1, ..marked };
+    assert_eq!(declared_row((&one, &with(&[b])), same), (vec![d(1)], both));
+    // An element without a key can be told only by the comparison.
+    let keyless = with(&[a, stayer(b"local", None)]);
+    assert_eq!(declared_row((&one, &keyless), same), (vec![d(1)], gained));
+}
+
+/// WP-875: beside a set that only its classes refuse, a set that has to stay
+/// as it is and a string whose claims do not hold refuse the row, in any order.
+#[test]
+fn keep_site_still_refuses() {
+    let sets = [set_of(&[]), set_of(&[stayer(b"a", Some(0x51))])];
+    let mut keep = sets.clone();
+    keep.iter_mut().for_each(|site| site.keep = true);
+    let strings = [string_site(b"x", vec![1]), string_site(b"y", vec![2])];
+    let kept = RelaxedStats { refused: 1, refused_keep: 1, ..RelaxedStats::default() };
+    let other = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };
+    for (refuses, stats) in [(keep, kept), (strings, other)] {
+        let first = [0, 1].map(|i| vec![refuses[i].clone(), sets[i].clone()]);
+        let last = [0, 1].map(|i| vec![sets[i].clone(), refuses[i].clone()]);
+        for [pre, post] in [first, last] {
+            assert_eq!(declared_row((&pre, &post), (b"sp", b"sp")), (vec![], stats));
+        }
+    }
+    // A payload that is not the one of its elements.
+    let mut unbound = sets.clone();
+    unbound[1].elems.clear();
+    assert_eq!(
+        declared_row((&unbound[..1], &unbound[1..]), (b"sp", b"sp")),
+        (vec![], other),
+        "elements that the payload does not bind"
+    );
+}
+
+/// WP-875: whatever differs outside of the sets, a selection included, refuses,
+/// and so do another number of sites and an image without a relaxed unit.
+#[test]
+fn unequal_relaxed_still_refuses() {
+    let (none, one) = (vec![set_of(&[])], vec![set_of(&[stayer(b"a", Some(0x51))])]);
+    let stats = RelaxedStats { refused: 1, refused_digest: 1, ..RelaxedStats::default() };
+    assert_eq!(declared_row((&none, &one), (b"sp", b"other")), (vec![], stats));
+    let two = [one.clone(), one].concat();
+    assert_eq!(declared_row((&none, &two), (b"sp", b"sp")), (vec![], stats));
+
+    let class = GroupClass::Declared;
+    let before = group(class, b"/a.h", vec![u(1, 0x10)]);
+    let after = group(class, b"/a.h", vec![u(1, 0x11)]);
+    let relaxed = [relaxed_unit(class, 1, 0x10, b"sp", none)];
+    let cx = RelaxedContext {
+        pre: &relaxed,
+        post: &[],
+        has_namespace_rule: true,
+        pre_alternates: &[],
+        namespace_rule_used: true,
+        closed_world: None,
+        claim_holds: &|_| true,
+        pre_attempts: &[],
+        post_attempts: &[],
+    };
+    let cmp =
+        compare_groups_relaxed(&[&before], &[&after], &Exemptions::none(), Some(&cx)).unwrap();
+    assert_eq!(cmp.sets_only, []);
+    let stats = RelaxedStats { refused_no_unit: 1, ..RelaxedStats::default() };
+    assert_eq!(cmp.relaxed_stats, stats);
+}
+
+/// WP-875: without a used namespace rule no set is compared relaxed, so no row
+/// is marked. A derived row is never marked: it is a row that differs already.
+#[test]
+fn a_row_without_a_used_rule_and_a_derived_one_are_not_marked() {
+    let sites = [vec![set_of(&[])], vec![set_of(&[stayer(b"a", Some(0x51))])]];
+    for (class, rule, used, kind) in [
+        (GroupClass::Declared, false, false, FindingKind::Changed),
+        (GroupClass::Declared, true, false, FindingKind::Changed),
+        (GroupClass::Derived, true, true, FindingKind::DerivedChanged),
+    ] {
+        let before = group(class, b"/a.h", vec![u(1, 0x10)]);
+        let after = group(class, b"/a.h", vec![u(1, 0x11)]);
+        let relaxed_pre = [relaxed_unit(class, 1, 0x10, b"sp", sites[0].clone())];
+        let relaxed_post = [relaxed_unit(class, 1, 0x11, b"sp", sites[1].clone())];
+        let cx = RelaxedContext {
+            pre: &relaxed_pre,
+            post: &relaxed_post,
+            has_namespace_rule: rule,
+            pre_alternates: &[],
+            namespace_rule_used: used,
+            closed_world: None,
+            claim_holds: &|_| true,
+            pre_attempts: &[],
+            post_attempts: &[],
+        };
+        let cmp =
+            compare_groups_relaxed(&[&before], &[&after], &Exemptions::none(), Some(&cx)).unwrap();
+        assert_eq!(cmp.findings.iter().map(|f| f.kind).collect::<Vec<_>>(), [kind]);
+        assert_eq!(cmp.sets_only, [], "{class:?} {rule} {used}");
+        let stats = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };
+        assert_eq!(cmp.relaxed_stats, stats, "{class:?} {rule} {used}");
     }
 }

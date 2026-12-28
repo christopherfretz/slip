@@ -567,6 +567,7 @@ fn compare_live(
             },
             TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
             pairs,
+            &comparison.sets_only,
         );
         if let Some(outcome::Undecided { equal, differing }) = open {
             if equal > 0 && (differing.is_empty() || walk.ladders) {
@@ -635,7 +636,7 @@ fn compare_live(
     // Step 6: trace just the chosen keys on the same live post unit.
     // G3 still rechecks what a fresh parse would read, including files
     // reached by a different spelling and the overlay's disk fallbacks.
-    let trace = |wanted: &[Digest], rows: &[Digest]| {
+    let trace = |wanted: &[Digest], rows: (&[Digest], &[Digest])| {
         let side = locate::take(
             input,
             rules,
@@ -655,8 +656,8 @@ fn compare_live(
         .then_some(side)
     };
     if v.total > 0 && locate_n > 0 {
-        let keys_of_rows: Vec<Digest> = rows.iter().filter_map(|f| f.key).collect();
-        if let Some(post_side) = trace(&keys, &keys_of_rows) {
+        let (sets_only, others) = differing::by_place(&rows);
+        if let Some(post_side) = trace(&keys, (&others, &sets_only)) {
             if !rows.is_empty() {
                 post.differing_rows = differing::section(&rows, pre_side.as_ref(), &post_side);
             }
@@ -701,7 +702,7 @@ fn compare_live(
     } else if !one_sided.is_empty() && locate_n > 0 {
         let post_keys = locate::wanted_one_sided(&one_sided, locate_n, OneSidedSide::Post);
         // Report-only: G3 failure omits post names without changing the verdict.
-        let post_side = if post_keys.is_empty() { None } else { trace(&post_keys, &[]) };
+        let post_side = if post_keys.is_empty() { None } else { trace(&post_keys, (&[], &[])) };
         locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), post_side.as_ref());
     }
     // Nothing speaks of an observer whose differing rows have no places.
@@ -1714,6 +1715,7 @@ fn pre_image(
                             keys.sort_unstable();
                             keys.dedup();
                             (!c.findings.is_empty() || !keys.is_empty()).then(|| {
+                                let rows = differing::candidates(&c.findings);
                                 locate::take(
                                     input,
                                     &no_rules,
@@ -1724,11 +1726,7 @@ fn pre_image(
                                     &[],
                                     &[],
                                     &keys,
-                                    &if ladder {
-                                        differing::candidates(&c.findings)
-                                    } else {
-                                        Vec::new()
-                                    },
+                                    if ladder { (&rows, &c.sets_only) } else { (&[], &[]) },
                                 )
                             })
                         }
@@ -2013,7 +2011,7 @@ fn nomination_witness_counters(
 }
 
 /// Step 2r's counters (`spec/verify.md` §7.2), each written only when non-zero.
-fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 8] {
+fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 15] {
     [
         ("verify.relaxed.accepted", stats.accepted),
         ("verify.relaxed.patterns", stats.patterns),
@@ -2021,6 +2019,13 @@ fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 8] {
         (slip_verify::run::DEFERRED_STRINGS, stats.deferred_strings),
         (slip_verify::run::UNWITNESSED_STRINGS, stats.unwitnessed_strings),
         ("verify.relaxed.refused", stats.refused),
+        ("verify.relaxed.refused.no_unit", stats.refused_no_unit),
+        ("verify.relaxed.refused.digest", stats.refused_digest),
+        ("verify.relaxed.refused.keep", stats.refused_keep),
+        ("verify.relaxed.refused.site", stats.refused_site),
+        ("verify.relaxed.sets_only", stats.sets_only),
+        ("verify.relaxed.gained", stats.gained),
+        ("verify.relaxed.lost", stats.lost),
         ("verify.relaxed.attempts_accepted", stats.attempts_accepted),
         ("verify.relaxed.attempts_unproven", stats.attempts_unproven),
     ]
@@ -2576,11 +2581,12 @@ fn undecided<'f>(
     pre: TierSide<'_>,
     post: TierSide<'_>,
     nominations: &[ClearedNomination],
+    sets_only: &[Digest],
 ) -> Option<outcome::Undecided<'f>> {
     let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
-    outcome::undecided(findings, &pre, &post, nominations)
+    outcome::undecided(findings, &pre, &post, nominations, sets_only)
 }
 
 /// The groups of `digests` that are in `g` (ascending by class and file).

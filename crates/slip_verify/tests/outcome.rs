@@ -140,7 +140,7 @@ impl Case {
         let (a, b) = ([&self.pre_group], [&self.post_group]);
         let pre = Image { keys: &self.pre, groups: &a, counters: &self.pre_counters };
         let post = Image { keys: &self.post, groups: &b, counters: &self.post_counters };
-        let undecided = outcome::undecided(&self.findings, &pre, &post, pairs)?;
+        let undecided = outcome::undecided(&self.findings, &pre, &post, pairs, &[])?;
         undecided.differing.is_empty().then_some(undecided.equal)
     }
 
@@ -1370,7 +1370,7 @@ fn rows_of_what_a_template_could_find_may_differ() {
         let (a, b) = ([&c.pre_group], [&c.post_group]);
         let pre = Image { keys: &c.pre, groups: &a, counters: &c.pre_counters };
         let post = Image { keys: &c.post, groups: &b, counters: &c.post_counters };
-        let found = outcome::undecided(&c.findings, &pre, &post, &[])?;
+        let found = outcome::undecided(&c.findings, &pre, &post, &[], &[])?;
         let keys = found.differing.iter().map(|f| f.key.unwrap()).collect::<Vec<_>>();
         Some((found.equal, keys))
     };
@@ -1444,5 +1444,48 @@ fn rows_of_what_a_template_could_find_may_differ() {
     ];
     for (what, edit) in refused {
         assert_eq!(undecided(edit), None, "{what}");
+    }
+}
+
+/// The equal rows and the keys of those that differ in [`Case::good`] with two
+/// equal undecided rows and `more`, when `sets_only` is what step 2r marked.
+fn with_marked(more: &[Finding], sets_only: &[slip_model::Digest]) -> Option<(u64, Vec<u8>)> {
+    let mut c = Case::good();
+    c.pre = vec![facts(1, &[UNACC], "vector"), facts(2, &[DIVERGED], "map")];
+    c.post = c.pre.clone();
+    c.findings.extend_from_slice(more);
+    let (a, b) = ([&c.pre_group], [&c.post_group]);
+    let pre = Image { keys: &c.pre, groups: &a, counters: &c.pre_counters };
+    let post = Image { keys: &c.post, groups: &b, counters: &c.post_counters };
+    let found = outcome::undecided(&c.findings, &pre, &post, &[], sets_only)?;
+    Some((found.equal, found.differing.iter().map(|f| f.key.unwrap().0[0]).collect()))
+}
+
+/// WP-875: a `changed` row that step 2r marked is one that differs, beside the
+/// others. The tier does not know of it: it accepts no `changed` row.
+#[test]
+fn sets_only_changed_is_a_row_that_differs() {
+    let changed = |k| finding(FindingKind::Changed, k);
+    let marked = [3, 4].map(d);
+    assert_eq!(with_marked(&[changed(3)], &marked), Some((2, vec![3])));
+    let more = [changed(4), finding(FindingKind::DerivedChanged, 5), changed(3)];
+    assert_eq!(with_marked(&more, &marked), Some((2, vec![3, 4, 5])));
+    let mut c = Case::good();
+    c.findings.push(changed(3));
+    assert!(c.run().is_err());
+}
+
+/// WP-875: every other `changed` row refuses the observer, also beside a marked
+/// one, and a mark says nothing for another kind of row or for a second one.
+#[test]
+fn other_changed_still_refuses() {
+    let changed = |k| finding(FindingKind::Changed, k);
+    let marked = [d(3)];
+    assert_eq!(with_marked(&[changed(4)], &marked), None);
+    assert_eq!(with_marked(&[changed(3), changed(4)], &marked), None);
+    assert_eq!(with_marked(&[changed(3), changed(3)], &marked), None);
+    assert_eq!(with_marked(&[changed(3)], &[]), None);
+    for kind in [FindingKind::Removed, FindingKind::Added, FindingKind::SideEffectUnplaced] {
+        assert_eq!(with_marked(&[finding(kind, 3)], &marked), None, "{kind:?}");
     }
 }

@@ -159,7 +159,8 @@ impl Side {
 /// key has, in which class of group, and which are indeterminate; the
 /// `tu` digest does not depend on detail. `skipped` is what that walk was
 /// told of skipped includes: without it the two walks' `tu` digests differ.
-/// `rows` (sorted, no duplicates) are the keys whose sites are asked (WP-799).
+/// `rows` (sorted, no duplicates) are the keys whose sites are asked (WP-799),
+/// and `sets_only` those that differ only in what lookups could find (WP-875).
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -175,7 +176,7 @@ pub fn take(
     existing_openings: &[ExistingOpening],
     tokens: &[slip_model::declared::Token],
     keys: &[Digest],
-    rows: &[Digest],
+    (rows, sets_only): (&[Digest], &[Digest]),
 ) -> Side {
     let files = ReadOnlyFiles::new(files, input.sm, input.subject_path);
     let read_only = ReadOnly::files(&files);
@@ -195,7 +196,7 @@ pub fn take(
         owned_lists: false,
         symbols: None,
     };
-    let run = trace_with_sites(input, &options, keys, rows);
+    let run = trace_with_sites(input, &options, keys, rows, sets_only);
     let wanted = |k: &Digest| keys.binary_search(k).is_ok();
     let output = run.output;
     let mut units: Vec<UnitAt> = Vec::new();
@@ -225,7 +226,7 @@ pub fn take(
             .filter(|(k, d)| traces.binary_search_by(|t| (&t.key, &t.digest).cmp(&(k, d))).is_err())
             .count() as u64
     };
-    let mut shown: Vec<Digest> = keys.iter().chain(rows).copied().collect();
+    let mut shown: Vec<Digest> = keys.iter().chain(rows).chain(sets_only).copied().collect();
     shown.extend(traces.iter().flat_map(|t| t.refs.iter().map(|r| r.key)));
     shown.sort_unstable();
     shown.dedup();
