@@ -3272,6 +3272,8 @@ mod unwritten_roots;
 #[path = "migrate_run/block_scope_names.rs"]
 mod block_scope_names;
 
+#[path = "migrate_run/finding_names.rs"]
+mod finding_names;
 #[path = "migrate_run/reach_holds.rs"]
 mod reach_holds;
 #[path = "migrate_run/refused_opening_reports.rs"]

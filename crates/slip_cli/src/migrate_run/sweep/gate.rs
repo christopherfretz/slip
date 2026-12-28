@@ -124,6 +124,7 @@ impl Projection {
             &blame.failures,
         ) {
             blame.units.entry(key).or_insert("diagnostic");
+            blame.own.insert(key);
         }
         // Ownership and unconditional spellings have independent
         // evidence even when every candidate reader agrees. An unfit

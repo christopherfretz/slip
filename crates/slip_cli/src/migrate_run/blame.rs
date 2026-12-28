@@ -587,14 +587,32 @@ impl<'a> Index<'a> {
     }
 
     fn finding(&self, f: &Finding) -> Target {
-        let Some(location) = &f.location else { return Target::Unattributed };
+        let Some(mut found) = self.marked(f) else { return Target::Unattributed };
+        if let Some(unit) =
+            f.key.and_then(|k| self.survey.unit(k)).filter(|k| self.movers.contains(k))
+        {
+            found.units.insert(unit);
+        }
+        found.resolve()
+    }
+
+    /// The names at a finding's marks that no edit wrote, at the best rank.
+    fn kept(&self, f: &Finding) -> BTreeSet<Site> {
+        let first = self.marked(f).and_then(|found| found.unchanged.into_values().next());
+        first.unwrap_or_default()
+    }
+
+    /// The sites at the marks of a finding. None if a mark is not in the text
+    /// that was read, or if there is no mark.
+    fn marked(&self, f: &Finding) -> Option<Matches> {
+        let location = f.location.as_ref()?;
         let mut found = Matches::default();
         let mut located = false;
         for (mark, post) in [(&location.post, true), (&location.pre, false)] {
             let Some(point) = mark.source else { continue };
             let path = mark.file.as_slice();
             if self.content(path, post) != Some(point.buffer) || point.offset >= point.buffer.size {
-                return Target::Unattributed;
+                return None;
             }
             // Kiln locates a changed string literal at the invocation.
             // A unique live stringized argument of that exact invocation
@@ -621,15 +639,7 @@ impl<'a> Index<'a> {
             }
             self.add(&mut found, Address { path, lo: point.offset, hi: point.offset, post }, rank);
         }
-        if !located {
-            return Target::Unattributed;
-        }
-        if let Some(unit) =
-            f.key.and_then(|k| self.survey.unit(k)).filter(|k| self.movers.contains(k))
-        {
-            found.units.insert(unit);
-        }
-        found.resolve()
+        located.then_some(found)
     }
 }
 
@@ -744,6 +754,12 @@ pub(super) struct Round {
     pub splits: BTreeMap<Site, BTreeSet<directives::Split>>,
     pub failures: BTreeMap<Site, &'static str>,
     pub units: BTreeMap<Digest, &'static str>,
+    /// WP-889: the movers that the kept names at the findings of a unit named,
+    /// each with the readers of these findings. Only the judged control reads
+    /// this and `own`: such movers stay instead of the unit.
+    pub named: BTreeMap<Digest, BTreeMap<Digest, BTreeSet<Digest>>>,
+    /// The units that something else names too. They stay themselves.
+    pub own: BTreeSet<Digest>,
     /// The moving declarations around what no row could attribute to a unit.
     /// Only the judged control reads them, and only if `units` names none.
     /// Of the errors of a reader it has the first.
@@ -805,6 +821,9 @@ impl Round {
                 if reason != "diagnostic" {
                     *why = reason;
                 }
+                if reason != "finding" {
+                    self.own.insert(key);
+                }
                 digest(&key)
             }
             Target::Unattributed => {
@@ -820,6 +839,34 @@ impl Round {
             ("target", value),
             ("evidence", detail),
         ]));
+    }
+
+    /// WP-889. `f` is blamed on `unit`. Keep the movers that the kept names at
+    /// its mark named, or that the unit is itself the one to stay.
+    fn name(
+        &mut self,
+        unit: Digest,
+        reader: Digest,
+        f: &Finding,
+        index: &Index<'_>,
+        ladders: &Ladders,
+    ) {
+        let kept = index.kept(f);
+        let subjects = kept.iter().flat_map(|at| &ladders.sites[at].subjects);
+        let names: BTreeSet<_> = subjects.copied().filter(|k| index.movers.contains(k)).collect();
+        if names.is_empty() || names.contains(&unit) {
+            self.own.insert(unit);
+            return;
+        }
+        let named = self.named.entry(unit).or_default();
+        for name in names {
+            named.entry(name).or_default().insert(reader);
+        }
+    }
+
+    /// The names that stay instead of `unit`, with their readers.
+    pub fn instead(&self, unit: &Digest) -> Option<&BTreeMap<Digest, BTreeSet<Digest>>> {
+        self.named.get(unit).filter(|_| !self.own.contains(unit))
     }
 
     fn near(&mut self, key: Digest, reader: Digest) {
@@ -859,6 +906,9 @@ impl Round {
                 };
                 if let Some(at) = target.site() {
                     self.finding_sites.insert((id, i), at.clone());
+                }
+                if let Target::Unit(unit) = target {
+                    self.name(unit, id, f, &index, ladders);
                 }
                 self.add(Some(id), "finding", target, finding_detail(f));
             }
@@ -1420,6 +1470,56 @@ mod tests {
         let mut absent = finding(5, 8);
         absent.location = None;
         assert_eq!(lookup(absent), Target::Unattributed);
+    }
+
+    /// `spec/landed/migrate/WP-863.md` §6. The finding is at a kept name, and
+    /// blamed on `KEY`.
+    #[test]
+    fn wp889_a_kept_name_gives_the_movers_that_it_named() {
+        let (survey, image, mut ladders, mut movers) = fixture();
+        let (named, other) = (Digest([19; 32]), Digest([20; 32]));
+        movers.insert(named);
+        let at_name = finding(3, 6);
+        let mut round = |subjects: &[Digest], rows: &[&Finding]| {
+            ladders.sites.get_mut(&range(2)).unwrap().subjects = subjects.iter().copied().collect();
+            let index = Index::new(&survey, &image, &ladders, &movers);
+            let mut round = Round::default();
+            for f in rows {
+                assert_eq!(index.finding(f), Target::Unit(KEY));
+                round.name(KEY, READER, f, &index, &ladders);
+                round.add(Some(READER), "finding", Target::Unit(KEY), Value::Null);
+            }
+            assert_eq!(round.units, BTreeMap::from([(KEY, "finding")]));
+            round
+        };
+        let held = BTreeMap::from([(named, BTreeSet::from([READER]))]);
+        // Of what the name named, only one moves.
+        let moves = round(&[named, other], &[&at_name]);
+        assert_eq!(moves.named, BTreeMap::from([(KEY, held.clone())]));
+        assert!(moves.own.is_empty());
+        assert_eq!(moves.instead(&KEY), Some(&held));
+        // Nothing that it named moves, or the unit itself is among it.
+        for subjects in [&[][..], &[other], &[KEY], &[named, KEY]] {
+            let own = round(subjects, &[&at_name]);
+            assert_eq!((own.named.len(), &own.own), (0, &BTreeSet::from([KEY])), "{subjects:?}");
+            assert_eq!(own.instead(&KEY), None);
+        }
+        // No name is at the mark of the other finding, before it or after it.
+        let mut nowhere = finding(0, 0);
+        nowhere.location.as_mut().unwrap().pre.source =
+            Some(SourcePoint { offset: 6, spelled: None, buffer: content(PRE), directive: None });
+        for rows in [[&at_name, &nowhere], [&nowhere, &at_name]] {
+            let both = round(&[named], &rows);
+            assert_eq!(both.named, BTreeMap::from([(KEY, held.clone())]));
+            assert_eq!(both.own, BTreeSet::from([KEY]));
+            assert_eq!(both.instead(&KEY), None);
+        }
+        // Any other row on the unit, in either order.
+        for reason in ["diagnostic", "ownership"] {
+            let mut both = round(&[named], &[&at_name]);
+            both.add(Some(READER), reason, Target::Unit(KEY), Value::Null);
+            assert_eq!(both.instead(&KEY), None, "{reason}");
+        }
     }
 
     #[test]

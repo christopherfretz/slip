@@ -315,7 +315,17 @@ impl Engine<'_, '_> {
         let unverifiable =
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         rows.near = std::mem::take(&mut judged.blame.near);
-        for key in judged.blame.units.keys() {
+        // WP-889: what a kept name named stays instead of the unit around it.
+        let mut units = BTreeMap::new();
+        for (key, why) in &judged.blame.units {
+            if let Some(names) = judged.blame.instead(key).filter(|_| *why == "finding") {
+                for (name, readers) in names {
+                    units.entry(*name).or_insert("finding_name");
+                    rows.named.entry(*name).or_default().extend(readers);
+                }
+                continue;
+            }
+            units.insert(*key, *why);
             let signals = judged.blame.declarations.get(key);
             let readers = signals.into_iter().flat_map(|signals| &signals.readers);
             rows.named.entry(*key).or_default().extend(readers);
@@ -349,7 +359,7 @@ impl Engine<'_, '_> {
         let evidence = Measured {
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
-            units: judged.blame.units,
+            units,
             around: judged.blame.around,
             errors: judged.blame.errors,
             unverifiable,
