@@ -176,13 +176,13 @@ fn wp889_a_function_that_only_kept_names_name_stays_alone() {
 /// Findings in two classes: one step holds what both name.
 #[test]
 fn wp889_one_step_holds_the_names_of_all_findings() {
+    const HEX: &str = "app::hex(unsigned char)";
     let dep = DEP
         .replace("return false; } }", "return false; } inline bool hex(char) { return false; } }");
     let hex = "inline bool hex(unsigned char c) { return digit(c) || (c >= 'a' && c <= 'f'); }
 struct Lit { int f(const char *s) { return hex(s[0]); } };
 inline int other() ";
     let main = edited(&[("inline int other() ", hex), ("- 2", "+ app::Lit().f(\"a\") - 3")]);
-    const HEX: &str = "app::hex(unsigned char)";
     for standard in STANDARDS {
         let ran = run("two", &dep, &main, standard);
         let held = [DIGIT, HEX].map(|name| format!("finding_name: {name}"));
@@ -298,11 +298,11 @@ int b() { return CALL(one); }
 /// moving class is no cause. Without the first step nothing moved.
 #[test]
 fn wp889_a_call_whose_argument_differs_too_takes_a_second_step() {
-    let dep = r#"#pragma once
+    let dep = "#pragma once
 struct B { char c[4]; };
 namespace lib { struct B { char c[5]; }; template <class T> inline int take(T, char) { return 50; } }
 #define MB() B{}
-"#;
+";
     let main = r#"#include "dep/lib.h"
 namespace app {
 struct Tag { int v = 2; };
@@ -326,13 +326,7 @@ int main() { return app::U().f("7") + app::V().f("7") + app::other() - 8; }
     }
 }
 
-/// The shape that the rule is for: character tests for `unsigned char` move into
-/// a namespace that has those for `char` among much else. Members of two moving
-/// classes, defined in other files, call them with a `char`: in the namespace,
-/// and under a using-directive. The judge refutes the binding at both names.
-#[test]
-fn wp889_character_tests_stay_and_the_classes_that_call_them_move() {
-    let dep = r#"#pragma once
+const CHARS_IN_LIB: &str = "#pragma once
 namespace lib {
 class StringRef {
   const char *p; unsigned n;
@@ -348,15 +342,15 @@ inline bool isAlpha(char C) { return C >= 97 && C <= 122; }
 inline bool isAlnum(char C) { return isAlpha(C) || isDigit(C); }
 inline char toLower(char C) { return C; }
 }
-"#;
-    let chars = r#"#pragma once
+";
+const CHARS: &str = "#pragma once
 namespace app {
 inline bool isASCII(unsigned char c) { return c < 128; }
 inline bool isDigit(unsigned char c) { return c >= 48 && c <= 57; }
 inline bool isHexDigit(unsigned char c) { return isDigit(c) || (c >= 97 && c <= 102); }
 }
-"#;
-    let diag = r#"#pragma once
+";
+const CLASSES: &str = r#"#pragma once
 #include "dep/lib.h"
 namespace app {
 class Engine;
@@ -370,7 +364,7 @@ class Engine { public: int run(const Diag &D, const char *s) const; };
 class Literal { public: int digits(lib::StringRef S) const; };
 }
 "#;
-    let format = r#"#include "charinfo.h"
+const FORMAT: &str = r#"#include "charinfo.h"
 #include "diag.h"
 namespace app {
 int Diag::format(const char *DiagStr, const char *DiagEnd, lib::SmallVector<char, 8> &Out) const {
@@ -386,7 +380,7 @@ int Engine::run(const Diag &D, const char *s) const {
 }
 }
 "#;
-    let digits = r#"#include "charinfo.h"
+const DIGITS: &str = r#"#include "charinfo.h"
 #include "diag.h"
 namespace app {
 int Literal::digits(lib::StringRef S) const {
@@ -396,13 +390,20 @@ int Literal::digits(lib::StringRef S) const {
 }
 }
 "#;
-    let main = r#"#include "charinfo.h"
+const CHARS_MAIN: &str = r#"#include "charinfo.h"
 #include "diag.h"
 int main() {
   app::Diag D;
   return app::Engine().run(D, "a1b") + app::Literal().digits("1fz") + app::isASCII(1) - 4;
 }
 "#;
+
+/// The shape that the rule is for: character tests for `unsigned char` move into
+/// a namespace that has those for `char` among much else. Members of two moving
+/// classes, defined in other files, call them with a `char`: in the namespace,
+/// and under a using-directive. The judge refutes the binding at both names.
+#[test]
+fn wp889_character_tests_stay_and_the_classes_that_call_them_move() {
     const HEX: &str = "app::isHexDigit(unsigned char)";
     const DEC: &str = "app::isDigit(unsigned char)";
     for form in ["namespace", "directive"] {
@@ -415,14 +416,14 @@ int main() {
             assert_ne!(open, text);
             open.trim_end().strip_suffix('}').unwrap().to_owned()
         };
-        let (format, digits) = (written(format), written(digits));
+        let (format, digits) = (written(FORMAT), written(DIGITS));
         let files = [
-            ("dep/lib.h", dep),
-            ("charinfo.h", chars),
-            ("diag.h", diag),
+            ("dep/lib.h", CHARS_IN_LIB),
+            ("charinfo.h", CHARS),
+            ("diag.h", CLASSES),
             ("diag.cpp", &*format),
             ("literal.cpp", &*digits),
-            ("main.cpp", main),
+            ("main.cpp", CHARS_MAIN),
         ];
         for standard in STANDARDS {
             let ran = run_files(&format!("chars-{form}"), &files, standard);
