@@ -640,14 +640,17 @@ fn a_command_that_is_not_asked_compiles_no_row() {
     }
 }
 
-/// `P` in the read-only header finds `acme::operator%` once it has moved. This
-/// is a row of the template itself, so nothing asks the comparison, not even
-/// where no code of the program differs.
+/// `P` in the read-only header finds `acme::operator%` once it has moved, which
+/// the comparison may decide (`could_find_rows.rs`). Beside it `plain`, which is
+/// no template, calls another `rem`. This is a direct difference, so nothing asks
+/// the comparison, not even where no code of the program differs.
 #[test]
 fn a_direct_difference_beside_such_rows_refuses() {
     let dep = acme(
         "template <class T, class = void> struct P { static constexpr int v = 5; };
 template <class T> struct P<T, decltype(void(T() % 1))> { static constexpr int v = 11; };
+inline int rem(other::W, long) { return 5; }
+inline int plain() { return rem(other::W(), 1); }
 ",
     );
     let own = "#pragma once
@@ -655,6 +658,7 @@ template <class T> struct P<T, decltype(void(T() % 1))> { static constexpr int v
 namespace legacy {
 struct K { int k = 0; };
 inline int operator%(other::W, int) { return 11; }
+inline int rem(other::W, int) { return 11; }
 }
 #include \"dep/t.h\"
 ";
