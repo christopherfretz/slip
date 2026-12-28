@@ -152,7 +152,8 @@ fn only_the_body_of_a_function_that_is_always_emitted_is_compiled() {
         ("int f(int n = P<W>::v) { return n; }\nint g() { return f(); }".to_owned(), OPEN),
         ("int f(int n);\nint f(int n) { return 3; }\nint f(int n = P<W>::v);".to_owned(), OPEN),
         ("int f() noexcept(P<W>::v > 0) { return 3; }".to_owned(), OPEN),
-        // One macro writes the default argument and the brace.
+        // One macro writes the place and the brace.
+        ("#define F return P<W>::v; }\nint f() { F".to_owned(), OPEN),
         ("#define F int f(int n = P<W>::v) {\nF return 3; }".to_owned(), OPEN),
         ("#define F } int f(int n = P<W>::v);\nint f(int n) { return 3; F".to_owned(), OPEN),
         (format!("{nested}O::O(int) : o(P<W>::v) {{ }}"), OPEN),

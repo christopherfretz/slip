@@ -281,7 +281,7 @@ fn compiled(
     {
         Emission::Always(_) => Ok(HolderKind::Compiled),
         Emission::OnUse(_) | Emission::NoSymbol(NoSymbol::Dependent) => {
-            let unused = ast.odr_use(f).is_some_and(|u| u.state == OdrUseState::NotUsed);
+            let unused = ast.odr_use(f).map(|u| u.state) == Some(OdrUseState::NotUsed);
             Ok(if unused { HolderKind::NotCompiled } else { HolderKind::NotRecorded })
         }
         Emission::Elsewhere(_) | Emission::NoSymbol(_) => Ok(HolderKind::NotCompiled),
