@@ -268,7 +268,7 @@ int main() {{ return touch(legacy::Log{{}}, man); }}
 
 /// Programs with the closure type of `legacy::L`, an alias template: g++ takes `legacy` for
 /// its namespace, the front end the one that uses the alias.
-fn behind_an_alias(before: &str, man: &str, call: &str) -> [(&'static str, String); 2] {
+fn behind_an_alias(before: &str, functions: &str, call: &str) -> [(&'static str, String); 2] {
     let dep = "#pragma once
 namespace two { template <class T, class U = int> struct Q {}; }
 struct X {};
@@ -278,7 +278,7 @@ namespace acme { inline int touch(X, void (*)(int)) { return 50; } }
     let main = format!(
         "#include \"dep/lib.h\"
 namespace legacy {{ template <class T> using L = decltype([] {{}}); }}
-{before}{man}
+{before}{functions}
 int touch(Any, void (*)(int)) {{ return 7; }}
 int main() {{ return touch(X{{}}, {call}); }}
 "
