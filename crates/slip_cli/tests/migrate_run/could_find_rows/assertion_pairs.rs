@@ -183,68 +183,171 @@ int main() { return 1 + (legacy::A < acme::OS()); }";
     }
 }
 
+/// What `emit(OS(), 0)` finds, for the assertions of [`PLACES`].
+const EMIT: &str = "struct OS { };\nconstexpr int emit(OS, long) { return 1; }";
+/// What moves in: `tell`, which is compiled, and an `emit` that the call does
+/// not select, or selects.
+const NOT_SELECTED: &str = "struct K { };\nint tell(K);\nconstexpr int emit(K, int) { return 2; }";
+const SELECTED: &str =
+    "struct K { };\nint tell(K);\nconstexpr int emit(acme::OS, int) { return 2; }";
+
+/// `main` and the mover that it does not call.
+macro_rules! with_tell {
+    ($main:literal) => {
+        concat!("int legacy::tell(legacy::K) { return 1; }\n", $main)
+    };
+}
+
+/// Places of an assertion that calls a function found by its argument: a name,
+/// the header, `main`, and the class of the one row of its function where no
+/// class lists it. Each program returns 1.
+const PLACES: [(&str, &str, &str, Option<&str>); 9] = [
+    (
+        "call",
+        "template <class T> struct Info { static_assert(emit(T(), 0) < 9, \"x\"); };",
+        with_tell!("int main() { return sizeof(acme::Info<acme::OS>); }"),
+        None,
+    ),
+    (
+        "unevaluated",
+        "template <class T> struct Info { static_assert(sizeof(emit(T(), 0)) < 9, \"x\"); };",
+        with_tell!("int main() { return sizeof(acme::Info<acme::OS>); }"),
+        None,
+    ),
+    (
+        "fold",
+        "template <class... T> struct Info {
+  static_assert((emit(T(), 0) + ... + 0) < 9, \"x\");
+};",
+        with_tell!("int main() { return sizeof(acme::Info<acme::OS>); }"),
+        None,
+    ),
+    (
+        "nested-class",
+        "template <class T> struct Info {
+  struct In { static_assert(emit(T(), 0) < 9, \"x\"); };
+  In in;
+};",
+        with_tell!("int main() { return sizeof(acme::Info<acme::OS>); }"),
+        None,
+    ),
+    (
+        "member-template",
+        "struct Info {
+  template <class T> struct In { static_assert(emit(T(), 0) < 9, \"x\"); };
+};",
+        with_tell!("int main() { return sizeof(acme::Info::In<acme::OS>); }"),
+        None,
+    ),
+    (
+        "base",
+        "template <class T> struct Base { static_assert(emit(T(), 0) < 9, \"x\"); };
+template <class T> struct Info : Base<T> { };",
+        with_tell!("int main() { return sizeof(acme::Info<acme::OS>); }"),
+        None,
+    ),
+    (
+        "partial-specialization",
+        "template <class T> struct Info { };
+template <class T> struct Info<T *> { static_assert(emit(T(), 0) < 9, \"x\"); };",
+        with_tell!("int main() { return sizeof(acme::Info<acme::OS *>); }"),
+        None,
+    ),
+    (
+        "local-class",
+        "template <class T> int f(T) {
+  struct L { static_assert(emit(T(), 0) < 9, \"x\"); };
+  return sizeof(L);
+}",
+        with_tell!("int main() { return acme::f(acme::OS()); }"),
+        Some("not_known_compiled"),
+    ),
+    (
+        "function",
+        "template <class T> int f(T) { static_assert(emit(T(), 0) < 9, \"x\"); return 1; }",
+        with_tell!("int main() { return acme::f(acme::OS()); }"),
+        Some("not_known_compiled"),
+    ),
+];
+
+/// Wrong programs: the condition calls the function that moves in. It holds all
+/// the same, and verify refuses by the selection, wherever the assertion is.
 #[test]
-fn zz_probe() {
+fn assertion_that_selects_another_function_refuses() {
     let compiler = clang();
-    let adl = "template <class T> struct Info { static_assert(emit(T(), 0) < 9, \"x\"); };";
-    let nested = "template <class T> struct Info { struct In { static_assert(emit(T(), 0) < 9, \"x\"); }; In in; };";
-    let member = "struct Info { template <class T> struct In { static_assert(emit(T(), 0) < 9, \"x\"); }; };";
-    let partial = "template <class T> struct Info { };
-template <class T> struct Info<T *> { static_assert(emit(T(), 0) < 9, \"x\"); };";
-    let local = "template <class T> int f(T) { struct L { static_assert(emit(T(), 0) < 9, \"x\"); }; return sizeof(L); }";
-    let body = "template <class T> int f(T) { static_assert(emit(T(), 0) < 9, \"x\"); return 1; }";
-    let lambda =
-        "static_assert([](auto t) { return emit(t, 0); }(OS()) < 9, \"x\");\nstruct Info { };";
-    let inlam =
-        "struct Info { static_assert([](auto t) { return emit(t, 0); }(OS()) < 9, \"x\"); };";
-    let fold = "template <class... T> struct Info { static_assert((emit(T(), 0) + ... + 0) < 9, \"x\"); };";
-    let sized =
-        "template <class T> struct Info { static_assert(sizeof(emit(T(), 0)) < 9, \"x\"); };";
-    let flips = "template <class T> struct Info { static_assert(emit(T(), 0) == 1, \"x\"); };";
-    let bases = "template <class T> struct Base { static_assert(emit(T(), 0) < 9, \"x\"); };
-template <class T> struct Info : Base<T> { };";
-    let obj = "int main() { return sizeof(acme::Info<acme::OS>); }";
-    let plain = "int main() { return sizeof(acme::Info); }";
-    let call = "int main() { return acme::f(acme::OS()); }";
-    let programs = [
-        ("adl", adl, obj),
-        ("sized", sized, obj),
-        ("fold", fold, obj),
-        ("flips", flips, obj),
-        ("nested", nested, obj),
-        ("base", bases, obj),
-        ("member", member, "int main() { return sizeof(acme::Info::In<acme::OS>); }"),
-        ("partial", partial, "int main() { return sizeof(acme::Info<acme::OS *>); }"),
-        ("local", local, call),
-        ("body", body, call),
-        ("namespace", lambda, plain),
-        ("lambda", inlam, plain),
-    ];
-    for (tag, t, main) in programs {
-        for (how, own) in [
-            ("same", "struct K { };\nint tell(K);\nconstexpr int emit(K, int) { return 2; }"),
-            ("chosen", "struct K { };\nint tell(K);\nconstexpr int emit(acme::OS, int) { return 2; }"),
-        ] {
-            let w = "struct OS { };\nconstexpr int emit(OS, long) { return 1; }";
-            let main = String::leak(format!("int legacy::tell(legacy::K) {{ return 1; }}\n{main}"));
-            let ran = Text { w, t, own, main, policy: "" }.run(
-                &format!("zz-{tag}-{how}"),
-                &compiler,
-                "c++17",
-                &[],
-            );
-            let (counters, findings) = judged(&ran, "/m.cpp");
-            let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
-            eprintln!(
-                "== {tag} {how}: published {}\n{counters:?}\n{findings:?}",
-                !ran.patch.is_empty()
-            );
-            for line in stdout
-                .lines()
-                .filter(|l| l.contains("released") || l.contains("row(s)"))
-            {
-                eprintln!("   {line}");
-            }
+    for (tag, t, main, _) in PLACES {
+        let text = Text { w: EMIT, t, own: SELECTED, main, policy: "" };
+        let ran = text.run(&format!("place-{tag}"), &compiler, "c++17", &[]);
+        no_pair(&ran, &compiler, 1, UNEQUAL);
+    }
+}
+
+/// The same places with a function that is not selected. An assertion that a
+/// class lists is one row, at that class; one in a function or a local class is
+/// a part of the function's own row, and no pair.
+#[test]
+fn assertion_with_a_larger_set_is_released_where_it_is() {
+    let compiler = clang();
+    for (tag, t, main, function) in PLACES {
+        let text = Text { w: EMIT, t, own: NOT_SELECTED, main, policy: "" };
+        let ran = text.run(&format!("place-same-{tag}"), &compiler, "c++17", &[]);
+        if let Some(class) = function {
+            released(&ran, &compiler, "c++17", 1, class);
+            assert_eq!(counter(&ran, "assertion_pairs"), 0, "{}", ran.at);
+        } else {
+            released_pairs(&ran, &compiler, 1, "site_is_a_class", 1);
         }
+    }
+}
+
+/// A wrong program: the condition is false after the move. The reader does not
+/// parse, and nothing is published.
+#[test]
+fn condition_that_flips_refuses() {
+    let t = "template <class T> struct Info { static_assert(emit(T(), 0) == 1, \"x\"); };";
+    let main = with_tell!("int main() { return sizeof(acme::Info<acme::OS>); }");
+    for compiler in compilers() {
+        let text = Text { w: EMIT, t, own: SELECTED, main, policy: "" };
+        let ran = text.run("flips", &compiler, "c++17", &[]);
+        assert_eq!(ran.patch, "", "{}", ran.at);
+        let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
+        let why = format!("first rejected {}/src/m.cpp: diagnostic: ", ran.root.display());
+        let line = stdout.lines().find_map(|l| l.split_once(&why)).unwrap_or_default().1;
+        assert!(line.contains("static assertion failed"), "{}: {stdout}", ran.at);
+        assert_eq!(value(&compiler, "c++17", &ran.root.join("src"), "-O0"), 1, "{}", ran.at);
+    }
+}
+
+/// An assertion on the call of a generic lambda is undecided in both images,
+/// at namespace scope and in a class: it is no pair, and WP-794's rule for
+/// undecided rows decides, as it did before assertions were paired. With another
+/// selected function the condition still holds, the code is equal, and the row
+/// of the lambda is listed.
+#[test]
+fn assertion_on_a_generic_lambda_is_no_pair() {
+    let main = with_tell!("int main() { return sizeof(acme::Info); }");
+    let compiler = clang();
+    for (tag, t) in [
+        (
+            "namespace",
+            "static_assert([](auto t) { return emit(t, 0); }(OS()) < 9, \"x\");
+struct Info { };",
+        ),
+        (
+            "class",
+            "struct Info { static_assert([](auto t) { return emit(t, 0); }(OS()) < 9, \"x\"); };",
+        ),
+    ] {
+        let text = Text { w: EMIT, t, own: SELECTED, main, policy: "" };
+        let ran = text.run(&format!("lambda-{tag}"), &compiler, "c++17", &[]);
+        moved(&ran, &compiler, "c++17", [1, 1]);
+        let (counters, findings) = judged(&ran, "/m.cpp");
+        assert!(counters.is_empty(), "{}: {counters:?}", ran.at);
+        let undecided = [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate];
+        assert!(findings.iter().all(|(k, _)| undecided.contains(k)), "{}: {findings:?}", ran.at);
+        let [reader] = rows(&ran.summary, "emitted") else { panic!("{}: {}", ran.at, ran.said) };
+        let differing = rows(get_field(reader, "undecided").unwrap(), "differing");
+        let [row] = differing else { panic!("{}: {differing:?}", ran.at) };
+        assert_eq!(get_str(row, "row"), Some("derived_indeterminate"), "{}", ran.at);
     }
 }
