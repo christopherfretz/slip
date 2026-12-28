@@ -64,10 +64,8 @@ fn run_with(
         let lines = raw.lines().map(|line| {
             let mut line = line.to_owned();
             let of = |unit: &str| line.contains(&format!("/{unit}\""));
-            let mut with = String::new();
-            for (_, flag) in flags.iter().filter(|f| of(f.0)) {
-                with.push_str(&format!("\"{flag}\", "));
-            }
+            let given = flags.iter().filter(|f| of(f.0));
+            let mut with: String = given.flat_map(|f| ["\"", f.1, "\", "]).collect();
             if files.iter().any(|f| f.1.contains(REFLECT) && of(f.0)) {
                 line = line.replace(&format!("\"-std={standard}\""), "\"-std=c++26\"");
                 with.push_str("\"-freflection\", \"-DREFLECT\", ");
@@ -104,7 +102,7 @@ impl Ran {
             }
             trees.push(image);
         }
-        let units = files.iter().map(|f| f.0).filter(|f| f.ends_with(".cpp") && *f != "m.cpp");
+        let units = files.iter().map(|f| f.0).filter(|f| f.contains(".cpp") && *f != "m.cpp");
         let units: Vec<_> = units.chain(["m.cpp"]).collect();
         for tree in trees {
             for standard in STANDARDS {

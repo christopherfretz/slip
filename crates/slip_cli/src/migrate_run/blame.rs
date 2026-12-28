@@ -228,6 +228,13 @@ impl Survey {
         Self { members, ..Self::default() }
     }
 
+    /// With a unit of `path` that is outside an opening.
+    #[cfg(test)]
+    pub(super) fn and_outside(mut self, path: &[u8], key: Digest) -> Self {
+        self.outside.entry(path.to_vec()).or_default().insert(key);
+        self
+    }
+
     pub fn unit(&self, key: Digest) -> Option<Digest> {
         let Some(units) = self.units.get(&key) else { return Some(key) };
         (units.len() == 1).then(|| *units.first().unwrap())

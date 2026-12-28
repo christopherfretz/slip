@@ -123,6 +123,7 @@ impl Projection {
         driver: &mut Driver,
         judges: u64,
     ) -> Result<Option<u64>> {
+        driver.ended.clear();
         let left = basis.args.judge_rounds.saturating_sub(judges);
         let before = self.trace.stays.last().and_then(|stay| stay.get("judgments"));
         let last = left > 0 && left < 2 * before.and_then(Value::as_u64).unwrap_or(1);

@@ -1240,6 +1240,13 @@ fn written_is_not_tried_while_an_earlier_tier_holds() {
         assert_eq!(latest(&p), (vec![reason], vec![]));
         assert!(p.trace.kept_written.is_empty());
     }
+    // A unit outside an opening is asked for after those of the openings.
+    for (files, stays) in [(&[][..], own), (&[(&b"/src/h.h"[..], read)], read)] {
+        let mut p = projection();
+        let survey = blame::Survey::with_members(files).and_outside(b"/src/m.cpp", own);
+        assert_eq!(written_after(&mut p, &[ENTITY, own, read], survey), (true, vec![]));
+        assert_eq!(p.pins, BTreeSet::from([stays]));
+    }
 }
 
 /// WP-919. A write that is for no mover is taken back once, with all of its
