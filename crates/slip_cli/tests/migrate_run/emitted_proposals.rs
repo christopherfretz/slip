@@ -177,7 +177,7 @@ int main() { return legacy::count(1) + legacy::count(1); }
     for standard in STANDARDS {
         let program = Program { tag: "merged-globals", dep: "", main };
         let ran = program.run_with(&compiler, standard, JUDGED, flags);
-        let mut emits = std::process::Command::new(&compiler.path);
+        let mut emits = oracle::oracle().compile();
         emits.args(flags).arg(format!("-std={standard}")).args(["-S", "-o", "-"]);
         let emits = emits.arg(ran.root.join("src/m.cpp")).output().unwrap();
         if !emits.status.success() {

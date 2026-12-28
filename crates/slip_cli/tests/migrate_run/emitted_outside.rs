@@ -517,7 +517,7 @@ fn wp862_an_assembler_file_that_makes_names_is_no_text() {
     }
 }
 
-/// The same rule: a precompiled header, as CMake asks each compiler for one,
+/// The same rule: a precompiled header, as `CMake` asks each compiler for one,
 /// and an assembler file that is not preprocessed do not hold the pair. Clang
 /// does not say which files it reads for the second, so there the run needs an
 /// option all the same (WP-713 §8).
