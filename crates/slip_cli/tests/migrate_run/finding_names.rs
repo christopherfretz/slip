@@ -549,6 +549,34 @@ int main() { app::sub::U u; app::V v; return u.f() + v.f() + app::other() - 2; }
     }
 }
 
+/// The friend of the function would stay with it, and one of two equal
+/// using-directives with that. The fold refuses such a plan, so the class stays at
+/// once: no plan is spent on the function.
+#[test]
+fn wp889_a_name_that_the_fold_does_not_let_stay_leaves_its_class() {
+    let dep =
+        PICK_IN_LIB.replacen("namespace lib", "namespace ext { struct E {}; }\nnamespace lib", 1);
+    let main = "#include \"dep/lib.h\"
+namespace app { inline int pick(int) { return 1; } }
+namespace app { using namespace ::ext; struct F { friend int pick(int); E e; }; }
+namespace app { using namespace ::ext; struct T { E e; }; }
+namespace app {
+namespace sub { struct U { int f() { return pick(1); } }; }
+inline int other() { return 0; }
+}
+int main() { app::sub::U u; return u.f() + app::other() - 1; }
+";
+    for standard in STANDARDS {
+        let ran = run("refused", &dep, main, standard);
+        assert_eq!(ran.stays(), [(vec!["finding: app::sub::U".to_owned()], 0)], "{}", ran.out);
+        let refused = control(&ran.summary).get("refused_stay");
+        assert!(refused.is_none() && ran.holds() == ["cleared"], "{}", ran.out);
+        let stayers = vec!["app::sub::U"];
+        let end = End { stop: "refusal_free", stayers, plans: 2, judgments: 2 };
+        assert_eq!(ran.end(), end, "{}", ran.out);
+    }
+}
+
 /// The mark is on the name of the macro and not on that of the function in its
 /// argument. So no kept name is there, and the class stays.
 #[test]

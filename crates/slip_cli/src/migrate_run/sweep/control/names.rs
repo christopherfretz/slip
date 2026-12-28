@@ -9,6 +9,24 @@ use crate::migrate_run::census::Follows;
 /// The reason of a name that stays instead of a unit.
 pub(super) const REASON: &str = "finding_name";
 
+/// `units` with each unit of `trials` in the place of its names, for a fold that
+/// refuses a plan in which these stay. None if there is no name among them.
+pub(super) fn without(
+    units: &BTreeMap<Digest, &'static str>,
+    trials: &BTreeMap<Digest, BTreeSet<Digest>>,
+) -> Option<BTreeMap<Digest, &'static str>> {
+    let mut left = units.clone();
+    left.retain(|_, why| *why != REASON);
+    if left.len() == units.len() {
+        return None;
+    }
+    let asked = trials.iter().filter(|(_, names)| names.iter().any(|n| units.contains_key(n)));
+    for (&unit, _) in asked {
+        left.entry(unit).or_insert("finding");
+    }
+    Some(left)
+}
+
 impl Projection {
     /// The units of the trials that this judgment ends. Each of them has a row
     /// that the judgment before did not have: in a name that it holds, or in a

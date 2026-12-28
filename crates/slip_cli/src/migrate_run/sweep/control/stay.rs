@@ -5,7 +5,7 @@
 use super::holds::{Place, RowId};
 use super::{
     BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, Reason, RecheckFailure,
-    Result, Trace, Value, compare, json_obj, json_u64, protocol,
+    Result, Trace, Value, compare, json_obj, json_u64, names, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
@@ -205,20 +205,6 @@ impl Projection {
                 .filter(|f| m.verdict.emitted.contains_key(&f.reader))
                 .map(|file| (file.reader, false, std::mem::take(&mut file.units))),
         );
-        let rows = units.iter().map(|(key, why)| {
-            let mut row = vec![
-                ("key", Value::Str(key.to_string())),
-                ("name", table.label(key).map_or(Value::Null, |name| Value::Str(name.into()))),
-                ("reason", Value::Str((*why).into())),
-            ];
-            // They keep their target with it.
-            let aliases = self.survey.turned_by(*key);
-            if !aliases.is_empty() {
-                row.push(("aliases", Value::Array(aliases)));
-            }
-            json_obj(row)
-        });
-        let mut rows: Vec<_> = rows.collect();
         let files = files.into_iter().map(|file| {
             json_obj(vec![
                 ("main", file.main),
@@ -237,7 +223,14 @@ impl Projection {
         let follows = loop {
             let follows = match refold(&Pins::Exactly(pins.clone()), driver) {
                 Ok(follows) => follows,
-                Err(why) => break Err(why),
+                Err(why) => {
+                    // WP-889: the names cannot stay, and their units may.
+                    let Some(instead) = names::without(&units, &m.trials) else { break Err(why) };
+                    units = instead;
+                    pins = self.trace.run.pins_with(units.keys().copied());
+                    reached.clear();
+                    continue;
+                }
             };
             folds += 1;
             if !reach::enabled() {
@@ -253,6 +246,20 @@ impl Projection {
             pins.extend(held.keys());
             reached.extend(held);
         };
+        let rows = units.iter().map(|(key, why)| {
+            let mut row = vec![
+                ("key", Value::Str(key.to_string())),
+                ("name", table.label(key).map_or(Value::Null, |name| Value::Str(name.into()))),
+                ("reason", Value::Str((*why).into())),
+            ];
+            // They keep their target with it.
+            let aliases = self.survey.turned_by(*key);
+            if !aliases.is_empty() {
+                row.push(("aliases", Value::Array(aliases)));
+            }
+            json_obj(row)
+        });
+        let mut rows: Vec<_> = rows.collect();
         rows.extend(reach::rows(&reached, table));
         let rows = Value::Array(rows);
         let follows = match follows {
