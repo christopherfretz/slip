@@ -231,6 +231,66 @@ fn wp385_an_expansion_seen_by_no_name_is_incomplete() {
     assert_eq!(got[1], Spelling::Incomplete);
 }
 
+const NONE: (&str, &str) = ("FEATURE_", "mason::X86::FEATURE_");
+
+/// WP-897 (`spec/landed/verify/WP-385.md` §4 rule 2): the anchor of an
+/// expansion whose right operand is empty is the body's own token, and it
+/// answers at the end of the paste, tied to its expansion. It is compared as
+/// every other answer: with another key it fails its member, and as no
+/// member's spelling it fails every one.
+#[test]
+fn wp897_the_left_operand_alone_answers_for_the_paste() {
+    let src = "namespace mason { namespace X86 { enum F { FEATURE_, FEATURE_AVX, FEATURE_CMOV }; } }\n\
+               #define F(E) ::mason::X86::FEATURE_##E\n\
+               int a = F(AVX), b = F();\n";
+    assert_eq!(one(src, "FEATURE_##E", &[NONE, AVX]), vec![Spelling::Holds; 2]);
+    assert_eq!(
+        one(src, "FEATURE_##E", &[NONE, AVX, CMOV]),
+        vec![Spelling::Holds, Spelling::Holds, Spelling::NotSeen]
+    );
+    let got = one(src, "FEATURE_##E", &[AVX]);
+    assert!(fails(&got[0]), "{got:?}");
+    let got = one(src, "FEATURE_##E", &[("FEATURE_", "mason::X86::FEATURE_CMOV"), AVX]);
+    assert!(fails(&got[0]), "{got:?}");
+    assert_eq!(got[1], Spelling::Holds);
+    // Two expansions whose own token names two entities: the one that is not
+    // the member's fails it, in either order.
+    let two = |first: &str, second: &str| {
+        format!(
+            "namespace mason {{ namespace X86 {{ enum F {{ FEATURE_ }}; }} }}\n\
+             namespace other {{ namespace X86 {{ enum F {{ FEATURE_ }}; }} }}\n\
+             #define F(E) X86::FEATURE_##E\n\
+             namespace {first} {{ int a = F(); }}\nnamespace {second} {{ int b = F(); }}\n"
+        )
+    };
+    for (first, second) in [("mason", "other"), ("other", "mason")] {
+        let got = one(&two(first, second), "FEATURE_##E", &[NONE]);
+        assert!(fails(&got[0]), "{first}: {got:?}");
+    }
+}
+
+/// WP-897 (`spec/landed/verify/WP-385.md` §4 rule 2): what is no such anchor
+/// answers nothing, and the obligation stays incomplete: a token with no
+/// qualifier, one whose qualifier is not in the same expansion's body, and one
+/// in a longer chain. A right operand ends where its paste does, so it always
+/// answered.
+#[test]
+fn wp897_another_token_left_of_a_paste_answers_nothing() {
+    let names = "namespace mason { namespace X86 { enum F { FEATURE_, _B, FEATURE_AVX }; } }\n\
+                 using namespace mason::X86;\n";
+    for (tag, body, call, marker, member) in [
+        ("bare", "F(E) FEATURE_##E", "F()", "FEATURE_##E", NONE),
+        ("argument", "F(Q, E) Q::FEATURE_##E", "F(mason::X86,)", "FEATURE_##E", NONE),
+        ("right", "F(E) ::mason::X86::E##_B", "F()", "E##_B", ("_B", "mason::X86::_B")),
+        ("chain", "F(E, G) ::mason::X86::FEATURE_##E##G", "F(,)", "FEATURE_##E##G", NONE),
+    ] {
+        let src = format!("{names}#define {body}\nint a = {call};\n");
+        // The right operand's own carrier ends where the paste does.
+        let want = if tag == "right" { Spelling::Holds } else { Spelling::Incomplete };
+        assert_eq!(one(&src, marker, &[member]), vec![want], "{tag}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Proof p2 (C2): the qualifier written in the body, the anchor an argument.
 // ---------------------------------------------------------------------------

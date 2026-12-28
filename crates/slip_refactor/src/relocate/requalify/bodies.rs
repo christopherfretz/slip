@@ -15,7 +15,7 @@
 //! - **(C)** every `Delivered` landing of an identifier of the name is a row of
 //!   this name at this site (a component of a landing), else `use_unrecorded`:
 //!   a declaring use, a use the parser read as part of another name, a use no
-//!   row records;
+//!   row records (in the judged search no refusal for a whole name, WP-897);
 //! - **(P)** no landing is `Pasted` (`pasted`), `Invoked` (`invoked`),
 //!   consumed by a directive (`directive_use`) or `Unrecorded`
 //!   (`record_gap`); an empty list for a token of an expanded definition is a

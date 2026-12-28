@@ -435,24 +435,27 @@ enum Tie {
 /// Every recorded name of the unit that takes part, in unit order (as
 /// [`placed_refs`]), with its carriers; names with none are left out.
 fn carried_names(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Carried> {
-    type Name = (Span, Option<DeclId>, bool);
+    /// The name, the first token of the whole written name, the referent,
+    /// and whether resolution failed.
+    type Name = (Span, Loc, Option<DeclId>, bool);
     let sm = unit.sm();
+    let table = &unit.ast().written_refs;
     let mut names: Vec<Name> = written::written_refs(unit)
         .into_iter()
         .filter(|r| takes_part(r.role))
-        .map(|r| (r.name, Some(r.referent), false))
+        .map(|r| (r.name, r.first, Some(r.referent), false))
         .collect();
     names.extend(
         written::dependent_names(unit)
             .into_iter()
             .filter(|d| takes_part(d.role))
-            .map(|d| (d.name, None, d.unresolved)),
+            .map(|d| (d.name, table.qualified_lo(d.entry), None, d.unresolved)),
     );
     names.sort_by(|a, b| ranges::unit_order(sm, a.0.lo, b.0.lo));
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
     let mut out = Vec::new();
-    for (name, referent, unresolved) in names {
-        let carriers = carriers(unit, input, &mut paths, name);
+    for (name, first, referent, unresolved) in names {
+        let carriers = carriers(unit, input, &mut paths, name, first);
         if carriers.is_empty() {
             continue;
         }
@@ -472,7 +475,11 @@ fn carried_names(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Carried> {
 ///   that hop's expansion;
 /// - at the end of the hops, the body tokens of the paste chain that made
 ///   it (`Origin::Made`'s `body`), or the body token it is a copy of
-///   (`Origin::Body`), tied to that expansion.
+///   (`Origin::Body`), tied to that expansion;
+/// - for such a copy that is the left operand of a paste of two, both
+///   operands, when the name is qualified and its qualifier begins in the
+///   same expansion's body before them ([`unpasted`], WP-897): the right
+///   operand was empty, and the token is what the paste gave.
 ///
 /// Bytes are Kiln's `PpRecord::body_tokens` (KM-5). Nothing here decides a
 /// token boundary or a paste: a name answers a head obligation through any
@@ -483,6 +490,7 @@ fn carriers(
     input: &Input<'_>,
     paths: &mut HashMap<FileId, Vec<u8>>,
     name: Span,
+    first: Loc,
 ) -> Vec<Carrier> {
     let sm = unit.sm();
     let mut out = Vec::new();
@@ -541,12 +549,45 @@ fn carriers(
                 if let Some(w) = pp.body_tokens(sm, def, tok, tok) {
                     push(w.file, w.hi, Tie::Exp(exp));
                 }
+                if let Some((lo, hi)) = unpasted(unit, exp, tok, first)
+                    && let Some(w) = pp.body_tokens(sm, def, lo, hi)
+                {
+                    push(w.file, w.hi, Tie::Exp(exp));
+                }
                 break;
             }
             _ => break,
         }
     }
     out
+}
+
+/// The two operands of the paste whose left operand is body token `tok` of
+/// `exp`'s definition, when that token is a name's last component and nothing
+/// was pasted with it in `exp` (`spec/landed/verify/WP-385.md` §4 rule 2,
+/// WP-897): Kiln gives its copy the origin `Body`, not `Made`, since the
+/// right operand was empty. The name must be qualified, and `first`, the
+/// first token of the whole name, must be a body token of the same expansion
+/// before the paste: so the name is the one the paste's place after the head
+/// gave, never a name of its own later in the list. `None` for a token in no
+/// paste, for a right operand, and in a longer chain, whose results end at
+/// different operands.
+fn unpasted(unit: &Unit<'_>, exp: ExpIx, tok: u32, first: Loc) -> Option<(u32, u32)> {
+    let pp = unit.pp_record()?;
+    let def = pp.exp(exp).def;
+    let (lo, hi) = pp.paste_chain(def, tok)?;
+    let sm = unit.sm();
+    let mut at = first;
+    for _ in 0..MAX_BODY_HOPS {
+        match pp.origin(sm, at) {
+            Origin::Body { exp: e, tok: head } if e == exp => {
+                return (tok == lo && hi == lo + 2 && head < lo).then_some((lo, hi));
+            }
+            Origin::Arg { from, .. } if from != at => at = from,
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// The expansion of `def` whose body token the token at `start` is a copy

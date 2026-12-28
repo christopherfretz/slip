@@ -85,9 +85,22 @@ pub struct HeadAnchor {
     pub head: WrittenRefId,
     /// The end of the anchor's carrier in the head's file (design §3.4):
     /// the body token of the parameter that delivered it, or the body
-    /// tokens of its paste chain, in the head's definition, from Kiln's
+    /// tokens of its paste chain (also when the right operand of a paste of
+    /// two was empty, WP-897), in the head's definition, from Kiln's
     /// `PpRecord::origin` and `PpRecord::body_tokens` (KM-5).
     pub carrier_hi: u32,
+}
+
+/// The operands of the paste of two whose left operand is body token `tok`,
+/// from the token's `PpRecord::paste_chain` (WP-897,
+/// `spec/landed/migrate/WP-897.md`): when the copy of such a token is
+/// delivered as it is written, the right operand was empty. `None` for a
+/// token in no paste, for a right operand and in a longer chain: there the
+/// results of different expansions end at different operands, so their
+/// carriers would be of two head obligations, neither of them answered by
+/// every expansion.
+fn empty_paste(chain: (u32, u32), tok: u32) -> Option<(u32, u32)> {
+    (chain.0 == tok && chain.1 == tok + 2).then_some(chain)
 }
 
 /// Bound on every walk up a context or qualifier chain.
@@ -1275,10 +1288,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// anchor is not written there: Kiln's `origin` of its token is an
     /// argument substituted for a parameter of that definition
     /// (`Origin::Arg`) or a token a paste in it made (`Origin::Made`),
-    /// following argument substitutions inward. The carrier (that parameter's
-    /// body token, or the paste's operands) is Kiln's
-    /// `PpRecord::body_tokens`, after the head in its file. Anything else is
-    /// no head site.
+    /// following argument substitutions inward; or it is the body token
+    /// left of a `##` whose right operand was empty ([`empty_paste`],
+    /// WP-897). The carrier (that parameter's body token, or the paste's
+    /// operands) is Kiln's `PpRecord::body_tokens`, after the head in its
+    /// file. Anything else is no head site.
     fn head_site(
         &self,
         chain: &[WrittenRefId],
@@ -1306,6 +1320,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 Origin::Made { exp: Some(exp), body: Some((first, last)), .. }
                     if pp.exp(exp).def == key.def =>
                 {
+                    pp.body_tokens(sm, key.def, first, last)?
+                }
+                Origin::Body { exp, tok } if pp.exp(exp).def == key.def => {
+                    let (first, last) = empty_paste(pp.paste_chain(key.def, tok)?, tok)?;
                     pp.body_tokens(sm, key.def, first, last)?
                 }
                 _ => return None,

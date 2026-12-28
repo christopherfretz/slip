@@ -7503,7 +7503,8 @@ the replacement list. The overlay's `heads` carry, per such site, the end
 spelling and the entity it is meant to denote. Each member is an obligation,
 numbered after the `spellings`, head by head. A name answers when its
 anchor's carrier (its name range, the parameter body token an argument hop
-substituted it for, or its paste chain's body tokens, from Kiln's record)
+substituted it for, or its paste chain's body tokens, also when it is the
+left operand of a paste of two whose right operand was empty; from Kiln's record)
 ends at `hi`; a member holds only when every expansion of the definitions
 whose replacement list holds `hi` answered, each answer has a member's
 spelling, and every answer with the member's spelling has its key.

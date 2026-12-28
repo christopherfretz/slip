@@ -40,7 +40,8 @@
 //!   consumed by a directive or unrecorded (`macro_body`, causes `invoked`,
 //!   `directive_use`, `record_gap`), and each stringized one beside a
 //!   delivered row (else `stringized_only`). A class D landing refuses
-//!   `macro_body` (cause `declarative`).
+//!   `macro_body` (cause `declarative`). In the judged search a whole name
+//!   whose one cause is `use_unrecorded` is written (WP-897, [`offered`]).
 //! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`, `rebuilt`
 //!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`), or
 //!   `not_plain` when it is a whole expansion; a name in a read-only file is
@@ -1595,8 +1596,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             } else {
                 Stage::T1
             };
+            let reads = site_reads.get(site);
             if let Some(mut c) =
-                combine_landings(landings, site_reads.get(site), stage, &mut t1_counters)?
+                combine_landings(landings, reads, stage, builder.judged, &mut t1_counters)?
             {
                 if c.at.tier == tiers::T1
                     && matches!(c.stance, Stance::Refuse { .. })
@@ -3706,6 +3708,39 @@ fn is_unkeyed_piece(piece: Option<&Piece>) -> bool {
     matches!(piece, Some(Piece::Identifier { key: None, .. } | Piece::Literal(_)))
 }
 
+/// The one cause of the guard of a whole name in a body that the judged search
+/// does not refuse for (WP-897, `spec/landed/migrate/WP-897.md`): a delivered
+/// copy that is no row of this name says nothing about the image, and every
+/// reader of the image is parsed again. Beside another cause it refuses as that
+/// one does. At a head site it refuses always: verify holds a head only when
+/// every expansion of the definition gives a name that ends at the anchor
+/// (WP-385 §4), and such a copy gives none, so the whole image would not be
+/// published.
+fn offered(site: &SiteFates, stage: Stage) -> Option<&'static str> {
+    let cause = site.guard?.cause;
+    let alone = cause == bodies::Cause::UseUnrecorded.name() && site.also.is_empty();
+    (stage == Stage::T2 && alone).then_some(cause)
+}
+
+/// The movers among the landings' anchor entities: what a head site that needs
+/// different heads is pinned by.
+fn family_pins(landings: &[Landing]) -> Pins {
+    let mut family = Pins::default();
+    for l in landings {
+        family.union(l.family.clone().unwrap_or_else(|| l.pins.clone()));
+    }
+    family
+}
+
+/// Notes and counts readings of one site at tier 0 and at tier 1 that need
+/// different text (WP-375), with the macro whose argument the bytes are.
+fn note_clash(at: &At, counters: &mut BTreeMap<String, u64>, notes: &mut BTreeSet<Vec<u8>>) {
+    *counters.entry("m4.rq.t1.tier_clash".to_owned()).or_default() += 1;
+    let mut note = b"tier_clash ".to_vec();
+    note.extend(at.macro_site.as_ref().map_or(&[][..], |m| &m.name[..]));
+    notes.insert(note);
+}
+
 /// The landings of one tier-1 or tier-2 site in one observer as one claim
 /// (§11.8 rules 1 to 4, [`landings::combine`]; tier 2, `body`, always at rung
 /// 3): `votes` the landings, notes their union,
@@ -3722,17 +3757,21 @@ fn is_unkeyed_piece(piece: Option<&Piece>) -> bool {
 /// counted once, pinned by the union; beside a landing's own refusal, or a
 /// write through a guarded landing, it adds its cause (and to an own refusal
 /// the union) to that refusal. The site's `stringized <macro>`
-/// notes are the claim's.
+/// notes are the claim's. In the judged search (`judged`) a guard that
+/// [`offered`] lifts is none, and a claim written without it says so.
 fn combine_landings(
     landings: &[Landing],
     site: Option<&SiteFates>,
     stage: Stage,
+    judged: bool,
     counters: &mut BTreeMap<String, u64>,
 ) -> Result<Option<Claim>, String> {
     let body = stage != Stage::T1;
+    let lifted = site.filter(|_| judged).and_then(|s| offered(s, stage));
+    let guarding = site.filter(|_| lifted.is_none());
     let stage = stage.name();
     let votes: Vec<landings::Vote<Vec<Piece>>> = landings.iter().map(vote).collect();
-    let site_guard = site.and_then(|s| s.guard);
+    let site_guard = guarding.and_then(|s| s.guard);
     let shape = landings::Shape { body, site_guarded: site_guard.is_some() };
     let combined = landings::combine(&votes, shape);
     // The guards that refuse: a landing that edits on its own was refused
@@ -3768,7 +3807,7 @@ fn combine_landings(
             let Some(g) = landings.iter().find_map(fired) else { return Ok(None) };
             // The site's fates refuse the edit too (§1.2 (C), (P)): their
             // cause is one more cause of the refusal, counted and noted.
-            note_site(stage, site, counters, &mut notes);
+            note_site(stage, guarding, counters, &mut notes);
             Stance::Refuse { reason: g.reason.into(), pins: all }
         }
         // The edit would write a copy of the site that is not a proved name
@@ -3776,7 +3815,7 @@ fn combine_landings(
         // `uses_disagree` by the union over every landing.
         Combined::Refused { by: landings::By::Site } => {
             let Some(g) = site_guard else { return Ok(None) };
-            note_site(stage, site, counters, &mut notes);
+            note_site(stage, guarding, counters, &mut notes);
             Stance::Refuse { reason: g.reason.into(), pins: all }
         }
         Combined::Refused { by: landings::By::Own } => {
@@ -3793,7 +3832,7 @@ fn combine_landings(
             // refusal is pinned by the union over every landing, as
             // `By::Site`'s is (a landing's cure leaves the site's guard).
             if site_guard.is_some() {
-                note_site(stage, site, counters, &mut notes);
+                note_site(stage, guarding, counters, &mut notes);
                 pins.union(all);
             }
             Stance::Refuse { reason, pins }
@@ -3819,27 +3858,23 @@ fn combine_landings(
         // entities, so that the family lands on one side (proof p6a).
         Combined::Disagree if stage == "head" => {
             note_cause(stage, "family_split", counters, &mut notes);
-            let mut family = Pins::default();
-            for l in landings {
-                family.union(l.family.clone().unwrap_or_else(|| l.pins.clone()));
-            }
-            Stance::Refuse { reason: Reason::MacroBody.into(), pins: family }
+            Stance::Refuse { reason: Reason::MacroBody.into(), pins: family_pins(landings) }
         }
         // WP-375: readings at tier 0 and at tier 1 that need different text
         // refuse the site as landings do, noted with the macro whose argument
         // the bytes are, and counted.
         Combined::Disagree => {
             if two_tiers {
-                *counters.entry("m4.rq.t1.tier_clash".to_owned()).or_default() += 1;
-                let mut note = b"tier_clash ".to_vec();
-                note.extend(at.macro_site.as_ref().map_or(&[][..], |m| &m.name[..]));
-                notes.insert(note);
+                note_clash(&at, counters, &mut notes);
             }
             Stance::Refuse { reason: Reason::UsesDisagree.into(), pins: all }
         }
     };
-    if two_tiers && matches!(stance, Stance::Replace { .. }) {
-        *counters.entry("m4.rq.t1.tier_unified".to_owned()).or_default() += 1;
+    if matches!(stance, Stance::Replace { .. }) {
+        notes.extend(lifted.map(|cause| format!("offered: {cause}").into_bytes()));
+        if two_tiers {
+            *counters.entry("m4.rq.t1.tier_unified".to_owned()).or_default() += 1;
+        }
     }
     *counters.entry(format!("m4.rq.{stage}.sites")).or_default() += 1;
     Ok(Some(Claim {
@@ -4524,7 +4559,7 @@ using namespace legacy::fs;
                 landing(0b10, refuse_every_field(2, b, "b", 4)),
             ];
             let mut counters = BTreeMap::new();
-            let c = combine_landings(&landings, None, Stage::T1, &mut counters)
+            let c = combine_landings(&landings, None, Stage::T1, false, &mut counters)
                 .expect("combines")
                 .expect("a claim");
             let Stance::Refuse { pins, .. } = c.stance else { panic!("a refusal") };
@@ -4570,7 +4605,7 @@ using namespace legacy::fs;
             ];
             for (landings, want) in cases {
                 let mut counters = BTreeMap::new();
-                let c = combine_landings(&landings, Some(&site), Stage::T2, &mut counters)
+                let c = combine_landings(&landings, Some(&site), Stage::T2, false, &mut counters)
                     .expect("combines")
                     .expect("a claim");
                 let Stance::Refuse { reason, .. } = c.stance else { panic!("a refusal") };
@@ -4579,6 +4614,80 @@ using namespace legacy::fs;
                     assert!(c.notes.contains(format!("cause {cause}").as_bytes()), "{cause}");
                     assert_eq!(counters.get(&format!("m4.rq.t2.{cause}")), Some(&1), "{cause}");
                 }
+            }
+        });
+    }
+
+    /// WP-897: in the judged search a whole name in a body whose fates give the
+    /// one cause `use_unrecorded` is written as its landings say, with a note,
+    /// and neither refused nor counted for it. Any further cause, any other
+    /// cause, a head site, tier 1 and every other mode refuse as before, and a
+    /// landing's own refusal stands.
+    #[test]
+    fn wp897_an_unrecorded_copy_alone_refuses_no_whole_name_in_the_judged_search() {
+        let a = Symbol::from_index(1);
+        with_anchor(|anchor, file| {
+            let landing = |tier: u64, want: Stance| Landing {
+                anchor,
+                at: At { file, lo: 0, hi: 1, tier, macro_site: None },
+                want: Want::Claim(want),
+                rooted: Some(Vec::new()),
+                pins: Pins::default(),
+                guard: None,
+                family: None,
+                next_rung: None,
+            };
+            let edit = || Stance::Replace {
+                pieces: Vec::new(),
+                rung: 3,
+                unkeyed: false,
+                pins: Pins::default(),
+            };
+            let fates = |cause, also: &[&'static str]| SiteFates {
+                guard: Some(Guard { reason: Reason::MacroBody, cause }),
+                also: also.to_vec(),
+                notes: BTreeSet::new(),
+            };
+            let combine = |landings: &[Landing], site: &SiteFates, stage, judged| {
+                let mut counters = BTreeMap::new();
+                let claim = combine_landings(landings, Some(site), stage, judged, &mut counters);
+                (claim.expect("combines").expect("a claim"), counters)
+            };
+            let alone = fates("use_unrecorded", &[]);
+            let more = fates("use_unrecorded", &["stringized_only"]);
+            for (stage, tier) in
+                [(Stage::T2, tiers::T2), (Stage::Head, tiers::T2), (Stage::T1, tiers::T1)]
+            {
+                let edits = [landing(tier, edit()), landing(tier, edit())];
+                let refused = |site: &SiteFates, judged| {
+                    let (c, counters) = combine(&edits, site, stage, judged);
+                    let Stance::Refuse { reason, .. } = c.stance else { panic!("{stage:?}") };
+                    assert_eq!(reason, Why::from(Reason::MacroBody), "{stage:?}");
+                    let cause = site.guard.expect("a guard").cause;
+                    assert!(c.notes.contains(format!("cause {cause}").as_bytes()), "{stage:?}");
+                    let counter = format!("m4.rq.{}.{cause}", stage.name());
+                    assert_eq!(counters.get(&counter), Some(&1), "{stage:?}");
+                };
+                refused(&alone, false);
+                refused(&more, true);
+                for cause in ["pasted", "invoked", "directive_use", "record_gap"] {
+                    refused(&fates(cause, &[]), true);
+                }
+                if stage != Stage::T2 {
+                    refused(&alone, true);
+                    continue;
+                }
+                let (c, counters) = combine(&edits, &alone, stage, true);
+                assert!(matches!(c.stance, Stance::Replace { rung: 3, .. }), "{stage:?}");
+                assert_eq!(c.notes, BTreeSet::from([b"offered: use_unrecorded".to_vec()]));
+                let counter = format!("m4.rq.{}.use_unrecorded", stage.name());
+                assert_eq!(counters.get(&counter), None);
+
+                let own = [landing(tier, refuse_every_field(1, a, "a", 3)), landing(tier, edit())];
+                let (c, _) = combine(&own, &alone, stage, true);
+                let Stance::Refuse { reason, .. } = c.stance else { panic!("{stage:?}") };
+                assert_eq!(reason, Why::from(Reason::UsesDisagree), "{stage:?}");
+                assert!(c.notes.is_empty(), "{stage:?}: {:?}", c.notes);
             }
         });
     }
