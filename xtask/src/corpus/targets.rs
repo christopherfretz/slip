@@ -3396,5 +3396,10 @@ state = \"planned\"
         };
         assert_eq!(count(held), "0/0");
         assert_eq!(count(&format!("{held},{judged}")), "1/1");
+        // What was given back is not kept, and its reader was still answered (WP-886).
+        let back = r#"{"units":[],"files":[],"given_back":[{"key":"b"}],"kept_stays":1,"unpublished":{"readers":[{"observer":"n"}]}}"#;
+        assert_eq!(count(&format!("{held},{judged},{back}")), "0/2");
+        let other = judged.replace("\"b\"", "\"c\"");
+        assert_eq!(count(&format!("{other},{judged},{back},{judged}")), "2/2");
     }
 }

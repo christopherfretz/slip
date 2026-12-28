@@ -14,12 +14,14 @@ use std::rc::Rc;
 mod audit;
 mod compare;
 mod prepare;
+mod printed;
 mod proposals;
 mod rows;
 mod stay;
 use compare::Measured;
 use image::{Declare, Refused};
 use prepare::Prepared;
+pub(super) use printed::Printing;
 pub(super) use stay::Narrow;
 
 type Control = protocol::Control<Prepared, Measured>;
@@ -229,7 +231,8 @@ impl Engine<'_, '_> {
 }
 
 // The caller plans again as often as it is asked to, and a search starts
-// afresh with each plan. Each time more units stay, so that ends.
+// afresh with each plan. Each time more units stay, but for two at the most
+// that give some back (WP-886), so that ends.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
     mut p: Projection,
@@ -409,8 +412,16 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
         "file" => format!("all of {}", field(file, "main")),
         _ => format!("all that {} reads", field(file, "main")),
     };
-    let mut files = Vec::new();
+    // What was given back does not stay (WP-886).
+    let mut stays = Vec::new();
     for stay in rows(control, "stays") {
+        let kept = stay.get("kept_stays").and_then(Value::as_u64);
+        let kept = kept.map_or(stays.len(), |kept| kept as usize);
+        stays.iter_mut().skip(kept).for_each(|stay| *stay = Value::Null);
+        stays.push(stay);
+    }
+    let mut files = Vec::new();
+    for stay in stays {
         let (units, more) = named(&stay);
         for unit in units {
             let _ = writeln!(out, "stays {}: {}", field(&unit, "name"), field(&unit, "reason"));

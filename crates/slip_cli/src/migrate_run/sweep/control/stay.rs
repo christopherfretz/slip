@@ -3,6 +3,7 @@
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
 use super::holds::{Place, RowId, StayHold};
+use super::printed::{Next, Taken};
 use super::{
     BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, Reason, RecheckFailure,
     Result, Rung, Site, Trace, Value, compare, json_obj, json_u64, protocol,
@@ -12,12 +13,12 @@ use crate::migrate_run::judge::{Basis, Driver};
 use crate::migrate_run::reach;
 use crate::migrate_run::second::Refusal;
 
-type Units = BTreeMap<Digest, &'static str>;
+pub(super) type Units = BTreeMap<Digest, &'static str>;
 
 /// A reader for which every mover of a file stays, or of all it reads.
-struct Whole {
-    reader: Digest,
-    units: BTreeSet<Digest>,
+pub(super) struct Whole {
+    pub reader: Digest,
+    pub units: BTreeSet<Digest>,
     main: Value,
     reason: &'static str,
     why: String,
@@ -25,7 +26,7 @@ struct Whole {
 }
 
 /// WP-863: the stays for what the refusals of one reader's emitted code name.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(in super::super) struct Narrow {
     steps: u32,
     /// The symbols that the reader was refused for at these steps.
@@ -45,7 +46,7 @@ impl Narrow {
     /// Whether the units that `refusal` names stay, and nothing else yet. After
     /// the first time only for symbols without a name, all of them new: one that
     /// is there again was not cured by what stayed for it.
-    fn takes(&mut self, refusal: &Refusal) -> bool {
+    pub(super) fn takes(&mut self, refusal: &Refusal) -> bool {
         let new = !refusal.nameless.is_empty() && refusal.nameless.is_disjoint(&self.symbols);
         let more = self.steps == 0 || new && self.steps < Self::MOST;
         self.over |= !more || refusal.movers.is_empty();
@@ -74,7 +75,11 @@ impl Narrow {
 impl Measured {
     /// The rows of those of `readers` that are `rejected`, and one for each
     /// that has no key at a place that nothing decided.
-    fn row_ids(&self, rejected: &protocol::Readers, readers: &protocol::Readers) -> Vec<RowId> {
+    pub(super) fn row_ids(
+        &self,
+        rejected: &protocol::Readers,
+        readers: &protocol::Readers,
+    ) -> Vec<RowId> {
         let rejected = readers.intersection(rejected).copied().collect();
         let unread = self.unread.iter().filter(|(id, _)| readers.contains(&id.0));
         let unread = unread.map(|(&reader, why)| {
@@ -129,7 +134,8 @@ impl Projection {
     ) -> Result<Option<u64>> {
         let left = basis.args.judge_rounds.saturating_sub(judges);
         let before = self.trace.stays.last().and_then(|stay| stay.get("judgments"));
-        let last = left > 0 && left < 2 * before.and_then(Value::as_u64).unwrap_or(1);
+        let each = before.and_then(Value::as_u64).unwrap_or(1);
+        let last = left > 0 && left < 2 * each;
         let ended = result.forward_stop == "nothing_to_propose"
             && matches!(result.stop, protocol::Stop::Rejected | protocol::Stop::GateRejected);
         let Some(control) = result.control.as_ref().filter(|_| ended) else { return Ok(None) };
@@ -147,7 +153,8 @@ impl Projection {
         }
         let mut answered: BTreeSet<_> = files.iter().map(|file| file.reader).collect();
         let mut doubts: Vec<(Digest, bool, BTreeSet<Digest>)> = Vec::new();
-        let mut printed = Vec::new();
+        let undo = self.before(m, (rejected, &open), driver);
+        let mut printed = Taken::default();
         if units.is_empty() {
             units.clone_from(&m.units);
             answered =
@@ -155,12 +162,13 @@ impl Projection {
             // A difference in what is emitted names units too. A stay for
             // them, and the reader is compared again.
             for (&reader, refusal) in &m.verdict.emitted {
-                if refusal.texts {
+                if refusal.texts && self.trace.printing.may(reader, left, each) {
+                    let instead = self.without_printing(m, (reader, refusal), movers, basis.tracks);
                     let names = self.printed_names(reader, refusal, movers, basis.tracks);
                     if self.trace.unconfirmed.entry(reader).or_default().prints(&names) {
                         units.extend(names.iter().map(|&unit| (unit, "printed_name")));
                         answered.insert(reader);
-                        printed.push(reader);
+                        printed.add(reader, names.clone(), instead);
                         doubts.push((reader, true, names));
                         continue;
                     }
@@ -218,8 +226,26 @@ impl Projection {
             (units, files) = self.whole_files(m, &open, movers, basis.tracks, false);
             answered = files.iter().map(|file| file.reader).collect();
         }
+        // WP-886: what stays on trial is given back before it makes more stay.
+        let (round, judgments) = (m.verdict.verify_round, result.judgments);
+        let printing = printed.readers();
+        let next = Next {
+            units: &units,
+            files: &files,
+            answered: &answered,
+            prints: &printing,
+            doubts: &doubts,
+        };
+        let blamed = self.blamed(m, rejected, &next, basis.tracks);
+        if !blamed.is_empty() && left > 0 && (!last || units.is_empty()) {
+            let why = m.unpublished(rejected, basis.tracks, self);
+            return Ok(self.give_back(blamed, table, driver, (round, judgments, why)));
+        }
         if units.is_empty() {
             return Ok(None);
+        }
+        if !printing.is_empty() {
+            self.trace.printing.begin(undo, printed);
         }
         doubts.extend(
             files
@@ -279,6 +305,12 @@ impl Projection {
         let follows = match follows {
             Ok(follows) => follows,
             Err(why) => {
+                let on_trial = self.trace.printing.readers();
+                let on_trial = if printing.is_empty() { on_trial } else { printing };
+                if !on_trial.is_empty() && left > 0 {
+                    let why = m.unpublished(rejected, basis.tracks, self);
+                    return Ok(self.give_back(on_trial, table, driver, (round, judgments, why)));
+                }
                 let why = Value::Str(why);
                 let refused = json_obj(vec![("units", rows), ("files", files), ("why", why)]);
                 self.trace.refused_stay = Some(refused);
@@ -288,15 +320,17 @@ impl Projection {
         for (reader, named, units) in doubts {
             driver.images.hold(reader, named, units);
         }
-        for reader in printed {
+        if !printing.is_empty() {
+            self.trace.printing.follow(follows.keys().chain(reached.keys()).copied());
+        }
+        for reader in printing {
             driver.images.printed(reader);
         }
         units.extend(reached.into_keys().map(|key| (key, reach::REASON)));
-        let round = m.verdict.verify_round;
         let why = m.unpublished(rejected, basis.tracks, self);
         let mut stay = vec![
             ("verify_round", json_u64(round)),
-            ("judgments", json_u64(result.judgments)),
+            ("judgments", json_u64(judgments)),
             ("units", rows),
             ("files", files),
             ("unpublished", why),
@@ -377,7 +411,7 @@ impl Projection {
     /// nothing back, then every mover of all that the rejected readers read
     /// stays, and at once if this is the `last` stay. Nothing wider is ever
     /// asked for.
-    fn whole_files(
+    pub(super) fn whole_files(
         &self,
         m: &Measured,
         rejected: &protocol::Readers,

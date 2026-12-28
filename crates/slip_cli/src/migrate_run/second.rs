@@ -173,6 +173,9 @@ struct Doubt {
     printed: u64,
 }
 
+/// What [`Images::stayed`] gives, by reader: what the difference names, and the rest.
+pub(super) struct Stayed(BTreeMap<Digest, [BTreeSet<Digest>; 2]>);
+
 /// One entity under `--from` in one file.
 #[derive(Debug)]
 struct Row {
@@ -755,6 +758,20 @@ impl Images {
         if let Some(doubt) = self.doubts.get_mut(&reader) {
             doubt.narrow += u64::from(named);
             if named { &mut doubt.named } else { &mut doubt.held }.extend(movers);
+        }
+    }
+
+    /// What stays for each reader.
+    pub fn stayed(&self) -> Stayed {
+        let of = |doubt: &Doubt| [doubt.named.clone(), doubt.held.clone()];
+        Stayed(self.doubts.iter().map(|(&reader, doubt)| (reader, of(doubt))).collect())
+    }
+
+    /// Only what `stayed` has stays now. The steps that were taken still count.
+    pub fn give_back(&mut self, stayed: &Stayed) {
+        for (reader, doubt) in &mut self.doubts {
+            let of = stayed.0.get(reader).cloned();
+            [doubt.named, doubt.held] = of.unwrap_or_default();
         }
     }
 

@@ -1,5 +1,6 @@
 use super::super::publication_tests;
 use super::*;
+use crate::args::MigrateRunArgs;
 use crate::migrate_run::issues::tests::{fold_with_movers, track};
 use crate::migrate_run::judge::tests::with_basis;
 use crate::migrate_run::judge_sites::tests::stale_reader;
@@ -669,10 +670,11 @@ fn stays_for(
     let movers = movers.iter().copied().collect();
     let before = p.pins.clone();
     let round = with_basis("wp886-stays", |basis| {
+        let args = MigrateRunArgs { judge_rounds: 40, ..basis.args.clone() };
         let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
         let files = ["/src/m.cpp", "/src/n.cpp"];
         let tracks = [track(READER, if reads { &files } else { &files[..1] })];
-        let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+        let basis = Basis { args: &args, refold: Some(&refold), tracks: &tracks, ..*basis };
         let (table, mut driver) = (Physical::default(), Driver::default());
         p.stay(&result, &movers, &table, &basis, &mut driver, 0).unwrap()
     });
@@ -766,6 +768,111 @@ fn wp886_printed_names_stay_at_three_steps_and_before_the_file() {
     assert_eq!(stays(&held), [0x10, 0x11, 0x12, 0x23]);
     // The file is over: what the argument names is not asked for.
     assert_eq!(stays(&[(0x10, None), (0x10, None), (0x11, None)]), [0x10, 7, 8]);
+}
+
+/// WP-886. [`READER`] prints `0x10` and is refused for `0x20`. Its file has `0x07`,
+/// and that of [`OTHER`] has `0x08`. `then` is the answer for the image in which
+/// `0x10` stays, with `left` judgments: the units that stay after that, and
+/// after the first refusal once more if something was given back.
+fn after_a_printed_name(
+    left: u64,
+    other: &[&str],
+    then: impl Fn(&mut Measured, crate::migrate_run::second::Refusal),
+) -> [Vec<u8>; 3] {
+    let [printed, named, file, header] = [0x10, 0x20, 7, 8].map(|n| Digest([n; 32]));
+    let mut p = projection();
+    let files: [(&[u8], _); 3] =
+        [(b"/src/m.cpp", file), (b"/src/h.h", printed), (b"/src/x.cpp", header)];
+    p.survey = blame::Survey::with_members(&files);
+    p.stringized.insert(at(10));
+    p.ladders.sites.get_mut(&at(10)).unwrap().subjects = BTreeSet::from([printed]);
+    let mut driver = Driver::default();
+    let mut refusal = crate::migrate_run::second::Refusal::default();
+    (refusal.texts, refusal.movers) = (true, BTreeSet::from([named]));
+    [0, 1, 2].map(|step| {
+        assert!(p.ladders.retry(&at(10), &write(b"acme")));
+        let mut m = measured(&p, &[], &[]);
+        if step == 1 {
+            then(&mut m, refusal.clone());
+        } else {
+            m.unread.insert(READER, RecheckFailure::Unavailable);
+            m.verdict.emitted.insert(READER, refusal.clone());
+        }
+        let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+        with_basis("wp886-after", |basis| {
+            let args = MigrateRunArgs { judge_rounds: left, ..basis.args.clone() };
+            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let tracks = [track(READER, &["/src/m.cpp", "/src/n.cpp"]), track(OTHER, other)];
+            let basis = Basis { args: &args, refold: Some(&refold), tracks: &tracks, ..*basis };
+            let movers = [printed, named, file, header].into_iter();
+            let movers = movers.filter(|unit| !p.pins.contains(unit)).collect();
+            p.stay(&result, &movers, &Physical::default(), &basis, &mut driver, 0).unwrap()
+        });
+        p.pins.iter().map(|unit| unit.0[0]).collect()
+    })
+}
+
+const OTHER: Digest = Digest([0x44; 32]);
+
+/// WP-886, WP-820. A stay for a printed argument has the rows of the reader that
+/// prints, and not those of another one.
+#[test]
+fn wp886_a_printed_name_stays_for_the_rows_of_its_reader() {
+    let mut p = projection();
+    p.ladders.sites.get_mut(&at(10)).unwrap().subjects = BTreeSet::from([UNIT]);
+    p.stringized.insert(at(10));
+    assert!(p.ladders.retry(&at(10), &write(b"acme")));
+    let mut m = measured(&p, &[], &[]);
+    let readers = [(READER, "/src/n.cpp", 10), (OTHER, "/src/x.cpp", 20)];
+    for (reader, _, lo) in readers {
+        m.rows.add(reader, ENTITY, "binding", Value::Null);
+        let place = Some(holds::Place::of_site(&at(lo)));
+        m.rows.place(ENTITY, holds::RowId { place, ..holds::RowId::bare(reader, "binding") });
+    }
+    let mut refusal = crate::migrate_run::second::Refusal::default();
+    refusal.texts = true;
+    m.verdict.emitted.insert(READER, refusal);
+    let mut result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+    let judgment = Rc::get_mut(&mut result.control.as_mut().unwrap().judgment).unwrap();
+    judgment.readers = readers.iter().map(|(id, ..)| (id.0, protocol::Reader::default())).collect();
+    with_basis("wp886-origin", |basis| {
+        let args = MigrateRunArgs { judge_rounds: 40, ..basis.args.clone() };
+        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let tracks = readers.map(|(id, main, _)| track(id, &[main]));
+        let basis = Basis { args: &args, refold: Some(&refold), tracks: &tracks, ..*basis };
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &mut driver, 0).unwrap()
+    });
+    let report: BTreeMap<_, _> = p.stayed().collect();
+    let [hold] = report["holds"].as_array().unwrap() else { panic!("{report:?}") };
+    let origin = hold.get("origin").and_then(Value::as_array).unwrap().iter();
+    let origin: Vec<_> = origin.map(|row| row.get("offset").and_then(Value::as_u64)).collect();
+    assert_eq!(origin, [Some(10)]);
+}
+
+/// WP-886. What a printed argument names is given back if it makes more stay than
+/// the reader would hold without it, and then the steps are those without it. The
+/// printed name comes first, and with few judgments left there is no such step.
+#[test]
+fn wp886_what_a_printed_name_costs_gives_it_back() {
+    let print = &["/src/x.cpp", "/src/h.h"];
+    let lost = |m: &mut Measured, reader| {
+        m.unread.insert(reader, RecheckFailure::Unavailable);
+    };
+    // The image in which the name stays leaves the reader without an answer.
+    let run = |left| after_a_printed_name(left, print, |m, _| lost(m, READER));
+    assert_eq!(run(6), [vec![0x10], vec![], vec![0x20]]);
+    assert_eq!(run(5), [vec![0x20], vec![7, 0x20], vec![7, 0x20]]);
+    // It is refused for its text again: that is the step of the text.
+    let again = after_a_printed_name(6, print, |m, refusal| {
+        lost(m, READER);
+        m.verdict.emitted.insert(READER, refusal);
+    });
+    assert_eq!(again[..2], [vec![0x10], vec![0x10, 0x20]]);
+    // Another reader is lost, and reads the name or not.
+    assert_eq!(after_a_printed_name(6, print, |m, _| lost(m, OTHER))[1], [0; 0]);
+    let apart = after_a_printed_name(6, &["/src/x.cpp"], |m, _| lost(m, OTHER));
+    assert_eq!(apart[..2], [vec![0x10], vec![8, 0x10]]);
 }
 
 /// WP-858. Of a failed place the refusal of a name in an unnamed namespace alone
@@ -1288,4 +1395,20 @@ fn wp636_the_text_has_the_rejected_readers_by_path() {
     let nothing = "judged control: nothing to publish, 1 judgment(s)\nfirst rejected a.cpp: of a\n";
     assert_eq!(printed(true), format!("{nothing}{stays}"));
     assert_eq!(printed(false), format!("judged control: published, 1 judgment(s)\n{stays}"));
+}
+
+/// WP-886. What was given back does not stay, in the text either.
+#[test]
+fn wp886_the_text_leaves_out_what_was_given_back() {
+    let ladders = br#"{"judged_control": {"stop": "published", "judgments": 4, "stays": [
+        {"units": [{"name": "a", "reason": "reach"}], "files": []},
+        {"units": [{"name": "b", "reason": "printed_name"}], "files": []},
+        {"units": [{"name": "c", "reason": "file"}],
+         "files": [{"main": "c.cpp", "reason": "file", "why": "of c", "held": 1}]},
+        {"units": [], "files": [], "given_back": [{"name": "b"}, {"name": "c"}], "kept_stays": 1},
+        {"units": [{"name": "d", "reason": "emitted"}], "files": []}]}}"#;
+    let mut out = Vec::new();
+    text(&mut out, &slip_model::json::parse(ladders).unwrap(), false);
+    let expected = "judged control: published, 4 judgment(s)\nstays a: reach\nstays d: emitted\n";
+    assert_eq!(String::from_utf8(out).unwrap(), expected);
 }

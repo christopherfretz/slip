@@ -5,7 +5,7 @@
 
 use super::emitted_images::{Compiler, Program, Ran, clang, gccs};
 use super::wp463_ladders::rows;
-use super::wp584_compilers::{code_at, published};
+use super::wp584_compilers::{code_at, movers, published};
 use super::wp584_operators::write_image;
 use super::wp636_stays::control;
 use super::*;
@@ -232,4 +232,135 @@ int main() {{
             }
         }
     }
+}
+
+const S: &str = "struct S { int v; };\ninline int use(S s) { return s.v; }\n";
+const NEVER_USED: &str = "inline int never_used() { return SAID(app::S{1}.v); }\n";
+
+/// The image has `movers` movers, `stays` and the lines `lines`, and each of `files`
+/// that is a program returns what it did.
+fn moves(
+    (compiler, standard, ran): (&Compiler, &str, &Ran),
+    held: &[(&[[&str; 2]], usize)],
+    count: u64,
+    lines: &[&str],
+    files: &[&str],
+) {
+    let at = &ran.at;
+    assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{at}");
+    let held: Vec<_> = held.iter().map(|(units, files)| (units.to_vec(), *files)).collect();
+    assert_eq!(stays(ran), held, "{at}");
+    assert_eq!(movers(&ran.summary), Some(count), "{at}: {}", ran.patch);
+    for line in lines {
+        assert!(ran.patch.contains(&format!("+{line}\n")), "{at}: {line}: {}", ran.patch);
+    }
+    let image = write_image(&ran.root, get_str(&ran.summary, "overlay").unwrap());
+    for file in files {
+        let [before, after] = [ran.root.join("src"), image.clone()]
+            .map(|dir| code_at(standard, &ran.root, (compiler.build)(), &dir.join(file)));
+        assert_eq!(before, after, "{at}: {file}");
+    }
+}
+
+/// §6: `S` is what an argument names that no code emits. `use(app::S{3})` finds
+/// `use` only through `S`, so nothing compiles in which `S` stays alone. It is
+/// given back, and then the function stays that has the changed text.
+#[test]
+fn wp886_a_printed_name_that_breaks_a_call_is_given_back() {
+    let main = format!(
+        "namespace app {{
+{S}__attribute__((noinline)) inline int who() {{ return say(__PRETTY_FUNCTION__, 1); }}
+inline int other() {{ return use(S{{2}}); }}
+}}
+{NEVER_USED}int main() {{ return app::who() + app::other() + use(app::S{{3}}); }}
+"
+    );
+    let program = Program { tag: "printed-breaks", dep: DEP, main: &main };
+    each(&program, &[], |compiler, standard, ran| {
+        if ran.at.contains("-O2") {
+            // `main` has the text then, and it does not move: the file stays, as it
+            // does without the step.
+            ran.refused_for(CHANGED);
+            return;
+        }
+        let held: [(&[_], _); 3] =
+            [(&[["app::S", "printed_name"]], 0), (&[], 0), (&[["app::who()", "emitted"]], 0)];
+        let lines = [
+            "inline int never_used() { return SAID(lib::S{1}.v); }",
+            "int main() { return app::who() + lib::other() + use(lib::S{3}); }",
+        ];
+        moves((compiler, standard, ran), &held, 3, &lines, &["m.cpp"]);
+        let [row] = rows(&ran.summary, "unconfirmed") else { panic!("{}: {}", ran.at, ran.said) };
+        // The step that was taken counts, and what it held does not.
+        assert_eq!(price(row), [1, 0, 2, 1], "{}: {row:?}", ran.at);
+    });
+}
+
+/// §6: the same with a text that a printed argument makes, and the class in a
+/// header. The file stays, as it does without the step, and the header moves.
+#[test]
+fn wp886_a_header_moves_though_what_it_prints_is_given_back() {
+    let header = format!("namespace app {{\n{S}}}\n{NEVER_USED}");
+    let main = "#include \"h.h\"
+namespace app {
+inline int local() { return 1; }
+inline int other() { return use(S{2}); }
+}
+int main() { return SAID(app::local()) + app::other() + use(app::S{3}); }
+";
+    let program = Program { tag: "printed-header", dep: DEP, main };
+    let line = "int main() { return SAID(app::local()) + app::other() + use(lib::S{3}); }";
+    each(&program, &[("h.h", &header)], |compiler, standard, ran| {
+        let printed = [["app::local()", "printed_name"], ["app::S", "printed_name"]];
+        let own = [["app::local()", "file"], ["app::other()", "file"]];
+        let held: [(&[_], _); 4] = [(&printed, 0), (&own[1..], 1), (&[], 0), (&own, 1)];
+        moves((compiler, standard, ran), &held, 2, &[line], &["m.cpp"]);
+    });
+}
+
+/// §6: what one reader prints is given back too if it breaks another one, which
+/// prints nothing.
+#[test]
+fn wp886_a_printed_name_that_breaks_another_reader_is_given_back() {
+    let header = format!("namespace app {{\n{S}}}\n");
+    let main = format!(
+        "#include \"h.h\"
+namespace app {{
+__attribute__((noinline)) inline int who() {{ return say(__PRETTY_FUNCTION__, 1); }}
+}}
+{NEVER_USED}int main() {{ return app::who(); }}
+"
+    );
+    let other = "#include \"dep/dep.h\"\n#include \"h.h\"\nint main() { return use(app::S{3}); }\n";
+    let program = Program { tag: "printed-other", dep: DEP, main: &main };
+    let beside = [("h.h", &*header), ("b.cpp", other)];
+    each(&program, &beside, |compiler, standard, ran| {
+        // At `-O2` the text is in `main`, which does not move.
+        let who = if ran.at.contains("-O2") { ("file", 1) } else { ("emitted", 0) };
+        let (who, files) = ([["app::who()", who.0]], who.1);
+        let held: [(&[_], _); 4] =
+            [(&[["app::S", "printed_name"]], 0), (&who, files), (&[], 0), (&who, files)];
+        let line = "int main() { return use(lib::S{3}); }";
+        moves((compiler, standard, ran), &held, 2, &[line], &["m.cpp", "b.cpp"]);
+    });
+}
+
+/// §6: a reader that verify cannot decide is not refused for a text, though the
+/// comparison finds no difference and an argument that it reads is respelled.
+#[test]
+fn wp886_an_open_reader_has_no_step_for_a_printed_argument() {
+    let main = "namespace app {
+inline int seven() { return 7; }
+inline int one() { return 1; }
+}
+inline int g(int n) { char a[n]; a[0] = 7; return a[0]; }
+int main() { if (false) SAID(app::one()); return g(3) + app::seven(); }
+";
+    let program = Program { tag: "printed-open", dep: DEP, main };
+    each(&program, &[], |_, _, ran| {
+        let [row] = rows(&ran.summary, "unconfirmed") else { panic!("{} {}", ran.at, ran.said) };
+        assert_eq!(get_str(row, "verify"), Some("unverified"), "{}: {row:?}", ran.at);
+        let held = ["app::seven()", "app::one()"].map(|name| [name, "unverifiable"]);
+        assert_eq!((stays(ran), price(row)[3]), (vec![(held.to_vec(), 1)], 0), "{}", ran.at);
+    });
 }

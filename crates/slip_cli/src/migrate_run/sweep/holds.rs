@@ -99,7 +99,7 @@ pub(super) enum State {
     Proposed,
     Cleared,
     NotCleared,
-    /// Given back: it keeps nothing in the plans after that. No step does so yet.
+    /// Given back: it keeps nothing in the plans after that.
     Released,
 }
 
@@ -378,6 +378,21 @@ impl RunLedger {
     pub fn pins_with(&self, more: impl IntoIterator<Item = Digest>) -> BTreeSet<Digest> {
         let held = self.keeping().flat_map(|hold| hold.keys.keys());
         self.base.iter().flatten().chain(held).copied().chain(more).collect()
+    }
+
+    /// How many holds there were, also those that were released.
+    pub fn len(&self) -> usize {
+        self.holds.len()
+    }
+
+    /// Release every hold but the first `kept` ones. What does not stay any more
+    /// is the result.
+    pub fn give_back(&mut self, kept: usize) -> BTreeSet<Digest> {
+        let before = self.pins();
+        for hold in self.holds.iter_mut().skip(kept) {
+            hold.state = State::Released;
+        }
+        &before - &self.pins()
     }
 
     fn keeping(&self) -> impl Iterator<Item = &StayHold> {

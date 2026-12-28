@@ -387,6 +387,8 @@ pub(super) struct Trace {
     /// The readers that were refused for what is emitted, and what stayed for
     /// what the refusals name.
     unconfirmed: BTreeMap<Digest, control::Narrow>,
+    /// What stays because printed arguments name it, and the way back.
+    printing: control::Printing,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
     /// The movers that stay since their opening was not written, for each plan.

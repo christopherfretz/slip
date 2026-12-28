@@ -698,8 +698,10 @@ fn wp862_a_pair_by_order_is_asked_of_every_reader() {
                             assert_eq!(first.as_deref(), Some("_ZN3old1fEv"), "{at} {n}");
                         }
                     }
-                    // WP-863 §4: a refusal has its symbols, for whatever reason.
-                    if let Answer::Refused { nameless, .. } = said {
+                    // WP-863 §4: a refusal has its symbols, for whatever reason. §6: a name
+                    // is no text, whether two commands or none decide it.
+                    if let Answer::Refused { nameless, texts, .. } = said {
+                        assert!(!texts, "{at} {n}: {said:?}");
                         assert!(nameless.contains_key("_ZN3old1fEv"), "{at} {n}: {said:?}");
                     }
                 }
