@@ -124,7 +124,7 @@ fn wp713_a_command_line_leads_into_the_tree() {
 /// were seen to do. In doubt a command writes one.
 #[test]
 fn wp862_the_words_of_a_command_that_writes_no_object() {
-    let cases: [(&[&str], bool); 34] = [
+    let cases: [(&[&str], bool); 35] = [
         (&["-c", "a.cpp"], false),
         (&["-x", "c++-header", "-c", "a.cpp"], true),
         (&["-xc++-header", "-c", "a.cpp"], true),
@@ -160,6 +160,7 @@ fn wp862_the_words_of_a_command_that_writes_no_object() {
         // The value of an option is no option and no input.
         (&["-o", "a.h", "-c", "a.cpp"], false),
         (&["-MF", "a.h", "-c", "a.cpp"], false),
+        (&["--output", "b.cpp", "-c", "a.h"], true),
         (&["-include", "a.h", "-c", "a.cpp"], false),
         (&["-D", "-fsyntax-only", "-c", "a.cpp"], false),
         (&["-include", "-fsyntax-only", "-c", "a.cpp"], false),
