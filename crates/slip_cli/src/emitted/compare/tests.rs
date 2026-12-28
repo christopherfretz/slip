@@ -1319,3 +1319,272 @@ fn wp713_a_local_function_that_nothing_uses_is_compared() {
     let gone = said(&source, "\t.text\n", &map);
     assert!(matches!(gone.verdict, Verdict::Differs { .. }), "{gone:?}");
 }
+
+/// Each slot as its place in the source, `entity#part:line:ordinal`, that in the
+/// image, and its two texts.
+fn slots(found: &Comparison) -> Vec<[String; 4]> {
+    let place = |p: &Place| format!("{}#{}:{}:{}", p.entity, p.part, p.line, p.ordinal);
+    let slots = found.slots.iter();
+    slots.map(|s| [place(&s.place), place(&s.image), s.before.clone(), s.after.clone()]).collect()
+}
+
+/// WP-892: one constant that two functions use is two slots with one pair of texts,
+/// and the image can have a constant for each. An equal text is no slot.
+#[test]
+fn wp892_two_slots_with_one_pair_are_two_slots() {
+    let map = map(&["legacy::f()"], &["legacy::g()", "legacy::h()"]);
+    let uses = |label: &str| [format!("leaq\t{label}(%rip), %rdi"), "call\tputs".to_owned()];
+    let of = |symbol: &str, label: &str| {
+        let uses = uses(label);
+        function(symbol, &uses.each_ref().map(String::as_str))
+    };
+    let program = |f: &str, texts: [&str; 2], [a, b, c]: [&str; 3]| {
+        let g = "_ZN6legacy1gEv";
+        let h = "_ZN6legacy1hEv";
+        let texts = literal(".LC0", texts[0]) + &literal(".LC1", texts[1]);
+        // As a compiler does it, each function has labels of its own.
+        let own = |text: String, n: u8| {
+            text.replace("LFB0", &format!("LFB{n}")).replace("LFE0", &format!("LFE{n}"))
+        };
+        texts + &of(f, a) + &own(of(g, b), 1) + &own(of(h, c), 2)
+    };
+    let source = program("_ZN6legacy1fEv", ["one()", "same"], [".LC0", ".LC0", ".LC1"]);
+    let slot = |entity: &str, image: &str| {
+        [format!("{entity}#0:1:0"), format!("{image}#0:1:0"), "one()".into(), "two()".into()]
+    };
+    let f = slot("_ZN6legacy1fEv", "_ZN4acme1fEv");
+    let g = slot("_ZN6legacy1gEv", "_ZN6legacy1gEv");
+
+    let image = program("_ZN4acme1fEv", ["two()", "same"], [".LC0", ".LC0", ".LC1"]);
+    let found = said(&source, &image, &map);
+    assert_eq!(slots(&found), [f.clone(), g]);
+    let digests = Ok((text_digest(b"one()"), text_digest(b"two()")));
+    assert!(found.slots.iter().all(|slot| slot.digests == digests));
+    let Verdict::Strings { texts, .. } = &found.verdict else { panic!("{found:?}") };
+    assert_eq!(texts.len(), 1);
+
+    // Only the one of `f` changed: the constant is no longer shared.
+    let image = program("_ZN4acme1fEv", ["two()", "one()"], [".LC0", ".LC1", ".LC2"]);
+    let image = literal(".LC2", "same") + &image;
+    assert_eq!(slots(&said(&source, &image, &map)), [f]);
+
+    // Any other difference leaves no slot, also of the functions before it.
+    let at = image.rfind("call\tputs").expect("the call of `h`");
+    let more = format!("{}nop\n\t{}", &image[..at], &image[at..]);
+    let found = said(&source, &more, &map);
+    differs(&found, "_ZN6legacy1hEv", "");
+    assert_eq!(slots(&found), [[""; 4]; 0]);
+}
+
+/// WP-892: a line of code stands for all constants of the table that it names. The
+/// ordinal counts them all, also those that did not change.
+#[test]
+fn wp892_the_constants_of_one_line_have_their_ordinals() {
+    let map = map(&["legacy::f()"], &[]);
+    let program = |f: &str, texts: [&str; 3]| {
+        let labels = [".LC0", ".LC1", ".LC2"];
+        let texts: String = labels.iter().zip(texts).map(|(l, t)| literal(l, t)).collect();
+        let table = "\t.section\t.data.rel.ro.local,\"aw\"\n.L__const.t:\n\t.quad\t.LC0\n\
+                     \t.quad\t.LC1\n\t.quad\t.LC2\n";
+        let body = ["leaq\t.L__const.t(%rip), %rsi", "leaq\t.LC1(%rip), %rdi", "ret"];
+        format!("{texts}{table}{}", function(f, &body))
+    };
+    let source = program("_ZN6legacy1fEv", ["a", "b", "c"]);
+    let slot = |line: usize, ordinal: usize, before: &str, after: &str| {
+        let at = |f: &str| format!("{f}#0:{line}:{ordinal}");
+        [at("_ZN6legacy1fEv"), at("_ZN4acme1fEv"), before.into(), after.into()]
+    };
+    let all = said(&source, &program("_ZN4acme1fEv", ["x", "y", "z"]), &map);
+    let first = [slot(1, 0, "a", "x"), slot(1, 1, "b", "y"), slot(1, 2, "c", "z")];
+    assert_eq!(slots(&all), [&first[..], &[slot(2, 0, "b", "y")]].concat());
+    let last = said(&source, &program("_ZN4acme1fEv", ["a", "b", "z"]), &map);
+    assert_eq!(slots(&last), [slot(1, 2, "c", "z")]);
+}
+
+/// WP-892: the place of a constant is that of the source's text, whatever image it
+/// is compared with. A local function without a name stands among the lines of its
+/// caller where its symbol changed, and is an entity where it did not. Those that
+/// nothing uses are then ordered by what they hold.
+#[test]
+fn wp892_a_slot_has_one_place_against_every_image() {
+    // `f` calls the local `l` before it uses a constant of its own.
+    let program = |space: &str, [a, b, c, d, e]: [&str; 5]| {
+        let (f, l) = (format!("_ZN{space}1fEv"), format!("_ZN{space}L1lEv"));
+        let call = format!("call\t{l}");
+        let local = |name: &str, label: &str| {
+            let symbol = format!("_ZN{space}L1{name}Ev");
+            format!("\t.text\n{symbol}:\n\tnop\n\tleaq\t{label}(%rip), %rdi\n\tret\n")
+        };
+        let texts = [(".LC0", a), (".LC1", b), (".LC2", c), (".LC3", d)];
+        texts.map(|(label, text)| literal(label, text)).concat()
+            + &format!("\t.section\t.info{f},\"a\",@progbits\n\t.string\t\"{e}\"\n")
+            + &local("n", ".LC2")
+            + &local("m", ".LC3")
+            + &local("l", ".LC0")
+            + &function(&f, &["nop", &call, "leaq\t.LC1(%rip), %rdi", &call, "ret"])
+    };
+    let source = program("6legacy", ["one()", "two()", "three()", "four()", "five()"]);
+    let places = |found: &Comparison| -> Vec<(String, String)> {
+        slots(found).into_iter().map(|[place, _, before, _]| (place, before)).collect()
+    };
+    let expected = [
+        ("(no label) .info_ZN6legacy1fEv,\"a\",@progbits#0:0:0", "five()"),
+        ("_ZN6legacy1fEv#0:3:0", "two()"),
+        ("_ZN6legacyL1lEv#0:1:0", "one()"),
+        ("_ZN6legacyL1mEv#0:1:0", "four()"),
+        ("_ZN6legacyL1nEv#0:1:0", "three()"),
+    ];
+    let expected = expected.map(|(place, text)| (place.to_owned(), text.to_owned()));
+    // The names of the source, as with a space in a printed argument, and new ones,
+    // each with texts in both orders.
+    let (stayed, moved) = (map(&[], &["legacy::f()"]), map(&["legacy::f()"], &[]));
+    for texts in [["a", "b", "c", "d", "e"], ["z", "y", "x", "w", "v"]] {
+        assert_eq!(places(&said(&source, &program("6legacy", texts), &stayed)), expected);
+        assert_eq!(places(&said(&source, &program("4acme", texts), &moved)), expected);
+    }
+}
+
+/// WP-892: a line can name a table of functions and constants. A local function in it
+/// is written there if its symbol changed. The constants behind it keep their places.
+#[test]
+fn wp892_a_local_function_in_a_table_moves_no_place() {
+    let program = |space: &str, [a, b]: [&str; 2]| {
+        let (f, l) = (format!("_ZN{space}1fEv"), format!("_ZN{space}L1lEv"));
+        literal(".LC0", a)
+            + &literal(".LC1", b)
+            + "\t.section\t.data.rel.ro.local,\"aw\"\n.L__const.t:\n"
+            + &format!("\t.quad\t{l}\n\t.quad\t.LC1\n")
+            + &format!("\t.text\n{l}:\n\tnop\n\tnop\n\tleaq\t.LC0(%rip), %rdi\n\tret\n")
+            + &function(&f, &["leaq\t.L__const.t(%rip), %rsi", "ret"])
+    };
+    let source = program("6legacy", ["a", "b"]);
+    let places = |image: &str, map: &Map| -> Vec<[String; 2]> {
+        let slots = slots(&said(&source, image, map)).into_iter();
+        slots.map(|[place, _, before, _]| [place, before]).collect()
+    };
+    let expected = [["_ZN6legacy1fEv#0:1:0", "b"], ["_ZN6legacyL1lEv#0:2:0", "a"]];
+    let (stayed, moved) = (map(&[], &["legacy::f()"]), map(&["legacy::f()"], &[]));
+    assert_eq!(places(&program("6legacy", ["x", "y"]), &stayed), expected);
+    assert_eq!(places(&program("4acme", ["x", "y"]), &moved), expected);
+}
+
+/// WP-892: an entity can have several parts, each a block of the text. They count in the
+/// order of the source's text: the initialisers of a file, and what stands without a
+/// label in sections whose headers read alike.
+#[test]
+fn wp892_the_parts_of_an_entity_count_in_the_order_of_the_text() {
+    let program = |f: &str, texts: [&str; 5]| {
+        let block = |header: &str, text: &str| {
+            format!("\t.section\t{header}\n\t.long\t1\n\t.string\t\"{text}\"\n")
+        };
+        let start = |n: usize| {
+            let init = format!("__cxx_global_var_init.{n}");
+            format!("\t.section\t.init_array.{n},\"aw\"\n\t.quad\t{init}\n\t.text\n{init}:\n")
+                + &format!("\tleaq\t.LC{n}(%rip), %rdi\n\tret\n")
+        };
+        literal(".LC1", texts[2])
+            + &literal(".LC2", texts[3])
+            + &block(".info,\"a\",@progbits", texts[0])
+            + &function(f, &["ret"])
+            + &block(".info,  \"a\",@progbits", texts[1])
+            + &block(".info, \"a\",@progbits", texts[4])
+            + &start(1)
+            + &start(2)
+    };
+    let map = map(&["legacy::f()"], &[]);
+    let source = program("_ZN6legacy1fEv", ["b", "a", "d", "c", "e"]);
+    let expected = [
+        ("(no label) .info, \"a\",@progbits#0:1:0", "a"),
+        ("(no label) .info, \"a\",@progbits#1:1:0", "e"),
+        ("(no label) .info,\"a\",@progbits#0:1:0", "b"),
+        (".init_array#0:0:0", "d"),
+        (".init_array#1:0:0", "c"),
+    ];
+    for texts in [["v", "w", "x", "y", "z"], ["z", "y", "x", "w", "v"]] {
+        let found = slots(&said(&source, &program("_ZN4acme1fEv", texts), &map));
+        let places: Vec<_> = found.iter().map(|[at, _, before, _]| (&**at, &**before)).collect();
+        assert_eq!(places, expected);
+    }
+}
+
+/// WP-892: two local functions that nothing uses are paired by what they hold, so a
+/// text that changed can put the other one beside a function. The slot says so: its
+/// place in the source is right, and that in the image is another function.
+#[test]
+fn wp892_a_slot_names_what_the_image_has_beside_it() {
+    let program = |space: &str, texts: [&str; 2]| {
+        let local = |name: &str, label: &str| {
+            let symbol = format!("_ZN{space}L1{name}Ev");
+            format!("\t.text\n{symbol}:\n\tleaq\t{label}(%rip), %rdi\n\tret\n")
+        };
+        literal(".LC0", texts[0])
+            + &literal(".LC1", texts[1])
+            + &local("l", ".LC0")
+            + &local("m", ".LC1")
+    };
+    let source = program("6legacy", ["a", "b"]);
+    let [l, m] = ["l", "m"].map(|n| format!("_ZN6legacyL1{n}Ev#0:0:0"));
+    let [new_l, new_m] = ["l", "m"].map(|n| format!("_ZN4acmeL1{n}Ev#0:0:0"));
+    let found = |texts| slots(&said(&source, &program("4acme", texts), &map(&[], &[])));
+    let slot = |a: &String, b: &String, before: &str, after: &str| {
+        [a.clone(), b.clone(), before.into(), after.into()]
+    };
+    assert_eq!(found(["x", "y"]), [slot(&l, &new_l, "a", "x"), slot(&m, &new_m, "b", "y")]);
+    assert_eq!(found(["y", "x"]), [slot(&l, &new_m, "a", "x"), slot(&m, &new_l, "b", "y")]);
+}
+
+/// WP-892: a constant in the object of a section that the program names is met with
+/// the object and with the function that uses the object, each at its own place.
+/// Start-up code has its places too.
+#[test]
+fn wp892_constants_of_named_sections_and_of_start_up_code_have_places() {
+    let map = map(&["legacy::f()"], &[]);
+    let program = |f: &str, [a, b]: [&str; 2]| {
+        let object = |label: &str, value: &str| {
+            format!("\t.section\tmine,\"aw\"\n{label}:\n\t.quad\t1\n\t.quad\t{value}\n")
+        };
+        let start = "\t.section\t.init_array,\"aw\"\n\t.quad\t__cxx_global_var_init\n\t.text\n\
+                     __cxx_global_var_init:\n\tleaq\t.LC1(%rip), %rdi\n\tret\n";
+        literal(".LC0", a)
+            + &literal(".LC1", b)
+            + &object("_Zfirst", "2")
+            + &object(".Lobject", ".LC0")
+            + start
+            + &function(f, &["leaq\t.Lobject(%rip), %rdi"])
+    };
+    let source = program("_ZN6legacy1fEv", ["a", "b"]);
+    let found = said(&source, &program("_ZN4acme1fEv", ["x", "y"]), &map);
+    let slot = |a: &str, b: &str, before: &str, after: &str| {
+        [a.to_owned(), b.to_owned(), before.to_owned(), after.to_owned()]
+    };
+    let expected = [
+        slot(".Lobject#0:1:0", ".Lobject#0:1:0", "a", "x"),
+        slot(".init_array#0:0:0", ".init_array#0:0:0", "b", "y"),
+        slot("_ZN6legacy1fEv#0:1:0", "_ZN4acme1fEv#0:1:0", "a", "x"),
+    ];
+    assert_eq!(slots(&found), expected);
+}
+
+/// WP-892, a stated limit: what stands behind an anchor of a section is written once
+/// in an entity. If a local function that is written among the lines comes to it
+/// first, the caller has no slot of its own there. The constant always has one.
+#[test]
+fn wp892_known_limit_a_shared_anchor_is_of_the_first_that_uses_it() {
+    let program = |space: &str, text: &str| {
+        let (f, l) = (format!("_ZN{space}1fEv"), format!("_ZN{space}L1lEv"));
+        let anchor = "adrp\tx0, .LANCHOR0";
+        literal(".LC0", text)
+            + "\t.section\t.data.rel.ro.local,\"aw\"\n\t.set\t.LANCHOR0, . + 0\n.LC1:\n\t.quad\t.LC0\n"
+            + &format!("\t.text\n{l}:\n\t{anchor}\n\tret\n")
+            + &function(&f, &[&format!("bl\t{l}"), anchor, "ret"])
+    };
+    let source = program("6legacy", "a");
+    let places = |image: &str, map: &Map| -> Vec<String> {
+        slots(&said(&source, image, map)).into_iter().map(|[place, ..]| place).collect()
+    };
+    let (of_f, of_l) = ("_ZN6legacy1fEv#0:2:0", "_ZN6legacyL1lEv#0:0:0");
+    let same_names = places(&program("6legacy", "b"), &map(&[], &["legacy::f()"]));
+    assert_eq!(same_names, [of_f, of_l]);
+    let new_names = places(&program("4acme", "b"), &map(&["legacy::f()"], &[]));
+    assert_eq!(new_names, [of_l]);
+}

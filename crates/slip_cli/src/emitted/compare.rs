@@ -7,7 +7,7 @@ use slip_model::Digest;
 use slip_model::migrate::symbols::Owners;
 use slip_model::relaxed::text_digest;
 
-use super::asm::{self, ChangedText, Emitted, Part};
+use super::asm::{self, ChangedText, Emitted, Part, Place, Spot};
 use super::identity::{Identity, Pairs, Sides, Symbols, Unplaced, identity};
 use super::order::{Rule, blamed, owned, shows_only_its_name};
 use super::{Nameless, Owned};
@@ -69,11 +69,32 @@ impl Text {
     }
 }
 
+/// One string constant at one place, if its text changed. Two uses of one constant
+/// are two, for the image can have another constant for each.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Slot {
+    /// Where the source uses it. It is the same whatever image the source is
+    /// compared with.
+    pub place: Place,
+    /// Where the image uses what the comparison put beside it. Local definitions
+    /// that nothing uses are paired by what they hold, so that a changed text can
+    /// put another one there.
+    pub image: Place,
+    /// The whole texts, as the assembler reads them.
+    pub before: String,
+    pub after: String,
+    /// See [`Text::digests`].
+    pub digests: Result<(Digest, Digest), &'static str>,
+}
+
 const NOT_WHOLE: &str = "it is not all of a constant without a name";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Comparison {
     pub verdict: Verdict,
+    /// Every place of the texts of [`Verdict::Strings`], by the places in the
+    /// source; empty for any other verdict.
+    pub slots: Vec<Slot>,
     /// Entities the source emits.
     pub entities: u64,
     /// How many of them hold a name that moved.
@@ -91,7 +112,12 @@ pub(crate) struct Comparison {
 #[derive(Default)]
 struct Rest<'a> {
     texts: Vec<Text>,
-    seen: BTreeSet<(&'a str, &'a str, bool)>,
+    /// By the number in `texts`.
+    seen: BTreeMap<(&'a str, &'a str, bool), usize>,
+    /// Every place of a changed text, in the source and in the image, with its
+    /// two texts and their number in `texts`. What several entities show by its
+    /// contents is met with each.
+    slots: BTreeMap<(Spot, Spot), (&'a str, &'a str, usize)>,
 }
 
 impl<'a> Rest<'a> {
@@ -102,25 +128,42 @@ impl<'a> Rest<'a> {
             && a.iter().zip(b).all(|(a, b)| {
                 a.section == b.section
                     && a.lines.len() == b.lines.len()
-                    && a.lines
-                        .iter()
-                        .zip(&b.lines)
-                        .all(|(x, y)| self.line(a.symbol.as_deref(), x, y))
+                    && (0..a.lines.len()).all(|at| self.line(a, b, at))
             })
     }
 
-    fn line(&mut self, user: Option<&str>, a: &'a str, b: &'a str) -> bool {
+    /// The same for the line number `at` of two parts that both have it.
+    fn line(&mut self, p: &'a Part, q: &'a Part, at: usize) -> bool {
+        let (a, b) = (&p.lines[at], &q.lines[at]);
         if a == b {
             return true;
         }
         // Lines that are not the same differ, also where no text shows it.
         let texts = asm::changed_texts(a, b).filter(|texts| !texts.is_empty());
         for text in texts.iter().flatten() {
-            if self.seen.insert((text.before, text.after, text.whole)) {
-                self.texts.push(Text::of(user, *text));
-            }
+            let number =
+                *self.seen.entry((text.before, text.after, text.whole)).or_insert_with(|| {
+                    self.texts.push(Text::of(p.symbol.as_deref(), *text));
+                    self.texts.len() - 1
+                });
+            let spots = (p.spot(at, text.at), q.spot(at, text.at));
+            self.slots.insert(spots, (text.before, text.after, number));
         }
         texts.is_some()
+    }
+
+    /// The slots with the names of their places.
+    fn named(&self, p: &Emitted, q: &Emitted) -> Vec<Slot> {
+        let slots = self.slots.iter().map(|((a, b), (before, after, number))| Slot {
+            place: p.place(*a),
+            image: q.place(*b),
+            before: (*before).to_owned(),
+            after: (*after).to_owned(),
+            digests: self.texts[*number].digests,
+        });
+        let mut slots: Vec<Slot> = slots.collect();
+        slots.sort_by(|a, b| (&a.place, &a.image).cmp(&(&b.place, &b.image)));
+        slots
     }
 }
 
@@ -250,6 +293,7 @@ pub(super) fn compare_symbols(
     let q = asm::emitted(image, &names.image);
     let mut out = Comparison {
         verdict: Verdict::Equal,
+        slots: Vec::new(),
         entities: p.entities.values().map(|parts| parts.len() as u64).sum(),
         moved: p.moved.len() as u64,
         type_names: BTreeSet::new(),
@@ -309,6 +353,7 @@ pub(super) fn compare_symbols(
         if !rest.texts.is_empty() {
             let changed = entities(&p, &q).filter(|(_, a, b)| changes(*a, *b));
             let movers = changed.flat_map(|(name, ..)| of_entity(&names, [&p, &q], name));
+            out.slots = rest.named(&p, &q);
             out.verdict = Verdict::Strings { movers: movers.collect(), texts: rest.texts };
         }
         let both = p.type_names.iter();
@@ -395,10 +440,11 @@ fn misplaced<'a>(p: &'a Emitted, q: &'a Emitted, rest: &mut Rest<'a>) -> Vec<(&'
     let mut out = Vec::new();
     let sections: BTreeSet<&String> = p.order.keys().chain(q.order.keys()).collect();
     for section in sections {
-        let lines = |e: &'a Emitted| e.order.get(section).map_or(&[][..], |part| &part.lines);
-        let (a, b) = (lines(p), lines(q));
+        let parts = [p, q].map(|e| e.order.get(section));
+        let [a, b] = parts.map(|part| part.map_or(&[][..], |part| &part.lines));
         for at in 0..a.len().max(b.len()) {
-            if !a.get(at).zip(b.get(at)).is_some_and(|(a, b)| rest.line(None, a, b)) {
+            let both = parts[0].zip(parts[1]).filter(|_| at < a.len().min(b.len()));
+            if !both.is_some_and(|(a, b)| rest.line(a, b, at)) {
                 out.extend([a, b].into_iter().filter_map(|l| Some((&**l.get(at)?, &**section))));
             }
         }
