@@ -1156,6 +1156,95 @@ mod split_tests {
         assert!(d.split_diagnostics(&table, &image, &ladders, &failures).is_empty());
     }
 
+    /// WP-889. One reader has an error at a declarator that the image splits. The
+    /// other has a finding in the same unit at a kept name that named a mover.
+    /// The mover would stay instead of the unit, but it does not cure the split.
+    #[test]
+    fn wp889_a_split_diagnostic_keeps_the_unit_beside_its_names() {
+        use crate::migrate_run::judge::tests::with_basis;
+        use crate::migrate_run::judge_sites::tests::mismatching_reader;
+        use crate::migrate_run::sweep::{SiteAnswer, gate, publication, publication_tests};
+        use crate::verify_diagnostics::{
+            Diagnostic, Evidence, Kind, Site as Written, UnitEvidence,
+        };
+        use slip_model::verdict::{Finding, FindingKind, Site as Mark, SourcePoint, Where};
+        use slip_verify::run::migration::{CandidateSite, MigrationReport, PhysicalSite};
+        const NAMED: Digest = Digest([3; 32]);
+        const FINDS: Digest = Digest([8; 32]);
+        const FAILS: Digest = Digest([9; 32]);
+        let (declarations, table, image, proposal) = fixture();
+        let kept = site(PATH, 36, 37);
+        let mut pass = super::super::Sweep::default();
+        pass.proposals.add(proposal);
+        pass.proposals.observe(kept.clone(), &[NAMED], slip_model::edits::Reason::None);
+        let mut p = pass.finish(&Default::default(), &Default::default());
+        p.declarations = declarations;
+        let mark = |offset, buffer| Mark {
+            file: PATH.to_vec(),
+            line: 1,
+            column: offset + 1,
+            source: Some(SourcePoint { offset, spelled: None, buffer, directive: None }),
+            ..Mark::default()
+        };
+        let file = &image.files[0];
+        let finding = Finding {
+            kind: FindingKind::Changed,
+            key: Some(KEY),
+            file: PATH.to_vec(),
+            pre: Some(KEY),
+            post: Some(NAMED),
+            name: String::new(),
+            location: Some(Where { pre: mark(36, file.pre), post: mark(42, file.post) }),
+        };
+        let (report, _) = mismatching_reader(FINDS, vec![finding]);
+        let point = Written {
+            file: slip_model::FileRef {
+                path: PATH.to_vec(),
+                size: file.post.size,
+                content: file.post.content,
+            },
+            lo: 30,
+            hi: 30,
+            kind: Kind::Caret,
+        };
+        let error = Diagnostic { message: "conflicting types".into(), sites: vec![point] };
+        let error = UnitEvidence { diagnostics: vec![error], ..UnitEvidence::default() };
+        let checked =
+            MigrationReport { sites: vec![SiteAnswer::Refuted], ..publication_tests::checked() };
+        let location =
+            PhysicalSite { path: PATH.to_vec(), lo: 36, hi: 37, pre_content: file.pre.content };
+        let sites = [CandidateSite { location, ordinary: None, readers: None }];
+        let mut judge = |readers: &[Digest]| {
+            let mut evidence = Evidence::new();
+            if readers.contains(&FAILS) {
+                evidence.diagnosed.insert(FAILS, error.clone());
+            }
+            let mut verdict = publication::Verdict { checked: true, ..Default::default() };
+            verdict.rejected.extend(readers.iter().map(|id| (*id, Default::default())));
+            let compared = gate::Compared {
+                round: 1,
+                overlay: &image,
+                report: &report,
+                checked: &checked,
+                evidence: &evidence,
+                slots: std::slice::from_ref(&kept),
+                sites: &sites,
+            };
+            let rule = slip_model::migrate::MigrateRule::parse("legacy", "acme").unwrap();
+            let context = super::super::Context { table: &table, rule: &rule };
+            let movers = BTreeSet::from([KEY, NEIGHBOUR, NAMED]);
+            let judged =
+                with_basis("wp889-split", |b| p.judge(b, context, &movers, &compared, verdict));
+            let instead = judged.blame.instead(&KEY).map(|n| n.keys().copied().collect::<Vec<_>>());
+            (judged.blame.units, instead)
+        };
+        // The finding alone: the mover that its name found stays for the unit.
+        assert_eq!(judge(&[FINDS]), (BTreeMap::from([(KEY, "finding")]), Some(vec![NAMED])));
+        let (units, instead) = judge(&[FINDS, FAILS]);
+        assert!(units.contains_key(&KEY));
+        assert_eq!(instead, None, "the unit of a split declarator stays itself");
+    }
+
     #[test]
     fn wp502_only_the_diagnosed_declaration_in_both_root_streams_repairs() {
         let (d, mut table, image, proposal) = fixture();
