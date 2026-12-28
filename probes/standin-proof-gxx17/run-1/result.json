@@ -1,0 +1,126 @@
+{
+  "label": [
+    "UNLANDED PROOF BRANCH, PARTS UNREVIEWED",
+    "Slip e53a61659e2d372b467e7b94ac0325496fdfdfbc, Kiln 67e0dfad13bc271bf6a61fa66d3ef76cde30a7f9",
+    "aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full",
+    "First merge only: WITHOUT main (no front-end pin 4b3c3cae9c1e, no stays derived from the ledger, no #520) and WITHOUT the second round of WP-862. A command that no edit reaches can keep the old symbol."
+  ],
+  "stop_reason": "refusal_free",
+  "rounds_run": 1,
+  "judge_rounds": 14,
+  "records_only": false,
+  "emitted_readers": {
+    "readers": 104,
+    "compared": 7,
+    "no_changed_file": 97,
+    "not_accepted_by_verify": 0,
+    "not_compiled": 0,
+    "undecided": 0,
+    "decided_by_records": 100,
+    "accepted_undecided": 4,
+    "decided_by_compiler": 0,
+    "refused": 0,
+    "proposed_without_row": {
+      "readers": 5,
+      "not_asked": 1160,
+      "not_listed": 1393
+    },
+    "paired_by_order": {
+      "pairs": 0,
+      "refused": {
+        "unequal_numbers": 0,
+        "elsewhere": 0,
+        "undefined": 0,
+        "type_descriptor": 0
+      },
+      "named_not_in_text": 1678
+    }
+  },
+  "emitted_time": {
+    "compiler_cpu_seconds": 18.01,
+    "seconds": 8.409510109
+  },
+  "released_by_code_comparison": {
+    "readers": 0,
+    "rows": {
+      "compiled_here": 0,
+      "site_is_a_class": 0,
+      "compiled_by_another_reader": 0,
+      "compiled_by_no_reader": 0
+    },
+    "further_places_may_exist": []
+  },
+  "movers": 53,
+  "stayers": 808,
+  "causes": {
+    "finding": 3,
+    "emitted": 1,
+    "diagnostic": 3,
+    "reach": 6,
+    "file": 37,
+    "inputs": 723,
+    "S7:dependent_to_primary": 17,
+    "S7:primary_to_dependent": 16,
+    "PhysicalFriend:physical_friend": 2
+  },
+  "emitted": [
+    {
+      "file": "RISCVVIntrinsicUtils.cpp",
+      "result": "equal",
+      "entities": 36,
+      "moved_entities": 34
+    },
+    {
+      "file": "TargetID.cpp",
+      "result": "equal",
+      "entities": 15,
+      "moved_entities": 4
+    },
+    {
+      "file": "TypeTraits.cpp",
+      "result": "equal",
+      "entities": 15,
+      "moved_entities": 7
+    },
+    {
+      "file": "OperatorPrecedence.cpp",
+      "result": "equal",
+      "entities": 2,
+      "moved_entities": 1
+    },
+    {
+      "file": "Stack.cpp",
+      "result": "equal",
+      "entities": 6,
+      "moved_entities": 3
+    },
+    {
+      "file": "ExpressionTraits.cpp",
+      "result": "equal",
+      "entities": 5,
+      "moved_entities": 2
+    },
+    {
+      "file": "MakeSupport.cpp",
+      "result": "equal",
+      "entities": 2,
+      "moved_entities": 1
+    }
+  ],
+  "history": [
+    {
+      "file": "CharInfoTest.cpp",
+      "reason": "a string constant changed, \"isDigit('0')\" -> \"::llvm::isDigit('0')\", and a changed text is not accepted yet",
+      "now": "unchanged",
+      "held": 51,
+      "named": 1
+    },
+    {
+      "file": "DarwinSDKInfoTest.cpp",
+      "reason": "a string constant changed, \"VersionTuple(1)\" -> \"::llvm::VersionTuple(1)\", and a changed text is not accepted yet",
+      "now": "unchanged",
+      "held": 27,
+      "named": 0
+    }
+  ]
+}
