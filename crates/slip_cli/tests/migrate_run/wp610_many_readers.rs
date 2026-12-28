@@ -6,7 +6,7 @@ use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, migrate_flags, steps_change_files};
 use super::wp584_compilers::code_at;
-use super::wp636_stays::{answered, control, stays};
+use super::wp636_stays::{answered, control};
 use super::wp820_holds::{origin, states};
 use super::*;
 use std::collections::BTreeSet;
@@ -339,8 +339,6 @@ fn wp610_a_string_of_another_macro_without_the_call() {
 /// texts are one constant, whose address the compiler loads once, and in the
 /// image they are two. So the image has other instructions, and is refused. It
 /// is right: the option publishes it, once per file, and it returns the same.
-/// The judged control keeps what the texts of the other two files name
-/// (WP-863 §6). Those are all the functions that move, so nothing is left.
 #[test]
 fn wp713_known_loss_one_text_that_becomes_two() {
     let header = format!("{STR}{TWO}{SHOW}");
@@ -362,22 +360,13 @@ fn wp713_known_loss_one_text_that_becomes_two() {
             assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
             // The other files are held for a changed text alone (WP-713 §4).
             let held = rows(&run.summary, "unconfirmed");
-            assert!(held.len() >= 2, "{tag}: {held:?}");
-            let (reader, others) = held.split_at(held.len() - 2);
+            let [reader, others @ ..] = held else { panic!("{:?}", run.summary) };
+            assert_eq!(others.len(), 2, "{tag}: {others:?}");
             for (other, file) in others.iter().zip(["/c.cpp", "/m.cpp"]) {
                 assert!(get_str(other, "main").unwrap().ends_with(file), "{tag}: {other:?}");
                 let why = get_str(other, "reason").unwrap();
                 assert!(why.ends_with("a changed text is not accepted yet"), "{tag}: {why}");
             }
-            if mode == "--judged-control" {
-                assert!(reader.is_empty(), "nothing stays for it: {tag}: {reader:?}");
-                let take = ["int", "long"].map(|of| format!("legacy::detail::Take({of})"));
-                let stays = stays(&run.summary);
-                let [(names, "printed_name", _)] = &stays[..] else { panic!("{tag}: {stays:?}") };
-                assert_eq!(*names, take, "{tag}");
-                continue;
-            }
-            let [reader] = reader else { panic!("{tag}: {held:?}") };
             assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{tag}: {reader:?}");
             assert_eq!(get_str(reader, "verify"), Some("verified"), "{tag}: {reader:?}");
             let why = get_str(reader, "reason").unwrap();
