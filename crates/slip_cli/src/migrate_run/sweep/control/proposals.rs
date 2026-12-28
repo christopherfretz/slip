@@ -32,6 +32,19 @@ pub(super) fn directive(table: &Physical, at: &Site) -> bool {
     })
 }
 
+/// Whether the text that a site had before is an answer. The original spelling
+/// is none while the entity moves. A directive names a scope, not the entity.
+/// Its original text is right where part of the namespace stays behind, and it
+/// needs no companion where the other part is not in this image.
+pub(super) fn original(
+    table: &Physical,
+    at: &Site,
+    subjects: &BTreeSet<Digest>,
+    movers: &BTreeSet<Digest>,
+) -> bool {
+    subjects.is_disjoint(movers) || directive(table, at)
+}
+
 impl Engine<'_, '_> {
     /// Set the projection to the control and replay each step on it. A step
     /// must give exactly the content its delta names, in a half of a trial
@@ -66,12 +79,7 @@ impl Engine<'_, '_> {
             if l.unit.is_some() || ladders.dropped.contains_key(at) {
                 continue;
             }
-            // The original spelling is no answer while the entity moves.
-            let moves = !l.subjects.is_disjoint(&self.movers);
-            // A directive names a scope, not the entity. Its original text
-            // is right where part of the namespace stays behind, and it needs
-            // no companion where the other part is not in this image.
-            let original = !moves || directive(self.context.table, at);
+            let original = original(self.context.table, at, &l.subjects, &self.movers);
             let next: VecDeque<_> = l
                 .rungs()
                 .iter()

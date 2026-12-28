@@ -48,6 +48,9 @@ pub(super) struct Survey {
     pub(super) openings: BTreeSet<Site>,
     files: BTreeMap<Vec<u8>, Content>,
     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
+    /// The units that a file declares outside an opening. The record has no
+    /// place for them (`MembersFact::outside`).
+    outside: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     /// The end of each namespace alias by its start.
     aliases: BTreeMap<Vec<u8>, BTreeMap<u64, u64>>,
     /// The aliases that name the movers' view in the image, each with the unit
@@ -84,8 +87,12 @@ impl Survey {
                 }
             }
             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
+                let fact = MembersFact::from_bytes(row).map_err(malformed)?;
+                if !fact.outside.is_empty() {
+                    self.outside.entry(blob.file.clone()).or_default().extend(fact.outside);
+                }
                 let members = self.members.entry(blob.file.clone()).or_default();
-                for opening in MembersFact::from_bytes(row).map_err(malformed)?.openings {
+                for opening in fact.openings {
                     if let Some((lo, hi)) = opening.name {
                         self.openings.insert(super::sweep::site(&blob.file, lo, hi));
                     }
@@ -156,13 +163,14 @@ impl Survey {
             .collect()
     }
 
-    /// The moving declarations of a file.
+    /// The moving declarations of a file, also those outside an opening.
     pub fn moving<'a>(
         &'a self,
         path: &'a [u8],
         movers: &'a BTreeSet<Digest>,
     ) -> impl Iterator<Item = Digest> + 'a {
-        self.declared(path).map(|m| m.key).filter(|key| movers.contains(key))
+        let outside = self.outside.get(path).into_iter().flatten().copied();
+        self.declared(path).map(|m| m.key).chain(outside).filter(|key| movers.contains(key))
     }
 
     /// The units that a finding of a reader names or lies in. A finding that

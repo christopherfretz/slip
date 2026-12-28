@@ -64,6 +64,8 @@ pub(super) struct Driver {
     records_only: bool,
     pub(super) second: Option<Second>,
     pub(super) images: Images,
+    /// Why the last search ended with nothing left to keep back (WP-919).
+    pub(super) ended: Vec<String>,
 }
 
 /// The readers that verify does not accept, which the second judge is not
@@ -95,6 +97,7 @@ impl Default for Driver {
             records_only: false,
             second: None,
             images: Images::default(),
+            ended: Vec::new(),
         }
     }
 }

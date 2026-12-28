@@ -2625,6 +2625,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         sweep::unwritten::text(out, ladders);
         sweep::control::text(out, ladders, changed_files.is_empty());
     }
+    for line in &judge_driver.ended {
+        let _ = writeln!(out, "{line}");
+    }
     for (name, (path, lo, hi)) in unwritten {
         let path = String::from_utf8_lossy(path);
         let _ = writeln!(out, "stays {name}: unwritten_name at {path}+{lo}..{hi}");

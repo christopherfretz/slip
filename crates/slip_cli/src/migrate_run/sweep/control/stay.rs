@@ -7,21 +7,23 @@ use super::{
     BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, Reason, RecheckFailure,
     Result, Trace, Value, compare, json_obj, json_u64, protocol,
 };
+use super::written::{Reached, sites_json};
 use crate::migrate_run::UnitTrack;
+use crate::migrate_run::census::Follows;
 use crate::migrate_run::judge::{Basis, Driver};
 use crate::migrate_run::reach;
 use crate::migrate_run::second::Refusal;
 
-type Units = BTreeMap<Digest, &'static str>;
+pub(super) type Units = BTreeMap<Digest, &'static str>;
 
 /// A reader for which every mover of a file stays, or of all it reads.
-struct Whole {
-    reader: Digest,
-    units: BTreeSet<Digest>,
-    main: Value,
-    reason: &'static str,
-    why: String,
-    held: usize,
+pub(super) struct Whole {
+    pub reader: Digest,
+    pub units: BTreeSet<Digest>,
+    pub main: Value,
+    pub reason: &'static str,
+    pub why: String,
+    pub held: usize,
 }
 
 /// WP-863: the stays for what the refusals of one reader's emitted code name.
@@ -190,8 +192,19 @@ impl Projection {
             (units, files) = self.whole_files(m, &open, movers, basis.tracks, false);
             answered = files.iter().map(|file| file.reader).collect();
         }
+        // WP-919: nothing that they read declares a mover, and an edit still
+        // reaches one of them.
+        let mut taken = BTreeMap::new();
         if units.is_empty() {
-            return Ok(None);
+            let reached = m.reached(&open, basis)?;
+            let tier = self.written(m, &reached, movers, table);
+            (units, files, taken) = (tier.units, tier.files, tier.taken);
+            if units.is_empty() && taken.is_empty() {
+                driver.ended = reached.iter().map(Reached::line).collect();
+                return Ok(None);
+            }
+            answered = files.iter().map(|file| file.reader).collect();
+            answered.extend(taken.values().flatten());
         }
         doubts.extend(
             files
@@ -273,6 +286,9 @@ impl Projection {
         if reach::enabled() {
             stay.push((reach::FOLDS, json_u64(folds)));
         }
+        if !taken.is_empty() {
+            stay.push(("sites", Value::Array(sites_json(&taken, m, basis)?)));
+        }
         self.trace.stays.push(json_obj(stay));
         let answered: protocol::Readers = answered.iter().map(|reader| reader.0).collect();
         let mut answered: protocol::Readers = answered.intersection(&open).copied().collect();
@@ -281,8 +297,12 @@ impl Projection {
             answered.clone_from(&open);
         }
         let keys = units.iter().map(|(key, &why)| (key, why.to_owned()));
+        // Where only writes are taken back, no mover stays that did not before.
+        let follows = if units.is_empty() { Follows::new() } else { follows };
         let hold = StayHold::new(basis.round + 1, keys, &follows, table);
+        let hold = hold.taken(taken.keys().cloned().collect());
         self.trace.run.push(hold.rows(m.row_ids(rejected, &answered)), basis.tracks)?;
+        self.trace.kept_written.extend(taken.into_keys());
         self.pin_related(&units, round);
         Ok(Some(round))
     }

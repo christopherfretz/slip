@@ -39,6 +39,9 @@ pub(super) struct Measured {
     pub unverified: Vec<(Digest, String, bool)>,
     /// The readers of no edited file, whatever verify said of them.
     pub unchanged: slip_verify::run::IdenticalFold,
+    /// The image, and which of its edits reach which reader.
+    pub image: Arc<Overlay>,
+    pub reach: slip_verify::run::EditReach,
 }
 
 /// How many rows of one unchanged reader the report lists.
@@ -363,6 +366,8 @@ impl Engine<'_, '_> {
             publishes,
             unverified,
             unchanged: report.identical().clone(),
+            image: Arc::clone(&image.overlay),
+            reach: report.edit_reach(),
         };
         Ok(protocol::Judgment { evidence, readers })
     }

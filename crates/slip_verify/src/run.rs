@@ -29,6 +29,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use slip_model::agreement::{How, RuleUse};
 use slip_model::declared::{Declared, ExistingLocal};
@@ -1260,6 +1261,138 @@ struct Identities {
     unknown: Option<Vec<u8>>,
 }
 
+/// [`Report::command_files`], by observer.
+type CommandFiles = BTreeMap<Digest, Result<Vec<Vec<u8>>, String>>;
+
+/// Which edits reach a reader, for one overlay: what `Report::edit_reaches`
+/// answers from. It can be asked after the report is gone.
+#[derive(Clone, Debug, Default)]
+pub struct EditReach {
+    /// The round of the map shards that it is asked with.
+    pre: u64,
+    /// [`Report::migration_edits`]: only a file whose bytes change is an edit.
+    migration: bool,
+    identities: Option<Arc<Identities>>,
+    command_files: Arc<CommandFiles>,
+}
+
+impl EditReach {
+    /// Why an edit of `overlay` may reach `observer`, or `None`: the answer of
+    /// `Report::edit_reaches`.
+    pub fn why(&self, overlay: &Overlay, observer: &Digest, map: &Shard) -> Option<String> {
+        self.walk(overlay, observer, map, None)
+    }
+
+    /// The same answer, with every file that `overlay` changes and the
+    /// observer read, as the overlay spells it. No file is given for a reason
+    /// that names none.
+    pub fn files(
+        &self,
+        overlay: &Overlay,
+        observer: &Digest,
+        map: &Shard,
+    ) -> (Option<String>, BTreeSet<Vec<u8>>) {
+        let mut files = BTreeSet::new();
+        let why = self.walk(overlay, observer, map, Some(&mut files));
+        (why, files)
+    }
+
+    /// The first reason. Without `files` the walk ends there.
+    fn walk(
+        &self,
+        overlay: &Overlay,
+        observer: &Digest,
+        map: &Shard,
+        mut files: Option<&mut BTreeSet<Vec<u8>>>,
+    ) -> Option<String> {
+        if map.observer != *observer || map.phase != Phase::Map || map.round != self.pre {
+            return Some(format!(
+                "its map shard is not its shard of phase map, round {}",
+                self.pre
+            ));
+        }
+        if map.outcome.status != Status::Ok {
+            return Some("its map shard is not ok".to_owned());
+        }
+        let Some(inputs) = &map.inputs else {
+            return Some("its map shard has no inputs".to_owned());
+        };
+        let command_files = match self.command_files.get(observer) {
+            None => &[][..],
+            Some(Ok(files)) => files,
+            Some(Err(why)) => {
+                return Some(format!("the files of its command are not known: {why}"));
+            }
+        };
+        // An input that had other bytes than the entry's `pre` is not known
+        // to be identical.
+        let edited = |path: &[u8], read: Option<&slip_model::FileRef>| {
+            overlay.find(path).map(|at| &overlay.files[at]).filter(|f| {
+                !self.migration
+                    || f.pre != f.post
+                    || read.is_some_and(|i| (i.size, i.content) != (f.pre.size, f.pre.content))
+            })
+        };
+        let inputs = || {
+            let read = inputs.iter().map(|i| (&i.path, Some(i)));
+            read.chain(command_files.iter().map(|path| (path, None)))
+        };
+        let mut first = None;
+        for (read, i) in inputs() {
+            let Some(file) = edited(read, i) else { continue };
+            first.get_or_insert_with(|| {
+                format!("its map shard read the overlay's {}", String::from_utf8_lossy(read))
+            });
+            let Some(files) = &mut files else { return first };
+            if file.pre != file.post {
+                files.insert(file.path.clone());
+            }
+        }
+        // By identity (`spec/edits.md` §8.2): a file of the overlay may be
+        // read under another spelling (a hard link, a case-insensitive
+        // volume).
+        let Some(ids) = &self.identities else {
+            return first.or_else(|| Some("the run gave no file identities".to_owned()));
+        };
+        // An overlay replaces existing files and creates none
+        // (`spec/edits.md` §7.1): an entry with no identity is a path that
+        // finds nothing, as a created file would be, which a lookup that
+        // failed in the pre-image could find now (§5.5 (b)).
+        if let Some(path) = &ids.unknown {
+            first.get_or_insert_with(|| {
+                format!("the overlay's {} has no identity", String::from_utf8_lossy(path))
+            });
+            if files.is_none() {
+                return first;
+            }
+        }
+        let edited = if self.migration { &ids.edited } else { &ids.overlaid };
+        for (path, _) in inputs() {
+            let why = match ids.ids.get(path) {
+                None => format!("its input {} has no identity", String::from_utf8_lossy(path)),
+                Some(id) if edited.contains(id) => {
+                    if let Some(files) = &mut files {
+                        let same = overlay.files.iter().filter(|f| {
+                            f.pre != f.post && ids.ids.get(&f.path).is_some_and(|other| other == id)
+                        });
+                        files.extend(same.map(|f| f.path.clone()));
+                    }
+                    format!(
+                        "its map shard read an overlay file as {}",
+                        String::from_utf8_lossy(path)
+                    )
+                }
+                Some(_) => continue,
+            };
+            first.get_or_insert(why);
+            if files.is_none() {
+                return first;
+            }
+        }
+        first
+    }
+}
+
 /// Fold check configuration for section 54 (`relaxed`, `spec/verify.md` §9.3,
 /// `m4-trusted-base-gaps.md` §5.1; work package WP-187).
 #[derive(Clone, Debug)]
@@ -1531,11 +1664,11 @@ pub struct Report {
     pattern_residue: OnceCell<BTreeMap<u64, PatternResidue>>,
     /// The file identities the caller found ([`Report::identities`]), and
     /// the overlay's files' among them; `None` until given.
-    identities: Option<Identities>,
+    identities: Option<Arc<Identities>>,
     /// [`Report::migration_edits`]: whether Rule U replaces a verdict.
     migration_edits: Option<bool>,
     /// [`Report::command_files`], by observer.
-    command_files: BTreeMap<Digest, Result<Vec<Vec<u8>>, String>>,
+    command_files: Arc<CommandFiles>,
     /// The notes `names_changed` of the `verified` and `mismatch` shards,
     /// by key.
     names: BTreeMap<Digest, NameGroup>,
@@ -1726,7 +1859,7 @@ impl Report {
             string_qualified: BTreeMap::new(),
             identities: None,
             migration_edits: None,
-            command_files: BTreeMap::new(),
+            command_files: Arc::default(),
             rebuilt,
             surplus: BTreeMap::new(),
             existing: declared.existing().to_vec(),
@@ -2001,7 +2134,7 @@ impl Report {
                 }
             }
         }
-        self.identities = Some(Identities { ids, overlaid, edited, unknown });
+        self.identities = Some(Arc::new(Identities { ids, overlaid, edited, unknown }));
     }
 
     /// Adds the identities of more files, such as the inputs of the
@@ -2012,7 +2145,7 @@ impl Report {
     /// If [`Report::identities`] was not called.
     pub fn more_identities(&mut self, ids: impl IntoIterator<Item = (Vec<u8>, FileId)>) {
         let known = self.identities.as_mut().expect("Report::identities was called");
-        known.ids.extend(ids);
+        Arc::make_mut(known).ids.extend(ids);
     }
 
     /// Before the first `add`: the run is a migration, and a pre shard given
@@ -2030,7 +2163,7 @@ impl Report {
     /// count as its inputs in §5.5's check. Their identities are given with
     /// the others.
     pub fn command_files(&mut self, observer: Digest, files: Result<Vec<Vec<u8>>, String>) {
-        self.command_files.insert(observer, files);
+        Arc::make_mut(&mut self.command_files).insert(observer, files);
     }
 
     /// Whether the run has rules (`Declared.rules` not empty).
@@ -3148,81 +3281,17 @@ impl Report {
         let Some(o) = &self.overlay else {
             return Some("the run has no overlay".to_owned());
         };
-        if map.observer != *observer || map.phase != Phase::Map || map.round != self.pre {
-            return Some(format!(
-                "its map shard is not its shard of phase map, round {}",
-                self.pre
-            ));
+        self.edit_reach().why(&o.overlay, observer, map)
+    }
+
+    /// What `Report::edit_reaches` answers from, but for the overlay.
+    pub fn edit_reach(&self) -> EditReach {
+        EditReach {
+            pre: self.pre,
+            migration: self.migration_edits.is_some(),
+            identities: self.identities.clone(),
+            command_files: Arc::clone(&self.command_files),
         }
-        if map.outcome.status != Status::Ok {
-            return Some("its map shard is not ok".to_owned());
-        }
-        let Some(inputs) = &map.inputs else {
-            return Some("its map shard has no inputs".to_owned());
-        };
-        let command_files = match self.command_files.get(observer) {
-            None => &[][..],
-            Some(Ok(files)) => files,
-            Some(Err(why)) => {
-                return Some(format!("the files of its command are not known: {why}"));
-            }
-        };
-        let migration = self.migration_edits.is_some();
-        // An input that had other bytes than the entry's `pre` is not known
-        // to be identical.
-        let edited = |path: &[u8], read: Option<&slip_model::FileRef>| {
-            o.overlay.find(path).is_some_and(|at| {
-                let f = &o.overlay.files[at];
-                !migration
-                    || f.pre != f.post
-                    || read.is_some_and(|i| (i.size, i.content) != (f.pre.size, f.pre.content))
-            })
-        };
-        let inputs = || {
-            let read = inputs.iter().map(|i| (&i.path, Some(i)));
-            read.chain(command_files.iter().map(|path| (path, None)))
-        };
-        if let Some((read, _)) = inputs().find(|(path, i)| edited(path, *i)) {
-            return Some(format!(
-                "its map shard read the overlay's {}",
-                String::from_utf8_lossy(read)
-            ));
-        }
-        // By identity (`spec/edits.md` §8.2): a file of the overlay may be
-        // read under another spelling (a hard link, a case-insensitive
-        // volume).
-        let Some(ids) = &self.identities else {
-            return Some("the run gave no file identities".to_owned());
-        };
-        // An overlay replaces existing files and creates none
-        // (`spec/edits.md` §7.1): an entry with no identity is a path that
-        // finds nothing, as a created file would be, which a lookup that
-        // failed in the pre-image could find now (§5.5 (b)).
-        if let Some(path) = &ids.unknown {
-            return Some(format!(
-                "the overlay's {} has no identity",
-                String::from_utf8_lossy(path)
-            ));
-        }
-        let edited = if migration { &ids.edited } else { &ids.overlaid };
-        for (path, _) in inputs() {
-            match ids.ids.get(path) {
-                None => {
-                    return Some(format!(
-                        "its input {} has no identity",
-                        String::from_utf8_lossy(path)
-                    ));
-                }
-                Some(id) if edited.contains(id) => {
-                    return Some(format!(
-                        "its map shard read an overlay file as {}",
-                        String::from_utf8_lossy(path)
-                    ));
-                }
-                Some(_) => {}
-            }
-        }
-        None
     }
 
     /// Rule U (§5.5) for an observer that no edit reaches
