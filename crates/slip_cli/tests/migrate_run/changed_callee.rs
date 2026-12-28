@@ -101,7 +101,7 @@ fn not_accepted(ran: &Ran, file: &str) -> (String, Vec<(String, BTreeSet<String>
         // `equal`: verify has no such row in the image that is published.
         let now = if ran.patch.is_empty() { "unchanged" } else { "equal" };
         assert_eq!(get_str(reader, "now"), Some(now), "{}: {}", ran.at, ran.said);
-        why = get_str(reader, "reason").unwrap().to_owned();
+        get_str(reader, "reason").unwrap().clone_into(&mut why);
     } else {
         assert_eq!(ran.patch, "", "{}", ran.at);
     }
@@ -173,8 +173,8 @@ fn wp908_another_callee_in_an_assertion_is_refused_beside_a_moved_name() {
         if mode == ENGINE {
             assert_eq!(rows(&ran.summary, "judge_passes").len(), 2, "{}", ran.at);
             let stay = rows(get_field(&ran.summary, "stayer_census").unwrap(), "rows");
-            let cause = |row| (get_str(row, "name").unwrap(), get_str(row, "cause"));
-            let held = stay.iter().map(cause).filter(|(_, cause)| cause.is_some());
+            let named = |row| (get_str(row, "name").unwrap(), get_str(row, "cause"));
+            let held = stay.iter().map(named).filter(|(_, cause)| cause.is_some());
             let mut held: Vec<_> = held.collect();
             held.sort_unstable();
             let file = Some("hold:file");

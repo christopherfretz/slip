@@ -461,9 +461,22 @@ fn found_differs(counters: std::result::Result<Vec<Counter>, String>) -> Option<
     }
 }
 
+/// [`found_differs`] of the reader `id` in the verify pass `round` of `plan`.
+fn found_in(
+    store: &Store,
+    (plan, round): (&Digest, u64),
+    readers: &[Reader<'_>],
+    id: Digest,
+) -> Option<String> {
+    let reader = readers.iter().find(|r| r.observer.id == id);
+    let reader = reader.ok_or_else(|| format!("{id} is no reader of the image"));
+    let of = |r: &Reader<'_>| shard(store, (plan, Phase::Verify, round), r.observer);
+    found_differs(reader.and_then(of).map(|(shard, _)| shard.counters))
+}
+
 /// Accepts in `verdict` those of the readers `marked`, which verify cannot
 /// decide, whose answer is [`Covered`] and against which `found` has nothing
-/// ([`found_differs`]), and says of the others why not.
+/// ([`found_in`]), and says of the others why not.
 fn settle_undecided(
     basis: &Basis<'_>,
     (marked, hold): (Vec<Digest>, bool),
@@ -589,12 +602,7 @@ impl Second {
         said.proposed.extend(proposed.into_inner().unwrap_or_else(PoisonError::into_inner));
         let marked = |reader: &&Reader<'_>| verdict.undecided.contains_key(&reader.observer.id);
         let marked: Vec<Digest> = readers.iter().filter(marked).map(|r| r.observer.id).collect();
-        let found = |id| {
-            let reader = readers.iter().find(|r| r.observer.id == id);
-            let reader = reader.ok_or_else(|| format!("{id} is no reader of the image"));
-            let of = |r: &Reader<'_>| shard(store, (&plan, Phase::Verify, round), r.observer);
-            found_differs(reader.and_then(of).map(|(shard, _)| shard.counters))
-        };
+        let found = |id| found_in(store, (&plan, round), &readers, id);
         settle_undecided(basis, (marked, self.hold), found, &answers, said, verdict);
         let none = (BTreeSet::new(), Nameless::new());
         for (observer, answer) in &answers {
