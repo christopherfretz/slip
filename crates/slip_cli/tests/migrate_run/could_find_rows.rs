@@ -1,0 +1,631 @@
+//! Rows that differ only in what the unresolved lookups of a template could
+//! find, and the comparison of the compiled code that decides them (WP-875,
+//! `spec/landed/migrate/WP-799.md` §1, §2 and §4, `spec/verify.md` §4 step 2r).
+
+use std::collections::BTreeMap;
+
+use slip_model::Shard;
+use slip_model::verdict::FindingKind;
+
+use super::emitted_images::{Compiler, Ran, clang};
+use super::equal_undecided::{Case, compilers, left_out, moved, value};
+use super::wp463_ladders::rows;
+use super::*;
+
+const ENGINE: &str = "--judged-control";
+const CLOSED: &str = "--closed-world";
+const HOLD: &str = "--hold-unseen-rows";
+
+/// A program: `w` is in `acme` before the owned header, `t` in it after that.
+/// `own` is in `legacy`, and `main` is the text of `m.cpp`.
+#[derive(Clone, Copy)]
+struct Text {
+    w: &'static str,
+    t: &'static str,
+    own: &'static str,
+    main: &'static str,
+    policy: &'static str,
+}
+
+const NO_TEXT: Text = Text { w: "", t: "", own: "", main: "", policy: "" };
+
+impl Text {
+    fn case(self, tag: &str, further: &[(&'static str, &str)]) -> Case {
+        let Self { w, t, own, main, policy } = self;
+        let w = format!("#pragma once\nnamespace acme {{\n{w}\n}}\n");
+        let t = format!("#pragma once\n#include \"dep/w.h\"\nnamespace acme {{\n{t}\n}}\n");
+        let own = format!("#pragma once\n#include \"dep/w.h\"\nnamespace legacy {{\n{own}\n}}\n");
+        let main = format!("#include \"own.h\"\n#include \"dep/t.h\"\n{main}\n");
+        let files = [("dep/w.h", &*w), ("dep/t.h", &*t), ("own.h", &*own), ("m.cpp", &*main)];
+        Case::with_policy(tag, policy, &[&files, further].concat())
+    }
+
+    fn run(self, tag: &str, compiler: &Compiler, standard: &str, further: &[&str]) -> Ran {
+        self.case(tag, &[]).run(compiler, standard, &[&[ENGINE, CLOSED], further].concat())
+    }
+}
+
+/// The counters `verify.relaxed.*` of the first judgment of the reader `file`,
+/// without that prefix, and those of the walk with their whole name; and the
+/// kinds and names of its findings.
+fn judged(ran: &Ran, file: &str) -> (BTreeMap<String, u64>, Vec<(FindingKind, String)>) {
+    let plan = Digest::from_hex(get_str(&ran.summary, "plan").unwrap()).unwrap();
+    let reader = get_str(unit(&ran.summary, file), "observer").unwrap();
+    let store = Store::open(&ran.root.join("store"), Access::Shared).unwrap();
+    let round = get_u64(&rows(&ran.summary, "judge_passes")[0], "verify_round").unwrap();
+    let reader = Digest::from_hex(reader).unwrap();
+    let bytes = store.read_shard(&plan, Phase::Verify, round, &reader).unwrap().unwrap();
+    let shard = Shard::from_bytes(&bytes).unwrap();
+    let counters = shard.counters.iter().filter_map(|c| {
+        let name = c.name.strip_prefix("verify.relaxed.");
+        let name = name.or_else(|| c.name.starts_with("digest.relax.").then_some(&*c.name));
+        name.map(|name| (name.to_owned(), c.value))
+    });
+    let findings = shard.verdict.map_or(Vec::new(), |v| v.findings);
+    (counters.collect(), findings.into_iter().map(|f| (f.kind, f.name)).collect())
+}
+
+fn counter(ran: &Ran, name: &str) -> u64 {
+    judged(ran, "/m.cpp").0.get(name).copied().unwrap_or(0)
+}
+
+/// Verify marks one `changed` row and does not accept it, the compiled code is
+/// equal, and the image is published with the row in the report.
+fn released(ran: &Ran, compiler: &Compiler, standard: &str, value: i32, class: &str) {
+    moved(ran, compiler, standard, [value, value]);
+    let (counters, findings) = judged(ran, "/m.cpp");
+    assert_eq!(counters.get("sets_only"), Some(&1), "{}: {counters:?}", ran.at);
+    assert!(matches!(&findings[..], [(FindingKind::Changed, _)]), "{}: {findings:?}", ran.at);
+    let [reader] = rows(&ran.summary, "emitted") else { panic!("{}: {}", ran.at, ran.said) };
+    let undecided = get_field(reader, "undecided").unwrap();
+    let [row] = rows(undecided, "differing") else { panic!("{}: {undecided:?}", ran.at) };
+    let said = ["row", "class", "why"].map(|field| get_str(row, field).unwrap());
+    assert_eq!(said, ["changed", class, "sets of unresolved lookups only"], "{}", ran.at);
+    let all = get_field(&ran.summary, "released_by_code_comparison").unwrap();
+    assert_eq!(get_u64(get_field(all, "rows").unwrap(), class), Some(1), "{}: {all:?}", ran.at);
+}
+
+/// Verify alone refuses the first image: no compiler is asked. Nothing moves,
+/// and the program is as it was.
+fn refused_by_verify(ran: &Ran, compiler: &Compiler, standard: &str, before: i32) {
+    assert_eq!(ran.patch, "", "{}", ran.at);
+    let (counters, findings) = judged(ran, "/m.cpp");
+    assert_eq!(counters.get("sets_only"), None, "{}: {counters:?}", ran.at);
+    assert_eq!(counters.get("refused.digest"), Some(&1), "{}: {counters:?}", ran.at);
+    let changed = findings.iter().any(|(kind, _)| *kind == FindingKind::Changed);
+    assert!(changed, "{}: {findings:?}", ran.at);
+    // Asked, the reader would be listed in one of the two.
+    for list in ["emitted", "unconfirmed"] {
+        assert!(rows(&ran.summary, list).is_empty(), "{}: {}", ran.at, ran.said);
+    }
+    assert_eq!(value(compiler, standard, &ran.root.join("src"), "-O0"), before, "{}", ran.at);
+}
+
+const PUT: Text = Text {
+    w: "struct OS { int n = 0; OS &operator<<(int v) { n += v; return *this; } };",
+    t: "template <class S, class T> S &&put(S &&s, const T &v) { s << v; return static_cast<S &&>(s); }",
+    own: "enum Kind { A };\nacme::OS &operator<<(acme::OS &, Kind);",
+    main: "acme::OS &legacy::operator<<(acme::OS &o, legacy::Kind) { return o << 5; }
+int use() { acme::OS o; acme::put(o, 1); return o.n; }
+int main() { acme::OS o; o << legacy::A; return use() + o.n; }",
+    policy: "",
+};
+
+/// The operator that moves in is one more function that the pattern could
+/// find; the specialization selects the member as before. An implicit
+/// instantiation has code where it is used, so its class is the one for which
+/// no record says that this reader compiles it (`WP-799.md` §2); an explicit
+/// one is compiled here.
+#[test]
+fn gained_operator_set_is_released_by_equal_code() {
+    let explicit = "acme::OS &legacy::operator<<(acme::OS &o, legacy::Kind) { return o << 5; }
+template acme::OS &acme::put<acme::OS &, int>(acme::OS &, const int &);
+int main() { acme::OS o; o << legacy::A; acme::put(o, 1); return o.n; }";
+    for compiler in compilers() {
+        for (text, class) in
+            [(PUT, "not_known_compiled"), (Text { main: explicit, ..PUT }, "compiled_here")]
+        {
+            let ran = text.run(&format!("gained-{class}"), &compiler, "c++17", &[]);
+            released(&ran, &compiler, "c++17", 6, class);
+            let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
+            assert!(stdout.contains(" 2 movers, 0 stayers,"), "{}: {stdout}", ran.at);
+            let (counters, _) = judged(&ran, "/m.cpp");
+            let counters: Vec<_> = counters.iter().map(|(name, n)| (&**name, *n)).collect();
+            let want =
+                [("digest.relax.sites.sets", 1), ("gained", 1), ("refused", 1), ("sets_only", 1)];
+            assert_eq!(counters, want, "{}", ran.at);
+        }
+    }
+}
+
+/// The operator that moves in is the better match for the call that this
+/// reader instantiates.
+#[test]
+fn gained_candidate_that_is_selected_refuses() {
+    let text = Text {
+        own: "enum Kind { A };\nacme::OS &operator<<(acme::OS &, long);",
+        main: "acme::OS &legacy::operator<<(acme::OS &o, long) { return o << 5; }
+int main() { acme::OS o; acme::put(o, 1L); return o.n + legacy::A; }",
+        ..PUT
+    };
+    for compiler in compilers() {
+        let ran = text.run("selected", &compiler, "c++17", &[]);
+        refused_by_verify(&ran, &compiler, "c++17", 1);
+    }
+}
+
+/// §4: no reader compiles the pattern. The row is released and listed; the
+/// option holds it, and what moves with it.
+#[test]
+fn pattern_nobody_instantiates_is_listed() {
+    let main = "acme::OS &legacy::operator<<(acme::OS &o, legacy::Kind) { return o << 5; }
+int main() { acme::OS o; o << legacy::A; return o.n; }";
+    let text = Text { main, ..PUT };
+    for compiler in compilers() {
+        let ran = text.run("nobody", &compiler, "c++17", &[]);
+        released(&ran, &compiler, "c++17", 5, "compiled_by_no_reader");
+        let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
+        let listed = "released, compiled_by_no_reader: ";
+        let line = stdout.lines().find_map(|line| line.strip_prefix(listed)).unwrap();
+        assert!(line.contains("/dep/t.h:4: changed `template <class, class>"), "{line}");
+
+        let held = text.run("nobody-held", &compiler, "c++17", &[HOLD]);
+        left_out(&held, "--hold-unseen-rows: 1 row(s) that differ are not wholly in code");
+        assert_eq!(counter(&held, "sets_only"), 1, "{}", held.at);
+    }
+}
+
+/// `w` has the functions that a pattern finds, and what moves in is not chosen
+/// by a call with an `OS`.
+const NOT_CHOSEN: Text = Text {
+    w: "struct OS { };\nchar emit(OS, long);",
+    own: "struct K { };\nchar emit(K, int);",
+    ..NO_TEXT
+};
+
+/// The same, but what moves in is the better match for `emit(OS(), 0)`, and
+/// has another type.
+const CHOSEN: Text = Text { own: "struct K { };\nint emit(acme::OS, int);", ..NOT_CHOSEN };
+
+/// The text of `m.cpp` for a set that gains [`NOT_CHOSEN`]'s function.
+macro_rules! with_emit {
+    ($rest:literal) => {
+        concat!("char legacy::emit(legacy::K, int) { return 1; }\n", $rest)
+    };
+}
+
+/// A set in a signature is a site like one in a body: the rule asks for
+/// equal selections, not for a place in the declaration.
+#[test]
+fn set_in_a_signature_is_released_by_equal_code() {
+    let calls = with_emit!("int main() { return acme::show(acme::OS()); }");
+    let texts = [
+        (
+            "result",
+            "template <class T> auto show(const T &v) -> decltype(emit(v, 0)) { return 7; }",
+        ),
+        (
+            "parameter",
+            "template <class T> int show(const T &v, decltype(emit(T(), 0)) * = nullptr) { return 7; }",
+        ),
+    ];
+    for compiler in compilers() {
+        for (tag, t) in texts {
+            let text = Text { t, main: calls, ..NOT_CHOSEN };
+            let ran = text.run(&format!("signature-{tag}"), &compiler, "c++17", &[]);
+            released(&ran, &compiler, "c++17", 7, "not_known_compiled");
+        }
+    }
+}
+
+/// `show` with a second overload for a failed substitution.
+const SHOW: &str =
+    "template <class T> auto show(const T &v, int) -> decltype(emit(v, 0), 1) { return 3; }
+template <class T> int show(const T &v, long) { return 4; }";
+
+/// The function that moves in is selected in the signature: the type of the
+/// result changes, a substitution that failed succeeds, a deduction guide
+/// gives another class.
+#[test]
+fn candidate_selected_in_a_signature_refuses() {
+    let result = "template <class T> auto show(const T &v) -> decltype(emit(v, 0)) { return 7; }";
+    let guide = "template <class T> struct G { T t; template <class U> G(U) : t() {} };
+template <class T> G(T t) -> G<decltype(emit(t, 0))>;";
+    let size = "int main() { return sizeof(acme::show(acme::OS())); }";
+    let fails = Text { w: "struct OS { };\nvoid emit();", ..CHOSEN };
+    let texts = [
+        ("result", Text { t: result, main: size, ..CHOSEN }, 1),
+        (
+            "starts",
+            Text { t: SHOW, main: "int main() { return show(acme::OS(), 0); }", ..fails },
+            4,
+        ),
+        (
+            "guide",
+            Text { t: guide, main: "int main() { return sizeof(acme::G{acme::OS()}); }", ..CHOSEN },
+            1,
+        ),
+    ];
+    let compiler = clang();
+    for (tag, text, before) in texts {
+        let ran = text.run(&format!("signature-{tag}"), &compiler, "c++17", &[]);
+        refused_by_verify(&ran, &compiler, "c++17", before);
+    }
+}
+
+/// The function that moves away was selected in the signature of a template
+/// that stays. The substitution fails after the move, and another overload is
+/// called.
+#[test]
+fn substitution_that_starts_to_fail_refuses() {
+    let own = "struct Pin { };\nint emit(Pin, int);
+template <class T> auto show(const T &v, int) -> decltype(emit(v, 0), 1) { return 3; }
+template <class T> int show(const T &v, long) { return 4; }";
+    let main = "int legacy::emit(legacy::Pin, int) { return 1; }
+int main() { return legacy::show(legacy::Pin(), 0); }";
+    let policy = "stay legacy::Pin\nstay legacy::show\n";
+    let text = Text { own, main, policy, ..NO_TEXT };
+    let compiler = clang();
+    let ran = text.run("fails", &compiler, "c++17", &[]);
+    refused_by_verify(&ran, &compiler, "c++17", 3);
+}
+
+const BUILDER: Text = Text {
+    own: "struct Null { };
+struct Sink { int n = 0; Sink &operator<<(int v) { n += v; return *this; } };
+Sink &operator<<(Sink &, Null);
+struct Builder {
+  Sink *s;
+  Sink &sink() const { return *s; }
+  template <class T> const Builder &operator<<(const T &v) const { sink() << v; return *this; }
+};",
+    main: "legacy::Sink &legacy::operator<<(legacy::Sink &o, legacy::Null) { return o << 5; }
+int main() { legacy::Sink s; legacy::Builder b{&s}; b << 1; return s.n; }",
+    policy: "stay legacy::Builder\nstay legacy::Sink\n",
+    ..NO_TEXT
+};
+
+/// The template stays, and an operator that it could find moves away.
+#[test]
+fn lost_candidate_on_an_owned_stayer_is_released() {
+    for compiler in compilers() {
+        let ran = BUILDER.run("lost", &compiler, "c++17", &[]);
+        released(&ran, &compiler, "c++17", 1, "not_known_compiled");
+        assert_eq!((counter(&ran, "lost"), counter(&ran, "gained")), (1, 0), "{}", ran.at);
+    }
+}
+
+/// The operator that moves away is the one that this reader selected. `Sink`
+/// stays, so its namespace does not lead to the operator any more.
+#[test]
+fn lost_candidate_that_was_selected_refuses() {
+    let text = Text {
+        own: "struct Sink { int n = 0; Sink &operator<<(int v) { n += v; return *this; } };
+Sink &operator<<(Sink &, long);
+struct Builder {
+  Sink *s;
+  Sink &sink() const { return *s; }
+  template <class T> const Builder &operator<<(const T &v) const { sink() << v; return *this; }
+};",
+        main: "legacy::Sink &legacy::operator<<(legacy::Sink &o, long) { return o << 5; }
+int main() { legacy::Sink s; legacy::Builder b{&s}; b << 1L; return s.n; }",
+        ..BUILDER
+    };
+    for compiler in compilers() {
+        let ran = text.run("lost-selected", &compiler, "c++17", &[]);
+        refused_by_verify(&ran, &compiler, "c++17", 5);
+    }
+}
+
+/// The rule names no kind of declaration: a member of a class template.
+#[test]
+fn member_of_a_class_template_is_released() {
+    let text = Text {
+        t: "template <class P> struct Pair { P v; bool operator==(const Pair &r) const { return v == r.v; } };",
+        own: "struct K { int k; };\nbool operator==(K, K);",
+        main: "bool legacy::operator==(K a, K b) { return a.k == b.k; }
+int main() { acme::Pair<int> a{1}, b{1}; return (a == b) + 2 * (legacy::K{1} == legacy::K{1}); }",
+        ..NO_TEXT
+    };
+    for compiler in compilers() {
+        let ran = text.run("member", &compiler, "c++17", &[]);
+        released(&ran, &compiler, "c++17", 3, "not_known_compiled");
+    }
+}
+
+/// The operands of `==` are a dependent call and a literal. The row is the set
+/// of the operator, one site, and not the literal.
+#[test]
+fn operator_set_after_a_literal_operand() {
+    let text = Text {
+        t: "inline int cmp(const char *a, const char *b, unsigned long n) {
+  int r = 0;
+  for (unsigned long i = 0; i < n; ++i) r |= a[i] ^ b[i];
+  return r;
+}
+struct Tok {
+  const char *name() const { return \"ab\"; }
+  template <unsigned long N> bool is(const char (&s)[N]) const { return cmp(name(), s, N - 1) == 0; }
+};",
+        own: "struct K { int k; };\nbool operator==(K, int);",
+        main: "bool legacy::operator==(K a, int b) { return a.k == b; }
+int main() { return acme::Tok().is(\"ab\") + 2 * (legacy::K{1} == 1); }",
+        ..NO_TEXT
+    };
+    for compiler in compilers() {
+        let ran = text.run("literal", &compiler, "c++17", &[]);
+        released(&ran, &compiler, "c++17", 3, "not_known_compiled");
+        assert_eq!(counter(&ran, "gained"), 1, "{}", ran.at);
+    }
+}
+
+const EMPTY: Text = Text {
+    own: "struct Pin { };\nint opt(Pin, int);
+template <class T> int f(T t) { return opt(t, 1); }",
+    main: "int legacy::opt(legacy::Pin, int) { return 6; }
+int main() { return legacy::f(legacy::Pin()); }",
+    policy: "stay legacy::Pin\nstay legacy::f\n",
+    ..NO_TEXT
+};
+
+/// The one function that the pattern found moves away. The reader that
+/// instantiates it does not parse, and the image falls with it, although the
+/// row of the other reader is marked and its code is equal. Without such a reader the image is right
+/// and the row is listed.
+#[test]
+fn set_becomes_empty() {
+    let other = "#include \"own.h\"\nint other() { return legacy::opt(legacy::Pin(), 1); }\n";
+    let named = "int legacy::opt(legacy::Pin, int) { return 6; }
+int main() { return legacy::opt(legacy::Pin(), 1); }";
+    for compiler in compilers() {
+        let case = EMPTY.case("empty", &[("b.cpp", other)]);
+        let ran = case.run(&compiler, "c++17", &[ENGINE, CLOSED]);
+        assert_eq!(ran.patch, "", "{}", ran.at);
+        assert_eq!(judged(&ran, "/b.cpp").0.get("sets_only"), Some(&1), "{}", ran.at);
+        let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
+        let why = "first rejected {}/src/m.cpp: diagnostic: use of undeclared identifier 'opt'";
+        let why = why.replace("{}", ran.root.to_str().unwrap());
+        assert!(stdout.contains(&why), "{}: {stdout}", ran.at);
+        assert_eq!(value(&compiler, "c++17", &ran.root.join("src"), "-O0"), 6, "{}", ran.at);
+
+        let ran = Text { main: named, ..EMPTY }.run("empty-named", &compiler, "c++17", &[]);
+        released(&ran, &compiler, "c++17", 6, "compiled_by_no_reader");
+        assert_eq!(counter(&ran, "lost"), 1, "{}", ran.at);
+    }
+}
+
+/// A set in a part of a declaration that is no body, of an `emit` that a call
+/// with an `OS` and `0` selects.
+struct Part {
+    tag: &'static str,
+    standard: &'static str,
+    t: &'static str,
+    main: &'static str,
+    /// What the program returns.
+    value: i32,
+    /// The class of the row while the selection is the same, or why its place
+    /// is not known.
+    row: Result<&'static str, &'static str>,
+}
+
+const PARTS: [Part; 17] = [
+    Part {
+        tag: "enable-if",
+        standard: "c++17",
+        t: "template <bool, class T> struct on { };
+template <class T> struct on<true, T> { using type = T; };
+template <class T> typename on<sizeof(emit(T(), 0)) == 1, int>::type f(T, int) { return 3; }
+template <class T> int f(T, long) { return 4; }",
+        main: with_emit!("int main() { return acme::f(acme::OS(), 0); }"),
+        value: 3,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "noexcept",
+        standard: "c++17",
+        t: "template <class T> int f(T) noexcept(sizeof(emit(T(), 0)) == 1) { return 3; }",
+        main: with_emit!(
+            "int main() { return noexcept(acme::f(acme::OS())) + acme::f(acme::OS()); }"
+        ),
+        value: 4,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "template-argument",
+        standard: "c++17",
+        t: "template <class T, int N = sizeof(emit(T(), 0))> int f(T) { return N; }",
+        main: with_emit!("int main() { return acme::f(acme::OS()); }"),
+        value: 1,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "requires",
+        standard: "gnu++20",
+        t: "template <class T> requires (sizeof(emit(T(), 0)) == 1) int f(T) { return 3; }
+template <class T> int f(T) { return 4; }",
+        main: with_emit!("int main() { return acme::f(acme::OS()); }"),
+        value: 3,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "trailing-requires",
+        standard: "gnu++20",
+        t: "template <class T> int f(T) requires (sizeof(emit(T(), 0)) == 1) { return 3; }
+template <class T> int f(T) { return 4; }",
+        main: with_emit!("int main() { return acme::f(acme::OS()); }"),
+        value: 3,
+        row: Ok("not_known_compiled"),
+    },
+    // Named in an unevaluated operand only: there is no code of `show`.
+    Part {
+        tag: "only-named",
+        standard: "c++17",
+        t: "template <class T> auto show(const T &v) -> decltype(emit(v, 0)) { return 7; }",
+        main: with_emit!("int main() { return sizeof(acme::show(acme::OS())); }"),
+        value: 1,
+        row: Ok("not_known_compiled"),
+    },
+    // The body is instantiated for the type of the result, and not compiled.
+    Part {
+        tag: "only-named-body",
+        standard: "c++17",
+        t: "template <class T> auto show(const T &v) { return emit(v, 0); }",
+        main: with_emit!("int main() { return sizeof(acme::show(acme::OS())); }"),
+        value: 1,
+        row: Ok("compiled_by_no_reader"),
+    },
+    Part {
+        tag: "only-constant",
+        standard: "c++17",
+        t: "template <class T> constexpr int f(T t) { return sizeof(emit(t, 0)); }",
+        main: with_emit!("int main() { char a[acme::f(acme::OS())]; return sizeof a; }"),
+        value: 1,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "lambda",
+        standard: "c++17",
+        t: "template <class T> int f(T t) { return [&] { return sizeof(emit(t, 0)); }(); }",
+        main: with_emit!("int main() { return acme::f(acme::OS()); }"),
+        value: 1,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "array-bound",
+        standard: "c++17",
+        t: "template <class T> struct A { char a[sizeof(emit(T(), 0))]; };",
+        main: with_emit!("int main() { return sizeof(acme::A<acme::OS>); }"),
+        value: 1,
+        row: Ok("site_is_a_class"),
+    },
+    Part {
+        tag: "guide",
+        standard: "c++17",
+        t: "template <class T> struct G { T t; template <class U> G(U) : t() {} };
+template <class T> G(T t) -> G<decltype(emit(t, 0))>;",
+        main: with_emit!("int main() { return sizeof(acme::G{acme::OS()}); }"),
+        value: 1,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "default-argument",
+        standard: "c++17",
+        t: "template <class T> int f(T, int n = sizeof(emit(T(), 0))) { return n; }",
+        main: with_emit!("int main() { return acme::f(acme::OS()); }"),
+        value: 1,
+        row: Ok("not_known_compiled"),
+    },
+    Part {
+        tag: "member-initializer",
+        standard: "c++17",
+        t: "template <class T> struct C { T t{}; int m = sizeof(emit(t, 0)); };",
+        main: with_emit!("int main() { return acme::C<acme::OS>().m; }"),
+        value: 1,
+        row: Err("place/namespace"),
+    },
+    Part {
+        tag: "variable-template",
+        standard: "c++17",
+        t: "template <class T> int v = sizeof(emit(T(), 0));",
+        main: with_emit!("int main() { return acme::v<acme::OS>; }"),
+        value: 1,
+        row: Err("place/variable"),
+    },
+    Part {
+        tag: "alias-template",
+        standard: "c++17",
+        t: "template <class T> using R = decltype(emit(T(), 0));",
+        main: with_emit!("int main() { return sizeof(acme::R<acme::OS>); }"),
+        value: 1,
+        row: Err("place/namespace"),
+    },
+    Part {
+        tag: "explicit",
+        standard: "gnu++20",
+        t: "template <class T> struct A { explicit(sizeof(emit(T(), 0)) == 4) A(int) {} };
+int take(A<OS>);\nchar take(...);",
+        main: with_emit!("int main() { return sizeof(acme::take(1)); }"),
+        value: 4,
+        row: Ok("site_is_a_class"),
+    },
+    Part {
+        tag: "concept",
+        standard: "gnu++20",
+        t: "template <class T> concept can = sizeof(emit(T(), 0)) == 1;",
+        main: with_emit!("int main() { return acme::can<acme::OS> ? 3 : 4; }"),
+        value: 3,
+        row: Err("place/namespace"),
+    },
+];
+
+/// Wrong programs: each part of a declaration in which a selection could have
+/// no record. The function that moves in is selected in it, the value of the
+/// program would change, and verify refuses by the selection.
+#[test]
+fn selection_outside_a_body_refuses() {
+    let compiler = clang();
+    for Part { tag, standard, t, main, value, .. } in PARTS {
+        let main = main.strip_prefix(with_emit!("")).unwrap();
+        let text = Text { t, main, ..CHOSEN };
+        let ran = text.run(&format!("part-{tag}"), &compiler, standard, &[]);
+        refused_by_verify(&ran, &compiler, standard, value);
+    }
+}
+
+/// The same parts with a function that is not selected: verify never accepts
+/// the row. It is released on equal code, or held where its place is not known.
+#[test]
+fn set_outside_a_body_is_released_or_held() {
+    let compiler = clang();
+    for Part { tag, standard, t, main, value, row } in PARTS {
+        let text = Text { t, main, ..NOT_CHOSEN };
+        let ran = text.run(&format!("part-same-{tag}"), &compiler, standard, &[]);
+        match row {
+            Ok(class) => released(&ran, &compiler, standard, value, class),
+            Err(why) => {
+                left_out(&ran, "1 row(s) that differ have no known place: ");
+                left_out(&ran, why);
+                assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
+            }
+        }
+    }
+}
+
+/// A match of a partial specialization that failed succeeds after the move.
+/// The row of the partial specialization is marked, for a failed attempt is no
+/// selection of it; what the match gives is in rows of its own, and the code
+/// refuses.
+#[test]
+fn match_that_starts_to_succeed_is_refused_by_the_code() {
+    let text = Text {
+        w: "struct OS { };\nvoid emit();",
+        t: "template <class T, class = void> struct P { static constexpr int v = 3; };
+template <class T> struct P<T, decltype(void(emit(T(), 0)))> { static constexpr int v = 4; };",
+        main: "int legacy::emit(acme::OS, int) { return 1; }
+int main() { return acme::P<acme::OS>::v; }",
+        ..CHOSEN
+    };
+    for compiler in compilers() {
+        let ran = text.run("match", &compiler, "c++17", &[]);
+        assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
+        left_out(&ran, "the compiler emits something else: the operand 3 became 4");
+        assert_eq!(value(&compiler, "c++17", &ran.root.join("src"), "-O0"), 3, "{}", ran.at);
+    }
+}
+
+/// Without the comparison the row is what it was, a refusal: with
+/// `--records-only`, and in a world that is not closed.
+#[test]
+fn row_is_never_accepted_without_the_comparison() {
+    let compiler = clang();
+    for (tag, options) in
+        [("records", &[ENGINE, CLOSED, "--records-only"][..]), ("open", &[ENGINE][..])]
+    {
+        let ran = PUT.case(tag, &[]).run(&compiler, "c++17", options);
+        assert_eq!(ran.patch, "", "{}", ran.at);
+        let (counters, findings) = judged(&ran, "/m.cpp");
+        assert_eq!(counters.get("sets_only"), Some(&1), "{}", ran.at);
+        assert!(matches!(&findings[..], [(FindingKind::Changed, _)]), "{}: {findings:?}", ran.at);
+        assert!(rows(&ran.summary, "emitted").is_empty(), "{}: {}", ran.at, ran.said);
+    }
+}

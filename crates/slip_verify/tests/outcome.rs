@@ -1449,7 +1449,7 @@ fn rows_of_what_a_template_could_find_may_differ() {
 
 /// The equal rows and the keys of those that differ in [`Case::good`] with two
 /// equal undecided rows and `more`, when `sets_only` is what step 2r marked.
-fn with_marked(more: &[Finding], sets_only: &[slip_model::Digest]) -> Option<(u64, Vec<u8>)> {
+fn with_marked(more: &[Finding], sets_only: &[Digest]) -> Option<(u64, Vec<u8>)> {
     let mut c = Case::good();
     c.pre = vec![facts(1, &[UNACC], "vector"), facts(2, &[DIVERGED], "map")];
     c.post = c.pre.clone();

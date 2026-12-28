@@ -1233,10 +1233,20 @@ fn has_more(has: &RelaxedSite, lacks: &RelaxedSite) -> bool {
     has.elems.iter().any(|e| lacks.elems.iter().all(|o| o.ref_bytes != e.ref_bytes))
 }
 
+impl RelaxedStats {
+    fn refuse_site(&mut self, why: SiteRefusal) {
+        self.refused += 1;
+        match why {
+            SiteRefusal::Keep => self.refused_keep += 1,
+            SiteRefusal::Other => self.refused_site += 1,
+        }
+    }
+}
+
 /// What step 2r says of a pair ([`try_step_2r`]).
 #[derive(Debug)]
 enum Step2r {
-    Accepted(Accepted),
+    Accepted(Box<Accepted>),
     /// Everything holds but the classes of the elements that a set gained or
     /// lost. The row stays a finding.
     SetsOnly {
@@ -1301,11 +1311,7 @@ fn try_step_2r(
         let differs = match site_passes(pre_s, post_s, cx, exemptions, owned) {
             Ok(pass) => pass,
             Err(why) => {
-                stats.refused += 1;
-                match why {
-                    SiteRefusal::Keep => stats.refused_keep += 1,
-                    SiteRefusal::Other => stats.refused_site += 1,
-                }
+                stats.refuse_site(why);
                 return Ok(Step2r::Refused);
             }
         };
@@ -1358,7 +1364,7 @@ fn try_step_2r(
         stats.deferred_strings += deferred;
         stats.unwitnessed_strings += unwitnessed;
     }
-    Ok(Step2r::Accepted(Accepted {
+    Ok(Step2r::Accepted(Box::new(Accepted {
         class,
         key,
         relaxed: post_u.relaxed,
@@ -1369,7 +1375,30 @@ fn try_step_2r(
         entity: post_u.entity.filter(|_| pre_u.entity == post_u.entity),
         file,
         name,
-    }))
+    })))
+}
+
+/// Step 2r for a derived pair. A `derived_changed` row goes to the comparison of
+/// the compiled code whatever refused it here, so none is marked sets-only.
+#[allow(clippy::too_many_arguments)]
+fn derived_2r(
+    key: Digest,
+    pk: &[Occ<'_>],
+    qk: &[Occ<'_>],
+    diffs: (&[Digest], &[Digest]),
+    alt_keys: &[Digest],
+    cx: &RelaxedContext<'_>,
+    exemptions: &Exemptions,
+    stats: &mut RelaxedStats,
+) -> Result<Option<Accepted>, CompareError> {
+    Ok(match try_step_2r(key, pk, qk, diffs, alt_keys, cx, exemptions, stats)? {
+        Step2r::Accepted(acc) => Some(*acc),
+        Step2r::SetsOnly { .. } => {
+            stats.refused_site += 1;
+            None
+        }
+        Step2r::Refused => None,
+    })
 }
 
 /// Sorted, deduplicated keys named by any alternate (`written_key` or `alt_key`)
@@ -1502,7 +1531,7 @@ pub fn compare_groups_full(
                     &mut relaxed_stats,
                 ) {
                     Ok(Step2r::Accepted(acc)) => {
-                        accepted.push(acc);
+                        accepted.push(*acc);
                         return;
                     }
                     Ok(Step2r::SetsOnly { gained, lost }) => {
@@ -1775,26 +1804,11 @@ fn compare_derived(
             (false, false) => {
                 if let Some(cx) = relaxed
                     && !pk.iter().chain(qk).any(|o| o.substitution_attempt)
+                    && let Some(acc) =
+                        derived_2r(key, pk, qk, (&r, &a), alt_keys, cx, exemptions, relaxed_stats)?
                 {
-                    match try_step_2r(
-                        key,
-                        pk,
-                        qk,
-                        (&r, &a),
-                        alt_keys,
-                        cx,
-                        exemptions,
-                        relaxed_stats,
-                    )? {
-                        Step2r::Accepted(acc) => {
-                            accepted.push(acc);
-                            continue;
-                        }
-                        // A `derived_changed` row goes to the comparison of the
-                        // compiled code whatever refused it here.
-                        Step2r::SetsOnly { .. } => relaxed_stats.refused_site += 1,
-                        Step2r::Refused => {}
-                    }
+                    accepted.push(acc);
+                    continue;
                 }
                 // A failed attempt that differs: decided once every key
                 // is compared, through the selection it fed (WP-345).

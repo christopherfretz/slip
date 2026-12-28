@@ -34,6 +34,15 @@ impl Case {
         Self { tag: tag.to_owned(), policy: "", files }
     }
 
+    /// The same with the lines of a policy file.
+    pub(super) fn with_policy(
+        tag: &str,
+        policy: &'static str,
+        files: &[(&'static str, &str)],
+    ) -> Self {
+        Self { policy, ..Self::new(tag, files) }
+    }
+
     fn file(&self, name: &str) -> &str {
         &self.files.iter().find(|(path, _)| *path == name).unwrap().1
     }

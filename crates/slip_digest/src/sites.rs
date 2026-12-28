@@ -284,7 +284,9 @@ impl Reader<'_, '_> {
         }
         for miss in refs.spec_misses() {
             if miss.spec == ast.tu {
-                out.values_mut().for_each(|found| found.missed = true);
+                for found in out.values_mut() {
+                    found.missed = true;
+                }
                 break;
             }
             let written = ast.spec_info(miss.spec).map_or(miss.spec, |(_, info)| info.template);

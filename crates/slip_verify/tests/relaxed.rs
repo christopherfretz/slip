@@ -2759,7 +2759,9 @@ fn a_row_that_only_the_classes_refuse_is_marked() {
 fn keep_site_still_refuses() {
     let sets = [set_of(&[]), set_of(&[stayer(b"a", Some(0x51))])];
     let mut keep = sets.clone();
-    keep.iter_mut().for_each(|site| site.keep = true);
+    for site in &mut keep {
+        site.keep = true;
+    }
     let strings = [string_site(b"x", vec![1]), string_site(b"y", vec![2])];
     let kept = RelaxedStats { refused: 1, refused_keep: 1, ..RelaxedStats::default() };
     let other = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };

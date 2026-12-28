@@ -3548,6 +3548,8 @@ mod using_enum;
 
 #[path = "migrate_run/closed_world_limits.rs"]
 mod closed_world_limits;
+#[path = "migrate_run/could_find_rows.rs"]
+mod could_find_rows;
 #[path = "migrate_run/differing_rows.rs"]
 mod differing_rows;
 #[path = "migrate_run/emitted_ends.rs"]
