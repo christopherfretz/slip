@@ -1131,6 +1131,13 @@ pub const RECORDED_PART_COUNTER: &str = "verify.findings.recorded_part_differs";
 /// then and when not 0. No verdict and no tier reads it.
 pub const EQUAL_UNDECIDED_COUNTER: &str = "verify.outcome.equal_undecided";
 
+/// §7.2 (WP-908): the `derived_changed` rows of which something that was found
+/// may differ ([`crate::compare::Comparison::found_differs`]). Written when not 0,
+/// and as 0 for an observer with [`EQUAL_UNDECIDED_COUNTER`] or section 56, so
+/// that a shard without it is told from one that says 0. No verdict and no tier
+/// reads it; no comparison of compiled code accepts an observer without a 0.
+pub const FOUND_DIFFERS_COUNTER: &str = "verify.relaxed.found_differs";
+
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// (`outcome::dropped_directives`) whose post-image directives Kiln answers
 /// with no witness reaching a moved declaration (nothing looks a moved

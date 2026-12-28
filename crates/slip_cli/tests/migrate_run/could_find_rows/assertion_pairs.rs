@@ -342,7 +342,8 @@ struct Info { };",
         let ran = text.run(&format!("lambda-{tag}"), &compiler, "c++17", &[]);
         moved(&ran, &compiler, "c++17", [1, 1]);
         let (counters, findings) = judged(&ran, "/m.cpp");
-        assert!(counters.is_empty(), "{}: {counters:?}", ran.at);
+        // Verify says that nothing found differs (WP-908), and no more.
+        assert_eq!(counters, [("found_differs".to_owned(), 0)].into(), "{}", ran.at);
         let undecided = [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate];
         assert!(findings.iter().all(|(k, _)| undecided.contains(k)), "{}: {findings:?}", ran.at);
         let [reader] = rows(&ran.summary, "emitted") else { panic!("{}: {}", ran.at, ran.said) };

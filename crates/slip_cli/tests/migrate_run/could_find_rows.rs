@@ -11,7 +11,7 @@ use slip_model::verdict::FindingKind;
 #[path = "could_find_rows/assertion_pairs.rs"]
 mod assertion_pairs;
 
-use super::changed_callee::found_another;
+use super::changed_callee::{FOUND, found_another};
 use super::emitted_images::{Compiler, Ran, clang};
 use super::equal_undecided::{Case, compilers, left_out, moved, value};
 use super::wp463_ladders::rows;
@@ -159,8 +159,13 @@ int main() { acme::OS o; o << legacy::A; acme::put(o, 1); return o.n; }";
             assert!(stdout.contains(" 2 movers, 0 stayers,"), "{}: {stdout}", ran.at);
             let (counters, _) = judged(&ran, "/m.cpp");
             let counters: Vec<_> = counters.iter().map(|(name, n)| (&**name, *n)).collect();
-            let want =
-                [("digest.relax.sites.sets", 1), ("gained", 1), ("refused", 1), ("sets_only", 1)];
+            let want = [
+                ("digest.relax.sites.sets", 1),
+                ("found_differs", 0),
+                ("gained", 1),
+                ("refused", 1),
+                ("sets_only", 1),
+            ];
             assert_eq!(counters, want, "{}", ran.at);
         }
     }
@@ -753,13 +758,18 @@ macro_rules! with_match_lost {
 }
 
 /// Another specialization is used after the move: in the function itself, in a
-/// constant, and in a branch that the optimizer takes. The match and the class
-/// have records that differ, and verify refuses for them (WP-908).
+/// constant, and in a branch that the optimizer takes. The code differs, and so do
+/// the records of the match and of the class (WP-908).
 #[test]
 fn wp908_another_match_in_compiled_code_is_refused() {
     let programs = [
-        ("used", MATCH, with_match!("int main() { return acme::P<acme::OS>::v(); }"), 3),
-        ("data", MATCH_DATA, with_match!("int main() { return acme::P<acme::OS>::v; }"), 3),
+        ("used", MATCH, with_match!("int main() { return acme::P<acme::OS>::v(); }"), "3 became 4"),
+        (
+            "data",
+            MATCH_DATA,
+            with_match!("int main() { return acme::P<acme::OS>::v; }"),
+            "3 became 4",
+        ),
         (
             "size",
             Text {
@@ -768,26 +778,28 @@ template <class T> struct P<T, decltype(void(emit(T(), 0)))> { char c[4]; };",
                 ..MATCH
             },
             with_match!("int a = sizeof(acme::P<acme::OS>);\nint main() { return a; }"),
-            3,
+            "`.long 3` became `.long 4`",
         ),
         (
             "fails",
             MATCH_FAILS,
             with_match_fails!("int main() { return acme::P<acme::OS>::v(); }"),
-            4,
+            "4 became 3",
         ),
         (
             "lost",
             MATCH_LOST,
             with_match_lost!("int main() { return legacy::P<legacy::Pin>::v(); }"),
-            4,
+            "4 became 3",
         ),
     ];
     for compiler in compilers() {
-        for (tag, text, main, before) in programs {
+        for (tag, text, main, why) in programs {
             let ran = Text { main, ..text }.run(&format!("match-{tag}"), &compiler, "c++17", &[]);
             assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
-            found_another(&ran, "/m.cpp");
+            left_out(&ran, "the compiler emits something else: ");
+            found_another(&ran, "/m.cpp", why);
+            let before = if why.contains("4 became 3") { 4 } else { 3 };
             let src = ran.root.join("src");
             assert_eq!(value(&compiler, "c++17", &src, "-O0"), before, "{}", ran.at);
         }
@@ -797,13 +809,14 @@ template <class T> struct P<T, decltype(void(emit(T(), 0)))> { char c[4]; };",
             case.run_beside(&compiler, "c++17", &[ENGINE, CLOSED], "\"-O2\",\"-c\"", &[]);
         assert_eq!(code, 0, "{}", ran.at);
         assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
-        found_another(&ran, "/m.cpp");
+        found_another(&ran, "/m.cpp", "the operand 1 became 2");
         assert_eq!(value(&compiler, "c++17", &ran.root.join("src"), "-O2"), 1, "{}", ran.at);
     }
 }
 
-/// Where no command compiles the use, no code differs. The records do, and
-/// verify refuses the reader (WP-908), also with a static data member.
+/// Where no command compiles the use, no code differs. The records of the match
+/// and of the class do, so equal code does not accept the reader (WP-908). With a
+/// static data member the place is not known either.
 #[test]
 fn wp908_another_match_in_code_that_is_not_compiled_is_refused() {
     let programs = [
@@ -834,13 +847,13 @@ fn wp908_another_match_in_code_that_is_not_compiled_is_refused() {
             let text = Text { main, ..text };
             let ran = text.run(&format!("unused-{tag}"), &compiler, "c++17", &[]);
             assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
-            found_another(&ran, "/m.cpp");
+            found_another(&ran, "/m.cpp", FOUND);
         }
         let main = with_match!(
             "inline int never() { return acme::P<acme::OS>::v; }\nint main() { return 3; }"
         );
         let ran = Text { main, ..MATCH_DATA }.run("unused-data", &compiler, "c++17", &[]);
-        found_another(&ran, "/m.cpp");
+        found_another(&ran, "/m.cpp", "3 row(s) that differ have no known place: ");
     }
 }
 
@@ -991,7 +1004,7 @@ fn another_match_that_an_assertion_sees_refuses() {
     }
 }
 
-/// One file names the use in a function that nothing calls. Verify refuses it for
+/// One file names the use in a function that nothing calls. It is not accepted, for
 /// the match, whether or not the other file compiles the use (WP-908). A file
 /// that does not name it has only the set, and it moves nothing by itself.
 #[test]
@@ -1006,15 +1019,15 @@ inline int never() { return acme::P<acme::OS>::v(); }\n";
             case.run(&compiler, "c++17", &[ENGINE, CLOSED])
         };
         let ran = run("match-other", used);
-        found_another(&ran, "/a.cpp");
-        found_another(&ran, "/m.cpp");
+        found_another(&ran, "/a.cpp", FOUND);
+        found_another(&ran, "/m.cpp", "the operand 3 became 4");
         assert_eq!(value(&compiler, "c++17", &ran.root.join("src"), "-O0"), 3, "{}", ran.at);
 
         let ran = run("match-no-other", not_used);
-        found_another(&ran, "/a.cpp");
+        found_another(&ran, "/a.cpp", FOUND);
         let (counters, _) = judged(&ran, "/m.cpp");
         assert_eq!(counters.get("sets_only"), Some(&1), "{}", ran.at);
-        assert_eq!(counters.get("found_differs"), None, "{}", ran.at);
+        assert_eq!(counters.get("found_differs"), Some(&0), "{}", ran.at);
     }
 }
 
@@ -1125,7 +1138,7 @@ fn range_for_as_the_only_site_has_a_relaxed_unit() {
     let statement = ("digest.relax.sites.statements", 1);
     assert_eq!(
         counters,
-        [statement, ("gained", 1), ("refused", 1), ("sets_only", 1)],
+        [statement, ("found_differs", 0), ("gained", 1), ("refused", 1), ("sets_only", 1)],
         "{}",
         ran.at
     );

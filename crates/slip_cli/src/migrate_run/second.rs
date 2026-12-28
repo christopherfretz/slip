@@ -20,8 +20,9 @@ use slip_model::migrate::symbols::Owners;
 use slip_model::migrate::{FACT_KIND_OWNERSHIP, FactBlob, OwnershipFact, local_unit_key};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Ownership;
-use slip_model::{Digest, Observer, Phase, Shard};
+use slip_model::{Counter, Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
+use slip_verify::run::FOUND_DIFFERS_COUNTER;
 use slip_verify::run::migration::{MigrationReport, Undecided as OpenRows};
 
 use super::super::emitted::{Answer, ByOrder, Judge, Nameless, Outside, Reader, Rule, Same, build};
@@ -441,11 +442,32 @@ fn doubt(doubts: &mut BTreeMap<Digest, Doubt>, reader: Digest, refusal: &Refusal
     }
 }
 
+/// Why equal code does not accept a reader, by the counters of its verify shard;
+/// `None`: it does. Equal code says nothing of what a template found, so only a shard
+/// that says that no found thing may differ accepts (`spec/landed/migrate/WP-908.md`).
+/// One that is not readable, or without the counter, does not say so.
+fn found_differs(counters: std::result::Result<Vec<Counter>, String>) -> Option<String> {
+    let counters = match counters {
+        Ok(counters) => counters,
+        Err(why) => return Some(why),
+    };
+    match counters.iter().find(|c| c.name == FOUND_DIFFERS_COUNTER).map(|c| c.value) {
+        Some(0) => None,
+        Some(n) => Some(format!(
+            "a template may have found something else in {n} row(s) of verify, and equal code \
+             does not show that"
+        )),
+        None => Some("verify does not say whether a template found something else".to_owned()),
+    }
+}
+
 /// Accepts in `verdict` those of the readers `marked`, which verify cannot
-/// decide, whose answer is [`Covered`], and says of the others why not.
+/// decide, whose answer is [`Covered`] and against which `found` has nothing
+/// ([`found_differs`]), and says of the others why not.
 fn settle_undecided(
     basis: &Basis<'_>,
     (marked, hold): (Vec<Digest>, bool),
+    found: impl Fn(Digest) -> Option<String>,
     answers: &BTreeMap<Digest, Answer>,
     said: &mut Said,
     verdict: &mut Verdict,
@@ -461,8 +483,11 @@ fn settle_undecided(
                     .to_owned(),
             ),
             Some(Ok(covered)) => {
-                verdict.accept(&covered);
-                None
+                let why = found(reader);
+                if why.is_none() {
+                    verdict.accept(&covered);
+                }
+                why
             }
             Some(Err(why)) => Some(why),
             None => Some("it reads no file that the image changes".to_owned()),
@@ -564,7 +589,13 @@ impl Second {
         said.proposed.extend(proposed.into_inner().unwrap_or_else(PoisonError::into_inner));
         let marked = |reader: &&Reader<'_>| verdict.undecided.contains_key(&reader.observer.id);
         let marked: Vec<Digest> = readers.iter().filter(marked).map(|r| r.observer.id).collect();
-        settle_undecided(basis, (marked, self.hold), &answers, said, verdict);
+        let found = |id| {
+            let reader = readers.iter().find(|r| r.observer.id == id);
+            let reader = reader.ok_or_else(|| format!("{id} is no reader of the image"));
+            let of = |r: &Reader<'_>| shard(store, (&plan, Phase::Verify, round), r.observer);
+            found_differs(reader.and_then(of).map(|(shard, _)| shard.counters))
+        };
+        settle_undecided(basis, (marked, self.hold), found, &answers, said, verdict);
         let none = (BTreeSet::new(), Nameless::new());
         for (observer, answer) in &answers {
             let undecided = said.undecided.contains_key(observer);
@@ -1147,6 +1178,22 @@ pub(super) mod tests {
         let undecided = Undecided { rows, causes: BTreeMap::new(), open };
         images.said.entry(image).or_default().undecided.insert(reader, undecided);
         images.add(image, 1, [reader], [(reader, answer)].into());
+    }
+
+    /// WP-908: only a shard that says 0 accepts. One without the counter, as each
+    /// that was written before it was there, says nothing, and neither does one that
+    /// cannot be read.
+    #[test]
+    fn wp908_a_shard_that_does_not_say_what_was_found_is_no_zero() {
+        let count = |name: &str, value| Counter { name: name.to_owned(), value };
+        let other = || count("verify.relaxed.refused.no_unit", 0);
+        let said = |n| found_differs(Ok(vec![other(), count(FOUND_DIFFERS_COUNTER, n)]));
+        assert_eq!(said(0), None);
+        assert!(said(2).unwrap().contains("found something else in 2 row(s) of verify"));
+        for old in [vec![], vec![other()]] {
+            assert!(found_differs(Ok(old)).unwrap().starts_with("verify does not say"));
+        }
+        assert_eq!(found_differs(Err("no shard".to_owned())).unwrap(), "no shard");
     }
 
     /// WP-794: only a real comparison of something that moved decides a

@@ -580,6 +580,14 @@ fn compare_live(
             if walk.ladders {
                 rows = differing.into_iter().cloned().collect();
             }
+            // Of an observer that is listed as undecided the 0 is written too:
+            // without the counter nothing accepts it (WP-908).
+            // `relaxed_counters` writes any other value.
+            let listed = equal_undecided.is_some() || !rows.is_empty();
+            if listed && comparison.relaxed_stats.found_differs == 0 {
+                let name = slip_verify::run::FOUND_DIFFERS_COUNTER.to_owned();
+                post.counters.push(Counter { name, value: 0 });
+            }
         }
     }
     post.finding_causes = finding_causes(&comparison.findings, &pre_image.keys, &post.outcome_keys);
@@ -2038,7 +2046,7 @@ fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 21] {
         ("verify.relaxed.assertion_pairs_refused.units", stats.pairs_refused_units),
         ("verify.relaxed.assertion_pairs_refused.operands", stats.pairs_refused_operands),
         ("verify.relaxed.assertion_pairs_refused.step", stats.pairs_refused_step),
-        ("verify.relaxed.found_differs", stats.found_differs),
+        (slip_verify::run::FOUND_DIFFERS_COUNTER, stats.found_differs),
         ("verify.relaxed.attempts_accepted", stats.attempts_accepted),
         ("verify.relaxed.attempts_unproven", stats.attempts_unproven),
     ]
@@ -2599,16 +2607,8 @@ fn undecided<'f>(
     let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
-    let Comparison { sets_only, found_differs, assertion_pairs, .. } = comparison;
-    outcome::undecided(
-        findings,
-        &pre,
-        &post,
-        nominations,
-        sets_only,
-        found_differs,
-        assertion_pairs,
-    )
+    let Comparison { sets_only, assertion_pairs, .. } = comparison;
+    outcome::undecided(findings, &pre, &post, nominations, sets_only, assertion_pairs)
 }
 
 /// The groups of `digests` that are in `g` (ascending by class and file).
@@ -3971,7 +3971,11 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             |shard: &Shard| counter_of(&shard.counters, slip_verify::run::EQUAL_UNDECIDED_COUNTER);
         let placed = judged(16);
         assert!(placed.differing_rows.is_some_and(|rows| !rows.is_empty()), "{:?}", placed.verdict);
-        assert!(equal(&judged(16)).is_some_and(|n| n > 0));
+        let judged_again = judged(16);
+        assert!(equal(&judged_again).is_some_and(|n| n > 0));
+        // WP-908: a reader that is listed says what was found, a 0 too.
+        let found = counter_of(&judged_again.counters, slip_verify::run::FOUND_DIFFERS_COUNTER);
+        assert_eq!(found, Some(0));
         // The job names no finding, so it places no row.
         let unplaced = judged(0);
         assert_eq!(unplaced.differing_rows, None);

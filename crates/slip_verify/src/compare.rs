@@ -451,8 +451,9 @@ pub struct Comparison {
     /// The keys of the `derived_changed` findings that no record shows to differ
     /// only in what could be found (WP-908), ascending: every one but that of a
     /// failed substitution attempt and that of a pair whose units differ only in
-    /// the sets of step 2r. Only [`crate::outcome::undecided`] reads it, and
-    /// [`verdict`] does not.
+    /// the sets of step 2r. Neither [`verdict`] nor [`crate::outcome::undecided`]
+    /// reads it: its number is the counter `verify.relaxed.found_differs`, without a
+    /// 0 of which no comparison of compiled code accepts the reader.
     pub found_differs: Vec<Digest>,
     /// Counters of step 2r (`spec/verify.md` §7.2).
     pub relaxed_stats: RelaxedStats,

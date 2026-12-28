@@ -1,9 +1,9 @@
-//! Rows of instantiations that differ (`spec/landed/migrate/WP-799.md`), which
-//! verify refuses where something that was found may differ
+//! Rows of instantiations that differ (`spec/landed/migrate/WP-799.md`). Where
+//! something that was found may differ, equal code does not accept the reader
 //! (`spec/landed/migrate/WP-908.md`): each wrong image, and the right ones that
 //! are lost with them.
 
-use super::changed_callee::{edges_only_loss, found_another};
+use super::changed_callee::{FOUND, edges_only_loss, found_another};
 use super::emitted_images::{Compiler, Ran, clang, failing, gccs};
 use super::equal_undecided::{Case, compilers, left_open, moved, wrapper};
 use super::wp463_ladders::rows;
@@ -12,6 +12,11 @@ use super::*;
 const ENGINE: &str = "--judged-control";
 const LADDERS: &str = "--site-ladders";
 const CLOSED: &str = "--closed-world";
+const OTHER: &str = "the compiler emits something else";
+/// The end of another refusal: the wrong image calls another function.
+const ANOTHER: &str = "the symbol is in one text only";
+/// The end of a reader whose own code is equal: the value is a variable's.
+const PLACE: &str = "have no known place";
 
 /// `can<K>::v` asks whether `put(Os(), K())` is a call. `other` has the function
 /// that is called.
@@ -90,7 +95,7 @@ fn wp908_known_loss_a_dropped_substitution_behind_a_binding_edge_is_refused() {
                     asking(tag, names, uses, "use()").run(&compiler, standard, &[mode, CLOSED])
                 };
                 edges_only_loss(&run("dropped", DROPPED), "/m.cpp");
-                found_another(&run("ambiguous", AMBIGUOUS), "/m.cpp");
+                found_another(&run("ambiguous", AMBIGUOUS), "/m.cpp", OTHER);
             }
         }
     }
@@ -165,7 +170,7 @@ int later() { return can<legacy::K>::v; }";
                         &[ENGINE, CLOSED],
                     )
                 };
-                found_another(&run("wrong", AMBIGUOUS), "/m.cpp");
+                found_another(&run("wrong", AMBIGUOUS), "/m.cpp", OTHER);
                 edges_only_loss(&run("right", DROPPED), "/m.cpp");
             }
         }
@@ -197,7 +202,7 @@ template <class T> int print(const T &) { return prints<T>::v; }
                 let case = asking_with(tag, own, names, "", "print(legacy::K())");
                 case.run(&compiler, standard, &[ENGINE, CLOSED])
             };
-            found_another(&run("printer-wrong", takes), "/m.cpp");
+            found_another(&run("printer-wrong", takes), "/m.cpp", OTHER);
             edges_only_loss(&run("printer", drops), "/m.cpp");
         }
     }
@@ -238,9 +243,9 @@ fn wp908_known_loss_an_edges_only_binding_row_that_another_reader_compiles_is_re
         let case = Case::new(&format!("two-{value}"), &[&files[..], &[("m.cpp", main)]].concat());
         for compiler in compilers() {
             let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
-            for file in ["/a.cpp", "/m.cpp"] {
+            for (file, why) in [("/a.cpp", PLACE), ("/m.cpp", OTHER)] {
                 if value == 0 {
-                    found_another(&ran, file);
+                    found_another(&ran, file, why);
                 } else {
                     edges_only_loss(&ran, file);
                 }
@@ -272,9 +277,9 @@ fn wp908_known_loss_an_edges_only_binding_row_that_another_reader_uses_is_refuse
         let case = Case::new(&format!("used-{}", names.len()), &files);
         for compiler in compilers() {
             let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
-            for file in ["/a.cpp", "/m.cpp"] {
+            for (file, why) in [("/a.cpp", PLACE), ("/m.cpp", OTHER)] {
                 if names == AMBIGUOUS {
-                    found_another(&ran, file);
+                    found_another(&ran, file, why);
                 } else {
                     edges_only_loss(&ran, file);
                 }
@@ -312,10 +317,11 @@ fn named_and_not_emitted((tag, own): (&str, &str), standards: &[&str], uses: &st
     for compiler in compilers() {
         for standard in standards {
             let silent = asking_with(tag, own, AMBIGUOUS, uses, "3");
-            found_another(&silent.run(&compiler, standard, &[ENGINE, CLOSED]), "/m.cpp");
+            found_another(&silent.run(&compiler, standard, &[ENGINE, CLOSED]), "/m.cpp", FOUND);
             let uses = format!("{uses}\n{calls}");
             let emitted = asking_with(&format!("{tag}-emitted"), own, AMBIGUOUS, &uses, "call()");
-            found_another(&emitted.run(&compiler, standard, &[ENGINE, CLOSED]), "/m.cpp");
+            let ran = emitted.run(&compiler, standard, &[ENGINE, CLOSED]);
+            found_another(&ran, "/m.cpp", "the compiler emits");
         }
     }
 }
@@ -386,8 +392,7 @@ fn wp908_known_loss_an_edges_only_binding_row_of_an_emitted_body_is_refused() {
 }
 
 /// The initialiser of a variable outside of functions is no code of a function,
-/// so the comparison never released such a row. Verify refuses it before that
-/// (WP-908), and it stays a LOSS.
+/// so the comparison never released such a row, a LOSS before WP-908 too.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_without_a_known_place_is_refused() {
     let member = "template <class T> struct C { static constexpr int n = can<T>::v; };";
@@ -397,27 +402,32 @@ fn wp908_known_loss_an_edges_only_binding_row_without_a_known_place_is_refused()
     ] {
         let case = asking(tag, DROPPED, uses, value);
         for compiler in compilers() {
-            edges_only_loss(&case.run(&compiler, "c++23", &[ENGINE, CLOSED]), "/m.cpp");
+            let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
+            edges_only_loss(&ran, "/m.cpp");
+            left_open(&ran, "have no known place");
+            left_open(&ran, "place/variable");
         }
     }
 }
 
-/// WP-908, a LOSS whether or not a comparison could be made: none is asked.
+/// WP-908, a LOSS whether or not a comparison could be made. Without one that
+/// speaks for every build the reason is the one that it had before the rule.
 #[test]
-fn wp908_known_loss_an_edges_only_binding_row_is_refused_before_any_comparison() {
+fn wp908_known_loss_an_edges_only_binding_row_without_the_comparison_is_refused() {
     let case = asking("options", DROPPED, "int use() { return can<legacy::K>::v; }", "use()");
     let absent = Compiler { path: "/nowhere/bin/clang++-19".into(), ..clang() };
     let missing = format!("--allow-not-compiled={}", absent.path.display());
     let root = test_root("wp799-options");
     let fails = format!("{}={}", absent.path.display(), failing(&root).display());
-    let runs: [(&Compiler, &[&str]); 3] = [
-        (&clang(), &[]),
-        (&absent, &[CLOSED, &missing]),
-        (&absent, &[CLOSED, "--compiler", &fails]),
+    let runs: [(&Compiler, &[&str], &str); 3] = [
+        (&clang(), &[], "not of a closed world"),
+        (&absent, &[CLOSED, &missing], "is not on this machine"),
+        (&absent, &[CLOSED, "--compiler", &fails], "out of luck"),
     ];
-    for (compiler, options) in runs {
+    for (compiler, options, why) in runs {
         let ran = case.run(compiler, "c++23", &[&[ENGINE], options].concat());
         edges_only_loss(&ran, "/m.cpp");
+        left_open(&ran, why);
     }
     for mode in [ENGINE, LADDERS] {
         let ran = case.run(&clang(), "c++23", &[mode, CLOSED, "--records-only"]);
@@ -442,6 +452,10 @@ fn wp908_known_loss_an_edges_only_binding_row_with_any_compiler_is_refused() {
             let options = [mode, CLOSED, "--compiler", &another, &allowed];
             let ran = asking("instead", DROPPED, uses, "use()").run(&gcc, "c++23", &options);
             edges_only_loss(&ran, "/m.cpp");
+            // With the ladders alone verify's rejection ends it first.
+            if mode == ENGINE {
+                left_open(&ran, "only the compiler of the command decides it, not ");
+            }
         }
     }
     let guard = "namespace legacy { inline int made() { return 0; } inline int more = made(); }";
@@ -538,7 +552,8 @@ inline int rem(other::W, int) { return 11; }
 /// A read-only template calls `hash_value`, with a using-declaration or by the
 /// argument's namespace alone. The moved overload for `Token` changes what the
 /// other calls could find, and no more; an unconstrained one takes them, and the
-/// records say so: verify refuses the image (WP-908).
+/// records say so (WP-908). The comparison refuses the image with that one too and
+/// names it (WP-863 §3), so it stays, and the rest is published in the next plan.
 #[test]
 fn wp908_an_overload_that_takes_the_call_of_an_instantiation_is_refused() {
     let bodies = [
@@ -584,11 +599,14 @@ template <class T> int combine(const T &v) {{ {using}{body} }}
                 let compiler = &all[i % all.len()];
                 for standard in ["c++17", "c++23"] {
                     let ran = case.run(compiler, standard, &[ENGINE, CLOSED]);
+                    moved(&ran, compiler, standard, [112, 112]);
                     if end == "wrong" {
-                        found_another(&ran, "/m.cpp");
+                        found_another(&ran, "/m.cpp", ANOTHER);
+                        let kept =
+                            "namespace legacy { template <class T> constexpr int hash_value(";
+                        assert!(ran.patch.contains(kept), "{}: {}", ran.at, ran.patch);
                         continue;
                     }
-                    moved(&ran, compiler, standard, [112, 112]);
                     // Verify accepts it by the records: no row differs.
                     assert!(released(&ran, "/m.cpp").is_empty(), "{}", ran.at);
                 }
@@ -625,7 +643,8 @@ const OBJECT: &str = "S<legacy::Loc> s;\n";
 /// What becomes of a program whose match has a use without a place.
 #[derive(Clone, Copy)]
 enum End {
-    /// Verify refuses it for the match. Moved by hand, its value changes.
+    /// The code differs, and the record of the match (WP-908). Moved by hand, its
+    /// value changes.
     Other,
     /// Verify refuses it by a direct difference, before the comparison.
     Direct,
@@ -675,7 +694,7 @@ fn wp908_another_match_that_misses_a_place_is_refused() {
             let compiler = &all[(i + n) % all.len()];
             let ran = case.run(compiler, standard, &[ENGINE, CLOSED]);
             match end {
-                End::Other => found_another(&ran, "/m.cpp"),
+                End::Other => found_another(&ran, "/m.cpp", OTHER),
                 End::Lost => left_open(&ran, "have no known place"),
                 End::Direct => {
                     assert_eq!(ran.patch, "", "{}", ran.at);

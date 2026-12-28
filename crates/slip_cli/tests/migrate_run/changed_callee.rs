@@ -81,17 +81,31 @@ fn differing_sections(ran: &Ran, file: &str) -> Vec<(String, BTreeSet<String>)> 
     pairs.map(|f| (f.name, of(&f.key.unwrap()))).collect()
 }
 
-/// Verify refuses the first image of the reader `file` for rows of which
-/// something that was found may differ. No compiler is asked, and nothing moves.
-fn refused_unasked(ran: &Ran, file: &str) -> Vec<(String, BTreeSet<String>)> {
-    assert_eq!(ran.patch, "", "{}", ran.at);
+/// Why equal code does not accept a reader (`WP-908.md` §1).
+pub(super) const FOUND: &str = "a template may have found something else in ";
+
+/// The reader `file` of the first image has rows of which something that was found
+/// may differ, and the comparison accepts it neither in that image nor, if another
+/// one is published, in that. Its reason, and by row the sections that differ.
+fn not_accepted(ran: &Ran, file: &str) -> (String, Vec<(String, BTreeSet<String>)>) {
     let (counters, findings) = judged(ran, file);
     let found = counters.get("found_differs").copied().unwrap_or(0);
     assert!(found > 0, "{}: {counters:?} {findings:?}", ran.at);
-    for list in ["emitted", "unconfirmed"] {
-        assert!(rows(&ran.summary, list).is_empty(), "{}: {}", ran.at, ran.said);
+    // The judged control lists each reader that it could not accept.
+    let mut why = String::new();
+    if ran.at.contains(ENGINE) {
+        let list = rows(&ran.summary, "unconfirmed");
+        let reader = list.iter().find(|r| get_str(r, "main").unwrap().ends_with(file));
+        let reader = reader.unwrap_or_else(|| panic!("{}: {file}: {}", ran.at, ran.said));
+        assert_eq!(get_field(reader, "release"), Some(&Value::Null), "{}", ran.at);
+        // `equal`: verify has no such row in the image that is published.
+        let now = if ran.patch.is_empty() { "unchanged" } else { "equal" };
+        assert_eq!(get_str(reader, "now"), Some(now), "{}: {}", ran.at, ran.said);
+        why = get_str(reader, "reason").unwrap().to_owned();
+    } else {
+        assert_eq!(ran.patch, "", "{}", ran.at);
     }
-    differing_sections(ran, file)
+    (why, differing_sections(ran, file))
 }
 
 /// A LOSS: the image is right and refused. Beside the dropped substitution, all
@@ -100,7 +114,14 @@ fn refused_unasked(ran: &Ran, file: &str) -> Vec<(String, BTreeSet<String>)> {
 /// delegation, to that substitution. Bindings have no relaxed digest, so no
 /// record that verify compares says so (`WP-908.md` §3).
 pub(super) fn edges_only_loss(ran: &Ran, file: &str) {
-    let pairs = refused_unasked(ran, file);
+    let (why, pairs) = not_accepted(ran, file);
+    assert_eq!(ran.patch, "", "{}", ran.at);
+    // The code does not differ. Other reasons are of a row or a run that the
+    // comparison does not decide in any case.
+    let other = ["have no known place", "not of a closed world", "is not on this machine"];
+    let other = other.into_iter().chain(["out of luck", "only the compiler of the command"]);
+    let known = why.is_empty() || why.contains(FOUND) || other.into_iter().any(|o| why.contains(o));
+    assert!(known, "{}: {why}", ran.at);
     let edges = BTreeSet::from(["edges".to_owned()]);
     let lost = |(name, of): &(String, _)| name.starts_with("bindings in ") && *of == edges;
     assert!(!pairs.is_empty() && pairs.iter().all(lost), "{}: {pairs:?}", ran.at);
@@ -111,15 +132,18 @@ pub(super) fn edges_only_loss(ran: &Ran, file: &str) {
 }
 
 /// The image is wrong in a decided record: a callee, a type, a value or a match.
-pub(super) fn found_another(ran: &Ran, file: &str) {
-    let pairs = refused_unasked(ran, file);
+/// The reason why it is not accepted names `why`: equal code is not enough, or
+/// the code differs too.
+pub(super) fn found_another(ran: &Ran, file: &str, why: &str) {
+    let (said, pairs) = not_accepted(ran, file);
+    assert!(said.is_empty() || said.contains(why), "{}: {said}", ran.at);
     let edges = BTreeSet::from(["edges".to_owned()]);
     assert!(pairs.iter().any(|(_, of)| !of.is_empty() && *of != edges), "{}: {pairs:?}", ran.at);
 }
 
-/// Verify refuses the image for `derived_changed` rows of the units `names`, no
-/// compiler is asked, and nothing moves.
-fn refused(ran: &Ran, compiler: &Compiler, standard: &str, names: &[&str]) {
+/// The first image has `derived_changed` rows of the units `names`, the comparison
+/// does not accept it, for `why`, and nothing moves.
+fn refused(ran: &Ran, compiler: &Compiler, standard: &str, names: &[&str], why: &str) {
     assert_eq!(ran.patch, "", "{}", ran.at);
     let (counters, findings) = judged(ran, "/m.cpp");
     let mut found: Vec<_> = findings.iter().map(|(kind, name)| (*kind, name.as_str())).collect();
@@ -130,10 +154,8 @@ fn refused(ran: &Ran, compiler: &Compiler, standard: &str, names: &[&str]) {
     for name in ["found_differs", "refused.no_unit"] {
         assert_eq!(counters.get(name), Some(&(names.len() as u64)), "{}: {counters:?}", ran.at);
     }
-    // Asked, the reader would be listed in one of the two.
-    for list in ["emitted", "unconfirmed"] {
-        assert!(rows(&ran.summary, list).is_empty(), "{}: {}", ran.at, ran.said);
-    }
+    let (said, _) = not_accepted(ran, "/m.cpp");
+    assert!(said.is_empty() || said.contains(why), "{}: {said}", ran.at);
     assert_eq!(value(compiler, standard, &ran.root.join("src"), "-O0"), 0, "{}", ran.at);
 }
 
@@ -144,7 +166,13 @@ fn wp908_another_callee_in_an_assertion_is_refused_beside_a_moved_name() {
     let case = better("callee", S, "static_assert(legacy::S<1, acme::X>::size == 1);");
     each(&STANDARDS, |compiler, standard, mode| {
         let ran = case.run(compiler, standard, &[mode, CLOSED]);
-        refused(&ran, compiler, standard, &["legacy::S<1, acme::X>::<definition>::<operands>"]);
+        refused(
+            &ran,
+            compiler,
+            standard,
+            &["legacy::S<1, acme::X>::<definition>::<operands>"],
+            FOUND,
+        );
     });
 }
 
@@ -155,24 +183,29 @@ fn wp908_another_callee_that_leaves_no_code_is_refused() {
     const IS: &str = "template<bool B> struct Is { enum { size = B }; };\n";
     const SIZE: &str = "static_assert(legacy::S<1, acme::X>::size == 1);";
     const HEAD: &str = "namespace legacy { template<unsigned N, class T>";
-    let forms: [(&str, String, &str, &[&str]); 9] = [
+    // A row without a known place is refused for that, as before the rule.
+    const PLACE: &str = "have no known place";
+    let forms: [(&str, String, &str, &[&str], &str); 9] = [
         (
             "enumerator",
             format!("{HEAD} struct S {{ enum {{ size = N <= T(~0U) }}; }}; }}\n"),
             SIZE,
             &["legacy::S<1, acme::X>::size"],
+            PLACE,
         ),
         (
             "bound",
             format!("{HEAD} struct S {{ char size[N <= T(~0U) ? 1 : 2]; }}; }}\n"),
             "static_assert(sizeof(legacy::S<1, acme::X>) == 1);",
             &["legacy::S<1, acme::X>::size::<operands>"],
+            PLACE,
         ),
         (
             "member",
             format!("{HEAD} struct S {{ bool size = N <= T(~0U); }}; }}\n"),
             "static_assert(legacy::S<1, acme::X>().size);",
             &["legacy::S<1, acme::X>::size::<default_argument 0>"],
+            PLACE,
         ),
         (
             "noexcept",
@@ -181,43 +214,49 @@ fn wp908_another_callee_that_leaves_no_code_is_refused() {
             ),
             "static_assert(noexcept(legacy::S<1, acme::X>::size()));",
             &["legacy::S<1, acme::X>::size()::<exception_spec>::<operands>"],
+            FOUND,
         ),
         (
             "argument",
             format!("{IS}{HEAD} struct S {{ enum {{ size = Is<(N <= T(~0U))>::size }}; }}; }}\n"),
             SIZE,
             &["legacy::S<1, acme::X>::size::<operands>"],
+            PLACE,
         ),
         (
             "alias",
             format!("{IS}{HEAD} using S = Is<(N <= T(~0U))>; }}\n"),
             SIZE,
             &["bindings in alias legacy::S<1, acme::X>", "legacy::S::<operands>"],
+            PLACE,
         ),
         (
             "variable",
             format!("{HEAD} constexpr bool S = N <= T(~0U); }}\n"),
             "static_assert(legacy::S<1, acme::X>);",
             &["legacy::S<1, acme::X>::<definition>"],
+            PLACE,
         ),
         (
             "decltype",
             S.to_owned(),
             "using Size = decltype(legacy::S<1, acme::X>::size);",
             &["legacy::S<1, acme::X>::<definition>::<operands>"],
+            FOUND,
         ),
         (
             "sizeof",
             S.to_owned(),
             "static_assert(sizeof(legacy::S<1, acme::X>) > 0);",
             &["legacy::S<1, acme::X>::<definition>::<operands>"],
+            FOUND,
         ),
     ];
-    for (tag, template, uses, names) in &forms {
+    for (tag, template, uses, names, why) in &forms {
         let case = better(tag, template, uses);
         each(&STANDARDS, |compiler, standard, mode| {
             let ran = case.run(compiler, standard, &[mode, CLOSED]);
-            refused(&ran, compiler, standard, names);
+            refused(&ran, compiler, standard, names, why);
         });
     }
 }
@@ -248,11 +287,12 @@ struct S { enum { size = N }; }; }
             &["bindings in the satisfaction of legacy::S<1, acme::X>", "legacy::S::<operands>"],
         ),
     ];
+    let why = "have no known place";
     for (tag, template, standards, names) in forms {
         let case = better(tag, template, SIZE);
         each(standards, |compiler, standard, mode| {
             let ran = case.run(compiler, standard, &[mode, CLOSED]);
-            refused(&ran, compiler, standard, names);
+            refused(&ran, compiler, standard, names, why);
         });
     }
 }
@@ -273,6 +313,50 @@ namespace legacy {{ struct X {{}}; bool operator<=(X, X); }}
         let ran = case.run(compiler, standard, &[mode, CLOSED]);
         moved(&ran, compiler, standard, [0, 0]);
         decided_in(&ran, "/m.cpp");
-        assert_eq!(judged(&ran, "/m.cpp").0.get("found_differs"), None, "{}", ran.at);
+        assert_eq!(judged(&ran, "/m.cpp").0.get("found_differs"), Some(&0), "{}", ran.at);
+    });
+}
+
+/// §1: the wrong program stays refused in a plan without a closed world, in one
+/// that leaves a command out, and in a run that selects a part of the commands,
+/// which publishes nothing at all. In the second the plan still declares a closed
+/// world, and the walks of verify do not take it for one: a program of which only a
+/// set has grown is published there, so nothing but the rule refuses the wrong one.
+#[test]
+fn wp908_another_callee_is_refused_without_a_whole_closed_world() {
+    const NAMES: &[&str] = &["legacy::S<1, acme::X>::<definition>::<operands>"];
+    let uses = "static_assert(legacy::S<1, acme::X>::size == 1);";
+    let main = |rest: &str| format!("#include \"dep/lib.h\"\n{rest}\n{EMITTED}");
+    let low = ("low.S", "  .section .note.GNU-stack,\"\",@progbits\n");
+    let beside = ("../b.cpp", "int other() { return 0; }\n");
+    let wrong = main(&format!("{S}{BETTER}{uses}"));
+    let files = [("dep/lib.h", LIB), ("m.cpp", &*wrong), low, beside];
+    let wrong = Case::with_policy("callee-part", "stay legacy::S\n", &files);
+    let grows = "namespace legacy { struct X {}; bool operator<=(X, X); }\n";
+    let right = main(&format!("{grows}{S}static_assert(legacy::S<1, unsigned>::size == 1);"));
+    let lib = "#pragma once\nnamespace legacy { struct Y {}; bool operator<=(Y,Y); }\n";
+    let right = Case::new("could-find-part", &[("dep/lib.h", lib), ("m.cpp", &right), low]);
+    each(&STANDARDS[..1], |compiler, standard, mode| {
+        let path = compiler.path.to_str().unwrap();
+        let ran = wrong.run(compiler, standard, &[mode]);
+        refused(&ran, compiler, standard, NAMES, "not of a closed world");
+
+        let left_out: &[&[&str]] = &[&[path, "-c", "low.S"]];
+        let options = [mode, CLOSED, "--publish-unconfirmed=LOW"];
+        let run = |case: &Case| case.run_beside(compiler, standard, &options, "\"-c\"", left_out);
+        let (_, _, ran) = run(&wrong);
+        refused(&ran, compiler, standard, NAMES, FOUND);
+        let (code, said, ran) = run(&right);
+        assert_eq!(code, 0, "{}: {said}", ran.at);
+        let assumed = get_field(&ran.summary, "assumptions").unwrap();
+        assert_eq!(rows(assumed, "excluded").len(), 1, "{}: {}", ran.at, ran.said);
+        moved(&ran, compiler, standard, [0, 0]);
+        decided_in(&ran, "/m.cpp");
+
+        let not_selected: &[&[&str]] = &[&[path, "-std=c++17", "-c", "../b.cpp"]];
+        let options = [mode, CLOSED, "--only", "src/m.cpp"];
+        let (_, _, ran) = wrong.run_beside(compiler, standard, &options, "\"-c\"", not_selected);
+        assert_eq!(ran.patch, "", "{}", ran.at);
+        assert_eq!(rows(&ran.summary, "units").len(), 1, "{}: {}", ran.at, ran.said);
     });
 }

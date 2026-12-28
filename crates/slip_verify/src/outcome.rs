@@ -431,10 +431,7 @@ pub struct Undecided<'a> {
 /// the same unit kinds, causes, pending defaults and number of choices that
 /// are not recorded, and with the same units ([`same_units`]). Any other row
 /// of what a template could find differs, and so does each `derived_changed`
-/// one, unless its key is in `found_differs`
-/// ([`crate::compare::Comparison::found_differs`], ascending; WP-908): what an
-/// instantiation did find may differ there, which refuses. So does each
-/// `changed` one whose key is in `sets_only`
+/// one, and each `changed` one whose key is in `sets_only`
 /// ([`crate::compare::Comparison::sets_only`], ascending; WP-875). The `removed`
 /// and the `added` row of a pair of `assertions`
 /// ([`crate::compare::Comparison::assertion_pairs`]; WP-877) are ONE row that
@@ -451,7 +448,6 @@ pub fn undecided<'a>(
     post: &Image<'_>,
     nominations: &[ClearedNomination],
     sets_only: &[Digest],
-    found_differs: &[Digest],
     assertions: &[AssertionPair],
 ) -> Option<Undecided<'a>> {
     let whole = |image: &Image<'_>| {
@@ -485,7 +481,7 @@ pub fn undecided<'a>(
             return None;
         }
         let same = match f.kind {
-            FindingKind::DerivedChanged if found_differs.binary_search(&key).is_err() => false,
+            FindingKind::DerivedChanged => false,
             FindingKind::Removed if gone.remove(&key) => false,
             FindingKind::Added if new.remove(&key) => continue,
             FindingKind::Changed if sets_only.binary_search(&key).is_ok() => false,
