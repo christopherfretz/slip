@@ -507,3 +507,21 @@ int main() {",
         }
     }
 }
+
+/// Known limit (`docs/wp/WP-897.md`, Out of scope): an argument that survives an
+/// empty paste ends the anchor at its own operand, those of the other expansions
+/// end at the last one. Neither head obligation is complete, so the gate refuses
+/// the run. No image is published, and so no wrong one.
+#[test]
+fn wp897_an_argument_that_survives_alone_still_fails_the_gate() {
+    let main = main_with(&[
+        (KIND, "enum Kind { kw, kwa = 0, kwb };"),
+        (BODY, "#define KEY(NAME, MORE) add(tok::NAME ## MORE);\n"),
+    ]);
+    let files = program("KEY(kw, a)\nKEY(kw, b)\nKEY(kw,)\n", main);
+    for standard in STANDARDS {
+        let ran = run("argument", &files, POLICY, standard);
+        assert_eq!(ran.end().stop, "gate_rejected");
+        assert_eq!(ran.patch(), "");
+    }
+}
