@@ -219,7 +219,7 @@ impl Survey {
 
 /// The offset before the edits of one in the image. All of a written span is
 /// at its start.
-fn before(image: &Overlay, path: &[u8], offset: u64) -> u64 {
+pub(super) fn before(image: &Overlay, path: &[u8], offset: u64) -> u64 {
     let Some(i) = image.find(path) else { return offset };
     let spans = &image.files[i].spans;
     let i = spans.partition_point(|span| span.post_hi <= offset);
@@ -748,6 +748,8 @@ pub(super) struct Round {
     /// Only the judged control reads them, and only if `units` names none.
     /// Of the errors of a reader it has the first.
     pub around: BTreeMap<Digest, &'static str>,
+    /// The readers whose rows are around each of these.
+    pub near: BTreeMap<Digest, BTreeSet<Digest>>,
     /// Those around every error of a reader, by reader.
     pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
     pub tags: BTreeMap<(Digest, usize), BTreeSet<(Digest, Site)>>,
@@ -797,7 +799,12 @@ impl Round {
                 value
             }
             Target::Unit(key) => {
-                self.units.insert(key, reason);
+                // The order of the readers has the directory in it. So any
+                // other reason goes before an error.
+                let why = self.units.entry(key).or_insert(reason);
+                if reason != "diagnostic" {
+                    *why = reason;
+                }
                 digest(&key)
             }
             Target::Unattributed => {
@@ -813,6 +820,10 @@ impl Round {
             ("target", value),
             ("evidence", detail),
         ]));
+    }
+
+    fn near(&mut self, key: Digest, reader: Digest) {
+        self.near.entry(key).or_default().insert(reader);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -853,15 +864,37 @@ impl Round {
             }
             let near = evidence.get(&id).map(|unit| index.around(unit)).unwrap_or_default();
             if let Some(first) = near.first() {
-                self.around.extend(first.iter().map(|&key| (key, "diagnostic")));
+                for &key in first {
+                    // The order of the readers has the directory in it. So
+                    // the finding of any reader goes before an error.
+                    self.around.entry(key).or_insert("diagnostic");
+                    self.near(key, id);
+                }
                 self.errors.insert(id, near.into_iter().flatten().collect());
             }
             for f in findings {
                 let near = survey.finding_units(f, image, movers);
+                for &key in &near {
+                    self.near(key, id);
+                }
                 self.around.extend(near.into_iter().map(|key| (key, "finding")));
             }
             if self.rows.len() == before {
                 self.add(Some(id), "rejected_reader", Target::Unattributed, Value::Null);
+            }
+        }
+    }
+
+    /// What is around each failure of a site. What a diagnostic holds back is
+    /// decided by the first error of its reader (`Index::around`), not by every
+    /// place that has one.
+    pub fn around_failures(&mut self, survey: &Survey, movers: &BTreeSet<Digest>) {
+        for (at, &why) in self.failures.iter().filter(|(_, why)| **why != "diagnostic") {
+            let (path, lo, ..) = coordinates(at);
+            let readers = self.sites.get(at).map(|signals| &signals.helped);
+            for key in survey.enclosing(path, lo, movers) {
+                self.near.entry(key).or_default().extend(readers.into_iter().flatten());
+                self.around.insert(key, why);
             }
         }
     }
@@ -1112,6 +1145,24 @@ mod tests {
         assert_eq!(near(changed, Some(OUTER), [Some(2), Some(5)]), [OUTER]);
         assert!(near(changed, None, [None, None]).is_empty());
         assert!(near(FindingKind::Indeterminate, None, [Some(2), Some(5)]).is_empty());
+    }
+
+    /// WP-820. The readers that refute a site are near what is around it, and a
+    /// diagnostic at a site is not.
+    #[test]
+    fn wp820_the_readers_of_a_refuted_site_are_near_what_is_around_it() {
+        let mut survey = Survey::default();
+        let movers = nested(&mut survey);
+        for (why, named) in [("binding", true), ("diagnostic", false)] {
+            let mut round = Round::default();
+            round.failures.insert(range(2), why);
+            round.sites.entry(range(2)).or_default().helped.insert(READER);
+            round.around_failures(&survey, &movers);
+            let around = named.then_some((INNER, why));
+            assert_eq!(round.around, BTreeMap::from_iter(around));
+            let near = named.then(|| (INNER, BTreeSet::from([READER])));
+            assert_eq!(round.near, BTreeMap::from_iter(near));
+        }
     }
 
     /// What is around the errors, in the order in which they were reported. A

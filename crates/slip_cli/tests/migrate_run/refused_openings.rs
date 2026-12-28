@@ -11,6 +11,7 @@
 use super::built::{gcc, with_linker};
 use super::wp630_known_base::both_gcc;
 use super::wp636_stays::stays;
+use super::wp820_holds::states;
 use super::*;
 
 pub(super) const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -509,6 +510,12 @@ int main() { legacy::Mask m; legacy::Second s; legacy::Third t; legacy::Fourth f
     let steps =
         [CUT, &CUT.replace("a.h: Mask", "b.h: Second"), &CUT.replace("a.h: Mask", "c.h: Third")];
     kept("chain", &files, &[], &steps, &["kind.h"], ("max_rounds", &[]));
+    // WP-820 §3: only the third plan is judged, so the three holds share its state.
+    for standard in STANDARDS {
+        let run = run("chain-holds", &files, standard, ENGINE, &[]);
+        let want = [2, 3, 4].map(|plan| (plan, vec![(4, "cleared")]));
+        assert_eq!(states(&run.summary), want, "{standard}");
+    }
 }
 
 /// `Second` befriends `Mask` and `Third` befriends `Second`, so both stay with
@@ -541,13 +548,17 @@ fn what_is_tied_to_a_mover_that_stays_is_counted_apart() {
             let mask = row("legacy::Mask");
             let cause =
                 "unwritten_opening:stay_not_honoured:placement:conditional_arm_changes_scope";
+            // WP-820 §4: the judged control says which hold keeps each of them.
+            let held = format!("hold:{cause}");
+            let (cause, tie) =
+                if mode == ENGINE { (&*held, Some("hold:tie:other")) } else { (cause, None) };
             assert_eq!(get_str(mask, "cause"), Some(cause), "{standard} {mode:?}");
             assert!(mask.get("follows").is_none(), "{standard} {mode:?}");
             for (name, of) in
                 [("legacy::Second", "legacy::Mask"), ("legacy::Third", "legacy::Second")]
             {
                 assert_eq!(get_str(row(name), "follows"), get_str(row(of), "key"), "{name}");
-                assert!(row(name).get("cause").is_none(), "{name}");
+                assert_eq!(get_str(row(name), "cause"), tie, "{name}");
             }
             assert_eq!(get_u64(census, "followers"), Some(2), "{standard} {mode:?}");
             let by_cause = census.get("pinned_by_class").unwrap();

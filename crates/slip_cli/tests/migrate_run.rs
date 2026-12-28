@@ -3810,6 +3810,10 @@ mod failed_lookup_programs;
 mod reexported_destination_name;
 #[path = "migrate_run/wp791_friend_outside.rs"]
 mod wp791_friend_outside;
-
+#[path = "migrate_run/wp820_holds.rs"]
+mod wp820_holds;
 #[path = "migrate_run/wp827_friend_lines.rs"]
 mod wp827_friend_lines;
+
+#[path = "migrate_run/unnamed_namespace_uses.rs"]
+mod unnamed_namespace_uses;

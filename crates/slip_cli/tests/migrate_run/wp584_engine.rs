@@ -10,6 +10,7 @@ use super::wp584_operators::write_image;
 use super::wp636_stays::{
     Then, answered, bounded, causes, first_answer, first_answer_of, parts, stays,
 };
+use super::wp820_holds::states;
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -227,6 +228,10 @@ fn wp584_a_merge_with_a_function_that_stays_is_held_back_by_the_gate() {
             assert_eq!(run.stop(), "base_verified", "{:?}", run.summary);
             let hook = (vec!["legacy::hook(int)"], "ownership_merge", vec![]);
             assert_eq!(stays(&run.summary), [hook]);
+            // WP-820 §3: no reader has a row, and the published image clears it.
+            let [hold] = rows(control(&run.summary), "holds") else { panic!("{:?}", run.summary) };
+            assert!(rows(hold, "origin").is_empty(), "{hold:?}");
+            assert_eq!(states(&run.summary), [(2, vec![(2, "cleared")])]);
             let run = migrate_within(1, "wp584-merge-first", main, &extra, "", mode, None);
             assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
             let c = control(&run.summary);

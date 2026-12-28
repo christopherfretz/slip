@@ -4,7 +4,9 @@ use super::built::{gcc, with_linker};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_limited};
 use super::wp584_operators::write_image;
-use super::wp636_stays::{answered, causes, control, rejection, same_value, stays};
+use super::wp636_stays::{
+    answered, causes, control, kept_by_the_ledger, rejection, same_value, stays,
+};
 use super::*;
 use std::collections::BTreeSet;
 
@@ -35,6 +37,9 @@ fn within(
     let flags = [&*format!("-std={standard}")];
     let run = migrate_limited(budget, &flags, &tag, main, extra, "", &["--judged-control"]);
     same_value(standard, &run.root, &run.summary, value);
+    if ["refusal_free", "base_verified"].contains(&run.stop()) {
+        kept_by_the_ledger(&run.summary, &[]);
+    }
     run
 }
 
@@ -44,7 +49,8 @@ fn passes(run: &Run) -> usize {
 }
 
 const OWN: &str = "#pragma once\nnamespace legacy { inline int h() { return 2; } }\n";
-const ALONE: &str = "namespace legacy { int solo() { return 1; } struct Alone { int v; }; }
+pub(super) const ALONE: &str =
+    "namespace legacy { int solo() { return 1; } struct Alone { int v; }; }
 int n() { return legacy::solo() + legacy::Alone{2}.v; }\n";
 
 /// Read-only, so nobody can respell what it expands to.
@@ -274,7 +280,7 @@ fn wp636_the_searches_do_not_grow_with_the_errors_of_a_reader() {
 
 /// `count` functions, of which each stay makes the next one lose a name that
 /// only a read-only macro writes. No two errors exist at once.
-fn chain(count: usize) -> [String; 2] {
+pub(super) fn chain(count: usize) -> [String; 2] {
     let last = count - 1;
     let uses: Vec<_> = (0..last).map(|i| format!("#define C{i}() f{i}()\n")).collect();
     let each: Vec<_> =
@@ -640,6 +646,7 @@ int main() { return legacy::f() + legacy::g(); }\n";
         let tag = format!("wp636-readers-passes-{standard}");
         let run = migrate_limited("40", &flags, &tag, main, &extra, "", &options);
         same_value(standard, &run.root, &run.summary, 2);
+        kept_by_the_ledger(&run.summary, &[]);
         let passes = rows(&run.summary, "passes");
         let states: Vec<_> = passes.iter().map(|pass| get_str(pass, "state").unwrap()).collect();
         assert_eq!(states, ["banked", "no_advance"]);

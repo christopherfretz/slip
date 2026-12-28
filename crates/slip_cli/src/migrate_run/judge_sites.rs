@@ -1720,6 +1720,54 @@ pub(super) mod tests {
         }
     }
 
+    /// What verify says of `reader` with these findings, and its shard.
+    pub(in super::super) fn mismatching_reader(
+        reader: Digest,
+        findings: Vec<slip_model::verdict::Finding>,
+    ) -> (slip_verify::run::Report, Shard) {
+        use slip_model::Status;
+        use slip_model::declared::Declared;
+        use slip_model::verdict::{FindingKind, VerdictKind};
+        use slip_verify::run::{Header, MapShard, Report};
+        let declared = Declared::none();
+        let header = Header {
+            plan: Digest([6; 32]),
+            round: 1,
+            declared: Digest([7; 32]),
+            rules: declared.rules_id(),
+            image: vec![],
+            limit: 8,
+            locate: 0,
+            plan_observers: 1,
+            run: b"/store/verify.run".to_vec(),
+        };
+        let input = FileRef { path: b"/src/m.cpp".to_vec(), size: 17, content: Digest([3; 32]) };
+        let mut shard = verified_reader(reader, &header, Digest([5; 32]), &input, true);
+        shard.spellings = None;
+        shard.binding.as_mut().unwrap().overlay = None;
+        for c in &mut shard.counters {
+            let of = |kind| findings.iter().filter(|f| f.kind == kind).count() as u64;
+            c.value = match &*c.name {
+                "verify.findings" => findings.len() as u64,
+                "verify.findings.changed" => of(FindingKind::Changed),
+                "verify.findings.indeterminate" => of(FindingKind::Indeterminate),
+                _ => 0,
+            };
+        }
+        let verdict = shard.verdict.as_mut().unwrap();
+        verdict.kind = VerdictKind::Mismatch;
+        verdict.total = findings.len() as u64;
+        verdict.findings = findings;
+        shard.validate().unwrap();
+        let mut report = Report::new(header, &declared);
+        report.enable_ladder_findings();
+        let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
+        report.add_at(0, &reader, b"/src/m.cpp", Some(&shard), pre);
+        // The fields are in the order of the report: one `mismatch`.
+        assert_eq!(report.states(), [0, 0, 1, 0, 0, 0, 0], "{}", report.to_text());
+        (report, shard)
+    }
+
     /// The answers for an image that `reader` verified. It kept the name of
     /// `left`, as its stale row says.
     pub(in super::super) fn stale_reader(
