@@ -342,7 +342,7 @@ fn a_qualified_type_is_right_in_every_form() {
 /// `::dep::Class` (WP-896), as it does for the same type as an argument without
 /// a reflection.
 #[test]
-fn the_user_of_a_type_whose_qualifier_is_taken_in_the_destination_stays() {
+fn the_user_of_a_type_whose_qualifier_is_taken_in_the_destination_names_it_from_the_root() {
     let refused = refused_for(NO_REFLECTION);
     let dep = qualifier_taken();
     for place in PLACES {
