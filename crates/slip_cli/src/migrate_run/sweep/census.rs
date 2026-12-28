@@ -1163,7 +1163,9 @@ mod split_tests {
     fn wp889_a_split_diagnostic_keeps_the_unit_beside_its_names() {
         use crate::migrate_run::judge::tests::with_basis;
         use crate::migrate_run::judge_sites::tests::mismatching_reader;
-        use crate::migrate_run::sweep::{SiteAnswer, gate, publication, publication_tests};
+        use crate::migrate_run::sweep::{
+            ContestTally, Offers, SiteAnswer, gate, publication, publication_tests,
+        };
         use crate::verify_diagnostics::{
             Diagnostic, Evidence, Kind, Site as Written, UnitEvidence,
         };
@@ -1177,7 +1179,7 @@ mod split_tests {
         let mut pass = super::super::Sweep::default();
         pass.proposals.add(proposal);
         pass.proposals.observe(kept.clone(), &[NAMED], slip_model::edits::Reason::None);
-        let mut p = pass.finish(&Default::default(), &Default::default());
+        let mut p = pass.finish(&Offers::default(), &ContestTally::default());
         p.declarations = declarations;
         let mark = |offset, buffer| Mark {
             file: PATH.to_vec(),
@@ -1220,7 +1222,9 @@ mod split_tests {
                 evidence.diagnosed.insert(FAILS, error.clone());
             }
             let mut verdict = publication::Verdict { checked: true, ..Default::default() };
-            verdict.rejected.extend(readers.iter().map(|id| (*id, Default::default())));
+            verdict
+                .rejected
+                .extend(readers.iter().map(|id| (*id, publication::Rejection::default())));
             let compared = gate::Compared {
                 round: 1,
                 overlay: &image,
