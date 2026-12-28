@@ -1543,6 +1543,10 @@ mod tests {
         assert_eq!(placed(&at, invocation(5, 9)), edited);
         let unedited = (Target::Unedited(range(2)), Some("refused_place".to_owned()));
         assert_eq!(placed(&at, invocation(5, 6)), unedited);
+        // An invocation that ends inside a write does not contain it. The write is
+        // at its start and has a refusal, and it is no place without an edit.
+        at.2.sites.get_mut(&range(4)).unwrap().reasons.insert(slip_model::edits::Reason::Crossing);
+        assert_eq!(placed(&at, invocation(7, 8)), (Target::Unattributed, None));
     }
 
     #[test]
