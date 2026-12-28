@@ -3807,3 +3807,6 @@ mod wp791_friend_outside;
 
 #[path = "migrate_run/wp827_friend_lines.rs"]
 mod wp827_friend_lines;
+
+#[path = "migrate_run/zz_wp704_owners.rs"]
+mod zz_wp704_owners;

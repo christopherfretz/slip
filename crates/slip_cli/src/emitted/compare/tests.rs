@@ -1250,3 +1250,6 @@ fn wp713_a_local_function_that_nothing_uses_is_compared() {
     let gone = said(&source, "\t.text\n", &map);
     assert!(matches!(gone.verdict, Verdict::Differs { .. }), "{gone:?}");
 }
+
+#[path = "zz_wp704_known.rs"]
+mod zz_wp704_known;

@@ -150,3 +150,7 @@ fn read(store: &Store, shard: &Shard) -> Result<Option<(Vec<SymbolRow>, Owners)>
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "symbols/zz_wp704_sides.rs"]
+mod zz_wp704_sides;

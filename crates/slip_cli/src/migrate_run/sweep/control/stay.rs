@@ -294,3 +294,7 @@ impl Projection {
         (units, files)
     }
 }
+
+#[cfg(test)]
+#[path = "zz_wp704_latch.rs"]
+mod zz_wp704_latch;
