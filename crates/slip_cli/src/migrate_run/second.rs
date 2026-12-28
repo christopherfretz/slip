@@ -1325,7 +1325,9 @@ pub(super) mod tests {
     fn wp907_the_accepted_readers_without_a_moved_name_are_listed() {
         let image = Digest([9; 32]);
         let mut images = Images::default();
-        let answers = [("d", same(0)), ("c", said("no")), ("b", same(0)), ("a", same(1))];
+        // The compile of `e.cpp` read no changed file: equal, and refused.
+        let answers =
+            [("e", not_read()), ("d", same(0)), ("c", said("no")), ("b", same(0)), ("a", same(1))];
         let mut readers = Vec::new();
         for (n, (name, answer)) in (1..).zip(answers) {
             let main = FileRef { path: format!("{name}.cpp").into(), ..observer().main };
