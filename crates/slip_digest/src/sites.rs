@@ -291,18 +291,16 @@ fn compiled(
     if low == high { low } else { Err(EMISSION) }
 }
 
-/// Whether `loc` is between the braces of a body of `f`. A default argument,
+/// Whether `loc` is between the braces of the body of `f`. A default argument,
 /// the declarator and what a macro writes together with a brace are not.
 fn in_body(ast: &Ast, sm: &SourceManager, f: DeclId, loc: Loc) -> bool {
+    let body = ast.decls.function(f).and_then(|f| f.body);
+    let Some(body) = body.filter(|&b| ast.stmts.get(b).kind() == StmtKind::CompoundStmt) else {
+        return false;
+    };
     let at = sm.expansion_loc(loc);
-    std::iter::once(f).chain(ast.redecls_of(f)).any(|d| {
-        let body = ast.decls.function(d).and_then(|f| f.body);
-        let Some(body) = body.filter(|&b| ast.stmts.get(b).kind() == StmtKind::CompoundStmt) else {
-            return false;
-        };
-        let open = sm.expansion_loc(ast.stmts.get(body).loc());
-        let close = sm.expansion_loc(ast.stmts.rbrace(body));
-        let before = |a, b| sm.same_entry_distance(a, b).is_some_and(|n| n > 0);
-        before(open, at) && before(at, close)
-    })
+    let open = sm.expansion_loc(ast.stmts.get(body).loc());
+    let close = sm.expansion_loc(ast.stmts.rbrace(body));
+    let before = |a, b| sm.same_entry_distance(a, b).is_some_and(|n| n > 0);
+    before(open, at) && before(at, close)
 }
