@@ -7,7 +7,7 @@
 //! to stay (WP-694).
 use super::wp463_ladders::rows;
 use super::wp571_split::{Run, migrate_limited};
-use super::wp636_stays::{Then, causes, first_answer, parts, same_value};
+use super::wp636_stays::{Then, causes, first_answer, first_search, parts, same_value};
 use super::{get_field, get_str, get_u64};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,11 +58,32 @@ pub(super) fn first_run(
         }
         return (first, "budget_exhausted");
     }
+    if let Some((_, then)) = BY_THE_GATE.iter().find(|(program, _)| *program == name) {
+        let all = judge(40, "stays");
+        assert_eq!((all.stop(), causes(&all.root, &all.summary)), (then.stop, owned(then.stays)));
+        same_value(standard, &all.root, &all.summary, then.value);
+        return (judge(first_search(&all.summary), "first"), "gate_rejected");
+    }
     let run = judge(40, "only");
     let stays = causes(&run.root, &run.summary);
     assert!(stays.is_empty(), "{tag}: {} {stays:?}", run.stop());
     (run, "gate_rejected")
 }
+
+fn owned(stays: &[&str]) -> Vec<String> {
+    stays.iter().map(|&stay| stay.to_owned()).collect()
+}
+
+/// Every reader accepts the first image, and the gate refuses it for a name
+/// that is wrong for one of them. What that name says stays (WP-884).
+const BY_THE_GATE: &[(&str, Then)] = &[(
+    "keeps-entity-second-overload-in-one-reader",
+    Then {
+        stop: "refusal_free",
+        stays: &["refuted_name: llvm::detail::Take(int); refuted_name: llvm::detail::Take(long)"],
+        value: 9,
+    },
+)];
 
 /// The names of the units that stay, and how many move.
 fn stayers(run: &Run) -> (BTreeSet<String>, u64) {
@@ -90,6 +111,16 @@ const PUBLISHED: &[(&str, &[&str], &[&str])] = &[
     ),
     ("limits-one-bad-unit-of-two", &["llvm::pick"], &["llvm::free_one(int)"]),
     ("argument-taken-variable", &["llvm::is_contained"], &["llvm::V"]),
+    ("keeps-entity-function", &["llvm::detail::Take(long)"], &["llvm::detail::Q"]),
+    ("keeps-entity-template", &["llvm::detail::Take(long)"], &["llvm::detail::Q"]),
+    ("keeps-entity-dependent-call", &["llvm::detail::Take(long)"], &["llvm::detail::Q"]),
+    ("keeps-entity-read-only-competitor", &["llvm::detail::Take(long)"], &["llvm::detail::Q"]),
+    ("keeps-entity-one-of-two-readers", &["llvm::detail::Take(long)"], &["llvm::detail::Q"]),
+    (
+        "keeps-entity-one-of-two-readers-uninstantiated",
+        &["llvm::detail::Take(long)"],
+        &["llvm::detail::Q"],
+    ),
 ];
 
 /// What `a.h` and `b.h` of the directive programs declare.
@@ -194,7 +225,7 @@ const ENDS: &[(&str, Then)] = &[
         "taken-call-used",
         Then {
             stop: "base_verified",
-            stays: &["finding: Changed: all of m.cpp: llvm::all; llvm::each; llvm::one"],
+            stays: &["refuted_name: llvm::all; refuted_name: llvm::each; refuted_name: llvm::one"],
             value: 0,
         },
     ),
@@ -266,7 +297,7 @@ const ENDS: &[(&str, Then)] = &[
         "taken-call-never-instantiated",
         Then {
             stop: "base_verified",
-            stays: &["finding: Changed: all of m.cpp: llvm::all; llvm::each; llvm::one"],
+            stays: &["refuted_name: llvm::all; refuted_name: llvm::each; refuted_name: llvm::one"],
             value: 0,
         },
     ),
@@ -304,35 +335,19 @@ const ENDS: &[(&str, Then)] = &[
     ),
     (
         "argument-taken-rooted-only",
-        Then {
-            stop: "base_verified",
-            stays: &["finding: Changed: all of m.cpp: llvm::pick"],
-            value: 1,
-        },
+        Then { stop: "base_verified", stays: &["refuted_name: llvm::pick"], value: 1 },
     ),
     (
         "argument-taken-rooted-only-uninstantiated",
-        Then {
-            stop: "base_verified",
-            stays: &["finding: Changed: all of m.cpp: llvm::pick"],
-            value: 0,
-        },
+        Then { stop: "base_verified", stays: &["refuted_name: llvm::pick"], value: 0 },
     ),
     (
         "argument-taken-macro-named-like-the-new-root",
-        Then {
-            stop: "base_verified",
-            stays: &["finding: Changed: all of m.cpp: llvm::pick"],
-            value: 1,
-        },
+        Then { stop: "base_verified", stays: &["refuted_name: llvm::pick"], value: 1 },
     ),
     (
         "argument-taken-macro-named-like-the-new-root-uninstantiated",
-        Then {
-            stop: "base_verified",
-            stays: &["finding: Changed: all of m.cpp: llvm::pick"],
-            value: 1,
-        },
+        Then { stop: "base_verified", stays: &["refuted_name: llvm::pick"], value: 1 },
     ),
     (
         "position-control-dependent-call",
@@ -374,68 +389,41 @@ const ENDS: &[(&str, Then)] = &[
         Then {
             stop: "base_verified",
             stays: &[
-                "diagnostic: redefinition of 'detail' as different kind of symbol: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
+                "refuted_name: llvm::detail::Take(long)",
+                "diagnostic: redefinition of 'detail' as different kind of symbol: all that m.cpp reads: llvm::detail::Q",
             ],
             value: 3,
         },
     ),
     (
         "keeps-entity-function",
-        Then {
-            stop: "base_verified",
-            stays: &[
-                "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
-            ],
-            value: 3,
-        },
+        Then { stop: "refusal_free", stays: &["refuted_name: llvm::detail::Take(long)"], value: 3 },
     ),
     (
         "keeps-entity-template",
-        Then {
-            stop: "base_verified",
-            stays: &[
-                "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
-            ],
-            value: 3,
-        },
+        Then { stop: "refusal_free", stays: &["refuted_name: llvm::detail::Take(long)"], value: 3 },
     ),
     (
         "keeps-entity-dependent-call",
-        Then {
-            stop: "base_verified",
-            stays: &[
-                "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
-            ],
-            value: 3,
-        },
+        Then { stop: "refusal_free", stays: &["refuted_name: llvm::detail::Take(long)"], value: 3 },
     ),
     (
         "keeps-entity-read-only-competitor",
-        Then {
-            stop: "base_verified",
-            stays: &[
-                "finding: Changed: all that m.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
-            ],
-            value: 3,
-        },
+        Then { stop: "refusal_free", stays: &["refuted_name: llvm::detail::Take(long)"], value: 3 },
     ),
     (
         "keeps-entity-one-of-two-readers",
         Then {
-            stop: "base_verified",
-            stays: &[
-                "finding: Changed: all that k.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
-            ],
+            stop: "refusal_free",
+            stays: &["refuted_name: llvm::detail::Take(long)"],
             value: 33,
         },
     ),
     (
         "keeps-entity-one-of-two-readers-uninstantiated",
         Then {
-            stop: "base_verified",
-            stays: &[
-                "finding: Changed: all that k.cpp reads: llvm::detail::Q; llvm::detail::Take(long)",
-            ],
+            stop: "refusal_free",
+            stays: &["refuted_name: llvm::detail::Take(long)"],
             value: 33,
         },
     ),
@@ -493,10 +481,7 @@ const ENDS: &[(&str, Then)] = &[
         "argument-taken-better-overload",
         Then {
             stop: "base_verified",
-            stays: &[
-                "finding: llvm::V",
-                "finding: Changed: all that m.cpp reads: llvm::is_contained",
-            ],
+            stays: &["finding: llvm::V", "refuted_name: llvm::is_contained"],
             value: 0,
         },
     ),
@@ -504,10 +489,7 @@ const ENDS: &[(&str, Then)] = &[
         "argument-taken-better-overload-uninstantiated",
         Then {
             stop: "base_verified",
-            stays: &[
-                "finding: llvm::V",
-                "finding: Changed: all that m.cpp reads: llvm::is_contained",
-            ],
+            stays: &["finding: llvm::V", "refuted_name: llvm::is_contained"],
             value: 0,
         },
     ),
@@ -515,10 +497,7 @@ const ENDS: &[(&str, Then)] = &[
         "argument-taken-function",
         Then {
             stop: "base_verified",
-            stays: &[
-                "finding: llvm::V",
-                "finding: Changed: all that m.cpp reads: llvm::is_contained",
-            ],
+            stays: &["finding: llvm::V", "refuted_name: llvm::is_contained"],
             value: 0,
         },
     ),
@@ -526,10 +505,7 @@ const ENDS: &[(&str, Then)] = &[
         "argument-taken-using-declaration",
         Then {
             stop: "base_verified",
-            stays: &[
-                "finding: llvm::V",
-                "finding: Changed: all that m.cpp reads: llvm::is_contained",
-            ],
+            stays: &["finding: llvm::V", "refuted_name: llvm::is_contained"],
             value: 0,
         },
     ),
@@ -537,10 +513,7 @@ const ENDS: &[(&str, Then)] = &[
         "argument-taken-one-of-two-readers",
         Then {
             stop: "base_verified",
-            stays: &[
-                "finding: llvm::V",
-                "finding: Changed: all that k.cpp reads: llvm::is_contained",
-            ],
+            stays: &["finding: llvm::V", "refuted_name: llvm::is_contained"],
             value: 0,
         },
     ),

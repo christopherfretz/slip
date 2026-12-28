@@ -6,7 +6,7 @@ use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, migrate_flags, steps_change_files};
 use super::wp584_compilers::code_at;
-use super::wp636_stays::{answered, control};
+use super::wp636_stays::{answered, answered_beside_texts, control};
 use super::wp820_holds::{origin, states};
 use super::*;
 use std::collections::BTreeSet;
@@ -567,7 +567,7 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
             [("t.h", &*header), ("a.h", &a), ("b.h", &b), ("lib.cpp", LIB), ("b.cpp", &second)];
         for standard in STANDARDS {
             for (mode, stop) in
-                [("--judged-control", "rejected"), ("--site-ladders", "base_verified")]
+                [("--judged-control", "base_verified"), ("--site-ladders", "base_verified")]
             {
                 let tag = format!("wp610-{name}-{standard}{mode}");
                 let run = migrate_at(standard, &tag, &main, &extra, "", &[mode], None);
@@ -579,13 +579,14 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
                 assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
                 assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
                 if mode == "--judged-control" {
-                    let stays =
-                        "finding: Changed: all that b.cpp reads: legacy::detail::Take(long)";
-                    answered(&run.root, &run.summary, CHANGED, stop, &[stays]);
-                    // WP-820 §4: `b.cpp` has an error in the next plan, so its
-                    // finding is not there and reads as gone.
+                    let stays = "refuted_name: legacy::detail::Take(int); \
+                                 refuted_name: legacy::detail::Take(long)";
+                    let of = (&*run.root, &run.summary);
+                    answered_beside_texts(of, (CHANGED, &["m.cpp"]), stop, &[stays]);
+                    // Nothing moves in the next plan, which clears the finding.
                     let holds = rows(control(&run.summary), "holds");
-                    assert_eq!(origin(&holds[0]), [("b.cpp", "finding", Some("Changed"))]);
+                    let found = ("b.cpp", "finding", Some("Changed"));
+                    assert_eq!(origin(&holds[0]), [found, ("m.cpp", "unverified", None)]);
                     assert_eq!(states(&run.summary), [(2, vec![(2, "cleared")])], "{tag}");
                     let control = control(&run.summary);
                     let first = rows(control, "stays")[0].get("unpublished").unwrap();
@@ -599,7 +600,7 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
             }
         }
     }
-    refused.runs(9);
+    refused.runs(6);
 }
 
 /// An `#if` declares another function for each reader of one header function.

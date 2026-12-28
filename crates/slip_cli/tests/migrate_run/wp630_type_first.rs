@@ -1,7 +1,8 @@
 //! WP-630 (`docs/wp/WP-630.md`): a member access whose qualifier starts with, or ends
 //! in, an alias of a class or a class template. Every end is that of Kiln `93c1f65b6`.
-use super::wp630_kiln_pin::{ENGINE, LADDERS, first_rejected, rejected, run};
+use super::wp630_kiln_pin::{ENGINE, LADDERS, first_rejected, run};
 use super::wp630_known_base::{both_gcc, migrated_with};
+use super::wp636_stays::stays;
 use super::*;
 
 const DECLARED: &str = "namespace legacy {\nstruct Base { int m() { return 4; } };\n\
@@ -119,9 +120,11 @@ fn wp630_a_qualified_alias_of_a_known_base_moves() {
 
 /// Limits, one program for each reason, and each of the four forms with `legacy::`. The
 /// name depends on the template's argument, no spelling is proposed for it, and the
-/// judged image without one does not build. Nothing is published.
+/// judged image without one does not build. What the name says stays, and the rest moves
+/// (WP-884). If the class that has the name stays, it is all that the control keeps back.
 #[test]
 fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
+    let gcc = both_gcc();
     let undeclared = "use of undeclared identifier 'legacy'";
     // Before the pin of WP-802 these two were `undeclared` too. clang++ 19 gives both.
     let template = "use 'template' keyword to treat 'AT' as a dependent template name";
@@ -156,8 +159,21 @@ fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
         };
         let source = format!("{include}{declared}{class}");
         let tag = format!("limit-{tag}");
-        let (patch, _, summary) = run(&tag, "c++23", ENGINE, &source, dependency);
-        assert_eq!(rejected(&tag, &summary, &patch), [("diagnostic", message)], "{tag}");
+        let (patch, report, summary, values) =
+            migrated_with(&gcc, &tag, "c++23", ENGINE, &source, dependency);
+        assert_eq!(first_rejected(&tag, &summary), [("diagnostic", message)], "{tag}");
+        let stop = get_str(&summary, "stop_reason");
+        assert!(values.iter().flatten().all(|value| *value == 4), "{tag}: {values:?}");
+        if !space.is_empty() {
+            let kept = if form == "known" { "legacy::ND" } else { "legacy::C" };
+            assert_eq!(stays(&summary), [(vec![kept], "diagnostic", vec!["a.cpp"])], "{tag}");
+            assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
+            continue;
+        }
+        let kept = format!("legacy::{}", name.split('<').next().unwrap());
+        assert_eq!(stays(&summary), [(vec![&*kept], "refuted_name", vec!["a.cpp"])], "{tag}");
+        assert_eq!((stop, values.len()), (Some("refusal_free"), 2), "{tag}: {patch}");
+        wp343_verified(&tag, &report, &patch);
     }
 }
 
@@ -187,7 +203,7 @@ fn wp630_an_alias_that_the_destination_hides_moves_when_its_template_stays() {
             }
             let message = "'acme::sub::Oth::m' is not a member of class 'ND<int>'";
             assert_eq!(first_rejected(&tag, &summary), [("diagnostic", message)], "{tag}");
-            let kept = wp636_stays::stays(&summary);
+            let kept = stays(&summary);
             let [(units, "diagnostic", _)] = &kept[..] else { panic!("{tag}: {kept:?}") };
             assert_eq!(units, &["legacy::sub::ND"], "{tag}");
             assert_eq!(stop, Some("refusal_free"), "{tag}");

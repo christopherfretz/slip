@@ -13,7 +13,9 @@
 use std::collections::BTreeSet;
 
 use super::wp438_judge::run_configured;
+use super::wp463_ladders::rows;
 use super::wp631_friend::exit;
+use super::wp636_stays::{causes, control};
 use super::*;
 
 pub(super) const MODES: [(&str, &[&str]); 2] = [
@@ -317,10 +319,29 @@ fn kept_back(program: &Program, mode: (&str, &[&str]), stop: &str, std: &str, pl
     assert_eq!(unobserved(&summary), [place], "{tag}");
 }
 
+/// WP-884. The gate refuses the last image of the engine that has an edit, for `place`
+/// alone. Then all that the readers of its file read stays, and nothing is left to write.
+fn kept_by_the_gate(program: &Program, std: &str, place: &str) {
+    let (_root, summary, patch) = migrate(program, MODES[0], std);
+    let tag = format!("{} {std}", program.name);
+    let stop = get_str(&summary, "stop_reason");
+    assert_eq!((stop, &*patch), (Some("base_verified"), ""), "{tag}: {summary:?}");
+    let last = rows(control(&summary), "stays").last().unwrap();
+    let files = rows(last, "files");
+    assert!(!files.is_empty(), "{tag}: {last:?}");
+    assert!(files.iter().all(|file| get_str(file, "reason") == Some("gate_files")), "{tag}");
+    let [slot] = rows(get_field(last, "unpublished").unwrap(), "slots") else {
+        panic!("{tag}: {last:?}")
+    };
+    let [lo, hi] = ["lo", "hi"].map(|end| get_u64(slot, end).unwrap() as usize);
+    let file = fs::read_to_string(get_str(slot, "path").unwrap()).unwrap();
+    assert_eq!(&file[lo..hi], place, "{tag}");
+}
+
 /// The patch is kept back everywhere, and `place` is the only place named.
 fn keeps_back(program: &Program, place: &str) {
     for std in STANDARDS {
-        kept_back(program, MODES[0], "gate_rejected", std, place);
+        kept_by_the_gate(program, std, place);
         kept_back(program, MODES[1], "verify_rejected", std, place);
     }
 }
@@ -328,7 +349,7 @@ fn keeps_back(program: &Program, place: &str) {
 /// Only the engine keeps the patch back. The ladders publish.
 fn engine_keeps_back(program: &Program, place: &str) {
     for std in STANDARDS {
-        kept_back(program, MODES[0], "gate_rejected", std, place);
+        kept_by_the_gate(program, std, place);
         assert!(published(program, MODES[1], "refusal_free", std).is_some());
     }
 }
@@ -560,6 +581,65 @@ fn never_finds_the_other(program: &Program, stops: [&str; 2]) {
     }
 }
 
+/// WP-884. Every reader accepts the image, and none answers for the name that
+/// was written. What the readers of its file read stays, and nothing is left.
+fn all_that_its_readers_read_stays(program: &Program) {
+    for std in STANDARDS {
+        let (root, summary, patch) = migrate(program, MODES[0], std);
+        let kept = causes(&root, &summary);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{std}: {kept:?}");
+        assert_eq!((kept, &*patch), (BY_THE_GATE.map(str::to_owned).to_vec(), ""), "{std}");
+    }
+}
+
+const BY_THE_GATE: [&str; 2] = [
+    "diagnostic: legacy::only(char)",
+    "no reader answers for a name that was written: all that m.cpp reads; \
+     no reader answers for a name that was written: all that two.cpp reads: \
+     legacy::Opt; legacy::S; legacy::detail::twist; legacy::look",
+];
+
+/// WP-884. `free.cpp` shares nothing with the two units that read the name
+/// without an answer, so it moves while they stay as they are. In the wrong
+/// twin the image with the class moved returns 93.
+#[test]
+fn wp884_what_shares_nothing_with_a_name_without_an_answer_moves() {
+    let detail = "namespace legacy { namespace detail { template <class T> T twist(T &t) { return t; } } }\n";
+    let right = planned_reader_uses_it("under-free", opt("", detail, "detail::twist(y)"));
+    let detail = detail.replace("T twist(T &t)", "T twist(T &&t)");
+    let other = "namespace acme { namespace detail {\n\
+                 template <class T> T twist(T &t) { T r = t; r.n += 40; return r; } } }\n";
+    let class = opt("", &detail, "detail::twist(y)");
+    let wrong = unplanned_reader_uses_it("under-wrong-free", ("dep/other.h", other), class, true);
+    let of_wrong = [
+        "diagnostic: legacy::only(char)",
+        "finding: legacy::Opt",
+        "refuted_name: legacy::detail::twist",
+        "no reader answers for a name that was written: all that m.cpp reads; \
+         no reader answers for a name that was written: all that two.cpp reads: \
+         legacy::S; legacy::look",
+    ];
+    for (mut program, kept) in [(right, &BY_THE_GATE[..]), (wrong, &of_wrong)] {
+        let free = "namespace legacy { struct Free { int n = 0; }; \
+                    int free_one() { return Free().n; } }\n";
+        program.files.push(("free.cpp", free.to_owned()));
+        for std in STANDARDS {
+            let (root, summary, patch) = migrate(&program, MODES[0], std);
+            let tag = format!("{} {std}", program.name);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            assert_eq!(causes(&root, &summary), kept, "{tag}");
+            let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
+            assert_eq!(changed, ["free.cpp"], "{tag}\n{patch}");
+            let census = get_field(&summary, "stayer_census").unwrap();
+            assert_eq!(get_u64(census, "movers"), Some(2), "{tag}: {census:?}");
+            let units = ["m.cpp", "two.cpp", "free.cpp"];
+            let before = value_of(&root, "src", &units, std);
+            apply(&root);
+            assert_eq!((before, value_of(&root, "src", &units, std)), (7, 7), "{tag}\n{patch}");
+        }
+    }
+}
+
 /// The candidates are under the old root. Without a movement nothing says
 /// where they go, so this reader has no answer and the patch is kept back.
 /// Where the destination has a better `twist` that only this reader sees, the
@@ -568,7 +648,10 @@ fn never_finds_the_other(program: &Program, stops: [&str; 2]) {
 fn wp798_candidates_under_the_old_root_keep_the_patch_back() {
     let detail = "namespace legacy { namespace detail { template <class T> T twist(T &t) { return t; } } }\n";
     let program = planned_reader_uses_it("under", opt("", detail, "detail::twist(y)"));
-    keeps_back(&program, "detail::twist");
+    all_that_its_readers_read_stays(&program);
+    for std in STANDARDS {
+        kept_back(&program, MODES[1], "verify_rejected", std, "detail::twist");
+    }
     let named = planned_reader_uses_it("under", opt("", detail, "detail::twist(y)"));
     let named = with_a_destination_name(named, "under-named");
     publishes_at(&named, "acme", &["c++17", "c++20", "c++23"]);

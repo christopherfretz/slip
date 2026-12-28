@@ -605,19 +605,19 @@ fn wp793_an_import_of_any_kind_is_held_alone() {
 
 /// The front end names one collision at a time. After `look` stays, the plan has
 /// still no movement for `m.cpp`, because of `other`, and does not write the call of
-/// `zip`. `go`, `zip` and both imports stay in both modes; only the engine keeps
-/// `Token` too. `four.cpp` moves.
+/// `zip`. `go`, `zip` and `look` stay in both modes, and only the ladders keep the
+/// other import too. `Token` and `four.cpp` move.
 #[test]
 fn wp793_known_loss_two_imports_keep_their_file() {
     let using = "using third::look;\nusing third::other;\n";
     let program = imports("two-imports", using, " + look(1) + other(1)");
     let ladders = ["legacy::Late", "legacy::go", "legacy::look", "legacy::other", "legacy::zip"];
-    let engine: Vec<_> = ladders.into_iter().chain(["legacy::Token"]).collect();
+    let engine: Vec<_> = ladders.into_iter().filter(|name| *name != "legacy::other").collect();
     holds(&program, &engine, &ladders);
 }
 
-/// The two imports are in a header that every unit reads. The engine publishes
-/// nothing, not even the class of `four.cpp`. The ladders publish three files.
+/// The two imports are in a header that every unit reads. Both modes publish three
+/// files, and one import stays with `go` and `zip`.
 #[test]
 fn wp793_known_loss_two_imports_in_a_shared_header() {
     let opt = format!(
@@ -643,11 +643,9 @@ fn wp793_known_loss_two_imports_in_a_shared_header() {
             _ => text.replace("return o.n;", "return o.n + legacy::go(1);"),
         };
     }
-    let some = ["Late", "go", "swap", "zip"];
-    let all = ["Far", "Late", "Own", "Token", "go", "move", "swap", "zip"];
-    let ends = [(&[][..], &all[..]), (&["four.cpp", "m.cpp", "opt.h"], &some)];
+    let (files, names) = (["four.cpp", "m.cpp", "opt.h"], ["Late", "go", "swap", "zip"]);
     for std in STANDARDS {
-        for (mode, (files, names)) in MODES.into_iter().zip(ends) {
+        for mode in MODES {
             let (root, summary, published) = judge(&program, mode, std);
             let tag = format!("{} {std}", mode.0);
             let patch = fs::read_to_string(root.join("final.patch")).unwrap();

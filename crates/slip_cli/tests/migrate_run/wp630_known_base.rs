@@ -272,13 +272,22 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_stays_as_written() {
                 // GCC looks the qualifier up in the definition alone.
                 let clang = if form != "this" && base == "Hides" { 50 } else { 4 };
                 let value = [vec![4; gcc.len()], vec![clang]].concat();
-                if form == "written" {
+                if form == "written" && base == "Hides" {
                     assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
                     refused_an_image(&tag, &summary);
                     assert!(values.iter().all(|row| *row == value), "{tag}: {values:?}");
                     continue;
                 }
                 assert_eq!(stop, Some("refusal_free"), "{tag}");
+                if form == "written" {
+                    // The class that the qualifier names stays with it (WP-884).
+                    refused_an_image(&tag, &summary);
+                    let named = (vec!["legacy::B"], "refuted_name", vec!["a.cpp"]);
+                    assert_eq!(wp636_stays::stays(&summary), [named], "{tag}");
+                    assert!(!patch.contains("return l."), "{tag}: {patch}");
+                    assert_eq!(values, [value.clone(), value], "{tag}");
+                    continue;
+                }
                 wp343_verified(&tag, &report, &patch);
                 assert_eq!(values, [value.clone(), value], "{tag}");
                 let kept = wp636_stays::stays(&summary);
@@ -324,9 +333,9 @@ pub(super) fn both_gcc() -> Vec<oracle::Subject> {
 ///
 /// So neither spelling is right for every type, and a global qualifier proves nothing
 /// either. `slip verify` says `verified` for both. The name gets no proposal, whether the
-/// dependent base stands first or last. The engine publishes nothing. With `acme` the
-/// site ladders move the rest and keep `l.legacy::Base::m()`, which a using-declaration
-/// makes valid. With `legacy` they publish nothing.
+/// dependent base stands first or last. With `acme` the engine (WP-884) and the site ladders
+/// move the rest and keep `l.legacy::Base::m()`, which a declaration in `legacy` makes
+/// valid. With `legacy` both publish nothing.
 ///
 /// These programs turned round with the pin move. At Kiln `93c1f65b6` both modes
 /// published `l.acme::Base::m()` and `p->acme::Base::m()`, so Clang's value changed in
@@ -360,7 +369,7 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_is_not_respelled() {
                         migrated_with(&gcc, &tag, standard, options, &source, "");
                     let stop = get_str(&summary, "stop_reason");
                     assert_eq!(values[0], row(before), "{tag}");
-                    if mode == "engine" || member == "legacy" {
+                    if member == "legacy" {
                         assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
                         if mode == "engine" {
                             refused_an_image(&tag, &summary);
@@ -368,6 +377,12 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_is_not_respelled() {
                         continue;
                     }
                     assert_eq!(stop, Some("refusal_free"), "{tag}");
+                    if mode == "engine" {
+                        refused_an_image(&tag, &summary);
+                        assert!(!patch.contains("acme::Base::m()"), "{tag}: {patch}");
+                        assert_eq!(values[1], row(before), "{tag}");
+                        continue;
+                    }
                     // Verify finds nothing. It calls the using-declaration stale, twice,
                     // as in `wp630_kiln_pin.rs`: the kept name has no lookup route.
                     assert_eq!(stale(&report), ["legacy::Base"; 2], "{tag}: {report:?}");

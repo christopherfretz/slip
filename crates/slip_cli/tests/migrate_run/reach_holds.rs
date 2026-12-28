@@ -1204,13 +1204,17 @@ fn wp857_limit_a_call_by_name_in_a_read_only_file_holds_nothing() {
 }
 
 /// With `Keep` staying, `function` is not held although no spelling of the plan
-/// makes the image right: the judge refuses it, and nothing is published.
-fn is_not_held(tag: &str, program: [&str; 3], function: &str) {
+/// makes the image right: the judge refuses it. If the place names `function`,
+/// it stays then and the rest is published (WP-884). If not, all stays.
+fn is_not_held(tag: &str, program: [&str; 3], function: &str, named: bool) {
+    let (stop, movers) = if named { ("refusal_free", 1) } else { ("base_verified", 0) };
     for standard in SINCE_17 {
         let ran = run_loc(tag, program, STAY_LOC, true, standard);
         let end = ran.end();
-        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, 2), "{}", ran.out);
+        assert_eq!((end.stop, end.movers, end.plans), (stop, movers, 2), "{}", ran.out);
         assert!(end.stayers.contains(&function), "{}", ran.out);
+        let said = format!("stays {function}: refuted_name\n");
+        assert_eq!(ran.out.contains(&said), named, "{}", ran.out);
         assert_eq!(ran.reached().len(), comparisons().len(), "{:?}", ran.reached());
         assert!(ran.reached().iter().all(|unit| !unit.contains(function)), "{}", ran.out);
     }
@@ -1224,12 +1228,12 @@ fn is_not_held(tag: &str, program: [&str; 3], function: &str) {
 fn wp857_limit_an_operator_called_by_its_name_is_not_held() {
     let test = "llvm::Keep().go() == 2";
     let inside = keep(PLUS, "return operator+(dep::P{1}, 1);");
-    is_not_held("name-plain", [&inside, "", test], PLUS_NAME);
+    is_not_held("name-plain", [&inside, "", test], PLUS_NAME, true);
     let plus = format!("{PLUS}#define ADD(p) operator+(p, 1)\n");
     let inside = keep(&plus, "return ADD(dep::P{1});");
-    is_not_held("name-macro-alone", [&inside, "", test], PLUS_NAME);
+    is_not_held("name-macro-alone", [&inside, "", test], PLUS_NAME, false);
     let inside = keep(OPS, "return operator-(dep::P{3}, 1);");
-    is_not_held("name-using-alone", [&inside, "", test], "llvm::operator-");
+    is_not_held("name-using-alone", [&inside, "", test], "llvm::operator-", false);
 }
 
 /// LIMIT. In a template that nothing instantiates, `t + 1` has only the row of
@@ -1246,7 +1250,7 @@ public:
 }};
 "
     );
-    is_not_held("no-instance", [&inside, "", "sizeof(llvm::Keep) == 1"], PLUS_NAME);
+    is_not_held("no-instance", [&inside, "", "sizeof(llvm::Keep) == 1"], PLUS_NAME, false);
     let held = [(PLUS_NAME, "llvm::Keep")];
     let program = [&*inside, "", "llvm::Keep().add(dep::P{1}) == 2"];
     holds_with_loc("instance", program, &held, &["llvm::Keep"], 1);

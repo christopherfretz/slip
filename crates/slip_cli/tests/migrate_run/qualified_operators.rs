@@ -19,6 +19,7 @@ use super::refused::{TEXTS, refused_for};
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::LADDERS;
 use super::wp584_compilers::published;
+use super::wp636_stays::{causes, same_value};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -663,8 +664,9 @@ int main() { return T(legacy::operator""_x(4)) + legacy::operator""_x(3); }
 
 /// Qualified operators in a stringized macro argument join the accepted G-str
 /// rule (`spec/verify.md` §4.4): a runtime string-reading macro publishes as
-/// its identifier twin does, while a length-dependent `sizeof(#E)` refuses, in
-/// the engine at C++17, C++20 and C++23.
+/// its identifier twin does, while a length-dependent `sizeof(#E)` keeps the
+/// text and with it the operator (WP-884), in the engine at C++17, C++20 and
+/// C++23.
 #[test]
 fn wp766_stringized_macro_arg_operator_follows_g_str() {
     let refused = refused_for(TEXTS);
@@ -676,7 +678,8 @@ inline int operator+(C a, C b) { return a.v * 10 + b.v; }
 }
 int main() { legacy::C a{3}, b{4}; return T(legacy::operator+(a, b)); }
 ";
-    // When stringized length affects a type (`sizeof(#E)`), verify refuses.
+    // When stringized length affects a type (`sizeof(#E)`), verify refuses the
+    // changed text. The operator that it names stays, and only `C` moves.
     let sizeof_src = r"#define S(E) (static_cast<int>(sizeof(#E)) + (E))
 namespace legacy {
 struct C { int v; };
@@ -698,7 +701,11 @@ int main() { legacy::C a{3}, b{4}; return S(legacy::operator+(a, b)); }
         let root2 = test_root(&format!("wp766-g-str-sizeof-{standard}"));
         let summary2 = run_with_standard(&root2, "40", sizeof_src, "", &[], JUDGED, standard);
         let patch2 = fs::read_to_string(root2.join("final.patch")).unwrap_or_default();
-        assert!(patch2.is_empty(), "{standard}: sizeof(#E) must refuse:\n{patch2}\n{summary2:?}");
+        let kept = "refuted_name: legacy::operator+(legacy::C, legacy::C)";
+        assert_eq!(causes(&root2, &summary2), [kept], "{standard}");
+        assert_eq!(get_str(&summary2, "stop_reason"), Some("refusal_free"), "{standard}");
+        assert!(!patch2.contains("acme::operator+"), "{standard}: sizeof(#E):\n{patch2}");
+        same_value(standard, &root2, &summary2, 31);
     }
     refused.runs(3);
 }
@@ -762,7 +769,7 @@ int main() {
 
 /// Unqualified operator calls (`operator+(Tag{3}, 4)`, plain and inside a
 /// macro argument) stay outside WP-766's qualified-name admission: each mode's
-/// end is pinned as a known cost, and dropping `RouteKind::Qualified` in
+/// end is pinned as a known cost (of the plain call the engine keeps the caller), and dropping `RouteKind::Qualified` in
 /// either `anchor_piece` or `qualified_operator_anchor` fails this test. All
 /// three modes run at C++17, C++20 and C++23.
 #[test]
@@ -805,7 +812,22 @@ int main() { return legacy::go(); }
                 );
 
                 match (variant, mode_name) {
-                    ("plain" | "macro", "engine") | ("macro", "ladders") => {
+                    ("plain", "engine") => {
+                        // `go` holds the call, and `mv` moves (WP-884).
+                        assert_eq!(
+                            causes(&root, &summary),
+                            ["refuted_name: legacy::go()"],
+                            "{tag}"
+                        );
+                        assert_eq!(
+                            get_str(&summary, "stop_reason"),
+                            Some("refusal_free"),
+                            "{tag}: {summary:?}"
+                        );
+                        assert_eq!(movers, Some(1), "{tag}: {summary:?}");
+                        same_value(standard, &root, &summary, 8);
+                    }
+                    ("macro", "engine" | "ladders") => {
                         assert_eq!(
                             get_str(&summary, "stop_reason"),
                             Some("base_verified"),
@@ -862,10 +884,10 @@ int legacy::operator+(C a, C b) { return a.v + b.v; }
 ";
 
 /// Runs `MACRO_WRITTEN_COMMON` and `form`, a name of `legacy::operator+` that
-/// the requalifier refuses with `code`, at C++17, C++20 and C++23. The engine
-/// ends as `base_verified` and changes no file. In the ordinary mode the
-/// operator stays, pinned by that code alone, `form` stays as written, and `C`
-/// moves. `caller`, given the namespace that holds `C`, is a `main` appended to
+/// the requalifier refuses with `code`, at C++17, C++20 and C++23. In both
+/// modes the operator stays, `form` stays as written, and `C` moves: in the
+/// engine for the refuted name (WP-884), in the ordinary mode pinned by that
+/// code alone. `caller`, given the namespace that holds `C`, is a `main` appended to
 /// the compiled copies where `form` has none; the program returns 7 before and
 /// after.
 fn check_macro_written_name(
@@ -880,24 +902,22 @@ fn check_macro_written_name(
             let tag = format!("wp814-{case}-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", &src, "", &[], mode, standard);
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
             let stop = get_str(&summary, "stop_reason");
             let census = summary.get("stayer_census").expect("stayer_census");
             let movers = get_u64(census, "movers");
             if mode_name == "engine" {
-                assert_eq!(stop, Some("base_verified"), "{tag}: {summary:?}");
-                assert!(patch.is_empty(), "{tag}: expected empty patch:\n{patch}");
-                assert_eq!(movers, Some(0), "{tag}: {summary:?}");
-                continue;
+                let kept = "refuted_name: legacy::operator+(legacy::C, legacy::C)";
+                assert_eq!(causes(&root, &summary), [kept], "{tag}");
+            } else {
+                assert_eq!(
+                    get_u64(
+                        census.get("pinned_by_class").expect("pinned_by_class"),
+                        &format!("spell_rejected:{code}")
+                    ),
+                    Some(1),
+                    "{tag}: expected pin {code}: {summary:?}"
+                );
             }
-            assert_eq!(
-                get_u64(
-                    census.get("pinned_by_class").expect("pinned_by_class"),
-                    &format!("spell_rejected:{code}")
-                ),
-                Some(1),
-                "{tag}: expected pin {code}: {summary:?}"
-            );
             assert_eq!(stop, Some("refusal_free"), "{tag}: {summary:?}");
             assert_eq!(movers, Some(1), "{tag}: only C moves: {summary:?}");
             assert_eq!(get_u64(census, "stayers"), Some(1), "{tag}: {summary:?}");

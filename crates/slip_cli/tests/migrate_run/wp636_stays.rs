@@ -3,6 +3,7 @@
 //! `migrate_at` runs the program before the run and from the published image,
 //! and both must return the same value.
 use super::built::{gcc, gcc_13, with_linker};
+use super::refused::TEXTS;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, migrate_limited, migrate_within};
 use super::wp584_compilers::{code_at, published};
@@ -87,7 +88,7 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
                 let (main, why, held) = (of("main"), of("why"), get_u64(file, "held").unwrap());
                 let all = match of("reason") {
                     "file" => ["of ", ""],
-                    "unverifiable" | "inputs" => ["that ", " reads"],
+                    "unverifiable" | "inputs" | "gate_files" => ["that ", " reads"],
                     other => panic!("{other}"),
                 };
                 let [before, after] = all;
@@ -183,6 +184,28 @@ pub(super) fn answered(root: &Path, summary: &Value, first: &[&str], stop: &str,
     assert_eq!(get_str(summary, "stop_reason"), Some(stop), "{kept:?}");
     assert_eq!(kept, stays);
     assert_eq!(first_rejection(summary), first, "{kept:?}");
+    ended(root, summary);
+}
+
+/// As [`answered`], and in the first image the compiled texts of the readers `texts`
+/// changed too. A run that publishes at a later judgment is not refused for them, so it
+/// is not made again with their release, and the first rejection still has their rows.
+pub(super) fn answered_beside_texts(
+    (root, summary): (&Path, &Value),
+    (first, texts): (&[&str], &[&str]),
+    stop: &str,
+    stays: &[&str],
+) {
+    let (changed, first_rows): (Vec<_>, Vec<_>) =
+        first_rejection(summary).into_iter().partition(|row| row.contains(TEXTS));
+    let readers: Vec<_> = changed.iter().map(|row| row.split_once(':').unwrap().0).collect();
+    assert_eq!(
+        (first_rows, readers),
+        (first.iter().map(|&row| row.to_owned()).collect(), texts.to_vec())
+    );
+    let kept = causes(root, summary);
+    assert_eq!(get_str(summary, "stop_reason"), Some(stop), "{kept:?}");
+    assert_eq!(kept, stays);
     ended(root, summary);
 }
 
@@ -852,8 +875,15 @@ int g() { return legacy::f(); }
         assert_eq!(judgments.collect::<Vec<_>>(), [Some(1), Some(1)]);
         assert_eq!(get_u64(control(&right.summary), "judgments"), Some(1));
         let wrong = run("two-twin", standard, &main.replace("MORE", "PICK()"), &extra, "");
-        assert_eq!(wrong.code, 7);
-        is_refused(&wrong, "two", &[&[f], &[go]], "finding", &["legacy::pick(int)"]);
+        assert_eq!((wrong.stop(), wrong.code), ("refusal_free", 7), "{:?}", wrong.summary);
+        // The rest moves, `pick` as the third that stays.
+        let kept = [
+            (vec![f], "split", vec!["m.cpp"]),
+            (vec![go], "diagnostic", vec!["m.cpp"]),
+            (vec!["legacy::pick(int)"], "refuted_name", vec!["m.cpp"]),
+        ];
+        assert_eq!(stays(&wrong.summary), kept);
+        same_value(standard, &wrong.root, &wrong.summary, 7);
     }
 }
 

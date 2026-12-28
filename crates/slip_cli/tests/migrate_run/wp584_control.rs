@@ -137,7 +137,8 @@ int main() { return q(); }
     }
 }
 
-/// One reader that no step can help holds back the image of all.
+/// One reader that no step can help holds back the image of all. The run that
+/// goes on keeps the function which that reader's name says (WP-884).
 #[test]
 fn wp584_a_rejected_reader_stops_the_run_without_an_image() {
     let source = "namespace acme { int f(int x){return x;} }
@@ -152,12 +153,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
     };
     let run = first_answer(
         "c++23",
-        &Then {
-            stop: "refusal_free",
-            stays: &["finding: Changed: \
-                      all of m.cpp: legacy::S; legacy::f(long); legacy::other(legacy::S)"],
-            value: 0,
-        },
+        &Then { stop: "refusal_free", stays: &["refuted_name: legacy::f(long)"], value: 0 },
         parts,
         run,
     );
@@ -166,7 +162,8 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
 }
 
 /// The only candidate is the original spelling, and the reader rejects it.
-/// The ladder loop pins here. The control has no step left and stops.
+/// The ladder loop pins here. The control has no step left. With the budget of
+/// that search it stops, and with more what the name says stays (WP-884).
 #[test]
 fn wp584_no_rung_left_is_a_stop_and_not_a_pin() {
     let source = "namespace legacy { int f() { return 0; } }
@@ -180,12 +177,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
     };
     let run = first_answer(
         "c++23",
-        &Then {
-            stop: "base_verified",
-            stays: &["diagnostic: use of undeclared identifier 'legacy': \
-                      all of m.cpp: legacy::S; legacy::f(); legacy::other(legacy::S)"],
-            value: 0,
-        },
+        &Then { stop: "refusal_free", stays: &["refuted_name: legacy::f()"], value: 0 },
         parts,
         run,
     );

@@ -9,6 +9,7 @@ use super::wp571_split::{LADDERS, Run, migrate_at};
 use super::wp584_compilers::code_at;
 use super::wp630_flipped_value::hand_image;
 use super::wp630_known_base::{both_gcc, migrated_with};
+use super::wp636_stays::causes;
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -486,7 +487,7 @@ namespace legacy::sys { template <class T> void swap(T &v) { v += 1; } }
 
 /// The namespace that moves has another function of the same name in the destination, and
 /// one of the two uses through the alias would call it: the image is refused at that use. The
-/// site ladders keep that function then, and move the other one.
+/// engine (WP-884) and the site ladders keep that function then, and move the other one.
 #[test]
 fn an_alias_through_which_one_use_changes_its_meaning_is_not_published() {
     let dep = "namespace acme::in { inline int g(int) { return 50; } }\n";
@@ -501,7 +502,7 @@ int main() { return L::f() + L::g(1); }
         let tag = format!("alias-one-use-{standard}");
         for (mode, options, end) in [
             ("ordinary", &[][..], "base_verified"),
-            ("engine", JUDGED, "base_verified"),
+            ("engine", JUDGED, "refusal_free"),
             ("ladders", LADDERS, "refusal_free"),
         ] {
             let tag = format!("{tag}-{mode}");
@@ -822,8 +823,8 @@ fn a_member_that_the_destination_has_stays_with_an_alias_as_without() {
 }
 
 /// A STATED LIMIT, not wanted behaviour. A dependent call in a header has two candidates, and
-/// both stay. Nothing is written there, and the run stops before it publishes. The same without
-/// an alias.
+/// both stay. Nothing is written there, so no reader answers for the place and the gate refuses
+/// the image. All that the reader of the header reads stays (WP-884). The same without an alias.
 #[test]
 fn limit_a_dependent_call_of_two_stayers_in_a_header_publishes_nothing() {
     let part = "#pragma once\nnamespace legacy::in { inline int k(long) { return 7; } inline int k(void *) \
@@ -840,7 +841,10 @@ fn limit_a_dependent_call_of_two_stayers_in_a_header_publishes_nothing() {
             let at = (&*format!("gate-{tag}"), standard);
             let run = run(at, JUDGED, part, main, &[("t.h", &header)]);
             let stop = get_str(&run.summary, "stop_reason");
-            assert_eq!((stop, &*run.patch), (Some("gate_rejected"), ""), "{tag} {standard}");
+            assert_eq!((stop, &*run.patch), (Some("base_verified"), ""), "{tag} {standard}");
+            let why = "no reader answers for a name that was written: all that m.cpp reads";
+            let kept = "legacy::in::A; legacy::in::f(); legacy::in::g(legacy::in::A)";
+            assert_eq!(causes(&run.root, &run.summary), [format!("{why}: {kept}")], "{tag}");
         }
     }
 }

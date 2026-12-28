@@ -514,7 +514,8 @@ fn wp801_a_set_with_a_function_of_the_old_root_is_still_stated() {
     mixed.ends(ALL, [REFUSED, Nothing("verify_rejected")]);
     let unobserved =
         |program: &Program| get_u64(&program.engine("c++23"), "m4.rq.judge.unobserved");
-    assert_eq!(unobserved(&mixed), Some(1));
+    // The set `take` stays by itself, then `Token` (WP-884): two images with the place.
+    assert_eq!(unobserved(&mixed), Some(2));
     assert_eq!(unobserved(&Program::new("own-set", TAKE, TOKEN, GO)), Some(0));
 }
 
@@ -683,19 +684,19 @@ fn wp801_a_call_with_an_empty_set_is_left_to_the_comparison() {
 /// A known limit: the call finds the function of `acme` through a
 /// using-declaration of the old root. Such a set is still stated, so the
 /// readers of the engine do not agree, as in the first program before this
-/// rule. The ladders publish.
+/// rule. All that they read stays (WP-884). The ladders publish.
 #[test]
 fn wp801_known_limit_the_engine_keeps_a_function_found_through_the_old_root() {
     let own = format!("{TOKEN}namespace ut {{ using acme::take; }}\n");
     let through = Program::new("through-old-root", TAKE, &own, &GO.replace("acme::", "ut::"));
-    through.ends(ALL, [Nothing("gate_rejected"), MOVED]);
+    through.ends(ALL, [REFUSED, MOVED]);
 }
 
 /// A known limit: the plan edits the call. Its qualifier is an alias of the old
 /// root, and the function it finds is in `acme` already. The rule is for a call
 /// that keeps its text, so the readers with a selective move state this set,
-/// and `c.cpp`, whose own move collides, does not. The engine publishes
-/// nothing. The ladders publish and keep the text.
+/// and `c.cpp`, whose own move collides, does not. The engine keeps `Token`
+/// and the alias. The ladders publish and keep the text.
 #[test]
 fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
     let take = TAKE.replace("v.kind;", "v.kind + 1;");
@@ -708,7 +709,12 @@ fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
         ("struct Token", "acme"),
         ("int go(const T &v) { return legacy::al::take<T>(v); }", "user"),
     ]);
-    edited.ends(ALL, [Nothing("gate_rejected"), published]);
+    // The rest is an empty block of the old root (WP-884).
+    let kept = In(&[
+        ("struct Token", "legacy"),
+        ("int go(const T &v) { return legacy::al::take<T>(v); }", "user"),
+    ]);
+    edited.ends(ALL, [kept, published]);
     for std in ALL {
         let unobserved = get_u64(&edited.engine(std), "m4.rq.judge.unobserved");
         assert_eq!(unobserved, Some(1), "{std}");
