@@ -1,2 +1,3 @@
+resolved A<int>::s::<value>
 changed A::s
 changed A<int>::s::<definition>

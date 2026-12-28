@@ -76,6 +76,12 @@ pub const SAME_KEY: &[(&str, &[&str], u64, &str)] = &[
 pub const SAME_NAME: &[(&str, &str, usize, &str)] = &[
     ("rules/disc/function-template-relocated-concept", "f<int>(int)", 2, TWO_SPECS),
     ("rules/disc/function-template-relocated-concept-renamed", "f<int>(int)", 2, TWO_SPECS),
+    (
+        "differ/_/key-tuple-bindings-one-namespace",
+        "(unnamed)::<value>",
+        2,
+        "the object of a structured binding has no name, and has a value unit since Kiln WP-5584",
+    ),
 ];
 
 /// Why the `disc` pairs share a name: found when the rules pairs were first

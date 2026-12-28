@@ -1,1 +1,2 @@
-collides-a hook(int)
+marked-a hook(int)::<definition>
+injected-a hook(int)
