@@ -80,7 +80,8 @@ use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{
-    InsertClaim, InsertStance, MacroSite, Piece, Reason, Stance as EditStance, TokenRange, tiers,
+    InsertClaim, InsertStance, MacroSite, OFFERED_NOTE, Piece, Reason, Stance as EditStance,
+    TokenRange, tiers,
 };
 use slip_model::migrate::{BasisLookup, BasisPartLoader, DirectiveAfter, MigrateRule};
 use slip_model::transform::{FileClass, Ownership};
@@ -1046,6 +1047,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             if lookup_deferred || declarator_deferred {
                                 lookup_blockers.clone_from(&split_blockers);
                             }
+                            // A refused lookup without an answer: only an image shows
+                            // what the name finds (WP-885).
+                            let unanswered = builder.judged
+                                && matches!(row.proposal, Proposal::Spell { .. })
+                                && matches!(&planned, Err(why) if spell::lookup_unanswered(
+                                    &ask, view_side, view, *why
+                                ));
                             // WP-513. Only a direct spelling has a lookup prediction
                             // to relax. A reroot already uses the written path and
                             // the same token and splice checks as the offer.
@@ -1055,10 +1063,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && let Proposal::Spell { side, view } = row.proposal
                                 && site_reads
                                     .get(&site)
-                                    .is_some_and(|s| s.argument_offer(tier, side))
-                                && let Some(candidate) =
+                                    .is_some_and(|s| s.argument_offer(tier, side, unanswered))
+                                && let Some(mut candidate) =
                                     spell::argument_offer(&ask, keys, rung, view, *why)
                             {
+                                candidate.unanswered = unanswered;
                                 argument_offers.insert(row.id, candidate);
                             }
                             // The judged search reads every image it keeps, so a name
@@ -1120,6 +1129,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     } else {
                                         offer = Some(more);
                                     }
+                                }
+                                if let Some(offer) = &mut offer {
+                                    offer.unanswered = unanswered;
                                 }
                             }
                             match planned {
@@ -2042,6 +2054,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             && let (Some(file), Ok(lo), Ok(hi)) =
                 (files(file), u32::try_from(lo), u32::try_from(hi))
         {
+            let unanswered = offer.unanswered;
             sites.push(JudgeSite {
                 file,
                 lo,
@@ -2050,6 +2063,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 start: offer.start,
                 candidates: offer.candidates,
             });
+            if unanswered {
+                builder.note_last_claim(OFFERED_NOTE.to_vec());
+            }
         }
     }
     let image = (&after_image, &withheld, &demoted, &dir_sites);
@@ -3421,8 +3437,12 @@ struct SiteFates {
 impl SiteFates {
     // Both arguments and replacement-list tokens can carry a stringizer.
     // Only argument records with all copies accounted for can supply a write.
-    fn argument_offer(&self, tier: Tier, side: Side) -> bool {
-        tier == Tier::MacroArgument && side == Side::M && self.guard.is_none() && self.stringized()
+    // `unanswered`: the lookup of the write was refused without an answer.
+    fn argument_offer(&self, tier: Tier, side: Side, unanswered: bool) -> bool {
+        tier == Tier::MacroArgument
+            && side == Side::M
+            && self.guard.is_none()
+            && (self.stringized() || unanswered)
     }
 
     fn stringized(&self) -> bool {
@@ -4345,21 +4365,29 @@ using namespace legacy::fs;
 
     #[test]
     fn wp513_only_a_recorded_stringized_argument_can_offer() {
-        let mut fates = SiteFates::default();
-        assert!(!fates.argument_offer(Tier::MacroArgument, Side::M));
-        fates.notes.insert(b"stringized CHECK".to_vec());
-        assert!(fates.argument_offer(Tier::MacroArgument, Side::M));
-        assert!(!fates.argument_offer(Tier::MacroBody, Side::M));
-        assert!(!fates.argument_offer(Tier::File, Side::M));
-        for side in [Side::S, Side::Out] {
-            assert!(!fates.argument_offer(Tier::MacroArgument, side));
+        let plain = SiteFates::default();
+        assert!(!plain.argument_offer(Tier::MacroArgument, Side::M, false));
+        let mut stringized = SiteFates::default();
+        stringized.notes.insert(b"stringized CHECK".to_vec());
+        // WP-885: without a stringizer, only for a lookup without an answer.
+        for (mut fates, unanswered) in
+            [(stringized.clone(), false), (stringized, true), (plain, true)]
+        {
+            let offers =
+                |fates: &SiteFates, tier, side| fates.argument_offer(tier, side, unanswered);
+            assert!(offers(&fates, Tier::MacroArgument, Side::M));
+            assert!(!offers(&fates, Tier::MacroBody, Side::M));
+            assert!(!offers(&fates, Tier::File, Side::M));
+            for side in [Side::S, Side::Out] {
+                assert!(!offers(&fates, Tier::MacroArgument, side));
+            }
+            for block in [Block::Pasted, Block::Invoked, Block::Directive, Block::Unrecorded] {
+                fates.guard = Some(Guard::of_block(block));
+                assert!(!offers(&fates, Tier::MacroArgument, Side::M), "{block:?}");
+            }
+            fates.guard = Some(Guard::USE_UNRECORDED);
+            assert!(!offers(&fates, Tier::MacroArgument, Side::M));
         }
-        for block in [Block::Pasted, Block::Invoked, Block::Directive, Block::Unrecorded] {
-            fates.guard = Some(Guard::of_block(block));
-            assert!(!fates.argument_offer(Tier::MacroArgument, Side::M), "{block:?}");
-        }
-        fates.guard = Some(Guard::USE_UNRECORDED);
-        assert!(!fates.argument_offer(Tier::MacroArgument, Side::M));
     }
 
     // Each chain fault's refusal and cause (design macro-sites §6 A1). A record

@@ -292,9 +292,10 @@ impl Offers {
             let mut claims =
                 edits.claims[at..].iter().take_while(|c| (c.file, c.lo, c.hi) == range);
             let Some(claim) = claims.next() else { continue };
-            // The mapper emits a T1 offer only for a refused stringized
-            // argument after checking every landing. Still match the
-            // original stance and unique range against this shard.
+            // The mapper emits a T1 offer only for a refused argument, one that
+            // is stringized or whose lookup had no answer, after checking every
+            // landing. Still match the original stance and unique range against
+            // this shard.
             let argument = claim.tiers == tiers::T1;
             if claim.stance != offer.original
                 || (claim.tiers != tiers::T0 && !argument)

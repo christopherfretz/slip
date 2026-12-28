@@ -58,6 +58,9 @@ pub struct NextRung {
 pub(super) struct Offer {
     pub(super) start: JudgeRung,
     pub(super) candidates: Vec<JudgeCandidate>,
+    /// The claim is refused for a lookup without an answer
+    /// ([`super::spell::lookup_unanswered`]).
+    pub(super) unanswered: bool,
 }
 
 impl Offer {
@@ -95,7 +98,7 @@ impl Offer {
         if let Some(text) = rooted.and_then(|replacement| replacement.bytes()) {
             candidates.push(candidate(JudgeRung::Rooted, text));
         }
-        Some(Self { start, candidates })
+        Some(Self { start, candidates, unanswered: false })
     }
 
     pub(super) fn from_edit(
@@ -121,7 +124,7 @@ impl Offer {
                 Some(JudgeCandidate { rung, action, expected, check })
             })
             .collect();
-        (!candidates.is_empty()).then_some(Self { start, candidates })
+        (!candidates.is_empty()).then_some(Self { start, candidates, unanswered: false })
     }
 
     pub(super) fn keep(
@@ -151,7 +154,7 @@ impl Offer {
                 },
             ))
             .collect();
-        Self { start: JudgeRung::Keep, candidates }
+        Self { start: JudgeRung::Keep, candidates, unanswered: false }
     }
 }
 
@@ -176,7 +179,8 @@ mod tests {
         };
         let rooted = write(JudgeRung::Rooted, b"::acme::f", expected);
         let full = write(JudgeRung::Full, b"acme::f", expected);
-        let mut offer = Offer { start: rooted.rung, candidates: vec![rooted.clone()] };
+        let mut offer =
+            Offer { start: rooted.rung, candidates: vec![rooted.clone()], unanswered: false };
         offer.supplement(Offer {
             start: JudgeRung::Reroot,
             candidates: vec![
@@ -184,6 +188,7 @@ mod tests {
                 write(JudgeRung::Relative, b"f", other_role),
                 full.clone(),
             ],
+            unanswered: false,
         });
         assert_eq!(offer.start, JudgeRung::Full);
         assert_eq!(offer.candidates, [full, rooted]);
