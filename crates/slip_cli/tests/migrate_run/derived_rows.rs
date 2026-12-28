@@ -91,7 +91,7 @@ struct Program<'a> {
     /// The units that verify lists under `strings` for its image, sorted.
     strings: Vec<&'a str>,
     /// The findings of the engine's first judgment, sorted: the kind, the node and
-    /// its line of each. For a program that the other modes keep without giving up its
+    /// its line (or header) of each. For a program that the other modes keep without giving up its
     /// reader, so that `why` has no row.
     engine_row: Option<&'a str>,
     /// By path from the owned tree: `<program>.cpp`, `<program>_<file>`, or
@@ -523,7 +523,8 @@ pub(super) fn rejecting(shard: &Shard) -> Option<String> {
 }
 
 /// The findings of a reader that the judged engine rejected. The summary has them
-/// by an id that has the path of the scratch in it, so they are sorted.
+/// by an id that has the path of the scratch in it, so they are sorted. A row in a header
+/// of the library has the header's name for the line, which differs between versions.
 fn findings(reader: &Value) -> String {
     let rows = rows(reader, "rows").iter();
     let rows = rows.filter(|r| get_str(r, "reason") == Some("finding"));
@@ -532,6 +533,10 @@ fn findings(reader: &Value) -> String {
             let evidence = get_field(row, "evidence").unwrap();
             let at = get_field(evidence, "pre").unwrap();
             let [kind, node] = [get_str(evidence, "kind"), get_str(at, "node")].map(Option::unwrap);
+            let path = Path::new(get_str(at, "path").unwrap());
+            if path.starts_with("/usr") {
+                return format!("{kind} {node} {}", path.file_name().unwrap().display());
+            }
             format!("{kind} {node} {}", get_u64(at, "line").unwrap())
         })
         .collect();

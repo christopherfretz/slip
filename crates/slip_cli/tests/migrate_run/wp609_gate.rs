@@ -645,7 +645,8 @@ fn one_image(tag: &str, entity: &str, user: &str, body: &str, row: &str) {
                 // the row of WP-631 beside the one of this gate.
                 let friend = user.contains("Set<T>");
                 let mut expected = vec![row];
-                expected.extend(friend.then_some("side_effect_unplaced"));
+                let beside = friend && row != "side_effect_unplaced";
+                expected.extend(beside.then_some("side_effect_unplaced"));
                 let mut definite = rows.clone();
                 definite.retain(|(kind, _)| !kind.ends_with("indeterminate"));
                 definite.sort();
@@ -900,16 +901,14 @@ fn a_definition_of_one_image_is_refused_also_where_the_program_is_right() {
     for (name, entity, user, _) in &ENTITIES[..2] {
         one_image(&format!("unnamed-{name}"), entity, user, "return x;", "derived_only_post");
     }
-    // A block-scope declaration and a friend: not called, and the friend that does
-    // what the program does without it.
+    // A block-scope declaration and a friend. Not called: the friend is inline and
+    // nothing emits it, so only the row of WP-631 is there. And the friend that does what
+    // the program does without it.
     let (_, entity, user, body) = ENTITIES[4];
+    let unnamed = body.replace("return hook ? hook(0) : 7", "return x");
+    one_image("unnamed-block-scope", entity, user, &unnamed, "side_effect_unplaced");
     let seven = entity.replace("return 50", "return 7");
-    for (name, entity, body) in [
-        ("unnamed-block-scope", entity, body.replace("return hook ? hook(0) : 7", "return x")),
-        ("same-block-scope", &seven, body.to_owned()),
-    ] {
-        one_image(name, entity, user, &body, "derived_only_post");
-    }
+    one_image("same-block-scope", &seven, user, body, "derived_only_post");
     // The function that the program names is in another file, not weak.
     let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
     let main = format!(
