@@ -423,3 +423,162 @@ replays matched the stored image inputs, translation-unit digest,
 finding totals, the kind, key and source/image digests of all 59,960 findings in order,
 and the relaxation and nomination counters. No migration or compiler
 comparison was run for this reading.
+
+UNLANDED PROOF BRANCH, PARTS UNREVIEWED
+Slip e2135e274d44a5d8ba212ae8bca024febcd77622, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53
+aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full
+First merge + main, WITHOUT the second round of WP-862.
+
+## F5. What survives in the 167 unequal frames
+
+**All 167 rows across ten definitions have the same obstacle.** The
+definition-time lookup for a dependent range-for adds candidates for
+`operator!=`. Replacing just the statement's candidate list with a
+constant marker in a scratch calculation makes **167 of 167 frames and
+167 of 167 relaxed digests equal**. Zero retain any other difference
+outside sets.
+
+I replayed strict fields once per distinct (key, source digest, image
+digest), 37 triples across F5 and F6. I traced the writer offsets in a
+separate verification replay of each of the 30 J20 readers, matching
+the unit by its strict digest. All 30 reproduced the original finding
+kinds, keys and digests in order, input lists, image digest, step 2r
+records and relaxation and nomination counters. Counts below include every reader occurrence.
+
+### Two writers, both writing candidate lists
+
+* **R** is the `declarations` count and sorted references written by
+  `slip_digest::stmt::range_for` through `Walk::write_refs_sorted`.
+  It follows the loop variable. Kiln's `note_dependent_range_for_opers`
+  collects ordinary lookup for `!=`, `++` and `*` together on the statement
+  in C++17. The `begin` and `end` lookups are separate. The walk reads
+  `oper_lookups.set_of_stmt` and never offers R to the expression join.
+  Of the 167 lists, 132 gain five and 35 gain seven. All gains in R are
+  `operator!=`. The lists sometimes also contain two unchanged
+  `operator*` entries. No increment candidate changes.
+* **E** is an expression operator list written by
+  `slip_digest::templ::expr_map_rows` through
+  `Walk::write_refs_sorted_encoded`. It already goes through
+  `relax_set_candidate` as `OperLookup`. In strict field output the
+  label is `DeclRefExpr` except for the two address-of expressions
+  (`UnresolvedLookupExpr`) and MapVector's equality (`CXXThisExpr`).
+  The label alone does not identify the writer.
+
+Every changed list is a strict superset. The only changed bytes are
+the counts and added encoded references. There is no change of selected
+declaration, type, value, using-shadow list or separate spelling fact.
+In particular, the two `concat_iterator` functions have five readers
+each where an expression change precedes the loop. Grouping by first
+difference alone would split each definition in two.
+
+### Counts by definition
+
+Lines identify the function name and the range-for, respectively. Each
+tuple gives the sizes of the differing lists in the indicated order.
+A leading multiplier counts readers with that tuple. In the first five
+rows, **S** means 15 readers with 0 → 5, one with 1 → 6 and six with
+6 → 11. When two fields share S they take the same sizes in each reader.
+
+| Definition and loop | Readers | Changed fields in stream order | Source → image |
+|---|---:|---|---|
+| STLExtras.h:1052, 1058 `concat_iterator::increment` | 22 | optional E `&`, R | R follows S. In five of the six 6 → 11 readers E grows 0 → 1 |
+| STLExtras.h:1081, 1087 `concat_iterator::get` | 22 | optional E `&`, R | Same as increment |
+| STLExtras.h:1778, 1780 `find_singleton` | 22 | R | S |
+| STLExtras.h:1802, 1805 `find_singleton_nested` | 22 | R, E `!=` | S for both |
+| STLExtras.h:1892, 1894 `is_contained(initializer_list, …)` | 22 | R, E `==` | S for both |
+| DenseMap.h:728, 734 `operator==(DenseMapBase, …)` | 28 | E `!=`, R, E `==`, E `!=` | 5× (2,2,4,2) → (9,9,11,9) · 6× (4,4,6,4) → (11,11,13,11) · 11× (9,9,11,9) → (16,16,18,16) · 6× (13,15,15,13) → (20,22,22,20) |
+| StringMap.h:284, 288 `StringMap::operator==` | 22 | E `!=`, R, E `==`, E `==` | All four lists have the same sizes. 15× 1 → 6, 1× 2 → 7, 6× 6 → 11 |
+| HashBuilder.h:166, 177 `HashBuilder::add(ArrayRef<T>)` | 4 | R | 3× 17 → 24, 1× 10 → 17 |
+| SmallPtrSet.h:453, 458 `operator==(SmallPtrSetImpl, …)` | 2 | E `!=`, R | 1× (12,14) → (19,21) · 1× (19,21) → (26,28) |
+| MapVector.h:193, 201 `MapVector::erase(iterator)` | 1 | E `==`, R, E `>` | (18,17,6) → (25,24,11) |
+
+### What the control establishes
+
+In `finalize_pending_unit` I copied the relaxed stream, replaced only
+the R count and references at the recorded offsets with one fixed byte,
+and recomputed both hashes with the original fact list and selection
+bytes. The presence bit stayed in place. The control never changed the
+strict output or the verdict. In 60 rows R alone differs. In the other
+107 there are also 208 changed E sites, all gains. The control tests
+what remains after removing the list. It supplies no selection evidence
+for R. In particular, actually dropping the list would leave the first
+60 rows with no differing site to explain their strict difference.
+
+## F6. Why 49 rows have no relaxed unit
+
+In both walks of **all 49 rows** the unit's own production recorder was
+active and `has_pending_site` was false at `UnitRelax::finish`. That
+guard returns `None` before the unit can reach `collect_relaxed`. The
+trace distinguishes this from a missing recorder, a nested stream or
+a candidate rejected during finalization.
+
+**31 parent rows.** `decl_class::members` writes the non-local class's
+other members with `write_key`, sorts and deduplicates their encoded
+keys and emits the list. These are member identities. They do not create
+lookup sites. Neither parent recorded any candidate edit or fact.
+Removing exactly the removed assertion keys from the source list and
+their added counterparts from the image leaves byte-identical fields
+in every occurrence, including the variant where sorting moves keys.
+
+* PointerIntPair.h:168, `PointerIntPairInfo`, 30 readers. The only
+  replacements are the two assertion keys at lines 169 and 172, in
+  the 24-reader and six-reader variants of E1.
+* AllDiagnostics.h:32, `StringSizerHelper`, Warnings.cpp only. There
+  is **one** replacement, the line 33 assertion key.
+
+**18 range-for rows in 15 readers.** R is the only differing strict
+field in each. It is the same statement list as F5, with seven more
+`operator!=` candidates in every case. These functions have no other
+admitted site to produce a relaxed unit. For the measurement only,
+I continued to the same masked hash calculation on both sides with
+zero admitted sites. All 18 pairs agree in both hashes.
+
+| Definition and loop | Readers | R count before → after |
+|---|---:|---|
+| PagedVector.h:150, 152 `PagedVector::clear` | 12 | 12× 17 → 24 |
+| SetVector.h:357, 359 `SetVector::makeBig` | 4 | 2× 5 → 12, 2× 17 → 24 |
+| StringSet.h:32, 33 `StringSet(Container &&)` | 2 | 1× 16 → 23, 1× 23 → 30 |
+
+In `clear` the list at byte 741 belongs to the loop over
+`PageToDataPtrs`. The separate qualified `std::destroy_n` lookup has
+ADL off and the same two entries on both sides. It is not a set site.
+The other two definitions have no expression candidate in the recorder.
+
+## F7. Reader counts under each change
+
+**27 of the 30 meet the row conditions with all three changes.**
+That would make 48 of the original 51 with the 21 in F4. This predicts
+neither equal machine code nor a number of moves. No compiler comparison
+was run here.
+
+Start with F4's test on the J20 refutations, including the directive
+pairs already cleared. The three columns add the following allowances.
+
+* **Assertions** treats each pair as one eligible row and lets its parent
+  follow only for the corresponding member keys.
+* **F5** treats R as a set where a relaxed unit already exists.
+* **F6** also considers the separate case where R must supply the first
+  site. The table isolates these 18 occurrences even though both cases
+  use the same writer.
+
+| Assertions | F5 | F6 | Eligible readers out of 30 |
+|---|---|---|---:|
+| No | No | No | 0 |
+| Yes | No | No | 0 |
+| No | Yes | No | 0 |
+| No | No | Yes | 0 |
+| Yes | Yes | No | 12 |
+| Yes | No | Yes | 0 |
+| No | Yes | Yes | 0 |
+| Yes | Yes | Yes | 27 |
+
+Every reader needs both the assertion and F5 allowances. Of these,
+12 need nothing else. Another 15 need F6. The remaining three have
+no F6 range-for row and still have eight `DerivedIndeterminate`
+refutations for unaccounted substitutions.
+
+| Reader | Remaining rows |
+|---|---|
+| DiagnosticTest.cpp | 1 deduction at gtest-printers.h:233 and 1 `StreamSwitch` match at raw-ostream.h:66 |
+| FileEntryTest.cpp | 1 `FindFirstPrinter` match at gtest-printers.h:325 and 1 `StreamSwitch` match at raw-ostream.h:66 |
+| FileManagerTest.cpp | 2 `FindFirstPrinter` matches at gtest-printers.h:325 and 2 `StreamSwitch` matches at raw-ostream.h:66 |
