@@ -570,9 +570,7 @@ fn compare_live(
             },
             TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
             pairs,
-            &comparison.sets_only,
-            &comparison.found_differs,
-            &comparison.assertion_pairs,
+            &comparison,
         );
         if let Some(outcome::Undecided { equal, differing }) = open {
             if equal > 0 && (differing.is_empty() || walk.ladders) {
@@ -2596,14 +2594,21 @@ fn undecided<'f>(
     pre: TierSide<'_>,
     post: TierSide<'_>,
     nominations: &[ClearedNomination],
-    sets_only: &[Digest],
-    found_differs: &[Digest],
-    assertions: &[slip_verify::compare::AssertionPair],
+    comparison: &Comparison,
 ) -> Option<outcome::Undecided<'f>> {
     let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
-    outcome::undecided(findings, &pre, &post, nominations, sets_only, found_differs, assertions)
+    let Comparison { sets_only, found_differs, assertion_pairs, .. } = comparison;
+    outcome::undecided(
+        findings,
+        &pre,
+        &post,
+        nominations,
+        sets_only,
+        found_differs,
+        assertion_pairs,
+    )
 }
 
 /// The groups of `digests` that are in `g` (ascending by class and file).
