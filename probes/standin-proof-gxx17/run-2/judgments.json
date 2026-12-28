@@ -1,0 +1,55 @@
+{
+  "label": [
+    "UNLANDED PROOF BRANCH, PARTS UNREVIEWED",
+    "Slip e2135e274d44a5d8ba212ae8bca024febcd77622, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53",
+    "aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full",
+    "First merge + main; WITHOUT the second round of WP-862."
+  ],
+  "scope": "Positive verify shard counts before comparison. The refuted column groups distinct readers from the ladder by cause. This does not count all compiler refusals. First interval includes survey and planning.",
+  "rows": [
+    {
+      "judgment": 1,
+      "map": 1,
+      "verify": 9223372036854775808,
+      "verified": 1,
+      "vbo": 7,
+      "rejected": 4,
+      "not_parsed": 92,
+      "total": 104,
+      "accepted": 8,
+      "refuted": 96,
+      "groups": {
+        "diagnostic": 92,
+        "finding": 4
+      },
+      "issues": {},
+      "wall_interval_s": 368.84,
+      "pool_used_bytes": 6005284864,
+      "coordinator_peak_bytes": 750690304,
+      "cumulative_gcc_S_calls": 24
+    },
+    {
+      "judgment": 2,
+      "map": 1,
+      "verify": 9223372036854775809,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 40,
+      "not_parsed": 43,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 83,
+      "groups": {
+        "finding": 40,
+        "diagnostic": 43
+      },
+      "issues": {
+        "ownership_merge": 1
+      },
+      "wall_interval_s": 111.63,
+      "pool_used_bytes": 6355488768,
+      "coordinator_peak_bytes": 1037631488,
+      "cumulative_gcc_S_calls": 63
+    }
+  ]
+}
