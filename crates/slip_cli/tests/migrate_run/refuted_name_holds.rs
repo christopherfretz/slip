@@ -27,6 +27,7 @@ const LIB: &str = "#pragma once
 #define TWICE(T) (sizeof(T) + alignof(T) - alignof(T))
 #define NAMED(T) (#T[0] ? sizeof(T) : 0)
 #define PASTED(T) (sizeof(T) + 0 * sizeof(x_##T))
+#define MEMBER_OF(T) sizeof(lib::Present T::*)
 namespace x_tok { struct Kind {}; }
 namespace lib { struct Present {}; }
 ";
@@ -57,10 +58,20 @@ const NAMES_KIND: &str = "  tok::Kind k = tok::a;
   int size() const { return SIZE_OF(tok::Kind) == sizeof(k) ? 0 : 1; }
 ";
 
-/// The destination has a variable with the name of the enumeration. A program may
-/// declare both, and the name finds the variable, so an image with the full path
-/// is refuted.
-const KIND_IS_TAKEN: &str = "namespace lib { namespace tok { inline int Kind = 0; } }\n";
+/// `text` with a class for the enumeration, and an argument for which the path that
+/// is offered is wrong: `lib::Present ::lib::tok::Kind::*` is one name.
+fn joined(text: &str) -> String {
+    let mut text = text.to_owned();
+    for (old, new) in [
+        ("enum Kind { a, b };", "struct Kind { int a = 0; };"),
+        ("tok::Kind k = tok::a;", "tok::Kind k;"),
+        ("SIZE_OF(tok::Kind) == sizeof(k)", "MEMBER_OF(tok::Kind) == sizeof(int lib::Present::*)"),
+    ] {
+        assert!(text.contains(old), "{old}: {text}");
+        text = text.replace(old, new);
+    }
+    text
+}
 
 fn table() -> String {
     format!("{KIND}namespace app {{ struct Table {{\n{NAMES_KIND}}}; }}\n{OTHER}")
@@ -116,16 +127,40 @@ fn with_unsplit<'a>(more: &[&'a str]) -> Vec<&'a str> {
     [more, &IN_UNSPLIT].concat()
 }
 
-/// Shape 1, and the full path is refuted: the name finds a variable of the
-/// destination. The class around it stays, and so does the type.
+/// Shape 1, and the path that is offered is refuted. The class around the name
+/// stays, and so does the type.
 #[test]
 fn wp884_a_type_in_the_argument_of_a_macro_stays_with_the_class_that_names_it() {
-    let files = program(KIND_IS_TAKEN, true, &table(), "app::Table().size() + app::other()");
+    let files = program("", true, &joined(&table()), "app::Table().size() + app::other()");
     let policy = format!("stay app::Table\n{UNSPLIT_STAYS}");
     for standard in STANDARDS {
         let ran = at(&files, "argument", &policy, standard);
         let stayers = with_unsplit(&["app::Table", "app::tok::Kind"]);
         holds(&ran, standard, &stayers, &[["app::tok::Kind", "refuted_name"]]);
+        assert_eq!(refused(&ran), Some(2), "{}", ran.out);
+        assert!(offered(&ran), "{}", ran.out);
+    }
+}
+
+/// Whether a claim of the first plan about `main.cpp` notes an offer of WP-885.
+fn offered(ran: &Ran) -> bool {
+    let note = slip_model::edits::OFFERED_NOTE.to_vec();
+    claims(ran).iter().any(|c| c.notes.contains(&note))
+}
+
+/// The same with a variable `lib::tok::Kind`. A program may declare both, and the
+/// name finds the variable. Here the lookup has an answer, so the path is written
+/// without an offer, and the image is refuted.
+#[test]
+fn wp884_a_type_stays_whose_path_finds_a_variable_of_the_destination() {
+    let taken = "namespace lib { namespace tok { inline int Kind = 0; } }\n";
+    let files = program(taken, true, &table(), "app::Table().size() + app::other()");
+    let policy = format!("stay app::Table\n{UNSPLIT_STAYS}");
+    for standard in STANDARDS {
+        let ran = at(&files, "variable", &policy, standard);
+        let stayers = with_unsplit(&["app::Table", "app::tok::Kind"]);
+        holds(&ran, standard, &stayers, &[["app::tok::Kind", "refuted_name"]]);
+        assert!(!offered(&ran), "{}", ran.out);
     }
 }
 
@@ -136,18 +171,19 @@ fn outside() -> String {
 
 const DIRECTIVE: &str = "namespace app {}\nusing namespace app;\n";
 
-/// Shape 2, and the full path is refuted. The directive through which the class
+/// Shape 2, and the path that is offered is refuted. The directive through which the class
 /// finds the name is in a read-only header, and no policy holds the class: it is
 /// not in `app`.
 #[test]
 fn wp884_a_type_stays_for_a_class_outside_the_namespace_that_names_it() {
-    let directive = format!("{DIRECTIVE}{KIND_IS_TAKEN}");
-    let text = [KIND, OTHER, &outside()].concat();
-    let files = program(&directive, true, &text, "Rec().size() + app::other()");
+    let text = joined(&[KIND, OTHER, &outside()].concat());
+    let files = program(DIRECTIVE, true, &text, "Rec().size() + app::other()");
     for standard in STANDARDS {
         let ran = at(&files, "outside", UNSPLIT_STAYS, standard);
         let stayers = with_unsplit(&["app::tok::Kind"]);
         holds(&ran, standard, &stayers, &[["app::tok::Kind", "refuted_name"]]);
+        assert_eq!(refused(&ran), Some(2), "{}", ran.out);
+        assert!(offered(&ran), "{}", ran.out);
     }
 }
 
@@ -263,7 +299,7 @@ namespace app {{ struct Use {{ int f(char c) {{ return digit(c); }} }}; }}
 
 /// Two readers of a header that has the two entities, each with a function of
 /// its own, and a function of another header.
-fn two_readers(dep: &str) -> [(&'static str, String); 6] {
+fn two_readers() -> [(&'static str, String); 6] {
     let own = format!(
         "#pragma once\n#include \"dep/lib.h\"\n#include \"unsplit.h\"\n#include \"extra.h\"\n\
          {KIND}namespace app {{ struct Table {{\n{NAMES_KIND}}}; }}\n"
@@ -277,7 +313,7 @@ fn two_readers(dep: &str) -> [(&'static str, String); 6] {
          int main() {{ return a() + app::other() + app::mine() + marker_{line}; }}\n"
     );
     [
-        ("dep/lib.h", format!("{LIB}{dep}")),
+        ("dep/lib.h", LIB.into()),
         ("unsplit.h", UNSPLIT.into()),
         ("extra.h", format!("#pragma once\n{OTHER}")),
         ("own.h", own),
@@ -286,10 +322,12 @@ fn two_readers(dep: &str) -> [(&'static str, String); 6] {
     ]
 }
 
-/// The type stays, because the destination has its name, and the 3 functions move.
+/// The type stays, because the path that is offered is refuted, and the 3 functions
+/// move.
 #[test]
 fn wp884_what_the_readers_of_the_name_have_beside_it_moves() {
-    let files = two_readers(KIND_IS_TAKEN);
+    let mut files = two_readers();
+    files[3].1 = joined(&files[3].1);
     let policy = format!("stay app::Table\n{UNSPLIT_STAYS}");
     for standard in STANDARDS {
         let ran = at(&files, "readers", &policy, standard);
@@ -579,7 +617,7 @@ template <class T> struct Darwin : Base<T> {{ int f() const {{ return Base<T>::c
 /// policy does not hold.
 #[test]
 fn wp885_a_type_in_an_argument_that_two_readers_have_moves() {
-    let files = two_readers("");
+    let files = two_readers();
     let policy = format!("stay app::Table\n{UNSPLIT_STAYS}");
     for standard in STANDARDS {
         let ran = at(&files, "moves-readers", &policy, standard);
