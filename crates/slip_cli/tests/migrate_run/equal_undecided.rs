@@ -920,7 +920,7 @@ fn known_wrong_wp794_what_nobody_emits_is_not_compared() {
 /// §3: a constant that is no length and stands beside the text, with the
 /// length of that text before and after: 12 and 10 with GCC. That image is
 /// refused for the number. In every other the number stays 12 and only the
-/// text changes, which no comparison accepts yet (`WP-713.md` §4).
+/// text changes, which is that of a printed argument (`WP-713.md` §4).
 #[test]
 fn wp794_a_constant_like_the_length_beside_its_text() {
     let rest = "#define SAID(x, n) (said(#x, n) + x)
@@ -929,25 +929,47 @@ int main() { char a[ASK]; return SAID(legacy::f(1), sizeof a); }
     for compiler in compilers() {
         for name in ["k", "other"] {
             let ran = sized(name, rest).run(&compiler, "c++23", &[ENGINE, "--closed-world"]);
-            let number = name == "k" && compiler.name != "clang";
-            left_open(&ran, if number { "the operand 12 became 10" } else { TEXTS });
+            if name == "k" && compiler.name != "clang" {
+                left_open(&ran, "the operand 12 became 10");
+            } else {
+                moved(&ran, &compiler, "c++23", [12, 12]);
+            }
         }
     }
 }
 
-/// §3: a changed text beside equal undecided rows. The image is right, and the
-/// program without the macro is published
-/// ([`wp794_equal_undecided_rows_are_decided_by_the_compiler`]). The comparison
-/// does not accept a changed text, so it does not decide the reader, and no
-/// option does.
+/// §3: the text of a printed argument beside equal undecided rows. The comparison
+/// accepts it (`WP-713.md` §4), so it decides the reader.
 #[test]
-fn wp794_a_changed_text_beside_undecided_rows_is_refused() {
+fn wp794_a_printed_text_beside_undecided_rows_is_published() {
     let rest = "#define TRY(x) said(#x, x)
 int said(const char *s, int v) { return s[0] == 0 ? 1 : v; }
 int main() { char a[ASK]; return sizeof a + TRY(legacy::g()); }
 ";
-    let case = asking("text", "other", G, VALUES, rest);
-    let text = "a string constant changed, \"legacy::g()\" -> \"acme::g()\"";
+    let case = asking("printed", "other", G, VALUES, rest);
+    for standard in ["c++20", "c++23"] {
+        for compiler in compilers() {
+            for mode in [ENGINE, LADDERS] {
+                let ran = case.run(&compiler, standard, &[mode, "--closed-world"]);
+                moved(&ran, &compiler, standard, [7, 7]);
+            }
+        }
+    }
+}
+
+/// §3: a changed text beside equal undecided rows, which the compiler makes. The
+/// image is right, and the program without the text is published
+/// ([`wp794_equal_undecided_rows_are_decided_by_the_compiler`]). The comparison
+/// does not accept such a text, so it does not decide the reader, and no
+/// option does.
+#[test]
+fn wp794_a_changed_text_beside_undecided_rows_is_refused() {
+    let rest = "int said(const char *s, int v) { return s[0] == 0 ? 1 : v; }
+template <class T> int g() { return said(__PRETTY_FUNCTION__, 0); }
+int main() { char a[ASK]; return sizeof a + g<legacy::E>(); }
+";
+    let case = asking("text", "other", "", VALUES, rest);
+    let text = "T = legacy::E]\" -> \"int g() [";
     for standard in ["c++20", "c++23"] {
         for compiler in compilers() {
             for mode in [ENGINE, LADDERS] {

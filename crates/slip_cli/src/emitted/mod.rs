@@ -32,6 +32,8 @@ pub(crate) struct Sides {
     pub texts: AcceptedTexts,
     /// The gaps of those arguments that have one in the source and in the image.
     pub gaps: AcceptedGaps,
+    /// For the report only: where these arguments are in the source.
+    pub arguments: Arguments,
 }
 
 /// Pairs of [`slip_model::relaxed::text_digest`], before and after, as they are
@@ -41,6 +43,11 @@ pub(crate) type AcceptedTexts = BTreeSet<(Digest, Digest)>;
 /// Pairs of gaps, in the source and in the image, as they are in
 /// [`slip_model::relaxed::Accepted::gaps`].
 pub(crate) type AcceptedGaps = BTreeSet<(Gap, Gap)>;
+
+/// By a pair of texts the gaps in the source of the units that verify accepted with
+/// it. A unit with several printed arguments does not say which is of which text, so
+/// each of its texts has them all. Nothing is accepted by this.
+pub(crate) type Arguments = BTreeMap<(Digest, Digest), BTreeSet<Gap>>;
 
 impl Sides {
     pub fn both(&self) -> (&[SymbolRow], &[SymbolRow]) {

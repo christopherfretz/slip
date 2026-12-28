@@ -49,7 +49,6 @@ use slip_model::Shard;
 use slip_model::verdict::FindingKind;
 use slip_verify::run::RECORDED_PART_COUNTER;
 
-use super::refused::{TEXTS, refused_for};
 use super::*;
 
 use super::wp463_ladders::{report, rows};
@@ -406,6 +405,13 @@ impl Run {
         files
     }
 
+    /// How many changed texts the comparison of the compiled programs lists for `p`.
+    fn texts(&self, p: &Program<'_>) -> usize {
+        let readers = get_field(&self.summary, "emitted").unwrap().as_array().unwrap();
+        let of_it = readers.iter().filter(|reader| p.has(reader, "main"));
+        of_it.map(|reader| rows(reader, "texts").len()).sum()
+    }
+
     /// What `slip verify` lists under `strings` for each of `programs`, by name:
     /// the units that it accepts with a changed literal, by the rule for a
     /// stringised macro argument (`spec/verify.md` §4.4). It verifies each. The
@@ -610,9 +616,10 @@ fn check_with(
             let published: Vec<_> =
                 results.iter().filter(|(_, after)| is_published(after)).map(|(p, _)| *p).collect();
             for (p, listed) in published.iter().zip(run.strings(&published)) {
-                if listed != p.strings {
+                let texts = if mode == 0 { usize::from(!listed.is_empty()) } else { run.texts(p) };
+                if listed != p.strings || texts != usize::from(!listed.is_empty()) {
                     let mode = ["ordinary", "ladders", "engine"][mode];
-                    wrong.push(format!("{}, {mode}: strings {listed:?}", p.name));
+                    wrong.push(format!("{}, {mode}: strings {listed:?}, {texts} text(s)", p.name));
                 }
             }
         }
@@ -848,11 +855,9 @@ fn a_candidate_met_in_one_image_only_rejects() {
 /// them: the `right_` programs move, their `wrong_` twins do not.
 #[test]
 fn an_attempt_in_a_local_declaration_is_judged_with_its_function() {
-    let refused = refused_for(TEXTS);
     check("holder", include_str!("derived_rows/holder_without_unit.txt"), |p| {
         if p.name.starts_with("wrong_") { kept(p) } else { moved(p) }
     });
-    refused.runs(3);
 }
 
 /// The programs of `fixture` at `standard`, in all three modes. What the engine
@@ -1244,22 +1249,27 @@ fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
     check("comparisons", include_str!("derived_rows/comparisons_in_templates.txt"), kept);
 }
 
-/// Images that no row stops: the 28 strings, in any of the three modes and at
-/// their own standard with the engine too, are a stated limit of verify, which
-/// lists each changed literal under `strings` (the `//string` lines). The
-/// comparison of the compiled programs refuses them in the two modes that have
-/// it, and `--publish-unconfirmed` shows here what verify accepts. The
-/// default argument of a second declaration with C linkage is in no unit
-/// (ordinary mode only, no owner).
+/// The stated limit of `spec/verify.md` §8, "Stringised macro arguments read at run
+/// time": all of the 28 programs print an argument with a name that moves, and look
+/// at the text while they run. 24 read its first character, and the four with
+/// `pointer` in their name count its length. They are published in any of the three
+/// modes, and at their own standard with the engine too. Verify lists each changed
+/// literal under `strings` (the `//string` lines), and the comparison of the compiled
+/// programs, in the two modes that have it, lists one text for each program
+/// (`spec/landed/migrate/WP-713.md` §4).
 #[test]
-fn known_wrong_publications() {
-    let refused = refused_for(TEXTS);
+fn a_printed_argument_read_at_run_time_is_published_stated_limit() {
     let strings = programs(include_str!("derived_rows/documented_strings.txt"));
     assert_eq!(strings.len(), 28);
     check_with("documented", &strings, &strings, changed);
+}
+
+/// Images that no row stops: the default argument of a second declaration with C
+/// linkage is in no unit (ordinary mode only, no owner).
+#[test]
+fn known_wrong_publications() {
     let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
     check_with("c-linkage", &fixture, &fixture, changed_without_ladders);
-    refused.runs(2);
 }
 
 /// The defaulted comparison of a class template would take another operator, and

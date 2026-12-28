@@ -72,16 +72,12 @@ fn only_texts(found: &Comparison) -> bool {
     matches!(found.verdict, Verdict::Equal | Verdict::Strings { .. })
 }
 
-/// The texts that the image of a comparison has in each place of the source, by
-/// their places in the image.
-type Texts<'a> = BTreeMap<&'a Place, BTreeMap<&'a Place, &'a str>>;
+/// What the image of a comparison has at each changed place of the source: its own
+/// place and its text. A place in the source has one slot.
+type Texts<'a> = BTreeMap<&'a Place, (&'a Place, &'a str)>;
 
 fn texts(slots: &[Slot]) -> Texts<'_> {
-    let mut out = Texts::new();
-    for slot in slots {
-        out.entry(&slot.place).or_default().insert(&slot.image, &slot.after);
-    }
-    out
+    slots.iter().map(|slot| (&slot.place, (&slot.image, &*slot.after))).collect()
 }
 
 /// The conditions about the spaces. `slots` are those in which the source and the
@@ -101,10 +97,8 @@ pub(super) fn of_spaces<'a>(
     // One that the image changes and that is as in the source with the space is
     // another one there too: a space does not bring the old text back.
     let another = |slot: &&Slot| {
-        let places =
-            |of: &Texts<'_>| of.get(&slot.place).map(|b| b.keys().copied().cloned().collect());
-        let [a, b]: [Option<Vec<Place>>; 2] = [places(&now), places(&spaced)];
-        a != b
+        let place = |of: &Texts<'_>| of.get(&slot.place).map(|(place, _)| (*place).clone());
+        place(&now) != place(&spaced)
     };
     if let Some(slot) = slots.iter().find(another) {
         return Err((Open::AnotherConstant, slot));

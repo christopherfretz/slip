@@ -1,5 +1,5 @@
 //! Concrete split lookup and retry (`spec/landed/migrate/WP-450.md`).
-use super::refused::{TEXTS, refused_for};
+use super::emitted_texts::listed_texts;
 use super::wp438_judge::run_with_options;
 use super::*;
 use std::collections::BTreeSet;
@@ -281,19 +281,21 @@ fn wp585_run(
 /// (member template) call operator, Kiln WP-5543 the static member function.
 /// The other positions that Kiln WP-5520 adds have a test of their own below.
 ///
-/// Known limit (`spec/verify.md` section 7.4, WP-285): the proof is about the
+/// Known limit (`spec/verify.md` section 8, WP-285): the proof is about the
 /// literal's array type. A program that reads its text at run time gives another
 /// value after the move, here in every shape. Verify accepts the image and
 /// names each function with a changed literal.
 #[test]
-fn wp585_stringized_argument_is_respelled_and_a_program_that_reads_its_text_changes() {
-    let refused = refused_for(TEXTS);
+fn wp585_a_printed_argument_read_at_run_time_is_published_stated_limit() {
     let kinds = ["unread", "text"];
     for (mode, options, standard) in WP585_RUNS {
         let tag = format!("wp585-text-{mode}");
         let root = test_root(&tag);
         // Six shapes read the text, and each counts one.
-        let (lines, report, _) = wp585_run(&root, &tag, &kinds, (6, 6), (options, standard));
+        let (lines, report, summary) = wp585_run(&root, &tag, &kinds, (6, 6), (options, standard));
+        if !options.is_empty() {
+            assert_eq!(listed_texts(&summary).len(), 12, "{tag}");
+        }
         let strings = get_field(&report, "strings").unwrap();
         assert_eq!(get_u64(strings, "changed"), Some(12), "{tag}: {strings:?}");
         let Some(Value::Array(listed)) = get_field(strings, "listed") else { panic!("{tag}") };
@@ -323,7 +325,6 @@ fn wp585_stringized_argument_is_respelled_and_a_program_that_reads_its_text_chan
             );
         }
     }
-    refused.runs(2);
 }
 
 /// WP-585 (C++20 and C++23): in the same shapes the argument stays where the
@@ -496,7 +497,6 @@ const WP585_LENGTH: [&str; 4] = ["beside", "inside", "array", "deduced"];
 /// nothing and is migrated.
 #[test]
 fn wp585_ladders_withdraw_each_unit_where_the_length_of_the_literal_is_read() {
-    let refused = refused_for(TEXTS);
     let mut cases = wp585_uses(&WP585_LENGTH);
     cases.push((cases.len(), "local", "unread"));
     let mut files = vec![("dep/lookup.h".to_owned(), LOOKUP.to_owned())];
@@ -536,7 +536,6 @@ fn wp585_ladders_withdraw_each_unit_where_the_length_of_the_literal_is_read() {
             assert!(!get_str(name, "file").unwrap().ends_with("local_unread.cpp"), "{name:?}");
         }
     }
-    refused.runs(2);
 }
 
 #[test]

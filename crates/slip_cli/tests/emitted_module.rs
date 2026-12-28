@@ -46,7 +46,8 @@ fn rows(pairs: &[(&str, &str)]) -> Sides {
     };
     let [source, image] = [of(|pair| pair.0.to_owned()), of(|pair| pair.1.to_owned())];
     let (texts, gaps) = (BTreeSet::default(), BTreeSet::default());
-    Sides { source, image, owners: Owners::default(), texts, gaps }
+    let arguments = emitted::Arguments::new();
+    Sides { source, image, owners: Owners::default(), texts, gaps, arguments }
 }
 
 /// Why an answer is a refusal.

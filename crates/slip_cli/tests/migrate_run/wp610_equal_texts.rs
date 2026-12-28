@@ -1,7 +1,6 @@
 //! WP-610. Two readers of one macro can take different entities by the same
 //! text. A ladder has that text once, and each reader is judged on what it
 //! selected itself.
-use super::refused::{TEXTS, refused_for};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at};
 use super::wp636_stays::answered;
@@ -78,7 +77,6 @@ const BOX_AND_TAKE: &str = "legacy::Box; legacy::detail::Take(int); legacy::deta
 
 #[test]
 fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
-    let refused = refused_for(TEXTS);
     let lvalue = "int main() { legacy::Box<int> b{1}; return EXPECT_TAKE(b) + ";
     let rvalue = "int other() { return EXPECT_TAKE(legacy::Box<int>{1}); }\n";
     let constant = "template <class T> int Take(const Box<T> &b) { return b.v + 2; }\n";
@@ -127,7 +125,6 @@ fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
             }
         }
     }
-    refused.runs(18);
 }
 
 /// The new text gives one reader another overload, or none. The ladder loop
@@ -135,7 +132,6 @@ fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
 /// nothing.
 #[test]
 fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
-    let refused = refused_for(TEXTS);
     let short = format!("{SHORT}int other() {{ return EXPECT_TAKE(short(1)); }}\n");
     let main = "int other();\nint main() { return EXPECT_TAKE(1) + other() - 6; }\n";
     let two = "int other() { return EXPECT_TAKE(short(1)) + EXPECT_TAKE(1L); }\n";
@@ -166,14 +162,12 @@ fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
             assert_eq!(pinned(&run), overloads, "{name} {standard}: {}", run.patch);
         }
     }
-    refused.runs(9);
 }
 
 /// The third reader has the text in a string only, so nothing says what the
 /// name denotes there.
 #[test]
 fn wp610_a_reader_with_the_text_in_a_string_only_is_not_overruled() {
-    let refused = refused_for(TEXTS);
     let header = format!("{}{TAKE}", header(BOX));
     let units = [
         "int other(); int text();
@@ -188,7 +182,6 @@ int main() { legacy::Box<int> b{1}; return EXPECT_TAKE(b) + other() + text() - 6
         assert_eq!(run.stop(), "base_verified", "{standard}: {:?}", run.summary);
         assert!(run.patch.is_empty(), "{standard}: {}", run.patch);
     }
-    refused.runs(3);
 }
 
 /// STATED LIMITS, not wanted behaviour. The new text is right for both
@@ -196,7 +189,6 @@ int main() { legacy::Box<int> b{1}; return EXPECT_TAKE(b) + other() + text() - 6
 /// Here an `#if` declares entities of other kinds or in one header function.
 #[test]
 fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
-    let refused = refused_for(TEXTS);
     let kinds = |other: &str, first: &str, last: &str| {
         header(&format!("#ifdef ALT\n{other}\n#else\n{first}\n#endif\n")) + last
     };
@@ -264,14 +256,12 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
             assert_eq!(pinned(&run), stay, "{name} {standard}: {}", run.patch);
         }
     }
-    refused.runs(12);
 }
 
 /// A STATED LIMIT. The call of one reader is in a template, so its overload
 /// is known at the instantiation only.
 #[test]
 fn wp610_limit_a_dependent_call_beside_an_ordinary_one_stays() {
-    let refused = refused_for(TEXTS);
     let header = format!("{}{TAKE}", header(BOX));
     let units = [
         "int other();
@@ -292,7 +282,6 @@ int other() { return g<legacy::Box<int>>(); }\n",
         assert!(!run.patch.contains("+#define"), "{standard}: {}", run.patch);
         assert_eq!(run.side("stayers").len(), 2, "{standard}: {}", run.patch);
     }
-    refused.runs(3);
 }
 
 /// The first pass moves everything that no policy keeps. A ladder that

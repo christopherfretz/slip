@@ -2,7 +2,7 @@
 //! `struct Y *p`, has its digest at the place where it is written. The harmful twins, where
 //! the destination has a class of that name, are in `wp734_block_class.rs`.
 use super::built::with_linker;
-use super::refused::{TEXTS, refused_for};
+use super::emitted_texts::listed_texts;
 use super::wp630_kiln_pin::{ENGINE, LADDERS};
 use super::wp630_known_base::both_gcc;
 use super::*;
@@ -311,11 +311,10 @@ fn stopped(tag: &str, standard: &str, options: &[&str], source: &str) -> (i32, S
 ///
 /// The control has no class of a block and always ended like this, in every mode. In the other
 /// six the class had no digest, which hid the limit: no mode published them. The two judged
-/// modes compare the compiled programs and refuse these images (WP-713): they are published
-/// here because the run releases the reader.
+/// modes compare the compiled programs, and accept the text of a printed argument too
+/// (`spec/landed/migrate/WP-713.md` §4).
 #[test]
-fn wp652_known_limit_a_stringized_argument_read_at_run_time() {
-    let refused = refused_for(TEXTS);
+fn wp652_a_printed_argument_read_at_run_time_is_published_stated_limit() {
     let dependency = "namespace legacy::detail {\ninline int fixed() { return 0; }\n}\n\
                       using namespace legacy;\nusing namespace detail;\n";
     let main = |body: &str| format!("int main() {{ {body} }}\n");
@@ -368,8 +367,13 @@ fn wp652_known_limit_a_stringized_argument_read_at_run_time() {
                 let expected: Vec<_> = names.iter().map(|name| (*name, 1)).collect();
                 assert_eq!(listed, expected, "{tag}: {strings:?}");
                 assert_eq!(get_u64(strings, "changed"), Some(names.len() as u64), "{tag}");
+                // The comparison lists the text once for the reader, however often it is printed.
+                if !options.is_empty() {
+                    let after = "::acme::detail::f(::acme::detail::S{})";
+                    let moved = [("detail::f(detail::S{})", after)];
+                    assert_eq!(listed_texts(&run.summary), moved, "{tag}");
+                }
             }
         }
     }
-    refused.runs(28);
 }

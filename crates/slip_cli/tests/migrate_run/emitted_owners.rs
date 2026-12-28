@@ -54,7 +54,10 @@ int main() {{ return legacy::{name}{{}}.spelled() + legacy::Free{{4}}.v; }}\n"
                 let ran = program.run_with(compiler, standard, JUDGED, O2);
                 let (reason, counts, now) = price(&ran);
                 // Clang computes the number, and g++ has the text.
-                let what = ["the operand 3 became 2", "a changed text is not accepted yet"];
+                let what = [
+                    "the operand 3 became 2",
+                    "a changed text is not accepted yet: no accepted pair",
+                ];
                 assert!(reason.ends_with(what[usize::from(compiler.name != "clang")]), "{reason}");
                 assert_eq!((counts, now), ([1, 0, 1], "equal"), "{}: {reason}", ran.at);
                 let line = format!(

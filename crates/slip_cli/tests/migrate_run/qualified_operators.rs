@@ -15,7 +15,7 @@ use std::fs;
 use std::path::Path;
 
 use super::built::with_linker;
-use super::refused::{TEXTS, refused_for};
+use super::emitted_texts::listed_texts;
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::LADDERS;
 use super::wp584_compilers::published;
@@ -666,8 +666,7 @@ int main() { return T(legacy::operator""_x(4)) + legacy::operator""_x(3); }
 /// its identifier twin does, while a length-dependent `sizeof(#E)` refuses, in
 /// the engine at C++17, C++20 and C++23.
 #[test]
-fn wp766_stringized_macro_arg_operator_follows_g_str() {
-    let refused = refused_for(TEXTS);
+fn wp766_an_operator_in_a_printed_argument_read_at_run_time_is_published_stated_limit() {
     let g_str_src = r"#define T(E) (sum(#E) + (E))
 inline int sum(const char *s) { int n = 0; while (*s) n += *s++; return n % 97; }
 namespace legacy {
@@ -694,13 +693,14 @@ int main() { legacy::C a{3}, b{4}; return S(legacy::operator+(a, b)); }
         );
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
         assert!(patch.contains("T(acme::operator+(a, b))"), "{standard}:\n{patch}");
+        let moved = [("legacy::operator+(a, b)", "acme::operator+(a, b)")];
+        assert_eq!(listed_texts(&summary), moved, "{standard}");
 
         let root2 = test_root(&format!("wp766-g-str-sizeof-{standard}"));
         let summary2 = run_with_standard(&root2, "40", sizeof_src, "", &[], JUDGED, standard);
         let patch2 = fs::read_to_string(root2.join("final.patch")).unwrap_or_default();
         assert!(patch2.is_empty(), "{standard}: sizeof(#E) must refuse:\n{patch2}\n{summary2:?}");
     }
-    refused.runs(3);
 }
 
 /// A staying operator declared in a read-only dependency keeps its `legacy::`

@@ -111,8 +111,84 @@ fn published_beside(tag: &str, dep: &str, main: &str, value: i32, texts: &[(&str
 /// The texts of the one reader that is published, before and after.
 fn changed_texts(ran: &Ran) -> Vec<(&str, &str)> {
     let [reader] = rows(&ran.summary, "emitted") else { panic!("{}: {}", ran.at, ran.said) };
+    let listed = listed_texts(&ran.summary);
+    let said = fs::read_to_string(ran.root.join("stdout")).unwrap();
+    let line =
+        format!("accepted {} changed text(s) of printed macro arguments in 1 r", listed.len());
+    assert_eq!(said.contains(&line), !listed.is_empty(), "{}: {said}", ran.at);
+    for row in rows(reader, "texts") {
+        // The argument has a qualified name. Its first two tokens that touch may be in
+        // a macro without one.
+        let named = rows(row, "arguments").iter().any(|place| {
+            let text = fs::read_to_string(get_str(place, "file").unwrap()).unwrap();
+            let text: Vec<_> = text.lines().collect();
+            lines_of(place).iter().any(|line| text[line - 1].contains("::"))
+        });
+        assert!(named, "{}: {row:?}", ran.at);
+    }
     let text = |row, key| get_str(row, key).unwrap();
     rows(reader, "texts").iter().map(|row| (text(row, "before"), text(row, "after"))).collect()
+}
+
+/// WP-713 §9: the changed texts of all readers that the comparison accepted, before
+/// and after. The run counts them, and each has the place of an argument that is
+/// printed.
+pub(super) fn listed_texts(summary: &Value) -> Vec<(&str, &str)> {
+    let readers = rows(summary, "emitted").iter();
+    let equal = readers.filter(|reader| get_str(reader, "result") == Some("equal"));
+    let listed = equal.flat_map(|reader| rows(reader, "texts")).map(|row| {
+        let places = rows(row, "arguments");
+        assert!(!places.is_empty(), "{row:?}");
+        assert!(places.iter().all(|place| !lines_of(place).is_empty()), "{row:?}");
+        (get_str(row, "before").unwrap(), get_str(row, "after").unwrap())
+    });
+    let listed: Vec<_> = listed.collect();
+    let count = get_field(summary, "emitted_readers").and_then(|n| get_u64(n, "printed_texts"));
+    assert_eq!(count, Some(listed.len() as u64));
+    listed
+}
+
+/// The lines of one file in `arguments`.
+fn lines_of(place: &Value) -> Vec<usize> {
+    let lines = rows(place, "lines").iter();
+    lines.map(|line| usize::try_from(line.as_u64().unwrap()).unwrap()).collect()
+}
+
+/// WP-713 §9: where the argument of each accepted text is. Verify accepts by the
+/// function, so in one that prints two arguments both texts have both lines. A line
+/// of the output counts the texts.
+#[test]
+fn wp893_the_report_lists_each_accepted_text_with_its_lines() {
+    let main = "const char *volatile last;
+#define SAID(x) say(#x, x)
+__attribute__((noinline)) static int say(const char *t, int v) { last = t; return v; }
+namespace legacy { inline int one() { return 1; } inline int two() { return 2; }
+inline int four() { return 4; } }
+__attribute__((noinline)) int both() {
+  return SAID(legacy::one()) +
+    SAID(legacy::two());
+}
+int main() { return SAID(legacy::four()) + both(); }
+";
+    each("listed", main, |compiler, standard, ran| {
+        ran.published(compiler, standard, [7; 2]);
+        let [reader] = rows(&ran.summary, "emitted") else { panic!("{}: {}", ran.at, ran.said) };
+        let mut listed: Vec<_> = rows(reader, "texts")
+            .iter()
+            .map(|row| {
+                let [place] = rows(row, "arguments") else { panic!("{row:?}") };
+                assert!(get_str(place, "file").unwrap().ends_with("/src/m.cpp"), "{place:?}");
+                (get_str(row, "before").unwrap(), lines_of(place))
+            })
+            .collect();
+        listed.sort_unstable();
+        // The file begins with an include.
+        let of = [("four", vec![11]), ("one", vec![8, 9]), ("two", vec![8, 9])];
+        let of = of.map(|(name, lines)| (format!("legacy::{name}()"), lines));
+        let of: Vec<_> = of.iter().map(|(text, lines)| (&**text, lines.clone())).collect();
+        assert_eq!(listed, of, "{}", ran.at);
+        assert_eq!(changed_texts(ran).len(), 3, "{}", ran.at);
+    });
 }
 
 /// Refuses the wrong image of a program with [`SECOND`] for the condition `open`

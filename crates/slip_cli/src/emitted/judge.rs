@@ -25,7 +25,7 @@ use super::compare::{Comparison, Slot, Text, Verdict, compare_symbols, from_diff
 use super::identity::{Pair, Symbols, conflicts};
 use super::order::{ByOrder, Own, Rule, Seen, blamed, forget_refuted, named_in_vain, unconfirmed};
 use super::printed::{Laid, Open, Spaces, of_spaces, of_texts};
-use super::{AcceptedTexts, Nameless, Sides};
+use super::{AcceptedTexts, Arguments, Nameless, Sides};
 
 /// A reader of [`Judge::compare_each`]: what the front end read for it, and
 /// what the front end or its compiler read.
@@ -113,7 +113,45 @@ pub(crate) struct Same {
     pub type_names: BTreeSet<(String, String)>,
     /// The texts of string constants that changed, before and now. Verify
     /// accepted each as a printed macro argument.
-    pub texts: Vec<(String, String)>,
+    pub texts: Vec<Printed>,
+}
+
+/// A changed text that is accepted as a printed macro argument.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Printed {
+    /// For a report, from a little before the first difference on.
+    pub before: String,
+    pub after: String,
+    pair: Option<(Digest, Digest)>,
+    /// Files of the source and their lines, from 1, with the printed arguments
+    /// of the definitions that verify accepted this text in ([`Arguments`]).
+    pub arguments: BTreeMap<PathBuf, BTreeSet<u64>>,
+}
+
+impl Printed {
+    fn of(text: Text) -> Self {
+        let Text { before, after, digests, .. } = text;
+        Self { before, after, pair: digests.ok(), arguments: BTreeMap::new() }
+    }
+
+    /// Looks up where the arguments of `texts` are. This is for the report and
+    /// decides nothing, so a file that cannot be read is left out.
+    fn locate(texts: &mut [Self], arguments: &Arguments) {
+        // By file the offsets behind which a line begins.
+        let mut files: BTreeMap<PathBuf, Vec<u64>> = BTreeMap::new();
+        for text in texts {
+            for gap in text.pair.and_then(|pair| arguments.get(&pair)).into_iter().flatten() {
+                let path = PathBuf::from(OsStr::from_bytes(&gap.path));
+                if !files.contains_key(&path) {
+                    let Ok(bytes) = fs::read(&path) else { continue };
+                    let ends = bytes.iter().zip(0..).filter(|(byte, _)| **byte == b'\n');
+                    files.insert(path.clone(), ends.map(|(_, at)| at).collect());
+                }
+                let line = files[&path].partition_point(|end| *end < gap.offset) as u64 + 1;
+                text.arguments.entry(path).or_default().insert(line);
+            }
+        }
+    }
 }
 
 /// What a comparison comes to.
@@ -160,8 +198,7 @@ pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) ->
             if let Err((open, slot)) = of_texts(&found.slots, accepted) {
                 return Settled::Said(Changed::refused(movers, slot, open.why()));
             }
-            let texts = texts.into_iter().map(|Text { before, after, .. }| (before, after));
-            let same = Same { texts: texts.collect(), ..same };
+            let same = Same { texts: texts.into_iter().map(Printed::of).collect(), ..same };
             return Settled::Texts(Box::new(Changed { slots: found.slots, movers, same }));
         }
         Verdict::Differs { first, why, movers } => {
@@ -772,7 +809,7 @@ impl Judge {
             let observer = reader.observer;
             let laid = own.get(&observer.id).unwrap_or(&shared).each_ref().map(|l| l.of(all));
             let answer = match self.spaced(observer, waits, laid, known, peak) {
-                Ok(()) => Answer::Same(waits.changed.same.clone()),
+                Ok(same) => Answer::Same(same),
                 Err((slot, why)) => Changed::refused(waits.changed.movers.clone(), slot, &why),
             };
             said.lock().unwrap_or_else(PoisonError::into_inner).insert(observer.id, answer);
@@ -780,8 +817,8 @@ impl Judge {
         Ok(said.into_inner().unwrap_or_else(PoisonError::into_inner))
     }
 
-    /// Whether the changed texts of one reader are printed arguments. An error is
-    /// the slot that is not, and why. `laid` are the source and the image with the
+    /// The answer for one reader if its changed texts are printed arguments. An error
+    /// is the slot that is not, and why. `laid` are the source and the image with the
     /// spaces.
     fn spaced<'w>(
         &self,
@@ -790,7 +827,7 @@ impl Judge {
         laid: [OfImage<'_>; 2],
         known: &Record<'_>,
         peak: &AtomicU64,
-    ) -> Result<(), (&'w Slot, String)> {
+    ) -> Result<Same, (&'w Slot, String)> {
         let slots = &waits.changed.slots;
         let command = &observer.command;
         let sides = || -> Result<[Side; 3], String> {
@@ -836,7 +873,10 @@ impl Judge {
                 Verdict::Equal | Verdict::Strings { .. } => None,
             });
             (slot, format!("{}{}", detail.take(1).collect::<String>(), open.why()))
-        })
+        })?;
+        let mut same = waits.changed.same.clone();
+        Printed::locate(&mut same.texts, &known.arguments);
+        Ok(same)
     }
 
     /// Whether the compile of the image read each changed file that the

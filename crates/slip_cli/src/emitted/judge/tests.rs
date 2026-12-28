@@ -82,9 +82,10 @@ fn wp893_changed_texts_are_open_if_every_pair_is_accepted() {
     let pairs = |found: &Comparison| found.slots.iter().map(|s| s.digests.unwrap()).collect();
     let both: AcceptedTexts = pairs(&of(&["f", "g"]));
     let Settled::Texts(open) = settle(of(&["g", "f"]), Same::default(), &both) else { panic!() };
-    let text = |n: &str| (format!("legacy::{n}"), format!("acme::{n}"));
     let same = &open.same;
-    assert_eq!((same.entities, same.moved, &*same.texts), (3, 2, &[text("g"), text("f")][..]));
+    assert_eq!((same.entities, same.moved), (3, 2));
+    let texts: Vec<_> = same.texts.iter().map(|t| (&*t.before, &*t.after)).collect();
+    assert_eq!(texts, [("legacy::g", "acme::g"), ("legacy::f", "acme::f")]);
     assert_eq!((open.slots.len(), open.movers.len()), (2, 1));
 
     let why = |found, accepted: &AcceptedTexts| match settle(found, Same::default(), accepted) {

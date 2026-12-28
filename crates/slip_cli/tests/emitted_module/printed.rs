@@ -106,9 +106,11 @@ fn space(name: &str) -> String {
     format!("{HEAD}namespace {name} {{ int f(); }}\n")
 }
 
-fn accepted(answer: &Answer) -> &[(String, String)] {
+fn accepted(answer: &Answer) -> Vec<(String, String)> {
     match answer {
-        Answer::Same(same) => &same.texts,
+        Answer::Same(same) => {
+            same.texts.iter().map(|text| (text.before.clone(), text.after.clone())).collect()
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -145,7 +147,7 @@ fn wp893_a_space_of_another_reader_explains_nothing() {
         let at = ("other-reader", compiler, flags);
         let (said, runs) = judged(at, &files, &[first, ("b.cpp", &["b.cpp"])], &PAIR);
         let pair = PAIR.map(|(a, b)| (a.to_owned(), b.to_owned()));
-        assert_eq!((accepted(&said[0]), runs), (&pair[..], 8), "{compiler} {flags:?}");
+        assert_eq!((&*accepted(&said[0]), runs), (&pair[..], 8), "{compiler} {flags:?}");
         let why = why(&said[1]);
         assert!(why.ends_with(": it does not come from a printed argument"), "{why}");
         let (said, _) = judged(at, &files, &[first, ("b.cpp", &["a.h", "b.cpp"])], &PAIR);
