@@ -1,0 +1,33 @@
+UNLANDED PROOF BRANCH, PARTS UNREVIEWED, HOLDS BY HAND POLICY, SOURCE PREPARED BY HAND AT 27 PLACES.
+Slip ef30820c010c628a406b3b08d430cc90fa709721, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53
+aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full
+Proof head 735c2fd66b14 plus WP-875, WP-876 and WP-877, digest scheme 26.
+Run 5c uses the same empty branch of LLVM_PREFERRED_TYPE as run 4.
+File	Line	Original	Prepared	Class	Evidence	Cost in prepared run
+src/clang/lib/Basic/IdentifierTable.cpp	298	tok::kw_ ## NAME	::clang::tok::kw_ ## NAME	macro body outside paste	5b macro body refused, use_unrecorded	supplied before planning
+src/clang/lib/Basic/IdentifierTable.cpp	301	tok::kw_ ## TOK	::clang::tok::kw_ ## TOK	macro body outside paste	related ALIAS paste, 5b already supplied the prefix	supplied before planning
+src/clang/lib/Basic/IdentifierTable.cpp	336	tok::kw_##NAME	::clang::tok::kw_##NAME	macro body outside paste	related KEYWORD paste, 5b kept the prefix	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	127	tok::TokenKind	::clang::tok::TokenKind	plain name under two directives	5b ambiguous lookup	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	500	tok::eof	::clang::tok::eof	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	503	diag::err_dep_source_scanner_missing_semi_after_at_import	::clang::diag::err_dep_source_scanner_missing_semi_after_at_import	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	504	tok::semi	::clang::tok::semi	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	513	diag::err_dep_source_scanner_unexpected_tokens_at_import	::clang::diag::err_dep_source_scanner_unexpected_tokens_at_import	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	547	tok::eod	::clang::tok::eod	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	547	tok::eof	::clang::tok::eof	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	580	tok::raw_identifier	::clang::tok::raw_identifier	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	581	tok::eod	::clang::tok::eod	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	606	tok::TokenKind	::clang::tok::TokenKind	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	619	tok::isStringLiteral	::clang::tok::isStringLiteral	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	620	tok::eod	::clang::tok::eod	plain name under two directives	g++ 13 ambiguous lookup on first trial image	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	697	tok::l_paren	::clang::tok::l_paren	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	702	tok::r_paren	::clang::tok::r_paren	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	866	tok::hashhash	::clang::tok::hashhash	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/lib/Lex/DependencyDirectivesScanner.cpp	916	tok::eod	::clang::tok::eod	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/unittests/Basic/DiagnosticTest.cpp	41	diag::err_target_unknown_triple	::clang::diag::err_target_unknown_triple	plain name under two directives	5b ambiguous lookup	supplied before planning
+src/clang/unittests/Basic/DiagnosticTest.cpp	44	diag::err_cannot_open_file	::clang::diag::err_cannot_open_file	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/unittests/Basic/DiagnosticTest.cpp	48	diag::warn_mt_message	::clang::diag::warn_mt_message	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/unittests/Basic/DiagnosticTest.cpp	69	diag::err_cannot_open_file	::clang::diag::err_cannot_open_file	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/unittests/Basic/DiagnosticTest.cpp	73	diag::warn_mt_message	::clang::diag::warn_mt_message	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/unittests/Basic/DiagnosticTest.cpp	116	diag::err_cannot_open_file	::clang::diag::err_cannot_open_file	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning
+src/clang/unittests/Basic/DiagnosticTest.cpp	125	diag::err_cannot_open_file	::clang::diag::err_cannot_open_file	stringized argument	first trial ambiguous lookup, stringized, zero candidates	supplied before planning
+src/clang/unittests/Basic/DiagnosticTest.cpp	148	diag::pp_hash_warning	::clang::diag::pp_hash_warning	plain name under two directives	first trial ambiguous lookup, unedited, zero candidates	supplied before planning

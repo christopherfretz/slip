@@ -1,0 +1,200 @@
+UNLANDED PROOF BRANCH, PARTS UNREVIEWED, HOLDS BY HAND POLICY, SOURCE PREPARED BY HAND AT 27 PLACES.
+Slip ef30820c010c628a406b3b08d430cc90fa709721, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53
+aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full
+Proof head 735c2fd66b14 plus WP-875, WP-876 and WP-877, digest scheme 26.
+Run 5c uses the same empty branch of LLVM_PREFERRED_TYPE as run 4.
+Owned key	Name	Rule	Readers whose inputs include this entity
+e617796f2bae0c98b1b22ed9ed80b495bc9e9f0b636850b2cbd2efc5a0b34825	clang::AArch64::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+d42f030e819e9c7c6d671b07dc4d0c3bd176f97a17c61b29e59ea359f583f355	clang::AMDGPU::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+7f08bb046b2e1adca82bc75e6c5474fee1ba63901447734fed1821e285de5453	clang::ARM::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+57a57be3c06ac788318eddb8b10ee9a27d3912f5bc43c902b4821f36515a4308	clang::BPF::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+d8b086ee31de9a815f02de47c8324325b900a0d1d2e964d3dc5d7ae0c5ce2991	clang::CUDAFunctionTarget	S6	Targets.cpp
+b7fdc675d9e1df2510d3eec2ee7a2b0f1a510fc7a4c4b45105d5d44c062169b8	clang::CodeGenOptions	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+2716ba6c14b414cb4c872fc1d2e0daef6e1ca87486d1e084d79b923b05cc3d71	clang::CudaFeature	S6	Targets.cpp
+163b4f4dbf90e055b75a1c8408256474e51aa8f960ac1e892df1ff468894b0b9	clang::CudaFeatureEnabled(clang::CudaVersion, clang::CudaFeature)	S6	Targets.cpp
+66b81d127b0b4dd83718ab8e92195b98eb2abb3d9c0c301c40fc2f0237e1e05c	clang::CudaFeatureEnabled(llvm::VersionTuple, clang::CudaFeature)	S6	Targets.cpp
+6f90325cb1ce0fb45aedc05dd87c3ce80596261ca8477392e12ba9752fa5cf41	clang::CudaStringToVersion(const llvm::Twine &)	S6	Targets.cpp
+a72f715fd1c076c1be6f65c93ffa87ddecf9a2743b442eb2bbc4c44be21ce810	clang::CudaVersion	S6	Targets.cpp
+7a8ba123c8968d347ee35699e79f21f480c66586672ec5341ecd7a6ca43503d1	clang::CudaVersionToString(clang::CudaVersion)	S6	Targets.cpp
+59f00e9c63eceae162eeca1424d12b04c2b03325cb5e8b147793f416bfadde03	clang::FloatModeKind	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+cabbc448e3edf3b424a472da9ce96cbad58247f43130c86009c44eaacd766474	clang::Hexagon::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+042cd0522053896a32c548474f29d1891ef5b5f747baaa09d66cd4e9cd83e7f6	clang::IsAMDOffloadArch(clang::OffloadArch)	S6	Targets.cpp
+a2a2e8aadf251a92cfdde1968f9d7ac4a9e546ebadba7a90cfa5b3b46283813e	clang::IsNVIDIAOffloadArch(clang::OffloadArch)	S6	Targets.cpp
+e3ed01a96d0e49e7821605e2c9d92e6ef8d145b26711c5ad6914660c2ba116a7	clang::LangAS	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+50539be9303b76aa673000152c59d9b65076aac0d6ddf10b26ca39e6a67fa929	clang::LangASMap	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+e776bd4177cd01294c8c79c9ced6b1f08039941a636461bdd1950ed2cd743180	clang::LargestBuiltinID	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+623772a039edc10824f7b85cd2f5c1aebe8337aeff9f54839fccb374f60f84de	clang::LoongArch::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+db20e920be58dc0fdefddf6f43b5cd0bb1d76dfe7f70615dda8f35c213752721	clang::MacroBuilder	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+0a8a38fdac1c54f6e3f79ed807d3832f37c7fe8b66bbae1482979ff9f4f6a05c	clang::MaxVersionForOffloadArch(clang::OffloadArch)	S6	Targets.cpp
+66562cf65b4de31f3e2d0640a109748f55bff6cb5e4e3d21c432b437fea6dc0f	clang::MinVersionForOffloadArch(clang::OffloadArch)	S6	Targets.cpp
+a92c8833d16be9d6c1bbd0bf2b555c46dad132096fbad6ffeef9107501363607	clang::Mips::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+9dd47ba20ea40033fecb4bd26d2c3194f7a6e898d82d0b2e4380db9ead32fbd4	clang::NEON::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+d6217c6e1935e0f17433927c5fa6247afcbf059728a3188093482e2aa5979684	clang::NVPTX::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+34b1b916a385eedd9ad279fbba373245e3b81bfd01cce5dd81c0e414e19673eb	clang::NeonTypeFlags	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+b35bcf73dd8aa56140249022f2abc3b246f764037158026cc97d1952e7290b6a	clang::OffloadArch	S6	Targets.cpp
+3e3de3fc4ea790f3e78e170d69b679b3026f73d272eb52aa3fa563c67d8cafe1	clang::OffloadArchToString(clang::OffloadArch)	S6	Targets.cpp
+5e31f034b4d9f1ab52c0a1c7126c303600fdf4641bd83e9e61b0638c6a4a4eb0	clang::OffloadArchToVirtualArchString(clang::OffloadArch)	S6	Targets.cpp
+5175a3090e99ad1d3558debebccedcb42677cfdb09caa21117f97ad036ecba18	clang::OpenCLTypeKind	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+46a4e97dc3459c288ae089937a61f008faa3bc4e7766b607dbcf27cd40cfe35d	clang::PPC::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+087dea55a48c364ef893a1c4c623641461409cc8d21dbf1aedc7a554338229ec	clang::ParsedTargetAttr	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+594ccb420cbe649e5dfb3313f7deb936d5b8082d9ff61afa3bf90d3cccc2de60	clang::PointerAuthKeyNone	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+700b73019a7b094df2975d70c5ac5705cd64fd07965339b6423f270978eb47be	clang::PointerAuthOptions	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+8fc2620291e867b878da2db83310fd26add114a2ae726e2be448ed9d5e377f20	clang::PointerAuthSchema	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+5e7b1542d54d2cbbd16323774a8e7f333b122550e63f7c2c95dad8fcab31502d	clang::RISCV::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+08e72c9e9283b001dba90b1f5615fd5fcee970d2ba7f8512a1ef9a66e3639c96	clang::RISCVVector::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+460132e2d1ee988170de1afefa1e201873ab37b44eb339dadd1989d4e064b5f1	clang::SME::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+cbdd747e79f68b07199716d72ea3bc11cfe0c85935136248a72098794a0b6052	clang::SVE::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+622bd1b44bdc2577e1b4b37562f06302bbc9c5382e03f5539c28049a0b855806	clang::SVETypeFlags	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+a95925ce8f8d9a27f9ea7cdb33abd3e4aa8c95fc3d9ccac50e0497bc59e1cde6	clang::StdTypeInfoVTablePointerConstantDiscrimination	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+f0846445c080a60a2cacad6206ec9ede19427c57735f2068e56999821d9b5149	clang::StringToOffloadArch(llvm::StringRef)	S6	Targets.cpp
+a16b3e7444323ec4438fce211cc72f87e1a1d479650b042b7b174f3c9d8447e6	clang::SystemZ::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+cc3e90a8729a40f17594f6bc4f2cad3c3779d65e06323510107afe1d054f4da2	clang::ToCudaVersion(llvm::VersionTuple)	S6	Targets.cpp
+7fdabe5ab3a0ac97d71eea494236f6e005cf034c431db90d41bc5b0e5b71fd30	clang::TransferrableTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+6ffd5519d6351187067c2d0cd320f9deac41b6c722323a1572cefb7ea454eea4	clang::VE::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+c91a7c4417c9a0e823b4fc9d81f74f927ece52660b4691155b13cb011a3c49fb	clang::WebAssembly::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+519f9ce134f9fc7a2a03784c566814e5c840ac97312d776ddb5503ded1a22d64	clang::X86::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+6eee7759c199e45c857200fffb7b29848ec23f963412a464ee2e833bdd2dbe59	clang::XCore::(anonymous enum)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, PPC.cpp, Targets.cpp, X86.cpp
+34f50dee60420c60cc50919d448ebdbcfec364f670cb8a4182e44ec8c73b54e3	clang::XRayInstrKind::All	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+e39912de7ae523d0861caa89c8b1d0332e62a434fb062d7ad00a86f03f1bea19	clang::XRayInstrKind::Custom	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+8a7a9ddb0fb052d842cc4f13fbab9f1f30b10982f91e69575bb810034d3b5cfc	clang::XRayInstrKind::FunctionEntry	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+7ed6a169a98da51dc99970e1328c805858df202127a8b0bdc7bc782ed77bd8ec	clang::XRayInstrKind::FunctionExit	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+10134a7e2837e71db383f9a032ed11179b213bc43651f9554faebb56c0bba269	clang::XRayInstrKind::None	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+721b1eb1f34bea486b0bc8c0cfe446f25e2c06753e05c6c660090dea4b1125a7	clang::XRayInstrKind::Typed	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+cbe0d788975181280a202558ba4fe79a0ed0e0a784f21fdc857656b6abeb02b0	clang::XRayInstrKind::XRayInstrOrdinal	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+c568bb3d5bcb167c4f1fd8ba82dd23d437d3339367a25ea1ea44938e4504e0b5	clang::XRayInstrMask	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+4c56a10c82be48455bac85c30b93933d0a01045aaad50984e34a48181c950344	clang::XRayInstrSet	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+8d9258bfe22615b6c785e1f9c8d76522a450c1fd625b650701b32829eeda1112	clang::any	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+fb439197ae6f3f2344f639deb56da1793cb06f80951bb3143cfbf37d6b835dcc	clang::getAllPossibleTargetIDFeatures(const llvm::Triple &, llvm::StringRef)	S6	Targets.cpp
+fb08f67a86acd20a1ca0f4412e422bda0d49b6c371198d21187bef8335b8653e	clang::getCanonicalTargetID(llvm::StringRef, const llvm::StringMap<bool> &)	S6	Targets.cpp
+98e0f07deee2116f36f37c40c69f9380666e829019b70885fea765a4539a18d6	clang::getConflictTargetIDCombination(const std::set<llvm::StringRef> &)	S6	Targets.cpp
+9c7c7f48953001f32b55bb1d2e528c6ca915fd59dad50b960912fd72eb6c94d2	clang::getLangASFromTargetAS(unsigned int)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+efd83730e3ac907dbb4cd07f7fdf4dfe2fc9f3aaedf12c5c6ebf72b4d915e70c	clang::getProcessorFromTargetID(const llvm::Triple &, llvm::StringRef)	S6	Targets.cpp
+c5f1ee537721d94373cbd8af21e5cc6535a999c4cfb1e23906d860d0e06f3661	clang::isCompatibleTargetID(llvm::StringRef, llvm::StringRef)	S6	Targets.cpp
+c6364335c1d7929a743b947751f613f656e4ae4c7a7c4b8395b3a27e103a0b0c	clang::isPtrSizeAddressSpace(clang::LangAS)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+b4abf20733a399ede068dbc165b75b73745e45735d42eed89bf4406cc005eb7b	clang::isTargetAddressSpace(clang::LangAS)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+1e7557b2d7ce64ea8a0c096607987ceea7da5ec27d6afc5d3f290e3abbbac938	clang::operator&	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+60a203176c6e64e90920114cfb4a1c29062c476677c323233e6aca58097754fa	clang::operator&=	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+1193148cba4d245e62a415316a428eb6452979e6914bfbbf9e4f64ffe90b61dc	clang::operator^	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+98525cbfb561e01e6cf04e92be64fa5ea9b7f61688db9421de2362ceb8bf89fe	clang::operator^=	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+1a5c27f732cf037b2e983bcdb6951580e4360b31a657a492486a54ec6f24ff91	clang::operator|	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+8c351204742b425b64330eb4fd7f6465fa01b90d735cccc52ff36afc120b5d93	clang::operator|=	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+491eb9cc91e4f96401f2561e38ca2bef5eb148a12de8c45dcb08153b434fa11e	clang::operator~	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+43c8f81265e7ec6dcbe4cba4db3fdab629daf8932be21fe173026472941e19e1	clang::parseTargetID(const llvm::Triple &, llvm::StringRef, llvm::StringMap<bool> *)	S6	Targets.cpp
+61dc0d94813a4ab74d3127da02d74818067d87f942fef350452b7cb9af25bc62	clang::parseXRayInstrValue(llvm::StringRef)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+865714e013fac52033980a549190bd642276afbd21bd2b8958b2c49a3d37a8f3	clang::serializeXRayInstrValue(clang::XRayInstrSet, llvm::SmallVectorImpl<llvm::StringRef> &)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+5285cd169fed4035eb201766da87ec92138c4dcd55eaba3c6e4826355bdd269b	clang::targets::AArch64TargetInfo	S6	AArch64.cpp, Targets.cpp
+003d9f35476b10b98a4d152560af869f6acb0da2a9247c5e228ba40ec62d5991	clang::targets::AArch64beTargetInfo	S6	AArch64.cpp, Targets.cpp
+6f4d03a933d81083b41f6a15470db85256889194fc48d0156b8b1cf1d4871ee2	clang::targets::AArch64leTargetInfo	S6	AArch64.cpp, Targets.cpp
+e472cd446198f816a770860dce6d318227f0e376610a740333f59d98a9c395c0	clang::targets::AIXPPC32TargetInfo	S6	PPC.cpp, Targets.cpp
+3fd202e9dc573d80ff01c98e0262c931a349c1fe0380d47e2f075febec560fe1	clang::targets::AIXPPC64TargetInfo	S6	PPC.cpp, Targets.cpp
+169facb72b98e1912d306b4181e1fa4f08e3d68c84e6c2e0280f29aba5ec03c7	clang::targets::AIXTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+443a9fe7cca776957c08986ce1806196e4b48c451fe0a5f9568eb0308d87e0d0	clang::targets::AMDGPUTargetInfo	S6	Targets.cpp
+8b80c4996dbb5c8bad224a3f240d63933469ab34e2e9dd2c9ea3d9b7a4adf25b	clang::targets::ARCTargetInfo	S6	Targets.cpp
+178279e72c0ce69ee73f8bb3935008ecc84f760ba2ea186d08aef1e710d62317	clang::targets::ARMTargetInfo	S6	ARM.cpp, Targets.cpp
+82ed599f00395cbe140838a85c9dd8cc95eaf27ed6a46f3c25a008cd990fca85	clang::targets::ARMbeTargetInfo	S6	ARM.cpp, Targets.cpp
+c3c5c668c92d01d40cf4d6a642d817338ee5af216408552a1d01aba15adfc398	clang::targets::ARMleTargetInfo	S6	ARM.cpp, Targets.cpp
+b545fed3fb6d0613c62695138e0894dc13c1425e3bb9dcec87a2b0b85d291b9b	clang::targets::AVRTargetInfo	S6	Targets.cpp
+3b27f03b6e3ae17b72d9b438ab38d22a71ac58c21e5f7694c0e330f030eb7973	clang::targets::AndroidX86_32TargetInfo	S6	Targets.cpp, X86.cpp
+83029db34145902660cf007150382c385b7bf4a06123212ac3c97842e4fcf464	clang::targets::AndroidX86_64TargetInfo	S6	Targets.cpp, X86.cpp
+ff05fe3a19e35c5e04055b8edee618d011b9fa70602533e48d1ab6e74b4afa79	clang::targets::BPFTargetInfo	S6	Targets.cpp
+c158f8ac59765c96b810599d3f005acf32238f38fc5e583bbcb8d5e5a2d6f94b	clang::targets::BaseSPIRTargetInfo	S6	Targets.cpp
+cffedb1bb4ccdf655e83ad41b3e5f61b2315d0e4340ee5833467c27d0440699f	clang::targets::BaseSPIRVTargetInfo	S6	Targets.cpp
+a52a5ca852291f25ad6dab058fe72b42c55da18ccbd7715254f5d344932fc8aa	clang::targets::CSKYTargetInfo	S6	Targets.cpp
+7cc23c491ba7989159466af26a6258502b846e140254c7bc1435a0d532d5143d	clang::targets::CygwinARMTargetInfo	S6	ARM.cpp, Targets.cpp
+1df54f4f3a2782c81eb68da07929b2c259b85cbf7704a89b78613b43778a394b	clang::targets::CygwinX86_32TargetInfo	S6	Targets.cpp, X86.cpp
+7bcc902761eff61ae1648120a39a627928c6384df97267240d7df5b1f0cf28ae	clang::targets::CygwinX86_64TargetInfo	S6	Targets.cpp, X86.cpp
+79656dc2fc7e259468ed1140b794cb552f334c2c5f3a9b191687c3eccf74ed8c	clang::targets::DirectXAddrSpaceMap	S6	Targets.cpp
+31ad7a17809804e76a37373df7bc13fd847a34e46d858d717b4e3580fabedc98	clang::targets::DirectXTargetInfo	S6	Targets.cpp
+a9951131b7eb2d3ae1bb66591ec4d80642e63b25c5c9ac8358c593618527e0d1	clang::targets::DragonFlyBSDTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+0d862212436ea69fd007d0d21b28281cd32bd5110ff5b3e390a709b8d0b2906c	clang::targets::EmscriptenTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+e6c9530e41bd12597be306695a26c82e386bcb8f98143df40ef4f5c5fd133002	clang::targets::FreeBSDTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+ef67e049b4b1eb7332f57153e94a4e52ac8b4fb42d39e1bcfeb06e11e4a7b491	clang::targets::FuchsiaTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+fb5508bccc6f1f7ad1e9250bcd1e52623c454ec69dcbef3417bf6adda153d7f7	clang::targets::HaikuTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+fc7e8d54e226a5e9ea95521560190837fbaacb189f2a66130decb16210ed39a6	clang::targets::HaikuX86_32TargetInfo	S6	Targets.cpp, X86.cpp
+24563ec5b825f6deb6c02f7d823a18697f334f1fa09d129bf44a53d54696cb7b	clang::targets::HexagonTargetInfo	S6	Targets.cpp
+37e1d01abc482bbfbbbeb9a1ac7663363d6f9296e06937af0c552b050db64751	clang::targets::HurdTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+91c744e50a40efb2135257b7f5a74c73fbb82e34da768f50e5f798da01b4cb34	clang::targets::ItaniumWindowsARMleTargetInfo	S6	ARM.cpp, Targets.cpp
+95e39f4f0a405cc9faa068c922914a066b2fc90cd97a82db5e9725442dfa50c4	clang::targets::KFreeBSDTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+9fee4877507644ff180305f0e8bad6f65c2d2f70ce86caa03944fca59aaa1149	clang::targets::LanaiTargetInfo	S6	Targets.cpp
+37133b6a1028139a0ec27beac30ca499d187bd0d8e7b36a58a320c0edd385ed0	clang::targets::Le64TargetInfo	S6	Targets.cpp
+ba5def94adbe6b2bb5f377fb1ea5a02ce01910d2303a9ce94a73e353f06910b1	clang::targets::LinuxTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+7c135e7eb54e2174b7c703dabc41ea3d2a50d4c786df7ec901ed3fdaf22b86f3	clang::targets::LoongArch32TargetInfo	S6	Targets.cpp
+6a7a92ac0b3fdd767484eb9e425d4856e1d83ffe0338501590a90bdefc40f3af	clang::targets::LoongArch64TargetInfo	S6	Targets.cpp
+a1ee394cc85942aabf9147fbec3ff87afa3030fdfe975007377c141e997d0855	clang::targets::LoongArchTargetInfo	S6	Targets.cpp
+ce064abb868cc2792d91b5fab374aa50e40327092cf9d183ced0775a1a1567f2	clang::targets::MCUX86_32TargetInfo	S6	Targets.cpp, X86.cpp
+72fffa103a7d93e6962c5b202137676097017db47efe823a56e955adfeacb442	clang::targets::MSP430TargetInfo	S6	Targets.cpp
+58883ab25a7cf43c03476b2774db289b31ea645cdd1bc329c4c45f037d8e254f	clang::targets::MicrosoftARM64TargetInfo	S6	AArch64.cpp, Targets.cpp
+349b51ee233808bde9db999330d0d4decb85d67cdcd58166694cc5eb4be76eb2	clang::targets::MicrosoftARMleTargetInfo	S6	ARM.cpp, Targets.cpp
+44eed447665e860dc66e3981b3be236ecfe3397823e01ab486793a2ca98ad12c	clang::targets::MicrosoftX86_32TargetInfo	S6	Targets.cpp, X86.cpp
+225dbc98664db032c13ecc324828560dc4c40fbebe03d04a422edf4b4c1b4a09	clang::targets::MicrosoftX86_64TargetInfo	S6	Targets.cpp, X86.cpp
+6aaafba1027810d6e226ea1b43aefa9986c22e3e5475ed506ea40aa2fae6e21b	clang::targets::MinGWARM64TargetInfo	S6	AArch64.cpp, Targets.cpp
+ee0867c156ac3f2cd086b188a405a69c17244b7dadcf14a284aa7bae5f1645a6	clang::targets::MinGWARMTargetInfo	S6	ARM.cpp, Targets.cpp
+5170fcf3c9c8d30fd60372b1bfc2e1bc84cfcbb99263935b89bf2d0ae59d2daf	clang::targets::MinGWX86_32TargetInfo	S6	Targets.cpp, X86.cpp
+bc234fd0724b82b16a862f1b72089a31304cb17f0faa3aa6aaa9705a81c17eee	clang::targets::MinGWX86_64TargetInfo	S6	Targets.cpp, X86.cpp
+80887b51c84f48030c88bd6c2f9eaff00c0c1b42201dedf346c87393b50c6f4e	clang::targets::MipsTargetInfo	S6	Targets.cpp
+8965a715804327fbaca9fab335f76b66e2e014b7cb3ee0e2b0943893524bd457	clang::targets::NVPTXAddrSpaceMap	S6	Targets.cpp
+fe96f85ddadea12ae5c3af818e6ddcf605aae51a12ecad6e03c1f6bea9cc1e20	clang::targets::NVPTXDWARFAddrSpaceMap	S6	Targets.cpp
+6ff14f298135b3b08fc94074b920f74988bc4eae2456a1510b8cf9d18dd59c23	clang::targets::NVPTXTargetInfo	S6	Targets.cpp
+9e17e37c39a17f6c759dc250acb289da7ade1e31fdc7079d1dcfcb4a4a9d7097	clang::targets::NaClMips32TargetInfo	S6	Targets.cpp
+9e07353228dad74407b9a73fbc9b79c6fd2286a54f80ad3b1653bcd3f8594e50	clang::targets::NaClTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+1cdb7ee13f41884943d817a010e988a9bb8efdb3979df5689efae7538507a4c9	clang::targets::NetBSDI386TargetInfo	S6	Targets.cpp, X86.cpp
+fb91dfc062dca9536fc446438c305b51a6ec88ac04ef02bc5e0ed88d32d5971f	clang::targets::NetBSDTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+f59f242634c2ad404a0dd44c9f8575c0cdd66ed2c4e3bb60d60995115386bcc3	clang::targets::OHOSTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+802beba159be2e1c66cf990e612e675e17764e63d7fdfcb77620969123b1d6e0	clang::targets::OHOSX86_32TargetInfo	S6	Targets.cpp, X86.cpp
+7c70c3c01bc54f94fd74c2dfbbceff4b60f82ccda724f89488640b3c2b28dfb0	clang::targets::OHOSX86_64TargetInfo	S6	Targets.cpp, X86.cpp
+bd1668a5efe61decac8d409f3ddb3053a6d299a63e9084213e827b15571e38cf	clang::targets::OSTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+1ab484d58ab031130c3517fb96fa8ab19774b406b32636f00109ec7a4a124232	clang::targets::OpenBSDI386TargetInfo	S6	Targets.cpp, X86.cpp
+4929e82dc057eec50df0c952a6a2020230f5815b88e081a6c3d637777a76c074	clang::targets::OpenBSDTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+16aa32e09186cdda5fb29be3eb4147251307afbb0b7776dc5e60a8de327dd161	clang::targets::OpenBSDX86_64TargetInfo	S6	Targets.cpp, X86.cpp
+175db511e43be4160b66c510b3cdea2436b162a4671101538088aca0e978e3ba	clang::targets::PNaClTargetInfo	S6	Targets.cpp
+336fbcb721f73efa105bfde33cb95e263c317dde531178bd801d19c110f3023e	clang::targets::PPC32TargetInfo	S6	PPC.cpp, Targets.cpp
+99f5e6ac651a1746165498e097698844f8c6f4d5b85ade14a5c2d2e005b6bb5f	clang::targets::PPC64TargetInfo	S6	PPC.cpp, Targets.cpp
+a17efb348136b441214c5a944046621efa01b5d66963307a8d28c80da5fe5864	clang::targets::PPCTargetInfo	S6	PPC.cpp, Targets.cpp
+b0850b690879544509aad366311e6d5ffef30e7887554ac5d01f7631e2006608	clang::targets::PS3PPUTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+529bc4fdb8c0b7d2867c3c33cd06b58ec75cd3c0d5d2c8c3a584859347f5000b	clang::targets::PS4OSTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+5b2c4a5b9e60429c942baa16fd0cc33f21a9548b603b37408c455d6e78d67a5e	clang::targets::PS5OSTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+0712aaba7d650c8f6ef80aeda35a96ccaad23b119bcef3d00ac3371a3b49df53	clang::targets::PSOSTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+3fc42399e1a3de031cbb0f18e1cef8f5a54efa2fb7434c5b0d92b77ec9330896	clang::targets::RISCV32TargetInfo	S6	Targets.cpp
+4e2e901badfc537793f9eae92c4da107066f916a33b01884f64d234dffb385cc	clang::targets::RISCV64TargetInfo	S6	Targets.cpp
+99fe5fc42e1d315b775e3bd151f4d8da8bab90d36d9b519889655aabc9cc6787	clang::targets::RISCVTargetInfo	S6	Targets.cpp
+febeb1cf6c73d1bf67d9adacd59e34bc8e6ea210c3a0758209f6b1b51a9f788c	clang::targets::RTEMSTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+fe29461fcc77072b928e8e03288077994f959e19e24aeab533f686ce8d980fd8	clang::targets::RTEMSX86_32TargetInfo	S6	Targets.cpp, X86.cpp
+8780edad810fbab13ff0993be62c911b55ae24783f810b561d1792d9ba87565f	clang::targets::RenderScript32TargetInfo	S6	ARM.cpp, Targets.cpp
+14b70dcd730c7071bcfb31c3201a3999f422b3d7ae6ee50304ca05b746f0475d	clang::targets::RenderScript64TargetInfo	S6	AArch64.cpp, Targets.cpp
+10925ff2ca56cd49ddc699c65dba97e286a17d7fd6bcae7bb616d9bd2692a67b	clang::targets::SPIR32TargetInfo	S6	Targets.cpp
+752867faf41992767f67f83e8717cf4bb13fffa5206d47c0a03a2d70e43a0d18	clang::targets::SPIR64TargetInfo	S6	Targets.cpp
+ba4ee600028f36549ee848084a346983dd8ffdc3d44e70ec1dbc2c779dc1c92c	clang::targets::SPIRDefIsGenMap	S6	Targets.cpp
+5a0ae8fd082ce36e552be1cf5cd0fdbf86bf4329651813728d178c4874ac3c23	clang::targets::SPIRDefIsPrivMap	S6	Targets.cpp
+5b954c6d4fa5947f2533b1e54df140e7d80c7409d27b73213c7f64b750b9db20	clang::targets::SPIRTargetInfo	S6	Targets.cpp
+cf98cd77ce2cf1c120eaf5e00898b70ce15739b6d2ff2216c59b5b0c36a5e110	clang::targets::SPIRV32TargetInfo	S6	Targets.cpp
+0d3dd3cdf05e6b238a7a3da2f7769ce75aa8a3e01b55a8bdffe21c05e9ced6ef	clang::targets::SPIRV64AMDGCNTargetInfo	S6	Targets.cpp
+ea17d3560e4366f658e761b687670c9069fcc13025245916db0f75593cecb603	clang::targets::SPIRV64TargetInfo	S6	Targets.cpp
+67352ba81d77fc17e74189cb936205e488192622806a320f510c9fff36b64ef7	clang::targets::SPIRVTargetInfo	S6	Targets.cpp
+bffc927403f9626c1c64dfe3538fe68214c1d2f724d121e2ad213bcdce0eb4de	clang::targets::SolarisTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+ba3c2eda312da89f4cda94b4f15637509b12631603d2cda1f88fba03be708428	clang::targets::SparcTargetInfo	S6	Targets.cpp
+8e176f83bd01397ab4c69a7f25a54bbf53e91fb1ce921888a88de1a0480d41a1	clang::targets::SparcV8TargetInfo	S6	Targets.cpp
+6333efff0dae656dcd50f5d366fd7ceaab6f72020cffbd0511d467675be55e09	clang::targets::SparcV8elTargetInfo	S6	Targets.cpp
+cf1cc05aa02dbd3ce61153e56e0fb327f129d35bd1e3df53f3554def7fa54a43	clang::targets::SparcV9TargetInfo	S6	Targets.cpp
+949adeff141bb140b46e259698ca957157fa3222d2aba28ebff0b30e5bfe7f03	clang::targets::SystemZTargetInfo	S6	Targets.cpp
+bfac7d64ee468f637fd205fa331ab836e8fa727d3fab45e5ae79ce1ea9666723	clang::targets::TCELETargetInfo	S6	Targets.cpp
+dc0f3cacd65b6d35f529c95cd4a32812d842f5ad10c0e99b5b5d6edf8a666d47	clang::targets::TCEOpenCLAddrSpaceMap	S6	Targets.cpp
+34efd1a87ede17baf382c916c092c37644dd4087c167a3e6292aac0dc46a3993	clang::targets::TCETargetInfo	S6	Targets.cpp
+8b3bda36c07dfc608fed06098ce19bc21d3931c841df7d67c40d8ca86afd2092	clang::targets::VETargetInfo	S6	Targets.cpp
+e912cf0ffd490c1ead4f0522b22ff8b6612e76becf24bc0428b874c84ca187b8	clang::targets::WASITargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+71016a77a5e908422dd0f82a9a480ea9d1ea7ccb2beb9f587a35f63830e3798c	clang::targets::WebAssembly32TargetInfo	S6	Targets.cpp
+0be0afe8512e78d445a6ee2a64a64a79ae08582e722268132ef0106ce476b520	clang::targets::WebAssembly64TargetInfo	S6	Targets.cpp
+f4bade9f67530149723db9be93f9ba9384b297890a8f419472a9ca3dff4770c7	clang::targets::WebAssemblyAddrSpaceMap	S6	Targets.cpp
+91e10c89eb1d430da0b87f4b8c874cd5bada776797c52a5ef252e85918acf6b9	clang::targets::WebAssemblyOSTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+c8596d8ba96a6d4d82bad6d45a22d88f3fcca327600c1d4aa2326c2d6a5e95d2	clang::targets::WebAssemblyTargetInfo	S6	Targets.cpp
+a64fe2e07d479eb16d8c3e90e396c2bacd63b45a7ccb52fed0588d22dcafc73d	clang::targets::WindowsARM64TargetInfo	S6	AArch64.cpp, Targets.cpp
+5345d2f27cd7a84a214364fb4503ce4bee89f606d58325e654867eb55f50534b	clang::targets::WindowsARMTargetInfo	S6	ARM.cpp, Targets.cpp
+32774adba678e45652aac2009f9234576185beb12ef7b6500ed42b4b47b4d17f	clang::targets::WindowsTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+346fb5b151836bf82da4b879ce996dac03490f530edfc9c57a310907249bb9ef	clang::targets::WindowsX86_32TargetInfo	S6	Targets.cpp, X86.cpp
+b43a94e53535d2267c2c5614537b6cac3896ea2525faf0d147151c9ce85e28b1	clang::targets::WindowsX86_64TargetInfo	S6	Targets.cpp, X86.cpp
+afbda8b7c6abeac053ab4676f1f6c713ea77ba4842d2501c4ddabb65b61f70b0	clang::targets::X86AddrSpaceMap	S6	Targets.cpp, X86.cpp
+4788702bf30454e1f1523c5af6655ebefcbfaa1b0a2c9fa8ce97d71fb03873bb	clang::targets::X86TargetInfo	S6	Targets.cpp, X86.cpp
+838d8c75d0fb5a6decb246a2432dd3e30b25b059c7f97137e7c1828369e2dd5d	clang::targets::X86_32TargetInfo	S6	Targets.cpp, X86.cpp
+6e179e1cef0b93d2fbeca6f4e4b012e990a4be780f2fcb6bd695c798f8446f1c	clang::targets::X86_64TargetInfo	S6	Targets.cpp, X86.cpp
+b656622537ef7fbfef39a59a5ce35db424f6684b651c82e69ab831d9fa572457	clang::targets::XCoreTargetInfo	S6	Targets.cpp
+98ed727b61f45a9596550781f30952d71e3082d203d96fae66e3783adda30dd5	clang::targets::ZOSTargetInfo	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
+0296f5968a9122006dc8099f042144e6f2aace85ba801c90297397313670c947	clang::toTargetAddressSpace(clang::LangAS)	S6	AArch64.cpp, ARM.cpp, M68k.cpp, OSTargets.cpp, PPC.cpp, Targets.cpp, X86.cpp
