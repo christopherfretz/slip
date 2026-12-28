@@ -65,6 +65,39 @@ follow [Part B](first-look.md#part-b-two-judgments) and run `counts.py`.
 A policy line that names an unnamed entity by its key (`@...`) is valid
 only in the copy of the tree it was written for.
 
+### Known limits of v0.7
+
+1. **Lambda and local class names.** With run-time type information
+   (RTTI) enabled, storing a lambda in `std::function` can put its type
+   name in the compiled code. The same applies wherever code uses the
+   type information of a lambda or local class. When the type-name string
+   (`"*ZN…E_"`) changes, the compiled comparison refuses the file. The
+   reason line names the enclosing function, which stays in the old
+   namespace. If verify accepts the file and you have checked it yourself,
+   `--publish-unconfirmed=<file>` lets you publish it. A fix is in progress
+   for the next version.
+
+2. **Printed macro arguments.** Test and assertion macros often use `#x`
+   to turn an argument into a string. If the argument contains a moved
+   name, the compiled comparison refuses the changed text. You can keep
+   the name in place or use the same option after checking the file
+   yourself. A fix is in progress.
+
+3. **Clang on AArch64.** Clang can merge small static variables into
+   `.L_MergedGlobals`. The comparison cannot yet read these definitions
+   and refuses files that use them with `nothing compared defines the symbol`.
+   GCC and x86-64 are unaffected. Map the compiler spelling in the database
+   to an executable wrapper, for example with
+   `--compiler "/usr/bin/clang++-19=$OUT/clang-no-merge"`. Use your build's
+   compiler in the wrapper and add `-mno-global-merge` as shown here.
+
+   ```sh
+   #!/bin/sh
+   exec /usr/bin/clang++-19 -mno-global-merge "$@"
+   ```
+
+---
+
 **v0.6, 2026-12-28** brings the compiler comparison and its counts.
 Rebuild, then follow [first-look.md](first-look.md) for the GCC wrapper,
 two judgments in Part B and an optional longer run in Part C. Run
