@@ -1,0 +1,79 @@
+{
+  "label": [
+    "UNLANDED PROOF BRANCH, PARTS UNREVIEWED",
+    "Slip e53a61659e2d372b467e7b94ac0325496fdfdfbc, Kiln 67e0dfad13bc271bf6a61fa66d3ef76cde30a7f9",
+    "aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full",
+    "First merge only: WITHOUT main (no front-end pin 4b3c3cae9c1e, no stays derived from the ledger, no #520) and WITHOUT the second round of WP-862. A command that no edit reaches can keep the old symbol."
+  ],
+  "scope": "Positive verify shard counts before comparison. The refuted column groups distinct readers from the ladder by cause. This does not count all compiler refusals. First interval includes survey and planning.",
+  "rows": [
+    {
+      "judgment": 1,
+      "map": 1,
+      "verify": 9223372036854775808,
+      "verified": 1,
+      "vbo": 7,
+      "rejected": 4,
+      "not_parsed": 92,
+      "total": 104,
+      "accepted": 8,
+      "refuted": 96,
+      "groups": {
+        "diagnostic": 92,
+        "finding": 4
+      },
+      "issues": {},
+      "wall_interval_s": 362.85,
+      "pool_used_bytes": 5542244352,
+      "coordinator_peak_bytes": 739184640,
+      "cumulative_gcc_S_calls": 24
+    },
+    {
+      "judgment": 2,
+      "map": 1,
+      "verify": 9223372036854775809,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 40,
+      "not_parsed": 43,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 83,
+      "groups": {
+        "finding": 40,
+        "diagnostic": 43
+      },
+      "issues": {
+        "ownership_merge": 1
+      },
+      "wall_interval_s": 111.5,
+      "pool_used_bytes": 6249074688,
+      "coordinator_peak_bytes": 1031520256,
+      "cumulative_gcc_S_calls": 63
+    },
+    {
+      "judgment": 3,
+      "map": 2,
+      "verify": 9223372036854775810,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 22,
+      "not_parsed": 73,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 95,
+      "groups": {
+        "diagnostic": 73,
+        "finding": 22
+      },
+      "issues": {
+        "binding": 5,
+        "spelling": 5
+      },
+      "wall_interval_s": 207.9,
+      "pool_used_bytes": 6353424384,
+      "coordinator_peak_bytes": 1067839488,
+      "cumulative_gcc_S_calls": 64
+    }
+  ]
+}
