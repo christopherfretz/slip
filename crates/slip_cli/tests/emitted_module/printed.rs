@@ -3,6 +3,7 @@
 //! hand: a run of the command has no reader for some of them.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::PathBuf;
 
 use slip_exec::jobserver::Pool;
@@ -10,7 +11,7 @@ use slip_exec::process::Limits;
 use slip_model::relaxed::{Gap, text_digest};
 use slip_model::{Digest, Observer};
 
-use crate::emitted::tests::{observer, scratch, write};
+use crate::emitted::tests::{observer, scratch, script, write};
 use crate::emitted::{Answer, Compilers, Judge, Reader};
 use crate::{rows, why};
 
@@ -35,14 +36,14 @@ fn gaps(text: &str) -> (Vec<u64>, String) {
     (ends.take(parts.len() - 1).collect(), parts.concat())
 }
 
-/// The answers for `readers`, which all read every file. Verify accepted the texts
-/// `accepted` for each of them.
+/// The answers for `readers`, which all read every file, and how many texts the
+/// compiler wrote for them. Verify accepted the texts `accepted` for each of them.
 fn judged(
     (name, compiler, flags): (&str, &str, &[&str]),
     files: &[File<'_>],
     readers: &[Of<'_>],
     accepted: &[(&str, &str)],
-) -> Vec<Answer> {
+) -> (Vec<Answer>, usize) {
     let dir = scratch(&format!("printed-{name}-{compiler}{}", flags.concat()));
     let mut changed = BTreeMap::new();
     let mut of_file: BTreeMap<&str, BTreeSet<(Gap, Gap)>> = BTreeMap::new();
@@ -64,14 +65,22 @@ fn judged(
             observer(n, &dir, &[&[compiler, "-std=c++20"], flags, &[*main]].concat())
         })
         .collect();
+    let log = write(&dir, "runs", "");
+    let line = format!("case \" $* \" in *' -o '*) echo x >> {};; esac", log.display());
+    let counts = script(&dir, "counts", &format!("{line}\nexec {compiler} \"$@\""));
+    let options = Compilers {
+        named: [(compiler.as_bytes().to_vec(), counts)].into(),
+        ..Compilers::default()
+    };
     let judge = Judge::new(
         dir.join("run"),
         &observers,
-        &Compilers::default(),
+        &options,
         Pool::none(),
         Limits::default(),
         0,
-        &mut |line| panic!("{line}"),
+        // It says that the compiler is run by another name.
+        &mut |_| (),
     )
     .unwrap();
     let asked: Vec<Reader<'_>> =
@@ -86,7 +95,8 @@ fn judged(
         Ok(sides)
     };
     let mut said = judge.compare(&asked, &changed, &near, &known).unwrap().0;
-    (1..=readers.len() as u8).map(|n| said.remove(&Digest([n; 32])).unwrap()).collect()
+    let runs = fs::read_to_string(log).unwrap().lines().count();
+    ((1..=readers.len() as u8).map(|n| said.remove(&Digest([n; 32])).unwrap()).collect(), runs)
 }
 
 const HEAD: &str = "#define TEXT(x) text(#x, x)\nconst char *text(const char *, int);\n";
@@ -130,17 +140,38 @@ fn wp893_a_space_of_another_reader_explains_nothing() {
         ("a.cpp", &*main("legacy", "a"), &*main("acme", "a")),
         ("b.cpp", &*main("legacy", "b"), &*main("acme", "b")),
     ];
+    let first: Of<'_> = ("a.cpp", &["a.h", "a.cpp"]);
     each(|compiler, flags| {
         let at = ("other-reader", compiler, flags);
-        let said =
-            judged(at, &files, &[("a.cpp", &["a.h", "a.cpp"]), ("b.cpp", &["b.cpp"])], &PAIR);
+        let (said, runs) = judged(at, &files, &[first, ("b.cpp", &["b.cpp"])], &PAIR);
         let pair = PAIR.map(|(a, b)| (a.to_owned(), b.to_owned()));
-        assert_eq!(accepted(&said[0]), pair, "{compiler} {flags:?}");
+        assert_eq!((accepted(&said[0]), runs), (&pair[..], 8), "{compiler} {flags:?}");
         let why = why(&said[1]);
         assert!(why.ends_with(": it does not come from a printed argument"), "{why}");
-        let both: &[&str] = &["a.h", "b.cpp"];
-        let said = judged(at, &files, &[("a.cpp", &["a.h", "a.cpp"]), ("b.cpp", both)], &PAIR);
+        let (said, _) = judged(at, &files, &[first, ("b.cpp", &["a.h", "b.cpp"])], &PAIR);
         assert_eq!(accepted(&said[1]), pair, "{compiler} {flags:?}");
+    });
+}
+
+/// §4: a reader whose texts verify accepted costs two compiles more than one that is
+/// refused for the pair. That these two are not the entries of the cache for the source
+/// and the image shows in the answer: with them no text reacts.
+#[test]
+fn wp893_the_spaces_cost_two_compiles() {
+    let main = |name: &str| {
+        format!("{}const char *a() {{ return TEXT({name}{GAP}::f()); }}\n", space(name))
+    };
+    let (source, image) = (main("legacy"), main("acme"));
+    let files = [("a.cpp", &*source, &*image)];
+    each(|compiler, flags| {
+        let one = |accepted: &[(&str, &str)]| {
+            judged(("runs", compiler, flags), &files, &[("a.cpp", &["a.cpp"])], accepted)
+        };
+        let (said, runs) = one(&PAIR);
+        assert_eq!((accepted(&said[0]).len(), runs), (1, 4), "{compiler} {flags:?}");
+        let (said, runs) = one(&[]);
+        assert!(why(&said[0]).ends_with(": no accepted pair"), "{said:?}");
+        assert_eq!(runs, 2, "{compiler} {flags:?}");
     });
 }
 
@@ -169,7 +200,14 @@ const char *literal() {{ return
     let mut files = vec![("a.cpp", &*source, &*image)];
     files.extend(texts.iter().zip(&literals).map(|(name, text)| (*name, &**text, &**text)));
     each(|compiler, flags| {
-        let said = judged(("file", compiler, flags), &files, &[("a.cpp", &["a.cpp"])], &PAIR);
+        let reader: [Of<'_>; 1] = [("a.cpp", &["a.cpp"])];
+        // The files with a space in their names are not there.
+        let without = [files[0], files[1], files[3]];
+        let (said, _) = judged(("no-file", compiler, flags), &without, &reader, &PAIR);
+        let none = why(&said[0]);
+        assert!(none.contains("with it the source does not compile"), "{none}");
+        assert!(none.ends_with(": the space changes more than texts"), "{none}");
+        let (said, _) = judged(("file", compiler, flags), &files, &reader, &PAIR);
         let why = why(&said[0]);
         assert!(why.contains("with it the source is made of other files"), "{why}");
         assert!(why.ends_with(": the space changes more than texts"), "{why}");
@@ -177,8 +215,8 @@ const char *literal() {{ return
 }
 
 /// §4: two equal definitions of a macro of which only the one that is printed gets
-/// the space. The compilers take the later one then, and say nothing without
-/// `-pedantic-errors`. With it the source with the space does not compile.
+/// the space. The compilers take the later one then, and say nothing with the `-w` of the
+/// comparison.
 #[test]
 fn wp893_two_definitions_that_a_space_makes_differ() {
     let main = |name: &str| {
@@ -193,19 +231,11 @@ const char *printed() {{ return SHOW(NAME); }}
     };
     let (source, image) = (main("legacy"), main("acme"));
     let files = [("a.cpp", &*source, &*image)];
-    for compiler in COMPILERS {
-        let judged = |flags: &[&str]| {
-            judged(("defined", compiler, flags), &files, &[("a.cpp", &["a.cpp"])], &PAIR).remove(0)
-        };
-        assert_eq!(accepted(&judged(&["-O2"])).len(), 1, "{compiler}");
-        let said = judged(&["-O2", "-pedantic-errors"]);
-        let why = why(&said);
-        // Slip compiles without warnings, and then g++ takes both here too.
-        if compiler == "clang++-19" {
-            assert!(why.contains("with it the source does not compile"), "{compiler}: {why}");
-        }
-        assert!(why.ends_with(": the space changes more than texts"), "{compiler}: {why}");
-    }
+    each(|compiler, flags| {
+        let at = ("defined", compiler, flags);
+        let (said, _) = judged(at, &files, &[("a.cpp", &["a.cpp"])], &PAIR);
+        assert_eq!(accepted(&said[0]).len(), 1, "{compiler} {flags:?}");
+    });
 }
 
 /// §4: a reader whose argument has no gap, and one with a gap beyond its file.
@@ -219,7 +249,7 @@ fn wp893_without_a_place_for_a_space_nothing_is_accepted() {
     each(|compiler, flags| {
         let one = |source, image| {
             let files = [("a.cpp", source, image)];
-            judged(("no-gap", compiler, flags), &files, &[("a.cpp", &["a.cpp"])], &PAIR).remove(0)
+            judged(("no-gap", compiler, flags), &files, &[("a.cpp", &["a.cpp"])], &PAIR).0.remove(0)
         };
         let said = one(&source, &image);
         assert!(why(&said).ends_with(": it does not come from a printed argument"), "{said:?}");
