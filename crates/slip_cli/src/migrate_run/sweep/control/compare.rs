@@ -317,23 +317,7 @@ impl Engine<'_, '_> {
         let unverifiable =
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         rows.near = std::mem::take(&mut judged.blame.near);
-        // WP-889: what a kept name named stays instead of the unit around it.
-        let (mut units, mut trials) = (BTreeMap::new(), BTreeMap::new());
-        for (key, why) in &judged.blame.units {
-            let names = judged.blame.instead(key).filter(|_| *why == "finding");
-            if let Some(names) = names.filter(|n| self.p.trace.run.may_try(key, n.keys())) {
-                trials.insert(*key, names.keys().copied().collect());
-                for (name, readers) in names {
-                    units.entry(*name).or_insert(names::REASON);
-                    rows.named.entry(*name).or_default().extend(readers);
-                }
-                continue;
-            }
-            units.insert(*key, *why);
-            let signals = judged.blame.declarations.get(key);
-            let readers = signals.into_iter().flat_map(|signals| &signals.readers);
-            rows.named.entry(*key).or_default().extend(readers);
-        }
+        let (units, trials) = self.asked_units(&judged.blame, &mut rows);
         #[cfg(test)]
         self.fault(only.is_some(), &mut readers);
         // The search drops a reader that it did not ask for. The gate folds

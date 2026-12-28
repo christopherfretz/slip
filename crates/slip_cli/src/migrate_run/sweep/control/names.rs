@@ -2,6 +2,7 @@
 //! instead of the unit around it, as a trial. The first judgment after it
 //! decides, and a trial that did not cure is given back: the names move again and
 //! the unit stays, as if the trial had not been.
+use super::compare::Rows;
 use super::holds::{Place, StayHold};
 use super::*;
 use crate::migrate_run::census::Follows;
@@ -25,6 +26,34 @@ pub(super) fn without(
         left.entry(unit).or_insert("finding");
     }
     Some(left)
+}
+
+impl Engine<'_, '_> {
+    /// The units that a rejection asks for, and those that have names among them in
+    /// their place: what a kept name named stays instead of the unit around it.
+    pub(super) fn asked_units(
+        &self,
+        blame: &blame::Round,
+        rows: &mut Rows,
+    ) -> (BTreeMap<Digest, &'static str>, BTreeMap<Digest, BTreeSet<Digest>>) {
+        let (mut units, mut trials) = (BTreeMap::new(), BTreeMap::new());
+        for (key, why) in &blame.units {
+            let names = blame.instead(key).filter(|_| *why == "finding");
+            if let Some(names) = names.filter(|n| self.p.trace.run.may_try(key, n.keys())) {
+                trials.insert(*key, names.keys().copied().collect());
+                for (name, readers) in names {
+                    units.entry(*name).or_insert(REASON);
+                    rows.named.entry(*name).or_default().extend(readers);
+                }
+                continue;
+            }
+            units.insert(*key, *why);
+            let signals = blame.declarations.get(key);
+            let readers = signals.into_iter().flat_map(|signals| &signals.readers);
+            rows.named.entry(*key).or_default().extend(readers);
+        }
+        (units, trials)
+    }
 }
 
 impl Projection {

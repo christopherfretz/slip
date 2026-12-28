@@ -248,8 +248,8 @@ impl Projection {
         // WP-889: names stay instead of their units only if no more stays with them.
         // The next plan is the last one folded.
         if let Some(instead) = names::without(&units, &m.trials) {
-            let least = self.trace.run.pins_with(instead.keys().copied()).len();
-            if stays.is_none_or(|stays| stays > least) {
+            let floor = self.trace.run.pins_with(instead.keys().copied()).len();
+            if stays.is_none_or(|stays| stays > floor) {
                 let other = fold(&instead);
                 if stays.is_none_or(|stays| other.2.is_some_and(|other| other < stays)) {
                     units = instead;
