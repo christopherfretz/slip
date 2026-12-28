@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use slip_model::Shard;
+use slip_model::differing::RowSites;
 use slip_model::verdict::FindingKind;
 
 use super::emitted_images::{Compiler, Ran, clang};
@@ -45,17 +46,22 @@ impl Text {
     }
 }
 
-/// The counters `verify.relaxed.*` of the first judgment of the reader `file`,
-/// without that prefix, and those of the walk with their whole name; and the
-/// kinds and names of its findings.
-fn judged(ran: &Ran, file: &str) -> (BTreeMap<String, u64>, Vec<(FindingKind, String)>) {
+/// The shard of the first judgment of the reader `file`.
+fn first_shard(ran: &Ran, file: &str) -> Shard {
     let plan = Digest::from_hex(get_str(&ran.summary, "plan").unwrap()).unwrap();
     let reader = get_str(unit(&ran.summary, file), "observer").unwrap();
     let store = Store::open(&ran.root.join("store"), Access::Shared).unwrap();
     let round = get_u64(&rows(&ran.summary, "judge_passes")[0], "verify_round").unwrap();
     let reader = Digest::from_hex(reader).unwrap();
     let bytes = store.read_shard(&plan, Phase::Verify, round, &reader).unwrap().unwrap();
-    let shard = Shard::from_bytes(&bytes).unwrap();
+    Shard::from_bytes(&bytes).unwrap()
+}
+
+/// The counters `verify.relaxed.*` of the first judgment of the reader `file`,
+/// without that prefix, and those of the walk with their whole name; and the
+/// kinds and names of its findings.
+fn judged(ran: &Ran, file: &str) -> (BTreeMap<String, u64>, Vec<(FindingKind, String)>) {
+    let shard = first_shard(ran, file);
     let counters = shard.counters.iter().filter_map(|c| {
         let name = c.name.strip_prefix("verify.relaxed.");
         let name = name.or_else(|| c.name.starts_with("digest.relax.").then_some(&*c.name));
@@ -76,6 +82,10 @@ fn released(ran: &Ran, compiler: &Compiler, standard: &str, value: i32, class: &
     let (counters, findings) = judged(ran, "/m.cpp");
     assert_eq!(counters.get("sets_only"), Some(&1), "{}: {counters:?}", ran.at);
     assert!(matches!(&findings[..], [(FindingKind::Changed, _)]), "{}: {findings:?}", ran.at);
+    // Both images say where the row happened.
+    let placed = first_shard(ran, "/m.cpp").differing_rows.unwrap();
+    let places = |s: &Option<RowSites>| s.as_ref().is_some_and(|s| !s.holders.is_empty());
+    assert!(placed.iter().all(|r| places(&r.pre) && places(&r.post)), "{}: {placed:?}", ran.at);
     let [reader] = rows(&ran.summary, "emitted") else { panic!("{}: {}", ran.at, ran.said) };
     let undecided = get_field(reader, "undecided").unwrap();
     let [row] = rows(undecided, "differing") else { panic!("{}: {undecided:?}", ran.at) };
@@ -88,10 +98,24 @@ fn released(ran: &Ran, compiler: &Compiler, standard: &str, value: i32, class: &
 /// Verify alone refuses the first image: no compiler is asked. Nothing moves,
 /// and the program is as it was.
 fn refused_by_verify(ran: &Ran, compiler: &Compiler, standard: &str, before: i32) {
+    refused_for(ran, compiler, standard, before, UNEQUAL);
+}
+
+/// Unequal relaxed digests, in one row.
+const UNEQUAL: (&str, u64) = ("refused.digest", 1);
+
+/// The same, with the counter `verify.relaxed.*` that says why.
+fn refused_for(
+    ran: &Ran,
+    compiler: &Compiler,
+    standard: &str,
+    before: i32,
+    (why, times): (&str, u64),
+) {
     assert_eq!(ran.patch, "", "{}", ran.at);
     let (counters, findings) = judged(ran, "/m.cpp");
     assert_eq!(counters.get("sets_only"), None, "{}: {counters:?}", ran.at);
-    assert_eq!(counters.get("refused.digest"), Some(&1), "{}: {counters:?}", ran.at);
+    assert_eq!(counters.get(why), Some(&times), "{}: {counters:?}", ran.at);
     let changed = findings.iter().any(|(kind, _)| *kind == FindingKind::Changed);
     assert!(changed, "{}: {findings:?}", ran.at);
     // Asked, the reader would be listed in one of the two.
@@ -558,17 +582,90 @@ int take(A<OS>);\nchar take(...);",
     },
 ];
 
+/// More places of the same selection, for the wrong programs only: a name, the
+/// header and `main`, at C++17, and the counter that says why verify refuses. A
+/// generic lambda has no relaxed unit. Each program returns 1.
+const OTHER_PARTS: [(&str, &str, &str, (&str, u64)); 10] = [
+    (
+        "body",
+        "template <class T> int f(T t) { return sizeof(emit(t, 0)); }",
+        with_emit!("int main() { return acme::f(acme::OS()); }"),
+        UNEQUAL,
+    ),
+    (
+        "generic-lambda",
+        "inline int f() { return [](auto t) { return sizeof(emit(t, 0)); }(OS()); }",
+        with_emit!("int main() { return acme::f(); }"),
+        ("refused.no_unit", 2),
+    ),
+    (
+        "enumerator",
+        "template <class T> int f(T t) { enum { N = sizeof(emit(t, 0)) }; return N; }",
+        with_emit!("int main() { return acme::f(acme::OS()); }"),
+        UNEQUAL,
+    ),
+    (
+        "member-enumerator",
+        "template <class T> struct A { enum { N = sizeof(emit(T(), 0)) }; };",
+        with_emit!("int main() { return acme::A<acme::OS>::N; }"),
+        UNEQUAL,
+    ),
+    (
+        "static-member",
+        "template <class T> struct A { static const int n = sizeof(emit(T(), 0)); };",
+        with_emit!("int main() { return acme::A<acme::OS>::n; }"),
+        UNEQUAL,
+    ),
+    (
+        "constructor-initializer",
+        "template <class T> struct A { int n; A(T t) : n(sizeof(emit(t, 0))) {} };",
+        with_emit!("int main() { return acme::A<acme::OS>(acme::OS()).n; }"),
+        UNEQUAL,
+    ),
+    (
+        "friend",
+        "template <class T> struct A { friend int f(A) { return sizeof(emit(T(), 0)); } };",
+        with_emit!("int main() { return f(acme::A<acme::OS>()); }"),
+        UNEQUAL,
+    ),
+    (
+        "member-template",
+        "struct A { template <class T> int f(T t) { return sizeof(emit(t, 0)); } };",
+        with_emit!("int main() { return acme::A().f(acme::OS()); }"),
+        UNEQUAL,
+    ),
+    (
+        "if-constexpr",
+        "template <class T> int f(T t) {
+  if constexpr (sizeof(emit(t, 0)) == 1) return 1; else return 4;
+}",
+        with_emit!("int main() { return acme::f(acme::OS()); }"),
+        UNEQUAL,
+    ),
+    (
+        "local-class",
+        "template <class T> int f(T) {
+  struct L { int g() { return sizeof(emit(T(), 0)); } };
+  return L().g();
+}",
+        with_emit!("int main() { return acme::f(acme::OS()); }"),
+        UNEQUAL,
+    ),
+];
+
 /// Wrong programs: each part of a declaration in which a selection could have
 /// no record. The function that moves in is selected in it, the value of the
 /// program would change, and verify refuses by the selection.
 #[test]
 fn selection_outside_a_body_refuses() {
     let compiler = clang();
-    for Part { tag, standard, t, main, value, .. } in PARTS {
+    let parts = PARTS.map(|p| (p.tag, p.standard, p.t, p.main, p.value, UNEQUAL));
+    let others = OTHER_PARTS.map(|(tag, t, main, why)| (tag, "c++17", t, main, 1, why));
+    for (tag, standard, t, main, value, why) in parts.into_iter().chain(others) {
         let main = main.strip_prefix(with_emit!("")).unwrap();
         let text = Text { t, main, ..CHOSEN };
         let ran = text.run(&format!("part-{tag}"), &compiler, standard, &[]);
-        refused_by_verify(&ran, &compiler, standard, value);
+        refused_for(&ran, &compiler, standard, value, why);
     }
 }
 

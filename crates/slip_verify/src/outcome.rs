@@ -433,9 +433,10 @@ pub struct Undecided<'a> {
 /// one, and each `changed` one whose key is in `sets_only`
 /// ([`crate::compare::Comparison::sets_only`], ascending; WP-875). An undecided
 /// declaration of the observer's own has to be equal, else it refuses, and so
-/// does any other `changed` row. Every other finding has to be a side of a cleared nomination, which
-/// R1 waives: each is used exactly once. R5 holds as for the tier: where a table
-/// is not whole or a counter is not 0, a missing row would not show.
+/// does any other `changed` row. Every other finding has to be a side of a
+/// cleared nomination, which R1 waives: each is used exactly once. R5 holds as
+/// for the tier: where a table is not whole or a counter is not 0, a missing
+/// row would not show.
 pub fn undecided<'a>(
     findings: &'a [Finding],
     pre: &Image<'_>,
