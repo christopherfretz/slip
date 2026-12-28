@@ -90,7 +90,7 @@ pub(super) fn run_fixture(
 }
 
 /// The exit code of a run, its output and its summary.
-fn run_to_end(
+pub(super) fn run_to_end(
     root: &Path,
     limit: &str,
     source: &str,
@@ -110,10 +110,42 @@ pub(super) fn run_switched(
     source: &str,
     policy: &str,
     additional: &[(&str, &str)],
-    (options, standard): (&[&str], &str),
+    parse: (&[&str], &str),
     configure: impl FnOnce(&Path),
     friend_lines: Option<&str>,
 ) -> (i32, String, Value) {
+    let (code, said) =
+        text_switched(root, limit, source, policy, additional, parse, configure, friend_lines);
+    let summary = fs::read(root.join("summary.json"));
+    let summary = summary.unwrap_or_else(|_| panic!("no summary: {said}"));
+    (code, said, json::parse(&summary).unwrap())
+}
+
+/// The exit code of a run and its output. It may end before its summary.
+pub(super) fn run_text(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    parse: (&[&str], &str),
+    configure: impl FnOnce(&Path),
+) -> (i32, String) {
+    text_switched(root, limit, source, policy, additional, parse, configure, None)
+}
+
+/// The same with the trial switch of WP-827 set to `friend_lines`.
+#[allow(clippy::too_many_arguments)]
+fn text_switched(
+    root: &Path,
+    limit: &str,
+    source: &str,
+    policy: &str,
+    additional: &[(&str, &str)],
+    (options, standard): (&[&str], &str),
+    configure: impl FnOnce(&Path),
+    friend_lines: Option<&str>,
+) -> (i32, String) {
     let src = root.join("src");
     let dep = src.join("dep");
     fs::create_dir_all(&dep).unwrap();
@@ -144,7 +176,6 @@ pub(super) fn run_switched(
         args.extend(os(&["--judge-rounds", limit]));
     }
     args.extend(os(options));
-    let summary = root.join("summary.json");
     let policy_file = root.join("policy");
     fs::write(&policy_file, policy).unwrap();
     for (flag, path) in [
@@ -153,7 +184,7 @@ pub(super) fn run_switched(
         ("--owned", src.clone()),
         ("--readonly", dep),
         ("--store", root.join("store")),
-        ("--summary", summary.clone()),
+        ("--summary", root.join("summary.json")),
         ("--relative-to", src),
         ("--patch", root.join("final.patch")),
         ("--vfs", root.join("vfs.json")),
@@ -163,9 +194,7 @@ pub(super) fn run_switched(
     let (code, out, err) = run_slip_switched(&args, Some("1"), friend_lines);
     fs::write(root.join("stdout"), &out).unwrap();
     fs::write(root.join("exit"), code.to_string()).unwrap();
-    let said = format!("{out}\n{err}");
-    let summary = fs::read(&summary).unwrap_or_else(|_| panic!("no summary: {said}"));
-    (code, said, json::parse(&summary).unwrap())
+    (code, format!("{out}\n{err}"))
 }
 
 fn count(summary: &Value, name: &str) -> u64 {

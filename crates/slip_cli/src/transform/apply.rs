@@ -166,7 +166,7 @@ pub fn apply_result(
                 Err(WriteError::Refused(r)) => return Ok(Applied::Refused(r)),
                 Err(e) => return Err(write_error(store, e)),
             }
-            if let Some(r) = write_patch(store, &overlay, file, relative_to)? {
+            if let Some(r) = write_patch(store, &overlay, file, relative_to, "")? {
                 return Ok(Applied::Refused(r));
             }
             let _ = out.write_all(b"patch ");
@@ -351,8 +351,9 @@ pub(crate) fn write_patch(
     overlay: &Overlay,
     file: &Path,
     relative_to: Option<&Path>,
+    header: &str,
 ) -> Result<Option<Refused>, CommandError> {
-    write_patch_with(store, overlay, file, relative_to, b"")
+    write_patch_with(store, overlay, file, relative_to, header.as_bytes())
 }
 
 /// [`write_patch`] with `header` written first (§8.6: a candidate's line).

@@ -4,22 +4,54 @@
 //! other, and nothing here says that it is right.
 use super::holds::{Place, RowId, StayHold};
 use super::{
-    BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, RecheckFailure, Result,
-    Trace, Value, compare, json_obj, json_u64, protocol,
+    BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, Reason, RecheckFailure,
+    Result, Trace, Value, compare, json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
 use crate::migrate_run::reach;
+use crate::migrate_run::second::Refusal;
 
 type Units = BTreeMap<Digest, &'static str>;
 
 /// A reader for which every mover of a file stays, or of all it reads.
 struct Whole {
     reader: Digest,
+    units: BTreeSet<Digest>,
     main: Value,
     reason: &'static str,
     why: String,
     held: usize,
+}
+
+/// WP-863: the stays for what the refusals of one reader's emitted code name.
+#[derive(Debug, Default)]
+pub(in super::super) struct Narrow {
+    steps: u32,
+    /// The symbols that the reader was refused for at these steps.
+    symbols: BTreeSet<String>,
+    /// From here on whole files stay for the reader.
+    over: bool,
+}
+
+impl Narrow {
+    /// Each costs a plan, and a chain of them may lead nowhere.
+    const MOST: u32 = 3;
+
+    /// Whether the units that `refusal` names stay, and nothing else yet. After
+    /// the first time only for symbols without a name, all of them new: one that
+    /// is there again was not cured by what stayed for it.
+    fn takes(&mut self, refusal: &Refusal) -> bool {
+        let new = !refusal.nameless.is_empty() && refusal.nameless.is_disjoint(&self.symbols);
+        let more = self.steps == 0 || new && self.steps < Self::MOST;
+        self.over |= !more || refusal.movers.is_empty();
+        if self.over {
+            return false;
+        }
+        self.steps += 1;
+        self.symbols.extend(refusal.nameless.iter().cloned());
+        true
+    }
 }
 
 impl Measured {
@@ -75,7 +107,7 @@ impl Projection {
         movers: &BTreeSet<Digest>,
         table: &Physical,
         basis: &Basis<'_>,
-        driver: &Driver,
+        driver: &mut Driver,
         judges: u64,
     ) -> Result<Option<u64>> {
         let left = basis.args.judge_rounds.saturating_sub(judges);
@@ -91,16 +123,26 @@ impl Projection {
         // than a rejected one: the image cannot be published with either.
         let open = rejected.iter().copied().chain(m.unread.keys().map(|id| id.0)).collect();
         // The units that are named come first, then those around the names,
-        // then whole files.
+        // then what a refused name was found to name, then whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
             (units, files) = self.whole_files(m, &open, movers, basis.tracks, true);
         }
         let mut answered: BTreeSet<_> = files.iter().map(|file| file.reader).collect();
+        let mut doubts: Vec<(Digest, bool, BTreeSet<Digest>)> = Vec::new();
         if units.is_empty() {
             units.clone_from(&m.units);
             answered =
                 units.keys().filter_map(|key| m.rows.named.get(key)).flatten().copied().collect();
+            // A difference in what is emitted names units too. A stay for
+            // them, and the reader is compared again.
+            for (&reader, refusal) in &m.verdict.emitted {
+                if self.trace.unconfirmed.entry(reader).or_default().takes(refusal) {
+                    units.extend(refusal.movers.iter().map(|&unit| (unit, "emitted")));
+                    answered.insert(reader);
+                    doubts.push((reader, true, refusal.movers.clone()));
+                }
+            }
         }
         if units.is_empty() {
             units.clone_from(&m.around);
@@ -114,6 +156,23 @@ impl Projection {
             answered.extend(again.iter().map(|(reader, _)| **reader));
             units.extend(again.iter().flat_map(|(_, near)| *near).map(|&key| (key, "diagnostic")));
             self.trace.erred.extend(m.errors.keys());
+        }
+        // WP-858: nothing that moves is around a rejected name whose caller
+        // stays. If the name is that of a member of an unnamed namespace, then
+        // no other path to it is left, and what the source's parse found it to
+        // name stays with the caller.
+        if units.is_empty() {
+            let unnamed = Reason::UnnamedView;
+            let sites = m.failures.iter().filter_map(|at| self.ladders.sites.get_key_value(at));
+            let refused = sites.filter(|(_, ladder)| {
+                ladder.reasons.contains(&unnamed) && !ladder.subjects.is_disjoint(movers)
+            });
+            let refused: Vec<_> = refused.collect();
+            // Those whose rows name such a place, and no other rejected one.
+            let readers = refused.iter().filter_map(|(at, _)| m.requests.get(at));
+            answered = readers.flat_map(BTreeMap::keys).map(|&reader| Digest(reader)).collect();
+            let found = refused.iter().flat_map(|(_, l)| l.subjects.intersection(movers));
+            units.extend(found.map(|&key| (key, unnamed.name())));
         }
         // No error and no finding names a unit. A place that no reader could
         // answer for is as it was written, and what took the answer stays.
@@ -134,6 +193,12 @@ impl Projection {
         if units.is_empty() {
             return Ok(None);
         }
+        doubts.extend(
+            files
+                .iter_mut()
+                .filter(|f| m.verdict.emitted.contains_key(&f.reader))
+                .map(|file| (file.reader, false, std::mem::take(&mut file.units))),
+        );
         let rows = units.iter().map(|(key, why)| {
             let mut row = vec![
                 ("key", Value::Str(key.to_string())),
@@ -192,6 +257,9 @@ impl Projection {
                 return Ok(None);
             }
         };
+        for (reader, named, units) in doubts {
+            driver.images.hold(reader, named, units);
+        }
         units.extend(reached.into_keys().map(|key| (key, reach::REASON)));
         let round = m.verdict.verify_round;
         let why = m.unpublished(rejected, basis.tracks, self);
@@ -261,7 +329,12 @@ impl Projection {
         last: bool,
     ) -> (Units, Vec<Whole>) {
         let read = |track: &UnitTrack| {
-            let all = track.inputs.iter().flat_map(|path| self.survey.moving(path, movers));
+            // With the files that only its compiler reads, if it is refused
+            // for them (WP-713).
+            let refusal = m.verdict.emitted.get(&track.observer);
+            let more = refusal.into_iter().flat_map(|refusal| &refusal.unlisted);
+            let all = track.inputs.iter().chain(more);
+            let all = all.flat_map(|path| self.survey.moving(path, movers));
             all.collect::<BTreeSet<_>>()
         };
         let rejected = || tracks.iter().filter(|t| rejected.contains(&t.observer.0));
@@ -290,8 +363,8 @@ impl Projection {
         let (mut units, mut files) = (Units::new(), Vec::new());
         for (id, reason, why, keys) in held {
             let main = compare::main_of(tracks, id);
-            files.push(Whole { reader: id, main, reason, why, held: keys.len() });
-            units.extend(keys.into_iter().map(|key| (key, reason)));
+            units.extend(keys.iter().map(|&key| (key, reason)));
+            files.push(Whole { reader: id, main, reason, why, held: keys.len(), units: keys });
         }
         (units, files)
     }

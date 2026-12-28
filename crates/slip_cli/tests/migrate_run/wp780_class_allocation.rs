@@ -494,6 +494,10 @@ fn a_class_that_is_only_placed_stays_when_a_compile_is_missing() {
             let one = || vec![program("constructor", CTOR, "private", "", PLACE)];
             let ran = migrate("beside", standard, one(), &options, beside);
             assert_eq!(ran.stay(), [""; 0], "{standard} {mode:?}: {:?}", ran.summary);
+            // A run that compares has to be told that this compiler is not there.
+            let allow: &[&str] =
+                if mode.is_empty() { &[] } else { &["--allow-not-compiled=clang-cl"] };
+            let options = [&options[..], allow].concat();
             let ran = migrate("left-out", standard, one(), &options, left_out);
             assert_eq!(ran.stay(), ["constructor"], "{standard} {mode:?}: {}", ran.patch);
         }

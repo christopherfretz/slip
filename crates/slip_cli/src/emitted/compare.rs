@@ -1,0 +1,429 @@
+//! Whether an image emits what its source emits, entity by entity
+//! (`spec/landed/migrate/WP-713.md` §3 and §4).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use slip_model::Digest;
+use slip_model::migrate::symbols::Owners;
+
+use super::asm::{self, Emitted, Part};
+use super::identity::{Identity, Pairs, Sides, Symbols, Unplaced, identity};
+use super::order::{Rule, blamed, owned, shows_only_its_name};
+use super::{Nameless, Owned};
+
+/// What the comparison of one command's two texts says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    Equal,
+    /// Equal apart from the texts of string constants: the first of them before
+    /// and after, and the symbol that the source gives to what uses it, if it
+    /// has one. `movers` are all entities with such a text, moved or not.
+    Strings {
+        first: Option<String>,
+        before: String,
+        after: String,
+        movers: BTreeSet<Digest>,
+    },
+    /// The first entity that differs, and how; `movers` are all that differ,
+    /// moved or not.
+    Differs {
+        first: String,
+        why: String,
+        movers: BTreeSet<Digest>,
+    },
+    /// What the texts do not settle.
+    NoAnswer {
+        first: String,
+        why: String,
+        movers: BTreeSet<Digest>,
+        nameless: Nameless,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Comparison {
+    pub verdict: Verdict,
+    /// Entities the source emits.
+    pub entities: u64,
+    /// How many of them hold a name that moved.
+    pub moved: u64,
+    /// The names of types that a program can read and that follow the rename.
+    pub type_names: BTreeSet<(String, String)>,
+    /// The symbols that changed and that other files see: before and now.
+    pub pairs: Pairs,
+    /// The rule about symbols without a name that gives no answer.
+    pub rule: Option<Rule>,
+}
+
+/// The first text in which two definitions of an entity differ, as
+/// [`Verdict::Strings`].
+#[derive(Default)]
+struct Rest(Option<Verdict>);
+
+impl Rest {
+    /// `false`: something else differs. A number is no text, even where it is
+    /// the length of one.
+    fn add(&mut self, a: &[Part], b: &[Part]) -> bool {
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(a, b)| {
+                a.section == b.section
+                    && a.lines.len() == b.lines.len()
+                    && a.lines
+                        .iter()
+                        .zip(&b.lines)
+                        .all(|(x, y)| self.line(a.symbol.as_deref(), x, y))
+            })
+    }
+
+    fn line(&mut self, symbol: Option<&str>, a: &str, b: &str) -> bool {
+        if a == b {
+            return true;
+        }
+        let Some((before, after)) = asm::changed_text(a, b) else { return false };
+        self.0.get_or_insert_with(|| {
+            let (before, after) = from_difference(before, after);
+            let first = symbol.map(str::to_owned);
+            Verdict::Strings { first, before, after, movers: BTreeSet::new() }
+        });
+        true
+    }
+}
+
+const START_UP: &str = "(start-up order)";
+const ATTRIBUTES: &str = "(attributes)";
+
+/// How two definitions of `entity` differ, for the reader.
+fn difference(entity: &str, a: Option<&Vec<Part>>, b: Option<&Vec<Part>>) -> String {
+    let (Some(a), Some(b)) = (a, b) else {
+        return if b.is_none() { "only the source emits it" } else { "only the image emits it" }
+            .to_owned();
+    };
+    let lines = |parts: &[Part]| {
+        parts.iter().flat_map(|p| std::iter::once(&p.section).chain(&p.lines)).cloned().collect()
+    };
+    let (a, b): (Vec<String>, Vec<String>) = (lines(a), lines(b));
+    let missing = |a: &[String], b: &[String]| -> Vec<String> {
+        let mut left: BTreeMap<&str, i64> = BTreeMap::new();
+        for line in b {
+            *left.entry(line).or_default() += 1;
+        }
+        let gone = a.iter().filter(|l| {
+            let n = left.entry(l).or_default();
+            *n -= 1;
+            *n < 0
+        });
+        gone.take(100).cloned().collect()
+    };
+    let (gone, new) = (missing(&a, &b), missing(&b, &a));
+    // A line that only its text sets apart is named if there is no other.
+    let first = |lines: &[String], others: &[String]| {
+        let text = |l: &&String| others.iter().any(|o| asm::changed_text(l, o).is_some());
+        lines.iter().find(|l| !text(l)).cloned()
+    };
+    let (a, b) = match (first(&gone, &new), first(&new, &gone)) {
+        (None, None) => (gone.first().cloned(), new.first().cloned()),
+        named => named,
+    };
+    match (a, b) {
+        (Some(a), Some(b)) => {
+            if let Some((a, b)) = one_number(&a, &b) {
+                return format!("the operand {a} became {b}");
+            }
+            let (a, b) = from_difference(&a, &b);
+            format!("`{a}` became `{b}`")
+        }
+        (None, None) if entity == START_UP => "the initialisers run in another order".to_owned(),
+        (None, None) => "the same lines in another order".to_owned(),
+        (Some(a), None) => format!("`{}` is gone", shown(&a)),
+        (None, Some(b)) => format!("`{}` is new", shown(&b)),
+    }
+}
+
+/// The operands of two instructions that differ in one number alone, which is
+/// neither an address nor part of a name.
+fn one_number<'a>(a: &'a str, b: &'a str) -> Option<(&'a str, &'a str)> {
+    let same = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+    let digits = a.as_bytes()[..same].iter().rev().take_while(|c| c.is_ascii_digit()).count();
+    let start = same - digits;
+    // Not every assembler marks a number that stands for itself.
+    let before = a.get(..start)?;
+    let plain = !a.contains(['(', '[', '.']) && before.ends_with([' ', '\t', ',']);
+    if !plain && !before.ends_with(['$', '#']) {
+        return None;
+    }
+    let (a, b) = (a.get(start..)?, b.get(start..)?);
+    let split = |s: &'a str| s.split_at(s.bytes().take_while(u8::is_ascii_digit).count());
+    let ((n, rest), (m, other)) = (split(a), split(b));
+    (rest == other && !n.is_empty() && !m.is_empty()).then_some((n, m))
+}
+
+/// A line for a report: one line of bounded length.
+fn shown(line: &str) -> String {
+    const LONGEST: usize = 160;
+    let marks = |c: &char| !asm::MARKS.contains(c);
+    let mut out: String = line
+        .chars()
+        .filter(marks)
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .take(LONGEST + 1)
+        .collect();
+    if let Some((at, _)) = out.char_indices().nth(LONGEST) {
+        out.truncate(at);
+        out.push_str("...");
+    }
+    out
+}
+
+/// Two lines from a little before their first difference on.
+fn from_difference(a: &str, b: &str) -> (String, String) {
+    const BEFORE: usize = 40;
+    let same = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
+    let from = |line: &str| {
+        let Some(skip) = same.checked_sub(BEFORE).filter(|n| *n > 0) else { return shown(line) };
+        format!("...{}", shown(&line.chars().skip(skip).collect::<String>()))
+    };
+    (from(a), from(b))
+}
+
+/// Compares what `source` and `image` emit, with the front end's symbols of
+/// both.
+#[cfg(test)]
+pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>) -> Comparison {
+    compare_owned([source, image], rows, &Owners::default())
+}
+
+/// The same with whose the symbols are.
+#[cfg(test)]
+fn compare_owned([source, image]: [&str; 2], rows: Sides<'_>, owners: &Owners) -> Comparison {
+    let symbols = [&Symbols::of(source), &Symbols::of(image)];
+    compare_symbols([source, image], symbols, rows, owners)
+}
+
+/// The same with the symbols of the two texts. A pair by order that the
+/// comparison used is a guess still: [`super::order::unconfirmed`]. `owners` say
+/// only what a refusal names.
+pub(super) fn compare_symbols(
+    [source, image]: [&str; 2],
+    [before, after]: [&Symbols<'_>; 2],
+    rows: Sides<'_>,
+    owners: &Owners,
+) -> Comparison {
+    let mut names = identity(before, after, rows);
+    let p = asm::emitted(source, &names.source);
+    let q = asm::emitted(image, &names.image);
+    let mut out = Comparison {
+        verdict: Verdict::Equal,
+        entities: p.entities.values().map(|parts| parts.len() as u64).sum(),
+        moved: p.moved.len() as u64,
+        type_names: BTreeSet::new(),
+        pairs: described(&mut names, &p, &q, owners),
+        rule: None,
+    };
+    let keys = |name: &str| names.keys.get(name).into_iter().flatten().copied();
+    let mut rest = Rest::default();
+    let shows_nothing = |(a, pair): &(&String, &super::identity::Pair)| {
+        pair.by_order && (shows_only_its_name(a) || shows_only_its_name(&pair.now))
+    };
+    if let Some(why) = asm::marked(source, image) {
+        let first = "(characters)".to_owned();
+        out.verdict = no_answer(first, why);
+    } else if let Some(first) = p.lost.first().or_else(|| q.lost.first()) {
+        let why = "a label of the compiler that nothing defines".to_owned();
+        out.verdict = no_answer(first.clone(), why);
+    } else if names.only_gone()
+        && let Some((first, why)) = differs(&p, &q, &mut rest)
+    {
+        let all: BTreeSet<&str> = differing(&p, &q).into_iter().chain([first.as_str()]).collect();
+        // What a guess names has no entity, and is of those that use it.
+        let guessed = out.pairs.values().filter(|pair| pair.by_order && all.contains(&*pair.now));
+        let users = guessed.flat_map(|pair| pair.users.iter().copied());
+        let mut movers: BTreeSet<Digest> = users.collect();
+        movers.extend(all.iter().flat_map(|name| of_entity(&names, [&p, &q], name)));
+        out.verdict = Verdict::Differs { first, why, movers };
+    } else if let Some((first, why)) = names.unplaced.iter().min_by_key(|(_, why)| **why) {
+        // What has no entity is of those that use it.
+        let (alone, known): (BTreeSet<&str>, BTreeSet<&str>) =
+            names.unplaced.keys().map(String::as_str).partition(|s| keys(s).next().is_none());
+        let mut movers = known.iter().copied().flat_map(keys).collect();
+        let mut users = alone.iter().map(|symbol| (*symbol, BTreeSet::new())).collect();
+        for side in [&p, &q] {
+            side.add_users(&mut users);
+        }
+        let of = |(symbol, users): (&str, BTreeSet<&str>)| {
+            let users = users.into_iter().flat_map(keys).collect();
+            let units = owners.of_symbol(symbol).collect();
+            (symbol.to_owned(), owned(&units, &users, &mut movers))
+        };
+        let mut nameless: Nameless = users.into_iter().map(of).collect();
+        // All that the reader is refused for has to be new for one more try.
+        if !nameless.is_empty() {
+            nameless.extend(known.iter().map(|symbol| ((*symbol).to_owned(), Owned::default())));
+        }
+        out.rule = (*why == Unplaced::NoName).then_some(Rule::Numbers);
+        let (first, why) = (first.clone(), why.why().to_owned());
+        out.verdict = Verdict::NoAnswer { first, why, movers, nameless };
+    } else if let Some((first, _)) = out.pairs.iter().find(shows_nothing) {
+        let (first, why) = (first.clone(), Rule::TypeName.why().to_owned());
+        let all = out.pairs.iter().filter(shows_nothing);
+        let (movers, nameless) = blamed(all);
+        out.rule = Some(Rule::TypeName);
+        out.verdict = Verdict::NoAnswer { first, why, movers, nameless };
+    } else if let Some(mut text) = rest.0 {
+        if let Verdict::Strings { movers, .. } = &mut text {
+            let changed = entities(&p, &q).filter(|(_, a, b)| changes(*a, *b));
+            movers.extend(changed.flat_map(|(name, ..)| of_entity(&names, [&p, &q], name)));
+        }
+        out.verdict = text;
+    } else {
+        let both = p.type_names.iter();
+        let both = both.filter_map(|(entity, a)| Some((a, q.type_names.get(entity)?)));
+        let changed = both.filter(|(a, b)| a != b);
+        out.type_names = changed.map(|(a, b)| (a.clone(), b.clone())).collect();
+    }
+    out
+}
+
+/// The keys of an entity that differs, and of the local functions and objects
+/// whose contents are among its lines, as those of a copy are that g++ makes of a
+/// function for its callers.
+fn of_entity(names: &Identity, sides: [&Emitted; 2], entity: &str) -> BTreeSet<Digest> {
+    let parts = sides.into_iter().filter_map(|side| side.entities.get(entity)).flatten();
+    let locals = parts.flat_map(|part| &part.locals).map(String::as_str);
+    let keys = locals.chain([entity]).filter_map(|name| names.keys.get(name));
+    keys.flatten().copied().collect()
+}
+
+/// No answer, for a reason that names no entity.
+fn no_answer(first: String, why: String) -> Verdict {
+    Verdict::NoAnswer { first, why, movers: BTreeSet::new(), nameless: Nameless::new() }
+}
+
+/// The pairs of `names`, with whether both texts define the symbol and, for a
+/// guess, the entities that use it and its owners.
+fn described(names: &mut Identity, p: &Emitted, q: &Emitted, owners: &Owners) -> Pairs {
+    let mut pairs = std::mem::take(&mut names.pairs);
+    for pair in pairs.values_mut() {
+        pair.defined = [p, q].iter().all(|e| e.entities.contains_key(&pair.now));
+    }
+    let guessed = pairs.values().filter(|pair| pair.by_order);
+    let guessed: Vec<String> = guessed.map(|pair| pair.now.clone()).collect();
+    if guessed.is_empty() {
+        return pairs;
+    }
+    let mut users = guessed.iter().map(|now| (now.as_str(), BTreeSet::new())).collect();
+    for side in [p, q] {
+        side.add_users(&mut users);
+    }
+    let groups = [p.groups(), q.groups()];
+    for (symbol, pair) in pairs.iter_mut().filter(|(_, pair)| pair.by_order) {
+        // The name of a group that no line uses is defined by what it holds.
+        pair.defined |= groups.iter().all(|groups| groups.contains(&*pair.now));
+        let entities = users.get(pair.now.as_str()).into_iter().flatten();
+        pair.users = entities.filter_map(|e| names.keys.get(*e)).flatten().copied().collect();
+        pair.owners = owners.of_symbol(symbol).chain(owners.of_symbol(&pair.now)).collect();
+    }
+    pairs
+}
+
+/// The first entity that uses another local object or function than before,
+/// where the texts show both by their equal contents. Each of the source has
+/// to be one and the same of the image at every use.
+fn exchanged(p: &Emitted, q: &Emitted) -> Option<(String, String)> {
+    let (mut now, mut before) = (BTreeMap::new(), BTreeMap::new());
+    let of = |parts: Option<&Vec<Part>>| -> Vec<String> {
+        parts.into_iter().flatten().flat_map(|part| part.locals.iter().cloned()).collect()
+    };
+    let in_section = |e: &Emitted, name| e.order.get(name).map_or(Vec::new(), |p| p.locals.clone());
+    let entities = p
+        .entities
+        .keys()
+        .map(|name| (name.as_str(), of(p.entities.get(name)), of(q.entities.get(name))));
+    let start_up = (START_UP, of(Some(&p.start_up)), of(Some(&q.start_up)));
+    let sections = p.order.keys().map(|n| (n.as_str(), in_section(p, n), in_section(q, n)));
+    entities.chain([start_up]).chain(sections).find_map(|(entity, a, b)| {
+        // Equal texts have equally many. `zip` alone would not see that.
+        let same = a.len() == b.len()
+            && a.into_iter().zip(b).all(|(a, b)| {
+                *now.entry(a.clone()).or_insert_with(|| b.clone()) == b
+                    && *before.entry(b).or_insert_with(|| a.clone()) == a
+            });
+        let why = "it uses another local object or function with the same contents";
+        (!same).then(|| (entity.to_owned(), why.to_owned()))
+    })
+}
+
+/// What stands at another place than before in a section with a name that the
+/// program gave, each with its section. The texts that differ in what is
+/// compared by its contents go to `rest`.
+fn misplaced<'a>(p: &'a Emitted, q: &'a Emitted, rest: &mut Rest) -> Vec<(&'a str, &'a str)> {
+    let mut out = Vec::new();
+    let sections: BTreeSet<&String> = p.order.keys().chain(q.order.keys()).collect();
+    for section in sections {
+        let lines = |e: &'a Emitted| e.order.get(section).map_or(&[][..], |part| &part.lines);
+        let (a, b) = (lines(p), lines(q));
+        for at in 0..a.len().max(b.len()) {
+            if !a.get(at).zip(b.get(at)).is_some_and(|(a, b)| rest.line(None, a, b)) {
+                out.extend([a, b].into_iter().filter_map(|l| Some((&**l.get(at)?, &**section))));
+            }
+        }
+    }
+    out
+}
+
+type Parts<'a> = Option<&'a Vec<Part>>;
+
+/// Every entity of either side, with its parts in both.
+fn entities<'a>(
+    p: &'a Emitted,
+    q: &'a Emitted,
+) -> impl Iterator<Item = (&'a str, Parts<'a>, Parts<'a>)> {
+    let names = p.entities.keys().chain(q.entities.keys().filter(|k| !p.entities.contains_key(*k)));
+    names.map(|name| (name.as_str(), p.entities.get(name), q.entities.get(name)))
+}
+
+/// The names of all entities that differ by more than texts.
+fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> BTreeSet<&'a str> {
+    let differ = entities(p, q)
+        .filter(|(_, a, b)| !a.zip(*b).is_some_and(|(a, b)| Rest::default().add(a, b)))
+        .map(|(entity, ..)| entity);
+    differ.chain(misplaced(p, q, &mut Rest::default()).into_iter().map(|(e, _)| e)).collect()
+}
+
+/// Whether two definitions differ in a line, be it in a text.
+fn changes(a: Parts<'_>, b: Parts<'_>) -> bool {
+    let [a, b] = [a, b].map(|parts| parts.into_iter().flatten().map(|part| &part.lines));
+    !a.eq(b)
+}
+
+/// The first entity that differs by more than texts. The first text goes to
+/// `rest`.
+fn differs(p: &Emitted, q: &Emitted, rest: &mut Rest) -> Option<(String, String)> {
+    // What both emit says more than what one of them lacks.
+    let (both, alone): (Vec<_>, Vec<_>) =
+        entities(p, q).partition(|(_, a, b)| a.is_some() && b.is_some());
+    for (entity, a, b) in both.into_iter().chain(alone) {
+        if !a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) {
+            return Some((entity.to_owned(), difference(entity, a, b)));
+        }
+    }
+    if !rest.add(&p.start_up, &q.start_up) {
+        let why = difference(START_UP, Some(&p.start_up), Some(&q.start_up));
+        return Some((START_UP.to_owned(), why));
+    }
+    if let Some((entity, section)) = misplaced(p, q, rest).first() {
+        let why = format!("another place in the section `{section}`");
+        return Some((shown(entity), why));
+    }
+    if p.attributes != q.attributes {
+        let only = |a: &BTreeMap<String, u64>, b: &BTreeMap<String, u64>| {
+            a.iter().find(|(line, n)| b.get(*line) != Some(n)).map(|(line, _)| shown(line))
+        };
+        let line =
+            only(&p.attributes, &q.attributes).or_else(|| only(&q.attributes, &p.attributes));
+        return Some((ATTRIBUTES.to_owned(), format!("`{}`", line.unwrap_or_default())));
+    }
+    exchanged(p, q)
+}
+
+#[cfg(test)]
+mod tests;

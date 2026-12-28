@@ -261,6 +261,7 @@ fn inspect_std(
             reach_net: false,
             tokens: &[],
             owned_lists: false,
+            symbols: None,
         };
         let o = digest(&input, &opts);
         t.streams = traced_units(&input, &opts, &o);
@@ -1320,6 +1321,7 @@ fn digest_after_edit(
             reach_net: false,
             tokens: &[],
             owned_lists: false,
+            symbols: None,
         };
         out = Some(digest(&input, &opts));
     })

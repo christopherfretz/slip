@@ -381,6 +381,174 @@ fn wp609_the_gate_rejects_a_recorded_part_that_differs() {
     }
 }
 
+/// WP-794: a reader is listed for its equal undecided rows only if they are all
+/// that speaks against it, and it stays unaccepted all the same. Each case adds
+/// or takes away one thing.
+#[test]
+fn wp794_a_reader_of_equal_undecided_rows_is_listed_and_not_accepted() {
+    use slip_model::Counter;
+    use slip_verify::run::acceptance::Tier;
+    use slip_verify::run::{EQUAL_UNDECIDED_COUNTER, RECORDED_PART_COUNTER};
+    let row = || finding(FindingKind::DerivedIndeterminate, 3, "/s/shared.h", "f<int>");
+    let shard = |counters: &[(&str, u64)]| {
+        let mut shard = mismatch(1, vec![row()]);
+        let more = counters.iter().map(|&(name, value)| Counter { name: name.to_owned(), value });
+        shard.counters.extend(more);
+        shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        shard
+    };
+    let listed = |closed_world, residue, shard| {
+        let mut report = report(closed_world, residue);
+        add_parse(&mut report, 0, shard);
+        let tiers: Vec<_> = report.acceptance().observers.iter().map(|o| o.tier).collect();
+        (report.migration_undecided().remove(&d(1)).map(|rows| rows.equal), tiers)
+    };
+    let refused = ("verify.outcome.refused.r3", 1);
+    let equal = (EQUAL_UNDECIDED_COUNTER, 1);
+    let kept = vec![Tier::NotAccepted];
+    assert_eq!(listed(false, false, shard(&[refused, equal])), (Some(1), kept.clone()));
+    let recorded = (RECORDED_PART_COUNTER, 1);
+    let not_whole = ("verify.outcome.refused.r5", 1);
+    let none = [
+        ("the count is missing", listed(false, false, shard(&[refused]))),
+        ("a set or a table is not whole", listed(false, false, shard(&[not_whole]))),
+        ("a recorded part differs", listed(false, false, shard(&[refused, equal, recorded]))),
+        // The other reader of the two is missing.
+        ("no closed world", listed(true, false, shard(&[refused, equal]))),
+        ("not parsed", listed(false, false, unparsed_shard(1, Status::Diagnosed, "no"))),
+    ];
+    for (what, found) in none {
+        assert_eq!(found, (None, kept.clone()), "{what}");
+    }
+    // An accepted reader is in no need of it.
+    let waived = listed(false, false, tier_shard(1, 1, true));
+    assert_eq!(waived, (None, vec![Tier::ByOutcome]));
+}
+
+/// WP-799: the class of a row that differs is the least of its places in both
+/// images, over all readers. Two readers have the same row here; the class is
+/// that of the first.
+#[test]
+fn a_row_that_differs_is_classed_by_all_of_its_places() {
+    use slip_model::Counter;
+    use slip_model::differing::{DifferingRow, HolderKind, RowHolder, RowSites};
+    use slip_verify::run::RECORDED_PART_COUNTER;
+    use slip_verify::run::migration::RowClass;
+    let at =
+        |kind, unit, line| RowHolder { kind, units: vec![d(unit)], file: b"/s/a.h".to_vec(), line };
+    let sites =
+        |holders: &[RowHolder]| Some(RowSites { holders: holders.to_vec(), ..RowSites::default() });
+    let judged = |mine: [Option<RowSites>; 2], other: [Option<RowSites>; 2], alone: bool| {
+        let mut report = report(false, false);
+        for (at, [pre, post]) in (0..).zip([mine, other]) {
+            let kind = FindingKind::DerivedChanged;
+            let mut found = vec![finding(kind, 3, "/s/shared.h", "f<int>")];
+            if !alone {
+                found.insert(0, finding(FindingKind::Changed, 4, "/s/shared.h", "g()"));
+            }
+            let mut shard = mismatch(at + 1, found);
+            let refused = ["verify.outcome.refused.r3", RECORDED_PART_COUNTER];
+            shard.counters.extend(refused.map(|name| Counter { name: name.to_owned(), value: 1 }));
+            shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+            shard.differing_rows = alone.then(|| {
+                let (file, name) = (b"/s/shared.h".to_vec(), "f<int>".to_owned());
+                vec![DifferingRow { key: key(3), kind, assertion: false, file, name, pre, post }]
+            });
+            add_parse(&mut report, at.into(), shard);
+        }
+        // Whatever the class, this alone accepts nothing.
+        assert!(report.migration_definite_rejections().rejected.contains(&d(1)));
+        report.migration_undecided().remove(&d(1)).map(|found| {
+            assert_eq!((found.equal, found.rows()), (0, 1));
+            let [ref row] = found.differing[..] else { panic!("{found:?}") };
+            (row.class, row.line, row.further, row.why.clone())
+        })
+    };
+    let here = at(HolderKind::Compiled, 7, 1);
+    let not = at(HolderKind::NotCompiled, 8, 2);
+    let class = at(HolderKind::Class, 9, 3);
+    let one = |holders: &[RowHolder]| [sites(holders), None];
+    let nobody = || one(&[at(HolderKind::Compiled, 6, 9)]);
+    let known = |class, line| Some((class, line, false, String::new()));
+    assert_eq!(
+        judged(one(std::slice::from_ref(&here)), nobody(), true),
+        known(RowClass::Compiled, 1)
+    );
+    let both = one(&[here.clone(), class.clone()]);
+    assert_eq!(judged(both, nobody(), true), known(RowClass::Class, 3));
+    let all = [here.clone(), not.clone(), class];
+    assert_eq!(judged(one(&all), nobody(), true), known(RowClass::NotCompiled, 2));
+    // The place that counts is in the other image.
+    let split = [sites(std::slice::from_ref(&here)), sites(std::slice::from_ref(&not))];
+    assert_eq!(judged(split, nobody(), true), known(RowClass::NotCompiled, 2));
+    // Another reader compiles the function of that place, not of any place.
+    let other = || one(&[at(HolderKind::Compiled, 8, 5)]);
+    assert_eq!(
+        judged(one(std::slice::from_ref(&not)), other(), true),
+        known(RowClass::OtherReader, 2)
+    );
+    // No record says whether the function of a place is compiled. One that is
+    // known not to be is worse. The place can be outside of the function's body, so
+    // another reader that compiles the function does not say it either.
+    let open = at(HolderKind::NotRecorded, 8, 4);
+    let judge = |holders: &[RowHolder], other| judged(one(holders), other, true);
+    assert_eq!(judge(&[here.clone(), open.clone()], nobody()), known(RowClass::NotKnown, 4));
+    let never = at(HolderKind::NotCompiled, 10, 6);
+    assert_eq!(judge(&[never, open.clone()], nobody()), known(RowClass::NotCompiled, 6));
+    assert_eq!(judge(std::slice::from_ref(&open), other()), known(RowClass::NotKnown, 4));
+    // One that this reader does not use can be compiled by one that does.
+    assert_eq!(judge(std::slice::from_ref(&not), one(&[open])), known(RowClass::NotKnown, 2));
+    // One image does not know its places.
+    let unknown = Some(RowSites { unknown: "place/none".into(), ..RowSites::default() });
+    let found = judged([sites(std::slice::from_ref(&here)), unknown], other(), true);
+    assert_eq!(found, Some((RowClass::Unknown, 0, false, "place/none".into())));
+    // One image is enough to mark the row.
+    let further =
+        Some(RowSites { further: true, holders: vec![here.clone()], ..RowSites::default() });
+    for before in [None, sites(&[here])] {
+        let found = judged([before, further.clone()], other(), true);
+        assert_eq!(found, Some((RowClass::Compiled, 1, true, String::new())));
+    }
+    // A direct difference beside it: the walk lists no row.
+    assert_eq!(judged(nobody(), nobody(), false), None);
+}
+
+/// WP-799: a reader that anything else in the report speaks against is not
+/// listed with its rows. What bars the image and not the reader (a stale row, a
+/// failed spelling, a pending owner) is the gate's.
+#[test]
+fn what_else_speaks_against_a_reader_bars_its_rows() {
+    use slip_model::Counter;
+    use slip_model::differing::{DifferingRow, HolderKind, RowHolder, RowSites};
+    use slip_verify::run::{CONSEQUENCE_COUNTER, STRING_QUALIFIED_COUNTER};
+    let listed = |residue, more: Option<&str>| {
+        let mut report = report(false, residue);
+        for reader in [1, 2] {
+            let kind = FindingKind::DerivedChanged;
+            let mut shard = mismatch(reader, vec![finding(kind, 3, "/s/shared.h", "f<int>")]);
+            let names = ["verify.outcome.refused.r3"].into_iter().chain(more);
+            shard.counters.extend(names.map(|name| Counter { name: name.to_owned(), value: 1 }));
+            shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+            let (file, name) = (b"/s/shared.h".to_vec(), "f<int>".to_owned());
+            let units = vec![d(7)];
+            let place =
+                RowHolder { kind: HolderKind::Compiled, units, file: file.clone(), line: 1 };
+            let pre = Some(RowSites { holders: vec![place], ..RowSites::default() });
+            let row =
+                DifferingRow { key: key(3), kind, assertion: false, file, name, pre, post: None };
+            shard.differing_rows = Some(vec![row]);
+            add_parse(&mut report, u64::from(reader) - 1, shard);
+        }
+        report.migration_undecided().into_keys().collect::<Vec<_>>()
+    };
+    assert_eq!(listed(false, None), [d(1), d(2)]);
+    // Both read a file with residue.
+    assert_eq!(listed(true, None), []);
+    for more in [CONSEQUENCE_COUNTER, STRING_QUALIFIED_COUNTER] {
+        assert_eq!(listed(false, Some(more)), [], "{more}");
+    }
+}
+
 /// WP-609: a definition that is not recorded completely and stands in one
 /// image only is listed with its unit's key, by which the run finds the edit
 /// to take back. A unit that is the same in both images is not.
@@ -993,6 +1161,8 @@ fn unwaived_pattern_residue_vetoes_only_its_observer() {
         pattern: d(8),
         changed: vec![ChangedSite { index: 0, rows: 0, flags: 0 }],
         strings: 0,
+        texts: Vec::new(),
+        entity: None,
         file: FILE.to_vec(),
         name: "pattern".into(),
     }]);

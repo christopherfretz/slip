@@ -49,6 +49,7 @@ use slip_model::Shard;
 use slip_model::verdict::FindingKind;
 use slip_verify::run::RECORDED_PART_COUNTER;
 
+use super::refused::{TEXTS, refused_for};
 use super::*;
 
 use super::wp463_ladders::{report, rows};
@@ -847,9 +848,11 @@ fn a_candidate_met_in_one_image_only_rejects() {
 /// them: the `right_` programs move, their `wrong_` twins do not.
 #[test]
 fn an_attempt_in_a_local_declaration_is_judged_with_its_function() {
+    let refused = refused_for(TEXTS);
     check("holder", include_str!("derived_rows/holder_without_unit.txt"), |p| {
         if p.name.starts_with("wrong_") { kept(p) } else { moved(p) }
     });
+    refused.runs(3);
 }
 
 /// The programs of `fixture` at `standard`, in all three modes. What the engine
@@ -1243,16 +1246,20 @@ fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
 
 /// Images that no row stops: the 28 strings, in any of the three modes and at
 /// their own standard with the engine too, are a stated limit of verify, which
-/// lists each changed literal under `strings` (the `//string` lines); the
+/// lists each changed literal under `strings` (the `//string` lines). The
+/// comparison of the compiled programs refuses them in the two modes that have
+/// it, and `--publish-unconfirmed` shows here what verify accepts. The
 /// default argument of a second declaration with C linkage is in no unit
 /// (ordinary mode only, no owner).
 #[test]
 fn known_wrong_publications() {
+    let refused = refused_for(TEXTS);
     let strings = programs(include_str!("derived_rows/documented_strings.txt"));
     assert_eq!(strings.len(), 28);
     check_with("documented", &strings, &strings, changed);
     let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
     check_with("c-linkage", &fixture, &fixture, changed_without_ladders);
+    refused.runs(2);
 }
 
 /// The defaulted comparison of a class template would take another operator, and

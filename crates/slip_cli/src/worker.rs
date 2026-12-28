@@ -17,6 +17,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use slip_digest::map::{cause_word, counters, map_unit, map_unit_owned, with_input};
+use slip_digest::symbols::Asked;
 use slip_digest::{Cause, Detail, Options, ReadOnlyFiles};
 use slip_exec::store::{Access, Object, Store};
 use slip_exec::worker::{ImageIdentity, Job, Post, PostImage, ServeOptions, Task, serve};
@@ -41,6 +42,7 @@ use crate::args::WorkerArgs;
 use crate::image::Image;
 use crate::migrate_run::placement;
 use crate::skipped_includes::SkippedIncludes;
+use crate::symbols::Compilers;
 use crate::verify_job::{Params, verify_caching_diagnostics};
 use crate::verify_sites::Sites;
 
@@ -109,6 +111,9 @@ pub struct MapTask {
     /// published as content-addressed `FactBlob`s and referenced by shard
     /// section 40 (`facts`).
     survey_rule: Option<MigrateRule>,
+    /// The rules that lead to the image, when the walk of the source keeps
+    /// the front end's symbols, and whose symbols these are (`crate::symbols`).
+    symbols: Option<(RuleTable, Arc<Compilers>)>,
     survey_cover_records: bool,
     survey_placement: Option<(std::path::PathBuf, placement::Pass)>,
     /// When set alongside `survey_rule`, runs round >= 1 harness migration planning
@@ -192,6 +197,7 @@ pub(crate) fn map_script_job(
         false,
         Some(&mut state.loaded),
         base_img.as_ref().map(|(img_id, ovly_id, ovly)| (*img_id, *ovly_id, ovly.as_ref(), store)),
+        None,
     )
 }
 
@@ -446,7 +452,7 @@ impl Task for MapTask {
                     true,
                     rule,
                     (*files_id, ownership),
-                    mp,
+                    (mp, self.symbols.as_ref().map(|(rules, by)| by.asked(&job.observer, rules))),
                     job.plan,
                     base_img.as_ref(),
                     store,
@@ -482,6 +488,10 @@ impl Task for MapTask {
             base_img
                 .as_ref()
                 .map(|(img_id, ovly_id, ovly)| (*img_id, *ovly_id, ovly.as_ref(), store)),
+            self.symbols
+                .as_ref()
+                .filter(|_| transform.is_none() && files.is_none())
+                .map(|(rules, by)| (store, by.asked(&job.observer, rules))),
         )
     }
 }
@@ -576,7 +586,7 @@ fn map_shard(
     transform: Option<(&Transform, Digest)>,
     owned: Option<(Digest, &Ownership, &Store, &mut HashSet<Digest>)>,
 ) -> Result<Shard, String> {
-    map_shard_with_reach_net(observer, round, negatives, transform, owned, false, None, None)
+    map_shard_with_reach_net(observer, round, negatives, transform, owned, false, None, None, None)
 }
 
 /// Kiln recording options for plain / judge / transform map passes (WP-482).
@@ -698,6 +708,7 @@ fn map_shard_with_reach_net(
     reach_net: bool,
     mut script: Option<&mut transform::LoadedScript<'_>>,
     base_image: Option<(Digest, Digest, &Overlay, &Store)>,
+    symbols: Option<(&Store, Asked<'_>)>,
 ) -> Result<Shard, String> {
     let rules = RuleTable::empty();
     let options = Options {
@@ -712,6 +723,7 @@ fn map_shard_with_reach_net(
         reach_net,
         tokens: &[],
         owned_lists: false,
+        symbols: symbols.map(|(_, asked)| asked),
     };
     let identity = |path: &[u8]| path.to_vec();
     let parse = map_parse_options(
@@ -840,6 +852,14 @@ fn map_shard_with_reach_net(
             )?;
             shard.counters.extend(owned_counters);
             shard.owned_lists = Some(section);
+        }
+        if let Some((store, _)) = symbols {
+            shard.symbols = Some(crate::symbols::publish(
+                store,
+                &observer.main.path,
+                &output.symbols,
+                &output.owners,
+            )?);
         }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
         shard.digests = Some(output.digests);
@@ -1430,7 +1450,7 @@ fn map_shard_migrate_plan(
     negatives: bool,
     rule: &MigrateRule,
     (files_id, ownership): (Digest, &Ownership),
-    mp: &MigratePlanWorker,
+    (mp, symbols): (&MigratePlanWorker, Option<Asked<'_>>),
     plan_id: Digest,
     base: Option<&(Digest, Digest, Arc<Overlay>)>,
     store: &Store,
@@ -1507,6 +1527,7 @@ fn map_shard_migrate_plan(
                 rule_use: false,
                 reach_net: false,
                 owned_lists: false,
+                symbols,
             };
             pre = map_unit(unit, &options, &identity);
         }
@@ -1575,6 +1596,14 @@ fn map_shard_migrate_plan(
         plain.round = crate::migrate_run::pre_lane(round);
         plain.counters.extend(counters(&output));
         plain.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        if symbols.is_some() {
+            plain.symbols = Some(crate::symbols::publish(
+                store,
+                &observer.main.path,
+                &output.symbols,
+                &output.owners,
+            )?);
+        }
         plain.digests = Some(output.digests);
         plain.names = Some(slip_model::names::Names {
             units: output
@@ -1700,12 +1729,15 @@ fn map_shard_migrate_plan(
 /// `RuleTable`) and the image are kept from one job to the next while the
 /// job's `post.declared` and `post.image` are the same.
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "one per option of the command line")]
 pub struct VerifyTask {
     store: Option<Store>,
     limit: usize,
     locate: usize,
     closed_world: bool,
     declared_world: bool,
+    /// Whose symbols the image's shard keeps (`crate::symbols`).
+    symbols: Option<Arc<Compilers>>,
     diagnostics_dir: Option<std::path::PathBuf>,
     ladders: bool,
     observe: Option<(MigrateRule, std::path::PathBuf)>,
@@ -1726,6 +1758,7 @@ impl VerifyTask {
             locate: size(locate),
             closed_world: false,
             declared_world: false,
+            symbols: None,
             diagnostics_dir: None,
             ladders: false,
             observe: None,
@@ -1736,9 +1769,16 @@ impl VerifyTask {
 
     /// Use the worker's diagnostic transport, including post-image
     /// placement evidence for ladder jobs, in a worker serving this task.
-    pub fn configure_diagnostics(&mut self, args: &WorkerArgs) {
+    ///
+    /// # Errors
+    ///
+    /// The file of the compilers cannot be read.
+    pub fn configure_diagnostics(&mut self, args: &WorkerArgs) -> Result<(), String> {
         self.ladders = args.verify_ladders;
         self.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
+        self.symbols =
+            args.symbols_compilers.as_deref().map(Compilers::read).transpose()?.map(Arc::new);
+        Ok(())
     }
 }
 
@@ -1759,7 +1799,7 @@ pub(crate) fn make_params(
     post: &Post,
     limit: usize,
     locate: usize,
-    (closed_world, declared_world): (bool, bool),
+    (closed_world, declared_world, symbols): (bool, bool, Option<&Arc<Compilers>>),
     kept: Option<(Digest, PostImage, Params, Sites)>,
 ) -> Result<(Digest, PostImage, Params, Sites), String> {
     if let Some((declared, image, mut params, sites)) = kept
@@ -1799,6 +1839,7 @@ pub(crate) fn make_params(
         limit,
         locate,
         closed_world,
+        symbols: symbols.cloned(),
         skipped_includes: SkippedIncludes::new(declared_world),
     };
     Ok((id, post.image.clone(), params, sites))
@@ -1839,7 +1880,7 @@ impl Task for VerifyTask {
             post,
             self.limit,
             self.locate,
-            (self.closed_world, self.declared_world),
+            (self.closed_world, self.declared_world, self.symbols.as_ref()),
             self.kept.take(),
         )?;
         let mut capture = if self.ladders {
@@ -1949,6 +1990,17 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let symbols = args.symbols.as_ref().map(|(from, to)| {
+        let rule = MigrateRule::parse(from, to)?;
+        RuleTable::new(vec![rule.to_key_rule()]).map_err(|e| e.to_string())
+    });
+    let symbols = match symbols.transpose() {
+        Ok(symbols) => symbols,
+        Err(e) => {
+            let _ = writeln!(std::io::stderr(), "slip __worker: symbols: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let placement = |dir| match args.migrate_sites_dir.as_deref() {
         Some(sites) => placement::Pass::read(&sites.join(dir)),
         None => Ok(None),
@@ -1985,7 +2037,11 @@ pub fn main(args: &WorkerArgs) -> ExitCode {
     task.map.start_up_census.clone_from(&args.start_up_census);
     task.verify.closed_world = args.closed_world;
     task.verify.declared_world = args.closed_world_declared;
-    task.verify.configure_diagnostics(args);
+    if let Err(e) = task.verify.configure_diagnostics(args) {
+        let _ = writeln!(std::io::stderr(), "slip __worker: symbols: {e}");
+        return ExitCode::FAILURE;
+    }
+    task.map.symbols = symbols.zip(task.verify.symbols.clone());
     if args.verify_ladders {
         task.verify.observe = task.map.survey_rule.clone().zip(args.migrate_sites_dir.clone());
     }
@@ -2310,7 +2366,8 @@ template <class T> requires (sizeof(f(T())) == 1) struct P<T*> { int x; };
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let shard =
-            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None).unwrap();
+            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None, None)
+                .unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         let tu_wide = shard
@@ -2375,7 +2432,8 @@ int use() { return hdr_a() + hdr_b(); }
             origins: vec![Origin { configuration: 0, entry: 0 }],
         };
         let shard =
-            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None).unwrap();
+            super::map_shard_with_reach_net(&obs, 1, false, None, None, true, None, None, None)
+                .unwrap();
         let _ = std::fs::remove_dir_all(&root);
         assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
         let tu_wide = shard

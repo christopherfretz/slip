@@ -1645,6 +1645,7 @@ fn collisions(
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: None,
     };
     crate::walk::run_with(input, &options, |w, written, output| {
         let mut keys = HashSet::new();
@@ -2050,6 +2051,7 @@ template<class T> int call",
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
+                    symbols: None,
                 };
                 let parts = crate::walk::run_with(&input, &options, |_, written, _| {
                     written

@@ -12,20 +12,20 @@ use super::*;
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
 const SWITCH: &str = "SLIP_TRIAL_REACH_HOLDS";
 
-struct Ran {
+pub(super) struct Ran {
     root: case_scratch::Scratch,
-    summary: Value,
-    out: String,
+    pub(super) summary: Value,
+    pub(super) out: String,
 }
 
 /// What a run ends with.
 #[derive(Debug, PartialEq)]
-struct End<'a> {
-    stop: &'a str,
-    stayers: Vec<&'a str>,
-    movers: u64,
-    plans: usize,
-    judgments: u64,
+pub(super) struct End<'a> {
+    pub(super) stop: &'a str,
+    pub(super) stayers: Vec<&'a str>,
+    pub(super) movers: u64,
+    pub(super) plans: usize,
+    pub(super) judgments: u64,
 }
 
 fn name(unit: &Value) -> &str {
@@ -41,7 +41,7 @@ impl Ran {
         names
     }
 
-    fn end(&self) -> End<'_> {
+    pub(super) fn end(&self) -> End<'_> {
         let census = get_field(&self.summary, "stayer_census").unwrap();
         End {
             stop: get_str(&self.summary, "stop_reason").unwrap(),
@@ -85,7 +85,7 @@ impl Ran {
         get_u64(get_field(census, "pinned_by_class").unwrap(), "hold:reach")
     }
 
-    fn patch(&self) -> String {
+    pub(super) fn patch(&self) -> String {
         fs::read_to_string(self.root.join("final.patch")).unwrap_or_default()
     }
 }
@@ -97,7 +97,13 @@ fn units<'a>(files: &[(&'a str, &str)]) -> Vec<&'a str> {
 
 /// One run of the engine from `llvm` to `mason`, with the switch off or on. The
 /// files below `dep/` are read-only.
-fn run(tag: &str, files: &[(&str, &str)], policy: &str, on: bool, standard: &str) -> Ran {
+pub(super) fn run(
+    tag: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    on: bool,
+    standard: &str,
+) -> Ran {
     run_with(tag, files, policy, on.then_some("1"), true, standard)
 }
 
@@ -467,12 +473,13 @@ inline int other(const Free &f) { return f.n; }
         assert_eq!(on.end(), end, "{}", on.out);
         assert_eq!(on.reached(), [format!("1: {print} < llvm::Holder")]);
 
-        // The judge refuses the image below, and then nothing moves.
+        // The comparison refuses the image below and names the function, which
+        // stays in a second plan (WP-799).
         let off = run("print", &files, "stay llvm::Holder\n", false, standard);
-        let stayers = vec!["llvm::Free", "llvm::Holder", print, "llvm::other(const llvm::Free &)"];
-        let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+        let stayers = vec!["llvm::Holder", print];
+        let end = End { stop: "refusal_free", stayers, movers: 2, plans: 2, judgments: 2 };
         assert_eq!(off.end(), end, "{}", off.out);
-        assert!(off.out.contains("finding: DerivedChanged"), "{}", off.out);
+        assert!(off.out.contains("not confirmed"), "{}", off.out);
     }
     let moved = "#pragma once
 namespace llvm { struct Holder { int n = 5; }; }
@@ -681,6 +688,25 @@ fn wp819_another_value_of_the_variable_is_off() {
             assert_eq!(ran.end(), end, "{value:?}: {}", ran.out);
             assert!(!ran.out.contains("found only through"), "{}", ran.out);
         }
+    }
+}
+
+/// `spec/landed/migrate/WP-863.md` §5: the spread of one stay. A policy keeps the
+/// friend of a class. The class stays with it, then its operator, which is found
+/// only through the class, and no more: `other` moves in the first plan. The use
+/// is an operator expression in a second file and in a member.
+#[test]
+fn wp863_a_friend_that_stays_keeps_its_class_and_no_more() {
+    let b = NUM_B.replace("llvm::Num(-llvm::Num(3)).get()", "(-llvm::Num(3)).get()");
+    assert_ne!(b, NUM_B);
+    let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", &*b), ("c.cpp", NUM_C)];
+    for standard in STANDARDS {
+        let ran = run("friend", &files, STAY_HASH, true, standard);
+        let stayers = vec!["llvm::Num", HASH, MINUS];
+        let end = End { stop: "refusal_free", stayers, movers: 1, plans: 1, judgments: 1 };
+        assert_eq!(ran.end(), end, "{}", ran.out);
+        let line = "+int b() { return (-llvm::Num(3)).get() + mason::other(1); }";
+        assert!(ran.patch().contains(line), "{}", ran.patch());
     }
 }
 

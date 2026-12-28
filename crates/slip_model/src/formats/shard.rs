@@ -15,10 +15,10 @@ use super::common::{
 };
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, causes,
-    cmdline_skipped, consulted, digests, edits, existing_use, facts, found, insertions, made_by,
-    names, negatives, one_sided_derived, open, owned_lists, ownership, ownership_pending, pins,
-    read_container, read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings,
-    token_homes, token_use, verdict, watched,
+    cmdline_skipped, consulted, differing_rows, digests, edits, existing_use, facts, found,
+    insertions, made_by, names, negatives, one_sided_derived, open, owned_lists, ownership,
+    ownership_pending, pins, read_container, read_only_cuts, rebuilt_use, relaxed,
+    render_container, seal, spellings, token_homes, token_use, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -62,6 +62,9 @@ const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 const BASE_IMAGE: u64 = 51;
 /// Content id of the observer's pending ownership evidence (WP-477).
 const PENDING_SITES: u64 = 52;
+const DIFFERING_ROWS: u64 = differing_rows::ID;
+/// Content id of the front end's symbols of the parsed image (WP-713).
+const SYMBOLS: u64 = 57;
 
 use super::MESSAGE_MAX;
 
@@ -97,6 +100,8 @@ enum Loc {
     Relaxed(relaxed::Loc),
     OwnedLists(owned_lists::Loc),
     PendingSites,
+    DifferingRows(differing_rows::Loc),
+    Symbols,
     OwnershipPending(ownership_pending::Loc),
     Pins(pins::Loc),
     /// A migration shard (`consulted` present) with a `refuse` claim in `edits`
@@ -141,6 +146,8 @@ impl Loc {
             Loc::Relaxed(l) => l.path(),
             Loc::OwnedLists(l) => l.path(),
             Loc::PendingSites => "sections.pending_sites".to_owned(),
+            Loc::DifferingRows(l) => l.path(),
+            Loc::Symbols => "sections.symbols".to_owned(),
             Loc::OwnershipPending(l) => l.path(),
             Loc::Pins(l) => l.path(),
             Loc::NoPins => "sections.pins".to_owned(),
@@ -316,7 +323,7 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Consulted(l), what));
     }
-    // `relaxed`, id 45 (WP-187; 42 retired by WP-189 FR2).
+    // `relaxed`, id 54 (WP-187; 42 and 45 are retired).
     if let Some(r) = &s.relaxed {
         let cx =
             relaxed::Context { phase, status, verdict_kind: s.verdict.as_ref().map(|v| v.kind) };
@@ -378,6 +385,16 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
             Loc::PendingSites,
             "a pending_sites section in a shard whose status is not ok",
         ));
+    }
+    // `differing_rows`, id 56 (critical; WP-799).
+    if let Some(rows) = &s.differing_rows
+        && let Some((l, what)) =
+            differing_rows::violation(rows, phase, status, s.verdict.as_ref().map(|v| v.kind))
+    {
+        return Some((Loc::DifferingRows(l), what));
+    }
+    if s.symbols.is_some() && status != Status::Ok {
+        return Some((Loc::Symbols, "a symbols section in a shard whose status is not ok"));
     }
     // `read_only_cuts`, id 64 (ignorable): last.
     if let Some(c) = &s.read_only_cuts
@@ -473,8 +490,6 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
         (OWNERSHIP_PENDING, section(s.ownership_pending.as_ref(), ownership_pending::encode)),
-        // `relaxed` is id 45 since WP-189 FR2 (42 retired), after `ownership_pending`.
-        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (PINS, section(s.pins.as_ref(), |e, x| pins::encode(e, x))),
         (
             CMDLINE_SKIPPED,
@@ -502,6 +517,14 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (
             PENDING_SITES,
             section(s.pending_sites.as_ref(), |e, d| {
+                e.digest(d);
+            }),
+        ),
+        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
+        (DIFFERING_ROWS, section(s.differing_rows.as_ref(), differing_rows::encode)),
+        (
+            SYMBOLS,
+            section(s.symbols.as_ref(), |e, d| {
                 e.digest(d);
             }),
         ),
@@ -572,6 +595,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             INCOMPLETE,
             BASE_IMAGE,
             PENDING_SITES,
+            DIFFERING_ROWS,
+            SYMBOLS,
             READ_ONLY_CUTS,
             MADE_BY,
             CAUSES,
@@ -617,6 +642,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         incomplete_sec,
         base_image_sec,
         pending_sites_sec,
+        differing_rows_sec,
+        symbols_sec,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -860,6 +887,23 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(id), at)
         }
     };
+    let (symbols, symbols_at) = match symbols_sec {
+        None => (None, 0),
+        Some(mut d) => {
+            let at = d.offset();
+            let id = d.digest()?;
+            d.finish()?;
+            (Some(id), at)
+        }
+    };
+    let (differing_rows, differing_rows_at) = match differing_rows_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = differing_rows::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (ownership_pending, ownership_pending_at) = match ownership_pending {
         None => (None, None),
         Some(mut d) => {
@@ -982,6 +1026,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         owned_lists,
         ownership_pending,
         pending_sites,
+        differing_rows,
+        symbols,
         pins,
         cmdline_skipped,
         read_only_cuts,
@@ -1078,6 +1124,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 |o| o.of(l),
             ),
             Loc::PendingSites => pending_sites_at,
+            Loc::DifferingRows(l) => differing_rows_at.as_ref().map_or_else(
+                || unreachable!("a differing_rows violation without differing_rows"),
+                |o| o.of(l),
+            ),
+            Loc::Symbols => symbols_at,
             Loc::OwnershipPending(l) => ownership_pending_at.as_ref().map_or_else(
                 || unreachable!("an ownership_pending violation without ownership_pending"),
                 |o| o.of(l),
@@ -1124,7 +1175,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 38] = [
+const SECTION_NAMES: [SectionName; 40] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1149,7 +1200,6 @@ const SECTION_NAMES: [SectionName; 38] = [
     SectionName { id: CONSULTED, name: "consulted", required: false },
     SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
     SectionName { id: OWNERSHIP_PENDING, name: "ownership_pending", required: false },
-    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: PINS, name: "pins", required: false },
     SectionName { id: CMDLINE_SKIPPED, name: "cmdline_skipped", required: false },
     SectionName { id: RULE_USE, name: "rule_use", required: false },
@@ -1157,6 +1207,9 @@ const SECTION_NAMES: [SectionName; 38] = [
     SectionName { id: INCOMPLETE, name: "incomplete", required: false },
     SectionName { id: BASE_IMAGE, name: "base_image", required: false },
     SectionName { id: PENDING_SITES, name: "pending_sites", required: false },
+    SectionName { id: RELAXED, name: "relaxed", required: false },
+    SectionName { id: DIFFERING_ROWS, name: "differing_rows", required: false },
+    SectionName { id: SYMBOLS, name: "symbols", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
@@ -1260,9 +1313,6 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.ownership_pending {
         sections.push(("ownership_pending", ownership_pending::render(x)));
     }
-    if let Some(x) = &s.relaxed {
-        sections.push(("relaxed", relaxed::render(x)));
-    }
     if let Some(x) = &s.pins {
         sections.push(("pins", pins::render(x)));
     }
@@ -1283,6 +1333,15 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     }
     if let Some(id) = &s.pending_sites {
         sections.push(("pending_sites", json_digest(id)));
+    }
+    if let Some(x) = &s.relaxed {
+        sections.push(("relaxed", relaxed::render(x)));
+    }
+    if let Some(rows) = &s.differing_rows {
+        sections.push(("differing_rows", differing_rows::render(rows)));
+    }
+    if let Some(id) = &s.symbols {
+        sections.push(("symbols", json_digest(id)));
     }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
@@ -1337,7 +1396,6 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         consulted,
         owned_lists,
         ownership_pending,
-        relaxed,
         pins_sec,
         cmdline_skipped,
         rule_use,
@@ -1345,6 +1403,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         incomplete_sec,
         base_image_sec,
         pending_sites_sec,
+        relaxed,
+        differing_rows_sec,
+        symbols_sec,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -1443,6 +1504,10 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         owned_lists.map(|v| owned_lists::read(v, &sections.key("owned_lists"))).transpose()?;
     let pending_sites =
         pending_sites_sec.map(|v| read_digest(v, &sections.key("pending_sites"))).transpose()?;
+    let differing_rows = differing_rows_sec
+        .map(|v| differing_rows::read(v, &sections.key("differing_rows")))
+        .transpose()?;
+    let symbols = symbols_sec.map(|v| read_digest(v, &sections.key("symbols"))).transpose()?;
     let ownership_pending = ownership_pending
         .map(|v| ownership_pending::read(v, &sections.key("ownership_pending")))
         .transpose()?;
@@ -1503,6 +1568,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         owned_lists,
         ownership_pending,
         pending_sites,
+        differing_rows,
+        symbols,
         pins,
         cmdline_skipped,
         read_only_cuts,

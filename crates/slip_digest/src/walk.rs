@@ -2217,6 +2217,14 @@ fn run_decided<R>(
     // the operand counters come after the others.
     counters.sort_by(|a, b| a.name.cmp(&b.name));
     let namespace_surplus = crate::ns_refs::surplus(&mut w, &written);
+    let (symbols, owners) = if let Some(asked) = &options.symbols {
+        let (symbols, missed, owners) = crate::symbols::rows(&mut w, asked);
+        counters.extend(missed);
+        counters.sort_by(|a, b| a.name.cmp(&b.name));
+        (symbols, owners)
+    } else {
+        Default::default()
+    };
     let counting = w.rule_use.take();
     let directives = crate::ns_refs::directives(&mut w, &written);
     let aliases = crate::ns_refs::aliases(&mut w, &written);
@@ -2262,6 +2270,8 @@ fn run_decided<R>(
     let cmdline_once_guard_skips = if options.rules.is_empty() { 0 } else { w.cmdline_skips() };
     let mut output = Output {
         digests,
+        symbols,
+        owners,
         counters,
         causes,
         all_causes,
@@ -2584,6 +2594,7 @@ fn outcome_keys(
             kinds: Vec::new(),
             subst_kind: "",
             template: String::new(),
+            choices: Vec::new(),
         })
         .collect();
     for u in written {
@@ -2604,6 +2615,7 @@ fn outcome_keys(
             }
         }
         if let Some(part) = u.substitution() {
+            crate::subst::add_choices(w, part, &mut o.choices);
             if o.subst_kind.is_empty() || o.subst_kind == OPERANDS_WORD {
                 (o.subst_kind, o.template) = crate::subst::outcome_facts(w, part);
             }

@@ -553,12 +553,29 @@ fn proc_cpu_ns() -> Option<u64> {
 /// Fields 14 (`utime`) and 15 (`stime`) of a `/proc/<pid>/stat` line, in
 /// nanoseconds.
 pub fn cpu_ns_from_stat(text: &str) -> Option<u64> {
+    two_times(text, 14)
+}
+
+/// Fields 16 (`cutime`) and 17 (`cstime`) of such a line, in nanoseconds:
+/// the time of the children that the process waited for, and of those that
+/// they waited for.
+pub fn children_cpu_ns_from_stat(text: &str) -> Option<u64> {
+    two_times(text, 16)
+}
+
+/// That of this process; `None` where unavailable.
+pub fn children_cpu_ns() -> Option<u64> {
+    children_cpu_ns_from_stat(&std::fs::read_to_string("/proc/self/stat").ok()?)
+}
+
+/// The sum of the field `first` and the one after it, which are times.
+fn two_times(text: &str, first: usize) -> Option<u64> {
     let rest = text.rsplit_once(')')?.1;
     // `rest` starts at field 3 (state).
-    let mut fields = rest.split_whitespace().skip(11);
-    let utime: u64 = fields.next()?.parse().ok()?;
-    let stime: u64 = fields.next()?.parse().ok()?;
-    Some(utime.saturating_add(stime).saturating_mul(NS_PER_TICK))
+    let mut fields = rest.split_whitespace().skip(first - 3);
+    let user: u64 = fields.next()?.parse().ok()?;
+    let system: u64 = fields.next()?.parse().ok()?;
+    Some(user.saturating_add(system).saturating_mul(NS_PER_TICK))
 }
 
 /// `VmHWM` of this process in bytes; 0 where unavailable.

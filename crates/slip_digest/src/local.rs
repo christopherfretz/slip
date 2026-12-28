@@ -2388,6 +2388,7 @@ mod tests {
                                 reach_net: false,
                                 tokens: &[],
                                 owned_lists: false,
+                                symbols: None,
                             };
                             Some(crate::walk::run_with(&input, &options, |w, u, o| f(w, u, &o)))
                         },
@@ -2999,6 +3000,7 @@ mod tests {
                                 reach_net: false,
                                 tokens: &[],
                                 owned_lists: false,
+                                symbols: None,
                             };
                             let normal = crate::walk::run_with(&input, &options, |_, u, _| {
                                 keys_and_digests(u)
@@ -3097,6 +3099,7 @@ mod tests {
                                 reach_net: false,
                                 tokens: &[],
                                 owned_lists: false,
+                                symbols: None,
                             };
                             let normal = crate::walk::run_with(&input, &options, |_, u, _| {
                                 keys_and_digests(u)
@@ -3759,6 +3762,7 @@ mod tests {
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
+                        symbols: None,
                     };
                     RESCAN_TYPES.with(|c| c.set(rescan));
                     let _guard = Reset;

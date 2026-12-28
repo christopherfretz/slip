@@ -2443,7 +2443,9 @@ The observer is **verified** when there is no finding.
      are present and 0, and no key of either walk carries a sentinel cause
      of a table that is not whole or keys that are off
      (`substitution/off`, `/prefix-keys`, `/module-keys`,
-     `/module-keys-left-out`, `/incomplete`, `/local`, `/kind`).
+     `/module-keys-left-out`, `/incomplete`, `/local`, `/kind`), or the
+     cause of a lookup whose set can lack a candidate
+     (`/lookup-incomplete`): the same one can be missing in both images.
    - Every indeterminate key of either walk is a finding, and every
      finding outside the matched pairs has an indeterminate key in some walk (§4 steps 1 and 3);
      inputs that disagree leave the observer out.
@@ -2707,8 +2709,41 @@ site passes (none is recorded). Step 3 decides a failed attempt with or
 without one (WP-289: the attempt rule reads the walk's places and the
 holders' units, never a rule). If every site passes yet no site's strict payloads
 differ, the strict digests could not have differed and comparison fails with
-`CompareError::RelaxedNoSiteDiff`. `Accepted::pattern` hashes `(class, key,
-frame, count, per set site: pre payload, post payload)` and excludes `sel`, so
+`CompareError::RelaxedNoSiteDiff`. A statement site (the operator list of a
+dependent range-for, `digest.md` §8.1, WP-876) passes only when its payloads are
+equal. Its elements have no class, and no exemption lets the list differ. Where the
+relaxed digests are equal and only the classes of the elements, or a statement site
+that differs, refuse, the row is marked sets-only. It stays `changed`:
+its key is in `Comparison::sets_only` (WP-875), which `verdict` ignores. Only a
+pair of `D` is marked, and only if no site refuses for another reason: a set with
+`keep`, a payload that its elements do not give, no used namespace rule, or a
+string. A run that compares compiled code may ask it about the reader then
+(`spec/landed/migrate/WP-799.md` §1).
+
+**Assertion pairs** (WP-877). A class of `D` can have member sites (`digest.md`
+§8.1). With equal relaxed digests the two images have as many, in one order. A
+site with one key in both passes. One with two keys, `gone` in the pre-image and
+`new` in the post-image, is an **assertion pair** if all of these hold, else the
+class is refused with the counter named:
+- `alike`: no other member site of the class has its relaxed digest, in either
+  image;
+- `units`: `gone` has exactly one unit in the pre-image and none in the post-image,
+  `new` the reverse; both are declared, determinate, of one group class, named by no
+  exemption, and have a `RelaxedUnit`;
+- `operands`: the operand units of the two (`digest-kinds.md` §3.1, kind 35) are
+  determinate and equal;
+- `step`: the relaxed digests of the two are equal, neither key has an alternate,
+  each site passes or is refused by the classes of its elements alone, and one at
+  least differs.
+
+A pair is never accepted here, also where every element passes. The key of the
+class goes to `sets_only`, the pair to `Comparison::assertion_pairs`, and all three
+findings stay: `changed`, `removed`, `added`. A class with another difference has
+unequal relaxed digests and no pair. An assertion that no class lists as a
+site (at namespace scope, in a function, in a local class) is in no pair.
+
+`Accepted::pattern` hashes `(class, key,
+frame, count, per set site and statement site: pre payload, post payload)` and excludes `sel`, so
 observers with different specialisations share one `pattern` key for the
 cross-observer witness fold (§9.3). `verdict` ignores `Comparison::accepted`,
 as it ignores `notes`. Step 4, `removed`, `added`, `indeterminate`, the
@@ -3309,7 +3344,7 @@ row 1): a shard of another build is not "no note". Under the run's `--strict-nam
 
 **Stringised macro-argument notes (`strings_changed`, WP-188).** Each pair
 accepted by step 2r (§4) with `Accepted.strings > 0` (recorded in shard
-section 45, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
+section 54, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
 `name`, `count = Accepted.strings`), folded across `verified` and `mismatch`
 shards under the fold checks of §9.3 (an `OVLY` v2 overlay with spans; since
 WP-285 with or without a namespace rule). For a claim kind 1 (spelled obligation) mark in step 2r,
@@ -4634,7 +4669,7 @@ bytes, and `rank` from the kind:
 - The report's groups (§7.1) use the same rank. `names_changed` and
   `strings_changed` (WP-188) are not `FindingKind`s and are never in a verdict:
   a `names_changed` note (§4.4) is in the shard's `names` section, and a
-  `strings_changed` note (§4.4) is in shard section 45 (`relaxed`,
+  `strings_changed` note (§4.4) is in shard section 54 (`relaxed`,
   `Accepted.strings > 0`). Only the report makes them findings, under
   `--strict-names` and `--strict-strings` (§7.1), ranked together after every
   kind of this table.
@@ -5308,8 +5343,13 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.sites.pack_unplaced` | paired direct holders and specialisations refused for a pack with incomplete ownership on either image (§4.5), counted once per pair and omitted when zero |
 | `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
+| `verify.outcome.equal_undecided` | of a `mismatch` that is not `verified-by-outcome`, those of its undecided keys that have the same units, causes and unrecorded choices in both images, when nothing else speaks against it apart from cleared nominations (`spec/landed/migrate/WP-794.md` §1) and, in a walk with ladders, the rows of section 56 (`spec/landed/migrate/WP-799.md`); present only then. No verdict and no tier reads it: a migration with ladders may ask the compiler about such an observer |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 | `verify.strings.qualified_name` | without a namespace rule, the pre-image's string sites with a mark whose claim's pre range is exactly the name of a reference written qualified (`::f`, `n::f`) and does not hold (§4.4, WP-285): the reason `string_qualified_name` of §7.4; only when not 0 |
+| `verify.relaxed.sets_only`, `.gained`, `.lost` | `changed` rows marked sets-only (§4 step 2r, WP-875); of those, the rows with an element that only the post-image has in a set that the classes refuse, and with one that only the pre-image has. Each emitted only when not 0 |
+| `verify.relaxed.assertion_pairs` | assertion pairs (§4 step 2r, WP-877): a `removed` and an `added` row that are one `static_assert`. Emitted only when not 0 |
+| `verify.relaxed.assertion_pairs_refused.alike`, `.units`, `.operands`, `.step` | classes refused because a member site with two keys is no pair, by the first condition that fails. Each is also in `verify.relaxed.refused.site`. Emitted only when not 0 |
+| `verify.relaxed.refused.digest`, `.keep`, `.site`, `.no_unit` | why step 2r refused (WP-875): unequal relaxed digests or numbers of sites; first a set with `keep`; first another site, or a derived pair that only the classes refuse. These three and `.sets_only` add up to `.refused`. `.no_unit` counts pairs of one unit each where an image has no `RelaxedUnit`, and is not in `.refused`. Each emitted only when not 0 |
 | `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
@@ -6778,7 +6818,7 @@ round 2: per how, the rows and `named_more` add up to the sum of the
 `unlisted_rowless` counter, §9.1, is no more than its rows leave out),
 an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
-rules, one whose `relaxed` section (section 45, `model.md` §8.11, WP-187)
+rules, one whose `relaxed` section (section 54, `model.md` §8.11, WP-187)
 contains an entry with both `changed` empty and `strings == 0`, has any
 non-empty `changed` when the declaration has no namespace rule (changed set
 sites are accepted only under one; `strings > 0` is accepted without one
@@ -6990,7 +7030,7 @@ meanwhile. A shard that fails before its verdict (`failed`, `diagnosed`,
 
 **Cross-observer G-pat witness fold and residue `pattern_unwitnessed`** (WP-189).
 Over every `verified` and `mismatch` shard of this run (never `unverifiable`,
-matching `rule_use` and `spellings`), each `Accepted` entry of section 45 with
+matching `rule_use` and `spellings`), each `Accepted` entry of section 54 with
 non-empty `changed` folds its changed sites, set sites and the string
 sites a pattern defers (§4.4, WP-526), by `(a.pattern, cs.index)`
 (per changed site, over the whole run, independent of observer order). A site

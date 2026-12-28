@@ -514,8 +514,8 @@ fn next_plan(
             Ok(crate::migrate_run::census::Follows::new())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
-        let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).unwrap().is_some()
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &mut driver, 1).unwrap().is_some()
     });
     (again, asked.into_inner())
 }
@@ -565,8 +565,8 @@ fn wp793_a_reader_without_an_answer_makes_something_stay() {
             let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
             let tracks = [track(READER, &["/src/m.cpp"])];
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
-            let (table, driver) = (Physical::default(), Driver::default());
-            p.stay(&result, &BTreeSet::from(movers), &table, &basis, &driver, judges).unwrap()
+            let (table, mut driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &BTreeSet::from(movers), &table, &basis, &mut driver, judges).unwrap()
         });
         assert!(round.is_some(), "{why:?}");
         assert_eq!(p.pins, BTreeSet::from([stays]), "{why:?}");
@@ -593,11 +593,138 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
         let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
         let tracks = [track(READER, &["/src/m.cpp"])];
         let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
-        let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(&result, &BTreeSet::from([UNIT, own]), &table, &basis, &driver, 0).unwrap()
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        p.stay(&result, &BTreeSet::from([UNIT, own]), &table, &basis, &mut driver, 0).unwrap()
     });
     assert!(round.is_some());
     assert_eq!(p.pins, BTreeSet::from([UNIT, own]));
+}
+
+/// WP-863 §4. What stays after each refusal of one reader, whose own file has
+/// `OWN` and whose header has `READ`. The refusals name `0x10`, `0x11` and so on
+/// for their symbols; one without a symbol says that the code differs.
+fn stays_after(refusals: &[&[&str]]) -> Vec<Digest> {
+    const OWN: Digest = Digest([7; 32]);
+    const READ: Digest = Digest([8; 32]);
+    let mut p = projection();
+    p.survey = blame::Survey::with_members(&[(b"/src/m.cpp", OWN), (b"/src/h.h", READ)]);
+    let units: Vec<_> = (0x10..).take(refusals.len()).map(|n| Digest([n; 32])).collect();
+    let mut stayed = Vec::new();
+    for (symbols, unit) in refusals.iter().zip(&units) {
+        let mut refusal = crate::migrate_run::second::Refusal::default();
+        refusal.movers.insert(*unit);
+        refusal.nameless = symbols.iter().map(|s| (*s).to_owned()).collect();
+        let unread = BTreeMap::from([(READER, RecheckFailure::Unavailable)]);
+        let mut m = Measured { unread, ..measured(&p, &[], &[]) };
+        m.verdict.emitted.insert(READER, refusal);
+        let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+        let movers = units.iter().copied().chain([OWN, READ]);
+        let movers = movers.filter(|unit| !p.pins.contains(unit)).collect();
+        let before = p.pins.clone();
+        let round = with_basis("wp863-stays", |basis| {
+            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let tracks = [track(READER, &["/src/m.cpp", "/src/h.h"])];
+            let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+            let (table, mut driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &movers, &table, &basis, &mut driver, 0).unwrap()
+        });
+        assert!(round.is_some());
+        let new: Vec<_> = p.pins.difference(&before).copied().collect();
+        let [new] = new[..] else { panic!("{new:?}") };
+        stayed.push(new);
+    }
+    stayed
+}
+
+/// WP-863 §4. A symbol without a name that is refused again was not cured by
+/// what stayed for it: then its file stays, and then all that it reads. While
+/// all symbols are new the units that they name stay, three times. Code that
+/// differs has one such stay, and none after another.
+#[test]
+fn wp863_what_a_refusal_names_stays_while_its_symbols_are_new() {
+    let stays = |refusals: &[&[&str]]| -> Vec<u8> {
+        stays_after(refusals).into_iter().map(|unit| unit.0[0]).collect()
+    };
+    assert_eq!(stays(&[&["a"], &["a"], &["a"]]), [0x10, 7, 8]);
+    assert_eq!(stays(&[&["a"], &["b"], &["a", "c"], &["d"]]), [0x10, 0x11, 7, 8]);
+    assert_eq!(stays(&[&["a"], &["b"], &["c"], &["d"], &["e"]]), [0x10, 0x11, 0x12, 7, 8]);
+    assert_eq!(stays(&[&[], &[], &["a"]]), [0x10, 7, 8]);
+    assert_eq!(stays(&[&["a"], &[]]), [0x10, 7]);
+    assert_eq!(stays(&[&[], &["a"], &["a"]]), [0x10, 0x11, 7]);
+}
+
+/// WP-858. Of a failed place the refusal of a name in an unnamed namespace alone
+/// says what stays: no other refusal does, nor that one at a place that did
+/// not fail, nor for a unit that does not move. What is around a place goes
+/// first.
+#[test]
+fn wp858_only_a_refused_name_in_an_unnamed_namespace_holds_what_it_found() {
+    let (own, near) = (Digest([7; 32]), Digest([8; 32]));
+    for (reason, subject, failed, around, stays) in [
+        (Reason::UnnamedView, UNIT, 10, None, UNIT),
+        (Reason::SpellRejected, UNIT, 10, None, own),
+        (Reason::UnnamedView, UNIT, 30, None, own),
+        (Reason::UnnamedView, ENTITY, 10, None, own),
+        (Reason::UnnamedView, UNIT, 10, Some(near), near),
+    ] {
+        let mut p = projection();
+        p.survey = blame::Survey::with_member(b"/src/m.cpp", own);
+        let ladder = p.ladders.sites.get_mut(&at(10)).unwrap();
+        ladder.subjects = BTreeSet::from([subject]);
+        ladder.reasons = BTreeSet::from([reason]);
+        let around = around.map(|key| (key, "diagnostic")).into_iter().collect();
+        // The reader without an answer names no unit: its own file is next.
+        let unread = BTreeMap::from([(READER, RecheckFailure::Unavailable)]);
+        let m = Measured { around, unread, ..measured(&p, &[at(failed)], &[]) };
+        let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+        let round = with_basis("wp858-refused-name", |basis| {
+            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let tracks = [track(READER, &["/src/m.cpp"])];
+            let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+            let (table, mut driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &BTreeSet::from([UNIT, own, near]), &table, &basis, &mut driver, 0)
+                .unwrap()
+        });
+        assert!(round.is_some(), "{reason:?} {failed}");
+        assert_eq!(p.pins, BTreeSet::from([stays]), "{reason:?} {failed}");
+    }
+}
+
+/// WP-858, for the origin of WP-820. The hold for a refused name answers the
+/// readers whose rows name its place. A reader that failed elsewhere is in no
+/// such origin.
+#[test]
+fn wp858_the_hold_of_a_refused_name_answers_the_readers_that_failed_there() {
+    let other = Digest([9; 32]);
+    for (there, offsets) in
+        [(vec![READER], vec![10]), (vec![other], vec![20]), (vec![READER, other], vec![10, 20])]
+    {
+        let mut p = projection();
+        let ladder = p.ladders.sites.get_mut(&at(10)).unwrap();
+        ladder.subjects = BTreeSet::from([UNIT]);
+        ladder.reasons = BTreeSet::from([Reason::UnnamedView]);
+        let mut m = measured(&p, &[at(10)], &[]);
+        for (reader, lo) in [(READER, 10), (other, 20)] {
+            let row = Digest([5; 32]);
+            m.rows.add(reader, row, "binding", Value::Null);
+            let place = Some(holds::Place::of_site(&at(lo)));
+            m.rows.place(row, holds::RowId { place, ..holds::RowId::bare(reader, "binding") });
+        }
+        let rows = protocol::Readers::from([Digest([5; 32]).0]);
+        m.requests.insert(at(10), there.iter().map(|id| (id.0, rows.clone())).collect());
+        let mut result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+        let judgment = Rc::get_mut(&mut result.control.as_mut().unwrap().judgment).unwrap();
+        judgment.readers = [READER, other].map(|id| (id.0, protocol::Reader::default())).into();
+        assert!(next_plan(&mut p, &result).0);
+        let report: BTreeMap<_, _> = p.stayed().collect();
+        let [hold] = report["holds"].as_array().unwrap() else { panic!("{report:?}") };
+        let rows = |field| hold.get(field).unwrap().as_array().unwrap().iter();
+        let why: Vec<_> = rows("keys").map(|key| key.get("why").unwrap().as_str()).collect();
+        assert_eq!(why, [Some("unnamed_view")]);
+        let origin: Vec<_> =
+            rows("origin").map(|row| row.get("offset").unwrap().as_u64().unwrap()).collect();
+        assert_eq!(origin, offsets, "{there:?}");
+    }
 }
 
 /// The next plan starts at the image that was rejected. A trial after it that
@@ -835,8 +962,8 @@ fn wp820_the_origin_leaves_out_the_readers_that_a_step_does_not_answer() {
             let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
             let tracks: Vec<_> = readers.iter().map(|(id, main, _)| track(*id, &[main])).collect();
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
-            let (table, driver) = (Physical::default(), Driver::default());
-            p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, judges).unwrap()
+            let (table, mut driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &mut driver, judges).unwrap()
         });
         assert!(round.is_some());
         let report: BTreeMap<_, _> = p.stayed().collect();
@@ -885,8 +1012,8 @@ fn wp636_a_stay_that_the_fold_refuses_ends_the_run() {
             Err(words.to_owned())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
-        let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).unwrap()
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &mut driver, 1).unwrap()
     });
     assert_eq!(round, None);
     assert_eq!(asked.into_inner(), [BTreeSet::from([UNIT])]);

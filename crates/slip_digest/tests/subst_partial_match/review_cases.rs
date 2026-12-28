@@ -703,6 +703,7 @@ fn substitution_trace(source: &str) -> (slip_digest::trace::Trace, Vec<(Digest, 
             reach_net: false,
             tokens: &[],
             owned_lists: false,
+            symbols: None,
         };
         let o = digest(&input, &options);
         let keys = o

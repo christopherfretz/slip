@@ -287,6 +287,7 @@ fn deep_nesting_is_order_and_warmth_independent() {
                     names: true,
                     rule_use: false,
                     owned_lists: false,
+                    symbols: None,
                     reach_net: false,
                     tokens: &[],
                 };
@@ -395,6 +396,7 @@ fn deep_nesting_digest_matches_query_keys() {
                     names: true,
                     rule_use: false,
                     owned_lists: false,
+                    symbols: None,
                     reach_net: false,
                     tokens: &[],
                 };

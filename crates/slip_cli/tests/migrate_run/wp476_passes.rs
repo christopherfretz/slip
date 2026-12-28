@@ -382,7 +382,11 @@ fn published(mut report: Value) -> Value {
                 fields.retain(|(k, _)| {
                     !matches!(
                         k.as_str(),
-                        "wall_ns" | "verify_cpu_ns" | "peak_rss_sum" | "peak_rss_max"
+                        "wall_ns"
+                            | "verify_cpu_ns"
+                            | "peak_rss_sum"
+                            | "peak_rss_max"
+                            | "emitted_time"
                     )
                 });
                 for (_, v) in fields {

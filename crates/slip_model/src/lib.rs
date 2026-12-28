@@ -13,6 +13,7 @@ pub mod agreement;
 pub mod container;
 pub mod declared;
 pub mod designator;
+pub mod differing;
 mod digest;
 pub mod digests;
 pub mod edits;

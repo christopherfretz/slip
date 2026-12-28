@@ -449,7 +449,8 @@ fn wp791_limit_a_friend_template_through_a_using_declaration_ends_the_run() {
     }
 }
 
-/// [`run_all`] for a source that Clang rejects: the values come from GCC alone.
+/// [`run_all`] for a source that Clang rejects: GCC is the compiler of the
+/// database, and the values come from GCC alone.
 fn run_gcc(tag: &str, main: &str, files: &[(&str, &str)], ends: [&str; 2], value: i32) {
     for standard in STANDARDS {
         for ((mode, option, rounds), end) in MODES.into_iter().zip(ends) {
@@ -459,7 +460,12 @@ fn run_gcc(tag: &str, main: &str, files: &[(&str, &str)], ends: [&str; 2], value
             let summary = if end == "fold_error" {
                 run_that_stops(&root, main, "", files, &options, standard)
             } else {
-                run_fixture(&root, rounds, main, "", files, (&options, standard), |_| {})
+                run_fixture(&root, rounds, main, "", files, (&options, standard), |db| {
+                    let raw = fs::read_to_string(db).unwrap();
+                    let clang = oracle::oracle().as_command_word().to_str().unwrap();
+                    let gcc = oracle::find_subject(&["g++-14", "g++"]).expect("a g++ on the PATH");
+                    fs::write(db, raw.replace(clang, gcc.path().to_str().unwrap())).unwrap();
+                })
             };
             let stop = get_str(&summary, "stop_reason").unwrap();
             assert_eq!(stop, end, "{at}: {summary:?}");

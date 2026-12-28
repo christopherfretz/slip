@@ -262,11 +262,13 @@ mod refs;
 pub mod relax;
 pub mod relax_str;
 mod rule_use;
+mod sites;
 pub mod spelling;
 pub mod start_up;
 mod stmt;
 mod stream;
 mod subst;
+pub mod symbols;
 mod templ;
 mod tokens;
 pub mod trace;
@@ -388,6 +390,13 @@ pub struct Options<'a> {
     /// `read_only` is the run's files; inert (`false` reads nothing and
     /// changes no byte).
     pub owned_lists: bool,
+    /// Fill `Output::symbols` and count what has none (`symbols.rs`, WP-713),
+    /// for the compiler that it names, and mark those that its rules can
+    /// change (`symbols::Asked::touch`). They are the walk's own
+    /// `rules` in an image, and in a walk of the source, which maps nothing,
+    /// those that lead to the image.
+    /// Reads the keys the walk formed and forms none, so no digest moves.
+    pub symbols: Option<symbols::Asked<'a>>,
     /// The dependent name tokens a rename respelled (`Declared.tokens`,
     /// `spec/verify.md` §2): the walk of the post-image writes such a name
     /// as its old spelling where the rows of its entry say each instantiated
@@ -434,6 +443,11 @@ pub struct AliasOccurrence {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Output {
     pub digests: slip_model::digests::Digests,
+    /// The symbols of the functions and variables by the keys of this walk,
+    /// ascending (`Options::symbols`).
+    pub symbols: Vec<symbols::Symbol>,
+    /// Whose the symbols are, by the unit ids of this walk (`Options::symbols`).
+    pub owners: slip_model::migrate::symbols::Owners,
     /// digest §12, sorted by name; plus `digest.indeterminate.<cause>`.
     pub counters: Vec<slip_model::Counter>,
     /// Why each indeterminate unit is one (the first cause met), sorted
@@ -634,6 +648,11 @@ pub struct OutcomeKey {
     /// miss, the entity whose operands it holds. Empty otherwise, including
     /// inherited pending defaults, where the tier takes the parent's name.
     pub template: String,
+    /// For each substitution unit of the key that has a Kiln key, that key's
+    /// own account ([`slip_kiln`]'s `SubstKey::unaccounted`), ascending: how
+    /// many choices it did not record, `None` without an account. It is in no
+    /// digest, which says only that there are some (WP-794).
+    pub choices: Vec<Option<u16>>,
 }
 
 /// One read-only skipped conditional group hidden by a command-line `-D` or

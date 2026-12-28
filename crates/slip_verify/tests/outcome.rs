@@ -9,6 +9,7 @@ use slip_model::digests::{Group, GroupClass, Unit};
 use slip_model::keys::KeyKind;
 use slip_model::verdict::{Finding, FindingKind, NotWaived, Waived, WaivedTemplate};
 use slip_model::{Counter, Digest};
+use slip_verify::compare::AssertionPair;
 use slip_verify::outcome::{self, Image, KeyFacts, Refused, by_outcome, finding_cause, not_waived};
 
 fn d(b: u8) -> Digest {
@@ -35,6 +36,7 @@ fn facts(key: u8, causes: &[&str], template: &str) -> KeyFacts {
         causes: causes.iter().map(|c| (*c).to_owned()).collect(),
         subst_kind: "class".to_owned(),
         template: template.to_owned(),
+        choices: vec![Some(1)],
     }
 }
 
@@ -131,6 +133,16 @@ impl Case {
         let pre = Image { keys: &self.pre, groups: &pre_groups, counters: &self.pre_counters };
         let post = Image { keys: &self.post, groups: &post_groups, counters: &self.post_counters };
         by_outcome(&self.findings, &pre, &post, self.relaxed, &self.attempts)
+    }
+
+    /// WP-794: how many equal undecided rows the case has, if nothing else
+    /// speaks against its observer.
+    fn equal_undecided(&self, pairs: &[slip_model::verdict::ClearedNomination]) -> Option<u64> {
+        let (a, b) = ([&self.pre_group], [&self.post_group]);
+        let pre = Image { keys: &self.pre, groups: &a, counters: &self.pre_counters };
+        let post = Image { keys: &self.post, groups: &b, counters: &self.post_counters };
+        let undecided = outcome::undecided(&self.findings, &pre, &post, pairs, &[], &[])?;
+        undecided.differing.is_empty().then_some(undecided.equal)
     }
 
     /// What each rule did not waive (§4 step 5 "What was not waived").
@@ -322,6 +334,7 @@ fn s4_step5_r5_needs_whole_tables_and_held_instantiations() {
         "unaccounted substitution/incomplete",
         "unaccounted substitution/local",
         "unaccounted substitution/kind",
+        LOOKUP_INCOMPLETE,
     ] {
         let mut c = Case::good();
         c.pre[0].causes = vec![cause.to_owned()];
@@ -1216,4 +1229,325 @@ fn wp492_clear_pair_and_pending_default_each_need_their_own_rule() {
     c.findings.remove(0);
     let (tier, _) = sides(&c, std::slice::from_ref(&claimed));
     assert_eq!(tier, Err(Refused::Inconsistent { key: d(1) }));
+}
+
+/// WP-794: undecided rows count as equal only if all that both walks recorded
+/// of them is equal, and if nothing else speaks against the observer. Each case
+/// takes back one of these conditions.
+/// The cause of a lookup whose set can lack a candidate.
+const LOOKUP_INCOMPLETE: &str = "unaccounted substitution/lookup-incomplete";
+
+/// A row with [`LOOKUP_INCOMPLETE`] is never an equal row, whatever the other
+/// image has: the same candidate can be missing in both. The reader is not
+/// listed for the comparison of what its compiler emits, but refused by R5
+/// (`wp794_a_reader_of_equal_undecided_rows_is_listed_and_not_accepted`).
+#[test]
+fn wp794_a_lookup_set_that_can_lack_a_candidate_is_no_equal_row() {
+    type Causes = &'static [&'static str];
+    let only: Causes = &[LOOKUP_INCOMPLETE];
+    let beside: Causes = &[UNACC, LOOKUP_INCOMPLETE];
+    let plain: Causes = &[UNACC];
+    let case = |pre: Causes, post: Causes| {
+        let mut c = Case::good();
+        c.pre = vec![facts(1, pre, "vector"), facts(2, &[DIVERGED], "map")];
+        c.post = vec![facts(1, post, "vector"), facts(2, &[DIVERGED], "map")];
+        c
+    };
+    assert_eq!(case(plain, plain).equal_undecided(&[]), Some(2));
+    let marked = [(only, only), (beside, beside), (only, plain), (plain, only), (beside, plain)];
+    for (pre, post) in marked {
+        let c = case(pre, post);
+        assert_eq!(c.equal_undecided(&[]), None, "{pre:?} {post:?}");
+        assert_eq!(c.run().unwrap_err().rule(), "r5", "{pre:?} {post:?}");
+    }
+}
+
+#[test]
+fn wp794_undecided_rows_are_equal_only_as_a_whole() {
+    use slip_model::verdict::{ClearedNomination, DirectiveSite};
+    type Edit = fn(&mut Case);
+    let equal = |cause: &str| {
+        let mut c = Case::good();
+        c.pre = vec![facts(1, &[cause], "vector"), facts(2, &[DIVERGED], "map")];
+        c.post = c.pre.clone();
+        c
+    };
+    for cause in [UNACC, DIVERGED, MISS_DISCARDED, MISS_GATE] {
+        assert_eq!(equal(cause).equal_undecided(&[]), Some(2), "{cause}");
+    }
+    let mut both_kinds = equal(UNACC);
+    both_kinds.findings[0].kind = FindingKind::Indeterminate;
+    assert_eq!(both_kinds.equal_undecided(&[]), Some(2));
+    // The name of a template is only for the report.
+    let mut named = equal(UNACC);
+    named.post[0].template = "other".into();
+    assert_eq!(named.equal_undecided(&[]), Some(2));
+
+    let edits: [(&str, Edit); 17] = [
+        ("no row", |c| {
+            c.findings.clear();
+            c.pre.clear();
+            c.post.clear();
+        }),
+        ("another cause", |c| c.post[0].causes = vec![DIVERGED.into()]),
+        ("one cause more", |c| c.post[0].causes.push(DIVERGED.into())),
+        ("another kind of substitution", |c| c.post[0].subst_kind = "alias".into()),
+        ("another kind of unit", |c| c.post[0].kinds = vec![KeyKind::Operands]),
+        ("other pending defaults", |c| c.post[0].pending_defaults = vec![1]),
+        ("one choice more is not recorded", |c| c.post[0].choices = vec![Some(2)]),
+        ("no account", |c| c.post[0].choices = vec![None]),
+        ("decided in the source", |c| {
+            c.pre.remove(0);
+        }),
+        ("decided in the image", |c| {
+            c.post.remove(0);
+        }),
+        ("another unit", |c| c.post_group = group(&[(1, 11), (2, 20), (3, 30)])),
+        ("a unit of the source only", |c| c.post_group = group(&[(2, 20), (3, 30)])),
+        ("a changed row", |c| c.findings.push(finding(FindingKind::DerivedChanged, 3))),
+        ("an undecided key without a row", |c| {
+            c.findings.pop();
+        }),
+        ("a row counted twice", |c| c.findings.push(c.findings[0].clone())),
+        ("a side effect that nothing places", |c| {
+            c.findings[0].kind = FindingKind::SideEffectUnplaced;
+        }),
+        ("a count that is not 0", |c| c.post_counters = counters(1)),
+    ];
+    for (what, edit) in edits {
+        let mut c = equal(UNACC);
+        edit(&mut c);
+        assert_eq!(c.equal_undecided(&[]), None, "{what}");
+    }
+    // Where a table is not whole, a missing row would not show.
+    for cause in ["substitution/off", "substitution/local", "substitution/module-keys-left-out"] {
+        assert_eq!(equal(&format!("unaccounted {cause}")).equal_undecided(&[]), None, "{cause}");
+    }
+
+    // The two sides of a cleared pair stand beside the rows, each once.
+    let pair = ClearedNomination {
+        removed: d(8),
+        added: d(9),
+        sites: vec![DirectiveSite { file: b"a.h".to_vec(), line: 1, column: 1 }],
+    };
+    let pairs = std::slice::from_ref(&pair);
+    let mut c = equal(UNACC);
+    assert_eq!(c.equal_undecided(pairs), None, "a pair without its rows");
+    c.findings.push(finding(FindingKind::Removed, 8));
+    assert_eq!(c.equal_undecided(pairs), None, "one side of the pair");
+    c.findings.push(finding(FindingKind::Added, 9));
+    assert_eq!(c.equal_undecided(pairs), Some(2));
+    assert_eq!(c.equal_undecided(&[]), None, "a pair that is not cleared");
+    c.findings.push(finding(FindingKind::Added, 9));
+    assert_eq!(c.equal_undecided(pairs), None, "a side used twice");
+    c.findings.pop();
+    assert_eq!(c.equal_undecided(&[pair.clone(), pair]), None, "one pair listed twice");
+}
+
+/// Makes the first row one of an own declaration. Its units are (key,
+/// digest); those with a digest from 50 on are closed.
+fn own(c: &mut Case, pre: &[(u8, u8)], post: &[(u8, u8)]) {
+    c.findings[0].kind = FindingKind::Indeterminate;
+    for (to, units) in [(&mut c.pre_group, pre), (&mut c.post_group, post)] {
+        *to = group(&[units, &[(2, 20), (3, 30)]].concat());
+        for unit in to.units.iter_mut().flatten().filter(|u| u.digest >= d(50)) {
+            unit.flags = 0;
+            to.indeterminate -= 1;
+        }
+    }
+}
+
+/// WP-799: a row that is not equal goes to the comparison and does not refuse
+/// the observer by itself, unless it is a declaration of its own. Each case
+/// changes one thing; what is expected is the equal rows and the other keys.
+#[test]
+fn rows_of_what_a_template_could_find_may_differ() {
+    type Edit = fn(&mut Case);
+    let undecided = |edit: Edit| {
+        let mut c = Case::good();
+        c.pre = vec![facts(1, &[UNACC], "vector"), facts(2, &[DIVERGED], "map")];
+        c.post = c.pre.clone();
+        edit(&mut c);
+        let (a, b) = ([&c.pre_group], [&c.post_group]);
+        let pre = Image { keys: &c.pre, groups: &a, counters: &c.pre_counters };
+        let post = Image { keys: &c.post, groups: &b, counters: &c.post_counters };
+        let found = outcome::undecided(&c.findings, &pre, &post, &[], &[], &[])?;
+        let keys = found.differing.iter().map(|f| f.key.unwrap()).collect::<Vec<_>>();
+        Some((found.equal, keys))
+    };
+    let differ: [(&str, Edit, u64, &[u8]); 7] = [
+        ("nothing", |_| {}, 2, &[]),
+        ("changed", |c| c.findings.push(finding(FindingKind::DerivedChanged, 3)), 2, &[3]),
+        ("another cause", |c| c.post[0].causes = vec![DIVERGED.into()], 1, &[1]),
+        ("decided in the source", |c| drop(c.pre.remove(0)), 1, &[1]),
+        ("decided in the image", |c| drop(c.post.remove(1)), 1, &[2]),
+        ("another unit", |c| c.post_group = group(&[(1, 11), (2, 20), (3, 30)]), 1, &[1]),
+        ("a unit of the source only", |c| c.post_group = group(&[(2, 20), (3, 30)]), 1, &[1]),
+    ];
+    for (what, edit, equal, keys) in differ {
+        let keys = keys.iter().map(|&k| d(k)).collect();
+        assert_eq!(undecided(edit), Some((equal, keys)), "{what}");
+    }
+    // A declaration of its own is undecided in the same way, or it refuses.
+    let equal: Edit = |c| own(c, &[(1, 10), (1, 50)], &[(1, 10), (1, 50)]);
+    assert_eq!(undecided(equal), Some((2, vec![])), "equal in both images");
+    let refused: [(&str, Edit); 19] = [
+        ("its own, open in the source only", |c| {
+            own(c, &[(1, 10)], &[(1, 50)]);
+            c.post.remove(0);
+        }),
+        ("its own, open in the image only", |c| {
+            own(c, &[(1, 50)], &[(1, 10)]);
+            c.pre.remove(0);
+        }),
+        ("its own, another closed unit beside the open one", |c| {
+            own(c, &[(1, 10), (1, 50)], &[(1, 10), (1, 51)]);
+        }),
+        ("its own, one more open unit", |c| own(c, &[(1, 10)], &[(1, 10), (1, 11)])),
+        ("its own, one more closed unit", |c| own(c, &[(1, 10), (1, 50)], &[(1, 10)])),
+        ("its own, for another cause", |c| {
+            own(c, &[(1, 10)], &[(1, 10)]);
+            c.post[0].causes = vec![DIVERGED.into()];
+        }),
+        ("a direct difference", |c| c.findings.push(finding(FindingKind::Changed, 3))),
+        ("a definition removed", |c| c.findings.push(finding(FindingKind::Removed, 3))),
+        ("a definition added", |c| c.findings.push(finding(FindingKind::Added, 3))),
+        ("its own, that differs", |c| own(c, &[(1, 10)], &[(1, 11)])),
+        ("its own, in one image", |c| own(c, &[(1, 10)], &[])),
+        ("a changed row without a key", |c| {
+            c.findings.push(Finding { key: None, ..finding(FindingKind::DerivedChanged, 3) });
+        }),
+        ("a changed row counted twice", |c| {
+            c.findings.push(finding(FindingKind::DerivedChanged, 1));
+        }),
+        ("a table that is not whole", |c| {
+            c.findings.push(finding(FindingKind::DerivedChanged, 3));
+            c.post_counters = counters(1);
+        }),
+        ("a table of the source that is not whole", |c| {
+            c.findings.push(finding(FindingKind::DerivedChanged, 3));
+            c.pre_counters = counters(1);
+        }),
+        ("a key open in the source that no finding names", |c| {
+            c.pre.push(facts(4, &[UNACC], "set"));
+        }),
+        ("a key open in the image that no finding names", |c| {
+            c.post.push(facts(4, &[UNACC], "set"));
+        }),
+        ("a lookup that can lack a candidate, beside a row that differs", |c| {
+            c.findings.push(finding(FindingKind::DerivedChanged, 3));
+            c.pre[1].causes = vec![LOOKUP_INCOMPLETE.into()];
+            c.post[1].causes = vec![LOOKUP_INCOMPLETE.into()];
+        }),
+        ("such a lookup in the row that differs", |c| {
+            c.post[0].causes = vec![LOOKUP_INCOMPLETE.into()];
+        }),
+    ];
+    for (what, edit) in refused {
+        assert_eq!(undecided(edit), None, "{what}");
+    }
+}
+
+/// The equal rows and the keys of those that differ in [`Case::good`] with two
+/// equal undecided rows and `more`, when `sets_only` is what step 2r marked.
+fn with_marked(more: &[Finding], sets_only: &[Digest]) -> Option<(u64, Vec<u8>)> {
+    with_pairs(more, sets_only, &[])
+}
+
+/// The same with the assertions that step 2r paired.
+fn with_pairs(
+    more: &[Finding],
+    sets_only: &[Digest],
+    pairs: &[AssertionPair],
+) -> Option<(u64, Vec<u8>)> {
+    let mut c = Case::good();
+    c.pre = vec![facts(1, &[UNACC], "vector"), facts(2, &[DIVERGED], "map")];
+    c.post = c.pre.clone();
+    c.findings.extend_from_slice(more);
+    let (a, b) = ([&c.pre_group], [&c.post_group]);
+    let pre = Image { keys: &c.pre, groups: &a, counters: &c.pre_counters };
+    let post = Image { keys: &c.post, groups: &b, counters: &c.post_counters };
+    let found = outcome::undecided(&c.findings, &pre, &post, &[], sets_only, pairs)?;
+    Some((found.equal, found.differing.iter().map(|f| f.key.unwrap().0[0]).collect()))
+}
+
+/// WP-875: a `changed` row that step 2r marked is one that differs, beside the
+/// others. The tier does not know of it: it accepts no `changed` row.
+#[test]
+fn sets_only_changed_is_a_row_that_differs() {
+    let changed = |k| finding(FindingKind::Changed, k);
+    let marked = [3, 4].map(d);
+    assert_eq!(with_marked(&[changed(3)], &marked), Some((2, vec![3])));
+    let more = [changed(4), finding(FindingKind::DerivedChanged, 5), changed(3)];
+    assert_eq!(with_marked(&more, &marked), Some((2, vec![3, 4, 5])));
+    let mut c = Case::good();
+    c.findings.push(changed(3));
+    assert!(c.run().is_err());
+}
+
+/// WP-875: every other `changed` row refuses the observer, also beside a marked
+/// one, and a mark says nothing for another kind of row or for a second one.
+#[test]
+fn other_changed_still_refuses() {
+    let changed = |k| finding(FindingKind::Changed, k);
+    let marked = [d(3)];
+    assert_eq!(with_marked(&[changed(4)], &marked), None);
+    assert_eq!(with_marked(&[changed(3), changed(4)], &marked), None);
+    assert_eq!(with_marked(&[changed(3), changed(3)], &marked), None);
+    assert_eq!(with_marked(&[changed(3)], &[]), None);
+    for kind in [FindingKind::Removed, FindingKind::Added, FindingKind::SideEffectUnplaced] {
+        assert_eq!(with_marked(&[finding(kind, 3)], &marked), None, "{kind:?}");
+    }
+}
+
+/// The assertion with keys 4 and 5 of the class 3.
+const PAIR: AssertionPair =
+    AssertionPair { gone: Digest([4; 32]), new: Digest([5; 32]), class: Digest([3; 32]) };
+
+/// WP-877: the two findings of a paired assertion are one row that differs, and
+/// its class is another. The tier does not know of it.
+#[test]
+fn paired_assertion_is_one_row_that_differs() {
+    let rows = [
+        finding(FindingKind::Added, 5),
+        finding(FindingKind::Changed, 3),
+        finding(FindingKind::Removed, 4),
+    ];
+    assert_eq!(with_pairs(&rows, &[d(3)], &[PAIR]), Some((2, vec![3, 4])));
+    // Without the mark of the class, or without the pair, it refuses.
+    assert_eq!(with_pairs(&rows, &[], &[PAIR]), None);
+    assert_eq!(with_pairs(&rows, &[d(3)], &[]), None);
+    // A second pair that has a side of the first.
+    for other in [AssertionPair { new: d(6), ..PAIR }, AssertionPair { gone: d(6), ..PAIR }] {
+        assert_eq!(with_pairs(&rows, &[d(3)], &[PAIR, other]), None);
+    }
+    let mut c = Case::good();
+    c.findings.extend(rows);
+    assert!(c.run().is_err());
+}
+
+/// WP-877: a `removed` row that no pair has refuses, beside a pair too, and so
+/// does a pair whose `added` row is missing.
+#[test]
+fn lone_removed_still_refuses() {
+    let class = finding(FindingKind::Changed, 3);
+    let removed = |k| finding(FindingKind::Removed, k);
+    let added = |k| finding(FindingKind::Added, k);
+    assert_eq!(with_pairs(&[class.clone(), removed(4)], &[d(3)], &[]), None);
+    assert_eq!(with_pairs(&[class.clone(), removed(4)], &[d(3)], &[PAIR]), None);
+    let beside = [class.clone(), removed(4), added(5), removed(6)];
+    assert_eq!(with_pairs(&beside, &[d(3)], &[PAIR]), None);
+    // The keys the other way round are not the pair.
+    assert_eq!(with_pairs(&[class, removed(5), added(4)], &[d(3)], &[PAIR]), None);
+}
+
+/// WP-877: the same of an `added` row.
+#[test]
+fn lone_added_still_refuses() {
+    let class = finding(FindingKind::Changed, 3);
+    let added = |k| finding(FindingKind::Added, k);
+    assert_eq!(with_pairs(&[class.clone(), added(5)], &[d(3)], &[]), None);
+    assert_eq!(with_pairs(&[class.clone(), added(5)], &[d(3)], &[PAIR]), None);
+    let beside = [class, finding(FindingKind::Removed, 4), added(5), added(6)];
+    assert_eq!(with_pairs(&beside, &[d(3)], &[PAIR]), None);
 }

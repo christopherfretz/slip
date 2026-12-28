@@ -1,6 +1,8 @@
 //! WP-603. Names no lookup can answer for before the image exists: a macro
 //! body's, a dependent argument's, and a directive's original text. The
 //! judged search tries them, and only its judgment of the image decides.
+use super::emitted_ends::refused;
+use super::refused::{TEXTS, refused_for};
 use super::wp463_ladders::{report, rows};
 use super::wp512_created::verify_report;
 use super::wp571_split::{Run, migrate, migrate_at, migrate_values, migrate_within};
@@ -2098,7 +2100,9 @@ inline int Take(long e) { return int(e); }
 
 #[test]
 fn wp603_tries_the_rooted_name_in_a_macro_body() {
+    let refused = refused_for(TEXTS);
     check("body", BODY);
+    refused.runs(1);
 }
 
 #[test]
@@ -2278,7 +2282,7 @@ const OLD_ROOTED_LADDERS: &[&str] = &[
     "+namespace mason { template <class T> int pick(T x) { return x; } }  namespace llvm { using ::mason::pick; } ",
 ];
 
-/// A changed value the run cannot see as a wrong image: each program with
+/// A changed value that verify cannot see as a wrong image: each program with
 /// what its sources and its image return and write.
 struct Changed {
     name: &'static str,
@@ -2290,11 +2294,7 @@ struct Changed {
     strings: u64,
 }
 
-fn changed_values(family: &str, cases: &[Changed]) {
-    changed_values_at("c++20", family, cases);
-}
-
-fn changed_values_at(standard: &str, family: &str, cases: &[Changed]) {
+fn changed_values(standard: &str, family: &str, cases: &[Changed]) {
     for case in cases {
         let tag = format!("wp603-{family}-{}-{standard}", case.name);
         let (run, values) = migrate_values(standard, &tag, case.main, case.extra, "", JUDGED, None);
@@ -2303,6 +2303,23 @@ fn changed_values_at(standard: &str, family: &str, cases: &[Changed]) {
         assert_eq!(values, expected, "{tag}: {}", run.patch);
         let noted = verified(&run, 0).get("strings").and_then(|v| get_u64(v, "changed"));
         assert_eq!(noted.unwrap_or(0), case.strings, "{tag}");
+    }
+}
+
+/// Verify accepts the image of each program, which would return `after`
+/// (measured with Clang 19 before there was a comparison). The compiler emits
+/// another number for it, so nothing is published. GCC has no
+/// `__builtin_COLUMN`. Of the programs that it compiles one changes, with GCC 13
+/// and 14: `source-location-without-a-macro`, 83 before and 84 after.
+fn moved_positions(standard: &str, family: &str, cases: &[Changed]) {
+    for case in cases {
+        let tag = format!("wp603-{family}-{}-{standard}", case.name);
+        let (run, values) = migrate_values(standard, &tag, case.main, case.extra, "", JUDGED, None);
+        assert_ne!(case.before, case.after, "{tag}");
+        // Both are of the sources.
+        assert_eq!(values, [(); 2].map(|()| (case.before.0, case.before.1.to_owned())), "{tag}");
+        let reader = if case.main.contains("int f(") { "`_Z1fIiEiT_`" } else { "`main`" };
+        refused(&tag, &run.summary, &run.patch, JUDGED, &[&format!("first at {reader}")]);
     }
 }
 
@@ -2327,15 +2344,19 @@ fn kept_values_at(standard: &str, family: &str, cases: &[Changed]) {
 /// The program prints the text of a macro argument. Verify notes the literal.
 #[test]
 fn wp603_a_stringized_name_changes_what_the_program_prints() {
-    changed_values("strings", STRINGS);
+    let refused = refused_for(TEXTS);
+    changed_values("c++20", "strings", STRINGS);
+    refused.runs(2);
 }
 
-/// A column or line value that reaches run time is neither verified nor
-/// noted, whether it is passed on or tested there. No macro is needed, and a
-/// macro changes nothing. A right position in the front end does not turn these.
+/// A column or line value that reaches run time, whether it is passed on or
+/// tested there. No macro is needed, and a macro changes nothing. Verify
+/// neither rejects nor notes it, also with a right position in the front end.
+/// The comparison of the emitted code refuses the image (WP-713), and all of
+/// the file stays. [`RUN_TIME_POSITION`] has both values.
 #[test]
-fn wp603_a_position_read_at_run_time_is_neither_verified_nor_noted() {
-    changed_values("position", RUN_TIME_POSITION);
+fn wp603_a_position_read_at_run_time_that_the_edit_moves_is_refused() {
+    moved_positions("c++20", "position", RUN_TIME_POSITION);
 }
 
 /// A column read inside a macro expansion, tested at compile time. The value depends on a
@@ -2388,7 +2409,7 @@ fn wp603_a_position_read_at_compile_time_rejects_the_reader() {
 #[test]
 fn wp603_a_default_location_without_a_macro_keeps_its_column() {
     for standard in ["c++20", "c++23"] {
-        changed_values_at(standard, "default-location", DEFAULT_ARGUMENT_WITHOUT_A_MACRO);
+        changed_values(standard, "default-location", DEFAULT_ARGUMENT_WITHOUT_A_MACRO);
     }
 }
 

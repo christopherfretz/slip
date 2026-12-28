@@ -637,9 +637,7 @@ fn wp569_a_friend_tie_names_the_declaration_that_holds_the_lambda() {
          struct L { friend int h0(); int v = 7; }; return L().v; }; int h0() { return 0; } }\n"
             .to_owned(),
         befriended("h1", "namespace legacy { inline auto plain = [] { BODY }; }"),
-        befriended("h2", "namespace legacy { inline auto generic = [](auto) { BODY }; }"),
         befriended("h3", "namespace legacy { inline auto nested = [] { return [] { BODY }; }; }"),
-        befriended("h4", "namespace legacy { template <class T> inline auto of = [] { BODY }; }"),
         befriended(
             "h5",
             "namespace legacy { inline int arg(int v = [] { BODY }()) { return v; } }",
@@ -657,14 +655,19 @@ fn wp569_a_friend_tie_names_the_declaration_that_holds_the_lambda() {
             .to_owned(),
     ]
     .concat()
-        + "int main() { return legacy::plain() + legacy::generic(0) + legacy::nested()() + \
-           legacy::of<int>() + legacy::arg() + legacy::out + legacy::closure() + legacy::C().v + \
-           legacy::make().v + legacy::D().v + legacy::both() + \
-           legacy::together(); }";
+        + "int main() { return legacy::plain() + legacy::nested()() + legacy::arg() + \
+           legacy::out + legacy::closure() + legacy::C().v + legacy::make().v + \
+           legacy::D().v + legacy::both() + legacy::together()";
+    let templated = [
+        befriended("h2", "namespace legacy { inline auto generic = [](auto) { BODY }; }"),
+        befriended("h4", "namespace legacy { template <class T> inline auto of = [] { BODY }; }"),
+    ]
+    .concat();
+    let all = format!("{templated}{body} + legacy::generic(0) + legacy::of<int>(); }}");
     for (tag, options) in [("friends", &[][..]), ("friends-judged", &JUDGED)] {
-        let run = ran(tag, &body, &[], 10 * 7, options);
+        let run = ran(tag, &all, &[], 10 * 7, options);
         assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-        let mut moved: Vec<String> = body
+        let mut moved: Vec<String> = all
             .lines()
             .filter(|l| l.contains("legacy"))
             .map(|l| l.replace("legacy", "acme"))

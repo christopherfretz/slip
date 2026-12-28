@@ -5,8 +5,8 @@
 //! Slip's own model types (`slip_model`).
 //!
 //! **No Kiln type outside [`kiln`], [`Unit`]'s methods, [`inclusions`],
-//! [`openings`], [`ranges`], [`readings`], [`sites`], [`snippet`] and
-//! [`written`].**
+//! [`openings`], [`ranges`], [`readings`], [`sites`], [`snippet`],
+//! [`unit_symbols`] and [`written`].**
 //! The public interface is:
 //!
 //! - the parse task (`spec/model.md` §8.4): [`parse_observer`] (an
@@ -36,6 +36,9 @@
 //!   file of a unit, its skipped groups and the instance of a location, from
 //!   Kiln's preprocessing record, failing closed to opaque (WP-193 package
 //!   K2);
+//! - the module [`unit_symbols`]: the symbols that a named compiler gives a
+//!   unit's declarations and types, from Kiln's list, whose types name
+//!   Kiln's declarations and types (WP-851);
 //! - the module [`sites`]: where a name token is written and why it
 //!   cannot be edited (`spec/edits.md` §2.2, §2.3), over Kiln's spans and
 //!   buffer ids; the module [`scan`]: the lexical half of the residue scan
@@ -126,6 +129,7 @@ pub mod sites;
 pub mod snippet;
 pub mod toolchain;
 pub mod tree;
+pub mod unit_symbols;
 pub mod whole_sets;
 pub mod written;
 mod written_assoc;

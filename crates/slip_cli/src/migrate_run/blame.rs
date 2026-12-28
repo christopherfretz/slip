@@ -200,8 +200,14 @@ impl Survey {
 
     #[cfg(test)]
     pub(super) fn with_member(path: &[u8], key: Digest) -> Self {
-        let member = MemberUnit { lo: 0, hi: 1, key };
-        let members = BTreeMap::from([(path.to_vec(), BTreeSet::from([member]))]);
+        Self::with_members(&[(path, key)])
+    }
+
+    /// One unit in each file.
+    #[cfg(test)]
+    pub(super) fn with_members(files: &[(&[u8], Digest)]) -> Self {
+        let member = |key| BTreeSet::from([MemberUnit { lo: 0, hi: 1, key }]);
+        let members = files.iter().map(|(path, key)| (path.to_vec(), member(*key))).collect();
         Self { members, ..Self::default() }
     }
 

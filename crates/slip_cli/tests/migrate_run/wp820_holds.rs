@@ -415,7 +415,8 @@ int main() { return legacy::h(3) + q(); }
 }
 
 /// Rule 1. Verify does not accept `m.cpp`, whose array has no digest in either
-/// image. Its findings have no place, so the key of each stands in for one.
+/// image. Its findings have no place, so the key of each stands in for one. In a
+/// closed world the compiler decides such a reader (WP-794 §2) and nothing stays.
 #[test]
 fn wp820_a_reader_that_verify_does_not_accept_has_its_findings_as_rows() {
     let main = "namespace legacy { inline int s() { return 7; } }
@@ -425,7 +426,12 @@ int main() { return legacy::s() + k(1); }
     for standard in STANDARDS {
         let tag = format!("wp820-unverified-{standard}");
         let flags = [&*format!("-std={standard}")];
-        let run = migrate_limited("40", &flags, &tag, main, &[], "", JUDGED);
+        let closed = format!("{tag}-closed");
+        let run = migrate_limited("40", &flags, &closed, main, &[], "", JUDGED);
+        assert!(run.patch.contains("namespace acme"), "{closed}: {}", run.patch);
+        assert!(rows(control(&run.summary), "holds").is_empty(), "{closed}");
+        same_value(standard, &run.root, &run.summary, 7);
+        let run = migrate_limited("40", &flags, &tag, main, &[], "", &["--judged-control"]);
         same_value(standard, &run.root, &run.summary, 7);
         let [hold] = rows(control(&run.summary), "holds") else { panic!("{:?}", run.summary) };
         let row = |finding| ("m.cpp", "unverified", Some(finding));

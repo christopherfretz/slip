@@ -1,21 +1,18 @@
 //! WP-636. A function that argument-dependent lookup found and the class it was
 //! found through do not stay on one side of the move. Only a template of
-//! another library calls the function, so no unit is named, and the judged
-//! control keeps everything of the file, or all that the file reads.
-//!
-//! KNOWN LOSS, WP-702: if the file declares both, more is published with one of
-//! them kept. The first test has that policy line.
+//! another library calls the function, so no finding names a unit. The compiled
+//! code does, and the judged control keeps that unit alone (WP-799).
 //!
 //! The programs are `hash_template`, `eq_base`, `lt_conv`, `std_swap` and
 //! `class_moves` of `derived_rows/standard_library.txt`, and `w_independent` of
 //! `derived_rows/lookup_records.txt` (WP-609), which says what each mode
-//! publishes. Here is what stays, and what a policy publishes.
+//! publishes. Here is what stays, and that a policy line publishes the same.
 use super::wp438_judge::run_with_standard;
 use super::wp636_stays::{answered, causes, same_value};
 use super::*;
 
-/// The program, its policy, how many movers its file holds, and what a policy
-/// has to keep for the others to move.
+/// The program, its policy, how many movers its file has, and which of them has
+/// to stay for the others to move.
 const PROGRAMS: [(&str, &str, u64, &str, &str); 5] = [
     (
         "hash_template",
@@ -126,18 +123,17 @@ fn movers(summary: &Value) -> Option<u64> {
     get_u64(get_field(summary, "stayer_census").unwrap(), "movers")
 }
 
-/// The whole file is held back. The difference is named, not the deduction in
-/// the library that has no digest in either image.
-#[test]
-fn wp636_known_loss_a_function_and_its_class_apart_hold_back_a_whole_file() {
+/// `class_moves` is the only program whose compiled code names no unit that moves.
+fn apart(names: bool, check: impl Fn(&str, &Value, u64, &str)) {
     for (name, policy, held, kept, main) in PROGRAMS {
+        if names == (name == "class_moves") {
+            continue;
+        }
         for standard in ["c++20", "c++23"] {
             let policy = &format!("{policy}\n");
             let (root, summary) = run(name, standard, policy, main, &[]);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{name}");
-            let [all] = &causes(&root, &summary)[..] else { panic!("{name}: {summary:?}") };
-            let names = all.strip_prefix("finding: DerivedChanged: all of m.cpp: ").unwrap();
-            assert_eq!(names.split("; ").count() as u64, held, "{name}: {all}");
+            let [stay] = &causes(&root, &summary)[..] else { panic!("{name}: {summary:?}") };
+            check(name, &summary, held, stay);
             same_value(standard, &root, &summary, 7);
 
             let policy = &format!("{policy}stay llvm::sys::{name}::{kept}\n");
@@ -149,8 +145,32 @@ fn wp636_known_loss_a_function_and_its_class_apart_hold_back_a_whole_file() {
     }
 }
 
+/// The unit that the compiled code names stays, and the rest is published, as
+/// with a policy that keeps it.
+#[test]
+fn wp636_a_function_and_its_class_apart_hold_back_one_of_them() {
+    apart(true, |name, summary, held, stay| {
+        let kept = PROGRAMS.iter().find(|p| p.0 == name).unwrap().3;
+        let unit = format!("emitted: llvm::sys::{name}::{kept}");
+        assert!(stay.starts_with(&unit) && !stay.contains("; "), "{name}: {stay}");
+        assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{name}");
+        assert_eq!(movers(summary), Some(held - 1), "{name}");
+    });
+}
+
+/// The operator stays by the policy and the class moves. The compiled code
+/// names the operator, which cannot stay twice, so the whole file is held back.
+#[test]
+fn wp636_known_loss_a_function_and_its_class_apart_hold_back_a_whole_file() {
+    apart(false, |name, summary, held, stay| {
+        assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"), "{name}");
+        let names = stay.strip_prefix("finding: DerivedChanged: all of m.cpp: ").unwrap();
+        assert_eq!(names.split("; ").count() as u64, held, "{name}: {stay}");
+    });
+}
+
 /// The function that is found is in a header, and the rejected file has no
-/// mover of its own. All that it reads stays, which is that function, and the
+/// mover of its own. The comparison names that function, which stays, and the
 /// independent file moves.
 #[test]
 fn wp636_a_function_of_a_header_that_is_found_after_the_move_stays() {
@@ -158,8 +178,7 @@ fn wp636_a_function_of_a_header_that_is_found_after_the_move_stays() {
     for standard in ["c++20", "c++23"] {
         let (root, summary) = run("header", standard, "", W_MAIN, &files);
         let first = ["m.cpp: finding: DerivedChanged"];
-        let stays = "finding: DerivedChanged: all that m.cpp reads: \
-                     llvm::sys::w_independent::f(const llvm::msys::w_independent::E &)";
+        let stays = "emitted: llvm::sys::w_independent::f(const llvm::msys::w_independent::E &)";
         answered(&root, &summary, &first, "refusal_free", &[stays]);
         assert_eq!(movers(&summary), Some(1));
         same_value(standard, &root, &summary, 7);

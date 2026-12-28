@@ -55,6 +55,8 @@ fn default_run() -> RunArgs {
         estimate_per_byte: None,
         worker_jobs: DEFAULT_WORKER_JOBS,
         worker_stack: DEFAULT_WORKER_STACK,
+        symbols: None,
+        symbols_compilers: None,
         trial_friend_lines: false,
     }
 }
@@ -156,6 +158,8 @@ fn s8_option_spellings() {
             estimate_per_byte: Some(32),
             worker_jobs: 2,
             worker_stack: 64 << 20,
+            symbols: None,
+            symbols_compilers: None,
             trial_friend_lines: false,
         },
     };
@@ -225,6 +229,8 @@ fn s8_4_worker_options() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             migrate_pre: false,
+            symbols: None,
+            symbols_compilers: None,
             start_up_census: None,
         }))
     );
@@ -250,6 +256,8 @@ fn s8_4_worker_options() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             migrate_pre: false,
+            symbols: None,
+            symbols_compilers: None,
             start_up_census: None,
         }))
     );
@@ -279,6 +287,8 @@ fn s8_4_worker_findings_and_locate() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             migrate_pre: false,
+            symbols: None,
+            symbols_compilers: None,
             start_up_census: None,
         }))
     );
@@ -304,6 +314,8 @@ fn s8_4_worker_findings_and_locate() {
             verify_diagnostics_dir: None,
             verify_ladders: false,
             migrate_pre: false,
+            symbols: None,
+            symbols_compilers: None,
             start_up_census: None,
         }))
     );
@@ -676,6 +688,8 @@ fn s8_7_verify_options() {
                 estimate_per_byte: Some(32),
                 worker_jobs: 2,
                 worker_stack: 64 << 20,
+                symbols: None,
+                symbols_compilers: None,
                 trial_friend_lines: false,
             },
         }
@@ -1252,5 +1266,58 @@ fn wp827_only_the_judged_control_takes_the_trial_switch() {
         "migrate survey",
     ] {
         assert!(!given(&format!("{line} {base}")), "{line}");
+    }
+}
+
+/// `--records-only` is of a run with the second judge, and no option that
+/// speaks of its compiler or of its answer goes with it.
+#[test]
+fn wp794_records_only_is_for_a_run_that_would_compare() {
+    let run = |options: &str| {
+        let line = format!("migrate run --db c.json --owned /s --from legacy --to acme {options}");
+        parse(&line.split_whitespace().collect::<Vec<_>>())
+    };
+    for (options, records_only) in [
+        ("--judged-control", false),
+        ("--judged-control --records-only", true),
+        ("--site-ladders --records-only", true),
+    ] {
+        let Invocation::MigrateRun(args) = run(options).unwrap() else { panic!("{options}") };
+        assert_eq!(args.records_only, records_only, "{options}");
+        // The names of the symbols are for the comparison alone.
+        assert_eq!(args.run.symbols.is_none(), records_only, "{options}");
+    }
+    let alone = run("--records-only").unwrap_err().to_string();
+    assert!(alone.contains("requires `--judged-control` or `--site-ladders`"), "{alone}");
+    for more in [
+        "--compiler /a=/b",
+        "--allow-not-compiled /a",
+        "--allow-not-asked /a",
+        "--publish-unconfirmed /s/a.cpp",
+    ] {
+        let error = run(&format!("--judged-control --records-only {more}")).unwrap_err();
+        let error = error.to_string();
+        assert!(error.contains("`--records-only` compares nothing"), "{more}: {error}");
+    }
+}
+
+/// `--hold-unseen-rows` is of a run that compares what is emitted.
+#[test]
+fn wp799_hold_unseen_rows_is_for_a_run_that_compares() {
+    let run = |options: &str| {
+        let line = format!("migrate run --db c.json --owned /s --from legacy --to acme {options}");
+        parse(&line.split_whitespace().collect::<Vec<_>>())
+    };
+    for (options, hold) in [
+        ("--judged-control", false),
+        ("--judged-control --hold-unseen-rows", true),
+        ("--site-ladders --hold-unseen-rows", true),
+    ] {
+        let Invocation::MigrateRun(args) = run(options).unwrap() else { panic!("{options}") };
+        assert_eq!(args.hold_unseen_rows, hold, "{options}");
+    }
+    for options in ["--hold-unseen-rows", "--judged-control --records-only --hold-unseen-rows"] {
+        let error = run(options).unwrap_err().to_string();
+        assert!(error.contains("`--hold-unseen-rows` requires"), "{options}: {error}");
     }
 }

@@ -16,6 +16,7 @@
 //! in an `unverifiable` verdict, a shard without a verdict (the
 //! post-image does not parse), or the job's `Err`.
 
+mod differing;
 mod expansions;
 mod pre_cache;
 
@@ -24,6 +25,7 @@ use std::ffi::OsStr;
 use std::hash::BuildHasher;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use slip_digest::map::{counters as walk_counters, with_input};
 use slip_digest::spelling::{
@@ -40,6 +42,7 @@ use slip_exec::worker::Job;
 use slip_kiln::{Lookups, ParseOptions, observer_frontend_runs};
 use slip_model::agreement::{Binding, Declares, ExistingUse, RebuiltUse, RuleUse, Surplus, Use};
 use slip_model::declared::{Declared, ExistingOpening};
+use slip_model::differing::DifferingRow;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
 use slip_model::hash::content_digest;
@@ -68,6 +71,7 @@ use slip_verify::outcome;
 
 use crate::image::{Image, Resolver, Side, show_path};
 use crate::skipped_includes::SkippedIncludes;
+use crate::symbols::Compilers;
 use crate::worker::post::{Loaded, Read, reads};
 use crate::{locate, negatives};
 
@@ -91,6 +95,8 @@ pub struct Params {
     /// (`spec/verify.md` §9.1).
     pub declared_id: Digest,
     pub image: Image,
+    /// Whose symbols the shard gets, as the front end names them (section 57).
+    pub symbols: Option<Arc<Compilers>>,
     /// The findings a verdict keeps.
     pub limit: usize,
     /// The findings that are named (and, from WP-054, localised).
@@ -100,7 +106,7 @@ pub struct Params {
 /// The pre shard of step 0, as read from the store.
 struct Pre {
     // The exact earlier image, for span guards and the detailed pre walk.
-    buffers: BTreeMap<Vec<u8>, std::sync::Arc<[u8]>>,
+    buffers: BTreeMap<Vec<u8>, Arc<[u8]>>,
     shard: Shard,
     /// Its content id.
     id: Digest,
@@ -245,10 +251,14 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
     }
-    let Some(Judged { mut post, verdict, made, fixed }) = judged else {
+    let Some(Judged { mut post, verdict, made, fixed, symbols, owners }) = judged else {
         return Err("the post-image parsed without error and the walk did not run".to_owned());
     };
     // Publish only after the parse and its callback have both succeeded.
+    if params.symbols.is_some() {
+        shard.symbols =
+            Some(crate::symbols::publish(store, &observer.main.path, &symbols, &owners)?);
+    }
     if !params.declared.rules().is_empty() {
         shard.pending_sites = crate::migrate_run::pending::publish(
             store,
@@ -279,6 +289,8 @@ struct Judged {
     verdict: Verdict,
     made: Vec<slip_digest::Made>,
     fixed: Vec<slip_digest::Fixed>,
+    symbols: Vec<slip_digest::symbols::Symbol>,
+    owners: slip_model::migrate::symbols::Owners,
 }
 
 impl VerifyWalk<'_> {
@@ -292,12 +304,14 @@ impl VerifyWalk<'_> {
         let lookups = unit.lookups().ok_or("the front end recorded no lookup log")?;
         let made = std::mem::take(&mut output.made);
         let fixed = std::mem::take(&mut output.fixed);
+        let symbols = std::mem::take(&mut output.symbols);
+        let owners = std::mem::take(&mut output.owners);
         // Kiln runs this callback on its own thread. Count nested calls
         // here, separately from the worker thread's post loading loop.
         let before = observer_frontend_runs();
         let (post, verdict) = compare_live(self, unit.inputs(), lookups, input, output, through)?;
         self.work.frontend_runs += observer_frontend_runs() - before;
-        Ok(Judged { post, verdict, made, fixed })
+        Ok(Judged { post, verdict, made, fixed, symbols, owners })
     }
 }
 
@@ -541,8 +555,33 @@ fn compare_live(
     post.counters.extend(crate::verify_sites::counters(accepted, &decided));
     // WP-279: what the tier did not waive, and each indeterminate
     // finding's cause; informational, read by no verdict.
+    let (mut equal_undecided, mut rows) = (None, Vec::new());
     if matches!(post.outcome, Some(Err(_))) {
         post.not_waived = not_waived(&rest, &g, &pre_image, &pre.shard.counters, &post, pairs);
+        // WP-794, WP-799: no verdict and no tier reads it. A migration with
+        // ladders may ask the compiler about such an observer.
+        let open = undecided(
+            &comparison.findings,
+            &g,
+            TierSide {
+                digests: &pre_image.digests,
+                keys: &pre_image.keys,
+                counters: &pre.shard.counters,
+            },
+            TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
+            pairs,
+            &comparison.sets_only,
+            &comparison.assertion_pairs,
+        );
+        if let Some(outcome::Undecided { equal, differing }) = open {
+            if equal > 0 && (differing.is_empty() || walk.ladders) {
+                let name = slip_verify::run::EQUAL_UNDECIDED_COUNTER.to_owned();
+                equal_undecided = Some(Counter { name, value: equal });
+            }
+            if walk.ladders {
+                rows = differing.into_iter().cloned().collect();
+            }
+        }
     }
     post.finding_causes = finding_causes(&comparison.findings, &pre_image.keys, &post.outcome_keys);
     // WP-285: string sites refused because a mark is a qualified name.
@@ -593,6 +632,7 @@ fn compare_live(
     let determinate: Vec<Finding> =
         comparison.findings.iter().filter(|f| !f.kind.has_cause()).cloned().collect();
     let unproven = std::mem::take(&mut comparison.unproven);
+    let assertion_pairs = std::mem::take(&mut comparison.assertion_pairs);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
     let mut sides = (None, None);
 
@@ -601,7 +641,7 @@ fn compare_live(
     // Step 6: trace just the chosen keys on the same live post unit.
     // G3 still rechecks what a fresh parse would read, including files
     // reached by a different spelling and the overlay's disk fallbacks.
-    let trace = |wanted: &[Digest]| {
+    let trace = |wanted: &[Digest], rows: (&[Digest], &[Digest])| {
         let side = locate::take(
             input,
             rules,
@@ -612,6 +652,7 @@ fn compare_live(
             active_openings,
             params.declared.tokens(),
             wanted,
+            rows,
         );
         (*side.tu() == post.digests.tu
             && witness.as_ref().is_some_and(|w| {
@@ -620,7 +661,12 @@ fn compare_live(
         .then_some(side)
     };
     if v.total > 0 && locate_n > 0 {
-        if let Some(post_side) = trace(&keys) {
+        let (sets_only, others) = differing::by_place(&rows, &assertion_pairs);
+        if let Some(post_side) = trace(&keys, (&others, &sets_only)) {
+            if !rows.is_empty() {
+                post.differing_rows =
+                    differing::section(&rows, &assertion_pairs, pre_side.as_ref(), &post_side);
+            }
             locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
             if params.declared.site_scoped()
                 && let Some(before) = &pre_side
@@ -656,14 +702,18 @@ fn compare_live(
             post.finding_causes.clear();
             post.operands_one_sided = 0;
             one_sided.clear();
+            equal_undecided = None;
             v = unverifiable("post-image: changed during the job", pre.id, rules_id);
         }
     } else if !one_sided.is_empty() && locate_n > 0 {
         let post_keys = locate::wanted_one_sided(&one_sided, locate_n, OneSidedSide::Post);
         // Report-only: G3 failure omits post names without changing the verdict.
-        let post_side = if post_keys.is_empty() { None } else { trace(&post_keys) };
+        let post_side = if post_keys.is_empty() { None } else { trace(&post_keys, (&[], &[])) };
         locate::fill_one_sided(&mut one_sided, locate_n, pre_side.as_ref(), post_side.as_ref());
     }
+    // Nothing speaks of an observer whose differing rows have no places.
+    post.counters
+        .extend(equal_undecided.filter(|_| rows.is_empty() || post.differing_rows.is_some()));
     post.one_sided_derived = (!one_sided.is_empty()
         && matches!(v.kind, VerdictKind::Verified | VerdictKind::Mismatch))
     .then_some(OneSidedDerivedSection { entries: one_sided });
@@ -807,6 +857,8 @@ fn directive_recording(
     side: Side,
 ) -> Result<(), String> {
     options.decl_extents_only |= ladder;
+    // Which code is compiled decides about a row that differs (WP-799).
+    options.odr_uses |= ladder;
     check_directive_recording(options, ladder, side)
 }
 
@@ -980,6 +1032,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
                         reach_net: false,
                         tokens: params.declared.tokens(),
                         owned_lists: false,
+                        symbols: params.symbols.as_ref().map(|by| by.asked(observer, rules)),
                     };
                     // `Declared.kept` decides a namespace rule's `direct` and
                     // `kept_via` (§9.2, WP-111).
@@ -1162,6 +1215,7 @@ fn overlay_walk(
                         reach_net: false,
                         tokens: params.declared.tokens(),
                         owned_lists: false,
+                        symbols: params.symbols.as_ref().map(|by| by.asked(observer, rules)),
                     };
                     let relax = tables.map(|t| {
                         Relax::for_strings(t, RelaxSide::Post, &edits)
@@ -1545,14 +1599,12 @@ fn pre_image(
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: None,
     };
     let relax_on = relaxed_active_with_edits(&params.declared, edits);
     let has_ns_rule = has_namespace_rule(&params.declared);
-    let entries: Vec<_> = pre
-        .buffers
-        .iter()
-        .map(|(path, bytes)| (path.as_slice(), std::sync::Arc::clone(bytes)))
-        .collect();
+    let entries: Vec<_> =
+        pre.buffers.iter().map(|(path, bytes)| (path.as_slice(), Arc::clone(bytes))).collect();
     let mut parse_opts = pre_image_parse_options(&params.declared, edits);
     parse_opts.overlay = &entries;
     parse_opts.decl_extents_only |= !declared_sites.pre.is_empty();
@@ -1669,6 +1721,9 @@ fn pre_image(
                             keys.sort_unstable();
                             keys.dedup();
                             (!c.findings.is_empty() || !keys.is_empty()).then(|| {
+                                let rows = differing::candidates(&c.findings);
+                                let patterns =
+                                    differing::patterns(&c.sets_only, &c.assertion_pairs);
                                 locate::take(
                                     input,
                                     &no_rules,
@@ -1679,6 +1734,7 @@ fn pre_image(
                                     &[],
                                     &[],
                                     &keys,
+                                    if ladder { (&rows, &patterns) } else { (&[], &[]) },
                                 )
                             })
                         }
@@ -1779,8 +1835,10 @@ struct Post {
     attempts: Vec<AttemptFeed>,
     /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
     relax_scope: Option<RelaxScope>,
-    /// Section 45 (WP-187): accepted relaxed-pair differences from step 2r.
+    /// Section 54 (WP-187): accepted relaxed-pair differences from step 2r.
     relaxed: Vec<Accepted>,
+    /// Section 56 (WP-799): the rows that the compiled code may decide.
+    differing_rows: Option<Vec<DifferingRow>>,
     /// Step 2r counters (`verify.relaxed.*`, emitted when non-zero).
     relaxed_stats: RelaxedStats,
     /// Step 3's one-sided indeterminate failed attempts whose attempt
@@ -1961,7 +2019,7 @@ fn nomination_witness_counters(
 }
 
 /// Step 2r's counters (`spec/verify.md` §7.2), each written only when non-zero.
-fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 8] {
+fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 20] {
     [
         ("verify.relaxed.accepted", stats.accepted),
         ("verify.relaxed.patterns", stats.patterns),
@@ -1969,6 +2027,18 @@ fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 8] {
         (slip_verify::run::DEFERRED_STRINGS, stats.deferred_strings),
         (slip_verify::run::UNWITNESSED_STRINGS, stats.unwitnessed_strings),
         ("verify.relaxed.refused", stats.refused),
+        ("verify.relaxed.refused.no_unit", stats.refused_no_unit),
+        ("verify.relaxed.refused.digest", stats.refused_digest),
+        ("verify.relaxed.refused.keep", stats.refused_keep),
+        ("verify.relaxed.refused.site", stats.refused_site),
+        ("verify.relaxed.sets_only", stats.sets_only),
+        ("verify.relaxed.gained", stats.gained),
+        ("verify.relaxed.lost", stats.lost),
+        ("verify.relaxed.assertion_pairs", stats.assertion_pairs),
+        ("verify.relaxed.assertion_pairs_refused.alike", stats.pairs_refused_alike),
+        ("verify.relaxed.assertion_pairs_refused.units", stats.pairs_refused_units),
+        ("verify.relaxed.assertion_pairs_refused.operands", stats.pairs_refused_operands),
+        ("verify.relaxed.assertion_pairs_refused.step", stats.pairs_refused_step),
         ("verify.relaxed.attempts_accepted", stats.attempts_accepted),
         ("verify.relaxed.attempts_unproven", stats.attempts_unproven),
     ]
@@ -2082,6 +2152,7 @@ impl Post {
             attempts: output.attempts,
             relax_scope: output.relax_scope,
             relaxed: Vec::new(),
+            differing_rows: None,
             relaxed_stats: RelaxedStats::default(),
             indeterminate_attempts: Vec::new(),
             ownership_pending,
@@ -2148,6 +2219,7 @@ impl Post {
             attempts: _,
             relax_scope: _,
             relaxed,
+            differing_rows,
             relaxed_stats,
             indeterminate_attempts: _,
             ownership_pending,
@@ -2213,6 +2285,7 @@ impl Post {
         out.token_homes = token_homes;
         out.ownership = ownership;
         out.relaxed = (!relaxed.is_empty() && compared).then_some(relaxed);
+        out.differing_rows = differing_rows;
         out.ownership_pending = ownership_pending.as_ref().map(pending_section);
         out.cmdline_skipped = cmdline_skipped;
         out.read_only_cuts = read_only_cuts;
@@ -2448,6 +2521,7 @@ fn key_facts_of(
                 causes: causes.iter().map(ToString::to_string).collect(),
                 subst_kind: o.subst_kind.to_owned(),
                 template: o.template.clone(),
+                choices: o.choices.clone(),
             }
         })
         .collect()
@@ -2511,6 +2585,22 @@ fn not_waived_of(
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
     outcome::not_waived_with_nominations(findings, &pre, &post, relaxed, attempts, nominations)
+}
+
+/// [`outcome::undecided`] over each image's [`TierSide`].
+fn undecided<'f>(
+    findings: &'f [Finding],
+    g: &[(GroupClass, Vec<u8>)],
+    pre: TierSide<'_>,
+    post: TierSide<'_>,
+    nominations: &[ClearedNomination],
+    sets_only: &[Digest],
+    assertions: &[slip_verify::compare::AssertionPair],
+) -> Option<outcome::Undecided<'f>> {
+    let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
+    let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
+    let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
+    outcome::undecided(findings, &pre, &post, nominations, sets_only, assertions)
 }
 
 /// The groups of `digests` that are in `g` (ascending by class and file).
@@ -2919,7 +3009,7 @@ fn read_pre(store: &Store, job: &Job, round: u64) -> Result<Option<Pre>, String>
         loaded.index()?;
         loaded.load_all(store)?;
         for (path, bytes) in loaded.entries() {
-            buffers.insert(path.to_vec(), std::sync::Arc::clone(bytes));
+            buffers.insert(path.to_vec(), Arc::clone(bytes));
         }
     }
     Ok(Some(Pre { buffers, shard, id }))
@@ -3612,7 +3702,7 @@ mod tests {
         };
         overlay.validate().unwrap();
         let id = content_id(&overlay.to_bytes()).unwrap();
-        let image = Image::overlay(id, std::sync::Arc::new(overlay));
+        let image = Image::overlay(id, Arc::new(overlay));
         (job, image, header)
     }
 
@@ -3636,6 +3726,7 @@ mod tests {
                 declared: Declared::none(),
                 declared_id,
                 image: image.clone().with_loading_limit(limit),
+                symbols: None,
                 limit: 64,
                 locate: 16,
             };
@@ -3713,6 +3804,7 @@ mod tests {
             declared_id: content_id(&declared.to_bytes()).unwrap(),
             declared,
             image: Image::overlay(id, overlay.into()),
+            symbols: None,
             limit: 1,
             locate: 1,
         };
@@ -3731,6 +3823,151 @@ mod tests {
         assert_eq!(shard.outcome.status, Status::Diagnosed);
         assert_eq!(shard.outcome.errors, 1);
         assert!(judged.is_none());
+    }
+
+    /// `acme::put` drops out of the call that `can<K>` asks for, a row that
+    /// differs. A local class of a lambda has the undecided ones.
+    const DEP: &str = "#pragma once
+struct X { explicit constexpr X() {} };
+struct Y { };
+struct B { };
+constexpr int k(Y, const B &) { return 7; }
+namespace other { struct Os { }; template <class T> int put(Os, const T &) { return 7; } }
+namespace legacy { }
+namespace acme {
+constexpr int other(X, const B &) { return 9; }
+struct Out { };
+template <class T, class = decltype(T() + 1)> int put(Out, T) { return 3; }
+}
+";
+    const MAIN: &str = "#include \"dep/t.h\"
+namespace legacy { struct K { int k = 0; }; struct E : B { int v; }; }
+template <class T, class = void> struct can { static constexpr int v = 5; };
+template <class T> struct can<T, decltype(void(put(other::Os(), T())))> { static constexpr int v = 11; };
+int use() { return can<legacy::K>::v; }
+template <class T> T &&dv();
+template <class F, class A, class L, class = decltype(dv<F>()(dv<A>()))>
+constexpr int ask(L, int) { return 7; }
+template <class F, class A, class L> constexpr int ask(L, long) { return 50; }
+constexpr auto t = [](auto x) -> decltype(k({}, x), char()) { return 0; };
+int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{}, 0); }())]; return sizeof a; }
+";
+
+    /// The two trees of [`DEP`] and [`MAIN`] below `dir`: as written, and moved.
+    fn source_and_image(dir: &Path) -> [PathBuf; 2] {
+        let [subject, image] = ["s", "image"].map(|name| dir.join(name));
+        for (tree, main) in [
+            (&subject, MAIN.to_owned()),
+            (
+                &image,
+                MAIN.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::"),
+            ),
+        ] {
+            std::fs::create_dir_all(tree.join("dep")).unwrap();
+            std::fs::write(tree.join("dep/t.h"), DEP).unwrap();
+            std::fs::write(tree.join("m.cpp"), main).unwrap();
+        }
+        [subject, image]
+    }
+
+    /// A reader with equal undecided rows and one that differs. Only when the
+    /// job has placed the latter does it offer the reader to the comparison of
+    /// the compiled code: without the section nothing says that a row differs,
+    /// and the equal ones alone would let the comparison accept the reader.
+    #[test]
+    fn rows_that_differ_without_places_offer_no_reader() {
+        use crate::worker::MapTask;
+        use slip_exec::worker::Task;
+        use slip_kiln::diagnostics::{Capture, UnitEvidence};
+        use slip_model::keys::{KeyKind, Name, Parent, Rule};
+        use slip_model::transform::Ownership;
+
+        let (dir, store) = test_store("no-places");
+        let dir = dir.canonicalized().unwrap();
+        let bytes = |path: &Path| path.as_os_str().as_bytes().to_vec();
+        let [subject, image] = source_and_image(&dir);
+        let path = bytes(&subject.join("m.cpp"));
+        let command = Command {
+            directory: bytes(&subject),
+            argv: vec![b"c++".to_vec(), b"-std=c++20".to_vec(), path.clone()],
+            env: vec![],
+        };
+        let observer = Observer {
+            id: command.observer_id(),
+            command,
+            language: Language::Cxx,
+            main: FileRef { path, size: 0, content: Digest([0; 32]) },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let files = Ownership {
+            owned: vec![bytes(&subject)],
+            readonly: vec![bytes(&subject.join("dep"))],
+            rebuilt: Vec::new(),
+        };
+        let root = |name: &str| Name::Identifier(name.as_bytes().to_vec());
+        let rule = Rule {
+            parent: Parent::Root,
+            kind: KeyKind::Namespace,
+            name: root("acme"),
+            disc: None,
+            to_parent: Parent::Root,
+            to_name: root("legacy"),
+        };
+        let declared =
+            Declared::new(vec![rule], vec![], vec![], vec![]).unwrap().with_files(Some(files));
+        let mut job = Job {
+            store: bytes(store.root()),
+            plan: Digest([1; 32]),
+            phase: Phase::Map,
+            round: 0,
+            observer,
+            transform: None,
+            post: None,
+            files: None,
+            base_image: None,
+        };
+        let pre = MapTask::new().run(&job).unwrap();
+        assert_eq!(pre.outcome.status, Status::Ok, "{:?}", pre.outcome);
+        store.publish_shard(&job.plan, Phase::Map, 0, &job.observer.id, &pre.to_bytes()).unwrap();
+        job.phase = Phase::Verify;
+        let map = crate::image::RootMap { subject: bytes(&subject), post: bytes(&image) };
+        let judged = |locate| {
+            let params = Params {
+                closed_world: true,
+                skipped_includes: SkippedIncludes::default(),
+                pre: 0,
+                declared_id: content_id(&declared.to_bytes()).unwrap(),
+                declared: declared.clone(),
+                image: Image::new(vec![map.clone()]).unwrap(),
+                symbols: None,
+                limit: 64,
+                locate,
+            };
+            let mut capture = Capture::Ladder(UnitEvidence::default());
+            let sites = crate::verify_sites::Sites::default();
+            let seen = &mut HashSet::new();
+            verify_caching_diagnostics(
+                &store,
+                &job,
+                &params,
+                &sites,
+                seen,
+                Some(&mut capture),
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let equal =
+            |shard: &Shard| counter_of(&shard.counters, slip_verify::run::EQUAL_UNDECIDED_COUNTER);
+        let placed = judged(16);
+        assert!(placed.differing_rows.is_some_and(|rows| !rows.is_empty()), "{:?}", placed.verdict);
+        assert!(equal(&judged(16)).is_some_and(|n| n > 0));
+        // The job names no finding, so it places no row.
+        let unplaced = judged(0);
+        assert_eq!(unplaced.differing_rows, None);
+        assert_eq!(equal(&unplaced), None);
     }
 
     fn counter_of(counters: &[Counter], name: &str) -> Option<u64> {
@@ -3977,6 +4214,7 @@ mod tests {
                     kinds: vec![KeyKind::Substitution],
                     subst_kind: "default_arg",
                     template: format!("t{k}"),
+                    choices: vec![Some(1)],
                 })
                 .collect();
             (all, keys)

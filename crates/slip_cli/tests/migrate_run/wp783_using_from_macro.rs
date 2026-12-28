@@ -171,7 +171,8 @@ const KEPT_HEADER: &str = "#pragma once\n#include \"dep/d.h\"\n\
 
 /// The dependency has a part of `legacy`, so `using namespace legacy;` is kept and one
 /// for `acme` is written beside it. The names found through them are the same entities
-/// after the move, and the image is published (WP-492).
+/// after the move, so verify has no row, and the image is published. The kept directive
+/// alone, whose pair of rows WP-492 clears, is in `wp492_directives.rs`.
 #[test]
 fn wp783_a_kept_directive_is_published() {
     let dep = "#pragma once

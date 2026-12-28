@@ -680,6 +680,7 @@ fn deep_rewalk_keeps_class_rule_use() {
                         names: true,
                         rule_use: true,
                         owned_lists: false,
+                        symbols: None,
                         reach_net: false,
                         tokens: &[],
                     };
@@ -801,6 +802,7 @@ struct WrapAlias {
                     names: false,
                     rule_use: false,
                     owned_lists: false,
+                    symbols: None,
                     reach_net: false,
                     tokens: &[],
                 };
@@ -975,6 +977,7 @@ fn first_too_deep_cause(input: &Input<'_>, rules: &RuleTable) -> Option<Cause> {
         names: false,
         rule_use: false,
         owned_lists: false,
+        symbols: None,
         reach_net: false,
         tokens: &[],
     };

@@ -15,6 +15,7 @@ use std::fs;
 use std::path::Path;
 
 use super::built::with_linker;
+use super::refused::{TEXTS, refused_for};
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::LADDERS;
 use super::wp584_compilers::published;
@@ -666,6 +667,7 @@ int main() { return T(legacy::operator""_x(4)) + legacy::operator""_x(3); }
 /// the engine at C++17, C++20 and C++23.
 #[test]
 fn wp766_stringized_macro_arg_operator_follows_g_str() {
+    let refused = refused_for(TEXTS);
     let g_str_src = r"#define T(E) (sum(#E) + (E))
 inline int sum(const char *s) { int n = 0; while (*s) n += *s++; return n % 97; }
 namespace legacy {
@@ -698,6 +700,7 @@ int main() { legacy::C a{3}, b{4}; return S(legacy::operator+(a, b)); }
         let patch2 = fs::read_to_string(root2.join("final.patch")).unwrap_or_default();
         assert!(patch2.is_empty(), "{standard}: sizeof(#E) must refuse:\n{patch2}\n{summary2:?}");
     }
+    refused.runs(3);
 }
 
 /// A staying operator declared in a read-only dependency keeps its `legacy::`

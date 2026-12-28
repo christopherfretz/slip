@@ -67,12 +67,22 @@ fn write_cdb_standard(dir: &Path, compiler: &Path, files: &[&str], standard: &st
     db
 }
 
+/// Runs `slip`. A test whose image the comparison of the compiled programs
+/// refuses says so before, see `migrate_run/refused.rs`.
 fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, String) {
     run_slip_switched(args, harness, None)
 }
 
 /// The same with the trial switch of WP-827 set to `friend_lines`.
 fn run_slip_switched(
+    args: &[OsString],
+    harness: Option<&str>,
+    friend_lines: Option<&str>,
+) -> (i32, String, String) {
+    refused::run(args, |args| run_slip_once(args, harness, friend_lines))
+}
+
+fn run_slip_once(
     args: &[OsString],
     harness: Option<&str>,
     friend_lines: Option<&str>,
@@ -3536,10 +3546,36 @@ mod wp623_unedited;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/closed_world_limits.rs"]
+mod closed_world_limits;
+#[path = "migrate_run/could_find_rows.rs"]
+mod could_find_rows;
+#[path = "migrate_run/differing_rows.rs"]
+mod differing_rows;
+#[path = "migrate_run/emitted_ends.rs"]
+mod emitted_ends;
+#[path = "migrate_run/emitted_images.rs"]
+mod emitted_images;
+#[path = "migrate_run/emitted_outside.rs"]
+mod emitted_outside;
+#[path = "migrate_run/emitted_owners.rs"]
+mod emitted_owners;
+#[path = "migrate_run/emitted_proposals.rs"]
+mod emitted_proposals;
+#[path = "migrate_run/emitted_rows.rs"]
+mod emitted_rows;
+#[path = "migrate_run/emitted_texts.rs"]
+mod emitted_texts;
+#[path = "migrate_run/emitted_unlisted.rs"]
+mod emitted_unlisted;
+#[path = "migrate_run/equal_undecided.rs"]
+mod equal_undecided;
 #[path = "migrate_run/kept_callee.rs"]
 mod kept_callee;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
+#[path = "migrate_run/refused.rs"]
+mod refused;
 
 #[path = "migrate_run/header_included_twice.rs"]
 mod header_included_twice;
@@ -3780,3 +3816,6 @@ mod wp791_friend_outside;
 mod wp820_holds;
 #[path = "migrate_run/wp827_friend_lines.rs"]
 mod wp827_friend_lines;
+
+#[path = "migrate_run/unnamed_namespace_uses.rs"]
+mod unnamed_namespace_uses;

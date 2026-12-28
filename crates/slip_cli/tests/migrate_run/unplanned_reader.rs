@@ -154,7 +154,8 @@ pub(super) fn run_files(
         .filter(|(path, _)| *path != "m.cpp")
         .map(|(path, text)| (*path, text.as_str()))
         .collect();
-    let gcc = oracle::find_subject(&["g++-13", "g++"]).expect("a g++ on the PATH");
+    // The library of the front end is the newest one (WP-713 §7).
+    let gcc = oracle::find_subject(&["g++-14", "g++"]).expect("a g++ on the PATH");
     let declared = root.join("declared");
     let options = [mode.1, &["--declared", declared.to_str().unwrap()]].concat();
     let summary = run_configured(&root, "20", main, policy, &files, &options, |db| {

@@ -76,6 +76,7 @@ fn digest(src: &str) -> (Output, DigestWork, u64) {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             };
             let (out, work) = slip_digest::digest_counted(&input, &options);
             let (out2, work2) = slip_digest::digest_counted(&input, &options);

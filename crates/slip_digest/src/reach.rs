@@ -2620,6 +2620,7 @@ mod tests {
             reach_net,
             tokens: &[],
             owned_lists: false,
+            symbols: None,
         }
     }
 

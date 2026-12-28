@@ -98,7 +98,7 @@ payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
 which fails closed. Kind 32 has not been released, so the format number is not
 bumped.)
 
-### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=36`)
+### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=38`, `41`, `42`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -1316,6 +1316,85 @@ index`, `uv count`, `uv path`, `u8` name tag (0 none, 1 then `uv lo`, `uv
 (hi - lo)`), `u8 flags`, `u8 complete`. The writer reads no byte of the
 file: everything comes from Kiln's records (`slip_kiln::readings`, the
 declaration extents, `NsCache` paths).
+
+#### Kind 41 — `symbols` (`FACT_KIND_SYMBOLS`, WP-713)
+
+One of the two rows of the blob that section 57 of a shard names (`model.md`
+§8), beside kind 42; it is in no `facts` section. The front end's linkage names of the
+functions, variables and classes of one parse, by the keys of the digest
+walk of that parse.
+
+```
+Symbols   := rows: list<SymbolRow>          strictly ascending by (key, role, symbol)
+SymbolRow := key:    digest
+             role:   u8
+             symbol: bytes                  not empty
+```
+
+| role | |
+|---|---|
+| 0 | declaration: of a function that is no constructor or destructor, or of a variable |
+| 1, 2, 3 | the complete, the base and the deleting variant of a constructor or destructor (deleting: of a destructor only) |
+| 4 | the comdat that the variants share |
+| 5 | vtable of a class with virtual functions or virtual bases |
+| 6 | VTT of a class with virtual bases |
+| 7, 8 | `type_info` and its name, of a class |
+
+Another role is malformed. A symbol is a proposal for the name that the
+compiler writes at the command's clang level, and nothing corrects it: what
+is not in the compiler's text joins nothing there. A row does not say that
+the unit defines the entity, only that it can name it. An entity without a
+row has none for one of the reasons that the counters `digest.symbols.*`
+give:
+
+| counter | the entity has no row because |
+|---|---|
+| `unkeyed`, `indeterminate` | the walk formed no key for it, or an indeterminate one |
+| `static_local` | a static local has no key |
+| `numbered` | its name has a number that the front end gives in the order in which it writes the names, so here it could be another entity's |
+| `unnamed` | the front end cannot write its name |
+| `reason.<reason>` | the front end's list has this reason and no name, and for g++ nothing is proposed instead (`spec/landed/migrate/WP-852.md`). Counted only where a rule touches the name, and also for a role of a class, whose name is a proposal all the same |
+| `panicked` | the front end stopped while it made the name |
+| `untouched` | it has a name that no rule touches; see below |
+
+`rows` counts the rows that every parse writes. The names that no rule
+touches are about a hundred times as many, and are the same in the source
+and in the image. A name has its row when one of these holds:
+
+1. A declaration that the front end spelled the name from lies in a namespace
+   that a rule from the source to its image, or back, matches. The front end
+   lists these declarations while it makes the name: scopes, types of
+   parameters, the result of a template, arguments of templates, the class of
+   a pointer to member, and the types it searched for tags of the ABI. So the
+   name of a function that stays has its row when a type in it moves. A name
+   for which the front end gives no such list, or an incomplete one, has its
+   row, and so has every name when a rule names no namespace.
+2. The source gives the name (`asm`). It can be the one that an entity gets
+   by its move.
+
+An entity whose row is missing has an unknown name, not an unchanged one:
+what rests on it is refused. An entity that has no symbol (a template, a deleted
+or immediate function, an invalid declaration) is not counted. The absence
+of the section says that nothing is known of the symbols of the parse,
+never that none changed.
+
+#### Kind 42 — `owners` (`FACT_KIND_OWNERS`, WP-863)
+
+The other row of that blob. It says of which namespace-scope unit a symbol is,
+where kind 41 does not say it. It chooses only what stays after a refusal
+(`spec/landed/migrate/WP-863.md` §1): nothing is paired or accepted by it.
+
+```
+Owners      := members: list<MemberOwner>   strictly ascending by (key, unit)
+               symbols: list<SymbolOwner>   strictly ascending by (symbol, unit)
+MemberOwner := key:     digest              as in a row of kind 41
+               unit:    digest              the unit's id, as the fold has it
+SymbolOwner := symbol:  bytes               not empty; in no row of kind 41
+               unit:    digest
+```
+
+An entity that is its own unit has no `MemberOwner`. The two lists can be empty,
+and the row is there all the same.
 
 #### Kind 36 — `macro_openings` (`FACT_KIND_MACRO_OPENINGS`, WP-426)
 
@@ -3048,7 +3127,12 @@ only that something was not recorded. They are report evidence and do not
 reject: without site ladders the image is published, and the reader is
 *published, not verified*. With site ladders, or once an image split a mover,
 such a reader withholds the run instead
-([WP-477](landed/migrate/WP-477.md#every-reader-is-accepted)). So a reader
+([WP-477](landed/migrate/WP-477.md#every-reader-is-accepted)), unless its
+undecided rows are equal in both images and what its compiler emits decides it
+([WP-794](landed/migrate/WP-794.md)). With site ladders the same comparison
+also decides about a reader against which only rows of what a template could find
+speak, `derived_changed` ones as well, and `changed` ones that verify marked
+sets-only ([WP-799](landed/migrate/WP-799.md)). So, without ladders, a reader
 whose findings are all indeterminate, and that verify does not accept by
 outcome, is published only when no unit that is indeterminate in both images
 has a recorded part that differs, and no marked definition is in one image

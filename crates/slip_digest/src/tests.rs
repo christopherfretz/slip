@@ -34,6 +34,7 @@ fn walk_with(files: &[(&str, &str)], rules: &RuleTable, detail: Detail<'_>) -> O
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             },
         )
     })
@@ -642,6 +643,7 @@ fn a_key_keeps_its_parents_cause() {
                     reach_net: false,
                     tokens: &[],
                     owned_lists: false,
+                    symbols: None,
                 },
             )
         },
@@ -794,6 +796,7 @@ fn view_units_of(
             reach_net: false,
             tokens: &[],
             owned_lists: false,
+            symbols: None,
         };
         crate::walk::run_with(&input, &options, |_, written, out| {
             let views = written
@@ -882,6 +885,7 @@ fn walk_hiding_record(
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             },
         )
     })

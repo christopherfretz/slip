@@ -670,6 +670,7 @@ mod tests {
                     reach_net: false,
                     tokens: &[],
                     owned_lists: true,
+                    symbols: None,
                 },
             )
         })

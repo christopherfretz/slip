@@ -7,7 +7,8 @@
 //! or own fact list (`Fact::Found`, `Fact::Oper`) is recorded with a site byte
 //! before its payload (`0` not a site, `1` set site, `2` string site), while
 //! the strict stream `s`, its digest, `digest.bytes`, keys, memos, names, and
-//! causes remain byte-identical to a walk without `Relax`.
+//! causes remain byte-identical to a walk without `Relax`. The operator list of
+//! a dependent range-for is a candidate too, with the byte `4` (WP-876).
 //!
 //! In production (WP-187), [`Relax::production`] installs no site predicate
 //! (every candidate gets byte `0`, so no `RelaxedUnit` is ever produced and no
@@ -16,18 +17,19 @@
 use std::collections::{BTreeSet, HashMap};
 
 use slip_kiln::kiln::ast::written_refs::{SpecRefId, WrittenRefId};
-use slip_kiln::kiln::ast::{Ast, DeclId, ExprId};
+use slip_kiln::kiln::ast::{Ast, DeclId, ExprId, StmtId, StringLitId};
 use slip_kiln::kiln::pp::PpRecord;
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::keys::{KeyKind, Rule, RuleTable};
 pub use slip_model::relaxed::{RelaxedSite, RelaxedUnit, SetElem, SiteKind};
 use slip_model::relaxed::{
-    frame_digest, payload_digest, relaxed_digest, set_payload_digest_checked,
+    SCOPED_UNRELATED, frame_digest, payload_digest, relaxed_digest, set_payload_digest_checked,
+    text_digest,
 };
 use slip_model::wire::Encoder;
 
-use crate::gpat::{RelaxScope, RuleScope, SetJoin};
+use crate::gpat::{RelaxScope, RuleScope, SetJoin, StmtRefusal};
 use crate::relax_str::{MarkableEdit, RelaxSide};
 use crate::stream::Stream;
 use crate::units::Written;
@@ -538,6 +540,9 @@ pub(crate) struct RelaxState<'a> {
     pub sites_sets: u64,
     pub sites_strings: u64,
     pub sites_not_admitted: u64,
+    pub sites_statements: u64,
+    /// By [`StmtRefusal`].
+    stmt_not_admitted: [u64; StmtRefusal::COUNT],
     pub no_tables: u64,
     pub no_tables_by_cause: [u64; 4],
     pub missing: BTreeSet<RelaxMissing>,
@@ -560,10 +565,26 @@ impl<'a> RelaxState<'a> {
             sites_sets: 0,
             sites_strings: 0,
             sites_not_admitted: 0,
+            sites_statements: 0,
+            stmt_not_admitted: [0; StmtRefusal::COUNT],
             no_tables: 0,
             no_tables_by_cause: [0; 4],
             missing,
         }
+    }
+
+    /// Whether the tables that a set site needs are there; counts a candidate
+    /// without them.
+    fn has_set_tables(&mut self) -> bool {
+        let has = self.config.tables.has_set_tables();
+        if !has {
+            self.no_tables += 1;
+            for m in self.config.tables.missing_for_sets() {
+                self.no_tables_by_cause[m.index()] += 1;
+                self.missing.insert(m);
+            }
+        }
+        has
     }
 
     /// Appends non-zero `digest.relax.*` counters to `counters`.
@@ -572,8 +593,13 @@ impl<'a> RelaxState<'a> {
             ("digest.relax.no_tables", self.no_tables),
             ("digest.relax.sites.not_admitted", self.sites_not_admitted),
             ("digest.relax.sites.sets", self.sites_sets),
+            ("digest.relax.sites.statements", self.sites_statements),
+            ("digest.relax.sites.stmt_not_admitted", self.stmt_not_admitted.iter().sum()),
             ("digest.relax.sites.strings", self.sites_strings),
-        ] {
+        ]
+        .into_iter()
+        .chain(StmtRefusal::COUNTERS.into_iter().zip(self.stmt_not_admitted))
+        {
             if value > 0 {
                 out.push(slip_model::Counter { name: name.to_owned(), value });
             }
@@ -616,6 +642,19 @@ pub(crate) enum PendingEdit {
         decls: Vec<DeclId>,
         join: SetJoin,
     },
+    /// The operator list of a dependent range-for (WP-876).
+    Statement {
+        start: usize,
+        end: usize,
+        decls: Vec<DeclId>,
+        st: StmtId,
+    },
+    /// The member list of a class (WP-877).
+    Members {
+        start: usize,
+        end: usize,
+        members: Vec<Listed>,
+    },
     /// A G-str string site (WP-188), final when recorded: byte `2` and its
     /// marked content replace the strict payload.
     String {
@@ -626,6 +665,15 @@ pub(crate) enum PendingEdit {
         parts: Vec<MarkedPart>,
         site: RelaxedSite,
     },
+}
+
+/// One entry of a class's member list, in the order of the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Listed {
+    /// The member's key as the list writes it.
+    key: Vec<u8>,
+    /// How many `static_assert` members of the class have it.
+    assertions: usize,
 }
 
 /// One fact-list entry recorded during production G-pat, finalized after the
@@ -887,12 +935,7 @@ impl Walk<'_> {
         let Some(state) = &mut self.relax else {
             return SetJoin::NotAdmitted;
         };
-        if !state.config.tables.has_set_tables() {
-            state.no_tables += 1;
-            for m in state.config.tables.missing_for_sets() {
-                state.no_tables_by_cause[m.index()] += 1;
-                state.missing.insert(m);
-            }
+        if !state.has_set_tables() {
             return SetJoin::NotAdmitted;
         }
         if s6_excluded {
@@ -923,12 +966,7 @@ impl Walk<'_> {
         };
         // Fail closed on absent recording tables (m4-trusted-base-gaps.md §1.1 S7;
         // WP-187 deliverable 4).
-        if kind.is_set() && !state.config.tables.has_set_tables() {
-            state.no_tables += 1;
-            for m in state.config.tables.missing_for_sets() {
-                state.no_tables_by_cause[m.index()] += 1;
-                state.missing.insert(m);
-            }
+        if kind.is_set() && !state.has_set_tables() {
             return SiteDecision::NotSite;
         }
         if kind.is_string() && !state.config.tables.has_string_tables() {
@@ -1084,6 +1122,7 @@ impl Walk<'_> {
                     elems,
                     main: false,
                     marks: Vec::new(),
+                    text: None,
                 });
                 ur.set_sels.push(data.sel_rows);
             }
@@ -1092,6 +1131,62 @@ impl Walk<'_> {
                 ur.edits.push(StreamEdit { start, end, kind: EditKind::Strict });
             }
         }
+    }
+
+    /// Records the operator list `decls` of the dependent range-for `st`, whose
+    /// strict payload is at the end of `s`, from `start` on (WP-876). It is a
+    /// site under a namespace rule only; a test predicate is not asked.
+    pub(crate) fn relax_stmt_candidate(
+        &mut self,
+        s: &Stream,
+        st: StmtId,
+        decls: Vec<DeclId>,
+        start: usize,
+    ) {
+        if !self.relax_in_unit_stream(s) {
+            return;
+        }
+        let end = s.as_bytes().len();
+        let excluded = self.is_s6_excluded();
+        let (Some(state), Some(ur)) = (&mut self.relax, &mut self.unit.relax) else { return };
+        if !ur.is_production() {
+            ur.edits.push(StreamEdit { start, end, kind: EditKind::Strict });
+            return;
+        }
+        let tables = state.has_set_tables();
+        if tables && excluded {
+            state.stmt_not_admitted[StmtRefusal::Excluded as usize] += 1;
+        }
+        ur.pending_edits.push(if tables && !excluded {
+            ur.has_pending_site = true;
+            PendingEdit::Statement { start, end, decls, st }
+        } else {
+            PendingEdit::Strict { start, end }
+        });
+    }
+
+    /// Records the member list `s.as_bytes()[start..]` of a class: the written
+    /// keys `encoded`, ascending, and those of its assertions, one for each
+    /// declaration, ascending (WP-877).
+    pub(crate) fn relax_members(
+        &mut self,
+        s: &Stream,
+        start: usize,
+        encoded: Vec<Vec<u8>>,
+        asserted: &[Vec<u8>],
+    ) {
+        if !self.relax_in_unit_stream(s) {
+            return;
+        }
+        let Some(ur) = self.unit.relax.as_mut().filter(|ur| ur.is_production()) else { return };
+        let listed = |key: Vec<u8>| {
+            let assertions =
+                asserted.partition_point(|a| *a <= key) - asserted.partition_point(|a| *a < key);
+            Listed { key, assertions }
+        };
+        let members = encoded.into_iter().map(listed).collect();
+        ur.has_pending_site |= !asserted.is_empty();
+        ur.pending_edits.push(PendingEdit::Members { start, end: s.as_bytes().len(), members });
     }
 
     /// Records a `StringLiteral` candidate whose strict payload (type, kind,
@@ -1109,6 +1204,8 @@ impl Walk<'_> {
         }
         let strict_payload = &s.as_bytes()[start..end];
         let can_decay = decayed && self.by_value == 0;
+        let text = StringLitId::try_new(self.ast.exprs.get(expr).a())
+            .map(|id| text_digest(self.ast.strings.get(id).1));
         // A string candidate is evaluated only by a test predicate or with
         // markable edits (G-str, WP-188); G-pat alone leaves it strict.
         let strings_on = self
@@ -1144,6 +1241,7 @@ impl Walk<'_> {
                             elems: Vec::new(),
                             main: false,
                             marks: data.marks,
+                            text,
                         },
                     });
                 }
@@ -1178,6 +1276,7 @@ impl Walk<'_> {
                     elems: Vec::new(),
                     main: false,
                     marks: data.marks,
+                    text,
                 });
             }
             SiteDecision::NotSite | SiteDecision::NotAdmitted | SiteDecision::Set(_) => {
@@ -1219,6 +1318,7 @@ impl Walk<'_> {
                     elems,
                     main: false,
                     marks: Vec::new(),
+                    text: None,
                 });
                 ur.set_sels.push(data.sel_rows);
                 true
@@ -1300,8 +1400,15 @@ pub(crate) fn collect_relaxed(
             None
         };
 
+    // The relaxed digest of each assertion, which the list of its class takes.
+    let mut asserted: HashMap<Digest, Digest> = HashMap::new();
+    let lists = |&i: &usize| {
+        matches!(written[i].relaxed(), Some(UnitRelaxOut::Pending(p))
+            if p.edits.iter().any(|e| matches!(e, PendingEdit::Members { .. })))
+    };
+    let (classes, others): (Vec<usize>, Vec<usize>) = candidates.into_iter().partition(lists);
     let mut finalized: Vec<(usize, RelaxedDraft)> = Vec::new();
-    for i in candidates {
+    for i in others.into_iter().chain(classes) {
         match written[i].relaxed() {
             Some(UnitRelaxOut::Ready(draft)) => {
                 finalized.push((i, draft.clone()));
@@ -1311,7 +1418,10 @@ pub(crate) fn collect_relaxed(
                     (Some(rs), Some(specs)) if rs.has_used_ns_rule() => Some((rs, specs)),
                     _ => None,
                 };
-                if let Some(draft) = finalize_pending_unit(w, pending, scope) {
+                if let Some(draft) = finalize_pending_unit(w, pending, scope, &asserted) {
+                    if written[i].kind == KeyKind::StaticAssert {
+                        asserted.insert(written[i].key, draft.relaxed);
+                    }
                     finalized.push((i, draft));
                 }
             }
@@ -1345,6 +1455,7 @@ pub(crate) fn collect_relaxed(
                 relaxed: draft.relaxed,
                 frame: draft.frame,
                 sites: draft.sites,
+                entity: u.code_of(),
                 name,
             }
         })
@@ -1370,6 +1481,7 @@ fn finalize_pending_unit(
     w: &mut Walk<'_>,
     pending: &PendingUnitRelax,
     scope: Option<(&RuleScope, &HashMap<WrittenRefId, Vec<SpecRefId>>)>,
+    asserted: &HashMap<Digest, Digest>,
 ) -> Option<RelaxedDraft> {
     let strict = &pending.strict_stream;
     let mut stream_prime = Vec::with_capacity(strict.len() + pending.edits.len());
@@ -1420,6 +1532,50 @@ fn finalize_pending_unit(
                     }
                     stream_prime.push(0);
                     stream_prime.extend_from_slice(payload_bytes);
+                }
+                cursor = *end;
+            }
+            PendingEdit::Statement { start, end, decls, st } => {
+                assert!(
+                    *start >= cursor && *end >= *start && *end <= strict.len(),
+                    "relaxed splice out of order"
+                );
+                stream_prime.extend_from_slice(&strict[cursor..*start]);
+                let payload = &strict[*start..*end];
+                // As for an expression: without a used namespace rule the list
+                // stays strict and is not counted.
+                let site = scope.map(|_| finalize_stmt_site(w, payload, decls, *st));
+                if let (Some(state), Some(site)) = (&mut w.relax, &site) {
+                    match site {
+                        Ok(_) => state.sites_statements += 1,
+                        Err(why) => state.stmt_not_admitted[*why as usize] += 1,
+                    }
+                }
+                if let Some(Ok((site, sel_rows))) = site {
+                    stream_prime.push(4);
+                    sites.push(site);
+                    set_sels.push(sel_rows);
+                    has_stream_site = true;
+                } else {
+                    stream_prime.push(0);
+                    stream_prime.extend_from_slice(payload);
+                }
+                cursor = *end;
+            }
+            PendingEdit::Members { start, end, members } => {
+                assert!(
+                    *start >= cursor && *end >= *start && *end <= strict.len(),
+                    "relaxed splice out of order"
+                );
+                stream_prime.extend_from_slice(&strict[cursor..*start]);
+                if let Some((list, keys)) = member_sites(members, asserted) {
+                    stream_prime.push(3);
+                    stream_prime.extend_from_slice(&list);
+                    sites.extend(keys.into_iter().map(RelaxedSite::member));
+                    has_stream_site = true;
+                } else {
+                    stream_prime.push(0);
+                    stream_prime.extend_from_slice(&strict[*start..*end]);
                 }
                 cursor = *end;
             }
@@ -1514,6 +1670,50 @@ fn finalize_pending_unit(
     Some(RelaxedDraft { relaxed, frame, sites })
 }
 
+/// The member list of a class with its assertions as sites (`spec/digest.md`
+/// §8.1, WP-877): the keys of the other members, then the relaxed digests of
+/// the assertions, ascending; and the keys of these assertions in that order.
+/// An assertion without a relaxed digest stays among the keys, and so do two
+/// of one relaxed digest: which of them is which in the other image cannot be
+/// said. `None` without a site.
+fn member_sites(
+    members: &[Listed],
+    asserted: &HashMap<Digest, Digest>,
+) -> Option<(Vec<u8>, Vec<Digest>)> {
+    // The relaxed digest, the key, how many have it.
+    let mut found: Vec<(Digest, Digest, usize)> = members
+        .iter()
+        .filter(|m| m.assertions > 0)
+        .filter_map(|m| {
+            let key = Digest(m.key.as_slice().try_into().ok()?);
+            Some((*asserted.get(&key)?, key, m.assertions))
+        })
+        .collect();
+    found.sort_unstable();
+    let sites: Vec<(Digest, Digest)> = found
+        .chunk_by(|a, b| a.0 == b.0)
+        .filter_map(|alike| match alike {
+            [(relaxed, key, 1)] => Some((*relaxed, *key)),
+            _ => None,
+        })
+        .collect();
+    if sites.is_empty() {
+        return None;
+    }
+    let mut list = Encoder::new();
+    list.count(members.len() - sites.len());
+    for m in members.iter().filter(|m| sites.iter().all(|(_, key)| key.0 != *m.key)) {
+        for &b in &m.key {
+            list.u8(b);
+        }
+    }
+    list.count(sites.len());
+    for (relaxed, _) in &sites {
+        list.digest(relaxed);
+    }
+    Some((list.into_bytes(), sites.into_iter().map(|(_, key)| key).collect()))
+}
+
 #[allow(clippy::too_many_lines, reason = "one site: its joined elements, classes and flags")]
 fn finalize_set_site(
     w: &mut Walk<'_>,
@@ -1542,33 +1742,9 @@ fn finalize_set_site(
     };
     let main_file = w.relax.as_ref().and_then(|r| r.config.main_file);
     let main = site_loc.is_some_and(|l| written_in_main(w.sm, main_file, l));
-    let mut elems: Vec<SetElem> = Vec::with_capacity(decls.len());
-    for &d in decls {
-        let mut one = Stream::new();
-        let before_locals = w.unit.local_uses;
-        w.write_ref(&mut one, d);
-        if one.cause().is_some() || w.unit.local_uses != before_locals {
-            return None;
-        }
-        let ref_bytes = one.as_bytes().to_vec();
-        let key = extract_unit_key(&ref_bytes);
-        let scoped = rule_scope.scoped_of_entity(w, d, key, ctx_moved);
-        elems.push(SetElem { ref_bytes, key, scoped });
-    }
-    elems.sort_by(|a, b| a.ref_bytes.cmp(&b.ref_bytes));
-    // Fail closed if two distinct declarations produced identical ref_bytes
-    // with conflicting `(key, scoped)`.
-    for pair in elems.windows(2) {
-        if pair[0].ref_bytes == pair[1].ref_bytes
-            && (pair[0].key != pair[1].key || pair[0].scoped != pair[1].scoped)
-        {
-            return None;
-        }
-    }
-    elems.dedup_by(|a, b| a.ref_bytes == b.ref_bytes);
-    if set_payload_digest_checked(&elems) != Some(payload) {
-        return None;
-    }
+    let elems = set_elems(w, decls, payload, |w, d, key| {
+        rule_scope.scoped_of_entity(w, d, key, ctx_moved)
+    })?;
 
     match join {
         SetJoin::Pattern { entries, site_name } => {
@@ -1589,12 +1765,79 @@ fn finalize_set_site(
                     elems,
                     main,
                     marks: Vec::new(),
+                    text: None,
                 },
                 sel_rows,
             ))
         }
         SetJoin::NotSite | SetJoin::NotAdmitted => None,
     }
+}
+
+/// The elements of a set site whose strict payload has the digest `payload`,
+/// each with the class that `scoped` gives it.
+fn set_elems(
+    w: &mut Walk<'_>,
+    decls: &[DeclId],
+    payload: Digest,
+    scoped: impl Fn(&mut Walk<'_>, DeclId, Option<Digest>) -> u64,
+) -> Option<Vec<SetElem>> {
+    let mut elems: Vec<SetElem> = Vec::with_capacity(decls.len());
+    for &d in decls {
+        let mut one = Stream::new();
+        let before_locals = w.unit.local_uses;
+        w.write_ref(&mut one, d);
+        if one.cause().is_some() || w.unit.local_uses != before_locals {
+            return None;
+        }
+        let ref_bytes = one.as_bytes().to_vec();
+        let key = extract_unit_key(&ref_bytes);
+        let scoped = scoped(w, d, key);
+        elems.push(SetElem { ref_bytes, key, scoped });
+    }
+    elems.sort_by(|a, b| a.ref_bytes.cmp(&b.ref_bytes));
+    // Fail closed if two distinct declarations produced identical ref_bytes
+    // with conflicting `(key, scoped)`.
+    for pair in elems.windows(2) {
+        if pair[0].ref_bytes == pair[1].ref_bytes
+            && (pair[0].key != pair[1].key || pair[0].scoped != pair[1].scoped)
+        {
+            return None;
+        }
+    }
+    elems.dedup_by(|a, b| a.ref_bytes == b.ref_bytes);
+    (set_payload_digest_checked(&elems) == Some(payload)).then_some(elems)
+}
+
+/// The site of a range-for's operator list with its selection rows (WP-876).
+/// The front end records no name, no place and no whole set for the list, so no
+/// element has a class by which a difference could pass.
+fn finalize_stmt_site(
+    w: &mut Walk<'_>,
+    strict_payload: &[u8],
+    decls: &[DeclId],
+    st: StmtId,
+) -> Result<(RelaxedSite, Vec<Vec<u8>>), StmtRefusal> {
+    let selections = crate::gpat::stmt_selections(w.ast, st, decls)?;
+    let payload = payload_digest(strict_payload);
+    let elems = set_elems(w, decls, payload, |_, _, _| SCOPED_UNRELATED);
+    let elems = elems.ok_or(StmtRefusal::Reference)?;
+    let rows = crate::gpat::encode_stmt_rows(w, &selections);
+    let (sel_rows, rows) = rows.ok_or(StmtRefusal::Reference)?;
+    let site = RelaxedSite {
+        kind: SiteKind::Statement,
+        payload,
+        keep: false,
+        rows,
+        hider: false,
+        clear: false,
+        hider_refs: Vec::new(),
+        elems,
+        main: false,
+        marks: Vec::new(),
+        text: None,
+    };
+    Ok((site, sel_rows))
 }
 
 /// A set site's `(hider, clear, hider_refs)` from its chain (WP-189 FR5,
@@ -1642,6 +1885,7 @@ mod tests {
             elems: Vec::new(),
             main: false,
             marks: Vec::new(),
+            text: None,
         }
     }
 
@@ -1701,5 +1945,90 @@ mod tests {
         ur.set_sels.push(Vec::new());
         ur.edits.push(StreamEdit { start: 2, end: 20, kind: EditKind::Set });
         let _ = ur.finish(b"0123456789");
+    }
+
+    /// The slots of the selections at the one dependent range-for of `text`, which
+    /// finds no operator at its definition, or why its list is no site.
+    fn selections(text: &str) -> Result<Vec<u8>, StmtRefusal> {
+        use slip_kiln::kiln::ast::written_refs::TokenLessCause;
+        use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+        let files = [("m.cpp", text)];
+        let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std: "c++17" };
+        let of = |p: &slip_kiln::snippet::Parsed<'_>| {
+            assert_eq!(p.errors, 0, "{}", p.diagnostics);
+            let rows = p.ast.written_refs.token_less_selections();
+            let mut statements: Vec<StmtId> = rows
+                .filter(|r| r.is_dependent())
+                .filter_map(|r| match r.cause {
+                    TokenLessCause::Stmt(st) => Some(st),
+                    _ => None,
+                })
+                .collect();
+            statements.dedup();
+            let [st] = statements[..] else { panic!("{statements:?}") };
+            assert_eq!(
+                crate::gpat::stmt_selections(p.ast, st, &[p.ast.tu]).unwrap_err(),
+                StmtRefusal::List
+            );
+            crate::gpat::stmt_selections(p.ast, st, &[]).map(|found| {
+                let mut slots: Vec<u8> = found.iter().map(|&(slot, ..)| slot).collect();
+                slots.sort_unstable();
+                slots
+            })
+        };
+        parse_with_tables(&snippet, &Extra::default(), of).expect("the snippet parses")
+    }
+
+    /// WP-876: the front end marks a `begin` that is a data member with a call
+    /// operator as not complete. One such instantiation keeps the list strict,
+    /// also beside whole ones.
+    #[test]
+    fn incomplete_statement_rows_are_not_admitted() {
+        let text = "struct Fn { int *p; int *operator()() const { return p; } };
+struct R { int a[2] = {}; Fn begin{a}; Fn end{a + 2}; };
+template <class C> void loop(C &c) { for (auto x : c) (void)x; }
+";
+        let with = |rest: &str| selections(&format!("{text}{rest}"));
+        assert_eq!(with(""), Ok(vec![]));
+        assert_eq!(with("void g(int (&a)[2]) { loop(a); }"), Ok(vec![0, 1, 2, 3, 4]));
+        let two = with("void g(int (&a)[2], int (&b)[3]) { loop(a); loop(b); }");
+        assert_eq!(two, Ok(vec![0, 0, 1, 1, 2, 2, 3, 3, 4, 4]));
+        assert_eq!(with("void g(R &r) { loop(r); }"), Err(StmtRefusal::Rows));
+        assert_eq!(with("void g(int (&a)[2], R &r) { loop(a); loop(r); }"), Err(StmtRefusal::Rows));
+    }
+
+    /// The list of a class (`spec/digest.md` §8.1, WP-877): a site for each
+    /// assertion that has a relaxed digest of its own, by that digest and not by
+    /// the key; every other member by its key.
+    #[test]
+    fn member_sites_are_the_assertions_with_a_relaxed_digest_of_their_own() {
+        let key = |k: u8| Digest([k; 32]);
+        let listed = |k: u8, assertions| Listed { key: key(k).0.to_vec(), assertions };
+        let relaxed = |of: &[(u8, u8)]| of.iter().map(|&(k, r)| (key(k), key(r))).collect();
+        // The keys, and the sites as `(relaxed, key)`.
+        let sites = |members: &[Listed], of: &[(u8, u8)]| {
+            member_sites(members, &relaxed(of)).map(|(list, sites)| {
+                let mut d = slip_model::wire::Decoder::new(&list);
+                let mut run = || -> Vec<u8> {
+                    let n = d.uv().unwrap();
+                    (0..n).map(|_| d.digest().unwrap().0[0]).collect()
+                };
+                let (keys, digests) = (run(), run());
+                assert_eq!(d.remaining(), 0, "nothing after the two lists");
+                (keys, digests.into_iter().zip(sites.iter().map(|k| k.0[0])).collect::<Vec<_>>())
+            })
+        };
+
+        let two = [listed(1, 0), listed(2, 1), listed(3, 1)];
+        assert_eq!(sites(&two, &[(2, 9), (3, 8)]), Some((vec![1], vec![(8, 3), (9, 2)])));
+        assert_eq!(sites(&two, &[(3, 8)]), Some((vec![1, 2], vec![(8, 3)])));
+        // No assertion with a relaxed digest, or two alike.
+        assert_eq!(sites(&two, &[(1, 7)]), None);
+        assert_eq!(sites(&two, &[(2, 9), (3, 9)]), None);
+        assert_eq!(sites(&[listed(1, 0), listed(2, 2)], &[(2, 9)]), None);
+        // Two alike leave a third its site.
+        let three = [listed(2, 1), listed(3, 1), listed(4, 1)];
+        let found = sites(&three, &[(2, 9), (3, 9), (4, 5)]);
+        assert_eq!(found, Some((vec![2, 3], vec![(5, 4)])));
     }
 }

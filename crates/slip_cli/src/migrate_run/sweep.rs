@@ -384,6 +384,9 @@ pub(super) struct Trace {
     stays: Vec<Value>,
     /// The readers for whose first error a unit stayed.
     erred: BTreeSet<Digest>,
+    /// The readers that were refused for what is emitted, and what stayed for
+    /// what the refusals name.
+    unconfirmed: BTreeMap<Digest, control::Narrow>,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
     /// The movers that stay since their opening was not written, for each plan.
@@ -1475,7 +1478,7 @@ impl Projection {
             // already include any shifts made by the preceding passes.
             let (report, checked, verdict, cpu) = basis.compare(
                 (&mut *driver, round),
-                (overlay_id, &image),
+                (overlay_id, &image, &movers.difference(applied).copied().collect()),
                 (&declared, declared_id),
                 (&sites, |id| self.survey.pending(id)),
                 Some(&mut evidence),

@@ -11,7 +11,10 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fmt;
+use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
+
+use super::emitted::Compilers;
 
 /// The usage text (§8), printed by `--help` and after a usage error. `__worker` and
 /// `__panic` are not listed.
@@ -75,6 +78,9 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
        slip --version
        slip --help
 <size> is a decimal number with an optional suffix K, M, G or T (powers of 1024).
+exit status: 0 done, 1 findings, 2 usage error, 3 input error,
+             4 incomplete, or a migration is published with commands that were not compiled,
+             5 a migration is published with a reader that is not confirmed, 70 internal error
 ";
 
 /// The store when `--store` is not given (§2).
@@ -227,6 +233,13 @@ pub struct RunArgs {
     pub worker_jobs: u64,
     /// `--worker-stack`, bytes: at least 1.
     pub worker_stack: u64,
+    /// The namespaces of a migration that compares what compilers write: its
+    /// workers keep the front end's symbols (WP-713). No option of a command
+    /// line.
+    pub symbols: Option<(String, String)>,
+    /// The file that says whose names these are (`crate::symbols::Compilers`),
+    /// once the run has looked the compilers up. No option of a command line.
+    pub symbols_compilers: Option<PathBuf>,
     /// Whether the workers see the trial switch of WP-827: only those of a
     /// `migrate run --judged-control` do. No option of its own.
     pub trial_friend_lines: bool,
@@ -542,6 +555,15 @@ pub struct MigrateRunArgs {
     pub judge_rounds: u64,
     pub site_ladders: bool,
     pub judged_control: bool,
+    /// `--compiler`, `--allow-not-compiled` and `--allow-not-asked` (WP-713).
+    pub(crate) compilers: Compilers,
+    /// `--records-only`: what is emitted is not compared (WP-794).
+    pub records_only: bool,
+    /// `--hold-unseen-rows`: a row that differs holds the reader unless the
+    /// front end's record says that the reader compiles its place (WP-799).
+    pub hold_unseen_rows: bool,
+    /// `--publish-unconfirmed`: one reader each (WP-713).
+    pub(crate) unconfirmed: Vec<Vec<u8>>,
     pub no_old_spelling_aliases: bool,
     pub patch: Option<PathBuf>,
     pub vfs: Option<PathBuf>,
@@ -590,6 +612,10 @@ pub struct WorkerArgs {
     /// Collect written error sites and instantiation frames, including on stopped readers.
     pub verify_ladders: bool,
     pub migrate_pre: bool,
+    /// `--symbols-from`, `--symbols-to`: [`RunArgs::symbols`].
+    pub symbols: Option<(String, String)>,
+    /// `--symbols-compilers`: [`RunArgs::symbols_compilers`].
+    pub symbols_compilers: Option<PathBuf>,
     /// `--start-up-census`: every map job writes what its unit starts to
     /// this directory, and nothing else (`spec/landed/exec/WP-651.md`).
     pub start_up_census: Option<PathBuf>,
@@ -689,6 +715,8 @@ const FLAGS: &[&str] = &[
     "--assert-flatten-i4",
     "--site-ladders",
     "--judged-control",
+    "--records-only",
+    "--hold-unseen-rows",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -919,6 +947,8 @@ impl Values {
             estimate_per_byte: self.number("--estimate-per-byte", 0)?,
             worker_jobs: self.number("--worker-jobs", 1)?.unwrap_or(DEFAULT_WORKER_JOBS),
             worker_stack: self.size("--worker-stack", 1)?.unwrap_or(DEFAULT_WORKER_STACK),
+            symbols: None,
+            symbols_compilers: None,
             trial_friend_lines: false,
         })
     }
@@ -1641,6 +1671,12 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--judge-rounds",
         "--site-ladders",
         "--judged-control",
+        "--compiler",
+        "--allow-not-compiled",
+        "--allow-not-asked",
+        "--publish-unconfirmed",
+        "--hold-unseen-rows",
+        "--records-only",
         "--no-old-spelling-aliases",
         "--patch",
         "--vfs",
@@ -1653,7 +1689,18 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let values = options_only(
         args,
         &with_run_options(&own),
-        &["--db", "--only", "--owned", "--readonly", "--rebuilt", "--unobserved"],
+        &[
+            "--db",
+            "--only",
+            "--owned",
+            "--readonly",
+            "--rebuilt",
+            "--unobserved",
+            "--compiler",
+            "--allow-not-compiled",
+            "--allow-not-asked",
+            "--publish-unconfirmed",
+        ],
     )?;
     let source = plan_or_db(&values, "migrate run")?;
     let closed_world = values.flag("--closed-world");
@@ -1686,6 +1733,34 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     if no_old_spelling_aliases && !site_ladders {
         return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
     }
+    let compilers = parse_compilers(&values)?;
+    let unconfirmed: Vec<_> =
+        values.all("--publish-unconfirmed").map(|v| v.as_encoded_bytes().to_vec()).collect();
+    if !unconfirmed.is_empty() && !site_ladders {
+        return usage("`--publish-unconfirmed` requires `--site-ladders`");
+    }
+    if compilers != Compilers::default() && !site_ladders {
+        return usage(
+            "`--compiler`, `--allow-not-compiled` and `--allow-not-asked` require `--site-ladders`",
+        );
+    }
+    let records_only = values.flag("--records-only");
+    if records_only && !site_ladders {
+        return usage("`--records-only` requires `--judged-control` or `--site-ladders`");
+    }
+    if records_only && (compilers != Compilers::default() || !unconfirmed.is_empty()) {
+        return usage(
+            "`--records-only` compares nothing: it excludes `--compiler`, \
+             `--allow-not-compiled`, `--allow-not-asked` and `--publish-unconfirmed`",
+        );
+    }
+    let hold_unseen_rows = values.flag("--hold-unseen-rows");
+    if hold_unseen_rows && (!site_ladders || records_only) {
+        return usage(
+            "`--hold-unseen-rows` requires `--judged-control` or `--site-ladders`, \
+             and excludes `--records-only`",
+        );
+    }
     let passes = values.number("--passes", 1)?;
     if passes.is_some() && !site_ladders {
         return usage("`--passes` requires `--site-ladders`");
@@ -1704,6 +1779,15 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let rounds_dir = values.one("--rounds-dir").map(PathBuf::from);
     let summary = values.one("--summary").map(PathBuf::from);
     let relative_to = values.one("--relative-to").map(PathBuf::from);
+    let mut run = values.run()?;
+    // The second judge pairs symbols by the front end's names of them. With
+    // `--records-only` there is none, and nothing says whose names they are.
+    if site_ladders
+        && !records_only
+        && let (Some(from), Some(to)) = (from.to_str(), to.to_str())
+    {
+        run.symbols = Some((from.to_owned(), to.to_owned()));
+    }
     Ok(Invocation::MigrateRun(MigrateRunArgs {
         source,
         closed_world,
@@ -1724,6 +1808,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         judge_rounds,
         site_ladders,
         judged_control,
+        records_only,
+        hold_unseen_rows,
+        compilers,
+        unconfirmed,
         no_old_spelling_aliases,
         patch,
         vfs,
@@ -1731,8 +1819,32 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         rounds_dir,
         summary,
         relative_to,
-        run: RunArgs { trial_friend_lines: judged_control, ..values.run()? },
+        run: RunArgs { trial_friend_lines: judged_control, ..run },
     }))
+}
+
+/// `--compiler <as written>=<path>`, `--allow-not-compiled=<as written>` and
+/// `--allow-not-asked=<as written>`.
+fn parse_compilers(values: &Values) -> Result<Compilers, UsageError> {
+    let mut compilers = Compilers::default();
+    for value in values.all("--compiler") {
+        let bytes = value.as_encoded_bytes();
+        let Some(at) = bytes.iter().rposition(|b| *b == b'=').filter(|at| *at > 0) else {
+            return usage("`--compiler` needs `<compiler as written>=<path>`");
+        };
+        let path = PathBuf::from(OsString::from_vec(bytes[at + 1..].to_vec()));
+        if !path.is_absolute() {
+            return usage("`--compiler` needs an absolute path after `=`");
+        }
+        if compilers.named.insert(bytes[..at].to_vec(), path).is_some() {
+            return usage("`--compiler` names one compiler twice");
+        }
+    }
+    let allowed = values.all("--allow-not-compiled").map(|v| v.as_encoded_bytes().to_vec());
+    compilers.not_compiled.extend(allowed);
+    let not_asked = values.all("--allow-not-asked").map(|v| v.as_encoded_bytes().to_vec());
+    compilers.not_asked.extend(not_asked);
+    Ok(compilers)
 }
 
 fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
@@ -1820,6 +1932,9 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--closed-world",
             "--closed-world-declared",
             "--start-up-census",
+            "--symbols-from",
+            "--symbols-to",
+            "--symbols-compilers",
         ],
         &[
             "--survey-cover-records",
@@ -1834,24 +1949,23 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         ],
         &[],
     )?;
-    let survey_from = match values.one("--survey-from") {
-        Some(v) => {
-            let s = v
-                .to_str()
-                .ok_or_else(|| UsageError("`--survey-from` must be valid UTF-8".to_owned()))?;
-            Some(s.to_owned())
+    let text = |option: &str| {
+        let value = values.one(option).map(|v| v.to_str().map(str::to_owned));
+        match value {
+            Some(None) => usage(format!("`{option}` must be valid UTF-8")),
+            value => Ok(value.flatten()),
         }
-        None => None,
     };
-    let survey_to = match values.one("--survey-to") {
-        Some(v) => {
-            let s = v
-                .to_str()
-                .ok_or_else(|| UsageError("`--survey-to` must be valid UTF-8".to_owned()))?;
-            Some(s.to_owned())
-        }
-        None => None,
+    let (survey_from, survey_to) = (text("--survey-from")?, text("--survey-to")?);
+    let symbols = match (text("--symbols-from")?, text("--symbols-to")?) {
+        (None, None) => None,
+        (Some(from), Some(to)) => Some((from, to)),
+        _ => return usage("`--symbols-from` and `--symbols-to` must be given together"),
     };
+    let symbols_compilers = values.one("--symbols-compilers").map(PathBuf::from);
+    if symbols.is_some() != symbols_compilers.is_some() {
+        return usage("`--symbols-from` and `--symbols-compilers` must be given together");
+    }
     if survey_from.is_some() != survey_to.is_some() {
         return usage("`--survey-from` and `--survey-to` must be given together");
     }
@@ -1904,6 +2018,8 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         migrate_judged,
         migrate_census,
         migrate_pre: values.flag("--migrate-pre"),
+        symbols,
+        symbols_compilers,
         verify_ladders: values.flag("--verify-ladders"),
         start_up_census: values.one("--start-up-census").map(PathBuf::from),
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),

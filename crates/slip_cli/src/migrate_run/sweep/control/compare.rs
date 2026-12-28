@@ -291,7 +291,7 @@ impl Engine<'_, '_> {
         self.judges += u64::from(only.is_none());
         let (report, checked, verdict, cpu) = basis.compare(
             (&mut *self.driver, round),
-            (overlay_id, &Image::overlay(overlay_id, Arc::clone(&image.overlay))),
+            (overlay_id, &Image::overlay(overlay_id, Arc::clone(&image.overlay)), &image.movers),
             (&image.declared, Digest(image.id.declared)),
             (&image.sites, |id| self.p.survey.pending(id)),
             Some(&mut evidence),
@@ -518,9 +518,21 @@ impl Engine<'_, '_> {
             let id = o.observer;
             let Some(reader) = answers.get_mut(&id.0).filter(|r| r.accepted) else { continue };
             reader.accepted = false;
-            let why = reasons(o);
-            let found = self.basis.findings(image.round, id)?;
-            past_cure.extend(unverifiable(&found).map(|why| (id, why)));
+            let refusal = verdict.emitted.get(&id);
+            let why =
+                refusal.map_or_else(|| reasons(o), super::super::super::second::Refusal::text);
+            // Verify accepts such a reader, or a difference decides it: the
+            // findings are not the reason.
+            let found = match refusal {
+                Some(refusal) if !refusal.open => Vec::new(),
+                _ => self.basis.findings(image.round, id)?,
+            };
+            if let Some(mut cause) = unverifiable(&found) {
+                if refusal.is_some() {
+                    cause.why = format!("{}; {why}", cause.why);
+                }
+                past_cure.insert(id, cause);
+            }
             let mut listed: Vec<_> = found
                 .iter()
                 .map(|f| (rows::finding(f, image.overlay), blame::finding_detail(f)))

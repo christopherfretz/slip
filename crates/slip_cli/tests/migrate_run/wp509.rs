@@ -1,4 +1,5 @@
 //! WP-509. The planner offers the write. The reader judges both copies.
+use super::refused::{TEXTS, refused_for};
 use super::wp438_judge::run_with_options;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{LADDERS, migrate};
@@ -22,6 +23,7 @@ static void test(){ EXPECT_EQ(legacy::f, 2); }
 
 #[test]
 fn wp509_expect_eq_judges_the_write_and_records_one_changed_string() {
+    let refused = refused_for(TEXTS);
     let root = test_root("wp509-expect-eq");
     let header = format!("{HEADER}#define EXPECT_EQ(x,y) ((x)==(y)?(void)0:fail(#x))\n");
     let summary =
@@ -45,6 +47,7 @@ fn wp509_expect_eq_judges_the_write_and_records_one_changed_string() {
     let shard = Shard::from_bytes(&raw).unwrap();
     assert!(shard.verdict.unwrap().kind == VerdictKind::Verified || shard.by_outcome.is_some());
     assert_eq!(shard.relaxed.iter().flatten().map(|pair| pair.strings).sum::<u64>(), 1);
+    refused.runs(1);
 }
 
 #[test]
