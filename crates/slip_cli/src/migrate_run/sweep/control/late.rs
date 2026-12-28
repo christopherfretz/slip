@@ -23,7 +23,7 @@ pub(super) struct Choice {
 #[derive(Default)]
 pub(super) struct Late {
     /// The file of each place with an offer, and the key of what it bound.
-    names: Option<BTreeMap<Site, (Vec<u8>, Digest)>>,
+    pub names: Option<BTreeMap<Site, (Vec<u8>, Digest)>>,
     files: BTreeMap<Vec<u8>, Vec<u8>>,
     /// The groups of the places that were asked for.
     pub groups: BTreeMap<Site, Option<Group>>,

@@ -1159,6 +1159,33 @@ fn wp896_the_names_of_a_group_step_together() {
     }
 }
 
+/// A judgment refuses another name of a group while a spelling of the group stands. From
+/// then on all names of the group step, also one that nothing refused.
+#[test]
+fn wp896_a_name_refused_later_brings_the_whole_group() {
+    let mut p = kept_names();
+    let first = write(b"a::f");
+    assert!(p.ladders.retry(&at(10), &first));
+    // Without a later failure the name that stands goes on alone.
+    let alone = measured(&p, &[at(10)], &[]);
+    let later = measured(&p, &[at(50)], &[]);
+    with_groups(p, |engine| {
+        let file = |lo| (at(lo), (b"/src/n.cpp".to_vec(), ENTITY));
+        engine.late.names = Some([10, 30, 50].map(file).into());
+        engine.late.groups.insert(at(50), engine.late.groups[&at(10)].clone());
+        let all = |text: &[u8], places: &[u64]| {
+            places.iter().map(|&lo| (at(lo), write(text))).collect::<Vec<_>>()
+        };
+        assert_eq!(chosen(engine, &later), [all(b"a::f", &[30, 50])]);
+        assert_eq!(chosen(engine, &alone), [all(b"::a::f", &[10, 30, 50])]);
+    });
+    let mut p = kept_names();
+    assert!(p.ladders.retry(&at(10), &first));
+    with_groups(p, |engine| {
+        assert_eq!(chosen(engine, &alone), [[(at(10), write(b"::a::f"))]]);
+    });
+}
+
 /// From half of the judgments on, the steps of other sites are given up if a late
 /// spelling stands in the control. The steps of the kept names are not.
 #[test]
