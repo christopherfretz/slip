@@ -106,8 +106,8 @@ fn values(ran: &Ran, compiler: &Compiler, standard: &str, files: &[&str]) -> [Op
 }
 
 /// §2: `g` is only used here, so nothing says what its new name stands for. A
-/// second file that defines it does. For g++ 14 the first form has a row in the
-/// file that uses it, and needs no guess there.
+/// second file that defines it does. The first form has a row in the file that uses
+/// it (for g++ 13 since Kiln WP-6792), and needs no guess there.
 #[test]
 fn wp862_a_symbol_that_is_only_used_needs_a_reader_that_defines_it() {
     let forms = [
@@ -130,7 +130,7 @@ template <bool B> using enable = typename when<B, int>::type;
         for compiler in &gccs("a function that is only used") {
             for standard in STANDARDS {
                 let ran = alone.run_with(compiler, standard, JUDGED, O0);
-                let named = (tag, compiler.name) == ("requires", "gcc-14");
+                let named = tag == "requires";
                 if named {
                     assert_eq!(by_order(&ran, "undefined"), [0, 0], "{}", ran.at);
                     assert!(ran.patch.contains("namespace acme"), "{}", ran.said);
@@ -141,7 +141,9 @@ template <bool B> using enable = typename when<B, int>::type;
                 let more = [("other.cpp", &*other)];
                 let ran = beside.run_beside(compiler, standard, JUDGED, O0, &more);
                 assert!(rows(&ran.summary, "unconfirmed").is_empty(), "{}", ran.said);
-                assert_eq!(by_order(&ran, "undefined"), [1, 0], "{}", ran.at);
+                // The file that defines it: g++ 14 has a second name there.
+                let guess = u64::from(!named || compiler.name == "gcc-14");
+                assert_eq!(by_order(&ran, "undefined"), [guess, 0], "{}", ran.at);
                 let files = ["m.cpp", "other.cpp"];
                 assert_eq!(values(&ran, compiler, standard, &files), [Some(7); 2], "{}", ran.at);
             }
