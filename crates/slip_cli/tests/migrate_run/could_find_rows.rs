@@ -84,8 +84,8 @@ fn released(ran: &Ran, compiler: &Compiler, standard: &str, value: i32, class: &
     assert!(matches!(&findings[..], [(FindingKind::Changed, _)]), "{}: {findings:?}", ran.at);
     // Both images say where the row happened.
     let placed = first_shard(ran, "/m.cpp").differing_rows.unwrap();
-    let places = |s: &Option<RowSites>| s.as_ref().is_some_and(|s| !s.holders.is_empty());
-    assert!(placed.iter().all(|r| places(&r.pre) && places(&r.post)), "{}: {placed:?}", ran.at);
+    let known = |s: &Option<RowSites>| s.as_ref().is_some_and(|s| !s.holders.is_empty());
+    assert!(placed.iter().all(|r| known(&r.pre) && known(&r.post)), "{}: {placed:?}", ran.at);
     let [reader] = rows(&ran.summary, "emitted") else { panic!("{}: {}", ran.at, ran.said) };
     let undecided = get_field(reader, "undecided").unwrap();
     let [row] = rows(undecided, "differing") else { panic!("{}: {undecided:?}", ran.at) };
