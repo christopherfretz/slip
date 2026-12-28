@@ -657,6 +657,16 @@ fn wp863_what_a_refusal_names_stays_while_its_symbols_are_new() {
 /// for what is around its error, and give each unit with its reason. `UNIT`,
 /// `OWN` and `NEAR` move; the file of the reader has `OWN`.
 fn stays_at(p: &mut Projection, failed: &[Site], around: Option<Digest>) -> Vec<(Digest, String)> {
+    stays_in(p, &Physical::default(), failed, around)
+}
+
+/// [`stays_at`], in the sources that `table` describes.
+fn stays_in(
+    p: &mut Projection,
+    table: &Physical,
+    failed: &[Site],
+    around: Option<Digest>,
+) -> Vec<(Digest, String)> {
     p.survey = blame::Survey::with_member(b"/src/m.cpp", OWN);
     let around = around.map(|key| (key, "diagnostic")).into_iter().collect();
     // The reader without an answer names no unit: its own file is next.
@@ -667,9 +677,8 @@ fn stays_at(p: &mut Projection, failed: &[Site], around: Option<Digest>) -> Vec<
         let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
         let tracks = [track(READER, &["/src/m.cpp"])];
         let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
-        let (table, mut driver) = (Physical::default(), Driver::default());
         let movers = BTreeSet::from([UNIT, OWN, NEAR]);
-        p.stay(&result, &movers, &table, &basis, &mut driver, 0).unwrap()
+        p.stay(&result, &movers, table, &basis, &mut Driver::default(), 0).unwrap()
     });
     assert!(round.is_some());
     let reasons = p.evidence.iter().map(|row| row.get("reason").and_then(Value::as_str).unwrap());
@@ -732,6 +741,32 @@ fn wp884_the_reason_of_an_unnamed_namespace_wins() {
         }
         let stays = stays_at(&mut p, &[at(10), at(20)], None);
         assert_eq!(stays, [(UNIT, "unnamed_view".to_owned())], "{reasons:?}");
+    }
+}
+
+/// WP-884. The target of a using-directive names a namespace, and its subjects
+/// are what is found through it. Refuted, it holds none of them, and the file
+/// stays as if the search had nothing for it. A name beside it holds its own.
+#[test]
+fn wp884_a_refuted_directive_holds_nothing_that_is_found_through_it() {
+    let mut table = Physical::default();
+    let target = BTreeSet::from([(10, 16, ENTITY, false)]);
+    table.directives.insert(b"/src/n.cpp".to_vec(), BTreeMap::from([((0, 17), target)]));
+    for (failed, kept) in [
+        (&[10][..], (OWN, "file")),
+        (&[20], (NEAR, "refuted_name")),
+        (&[10, 20], (NEAR, "refuted_name")),
+    ] {
+        let mut p = projection();
+        let ladder = p.ladders.sites[&at(10)].clone();
+        for (lo, subject) in [(10, UNIT), (20, NEAR)] {
+            let mut ladder = ladder.clone();
+            ladder.subjects = BTreeSet::from([subject]);
+            p.ladders.sites.insert(at(lo), ladder);
+        }
+        let failed: Vec<_> = failed.iter().map(|&lo| at(lo)).collect();
+        let stays = stays_in(&mut p, &table, &failed, None);
+        assert_eq!(stays, [(kept.0, kept.1.to_owned())], "{failed:?}");
     }
 }
 

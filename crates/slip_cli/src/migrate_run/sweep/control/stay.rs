@@ -3,6 +3,7 @@
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
 use super::holds::{Place, RowId, StayHold};
+use super::proposals;
 use super::{
     BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, Reason, RecheckFailure,
     Result, Trace, Value, compare, json_obj, json_u64, protocol,
@@ -168,10 +169,12 @@ impl Projection {
         // name was found to name, and its namer if that moves, whatever the
         // reason of the refusal. Nothing that moves is around it, so its caller
         // stays. For a member of an unnamed namespace the report says so
-        // (WP-858).
+        // (WP-858). A using-directive names a namespace, and its subjects are
+        // all that is found through it: it holds nothing here.
         if units.is_empty() {
             let unnamed = Reason::UnnamedView;
-            let sites = m.failures.iter().filter_map(|at| self.ladders.sites.get_key_value(at));
+            let names = m.failures.iter().filter(|at| !proposals::directive(table, at));
+            let sites = names.filter_map(|at| self.ladders.sites.get_key_value(at));
             let refused: Vec<_> =
                 sites.filter(|(_, ladder)| !ladder.subjects.is_disjoint(movers)).collect();
             // Those whose rows name such a place, and no other rejected one.
