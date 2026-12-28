@@ -858,7 +858,7 @@ After `groups` comes `alt: opt<AltDigests>`: tag `0` when absent, else
 tag `1` followed by `tu: digest` (`tu_alt`), `groups: list<AltGroupSum>`
 (`class`, `file`, `count`, `digest`), `alternates: list<Alternate>`
 (`class`, `file`, `written_key`, `written_digest`, `alt_key`,
-`alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 24 (WP-876;
+`alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 26 (WP-876 and WP-877;
 `digest.md` §11).
 A unit's key is `digest.md` §3's, with the kinds and name forms of
 `digest-kinds.md` §3.1 and §3.2: a reader decodes a key kind or name
@@ -874,7 +874,7 @@ field).
 | # | Rule | Offset | JSON path |
 |---|---|---|---|
 | 1 | present only if the outcome's status is `ok` | `P` | `sections.digests` |
-| 2 | `scheme` = `digests::SCHEME` (24) | `P` | `sections.digests.scheme` |
+| 2 | `scheme` = `digests::SCHEME` (26) | `P` | `sections.digests.scheme` |
 | 3 | `groups` strictly ascending by `(class, file)` | the later group's first byte | `sections.digests.groups[i]` |
 | 4 | a `tu` group's `file` is empty; a `declared` group's is not | the `file` field | `sections.digests.groups[i].file` |
 | 5a | `count` ≥ 1 | the `count` field | `sections.digests.groups[i].count` |
@@ -1865,13 +1865,13 @@ Home       := key: KeyId, digest: Digest, ordinal: uv
 
 Section **56, `differing_rows`** (WP-799): the substitution rows that differ
 between the two images, or stand in one of them only, and that do not refuse the
-observer by themselves, and the `changed` rows that verify marked sets-only
-(`verify.md` §4 step 2r; WP-875). The comparison of the compiled code decides about them
+observer by themselves, the `changed` rows that verify marked sets-only
+(`verify.md` §4 step 2r; WP-875), and the assertion pairs (the same; WP-877). The comparison of the compiled code decides about them
 (`spec/landed/migrate/WP-713.md`). Written by the verify job, in an `ok` shard of
 phase `verify`.
 
 ```
-DifferingRow := key: KeyId, kind: FindingKind, file: bytes, name: str
+DifferingRow := key: KeyId, kind: FindingKind, assertion: bool, file: bytes, name: str
                 pre: opt<RowSites>, post: opt<RowSites>   where the row happened, in each image that has it
 RowSites     := further: bool            it can have happened at places that the front end does not record
                 unknown: str             why its places are not known; empty: they are
@@ -1893,16 +1893,23 @@ RowHolder    := kind: HolderKind         compiled = 0 | not_compiled = 1 | class
   each that is `compiled` or `not_recorded`. With no selection there is one
   `not_compiled` holder at the pattern, with that key alone, so that a reader
   without a specialization finds one that compiles it.
+- **An assertion pair** (WP-877) is ONE row, of kind `removed` with `assertion`
+  set. `key` is its key in the pre-image, `pre` has its places there, and `post` those
+  of its other key in the post-image. The class that lists it is a row of kind
+  `changed` with `assertion` set. The holders of a pair are the specializations of its class with a
+  selection at a lookup of the assertion.
 - **Invariants** (checked after those of `pending_sites`, `Malformed` at the
   offset named; JSON path `sections.differing_rows` or `.differing_rows[i]`):
   phase `verify`, status `ok`, verdict `mismatch`, the list not empty and
-  strictly ascending by `key`; each row in at least one image; `name` and
+  strictly ascending by `key`; each row in at least one image; a `removed` row has
+  `assertion` and both images; no row is `added`; no row of another kind than
+  `removed` and `changed` has `assertion`; `name` and
   `unknown` at most 4096 bytes; exactly one of `unknown` and `holders` empty;
   `holders` strictly ascending in field order; `units` not empty and strictly
   ascending.
 - The section is part of no digest.
-- JSON form: `"differing_rows": [ { "key": <id>, "kind": <kind>, "file":
-  <path>, "name": <s>, "pre": <sites or null>, "post": <sites or null> }, … ]`,
+- JSON form: `"differing_rows": [ { "key": <id>, "kind": <kind>, "assertion":
+  <bool>, "file": <path>, "name": <s>, "pre": <sites or null>, "post": <sites or null> }, … ]`,
   `<sites>` being `{ "further": <bool>, "unknown": <s>, "holders": [ { "kind":
   <kind>, "units": [ <id>, … ], "file": <path>, "line": <n> }, … ] }`.
 

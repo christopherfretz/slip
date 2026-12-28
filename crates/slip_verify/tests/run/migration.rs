@@ -452,7 +452,7 @@ fn a_row_that_differs_is_classed_by_all_of_its_places() {
             shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
             shard.differing_rows = alone.then(|| {
                 let (file, name) = (b"/s/shared.h".to_vec(), "f<int>".to_owned());
-                vec![DifferingRow { key: key(3), kind, file, name, pre, post }]
+                vec![DifferingRow { key: key(3), kind, assertion: false, file, name, pre, post }]
             });
             add_parse(&mut report, at.into(), shard);
         }
@@ -534,7 +534,8 @@ fn what_else_speaks_against_a_reader_bars_its_rows() {
             let place =
                 RowHolder { kind: HolderKind::Compiled, units, file: file.clone(), line: 1 };
             let pre = Some(RowSites { holders: vec![place], ..RowSites::default() });
-            let row = DifferingRow { key: key(3), kind, file, name, pre, post: None };
+            let row =
+                DifferingRow { key: key(3), kind, assertion: false, file, name, pre, post: None };
             shard.differing_rows = Some(vec![row]);
             add_parse(&mut report, u64::from(reader) - 1, shard);
         }

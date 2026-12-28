@@ -5,6 +5,7 @@
 use slip_model::Digest;
 use slip_model::differing::DifferingRow;
 use slip_model::verdict::{Finding, FindingKind};
+use slip_verify::compare::AssertionPair;
 
 use crate::locate::Side;
 
@@ -28,33 +29,64 @@ pub(super) fn candidates(findings: &[Finding]) -> Vec<Digest> {
     keys
 }
 
-/// The keys of `rows`, which are ascending by key: those of the `changed`
-/// ones, which differ only in what lookups could find (WP-875), and the others.
-pub(super) fn by_place(rows: &[Finding]) -> (Vec<Digest>, Vec<Digest>) {
-    let (sets_only, others): (Vec<_>, Vec<_>) =
-        rows.iter().partition(|f| f.kind == FindingKind::Changed);
-    let keys = |of: Vec<&Finding>| of.iter().filter_map(|f| f.key).collect();
-    (keys(sets_only), keys(others))
+/// The rows that differ only in what lookups could find, as the pre-image has
+/// them: `sets_only`, and of each pair of `assertions` the removed key (WP-877).
+pub(super) fn patterns(sets_only: &[Digest], assertions: &[AssertionPair]) -> Vec<Digest> {
+    let mut keys = sets_only.to_vec();
+    keys.extend(assertions.iter().map(|p| p.gone));
+    keys.sort_unstable();
+    keys
+}
+
+/// The key under which the post-image has the assertion whose `removed` row is
+/// `f`; no other row that the comparison may decide is a `removed` one.
+fn new_key(f: &Finding, assertions: &[AssertionPair]) -> Option<Digest> {
+    let key = f.key.filter(|_| f.kind == FindingKind::Removed)?;
+    assertions.iter().find(|p| p.gone == key).map(|p| p.new)
+}
+
+/// The keys of `rows` in the post-image, ascending: those of the rows that
+/// differ only in what lookups could find (WP-875), and the others.
+pub(super) fn by_place(
+    rows: &[Finding],
+    assertions: &[AssertionPair],
+) -> (Vec<Digest>, Vec<Digest>) {
+    let (mut sets_only, mut others) = (Vec::new(), Vec::new());
+    for f in rows {
+        match f.kind {
+            FindingKind::Changed => sets_only.extend(f.key),
+            FindingKind::Removed => sets_only.extend(new_key(f, assertions)),
+            _ => others.extend(f.key),
+        }
+    }
+    sets_only.sort_unstable();
+    others.sort_unstable();
+    (sets_only, others)
 }
 
 /// The section for `rows`, ascending by key. `None` if a side did not walk, or
-/// if a row is in neither: then no comparison may decide the observer.
+/// if a row is in neither, or an assertion not in both: then no comparison may
+/// decide the observer.
 pub(super) fn section(
     rows: &[Finding],
+    assertions: &[AssertionPair],
     pre: Option<&Side>,
     post: &Side,
 ) -> Option<Vec<DifferingRow>> {
     let pre = pre?;
     let row = |f: &Finding| {
         let key = f.key?;
-        let (before, after) = (pre.sites_of(&key), post.sites_of(&key));
-        if before.is_none() && after.is_none() {
+        let pair = f.kind == FindingKind::Removed;
+        let new = if pair { new_key(f, assertions)? } else { key };
+        let (before, after) = (pre.sites_of(&key), post.sites_of(&new));
+        if before.is_none() && after.is_none() || pair && (before.is_none() || after.is_none()) {
             return None;
         }
-        let name = post.shown_name(&key).or_else(|| pre.shown_name(&key));
+        let name = post.shown_name(&new).or_else(|| pre.shown_name(&key));
         Some(DifferingRow {
             key,
             kind: f.kind,
+            assertion: pair || assertions.iter().any(|p| p.class == key),
             file: f.file.clone(),
             name: name.unwrap_or_default().to_owned(),
             pre: before.cloned(),
@@ -93,7 +125,7 @@ mod tests {
         let mut rows = found[..4].to_vec();
         rows.sort_by_key(|f| f.key);
         let key = |k| Digest([k; 32]);
-        assert_eq!(by_place(&rows), (vec![key(3)], [1, 2, 4].map(key).to_vec()));
+        assert_eq!(by_place(&rows, &[]), (vec![key(3)], [1, 2, 4].map(key).to_vec()));
     }
 
     /// A row in one image is listed. With one that no image has there is no
@@ -106,11 +138,45 @@ mod tests {
         };
         let (pre, post) = (side(&[1]), side(&[2]));
         let rows = [1, 2, 3].map(|k| finding(FindingKind::DerivedChanged, Some(k)));
-        let listed = section(&rows[..2], Some(&pre), &post).unwrap();
+        let listed = section(&rows[..2], &[], Some(&pre), &post).unwrap();
         let images: Vec<_> = listed.iter().map(|r| (r.pre.is_some(), r.post.is_some())).collect();
         assert_eq!(images, [(true, false), (false, true)]);
-        assert_eq!(section(&rows, Some(&pre), &post), None);
-        assert_eq!(section(&rows[..2], None, &post), None);
-        assert_eq!(section(&[], Some(&pre), &post), None);
+        assert_eq!(section(&rows, &[], Some(&pre), &post), None);
+        assert_eq!(section(&rows[..2], &[], None, &post), None);
+        assert_eq!(section(&[], &[], Some(&pre), &post), None);
+    }
+
+    /// An assertion under two keys is one row with its places under each. A
+    /// `removed` row that is no such assertion, or one that an image has no place
+    /// for, leaves no section.
+    #[test]
+    fn an_assertion_under_two_keys_is_one_row() {
+        let key = |k| Digest([k; 32]);
+        let side = |keys: &[(u8, &str)]| {
+            let sites = |why: &str| RowSites { unknown: why.into(), ..RowSites::default() };
+            Side::of_sites(keys.iter().map(|&(k, why)| (key(k), sites(why))).collect())
+        };
+        let pairs = [AssertionPair { gone: key(2), new: key(5), class: key(1) }];
+        let rows = [finding(FindingKind::Changed, Some(1)), finding(FindingKind::Removed, Some(2))];
+        assert_eq!(patterns(&[key(1)], &pairs), [1, 2].map(key));
+        assert_eq!(by_place(&rows, &pairs), (vec![key(1), key(5)], vec![]));
+
+        let pre = side(&[(1, "a"), (2, "b")]);
+        let post = side(&[(1, "c"), (5, "d")]);
+        let listed = section(&rows, &pairs, Some(&pre), &post).unwrap();
+        let said: Vec<_> = listed
+            .iter()
+            .map(|r| {
+                let why = |s: &Option<RowSites>| s.as_ref().unwrap().unknown.clone();
+                (r.key, r.kind, r.assertion, why(&r.pre), why(&r.post))
+            })
+            .collect();
+        let row = |k, kind, pre: &str, post: &str| (key(k), kind, true, pre.into(), post.into());
+        let want = [row(1, FindingKind::Changed, "a", "c"), row(2, FindingKind::Removed, "b", "d")];
+        assert_eq!(said, want);
+
+        assert_eq!(section(&rows, &[], Some(&pre), &post), None);
+        assert_eq!(section(&rows, &pairs, Some(&side(&[(1, "a")])), &post), None);
+        assert_eq!(section(&rows, &pairs, Some(&pre), &side(&[(1, "c")])), None);
     }
 }

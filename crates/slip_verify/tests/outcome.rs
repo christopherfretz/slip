@@ -9,6 +9,7 @@ use slip_model::digests::{Group, GroupClass, Unit};
 use slip_model::keys::KeyKind;
 use slip_model::verdict::{Finding, FindingKind, NotWaived, Waived, WaivedTemplate};
 use slip_model::{Counter, Digest};
+use slip_verify::compare::AssertionPair;
 use slip_verify::outcome::{self, Image, KeyFacts, Refused, by_outcome, finding_cause, not_waived};
 
 fn d(b: u8) -> Digest {
@@ -140,7 +141,7 @@ impl Case {
         let (a, b) = ([&self.pre_group], [&self.post_group]);
         let pre = Image { keys: &self.pre, groups: &a, counters: &self.pre_counters };
         let post = Image { keys: &self.post, groups: &b, counters: &self.post_counters };
-        let undecided = outcome::undecided(&self.findings, &pre, &post, pairs, &[])?;
+        let undecided = outcome::undecided(&self.findings, &pre, &post, pairs, &[], &[])?;
         undecided.differing.is_empty().then_some(undecided.equal)
     }
 
@@ -1370,7 +1371,7 @@ fn rows_of_what_a_template_could_find_may_differ() {
         let (a, b) = ([&c.pre_group], [&c.post_group]);
         let pre = Image { keys: &c.pre, groups: &a, counters: &c.pre_counters };
         let post = Image { keys: &c.post, groups: &b, counters: &c.post_counters };
-        let found = outcome::undecided(&c.findings, &pre, &post, &[], &[])?;
+        let found = outcome::undecided(&c.findings, &pre, &post, &[], &[], &[])?;
         let keys = found.differing.iter().map(|f| f.key.unwrap()).collect::<Vec<_>>();
         Some((found.equal, keys))
     };
@@ -1450,6 +1451,15 @@ fn rows_of_what_a_template_could_find_may_differ() {
 /// The equal rows and the keys of those that differ in [`Case::good`] with two
 /// equal undecided rows and `more`, when `sets_only` is what step 2r marked.
 fn with_marked(more: &[Finding], sets_only: &[Digest]) -> Option<(u64, Vec<u8>)> {
+    with_pairs(more, sets_only, &[])
+}
+
+/// The same with the assertions that step 2r paired.
+fn with_pairs(
+    more: &[Finding],
+    sets_only: &[Digest],
+    pairs: &[AssertionPair],
+) -> Option<(u64, Vec<u8>)> {
     let mut c = Case::good();
     c.pre = vec![facts(1, &[UNACC], "vector"), facts(2, &[DIVERGED], "map")];
     c.post = c.pre.clone();
@@ -1457,7 +1467,7 @@ fn with_marked(more: &[Finding], sets_only: &[Digest]) -> Option<(u64, Vec<u8>)>
     let (a, b) = ([&c.pre_group], [&c.post_group]);
     let pre = Image { keys: &c.pre, groups: &a, counters: &c.pre_counters };
     let post = Image { keys: &c.post, groups: &b, counters: &c.post_counters };
-    let found = outcome::undecided(&c.findings, &pre, &post, &[], sets_only)?;
+    let found = outcome::undecided(&c.findings, &pre, &post, &[], sets_only, pairs)?;
     Some((found.equal, found.differing.iter().map(|f| f.key.unwrap().0[0]).collect()))
 }
 
@@ -1488,4 +1498,56 @@ fn other_changed_still_refuses() {
     for kind in [FindingKind::Removed, FindingKind::Added, FindingKind::SideEffectUnplaced] {
         assert_eq!(with_marked(&[finding(kind, 3)], &marked), None, "{kind:?}");
     }
+}
+
+/// The assertion with keys 4 and 5 of the class 3.
+const PAIR: AssertionPair =
+    AssertionPair { gone: Digest([4; 32]), new: Digest([5; 32]), class: Digest([3; 32]) };
+
+/// WP-877: the two findings of a paired assertion are one row that differs, and
+/// its class is another. The tier does not know of it.
+#[test]
+fn paired_assertion_is_one_row_that_differs() {
+    let rows = [
+        finding(FindingKind::Added, 5),
+        finding(FindingKind::Changed, 3),
+        finding(FindingKind::Removed, 4),
+    ];
+    assert_eq!(with_pairs(&rows, &[d(3)], &[PAIR]), Some((2, vec![3, 4])));
+    // Without the mark of the class, or without the pair, it refuses.
+    assert_eq!(with_pairs(&rows, &[], &[PAIR]), None);
+    assert_eq!(with_pairs(&rows, &[d(3)], &[]), None);
+    // A second pair that has a side of the first.
+    for other in [AssertionPair { new: d(6), ..PAIR }, AssertionPair { gone: d(6), ..PAIR }] {
+        assert_eq!(with_pairs(&rows, &[d(3)], &[PAIR, other]), None);
+    }
+    let mut c = Case::good();
+    c.findings.extend(rows);
+    assert!(c.run().is_err());
+}
+
+/// WP-877: a `removed` row that no pair has refuses, beside a pair too, and so
+/// does a pair whose `added` row is missing.
+#[test]
+fn lone_removed_still_refuses() {
+    let class = finding(FindingKind::Changed, 3);
+    let removed = |k| finding(FindingKind::Removed, k);
+    let added = |k| finding(FindingKind::Added, k);
+    assert_eq!(with_pairs(&[class.clone(), removed(4)], &[d(3)], &[]), None);
+    assert_eq!(with_pairs(&[class.clone(), removed(4)], &[d(3)], &[PAIR]), None);
+    let beside = [class.clone(), removed(4), added(5), removed(6)];
+    assert_eq!(with_pairs(&beside, &[d(3)], &[PAIR]), None);
+    // The keys the other way round are not the pair.
+    assert_eq!(with_pairs(&[class, removed(5), added(4)], &[d(3)], &[PAIR]), None);
+}
+
+/// WP-877: the same of an `added` row.
+#[test]
+fn lone_added_still_refuses() {
+    let class = finding(FindingKind::Changed, 3);
+    let added = |k| finding(FindingKind::Added, k);
+    assert_eq!(with_pairs(&[class.clone(), added(5)], &[d(3)], &[]), None);
+    assert_eq!(with_pairs(&[class.clone(), added(5)], &[d(3)], &[PAIR]), None);
+    let beside = [class, finding(FindingKind::Removed, 4), added(5), added(6)];
+    assert_eq!(with_pairs(&beside, &[d(3)], &[PAIR]), None);
 }

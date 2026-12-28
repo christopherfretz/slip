@@ -48,11 +48,18 @@ fn place(row: &JudgedRow) -> String {
 /// Why verify could not decide a `changed` row that is left to the comparison:
 /// no other `changed` row is (WP-875).
 const SETS_ONLY: &str = "sets of unresolved lookups only";
+/// The same of a `static_assert` whose key such sets changed, and of the class
+/// that lists it (WP-877).
+const ASSERTION: &str = "one assertion under two keys";
+const MEMBER_ASSERTION: &str = "member assertion under two keys";
 
 pub(super) fn json(row: &JudgedRow) -> Value {
     let why = match row.kind {
-        FindingKind::Changed if row.why.is_empty() => SETS_ONLY,
-        _ => &row.why,
+        _ if !row.why.is_empty() => &row.why,
+        FindingKind::Removed => ASSERTION,
+        FindingKind::Changed if row.assertion => MEMBER_ASSERTION,
+        FindingKind::Changed => SETS_ONLY,
+        _ => "",
     };
     json_obj(vec![
         ("key", Value::Str(row.key.to_string())),
@@ -160,6 +167,7 @@ mod tests {
         JudgedRow {
             key: Digest([1; 32]),
             kind: FindingKind::DerivedChanged,
+            assertion: false,
             name: "f<int>".into(),
             class,
             file: b"/s/a.h".to_vec(),
@@ -207,6 +215,21 @@ mod tests {
         assert_eq!(of(changed, RowClass::NotCompiled).as_deref(), Some(SETS_ONLY));
         assert_eq!(of(changed, RowClass::Unknown).as_deref(), Some("place/none"));
         assert_eq!(of(derived, RowClass::NotCompiled), None);
+    }
+
+    /// An assertion under two keys is one row, and the class that lists it says
+    /// that it is the assertion that differs.
+    #[test]
+    fn an_assertion_and_its_class_say_what_differs() {
+        let of = |kind, class| {
+            let value = json(&JudgedRow { kind, assertion: true, ..row(class, false) });
+            ["row", "why"].map(|f| value.get(f).and_then(Value::as_str).map(str::to_owned))
+        };
+        let said = |row: &str, why: &str| [row, why].map(|s| Some(s.to_owned()));
+        let (pair, class) = (FindingKind::Removed, FindingKind::Changed);
+        assert_eq!(of(pair, RowClass::Class), said("removed+added", ASSERTION));
+        assert_eq!(of(class, RowClass::Class), said("changed", MEMBER_ASSERTION));
+        assert_eq!(of(pair, RowClass::Unknown), said("removed+added", "place/none"));
     }
 
     /// Each released row is counted by its class, and listed once with its

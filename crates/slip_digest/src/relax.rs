@@ -649,6 +649,12 @@ pub(crate) enum PendingEdit {
         decls: Vec<DeclId>,
         st: StmtId,
     },
+    /// The member list of a class (WP-877).
+    Members {
+        start: usize,
+        end: usize,
+        members: Vec<Listed>,
+    },
     /// A G-str string site (WP-188), final when recorded: byte `2` and its
     /// marked content replace the strict payload.
     String {
@@ -659,6 +665,15 @@ pub(crate) enum PendingEdit {
         parts: Vec<MarkedPart>,
         site: RelaxedSite,
     },
+}
+
+/// One entry of a class's member list, in the order of the list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Listed {
+    /// The member's key as the list writes it.
+    key: Vec<u8>,
+    /// How many `static_assert` members of the class have it.
+    assertions: usize,
 }
 
 /// One fact-list entry recorded during production G-pat, finalized after the
@@ -1150,6 +1165,30 @@ impl Walk<'_> {
         });
     }
 
+    /// Records the member list `s.as_bytes()[start..]` of a class: the written
+    /// keys `encoded`, ascending, and those of its assertions, one for each
+    /// declaration, ascending (WP-877).
+    pub(crate) fn relax_members(
+        &mut self,
+        s: &Stream,
+        start: usize,
+        encoded: Vec<Vec<u8>>,
+        asserted: &[Vec<u8>],
+    ) {
+        if !self.relax_in_unit_stream(s) {
+            return;
+        }
+        let Some(ur) = self.unit.relax.as_mut().filter(|ur| ur.is_production()) else { return };
+        let listed = |key: Vec<u8>| {
+            let assertions =
+                asserted.partition_point(|a| *a <= key) - asserted.partition_point(|a| *a < key);
+            Listed { key, assertions }
+        };
+        let members = encoded.into_iter().map(listed).collect();
+        ur.has_pending_site |= !asserted.is_empty();
+        ur.pending_edits.push(PendingEdit::Members { start, end: s.as_bytes().len(), members });
+    }
+
     /// Records a `StringLiteral` candidate whose strict payload (type, kind,
     /// string) occupies `s.as_bytes()[start..end]`.
     pub(crate) fn relax_string_candidate(
@@ -1361,8 +1400,15 @@ pub(crate) fn collect_relaxed(
             None
         };
 
+    // The relaxed digest of each assertion, which the list of its class takes.
+    let mut asserted: HashMap<Digest, Digest> = HashMap::new();
+    let lists = |&i: &usize| {
+        matches!(written[i].relaxed(), Some(UnitRelaxOut::Pending(p))
+            if p.edits.iter().any(|e| matches!(e, PendingEdit::Members { .. })))
+    };
+    let (classes, others): (Vec<usize>, Vec<usize>) = candidates.into_iter().partition(lists);
     let mut finalized: Vec<(usize, RelaxedDraft)> = Vec::new();
-    for i in candidates {
+    for i in others.into_iter().chain(classes) {
         match written[i].relaxed() {
             Some(UnitRelaxOut::Ready(draft)) => {
                 finalized.push((i, draft.clone()));
@@ -1372,7 +1418,10 @@ pub(crate) fn collect_relaxed(
                     (Some(rs), Some(specs)) if rs.has_used_ns_rule() => Some((rs, specs)),
                     _ => None,
                 };
-                if let Some(draft) = finalize_pending_unit(w, pending, scope) {
+                if let Some(draft) = finalize_pending_unit(w, pending, scope, &asserted) {
+                    if written[i].kind == KeyKind::StaticAssert {
+                        asserted.insert(written[i].key, draft.relaxed);
+                    }
                     finalized.push((i, draft));
                 }
             }
@@ -1432,6 +1481,7 @@ fn finalize_pending_unit(
     w: &mut Walk<'_>,
     pending: &PendingUnitRelax,
     scope: Option<(&RuleScope, &HashMap<WrittenRefId, Vec<SpecRefId>>)>,
+    asserted: &HashMap<Digest, Digest>,
 ) -> Option<RelaxedDraft> {
     let strict = &pending.strict_stream;
     let mut stream_prime = Vec::with_capacity(strict.len() + pending.edits.len());
@@ -1509,6 +1559,23 @@ fn finalize_pending_unit(
                 } else {
                     stream_prime.push(0);
                     stream_prime.extend_from_slice(payload);
+                }
+                cursor = *end;
+            }
+            PendingEdit::Members { start, end, members } => {
+                assert!(
+                    *start >= cursor && *end >= *start && *end <= strict.len(),
+                    "relaxed splice out of order"
+                );
+                stream_prime.extend_from_slice(&strict[cursor..*start]);
+                if let Some((list, keys)) = member_sites(members, asserted) {
+                    stream_prime.push(3);
+                    stream_prime.extend_from_slice(&list);
+                    sites.extend(keys.into_iter().map(RelaxedSite::member));
+                    has_stream_site = true;
+                } else {
+                    stream_prime.push(0);
+                    stream_prime.extend_from_slice(&strict[*start..*end]);
                 }
                 cursor = *end;
             }
@@ -1601,6 +1668,50 @@ fn finalize_pending_unit(
     let frame = frame_digest(&stream_prime, &list_prime);
     let relaxed = relaxed_digest(&stream_prime, &list_prime, &sel);
     Some(RelaxedDraft { relaxed, frame, sites })
+}
+
+/// The member list of a class with its assertions as sites (`spec/digest.md`
+/// §8.1, WP-877): the keys of the other members, then the relaxed digests of
+/// the assertions, ascending; and the keys of these assertions in that order.
+/// An assertion without a relaxed digest stays among the keys, and so do two
+/// of one relaxed digest: which of them is which in the other image cannot be
+/// said. `None` without a site.
+fn member_sites(
+    members: &[Listed],
+    asserted: &HashMap<Digest, Digest>,
+) -> Option<(Vec<u8>, Vec<Digest>)> {
+    // The relaxed digest, the key, how many have it.
+    let mut found: Vec<(Digest, Digest, usize)> = members
+        .iter()
+        .filter(|m| m.assertions > 0)
+        .filter_map(|m| {
+            let key = Digest(m.key.as_slice().try_into().ok()?);
+            Some((*asserted.get(&key)?, key, m.assertions))
+        })
+        .collect();
+    found.sort_unstable();
+    let sites: Vec<(Digest, Digest)> = found
+        .chunk_by(|a, b| a.0 == b.0)
+        .filter_map(|alike| match alike {
+            [(relaxed, key, 1)] => Some((*relaxed, *key)),
+            _ => None,
+        })
+        .collect();
+    if sites.is_empty() {
+        return None;
+    }
+    let mut list = Encoder::new();
+    list.count(members.len() - sites.len());
+    for m in members.iter().filter(|m| sites.iter().all(|(_, key)| key.0 != *m.key)) {
+        for &b in &m.key {
+            list.u8(b);
+        }
+    }
+    list.count(sites.len());
+    for (relaxed, _) in &sites {
+        list.digest(relaxed);
+    }
+    Some((list.into_bytes(), sites.into_iter().map(|(_, key)| key).collect()))
 }
 
 #[allow(clippy::too_many_lines, reason = "one site: its joined elements, classes and flags")]
@@ -1884,5 +1995,40 @@ template <class C> void loop(C &c) { for (auto x : c) (void)x; }
         assert_eq!(two, Ok(vec![0, 0, 1, 1, 2, 2, 3, 3, 4, 4]));
         assert_eq!(with("void g(R &r) { loop(r); }"), Err(StmtRefusal::Rows));
         assert_eq!(with("void g(int (&a)[2], R &r) { loop(a); loop(r); }"), Err(StmtRefusal::Rows));
+    }
+
+    /// The list of a class (`spec/digest.md` §8.1, WP-877): a site for each
+    /// assertion that has a relaxed digest of its own, by that digest and not by
+    /// the key; every other member by its key.
+    #[test]
+    fn member_sites_are_the_assertions_with_a_relaxed_digest_of_their_own() {
+        let key = |k: u8| Digest([k; 32]);
+        let listed = |k: u8, assertions| Listed { key: key(k).0.to_vec(), assertions };
+        let relaxed = |of: &[(u8, u8)]| of.iter().map(|&(k, r)| (key(k), key(r))).collect();
+        // The keys, and the sites as `(relaxed, key)`.
+        let sites = |members: &[Listed], of: &[(u8, u8)]| {
+            member_sites(members, &relaxed(of)).map(|(list, sites)| {
+                let mut d = slip_model::wire::Decoder::new(&list);
+                let mut run = || -> Vec<u8> {
+                    let n = d.uv().unwrap();
+                    (0..n).map(|_| d.digest().unwrap().0[0]).collect()
+                };
+                let (keys, digests) = (run(), run());
+                assert_eq!(d.remaining(), 0, "nothing after the two lists");
+                (keys, digests.into_iter().zip(sites.iter().map(|k| k.0[0])).collect::<Vec<_>>())
+            })
+        };
+
+        let two = [listed(1, 0), listed(2, 1), listed(3, 1)];
+        assert_eq!(sites(&two, &[(2, 9), (3, 8)]), Some((vec![1], vec![(8, 3), (9, 2)])));
+        assert_eq!(sites(&two, &[(3, 8)]), Some((vec![1, 2], vec![(8, 3)])));
+        // No assertion with a relaxed digest, or two alike.
+        assert_eq!(sites(&two, &[(1, 7)]), None);
+        assert_eq!(sites(&two, &[(2, 9), (3, 9)]), None);
+        assert_eq!(sites(&[listed(1, 0), listed(2, 2)], &[(2, 9)]), None);
+        // Two alike leave a third its site.
+        let three = [listed(2, 1), listed(3, 1), listed(4, 1)];
+        let found = sites(&three, &[(2, 9), (3, 9), (4, 5)]);
+        assert_eq!(found, Some((vec![2, 3], vec![(5, 4)])));
     }
 }

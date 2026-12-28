@@ -571,6 +571,7 @@ fn compare_live(
             TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
             pairs,
             &comparison.sets_only,
+            &comparison.assertion_pairs,
         );
         if let Some(outcome::Undecided { equal, differing }) = open {
             if equal > 0 && (differing.is_empty() || walk.ladders) {
@@ -631,6 +632,7 @@ fn compare_live(
     let determinate: Vec<Finding> =
         comparison.findings.iter().filter(|f| !f.kind.has_cause()).cloned().collect();
     let unproven = std::mem::take(&mut comparison.unproven);
+    let assertion_pairs = std::mem::take(&mut comparison.assertion_pairs);
     let mut v = verdict(comparison, pre.id, rules_id, params.limit);
     let mut sides = (None, None);
 
@@ -659,10 +661,11 @@ fn compare_live(
         .then_some(side)
     };
     if v.total > 0 && locate_n > 0 {
-        let (sets_only, others) = differing::by_place(&rows);
+        let (sets_only, others) = differing::by_place(&rows, &assertion_pairs);
         if let Some(post_side) = trace(&keys, (&others, &sets_only)) {
             if !rows.is_empty() {
-                post.differing_rows = differing::section(&rows, pre_side.as_ref(), &post_side);
+                post.differing_rows =
+                    differing::section(&rows, &assertion_pairs, pre_side.as_ref(), &post_side);
             }
             locate::fill(&mut v.findings, locate_n, pre_side.as_ref(), &post_side);
             if params.declared.site_scoped()
@@ -1719,6 +1722,8 @@ fn pre_image(
                             keys.dedup();
                             (!c.findings.is_empty() || !keys.is_empty()).then(|| {
                                 let rows = differing::candidates(&c.findings);
+                                let patterns =
+                                    differing::patterns(&c.sets_only, &c.assertion_pairs);
                                 locate::take(
                                     input,
                                     &no_rules,
@@ -1729,7 +1734,7 @@ fn pre_image(
                                     &[],
                                     &[],
                                     &keys,
-                                    if ladder { (&rows, &c.sets_only) } else { (&[], &[]) },
+                                    if ladder { (&rows, &patterns) } else { (&[], &[]) },
                                 )
                             })
                         }
@@ -2014,7 +2019,7 @@ fn nomination_witness_counters(
 }
 
 /// Step 2r's counters (`spec/verify.md` §7.2), each written only when non-zero.
-fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 15] {
+fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 20] {
     [
         ("verify.relaxed.accepted", stats.accepted),
         ("verify.relaxed.patterns", stats.patterns),
@@ -2029,6 +2034,11 @@ fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 15] {
         ("verify.relaxed.sets_only", stats.sets_only),
         ("verify.relaxed.gained", stats.gained),
         ("verify.relaxed.lost", stats.lost),
+        ("verify.relaxed.assertion_pairs", stats.assertion_pairs),
+        ("verify.relaxed.assertion_pairs_refused.alike", stats.pairs_refused_alike),
+        ("verify.relaxed.assertion_pairs_refused.units", stats.pairs_refused_units),
+        ("verify.relaxed.assertion_pairs_refused.operands", stats.pairs_refused_operands),
+        ("verify.relaxed.assertion_pairs_refused.step", stats.pairs_refused_step),
         ("verify.relaxed.attempts_accepted", stats.attempts_accepted),
         ("verify.relaxed.attempts_unproven", stats.attempts_unproven),
     ]
@@ -2585,11 +2595,12 @@ fn undecided<'f>(
     post: TierSide<'_>,
     nominations: &[ClearedNomination],
     sets_only: &[Digest],
+    assertions: &[slip_verify::compare::AssertionPair],
 ) -> Option<outcome::Undecided<'f>> {
     let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
-    outcome::undecided(findings, &pre, &post, nominations, sets_only)
+    outcome::undecided(findings, &pre, &post, nominations, sets_only, assertions)
 }
 
 /// The groups of `digests` that are in `g` (ascending by class and file).

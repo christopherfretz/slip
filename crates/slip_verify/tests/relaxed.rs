@@ -9,7 +9,7 @@ use slip_model::declared::Declared;
 use slip_model::digests::{
     Alternate, Digests, Group, GroupClass, SCHEME, Unit, group_digest, tu_digest,
 };
-use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
+use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
     Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING, ChangedSite,
@@ -20,7 +20,7 @@ use slip_model::relaxed::{
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
 use slip_verify::compare::{
-    CompareError, Comparison, Exemptions, REASON_MAX, RelaxedContext, RelaxedStats,
+    AssertionPair, CompareError, Comparison, Exemptions, REASON_MAX, RelaxedContext, RelaxedStats,
     compare_groups_full, compare_groups_relaxed, verdict,
 };
 use slip_verify::run::{Header, MapShard, Report, RunVerdict, State};
@@ -2888,4 +2888,124 @@ fn statement_site_never_passes_by_class() {
         let other = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };
         assert_eq!(declared_row((&[set(&[])], &[list(&elem)]), same), (vec![], other));
     }
+}
+
+/// An assertion of a class: its key, its relaxed stream, and the digests of its
+/// operand units.
+type Assertion<'a> = (u8, &'a [u8], &'a [u8]);
+
+/// A class (key 1) that lists the assertions of `lists` in each image, each
+/// with its relaxed stream and the digests of its operand units; what step 2r
+/// leaves of it.
+fn listed_assertions(lists: [&[Assertion<'_>]; 2]) -> Comparison {
+    let sets = [vec![set_of(&[])], vec![set_of(&[stayer(b"a", Some(0x51))])]];
+    let images = [0, 1].map(|i| {
+        let (mut units, mut operands) = (vec![u(1, 0x10 + i as u8)], Vec::new());
+        let sites = lists[i].iter().map(|a| RelaxedSite::member(d(a.0))).collect();
+        let class = GroupClass::Declared;
+        let mut relaxed = vec![relaxed_unit(class, 1, 0x10 + i as u8, b"class", sites)];
+        for &(key, stream, of) in lists[i] {
+            units.push(u(key, key));
+            let parent = Key::operands_of(d(key)).id();
+            let operand = |&o| Unit { key: parent, digest: d(o), flags: Unit::OPERAND };
+            operands.extend(of.iter().map(operand));
+            relaxed.push(relaxed_unit(class, key, key, stream, sets[i].clone()));
+        }
+        let groups = [group(class, b"/a.h", units), group(GroupClass::Derived, b"/a.h", operands)];
+        (groups, relaxed)
+    });
+    let [(before, relaxed_pre), (after, relaxed_post)] = &images;
+    let cx = RelaxedContext {
+        pre: relaxed_pre,
+        post: relaxed_post,
+        has_namespace_rule: true,
+        pre_alternates: &[],
+        namespace_rule_used: true,
+        closed_world: None,
+        claim_holds: &|_| true,
+        pre_attempts: &[],
+        post_attempts: &[],
+    };
+    let [before, after] = [before, after].map(|g| g.iter().collect::<Vec<_>>());
+    let cmp = compare_groups_relaxed(&before, &after, &Exemptions::none(), Some(&cx)).unwrap();
+    // Nothing is accepted, and the class and each assertion keep their findings.
+    assert!(cmp.accepted.is_empty());
+    let mut kinds: Vec<_> = cmp.findings.iter().map(|f| (f.kind, f.key.unwrap().0[0])).collect();
+    kinds.sort_unstable();
+    let gone = |i: usize| {
+        let other = lists[1 - i];
+        lists[i].iter().map(|a| a.0).filter(move |k| other.iter().all(|o| o.0 != *k))
+    };
+    let mut want = vec![(FindingKind::Changed, 1)];
+    want.extend(gone(0).map(|k| (FindingKind::Removed, k)));
+    want.extend(gone(1).map(|k| (FindingKind::Added, k)));
+    want.sort_unstable();
+    assert_eq!(kinds, want);
+    assert_eq!(verdict(cmp.clone(), d(0x70), d(0x71), 10).kind, VerdictKind::Mismatch);
+    cmp
+}
+
+fn pair(gone: u8, new: u8) -> AssertionPair {
+    AssertionPair { gone: d(gone), new: d(new), class: d(1) }
+}
+
+/// WP-877: each differing member site is a pair, and the class is marked. The
+/// pair is not accepted, whatever the classes of its elements say.
+#[test]
+fn differing_member_sites_are_pairs() {
+    let one = listed_assertions([&[(2, b"x", &[7])], &[(3, b"x", &[7])]]);
+    assert_eq!((one.sets_only, one.assertion_pairs), (vec![d(1)], vec![pair(2, 3)]));
+    let stats = RelaxedStats { refused: 1, sets_only: 1, gained: 1, ..RelaxedStats::default() };
+    assert_eq!(one.relaxed_stats, RelaxedStats { assertion_pairs: 1, ..stats });
+    let pre: &[Assertion<'_>] = &[(2, b"x", &[]), (4, b"y", &[])];
+    let post: &[Assertion<'_>] = &[(3, b"x", &[]), (5, b"y", &[])];
+    let two = listed_assertions([pre, post]);
+    assert_eq!(two.assertion_pairs, [pair(2, 3), pair(4, 5)]);
+    assert_eq!(two.relaxed_stats, RelaxedStats { assertion_pairs: 2, ..stats });
+}
+
+/// WP-877: of two member sites with one relaxed digest nothing says which is
+/// which. The walk writes none; a record that has them is refused.
+#[test]
+fn alike_member_sites_stay_strict() {
+    let pre: &[Assertion<'_>] = &[(2, b"x", &[]), (4, b"x", &[])];
+    let post: &[Assertion<'_>] = &[(3, b"x", &[]), (5, b"x", &[])];
+    let cmp = listed_assertions([pre, post]);
+    assert_eq!((cmp.sets_only, cmp.assertion_pairs), (vec![], vec![]));
+    let stats = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };
+    assert_eq!(cmp.relaxed_stats, RelaxedStats { pairs_refused_alike: 1, ..stats });
+}
+
+/// WP-877: a key that stands in both images is no assertion that changed its key.
+#[test]
+fn pair_needs_two_keys_of_one_image_each() {
+    let pre: &[Assertion<'_>] = &[(2, b"x", &[]), (4, b"y", &[])];
+    let post: &[Assertion<'_>] = &[(4, b"x", &[]), (2, b"y", &[])];
+    let cmp = listed_assertions([pre, post]);
+    assert_eq!((cmp.sets_only, cmp.assertion_pairs), (vec![], vec![]));
+    let stats = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };
+    assert_eq!(cmp.relaxed_stats, RelaxedStats { pairs_refused_units: 1, ..stats });
+}
+
+/// WP-877: a name that only a type of the condition holds is in the operand
+/// unit; one that differs there is no difference of a set.
+#[test]
+fn pair_needs_equal_operand_units() {
+    let stats = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };
+    let stats = RelaxedStats { pairs_refused_operands: 1, ..stats };
+    for (pre, post) in [(&[7][..], &[8][..]), (&[7], &[]), (&[], &[7]), (&[7, 8], &[7])] {
+        let cmp = listed_assertions([&[(2, b"x", pre)], &[(3, b"x", post)]]);
+        assert_eq!((cmp.sets_only, cmp.assertion_pairs), (vec![], vec![]));
+        assert_eq!(cmp.relaxed_stats, stats, "{pre:?} {post:?}");
+    }
+}
+
+/// WP-877: two assertions whose own relaxed digests differ are no pair, though
+/// the sites of the class match.
+#[test]
+fn unequal_assertions_are_no_pair() {
+    let stats = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };
+    let cmp = listed_assertions([&[(2, b"x", &[])], &[(3, b"y", &[])]]);
+    assert_eq!((cmp.sets_only, cmp.assertion_pairs), (vec![], vec![]));
+    assert_eq!(cmp.relaxed_stats, RelaxedStats { pairs_refused_step: 1, ..stats });
 }

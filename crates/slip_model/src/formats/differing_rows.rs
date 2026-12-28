@@ -6,7 +6,7 @@
 
 use crate::differing::{DifferingRow, HolderKind, RowHolder, RowSites};
 use crate::json::Value;
-use crate::verdict::VerdictKind;
+use crate::verdict::{FindingKind, VerdictKind};
 use crate::wire::{Decoder, Encoder};
 use crate::{Phase, Status};
 
@@ -91,6 +91,15 @@ fn row_violation(r: &DifferingRow) -> Option<&'static str> {
     if r.pre.is_none() && r.post.is_none() {
         return Some("a differing row stands in neither image");
     }
+    match r.kind {
+        FindingKind::Removed if !r.assertion || r.pre.is_none() || r.post.is_none() => {
+            return Some("a removed differing row is no assertion that stands in both images");
+        }
+        FindingKind::Added => return Some("a differing row is added"),
+        FindingKind::Removed | FindingKind::Changed => {}
+        _ if r.assertion => return Some("a differing row of its kind is of no assertion"),
+        _ => {}
+    }
     for s in r.pre.iter().chain(&r.post) {
         if s.unknown.is_empty() == s.holders.is_empty() {
             return Some("a differing row has not either holders or a reason why there are none");
@@ -114,6 +123,7 @@ pub(super) fn encode(e: &mut Encoder, rows: &Vec<DifferingRow>) {
     for r in rows {
         e.digest(&r.key);
         enc_enum(e, r.kind);
+        e.bool(r.assertion);
         e.bytes(&r.file).str(&r.name);
         for sites in [&r.pre, &r.post] {
             e.bool(sites.is_some());
@@ -158,6 +168,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Vec<DifferingRow>, Offsets)
         Ok(DifferingRow {
             key: d.digest()?,
             kind: dec_enum(d)?,
+            assertion: decode_bool(d)?,
             file: d.bytes()?.to_vec(),
             name: d.str()?.to_owned(),
             pre: dec_opt(d, decode_sites)?,
@@ -167,15 +178,18 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Vec<DifferingRow>, Offsets)
     Ok((rows, at))
 }
 
-fn decode_sites(d: &mut Decoder<'_>) -> Result<RowSites> {
+fn decode_bool(d: &mut Decoder<'_>) -> Result<bool> {
     let at = d.offset();
-    let further = match d.u8()? {
-        0 => false,
-        1 => true,
-        _ => return Err(malformed(at, "bool is not 0 or 1")),
-    };
+    match d.u8()? {
+        0 => Ok(false),
+        1 => Ok(true),
+        _ => Err(malformed(at, "bool is not 0 or 1")),
+    }
+}
+
+fn decode_sites(d: &mut Decoder<'_>) -> Result<RowSites> {
     Ok(RowSites {
-        further,
+        further: decode_bool(d)?,
         unknown: d.str()?.to_owned(),
         holders: dec_list(d, None, |d| {
             Ok(RowHolder {
@@ -193,6 +207,7 @@ pub(super) fn render(rows: &[DifferingRow]) -> Value {
         object(vec![
             ("key", json_digest(&r.key)),
             ("kind", json_enum(r.kind)),
+            ("assertion", Value::Bool(r.assertion)),
             ("file", json_bytes(&r.file)),
             ("name", Value::Str(r.name.clone())),
             ("pre", json_opt(r.pre.as_ref(), render_sites)),
@@ -220,11 +235,12 @@ fn render_sites(s: &RowSites) -> Value {
 
 pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Vec<DifferingRow>> {
     read_list(v, at, |v, at| {
-        let [key, kind, file, name, pre, post] =
-            read_record(v, at, ["key", "kind", "file", "name", "pre", "post"])?;
+        let [key, kind, assertion, file, name, pre, post] =
+            read_record(v, at, ["key", "kind", "assertion", "file", "name", "pre", "post"])?;
         Ok(DifferingRow {
             key: read_digest(key, &at.key("key"))?,
             kind: read_enum(kind, &at.key("kind"))?,
+            assertion: read_bool(assertion, &at.key("assertion"))?,
             file: read_bytes(file, &at.key("file"))?,
             name: read_str(name, &at.key("name"))?.to_owned(),
             pre: read_opt(pre, &at.key("pre"), read_sites)?,

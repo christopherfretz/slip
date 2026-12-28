@@ -1622,7 +1622,8 @@ pub(super) mod tests {
         let units = vec![Digest([12; 32])];
         let place = RowHolder { kind: HolderKind::Compiled, units, file: file.clone(), line: 1 };
         let pre = Some(RowSites { holders: vec![place], ..RowSites::default() });
-        shard.differing_rows = Some(vec![DifferingRow { key, kind, file, name, pre, post: None }]);
+        shard.differing_rows =
+            Some(vec![DifferingRow { key, kind, assertion: false, file, name, pre, post: None }]);
     }
 
     #[test]

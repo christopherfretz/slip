@@ -322,6 +322,21 @@ pub struct RelaxedStats {
     pub gained: u64,
     /// `verify.relaxed.lost`: the ones where such a set lacks one.
     pub lost: u64,
+    /// `verify.relaxed.assertion_pairs`: assertions under two keys that are one
+    /// row ([`Comparison::assertion_pairs`]; WP-877).
+    pub assertion_pairs: u64,
+    /// `verify.relaxed.assertion_pairs_refused.alike`: classes of which a
+    /// differing member site has a relaxed digest that another member site has.
+    pub pairs_refused_alike: u64,
+    /// `verify.relaxed.assertion_pairs_refused.units`: those of which the two
+    /// assertions are not one unit each, each in its own image only.
+    pub pairs_refused_units: u64,
+    /// `verify.relaxed.assertion_pairs_refused.operands`: those of which the
+    /// operand units of the two differ.
+    pub pairs_refused_operands: u64,
+    /// `verify.relaxed.assertion_pairs_refused.step`: those of which the two
+    /// differ in more than what their unresolved lookups could find.
+    pub pairs_refused_step: u64,
     /// `verify.relaxed.refused.no_unit`: pairs of one unit each where an image
     /// has no `RelaxedUnit`. Not in `refused`.
     pub refused_no_unit: u64,
@@ -382,6 +397,18 @@ impl fmt::Debug for RelaxedContext<'_> {
     }
 }
 
+/// A `static_assert` whose key is another one in the post-image, because of the
+/// sets in its condition alone (`spec/verify.md` §4 step 2r; WP-877).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AssertionPair {
+    /// The key of the `removed` finding.
+    pub gone: Digest,
+    /// The key of the `added` finding.
+    pub new: Digest,
+    /// The class that lists it, whose key is one of [`Comparison::sets_only`].
+    pub class: Digest,
+}
+
 /// The outcome of §4 over the groups given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Comparison {
@@ -415,6 +442,9 @@ pub struct Comparison {
     /// holds but for the classes of the elements. Each keeps its finding; only
     /// [`crate::outcome::undecided`] reads it, and [`verdict`] does not.
     pub sets_only: Vec<Digest>,
+    /// The assertions that a class of `sets_only` lists under two keys (WP-877),
+    /// ascending. The findings of all three keys stay.
+    pub assertion_pairs: Vec<AssertionPair>,
     /// Counters of step 2r (`spec/verify.md` §7.2).
     pub relaxed_stats: RelaxedStats,
     /// Each differing failed attempt's key that step 3 keeps as a
@@ -1216,6 +1246,8 @@ fn site_passes(
             }
             Ok(SitePass::Changed(flags))
         }
+        // `try_step_2r` decides it, from the units of the two assertions.
+        SiteKind::Member => Err(SiteRefusal::Other),
         // G-str holds for any edit with a claim on the edited name, with or
         // without a namespace rule (`m4-trusted-base-gaps.md` §4.2, §5.1;
         // WP-285): no step of its argument reads a rule.
@@ -1240,6 +1272,16 @@ fn has_more(has: &RelaxedSite, lacks: &RelaxedSite) -> bool {
 }
 
 impl RelaxedStats {
+    fn refuse_pair(&mut self, why: PairRefusal) {
+        self.refuse_site(SiteRefusal::Other);
+        match why {
+            PairRefusal::Alike => self.pairs_refused_alike += 1,
+            PairRefusal::Units => self.pairs_refused_units += 1,
+            PairRefusal::Operands => self.pairs_refused_operands += 1,
+            PairRefusal::Step => self.pairs_refused_step += 1,
+        }
+    }
+
     fn refuse_site(&mut self, why: SiteRefusal) {
         self.refused += 1;
         match why {
@@ -1258,15 +1300,134 @@ enum Step2r {
     SetsOnly {
         gained: bool,
         lost: bool,
+        /// The assertions that the class `key` lists under two keys.
+        pairs: Vec<AssertionPair>,
     },
     Refused,
 }
 
+/// Why an assertion that a class lists under another key is no pair
+/// ([`assertion_pair`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PairRefusal {
+    Alike,
+    Units,
+    Operands,
+    Step,
+}
+
+/// All units of both images by key, for the pairs of [`assertion_pair`].
+struct Images<'i, 'a> {
+    before: &'i Multisets<'a>,
+    after: &'i Multisets<'a>,
+}
+
+/// The units of `key` in `sorted`, which is ascending by key.
+fn of_key<'i, 'a>(sorted: &'i [Occ<'a>], key: Digest) -> &'i [Occ<'a>] {
+    let start = sorted.partition_point(|o| o.key < key);
+    let len = sorted[start..].partition_point(|o| o.key == key);
+    &sorted[start..start + len]
+}
+
+/// Whether the assertion that a class lists as `gone` in the pre-image and as
+/// `new` in the post-image, at a member site with one relaxed digest, is one
+/// declaration of which only the sets that its lookups could find differ
+/// (`spec/verify.md` §4 step 2r; WP-877). `sites`: those of the class in each
+/// image. The answer has whether a set gained and whether one lost an element.
+fn assertion_pair(
+    AssertionPair { gone, new, .. }: AssertionPair,
+    sites: (&[RelaxedSite], &[RelaxedSite]),
+    images: &Images<'_, '_>,
+    alt_keys: &[Digest],
+    cx: &RelaxedContext<'_>,
+    exemptions: &Exemptions,
+) -> Result<(bool, bool), PairRefusal> {
+    let Images { before, after } = images;
+    let absent = |m: &Multisets<'_>, key| {
+        of_key(&m.declared, key).is_empty() && of_key(&m.derived, key).is_empty()
+    };
+    let listed = |key: Digest| {
+        [FindingKind::Changed, FindingKind::Removed, FindingKind::Added]
+            .into_iter()
+            .filter_map(|kind| exemptions.list_for(kind))
+            .chain([exemptions.sites.as_slice()])
+            .any(|l| l.binary_search(&key).is_ok())
+    };
+    let ([p], [q]) = (of_key(&before.declared, gone), of_key(&after.declared, new)) else {
+        return Err(PairRefusal::Units);
+    };
+    if !of_key(&before.derived, gone).is_empty()
+        || !of_key(&after.derived, new).is_empty()
+        || !absent(after, gone)
+        || !absent(before, new)
+        || [p, q].iter().any(|o| o.indeterminate || o.injected_friend)
+        || p.class != q.class
+        || listed(gone)
+        || listed(new)
+    {
+        return Err(PairRefusal::Units);
+    }
+    let (Some(pre_u), Some(post_u)) = (
+        find_relaxed(cx.pre, p.class, gone, p.digest),
+        find_relaxed(cx.post, q.class, new, q.digest),
+    ) else {
+        return Err(PairRefusal::Units);
+    };
+    // The front end's list leaves two alike without a site. Asked again here:
+    // of two, nothing says which is which.
+    let alike = |units: &[RelaxedUnit], sites: &[RelaxedSite], relaxed: Digest| {
+        let same = |s: &&RelaxedSite| {
+            s.kind == SiteKind::Member
+                && units.iter().any(|u| u.key == s.payload && u.relaxed == relaxed)
+        };
+        sites.iter().filter(same).count() != 1
+    };
+    if alike(cx.pre, sites.0, pre_u.relaxed) || alike(cx.post, sites.1, post_u.relaxed) {
+        return Err(PairRefusal::Alike);
+    }
+    let operands = |m: &Multisets<'_>, key: Digest| -> Option<Vec<Digest>> {
+        let units = of_key(&m.derived, Key::operands_of(key).id()).iter();
+        units.map(|o| (!o.indeterminate).then_some(o.digest)).collect()
+    };
+    let (Some(of_gone), Some(of_new)) = (operands(before, gone), operands(after, new)) else {
+        return Err(PairRefusal::Operands);
+    };
+    if of_gone != of_new {
+        return Err(PairRefusal::Operands);
+    }
+    // Step 2r on the pair. What it accepts for one key is not accepted here:
+    // the pair goes to the comparison of the compiled code all the same.
+    if [gone, new].iter().any(|k| alt_keys.binary_search(k).is_ok())
+        || pre_u.relaxed != post_u.relaxed
+        || pre_u.sites.len() != post_u.sites.len()
+    {
+        return Err(PairRefusal::Step);
+    }
+    let owned =
+        cx.closed_world.is_some_and(|files| files.is_owned(p.file) && files.is_owned(q.file));
+    let (mut differs, mut gained, mut lost) = (false, false, false);
+    for (pre_s, post_s) in pre_u.sites.iter().zip(&post_u.sites) {
+        match site_passes(pre_s, post_s, cx, exemptions, owned) {
+            Ok(SitePass::Equal) => {}
+            Ok(SitePass::Changed(_)) => differs = true,
+            Ok(SitePass::SetsOnly { gained: g, lost: l }) => {
+                (differs, gained, lost) = (true, gained || g, lost || l);
+            }
+            Err(_) => return Err(PairRefusal::Step),
+        }
+    }
+    // Two keys for one stream: what differs is not in the record.
+    if differs { Ok((gained, lost)) } else { Err(PairRefusal::Step) }
+}
+
 /// Step 2r (`spec/verify.md` §4 step 2r) for one non-indeterminate key `key`
-/// with differing strict digests in `pk` and `qk`.
-#[allow(clippy::too_many_arguments)]
+/// with differing strict digests in `pk` and `qk`. `images`: where the
+/// assertions of a declared class are looked up; without it a differing member
+/// site refuses.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines, reason = "one pair, site by site")]
 fn try_step_2r(
     key: Digest,
+    images: Option<&Images<'_, '_>>,
     pk: &[Occ<'_>],
     qk: &[Occ<'_>],
     diffs: (&[Digest], &[Digest]),
@@ -1310,10 +1471,31 @@ fn try_step_2r(
     let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
     // Whether a set that only the classes refuse gained and lost an element.
     let mut sets_only: Option<(bool, bool)> = None;
+    let mut pairs = Vec::new();
     let owned = cx
         .closed_world
         .is_some_and(|files| files.is_owned(pk[0].file) && files.is_owned(qk[0].file));
     for (idx, (pre_s, post_s)) in pre_u.sites.iter().zip(&post_u.sites).enumerate() {
+        if let Some(images) = images
+            && pre_s.kind == SiteKind::Member
+            && post_s.kind == SiteKind::Member
+            && pre_s.payload != post_s.payload
+        {
+            let pair = AssertionPair { gone: pre_s.payload, new: post_s.payload, class: key };
+            let sites = (pre_u.sites.as_slice(), post_u.sites.as_slice());
+            match assertion_pair(pair, sites, images, alt_keys, cx, exemptions) {
+                Ok((gained, lost)) => {
+                    let (g, l) = sets_only.unwrap_or_default();
+                    sets_only = Some((g || gained, l || lost));
+                    pairs.push(pair);
+                }
+                Err(why) => {
+                    stats.refuse_pair(why);
+                    return Ok(Step2r::Refused);
+                }
+            }
+            continue;
+        }
         let differs = match site_passes(pre_s, post_s, cx, exemptions, owned) {
             Ok(pass) => pass,
             Err(why) => {
@@ -1347,7 +1529,7 @@ fn try_step_2r(
     }
     if let Some((gained, lost)) = sets_only {
         stats.refused += 1;
-        return Ok(Step2r::SetsOnly { gained, lost });
+        return Ok(Step2r::SetsOnly { gained, lost, pairs });
     }
     let file = first_file(pk, |o| o.differs)
         .or_else(|| first_file(qk, |o| o.differs))
@@ -1397,7 +1579,7 @@ fn derived_2r(
     exemptions: &Exemptions,
     stats: &mut RelaxedStats,
 ) -> Result<Option<Accepted>, CompareError> {
-    Ok(match try_step_2r(key, pk, qk, diffs, alt_keys, cx, exemptions, stats)? {
+    Ok(match try_step_2r(key, None, pk, qk, diffs, alt_keys, cx, exemptions, stats)? {
         Step2r::Accepted(acc) => Some(*acc),
         Step2r::SetsOnly { .. } => {
             stats.refused_site += 1;
@@ -1441,6 +1623,8 @@ pub fn compare_groups_full(
     let mut used = Vec::new();
     let mut accepted = Vec::new();
     let mut sets_only = Vec::new();
+    let mut assertion_pairs = Vec::new();
+    let images = Images { before: &before, after: &after };
     let mut relaxed_stats = RelaxedStats::default();
     let mut step2r_err: Option<CompareError> = None;
 
@@ -1528,6 +1712,7 @@ pub fn compare_groups_full(
             {
                 match try_step_2r(
                     key,
+                    Some(&images),
                     pk,
                     qk,
                     (&r, &a),
@@ -1540,8 +1725,10 @@ pub fn compare_groups_full(
                         accepted.push(*acc);
                         return;
                     }
-                    Ok(Step2r::SetsOnly { gained, lost }) => {
+                    Ok(Step2r::SetsOnly { gained, lost, pairs }) => {
                         relaxed_stats.sets_only += 1;
+                        relaxed_stats.assertion_pairs += pairs.len() as u64;
+                        assertion_pairs.extend(pairs);
                         relaxed_stats.gained += u64::from(gained);
                         relaxed_stats.lost += u64::from(lost);
                         sets_only.push(key);
@@ -1692,6 +1879,7 @@ pub fn compare_groups_full(
     one_sided_derived.sort_by(|a, b| (a.side, &a.file, a.key).cmp(&(b.side, &b.file, b.key)));
     accepted.sort_by_key(|a| (a.class, a.key));
     debug_assert!(sets_only.is_sorted(), "D is walked by key");
+    assertion_pairs.sort_unstable();
     // Each key is visited once in D, so `used` has no two equal; it is in
     // key order already, sorted again to make that independent of `runs`.
     used.sort_unstable();
@@ -1706,6 +1894,7 @@ pub fn compare_groups_full(
         notes: Vec::new(),
         accepted,
         sets_only,
+        assertion_pairs,
         relaxed_stats,
         unproven,
         indeterminate_attempts,
@@ -2101,6 +2290,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         notes: _,
         accepted: _,
         sets_only: _,
+        assertion_pairs: _,
         relaxed_stats: _,
         unproven: _,
         indeterminate_attempts: _,

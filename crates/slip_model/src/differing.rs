@@ -11,7 +11,11 @@ use crate::verdict::FindingKind;
 pub struct DifferingRow {
     /// The mapped key of the row's unit.
     pub key: Digest,
+    /// `removed`: a `static_assert` that the pre-image has under `key` and the
+    /// post-image under another key, one row for both (WP-877).
     pub kind: FindingKind,
+    /// The row is such a `static_assert`, or the class that lists one.
+    pub assertion: bool,
     /// The file and the name, as the finding has them.
     pub file: Vec<u8>,
     pub name: String,

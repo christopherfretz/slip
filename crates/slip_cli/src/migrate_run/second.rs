@@ -1180,6 +1180,7 @@ pub(super) mod tests {
             let row = JudgedRow {
                 key: Digest([3; 32]),
                 kind: FindingKind::DerivedChanged,
+                assertion: false,
                 name: "f<int>".into(),
                 class,
                 file: b"/s/a.h".to_vec(),
