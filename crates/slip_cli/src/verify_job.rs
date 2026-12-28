@@ -3805,6 +3805,144 @@ mod tests {
         assert!(judged.is_none());
     }
 
+    /// A reader with equal undecided rows and one that differs. Only when the
+    /// job has placed the latter does it offer the reader to the comparison of
+    /// the compiled code: without the section nothing says that a row differs,
+    /// and the equal ones alone would let the comparison accept the reader.
+    #[test]
+    fn rows_that_differ_without_places_offer_no_reader() {
+        use crate::worker::MapTask;
+        use slip_exec::worker::Task;
+        use slip_kiln::diagnostics::{Capture, UnitEvidence};
+        use slip_model::keys::{KeyKind, Name, Parent, Rule};
+        use slip_model::transform::Ownership;
+
+        // `acme::put` drops out of the call that `can<K>` asks for, a row that
+        // differs. A local class of a lambda has the undecided ones.
+        const DEP: &str = "#pragma once
+struct X { explicit constexpr X() {} };
+struct Y { };
+struct B { };
+constexpr int k(Y, const B &) { return 7; }
+namespace other { struct Os { }; template <class T> int put(Os, const T &) { return 7; } }
+namespace legacy { }
+namespace acme {
+constexpr int other(X, const B &) { return 9; }
+struct Out { };
+template <class T, class = decltype(T() + 1)> int put(Out, T) { return 3; }
+}
+";
+        const MAIN: &str = "#include \"dep/t.h\"
+namespace legacy { struct K { int k = 0; }; struct E : B { int v; }; }
+template <class T, class = void> struct can { static constexpr int v = 5; };
+template <class T> struct can<T, decltype(void(put(other::Os(), T())))> { static constexpr int v = 11; };
+int use() { return can<legacy::K>::v; }
+template <class T> T &&dv();
+template <class F, class A, class L, class = decltype(dv<F>()(dv<A>()))>
+constexpr int ask(L, int) { return 7; }
+template <class F, class A, class L> constexpr int ask(L, long) { return 50; }
+constexpr auto t = [](auto x) -> decltype(k({}, x), char()) { return 0; };
+int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{}, 0); }())]; return sizeof a; }
+";
+        let (dir, store) = test_store("no-places");
+        let dir = dir.canonicalized().unwrap();
+        let bytes = |path: &Path| path.as_os_str().as_bytes().to_vec();
+        let [subject, image] = ["s", "image"].map(|name| dir.join(name));
+        for (tree, main) in [
+            (&subject, MAIN.to_owned()),
+            (
+                &image,
+                MAIN.replace("namespace legacy", "namespace acme").replace("legacy::", "acme::"),
+            ),
+        ] {
+            std::fs::create_dir_all(tree.join("dep")).unwrap();
+            std::fs::write(tree.join("dep/t.h"), DEP).unwrap();
+            std::fs::write(tree.join("m.cpp"), main).unwrap();
+        }
+        let path = bytes(&subject.join("m.cpp"));
+        let command = Command {
+            directory: bytes(&subject),
+            argv: vec![b"c++".to_vec(), b"-std=c++20".to_vec(), path.clone()],
+            env: vec![],
+        };
+        let observer = Observer {
+            id: command.observer_id(),
+            command,
+            language: Language::Cxx,
+            main: FileRef { path, size: 0, content: Digest([0; 32]) },
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let files = Ownership {
+            owned: vec![bytes(&subject)],
+            readonly: vec![bytes(&subject.join("dep"))],
+            rebuilt: Vec::new(),
+        };
+        let root = |name: &str| Name::Identifier(name.as_bytes().to_vec());
+        let rule = Rule {
+            parent: Parent::Root,
+            kind: KeyKind::Namespace,
+            name: root("acme"),
+            disc: None,
+            to_parent: Parent::Root,
+            to_name: root("legacy"),
+        };
+        let declared =
+            Declared::new(vec![rule], vec![], vec![], vec![]).unwrap().with_files(Some(files));
+        let mut job = Job {
+            store: bytes(store.root()),
+            plan: Digest([1; 32]),
+            phase: Phase::Map,
+            round: 0,
+            observer,
+            transform: None,
+            post: None,
+            files: None,
+            base_image: None,
+        };
+        let pre = MapTask::new().run(&job).unwrap();
+        assert_eq!(pre.outcome.status, Status::Ok, "{:?}", pre.outcome);
+        store.publish_shard(&job.plan, Phase::Map, 0, &job.observer.id, &pre.to_bytes()).unwrap();
+        job.phase = Phase::Verify;
+        let map = crate::image::RootMap { subject: bytes(&subject), post: bytes(&image) };
+        let judged = |locate| {
+            let params = Params {
+                closed_world: true,
+                skipped_includes: SkippedIncludes::default(),
+                pre: 0,
+                declared_id: content_id(&declared.to_bytes()).unwrap(),
+                declared: declared.clone(),
+                image: Image::new(vec![map.clone()]).unwrap(),
+                symbols: None,
+                limit: 64,
+                locate,
+            };
+            let mut capture = Capture::Ladder(UnitEvidence::default());
+            let sites = crate::verify_sites::Sites::default();
+            let seen = &mut HashSet::new();
+            verify_caching_diagnostics(
+                &store,
+                &job,
+                &params,
+                &sites,
+                seen,
+                Some(&mut capture),
+                None,
+                None,
+            )
+            .unwrap()
+        };
+        let equal =
+            |shard: &Shard| counter_of(&shard.counters, slip_verify::run::EQUAL_UNDECIDED_COUNTER);
+        let placed = judged(16);
+        assert!(placed.differing_rows.is_some_and(|rows| !rows.is_empty()), "{:?}", placed.verdict);
+        assert!(equal(&judged(16)).is_some_and(|n| n > 0));
+        // The job names no finding, so it places no row.
+        let unplaced = judged(0);
+        assert_eq!(unplaced.differing_rows, None);
+        assert_eq!(equal(&unplaced), None);
+    }
+
     fn counter_of(counters: &[Counter], name: &str) -> Option<u64> {
         counters.iter().find(|c| c.name == name).map(|c| c.value)
     }
