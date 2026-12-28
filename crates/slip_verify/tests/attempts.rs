@@ -1275,3 +1275,18 @@ fn wp299_no_namespace_rule_not_listed() {
     assert_indeterminate_kept(&c);
     assert!(c.indeterminate_attempts.is_empty(), "{:?}", c.indeterminate_attempts);
 }
+
+/// WP-908 (`spec/landed/migrate/WP-908.md` §1): the mirror of
+/// `an_unmatched_unit_that_is_not_an_attempt_is_a_finding`. The success is in the
+/// first image and the failed attempt in the second.
+#[test]
+fn wp908_a_success_in_the_first_image_alone_is_found() {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", vec![unit(ATTEMPT, 3)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
+    let c =
+        compare_groups_relaxed(&[&pre_d, &pre_v], &[&pre_d, &post_v], &Exemptions::none(), None)
+            .unwrap();
+    assert!(derived_finding(&c), "{:?}", c.findings);
+    assert_eq!(c.found_differs, [d(ATTEMPT)]);
+}
