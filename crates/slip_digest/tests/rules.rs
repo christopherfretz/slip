@@ -10614,8 +10614,8 @@ fn wp901_computed_include_with_an_unclean_operand_refused() {
     let stack = format!("{}{}", r180_push("H"), r180_pop("H"));
     let clean = "#define H \"user.h\"\n#include H\n";
     refused("wp901-stack", clean, &[("own/stack.h", &stack), user], Some(main), 2);
-    let under = "#define H \"user.h\"\n#if OWN_X\n#include H\n#endif\n";
-    refused("wp901-under", under, &[x, user], hm, 3);
+    let guarded = "#define H \"user.h\"\n#if OWN_X\n#include H\n#endif\n";
+    refused("wp901-under", guarded, &[x, user], hm, 3);
     // The stream has no order (`k_r4`).
     let unordered = "#define A 1\n#define ID(x) x\n#define H \"user.h\"\nID(\n#ifdef A\n\
                      _Pragma(\"push_macro(\\\"Q\\\")\")\n#endif\n)\n#include H\n#ifdef Q\n#endif\n";

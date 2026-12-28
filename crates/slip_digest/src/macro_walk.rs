@@ -749,7 +749,7 @@ mod tests {
                 defs: vec![def],
                 names: 1,
                 events: placed
-                    .then(|| PpEvent {
+                    .then_some(PpEvent {
                         ctx: PpCtx::Main,
                         file: Some(f),
                         kind: PpEventKind::Inc { row: 0 },
