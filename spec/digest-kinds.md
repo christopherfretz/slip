@@ -2803,6 +2803,9 @@ A variable's stream also holds its language linkage (`ScopeData`,
 | `0-placeholder` | written | out | - | bits 14-15: the placeholder (`auto`, `decltype(auto)`, `__auto_type`) the type was deduced from (Kiln WP-3583, `kiln_ast/src/decl.rs:1102`, `VarPlaceholder`): the deduced type is the fact (the declaration's type row), and an undeduced placeholder is in the type (`TypeView` `Auto`). Reading it is `docs/wp/WP-156.md`'s |
 | `0-retired` | bookkeeping | out | - | bit 24: a variable that Kiln made for a computation that is over; it has no initializer and no statement declares it (Kiln WP-5619). Only `ExpansionData` `count` and `ColdDeclData` `eval_loops` name such a variable |
 | `0-static-init-fact` | flag | out | - | bits 16-23: unused, always 0 (Kiln WP-6796). They held the static-initialization fact, which lies in a side table of the `Ast` now (`Ast::static_init_fact`, §10); `rebuild_var_spec` leaves them unaccounted, so any set bit flags `VarSpec/0` |
+| `0-init-final` | bookkeeping | out | - | bit 25: the front end settled at the declaration that the initialization is dynamic (Kiln WP-5584). What it found is `VarData` `eval`, which the resolved unit `value` holds (§11.3) |
+| `0-dtor-final` | bookkeeping | out | - | bit 26: the front end settled at the declaration that the destructor is registered (Kiln WP-5584) |
+| `0-init-noted` | bookkeeping | out | - | bit 27: the initializer has a value that is no constant initializer, and code generation folds it again (Kiln WP-5584) |
 
 ### `kiln_ast::decl::VarStorage`
 
@@ -6870,6 +6873,7 @@ decided ("Hazards accepted for now", modules).
 | `partition` | name | in | bytes? |  |
 | `imports` | entity | in | bytes* | the units it imports, in order: the order fixes that of the module initialisers. Written in the order unit (rule below) |
 | `merged` | bookkeeping | out | - | ranges of declaration ids |
+| `private_from` | bookkeeping | out | - | the declaration id where the private module fragment begins |
 
 `imports` is written once, in the order unit (digest §2.1), for the
 `UnitInfo` of the translation unit itself: a count, then for each import
