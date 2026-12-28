@@ -25,6 +25,9 @@ pub(crate) struct Sides {
     pub source: Vec<SymbolRow>,
     pub image: Vec<SymbolRow>,
     pub owners: Owners,
+    /// A variable of the source or of the image has a name that the program
+    /// gave (`asm`). It can be that of the name of a type.
+    pub given_objects: bool,
 }
 
 impl Sides {

@@ -66,7 +66,8 @@ fn map(moved: &[&'static str], stayed: &[&'static str]) -> Map {
         };
         all().filter_map(row).collect()
     };
-    Map { rows: Rows { source: rows(false), image: rows(true), owners: Owners::default() } }
+    let (source, image) = (rows(false), rows(true));
+    Map { rows: Rows { source, image, owners: Owners::default(), given_objects: false } }
 }
 
 fn function(symbol: &str, body: &[&str]) -> String {
@@ -738,6 +739,143 @@ fn wp713_a_changed_type_name_is_listed() {
     // A type of one file only is compared by its address.
     let found = said(&name(old, "N6legacy1SE"), &name(new, "*N4acme1SE"));
     assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
+}
+
+/// The symbols of the closures `n` of `f()` in the root `space`, without what
+/// stands before a type's own.
+fn closure(space: &str, n: usize) -> String {
+    let number = ["", "0"][n];
+    format!("ZN{}{space}1fEvEUliE{number}_", space.len())
+}
+
+/// The `type_info` of the type `name` as g++ writes it, and the object `text`
+/// behind the symbol of its name, both seen in this file only.
+fn type_info(name: &str, text: &str) -> String {
+    format!(
+        "\t.section\t.rodata\n\t.type\t_ZTS{name}, @object\n\t.size\t_ZTS{name}, {}\n\
+         _ZTS{name}:\n\t.string\t\"{text}\"\n\
+         \t.section\t.data.rel.ro,\"aw\"\n\t.align 8\n\t.type\t_ZTI{name}, @object\n\
+         \t.size\t_ZTI{name}, 16\n_ZTI{name}:\n\
+         \t.quad\t_ZTVN10__cxxabiv117__class_type_infoE+16\n\t.quad\t_ZTS{name}\n",
+        text.len() + 1
+    )
+}
+
+/// `f()` in the root `space`, which takes the `type_info` of its closure, and
+/// `text` as the name of that.
+fn takes_a_closure(space: &str, text: &str) -> String {
+    let name = closure(space, 0);
+    let takes = format!("leaq\t_ZTI{name}(%rip), %rax");
+    function(&format!("_ZN{}{space}1fEv", space.len()), &[&takes, "ret"]) + &type_info(&name, text)
+}
+
+/// WP-915 §1: the name of a local type is written where it is used, follows the
+/// rename as that of any type does, and is listed.
+#[test]
+fn wp915_the_name_of_a_local_type_is_listed() {
+    let map = map(&["legacy::f()"], &[]);
+    let [old, new] = ["legacy", "acme"].map(|space| closure(space, 0));
+    for star in ["*", ""] {
+        for directive in [".string", ".asciz"] {
+            let [before, after] = [&old, &new].map(|name| format!("{star}{name}"));
+            let program = |space: &str, text: &str| {
+                takes_a_closure(space, text).replace(".string", directive)
+            };
+            let found = said(&program("legacy", &before), &program("acme", &after), &map);
+            assert_eq!(found.verdict, Verdict::Equal, "{found:?}");
+            assert_eq!(found.type_names, BTreeSet::from([(before, after)]));
+        }
+    }
+    let same = takes_a_closure("legacy", &old);
+    assert!(said(&same, &same, &map).type_names.is_empty());
+}
+
+/// WP-915 §1: a `*` says how the type is compared, and any other text than that
+/// of the symbol is one of the program.
+#[test]
+fn wp915_another_text_behind_the_symbol_of_a_local_type_is_compared() {
+    let map = map(&["legacy::f()"], &[]);
+    let [old, new] = ["legacy", "acme"].map(|space| closure(space, 0));
+    let texts = |a: &str, b: &str| {
+        said(&takes_a_closure("legacy", a), &takes_a_closure("acme", b), &map).verdict
+    };
+    let (starred, other) = (format!("*{old}"), closure("acme", 1));
+    let star = format!("*{new}");
+    let twice = format!("**{new}");
+    // The `*` is on one side only.
+    for (a, b) in [(&starred, &new), (&old, &star)] {
+        assert!(matches!(texts(a, b), Verdict::Differs { .. }), "{a} {b}");
+    }
+    // The text of the image is not what its symbol says.
+    for b in [&other, &twice, &starred, &old] {
+        for a in [&starred, &old] {
+            assert_ne!(texts(a, b), Verdict::Equal, "{a} {b}");
+        }
+    }
+    // Nor is that of either side: both are texts of the program.
+    let found = texts("first", "second");
+    assert!(matches!(found, Verdict::Strings { .. }), "{found:?}");
+}
+
+/// WP-915 §1: only the object behind the symbol is the name of the type. A
+/// literal that reads like it is a text like any other.
+#[test]
+fn wp915_a_literal_that_reads_like_the_name_of_a_local_type_is_refused() {
+    let map = map(&["legacy::f()"], &[]);
+    let program = |space: &str| {
+        let text = format!("*{}", closure(space, 0));
+        let takes = takes_a_closure(space, &text);
+        takes.replace("\tret\n", "\tleaq\t.LC0(%rip), %rdx\n\tret\n") + &literal(".LC0", &text)
+    };
+    let found = said(&program("legacy"), &program("acme"), &map);
+    let texts = ["legacy", "acme"].map(|space| format!("*{}", closure(space, 0)));
+    assert_eq!(text(&found), (Some("_ZN6legacy1fEv"), &*texts[0], &*texts[1]));
+}
+
+/// WP-915 §1: two local types are told apart by their uses. One of the source is
+/// the same of the image at every use, and the pair is the one that the uses show.
+#[test]
+fn wp915_two_local_types_that_change_places_differ() {
+    let map = map(&["legacy::f()", "legacy::g()"], &[]);
+    let program = |space: &str, used: [usize; 3]| {
+        let takes = used.map(|n| format!("leaq\t_ZTI{}(%rip), %rax", closure(space, n)));
+        let symbol = |name: &str| format!("_ZN{}{space}1{name}Ev", space.len());
+        let types = [0, 1].map(|n| closure(space, n));
+        let types = types.map(|name| type_info(&name, &format!("*{name}"))).concat();
+        function(&symbol("f"), &[&takes[0], &takes[1], "ret"])
+            + &function(&symbol("g"), &[&takes[2], "ret"])
+            + &types
+    };
+    let source = program("legacy", [0, 1, 0]);
+    for used in [[0, 1, 0], [1, 0, 1]] {
+        let found = said(&source, &program("acme", used), &map);
+        assert_eq!(found.verdict, Verdict::Equal, "{used:?}");
+        let name = |space: &str, n: usize| format!("*{}", closure(space, n));
+        let pairs = [0, 1].map(|n| (name("legacy", n), name("acme", used[n])));
+        assert_eq!(found.type_names, BTreeSet::from(pairs), "{used:?}");
+    }
+    let wrong = said(&source, &program("acme", [0, 1, 1]), &map);
+    differs(&wrong, "_ZN4acme1gEv", "another local object");
+    assert!(wrong.type_names.is_empty());
+}
+
+/// WP-915 §2: where the program names an object itself, that can be the symbol of
+/// the name of a type, and the text counts.
+#[test]
+fn wp915_the_name_of_a_local_type_counts_where_an_object_has_a_given_name() {
+    let map = map(&["legacy::f()"], &[]);
+    let texts = ["legacy", "acme"].map(|space| format!("*{}", closure(space, 0)));
+    let [source, image] =
+        [("legacy", &texts[0]), ("acme", &texts[1])].map(|(space, t)| takes_a_closure(space, t));
+    let symbols = [&Symbols::of(&source), &Symbols::of(&image)];
+    let both = map.rows.both();
+    let guarded = |given_objects: bool| {
+        compare_symbols([&source, &image], symbols, both, &Owners::default(), given_objects)
+    };
+    assert_eq!(guarded(false).verdict, Verdict::Equal);
+    let found = guarded(true);
+    assert_eq!(text(&found), (Some("_ZN6legacy1fEv"), &*texts[0], &*texts[1]));
+    assert!(found.type_names.is_empty());
 }
 
 /// §2: the map holds what the image moves. One that leaves something of it

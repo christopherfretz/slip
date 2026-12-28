@@ -633,6 +633,7 @@ impl Judge {
             symbols.each_ref(),
             known.both(),
             &known.owners,
+            known.given_objects,
         );
         // The front end names nothing in a file that it did not read.
         if let Verdict::NoAnswer { why, .. } = &mut found.verdict

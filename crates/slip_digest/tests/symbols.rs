@@ -7,7 +7,7 @@ mod case_scratch;
 use std::collections::BTreeSet;
 
 use slip_digest::map::with_input;
-use slip_digest::symbols::Asked;
+use slip_digest::symbols::{Asked, GIVEN_OBJECTS};
 use slip_digest::{Detail, Options, Output, ReadOnly, digest};
 use slip_kiln::unit_symbols::{Family, compiler_of};
 use slip_kiln::{ParseOptions, parse_observer_with};
@@ -316,6 +316,38 @@ int more() { return each(1); }
             assert_eq!(counter(&out, "static_local"), 1);
             assert!(counter(&out, "numbered") >= 3, "{:?}", out.counters);
         }
+    }
+}
+
+/// WP-915 §2: a variable to which the program gives a name is counted, also the
+/// static local that has no row, in a template and as an extern declaration. A
+/// function is not.
+#[test]
+fn wp915_a_variable_with_a_given_name_is_counted() {
+    for (text, variables) in [
+        ("const char *f() { static const char a[] asm(\"x\") = \"y\"; return a; }", 1),
+        ("static const char a[] asm(\"x\") = \"y\"; const char *f() { return a; }", 1),
+        ("namespace legacy { extern int a asm(\"x\"); } int f() { return legacy::a; }", 1),
+        ("struct S { static int a asm(\"x\"); }; int f() { return S::a; }", 1),
+        ("inline auto f = [] { static int a asm(\"x\"); return ++a; }; int g() { return f(); }", 1),
+        ("int f() asm(\"g\"); int g() { return f(); }", 0),
+        ("int a; int f() { static int b; return a + ++b; }", 0),
+    ] {
+        for compiler in COMPILERS {
+            for standard in STANDARDS {
+                let out = walk(text, &[compiler, &format!("-std={standard}")], None, true);
+                let at = format!("{compiler} {standard}: {text}");
+                assert_eq!(counter(&out, "given_objects"), variables, "{at}");
+                let written = out.counters.iter().any(|c| c.name == GIVEN_OBJECTS);
+                assert_eq!(written, variables > 0, "{at}");
+            }
+        }
+    }
+    let template = "template <class T> const char *f(T) { static const char a[] asm(\"x\") = \"y\"; return a; }
+const char *g() { return f(1); }
+";
+    for compiler in COMPILERS {
+        assert!(counter(&walk(template, &[compiler], None, true), "given_objects") > 0);
     }
 }
 

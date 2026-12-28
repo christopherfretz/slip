@@ -216,11 +216,15 @@ pub(crate) fn rows(w: &mut Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Cou
     let mut touch = Touch::new(ast, asked.touch);
     let mut rows = Vec::new();
     let mut members = BTreeSet::new();
+    let mut given_objects = 0;
     for d in ast.decls.ids() {
         let roles = roles(ast.decls.get(d).kind(), ast.lang_c);
         if roles.is_empty() || w.entity(d) != d {
             continue;
         }
+        let given = asm_label(ast, d).is_some();
+        // Before what has no row, for a static local can have such a name too.
+        given_objects += u64::from(given && ast.decls.function(d).is_none());
         if ast.is_static_local(d) && !ast.is_block_scope_extern(d) {
             missed.static_local += 1;
             continue;
@@ -254,7 +258,6 @@ pub(crate) fn rows(w: &mut Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Cou
                 continue;
             }
         };
-        let given = asm_label(ast, d).is_some();
         for &role in roles {
             if !has_role(ast, d, role) {
                 continue;
@@ -314,7 +317,8 @@ pub(crate) fn rows(w: &mut Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Cou
     let always = rows.iter().filter(|s| s.always).count() as u64;
     let without_row = [(NOT_ASKED, not_asked), (UNLISTED, unlisted)]
         .map(|(name, rows)| (name, rows.len() as u64));
-    let counters = counters(always, rows.len() as u64 - always, without_row, &missed);
+    let own = [without_row[0], without_row[1], (GIVEN_OBJECTS, given_objects)];
+    let counters = counters(always, rows.len() as u64 - always, own, &missed);
     let named = rows.iter().map(|s| s.row.symbol.as_slice()).collect();
     let owners = owners::owners(w, &list, &mut touch, &members, &named);
     (rows, counters, owners)
@@ -445,12 +449,12 @@ pub const NOT_ASKED: &str = "digest.symbols.proposed.not_asked";
 /// proposed without a row of it.
 pub const UNLISTED: &str = "digest.symbols.proposed.without_row";
 
-fn counters(
-    rows: u64,
-    untouched: u64,
-    proposed: [(&str, u64); 2],
-    missed: &Missed,
-) -> Vec<Counter> {
+/// The counter of the variables to which the program gives a name of the
+/// assembler (`asm`), those without a row too: such an object can be called like
+/// the name of a type (`spec/landed/migrate/WP-915.md`).
+pub const GIVEN_OBJECTS: &str = "digest.symbols.given_objects";
+
+fn counters(rows: u64, untouched: u64, named: [(&str, u64); 3], missed: &Missed) -> Vec<Counter> {
     let own = [
         ("rows", rows),
         ("untouched", untouched),
@@ -465,7 +469,7 @@ fn counters(
     let reasons = missed.reasons.iter();
     let reasons = reasons.map(|(reason, n)| (format!("digest.symbols.reason.{reason}"), *n));
     own.into_iter()
-        .chain(proposed.map(|(name, n)| (name.to_owned(), n)))
+        .chain(named.map(|(name, n)| (name.to_owned(), n)))
         .chain(reasons)
         .filter(|(_, n)| *n > 0)
         .map(|(name, value)| Counter { name, value })

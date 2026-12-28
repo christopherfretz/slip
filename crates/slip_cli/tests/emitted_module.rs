@@ -41,7 +41,7 @@ fn rows(pairs: &[(&str, &str)]) -> Sides {
         (1..).zip(pairs).filter(|(_, pair)| !side(pair).is_empty()).map(row).collect()
     };
     let [source, image] = [of(|pair| pair.0.to_owned()), of(|pair| pair.1.to_owned())];
-    Sides { source, image, owners: Owners::default() }
+    Sides { source, image, owners: Owners::default(), given_objects: false }
 }
 
 /// Why an answer is a refusal.

@@ -469,6 +469,9 @@ pub(super) struct Part {
     /// What the lines show by its contents only and can be written to, or is
     /// a local symbol: by its own label, in the order of use.
     pub locals: Vec<String>,
+    /// The names of types whose objects the lines show by their contents, in
+    /// the order of use. The lines have for each only that it is one.
+    pub type_names: Vec<String>,
 }
 
 /// What a text emits, by entity, with every name as `Names` gives it.
@@ -538,6 +541,10 @@ struct Writer<'t> {
     used: HashSet<usize>,
     /// [`Part::locals`] of what is written.
     locals: Vec<String>,
+    /// [`Part::type_names`] of what is written.
+    type_names: Vec<String>,
+    /// [`super::Sides::given_objects`].
+    given_objects: bool,
 }
 
 /// The places met while one entity is written, and the blocks open in it.
@@ -672,7 +679,16 @@ impl Writer<'_> {
             places.open.push(block);
             self.used.insert(block);
             text.push_str(&self.section(self.blocks[block].section));
-            for line in self.contents(block) {
+            let mut lines = self.contents(block);
+            // An object to which the program gave its name can be called like the
+            // name of a type, and its text is then the program's.
+            if !self.given_objects
+                && let Some((name, line)) = type_name(label, &lines)
+            {
+                self.type_names.push(name.to_owned());
+                lines = vec![line.to_owned()];
+            }
+            for line in lines {
                 text.push_str(" ; ");
                 text.push_str(&self.line(&line, places));
             }
@@ -717,6 +733,7 @@ impl Writer<'_> {
     fn entity(&mut self, i: usize, out: &mut Emitted) {
         self.changed = false;
         self.locals.clear();
+        self.type_names.clear();
         let label = self.blocks[i].label;
         let section = self.section(self.blocks[i].section);
         let mut places = Places { numbers: HashMap::new(), open: vec![i] };
@@ -724,7 +741,8 @@ impl Writer<'_> {
         if label == Some(".init_array") {
             let lines = lines.iter().map(|l| self.line(l, &mut places)).collect();
             let locals = std::mem::take(&mut self.locals);
-            out.start_up.push(Part { symbol: None, section, lines, locals });
+            let type_names = std::mem::take(&mut self.type_names);
+            out.start_up.push(Part { symbol: None, section, lines, locals, type_names });
             return;
         }
         let key = match label {
@@ -742,9 +760,11 @@ impl Writer<'_> {
             out.moved.insert(key.clone());
         }
         let locals = std::mem::take(&mut self.locals);
+        let type_names = std::mem::take(&mut self.type_names);
         // A label of the compiler says nothing of what it stands for.
         let symbol = label.filter(|l| !is_made(l)).map(str::to_owned);
-        out.entities.entry(key).or_default().push(Part { symbol, section, lines, locals });
+        let part = Part { symbol, section, lines, locals, type_names };
+        out.entities.entry(key).or_default().push(part);
     }
 
     /// See [`Emitted::order`]. An entity stands there by its name, and one
@@ -769,14 +789,17 @@ impl Writer<'_> {
             };
             let section = self.name(&name);
             let locals = std::mem::take(&mut self.locals);
+            let type_names = std::mem::take(&mut self.type_names);
             let part = out.entry(section.clone()).or_insert_with(|| Part {
                 symbol: None,
                 section,
                 lines: Vec::new(),
                 locals: Vec::new(),
+                type_names: Vec::new(),
             });
             part.lines.push(line);
             part.locals.extend(locals);
+            part.type_names.extend(type_names);
         }
         out.retain(|_, part| part.lines.len() > 1);
         out
@@ -872,8 +895,9 @@ fn common<'t>(line: &'t str, names: &Names) -> Option<Block<'t>> {
     found.then_some(Block { section: "", label: Some(label), lines })
 }
 
-/// What `text` emits, with every name as `names` gives it.
-pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
+/// What `text` emits, with every name as `names` gives it. `given_objects` is
+/// that of [`super::Sides`].
+pub(super) fn emitted(text: &str, names: &Names, given_objects: bool) -> Emitted {
     let mut read = Reader {
         blocks: Vec::new(),
         attributes: BTreeMap::new(),
@@ -915,6 +939,8 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
         lost: BTreeSet::new(),
         used: HashSet::new(),
         locals: Vec::new(),
+        type_names: Vec::new(),
+        given_objects,
     };
     let mut out = Emitted::default();
     // Last what is compared by what it points to: such a block is written
@@ -945,6 +971,7 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
         }
     }
     w.locals.clear();
+    w.type_names.clear();
     out.order = w.order();
     out.lost = w.lost;
     out

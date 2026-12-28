@@ -48,6 +48,15 @@ fn wp713_rows_join_only_for_the_shards_that_verify_compared() {
     let (source, image) = (shard("before"), shard("now"));
     let found = sides(&store, (&source, key(9)), &image).unwrap().unwrap();
     assert_eq!(found.both(), (&[row(3, "before")][..], &[row(3, "now")][..]));
+    // WP-915 §2: a name that the program gives an object counts on either side.
+    assert!(!found.given_objects);
+    let mut given = [source.clone(), image.clone()];
+    for shard in &mut given {
+        shard.counters.push(slip_model::Counter { name: GIVEN_OBJECTS.to_owned(), value: 1 });
+    }
+    for (source, image) in [(&given[0], &image), (&source, &given[1])] {
+        assert!(sides(&store, (source, key(9)), image).unwrap().unwrap().given_objects);
+    }
     let none = |source: &Shard, id, image: &Shard| {
         assert!(sides(&store, (source, id), image).unwrap().is_none());
     };

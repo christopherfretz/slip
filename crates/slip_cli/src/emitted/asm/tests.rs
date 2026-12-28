@@ -3,7 +3,7 @@
 use super::*;
 
 fn read(text: &str) -> Emitted {
-    emitted(text, &Names::new())
+    emitted(text, &Names::new(), false)
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -113,7 +113,7 @@ fn wp713_a_text_is_written_with_the_names_of_the_image() {
         )
     };
     let names = Names::from([("_Zf".to_owned(), Name::Changed("_Zg".to_owned()))]);
-    let found = emitted(&text("_Zf"), &names);
+    let found = emitted(&text("_Zf"), &names, false);
     let image = read(&text("_Zg"));
     // For a report each side keeps the name that it is written with.
     let symbol = |name: &str| format!("symbol: Some({name:?})");
