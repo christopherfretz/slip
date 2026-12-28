@@ -9,7 +9,7 @@ use slip_exec::process::Limits;
 use slip_model::relaxed::text_digest;
 
 use crate::emitted::build::{Builder, Compiler, find_program};
-use crate::emitted::compare::{Comparison, Text, Verdict, compare};
+use crate::emitted::compare::{Comparison, Slot, Text, Verdict, compare};
 use crate::emitted::tests::{command, scratch, write};
 use crate::judged::files;
 use crate::{rows, why};
@@ -189,6 +189,73 @@ fn wp713_a_text_made_inside_a_macro_body_is_named_with_its_function() {
                 let named = Verdict::Strings { texts: vec![text], movers: BTreeSet::new() };
                 assert_eq!(found.verdict, named, "{compiler} {level}");
             }
+        }
+    }
+}
+
+/// WP-892: at `-O2` both compilers write one constant for equal literals, and clang
+/// one table for equal arrays. Each use is a slot, a use that is one instruction is
+/// one, and the places of the source are the same against an image and against the
+/// source with other texts.
+#[test]
+fn wp892_each_use_of_a_shared_constant_is_a_slot() {
+    let text = |space: &str, printed: &str, literal: &str| {
+        format!(
+            "#define SHOW(e) show(#e, e)
+#define TABLE(a, b) do {{ const char *t[] = {{#a, #b}}; table(t); }} while (0)
+int show(const char *, int);
+void table(const char *const *);
+namespace {space} {{ int f(int); }}
+using {space}::f;
+void printed() {{ SHOW({printed}(1)); }}
+void literal() {{ show(\"{literal}(1)\", 2); }}
+void twice() {{ SHOW({printed}(1)); show(\"{printed}(1)\", 2); }}
+void a() {{ TABLE({printed}(1), {printed}(2)); }}
+void b() {{ TABLE({printed}(1), {printed}(2)); }}
+"
+        )
+    };
+    let source = text("legacy", "legacy::f", "legacy::f");
+    let image = text("acme", "acme::f", "legacy::f");
+    let spaced = text("legacy", "legacy:: f", "legacy::f");
+    let pairs = [("_ZN6legacy1fEi", "_ZN4acme1fEi")];
+    for compiler in COMPILERS {
+        let texts = emitted("slots", compiler, &["-std=c++20", "-O2"], &[&source, &image, &spaced]);
+        let of_image = compared(&texts[0], &texts[1], &pairs);
+        let of_spaced = compared(&texts[0], &texts[2], &[]);
+        let slots = |found: &Comparison, one: &str| {
+            assert!(matches!(found.verdict, Verdict::Strings { .. }), "{compiler}: {found:?}");
+            let digest = |text: &str| text_digest(text.as_bytes());
+            let slot = |slot: &Slot| {
+                assert_eq!(slot.place, slot.image, "{compiler}");
+                let n = if slot.before == "legacy::f(1)" { 1 } else { 2 };
+                let (before, after) = (format!("legacy::f({n})"), format!("{one}({n})"));
+                assert_eq!((&slot.before, &slot.after), (&before, &after), "{compiler}");
+                assert_eq!(slot.digests, Ok((digest(&before), digest(&after))));
+                (slot.place.clone(), n)
+            };
+            found.slots.iter().map(slot).collect::<Vec<_>>()
+        };
+        let found = slots(&of_image, "acme::f");
+        assert_eq!(found, slots(&of_spaced, "legacy:: f"), "{compiler}");
+        let of = |entity: &str| -> Vec<(usize, u8)> {
+            let of = found.iter().filter(|(place, _)| place.entity == entity);
+            of.map(|(place, n)| (place.ordinal, *n)).collect()
+        };
+        assert_eq!(of("_Z7printedv"), [(0, 1)], "{compiler}");
+        assert_eq!(of("_Z7literalv"), [], "{compiler}");
+        assert_eq!(of("_Z5twicev"), [(0, 1)], "{compiler}");
+        // clang on x86-64 loads the whole table with one instruction.
+        if compiler.starts_with("clang") && cfg!(target_arch = "x86_64") {
+            for user in ["_Z1av", "_Z1bv"] {
+                assert_eq!(of(user), [(0, 1), (1, 2)], "{compiler}");
+                let lines: BTreeSet<usize> =
+                    found.iter().filter(|(p, _)| p.entity == user).map(|(p, _)| p.line).collect();
+                assert_eq!(lines.len(), 1);
+            }
+        } else {
+            let texts = |user| of(user).into_iter().map(|(_, n)| n).collect::<BTreeSet<_>>();
+            assert_eq!([texts("_Z1av"), texts("_Z1bv")], [[1, 2].into(), [1, 2].into()]);
         }
     }
 }

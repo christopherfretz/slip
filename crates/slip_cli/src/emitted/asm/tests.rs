@@ -20,7 +20,14 @@ fn read(text: &str) -> Emitted {
 }
 
 fn same(a: &str, b: &str) -> bool {
-    let (a, b) = (read(a), read(b));
+    // Where a constant stands in the text is not what is emitted.
+    let emitted = |text| {
+        let mut out = read(text);
+        let parts = out.entities.values_mut().flatten().chain(&mut out.start_up);
+        parts.for_each(|part| part.texts.clear());
+        out
+    };
+    let (a, b) = (emitted(a), emitted(b));
     format!("{:?}{:?}{:?}", a.entities, a.start_up, a.attributes)
         == format!("{:?}{:?}{:?}", b.entities, b.start_up, b.attributes)
 }

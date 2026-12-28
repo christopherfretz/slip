@@ -9,6 +9,7 @@ use super::*;
 fn wp713_a_changed_text_is_refused_and_named() {
     let found = |verdict| Comparison {
         verdict,
+        slots: Vec::new(),
         entities: 3,
         moved: 2,
         type_names: BTreeSet::from([("N6legacy1SE".into(), "N4acme1SE".into())]),
@@ -73,6 +74,7 @@ fn wp883_changed_texts_are_the_same_if_every_pair_is_accepted() {
         let verdict = Verdict::Strings { texts, movers: BTreeSet::new() };
         let found = Comparison {
             verdict,
+            slots: Vec::new(),
             entities: 3,
             moved: 2,
             type_names: BTreeSet::new(),
