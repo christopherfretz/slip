@@ -11,6 +11,8 @@ use super::*;
 
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
 const SWITCH: &str = "SLIP_TRIAL_REACH_HOLDS";
+/// The namespace that moves here, and where it goes.
+const LLVM: [&str; 2] = ["llvm", "mason"];
 
 pub(super) struct Ran {
     root: case_scratch::Scratch,
@@ -104,11 +106,23 @@ pub(super) fn run(
     on: bool,
     standard: &str,
 ) -> Ran {
-    run_with(tag, files, policy, on.then_some("1"), true, standard)
+    run_with(LLVM, tag, files, policy, on.then_some("1"), true, standard)
+}
+
+/// The same between two other namespaces, `names`, with the switch off.
+pub(super) fn run_between(
+    names: [&str; 2],
+    tag: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    standard: &str,
+) -> Ran {
+    run_with(names, tag, files, policy, None, true, standard)
 }
 
 /// A run with the variable at `switch`, by the judged engine if `judged`.
 fn run_with(
+    [from, to]: [&str; 2],
     tag: &str,
     files: &[(&str, &str)],
     policy: &str,
@@ -127,7 +141,7 @@ fn run_with(
     let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
-    command.args(["migrate", "run", "--from", "llvm", "--to", "mason", "-j", "1"]);
+    command.args(["migrate", "run", "--from", from, "--to", to, "-j", "1"]);
     command.arg("--closed-world");
     if judged {
         command.args(["--judged-control", "--judge-rounds", "40"]);
@@ -664,7 +678,7 @@ fn wp819_without_the_judged_engine_the_switch_does_nothing() {
     let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", NUM_B), ("c.cpp", NUM_C)];
     for standard in STANDARDS {
         let [on, off] = [Some("1"), None]
-            .map(|switch| run_with("plain", &files, STAY_HASH, switch, false, standard));
+            .map(|switch| run_with(LLVM, "plain", &files, STAY_HASH, switch, false, standard));
         let end = |ran: &Ran| {
             let census = get_field(&ran.summary, "stayer_census").unwrap();
             let stop = get_str(&ran.summary, "stop_reason").unwrap().to_owned();
@@ -682,7 +696,7 @@ fn wp819_another_value_of_the_variable_is_off() {
     let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", NUM_B), ("c.cpp", NUM_C)];
     for standard in STANDARDS {
         for value in ["false", "0", ""] {
-            let ran = run_with("value", &files, STAY_HASH, Some(value), true, standard);
+            let ran = run_with(LLVM, "value", &files, STAY_HASH, Some(value), true, standard);
             let stayers = vec!["llvm::Num", HASH, MINUS, OTHER];
             let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
             assert_eq!(ran.end(), end, "{value:?}: {}", ran.out);

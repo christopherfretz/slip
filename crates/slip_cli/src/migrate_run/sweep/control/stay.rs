@@ -14,6 +14,9 @@ use crate::migrate_run::second::Refusal;
 
 type Units = BTreeMap<Digest, &'static str>;
 
+/// WP-884: why a unit stays that a refused name was found to name.
+const REFUSED_NAME: &str = "refused_name";
+
 /// A reader for which every mover of a file stays, or of all it reads.
 struct Whole {
     reader: Digest,
@@ -123,7 +126,7 @@ impl Projection {
         // than a rejected one: the image cannot be published with either.
         let open = rejected.iter().copied().chain(m.unread.keys().map(|id| id.0)).collect();
         // The units that are named come first, then those around the names,
-        // then what a refused name was found to name, then whole files.
+        // then what a refuted name was found to name, then whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
             (units, files) = self.whole_files(m, &open, movers, basis.tracks, true);
@@ -157,22 +160,28 @@ impl Projection {
             units.extend(again.iter().flat_map(|(_, near)| *near).map(|&key| (key, "diagnostic")));
             self.trace.erred.extend(m.errors.keys());
         }
-        // WP-858: nothing that moves is around a rejected name whose caller
-        // stays. If the name is that of a member of an unnamed namespace, then
-        // no other path to it is left, and what the source's parse found it to
-        // name stays with the caller.
+        // WP-884: a place that was refuted and has no step left costs what its
+        // name was found to name, and its namer if that moves, whatever the
+        // reason of the refusal. Nothing that moves is around it, so its caller
+        // stays. For a member of an unnamed namespace the report says so
+        // (WP-858).
         if units.is_empty() {
             let unnamed = Reason::UnnamedView;
             let sites = m.failures.iter().filter_map(|at| self.ladders.sites.get_key_value(at));
-            let refused = sites.filter(|(_, ladder)| {
-                ladder.reasons.contains(&unnamed) && !ladder.subjects.is_disjoint(movers)
-            });
-            let refused: Vec<_> = refused.collect();
+            let refused: Vec<_> =
+                sites.filter(|(_, ladder)| !ladder.subjects.is_disjoint(movers)).collect();
             // Those whose rows name such a place, and no other rejected one.
             let readers = refused.iter().filter_map(|(at, _)| m.requests.get(at));
             answered = readers.flat_map(BTreeMap::keys).map(|&reader| Digest(reader)).collect();
-            let found = refused.iter().flat_map(|(_, l)| l.subjects.intersection(movers));
-            units.extend(found.map(|&key| (key, unnamed.name())));
+            for (_, ladder) in refused {
+                let hidden = ladder.reasons.contains(&unnamed);
+                for &key in ladder.subjects.intersection(movers) {
+                    let why = units.entry(key).or_insert(REFUSED_NAME);
+                    if hidden {
+                        *why = unnamed.name();
+                    }
+                }
+            }
         }
         // No error and no finding names a unit. A place that no reader could
         // answer for is as it was written, and what took the answer stays.
