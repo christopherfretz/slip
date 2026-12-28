@@ -373,3 +373,5 @@ namespace acme {{ constexpr int {hit}(const K<int> &) {{ return 1; }} }}
     }
     assert_eq!(equal, Vec::<String>::new());
 }
+
+mod zz_slot_places;
