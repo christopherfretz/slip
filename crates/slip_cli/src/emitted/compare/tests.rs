@@ -8,6 +8,7 @@ use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
 use slip_model::relaxed::text_digest;
 
 use super::super::Sides as Rows;
+use super::super::printed::{Open, of_spaces};
 use super::*;
 
 /// The symbol of `legacy::f()`, `legacy::f(int)` or `legacy::v` under the root
@@ -1566,19 +1567,23 @@ fn wp892_constants_of_named_sections_and_of_start_up_code_have_places() {
     assert_eq!(slots(&found), expected);
 }
 
+/// `f` of a namespace with the local function `l`, which both reach one constant from
+/// the anchor of a section.
+fn shared_anchor(space: &str, text: &str) -> String {
+    let (f, l) = (format!("_ZN{space}1fEv"), format!("_ZN{space}L1lEv"));
+    let anchor = "adrp\tx0, .LANCHOR0";
+    literal(".LC0", text)
+        + "\t.section\t.data.rel.ro.local,\"aw\"\n\t.set\t.LANCHOR0, . + 0\n.LC1:\n\t.quad\t.LC0\n"
+        + &format!("\t.text\n{l}:\n\t{anchor}\n\tret\n")
+        + &function(&f, &[&format!("bl\t{l}"), anchor, "ret"])
+}
+
 /// WP-892, a stated limit: what stands behind an anchor of a section is written once
 /// in an entity. If a local function that is written among the lines comes to it
 /// first, the caller has no slot of its own there. The constant always has one.
 #[test]
 fn wp892_known_limit_a_shared_anchor_is_of_the_first_that_uses_it() {
-    let program = |space: &str, text: &str| {
-        let (f, l) = (format!("_ZN{space}1fEv"), format!("_ZN{space}L1lEv"));
-        let anchor = "adrp\tx0, .LANCHOR0";
-        literal(".LC0", text)
-            + "\t.section\t.data.rel.ro.local,\"aw\"\n\t.set\t.LANCHOR0, . + 0\n.LC1:\n\t.quad\t.LC0\n"
-            + &format!("\t.text\n{l}:\n\t{anchor}\n\tret\n")
-            + &function(&f, &[&format!("bl\t{l}"), anchor, "ret"])
-    };
+    let program = shared_anchor;
     let source = program("6legacy", "a");
     let places = |image: &str, map: &Map| -> Vec<String> {
         slots(&said(&source, image, map)).into_iter().map(|[place, ..]| place).collect()
@@ -1588,4 +1593,53 @@ fn wp892_known_limit_a_shared_anchor_is_of_the_first_that_uses_it() {
     assert_eq!(same_names, [of_f, of_l]);
     let new_names = places(&program("4acme", "b"), &map(&["legacy::f()"], &[]));
     assert_eq!(new_names, [of_l]);
+}
+
+/// WP-713 §4, conditions 4 and 5, given what the compiler writes for the source with
+/// the spaces and for both images.
+fn asked([source, spaced]: [&str; 2], [image, image_spaced]: [&str; 2]) -> Result<(), Open> {
+    let (same, moved) = (map(&[], &["legacy::f()"]), map(&["legacy::f()"], &[]));
+    let found = said(source, image, &moved);
+    assert!(matches!(found.verdict, Verdict::Strings { .. }), "{found:?}");
+    let [by_source, by_image] = [said(source, spaced, &same), said(source, image_spaced, &moved)];
+    of_spaces(&found.slots, &by_source, &by_image).map_err(|(open, _)| open)
+}
+
+/// WP-893: AArch64 loads the address of a constant in two lines. These are two slots
+/// with one pair of texts, and both react.
+#[test]
+fn wp893_a_load_of_two_lines_reacts_in_both() {
+    let program = |space: &str, text: &str| {
+        let load = ["adrp\tx0, .LC0", "add\tx0, x0, :lo12:.LC0", "ret"];
+        literal(".LC0", text) + &function(&format!("_ZN{space}1fEv"), &load)
+    };
+    let [source, image] = [program("6legacy", "f(a)"), program("4acme", "f(b)")];
+    assert_eq!(slots(&said(&source, &image, &map(&["legacy::f()"], &[]))).len(), 2);
+    let spaced = program("6legacy", "f( a)");
+    let image_spaced = program("4acme", "f( b)");
+    assert_eq!(asked([&source, &spaced], [&image, &image_spaced]), Ok(()));
+    assert_eq!(asked([&source, &source], [&image, &image]), Err(Open::NotPrinted));
+    assert_eq!(asked([&source, &spaced], [&image, &image]), Err(Open::OneSide));
+    // Only one of the two lines reaches a text that reacts.
+    let one = |space: &str, text: &str, spaced: &str| {
+        let load = ["adrp\tx0, .LC0", "add\tx0, x0, :lo12:.LC1", "ret"];
+        literal(".LC0", text)
+            + &literal(".LC1", spaced)
+            + &function(&format!("_ZN{space}1fEv"), &load)
+    };
+    let source = one("6legacy", "f(a)", "f(a)");
+    let image = one("4acme", "f(b)", "f(b)");
+    let halves = [one("6legacy", "f(a)", "f( a)"), one("4acme", "f(b)", "f( b)")];
+    assert_eq!(asked([&source, &halves[0]], [&image, &halves[1]]), Err(Open::NotPrinted));
+}
+
+/// WP-893: behind a shared anchor the comparison under the new names can lack a slot
+/// that the comparison under the old ones has. The reader is refused then.
+#[test]
+fn wp893_known_loss_a_slot_that_a_shared_anchor_hides() {
+    let program = shared_anchor;
+    let source = [program("6legacy", "f(a)"), program("6legacy", "f( a)")];
+    let image = [program("4acme", "f(b)"), program("4acme", "f( b)")];
+    let refused = Err(Open::OneSide);
+    assert_eq!(asked(source.each_ref().map(|s| &**s), image.each_ref().map(|s| &**s)), refused);
 }

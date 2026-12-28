@@ -31,6 +31,8 @@ using namespace v1;
 inline int one() { return 1; }
 }
 ";
+/// The destination has a type before the move, in a header that no run edits.
+const PRESENT: &str = "#pragma once\nnamespace acme { struct Present {}; }\n";
 const SAID: &str = "const char *volatile last;
 #define SAID(x) say(#x, x)
 __attribute__((noinline)) static int say(const char *t, int v) { last = t; return v; }
@@ -44,7 +46,12 @@ fn compilers(what: &str) -> Vec<Compiler> {
 
 /// Runs `main` for every compiler, standard, level and mode.
 fn each(tag: &str, main: &str, check: impl Fn(&Compiler, &str, &Ran)) {
-    let program = Program { tag, dep: "", main };
+    each_with(tag, PRESENT, main, check);
+}
+
+/// The same with `dep` for the header.
+fn each_with(tag: &str, dep: &str, main: &str, check: impl Fn(&Compiler, &str, &Ran)) {
+    let program = Program { tag, dep, main };
     for compiler in compilers("the texts that a program emits") {
         for standard in STANDARDS {
             for level in LEVELS {
@@ -90,7 +97,12 @@ fn twin(tag: &str, main: &str, value: i32, text_changes: bool) {
 
 /// `main` is published and keeps its value, and these are the texts that changed.
 fn published_with(tag: &str, main: &str, value: i32, texts: &[(&str, &str)]) {
-    each(tag, main, |compiler, standard, ran| {
+    published_beside(tag, PRESENT, main, value, texts);
+}
+
+/// The same with `dep` for the header.
+fn published_beside(tag: &str, dep: &str, main: &str, value: i32, texts: &[(&str, &str)]) {
+    each_with(tag, dep, main, |compiler, standard, ran| {
         ran.published(compiler, standard, [value, value]);
         assert_eq!(changed_texts(ran), texts, "{}", ran.at);
     });
@@ -403,6 +415,86 @@ int main() {{ return other::f(); }}
     each("one-token", &main, |_, _, ran| refused(ran, &[NOT_PRINTED]));
 }
 
+/// What a test macro is given in real code: both arguments are printed, and the value is
+/// that of the comparison.
+const EXPECT: &str = "const char *volatile last;
+#define EXPECT_EQ_(a, b) check(#a, #b, (a) == (b))
+__attribute__((noinline)) static int check(const char *a, const char *b, bool same) {
+  last = b;
+  last = a;
+  return same ? 7 : 50;
+}
+";
+
+/// WP-893, from real code: the argument of a test macro names a class that stays behind
+/// in the old namespace. The code around it moves, so the image writes the whole path of
+/// the class, in the middle of the printed text.
+#[test]
+fn wp893_an_expected_call_that_names_what_stays_is_published() {
+    let dep = format!(
+        "{PRESENT}namespace legacy {{ namespace dep {{
+struct Key {{ const char *name; explicit Key(const char *n) : name(n) {{}} }};
+}} }}
+"
+    );
+    let main = format!(
+        "{EXPECT}namespace legacy {{
+struct X {{ int f(dep::Key key) const {{ return key.name[0]; }} }};
+int run() {{ X x; return EXPECT_EQ_(x.f(dep::Key(\"k\")), 107); }}
+}}
+int main() {{ return legacy::run(); }}
+"
+    );
+    // As the assembler reads them.
+    let texts = [(r#"x.f(dep::Key(\"k\"))"#, r#"x.f(::legacy::dep::Key(\"k\"))"#)];
+    published_beside("expect-key", &dep, &main, 7, &texts);
+}
+
+/// WP-893, from real code: the same with a member of a static member, once of a class
+/// that stays and once of one that moves.
+#[test]
+fn wp893_an_expected_static_member_is_published() {
+    let stubs = |space: &str| {
+        format!(
+            "namespace legacy {{ namespace {space} {{
+struct Text {{ int n; int str() const {{ return n; }} }};
+struct Stubs {{ static Text v; }};
+inline Text Stubs::v{{3}};
+}} }}
+"
+        )
+    };
+    let main = |call: &str| {
+        format!(
+            "{EXPECT}{}namespace legacy {{ int run() {{ return EXPECT_EQ_({call}, 3); }} }}
+int main() {{ return legacy::run(); }}
+",
+            stubs("own")
+        )
+    };
+    let dep = format!("{PRESENT}{}", stubs("ns"));
+    let texts = [("ns::Stubs::v.str()", "::legacy::ns::Stubs::v.str()")];
+    published_beside("expect-stays", &dep, &main("ns::Stubs::v.str()"), 7, &texts);
+    let texts = [("legacy::own::Stubs::v.str()", "acme::own::Stubs::v.str()")];
+    published_beside("expect-moves", &dep, &main("legacy::own::Stubs::v.str()"), 7, &texts);
+}
+
+/// WP-893, KNOWN LOSS: a right image. The compiler makes the text of the name of a
+/// closure's type: g++ names the function around it, and clang its line and column. A
+/// printed argument beside it does not explain that.
+#[test]
+fn wp893_known_loss_the_name_of_a_closure_in_a_text() {
+    let main = format!(
+        "{SAID}namespace other {{
+template <class T> __attribute__((noinline)) int told(T f) {{ last = __PRETTY_FUNCTION__; return f(); }}
+}}
+namespace legacy {{ inline int one() {{ return other::told([] {{ return 7; }}); }} }}
+int main() {{ return SAID(legacy::one()); }}
+"
+    );
+    each("closure", &main, |_, _, ran| refused(ran, &[NO_PAIR]));
+}
+
 /// WP-893, KNOWN WRONG: 7 before and 50 after, and the image is published. The program
 /// picks one of four literals by the length of the printed text, and they read like that
 /// text in the source and in the image, without the space and with it. So the constant
@@ -419,7 +511,7 @@ __attribute__((noinline)) static int say(const char *t, int v) { last = t; retur
 namespace legacy { inline int one() { return 1; } }
 int main() { int n = SAID(legacy::one()); return last[0] == 'l' ? 7 * n : 50 * n; }
 ";
-    let program = Program { tag: "picked-by-length", dep: "", main };
+    let program = Program { tag: "picked-by-length", dep: PRESENT, main };
     for compiler in compilers("literals that follow a length") {
         for standard in STANDARDS {
             for mode in LADDERS {
@@ -447,7 +539,7 @@ int main() {
   return last[0] == 'l' ? 7 * n : 50 * n;
 }
 ";
-    let program = Program { tag: "picked-by-column", dep: "", main };
+    let program = Program { tag: "picked-by-column", dep: PRESENT, main };
     // g++ has no such function.
     for standard in STANDARDS {
         for mode in LADDERS {
@@ -466,7 +558,7 @@ fn wp893_known_loss_a_column_behind_a_printed_argument() {
 int main() {{ return f() + 6; }}
 "
     );
-    let program = Program { tag: "column", dep: "", main: &main };
+    let program = Program { tag: "column", dep: PRESENT, main: &main };
     // g++ has no such function.
     for (standard, level) in STANDARDS.into_iter().flat_map(|s| LEVELS.map(|level| (s, level))) {
         for mode in LADDERS {

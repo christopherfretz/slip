@@ -257,3 +257,28 @@ fn wp893_without_a_place_for_a_space_nothing_is_accepted() {
         assert!(why(&said).ends_with("/a.cpp") && why(&said).contains(": its place is not in "));
     });
 }
+
+/// §4: AArch64 reaches a constant in two lines, and both are slots. The texts are
+/// accepted there too, and a literal beside them that reads alike is not.
+#[test]
+fn wp893_a_load_of_two_lines_is_accepted() {
+    let main = |name: &str, printed: &str| {
+        format!("{}const char *a() {{ return {printed}; }}\n", space(name))
+    };
+    let of = |name: &str| main(name, &format!("TEXT({name}{GAP}::f())"));
+    // The changed constant is a literal, and an argument is printed elsewhere.
+    let beside = |name: &str| {
+        let printed = format!("const char *b() {{ return TEXT({name}{GAP}::f()); }}\n");
+        main(name, &format!("text(\"{name}::f()\", 0)")) + &printed
+    };
+    for level in ["-O0", "-O2"] {
+        let one = |tag, source: &str, image: &str| {
+            let at = (tag, "clang++-19", &["--target=aarch64-linux-gnu", level][..]);
+            judged(at, &[("a.cpp", source, image)], &[("a.cpp", &["a.cpp"])], &PAIR).0.remove(0)
+        };
+        let said = one("two-lines", &of("legacy"), &of("acme"));
+        assert_eq!(accepted(&said).len(), 1, "{level}");
+        let said = one("two-lines-literal", &beside("legacy"), &beside("acme"));
+        assert!(why(&said).ends_with(": it does not come from a printed argument"), "{said:?}");
+    }
+}
