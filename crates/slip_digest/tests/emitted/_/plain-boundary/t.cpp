@@ -1,6 +1,7 @@
 #include "side.h"
 // WP-155 fix round (B2): the boundary of rule 2 on the marking side.
-// Each of these is marked.
+// Each of these is marked, but `cast`, `arr`, `tmp` and `rr`, which Kiln finds
+// constant (Kiln WP-5584).
 int g();
 int a = 1;
 thread_local int tlv = 0;

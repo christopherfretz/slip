@@ -259,7 +259,7 @@ template<class T> int h(T x) { struct L { static int run(T y) { return k(y, 0); 
 int g() { return h(llvm::msys::right_d_local::E{}); }
 int main() { return g(); }
 //== wrong_a_local_class c++17 0 - (no reader)
-//engine DerivedChanged ImplicitCastExpr 6
+//engine DerivedChanged ImplicitCastExpr 6, DerivedChanged operands type_traits
 //stay llvm::sys::wrong_a_local_class::operator<<
 //stay llvm::sys::wrong_a_local_class::raw
 #include <type_traits>

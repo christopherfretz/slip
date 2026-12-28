@@ -892,9 +892,9 @@ fn a_member_value_that_calls_something_starts() {
     }
 }
 
-/// Known to be wrong: the front end finds `a` constant, because it looks when
+/// The front end looks at `a` where it is defined (Kiln WP-5584), and not when
 /// the unit has ended. Without optimization, a compiler that looks at `a` itself
-/// starts it. The answer is to become `Init::Runs` and `By::Runs`. Seen in the
+/// starts it too. Seen in the
 /// objects of g++ 13, g++ 14, clang++ 19 and clang++ 22, at C++17, 20 and 23:
 ///
 /// | program | g++ -O0 | g++ -O2 | clang++ -O0 | clang++ -O2 |
@@ -905,16 +905,19 @@ fn a_member_value_that_calls_something_starts() {
 ///
 /// g++ with -O2 drops a static `a` that nothing reads, and its start with it.
 #[test]
-fn known_limit_a_value_that_is_constant_only_later_in_the_unit() {
-    for text in [
-        "constexpr int e(); static int a=e(); constexpr int e(){ return 7; } int u(){ return a; }",
-        "extern const int k; static int a=k; const int k=7; int u(){ return a; }",
-        "extern const int k; int a=k; const int k=7;",
+fn a_value_that_is_constant_only_later_in_the_unit_runs() {
+    for (init, text) in [
+        (
+            Init::Runs,
+            "constexpr int e(); static int a=e(); constexpr int e(){ return 7; } int u(){ return a; }",
+        ),
+        (Init::Early, "extern const int k; static int a=k; const int k=7; int u(){ return a; }"),
+        (Init::Runs, "extern const int k; int a=k; const int k=7;"),
     ] {
         for standard in STANDARDS {
             let read = read_with(text, standard, true).unwrap();
             let a = read.starts.iter().find(|v| v.name == "a").unwrap();
-            assert_eq!((a.init, a.by), (Init::Constant, By::Undeclared), "{standard}\n{text}");
+            assert_eq!((a.init, a.by), (init, By::Runs), "{standard}\n{text}");
         }
     }
 }

@@ -5280,7 +5280,10 @@ template <class T> void g(T) requires (sizeof(T) > 0 && X<f>::v) {}\n";
                 let sat = format!("bindings in the satisfaction of {unit}<int>");
                 let (dc, di) = (FindingKind::DerivedChanged, FindingKind::DerivedIndeterminate);
                 let (o, s) = (operands.as_str(), sat.as_str());
-                assert_eq!(found[2..], [(dc, o), (di, s), (di, s)]);
+                // Kiln evaluates every initializer of static storage where it
+                // is declared (WP-5584), so `u` has a value on each side: the
+                // size of `int`, and of `char`.
+                assert_eq!(found[2..], [(dc, "u::<value>"), (dc, o), (di, s), (di, s)]);
             } else {
                 assert_eq!(
                     found[2..],

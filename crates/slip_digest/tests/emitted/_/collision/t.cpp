@@ -1,9 +1,8 @@
 #include "side.h"
-// WP-609: the front end does not join a friend that a class template defines
-// with a declaration at block scope before it, so two entities have one key.
-// Whether a declaration elsewhere names the definition is then not known, and
-// the units of a collision are marked. The friend `alone` collides with
-// nothing, and nothing outside names it.
+// WP-609: a friend that a class template defines, with a declaration at block
+// scope before it. The front end joins them (Kiln WP-5751; before, two entities
+// had one key), so a declaration elsewhere names the definition, and it is
+// marked. Nothing outside names the friend `alone`.
 int before() {
   extern int hook(int) __attribute__((weak));
   return hook ? hook(0) : 7;

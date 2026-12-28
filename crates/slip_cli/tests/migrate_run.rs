@@ -3819,5 +3819,13 @@ mod wp820_holds;
 #[path = "migrate_run/wp827_friend_lines.rs"]
 mod wp827_friend_lines;
 
+#[path = "migrate_run/friend_block_5751.rs"]
+mod friend_block_5751;
+#[path = "migrate_run/front_end_fix_6863.rs"]
+mod front_end_fix_6863;
+#[path = "migrate_run/static_init_5584.rs"]
+mod static_init_5584;
+#[path = "migrate_run/static_texts_5584.rs"]
+mod static_texts_5584;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]
 mod unnamed_namespace_uses;

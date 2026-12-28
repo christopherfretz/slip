@@ -2,9 +2,8 @@
 // WP-609: a block-scope declaration with `constructor`, `destructor` or `used`
 // marks the function around it, also where no definition is found for it. A
 // function defined further down inherits the attribute, and is marked itself
-// too (`runs`). Where a friend declaration comes between the two, or is the
-// definition, the compiler still joins them and the front end does not
-// (`late`, `inside`). `elsewhere` and `kept` are defined nowhere here: a mark
+// too (`runs`), also where a friend declaration comes between the two, or is the
+// definition (`late`, `inside`; Kiln WP-5751). `elsewhere` and `kept` are defined nowhere here: a mark
 // too many. A label marks only with a definition (`labelled`).
 template <class U> int undefined() {
   extern void elsewhere() __attribute__((constructor));
@@ -37,9 +36,9 @@ int use() {
          befriended<int>() + befriended_inside<int>();
 }
 void runs() {}
-#endif
 struct Set {
   friend void late();
   friend void inside() {}
 };
 void late() {}
+#endif

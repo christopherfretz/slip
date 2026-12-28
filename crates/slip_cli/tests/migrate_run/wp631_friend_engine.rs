@@ -116,7 +116,8 @@ fn wp631_the_engine_publishes_no_friend_that_is_defined_earlier() {
                     let kinds: &[&str] = if p.name.ends_with("_builtin") {
                         &["DerivedOnlyPost", "SideEffectUnplaced"]
                     } else {
-                        &["SideEffectUnplaced"]
+                        // Kiln finds `late` constant after the move alone (Kiln WP-5584).
+                        &["DerivedChanged", "SideEffectUnplaced"]
                     };
                     let stay = STAY.replace("SideEffectUnplaced", kinds[0]);
                     assert_eq!(causes(&root, &summary), [stay], "{} {std}", p.name);
@@ -178,12 +179,16 @@ int main() { return sub::g(); }
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{name} {std}");
             let named = format!("{summary:?}").contains("effects/injected-friend");
             assert_eq!(named, friend, "{name} {std}: {summary:?}");
-            let stay = STAY.replace("m.cpp", "a.cpp");
+            // As in the test above: `late` is constant after the move alone.
+            let stay = STAY.replace("SideEffectUnplaced", "DerivedChanged");
+            let stay = stay.replace("m.cpp", "a.cpp");
             let stays = if name == "reached" { vec![stay] } else { Vec::new() };
             assert_eq!(causes(&root, &summary), stays, "{name} {std}");
             if name == "reached" {
                 let first = first_rejection(&summary);
-                assert_eq!(first, ["a.cpp: finding: SideEffectUnplaced"], "{name} {std}");
+                let rows = ["DerivedChanged", "SideEffectUnplaced"]
+                    .map(|k| format!("a.cpp: finding: {k}"));
+                assert_eq!(first, rows, "{name} {std}");
             }
             assert_eq!(patch.contains("return ::acme::f(1);"), name == "step", "{patch}");
             let value = || {
