@@ -3825,3 +3825,5 @@ mod front_end_fix_6863;
 mod static_init_5584;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]
 mod unnamed_namespace_uses;
+#[path = "migrate_run/unsearched_places.rs"]
+mod unsearched_places;

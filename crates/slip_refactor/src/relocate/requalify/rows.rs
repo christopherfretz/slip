@@ -43,8 +43,8 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
-    AdlSet, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, DependentLookupKind, QualLink, QualStep,
-    REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole, RefUdirPath, Route,
+    AdlSet, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, DependentLookupKind, QualLink,
+    QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole, RefUdirPath, Route,
     RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::pp::{DefIx, Origin};
@@ -3858,17 +3858,27 @@ mod tests {
 
     /// WP-802: a call whose associated set Kiln marks as not whole is unknown before its
     /// routes are read, which name only what the lookup found. The friend, of a
-    /// namespace that is not associated, is what makes Kiln set the mark.
+    /// namespace that is not associated, is what makes Kiln set the mark. It stands for
+    /// nothing if the move does not touch that namespace (WP-905).
     #[test]
     fn wp802_a_marked_associated_set_makes_the_routes_unknown() {
-        for (friend, want) in
-            [("", None), ("friend int o::touch(const int &, ...);", Some(Cause::RouteIncomplete))]
-        {
+        for (place, friend, want) in [
+            ("o", false, None),
+            ("o", true, None),
+            ("legacy", false, None),
+            ("legacy", true, Some(Cause::RouteIncomplete)),
+            ("acme", true, Some(Cause::RouteIncomplete)),
+        ] {
+            let friend = if friend {
+                format!("friend int {place}::touch(const int &, ...);")
+            } else {
+                String::new()
+            };
             let src = format!(
-                "int touch(...); namespace o {{ int touch(const int &, ...); }} \
+                "int touch(...); namespace {place} {{ int touch(const int &, ...); }} \
                  struct F {{ {friend} }}; int a = touch(F{{}});"
             );
-            assert_eq!(reads(&src, "touch(F", 0), [want], "{friend}");
+            assert_eq!(reads(&src, "touch(F", 0), [want], "{place}: {friend}");
         }
     }
 

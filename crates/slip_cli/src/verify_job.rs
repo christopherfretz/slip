@@ -61,11 +61,11 @@ use slip_model::verdict::{
     VerdictKind,
 };
 use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Status};
+use slip_refactor::relocate::image_lookups_are_whole;
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, Unproven, at_sums,
     comparable, compare_groups_full, names_changed, unverifiable, verdict, verified,
 };
-use slip_refactor::relocate::image_lookups_are_whole;
 use slip_verify::guards::{
     OverlayGuard, SPANS_MISMATCH_REASON, check_overlay_spans, overlay_inputs,
 };
@@ -1179,7 +1179,6 @@ fn overlay_walk(
         let l = &loaded;
         let obligated = l.overlay().obligation_count() != 0;
         let mut options = overlay_walk_parse_options(&params.declared, l, &edits);
-        options.written_refs |= params.moved.is_some();
         if observation.is_some() {
             options.written = true;
             options.odr_uses = true;

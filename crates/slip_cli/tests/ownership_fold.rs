@@ -921,7 +921,6 @@ fn synthetic_shard_with(
         ownership_pending: None,
         pending_sites: None,
         differing_rows: None,
-        moved: None,
         symbols: None,
         pins: None,
         cmdline_skipped: None,

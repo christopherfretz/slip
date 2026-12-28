@@ -413,9 +413,8 @@ fn measure(demo_dir: &Path, case: &str, corpus: &Path, work: &Path) -> Counts {
     c.findings.sort();
     c.findings.dedup();
     c.noted_keys = noted.len();
-    let mut names: Vec<String> = noted.into_values().collect();
-    names.sort();
-    c.names = names;
+    c.names = noted.into_values().collect();
+    c.names.sort();
     c
 }
 

@@ -18,7 +18,8 @@ use slip_kiln::kiln::ast::ids::{DeclId, ListId};
 use slip_kiln::kiln::ast::names::OverloadedOperator;
 use slip_kiln::kiln::ast::written_refs::{
     AdlSet, QualLink, REF_BUILTIN, RefLookup, RefQualifier, RefRole, Route as KilnRoute,
-    RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, SpecRef, SubstRef, TokenLessSelection, WrittenRef, WrittenRefId, WrittenRefs,
+    RouteKind as KilnRouteKind, RouteState, SPEC_BUILTIN, SpecRef, SubstRef, TokenLessSelection,
+    WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::source::{ExpansionKind, FileOrigin, Loc, SourceManager, Span};
 use slip_kiln::whole_sets::{Whole, WholeSets as _};
@@ -196,8 +197,7 @@ pub fn image_lookups_are_whole(ast: &Ast, rule: &MigrateRule) -> Result<(), Stri
     refs.subst_keys()
         .flat_map(|(key, _)| refs.subst_rows(key))
         .try_for_each(|row| check(RawRow::subst(refs, &moved, row)))?;
-    refs.token_less_selections()
-        .try_for_each(|row| check(RawRow::token_less(refs, &moved, row)))
+    refs.token_less_selections().try_for_each(|row| check(RawRow::token_less(refs, &moved, row)))
 }
 
 /// How a declaration maps to a [`UnitRef`] (Design 227r §2.2).
