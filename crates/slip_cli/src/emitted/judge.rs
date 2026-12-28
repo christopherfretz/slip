@@ -157,15 +157,12 @@ pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) ->
     let (why, first, (movers, nameless), differs) = match found.verdict {
         Verdict::Equal => return Settled::Said(Answer::Same(same)),
         Verdict::Strings { texts, movers } => {
-            let refused = of_texts(&found.slots, accepted).err();
-            return match refused {
-                Some((open, slot)) => Settled::Said(Changed::refused(movers, slot, open.why())),
-                None => {
-                    let texts = texts.into_iter().map(|Text { before, after, .. }| (before, after));
-                    let same = Same { texts: texts.collect(), ..same };
-                    Settled::Texts(Box::new(Changed { slots: found.slots, movers, same }))
-                }
-            };
+            if let Err((open, slot)) = of_texts(&found.slots, accepted) {
+                return Settled::Said(Changed::refused(movers, slot, open.why()));
+            }
+            let texts = texts.into_iter().map(|Text { before, after, .. }| (before, after));
+            let same = Same { texts: texts.collect(), ..same };
+            return Settled::Texts(Box::new(Changed { slots: found.slots, movers, same }));
         }
         Verdict::Differs { first, why, movers } => {
             (format!("{DIFFERS}: {why}"), first, (movers, Nameless::new()), true)

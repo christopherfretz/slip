@@ -171,20 +171,16 @@ impl Spaces {
     /// Whether every gap is in its file, given the image's `changed`. An error
     /// names a file for which it is not so.
     pub fn check(&self, changed: &Files) -> Result<(), String> {
-        let on_disk = |path: &Path| fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+        let on_disk = |path: &Path| fs::metadata(path).map_or(0, |meta| meta.len());
         let length = |path: &Path| {
             changed.get(path).map_or_else(|| on_disk(path), |bytes| bytes.len() as u64)
         };
-        let sides: [(&Offsets, &dyn Fn(&Path) -> u64); 2] =
-            [(&self.source, &on_disk), (&self.image, &length)];
-        for (offsets, length) in sides {
-            let last = |(path, at): (&PathBuf, &BTreeSet<u64>)| Some((path.clone(), *at.last()?));
-            let beyond = |(path, at): &(PathBuf, u64)| *at >= length(path);
-            if let Some((path, _)) = offsets.iter().filter_map(last).find(beyond) {
-                return Err(format!("its place is not in {}", path.display()));
-            }
-        }
-        Ok(())
+        let beyond = |offsets: &Offsets, length: &dyn Fn(&Path) -> u64| {
+            let is = |(path, at): &(&PathBuf, &BTreeSet<u64>)| at.last() >= Some(&length(path));
+            offsets.iter().find(is).map(|(path, _)| path.clone())
+        };
+        let found = beyond(&self.source, &on_disk).or_else(|| beyond(&self.image, &length));
+        found.map_or(Ok(()), |path| Err(format!("its place is not in {}", path.display())))
     }
 
     /// The files with their spaces: of the source, and of the image that has
