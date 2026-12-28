@@ -3334,6 +3334,7 @@ struct ClosureSets {
 
 fn collect_owned_closure(
     path: &Path,
+    owned: &[Vec<u8>],
     unobserved: &[Vec<u8>],
     store_canon: Option<&[u8]>,
     read_files: &BTreeSet<Vec<u8>>,
@@ -3361,6 +3362,7 @@ fn collect_owned_closure(
             let entry = entry.map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
             collect_owned_closure(
                 &entry.path(),
+                owned,
                 unobserved,
                 store_canon,
                 read_files,
@@ -3398,7 +3400,18 @@ fn collect_owned_closure(
     // non-host files absent from the database.
     let is_db_unit =
         db_mains.contains(canon_bytes) || db_mains.contains(path.as_os_str().as_bytes());
-    if !is_db_unit && unobserved.iter().any(|prefix| path_covered_by(canon_bytes, prefix)) {
+    let under = |p: &[u8], prefixes: &[Vec<u8>]| prefixes.iter().any(|x| path_covered_by(p, x));
+    // A link to a file outside every `--owned` path is covered by `--unobserved`
+    // where it stands too (its directory resolved, its name kept). A target
+    // that is owned is judged by its own path alone.
+    let link_covered = || {
+        let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return false };
+        meta.file_type().is_symlink()
+            && !under(canon_bytes, owned)
+            && slip_spelling::real_path(parent)
+                .is_ok_and(|dir| under(dir.join(name).as_os_str().as_bytes(), unobserved))
+    };
+    if !is_db_unit && (under(canon_bytes, unobserved) || link_covered()) {
         out.unobserved_files.insert(canon);
     } else if is_header_file(path) {
         out.unread_owned_headers.insert(canon);
@@ -3470,6 +3483,7 @@ fn check_owned_closure(
         let root_path = Path::new(std::ffi::OsStr::from_bytes(root));
         collect_owned_closure(
             root_path,
+            &ownership.owned,
             unobserved,
             store_bytes,
             &read_files,
