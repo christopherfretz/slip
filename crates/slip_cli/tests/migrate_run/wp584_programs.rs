@@ -1184,6 +1184,7 @@ int g() { return legacy::f(); }")],
             value: 0,
         },
     },
+    // The macro prints the name of `N`, so that is why it stays (WP-863 §6).
     Case {
         name: "requires-equal-answers",
         main: "#define WRAP(...) __VA_ARGS__ extern const char *const s = #__VA_ARGS__;
@@ -1196,7 +1197,7 @@ int main() { return look(legacy::N{3})-3; }",
         first: Row("finding"),
         then: Then {
             stop: "base_verified",
-            stays: &["finding: DerivedChanged: all of m.cpp: legacy::N"],
+            stays: &["printed_name: legacy::N"],
             value: 0,
         },
     },
