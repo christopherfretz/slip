@@ -7822,25 +7822,34 @@ can have a temporary without a value: the `value?` is then absent, and a
 transformation that changes which evaluation reaches the initialiser
 first is a reported difference in this unit, never an unreported one.
 
-At the pin Kiln writes `eval` when it checks a declaration's initialiser
-(a `constexpr` variable, a `const` variable of integral or enumeration
-type initialised where it is declared, a static data member initialised
-out of line). For a declaration made by instantiation (a static data
-member of a class template's instantiation, initialised in class or out
-of line, and a variable template's specialisation) that check runs when
-Kiln instantiates the initialiser, which a use causes: there a use makes
-the unit appear, as for any resolved unit. The state is read over every
+At the pin Kiln writes `eval` when it checks a declaration's
+initialiser: of a `constexpr` variable, of a `const` variable of
+integral or enumeration type initialised where it is declared, of a
+static data member initialised out of line, and since Kiln WP-5584 of
+every other variable of static or thread storage, `Value` or
+`NotConstant` (C++ only). It leaves out a scalar literal, a trivial
+default construction and an evaluation that ends at a limit, which stay
+`NotEvaluated`: no unit. The state can also be written later, from
+`NotConstant` to `Value`, when the variable is emitted at the end of the
+outermost namespace block and its initialiser folds there (`VarSpec`
+`init_noted`). So where that block ends can change this unit: `constexpr
+int h(); int m = h();` with `h` defined next has a value while one block
+holds all three, and none when the block ends before the definition. For
+a declaration made by instantiation (a static data member of a class
+template's instantiation, initialised in class or out of line, and a
+variable template's specialisation) that check runs when Kiln
+instantiates the initialiser, which a use causes: there a use makes the
+unit appear, as for any resolved unit. The state is read over every
 declaration of the variable, the out-of-line definition an instantiation
 made for a static data member included (`Walk::redecls` in `definition`
 mode), since Kiln records it on the declaration that holds the
-initialiser
-(`tests/resolved/value/instantiated-static-member`, `variable-template`,
-`instantiated-out-of-line`). For any other variable the check runs with
-the declaration and a later use does not make the unit appear. An
-in-class `static const int x = 1;` is evaluated when it is checked, as
-the out-of-line form is, so it has a `value` unit, used or not (Kiln
-WP-2504, `kiln_sema/src/class/members.rs:560-570`, in the pin since
-WP-066; at `913a490bb` it was never evaluated and had none:
+initialiser (`tests/resolved/value/instantiated-static-member`,
+`variable-template`, `instantiated-out-of-line`). For any other variable
+the check runs with the declaration and a later use does not make the
+unit appear. An in-class `static const int x = 1;` is evaluated when it
+is checked, as the out-of-line form is, so it has a `value` unit, used
+or not (Kiln WP-2504, `kiln_sema/src/class/members.rs:560-570`, in the
+pin since WP-066; at `913a490bb` it was never evaluated and had none:
 `tests/differ/_/in-class-static-const-value-through-another-unit`,
 `tests/resolved/value/in-class-static`).
 
