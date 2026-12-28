@@ -1,0 +1,58 @@
+UNLANDED PROOF BRANCH, PARTS UNREVIEWED
+Slip ef30820c010c628a406b3b08d430cc90fa709721, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53
+aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full
+Proof head 735c2fd66b14 plus WP-875, WP-876 and WP-877, digest scheme 26.
+slip: `/usr/bin/g++-13` is run as $OUT/gcc-wrapper (g++-13 (Debian 13.3.0-16) 13.3.0)
+slip: /usr/bin/g++-13 is g++-13 (Debian 13.3.0-16) 13.3.0
+migrate run: 1 round(s) (refusal_free), plan complete, 95 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 237 movers, 624 stayers, old_spelling_aliases=true alias_count=0, 27.5% moved, assumptions=on(withheld 0 files, 0 macros)
+compared what is emitted for 51 of 104 reader(s); not for 53 that read no changed file, 0 that verify does not accept, 0 not compiled
+104 reader(s): 103 decided by the records, 47 of them although a row stayed undecided; 1 accepted by the compiled comparison; 0 refused
+released by the code comparison alone: 4 row(s) that differ, in 1 reader(s); 2 in code that the reader compiles, 0 at a class, 0 in code that another reader compiles, 2 in code that no record says a reader compiles, 0 in code that no reader compiles
+not confirmed src/clang/unittests/Basic/CharInfoTest.cpp: a string constant changed, "isDigit('0')" -> "::llvm::isDigit('0')", and a changed text is not accepted yet, first at `_ZN25CharInfoTest_isDigit_Test8TestBodyEv`; its price: 52 mover(s) held back, --publish-unconfirmed=src/clang/unittests/Basic/CharInfoTest.cpp releases them
+not confirmed src/clang/unittests/Basic/DarwinSDKInfoTest.cpp: a string constant changed, "VersionTuple(1)" -> "::llvm::VersionTuple(1)", and a changed text is not accepted yet, first at `_ZN33DarwinSDKInfo_VersionMapping_Test8TestBodyEv`; its price: 27 mover(s) held back, --publish-unconfirmed=src/clang/unittests/Basic/DarwinSDKInfoTest.cpp releases them
+not confirmed src/clang/unittests/Basic/DiagnosticTest.cpp: a string constant changed, "SourceLocation()" -> "::llvm::SourceLocation()", and a changed text is not accepted yet, first at `_ZN12_GLOBAL__N_135DiagnosticTest_diagnosticError_Test8TestBodyEv`; its price: 183 mover(s) held back; verify cannot decide it, so no option releases them
+note: verify.ownership.skipped_include_unread_files 16 (a skipped include of a read-only file names it and no observer reads it; what it includes is not known; not refused, limit (iii))
+judged control: published, 2 judgment(s)
+stays clang::(anonymous namespace)::OpenCLVersionID: unnamed_view
+stays clang::(anonymous namespace)::encodeOpenCLVersion(unsigned int): diagnostic
+stays clang::(anonymous namespace)::isOpenCLVersionContainedInMask(const clang::LangOptions &, unsigned int): diagnostic
+stays clang::targets::DarwinTargetInfo: diagnostic
+stays clang::targets::DarwinAArch64TargetInfo: diagnostic
+stays clang::targets::DarwinARMTargetInfo: diagnostic
+stays clang::targets::DarwinX86_64TargetInfo: diagnostic
+stays clang::targets::DarwinI386TargetInfo: diagnostic
+stays clang::targets::AllocateTarget(const llvm::Triple &, const clang::TargetOptions &): diagnostic
+stays all that src/clang/lib/Lex/Preprocessor.cpp reads: 436 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/PPMacroExpansion.cpp reads: 434 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/PPDirectives.cpp reads: 433 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/LiteralSupport.cpp reads: 428 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/PPExpressions.cpp reads: 428 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/Pragma.cpp reads: 403 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/Lexer.cpp reads: 402 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/unittests/Basic/SourceManagerTest.cpp reads: 400 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/ModuleMap.cpp reads: 395 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/TokenConcatenation.cpp reads: 386 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/PPLexerChange.cpp reads: 370 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/HeaderSearch.cpp reads: 363 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/MacroArgs.cpp reads: 360 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/PreprocessorLexer.cpp reads: 360 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/TokenLexer.cpp reads: 360 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/MacroInfo.cpp reads: 359 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/PPCaching.cpp reads: 359 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Basic/IdentifierTable.cpp reads: 323 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/InitHeaderSearch.cpp reads: 317 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Basic/Attributes.cpp reads: 271 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Lex/PreprocessingRecord.cpp reads: 269 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Basic/Diagnostic.cpp reads: 267 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Basic/DiagnosticIDs.cpp reads: 211 mover(s) held back, diagnostic: no type named 'Severity' in namespace 'clang::diag'
+stays all that src/clang/lib/Basic/Builtins.cpp reads: 196 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/lib/Basic/OpenMPKinds.cpp reads: 184 mover(s) held back, diagnostic: expected a type
+stays all that src/clang/unittests/Basic/DiagnosticTest.cpp reads: 183 mover(s) held back, finding: Changed
+stays all that src/clang/unittests/Basic/CharInfoTest.cpp reads: 51 mover(s) held back, unverified: a string constant changed, "isDigit('0')" -> "::llvm::isDigit('0')", and a changed text is not accepted yet, first at `_ZN25CharInfoTest_isDigit_Test8TestBodyEv`
+stays all that src/clang/unittests/Basic/DarwinSDKInfoTest.cpp reads: 27 mover(s) held back, unverified: a string constant changed, "VersionTuple(1)" -> "::llvm::VersionTuple(1)", and a changed text is not accepted yet, first at `_ZN33DarwinSDKInfo_VersionMapping_Test8TestBodyEv`
+stays all of src/clang/lib/Basic/Targets/OSTargets.cpp: 4 mover(s) held back, diagnostic: no template named 'OSTargetInfo'
+stays all of src/clang/lib/Basic/Targets.cpp: 3 mover(s) held back, diagnostic: no template named 'OSTargetInfo'
+stays all of src/clang/lib/Basic/Targets/X86.cpp: 3 mover(s) held back, diagnostic: no template named 'OSTargetInfo'
+stays all of src/clang/lib/Lex/ModuleMap.cpp: 2 mover(s) held back, diagnostic: expected a type
+stays all of src/clang/lib/Basic/DiagnosticIDs.cpp: 1 mover(s) held back, diagnostic: expected a type
+stays all of src/clang/lib/Basic/Targets/M68k.cpp: 1 mover(s) held back, diagnostic: no template named 'OSTargetInfo'

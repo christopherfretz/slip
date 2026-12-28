@@ -1,0 +1,97 @@
+UNLANDED PROOF BRANCH, PARTS UNREVIEWED
+Slip ef30820c010c628a406b3b08d430cc90fa709721, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53
+aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full
+Proof head 735c2fd66b14 plus WP-875, WP-876 and WP-877, digest scheme 26.
+compiled 104 errors Counter()
+linked clangSupport
+linked clangBasic
+linked clangLex
+linked BasicTests
+list equal True
+test results 84 Counter({'OK': 81, 'SKIPPED': 3}) changed []
+
+test baseline image
+CharInfoTest.isASCII OK OK
+CharInfoTest.isAlphanumeric OK OK
+CharInfoTest.isAsciiIdentifierContinue OK OK
+CharInfoTest.isAsciiIdentifierStart OK OK
+CharInfoTest.isDigit OK OK
+CharInfoTest.isHexDigit OK OK
+CharInfoTest.isHorizontalWhitespace OK OK
+CharInfoTest.isLetter OK OK
+CharInfoTest.isLowercase OK OK
+CharInfoTest.isPreprocessingNumberBody OK OK
+CharInfoTest.isPrintable OK OK
+CharInfoTest.isPunctuation OK OK
+CharInfoTest.isRawStringDelimBody OK OK
+CharInfoTest.isUppercase OK OK
+CharInfoTest.isValidAsciiIdentifier OK OK
+CharInfoTest.isVerticalWhitespace OK OK
+CharInfoTest.isWhitespace OK OK
+CharInfoTest.toLowercase OK OK
+CharInfoTest.toUppercase OK OK
+CharInfoTest.validateInfoTable OK OK
+DarwinSDKInfo.VersionMapping OK OK
+DarwinSDKInfo.VersionMappingMissingKey OK OK
+DarwinSDKInfo.VersionMappingParseEmpty OK OK
+DarwinSDKInfo.VersionMappingParseError OK OK
+DarwinSDKInfoTest.MissingKeys OK OK
+DarwinSDKInfoTest.ParseAndTestMappingIOSDerived OK OK
+DarwinSDKInfoTest.ParseAndTestMappingMacCatalyst OK OK
+DiagnosticTest.diagnosticError OK OK
+DiagnosticTest.fatalsAsError OK OK
+DiagnosticTest.softReset OK OK
+DiagnosticTest.storedDiagEmptyWarning OK OK
+DiagnosticTest.suppressAndTrap OK OK
+DirectoryEntryTest.DenseMapInfo OK OK
+DirectoryEntryTest.isSameRef OK OK
+FileEntryTest.DenseMapInfo OK OK
+FileEntryTest.FileEntryRef OK OK
+FileEntryTest.equals OK OK
+FileEntryTest.isSameRef OK OK
+FileManagerTest.NoVirtualDirectoryExistsBeforeAVirtualFileIsAdded OK OK
+FileManagerTest.getBypassFile OK OK
+FileManagerTest.getFileDontOpenRealPath OK OK
+FileManagerTest.getFileRefEquality OK OK
+FileManagerTest.getFileRefReturnsCorrectDirNameForDifferentStatPath OK OK
+FileManagerTest.getFileRefReturnsCorrectNameForDifferentStatPath OK OK
+FileManagerTest.getFileReturnsDifferentFileEntriesForDifferentFiles OK OK
+FileManagerTest.getFileReturnsErrorForNonexistentFile OK OK
+FileManagerTest.getFileReturnsSameFileEntryForAliasedRealFiles OK OK
+FileManagerTest.getFileReturnsSameFileEntryForAliasedVirtualFiles OK OK
+FileManagerTest.getFileReturnsValidFileEntryForExistingRealFile OK OK
+FileManagerTest.getFileReturnsValidFileEntryForExistingVirtualFile OK OK
+FileManagerTest.getVirtualFileCreatesDirectoryEntriesForAncestors OK OK
+FileManagerTest.getVirtualFileFillsRealPathName OK OK
+FileManagerTest.getVirtualFileSetsTheDirFieldCorrectly OK OK
+FileManagerTest.getVirtualFileWithDifferentName OK OK
+FileManagerTest.makeAbsoluteUsesVFS OK OK
+LineOffsetMappingTest.construct OK OK
+LineOffsetMappingTest.constructTwo OK OK
+LineOffsetMappingTest.empty OK OK
+LineOffsetMappingTest.get OK OK
+LineOffsetMappingTest.getMissingFinalNewline OK OK
+SanitizersTest.serializeSanitizers OK OK
+SanitizersTest.serializeSanitizersIndividual OK OK
+SarifDocumentWriterTest.addingResultWithValidRuleAndRunIsOk OK OK
+SarifDocumentWriterTest.addingResultsWillCrashIfThereIsNoRun SKIPPED SKIPPED
+SarifDocumentWriterTest.canCreateDocumentWithOneRun OK OK
+SarifDocumentWriterTest.canCreateEmptyDocument OK OK
+SarifDocumentWriterTest.checkSerializingArtifacts OK OK
+SarifDocumentWriterTest.checkSerializingCodeflows OK OK
+SarifDocumentWriterTest.checkSerializingResultsWithCustomRuleConfig OK OK
+SarifDocumentWriterTest.checkSerializingResultsWithDefaultRuleConfig OK OK
+SarifDocumentWriterTest.creatingResultWithDisabledRuleWillCrash SKIPPED SKIPPED
+SarifDocumentWriterTest.settingInvalidRankWillCrash SKIPPED SKIPPED
+SourceManagerTest.getColumnNumber OK OK
+SourceManagerTest.getInvalidBOM OK OK
+SourceManagerTest.getLineNumber OK OK
+SourceManagerTest.getMacroArgExpandedLocation OK OK
+SourceManagerTest.isBeforeInTranslationUnit OK OK
+SourceManagerTest.isBeforeInTranslationUnitWithMacroInInclude OK OK
+SourceManagerTest.isBeforeInTranslationUnitWithTokenSplit OK OK
+SourceManagerTest.isInMemoryBuffersNoSourceLocationInfo OK OK
+SourceManagerTest.isInSystemHeader OK OK
+SourceManagerTest.isMainFile OK OK
+SourceManagerTest.loadedSLocEntryIsInTheSameTranslationUnit OK OK
+SourceManagerTest.locationPrintTest OK OK

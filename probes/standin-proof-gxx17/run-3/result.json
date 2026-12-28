@@ -1,0 +1,416 @@
+{
+  "label": [
+    "UNLANDED PROOF BRANCH, PARTS UNREVIEWED",
+    "Slip ef30820c010c628a406b3b08d430cc90fa709721, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53",
+    "aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full",
+    "Proof head 735c2fd66b14 plus WP-875, WP-876 and WP-877, digest scheme 26."
+  ],
+  "stop_reason": "refusal_free",
+  "rounds_run": 1,
+  "judge_rounds": 26,
+  "records_only": false,
+  "emitted_readers": {
+    "readers": 104,
+    "compared": 51,
+    "no_changed_file": 53,
+    "not_accepted_by_verify": 0,
+    "not_compiled": 0,
+    "undecided": 1,
+    "decided_by_records": 56,
+    "accepted_undecided": 48,
+    "decided_by_compiler": 1,
+    "refused": 0,
+    "proposed_without_row": {
+      "readers": 49,
+      "not_asked": 135099,
+      "not_listed": 124441
+    },
+    "paired_by_order": {
+      "pairs": 13,
+      "refused": {
+        "unequal_numbers": 0,
+        "elsewhere": 0,
+        "undefined": 0,
+        "type_descriptor": 0
+      },
+      "named_not_in_text": 48285
+    }
+  },
+  "emitted_time": {
+    "compiler_cpu_seconds": 361.09,
+    "seconds": 122.331588379
+  },
+  "released_by_code_comparison": {
+    "readers": 1,
+    "rows": {
+      "compiled_here": 2,
+      "site_is_a_class": 0,
+      "compiled_by_another_reader": 0,
+      "not_known_compiled": 2,
+      "compiled_by_no_reader": 0
+    },
+    "further_places_may_exist": []
+  },
+  "judgments": 26,
+  "plans": [
+    861,
+    858,
+    820,
+    818,
+    817,
+    816,
+    815,
+    809,
+    254,
+    253,
+    249,
+    248,
+    237
+  ],
+  "movers": 237,
+  "stayers": 624,
+  "causes": {
+    "emitted": 1,
+    "diagnostic": 9,
+    "ownership_merge": 1,
+    "reach": 7,
+    "finding": 3,
+    "unnamed_view": 1,
+    "file": 14,
+    "inputs": 555,
+    "S7:dependent_to_primary": 15,
+    "S7:primary_to_dependent": 16,
+    "PhysicalFriend:physical_friend": 2
+  },
+  "shard_reader_counts": {
+    "records_equal_undecided": 98,
+    "records_only": 5,
+    "compiler": 1
+  },
+  "resource_use": {
+    "wall_s": 5090.36634869501,
+    "user_s": 18957.33,
+    "system_s": 647.45,
+    "comparison": {
+      "compiler_cpu_seconds": 361.09,
+      "seconds": 122.331588379
+    },
+    "share_percent": 2.403198119725931,
+    "used": 13519974400,
+    "main": 3132370944,
+    "worker": 1343860736,
+    "compiler": 689135616,
+    "compilers_rss": 1579773952,
+    "workers_rss": 3205492736,
+    "oom": 0,
+    "worker_hwm": 1343860736
+  },
+  "emitted": [
+    {
+      "file": "SourceManager.cpp",
+      "result": "equal",
+      "entities": 196,
+      "moved_entities": 3
+    },
+    {
+      "file": "X86.cpp",
+      "result": "equal",
+      "entities": 156,
+      "moved_entities": 81
+    },
+    {
+      "file": "AArch64.cpp",
+      "result": "equal",
+      "entities": 230,
+      "moved_entities": 142
+    },
+    {
+      "file": "ARM.cpp",
+      "result": "equal",
+      "entities": 221,
+      "moved_entities": 130
+    },
+    {
+      "file": "PPC.cpp",
+      "result": "equal",
+      "entities": 129,
+      "moved_entities": 39
+    },
+    {
+      "file": "RISCVVIntrinsicUtils.cpp",
+      "result": "equal",
+      "entities": 36,
+      "moved_entities": 34
+    },
+    {
+      "file": "Targets.cpp",
+      "result": "equal",
+      "entities": 1147,
+      "moved_entities": 1011
+    },
+    {
+      "file": "AVR.cpp",
+      "result": "equal",
+      "entities": 123,
+      "moved_entities": 24
+    },
+    {
+      "file": "SarifTest.cpp",
+      "result": "equal",
+      "entities": 295,
+      "moved_entities": 16
+    },
+    {
+      "file": "AMDGPU.cpp",
+      "result": "equal",
+      "entities": 130,
+      "moved_entities": 48
+    },
+    {
+      "file": "RISCV.cpp",
+      "result": "equal",
+      "entities": 123,
+      "moved_entities": 32
+    },
+    {
+      "file": "Sarif.cpp",
+      "result": "equal",
+      "entities": 47,
+      "moved_entities": 17
+    },
+    {
+      "file": "LoongArch.cpp",
+      "result": "equal",
+      "entities": 116,
+      "moved_entities": 22
+    },
+    {
+      "file": "NVPTX.cpp",
+      "result": "equal",
+      "entities": 121,
+      "moved_entities": 29
+    },
+    {
+      "file": "OSTargets.cpp",
+      "result": "equal",
+      "entities": 5,
+      "moved_entities": 0
+    },
+    {
+      "file": "WebAssembly.cpp",
+      "result": "equal",
+      "entities": 134,
+      "moved_entities": 42
+    },
+    {
+      "file": "Mips.cpp",
+      "result": "equal",
+      "entities": 127,
+      "moved_entities": 34
+    },
+    {
+      "file": "Hexagon.cpp",
+      "result": "equal",
+      "entities": 121,
+      "moved_entities": 27
+    },
+    {
+      "file": "SourceLocation.cpp",
+      "result": "equal",
+      "entities": 43,
+      "moved_entities": 5
+    },
+    {
+      "file": "Sparc.cpp",
+      "result": "equal",
+      "entities": 133,
+      "moved_entities": 37
+    },
+    {
+      "file": "Cuda.cpp",
+      "result": "equal",
+      "entities": 15,
+      "moved_entities": 12
+    },
+    {
+      "file": "FileEntryTest.cpp",
+      "result": "equal",
+      "entities": 87,
+      "moved_entities": 56
+    },
+    {
+      "file": "CSKY.cpp",
+      "result": "equal",
+      "entities": 113,
+      "moved_entities": 20
+    },
+    {
+      "file": "M68k.cpp",
+      "result": "equal",
+      "entities": 118,
+      "moved_entities": 0
+    },
+    {
+      "file": "TargetID.cpp",
+      "result": "equal",
+      "entities": 14,
+      "moved_entities": 7
+    },
+    {
+      "file": "SystemZ.cpp",
+      "result": "equal",
+      "entities": 119,
+      "moved_entities": 32
+    },
+    {
+      "file": "PPConditionalDirectiveRecord.cpp",
+      "result": "equal",
+      "entities": 59,
+      "moved_entities": 22
+    },
+    {
+      "file": "OpenCLOptions.cpp",
+      "result": "equal",
+      "entities": 28,
+      "moved_entities": 5
+    },
+    {
+      "file": "SPIR.cpp",
+      "result": "equal",
+      "entities": 178,
+      "moved_entities": 77
+    },
+    {
+      "file": "ProfileList.cpp",
+      "result": "equal",
+      "entities": 13,
+      "moved_entities": 11
+    },
+    {
+      "file": "SourceMgrAdapter.cpp",
+      "result": "equal",
+      "entities": 13,
+      "moved_entities": 8
+    },
+    {
+      "file": "TypeTraits.cpp",
+      "result": "equal",
+      "entities": 15,
+      "moved_entities": 7
+    },
+    {
+      "file": "XRayLists.cpp",
+      "result": "equal",
+      "entities": 9,
+      "moved_entities": 7
+    },
+    {
+      "file": "BPF.cpp",
+      "result": "equal",
+      "entities": 115,
+      "moved_entities": 22
+    },
+    {
+      "file": "Version.cpp",
+      "result": "equal",
+      "entities": 10,
+      "moved_entities": 9
+    },
+    {
+      "file": "OperatorPrecedence.cpp",
+      "result": "equal",
+      "entities": 2,
+      "moved_entities": 1
+    },
+    {
+      "file": "Stack.cpp",
+      "result": "equal",
+      "entities": 7,
+      "moved_entities": 4
+    },
+    {
+      "file": "Lanai.cpp",
+      "result": "equal",
+      "entities": 115,
+      "moved_entities": 18
+    },
+    {
+      "file": "NoSanitizeList.cpp",
+      "result": "equal",
+      "entities": 12,
+      "moved_entities": 10
+    },
+    {
+      "file": "SanitizerSpecialCaseList.cpp",
+      "result": "equal",
+      "entities": 7,
+      "moved_entities": 5
+    },
+    {
+      "file": "VE.cpp",
+      "result": "equal",
+      "entities": 116,
+      "moved_entities": 16
+    },
+    {
+      "file": "XCore.cpp",
+      "result": "equal",
+      "entities": 115,
+      "moved_entities": 15
+    },
+    {
+      "file": "ExpressionTraits.cpp",
+      "result": "equal",
+      "entities": 5,
+      "moved_entities": 2
+    },
+    {
+      "file": "TCE.cpp",
+      "result": "equal",
+      "entities": 118,
+      "moved_entities": 17
+    },
+    {
+      "file": "MSP430.cpp",
+      "result": "equal",
+      "entities": 115,
+      "moved_entities": 15
+    },
+    {
+      "file": "ASTSourceDescriptor.cpp",
+      "result": "equal",
+      "entities": 5,
+      "moved_entities": 3
+    },
+    {
+      "file": "Le64.cpp",
+      "result": "equal",
+      "entities": 113,
+      "moved_entities": 12
+    },
+    {
+      "file": "PNaCl.cpp",
+      "result": "equal",
+      "entities": 114,
+      "moved_entities": 14
+    },
+    {
+      "file": "MakeSupport.cpp",
+      "result": "equal",
+      "entities": 2,
+      "moved_entities": 1
+    },
+    {
+      "file": "ARC.cpp",
+      "result": "equal",
+      "entities": 114,
+      "moved_entities": 14
+    },
+    {
+      "file": "DirectX.cpp",
+      "result": "equal",
+      "entities": 113,
+      "moved_entities": 13
+    }
+  ]
+}

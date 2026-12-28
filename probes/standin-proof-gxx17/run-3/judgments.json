@@ -72,7 +72,19 @@
       "wall_interval_s": 125.75,
       "pool_used_bytes": 6927638528,
       "coordinator_peak_bytes": 1372741632,
-      "cumulative_gcc_S_calls": 183
+      "cumulative_gcc_S_calls": 183,
+      "comparison_for_negative_shards_without_ladder_refutation": {
+        "accepted_equal": 39,
+        "held": 0,
+        "hold_reasons": {},
+        "no_comparison": 0,
+        "with_fresh_assembly": 35,
+        "with_reused_answer": 4
+      },
+      "all_readers_after_control": {
+        "accepted": 58,
+        "held": 46
+      }
     },
     {
       "judgment": 3,
@@ -544,7 +556,19 @@
       "wall_interval_s": 123.69,
       "pool_used_bytes": 8130019328,
       "coordinator_peak_bytes": 2832969728,
-      "cumulative_gcc_S_calls": 470
+      "cumulative_gcc_S_calls": 470,
+      "comparison_for_negative_shards_without_ladder_refutation": {
+        "accepted_equal": 57,
+        "held": 0,
+        "hold_reasons": {},
+        "no_comparison": 0,
+        "with_fresh_assembly": 13,
+        "with_reused_answer": 44
+      },
+      "all_readers_after_control": {
+        "accepted": 76,
+        "held": 28
+      }
     },
     {
       "judgment": 17,
@@ -672,7 +696,19 @@
       "wall_interval_s": 146.83,
       "pool_used_bytes": 9663332352,
       "coordinator_peak_bytes": 2890625024,
-      "cumulative_gcc_S_calls": 516
+      "cumulative_gcc_S_calls": 516,
+      "comparison_for_negative_shards_without_ladder_refutation": {
+        "accepted_equal": 4,
+        "held": 0,
+        "hold_reasons": {},
+        "no_comparison": 0,
+        "with_fresh_assembly": 0,
+        "with_reused_answer": 4
+      },
+      "all_readers_after_control": {
+        "accepted": 100,
+        "held": 4
+      }
     },
     {
       "judgment": 21,
@@ -862,7 +898,19 @@
       "wall_interval_s": 156.84,
       "pool_used_bytes": 10782748672,
       "coordinator_peak_bytes": 3067449344,
-      "cumulative_gcc_S_calls": 550
+      "cumulative_gcc_S_calls": 550,
+      "comparison_for_negative_shards_without_ladder_refutation": {
+        "accepted_equal": 1,
+        "held": 0,
+        "hold_reasons": {},
+        "no_comparison": 0,
+        "with_fresh_assembly": 1,
+        "with_reused_answer": 0
+      },
+      "all_readers_after_control": {
+        "accepted": 104,
+        "held": 0
+      }
     }
   ]
 }
