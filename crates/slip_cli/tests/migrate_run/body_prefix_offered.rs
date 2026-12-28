@@ -42,10 +42,15 @@ struct Site {
     notes: Vec<String>,
 }
 
-/// One run of the judged engine from `app` to `lib`. The files below `dep/` are
-/// read-only.
+/// One run of the judged engine from `app` to `lib`.
 fn run(tag: &str, files: &Files, policy: &str, standard: &str) -> Ran {
-    let root = test_root(&format!("body-prefix-{tag}-{standard}"));
+    run_in("--judged-control", tag, files, policy, standard)
+}
+
+/// [`run`] in the mode that the flag `mode` asks for. The files below `dep/` are
+/// read-only.
+fn run_in(mode: &str, tag: &str, files: &Files, policy: &str, standard: &str) -> Ran {
+    let root = test_root(&format!("body-prefix{mode}-{tag}-{standard}"));
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
     for (path, text) in files {
@@ -56,7 +61,7 @@ fn run(tag: &str, files: &Files, policy: &str, standard: &str) -> Ran {
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
     command.args(["migrate", "run", "--from", "app", "--to", "lib", "-j", "1"]);
-    command.args(["--closed-world", "--judged-control", "--judge-rounds", "40"]);
+    command.args(["--closed-world", mode, "--judge-rounds", "40"]);
     for (flag, path) in [
         ("--db", cdb),
         ("--owned", src.clone()),
@@ -417,6 +422,29 @@ int main() {{ return {name}::T().g() + "
     }
 }
 
+/// A body token of another macro is no token of the head's definition
+/// (`spec/landed/migrate/WP-897.md` §1). `kw_` is token 12 of `E`, and token 12
+/// of `KEY`, which holds the head, is the left operand of a paste of its own by
+/// chance only. Taken as a landing, the head would have the wrong carrier, and
+/// the gate would refuse the run; so the body is held.
+#[test]
+fn wp897_a_token_of_another_macro_is_no_landing_of_this_head() {
+    let body = "  int zz = 0;
+#define P
+#define E(NAME) P P P P P P P P P P P P kw_ ## NAME
+#define KEY(NAME) add(tok::E(NAME)); n += z ## z;
+";
+    let main = main_with(&[
+        (KIND, "enum Kind { kw_ = 0 };"),
+        (BODY, body),
+        ("  return n - 1;\n", "  return n;\n"),
+    ]);
+    for standard in STANDARDS {
+        let ran = run("other-macro", &program("KEY()\nKEY()\n", main.clone()), POLICY, standard);
+        held("other-macro", &ran, &["cause use_unrecorded"], &HELD);
+    }
+}
+
 /// A head keeps the refusal `use_unrecorded` in the judged search too
 /// (`spec/landed/migrate/WP-897.md` §2, §3): a copy in an attribute that the
 /// front end does not know is no name, and verify cannot count its expansion.
@@ -508,20 +536,112 @@ int main() {",
     }
 }
 
-/// Known limit (`docs/wp/WP-897.md`, Out of scope): an argument that survives an
-/// empty paste ends the anchor at its own operand, those of the other expansions
-/// end at the last one. Neither head obligation is complete, so the gate refuses
-/// the run. No image is published, and so no wrong one.
+const FIRST: &str = "KEY(a, 1)\nKEY(b, 1)\nKEY(, 1)\nKEY(b)\n";
+const OPTIONAL: &str =
+    "#define KEY(NAME, ...) __VA_OPT__(add(tok::kw_ ## NAME);) add(tok::kw_a);\n";
+
+/// A body is written, and one expansion of it gives no name that verify can
+/// take for the head: the pasted name is under `__VA_OPT__` and one key has no
+/// more arguments, it goes through a macro that drops it, or a second head has an
+/// argument that survives alone.
+fn unanswered() -> [(&'static str, Files); 3] {
+    let two = main_with(&[
+        (KIND, "enum Kind { kw_a, kw_ = 0, kw = 1 };"),
+        (BODY, "#define KEY(NAME, MORE) add(tok::kw_ ## NAME); add(tok::MORE ## NAME);\n"),
+    ]);
+    let dropped = main_with(&[
+        (KIND, "enum Kind { kw_a = 0, kw_ = 1 };"),
+        (
+            BODY,
+            "#define NO(x)
+#define YES(x) x
+#define KEY(NAME, F) add(tok::kw_ ## NAME); F(add(tok::kw_ ## NAME);)
+",
+        ),
+    ]);
+    [
+        ("optional-name", program(FIRST, main_with(&[(KIND, WITH_EMPTY), (BODY, OPTIONAL)]))),
+        ("second-head", program("KEY(a, kw_)\nKEY(, kw)\n", two)),
+        ("dropped-name", program("KEY(a, YES)\nKEY(, NO)\n", dropped)),
+    ]
+}
+
+/// The gate refused the image with the body written, for names that no reader
+/// answers for. What the readers of `main.cpp` read stays for it, and the
+/// other files are published (`spec/landed/migrate/WP-897.md` §5).
+fn costs_its_file(tag: &str, ran: &Ran) {
+    let want = End { stop: "refusal_free", stayers: HELD.to_vec(), plans: 2, judgments: 2 };
+    assert_eq!(ran.end(), want, "{tag}");
+    let search = get_field(report(&ran.summary), "judged_control").unwrap();
+    let held = rows(search, "stays").iter().flat_map(|stay| rows(stay, "units"));
+    let held: Vec<_> = held.map(|u| ["name", "reason"].map(|k| get_str(u, k).unwrap())).collect();
+    let mut held = held;
+    held.sort_unstable();
+    assert_eq!(held, [["app::Table", "gate_files"], ["app::other()", "gate_files"]], "{tag}");
+    let patch = ran.patch();
+    let files = ["free.h", "free.cpp"].iter().all(|file| patch.contains(file));
+    assert!(files && !patch.contains("main.cpp"), "{tag}: {patch}");
+}
+
+/// Each of these runs published the other files before the empty operand was a
+/// landing, for the body was refused then. They still do.
 #[test]
-fn wp897_an_argument_that_survives_alone_still_fails_the_gate() {
+fn wp897_no_run_ends_with_less_when_an_expansion_in_the_body_cannot_answer() {
+    for (tag, files) in &unanswered() {
+        for standard in STANDARDS {
+            costs_its_file(tag, &run(tag, files, POLICY, standard));
+        }
+    }
+}
+
+/// No empty operand here: one expansion drops the pasted name, by a macro that
+/// ignores its argument or by `__VA_OPT__`. The whole run published nothing.
+#[test]
+fn wp897_a_dropped_pasted_name_does_not_fail_the_run() {
+    let kind = (KIND, "enum Kind { kw_a, kw_b, kw_ = 4, kw };");
+    let select = "#define SEL0(x)
+#define SEL1(x) x
+#define KEY(NAME, ON) SEL##ON(add(tok::kw_ ## NAME);) add(tok::kw_a);
+";
+    let selected = main_with(&[kind, (BODY, select), ("  return n - 1;\n", "  return n;\n")]);
+    for (tag, files) in [
+        ("dropped-select", program("KEY(a, 1)\nKEY(b, 0)\n", selected)),
+        (
+            "dropped-optional",
+            program("KEY(a, 1)\nKEY(b, 1)\nKEY(b)\n", main_with(&[kind, (BODY, OPTIONAL)])),
+        ),
+    ] {
+        for standard in STANDARDS {
+            costs_its_file(tag, &run(tag, &files, POLICY, standard));
+        }
+    }
+}
+
+/// Known loss (`docs/wp/WP-897.md`): `--site-ladders` has no step that keeps
+/// back what an image was refused for. Before the empty operand was a landing the
+/// body was refused in the plan, and that mode published the other files.
+#[test]
+fn wp897_known_loss_site_ladders_publish_nothing_when_an_expansion_cannot_answer() {
+    let [(tag, files), ..] = unanswered();
+    for standard in STANDARDS {
+        let ran = run_in("--site-ladders", tag, &files, POLICY, standard);
+        assert_eq!(ran.end().stop, "unattributed_spelling");
+        assert_eq!(ran.patch(), "");
+    }
+}
+
+/// An argument that survives an empty paste ends the anchor at its own operand,
+/// those of the other expansions end at the last one (`docs/wp/WP-897.md`, Out of
+/// scope). Neither head obligation is complete, so the gate refuses the image
+/// with the body written, and that costs what the readers of its file read.
+#[test]
+fn wp897_an_argument_that_survives_alone_costs_its_file() {
     let main = main_with(&[
         (KIND, "enum Kind { kw, kwa = 0, kwb };"),
         (BODY, "#define KEY(NAME, MORE) add(tok::NAME ## MORE);\n"),
     ]);
     let files = program("KEY(kw, a)\nKEY(kw, b)\nKEY(kw,)\n", main);
     for standard in STANDARDS {
-        let ran = run("argument", &files, POLICY, standard);
-        assert_eq!(ran.end().stop, "gate_rejected");
-        assert_eq!(ran.patch(), "");
+        costs_its_file("argument", &run("argument", &files, POLICY, standard));
     }
 }

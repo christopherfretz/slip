@@ -9,6 +9,7 @@ use super::{
     Result, Trace, Value, compare, json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
+use crate::migrate_run::issues;
 use crate::migrate_run::judge::{Basis, Driver};
 use crate::migrate_run::reach;
 use crate::migrate_run::second::Refusal;
@@ -336,6 +337,9 @@ impl Projection {
     /// written, so the gate refuses the image. What stays for one name can
     /// leave another so. Every mover of all that the readers of its file read
     /// stays, and what shares nothing with them is still published.
+    /// WP-897: verify can hold a name as an obligation of the image, the head
+    /// before a paste in a macro body for one. That name has no slot, and the
+    /// gate's row says which file it is in.
     fn gate_files(
         &self,
         m: &Measured,
@@ -344,8 +348,15 @@ impl Projection {
     ) -> (Units, Vec<Whole>) {
         let silent = self.checked_slots.iter().filter(|(_, a)| **a != SiteAnswer::Confirmed);
         let silent: BTreeSet<_> = silent.map(|(at, _)| coordinates(at).0).collect();
-        let readers =
-            tracks.iter().filter(|t| t.inputs.iter().any(|path| silent.contains(path.as_slice())));
+        let failed = m.verdict.issues.iter();
+        let failed = failed.filter(|i| matches!(i.source, issues::Source::Spelling { .. }));
+        let failed: BTreeSet<_> =
+            failed.filter_map(|i| i.evidence.get("file").and_then(Value::as_str)).collect();
+        let refused = |path: &Vec<u8>| {
+            silent.contains(path.as_slice())
+                || !failed.is_empty() && failed.contains(&*String::from_utf8_lossy(path))
+        };
+        let readers = tracks.iter().filter(|t| t.inputs.iter().any(refused));
         let readers = readers.map(|track| track.observer.0).collect();
         let (mut units, mut files) = self.whole_files(m, &readers, movers, tracks, true);
         for why in units.values_mut() {

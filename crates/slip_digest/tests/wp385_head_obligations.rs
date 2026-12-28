@@ -291,6 +291,19 @@ fn wp897_another_token_left_of_a_paste_answers_nothing() {
     }
 }
 
+/// The name's first token must be a body token of the **same** expansion
+/// (`spec/landed/verify/WP-385.md` §4 rule 2). Here it comes from `H`, another
+/// definition, whose token index lies before the paste of `F` by chance only:
+/// the name answers nothing for the paste, and the expansion has no answer.
+#[test]
+fn wp897_a_first_token_of_another_expansion_answers_nothing() {
+    let src = "namespace mason { namespace X86 { enum F { FEATURE_ }; } }\n\
+               #define H mason::X86::\n\
+               #define F(E) H FEATURE_##E\n\
+               int a = F();\n";
+    assert_eq!(one(src, "FEATURE_##E", &[NONE]), vec![Spelling::Incomplete]);
+}
+
 // ---------------------------------------------------------------------------
 // Proof p2 (C2): the qualifier written in the body, the anchor an argument.
 // ---------------------------------------------------------------------------

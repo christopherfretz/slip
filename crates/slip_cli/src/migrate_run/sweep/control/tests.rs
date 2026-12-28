@@ -600,6 +600,49 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
     assert_eq!(p.pins, BTreeSet::from([UNIT, own]));
 }
 
+/// WP-897 §5. No reader is rejected and every slot has its answer, but the gate
+/// has a name that verify holds as an obligation of the image, and no reader
+/// answers for it. What the readers of its file read stays, and what another
+/// reader reads moves. An issue without such a name, or in a file that nobody
+/// reads, holds nothing: the search ends as before.
+#[test]
+fn wp897_a_failed_obligation_holds_what_the_readers_of_its_file_read() {
+    use issues::{Issue, Source};
+    let [own, header, far] = [0xa1, 0xa2, 0xa3].map(|n| Digest([n; 32]));
+    let other = Digest([9; 32]);
+    let spelling = Source::Spelling { file: 0, lo: 4, hi: 5, key: ENTITY };
+    for (source, file, stays) in [
+        (spelling.clone(), "/src/h.h", &[own, header][..]),
+        (spelling, "/src/none.h", &[]),
+        (Source::Missing, "/src/h.h", &[]),
+    ] {
+        let mut p = projection();
+        p.checked_slots.insert(at(10), SiteAnswer::Confirmed);
+        p.survey = blame::Survey::with_members(&[
+            (b"/src/m.cpp", own),
+            (b"/src/h.h", header),
+            (b"/src/far.cpp", far),
+        ]);
+        let mut m = measured(&p, &[], &[]);
+        m.verdict.issues =
+            vec![Issue::new("spelling", source, vec![("file", Value::Str(file.into()))])];
+        let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+        let round = with_basis("wp897-obligation", |basis| {
+            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let tracks =
+                [track(READER, &["/src/m.cpp", "/src/h.h"]), track(other, &["/src/far.cpp"])];
+            let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+            let (table, mut driver) = (Physical::default(), Driver::default());
+            let movers = BTreeSet::from([own, header, far]);
+            p.stay(&result, &movers, &table, &basis, &mut driver, 0).unwrap()
+        });
+        assert_eq!(round.is_some(), !stays.is_empty(), "{file}");
+        assert_eq!(p.pins, stays.iter().copied().collect(), "{file}");
+        let reasons = p.evidence.iter().map(|row| row.get("reason").and_then(Value::as_str));
+        assert!(reasons.into_iter().all(|reason| reason == Some("gate_files")), "{file}");
+    }
+}
+
 /// WP-863 §4. What stays after each refusal of one reader, whose own file has
 /// `OWN` and whose header has `READ`. The refusals name `0x10`, `0x11` and so on
 /// for their symbols; one without a symbol says that the code differs.
