@@ -47,6 +47,16 @@ impl Ran {
 /// One run of the judged engine from `app` to `lib`. The files below `dep/` are
 /// read-only. The sources and the image return 0 with each compiler.
 fn run(tag: &str, files: &[(&str, &str)], policy: &str, standard: &str) -> Ran {
+    run_within("40", tag, files, policy, standard)
+}
+
+fn run_within(
+    rounds: &str,
+    tag: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    standard: &str,
+) -> Ran {
     let root = test_root(&format!("kept-name-paths-{tag}-{standard}"));
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
@@ -59,7 +69,7 @@ fn run(tag: &str, files: &[(&str, &str)], policy: &str, standard: &str) -> Ran {
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
     command.args(["migrate", "run", "--from", "app", "--to", "lib", "-j", "1"]);
-    command.args(["--closed-world", "--judged-control", "--judge-rounds", "40"]);
+    command.args(["--closed-world", "--judged-control", "--judge-rounds", rounds]);
     for (flag, path) in [
         ("--db", cdb),
         ("--owned", src.clone()),
@@ -236,12 +246,39 @@ fn wp896_a_kept_name_without_another_spelling_is_held_as_before() {
     }
 }
 
+/// A macro writes the target of `L`, so only the hold of `f` cures `L::f`. Its path does
+/// not take the judgment that the hold needs, however few there are.
+#[test]
+fn wp896_the_judgments_that_a_hold_needs_are_left() {
+    let main = "#include \"dep/lib.h\"
+namespace app::in { inline int f() { return 0; } }
+#define NS app::in
+namespace L = NS;
+int far();
+int main() { return L::f() + far(); }
+";
+    let far = "namespace app::out { inline int moves() { return 0; } }
+int far();
+int far() { return app::out::moves(); }
+";
+    let files = [("dep/lib.h", NO_TOK), ("main.cpp", main), ("far.cpp", far)];
+    for (rounds, judgments) in [("2", 2), ("3", 3), ("40", 3)] {
+        for standard in STANDARDS {
+            let ran = run_within(rounds, &format!("left-{rounds}"), &files, "", standard);
+            let end =
+                End { stop: "refusal_free", stayers: vec!["app::in::f()"], plans: 2, judgments };
+            assert_eq!(ran.end(), end, "{rounds}");
+            assert!(ran.patch().contains("+int far() { return lib::out::moves(); }"));
+        }
+    }
+}
+
 /// What a path does to a name that was found another way: the same function, type
 /// and value. The stayers and the lines written.
 #[test]
 fn wp896_a_path_names_what_the_kept_text_bound() {
     type Case = (&'static str, &'static str, &'static str, &'static [&'static str], &'static str);
-    let cases: [Case; 5] = [
+    let cases: [Case; 6] = [
         // No diagnostic: the image called `lib::pick`, which returns 1.
         (
             "namespace lib { inline int pick(int) { return 1; } }",
@@ -297,6 +334,17 @@ int main() { using namespace tok; Kind k = a; return k + app::other(); }",
             "stay app::tok::Kind",
             KIND,
             "using app::tok::Kind;",
+        ),
+        // Of neither root: the directive brings another `mid` beside the program's own.
+        (
+            "namespace lib { namespace mid { inline int f() { return 1; } } }",
+            "namespace mid { inline int f() { return 0; } }
+namespace app { inline int other() { return 0; } }
+using namespace app;
+int main() { return mid::f() + app::other(); }",
+            "",
+            &[],
+            "int main() { return ::mid::f() + lib::other(); }",
         ),
     ];
     for (n, (lib, main, policy, stayers, line)) in cases.into_iter().enumerate() {

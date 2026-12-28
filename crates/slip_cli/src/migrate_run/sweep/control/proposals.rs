@@ -89,14 +89,20 @@ impl Engine<'_, '_> {
     /// The next step of each refuted site. A step that no image can take is
     /// passed over, for the one after it, and does not hold up the others.
     /// The path of a kept name waits until no other site has a step: the name
-    /// can be wrong only because of what another site writes, as an alias.
+    /// can be wrong only because of what another site writes, as an alias. It
+    /// is written in the first half of the judgments of the run. The rest is
+    /// for the plans that hold what no path cures.
     pub(super) fn next_units(
         &mut self,
         m: &Measured,
         ledger: &protocol::Ledger,
     ) -> Result<Vec<Unit>> {
         let wanted = self.wanted(m, ledger);
-        for sites in kept_last(wanted, &self.p.ladders) {
+        let [others, mut kept] = kept_last(wanted, &self.p.ladders);
+        if self.judges.saturating_mul(2) >= self.basis.args.judge_rounds {
+            kept.clear();
+        }
+        for sites in [others, kept] {
             let (taken, left) = fit(sites, |steps| {
                 self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
                 Ok(self.prepare(None)?.err().map(|refused| refused.why))

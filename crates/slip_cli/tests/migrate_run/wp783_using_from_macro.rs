@@ -4,6 +4,7 @@
 //! took the using-declarations for the dependency's and refused each reader.
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
+use std::ops::Range;
 
 /// The three ways to run, the engine first.
 const MODES: [(&str, &str, &[&str]); 3] = [
@@ -128,8 +129,12 @@ inline int f(long) { return 1; } }\n#define ENABLE() using ::acme::bits::f\n";
 
 /// Not published in any way, and the program returns `value`.
 fn refused(tag: &str, main: &str, extra: &[(&str, &str)], value: i32) {
+    refused_in(0..MODES.len(), tag, main, extra, value);
+}
+
+fn refused_in(modes: Range<usize>, tag: &str, main: &str, extra: &[(&str, &str)], value: i32) {
     for standard in ["c++17", "c++23"] {
-        for mode in 0..MODES.len() {
+        for mode in modes.clone() {
             let run = migrate(tag, mode, standard, main, extra);
             assert_eq!(run.stop(), "base_verified", "{tag} {mode}: {:?}", run.summary);
             assert!(run.patch.is_empty(), "{tag} {mode}: {}", run.patch);
@@ -139,21 +144,28 @@ fn refused(tag: &str, main: &str, extra: &[(&str, &str)], value: i32) {
 }
 
 /// The macro's body says `bits::f`, and in `acme` that is another function. The
-/// using-declaration cannot move. Once a kept name can be written in full (WP-777),
-/// the engine moves `go` alone with the call `::legacy::f(1)`, which returns 1 too.
+/// using-declaration cannot move. The engine moves `go` alone, and writes the name that
+/// its call kept in full (WP-896). The other modes publish nothing.
 #[test]
-fn wp783_a_name_relative_to_where_the_macro_stands_is_not_published() {
+fn wp783_a_name_relative_to_where_the_macro_stands_stays() {
     let dep = "#pragma once
 namespace acme { namespace bits { inline int f(int) { return 2; } } }
 namespace bits { inline int f(int) { return 1; } }\n#define ENABLE() using bits::f\n";
-    refused("relative", MAIN_F, &[("dep/d.h", dep), ("l.h", HEADER)], 1);
+    let extra = [("dep/d.h", dep), ("l.h", HEADER)];
+    for standard in ["c++17", "c++23"] {
+        let run = migrate("relative", 0, standard, MAIN_F, &extra);
+        assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
+        assert_eq!(run.side("movers").len(), 1, "{:?}", run.summary);
+        assert!(run.patch.contains("return ::legacy::f(1);"), "{}", run.patch);
+        same_value(standard, &run.root, &run.summary, 1);
+    }
+    refused_in(1..MODES.len(), "relative", MAIN_F, &extra, 1);
 }
 
 /// No macro here. `using namespace legacy;` is rewritten to `acme`, where a better
 /// `z` waits: that image returns 10 for 3. The right image has the call as `::z(1)`.
-/// The engine publishes it once a kept name can be written in full (WP-777), and the
-/// program still returns 3. The ladders and an ordinary run then still publish
-/// nothing.
+/// `z` is in neither namespace, and the planner offers no other spelling of it, so the
+/// engine has none to write (WP-896).
 #[test]
 fn wp783_a_rewritten_directive_that_changes_a_call_is_not_published() {
     let dep = "#pragma once

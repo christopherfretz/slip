@@ -670,7 +670,8 @@ fn limit_a_directive_through_an_alias_in_a_moved_opening_publishes_nothing() {
 
 /// A STATED LIMIT, not wanted behaviour. There is no alias here: after the move the directive
 /// brings a namespace `L` of the destination beside the program's own. The judged control
-/// finds no unit to keep back. The other modes keep `f`.
+/// finds no unit to keep back. The other modes keep `f`. With more than the 5 judgments
+/// of these runs the engine writes `::L::f` and publishes (WP-896, `kept_name_paths.rs`).
 #[test]
 fn limit_a_directive_that_brings_a_namespace_of_the_destination_publishes_nothing() {
     let dep = "#pragma once\nnamespace acme { namespace L { inline int f() { return 50; } } }\n";

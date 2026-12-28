@@ -401,13 +401,28 @@ fn wp798_the_class_stays_where_that_reader_finds_another_function() {
     finds_another_function("owned", "other.h", &other);
 }
 
+/// The planner keeps `std::move` where the other `std` is in an inline namespace or is an
+/// alias. The engine writes it from the root (WP-896), and the class moves. The ladders
+/// keep the text, and the class stays.
 #[test]
-fn wp798_the_class_stays_where_std_is_an_inline_or_an_alias_member() {
+fn wp798_a_call_is_written_where_std_is_an_inline_or_an_alias_member() {
     let inline = format!("namespace acme {{ inline namespace v1 {{ {NESTED} }} }}\n");
-    finds_another_function("inline", "dep/other.h", &inline);
     let alias =
         format!("namespace ext {{ {NESTED} }} namespace acme {{ namespace std = ext::std; }}\n");
-    finds_another_function("alias", "dep/other.h", &alias);
+    for (name, other) in [("inline", inline), ("alias", alias)] {
+        let class = opt(INCLUDE, "", MOVE);
+        let program = unplanned_reader_uses_it(name, ("dep/other.h", &other), class, true);
+        for std in STANDARDS {
+            let [engine, ladders] =
+                MODES.map(|mode| published(&program, mode, "refusal_free", std).unwrap());
+            assert_eq!(holder(&engine), "acme", "{name} {std}");
+            assert_eq!(holder(&ladders), "legacy", "{name} {std}");
+            let text = fs::read_to_string(engine.join("src/opt.h")).unwrap();
+            assert!(text.contains("::std::move(y)"), "{name} {std}\n{text}");
+            let moved = by_hand(&program, std, class_moves);
+            assert_eq!(value(&moved, "hand", std), 93, "{name} {std}");
+        }
+    }
 }
 
 /// `using std::move;` in the old root moves. `std::move(y)` finds the member of
