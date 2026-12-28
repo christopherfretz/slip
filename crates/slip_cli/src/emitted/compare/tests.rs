@@ -1668,7 +1668,7 @@ fn wp893_known_loss_a_slot_that_a_shared_anchor_hides() {
 /// functions that call them. Their symbols change, and they have no row.
 fn local_functions(space: &str, [a, b]: [&str; 2]) -> String {
     let local = |name: &str, body: &[String]| {
-        let body: String = body.iter().map(|line| format!("\t{line}\n")).collect();
+        let body = body.iter().map(|line| format!("\t{line}\n")).collect::<Vec<_>>().concat();
         format!("\t.text\n_ZN{space}L1{name}Ev:\n{body}\tret\n")
     };
     let call = |name: &str| format!("call\t_ZN{space}L1{name}Ev");
