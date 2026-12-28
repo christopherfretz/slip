@@ -65,9 +65,16 @@ impl Engine<'_, '_> {
         self.judges.saturating_mul(2) >= self.basis.args.judge_rounds
     }
 
-    /// Whether no more judgments are to be spent on what a late spelling led to.
-    pub(super) fn gives_up_late(&self, m: &Measured) -> bool {
-        self.late_is_over() && standing(&m.frame.ladders).next().is_some()
+    /// Whether these steps of other sites are given up with the late spellings that
+    /// brought them up, since those have had their half of the judgments.
+    pub(super) fn gives_up_late(&self, m: &Measured, batch: &[Unit]) -> bool {
+        let other = |delta: &Delta| {
+            let step = self.steps.get(delta);
+            step.is_none_or(|(at, _)| m.frame.ladders.sites.get(at).is_none_or(|l| !l.is_kept()))
+        };
+        self.late_is_over()
+            && standing(&m.frame.ladders).next().is_some()
+            && batch.iter().flat_map(|unit| &unit.deltas).any(other)
     }
 
     fn group(&mut self, at: &Site) -> Result<Option<Group>> {
@@ -237,13 +244,8 @@ impl Engine<'_, '_> {
 
     /// Give the places of the groups that no spelling cured their text back, so
     /// that what holds is decided on the image with the text. It was judged before,
-    /// unless a spelling cured another group. With `all`, every group.
-    pub(super) fn back(
-        &mut self,
-        m: &Measured,
-        ledger: &protocol::Ledger,
-        all: bool,
-    ) -> Result<Option<Unit>> {
+    /// unless a spelling cured another group.
+    pub(super) fn back(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Result<Option<Unit>> {
         m.frame.restore(self.p);
         let written: Vec<_> = standing(&self.p.ladders).cloned().collect();
         if written.is_empty() {
@@ -252,7 +254,7 @@ impl Engine<'_, '_> {
         let refused = self.grouped(m.failures.iter().cloned())?;
         let mut unit = Unit::default();
         for (group, places) in self.grouped(written)? {
-            if !all && !refused.contains_key(&group) {
+            if !refused.contains_key(&group) {
                 continue;
             }
             for at in places {

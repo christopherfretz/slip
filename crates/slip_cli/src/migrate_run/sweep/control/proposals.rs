@@ -89,16 +89,13 @@ impl Engine<'_, '_> {
     /// The names that keep their text wait until no other site has a step: such a
     /// name can be wrong only because of what another site writes, as an alias.
     /// They step in the first half of the judgments of the run. What they brought
-    /// up is not searched in the other half, and their text comes back.
+    /// up is not searched in the other half (`gives_up_late`).
     pub(super) fn next_units(
         &mut self,
         m: &Measured,
         ledger: &protocol::Ledger,
     ) -> Result<Vec<Unit>> {
         let wanted = self.wanted(m, ledger);
-        if self.gives_up_late(m) && wanted.iter().any(|steps| !steps.is_empty()) {
-            return Ok(self.back(m, ledger, true)?.into_iter().collect());
-        }
         let (taken, left) = fit(wanted, |steps| {
             self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
             Ok(self.prepare(None)?.err().map(|refused| refused.why))
@@ -108,7 +105,7 @@ impl Engine<'_, '_> {
             return Ok(taken.into_iter().map(|(delta, at, _)| m.unit(delta, &at)).collect());
         }
         let unit = match self.next_late(m)? {
-            None => self.back(m, ledger, false)?,
+            None => self.back(m, ledger)?,
             unit => unit,
         };
         Ok(unit.into_iter().collect())

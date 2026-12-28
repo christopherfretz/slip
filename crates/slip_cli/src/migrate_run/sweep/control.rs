@@ -172,8 +172,8 @@ impl protocol::Driver for Engine<'_, '_> {
         Ok(answer)
     }
 
-    fn gives_up(&self, c: &Control) -> bool {
-        self.gives_up_late(&c.judgment.evidence)
+    fn goes_back(&self, c: &Control, batch: &[Unit]) -> bool {
+        self.gives_up_late(&c.judgment.evidence, batch)
     }
 
     fn gate(&self, answer: &protocol::Judgment<Measured>) -> bool {

@@ -67,6 +67,8 @@ struct Lab {
     reversed: bool,
     /// How often it was asked for an extra repair.
     asked: usize,
+    /// After so many judgments the search goes back.
+    back_after: usize,
 }
 
 impl Lab {
@@ -86,6 +88,7 @@ impl Lab {
             discovered: BTreeMap::new(),
             reversed: false,
             asked: 0,
+            back_after: usize::MAX,
         }
     }
     fn image(&self, bits: u32) -> Image {
@@ -136,6 +139,9 @@ impl Driver for Lab {
     }
     fn gate(&self, answer: &Judgment<u32>) -> bool {
         self.gate_block != Some(answer.evidence)
+    }
+    fn goes_back(&self, _: &TestControl, _: &[Unit]) -> bool {
+        self.judged.len() >= self.back_after
     }
     fn retry(
         &mut self,
@@ -1793,4 +1799,61 @@ fn wp583_a_reconciled_answer_that_is_a_rejection_ends_the_search() {
     let out = lab.go();
     assert_eq!(out.forward_stop, "regression_without_difference");
     assert_eq!(out.control.unwrap().image.bits, 0);
+}
+
+/// WP-896. A refuted choice says nothing of its parts, so another choice of them is
+/// tried. Any other refuted unit takes its parts with it.
+#[test]
+fn wp896_the_parts_of_a_refuted_choice_come_back_in_another() {
+    // The reader accepts bit 1 alone.
+    let two = |bits| {
+        let ok = bits == 0b010;
+        let other = reader(bits & 1 == 0, 0, 7);
+        BTreeMap::from([(digest(0), reader(ok, 0, 3)), (digest(1), other)])
+    };
+    let of = |bits: &[u8], whole| Unit { whole, ..Unit::new(bits.iter().map(|&b| insert(b))) };
+    for (whole, stop, judged) in [(true, Stop::Published, 3), (false, Stop::Rejected, 2)] {
+        let offers = vec![vec![of(&[0, 1], whole)], vec![of(&[1], whole)]];
+        let out = Lab::new(two, offers).go();
+        assert_eq!((out.stop, out.judgments), (stop, judged), "{whole}");
+    }
+    // The same choice is not tried again.
+    let offers = vec![vec![of(&[0, 1], true)], vec![of(&[0, 1], true)]];
+    let out = Lab::new(two, offers).go();
+    assert_eq!((out.stop, out.judgments), (Stop::Rejected, 2));
+}
+
+/// WP-896. The control from before the first accepted choice comes back whole, though
+/// the choice had cured a reader, and what the choice brought up is left.
+#[test]
+fn wp896_the_search_goes_back_to_the_control_before_a_choice() {
+    // Bit 0 is no choice and cures reader 0. Bit 1 is one and cures reader 1. After it
+    // reader 2 has a row for each of the bits 2 to 5, and only all four cure it.
+    let oracle = |bits: u32| {
+        BTreeMap::from([
+            (digest(0), reader(bits & 1 != 0, 0, 1)),
+            (digest(1), reader(bits & 2 != 0, 0, 2)),
+            (digest(2), reader(bits & 0b111100 == 0b111100, 0, 100 + (bits >> 2))),
+        ])
+    };
+    let run = |back_after| {
+        let choice = Unit { whole: true, ..unit(1) };
+        let mut offers =
+            vec![vec![unit(0)], vec![choice], vec![unit(2)], (3..6).map(unit).collect()];
+        // This driver offers by turn. Nothing comes after the one that goes back.
+        offers.truncate(back_after);
+        let mut lab = Lab { back_after, ..Lab::new(oracle, offers) };
+        lab.go()
+    };
+    let out = run(usize::MAX);
+    assert_eq!((out.stop, out.judgments), (Stop::Published, 5));
+    for (back_after, judged) in [(3, 3), (4, 4)] {
+        let out = run(back_after);
+        let control = out.control.unwrap();
+        assert_eq!((out.stop, out.judgments), (Stop::Rejected, judged));
+        assert_eq!((control.image.bits, control.judgment.evidence), (1, 1));
+        assert_eq!(control.accepted, BTreeSet::from([unit(0).deltas]));
+        let gone = |(_, d): &&(UnitId, Decision)| *d == Decision::Withdrawn;
+        assert!(out.ledger.history.iter().any(|row| gone(&row)));
+    }
 }

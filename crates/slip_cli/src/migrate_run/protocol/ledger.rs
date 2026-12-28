@@ -191,6 +191,18 @@ impl Ledger {
         }
     }
 
+    /// The control has the units of `prior` again and not those of `now`.
+    pub(super) fn go_back(&mut self, now: &BTreeSet<UnitId>, prior: &BTreeSet<UnitId>) {
+        self.live = prior.iter().flatten().cloned().collect();
+        self.withdrawals.clear();
+        for gone in now.difference(prior) {
+            self.history.push((gone.clone(), Decision::Withdrawn));
+        }
+        for back in prior.difference(now) {
+            self.history.push((back.clone(), Decision::Accepted));
+        }
+    }
+
     /// Take the deltas that `unit` replaces out of the accepted units. The
     /// other parts of such a unit are still in the image, so they stay.
     fn replace(&mut self, accepted: &mut BTreeSet<UnitId>, unit: &Unit) {

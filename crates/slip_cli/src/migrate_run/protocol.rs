@@ -153,9 +153,10 @@ pub trait Driver {
         reader: Digest,
         judgment: &Judgment<Self::Evidence>,
     ) -> Result<Retry<Self::Evidence>, Self::Error>;
-    /// Whether what is left of the generation is given up, since no more judgments
-    /// are to be spent on what led to it. The units may be proposed again.
-    fn gives_up(&self, _control: &Control<Self::Image, Self::Evidence>) -> bool {
+    /// Whether the search goes back to the control that it had before it accepted a
+    /// choice ([`Unit::whole`]), and does not try these units. That control was judged,
+    /// so this spends nothing.
+    fn goes_back(&self, _control: &Control<Self::Image, Self::Evidence>, _batch: &[Unit]) -> bool {
         false
     }
     /// Ask only the current control and ledger for next steps and soft repairs.
