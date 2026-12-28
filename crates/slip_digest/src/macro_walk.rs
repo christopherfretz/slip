@@ -19,7 +19,12 @@
 //!   ([`slip_kiln::inclusions::PpRead::state`]) is a hit.
 //! - (g) G3: an inclusion directive (not `#embed`) in a read-only context
 //!   whose operand was macro-expanded or which is malformed:
-//!   [`WalkResult::computed_include`]. The operand is not judged.
+//!   [`WalkResult::computed_include`]. Under a declared closed world
+//!   ([`Classes::closed_world`]) not one whose operand read only clean
+//!   definitions: it is judged as a written one (WP-901,
+//!   [`operand_is_clean`]). The record names the definitions the operand
+//!   expanded, not the identifiers it left, and no `#define` of a skipped
+//!   group: two limits of the closed world (`spec/landed/verify/WP-901.md`).
 //! - (h) G4: an inclusion of a read-only file, in any context (owned
 //!   included, WP-247), skipped by its guard, whose guard macro is
 //!   **disturbed** (`ever`: evented, or ever defined or undefined by an
@@ -82,7 +87,7 @@
 
 use std::collections::HashMap;
 
-use slip_kiln::inclusions::{PpCtx, PpEventKind, PpIncOutcome, PpStream};
+use slip_kiln::inclusions::{PpCtx, PpEventKind, PpInc, PpIncOutcome, PpStream};
 use slip_kiln::kiln::pp::{CondKind, CondOutcome};
 use slip_kiln::kiln::source::FileId;
 
@@ -110,7 +115,8 @@ pub(crate) struct WalkResult {
     pub inclusions: Vec<(u32, Vec<u32>)>,
     pub cmdline_macros: HashMap<u32, Vec<u32>>,
     /// Rule (2)(g), G3: the first inclusion row ([`PpStream::incs`]) in a
-    /// read-only context whose operand was computed (or is malformed).
+    /// read-only context whose operand was computed (or is malformed); under
+    /// a closed world, one that is not clean ([`operand_is_clean`]).
     pub computed_include: Option<u32>,
     /// Rule (2)(h), G4: the first inclusion row of a read-only file, in any
     /// context, skipped by its guard, whose guard macro is disturbed or not
@@ -137,6 +143,9 @@ pub(crate) struct Classes<'a> {
     pub row_ro: &'a [bool],
     /// Whether the main file is in a read-only context.
     pub main_ro: bool,
+    /// The run declares its closed world: (g) judges the operand of a computed
+    /// inclusion. Otherwise every such inclusion is a hit.
+    pub closed_world: bool,
 }
 
 /// Root inputs to a directive. Command-line indices name macros, owned
@@ -269,6 +278,9 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>, detail: bool) ->
     // entered, or whose `#pragma once` took effect, under influence (a
     // presence bit per file; never cleared, never ordered).
     let mut entered_infl: HashMap<FileId, Vec<u32>> = HashMap::new();
+    // Rule (2)(g), WP-901: whether each inclusion directive is influenced. One
+    // the stream does not place is taken as influenced.
+    let mut inc_infl: Vec<bool> = vec![true; stream.incs.len()];
     let mut stack: Vec<Frame> = Vec::new();
     let infl = |stack: &[Frame]| match stack.last() {
         Some(Frame::Inst { infl, .. } | Frame::Group { infl, .. }) => *infl,
@@ -283,6 +295,9 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>, detail: bool) ->
         let ro_ctx = ro_ctx(classes, ev.ctx, file_nonro);
         match ev.kind {
             PpEventKind::Inc { row } => {
+                if let Some(x) = inc_infl.get_mut(row as usize) {
+                    *x = here;
+                }
                 if here
                     && let Some(inc) = stream.incs.get(row as usize)
                     && inc.outcome == PpIncOutcome::Entered
@@ -438,17 +453,66 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>, detail: bool) ->
     inclusion_hits(
         stream,
         classes,
-        &names,
-        &entered_infl,
+        &Walked {
+            names: &names,
+            def_nonro: &def_nonro,
+            inc_infl: &inc_infl,
+            entered_infl: &entered_infl,
+        },
         detail.then_some(&def_cmdline),
         &mut result,
     );
     result
 }
 
+/// What the walk knows at its end, as [`inclusion_hits`] reads it.
+struct Walked<'a> {
+    names: &'a [Name],
+    /// Per definition: made by an owned or influenced directive.
+    def_nonro: &'a [bool],
+    /// Per inclusion row: the directive is influenced.
+    inc_infl: &'a [bool],
+    entered_infl: &'a HashMap<FileId, Vec<u32>>,
+}
+
+/// Rule (2)(g) under a closed world, WP-901: whether the computed inclusion
+/// `row` is judged as a written one, because every definition its operand read
+/// is the read-only text's own:
+/// - the stream is ordered, and the directive is not influenced;
+/// - it names a file. A malformed directive names none; nor does one whose
+///   file was not found, which the stream does not tell from it;
+/// - the record says what the operand read;
+/// - each definition read is clean, of a name that is not disturbed, and has
+///   a directive. A builtin has none (`__FILE__`, `__LINE__` and the others
+///   whose value is state), nor has a definition restored from a snapshot,
+///   whose class is not known.
+///
+/// A command-line or predefined definition is clean, as for a condition.
+fn operand_is_clean(
+    stream: &PpStream,
+    walked: &Walked<'_>,
+    row: usize,
+    inc: &PpInc,
+    work_steps: &mut u64,
+) -> bool {
+    if stream.unordered || inc.file.is_none() || walked.inc_infl.get(row).copied().unwrap_or(true) {
+        return false;
+    }
+    let Some(reads) = stream.inc_defs.get(&(row as u32)) else { return false };
+    !reads.is_empty()
+        && reads.iter().all(|&d| {
+            *work_steps += 1;
+            !walked.def_nonro.get(d as usize).copied().unwrap_or(true)
+                && stream.defs.get(d as usize).is_some_and(|def| {
+                    def.directive.0.is_valid()
+                        && walked.names.get(def.name as usize).is_some_and(|n| !n.ever)
+                })
+        })
+}
+
 /// Rule (2)(g) and (h), G3 and G4 of design 180r3: the first inclusion row
-/// in a read-only context whose operand was computed or which is
-/// malformed, and the first, in any context, that the guard of a
+/// in a read-only context whose operand was computed or which is malformed
+/// (under a closed world, unless [`operand_is_clean`]), and the first, in any context, that the guard of a
 /// read-only file skipped while its guard macro is disturbed (`ever`, or
 /// not a name the walk knows). Neither reads a position. A row whose
 /// directive lies where the record saw nothing entered counts as in a
@@ -464,11 +528,11 @@ pub(crate) fn run(stream: &PpStream, classes: &mut Classes<'_>, detail: bool) ->
 fn inclusion_hits(
     stream: &PpStream,
     classes: &mut Classes<'_>,
-    names: &[Name],
-    entered_infl: &HashMap<FileId, Vec<u32>>,
+    walked: &Walked<'_>,
     defs: Option<&[Roots]>,
     result: &mut WalkResult,
 ) {
+    let &Walked { names, entered_infl, .. } = walked;
     for (i, inc) in stream.incs.iter().enumerate() {
         result.work_steps += 1;
         if defs.is_none()
@@ -485,7 +549,10 @@ fn inclusion_hits(
         let mut roots = Vec::new();
         if inc.computed {
             let at_nonro = inc.at.is_some_and(|f| (classes.file_nonro)(f));
-            if inc.ctx == PpCtx::Unknown || ro_ctx(classes, inc.ctx, at_nonro) {
+            if (inc.ctx == PpCtx::Unknown || ro_ctx(classes, inc.ctx, at_nonro))
+                && !(classes.closed_world
+                    && operand_is_clean(stream, walked, i, inc, &mut result.work_steps))
+            {
                 result.computed_include.get_or_insert(i as u32);
                 hit = true;
             }
@@ -685,7 +752,8 @@ mod tests {
         }
         let early_stream = PpStream { incs: incs.clone(), unordered: true, ..PpStream::default() };
         let mut nonro = |_: FileId| false;
-        let mut cls = Classes { file_nonro: &mut nonro, row_ro: &[], main_ro: true };
+        let mut cls =
+            Classes { file_nonro: &mut nonro, row_ro: &[], main_ro: true, closed_world: false };
         let early_res = run(&early_stream, &mut cls, false);
         assert!(early_res.computed_include.is_some());
         assert!(early_res.disturbed_guard.is_some());
@@ -708,7 +776,8 @@ mod tests {
         let full_incs = vec![mk_inc(false, PpIncOutcome::Entered); 1_000];
         let full_stream = PpStream { incs: full_incs, ..PpStream::default() };
         let mut nonro2 = |_: FileId| false;
-        let mut cls2 = Classes { file_nonro: &mut nonro2, row_ro: &[], main_ro: true };
+        let mut cls2 =
+            Classes { file_nonro: &mut nonro2, row_ro: &[], main_ro: true, closed_world: false };
         let full_res = run(&full_stream, &mut cls2, false);
         assert_eq!(full_res.work_steps, 1_000);
 
@@ -734,7 +803,8 @@ mod tests {
                 ..PpStream::default()
             };
             let mut f = |_: FileId| false;
-            let mut c = Classes { file_nonro: &mut f, row_ro: &[], main_ro: true };
+            let mut c =
+                Classes { file_nonro: &mut f, row_ro: &[], main_ro: true, closed_world: false };
             run(&stream, &mut c, false).work_steps
         };
         let r1 = run_reads(1);

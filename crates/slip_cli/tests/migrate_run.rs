@@ -3577,6 +3577,8 @@ mod lost_calls;
 #[path = "migrate_run/refused.rs"]
 mod refused;
 
+#[path = "migrate_run/computed_include.rs"]
+mod computed_include;
 #[path = "migrate_run/header_included_twice.rs"]
 mod header_included_twice;
 #[path = "migrate_run/tag_heads.rs"]

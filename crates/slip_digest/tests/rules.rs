@@ -3804,6 +3804,18 @@ fn wp180_disk_shard_edited(
     edit: impl FnOnce(&mut slip_kiln::inclusions::Inclusions, &slip_kiln::kiln::source::SourceManager)
     + Send,
 ) -> (slip_model::Shard, Option<Output>, slip_model::Digest) {
+    wp180_disk_shard_in_world(root, main_rel, extra_argv, false, edit)
+}
+
+/// As [`wp180_disk_shard_edited`], in the world the run declares.
+fn wp180_disk_shard_in_world(
+    root: &Path,
+    main_rel: &str,
+    extra_argv: &[&[u8]],
+    closed_world: bool,
+    edit: impl FnOnce(&mut slip_kiln::inclusions::Inclusions, &slip_kiln::kiln::source::SourceManager)
+    + Send,
+) -> (slip_model::Shard, Option<Output>, slip_model::Digest) {
     use slip_kiln::{ParseOptions, parse_observer_with};
     use slip_model::hash::content_digest;
     use slip_model::keys::{Key, KeyKind, Name, Parent, Rule};
@@ -3855,7 +3867,7 @@ fn wp180_disk_shard_edited(
     p_opts.lookups = true;
     p_opts.resolve_skipped_includes = true;
     let owned_named = |written: &str| owned_file_named(&real_root, written);
-    let skipped = SkippedIncludePolicy { closed_world: false, owned_named: &owned_named };
+    let skipped = SkippedIncludePolicy { closed_world, owned_named: &owned_named };
     let (shard, res) = parse_observer_with(&obs, Phase::Verify, 1, p_opts, |unit| {
         let mut inc = unit.inclusions().expect("pp_record enabled").clone();
         edit(&mut inc, unit.sm());
@@ -9720,6 +9732,19 @@ fn r180_linked(
     argv: &[&[u8]],
     links: &[(&str, &str)],
 ) -> R180 {
+    r180_in_world(name, dep, extra, main, argv, links, false)
+}
+
+/// As [`r180_linked`], in the world the run declares.
+fn r180_in_world(
+    name: &str,
+    dep: &str,
+    extra: &[(&str, &str)],
+    main: Option<&str>,
+    argv: &[&[u8]],
+    links: &[(&str, &str)],
+    closed_world: bool,
+) -> R180 {
     let mut files: Vec<(&str, &str)> =
         vec![("own/own.h", R180_OWN), ("dep/dep.h", dep), ("main.cpp", main.unwrap_or(R180_MAIN))];
     files.extend_from_slice(extra);
@@ -9728,7 +9753,8 @@ fn r180_linked(
     for (path, target) in links {
         std::os::unix::fs::symlink(target, root.join(path)).unwrap();
     }
-    let (out, ok) = wp180_disk_digest(root, "main.cpp", argv, |_| {});
+    let (_, out, ok) = wp180_disk_shard_in_world(root, "main.cpp", argv, closed_world, |_, _| {});
+    let out = out.expect("ok parse");
     let wa1 = Cause::Unsupported("ownership/skipped-group-reads-owned-macro");
     let refused = out.causes.iter().any(|(k, c)| *k == ok && *c == wa1);
     let sites = out
@@ -10523,6 +10549,188 @@ fn wp180r3_computed_include_controls() {
     r3_accepted("ctl_owned", "#ifdef NOPE\n", &[], Some(main));
     let ctl_ro = "#define H \"x.h\"\n#include H\n#ifdef NOPE\n";
     r3_refused("ctl_ro", ctl_ro, &[("dep/x.h", "")], None);
+}
+
+const WP901_LIB: &str = "namespace vend { template <class T> struct Box { T t; }; }\n";
+
+/// WP-901 (`spec/verify.md` §2.1 rule (2) (g)): under a closed world a computed
+/// inclusion in read-only text whose operand read only clean definitions is
+/// judged as the inclusion of the same header written out. In the open world
+/// each is refused, at the directive.
+#[test]
+fn wp901_clean_computed_include_is_judged_as_written() {
+    let judged = |name: &str, dep: &str, line: u64| {
+        let dep = format!("#pragma once\n{dep}{WP901_LIB}");
+        let user = [("dep/user.h", "#pragma once\n")];
+        let [open, closed] = [false, true]
+            .map(|closed| r180_in_world(name, &dep, &user, None, &[b"-Idep"], &[], closed));
+        assert!(open.refused, "{name}: accepted in the open world");
+        assert_eq!(open.opener, Some(("dep.h".to_owned(), line)), "{name}: the directive");
+        assert!(!closed.refused, "{name}: refused at {:?}", closed.opener);
+    };
+    let defaulted = "#if !defined(VEND_USER_CONFIG) && !defined(VEND_NO_USER_CONFIG)\n\
+                     #  define VEND_USER_CONFIG <user.h>\n#endif\n#ifdef VEND_USER_CONFIG\n\
+                     #  include VEND_USER_CONFIG\n#endif\n";
+    judged("wp901-a", defaulted, 6);
+    judged("wp901-b", "#define VEND_USER_CONFIG <user.h>\n#include VEND_USER_CONFIG\n", 3);
+    judged("wp901-chain", "#define A B\n#define B <user.h>\n#include A\n", 4);
+    judged("wp901-call", "#define HDR(x) <x.h>\n#include HDR(user)\n", 3);
+}
+
+/// WP-901: what keeps a computed inclusion in read-only text a hit of rule
+/// (2)(g) in either world, one program for each. The opener is the directive.
+#[test]
+fn wp901_computed_include_with_an_unclean_operand_refused() {
+    let hm = Some(R180_HOOKS_MAIN);
+    let user = ("dep/user.h", "");
+    let refused = |name: &str, dep: &str, extra: &[(&str, &str)], main: Option<&str>, line: u64| {
+        for closed in [false, true] {
+            let r = r180_in_world(name, dep, extra, main, &[b"-Idep"], &[], closed);
+            assert!(r.refused, "{name}, closed world {closed}: not refused");
+            let at = Some(("dep.h".to_owned(), line));
+            assert_eq!(r.opener, at, "{name}, closed world {closed}: the directive");
+        }
+    };
+    let x = ("own/hooks.h", "#define OWN_X 1\n");
+    let own_h = ("own/hooks.h", "#define H \"user.h\"\n");
+    refused("wp901-owned", "#include H\n", &[own_h, user], hm, 1);
+    let influenced = "#if OWN_X\n#define H \"user.h\"\n#endif\n#include H\n";
+    refused("wp901-influenced", influenced, &[x, user], hm, 4);
+    // An owned `#undef` between two read-only definitions.
+    let main = "#include \"dep/pre.h\"\n#include \"own/kill.h\"\n#include \"own/own.h\"\n\
+                #include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let undef = [("dep/pre.h", "#define H \"other.h\"\n"), ("own/kill.h", "#undef H\n"), user];
+    refused("wp901-undef", "#define H \"user.h\"\n#include H\n", &undef, Some(main), 2);
+    let arg = ("own/hooks.h", "#define OWN_NAME user\n");
+    let call = "#define HDR(x) <x.h>\n#include HDR(OWN_NAME)\n";
+    refused("wp901-argument", call, &[arg, user], hm, 2);
+    // The builtins whose value is state. Each operand names a file that is there.
+    refused("wp901-file", "#line 1 \"user.h\"\n#include __FILE__\n", &[user], None, 2);
+    let line = "#define NAME(n) <user##n.h>\n#define HDR(n) NAME(n)\n#include HDR(__LINE__)\n";
+    refused("wp901-line", line, &[("dep/user3.h", "")], None, 3);
+    // The owned stack events come after the directive.
+    let main = "#include \"own/own.h\"\n#include \"dep/dep.h\"\n#include \"own/stack.h\"\n\
+                int u(acme::T* p) { return p->v; }\n";
+    let stack = format!("{}{}", r180_push("H"), r180_pop("H"));
+    let clean = "#define H \"user.h\"\n#include H\n";
+    refused("wp901-stack", clean, &[("own/stack.h", &stack), user], Some(main), 2);
+    let under = "#define H \"user.h\"\n#if OWN_X\n#include H\n#endif\n";
+    refused("wp901-under", under, &[x, user], hm, 3);
+    // The stream has no order (`k_r4`).
+    let unordered = "#define A 1\n#define ID(x) x\n#define H \"user.h\"\nID(\n#ifdef A\n\
+                     _Pragma(\"push_macro(\\\"Q\\\")\")\n#endif\n)\n#include H\n#ifdef Q\n#endif\n";
+    refused("wp901-unordered", unordered, &[user], None, 9);
+}
+
+/// WP-901: under a closed world a clean computed inclusion that names an owned
+/// header gets what the written one gets: entered, and skipped after owned code
+/// has read the header, where the skip taints it.
+#[test]
+fn wp901_clean_computed_include_of_an_owned_header_is_the_written_one() {
+    let two = ("own/two.h", "#pragma once\nnamespace acme { struct Two { int v; }; }\n");
+    let hides = "#pragma once\n#if 0\n#include \"none.h\"\n#endif\n\
+                 namespace acme { struct Two { int v; }; }\n";
+    let first = "#include \"own/own.h\"\n#include \"own/two.h\"\n#include \"dep/dep.h\"\n\
+                 int u(acme::T* p) { return p->v; }\n";
+    let programs = [
+        ("entered", two, R180_MAIN),
+        ("skipped", two, first),
+        ("tainted", ("own/two.h", hides), first),
+    ];
+    for (name, header, main) in programs {
+        let [written, computed] =
+            ["#include \"../own/two.h\"\n", "#define H \"../own/two.h\"\n#include H\n"].map(
+                |head| {
+                    let dep = format!("{head}namespace dep_ns {{ void k(acme::Two*); }}\n");
+                    let files =
+                        [("own/own.h", R180_OWN), ("dep/dep.h", &*dep), ("main.cpp", main), header];
+                    let scratch = r180_scratch(&format!("wp901-own-{name}"), &files);
+                    let (_, out, order) =
+                        wp180_disk_shard_in_world(scratch.path(), "main.cpp", &[], true, |_, _| {});
+                    let out = out.expect("ok parse");
+                    let causes: Vec<_> =
+                        out.causes.iter().map(|(k, c)| (*k == order, *c)).collect();
+                    println!("{name}: {causes:?}, {} groups", out.digests.groups.len());
+                    (causes, out.digests.groups.len())
+                },
+            );
+        assert_eq!(written, computed, "{name}");
+        assert_eq!(written.0.is_empty(), name != "tainted", "{name}: {written:?}");
+    }
+}
+
+/// `head` as [`r180_case`] has it. The two verdicts: refused at `line` in the
+/// open world, and accepted under a closed one.
+fn wp901_only_the_open_world_refuses(
+    name: &str,
+    head: &str,
+    extra: &[(&str, &str)],
+    main: Option<&str>,
+    argv: &[&[u8]],
+    line: u64,
+) {
+    let dep = format!("{head}{R180_TAIL}");
+    let [open, closed] =
+        [false, true].map(|closed| r180_in_world(name, &dep, extra, main, argv, &[], closed));
+    assert!(open.refused, "{name}: accepted in the open world");
+    assert_eq!(open.opener, Some(("dep.h".to_owned(), line)), "{name}: the directive");
+    assert!(!closed.refused, "{name}: refused at {:?}", closed.opener);
+}
+
+/// The `#define`s of a group this reader skips, whose macros choose the file.
+const WP901_AB: [(&str, &str); 2] = [("dep/a.h", ""), ("dep/b.h", "#define FEATURE 1\n")];
+
+/// The build that differs is the library's own, which has no owned `#undef a`
+/// and includes `b.h`; the database does not show it. Kiln records no read of an
+/// identifier that an operand leaves, so the walk does not see the `#undef`.
+#[test]
+fn wp901_known_limit_closed_world_identifier_left_in_the_operand() {
+    let main = "#include \"dep/pre.h\"\n#include \"own/kill.h\"\n#include \"own/own.h\"\n\
+                #include \"dep/dep.h\"\nint u(acme::T* p) { return p->v; }\n";
+    let head = "#include \"pre.h\"\n#define H <a.h>\n#include H\n#if FEATURE\n";
+    let pre = [("dep/pre.h", "#pragma once\n#define a b\n"), ("own/kill.h", "#undef a\n")];
+    let extra = [&pre[..], &WP901_AB].concat();
+    wp901_only_the_open_world_refuses("wp901-left", head, &extra, Some(main), &[b"-Idep"], 3);
+}
+
+/// The build that differs is the library's own, which has no owned `OWN_X`,
+/// takes the group skipped here and includes `b.h`; the database does not show
+/// it. A skipped group records no `#define` (limit (ii)).
+#[test]
+fn wp901_known_limit_closed_world_operand_defined_in_a_skipped_group() {
+    let hooks = [("own/hooks.h", "#define OWN_X 1\n"), WP901_AB[0], WP901_AB[1]];
+    let main = Some(R180_HOOKS_MAIN);
+    let first = "#ifndef OWN_X\n#define H \"b.h\"\n#endif\n#ifndef H\n#define H \"a.h\"\n#endif\n\
+                 #include H\n#if FEATURE\n";
+    wp901_only_the_open_world_refuses("wp901-skipped", first, &hooks, main, &[], 7);
+    let again = "#define H \"a.h\"\n#ifndef OWN_X\n#undef H\n#define H \"b.h\"\n#endif\n\
+                 #include H\n#if FEATURE\n";
+    wp901_only_the_open_world_refuses("wp901-redefined", again, &hooks, main, &[], 6);
+}
+
+/// The same choice with both inclusions written out. The build that differs is
+/// the library's own, and the database does not show it. Accepted in both worlds
+/// before WP-901 too.
+#[test]
+fn wp901_known_limit_closed_world_written_choice_in_a_skipped_group() {
+    let hooks = [("own/hooks.h", "#define OWN_X 1\n"), WP901_AB[0], WP901_AB[1]];
+    let head = "#ifndef OWN_X\n#define S 1\n#endif\n#ifndef S\n#include \"a.h\"\n#else\n\
+                #include \"b.h\"\n#endif\n#if FEATURE\n";
+    for closed in [false, true] {
+        let dep = format!("{head}{R180_TAIL}");
+        let r =
+            r180_in_world("wp901-written", &dep, &hooks, Some(R180_HOOKS_MAIN), &[], &[], closed);
+        assert!(!r.refused, "closed world {closed}: refused at {:?}", r.opener);
+    }
+}
+
+/// The build that differs is one with another `-DCFG`, and the database does not
+/// show it. A command-line definition is clean, as for a condition (`g10`).
+#[test]
+fn wp901_known_limit_closed_world_operand_of_the_command_line() {
+    let cfg: &[&[u8]] = &[b"-DCFG=\"a.h\""];
+    let head = "#include CFG\n#if FEATURE\n";
+    wp901_only_the_open_world_refuses("wp901-cmdline", head, &WP901_AB, None, cfg, 1);
 }
 
 /// Design 180r3 G4 (`spec/verify.md` §2.1 rule (2) (h)): a read-only
