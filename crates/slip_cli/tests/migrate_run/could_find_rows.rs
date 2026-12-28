@@ -688,25 +688,347 @@ fn set_outside_a_body_is_released_or_held() {
     }
 }
 
-/// A match of a partial specialization that failed succeeds after the move.
-/// The row of the partial specialization is marked, for a failed attempt is no
-/// selection of it; what the match gives is in rows of its own, and the code
-/// refuses.
-#[test]
-fn match_that_starts_to_succeed_is_refused_by_the_code() {
-    let text = Text {
-        w: "struct OS { };\nvoid emit();",
-        t: "template <class T, class = void> struct P { static constexpr int v = 3; };
+/// The match of the partial specialization fails for `OS`, and succeeds when
+/// `emit` has moved in: `P<OS>` is then another class. The row of the partial
+/// specialization is marked, for a match records no selection.
+const MATCH: Text = Text {
+    w: "struct OS { };\nvoid emit();",
+    t: "template <class T, class = void> struct P { static constexpr int v() { return 3; } };
+template <class T> struct P<T, decltype(void(emit(T(), 0)))> { static constexpr int v() { return 4; } };",
+    ..CHOSEN
+};
+/// The same, with the value in a static data member.
+const MATCH_DATA: Text = Text {
+    t: "template <class T, class = void> struct P { static constexpr int v = 3; };
 template <class T> struct P<T, decltype(void(emit(T(), 0)))> { static constexpr int v = 4; };",
-        main: "int legacy::emit(acme::OS, int) { return 1; }
-int main() { return acme::P<acme::OS>::v; }",
-        ..CHOSEN
+    ..MATCH
+};
+/// The reverse: the call is ambiguous when `emit` has moved in.
+const MATCH_FAILS: Text = Text {
+    w: "struct OS { };\nchar emit(OS, long);",
+    own: "struct K { };\nint emit(acme::OS, char);",
+    ..MATCH
+};
+/// The reverse by a function that moves away from a template that stays.
+const MATCH_LOST: Text = Text {
+    own: "struct Pin { };
+int emit(Pin, int);
+template <class T, class = void> struct P { static constexpr int v() { return 3; } };
+template <class T> struct P<T, decltype(void(emit(T(), 0)))> { static constexpr int v() { return 4; } };",
+    policy: "stay legacy::Pin\nstay legacy::P\n",
+    ..NO_TEXT
+};
+
+/// The text of `m.cpp` for [`MATCH`]: `emit` and what follows it.
+macro_rules! with_match {
+    ($rest:literal) => {
+        concat!("int legacy::emit(acme::OS, int) { return 1; }\n", $rest)
     };
+}
+macro_rules! with_match_fails {
+    ($rest:literal) => {
+        concat!("int legacy::emit(acme::OS, char) { return 1; }\n", $rest)
+    };
+}
+macro_rules! with_match_lost {
+    ($rest:literal) => {
+        concat!("int legacy::emit(legacy::Pin, int) { return 1; }\n", $rest)
+    };
+}
+
+/// Another specialization is used after the move. Where a command compiles the
+/// use, its code differs, and the reader is refused: in the function itself, in
+/// a constant, and in a branch that the optimizer takes.
+#[test]
+fn another_match_in_compiled_code_is_refused_by_the_code() {
+    let programs = [
+        ("used", MATCH, with_match!("int main() { return acme::P<acme::OS>::v(); }"), "3 became 4"),
+        (
+            "data",
+            MATCH_DATA,
+            with_match!("int main() { return acme::P<acme::OS>::v; }"),
+            "3 became 4",
+        ),
+        (
+            "size",
+            Text {
+                t: "template <class T, class = void> struct P { char c[3]; };
+template <class T> struct P<T, decltype(void(emit(T(), 0)))> { char c[4]; };",
+                ..MATCH
+            },
+            with_match!("int a = sizeof(acme::P<acme::OS>);\nint main() { return a; }"),
+            "`.long 3` became `.long 4`",
+        ),
+        (
+            "fails",
+            MATCH_FAILS,
+            with_match_fails!("int main() { return acme::P<acme::OS>::v(); }"),
+            "4 became 3",
+        ),
+        (
+            "lost",
+            MATCH_LOST,
+            with_match_lost!("int main() { return legacy::P<legacy::Pin>::v(); }"),
+            "4 became 3",
+        ),
+    ];
     for compiler in compilers() {
-        let ran = text.run("match", &compiler, "c++17", &[]);
+        for (tag, text, main, why) in programs {
+            let ran = Text { main, ..text }.run(&format!("match-{tag}"), &compiler, "c++17", &[]);
+            assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
+            left_out(&ran, "the compiler emits something else: ");
+            left_out(&ran, why);
+            let before = if why.contains("4 became 3") { 4 } else { 3 };
+            let src = ran.root.join("src");
+            assert_eq!(value(&compiler, "c++17", &src, "-O0"), before, "{}", ran.at);
+        }
+        let main = with_match!("int main() { return acme::P<acme::OS>::v() == 3 ? 1 : 2; }");
+        let case = Text { main, ..MATCH }.case("match-branch", &[]);
+        let (code, _, ran) =
+            case.run_beside(&compiler, "c++17", &[ENGINE, CLOSED], "\"-O2\",\"-c\"", &[]);
+        assert_eq!(code, 0, "{}", ran.at);
         assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
-        left_out(&ran, "the compiler emits something else: the operand 3 became 4");
+        left_out(&ran, "the compiler emits something else: the operand 1 became 2");
+        assert_eq!(value(&compiler, "c++17", &ran.root.join("src"), "-O2"), 1, "{}", ran.at);
+    }
+}
+
+/// Where no command compiles the use, no code differs (`WP-799.md` §4). The
+/// reader is released and the row listed; the option holds it. With a static
+/// data member the place is not known, and the reader is held.
+#[test]
+fn another_match_in_code_that_is_not_compiled_is_listed() {
+    let programs = [
+        (
+            "gained",
+            MATCH,
+            with_match!(
+                "inline int never() { return acme::P<acme::OS>::v(); }\nint main() { return 3; }"
+            ),
+        ),
+        (
+            "fails",
+            MATCH_FAILS,
+            with_match_fails!(
+                "inline int never() { return acme::P<acme::OS>::v(); }\nint main() { return 3; }"
+            ),
+        ),
+        (
+            "lost",
+            MATCH_LOST,
+            with_match_lost!(
+                "inline int never() { return legacy::P<legacy::Pin>::v(); }\nint main() { return 3; }"
+            ),
+        ),
+    ];
+    for compiler in compilers() {
+        for (tag, text, main) in programs {
+            let text = Text { main, ..text };
+            let ran = text.run(&format!("unused-{tag}"), &compiler, "c++17", &[]);
+            moved(&ran, &compiler, "c++17", [3, 3]);
+            assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
+            let [reader] = rows(&ran.summary, "emitted") else {
+                panic!("{}: {}", ran.at, ran.said)
+            };
+            let differing = rows(get_field(reader, "undecided").unwrap(), "differing");
+            let changed: Vec<_> = differing
+                .iter()
+                .filter(|row| get_str(row, "row") == Some("changed"))
+                .map(|row| get_str(row, "class").unwrap())
+                .collect();
+            assert_eq!(changed, ["compiled_by_no_reader"], "{}: {}", ran.at, ran.said);
+            // The class that is another one now, and the match, are listed too.
+            assert_eq!(differing.len(), 5, "{}: {}", ran.at, ran.said);
+            let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
+            let listed = stdout.lines().filter(|line| line.starts_with("released, ")).count();
+            assert_eq!(listed, 5, "{}: {stdout}", ran.at);
+
+            let held = text.run(&format!("unused-{tag}-held"), &compiler, "c++17", &[HOLD]);
+            left_out(&held, "--hold-unseen-rows: 5 row(s) that differ are not wholly in code");
+        }
+        let main = with_match!(
+            "inline int never() { return acme::P<acme::OS>::v; }\nint main() { return 3; }"
+        );
+        let ran = Text { main, ..MATCH_DATA }.run("unused-data", &compiler, "c++17", &[]);
+        left_out(&ran, "3 row(s) that differ have no known place: ");
+        let placed = first_shard(&ran, "/m.cpp").differing_rows.unwrap();
+        let unknown =
+            |s: &Option<RowSites>| s.as_ref().is_some_and(|s| s.unknown == "place/variable");
+        let held = placed.iter().filter(|r| unknown(&r.pre) || unknown(&r.post)).count();
+        assert_eq!(held, 3, "{}: {placed:?}", ran.at);
+    }
+}
+
+/// The text of `m.cpp` for [`STARTS`]: the operator, and a use that nothing calls.
+macro_rules! with_rem {
+    ($use:literal) => {
+        concat!(
+            "int legacy::operator%(acme::OS, int) { return 1; }\ninline int never() { return acme::",
+            $use,
+            "; }\nint main() { return 3; }"
+        )
+    };
+}
+
+/// Lookups of `t % 1` outside of the head of a partial specialization: a name,
+/// the header and `main`, at C++20.
+const STARTS: [(&str, &str, &str); 14] = [
+    (
+        "requires",
+        "template <class T> requires requires(T t) { t % 1; } int f(T) { return 11; }
+template <class T> int f(T) { return 5; }",
+        with_rem!("f(acme::OS())"),
+    ),
+    (
+        "trailing-requires",
+        "template <class T> int f(T) requires requires(T t) { t % 1; } { return 11; }
+template <class T> int f(T) { return 5; }",
+        with_rem!("f(acme::OS())"),
+    ),
+    (
+        "member-requires",
+        "template <class T> struct C {
+  int g() requires requires(T t) { t % 1; } { return 11; }
+  int g() const { return 5; }
+};",
+        with_rem!("C<acme::OS>().g()"),
+    ),
+    (
+        "if-constexpr",
+        "template <class T> int f(T t) {
+  if constexpr (requires { t % 1; }) return 11; else return 5;
+}",
+        with_rem!("f(acme::OS())"),
+    ),
+    (
+        "noexcept",
+        "template <class T> void g(T t) noexcept(requires { t % 1; }) { }
+inline int f(OS o) { return noexcept(g(o)) ? 11 : 5; }",
+        with_rem!("f(acme::OS())"),
+    ),
+    (
+        "default-argument",
+        "template <class T, class = decltype(T() % 1)> int f(T, int) { return 11; }
+template <class T> int f(T, long) { return 5; }",
+        with_rem!("f(acme::OS(), 0)"),
+    ),
+    (
+        "signature",
+        "template <class T> auto f(T t, int) -> decltype(t % 1) { return 11; }
+template <class T> int f(T, long) { return 5; }",
+        with_rem!("f(acme::OS(), 0)"),
+    ),
+    (
+        "concept",
+        "template <class T> concept rem = requires(T t) { t % 1; };
+template <class T> int f(T) { return rem<T> ? 11 : 5; }",
+        with_rem!("f(acme::OS())"),
+    ),
+    (
+        "constrained",
+        "template <class T> concept rem = requires(T t) { t % 1; };
+template <rem T> int f(T) { return 11; }
+template <class T> int f(T) { return 5; }",
+        with_rem!("f(acme::OS())"),
+    ),
+    (
+        "explicit",
+        "template <class T> struct E { explicit(requires(T t) { t % 1; }) E(int) {} };
+int f(E<OS>);
+char f(...);",
+        with_rem!("f(1) ? 1 : 0"),
+    ),
+    (
+        "guide",
+        "template <class T> struct G { int n; template <class U> G(U, long) : n(sizeof(T)) {} };
+template <class T> G(T, long) -> G<char>;
+template <class T> G(T t, int) -> G<decltype(void(t % 1), 0LL)>;",
+        with_rem!("G(acme::OS(), 0).n"),
+    ),
+    (
+        "constrained-guide",
+        "template <class T> struct G { int n; template <class U> G(U, long) : n(sizeof(T)) {} };
+template <class T> G(T, long) -> G<char>;
+template <class T> requires requires(T t) { t % 1; } G(T t, int) -> G<long long>;",
+        with_rem!("G(acme::OS(), 0).n"),
+    ),
+    (
+        "friend",
+        "template <class T> struct A {
+  template <class U> friend auto h(A, U u, int) -> decltype(u % 1) { return 11; }
+  template <class U> friend int h(A, U, long) { return 5; }
+};
+inline int f() { return h(A<int>(), OS(), 0); }",
+        with_rem!("f()"),
+    ),
+    (
+        "conversion",
+        "struct C { template <class T, class = decltype(T() % 1)> operator T() const { return T(); } };
+inline int f(OS) { return 11; }
+inline int f(...) { return 5; }",
+        with_rem!("f(acme::C())"),
+    )
+];
+
+/// `t % 1` fails for an `OS`, and succeeds when the operator has moved in. In
+/// each other place than the head of a partial specialization the selection is
+/// recorded, and verify refuses, although only `never` uses it, which no command
+/// compiles.
+#[test]
+fn lookup_that_starts_to_succeed_refuses() {
+    let compiler = clang();
+    for (tag, t, main) in STARTS {
+        let own = "struct K { };\nint operator%(acme::OS, int);";
+        let text = Text { w: "struct OS { };", t, own, main, policy: "" };
+        let ran = text.run(&format!("starts-{tag}"), &compiler, "gnu++20", &[]);
+        assert_eq!(ran.patch, "", "{}", ran.at);
+        assert_eq!(counter(&ran, "sets_only"), 0, "{}", ran.at);
+        let (_, findings) = judged(&ran, "/m.cpp");
+        assert!(findings.iter().any(|(kind, _)| *kind == FindingKind::Changed), "{}", ran.at);
+        assert!(rows(&ran.summary, "unconfirmed").is_empty(), "{}: {}", ran.at, ran.said);
+        assert_eq!(value(&compiler, "gnu++20", &ran.root.join("src"), "-O0"), 3, "{}", ran.at);
+    }
+}
+
+/// An assertion about the value does not hold in the image: it does not
+/// compile, and no compiler is asked about its code.
+#[test]
+fn another_match_that_an_assertion_sees_refuses() {
+    let main = with_match!("static_assert(acme::P<acme::OS>::v() == 3);\nint main() { return 3; }");
+    for compiler in compilers() {
+        let ran = Text { main, ..MATCH }.run("match-assert", &compiler, "c++17", &[]);
+        assert_eq!(ran.patch, "", "{}", ran.at);
+        assert!(rows(&ran.summary, "unconfirmed").is_empty(), "{}: {}", ran.at, ran.said);
+        let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
+        let why = "src/m.cpp: diagnostic: static assertion failed";
+        let first = stdout.lines().find(|line| line.starts_with("first rejected ")).unwrap();
+        assert!(first.contains(why), "{first}");
+    }
+}
+
+/// One file compiles the use, and in another nothing does. The first is
+/// refused by its code, and nothing is published, although the code of the
+/// other is equal. If no file compiles it, both are released.
+#[test]
+fn another_match_that_only_another_reader_compiles_refuses() {
+    let a = "#include \"own.h\"\n#include \"dep/t.h\"\nint a(legacy::K) { return 1; }
+inline int never() { return acme::P<acme::OS>::v(); }\n";
+    let used = with_match!("int main() { return acme::P<acme::OS>::v(); }");
+    let not_used = with_match!("int main() { return 3; }");
+    for compiler in compilers() {
+        let run = |tag, main| {
+            let case = Text { main, ..MATCH }.case(tag, &[("a.cpp", a)]);
+            case.run(&compiler, "c++17", &[ENGINE, CLOSED])
+        };
+        let ran = run("match-other", used);
+        left_out(&ran, "the operand 3 became 4");
+        let main = get_str(&rows(&ran.summary, "unconfirmed")[0], "main").unwrap();
+        assert!(main.ends_with("/m.cpp"), "{main}");
         assert_eq!(value(&compiler, "c++17", &ran.root.join("src"), "-O0"), 3, "{}", ran.at);
+
+        let ran = run("match-no-other", not_used);
+        moved(&ran, &compiler, "c++17", [3, 3]);
+        assert_eq!(rows(&ran.summary, "emitted").len(), 2, "{}: {}", ran.at, ran.said);
     }
 }
 
