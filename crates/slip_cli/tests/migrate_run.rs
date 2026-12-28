@@ -2591,6 +2591,8 @@ mod wp463_ladders;
 mod wp465_reselected;
 #[path = "migrate_run/wp468_body.rs"]
 mod wp468_body;
+#[path = "migrate_run/zz_unseen_lookup.rs"]
+mod zz_unseen_lookup;
 #[path = "migrate_run/wp471_convergence.rs"]
 mod wp471_convergence;
 #[path = "migrate_run/wp471_repair.rs"]
