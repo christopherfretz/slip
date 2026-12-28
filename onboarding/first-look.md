@@ -6,7 +6,7 @@ build compiler confirms equal code. It **does not change any source file**.
 Parts A and B give a first reading. Part C lets the search continue to its
 budget on a fresh run.
 
-Status: v0.6. Rehearsed on Debian 13 with GCC 13 at `-std=gnu++17` on an open-source C++ project. Untested on
+Status: v0.7. Rehearsed on Debian 13 with GCC 13 at `-std=gnu++17` on an open-source C++ project. Untested on
 other distributions. If a command here is refused as written, that is a result: report the first error line
 and stop that part.
 
@@ -44,6 +44,9 @@ that holds **only the component's commands** (its sources and its tests). If the
 more, filter it by the component's directories.
 
 ## Step 1: build Slip
+
+If you already have this branch, follow the [update steps](README.md#updates)
+before using the new tool. For a new checkout, follow the steps below.
 
 The prerequisites are a Rust toolchain (the version is pinned by `rust-toolchain.toml`), a C compiler and
 linker for it, and about 3 GB of disk for the checkout and the build (the release build alone took 1.5 GB).
@@ -166,6 +169,9 @@ So Part B gets a database without the files named in `parse.err`:
 python3 "$K/mkdb.py" /path/to/compile_commands.json db-b.json /path/to/the/g++ parse.err
 ```
 
+If every command passed and you have no error file, omit the final
+`parse.err` argument. Use the same build compiler as in Step 2.
+
 Check that the "named in the error file" count it prints equals the number of refused units of Part A. If it
 is lower, the paths did not match: report that and remove the entries by hand.
 
@@ -180,6 +186,10 @@ compiler. The scratch filesystem must permit execution.
 
 List the compiler words **locally**. The left side of each mapping must
 match the database exactly, including a version suffix or relative path.
+Run `<compiler> --version` for each spelling in the database, and if a
+bare name resolves to another version, make the database name the
+build's own compiler by its versioned spelling (for example, `g++-13`
+when `g++` finds GCC 14).
 
 ```bash
 python3 -c 'import json; print("\n".join(sorted({e["arguments"][0] for e in json.load(open("db-b.json"))})))'
@@ -189,7 +199,10 @@ python3 -c 'import json; print("\n".join(sorted({e["arguments"][0] for e in json
 rejects that option. The wrapper removes just that argument when Slip
 invokes GCC, including during the comparison. It reads the real compiler
 path from a sibling file because the comparison clears the caller's
-environment. Keep the wrapper, that file and the compiler fixed for the run.
+environment. If a spelling names a launcher that needs its environment,
+put the absolute path of the real compiler binary in the sibling file.
+Check each database spelling and its wrapper with `--version` before
+starting. Keep the wrapper, that file and the compiler fixed for the run.
 
 Set these values for your build. Use absolute paths for `ROOT`, `OUT` and
 the real compiler. Choose a new `OUT` outside the checkout.
@@ -257,7 +270,51 @@ you the search used both judgments. It gives no final migration count.
 - `--unlisted-readonly` keeps other paths read-only. If a directory within an owned tree must stay read-only, list the narrower owned paths instead.
 - Keep `final.patch` local. The command writes proposed edits to that file and leaves the checkout untouched.
 
-### Read the result
+### Reading the result
+
+**Progress.** Most lines in `migrate.log` appear when the run ends.
+From a second shell with the same `OUT`, list completed phase records and
+judgments in time order. Check the final summary for publication.
+
+```bash
+ls -lt "$OUT"/store/runs/*/*.run
+ls -lt "$OUT"/rounds/site-ladders-*.json
+```
+
+**Symbol counts.** These fields under `emitted_readers` describe how
+Slip compared symbols. None requires action.
+
+- `proposed_without_row.readers` counts compared readers for which Slip
+  proposed GCC symbol names without a matching entry in the front end's
+  list. `not_asked` counts class symbols such as vtables for which Slip
+  skips the list. `not_listed` counts the other proposals without an entry.
+- `paired_by_order.pairs` counts pairs matched by order of appearance
+  when the front end supplied no name. It covers the last judged image,
+  including pairs in refused readers. `paired_by_order.refused` counts refusals for
+  symbols without a name by reason across **all** images, once per reader per image.
+- `paired_by_order.named_not_in_text` counts functions and variables for
+  which none of the names recorded for the source appears in its
+  assembly. This includes functions for which the compiler emitted nothing.
+
+**Which readers reach the compiler?** For readers of changed files, Slip
+asks for a comparison when verify accepts the reader or leaves only
+eligible undecided rows, such as rows equal on both sides.
+`not_accepted_by_verify` counts readers that fail this check.
+In v0.6 a refusal for `#include MACRO` in a read-only header prevented
+comparison. In a closed world v0.7 checks what the operand read and can
+treat it like a written header name when the recorded definitions come
+from the library and owned code cannot influence the choice.
+
+**Changed strings.** Even with otherwise identical code, a changed
+string constant gives `a changed text is not accepted yet`, for example
+when a macro prints its argument or `__PRETTY_FUNCTION__` includes a
+renamed type. With more judgments Slip can keep the affected declaration
+in place and publish the rest, though it may have to keep more.
+A later kit is planned to accept changes proved to come from printed
+macro arguments. If verify already accepts the reader,
+`--publish-unconfirmed=<file>` explicitly allows publication despite
+that reader's compiler refusal (use the observer ID for an ambiguous
+file, expect `NOT CONFIRMED` and exit 5).
 
 `summary.json` reports the judged image. If no image was published,
 `emitted_readers` can still describe the last comparison. Read the

@@ -27,7 +27,17 @@ Scripts used by the procedures are in this folder:
 
 ## Updates
 
-The branch only moves forward. `git pull` brings newer procedures and a newer tool; rebuild after a pull.
+For an existing checkout of this branch, update the front end to the
+revision named by the new checkout before rebuilding. Run these commands
+from the top of the Slip checkout.
+
+```bash
+git pull --ff-only
+git submodule update --init kiln
+cargo build --release -p slip_cli --bin slip
+./target/release/slip --version
+git rev-parse HEAD
+```
 
 **v0.7, 2026-12-28 (evening)** cures five causes that stopped a run or
 refused many readers. Three of the five parts are still in review.
@@ -44,9 +54,14 @@ refused many readers. Three of the five parts are still in review.
   no longer stops the run, unless the move touches a place that lookup
   names.
 
-After the pull: rebuild, and delete the stores, baselines and precompiled
-headers of the earlier tool (the front end's formats changed). Then run
-[first-look.md](first-look.md) Part B as before, and `counts.py`.
+The front end's formats changed. Before the first v0.7 run, discard the
+earlier tool's stores, baselines, precompiled headers, module files and
+images. Use a fresh scratch directory. Repeat the parse census if the
+previous tool refused any commands, since v0.7 may now read them. Then
+follow [Part B](first-look.md#part-b-two-judgments) and run `counts.py`.
+
+[Reading the result](first-look.md#reading-the-result) explains progress, symbol counts and compiler refusals.
+
 A policy line that names an unnamed entity by its key (`@...`) is valid
 only in the copy of the tree it was written for.
 
