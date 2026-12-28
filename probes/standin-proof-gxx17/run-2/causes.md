@@ -582,3 +582,125 @@ refutations for unaccounted substitutions.
 | DiagnosticTest.cpp | 1 deduction at gtest-printers.h:233 and 1 `StreamSwitch` match at raw-ostream.h:66 |
 | FileEntryTest.cpp | 1 `FindFirstPrinter` match at gtest-printers.h:325 and 1 `StreamSwitch` match at raw-ostream.h:66 |
 | FileManagerTest.cpp | 2 `FindFirstPrinter` matches at gtest-printers.h:325 and 2 `StreamSwitch` matches at raw-ostream.h:66 |
+
+UNLANDED PROOF BRANCH, PARTS UNREVIEWED
+Slip e2135e274d44a5d8ba212ae8bca024febcd77622, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53
+aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full
+First merge + main, WITHOUT the second round of WP-862.
+
+## F8. Where the range-for selections are
+
+**The front end records range-for choices on the statement.** The expression
+join cannot reach them. Of the 185 source/image pairs, only two have
+concrete loop choices, for three specializations in all. A scratch
+encoding that includes those choices gives identical selection bytes
+and equal relaxed digests in **185 of 185** pairs.
+
+### The join
+
+In production, `stmt::range_for` writes R strictly. There is no native
+statement result from `gpat::join_set_entries`, whose argument is an
+`ExprId`. I added a statement input to that join in a scratch build,
+offered R as `OperLookup` and checked the walked list against
+`oper_lookups.of_stmt`. The adapter used the same refusal as an
+operator with a set but no pattern entry.
+
+**All 13 definitions, on both sides of all 185 pairs, gave
+`NotAdmitted` in that probe.** Even the empty lists have a set.
+`PatternNode::Oper` needs an expression and a slot. There is no
+statement variant, and the dependent head has no condition, increment
+or loop-variable initializer expression to join instead. This stops
+before `whole_definition_set`, the ADL bit or the comparison of found
+declarations. The statement's `OperSetId` by itself carries no such
+whole-set mark.
+
+### Which selections exist
+
+I read the live `TokenLessSelection` rows at
+`TokenLessCause::Stmt(root)`, following `stmt_pattern_origin` if
+present. Every statement here was its own root. Each had five dependent
+rows, with no specialization or selected entity and `how = None`.
+`stmt_oper_routes_complete` was true throughout. It checks all five
+roles on the pattern and on each recorded specialization, plus route
+completeness on every row. It does not count instantiations independently.
+
+| Loop | Pairs | Concrete records on each side |
+|---|---:|---|
+| `PagedVector::clear` | 12 | SourceManager.cpp only, one specialization |
+| `SetVector::makeBig` | 4 | Module.cpp only, two specializations |
+| `is_contained(initializer_list, …)`, `StringMap::operator==`, `concat_iterator::increment` | 22 each | None |
+| The other eight definitions in F5 and F6 | 103 | None |
+
+Each of the three specializations had member `RangeBegin` and
+`RangeEnd` with selected declarations. All nine operator choices
+(`RangeNe`, `RangeInc`, `RangeDeref`) had `how = Builtin`, no
+entity and zero rewrite/reversal flags. No implicit operator had a
+`SpecRef`. The reference tables were on, with zero `spec_miss` records
+on either side.
+
+I also parsed this C++17 example with recording on.
+
+```cpp
+template<class R> void loop(R& r) { for (auto x : r) (void)x; }
+void use(int (&a)[2]) { loop(a); }
+```
+
+It has **zero live `SpecRef` rows** and zero misses, yet all five
+concrete statement rows name the specialization and say `Builtin`.
+With a range whose member `begin` and `end` return `int*`, the three
+operators stay built-in. Changing the iterator to a class with member
+operators gave `Member` and three selected method declarations. Free
+operators declared after the template in the iterator's associated
+namespace gave `Adl` and three selected function declarations. The
+three variants also had zero live `SpecRef` rows and zero misses.
+
+### Selection control
+
+`gpat::encode_sel_rows` takes `WrittenRefId` slots and looks up live
+`SpecRefId`s. Merely marking R as a site feeds it **none** of the
+statement records. For a separate control I used the same row encoder
+on the concrete statement rows, assigning distinct slots to `!=`, `++`,
+`*`, `begin` and `end`. Each row writes the specialization reference,
+slot, selected entity reference or built-in tag, and rewrite/reversal
+bits. I inserted the sorted, deduplicated rows at R's position among
+the set sites and recomputed `relaxed` with the F5 marker and unchanged
+facts. The dependent placeholders contribute no choices.
+
+There were 183 empty R selections, one with five rows and one with ten.
+The full `sel` bytes matched pairwise, including the other sites. I
+decoded the new rows and checked every slot, reference and tag against
+the front end. All 30 single-reader replays preserved the F5 verdicts
+and counters. No migration or compiler comparison was run for this
+reading.
+
+### Place under the first rule
+
+I followed `enclosing` and its declaration contexts for each live
+written specialization row, deduplicated the specializations and used
+`sites::Reader::holder` on both sides. With no row I used the pattern
+key as the single `NotCompiled` place.
+
+| Pairs | Compiled here | Compiled by no reader | Class | Another reader | Unknown |
+|---|---:|---:|---:|---:|---:|
+| F6, R is the only site (18) | 2 | 16 | 0 | 0 | 0 |
+| F5, R alone changes (60) | 0 | 60 | 0 | 0 | 0 |
+| F5, R and expressions change (107) | 0 | 106 | 1 | 0 | 0 |
+
+The two compiled rows come from **other written references**.
+`clear` has three entries at PagedVector.h:155, 158 and 163 for one
+specialization. `makeBig` has the member at SetVector.h:360 for each
+of two. Their compiled holder unit keys exclude the pattern key, so
+`CompiledHere::judge` finds no overlap for the other readers of those
+patterns. The class row is MapVector.h:193 in SourceManager.cpp, two
+type references in the signature and no concrete loop choice.
+
+### What would need to change
+
+**Front end.** The existing statement records supply the selection
+evidence in these cases, including the array example where an
+expression join would need a missing `PatternNode::Oper` and `SpecRef`.
+
+**`slip_digest`.** Give R a statement join that checks the root and
+complete roles and routes, keeps the strict payload and site position,
+encodes concrete choices by role, and includes their specialization
+keys in the place search even when there is no written reference.
