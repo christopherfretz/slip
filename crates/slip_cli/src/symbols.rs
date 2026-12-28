@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use slip_cdb::check::FrontEndCheck;
-use slip_digest::symbols::{Asked, GIVEN_OBJECTS, Symbol};
+use slip_digest::symbols::{Asked, GIVEN_OBJECTS, GIVEN_TEXTS, Symbol};
 use slip_exec::store::Store;
 use slip_kiln::unit_symbols::{Compiler, Family, compiler_of};
 use slip_kiln::{KilnCheck, clang_level};
@@ -122,7 +122,9 @@ pub(crate) fn sides(
     if !compared || source.observer != image.observer {
         return Ok(None);
     }
-    let given = |shard: &Shard| shard.counters.iter().any(|c| c.name == GIVEN_OBJECTS);
+    let given = |shard: &Shard| {
+        shard.counters.iter().any(|c| [GIVEN_OBJECTS, GIVEN_TEXTS].contains(&&*c.name))
+    };
     let given_objects = given(source) || given(image);
     let (Some((source, mut owners)), Some((image, more))) =
         (read(store, source)?, read(store, image)?)

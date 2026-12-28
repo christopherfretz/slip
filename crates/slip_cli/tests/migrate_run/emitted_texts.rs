@@ -5,6 +5,7 @@
 //! image is written ([`Ran::respelled`]).
 
 use super::emitted_images::{Compiler, LADDERS, Program, Ran, STANDARDS, clang, gccs};
+use super::equal_undecided::Case;
 use super::wp463_ladders::rows;
 use super::*;
 
@@ -205,6 +206,13 @@ int main() {{ struct legacy::S *p = nullptr; SAID(legacy::one()); return which(p
     right("length", &main, 13, true);
 }
 
+/// The names of types of the one reader that the report lists, before and after.
+fn listed(ran: &Ran) -> Vec<[String; 2]> {
+    let [reader] = rows(&ran.summary, "emitted") else { panic!("{}", ran.said) };
+    let pair = |v: &Value| ["before", "after"].map(|k| get_str(v, k).unwrap().to_owned());
+    rows(reader, "type_names").iter().map(pair).collect()
+}
+
 /// 7 before and 50 after, for the program reads the name of a type. It follows
 /// the rename, so the image is published, and the name is listed.
 #[test]
@@ -222,11 +230,6 @@ namespace legacy {{ struct S {{ int v; }}; }}
 int main() {{ volatile int one = 1; return {read} ? 7 : 50; }}
 "
         )
-    };
-    let listed = |ran: &Ran| -> Vec<[String; 2]> {
-        let [reader] = rows(&ran.summary, "emitted") else { panic!("{}", ran.said) };
-        let pair = |v: &Value| ["before", "after"].map(|k| get_str(v, k).unwrap().to_owned());
-        rows(reader, "type_names").iter().map(pair).collect()
     };
     let name = program("typeid(legacy::S).name()[one] == '6'");
     each("type-name", &name, |compiler, standard, ran| {
@@ -428,4 +431,200 @@ int main(int n, char **) { return n > 9 ? other::g(n) : legacy::f(7); }
     each("given-twin", &twin, |compiler, standard, ran| {
         assert_ne!(ran.patch, "", "{} {standard}: {}", compiler.name, ran.said);
     });
+}
+
+/// What a `std::function` does with the type of its target, without the library:
+/// `Fn` takes any object that can be called.
+const FREE: &str = "namespace std { struct type_info { virtual ~type_info();
+  const char *name() const { return text; } const char *text; }; }
+const void *volatile seen;
+template <class F> struct Handler {
+  static const std::type_info *type() { return &typeid(F); }
+  static int call(void *f, int v) { return (*static_cast<F *>(f))(v); } };
+struct Fn { void *f; int (*call)(void *, int); const std::type_info *(*type)();
+  template <class F> Fn(F &f) : f(&f), call(&Handler<F>::call), type(&Handler<F>::type) {} };
+";
+const CLOSURE: &str = "auto l = [](int v) { return v + 1; };";
+const CALLED: &str = "Fn f(l); seen = f.type(); return f.call(f.f, x);";
+
+/// Each listed name is that of the source with the root moved. Returns how many.
+fn follow(ran: &Ran) -> usize {
+    let names = listed(ran);
+    for [before, after] in &names {
+        assert!(before.contains("6legacy"), "{}: {before}", ran.at);
+        assert_eq!(*after, before.replace("6legacy", "4acme"), "{}", ran.at);
+    }
+    names.len()
+}
+
+/// g++ on AArch64 can pad between two objects with the names of types at `-O2`,
+/// and an object with such a line is not one name. KNOWN LOSS there: the image is
+/// right.
+fn padded(compiler: &Compiler, level: &str, ran: &Ran) -> bool {
+    let can = cfg!(target_arch = "aarch64") && compiler.name != "clang" && level == "-O2";
+    can && ran.patch.is_empty()
+}
+
+/// `program` is published by every compiler at both levels and keeps `value`.
+/// `pairs` names are listed.
+fn kept(tag: &str, program: &str, value: i32, pairs: usize) {
+    let program = Program { tag, dep: "", main: program };
+    for compiler in compilers("the name of a local type") {
+        for level in LEVELS {
+            let ran = program.run_with(&compiler, "c++20", "--judged-control", &[level]);
+            if padded(&compiler, level, &ran) {
+                continue;
+            }
+            ran.published(&compiler, "c++20", [value, value]);
+            assert_eq!(follow(&ran), pairs, "{}: {}", ran.at, ran.said);
+        }
+    }
+}
+
+/// `run`, which stores `target` in a `std::function`, is published in a closed world
+/// with every compiler at both levels. The whole library is read each time, so
+/// this is one standard and one mode; [`FREE`] stands in for the rest.
+fn stored(tag: &str, of_namespace: &str, target: &str, check: impl Fn(&Compiler, &Ran)) {
+    let main = format!(
+        "#include <functional>
+namespace legacy {{
+{of_namespace}
+int run(int x) {{ std::function<int(int)> f = {target}; return f(x); }}
+}}
+int main() {{ return legacy::run(1); }}
+"
+    );
+    let case = Case::new(tag, &[("m.cpp", &main)]);
+    let options = ["--judged-control", "--closed-world"];
+    for compiler in compilers("a function that stores what it calls") {
+        for level in LEVELS {
+            let level = format!("\"-c\",\"{level}\"");
+            let (code, said, ran) = case.run_beside(&compiler, "c++20", &options, &level, &[]);
+            assert_eq!(code, 0, "{}: {said}", ran.at);
+            ran.published(&compiler, "c++20", [2, 2]);
+            check(&compiler, &ran);
+        }
+    }
+}
+
+/// Before WP-915 this was refused, with g++ at both levels and with clang at `-O0`.
+#[test]
+fn wp915_a_function_that_stores_a_lambda_is_published() {
+    stored("stored-lambda", "", "[](int v) { return v + 1; }", |compiler, ran| {
+        if compiler.name == "clang" {
+            follow(ran);
+        } else {
+            let names = ["*ZN6legacy3runEiEUliE_", "*ZN4acme3runEiEUliE_"].map(str::to_owned);
+            assert_eq!(listed(ran), [names], "{}", ran.at);
+        }
+    });
+}
+
+/// The same with a class of the namespace, which has a row.
+#[test]
+fn wp915_a_function_that_stores_an_object_of_a_class_is_published() {
+    let class = "struct F { int operator()(int v) const { return v + 1; } };";
+    stored("stored-class", class, "F()", |_, ran| {
+        follow(ran);
+    });
+}
+
+/// What such a function does with the type, for every standard, level and mode.
+#[test]
+fn wp915_a_function_that_takes_the_type_of_a_lambda_is_published() {
+    let main = format!(
+        "{FREE}namespace legacy {{ int run(int x) {{ {CLOSURE} {CALLED} }} }}
+int main() {{ return legacy::run(6); }}
+"
+    );
+    each("closure", &main, |compiler, standard, ran| {
+        ran.published(compiler, standard, [7, 7]);
+        assert_eq!(follow(ran), 1, "{}: {}", ran.at, ran.said);
+    });
+}
+
+/// 7 before and 50 after, for the program reads the name of its closure, which is
+/// listed like that of any type.
+#[test]
+fn wp915_the_name_of_a_closure_that_a_program_reads_is_listed() {
+    let main = format!(
+        "{FREE}namespace legacy {{ int run(int x) {{ {CLOSURE} Fn f(l); seen = f.type();
+  const char *n = f.type()->name(); volatile int skip = n[0] == '*';
+  return n[skip + 2] == '6' ? 7 : 50; }} }}
+int main() {{ return legacy::run(6); }}
+"
+    );
+    each("closure-name", &main, |compiler, standard, ran| {
+        ran.published(compiler, standard, [7, 50]);
+        assert_eq!(follow(ran), 1, "{}: {}", ran.at, ran.said);
+    });
+}
+
+/// Two closures of one function have a pair each. What a function that stays has
+/// of the same form is not listed.
+#[test]
+fn wp915_each_closure_has_its_own_name() {
+    let two = format!(
+        "{FREE}namespace legacy {{ int run(int x) {{
+  auto a = [](int v) {{ return v + 1; }}; auto b = [](int v) {{ return v + 2; }};
+  Fn f(a), g(b); seen = f.type(); seen = g.type();
+  return f.call(f.f, x) * 10 + g.call(g.f, x); }} }}
+int main() {{ return legacy::run(2); }}
+"
+    );
+    kept("two-closures", &two, 34, 2);
+    let stays = format!(
+        "{FREE}namespace other {{ int keep(int x) {{ {CLOSURE} {CALLED} }} }}
+namespace legacy {{ int run(int x) {{ {CLOSURE} {CALLED} }} }}
+int main() {{ return legacy::run(6) * 10 + other::keep(1); }}
+"
+    );
+    kept("closure-that-stays", &stays, 72, 1);
+}
+
+/// The other types that only their file sees, and the names that other files see
+/// too, which have rows or an order of their own and moved before WP-915.
+#[test]
+fn wp915_other_types_without_a_name_of_the_program_are_published() {
+    let program = |functions: &str, value: &str| {
+        format!("{FREE}namespace legacy {{ {functions} }}\nint main() {{ return {value}; }}\n")
+    };
+    let class = "struct L { int operator()(int v) const { return v + 1; } } l;";
+    let run = "legacy::run(6)";
+    for (tag, functions, call, value, pairs) in [
+        ("local-class", format!("int run(int x) {{ {class} {CALLED} }}"), run, 7, 1),
+        (
+            "closure-of-a-variable",
+            format!(
+                "static const auto h = [](int v) {{ return v + 1; }};
+int run(int x) {{ auto l = h; {CALLED} }}"
+            ),
+            run,
+            7,
+            1,
+        ),
+        ("inline-function", format!("inline int run(int x) {{ {CLOSURE} {CALLED} }}"), run, 7, 1),
+        (
+            "template",
+            format!("template <class T> int run(T x) {{ {CLOSURE} {CALLED} }}"),
+            "legacy::run(6) + legacy::run(6L)",
+            14,
+            2,
+        ),
+    ] {
+        kept(tag, &program(&functions, call), value, pairs);
+    }
+}
+
+/// An `asm` statement elsewhere in the unit takes nothing from the rule.
+#[test]
+fn wp915_an_unrelated_asm_statement_changes_nothing() {
+    let main = format!(
+        "{FREE}int before() {{ asm(\"nop\"); return 1; }}
+namespace legacy {{ int run(int x) {{ {CLOSURE} asm(\"nop\"); {CALLED} }} }}
+int after() {{ asm volatile(\"\" : : : \"memory\"); return 1; }}
+int main() {{ return legacy::run(6); }}
+"
+    );
+    kept("closure-beside-asm", &main, 7, 1);
 }

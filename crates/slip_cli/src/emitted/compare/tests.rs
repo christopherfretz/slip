@@ -878,6 +878,44 @@ fn wp915_the_name_of_a_local_type_counts_where_an_object_has_a_given_name() {
     assert!(found.type_names.is_empty());
 }
 
+/// WP-915 §2: what an `asm` statement of the program defines is no name of a type,
+/// whatever it is called, and the text counts. What the compiler writes behind the
+/// statement is one again. A region without an end has all that follows.
+#[test]
+fn wp915_an_object_that_an_asm_statement_defines_is_no_name_of_a_type() {
+    let map = map(&["legacy::f()"], &[]);
+    let texts = ["legacy", "acme"].map(|space| format!("*{}", closure(space, 0)));
+    for (begin, end) in [("#APP", "#NO_APP"), ("\t#APP", "\t#NO_APP"), ("\t//APP", "\t//NO_APP")] {
+        let said = |put: &dyn Fn(String) -> String| {
+            let [source, image] = [("legacy", &texts[0]), ("acme", &texts[1])]
+                .map(|(space, text)| put(takes_a_closure(space, text)));
+            said(&source, &image, &map)
+        };
+        let object = |text: &str| {
+            let at = text.find("\t.section\t.rodata").unwrap();
+            let to = text.find("\t.section\t.data.rel.ro").unwrap();
+            [&text[..at], &text[at..to], &text[to..]].map(str::to_owned)
+        };
+        let inside = said(&|text| {
+            let [before, object, after] = object(&text);
+            format!("{before}{begin}\n{object}{end}\n{after}")
+        });
+        assert_eq!(text(&inside), (Some("_ZN6legacy1fEv"), &*texts[0], &*texts[1]));
+        assert!(inside.type_names.is_empty());
+        let open = said(&|text| {
+            let [before, object, after] = object(&text);
+            format!("{before}{begin}\n\tnop\n{object}{after}")
+        });
+        assert_eq!(text(&open), (Some("_ZN6legacy1fEv"), &*texts[0], &*texts[1]));
+        let behind = said(&|text| {
+            let [before, object, after] = object(&text);
+            format!("{before}{begin}\n\tnop\n{end}\n{object}{after}")
+        });
+        assert_eq!(behind.verdict, Verdict::Equal, "{behind:?}");
+        assert_eq!(behind.type_names.len(), 1);
+    }
+}
+
 /// §2: the map holds what the image moves. One that leaves something of it
 /// where it was, or moves more, is not equal.
 #[test]

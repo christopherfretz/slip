@@ -41,7 +41,9 @@ use slip_kiln::kiln::abi::mangle::{
     mangle_structor, mangle_structor_comdat,
 };
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, DefinitionBits};
-use slip_kiln::kiln::ast::{Ast, DeclId};
+use slip_kiln::kiln::ast::expr::ExprKind;
+use slip_kiln::kiln::ast::stmt::StmtKind;
+use slip_kiln::kiln::ast::{Ast, DeclId, StmtId};
 use slip_kiln::unit_symbols::{self, Compiler, Family, Reason, Role, Subject, SymbolName};
 use slip_model::Counter;
 use slip_model::keys::{Key, KeyKind, Name, RuleTable};
@@ -317,7 +319,12 @@ pub(crate) fn rows(w: &mut Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Cou
     let always = rows.iter().filter(|s| s.always).count() as u64;
     let without_row = [(NOT_ASKED, not_asked), (UNLISTED, unlisted)]
         .map(|(name, rows)| (name, rows.len() as u64));
-    let own = [without_row[0], without_row[1], (GIVEN_OBJECTS, given_objects)];
+    let own = [
+        without_row[0],
+        without_row[1],
+        (GIVEN_OBJECTS, given_objects),
+        (GIVEN_TEXTS, given_texts(ast)),
+    ];
     let counters = counters(always, rows.len() as u64 - always, own, &missed);
     let named = rows.iter().map(|s| s.row.symbol.as_slice()).collect();
     let owners = owners::owners(w, &list, &mut touch, &members, &named);
@@ -453,8 +460,27 @@ pub const UNLISTED: &str = "digest.symbols.proposed.without_row";
 /// assembler (`asm`), those without a row too: such an object can be called like
 /// the name of a type (`spec/landed/migrate/WP-915.md`).
 pub const GIVEN_OBJECTS: &str = "digest.symbols.given_objects";
+/// The counter of the `asm` declarations and statements whose text has
+/// [`TYPE_NAME`]: such a text can define an object of this name.
+pub const GIVEN_TEXTS: &str = "digest.symbols.given_texts";
+/// What the symbol of the name of a type begins with.
+const TYPE_NAME: &[u8] = b"_ZTS";
 
-fn counters(rows: u64, untouched: u64, named: [(&str, u64); 3], missed: &Missed) -> Vec<Counter> {
+/// See [`GIVEN_TEXTS`]. What is no literal can be any text.
+fn given_texts(ast: &Ast) -> u64 {
+    let names = |l| ast.strings.get(l).1.windows(TYPE_NAME.len()).any(|w| w == TYPE_NAME);
+    let declared = ast.decls.ids().filter_map(|d| ast.file_scope_asm_string(d));
+    let declared = declared.filter(|&e| {
+        ast.exprs.get(e).kind() != ExprKind::StringLiteral || names(ast.exprs.string_lit(e))
+    });
+    let statements = 1..=u32::try_from(ast.stmts.len()).unwrap_or(u32::MAX);
+    let statements = statements.map(StmtId::new).filter(|&s| {
+        ast.stmts.get(s).kind() == StmtKind::GCCAsmStmt && names(ast.stmts.asm_data(s).string)
+    });
+    declared.count() as u64 + statements.count() as u64
+}
+
+fn counters(rows: u64, untouched: u64, named: [(&str, u64); 4], missed: &Missed) -> Vec<Counter> {
     let own = [
         ("rows", rows),
         ("untouched", untouched),

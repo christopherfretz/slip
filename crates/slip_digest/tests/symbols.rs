@@ -7,7 +7,7 @@ mod case_scratch;
 use std::collections::BTreeSet;
 
 use slip_digest::map::with_input;
-use slip_digest::symbols::{Asked, GIVEN_OBJECTS};
+use slip_digest::symbols::{Asked, GIVEN_OBJECTS, GIVEN_TEXTS};
 use slip_digest::{Detail, Options, Output, ReadOnly, digest};
 use slip_kiln::unit_symbols::{Family, compiler_of};
 use slip_kiln::{ParseOptions, parse_observer_with};
@@ -348,6 +348,31 @@ const char *g() { return f(1); }
 ";
     for compiler in COMPILERS {
         assert!(counter(&walk(template, &[compiler], None, true), "given_objects") > 0);
+    }
+}
+
+/// WP-915 §2: an `asm` is counted where its text has the symbol of the name of a
+/// type: at the scope of the file, in a function and in a template. Any other is
+/// not, for the library has them too.
+#[test]
+fn wp915_an_asm_with_the_name_of_a_type_is_counted() {
+    for (text, texts) in [
+        ("asm(\"_ZTS1a: .string \\\"1a\\\"\");", 1),
+        ("namespace legacy { asm(\"_ZT\" \"S1a:\"); }", 1),
+        ("int f() { asm(\"_ZTS1a:\"); asm volatile(\"_ZTS1b:\" : : : \"memory\"); return 1; }", 2),
+        ("template <class T> int f(T) { asm(\"_ZTS1a:\"); return 1; }", 1),
+        ("asm(\"nop\"); int f() { asm(\"\" : : : \"memory\"); asm(\"_ZTI1a:\"); return 1; }", 0),
+        ("const char *f() { return \"_ZTS1a:\"; }", 0),
+    ] {
+        for compiler in COMPILERS {
+            for standard in STANDARDS {
+                let out = walk(text, &[compiler, &format!("-std={standard}")], None, true);
+                let at = format!("{compiler} {standard}: {text}");
+                assert_eq!(counter(&out, "given_texts"), texts, "{at}");
+                let written = out.counters.iter().any(|c| c.name == GIVEN_TEXTS);
+                assert_eq!(written, texts > 0, "{at}");
+            }
+        }
     }
 }
 

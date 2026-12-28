@@ -165,6 +165,8 @@ struct Block<'a> {
     section: &'a str,
     /// `None`: lines before any label of their section.
     label: Option<&'a str>,
+    /// An `asm` statement of the program defines the label.
+    given: bool,
     lines: Vec<String>,
 }
 
@@ -334,13 +336,26 @@ struct Reader<'a> {
     before: &'a str,
     stack: Vec<&'a str>,
     padding: Vec<&'a str>,
+    /// The lines are the text of an `asm` statement ([`region`]).
+    given: bool,
+}
+
+/// Whether `line` begins the text of an `asm` statement or ends it. Clang
+/// writes no such mark around an `asm` at the scope of the file, and the
+/// comments of AArch64 begin with `//`.
+fn region(line: &str) -> Option<bool> {
+    match line {
+        "#APP" | "//APP" => Some(true),
+        "#NO_APP" | "//NO_APP" => Some(false),
+        _ => None,
+    }
 }
 
 impl<'a> Reader<'a> {
     fn open(&mut self, section: &'a str, label: Option<&'a str>, lines: Vec<String>) {
         self.last_of.insert(section, self.blocks.len());
         self.current = Some(self.blocks.len());
-        self.blocks.push(Block { section, label, lines });
+        self.blocks.push(Block { section, label, given: self.given, lines });
     }
 
     /// Alignment before a line inside a block: padding in code, else data.
@@ -418,6 +433,9 @@ impl<'a> Reader<'a> {
     fn line(&mut self, line: &'a str) {
         let line = uncommented(line);
         let text = line.trim();
+        if let Some(given) = region(text) {
+            self.given = given;
+        }
         if text.is_empty() || text.starts_with('#') {
             return;
         }
@@ -444,6 +462,7 @@ impl<'a> Reader<'a> {
             self.blocks.push(Block {
                 section: if value.starts_with(". ") { self.section } else { "" },
                 label: Some(name),
+                given: self.given,
                 lines: vec![format!("= {value}")],
             });
         } else if ATTRIBUTES.contains(&directive) {
@@ -616,7 +635,7 @@ impl Writer<'_> {
     /// Whether what `block` defines is another thing than a second one with
     /// the same contents: one can be written to, or has a name.
     fn has_identity(&self, block: usize) -> bool {
-        let Block { section, label, lines } = &self.blocks[block];
+        let Block { section, label, lines, .. } = &self.blocks[block];
         label.is_some_and(|l| self.names.get(l) == Some(&Name::Local))
             // It is in no section, and `section` is the one around it. What both
             // compilers write so has a name; the assembler asks for none.
@@ -680,9 +699,10 @@ impl Writer<'_> {
             self.used.insert(block);
             text.push_str(&self.section(self.blocks[block].section));
             let mut lines = self.contents(block);
-            // An object to which the program gave its name can be called like the
-            // name of a type, and its text is then the program's.
+            // What has its name from the program can be called like the name of a
+            // type, and its text is then the program's.
             if !self.given_objects
+                && !self.blocks[block].given
                 && let Some((name, line)) = type_name(label, &lines)
             {
                 self.type_names.push(name.to_owned());
@@ -892,7 +912,7 @@ fn common<'t>(line: &'t str, names: &Names) -> Option<Block<'t>> {
     let found = matches!(directive, ".comm" | ".lcomm")
         && (is_made(label) || names.get(label) == Some(&Name::Local));
     let lines = vec![format!("{directive} {size}")];
-    found.then_some(Block { section: "", label: Some(label), lines })
+    found.then_some(Block { section: "", label: Some(label), given: false, lines })
 }
 
 /// What `text` emits, with every name as `names` gives it. `given_objects` is
@@ -908,6 +928,7 @@ pub(super) fn emitted(text: &str, names: &Names, given_objects: bool) -> Emitted
         before: "",
         stack: Vec::new(),
         padding: Vec::new(),
+        given: false,
     };
     for line in text.lines() {
         read.line(line);

@@ -25,8 +25,10 @@ pub(crate) struct Sides {
     pub source: Vec<SymbolRow>,
     pub image: Vec<SymbolRow>,
     pub owners: Owners,
-    /// A variable of the source or of the image has a name that the program
-    /// gave (`asm`). It can be that of the name of a type.
+    /// The source or the image has a variable with a name that the program gave
+    /// (`asm`), or an `asm` whose text has the symbol of the name of a type
+    /// (`spec/landed/migrate/WP-915.md` §2). What that symbol stands for can be
+    /// the program's.
     pub given_objects: bool,
 }
 
