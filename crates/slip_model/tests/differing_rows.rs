@@ -152,7 +152,12 @@ fn text(rows: &[DifferingRow]) -> String {
         format!(r#"{{"further":{},"unknown":"{}","holders":[{holders}]}}"#, s.further, s.unknown)
     };
     let row = |r: &DifferingRow| {
-        let kind = if r.kind == FindingKind::DerivedChanged { "derived_changed" } else { "other" };
+        let kind = match r.kind {
+            FindingKind::Changed => "changed",
+            FindingKind::Removed => "removed",
+            FindingKind::Added => "added",
+            _ => "derived_changed",
+        };
         let file = String::from_utf8(r.file.clone()).unwrap();
         let (pre, post) = (sites(&r.pre), sites(&r.post));
         let name = &r.name;
@@ -209,7 +214,8 @@ fn refused(s: &Shard, path: &str, what: &str) {
 }
 
 /// Rows of every form: in both images, in one, with places of each kind, with
-/// a reason why there is none, and with further places.
+/// a reason why there is none, and with further places; an assertion under two
+/// keys, and the class that lists it.
 fn every_form() -> Vec<DifferingRow> {
     let mut one_sided = row(0x20);
     one_sided.pre = None;
@@ -224,7 +230,9 @@ fn every_form() -> Vec<DifferingRow> {
     ] {
         post.holders.push(RowHolder { kind, units: vec![d(key)], ..post.holders[0].clone() });
     }
-    vec![row(0x10), one_sided, open]
+    let pair = DifferingRow { kind: FindingKind::Removed, assertion: true, ..row(0x40) };
+    let class = DifferingRow { kind: FindingKind::Changed, assertion: true, ..row(0x50) };
+    vec![row(0x10), one_sided, open, pair, class]
 }
 
 #[test]
@@ -279,6 +287,8 @@ fn only_a_verify_shard_with_findings_has_rows() {
     refused(&verified, "sections.differing_rows", "verdict is not mismatch");
 }
 
+const NO_PAIR: &str = "a removed differing row is no assertion that stands in both images";
+
 /// Makes a valid row invalid.
 type Break = fn(&mut DifferingRow);
 
@@ -288,8 +298,13 @@ fn a_row_says_one_thing_of_each_image() {
         let s = with(keys.map(row).to_vec());
         refused(&s, "sections.differing_rows[1]", "strictly ascending by key");
     }
-    let cases: [(Break, &str); 9] = [
+    let cases: [(Break, &str); 14] = [
         (|r| (r.pre, r.post) = (None, None), "stands in neither image"),
+        (|r| r.kind = FindingKind::Removed, NO_PAIR),
+        (|r| (r.kind, r.assertion, r.pre) = (FindingKind::Removed, true, None), NO_PAIR),
+        (|r| (r.kind, r.assertion, r.post) = (FindingKind::Removed, true, None), NO_PAIR),
+        (|r| (r.kind, r.assertion) = (FindingKind::Added, true), "a differing row is added"),
+        (|r| r.assertion = true, "a differing row of its kind is of no assertion"),
         (|r| r.pre.as_mut().unwrap().holders.clear(), "not either holders or a reason"),
         (|r| r.post.as_mut().unwrap().unknown = "x".to_owned(), "not either holders or a reason"),
         (|r| r.post = Some(unknown(&"x".repeat(MESSAGE_MAX + 1))), "the reason of a differing row"),

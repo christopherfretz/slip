@@ -135,14 +135,14 @@ constexpr int cap(int) { return 9; }";
   static_assert(T::bits < limit<T>::value, \"x\");
   void take(char (&)[cap(0)]);
 };";
-        let ran = Text { w, own, t, ..INFO }.run("member", &compiler, "c++17", &[]);
+        let ran = Text { w, t, own, ..INFO }.run("member", &compiler, "c++17", &[]);
         no_pair(&ran, &compiler, VALUE, UNEQUAL);
 
         let t = "template <class T> struct Info {
   static_assert(T::bits < limit<T>::value, \"x\");
   char room[cap(0)];
 };";
-        let ran = Text { w, own, t, ..INFO }.run("data-member", &compiler, "c++17", &[]);
+        let ran = Text { w, t, own, ..INFO }.run("data-member", &compiler, "c++17", &[]);
         assert_eq!(ran.patch, "", "{}", ran.at);
         let (counters, findings) = judged(&ran, "/m.cpp");
         assert_eq!(counters.get("assertion_pairs"), Some(&1), "{}: {counters:?}", ran.at);

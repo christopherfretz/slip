@@ -145,4 +145,38 @@ mod tests {
         assert_eq!(section(&rows[..2], &[], None, &post), None);
         assert_eq!(section(&[], &[], Some(&pre), &post), None);
     }
+
+    /// An assertion under two keys is one row with its places under each. A
+    /// `removed` row that is no such assertion, or one that an image has no place
+    /// for, leaves no section.
+    #[test]
+    fn an_assertion_under_two_keys_is_one_row() {
+        let key = |k| Digest([k; 32]);
+        let side = |keys: &[(u8, &str)]| {
+            let sites = |why: &str| RowSites { unknown: why.into(), ..RowSites::default() };
+            Side::of_sites(keys.iter().map(|&(k, why)| (key(k), sites(why))).collect())
+        };
+        let pairs = [AssertionPair { gone: key(2), new: key(5), class: key(1) }];
+        let rows = [finding(FindingKind::Changed, Some(1)), finding(FindingKind::Removed, Some(2))];
+        assert_eq!(patterns(&[key(1)], &pairs), [1, 2].map(key));
+        assert_eq!(by_place(&rows, &pairs), (vec![key(1), key(5)], vec![]));
+
+        let pre = side(&[(1, "a"), (2, "b")]);
+        let post = side(&[(1, "c"), (5, "d")]);
+        let listed = section(&rows, &pairs, Some(&pre), &post).unwrap();
+        let said: Vec<_> = listed
+            .iter()
+            .map(|r| {
+                let why = |s: &Option<RowSites>| s.as_ref().unwrap().unknown.clone();
+                (r.key, r.kind, r.assertion, why(&r.pre), why(&r.post))
+            })
+            .collect();
+        let row = |k, kind, pre: &str, post: &str| (key(k), kind, true, pre.into(), post.into());
+        let want = [row(1, FindingKind::Changed, "a", "c"), row(2, FindingKind::Removed, "b", "d")];
+        assert_eq!(said, want);
+
+        assert_eq!(section(&rows, &[], Some(&pre), &post), None);
+        assert_eq!(section(&rows, &pairs, Some(&side(&[(1, "a")])), &post), None);
+        assert_eq!(section(&rows, &pairs, Some(&pre), &side(&[(1, "c")])), None);
+    }
 }

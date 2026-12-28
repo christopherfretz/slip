@@ -2505,7 +2505,7 @@ fn step_2r_pairs_prove_a_one_sided_attempt_they_hold() {
         )
         .expect("compare")
     };
-    let attempt_finding = |c: &slip_verify::compare::Comparison| {
+    let attempt_finding = |c: &Comparison| {
         c.findings.iter().any(|f| f.kind == FindingKind::DerivedChanged && f.key == Some(d(0xa0)))
     };
     // Key 3 differs and has no relaxed unit: its own `changed` finding.
@@ -2848,10 +2848,14 @@ fn a_row_without_a_used_rule_and_a_derived_one_are_not_marked() {
     }
 }
 
+/// An assertion of a class: its key, its relaxed stream, and the digests of its
+/// operand units.
+type Assertion<'a> = (u8, &'a [u8], &'a [u8]);
+
 /// A class (key 1) that lists the assertions of `lists` in each image, each
 /// with its relaxed stream and the digests of its operand units; what step 2r
 /// leaves of it.
-fn listed_assertions(lists: [&[(u8, &[u8], &[u8])]; 2]) -> Comparison {
+fn listed_assertions(lists: [&[Assertion<'_>]; 2]) -> Comparison {
     let sets = [vec![set_of(&[])], vec![set_of(&[stayer(b"a", Some(0x51))])]];
     let images = [0, 1].map(|i| {
         let (mut units, mut operands) = (vec![u(1, 0x10 + i as u8)], Vec::new());

@@ -217,6 +217,21 @@ mod tests {
         assert_eq!(of(derived, RowClass::NotCompiled), None);
     }
 
+    /// An assertion under two keys is one row, and the class that lists it says
+    /// that it is the assertion that differs.
+    #[test]
+    fn an_assertion_and_its_class_say_what_differs() {
+        let of = |kind, class| {
+            let value = json(&JudgedRow { kind, assertion: true, ..row(class, false) });
+            ["row", "why"].map(|f| value.get(f).and_then(Value::as_str).map(str::to_owned))
+        };
+        let said = |row: &str, why: &str| [row, why].map(|s| Some(s.to_owned()));
+        let (pair, class) = (FindingKind::Removed, FindingKind::Changed);
+        assert_eq!(of(pair, RowClass::Class), said("removed+added", ASSERTION));
+        assert_eq!(of(class, RowClass::Class), said("changed", MEMBER_ASSERTION));
+        assert_eq!(of(pair, RowClass::Unknown), said("removed+added", "place/none"));
+    }
+
     /// Each released row is counted by its class, and listed once with its
     /// readers where the comparison does not see all of it.
     #[test]

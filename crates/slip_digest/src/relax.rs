@@ -1822,4 +1822,39 @@ mod tests {
         ur.edits.push(StreamEdit { start: 2, end: 20, kind: EditKind::Set });
         let _ = ur.finish(b"0123456789");
     }
+
+    /// The list of a class (`spec/digest.md` §8.1, WP-877): a site for each
+    /// assertion that has a relaxed digest of its own, by that digest and not by
+    /// the key; every other member by its key.
+    #[test]
+    fn member_sites_are_the_assertions_with_a_relaxed_digest_of_their_own() {
+        let key = |k: u8| Digest([k; 32]);
+        let listed = |k: u8, assertions| Listed { key: key(k).0.to_vec(), assertions };
+        let relaxed = |of: &[(u8, u8)]| of.iter().map(|&(k, r)| (key(k), key(r))).collect();
+        // The keys, and the sites as `(relaxed, key)`.
+        let sites = |members: &[Listed], of: &[(u8, u8)]| {
+            member_sites(members, &relaxed(of)).map(|(list, sites)| {
+                let mut d = slip_model::wire::Decoder::new(&list);
+                let mut run = || -> Vec<u8> {
+                    let n = d.uv().unwrap();
+                    (0..n).map(|_| d.digest().unwrap().0[0]).collect()
+                };
+                let (keys, digests) = (run(), run());
+                assert_eq!(d.remaining(), 0, "nothing after the two lists");
+                (keys, digests.into_iter().zip(sites.iter().map(|k| k.0[0])).collect::<Vec<_>>())
+            })
+        };
+
+        let two = [listed(1, 0), listed(2, 1), listed(3, 1)];
+        assert_eq!(sites(&two, &[(2, 9), (3, 8)]), Some((vec![1], vec![(8, 3), (9, 2)])));
+        assert_eq!(sites(&two, &[(3, 8)]), Some((vec![1, 2], vec![(8, 3)])));
+        // No assertion with a relaxed digest, or two alike.
+        assert_eq!(sites(&two, &[(1, 7)]), None);
+        assert_eq!(sites(&two, &[(2, 9), (3, 9)]), None);
+        assert_eq!(sites(&[listed(1, 0), listed(2, 2)], &[(2, 9)]), None);
+        // Two alike leave a third its site.
+        let three = [listed(2, 1), listed(3, 1), listed(4, 1)];
+        let found = sites(&three, &[(2, 9), (3, 9), (4, 5)]);
+        assert_eq!(found, Some((vec![2, 3], vec![(5, 4)])));
+    }
 }

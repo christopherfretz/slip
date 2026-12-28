@@ -336,6 +336,21 @@ fn pattern_places_are_its_specializations() {
     assert!(units.iter().any(|unit| unit.contains("operator()<S>")), "{units:?}");
 }
 
+/// The places of an assertion are those of its class: the specializations with a
+/// selection at a lookup of the class, or the class itself as one that is not
+/// compiled here (WP-877).
+#[test]
+fn assertion_places_are_those_of_its_class() {
+    let class = "template <class T> struct C { static_assert(sizeof(put(T(), 1)) == 4); };\n";
+    let name = "C::<static_assert>";
+    let used = pattern(&format!("{PUT}{class}int g() {{ return sizeof(C<S>); }}"), name).unwrap();
+    let [(HolderKind::Class, 2, units)] = &used[..] else { panic!("{used:?}") };
+    assert!(units.iter().any(|unit| unit == "C<S>"), "{units:?}");
+    let unused = pattern(&format!("{PUT}{class}"), name).unwrap();
+    let [(HolderKind::NotCompiled, 2, units)] = &unused[..] else { panic!("{unused:?}") };
+    assert_eq!(units[..], [name.to_owned()]);
+}
+
 /// What has no code of its own has no place here: the initializer of a member
 /// and a variable template. Their rows are held.
 #[test]
