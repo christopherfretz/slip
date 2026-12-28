@@ -669,10 +669,10 @@ fn known_cost_a_harmless_skipped_include_of_a_macro_stops_a_right_change() {
             did.has_value(what, (8, 8));
             let row = did.only(what, ("dep/dep.h", 4), "DEP_STD", "");
             assert_eq!(get_str(row, "answer"), Some("closed world declared"), "{what}");
-            // The library's build takes the include. A read-only file that
-            // reads a macro operand leaves its reader unverified by itself
-            // (`spec/verify.md` §2.1 (g)), and the row is carried.
-            assert_eq!(did.unverified(), Some(u64::from(listed)), "{what}: {}", did.text);
+            // The library's build takes the include, and is verified: under a
+            // closed world an operand that only the library defines is judged
+            // as a written one (`spec/verify.md` §2.1 (g), WP-901).
+            assert_eq!(did.unverified(), Some(0), "{what}: {}", did.text);
         });
     }
 }
@@ -808,10 +808,16 @@ fn a_configuration_in_the_run_is_judged_closed_world_or_not() {
 const MORE_OF_MACRO: &str =
     "#if DEP_USES_OWN\n#define DEP_MORE \"more.h\"\n#include DEP_MORE\n#endif\n";
 
+/// The same group, and the reader defines the operand.
+const MORE_OF_OWNED_MACRO: &str = "#if DEP_USES_OWN\n#include DEP_MORE\n#endif\n";
+
 /// Both configurations of `code/m.cpp`, each a command of the run.
 fn both_listed(skipped: &str) -> Program<'static> {
-    let main = "#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
-                int main() { return legacy::size(DEP_USES_OWN); }\n";
+    let define = if skipped == MORE_OF_OWNED_MACRO { "#define DEP_MORE \"more.h\"\n" } else { "" };
+    let main = format!(
+        "{define}#include \"own/own.h\"\n#include \"dep/dep.h\"\n\
+         int main() {{ return legacy::size(DEP_USES_OWN); }}\n"
+    );
     let program = Program {
         library: None,
         flags: [&["-DDEP_USES_OWN=0"], &[]],
@@ -819,18 +825,25 @@ fn both_listed(skipped: &str) -> Program<'static> {
         other_listed: true,
         ..library(skipped)
     };
-    program.with("code/m.cpp", main).with("dep/more.h", "#pragma once\n")
+    program.with("code/m.cpp", &main).with("dep/more.h", "#pragma once\n")
 }
 
 // The right twin: both configurations keep their values and both commands
-// are in the run. An older rule leaves the reader that takes the include of a
-// macro not verified (`spec/verify.md` §2.1 (g)); it is compared all the
-// same. The judged modes accept no such reader and withhold the change.
+// are in the run. Under a closed world the reader that takes the include of a
+// macro is verified when only the library defines the operand (WP-901). When
+// the reader defines it, an older rule leaves it not verified
+// (`spec/verify.md` §2.1 (g)); it is compared all the same. The judged modes
+// accept no such reader and withhold the change.
 #[test]
 fn a_right_change_is_published_for_both_configurations_in_the_run() {
     let more = "#if DEP_USES_OWN\n#include \"more.h\"\n#endif\n";
-    let runs: [(&str, &[&str], u64); 3] =
-        [(more, &[], 0), (more, &["--closed-world"], 0), (MORE_OF_MACRO, &["--closed-world"], 1)];
+    let closed: &[&str] = &["--closed-world"];
+    let runs: [(&str, &[&str], u64); 4] = [
+        (more, &[], 0),
+        (more, closed, 0),
+        (MORE_OF_MACRO, closed, 0),
+        (MORE_OF_OWNED_MACRO, closed, 1),
+    ];
     for (skipped, options, unverified) in runs {
         both_listed(skipped).every("held-right", options, |what, did| {
             if unverified > 0 && judged(what) {
@@ -854,25 +867,27 @@ fn a_right_change_is_published_for_both_configurations_in_the_run() {
 }
 
 // The same readers with site ladders, where a run publishes only an image of
-// which verify accepts every reader (`spec/landed/migrate/WP-477.md`). The
-// library's own source reads no name that moves, so it is accepted. The second
-// command of `code/m.cpp` reads one: the change is right and withheld, and the
-// summary names the reader.
+// which verify accepts every reader (`spec/landed/migrate/WP-477.md`). A
+// reader that takes the include is accepted when only the library defines the
+// operand (WP-901). When the second command of `code/m.cpp` defines it, the
+// change is right and withheld, and the summary names the reader.
 #[test]
 fn known_cost_with_ladders_a_moved_reader_that_takes_the_include_of_a_macro_withholds() {
     let ladders = ["--closed-world", "--site-ladders", "--judge-rounds", "20"];
     let runs = [
-        ("not-listed", harmless_macro(&[], false), Some(0)),
-        ("library", harmless_macro(&[], true), Some(1)),
-        ("command", both_listed(MORE_OF_MACRO), None),
+        ("not-listed", harmless_macro(&[], false), Some((8, 8))),
+        ("library", harmless_macro(&[], true), Some((8, 8))),
+        ("command", both_listed(MORE_OF_MACRO), Some((3, 3))),
+        ("own-operand", both_listed(MORE_OF_OWNED_MACRO), None),
     ];
     for (name, program, published) in runs {
         for std in STANDARDS {
             let did = program.migrate(name, std, &ladders);
             let what = format!("{name} {std}");
-            if let Some(unverified) = published {
-                did.has_value(&what, (8, 8));
-                assert_eq!(did.unverified(), Some(unverified), "{what}: {}", did.text);
+            if let Some(values) = published {
+                did.has_value(&what, values);
+                assert_eq!(did.other_after.as_ref(), Some(&did.other_before), "{what}");
+                assert_eq!(did.unverified(), Some(0), "{what}: {}", did.text);
                 assert!(did.summary.get("not_accepted").is_none(), "{what}: {}", did.text);
                 continue;
             }

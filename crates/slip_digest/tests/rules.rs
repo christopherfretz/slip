@@ -10594,6 +10594,14 @@ fn wp901_computed_include_with_an_unclean_operand_refused() {
     let x = ("own/hooks.h", "#define OWN_X 1\n");
     let own_h = ("own/hooks.h", "#define H \"user.h\"\n");
     refused("wp901-owned", "#include H\n", &[own_h, user], hm, 1);
+    // The same, skipped by a guard and by `#pragma once` (`k_r3_guard`, `k_r3_once`).
+    for (name, text) in [
+        ("wp901-guard", "#ifndef USER_H\n#define USER_H\n#endif\n"),
+        ("wp901-once", "#pragma once\n"),
+    ] {
+        let user = ("dep/user.h", text);
+        refused(name, "#include \"user.h\"\n#include H\n", &[own_h, user], hm, 2);
+    }
     let influenced = "#if OWN_X\n#define H \"user.h\"\n#endif\n#include H\n";
     refused("wp901-influenced", influenced, &[x, user], hm, 4);
     // An owned `#undef` between two read-only definitions.
