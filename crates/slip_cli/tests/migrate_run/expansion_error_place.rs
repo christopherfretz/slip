@@ -131,17 +131,44 @@ fn wp898_the_body_of_the_macro_can_be_in_a_read_only_header() {
     }
 }
 
+/// The numbers of names in the errors of the first image that were put on no place
+/// because of them.
+fn ambiguous(ran: &Ran) -> Vec<u64> {
+    let refutations = rows(&rows(report(&ran.summary), "blame")[0], "refutations").iter();
+    let evidence = refutations.filter_map(|row| {
+        let evidence = get_field(row, "evidence")?;
+        let by_rule = get_str(evidence, "via") == Some("refused_place_ambiguous");
+        by_rule.then(|| {
+            assert_eq!(get_str(row, "blame"), Some("unattributed"), "{row:?}");
+            get_u64(evidence, "refused_names").unwrap()
+        })
+    });
+    evidence.collect()
+}
+
 /// The invocation that is written is the outer one. The names of all the
-/// invocations in its body are refused there.
+/// invocations in its body are refused there: one is held, and with two of them no
+/// place is named, though both name the same enumeration.
 #[test]
 fn wp898_the_place_is_the_outermost_invocation() {
-    let kind = format!("{KIND}#define ALL(X) X(one) X(two)\n");
-    let main = count(&kind, "", "ALL(KIND)\n");
-    let files = [("dep/lib.h", LIB), ("main.cpp", &main)];
-    let place = ("main.cpp", main.find("ALL(KIND)").unwrap() as u64);
-    for standard in STANDARDS {
-        let ran = at(&files, "outermost", COUNT, standard);
-        holds(&ran, standard, &SCHED, 1, &["app::Sched"], &[place, place]);
+    for (tag, body, lines) in [
+        ("outer-one", "X(one)", "ALL(KIND)\nKIND(two)\n"),
+        ("outer-two", "X(one) X(two)", "ALL(KIND)\n"),
+    ] {
+        let kind = format!("{KIND}#define ALL(X) {body}\n");
+        let main = count(&kind, "", lines);
+        let files = [("dep/lib.h", LIB), ("main.cpp", &main)];
+        let place = |of| ("main.cpp", main.rfind(of).unwrap() as u64);
+        for standard in STANDARDS {
+            let ran = at(&files, tag, COUNT, standard);
+            if tag == "outer-one" {
+                let places = [place("ALL(KIND)"), place("KIND(two)")];
+                holds(&ran, tag, &SCHED, 1, &["app::Sched"], &places);
+            } else {
+                holds_the_file(&ran, tag, &["app::Sched", "app::count()", "app::other()"]);
+                assert_eq!(ambiguous(&ran), [2; 2], "{}", ran.out);
+            }
+        }
     }
 }
 
@@ -166,19 +193,110 @@ fn wp898_known_limit_an_outermost_macro_without_parameters_holds_the_file() {
     }
 }
 
-/// Two names of one body have one place. Both of what they name stay for it.
+/// A place at which two names were refused is not taken, even if the image loses
+/// both of them: no error says so. The same holds if two macros give the one
+/// invocation in a file a name each.
 #[test]
-fn wp898_one_invocation_holds_all_that_its_names_were_found_to_name() {
-    let kind = "#define KIND(Name) n += static_cast<int>(SCHED_##Name) + zero_##Name();\n";
+fn wp898_an_invocation_that_loses_both_of_its_names_holds_the_file() {
     let more = "inline int zero_one() { return 0; }\ninline int zero_two() { return 0; }\n";
-    let main = count(kind, more, INCLUDE);
-    let files = [("dep/lib.h", LIB), ("kinds.def", DEF), ("main.cpp", &main)];
-    let held = ["app::Sched", "app::zero_one()", "app::zero_two()"];
-    let stayers = [held[0], "app::count()", held[1], held[2]];
-    let places = [IN_DEF[0], IN_DEF[0], IN_DEF[1], IN_DEF[1]];
-    for standard in STANDARDS {
-        let ran = at(&files, "two-names", COUNT, standard);
-        holds(&ran, standard, &stayers, 1, &held, &places);
+    let body = "#define KIND(Name) n += static_cast<int>(SCHED_##Name) + zero_##Name();\n";
+    let twice = format!("{INCLUDE}#undef KIND\n#define KIND(Name) n += zero_##Name();\n{INCLUDE}");
+    let stayers =
+        ["app::Sched", "app::count()", "app::other()", "app::zero_one()", "app::zero_two()"];
+    for (tag, kind, lines) in [("two-names", body, INCLUDE), ("two-macros", KIND, &twice)] {
+        let main = count(kind, more, lines);
+        let files = [("dep/lib.h", LIB), ("kinds.def", DEF), ("main.cpp", &main)];
+        for standard in STANDARDS {
+            let ran = at(&files, tag, COUNT, standard);
+            holds_the_file(&ran, tag, &stayers);
+            assert_eq!(ambiguous(&ran), [2; 4], "{tag}: {}", ran.out);
+        }
+    }
+}
+
+/// A name is one name however often the body has it, and whatever it was found to
+/// name: here one enumeration, and two functions.
+#[test]
+fn wp898_a_name_that_a_body_pastes_twice_is_one_name() {
+    let twice = "#define KIND(Name) n += static_cast<int>(SCHED_##Name) * \
+                 static_cast<int>(SCHED_##Name);\n";
+    let overloads = "#define KIND(Name) n += pick_##Name(0) + pick_##Name('a');\n";
+    let picks: String = ["one", "two"]
+        .map(|kind| {
+            let pick = |of, value| format!("inline int pick_{kind}({of}) {{ return {value}; }}\n");
+            [pick("int", 0), pick("char", u8::from(kind == "two"))].concat()
+        })
+        .concat();
+    let both = ["one(char)", "one(int)", "two(char)", "two(int)"];
+    let both = both.map(|name| format!("app::pick_{name}"));
+    let both = both.each_ref().map(String::as_str);
+    let all = [&["app::count()"], &both[..]].concat();
+    for (tag, kind, more, stayers, movers, held) in [
+        ("twice", twice, "", &SCHED[..], 1, &["app::Sched"][..]),
+        ("overloads", overloads, &picks, &all, 2, &both),
+    ] {
+        let main = count(kind, more, INCLUDE);
+        let files = [("dep/lib.h", LIB), ("kinds.def", DEF), ("main.cpp", &main)];
+        let places = [IN_DEF[0], IN_DEF[0], IN_DEF[1], IN_DEF[1]];
+        for standard in STANDARDS {
+            let ran = at(&files, tag, COUNT, standard);
+            holds(&ran, tag, stayers, movers, held, &places);
+        }
+    }
+}
+
+/// `app::f()` stays and names functions of `app` in the invocations of `KIND`. Of
+/// those only `e_` is lost: argument lookup finds the others for the `C` in `h.h`.
+fn beside_argument_lookup(kinds: &[&str], prefixes: &[&str]) -> [(&'static str, String); 4] {
+    let each = |line: &dyn Fn(&str) -> String| kinds.iter().map(|k| line(k)).collect::<String>();
+    let found = prefixes
+        .iter()
+        .map(|p| each(&|kind| format!("inline int {p}_{kind}(C) {{ return 0; }}\n")));
+    let header = format!(
+        "#pragma once\nnamespace app {{\nstruct C {{}};\n{}}}\n",
+        found.collect::<String>()
+    );
+    let calls: String = prefixes.iter().map(|p| format!("{p}_##Name(c) + ")).collect();
+    let main = format!(
+        "#include \"dep/lib.h\"
+#include \"h.h\"
+namespace app {{
+{}int f();
+}}
+int app::f() {{
+  int n = 0;
+  app::C c;
+#define KIND(Name) n += {calls}e_##Name();
+{INCLUDE}  return n;
+}}
+int main() {{ return app::f(); }}
+",
+        each(&|kind| format!("inline int e_{kind}() {{ return 0; }}\n"))
+    );
+    let lines = each(&|kind| format!("KIND({kind})\n"));
+    [("dep/lib.h", LIB.into()), ("h.h", header), ("kinds.def", lines), ("main.cpp", main)]
+}
+
+/// The body pastes a name that is lost and one that argument lookup still finds. Both
+/// are refused at the invocation, and the error does not say which one failed. So no
+/// place is named: the file stays, and what `h.h` has moves.
+#[test]
+fn wp898_an_invocation_with_two_refused_names_is_not_placed() {
+    let all: [(&str, &[&str], &[&str], &[&str], u64); 2] = [
+        ("two", &["one", "two"], &["d"], &["app::e_one()", "app::e_two()", "app::f()"], 3),
+        ("five", &["one"], &["a", "b", "c", "d"], &["app::e_one()", "app::f()"], 5),
+    ];
+    for (tag, kinds, prefixes, stayers, movers) in all {
+        let files = beside_argument_lookup(kinds, prefixes);
+        let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
+        for standard in STANDARDS {
+            let ran = at(&files, tag, "stay app::f()\n", standard);
+            let end = ran.end();
+            let ended = (end.stop, end.stayers, end.movers);
+            assert_eq!(ended, ("refusal_free", stayers.to_vec(), movers), "{tag}: {}", ran.out);
+            assert_eq!(placed(&ran).0, [], "{tag}");
+            assert_eq!(ambiguous(&ran), vec![prefixes.len() as u64 + 1; kinds.len()], "{tag}");
+        }
     }
 }
 

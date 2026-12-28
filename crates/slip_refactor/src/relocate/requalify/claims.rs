@@ -1794,7 +1794,15 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         groups.entry((c.at.file, c.at.lo, c.at.hi)).or_default().push(c);
     }
     let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
+    // WP-898: what a refusal merges, by name.
+    let mut names_at: BTreeMap<(FileId, u64, u64), BTreeSet<Vec<u8>>> = BTreeMap::new();
     for (k, group) in groups {
+        if builder.judged && group.iter().any(|c| matches!(c.stance, Stance::Refuse { .. })) {
+            let edited = group
+                .iter()
+                .filter(|c| matches!(c.stance, Stance::Refuse { .. } | Stance::Replace { .. }));
+            names_at.insert(k, edited.map(|c| spelled_name(ast, c.anchor)).collect());
+        }
         if !judge_offers.is_empty() && group.len() != 1 {
             for claim in &group {
                 judge_offers.remove(&claim.anchor);
@@ -2009,6 +2017,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     macro_site,
                     files,
                 )?;
+                if let Some(names) = names_at.remove(&(file, lo, hi)) {
+                    builder.set_last_names(names);
+                }
                 if let Some(cause) = none_cause {
                     builder.push_note(file, lo, hi, format!("{PIN_NONE_NOTE}{cause}").into_bytes());
                 }
@@ -2630,6 +2641,35 @@ fn row_names(ast: &Ast, anchor: WrittenRefId) -> Vec<Symbol> {
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// The name `anchor` as it is written, with its qualifier: the first of Kiln's
+/// looked-up names of each component. A name that is no identifier, such as that of
+/// an operator, is the display of its declaration.
+fn spelled_name(ast: &Ast, anchor: WrittenRefId) -> Vec<u8> {
+    let wr = &ast.written_refs;
+    let mut parts = Vec::new();
+    let mut cur = anchor;
+    for _ in 0..MAX_NS_DEPTH {
+        let written = match wr.lookup_names(cur).first() {
+            Some(name) => name.as_ident(),
+            None => anchor_name(ast, cur),
+        };
+        parts.push(written.map_or_else(
+            || chain_name(ast, wr.get(cur)),
+            |name| ast.symbols().as_str(name).to_owned(),
+        ));
+        match wr.get(cur).qualifier.link() {
+            QualLink::Entry(q) => cur = q,
+            QualLink::Global => {
+                parts.push(String::new());
+                break;
+            }
+            QualLink::None | QualLink::Specifier => break,
+        }
+    }
+    parts.reverse();
+    parts.join("::").into_bytes()
 }
 
 /// A component's recorded declaration's name.

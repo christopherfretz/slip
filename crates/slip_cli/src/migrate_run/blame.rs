@@ -38,6 +38,8 @@ pub(super) struct Survey {
     /// written, inside a macro's argument or body.
     pub place_spelled: bool,
     pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
+    /// WP-898: the names that the plan of any reader refused at a place.
+    pub refused_names: BTreeMap<Site, BTreeSet<Vec<u8>>>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
     pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
@@ -59,6 +61,21 @@ pub(super) struct Survey {
 impl Survey {
     pub(super) fn pending(&self, id: Digest) -> Option<super::pending::Survey> {
         self.pending_sites.get(&id).copied().flatten()
+    }
+
+    /// The rows of one reader, as its map worker wrote them.
+    pub fn add_refused_names(
+        &mut self,
+        raw: &[u8],
+    ) -> std::result::Result<(), slip_model::wire::Error> {
+        let mut rows = slip_model::wire::Decoder::new(raw);
+        for _ in 0..rows.count()? {
+            let path = rows.bytes()?.to_vec();
+            let at = slip_reduce::ladder::Range { path, lo: rows.uv()?, hi: rows.uv()? };
+            let name = rows.bytes()?.to_vec();
+            self.refused_names.entry(Site::Range(at)).or_default().insert(name);
+        }
+        rows.finish()
     }
 
     pub fn observe(&mut self, store: &Store, shard: &Shard) -> Result<()> {
@@ -983,14 +1000,23 @@ impl Round {
                 target = Target::Edited(hits.into_iter().next().unwrap());
             }
             if target == Target::Unattributed {
-                // WP-898: one refused place, or none is named.
+                // WP-898: one refused place, or none is named. The error does not
+                // say which name of an invocation failed, so the place names
+                // nothing either if more than one was refused there.
                 let places = index.at_invocation(d).into_iter();
                 let mut refused = places.filter(|at| !ladders.sites[at].reasons.is_empty());
-                if let (Some(at), None) = (refused.next(), refused.next()) {
-                    if let Value::Object(fields) = &mut detail {
-                        fields.push(("via".into(), Value::Str("refused_place".into())));
+                if let (Some(at), None) = (refused.next(), refused.next())
+                    && let Some(names) = index.survey.refused_names.get(&at).map(BTreeSet::len)
+                    && let Value::Object(fields) = &mut detail
+                {
+                    let one = names == 1;
+                    let via = if one { "refused_place" } else { "refused_place_ambiguous" };
+                    fields.push(("via".into(), Value::Str(via.into())));
+                    if one {
+                        target = Target::Unedited(at);
+                    } else {
+                        fields.push(("refused_names".into(), json_u64(names as u64)));
                     }
-                    target = Target::Unedited(at);
                 }
             }
             if let Some(at) = target.site() {
@@ -1470,6 +1496,12 @@ mod tests {
         let mut ladder = ladders.sites[&range(2)].clone();
         ladder.reasons.insert(slip_model::edits::Reason::Crossing);
         ladders.sites.insert(range(6), ladder);
+        for (path, lo, hi) in
+            [(PATH, 2, 3), (PATH, 6, 7), (PATH, 6, 9), (PATH, 5, 7), (b"/src/other.h", 6, 6)]
+        {
+            let at = Site::Range(Range { path: path.to_vec(), lo, hi });
+            survey.refused_names.insert(at, BTreeSet::from([b"c".to_vec()]));
+        }
         (survey, image, ladders, movers)
     }
 
@@ -1558,6 +1590,57 @@ mod tests {
         at.0.old_components.insert(wide.clone(), BTreeSet::from([(6, 7)]));
         assert_eq!(placed(&at, invocation(10, 13)), (Target::Unattributed, None));
         assert_eq!(placed(&at, invocation(9, 13)).0, Target::Unedited(Site::Range(wide)));
+    }
+
+    #[test]
+    fn wp898_a_mark_of_its_own_goes_first() {
+        let mut at = refused();
+        let mut ladder = at.2.sites[&range(6)].clone();
+        at.2.sites.insert(range(2), ladder.clone());
+        ladder.reasons.clear();
+        at.2.sites.insert(range(6), ladder);
+        let mut error = diag(&[(Kind::Caret, 10), (Kind::Expansion, 5)]);
+        error.sites[1].hi = 7;
+        assert_eq!(placed(&at, error), (Target::Unedited(range(6)), None));
+    }
+
+    #[test]
+    fn wp898_an_empty_place_is_no_place() {
+        let mut at = refused();
+        let ladder = at.2.sites.remove(&range(6)).unwrap();
+        let other = b"/src/other.h".to_vec();
+        at.0.files.insert(other.clone(), content(POST));
+        at.2.sites.insert(Site::Range(Range { path: other.clone(), lo: 6, hi: 6 }), ladder);
+        let mut error = invocation(6, 9);
+        error.sites[0].file.path = other;
+        error.sites[0].file.size = content(POST).size;
+        error.sites[0].file.content = content(POST).content;
+        assert_eq!(placed(&at, error), (Target::Unattributed, None));
+    }
+
+    /// The rows are those of the map worker. A name that two readers refused, or one
+    /// reader twice, is one name.
+    #[test]
+    fn wp898_a_place_that_stands_for_two_names_is_ambiguous() {
+        let mut at = refused();
+        let rows = |names: &[&[u8]]| {
+            let mut rows = slip_model::wire::Encoder::new();
+            rows.count(names.len());
+            for name in names {
+                rows.bytes(PATH).uv(6).uv(7).bytes(name);
+            }
+            rows.into_bytes()
+        };
+        at.0.add_refused_names(&rows(&[b"c", b"c"])).unwrap();
+        let hit = (Target::Unedited(range(6)), Some("refused_place".to_owned()));
+        assert_eq!(placed(&at, invocation(10, 13)), hit);
+        at.0.add_refused_names(&rows(&[b"d"])).unwrap();
+        let ambiguous = (Target::Unattributed, Some("refused_place_ambiguous".to_owned()));
+        assert_eq!(placed(&at, invocation(10, 13)), ambiguous);
+        // A place whose names are not known is not taken.
+        at.0.refused_names.clear();
+        assert_eq!(placed(&at, invocation(10, 13)), (Target::Unattributed, None));
+        assert!(at.0.add_refused_names(&rows(&[b"d"])[..4]).is_err());
     }
 
     #[test]
