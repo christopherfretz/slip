@@ -248,3 +248,9 @@ of which overload ran. The third row (Warnings.cpp) replaces the key
 of the line 33 assertion in E1. It ties at one reader with four other
 rows, one each in Module.cpp and SourceManager.cpp and two in
 PartialDiagnostic.h. I broke that tie by filename.
+
+## E4. Earlier holds that preceded the parse failures
+
+* **J6 — IdentifierInfo.** Changed, `IdentifierInfo::isStr` at IdentifierTable.h:230:53, 16 readers, key `27f3bdbf6990`… — first difference in MacroInfo.cpp is the `IntegerLiteral` count 8 → 24 at byte 1714.
+* **J14 — CustomDiagInfo.** File hold, one mover in DiagnosticIDs.cpp, first diagnostic “expected a type” at DiagnosticIDs.cpp:116 on `LLVM_PREFERRED_TYPE(diag::Severity)` — no finding or differing field was attributed to CustomDiagInfo.
+* **J17 — DarwinTargetInfo.** Changed, `DarwinTargetInfo::getOSDefines` at OSTargets.h:46:5, three readers, key `28471aa7c672`… — first difference in M68k.cpp is the `UnresolvedLookupExpr` count 1 → 0 at byte 380, losing `getDarwinDefines` (`720061a4109f`…).
