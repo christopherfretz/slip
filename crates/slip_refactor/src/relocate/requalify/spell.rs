@@ -2914,6 +2914,29 @@ template <class T> struct D : n::Base<T> {{ {f} }};"
         });
     }
 
+    /// WP-885. A name whose lookup is refused for the structure of the image has the
+    /// same reason as one whose lookup has no answer, and is no such name. Here a
+    /// macro in the text of the namespace is defined anew further on.
+    #[test]
+    fn wp885_a_refusal_of_the_structure_is_not_an_unanswered_lookup() {
+        for (end, unanswered) in
+            [("int line = __LINE__;", true), ("#undef FIRST\n#define FIRST c", false)]
+        {
+            let source = format!(
+                "#define FIRST a
+namespace legacy {{ namespace tok {{ enum Kind {{ FIRST, b }}; }} }}
+int f() {{ return sizeof(legacy::tok::Kind); }}
+{end}
+"
+            );
+            with_name(&source, "legacy::tok::Kind", "legacy", "acme", |ask, keys, view| {
+                let why = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
+                assert_eq!(why, Why::from(R::AdmitImageLookupFailed));
+                assert_eq!(lookup_unanswered(ask, Side::M, view, why), unanswered, "{end}");
+            });
+        }
+    }
+
     /// WP-567: a replacement is written only after Kiln admits a respelling of
     /// the name, so without a session to ask there is none, in a plan or as a
     /// judge's candidate.

@@ -432,8 +432,10 @@ fn wp885_a_type_moves_for_a_class_outside_the_namespace_that_names_it() {
 }
 
 /// No path is offered for an argument that is pasted, for one with a comment in
-/// the name, or where the path would leave out the name of an inline namespace.
-/// The last refusal is one of the structure and not of the lookup. The type stays.
+/// the name, where the path has an inline namespace that the name leaves out, or
+/// where the lookup is refused for the structure of the image. In the last program
+/// a macro in the text of the namespace is defined anew at the end of the source,
+/// and nothing there has a line in it. The type stays.
 #[test]
 fn wp885_an_argument_that_cannot_be_written_anew_holds_the_type() {
     let inline = table().replace("namespace tok {", "inline namespace v1 { namespace tok {");
@@ -442,8 +444,15 @@ fn wp885_an_argument_that_cannot_be_written_anew_holds_the_type() {
         ("pasted", table().replace("SIZE_OF", "PASTED")),
         ("comment", table().replace("SIZE_OF(tok::", "SIZE_OF(tok::/**/")),
         ("inline", inline),
+        ("structure", format!("#define FIRST a\n{}", table().replace("{ a,", "{ FIRST,"))),
     ] {
-        let files = program("", true, &text, "app::Table().size() + app::other()");
+        let mut files = program("", true, &text, "app::Table().size() + app::other()");
+        if tag == "structure" {
+            let main = &mut files.iter_mut().find(|f| f.0 == "main.cpp").unwrap().1;
+            let line = main.lines().position(|l| l.contains("__LINE__")).unwrap() + 1;
+            let end = format!("int marker_{line};\n#undef FIRST\n#define FIRST c");
+            *main = main.replace("int CAT(marker_, __LINE__);", &end);
+        }
         let policy = format!("stay app::Table\n{UNSPLIT_STAYS}");
         for standard in STANDARDS {
             let ran = at(&files, &format!("no-offer-{tag}"), &policy, standard);
