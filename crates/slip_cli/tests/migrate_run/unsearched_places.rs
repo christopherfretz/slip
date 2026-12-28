@@ -286,50 +286,32 @@ int main() {{ return touch(X{{}}, {call}); }}
     [("dep/lib.h", dep.to_owned()), ("m.cpp", main)]
 }
 
-/// WRONG at this pin of the front end: its list of places is not empty and has no `legacy`
-/// where the closure type is reached only through a type with dependent arguments or
-/// through the class of a member function. The ordinary run publishes the image, which g++
-/// takes for another program. The other modes publish nothing. With a front end that lists
-/// `legacy` or gives an empty list, each of these stops: `refused` as below.
+/// The front end lists `legacy`, however the closure type is reached: from the associated
+/// set, or only through a type with dependent arguments or the class of a member function.
+/// The image of each returns 50 with g++, so none may be published.
 #[test]
-fn wp905_known_wrong_at_this_pin_a_closure_type_behind_an_alias_is_published() {
-    let two = |second: &str| {
-        format!("void man(int) {{}}\ntemplate <class T> void man(two::Q<T, {second}>) {{}}")
+fn wp905_a_closure_type_behind_an_alias_stops_the_run() {
+    let two = |arguments: &str| {
+        format!("void man(int) {{}}\ntemplate <class T> void man({arguments}) {{}}")
     };
     let member =
         "template <class T> struct N { static void man(int) {} void man(two::Q<int>) {} };";
+    let base = "struct B : legacy::L<int> {};\n";
     for (tag, files) in [
-        ("argument", behind_an_alias("", &two("legacy::L<int>"), "man")),
-        ("base", behind_an_alias("struct B : legacy::L<int> {};\n", &two("B"), "man")),
+        ("listed", behind_an_alias("", &two("two::Q<T>, legacy::L<int>"), "man")),
+        ("argument", behind_an_alias("", &two("two::Q<T, legacy::L<int>>"), "man")),
+        ("base", behind_an_alias(base, &two("two::Q<T, B>"), "man")),
         ("member", behind_an_alias("", member, "&N<legacy::L<int>>::man")),
     ] {
         let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
         let case = Case::new(&format!("closure-{tag}"), &files);
         for compiler in &compilers() {
-            let wrong = if compiler.name.contains("clang") { 7 } else { 50 };
-            let ran = case.run(compiler, "c++20", &[]);
-            moved(&ran, compiler, "c++20", [7, wrong]);
-            for options in [&[LADDERS][..], &[ENGINE], &CLOSED] {
-                let ran = case.run(compiler, "c++20", options);
+            for options in [&[][..], &[LADDERS], &[ENGINE], &CLOSED] {
+                let (code, said, ran) = case.run_beside(compiler, "c++20", options, "\"-c\"", &[]);
                 assert_eq!(ran.patch, "", "{}", ran.at);
+                assert_eq!(code, 1, "{}: {said}", ran.at);
+                assert!(said.contains("lookup_unknown: ") && said.contains(NOT_WHOLE), "{said}");
             }
-        }
-    }
-}
-
-/// The same closure type where the front end does list `legacy`, beside `two`.
-#[test]
-fn a_closure_type_behind_an_alias_that_is_listed_stops_the_run() {
-    let man = "void man(int) {}\ntemplate <class T> void man(two::Q<T>, legacy::L<int>) {}";
-    let files = behind_an_alias("", man, "man");
-    let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
-    let case = Case::new("closure-listed", &files);
-    for compiler in &compilers() {
-        for options in [&[][..], &[LADDERS], &[ENGINE], &CLOSED] {
-            let (code, said, ran) = case.run_beside(compiler, "c++20", options, "\"-c\"", &[]);
-            assert_eq!(code, 1, "{}: {said}", ran.at);
-            assert!(said.contains("lookup_unknown: ") && said.contains(NOT_WHOLE), "{said}");
-            assert_eq!(ran.patch, "", "{}", ran.at);
         }
     }
 }
