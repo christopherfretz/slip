@@ -1074,6 +1074,7 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         json_obj(vec![("before", Value::Str(a.clone())), ("after", Value::Str(b.clone()))])
     };
     let type_names = same.type_names.iter().map(type_name).collect();
+    let texts = same.texts.iter().map(type_name).collect();
     let library = same.library.as_ref().map(|l| Value::Str(l.display().to_string()));
     vec![
         ("result", Value::Str("equal".into())),
@@ -1084,6 +1085,7 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         ("entities", json_u64(same.entities)),
         ("moved_entities", json_u64(same.moved)),
         ("type_names", Value::Array(type_names)),
+        ("texts", Value::Array(texts)),
     ]
 }
 

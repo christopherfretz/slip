@@ -66,7 +66,14 @@ fn map(moved: &[&'static str], stayed: &[&'static str]) -> Map {
         };
         all().filter_map(row).collect()
     };
-    Map { rows: Rows { source: rows(false), image: rows(true), owners: Owners::default() } }
+    Map {
+        rows: Rows {
+            source: rows(false),
+            image: rows(true),
+            owners: Owners::default(),
+            texts: BTreeSet::new(),
+        },
+    }
 }
 
 fn function(symbol: &str, body: &[&str]) -> String {
@@ -366,7 +373,10 @@ const OLD: &str = "legacy::f() == 4";
 #[track_caller]
 fn text(found: &Comparison) -> (Option<&str>, &str, &str) {
     match &found.verdict {
-        Verdict::Strings { first, before, after, .. } => (first.as_deref(), before, after),
+        Verdict::Strings { texts, .. } => {
+            let Text { user, before, after, .. } = &texts[0];
+            (user.as_deref(), before, after)
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -390,6 +400,66 @@ fn wp713_a_changed_text_is_named_with_its_function() {
     }
     let image = printing("_ZN4acme1fEv", "", OLD, "") + &other("two");
     assert_eq!(text(&said(&source, &image, &map)), (Some("_ZN6legacy1gEv"), "one", "two"));
+}
+
+/// WP-883: every changed text is given once, with the digests of its bytes. Two
+/// functions that print one text have one pair, and an equal text has none.
+#[test]
+fn wp883_all_changed_texts_are_given() {
+    let map = map(&["legacy::f()"], &["legacy::g()", "legacy::h()"]);
+    let program = |f: &str, texts: [&str; 3]| {
+        let [a, b, c] = texts.map(|text| text.to_owned());
+        printing(f, "", &a, "")
+            + &printing("_ZN6legacy1gEv", "", &b, "").replace(".LC0", ".LC1")
+            + &printing("_ZN6legacy1hEv", "", &c, "").replace(".LC0", ".LC2")
+    };
+    let source = program("_ZN6legacy1fEv", ["legacy::a", "legacy::a", r#"legacy::\"b\""#]);
+    let image = program("_ZN4acme1fEv", ["acme::a", "acme::a", r#"acme::\"b\""#]);
+    let found = said(&source, &image, &map);
+    let Verdict::Strings { texts, .. } = &found.verdict else { panic!("{found:?}") };
+    let pair = |a: &str, b: &str| Ok((text_digest(a.as_bytes()), text_digest(b.as_bytes())));
+    let digests: Vec<_> = texts.iter().map(|text| text.digests).collect();
+    let quoted = pair("legacy::\"b\"", "acme::\"b\"");
+    assert_eq!(digests, [pair("legacy::a", "acme::a"), quoted]);
+}
+
+/// WP-883: a text is that of a literal only if it is all of a constant without a
+/// name and ends with a zero: not one of two pieces, not one before more data, not
+/// one without its zero or with a zero inside, and not the value of an object.
+#[test]
+fn wp883_a_part_of_a_constant_has_no_digest() {
+    let map = map(&["legacy::f()"], &[]);
+    let program = |space: &str, constant: &str| {
+        let f = if space == "legacy" { "_ZN6legacy1fEv" } else { "_ZN4acme1fEv" };
+        let constant = constant.replace("NS", space);
+        format!(
+            "\t.section\t.rodata\n.LC0:\n{constant}{}",
+            function(f, &["leaq\t.LC0(%rip), %rdi", "call\tputs"])
+        )
+    };
+    let digests = |constant: &str| {
+        let found = said(&program("legacy", constant), &program("acme", constant), &map);
+        let Verdict::Strings { texts, .. } = found.verdict else { panic!("{constant}: {found:?}") };
+        texts.into_iter().map(|text| text.digests).collect::<Vec<_>>()
+    };
+    let known = Ok((text_digest(b"legacy::a"), text_digest(b"acme::a")));
+    assert_eq!(digests("\t.string\t\"NS::a\"\n"), [known]);
+    assert_eq!(digests("\t.ascii\t\"NS\"\n\t.string\t\"::a\"\n"), [known]);
+    for part in [
+        "\t.string\t\"NS::a\"\n\t.string\t\"b\"\n",
+        "\t.string\t\"b\"\n\t.string\t\"NS::a\"\n",
+        "\t.string\t\"NS::a\"\n\t.zero\t3\n",
+        "\t.long\t1\n\t.string\t\"NS::a\"\n",
+        "\t.ascii\t\"NS::a\"\n",
+        "\t.asciz\t\"NS::a\\000b\"\n",
+    ] {
+        assert_eq!(digests(part), [Err(NOT_WHOLE)], "{part}");
+    }
+    assert_eq!(digests("\t.string\t\"NS::a\\x41\"\n"), [Err("its bytes cannot be read back")]);
+    let object = |space: &str| format!("\t.section\t.rodata\n_Za:\n\t.string\t\"{space}::a\"\n");
+    let found = said(&object("legacy"), &object("acme"), &map);
+    let Verdict::Strings { texts, .. } = found.verdict else { panic!("{found:?}") };
+    assert_eq!(texts[0].digests, Err(NOT_WHOLE));
 }
 
 /// §4: a line whose texts read alike and that is written in another way is a

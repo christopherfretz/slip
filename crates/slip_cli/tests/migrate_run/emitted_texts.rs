@@ -172,6 +172,26 @@ int main() {{
     twin("text", &main, 7, true);
 }
 
+/// WP-883: 7 before and 50 after. Verify accepted the pair of the text that `SAID`
+/// makes, and the constant that changes in the code is another literal with the
+/// same two texts.
+#[test]
+fn wp883_an_accepted_pair_does_not_explain_a_literal_that_reads_like_it() {
+    let main = format!(
+        "{SAID}{SPACE}{SECOND}inline const char *which(legacy::v1::S *) {{ return \"legacy::one()\"; }}
+inline const char *which(void *) {{ return \"acme::one()\"; }}
+const char *any(void *p) {{ return which(p); }}
+int main() {{
+  struct legacy::S *p = nullptr;
+  int n = SAID(legacy::one());
+  last = which(p);
+  return last[0] == 'l' ? 7 : 50 * n;
+}}
+"
+    );
+    refused_with_gcc("literal-pair", &main, &["which", CHANGED]);
+}
+
 /// 7 before and 50 after. Both are literals of the source, and the second reads
 /// like the first with the name moved.
 #[test]

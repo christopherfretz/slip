@@ -122,6 +122,8 @@ pub(crate) fn sides(
     if !compared || source.observer != image.observer {
         return Ok(None);
     }
+    let accepted = image.relaxed.iter().flatten();
+    let texts = accepted.flat_map(|unit| unit.texts.iter().copied()).collect();
     let (Some((source, mut owners)), Some((image, more))) =
         (read(store, source)?, read(store, image)?)
     else {
@@ -130,7 +132,7 @@ pub(crate) fn sides(
     // Both walks give unit ids of the source.
     owners.members.extend(more.members);
     owners.symbols.extend(more.symbols);
-    Ok(Some(Sides { source, image, owners }))
+    Ok(Some(Sides { source, image, owners, texts }))
 }
 
 fn read(store: &Store, shard: &Shard) -> Result<Option<(Vec<SymbolRow>, Owners)>, String> {

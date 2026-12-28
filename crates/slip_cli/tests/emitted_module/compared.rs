@@ -6,9 +6,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use slip_exec::process::Limits;
+use slip_model::relaxed::text_digest;
 
 use crate::emitted::build::{Builder, Compiler, find_program};
-use crate::emitted::compare::{Comparison, Verdict, compare};
+use crate::emitted::compare::{Comparison, Text, Verdict, compare};
 use crate::emitted::tests::{command, scratch, write};
 use crate::judged::files;
 use crate::{rows, why};
@@ -178,12 +179,14 @@ fn wp713_a_text_made_inside_a_macro_body_is_named_with_its_function() {
             let texts = emitted("macro", compiler, &["-std=c++20", level], &texts);
             for (image, after) in [(&texts[1], "acme::f(1)"), (&texts[2], "::acme::f(1)")] {
                 let found = compared(&texts[0], image, &[("_ZN6legacy1fEi", "_ZN4acme1fEi")]);
-                let named = Verdict::Strings {
-                    first: Some("_Z3runv".to_owned()),
+                let digest = |text: &str| text_digest(text.as_bytes());
+                let text = Text {
+                    user: Some("_Z3runv".to_owned()),
                     before: "legacy::f(1)".to_owned(),
                     after: after.to_owned(),
-                    movers: BTreeSet::new(),
+                    digests: Ok((digest("legacy::f(1)"), digest(after))),
                 };
+                let named = Verdict::Strings { texts: vec![text], movers: BTreeSet::new() };
                 assert_eq!(found.verdict, named, "{compiler} {level}");
             }
         }

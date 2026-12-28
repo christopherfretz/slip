@@ -25,7 +25,14 @@ pub(crate) struct Sides {
     pub source: Vec<SymbolRow>,
     pub image: Vec<SymbolRow>,
     pub owners: Owners,
+    /// The texts of printed macro arguments that verify accepted for this image
+    /// and this reader.
+    pub texts: AcceptedTexts,
 }
+
+/// Pairs of [`slip_model::relaxed::text_digest`], before and after, as they are
+/// in [`slip_model::relaxed::Accepted::texts`].
+pub(crate) type AcceptedTexts = BTreeSet<(Digest, Digest)>;
 
 impl Sides {
     pub fn both(&self) -> (&[SymbolRow], &[SymbolRow]) {

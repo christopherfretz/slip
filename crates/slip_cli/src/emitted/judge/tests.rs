@@ -15,18 +15,16 @@ fn wp713_a_changed_text_is_refused_and_named() {
         pairs: BTreeMap::new(),
         rule: None,
     };
-    let settle = |verdict| settle(found(verdict), Same::default());
+    let settle = |verdict| settle(found(verdict), Same::default(), &AcceptedTexts::new());
     let Answer::Same(same) = settle(Verdict::Equal) else { panic!() };
     assert_eq!((same.entities, same.moved, same.type_names.len()), (3, 2, 1));
     let first = || "_Z1av".to_owned();
     let text = "a string constant changed, \"legacy::f()\" -> \"acme::f()\", and a changed text \
-                is not accepted yet";
+                is not accepted yet: no accepted pair";
     for (verdict, begin, differ) in [
         (
             Verdict::Strings {
-                first: Some(first()),
-                before: "legacy::f()".into(),
-                after: "acme::f()".into(),
+                texts: vec![text_of("legacy::f()", "acme::f()")],
                 movers: BTreeSet::new(),
             },
             text,
@@ -51,6 +49,61 @@ fn wp713_a_changed_text_is_refused_and_named() {
         let Answer::Refused { why, first, differs, .. } = settle(verdict) else { panic!() };
         assert_eq!((&*why, first.as_deref(), differs), (begin, Some("_Z1av"), differ));
     }
+}
+
+fn text_of(before: &str, after: &str) -> Text {
+    let digest = |text: &str| slip_model::relaxed::text_digest(text.as_bytes());
+    Text {
+        user: Some("_Z1av".into()),
+        before: before.into(),
+        after: after.into(),
+        digests: Ok((digest(before), digest(after))),
+    }
+}
+
+/// WP-883: changed texts are the same only if verify accepted each pair of them,
+/// in this order. The reason names the first that it did not accept.
+#[test]
+fn wp883_changed_texts_are_the_same_if_every_pair_is_accepted() {
+    let of = |names: &[&str]| -> Vec<Text> {
+        names.iter().map(|n| text_of(&format!("legacy::{n}"), &format!("acme::{n}"))).collect()
+    };
+    let pairs = |texts: &[Text]| texts.iter().map(|t| t.digests.unwrap()).collect();
+    let answer = |texts: Vec<Text>, accepted: &AcceptedTexts| {
+        let verdict = Verdict::Strings { texts, movers: BTreeSet::new() };
+        let found = Comparison {
+            verdict,
+            entities: 3,
+            moved: 2,
+            type_names: BTreeSet::new(),
+            pairs: BTreeMap::new(),
+            rule: None,
+        };
+        settle(found, Same::default(), accepted)
+    };
+    let both: AcceptedTexts = pairs(&of(&["f", "g"]));
+    let Answer::Same(same) = answer(of(&["g", "f"]), &both) else { panic!() };
+    let text = |n: &str| (format!("legacy::{n}"), format!("acme::{n}"));
+    assert_eq!((same.entities, same.moved, same.texts), (3, 2, vec![text("g"), text("f")]));
+
+    let why = |texts, accepted: &AcceptedTexts| match answer(texts, accepted) {
+        Answer::Refused { why, differs: true, .. } => why,
+        other => panic!("{other:?}"),
+    };
+    let refused = |n: &str, open: &str| {
+        format!(
+            "a string constant changed, \"legacy::{n}\" -> \"acme::{n}\", and a changed text is \
+             not accepted yet: {open}"
+        )
+    };
+    assert_eq!(why(of(&["f", "h", "g"]), &both), refused("h", "no accepted pair"));
+    assert_eq!(why(of(&["f"]), &AcceptedTexts::new()), refused("f", "no accepted pair"));
+    // The pair the other way round is another pair.
+    let turned = both.iter().map(|(a, b)| (*b, *a)).collect();
+    assert_eq!(why(of(&["f"]), &turned), refused("f", "no accepted pair"));
+    let mut unread = of(&["f"]);
+    unread[0].digests = Err("its bytes cannot be read back");
+    assert_eq!(why(unread, &both), refused("f", "its bytes cannot be read back"));
 }
 
 fn start(dir: &Path, argv0: &str, options: &Compilers) -> (Result<Judge, String>, Vec<String>) {

@@ -20,11 +20,11 @@ use slip_model::{Command, Digest, Observer};
 use slip_spelling::real_path;
 
 use super::build::{Builder, Compiler, Family, OfImage, Side, find_program, library, said_by_name};
-use super::compare::{Comparison, Verdict, compare_symbols};
+use super::compare::{Comparison, Text, Verdict, compare_symbols};
 use super::identity::{Pair, Symbols, conflicts};
 use super::order::{ByOrder, Own, Rule, Seen, blamed, forget_refuted, named_in_vain, unconfirmed};
 use super::tree::Tree;
-use super::{Nameless, Sides};
+use super::{AcceptedTexts, Nameless, Sides};
 
 /// What the command line says of compilers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -106,28 +106,39 @@ pub(crate) struct Same {
     pub library: Option<PathBuf>,
     /// The names of types that the program can read, before and now.
     pub type_names: BTreeSet<(String, String)>,
+    /// The texts of string constants that changed, before and now. Verify
+    /// accepted each as a printed macro argument.
+    pub texts: Vec<(String, String)>,
 }
 
-/// The answer that `found` is. `same` names the compiler.
-pub(super) fn settle(found: Comparison, same: Same) -> Answer {
+/// The answer that `found` is. `same` names the compiler, and `accepted` has the
+/// texts that verify accepted for this reader and this image.
+pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) -> Answer {
     let refused = |why, first, movers| {
         let nameless = Nameless::new();
         Answer::Refused { why, first, movers, nameless, differs: true }
     };
+    let equal = |texts| {
+        let (entities, moved, type_names) = (found.entities, found.moved, found.type_names);
+        Answer::Same(Same { entities, moved, type_names, texts, ..same })
+    };
     match found.verdict {
-        Verdict::Equal => Answer::Same(Same {
-            entities: found.entities,
-            moved: found.moved,
-            type_names: found.type_names,
-            ..same
-        }),
-        // How a text reads does not prove which one of the program it is.
-        Verdict::Strings { first, before, after, movers } => {
+        Verdict::Equal => equal(Vec::new()),
+        Verdict::Strings { texts, movers } => {
+            let open = |text: &Text| match text.digests {
+                Ok(pair) if accepted.contains(&pair) => None,
+                Ok(_) => Some("no accepted pair"),
+                Err(why) => Some(why),
+            };
+            let Some((text, open)) = texts.iter().find_map(|text| Some((text, open(text)?))) else {
+                return equal(texts.into_iter().map(|text| (text.before, text.after)).collect());
+            };
+            let Text { user, before, after, .. } = text;
             let why = format!(
                 "a string constant changed, \"{before}\" -> \"{after}\", and a changed text is \
-                 not accepted yet"
+                 not accepted yet: {open}"
             );
-            refused(why, first, movers)
+            refused(why, user.clone(), movers)
         }
         Verdict::Differs { first, why, movers } => {
             refused(format!("the compiler emits something else: {why}"), Some(first), movers)
@@ -640,15 +651,8 @@ impl Judge {
         {
             *why = format!("only the compiler reads `{}`, and {why}", file.display());
         }
-        let equal = found.verdict == Verdict::Equal;
         let differs = matches!(found.verdict, Verdict::Differs { .. });
-        let own = Own {
-            pairs: std::mem::take(&mut found.pairs),
-            equal,
-            differs,
-            rule: found.rule,
-            in_vain,
-        };
+        let (pairs, rule) = (std::mem::take(&mut found.pairs), found.rule);
         let same = Same {
             compiler: compiler.program.display().to_string(),
             version: compiler.version.clone(),
@@ -659,7 +663,9 @@ impl Judge {
             library: read,
             ..Same::default()
         };
-        Ok((settle(found, same), Some(own)))
+        let answer = settle(found, same, &known.texts);
+        let equal = matches!(answer, Answer::Same(_));
+        Ok((answer, Some(Own { pairs, equal, differs, rule, in_vain })))
     }
 
     /// Whether the compile of the image read each changed file that the

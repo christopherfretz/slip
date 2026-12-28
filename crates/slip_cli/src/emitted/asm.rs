@@ -961,14 +961,25 @@ pub(super) fn marked(source: &str, image: &str) -> Option<String> {
     Some(format!("a text has the character U+{:04X}, a mark of the comparison", u32::from(mark)))
 }
 
-/// The first text of a string constant that differs between two lines, before
-/// and after and without its directive, if they differ in such texts alone.
-pub(super) fn changed_text<'a>(a: &'a str, b: &'a str) -> Option<(&'a str, &'a str)> {
+/// A text of a string constant that differs between two lines, as the assembler
+/// reads it, without its directive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ChangedText<'a> {
+    pub before: &'a str,
+    pub after: &'a str,
+    /// It is all of a constant without a name, with the zero that ends it. A
+    /// literal with a zero inside is several texts with g++.
+    pub whole: bool,
+}
+
+/// The texts of string constants that differ between two lines, in their order,
+/// if the lines differ in such texts alone. Equal lines have none.
+pub(super) fn changed_texts<'a>(a: &'a str, b: &'a str) -> Option<Vec<ChangedText<'a>>> {
     let (mut a, mut b) = (a, b);
-    let mut first = None;
+    let mut out = Vec::new();
     loop {
         match (a.split_once(OPEN), b.split_once(OPEN)) {
-            (None, None) => return first.filter(|_| a == b),
+            (None, None) => return (a == b).then_some(out),
             (Some((left, in_a)), Some((right, in_b))) if left == right => {
                 let (x, rest_a) = in_a.split_once(CLOSE)?;
                 let (y, rest_b) = in_b.split_once(CLOSE)?;
@@ -977,13 +988,49 @@ pub(super) fn changed_text<'a>(a: &'a str, b: &'a str) -> Option<(&'a str, &'a s
                     if x == y || ends_x != ends_y {
                         return None;
                     }
-                    first = first.or(Some((x, y)));
+                    // `<section ; text>`: see `Writer::label`.
+                    let begins = left.rsplit_once('<').is_some_and(|(_, section)| {
+                        section.strip_suffix(" ; ").is_some_and(|s| !s.contains(" ; "))
+                    });
+                    let closed = [rest_a, rest_b].iter().all(|rest| rest.starts_with('>'));
+                    let whole = ends_x && begins && closed;
+                    out.push(ChangedText { before: x, after: y, whole });
                 }
                 (a, b) = (rest_a, rest_b);
             }
             _ => return None,
         }
     }
+}
+
+/// The bytes that the assembler makes of the text of a string directive, without
+/// the zero that may follow. `None` for whatever the compilers do not write: they
+/// escape a byte by a letter or by three octal digits, and write no byte outside
+/// ASCII as it is.
+pub(super) fn bytes_of(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes().iter().copied();
+    while let Some(byte) = rest.next() {
+        out.push(match byte {
+            b'\\' => match rest.next()? {
+                b'b' => 8,
+                b't' => b'\t',
+                b'n' => b'\n',
+                b'f' => 12,
+                b'r' => b'\r',
+                same @ (b'"' | b'\\') => same,
+                high @ b'0'..=b'3' => {
+                    let mut digit = || rest.next().filter(|d| matches!(d, b'0'..=b'7'));
+                    let (middle, low) = (digit()?, digit()?);
+                    (high - b'0') * 64 + (middle - b'0') * 8 + (low - b'0')
+                }
+                _ => return None,
+            },
+            b' '..=b'~' if byte != b'"' => byte,
+            _ => return None,
+        });
+    }
+    Some(out)
 }
 
 #[cfg(test)]

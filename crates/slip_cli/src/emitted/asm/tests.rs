@@ -2,6 +2,19 @@
 
 use super::*;
 
+/// WP-883: the bytes of a literal come back from what g++ and clang write, and
+/// nothing else is read.
+#[test]
+fn wp883_the_bytes_of_a_text_are_read_back() {
+    let all = r#"a\tb\"c\\d\n\r\b\f\013\007\0012\177\303\2519 z"#;
+    let bytes = b"a\tb\"c\\d\n\r\x08\x0c\x0b\x07\x012\x7f\xc3\xa99 z";
+    assert_eq!(bytes_of(all).as_deref(), Some(&bytes[..]));
+    assert_eq!(bytes_of("").as_deref(), Some(&b""[..]));
+    for other in [r"\1", r"\18", r"\x41", r"\400", r"\v", "\\", "a\"b", "\t", "\u{e9}"] {
+        assert_eq!(bytes_of(other), None, "{other:?}");
+    }
+}
+
 fn read(text: &str) -> Emitted {
     emitted(text, &Names::new())
 }
