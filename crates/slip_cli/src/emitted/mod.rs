@@ -12,9 +12,9 @@ mod tree;
 
 use slip_model::migrate::symbols::SymbolRow;
 
-pub(crate) use judge::{Answer, Asked, Compilers, Judge, Outside, Reader, Same};
+pub(crate) use judge::{Answer, Asked, Compilers, Judge, Reader, Same};
 pub(crate) use order::{ByOrder, Rule};
-pub(crate) use rest::Rest;
+pub(crate) use rest::{Commands, Cover, DO_NOT_ADD_UP, Kind, Outside, Rest};
 
 /// The rows of one unit's source and image, by the keys of the source: of
 /// what a rule touches and of what has an assembler name.

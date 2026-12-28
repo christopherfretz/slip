@@ -4,7 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
-use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -20,13 +19,14 @@ use slip_model::{Command, Digest, Observer};
 use slip_spelling::real_path;
 
 use super::Sides;
+use super::asm::hides;
 use super::build::{Builder, Compiler, Family, OfImage, Side, find_program, library, said_by_name};
 use super::compare::{Comparison, Verdict, compare_symbols};
 use super::identity::{Pair, Symbols, conflicts};
 use super::order::{
     ByOrder, Own, Rule, Seen, forget_refuted, named_in_vain, relied_on, unconfirmed,
 };
-use super::rest::{Rest, Sources};
+use super::rest::{Commands, Cover, DO_NOT_ADD_UP, Kind, NoText, Outside, Rest, Sources};
 use super::tree::Tree;
 
 /// What the command line says of compilers.
@@ -43,16 +43,6 @@ pub(crate) struct Compilers {
 
 /// Gives the front end's symbols of a command's source and image.
 pub(crate) type Record<'a> = dyn Fn(&Observer) -> Result<Sides, String> + Sync + 'a;
-
-/// A command of the database that the front end does not take.
-#[derive(Clone, Debug)]
-pub(crate) struct Outside {
-    /// Its main file, by its real path if it is there.
-    pub main: Vec<u8>,
-    /// Without what only launches the compiler. An error is why the entry of
-    /// the database has no command.
-    pub command: Result<Command, String>,
-}
 
 /// What the compiler of an [`Outside`] says that it reads of the source.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,6 +120,9 @@ pub(super) fn settle(found: Comparison, same: Same) -> Answer {
         }
     }
 }
+
+/// Why a reader has no answer and no text.
+const UNREAD: &str = "the front end does not say which files it read";
 
 /// How a refusal begins that is about what the comparison cannot say.
 const NO_ANSWER: &str = "what the compiler emits cannot be compared";
@@ -303,8 +296,7 @@ pub(crate) struct Judge {
     /// What the compiler of a command said that it reads of the source.
     lists: Mutex<BTreeMap<Digest, ReadList>>,
     spent: Mutex<Spent>,
-    /// The commands that the front end does not take.
-    outside: Vec<Outside>,
+    commands: Commands,
     /// What the commands emit that some image did not reach.
     sources: Mutex<Sources>,
     rest: Mutex<Rest>,
@@ -315,6 +307,16 @@ pub(crate) struct Judge {
 
 /// What one compile is taken to need before one was seen, in bytes.
 const FIRST_PEAK: u64 = 512 << 20;
+
+/// A command of the database whose two texts were not compared.
+struct Other<'a> {
+    id: Digest,
+    main: &'a [u8],
+    /// How many entries it is.
+    entries: u64,
+    /// Its words, or why there are none.
+    command: Result<&'a Command, NoText>,
+}
 
 impl Judge {
     #[cfg(test)]
@@ -327,32 +329,36 @@ impl Judge {
         budget: u64,
         say: &mut dyn FnMut(&str),
     ) -> Result<Self, String> {
-        Self::with(dir, (observers, &[]), options, pool, limits, budget, say)
+        let entries = observers.iter().map(|observer| observer.origins.len() as u64).sum();
+        let commands = Commands::of(observers.to_vec(), Vec::new(), entries, Vec::new());
+        Self::with(dir, observers, &commands, options, pool, limits, budget, say)
     }
 
-    /// Looks up the compiler of every command, also of those that the front
-    /// end does not take. An error is what the user has to decide before the
-    /// run is worth its time. `say` gets the lines about programs the command
-    /// line speaks of.
+    /// Looks up the compiler of each of `readers`, which are compared, and of
+    /// every one of `commands` that the front end does not take. An error is
+    /// what the user has to decide before the run is worth its time. `say` gets
+    /// the lines about programs the command line speaks of.
+    #[allow(clippy::too_many_arguments)]
     pub fn with(
         dir: PathBuf,
-        (observers, outside): (&[Observer], &[Outside]),
+        readers: &[Observer],
+        commands: &Commands,
         options: &Compilers,
         pool: Pool,
         limits: Limits,
         budget: u64,
         say: &mut dyn FnMut(&str),
     ) -> Result<Self, String> {
-        let commands = observers.iter().map(|observer| &observer.command);
-        let others = outside.iter().filter_map(|entry| entry.command.as_ref().ok());
-        let compilers = look_up(commands.chain(others), options, say)?;
+        let own = readers.iter().map(|observer| &observer.command);
+        let others = commands.outside().iter().filter_map(|entry| entry.command.as_ref().ok());
+        let compilers = look_up(own.chain(others), options, say)?;
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let builder = Builder::new(dir.clone(), limits);
         let spent = Spent { elapsed: Duration::ZERO, compilers: Some(Duration::ZERO) };
-        let (lists, spent, outside) = (Mutex::default(), Mutex::new(spent), outside.to_vec());
+        let (lists, spent, commands) = (Mutex::default(), Mutex::new(spent), commands.clone());
         let rest = Mutex::new(Rest { cpu: Some(Duration::ZERO), ..Rest::default() });
         let sources = Mutex::default();
-        Ok(Self { dir, builder, compilers, lists, spent, outside, sources, rest, pool, budget })
+        Ok(Self { dir, builder, compilers, lists, spent, commands, sources, rest, pool, budget })
     }
 
     /// What was compiled for the pairs by order alone so far.
@@ -409,7 +415,7 @@ impl Judge {
         let items: Vec<_> = outside.iter().enumerate().collect();
         self.each(&items, |(at, entry), _| {
             let asked = match &entry.command {
-                Err(why) => Asked::Silent(format!("not asked: {why}")),
+                Err(none) => Asked::Silent(format!("not asked: {}", none.why)),
                 Ok(command) => match self.compiler_of(&named_by(command)) {
                     Err(why) => Asked::Silent(why),
                     Ok(None) => Asked::NotCompiled,
@@ -435,14 +441,16 @@ impl Judge {
     ///
     /// `near` gives the directories that a reader may reach by a relative
     /// path; it is given files too. `known` is asked for each reader that is
-    /// compiled. The second part of the answer counts the pairs by order.
+    /// compiled. The second part of the answer counts the pairs by order. An
+    /// error ends the run: there is no image to compile, or the commands are
+    /// not the entries of the databases.
     pub fn compare(
         &self,
         readers: &[Reader<'_>],
         changed: &BTreeMap<PathBuf, Vec<u8>>,
         near: &dyn Fn(&Observer, &BTreeSet<PathBuf>) -> BTreeSet<PathBuf>,
         known: &Record<'_>,
-    ) -> io::Result<(BTreeMap<Digest, Answer>, ByOrder)> {
+    ) -> Result<(BTreeMap<Digest, Answer>, ByOrder), String> {
         self.timed(|| self.compare_each(readers, changed, near, known))
     }
 
@@ -452,7 +460,7 @@ impl Judge {
         changed: &BTreeMap<PathBuf, Vec<u8>>,
         near: &dyn Fn(&Observer, &BTreeSet<PathBuf>) -> BTreeSet<PathBuf>,
         known: &Record<'_>,
-    ) -> io::Result<(BTreeMap<Digest, Answer>, ByOrder)> {
+    ) -> Result<(BTreeMap<Digest, Answer>, ByOrder), String> {
         let of_image = |files: &BTreeSet<PathBuf>| changed.keys().any(|f| files.contains(f));
         let answers = Mutex::new(BTreeMap::new());
         let answer = |id, answer| {
@@ -462,7 +470,7 @@ impl Judge {
         self.each(readers, |reader, _| {
             let id = reader.observer.id;
             let Some(inputs) = &reader.inputs else {
-                return answer(id, refused("the front end does not say which files it read"));
+                return answer(id, refused(UNREAD));
             };
             let read = if changed.is_empty() || of_image(inputs) {
                 None
@@ -484,7 +492,8 @@ impl Judge {
         if !open.is_empty() {
             let dirs: BTreeSet<_> =
                 open.iter().flat_map(|(reader, _, all)| near(reader.observer, all)).collect();
-            let tree = Tree::build(self.dir.join("image"), changed, dirs)?;
+            let tree = Tree::build(self.dir.join("image"), changed, dirs)
+                .map_err(|e| format!("the image for the compiler: {e}"))?;
             let digests: BTreeMap<PathBuf, Digest> =
                 changed.iter().map(|(path, bytes)| (path.clone(), content_digest(bytes))).collect();
             let own = Mutex::new(BTreeMap::new());
@@ -507,7 +516,7 @@ impl Judge {
             });
             let own = own.into_inner().unwrap_or_else(PoisonError::into_inner);
             let seen = seen.into_inner().unwrap_or_else(PoisonError::into_inner);
-            by_order = self.confirm(readers, own, seen, &answer);
+            by_order = self.confirm(readers, own, seen, &answer)?;
         }
         Ok((answers.into_inner().unwrap_or_else(PoisonError::into_inner), by_order))
     }
@@ -521,7 +530,7 @@ impl Judge {
         mut own: BTreeMap<Digest, Own>,
         mut seen: Seen,
         answer: &dyn Fn(Digest, Answer),
-    ) -> ByOrder {
+    ) -> Result<ByOrder, String> {
         let mut by_order = ByOrder::default();
         let pairs = own.values().flat_map(|own| &own.pairs);
         let pairs = pairs.filter(|(_, pair)| pair.by_order).map(|(a, pair)| (a, &pair.now));
@@ -553,7 +562,7 @@ impl Judge {
         }
         let relied_on = relied_on(&own);
         if !relied_on.is_empty() {
-            self.note_rest(readers, &relied_on, &mut seen);
+            by_order.commands = Some(self.note_rest(readers, &relied_on, &mut seen)?);
         }
         let mut rules: Vec<Rule> = own.values().filter_map(|own| own.rule).collect();
         for (id, guess) in unconfirmed(&own, &seen) {
@@ -573,51 +582,82 @@ impl Judge {
         for rule in rules {
             *by_order.refused.entry(rule).or_default() += 1;
         }
-        by_order
+        Ok(by_order)
     }
 
     /// Notes in `seen` which symbols of `pairs` the commands of the database
     /// have whose texts were not compared, those that the front end does not
-    /// take too. Each is compiled once in a run, and only for this.
-    fn note_rest(&self, readers: &[Reader<'_>], pairs: &BTreeSet<(&str, &str)>, seen: &mut Seen) {
-        let unread = "the front end does not say which files it read".to_owned();
-        let of_readers = readers.iter().filter(|r| !seen.compared.contains(&r.observer.id));
-        let of_readers = of_readers.map(|r| {
-            let command = r.inputs.as_ref().map(|_| &r.observer.command);
-            (r.observer.id, &r.observer.main.path, command.ok_or(&unread))
-        });
-        let outside = self.outside.iter().map(|entry| match &entry.command {
-            Ok(command) => (command.observer_id(), &entry.main, Ok(command)),
-            Err(why) => (content_digest(&entry.main), &entry.main, Err(why)),
-        });
-        let rest: Vec<_> = of_readers.chain(outside).collect();
+    /// take too. Each is compiled once in a run, and only for this. It walks
+    /// all commands of the plan and not `readers`: one that nobody handed in
+    /// is counted, and [`Cover::not_judged`] says so. The error is that the
+    /// commands are not the entries of the databases.
+    fn note_rest(
+        &self,
+        readers: &[Reader<'_>],
+        pairs: &BTreeSet<(&str, &str)>,
+        seen: &mut Seen,
+    ) -> Result<Cover, String> {
+        let handed: BTreeMap<Digest, &Reader<'_>> =
+            readers.iter().map(|reader| (reader.observer.id, reader)).collect();
+        let mut cover = Cover { entries: self.commands.entries(), ..Cover::default() };
+        let mut compared = 0;
+        let mut rest: Vec<Other<'_>> = Vec::new();
+        for observer in self.commands.observers() {
+            let (id, entries) = (observer.id, observer.origins.len() as u64);
+            if seen.compared.contains(&id) {
+                compared += 1;
+                cover.compared += entries;
+            } else if let Some(reader) = handed.get(&id) {
+                let unread = || Kind::NotListed.because(UNREAD);
+                let command = reader.inputs.as_ref().map(|_| &observer.command);
+                let command = command.ok_or_else(unread);
+                rest.push(Other { id, main: &observer.main.path, entries, command });
+            } else {
+                cover.not_judged += entries;
+            }
+        }
+        for entry in self.commands.outside() {
+            let command = entry.command.as_ref().map_err(Clone::clone);
+            let id =
+                command.as_ref().map_or_else(|_| content_digest(&entry.main), |c| c.observer_id());
+            rest.push(Other { id, main: &entry.main, entries: 1, command });
+        }
         let sources = || self.sources.lock().unwrap_or_else(PoisonError::into_inner);
         let new: Vec<_> = {
             let sources = sources();
-            let new = rest.iter().filter_map(|(id, _, command)| Some((*id, command.ok()?)));
+            let new = rest.iter().filter_map(|o| Some((o.id, *o.command.as_ref().ok()?)));
             let new: BTreeMap<_, _> = new.filter(|(id, _)| !sources.has(id)).collect();
             new.into_iter().collect()
         };
         let (compiled, before) = (self.builder.compiled(), children_cpu_ns());
         self.each(&new, |(id, command), peak| {
-            let side = self.compiler_of(&named_by(command)).and_then(|compiler| {
-                let found = compiler.ok_or("its compiler is not on this machine")?;
-                self.builder.side(command, found, None)
-            });
+            let side = self.source_text(command);
             peak.fetch_max(side.as_ref().map_or(0, |side| side.peak), Ordering::Relaxed);
             let symbols = side.as_ref().map(|side| Symbols::of(&side.text));
-            sources().add(*id, symbols.as_ref().map_err(|why| (*why).clone()));
+            sources().add(*id, symbols.as_ref().map_err(|none| (*none).clone()));
         });
         let cpu = children_cpu_ns().zip(before);
         let sources = sources();
-        let silent = rest.iter().filter_map(|(id, main, command)| {
-            let why = command.map_or_else(|why| Some(&**why), |_| sources.silent(id))?;
-            Some(((shown(main), *id), why.to_owned()))
-        });
-        let silent: BTreeMap<_, _> = silent.collect();
-        seen.silent = silent.iter().next().map(|((main, _), why)| (main.clone(), why.clone()));
+        let mut silent: BTreeMap<(String, Digest), NoText> = BTreeMap::new();
+        for Other { id, main, entries, command } in &rest {
+            match command.as_ref().map_or_else(Some, |_| sources.silent(id)) {
+                None => cover.noted += entries,
+                Some(none) => {
+                    *cover.without_text.entry(none.kind).or_default() += entries;
+                    silent.insert((shown(main), *id), none.clone());
+                }
+            }
+        }
+        // A compared reader that is no command of the plan is in no part.
+        if !cover.adds_up() || compared != seen.compared.len() {
+            return Err(format!(
+                "the commands of the database do not add up: {cover:?} ({DO_NOT_ADD_UP})"
+            ));
+        }
+        seen.silent =
+            silent.iter().next().map(|((main, _), none)| (main.clone(), none.why.clone()));
         let names = pairs.iter().flat_map(|(a, now)| [*a, *now]);
-        for symbol in sources.hold(rest.iter().map(|(id, ..)| *id), names) {
+        for symbol in sources.hold(rest.iter().map(|other| other.id), names) {
             seen.add(symbol, true);
         }
         let mut all = self.rest.lock().unwrap_or_else(PoisonError::into_inner);
@@ -627,6 +667,17 @@ impl Judge {
             .zip(cpu)
             .map(|(all, (now, before))| all + Duration::from_nanos(now.saturating_sub(before)));
         all.silent.extend(silent);
+        Ok(cover)
+    }
+
+    /// What `command` emits for the source, as the one text of a command that
+    /// no edit reaches.
+    fn source_text(&self, command: &Command) -> Result<Side, NoText> {
+        let compiler = self.compiler_of(&named_by(command));
+        let compiler = compiler.map_err(|why| Kind::CompilerNotKnown.because(why))?;
+        let missing = || Kind::CompilerNotOnMachine.because("its compiler is not on this machine");
+        let side = self.builder.side(command, compiler.ok_or_else(missing)?, None)?;
+        hides(&side.text).map_or(Ok(side), Err)
     }
 
     /// Does `work` for each of `items`, as many at once as the run may. It

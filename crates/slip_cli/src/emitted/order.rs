@@ -11,6 +11,7 @@ use slip_model::Digest;
 use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
 
 use super::identity::{Pair, Pairs, Symbols};
+use super::rest::Cover;
 
 /// Why a reader is refused for a symbol that the front end does not name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -67,6 +68,9 @@ pub(crate) struct ByOrder {
     pub refused: BTreeMap<Rule, u64>,
     /// The entities that [`named_in_vain`] gives for the sources, each once.
     pub in_vain: u64,
+    /// The commands that were asked about the pairs an answer rests on; `None`
+    /// if no answer rests on one.
+    pub commands: Option<Cover>,
 }
 
 /// The functions and variables of `rows` of which `text` holds no symbol. The

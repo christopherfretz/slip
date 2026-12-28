@@ -206,6 +206,33 @@ fn wp713_a_mark_that_a_compiler_wrote_is_found() {
     }
 }
 
+/// WP-862 §2: a statement that makes names or reads another file is found
+/// wherever the assembler reads one. A name or a string that holds the word is
+/// none.
+#[test]
+fn wp862_a_statement_that_hides_a_name_is_found() {
+    let kind = |text: &str| hides(text).map(|none| none.kind);
+    for makes in [
+        ".macro w p",
+        ".irp p, n",
+        ".irpc p, n",
+        ".altmacro",
+        "\t.MACRO w p",
+        "nop; .Irp p, n",
+        "a: b: .macro w p",
+        "a : .macro w p",
+        "cmpb $'\", %al; .macro w p",
+    ] {
+        assert_eq!(kind(&format!("nop\n{makes}\n")), Some(Kind::MakesNames), "{makes}");
+    }
+    assert_eq!(kind(".include \"a.inc\"\n"), Some(Kind::ReadsAnotherFile));
+    for none in
+        [".macros", ".ascii \".macro w p\"", "macro:", ".endm", ".incbin \"a\"", "call .macro"]
+    {
+        assert_eq!(kind(none), None, "{none}");
+    }
+}
+
 /// §2: a symbol is local if the text defines it, by a label or as a second
 /// name, and shows it nowhere, not even before or in the line of another.
 #[test]

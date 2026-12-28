@@ -8,6 +8,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::rest::{Kind, NoText};
+
 /// Directives that say something about a symbol: compared as a multiset.
 const ATTRIBUTES: [&str; 11] = [
     ".globl",
@@ -98,6 +100,33 @@ pub(super) fn words(text: &str) -> impl Iterator<Item = &str> {
         !line.starts_with('#') && !is_string(line) && !LEFT_OUT.contains(&directive(line))
     });
     read.flat_map(names).map(|(_, name)| name).filter(|name| made(name).is_none())
+}
+
+/// Why `text` need not show every name that its object has: a statement of it
+/// makes names, or reads another file. The assembler reads directives in any
+/// case, after labels, and several statements in a line. A `;` in a string
+/// ends one here too, which can only find more.
+pub(super) fn hides(text: &str) -> Option<NoText> {
+    text.lines().flat_map(|line| line.split(';')).find_map(|statement| {
+        let mut rest = statement.trim_start();
+        while let Some((label, after)) = rest.split_once(':')
+            && !label.is_empty()
+            && label.trim_end().chars().all(symbol_char)
+        {
+            rest = after.trim_start();
+        }
+        let directive = directive(rest).to_ascii_lowercase();
+        let kind = match &*directive {
+            ".macro" | ".irp" | ".irpc" | ".altmacro" => Kind::MakesNames,
+            ".include" => Kind::ReadsAnotherFile,
+            _ => return None,
+        };
+        let does = match kind {
+            Kind::MakesNames => "can make names",
+            _ => "reads another file",
+        };
+        Some(kind.because(format!("`{directive}` {does} that its text does not show")))
+    })
 }
 
 /// Where in the made name `word` a symbol stands of which `known` says yes:

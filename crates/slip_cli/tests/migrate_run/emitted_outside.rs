@@ -372,7 +372,8 @@ fn wp713_a_command_that_nobody_can_ask_is_marked_not_compiled() {
 }
 
 /// §9: what `--only` leaves out is not compared. The run says how many
-/// readers that are, and which, and publishes nothing.
+/// readers that are, and which, and publishes nothing. A command that the
+/// front end does not take is no reader: it is asked all the same.
 #[test]
 fn wp713_the_readers_that_only_leaves_out_are_named() {
     let path = clang().path;
@@ -387,22 +388,215 @@ fn wp713_the_readers_that_only_leaves_out_are_named() {
             (path, &["-O2"], "../third.S"),
         ],
     };
-    let runs = [("some", Some("--only=m.cpp"), 2), ("all", None, 0)];
+    let runs = [("some", Some("--only=m.cpp"), 1), ("all", None, 0)];
     for ((tag, only, count), mode) in runs.into_iter().flat_map(|r| LADDERS.map(|m| (r, m))) {
         let root = place(&format!("only-{tag}"), &clang(), "c++20", mode);
         let only = |_: &Path| only.map(str::to_owned).into_iter().collect();
         let left = program.run(&root, (mode, "c++20"), only, |_| {});
         assert_eq!(left.code, 0, "{}", left.said);
         assert_eq!(left.patch.contains("namespace acme"), count == 0, "{}", left.said);
-        let line = "not compared: 2 reader(s) that --only or --limit leaves out\n";
-        assert_eq!(left.said.contains(line), count == 2, "{}", left.said);
+        let line = "not compared: 1 reader(s) that --only or --limit leaves out\n";
+        assert_eq!(left.said.contains(line), count == 1, "{}", left.said);
         let listed = match left.summary().get("not_selected") {
             Some(Value::Array(listed)) => listed.clone(),
             _ => Vec::new(),
         };
-        let names = ["other.cpp", "third.S"].iter().take(count);
+        let names = ["other.cpp"].iter().take(count);
         let names = names.map(|n| Value::Str(root.join(n).display().to_string()));
         assert_eq!(listed, names.collect::<Vec<_>>(), "{}", left.said);
+    }
+}
+
+/// The static local of `c` has no name in the front end's list. It stays 4 only
+/// while the other file finds it by its old symbol: then `main` returns 8, and
+/// 104 if it does not.
+const PEEK: &str = "namespace legacy { inline int c() { static int n = 3; return ++n; } }
+extern \"C\" int *peek_ptr;
+int main() { int a = legacy::c(); return a + (peek_ptr ? *peek_ptr : 100); }
+";
+
+/// Runs [`PEEK`] with the assembler files `beside`, which the front end does not
+/// take, and `options`. Nothing may be published, and the linked program
+/// returns 8. `DIR` in a text is where the files are. The summary is that of the
+/// run.
+fn peeked(
+    (tag, options): (&str, &[&str]),
+    (compiler, mode): (&Compiler, &str),
+    beside: &[(&str, &str)],
+) -> Value {
+    let path = compiler.path.to_str().unwrap();
+    let words: &[&str] = &["-O0"];
+    let commands: Vec<_> = std::iter::once((path, words, "m.cpp"))
+        .chain(beside.iter().filter(|(name, _)| !name.ends_with("inc")).map(|b| (path, words, b.0)))
+        .collect();
+    let root = place(tag, compiler, "c++20", mode);
+    let texts =
+        beside.iter().map(|(name, text)| (*name, text.replace("DIR", root.to_str().unwrap())));
+    let texts: Vec<_> = texts.collect();
+    let extra: Vec<_> = texts.iter().map(|(name, text)| (*name, &**text)).collect();
+    let program = Program { main: PEEK, extra: &extra, commands: &commands };
+    let options = |_: &Path| options.iter().map(|&option| option.to_owned()).collect();
+    let left = program.run(&root, (mode, "c++20"), options, |_| {});
+    let at = format!("{}: {}", root.display(), left.said);
+    assert_eq!((left.code, &*left.patch), (0, ""), "{at}");
+    let mut build = (compiler.build)();
+    build.args(commands[1..].iter().map(|(.., name)| root.join("src").join(name)));
+    assert_eq!(code_at("c++20", &root, build, &root.join("src/m.cpp")), Some(8), "{at}");
+    left.summary().clone()
+}
+
+/// `[refused by the rule, entries, noted]` of a run, whose counts add up.
+fn asked(summary: &Value, rule: &str) -> [u64; 3] {
+    let counts = summary.get("emitted_readers").unwrap().get("paired_by_order").unwrap();
+    let commands = counts.get("commands").unwrap();
+    assert_eq!(commands.get("adds_up"), Some(&Value::Bool(true)), "{commands:?}");
+    let refused = get_u64(counts.get("refused").unwrap(), rule).unwrap();
+    [
+        refused,
+        get_u64(commands, "entries").unwrap(),
+        get_u64(commands, "noted_from_one_text").unwrap(),
+    ]
+}
+
+/// `spec/landed/migrate/WP-862.md` §2, rule 2: `--only` chooses the readers that
+/// are compared and not the commands that are asked. The assembler file keeps
+/// the old symbol, so its program would return 104 from the image.
+#[test]
+fn wp862_a_command_that_only_does_not_match_is_asked_for_its_symbols() {
+    let mut compilers = gccs("a command that --only does not match");
+    compilers.push(clang());
+    let peek = ".weak _ZZN6legacy1cEvE1n\n.data\n.globl peek_ptr\n\
+                peek_ptr: .quad _ZZN6legacy1cEvE1n\n";
+    for compiler in &compilers {
+        for mode in LADDERS {
+            for (tag, only) in [("peek-only", &["--only=m.cpp"][..]), ("peek", &[])] {
+                let summary = peeked((tag, only), (compiler, mode), &[("../a.S", peek)]);
+                assert_eq!(asked(&summary, "elsewhere"), [1, 2, 1], "{tag} {}", compiler.name);
+                let [reader] = rows(&summary, "unconfirmed") else { panic!("{summary:?}") };
+                let why = get_str(reader, "reason").unwrap();
+                assert!(why.contains("another command keeps it"), "{why}");
+            }
+        }
+    }
+}
+
+/// The same rule: an assembler file whose text does not show the symbol, for a
+/// macro makes it or it stands in another file, could have any. Each program
+/// would return 104 from the image.
+#[test]
+fn wp862_an_assembler_file_that_makes_names_is_no_text() {
+    let mut compilers = gccs("an assembler file that makes names");
+    compilers.push(clang());
+    let body = |symbol: &str| {
+        format!(".weak {symbol}\n.data\n.globl peek_ptr\npeek_ptr: .quad {symbol}\n")
+    };
+    let part = body("_ZZN6legacy1cEvE1\\p");
+    let forms = [
+        ("macro", format!(".macro w p\n{part}.endm\nw n\n"), "makes_names"),
+        ("irp", format!(".irp p, n\n{part}.endr\n"), "makes_names"),
+        ("irpc", format!(".irpc p, n\n{part}.endr\n"), "makes_names"),
+        ("upper", format!("nop; .MACRO w p\n{part}.endm\nw n\n"), "makes_names"),
+        ("include", ".include \"DIR/a.inc\"\n".to_owned(), "reads_another_file"),
+    ];
+    for compiler in &compilers {
+        for (tag, text, kind) in &forms {
+            let tag = format!("hides-{tag}");
+            let beside = [("../a.S", &**text), ("../a.inc", &body("_ZZN6legacy1cEvE1n"))];
+            let summary = peeked((&tag, &[]), (compiler, LADDERS[1]), &beside);
+            assert_eq!(asked(&summary, "elsewhere"), [1, 2, 0], "{tag} {}", compiler.name);
+            let readers = summary.get("emitted_readers").unwrap();
+            let commands = readers.get("paired_by_order").unwrap().get("commands").unwrap();
+            let kinds = commands.get("without_text").unwrap();
+            assert_eq!(get_u64(kinds, kind), Some(1), "{tag}: {kinds:?}");
+            let [none] = rows(readers.get("compiled_for_pairs").unwrap(), "without_text") else {
+                panic!("{readers:?}")
+            };
+            assert_eq!(get_str(none, "kind"), Some(*kind), "{none:?}");
+        }
+    }
+}
+
+/// KNOWN WRONG, §2, rule 2: the object of an assembler file has the symbol, and
+/// its text does not show it in a way that is read. The pair is accepted, and
+/// the program returns 104 from the image. The last two forms are not in every
+/// assembler.
+#[test]
+fn wp862_known_wrong_an_assembler_file_that_hides_a_name_in_another_way() {
+    let mut compilers = gccs("an assembler file that hides a name");
+    compilers.push(clang());
+    let body = |symbol: &str| {
+        format!(".weak {symbol}\n.data\n.globl peek_ptr\npeek_ptr: .quad {symbol}\n")
+    };
+    let name = "_ZZN6legacy1cEvE1n";
+    let behind = format!(
+        ".section .note.x,\"a\"\n.ascii \"x\"; .weak {name}; .data; .globl peek_ptr; \
+         peek_ptr: .quad {name}\n"
+    );
+    // Its second `n` has a symbol that ends in `_0`.
+    let twice = PEEK.replace("{ static", "{ { static int n = 1; ++n; } { static").replacen(
+        "return ++n; }",
+        "return ++n; } }",
+        1,
+    );
+    let forms = [
+        ("behind-a-string", PEEK, behind, true),
+        ("rept", &*twice, format!(".rept 1\n{}.endr\n", body(&format!("{name}_\\+"))), false),
+        ("quoted", PEEK, body("\"_ZZN6legacy1cEvE1\" \"n\""), false),
+    ];
+    for compiler in &compilers {
+        let path = compiler.path.to_str().unwrap();
+        for (tag, main, text, everywhere) in &forms {
+            let root = place(&format!("wrong-{tag}"), compiler, "c++20", LADDERS[1]);
+            let program = Program {
+                main,
+                extra: &[("../a.S", text)],
+                commands: &[(path, &["-O0"], "m.cpp"), (path, &["-O0"], "../a.S")],
+            };
+            let left = program.run(&root, (LADDERS[1], "c++20"), nothing, |_| {});
+            let at = format!("{}: {}", root.display(), left.said);
+            let object = root.join("a.o");
+            let mut assemble = (compiler.build)();
+            assemble.arg("-c").arg(root.join("a.S")).arg("-o").arg(&object);
+            if !assemble.output().unwrap().status.success() && !everywhere {
+                continue;
+            }
+            assert!(left.patch.contains("namespace acme"), "{at}");
+            assert_eq!(asked(left.summary(), "elsewhere"), [0, 2, 1], "{at}");
+            returns(&root, compiler, "c++20", object.to_str(), [8, 104]);
+        }
+    }
+}
+
+/// KNOWN WRONG with GCC, §2: a macro of the assembler in a file that is
+/// compared makes the symbol, and neither of its two texts shows it. So it is
+/// for a pair by order, and for one by a row. Clang writes what the macro makes.
+#[test]
+fn wp862_known_wrong_a_compared_file_that_makes_a_name() {
+    let by_row = r#"namespace legacy { inline int f() { return 3; } }
+extern "C" int (*peek_ptr)();
+int main() { int a = legacy::f(); return a + (peek_ptr ? 1 : 100); }
+asm(".macro w p\n.weak _ZN6legacy1\\p\n.data\n.globl peek_ptr\npeek_ptr: .quad _ZN6legacy1\\p\n.endm\nw fEv\n.text\n");
+"#;
+    let macros = r#"asm(".macro w p\n.weak _ZZN6legacy1cEvE1\\p\n.data\n.globl peek_ptr\npeek_ptr: .quad _ZZN6legacy1cEvE1\\p\n.endm\nw n\n.text\n");
+"#;
+    let main = [PEEK, macros].concat();
+    let mut compilers = gccs("a compared file that makes a name");
+    compilers.push(clang());
+    let programs = [("wrong-order", &*main, [8, 104]), ("wrong-row", by_row, [4, 103])];
+    for (compiler, (tag, main, values)) in
+        compilers.iter().flat_map(|compiler| programs.map(|program| (compiler, program)))
+    {
+        let path = compiler.path.to_str().unwrap();
+        let program = Program { main, extra: &[], commands: &[(path, &["-O0"], "m.cpp")] };
+        let root = place(tag, compiler, "c++20", LADDERS[1]);
+        let left = program.run(&root, (LADDERS[1], "c++20"), nothing, |_| {});
+        let at = format!("{}: {}", root.display(), left.said);
+        if compiler.name == "clang" {
+            assert_eq!(left.patch, "", "{at}");
+            continue;
+        }
+        assert!(left.patch.contains("namespace acme"), "{at}");
+        returns(&root, compiler, "c++20", None, values);
     }
 }
 

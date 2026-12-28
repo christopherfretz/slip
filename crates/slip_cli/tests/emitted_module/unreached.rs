@@ -7,10 +7,12 @@ use std::path::{Path, PathBuf};
 
 use slip_exec::jobserver::Pool;
 use slip_exec::process::Limits;
-use slip_model::Observer;
+use slip_model::{Digest, Observer};
 
 use crate::emitted::tests::{command, observer, scratch, write};
-use crate::emitted::{Answer, Compilers, Judge, Outside, Reader, Rule};
+use crate::emitted::{
+    Answer, ByOrder, Commands, Compilers, Cover, Judge, Kind, Outside, Reader, Rule,
+};
 use crate::{rows, why};
 
 const COMPILERS: [[&str; 2]; 2] = [["g++", "gcc"], ["clang++-19", "clang-19"]];
@@ -26,9 +28,20 @@ fn calls(space: &str) -> String {
 
 /// The judge of the commands `observers` and `outside`.
 fn judge(dir: &Path, observers: &[Observer], outside: &[Outside], options: &Compilers) -> Judge {
+    let commands = all(observers, outside, 0);
+    judge_of(dir, observers, &commands, options)
+}
+
+/// All commands of a plan, whose databases have `more` entries beside them.
+fn all(observers: &[Observer], outside: &[Outside], more: u64) -> Commands {
+    let origins = observers.iter().map(|o| o.origins.len()).sum::<usize>();
+    let entries = (origins + outside.len()) as u64 + more;
+    Commands::of(observers.to_vec(), outside.to_vec(), entries, Vec::new())
+}
+
+fn judge_of(dir: &Path, readers: &[Observer], all: &Commands, options: &Compilers) -> Judge {
     let (pool, limits) = (Pool::none(), Limits::default());
-    let readers = (observers, outside);
-    Judge::with(dir.join("run"), readers, options, pool, limits, 0, &mut |_| {}).unwrap()
+    Judge::with(dir.join("run"), readers, all, options, pool, limits, 0, &mut |_| {}).unwrap()
 }
 
 /// What it says of the image that changes the first file of `readers`, or also
@@ -39,6 +52,17 @@ fn ask(
     readers: &[(&Observer, Option<&PathBuf>)],
     changed: &[(&PathBuf, String)],
 ) -> (Vec<Option<Answer>>, u64) {
+    let (said, by_order) = compare(judge, dir, readers, changed).unwrap();
+    let said = readers.iter().map(|(reader, _)| said.get(&reader.id).cloned()).collect();
+    (said, by_order.refused.get(&Rule::Elsewhere).copied().unwrap_or(0))
+}
+
+fn compare(
+    judge: &Judge,
+    dir: &Path,
+    readers: &[(&Observer, Option<&PathBuf>)],
+    changed: &[(&PathBuf, String)],
+) -> Result<(BTreeMap<Digest, Answer>, ByOrder), String> {
     let changed: BTreeMap<PathBuf, Vec<u8>> =
         changed.iter().map(|(path, text)| ((*path).clone(), text.clone().into_bytes())).collect();
     let readers: Vec<_> = readers
@@ -46,9 +70,7 @@ fn ask(
         .map(|(observer, file)| Reader { observer, inputs: file.map(|f| [f.clone()].into()) })
         .collect();
     let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-    let (said, by_order) = judge.compare(&readers, &changed, &near, &|_| Ok(rows(&[]))).unwrap();
-    let said = readers.iter().map(|reader| said.get(&reader.observer.id).cloned()).collect();
-    (said, by_order.refused.get(&Rule::Elsewhere).copied().unwrap_or(0))
+    judge.compare(&readers, &changed, &near, &|_| Ok(rows(&[])))
 }
 
 /// A command that no edit reaches holds the pair by a symbol that it has,
@@ -141,17 +163,19 @@ fn wp862_a_command_without_a_text_holds_every_pair_by_order() {
     let missing = "/nowhere/bin/c++";
     let options =
         Compilers { not_compiled: [missing.as_bytes().to_vec()].into(), ..Compilers::default() };
+    let absent = "its compiler is not on this machine";
+    let unread = "the front end does not say which files it read";
     // The command of the second file, whether the front end takes it, whether
     // it says which files it reads, and why there is no text.
     let forms = [
-        ("broken.cpp", None, true, true, "does not compile"),
-        ("b.cpp", Some(missing), true, true, "its compiler is not on this machine"),
-        ("b.cpp", None, true, false, "the front end does not say which files it read"),
-        ("b.c", Some(missing), false, true, "its compiler is not on this machine"),
-        ("b.c", Some(""), false, true, "no command"),
+        ("broken.cpp", None, true, true, ("does not compile", Kind::DoesNotCompile)),
+        ("b.cpp", Some(missing), true, true, (absent, Kind::CompilerNotOnMachine)),
+        ("b.cpp", None, true, false, (unread, Kind::NotListed)),
+        ("b.c", Some(missing), false, true, (absent, Kind::CompilerNotOnMachine)),
+        ("b.c", Some(""), false, true, ("no command", Kind::NoCommand)),
     ];
     for [cxx, _] in COMPILERS {
-        for (n, (name, compiler, taken, says, reason)) in forms.into_iter().enumerate() {
+        for (n, (name, compiler, taken, says, (reason, kind))) in forms.into_iter().enumerate() {
             let dir = scratch(&format!("no-text-{cxx}-{n}"));
             let main = write(&dir, "a.cpp", &calls("old"));
             let text = if name == "broken.cpp" { "int b() { return }\n" } else { "int b();\n" };
@@ -165,14 +189,14 @@ fn wp862_a_command_without_a_text_holds_every_pair_by_order() {
                 observers.push(observer(2, &dir, &argv));
             } else {
                 let command = if argv[0].is_empty() {
-                    Err("no command".into())
+                    Err(Kind::NoCommand.because("no command"))
                 } else {
                     Ok(command(&dir, &argv))
                 };
                 outside.push(Outside { main: other.to_str().unwrap().into(), command });
             }
             let known: Vec<_> = observers.iter().cloned().chain([named]).collect();
-            let judge = judge(&dir, &known, &outside, &options);
+            let judge = judge_of(&dir, &known, &all(&observers, &outside, 0), &options);
             let files = [Some(&main), Some(&other).filter(|_| says)];
             let readers: Vec<_> = observers.iter().zip(files).collect();
             let (said, refused) = ask(&judge, &dir, &readers, &[(&main, calls("other"))]);
@@ -183,7 +207,8 @@ fn wp862_a_command_without_a_text_holds_every_pair_by_order() {
             assert!(why.contains(SILENT) && why.contains(reason), "{at}");
             assert_eq!(first.as_deref(), other.to_str(), "{at}");
             assert_eq!(refused, 1, "{at}");
-            assert_eq!(judge.rest().silent.len(), 1, "{at}");
+            let silent = judge.rest().silent;
+            assert_eq!(silent.values().map(|none| none.kind).collect::<Vec<_>>(), [kind], "{at}");
             // It is not compiled again for the next image.
             let next = calls("other") + "// changed\n";
             let (_, refused) = ask(&judge, &dir, &readers, &[(&main, next)]);
@@ -195,6 +220,60 @@ fn wp862_a_command_without_a_text_holds_every_pair_by_order() {
             assert!(matches!(said[0], Some(Answer::Same(_))), "{at}");
             assert_eq!(refused, 0, "{at}");
         }
+    }
+}
+
+/// §2, rule 2: each entry of the databases is in one part, whoever hands in the
+/// readers. An entry that no command has ends the comparison.
+#[test]
+fn wp862_the_commands_of_a_pair_add_up() {
+    for [cxx, cc] in COMPILERS {
+        let dir = scratch(&format!("add-up-{cxx}"));
+        let main = write(&dir, "a.cpp", &calls("old"));
+        let of = |n, name: &str, origins: u64| {
+            let mut observer = observer(n, &dir, &[cxx, "-O0", name]);
+            let origin = |entry| slip_model::Origin { configuration: 0, entry };
+            observer.origins = (0..origins).map(origin).collect();
+            observer
+        };
+        let text = |name: &str| write(&dir, name, &format!("int {}();\n", &name[..1]));
+        let files = ["b.cpp", "c.cpp"].map(text);
+        // One entry, two of the same words, and four that nobody hands in.
+        let observers = [of(1, "a.cpp", 1), of(2, "b.cpp", 2), of(3, "c.cpp", 4)];
+        let other = write(&dir, "d.c", "int d;\n");
+        let outside = [Ok(command(&dir, &[cc, "-c", "d.c"])), Err(Kind::NoCommand.because("none"))]
+            .map(|command| Outside { main: other.to_str().unwrap().into(), command });
+        let readers = [(&observers[0], Some(&main)), (&observers[1], Some(&files[0]))];
+        let image = [(&main, calls("other"))];
+        let cover = Cover {
+            entries: 9,
+            compared: 1,
+            noted: 3,
+            no_object: 0,
+            without_text: [(Kind::NoCommand, 1)].into(),
+            not_judged: 4,
+        };
+        for more in [0, 1] {
+            let commands = all(&observers, &outside, more);
+            let judge = judge_of(&dir, &observers, &commands, &Compilers::default());
+            let said = compare(&judge, &dir, &readers, &image);
+            if more == 0 {
+                assert_eq!(said.unwrap().1.commands.as_ref(), Some(&cover), "{cxx}");
+                assert!(cover.adds_up());
+                // No answer rests on a pair by order: nothing is counted.
+                let image = [(&main, calls("old") + "// changed\n")];
+                let said = compare(&judge, &dir, &readers, &image).unwrap().1;
+                assert_eq!(said.commands, None, "{cxx}");
+            } else {
+                let why = said.unwrap_err();
+                assert!(why.contains("the commands of the database do not add up"), "{why}");
+                assert!(why.contains("commands_do_not_add_up"), "{why}");
+            }
+        }
+        // A reader that is no command of the plan is in no part.
+        let commands = all(&observers[1..], &[], 0);
+        let judge = judge_of(&dir, &observers, &commands, &Compilers::default());
+        assert!(compare(&judge, &dir, &readers, &image).is_err(), "{cxx}");
     }
 }
 

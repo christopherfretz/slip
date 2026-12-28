@@ -998,7 +998,7 @@ pub(super) mod tests {
         ladders.record(accepted, true, &verdict.held_back_by);
         // Verify's answer alone is not enough with ladders (WP-713 §1).
         assert!(withholds(&ladders, Some(refused)) && withholds(&ladders, Some(accepted)));
-        ladders.images.add(accepted, 0, [], BTreeMap::new());
+        ladders.images.tell(accepted, 0, [], BTreeMap::new());
         assert!(withholds(&ladders, Some(refused)) && !withholds(&ladders, Some(accepted)));
         assert!(!withholds(&Driver::new(false), None));
     }
@@ -1023,7 +1023,7 @@ pub(super) mod tests {
         assert_eq!(found, BTreeSet::from([reader, other, late]));
     }
 
-    /// WP-713 §1: an image is compared once every reader was asked about,
+    /// WP-713 §1: an image is compared once one question had every reader,
     /// and only a real comparison says that a reader emits the same.
     #[test]
     fn wp713_an_image_is_compared_reader_by_reader() {
@@ -1034,11 +1034,16 @@ pub(super) mod tests {
         let withheld = |driver: &Driver| driver.withholds(SetState::Accepted, Some(image));
         let first = [(same, said("equal")), (missing, said("no compiler")), (refused, said("no"))];
         driver.record(image, true, &publication::Verdict::default().held_back_by);
-        driver.images.add(image, 5, [same, missing, refused, unread], first.into());
+        let first = BTreeMap::from(first);
+        driver.images.tell(image, 5, [same, missing, refused, unread], first.clone());
         assert!(withheld(&driver));
-        driver.images.add(image, 5, [late], [(late, said("equal"))].into());
-        assert!(!withheld(&driver));
+        // Another question does not add to the first, it has to have them all.
+        driver.images.tell(image, 5, [late], [(late, said("equal"))].into());
+        assert!(withheld(&driver));
         let readers = [same, missing, refused, unread, late];
+        let all = first.into_iter().chain([(late, said("equal"))]).collect();
+        driver.images.tell(image, 5, readers, all);
+        assert!(!withheld(&driver));
         let emits = readers.map(|reader| driver.emits_the_same(image, reader));
         assert_eq!(emits, [true, false, false, false, true]);
         assert!(!driver.emits_the_same(other, same));
