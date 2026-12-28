@@ -11,11 +11,15 @@ use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
 use crate::migrate_run::reach;
 use crate::migrate_run::second::Refusal;
+use crate::migrate_run::sweep::coordinates;
+use slip_verify::run::migration::SiteAnswer;
 
 type Units = BTreeMap<Digest, &'static str>;
 
 /// WP-884: why a unit stays that a refused name was found to name.
 const REFUTED_NAME: &str = "refuted_name";
+/// WP-884: why a unit stays in the files of a name that no reader answers for.
+const GATE_FILES: &str = "gate_files";
 
 /// A reader for which every mover of a file stays, or of all it reads.
 struct Whole {
@@ -199,6 +203,10 @@ impl Projection {
             (units, files) = self.whole_files(m, &open, movers, basis.tracks, false);
             answered = files.iter().map(|file| file.reader).collect();
         }
+        // Every reader accepts the image, and the gate refuses it all the same.
+        if units.is_empty() && open.is_empty() && result.stop == protocol::Stop::GateRejected {
+            (units, files) = self.gate_files(m, movers, basis.tracks);
+        }
         if units.is_empty() {
             return Ok(None);
         }
@@ -319,6 +327,30 @@ impl Projection {
         let refused = self.trace.refused_stay.take().map(|stay| ("refused_stay".into(), stay));
         let holds = std::mem::take(&mut self.trace.run).report();
         [("stays".into(), stays)].into_iter().chain(holds).chain(refused)
+    }
+
+    /// WP-884: no reader is rejected, and none answers for a name that was
+    /// written, so the gate refuses the image. What stays for one name can
+    /// leave another so. Every mover of all that the readers of its file read
+    /// stays, and what shares nothing with them is still published.
+    fn gate_files(
+        &self,
+        m: &Measured,
+        movers: &BTreeSet<Digest>,
+        tracks: &[UnitTrack],
+    ) -> (Units, Vec<Whole>) {
+        let silent = self.checked_slots.iter().filter(|(_, a)| **a != SiteAnswer::Confirmed);
+        let silent: BTreeSet<_> = silent.map(|(at, _)| coordinates(at).0).collect();
+        let readers =
+            tracks.iter().filter(|t| t.inputs.iter().any(|path| silent.contains(path.as_slice())));
+        let readers = readers.map(|track| track.observer.0).collect();
+        let (mut units, mut files) = self.whole_files(m, &readers, movers, tracks, true);
+        units.values_mut().for_each(|why| *why = GATE_FILES);
+        for file in &mut files {
+            file.reason = GATE_FILES;
+            file.why = "no reader answers for a name that was written".into();
+        }
+        (units, files)
     }
 
     /// No unit is named, so every mover of the rejected reader's own file
