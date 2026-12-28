@@ -579,8 +579,8 @@ fn unanswered() -> [(&'static str, Files); 3] {
 }
 
 /// The gate refused the image with the body written, for names that no reader
-/// answers for. What the readers of `main.cpp` read stays for it, and the
-/// other files are published (`spec/landed/migrate/WP-897.md` §5).
+/// answers for. What moves in `main.cpp` stays for it, and the names of the other
+/// files are published (`spec/landed/migrate/WP-897.md` §5).
 fn costs_its_file(tag: &str, ran: &Ran) {
     let want = End { stop: "refusal_free", stayers: HELD.to_vec(), plans: 2, judgments: 2 };
     assert_eq!(ran.end(), want, "{tag}");
@@ -598,6 +598,73 @@ fn wp897_no_run_ends_with_less_when_an_expansion_in_the_body_cannot_answer() {
     for (tag, files) in &unanswered() {
         for standard in STANDARDS {
             costs_its_file(tag, &run(tag, files, POLICY, standard));
+        }
+    }
+}
+
+/// `main.cpp` reads `free.h` too, and uses its names in the second program. The
+/// first step holds what moves in the file of the body, not all that its reader
+/// reads, so the names of `free.h` still move
+/// (`spec/landed/migrate/WP-897.md` §5).
+#[test]
+fn wp897_a_header_shared_with_the_body_still_moves() {
+    let lib = "#include \"dep/lib.h\"\n";
+    let shared = [
+        (KIND, WITH_EMPTY),
+        (BODY, OPTIONAL),
+        (lib, "#include \"dep/lib.h\"\n#include \"free.h\"\n"),
+    ];
+    let used = [&shared[..], &[("+ app::other()", "+ app::other() + app::free_one(app::Free())")]]
+        .concat();
+    for (tag, edits, user) in [("shared", &shared[..], false), ("shared-used", &used, true)] {
+        for standard in STANDARDS {
+            let ran = run(tag, &program(FIRST, main_with(edits)), POLICY, standard);
+            let want = End { stop: "refusal_free", stayers: HELD.to_vec(), plans: 2, judgments: 2 };
+            assert_eq!(ran.end(), want, "{tag}");
+            let stays = [("app::Table", "gate_files"), ("app::other()", "gate_files")];
+            assert_eq!(ran.stays(), stays, "{tag}");
+            let patch = ran.patch();
+            assert!(["free.h", "free.cpp"].iter().all(|file| patch.contains(file)), "{tag}");
+            assert_eq!(patch.contains("main.cpp"), user, "{tag}: {patch}");
+        }
+    }
+}
+
+/// The body is in a header with a name of its own, `Key`, and its expansions are
+/// in `main.cpp`. The first step holds `Key`, and the gate refuses the next image
+/// for the same body. Nothing else moves in the header, so all that `main.cpp` reads
+/// stays (`spec/landed/migrate/WP-897.md` §5): one plan and one judgment more, and
+/// the end is an image, or none is needed if all is read there.
+#[test]
+fn wp897_a_body_in_a_header_takes_the_second_step() {
+    let include = |more: &str| format!("#include \"dep/lib.h\"\n#include \"keys.h\"\n{more}");
+    let header =
+        format!("#pragma once\nnamespace app {{ struct Key {{ int v = 0; }}; }}\n{OPTIONAL}");
+    let held = ["app::Key", "app::Table", "app::other()", "app::tok::Kind"];
+    let all = [
+        "app::Free",
+        "app::Key",
+        "app::Table",
+        "app::free_one(app::Free)",
+        "app::other()",
+        "app::tok::Kind",
+    ];
+    for (tag, more, stop, stayers) in [
+        ("header", "", "refusal_free", &held[..]),
+        ("header-shared", "#include \"free.h\"\n", "base_verified", &all),
+    ] {
+        let lib = "#include \"dep/lib.h\"\n";
+        let main = main_with(&[(KIND, WITH_EMPTY), (BODY, ""), (lib, &include(more))]);
+        let mut files = program(FIRST, main);
+        files.push(("keys.h", header.clone()));
+        for standard in STANDARDS {
+            let ran = run(tag, &files, POLICY, standard);
+            let want = End { stop, stayers: stayers.to_vec(), plans: 3, judgments: 3 };
+            assert_eq!(ran.end(), want, "{tag}");
+            assert!(ran.stays().iter().all(|(_, reason)| *reason == "gate_files"), "{tag}");
+            let patch = ran.patch();
+            assert_eq!(patch.contains("free.h"), stop == "refusal_free", "{tag}: {patch}");
+            assert!(!patch.contains("main.cpp") && !patch.contains("keys.h"), "{tag}: {patch}");
         }
     }
 }

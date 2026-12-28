@@ -209,7 +209,7 @@ impl Projection {
         }
         // Every reader accepts the image, and the gate refuses it all the same.
         if units.is_empty() && open.is_empty() && result.stop == protocol::Stop::GateRejected {
-            (units, files) = self.gate_files(m, movers, basis.tracks);
+            (units, files) = self.gate_files(m, movers, basis.tracks, last);
         }
         if units.is_empty() {
             return Ok(None);
@@ -339,12 +339,16 @@ impl Projection {
     /// stays, and what shares nothing with them is still published.
     /// WP-897: verify can hold a name as an obligation of the image, the head
     /// before a paste in a macro body for one. That name has no slot, and the
-    /// gate's row says which file it is in.
+    /// gate's row says which file it is in. For such names what moves in their
+    /// own files goes first: the readers can share the other files with the rest
+    /// of the program. All that the readers read stays only if that keeps nothing
+    /// more back, and at once if this is the `last` stay.
     fn gate_files(
         &self,
         m: &Measured,
         movers: &BTreeSet<Digest>,
         tracks: &[UnitTrack],
+        last: bool,
     ) -> (Units, Vec<Whole>) {
         let silent = self.checked_slots.iter().filter(|(_, a)| **a != SiteAnswer::Confirmed);
         let silent: BTreeSet<_> = silent.map(|(at, _)| coordinates(at).0).collect();
@@ -352,19 +356,40 @@ impl Projection {
         let failed = failed.filter(|i| matches!(i.source, issues::Source::Spelling { .. }));
         let failed: BTreeSet<_> =
             failed.filter_map(|i| i.evidence.get("file").and_then(Value::as_str)).collect();
-        let refused = |path: &Vec<u8>| {
-            silent.contains(path.as_slice())
-                || !failed.is_empty() && failed.contains(&*String::from_utf8_lossy(path))
-        };
-        let readers = tracks.iter().filter(|t| t.inputs.iter().any(refused));
+        let failed =
+            |path: &[u8]| !failed.is_empty() && failed.contains(&*String::from_utf8_lossy(path));
+        // Each file with such a name, a reader of it, and what moves there.
+        let mut own = BTreeMap::<&[u8], (Digest, BTreeSet<Digest>)>::new();
+        for track in tracks.iter().filter(|_| !last) {
+            for path in track.inputs.iter().filter(|path| failed(path)) {
+                own.entry(path.as_slice()).or_insert_with(|| {
+                    let units = self.survey.moving(path, movers);
+                    (track.observer, units.filter(|key| !self.pins.contains(key)).collect())
+                });
+            }
+        }
+        own.retain(|_, (_, units)| !units.is_empty());
+        let named = |path: &[u8]| silent.contains(path) || own.is_empty() && failed(path);
+        let readers = tracks.iter().filter(|t| t.inputs.iter().any(|path| named(path)));
         let readers = readers.map(|track| track.observer.0).collect();
         let (mut units, mut files) = self.whole_files(m, &readers, movers, tracks, true);
-        for why in units.values_mut() {
-            *why = GATE_FILES;
-        }
         for file in &mut files {
             file.reason = GATE_FILES;
             file.why = "no reader answers for a name that was written".into();
+        }
+        for (path, (reader, keys)) in own {
+            units.extend(keys.iter().map(|&key| (key, GATE_FILES)));
+            files.push(Whole {
+                reader,
+                main: Value::Str(String::from_utf8_lossy(path).into_owned()),
+                reason: "file",
+                why: "no reader answers for a name that was written in it".into(),
+                held: keys.len(),
+                units: keys,
+            });
+        }
+        for why in units.values_mut() {
+            *why = GATE_FILES;
         }
         (units, files)
     }

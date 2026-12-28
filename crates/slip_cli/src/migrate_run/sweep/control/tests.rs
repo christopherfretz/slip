@@ -600,47 +600,101 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
     assert_eq!(p.pins, BTreeSet::from([UNIT, own]));
 }
 
-/// WP-897 §5. No reader is rejected and every slot has its answer, but the gate
-/// has a name that verify holds as an obligation of the image, and no reader
-/// answers for it. What the readers of its file read stays, and what another
-/// reader reads moves. An issue without such a name, or in a file that nobody
-/// reads, holds nothing: the search ends as before.
-#[test]
-fn wp897_a_failed_obligation_holds_what_the_readers_of_its_file_read() {
-    use issues::{Issue, Source};
-    let [own, header, far] = [0xa1, 0xa2, 0xa3].map(|n| Digest([n; 32]));
-    let other = Digest([9; 32]);
-    let spelling = Source::Spelling { file: 0, lo: 4, hi: 5, key: ENTITY };
-    for (source, file, stays) in [
-        (spelling.clone(), "/src/h.h", &[own, header][..]),
-        (spelling, "/src/none.h", &[]),
-        (Source::Missing, "/src/h.h", &[]),
-    ] {
-        let mut p = projection();
-        p.checked_slots.insert(at(10), SiteAnswer::Confirmed);
-        p.survey = blame::Survey::with_members(&[
-            (b"/src/m.cpp", own),
-            (b"/src/h.h", header),
-            (b"/src/far.cpp", far),
-        ]);
-        let mut m = measured(&p, &[], &[]);
-        m.verdict.issues =
-            vec![Issue::new("spelling", source, vec![("file", Value::Str(file.into()))])];
-        let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
-        let round = with_basis("wp897-obligation", |basis| {
-            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
-            let tracks =
-                [track(READER, &["/src/m.cpp", "/src/h.h"]), track(other, &["/src/far.cpp"])];
-            let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
-            let (table, mut driver) = (Physical::default(), Driver::default());
-            let movers = BTreeSet::from([own, header, far]);
-            p.stay(&result, &movers, &table, &basis, &mut driver, 0).unwrap()
-        });
-        assert_eq!(round.is_some(), !stays.is_empty(), "{file}");
-        assert_eq!(p.pins, stays.iter().copied().collect(), "{file}");
-        let reasons = p.evidence.iter().map(|row| row.get("reason").and_then(Value::as_str));
-        assert!(reasons.into_iter().all(|reason| reason == Some("gate_files")), "{file}");
+/// WP-897 §5. The gate has a name in `file` that verify holds as an obligation, and
+/// no reader answers for it. `m.cpp` reads `h.h`, and `far.cpp` reads itself;
+/// `MAIN`, `HEADER` and `FAR` move there. What stays, with the `why` of each file
+/// row, if `pinned` stays already, `silent` has a slot without an answer, and the
+/// searches so far took `judges` of the 2 judgments.
+fn stays_for_obligation(
+    source: issues::Source,
+    file: &str,
+    pinned: &[Digest],
+    silent: Option<&[u8]>,
+    judges: u64,
+) -> (Vec<Digest>, Vec<String>) {
+    let mut p = projection();
+    p.checked_slots.insert(at(10), SiteAnswer::Confirmed);
+    p.checked_slots.extend(silent.map(|path| (site(path, 1, 2), SiteAnswer::Unobserved)));
+    p.pins.extend(pinned);
+    p.survey = blame::Survey::with_members(&[
+        (b"/src/m.cpp", MAIN),
+        (b"/src/h.h", HEADER),
+        (b"/src/far.cpp", FAR),
+    ]);
+    let mut m = measured(&p, &[], &[]);
+    let fields = vec![("file", Value::Str(file.into()))];
+    m.verdict.issues = vec![issues::Issue::new("spelling", source, fields)];
+    let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+    let round = with_basis("wp897-obligation", |basis| {
+        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let far = track(Digest([9; 32]), &["/src/far.cpp"]);
+        let tracks = [track(READER, &["/src/m.cpp", "/src/h.h"]), far];
+        assert_eq!(basis.args.judge_rounds, 2);
+        let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        let movers = BTreeSet::from([MAIN, HEADER, FAR]);
+        p.stay(&result, &movers, &table, &basis, &mut driver, judges).unwrap()
+    });
+    let stays = p.pins.iter().copied().filter(|key| !pinned.contains(key)).collect();
+    let Value::Array(rows) = p.stayed().next().unwrap().1 else { panic!("{file}") };
+    assert_eq!((round.is_some(), rows.len()), (!rows.is_empty(), usize::from(round.is_some())));
+    let mut whys = Vec::new();
+    for row in &rows {
+        let list = |key| row.get(key).and_then(Value::as_array).unwrap();
+        let text = |v: &Value, key| v.get(key).and_then(Value::as_str).unwrap().to_owned();
+        assert!(list("units").iter().all(|unit| text(unit, "reason") == "gate_files"));
+        whys.extend(
+            list("files").iter().map(|f| format!("{}: {}", text(f, "main"), text(f, "why"))),
+        );
     }
+    (stays, whys)
+}
+const MAIN: Digest = Digest([0xa1; 32]);
+const HEADER: Digest = Digest([0xa2; 32]);
+const FAR: Digest = Digest([0xa3; 32]);
+const OBLIGATION: issues::Source = issues::Source::Spelling { file: 0, lo: 4, hi: 5, key: ENTITY };
+
+/// WP-897 §5, the first step: what moves in the file of the name stays, and what
+/// moves in another file of its reader does not.
+#[test]
+fn wp897_a_failed_obligation_holds_what_moves_in_its_own_file() {
+    for (file, unit) in [("/src/h.h", HEADER), ("/src/m.cpp", MAIN)] {
+        let (stays, why) = stays_for_obligation(OBLIGATION, file, &[], None, 0);
+        assert_eq!(stays, [unit], "{file}");
+        assert_eq!(why, [format!("{file}: no reader answers for a name that was written in it")]);
+    }
+    // An issue without such a name, or in a file that nobody reads, holds nothing.
+    for (source, file) in [(issues::Source::Missing, "/src/h.h"), (OBLIGATION, "/src/none.h")] {
+        assert_eq!(stays_for_obligation(source, file, &[], None, 0), (vec![], vec![]), "{file}");
+    }
+}
+
+/// WP-897 §5, the second step: the first names nothing new, so all that the
+/// readers of the file read stays, and what another reader reads does not.
+#[test]
+fn wp897_a_file_with_nothing_more_to_hold_holds_what_its_readers_read() {
+    let (stays, why) = stays_for_obligation(OBLIGATION, "/src/h.h", &[HEADER], None, 0);
+    assert_eq!(stays, [MAIN]);
+    assert_eq!(why, ["/src/m.cpp: no reader answers for a name that was written"]);
+}
+
+/// WP-897 §5. With one judgment left there is none for the second step after the
+/// first, so all that the readers read stays at once.
+#[test]
+fn wp897_the_last_stay_for_an_obligation_holds_all_that_is_read() {
+    let (stays, _) = stays_for_obligation(OBLIGATION, "/src/h.h", &[], None, 1);
+    assert_eq!(stays, [MAIN, HEADER]);
+}
+
+/// WP-884's step for a slot without an answer is as it was, alone and beside the
+/// first step of WP-897.
+#[test]
+fn wp897_a_silent_slot_holds_what_its_readers_read_beside_an_obligation() {
+    let far: Option<&[u8]> = Some(b"/src/far.cpp");
+    let (stays, _) = stays_for_obligation(issues::Source::Missing, "/src/h.h", &[], far, 0);
+    assert_eq!(stays, [FAR]);
+    let (stays, _) = stays_for_obligation(OBLIGATION, "/src/h.h", &[], far, 0);
+    assert_eq!(stays, [HEADER, FAR]);
 }
 
 /// WP-863 §4. What stays after each refusal of one reader, whose own file has
