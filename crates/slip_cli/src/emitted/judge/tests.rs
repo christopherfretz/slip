@@ -13,6 +13,7 @@ fn wp713_a_changed_text_is_refused_and_named() {
         moved: 2,
         type_names: BTreeSet::from([("N6legacy1SE".into(), "N4acme1SE".into())]),
         pairs: BTreeMap::new(),
+        rule: None,
     };
     let settle = |verdict| settle(found(verdict), Same::default());
     let Answer::Same(same) = settle(Verdict::Equal) else { panic!() };
@@ -26,6 +27,7 @@ fn wp713_a_changed_text_is_refused_and_named() {
                 first: Some(first()),
                 before: "legacy::f()".into(),
                 after: "acme::f()".into(),
+                movers: BTreeSet::new(),
             },
             text,
             true,
@@ -36,7 +38,12 @@ fn wp713_a_changed_text_is_refused_and_named() {
             true,
         ),
         (
-            Verdict::NoAnswer { first: first(), why: "two".into(), movers: BTreeSet::new() },
+            Verdict::NoAnswer {
+                first: first(),
+                why: "two".into(),
+                movers: BTreeSet::new(),
+                nameless: Nameless::new(),
+            },
             "what the compiler emits cannot be compared: two",
             false,
         ),

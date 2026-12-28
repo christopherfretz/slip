@@ -11,11 +11,12 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use slip_digest::symbols::NOT_ASKED;
+use slip_digest::symbols::{NOT_ASKED, UNLISTED};
 use slip_exec::process::{self, Limits};
 use slip_exec::store::Store;
 use slip_kiln::unit_symbols::Family;
 use slip_model::formats::content_id;
+use slip_model::migrate::symbols::Owners;
 use slip_model::migrate::{FACT_KIND_OWNERSHIP, FactBlob, OwnershipFact, local_unit_key};
 use slip_model::overlay::Overlay;
 use slip_model::transform::Ownership;
@@ -23,7 +24,7 @@ use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::{MigrationReport, Undecided as OpenRows};
 
-use super::super::emitted::{Answer, Judge, Outside, Reader, Same, build};
+use super::super::emitted::{Answer, ByOrder, Judge, Nameless, Outside, Reader, Rule, Same, build};
 use super::super::symbols::Compilers;
 use super::MigrateRunArgs;
 use super::judge::{Basis, FIRST_JUDGE_ROUND};
@@ -40,8 +41,11 @@ struct Said {
     /// By reader; a reader of nothing that the image changes has none.
     answers: BTreeMap<Digest, Answer>,
     /// By compared reader the rows of its source whose names are proposals,
-    /// not of the front end's list.
-    proposed: BTreeMap<Digest, u64>,
+    /// not of the front end's list: those of classes, for which it is not asked,
+    /// and those that it does not have.
+    proposed: BTreeMap<Digest, [u64; 2]>,
+    /// Of the symbols that the front end does not name.
+    by_order: ByOrder,
     /// The refused readers that the command line publishes all the same.
     released: BTreeSet<Digest>,
     /// Those of `asked` that verify cannot decide.
@@ -163,6 +167,8 @@ struct Doubt {
     named: BTreeSet<Digest>,
     /// Those held back because the reader is still not confirmed.
     held: BTreeSet<Digest>,
+    /// How many stays there were for what a difference names.
+    narrow: u64,
 }
 
 /// One entity under `--from` in one file.
@@ -206,12 +212,15 @@ impl Entities {
     }
 
     /// The units of `moving` that `keys` are or are part of: by the parse of
-    /// `reader`, and by all of the run for one that moves nothing there.
+    /// `reader`, and by all of the run for one that moves nothing there. The
+    /// facts have no row of a member: one that leads to nothing is of its unit
+    /// in `owners`.
     fn named(
         &self,
         reader: Digest,
         keys: &BTreeSet<Digest>,
         moving: &BTreeSet<Digest>,
+        owners: &Owners,
     ) -> BTreeSet<Digest> {
         let moves = |row: &&Row| keys.contains(&row.key) && moving.contains(&row.unit);
         let own = self.observers.get(&reader).into_iter().flatten();
@@ -219,7 +228,34 @@ impl Entities {
         let found: BTreeSet<Digest> = own.iter().map(|row| row.key).collect();
         let all = self.files.values().flat_map(|rows| rows.iter()).filter(moves);
         let others = all.filter(|row| !found.contains(&row.key));
-        own.iter().copied().chain(others).map(|row| row.unit).collect()
+        let rows: Vec<&Row> = own.iter().copied().chain(others).collect();
+        let found: BTreeSet<Digest> = rows.iter().map(|row| row.key).collect();
+        let members = keys.iter().filter(|key| !found.contains(key));
+        let units = members.flat_map(|key| owners.of_member(*key));
+        let units = units.filter(|unit| moving.contains(unit));
+        rows.iter().map(|row| row.unit).chain(units).collect()
+    }
+
+    /// The units of `moving` that a refusal is about: those of its `keys`, and of
+    /// each symbol without a name the owners, or its users if none of them moves.
+    fn refused(
+        &self,
+        reader: Digest,
+        (keys, nameless): (&BTreeSet<Digest>, &Nameless),
+        moving: &BTreeSet<Digest>,
+        owners: &Owners,
+    ) -> BTreeSet<Digest> {
+        let mut keys = keys.clone();
+        let mut units = BTreeSet::new();
+        for owned in nameless.values() {
+            let moving: Vec<Digest> = owned.units.intersection(moving).copied().collect();
+            if moving.is_empty() {
+                keys.extend(&owned.users);
+            }
+            units.extend(moving);
+        }
+        units.extend(self.named(reader, &keys, moving, owners));
+        units
     }
 }
 
@@ -246,6 +282,8 @@ pub(super) struct Refusal {
     pub first: Option<String>,
     /// The units that move and that the difference names.
     pub movers: BTreeSet<Digest>,
+    /// The symbols that it is about, if one of them has no name.
+    pub nameless: BTreeSet<String>,
     /// The changed files that its compiler reads and the front end does not.
     pub unlisted: BTreeSet<Vec<u8>>,
     /// How verify accepts the reader.
@@ -498,17 +536,21 @@ impl Second {
         // The walk of the source that verify compared the image with.
         let of_source = basis.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(basis.round));
         let proposed = Mutex::new(BTreeMap::new());
-        let known = |observer: &Observer| {
+        let symbols = |observer: &Observer| {
             let (image, _) = shard(store, (&plan, Phase::Verify, round), observer)?;
             let (source, id) = shard(store, (&plan, Phase::Map, of_source), observer)?;
-            let sides = crate::symbols::sides(store, (&source, id), &image)?;
-            let rows = source.counters.iter().find(|c| c.name == NOT_ASKED).map_or(0, |c| c.value);
+            crate::symbols::sides(store, (&source, id), &image).map(|sides| (sides, source))
+        };
+        let known = |observer: &Observer| {
+            let (sides, source) = symbols(observer)?;
+            let count = |name: &str| source.counters.iter().find(|c| c.name == name);
+            let rows = [NOT_ASKED, UNLISTED].map(|name| count(name).map_or(0, |c| c.value));
             proposed.lock().unwrap_or_else(PoisonError::into_inner).insert(observer.id, rows);
             sides.ok_or_else(|| {
                 "the front end's symbols of the source and of the image are not there".to_owned()
             })
         };
-        let answers = self
+        let (answers, by_order) = self
             .judge
             .compare(&readers, &changed, &near, &known)
             .map_err(|e| Failure::Input(format!("migrate run: the image for the compiler: {e}")))?;
@@ -517,33 +559,41 @@ impl Second {
         }
         images.forget(id, basis.selected.iter().map(|o| o.id));
         let said = images.said.entry(id).or_default();
+        // An image that is asked about again is asked about as a whole.
+        said.by_order = by_order;
         said.proposed.extend(proposed.into_inner().unwrap_or_else(PoisonError::into_inner));
         let marked = |reader: &&Reader<'_>| verdict.undecided.contains_key(&reader.observer.id);
         let marked: Vec<Digest> = readers.iter().filter(marked).map(|r| r.observer.id).collect();
         settle_undecided(basis, (marked, self.hold), &answers, said, verdict);
-        let none = BTreeSet::new();
+        let none = (BTreeSet::new(), Nameless::new());
         for (observer, answer) in &answers {
             let undecided = said.undecided.contains_key(observer);
             let open = said.undecided.get(observer).and_then(|u| u.open.as_ref());
-            let (why, first, keys, differs) = match (answer, open) {
-                (Answer::Refused { why, first, movers, differs }, _) => {
-                    (why, first, movers, *differs)
+            let (why, first, (keys, nameless), differs) = match (answer, open) {
+                (Answer::Refused { why, first, movers, nameless, differs }, _) => {
+                    (why, first, (movers, nameless), *differs)
                 }
-                (_, Some(why)) => (why, &None, &none, false),
+                (_, Some(why)) => (why, &None, (&none.0, &none.1), false),
                 _ => continue,
             };
             if self.released.contains(observer) && !undecided {
                 said.released.insert(*observer);
                 continue;
             }
-            let main = basis.selected.iter().find(|o| o.id == *observer).map(|o| &o.main.path);
-            let movers = self.entities.named(*observer, keys, movers);
+            let reader = basis.selected.iter().find(|o| o.id == *observer);
+            let main = reader.map(|o| &o.main.path);
+            // Without them the refusal names less, and more stays.
+            let owners = reader.and_then(|reader| symbols(reader).ok()?.0);
+            let owners = owners.map(|sides| sides.owners).unwrap_or_default();
+            let movers = self.entities.refused(*observer, (keys, nameless), movers, &owners);
+            let nameless = nameless.keys().cloned().collect();
             let unlisted = self.unlisted(*observer, &readers, &changed);
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());
             let (why, first) = (why.clone(), first.clone());
             let open = undecided && !differs && movers.is_empty();
-            let refusal = Refusal { why, first, movers, unlisted, verify, undecided, open };
+            let refusal =
+                Refusal { why, first, movers, nameless, unlisted, verify, undecided, open };
             doubt(&mut images.doubts, *observer, &refusal);
             verdict.unaccepted.insert(*observer);
             // Verify's list has it already where verify does not accept it.
@@ -699,6 +749,7 @@ impl Images {
     /// difference names, or all that stay while it is not confirmed.
     pub fn hold(&mut self, reader: Digest, named: bool, movers: impl IntoIterator<Item = Digest>) {
         if let Some(doubt) = self.doubts.get_mut(&reader) {
+            doubt.narrow += u64::from(named);
             if named { &mut doubt.named } else { &mut doubt.held }.extend(movers);
         }
     }
@@ -769,6 +820,7 @@ impl Images {
                 ("first", doubt.refusal.first.clone().map_or(Value::Null, Value::Str)),
                 ("named_movers", json_u64(named as u64)),
                 ("held_movers", json_u64(held as u64)),
+                ("narrow_steps", json_u64(doubt.narrow)),
                 ("now", Value::Str(now.into())),
                 ("release", option.clone().map_or(Value::Null, Value::Str)),
             ]));
@@ -886,27 +938,51 @@ impl Images {
         );
         let fields = counts.into_iter().chain(more).map(|(name, n)| (name, json_u64(n as u64)));
         let mut fields: Vec<_> = fields.collect();
-        let (by, rows) = self.proposed(image);
-        let without =
-            json_obj(vec![("readers", json_u64(by as u64)), ("not_asked", json_u64(rows))]);
+        let (by, [of_classes, unlisted]) = self.proposed(image);
+        let without = json_obj(vec![
+            ("readers", json_u64(by as u64)),
+            ("not_asked", json_u64(of_classes)),
+            ("not_listed", json_u64(unlisted)),
+        ]);
         fields.push(("proposed_without_row", without));
+        fields.push(("paired_by_order", self.by_order(image)));
         (json_obj(fields), (unread < readers).then_some(line))
     }
 
+    /// The pairs of symbols that the front end does not name, in `image`, and
+    /// the refusals for such a symbol by each rule, in every image of the run:
+    /// a reader that is refused makes names stay, and the next image has none.
+    fn by_order(&self, image: Option<Digest>) -> Value {
+        let said = image.and_then(|image| self.said.get(&image));
+        let (pairs, in_vain) = said.map_or((0, 0), |s| (s.by_order.pairs, s.by_order.in_vain));
+        let count = |rule: Rule| {
+            let images = self.said.values();
+            json_u64(images.filter_map(|said| said.by_order.refused.get(&rule)).sum())
+        };
+        let rules = Rule::ALL.map(|rule| (rule.name(), count(rule))).to_vec();
+        json_obj(vec![
+            ("pairs", json_u64(pairs)),
+            ("refused", json_obj(rules)),
+            ("named_not_in_text", json_u64(in_vain)),
+        ])
+    }
+
     /// The compared readers with a name in the rows of their source that is not
-    /// of the front end's list, and the number of these names.
-    fn proposed(&self, image: Option<Digest>) -> (usize, u64) {
+    /// of the front end's list, and the numbers of these names.
+    fn proposed(&self, image: Option<Digest>) -> (usize, [u64; 2]) {
         let said = image.or(self.last).and_then(|image| self.said.get(&image));
         let rows = said.into_iter().flat_map(|said| said.proposed.values());
-        rows.filter(|n| **n > 0).fold((0, 0), |(by, rows), n| (by + 1, rows + n))
+        let rows = rows.filter(|rows| **rows != [0, 0]);
+        rows.fold((0, [0, 0]), |(by, [a, b]), [c, d]| (by + 1, [a + c, b + d]))
     }
 
     /// The same as a line of the output, if there is one.
     pub fn proposed_line(&self, image: Option<Digest>) -> Option<String> {
-        let (by, rows) = self.proposed(image);
+        let (by, [of_classes, unlisted]) = self.proposed(image);
+        let rows = of_classes + unlisted;
         (rows > 0).then(|| {
             format!(
-                "{rows} name(s) of {by} compared reader(s) are proposed without a row of the front end's list: not_asked"
+                "{rows} name(s) of {by} compared reader(s) are proposed without a row of the front end's list: not_asked {of_classes}, not_listed {unlisted}"
             )
         })
     }
@@ -1018,6 +1094,7 @@ pub(super) mod tests {
     use slip_model::{Command, FileRef, Language, Origin};
     use slip_verify::run::migration::{JudgedRow, RowClass};
 
+    use super::super::super::emitted::Owned;
     use super::*;
 
     /// An answer: `equal`, `no compiler`, or a refusal.
@@ -1026,8 +1103,8 @@ pub(super) mod tests {
             "equal" => Answer::Same(Same { version: "a compiler 1.0".into(), ..Same::default() }),
             "no compiler" => Answer::NotCompiled { compiler: "/no/c++".into() },
             why => {
-                let (first, movers) = (None, BTreeSet::new());
-                Answer::Refused { why: why.into(), first, movers, differs: true }
+                let (movers, nameless) = Default::default();
+                Answer::Refused { why: why.into(), first: None, movers, nameless, differs: true }
             }
         }
     }
@@ -1046,6 +1123,7 @@ pub(super) mod tests {
             why: why.into(),
             first,
             movers: movers.into_iter().collect(),
+            nameless: Nameless::new(),
             differs: false,
         }
     }
@@ -1213,6 +1291,42 @@ pub(super) mod tests {
             cost_hint: 1,
             origins: vec![Origin { configuration: 0, entry: 0 }],
         }
+    }
+
+    /// WP-863 §3: a key without a mover is of its unit, and a symbol without a
+    /// name of its owners, or of its users if no owner moves.
+    #[test]
+    fn wp863_a_refusal_names_the_unit_that_owns() {
+        let id = |n| Digest([n; 32]);
+        let ids = |ns: &[u8]| ns.iter().copied().map(id).collect::<BTreeSet<_>>();
+        let reader = id(99);
+        // A function and a class, each its own unit.
+        let own = [1, 2].map(|n| Row { key: id(n), unit: id(n) });
+        let entities = Entities {
+            files: HashMap::new(),
+            observers: [(reader, vec![Arc::new(own.into())])].into(),
+        };
+        // 3 is a member of the class, and 4 of a unit that stays.
+        let owners = Owners {
+            members: [(id(3), id(2)), (id(4), id(5)), (id(1), id(6))].into(),
+            symbols: BTreeSet::new(),
+        };
+        let moving = ids(&[1, 2, 6]);
+        let named = |keys: &[u8], nameless: &[(&str, &[u8], &[u8])]| {
+            let owned = |(symbol, units, users): &(&str, &[u8], &[u8])| {
+                let owned = Owned { units: ids(units), users: ids(users) };
+                ((*symbol).to_owned(), owned)
+            };
+            let nameless = nameless.iter().map(owned).collect();
+            entities.refused(reader, (&ids(keys), &nameless), &moving, &owners)
+        };
+        assert_eq!(named(&[3], &[]), ids(&[2]));
+        assert_eq!(named(&[4], &[]), ids(&[]));
+        // The facts of the parse come first.
+        assert_eq!(named(&[1], &[]), ids(&[1]));
+        assert_eq!(named(&[], &[("s", &[6], &[1])]), ids(&[6]));
+        assert_eq!(named(&[], &[("s", &[5], &[1])]), ids(&[1]));
+        assert_eq!(named(&[1], &[("s", &[5, 6], &[3]), ("t", &[5], &[3])]), ids(&[1, 2, 6]));
     }
 
     /// WP-713 §2: the front end's symbols are those of two shards. One that is

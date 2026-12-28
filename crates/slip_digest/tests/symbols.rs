@@ -117,9 +117,15 @@ fn walk_by(
     .unwrap();
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
     let read = read.unwrap();
-    // Each kept name of g++ is a proposal, and none of clang (WP-852).
-    let proposed = if family == Family::Gnu { counter(&read, "rows") } else { 0 };
-    assert_eq!(counter(&read, "proposed.not_asked"), proposed);
+    // Some kept names of g++ are proposals, and none of clang (WP-852).
+    let of_classes = read.symbols.iter().filter(|s| {
+        s.always && matches!(s.row.role, R::Vtable | R::Vtt | R::TypeInfo | R::TypeInfoName)
+    });
+    let of_classes = if family == Family::Gnu { of_classes.count() as u64 } else { 0 };
+    assert_eq!(counter(&read, "proposed.not_asked"), of_classes);
+    let unlisted = counter(&read, "proposed.without_row");
+    let most = if family == Family::Gnu { counter(&read, "rows") - of_classes } else { 0 };
+    assert!(unlisted <= most, "{unlisted} {most}");
     read
 }
 
@@ -351,6 +357,7 @@ fn the_rows_change_nothing_else() {
         assert_eq!(counter(&without, "rows"), 0);
         let mut with = walk_in(&dir, CLASSES, &argv, rule, true);
         with.symbols.clear();
+        with.owners = slip_model::migrate::symbols::Owners::default();
         with.counters.retain(|c| !c.name.starts_with("digest.symbols."));
         assert_eq!(with, without);
     }
@@ -784,11 +791,11 @@ const LIST: &[&str] = &[
     "_ZTSSt16initializer_listIN6legacy1DEE",
 ];
 
-/// WP-852 rule 3: the front end's list has names for g++ that g++ does not
-/// write, so none is read: each name is the proposal that it was before, and
-/// is counted as one. With the list read, both programs lose or change a row.
+/// WP-852 §3: for g++ a name of the front end's list is the only one of its
+/// role, one that it knows to differ gives no row, and for any other reason the
+/// proposal stays.
 #[test]
-fn no_row_of_the_list_is_read_for_gcc() {
+fn a_name_for_gcc_is_of_the_list_or_a_proposal() {
     let tagged = "\
 namespace legacy {
 template <class T> struct holder { int get(); };
@@ -805,26 +812,125 @@ inline std::initializer_list<D> il = {D{1}};
 }
 unsigned long use() { return legacy::il.size(); }
 ";
-    let of = |text: &str| {
+    let constrained = "\
+namespace legacy { struct E { int v; }; }
+template <class T> requires(sizeof(T) > 1) int g(const T &) { return 7; }
+int plain(const legacy::E &) { return 1; }
+int use() { return g(legacy::E{}); }
+";
+    let of = |text: &str, standards: &[&str]| {
         let mut all = Vec::new();
         for major in [13, 14] {
-            for standard in STANDARDS {
+            for standard in standards {
                 let argv = ["g++", &format!("-std={standard}")];
                 let touch = Some(rule_of(("legacy", "acme")));
                 let out = walk_by(&scratch(), text, &argv, (Family::Gnu, major), None, touch);
                 let kept = out.symbols.iter().filter(|s| s.always);
                 let kept: BTreeSet<_> =
                     kept.map(|s| String::from_utf8(s.row.symbol.clone()).unwrap()).collect();
-                assert_eq!(counter(&out, "proposed.not_asked"), counter(&out, "rows"));
-                assert!(!out.counters.iter().any(|c| c.name.contains(".reason.")));
-                all.push(kept);
+                let divergent = counter(&out, "reason.known_divergence");
+                all.push((kept, [counter(&out, "proposed.without_row"), divergent]));
             }
         }
         all
     };
-    for (text, want) in [(tagged, TAGGED), (list, LIST)] {
-        for kept in of(text) {
+    for (text, want, unlisted) in [(tagged, TAGGED, 1), (list, LIST, 2)] {
+        for (kept, counts) in of(text, &STANDARDS) {
             assert_eq!(kept.iter().map(String::as_str).collect::<Vec<_>>(), want);
+            assert_eq!(counts, [unlisted, 0]);
         }
+    }
+    // `plain` has the name of the list. That of `g` holds a condition: the list
+    // knows that g++ 13 writes none, and does not know the form of g++ 14.
+    let plain = ["_Z5plainRKN6legacy1EE", "_ZTIN6legacy1EE", "_ZTSN6legacy1EE"].map(str::to_owned);
+    let g = "_Z1gIN6legacy1EEQgtstT_Li1EEiRKS2_".to_owned();
+    let of_13 = (BTreeSet::from(plain.clone()), [0, 1]);
+    let of_14 = (plain.into_iter().chain([g]).collect(), [1, 0]);
+    let want = [of_13.clone(), of_13, of_14.clone(), of_14];
+    assert_eq!(of(constrained, &["c++20", "c++23"]), want);
+}
+
+/// `spec/landed/migrate/WP-863.md` §1: a member is of its class, that of a
+/// specialisation of the template, and what has no row of what holds it. The
+/// walk of the image gives the same units, by the keys of the source.
+#[test]
+fn the_owner_of_a_symbol_is_its_namespace_scope_unit() {
+    let text = |space: &str| {
+        format!(
+            "namespace {space} {{
+struct K {{ int a(); struct In {{ int b(); }}; }};
+struct D {{ int n = 0; ~D(); }};
+int K::a() {{ return 1; }}
+int K::In::b() {{ return 2; }}
+namespace {{ struct U {{ int c() {{ return 3; }} }}; }}
+template <class T> struct P {{ int d() {{ return 4; }} }};
+inline int &f() {{ static D n; return n.n; }}
+inline int g() {{ struct L {{ int e() {{ return 5; }} }}; return L().e(); }}
+inline auto h = [] {{ static int m = K().a(); return m; }};
+inline thread_local int t = K().a();
+}}
+int use() {{
+  static int own = 6;
+  return {space}::U().c() + {space}::P<int>().d() + {space}::f() + {space}::g() + {space}::h()
+    + {space}::t + own;
+}}
+"
+        )
+    };
+    for standard in STANDARDS {
+        let argv = [LISTED, &format!("-std={standard}")];
+        // One directory: what is local to a file has the file in its key.
+        let dir = scratch();
+        let source = walk_in(&dir, &text("legacy"), &argv, None, true);
+        let image = walk_in(&dir, &text("acme"), &argv, Some(("acme", "legacy")), true);
+        let key = |out: &Output, name: &str| {
+            let row = out.symbols.iter().find(|s| s.row.symbol == name.as_bytes());
+            row.unwrap_or_else(|| panic!("{name}: {:?}", named(out))).row.key
+        };
+        // A member's own unit is no owner of it.
+        let member = |out: &Output, name: &str| -> Vec<Digest> {
+            out.owners.of_member(key(out, name)).collect()
+        };
+        let class = key(&source, "_ZTIN6legacy1KE");
+        assert_eq!(member(&source, "_ZN6legacy1K1aEv"), [class]);
+        assert_eq!(member(&source, "_ZN6legacy1K2In1bEv"), [class]);
+        assert_eq!(member(&source, "_ZTIN6legacy1K2InE"), [class]);
+        assert_eq!(member(&source, "_ZTIN6legacy1KE"), []);
+        assert_eq!(member(&source, "_ZN6legacy1fEv"), []);
+        // The unit of an unnamed namespace is of its file.
+        let unnamed = key(&source, "_ZTIN6legacy12_GLOBAL__N_11UE");
+        let [of_c] = member(&source, "_ZN6legacy12_GLOBAL__N_11U1cEv")[..] else { panic!() };
+        assert_ne!(of_c, unnamed);
+        // The template, not its specialisation.
+        let special = key(&source, "_ZTIN6legacy1PIiEE");
+        let [of_d] = member(&source, "_ZN6legacy1PIiE1dEv")[..] else { panic!() };
+        assert_ne!(of_d, special);
+        assert_eq!(member(&source, "_ZTIN6legacy1PIiEE"), [of_d]);
+
+        let symbol =
+            |out: &Output, name: &str| -> Vec<Digest> { out.owners.of_symbol(name).collect() };
+        let function = key(&source, "_ZN6legacy1fEv");
+        assert_eq!(symbol(&source, "_ZZN6legacy1fEvE1n"), [function]);
+        // STATED LIMIT: the list gives these a name only in a parse that records how
+        // variables start, and the digest of such a parse is not to be compared.
+        assert_eq!(symbol(&source, "_ZGVZN6legacy1fEvE1n"), []);
+        assert_eq!(symbol(&source, "_ZTWN6legacy1tE"), []);
+        // What an initialiser holds is of the variable.
+        let variable = key(&source, "_ZN6legacy1hE");
+        assert_eq!(symbol(&source, "_ZZNK6legacy1hMUlvE_clEvE1m"), [variable]);
+        // It has a row.
+        assert_eq!(symbol(&source, "_ZN6legacy1fEv"), []);
+        // No rule moves what holds it.
+        assert_eq!(symbol(&source, "_ZZ3usevE3own"), []);
+
+        assert_eq!(source.owners.members, image.owners.members, "{standard}");
+        let units = |out: &Output| -> Vec<Digest> {
+            let mut units: Vec<_> = out.owners.symbols.iter().map(|(_, unit)| *unit).collect();
+            units.sort_unstable();
+            units
+        };
+        assert_eq!(units(&source), units(&image), "{standard}");
+        let none = walk(&text("legacy"), &argv, None, false);
+        assert_eq!(none.owners, slip_model::migrate::symbols::Owners::default());
     }
 }

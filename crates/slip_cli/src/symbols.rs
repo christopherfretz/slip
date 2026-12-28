@@ -12,7 +12,7 @@ use slip_kiln::unit_symbols::{Compiler, Family, compiler_of};
 use slip_kiln::{KilnCheck, clang_level};
 use slip_model::keys::RuleTable;
 use slip_model::migrate::FactBlob;
-use slip_model::migrate::symbols::{FACT_KIND_SYMBOLS, SymbolRow};
+use slip_model::migrate::symbols::{FACT_KIND_OWNERS, FACT_KIND_SYMBOLS, Owners, SymbolRow};
 use slip_model::wire::{self, Decoder, Encoder};
 use slip_model::{Digest, Observer, Shard};
 
@@ -89,10 +89,15 @@ impl Compilers {
 /// Publishes the rows of the unit whose main file is `main`: those that it
 /// needs in any case ([`Symbol::always`]). All of them would be about a hundred
 /// times as much. Whoever misses one knows nothing of the entity's name, and
-/// refuses what rests on it.
-pub(crate) fn publish(store: &Store, main: &[u8], symbols: &[Symbol]) -> Result<Digest, String> {
+/// refuses what rests on it. The owners go with them.
+pub(crate) fn publish(
+    store: &Store,
+    main: &[u8],
+    symbols: &[Symbol],
+    owners: &Owners,
+) -> Result<Digest, String> {
     let rows: Vec<SymbolRow> = symbols.iter().filter(|s| s.always).map(|s| s.row.clone()).collect();
-    let blob = FactBlob::new(main.to_vec(), vec![SymbolRow::row(&rows)]);
+    let blob = FactBlob::new(main.to_vec(), vec![SymbolRow::row(&rows), owners.row()]);
     store.publish_blob(&blob.to_bytes()).map_err(|e| format!("publish symbols: {e}"))
 }
 
@@ -117,13 +122,18 @@ pub(crate) fn sides(
     if !compared || source.observer != image.observer {
         return Ok(None);
     }
-    let (Some(source), Some(image)) = (read(store, source)?, read(store, image)?) else {
+    let (Some((source, mut owners)), Some((image, more))) =
+        (read(store, source)?, read(store, image)?)
+    else {
         return Ok(None);
     };
-    Ok(Some(Sides { source, image }))
+    // Both walks give unit ids of the source.
+    owners.members.extend(more.members);
+    owners.symbols.extend(more.symbols);
+    Ok(Some(Sides { source, image, owners }))
 }
 
-fn read(store: &Store, shard: &Shard) -> Result<Option<Vec<SymbolRow>>, String> {
+fn read(store: &Store, shard: &Shard) -> Result<Option<(Vec<SymbolRow>, Owners)>, String> {
     let Some(id) = &shard.symbols else {
         return Ok(None);
     };
@@ -132,8 +142,10 @@ fn read(store: &Store, shard: &Shard) -> Result<Option<Vec<SymbolRow>>, String> 
         .map_err(|e| format!("symbols {id}: {e}"))?
         .ok_or_else(|| format!("symbols {id}: missing"))?;
     let blob = FactBlob::from_bytes(&bytes).map_err(|e| format!("symbols {id}: {e}"))?;
-    let row = blob.row(FACT_KIND_SYMBOLS).ok_or_else(|| format!("symbols {id}: no row"))?;
-    SymbolRow::read(row).map(Some).map_err(|e| format!("symbols {id}: {e}"))
+    let row = |kind| blob.row(kind).ok_or_else(|| format!("symbols {id}: no row {kind}"));
+    let at = |e: wire::Error| format!("symbols {id}: {e}");
+    let rows = SymbolRow::read(row(FACT_KIND_SYMBOLS)?).map_err(at)?;
+    Ok(Some((rows, Owners::read(row(FACT_KIND_OWNERS)?).map_err(at)?)))
 }
 
 #[cfg(test)]

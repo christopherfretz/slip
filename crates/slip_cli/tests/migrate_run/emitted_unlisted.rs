@@ -153,7 +153,8 @@ fn held(program: &Program<'_>, compiler: &Compiler, standard: &str, mode: &str, 
     let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{at}: {:?}", ran.summary) };
     assert!(get_str(reader, "main").unwrap().ends_with("x.cpp"), "{at}: {reader:?}");
     let why = get_str(reader, "reason").unwrap();
-    assert!(why.contains("only the compiler reads `") && why.contains("lib.h`"), "{at}: {why}");
+    // The two `f` are paired by their order (WP-862 §1), and differ.
+    assert!(why.starts_with("the compiler emits something else: "), "{at}: {why}");
     // No name is known, so the price is what moves in `lib.h`: `f`, and not
     // `free`, which has nothing to do with the reader.
     let price = ["named_movers", "held_movers"].map(|key| get_u64(reader, key).unwrap());
@@ -241,12 +242,12 @@ fn wp713_known_wrong_a_reader_that_only_the_compiler_sees_in_the_ordinary_mode()
     }
 }
 
-/// §2, a limit: the front end names nothing for this reader in a file that
-/// only the compiler reads, so the right twin is held like the wrong one, and
-/// the judged control keeps the movers of that file back for it. A file that the image does
-/// not change makes it no reader of the image.
+/// §2: the front end names nothing for this reader in a file that only the
+/// compiler reads. `f` is paired by its order (WP-862 §1), and the right twin is
+/// published. A file that the image does not change makes it no reader of the
+/// image.
 #[test]
-fn wp713_known_loss_a_reader_that_only_the_compiler_sees_is_held_if_equal() {
+fn wp862_a_reader_that_only_the_compiler_sees_is_published_if_equal() {
     let of = |file: &str| {
         format!(
             "#if __GNUC__ >= 13\n#include \"{file}\"\n#else\n#define CALL 7\n#endif\n\
@@ -260,10 +261,6 @@ fn wp713_known_loss_a_reader_that_only_the_compiler_sees_is_held_if_equal() {
                 for (tag, text) in [("changed", &changed), ("unchanged", &unchanged)] {
                     let program = Program { tag, file: "x.cpp", text };
                     let ran = program.run(&compiler, standard, mode);
-                    if tag == "changed" {
-                        held(&program, &compiler, standard, mode, &ran);
-                        continue;
-                    }
                     let at = &ran.at;
                     let stop = get_str(&ran.summary, "stop_reason");
                     assert_eq!(stop, Some("refusal_free"), "{at}: {:?}", ran.summary);
@@ -273,7 +270,9 @@ fn wp713_known_loss_a_reader_that_only_the_compiler_sees_is_held_if_equal() {
                         ran.patch
                     );
                     assert_eq!(program.values(&ran, &compiler, standard), [Some(7); 2], "{at}");
-                    assert!(ran.answer("x.cpp").is_none(), "{at}: {:?}", ran.summary);
+                    let result = ran.answer("x.cpp").map(|row| get_str(row, "result").unwrap());
+                    let expected = (tag == "changed").then_some("equal");
+                    assert_eq!(result, expected, "{at}: {:?}", ran.summary);
                 }
             }
         }

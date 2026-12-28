@@ -361,9 +361,9 @@ pub(super) struct Trace {
     stays: Vec<Value>,
     /// The readers for whose first error a unit stayed.
     erred: BTreeSet<Digest>,
-    /// The readers for which what their first difference in what is emitted
-    /// names stayed.
-    unconfirmed: BTreeSet<Digest>,
+    /// The readers that were refused for what is emitted, and what stayed for
+    /// what the refusals name.
+    unconfirmed: BTreeMap<Digest, control::Narrow>,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
     /// The movers that stay since their opening was not written, for each plan.

@@ -9,6 +9,7 @@ use super::{
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
 use crate::migrate_run::reach;
+use crate::migrate_run::second::Refusal;
 
 type Units = BTreeMap<Digest, &'static str>;
 
@@ -20,6 +21,36 @@ struct Whole {
     reason: &'static str,
     why: String,
     held: usize,
+}
+
+/// WP-863: the stays for what the refusals of one reader's emitted code name.
+#[derive(Debug, Default)]
+pub(in super::super) struct Narrow {
+    steps: u32,
+    /// The symbols that the reader was refused for at these steps.
+    symbols: BTreeSet<String>,
+    /// From here on whole files stay for the reader.
+    over: bool,
+}
+
+impl Narrow {
+    /// Each costs a plan, and a chain of them may lead nowhere.
+    const MOST: u32 = 3;
+
+    /// Whether the units that `refusal` names stay, and nothing else yet. After
+    /// the first time only for symbols without a name, all of them new: one that
+    /// is there again was not cured by what stayed for it.
+    fn takes(&mut self, refusal: &Refusal) -> bool {
+        let new = !refusal.nameless.is_empty() && refusal.nameless.is_disjoint(&self.symbols);
+        let more = self.steps == 0 || new && self.steps < Self::MOST;
+        self.over |= !more || refusal.movers.is_empty();
+        if self.over {
+            return false;
+        }
+        self.steps += 1;
+        self.symbols.extend(refusal.nameless.iter().cloned());
+        true
+    }
 }
 
 impl Trace {
@@ -81,10 +112,10 @@ impl Projection {
         let mut doubts: Vec<(Digest, bool, BTreeSet<Digest>)> = Vec::new();
         if units.is_empty() {
             units.clone_from(&m.units);
-            // A difference in what is emitted names units too. One stay for
+            // A difference in what is emitted names units too. A stay for
             // them, and the reader is compared again.
             for (&reader, refusal) in &m.verdict.emitted {
-                if self.trace.unconfirmed.insert(reader) && !refusal.movers.is_empty() {
+                if self.trace.unconfirmed.entry(reader).or_default().takes(refusal) {
                     units.extend(refusal.movers.iter().map(|&unit| (unit, "emitted")));
                     doubts.push((reader, true, refusal.movers.clone()));
                 }

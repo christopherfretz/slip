@@ -66,7 +66,7 @@ fn map(moved: &[&'static str], stayed: &[&'static str]) -> Map {
         };
         all().filter_map(row).collect()
     };
-    Map { rows: Rows { source: rows(false), image: rows(true) } }
+    Map { rows: Rows { source: rows(false), image: rows(true), owners: Owners::default() } }
 }
 
 fn function(symbol: &str, body: &[&str]) -> String {
@@ -92,6 +92,12 @@ fn open(found: &Comparison, symbol: &str) {
         Verdict::NoAnswer { first, why, .. } => assert_eq!(first, symbol, "{why}"),
         other => panic!("{other:?}"),
     }
+}
+
+/// The pairs by order, with whether both texts define the symbol.
+fn guessed(found: &Comparison) -> Vec<(&str, &str, bool)> {
+    let pairs = found.pairs.iter().filter(|(_, pair)| pair.by_order);
+    pairs.map(|(old, pair)| (old.as_str(), pair.now.as_str(), pair.defined)).collect()
 }
 
 #[track_caller]
@@ -135,19 +141,205 @@ fn wp713_a_call_that_took_the_namesake_differs() {
     differs(&said(&source, &image, &known), "_ZN4acme1fEv", part);
 }
 
-/// §2: a symbol of which the front end has no name is no answer if it changed,
-/// and is itself if it did not.
+/// §2: a symbol of which the front end has no name is itself if it did not
+/// change. If it did it is a guess, which nothing here defines, and is of the
+/// function that uses it.
 #[test]
-fn wp713_a_changed_symbol_without_a_name_gives_no_answer() {
+fn wp862_a_changed_symbol_without_a_name_is_a_guess() {
     let map = map(&["legacy::f()"], &[]);
     let source = function("_ZN6legacy1fEv", &["call\t_ZN6legacy1qEv", "ret"]);
     let image = |q: &str| function("_ZN4acme1fEv", &[&format!("call\t{q}"), "ret"]);
     assert_eq!(said(&source, &image("_ZN6legacy1qEv"), &map).verdict, Verdict::Equal);
     let found = said(&source, &image("_ZN4acme1qEv"), &map);
-    open(&found, "_ZN4acme1qEv");
-    let Verdict::NoAnswer { movers, .. } = found.verdict else { unreachable!() };
-    // It is of the function that uses it.
+    assert_eq!(found.verdict, Verdict::Equal);
+    assert_eq!(guessed(&found), [("_ZN6legacy1qEv", "_ZN4acme1qEv", false)]);
+    assert_eq!(found.pairs["_ZN6legacy1qEv"].users, keys(&["legacy::f()"]));
+    // Two against one: no guess.
+    let two = function("_ZN4acme1fEv", &["call\t_ZN4acme1qEv", "call\t_ZN4acme1rEv"]);
+    let found = said(&source, &two, &map);
+    assert_eq!((guessed(&found), found.rule), (vec![], Some(Rule::Numbers)));
+    let Verdict::NoAnswer { first, why, movers, .. } = found.verdict else { panic!() };
+    assert_eq!((&*first, &*why), ("_ZN4acme1qEv", "the front end has no name for the symbol"));
     assert_eq!(movers, keys(&["legacy::f()"]));
+}
+
+/// WP-863 §2: a symbol without a name names its owner if it has one, and else
+/// those that use it. The owner pairs nothing: the answers are the same.
+#[test]
+fn wp863_a_symbol_without_a_name_is_of_its_owner() {
+    let map = map(&["legacy::f()"], &[]);
+    let user = |f: &str, uses: &[&str]| {
+        let calls: Vec<_> = uses.iter().map(|q| format!("call\t{q}")).collect();
+        function(f, &calls.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let source = user("_ZN6legacy1fEv", &["_ZN6legacy1qEv"]);
+    let owners = Owners {
+        symbols: [("_ZN6legacy1qEv", 1), ("_ZN4acme1qEv", 2)]
+            .map(|(symbol, unit)| (symbol.into(), Digest([unit; 32])))
+            .into(),
+        ..Owners::default()
+    };
+    let user_of = || keys(&["legacy::f()"]);
+    let of = |units: &[u8], users| Owned {
+        units: units.iter().map(|n| Digest([*n; 32])).collect(),
+        users,
+    };
+    // A pair by order has the owners of both its symbols.
+    let one = user("_ZN4acme1fEv", &["_ZN4acme1qEv"]);
+    let without = compare(&source, &one, map.rows.both());
+    let with = compare_owned([&source, &one], map.rows.both(), &owners);
+    assert_eq!((&without.verdict, &with.verdict), (&Verdict::Equal, &Verdict::Equal));
+    assert_eq!(guessed(&without), guessed(&with));
+    assert_eq!(without.pairs["_ZN6legacy1qEv"].owners, BTreeSet::new());
+    let owned = [1, 2].map(|n| Digest([n; 32]));
+    assert_eq!(with.pairs["_ZN6legacy1qEv"].owners, owned.into());
+    // Two against one: `r` has no owner, so its user is named.
+    let two = user("_ZN4acme1fEv", &["_ZN4acme1qEv", "_ZN4acme1rEv"]);
+    for (owners, movers, nameless) in [
+        (&Owners::default(), user_of(), [Owned::default(), Owned::default(), Owned::default()]),
+        (&owners, user_of(), [of(&[2], user_of()), Owned::default(), of(&[1], user_of())]),
+    ] {
+        let found = compare_owned([&source, &two], map.rows.both(), owners);
+        let symbols = ["_ZN4acme1qEv", "_ZN4acme1rEv", "_ZN6legacy1qEv"].map(str::to_owned);
+        let verdict = Verdict::NoAnswer {
+            first: symbols[0].clone(),
+            why: "the front end has no name for the symbol".to_owned(),
+            movers,
+            nameless: symbols.into_iter().zip(nameless).collect(),
+        };
+        assert_eq!(found.verdict, verdict);
+    }
+    // Only owners: the user is not among the movers.
+    let none = user("_ZN4acme1fEv", &[]);
+    let found = compare_owned([&source, &none], map.rows.both(), &owners);
+    let Verdict::NoAnswer { movers, nameless, .. } = found.verdict else { panic!() };
+    assert_eq!(movers, BTreeSet::new());
+    assert_eq!(nameless, [("_ZN6legacy1qEv".to_owned(), of(&[1], user_of()))].into());
+}
+
+/// WP-863 §2: a changed text names the entities that have one. A copy of a
+/// function that the compiler made for its callers is of that function, and the
+/// caller has no name here.
+#[test]
+fn wp863_a_changed_text_names_its_function() {
+    let map = map(&["legacy::f()", "legacy::g()"], &[]);
+    let text = |space: &str| format!(".LC0:\n\t.string\t\"{space}::f()\"\n");
+    let uses = "leaq\t.LC0(%rip), %rax";
+    let copy = |space: &str| {
+        let f = format!("_ZN{}{space}1fEv.isra.0", space.len());
+        let copy = format!("\t.type\t{f}, @function\n{f}:\n\t{uses}\n\tret\n");
+        text(space) + &copy + &function("main", &[&format!("call\t{f}")])
+    };
+    let whole = |space: &str| {
+        let [f, g] = ["f", "g"].map(|f| format!("_ZN{}{space}1{f}Ev", space.len()));
+        text(space) + &function(&f, &[uses, "ret"]) + &function(&g, &["ret"])
+    };
+    for [source, image] in [[copy("legacy"), copy("acme")], [whole("legacy"), whole("acme")]] {
+        // The names of the front end say which function a copy is of.
+        let rows = |space| format!("\t.globl\t_ZN{space}1fEv\n");
+        let [source, image] = [source + &rows("6legacy"), image + &rows("4acme")];
+        let found = said(&source, &image, &map);
+        let Verdict::Strings { movers, .. } = found.verdict else { panic!("{found:?}") };
+        assert_eq!(movers, keys(&["legacy::f()"]));
+    }
+}
+
+/// WP-862 §1: the pair is a guess, and a wrong one has other contents. Here the
+/// image defines the two in the other order. With one more line that is alike
+/// in both, what differs is of the function that uses it.
+#[test]
+fn wp862_two_functions_paired_wrongly_differ() {
+    let own =
+        |symbol: &str, value: u8| function(symbol, &[&format!("movl\t${value}, %eax"), "ret"]);
+    let source = own("_Za1", 1) + &own("_Zb1", 2);
+    let nobody = map(&[], &[]);
+    let right = said(&source, &(own("_Za2", 1) + &own("_Zb2", 2)), &nobody);
+    assert_eq!(right.verdict, Verdict::Equal);
+    assert_eq!(guessed(&right), [("_Za1", "_Za2", true), ("_Zb1", "_Zb2", true)]);
+    let wrong = said(&source, &(own("_Zb2", 2) + &own("_Za2", 1)), &nobody);
+    assert_eq!(guessed(&wrong), [("_Za1", "_Zb2", true), ("_Zb1", "_Za2", true)]);
+    differs(&wrong, "_Za2", "the operand 2 became 1");
+    // Of whom it is.
+    let map = map(&["legacy::f()"], &[]);
+    let user = |f: &str, a: &str| function(f, &[&format!("call\t{a}"), "ret"]);
+    let source = user("_ZN6legacy1fEv", "_Za1") + &own("_Za1", 1);
+    let found = said(&source, &(user("_ZN4acme1fEv", "_Za2") + &own("_Za2", 2)), &map);
+    let Verdict::Differs { first, movers, .. } = found.verdict else { panic!() };
+    assert_eq!((&*first, movers), ("_Za2", keys(&["legacy::f()"])));
+}
+
+/// WP-862 §2: the name of a group of sections stands for what the group holds. A
+/// text that only refers to it has nothing of it.
+#[test]
+fn wp862_the_name_of_a_group_is_defined_by_what_the_group_holds() {
+    let program = |root: &str, flags: &str| {
+        let [own, all] = ["2", "5"].map(|n| format!("_ZN{root}1SC{n}Ev"));
+        let section = format!("\t.section\t.text.{own},\"{flags}\",@progbits,{all},comdat\n");
+        section + &function(&own, &["ret"]).replacen("\t.text\n", "", 1)
+    };
+    let used = |root: &str| {
+        let call = format!("\tcall\t_ZN{root}1SC5Ev");
+        program(root, "axG") + &function("main", &[&call])
+    };
+    // A table that is written where it is used is of the group too.
+    let table = |root: &str| {
+        let [own, all] = ["2", "5"].map(|n| format!("_ZN{root}1SC{n}Ev"));
+        let refers = "\t.cfi_lsda 0x3,.LLSDA0";
+        program(root, "axG").replace("\tret\n", &format!("{refers}\n\tret\n"))
+            + &format!("\t.section\t.gcc_except_table.{own},\"aG\",@progbits,{all},comdat\n")
+            + ".LLSDA0:\n\t.byte\t0xff\n"
+    };
+    let forms = [("axG", true), ("ax", false), ("called", false), ("table", true)];
+    for (flags, defined) in forms {
+        let of = |root: &str| match flags {
+            "called" => used(root),
+            "table" => table(root),
+            _ => program(root, flags),
+        };
+        let found = said(&of("6legacy"), &of("4acme"), &map(&[], &[]));
+        assert_eq!(found.verdict, Verdict::Equal);
+        assert_eq!(found.pairs["_ZN6legacy1SC5Ev"].defined, defined, "{flags}");
+        assert!(found.pairs["_ZN6legacy1SC2Ev"].defined, "{flags}");
+    }
+}
+
+/// WP-862 §1: a guess excuses no text and no number.
+#[test]
+fn wp862_a_guess_excuses_no_changed_text() {
+    let nobody = map(&[], &[]);
+    let source = printing("_Za1", "", OLD, "");
+    let found = said(&source, &printing("_Za2", "", "acme::f() == 4", ""), &nobody);
+    assert_eq!(text(&found), (Some("_Za1"), OLD, "acme::f() == 4"));
+    let found = said(&source, &printing("_Za2", "nop", OLD, ""), &nobody);
+    differs(&found, "_Za2", "nop");
+}
+
+/// WP-862 §3: a type descriptor and the name of a type hold nothing but their
+/// own name, so equal contents say nothing of the pair.
+#[test]
+fn wp862_a_type_descriptor_is_no_answer_by_its_order() {
+    let map = map(&["legacy::f()"], &[]);
+    for kind in ["_ZTI", "_ZTS"] {
+        let program = |root: &str| {
+            let symbol = format!("{kind}N{root}1EE");
+            let f = function(&format!("_ZN{root}1fEv"), &[&format!("leaq\t{symbol}(%rip), %rax")]);
+            f + &format!("\t.weak\t{symbol}\n{}", object(&symbol, ".rodata", "1"))
+        };
+        let found = said(&program("6legacy"), &program("4acme"), &map);
+        assert_eq!(found.rule, Some(Rule::TypeName));
+        let Verdict::NoAnswer { first, why, movers, nameless } = &found.verdict else {
+            panic!("{found:?}")
+        };
+        assert_eq!(*first, format!("{kind}N6legacy1EE"));
+        assert_eq!(why, Rule::TypeName.why());
+        // WP-863 §4.
+        assert_eq!(*nameless, [(first.clone(), Owned::default())].into());
+        assert_eq!(movers, &keys(&["legacy::f()"]));
+        // With a row it is one like any other.
+        let row = self::map(&["legacy::f()"], &[])
+            .row(&format!("{kind}N6legacy1EE"), &format!("{kind}N4acme1EE"));
+        assert_eq!(said(&program("6legacy"), &program("4acme"), &row).verdict, Verdict::Equal);
+    }
 }
 
 /// §2: of two overloads one moved.
@@ -174,7 +366,7 @@ const OLD: &str = "legacy::f() == 4";
 #[track_caller]
 fn text(found: &Comparison) -> (Option<&str>, &str, &str) {
     match &found.verdict {
-        Verdict::Strings { first, before, after } => (first.as_deref(), before, after),
+        Verdict::Strings { first, before, after, .. } => (first.as_deref(), before, after),
         other => panic!("{other:?}"),
     }
 }
@@ -364,10 +556,14 @@ fn wp713_a_local_object_without_a_value_is_what_it_points_to() {
     let source = program("6legacy", 4);
     assert_eq!(said(&source, &program("4acme", 4), &map).verdict, Verdict::Equal);
     differs(&said(&source, &program("4acme", 8), &map), "_ZN4acme1fEv", ".comm 4,4");
-    // Seen by other files, its name counts.
+    // Seen by other files, its name counts, and is a guess. Such an object is
+    // one thing with those of other files, so no text defines it.
     let shown = |text: &str| text.replace("\t.local\t", "\t.globl\t");
     let found = said(&shown(&source), &shown(&program("4acme", 4)), &map);
-    assert!(matches!(found.verdict, Verdict::NoAnswer { .. }), "{found:?}");
+    assert_eq!(found.verdict, Verdict::Equal);
+    assert_eq!(guessed(&found), [("_ZN6legacy1aE", "_ZN4acme1aE", false)]);
+    let found = said(&shown(&source), &shown(&program("4acme", 8)), &map);
+    assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
 }
 
 /// §3: two objects of the same size stay two: a use that took the other one
@@ -429,7 +625,7 @@ fn wp713_a_place_in_a_section_is_what_stands_there() {
 }
 
 /// §2: symbols that `c++filt` does not read are as good as any other: they are
-/// placed by the front end's name for them, or not at all.
+/// placed by the front end's name for them, or by their order.
 #[test]
 fn wp713_a_symbol_that_no_demangler_reads_is_placed_by_its_row() {
     let pair = |space: &str| format!("_ZNSt4pairIN{space}3ArgEiEC2IRS2_iQaacl2okITL0_EEEEOT_");
@@ -453,15 +649,17 @@ fn wp713_a_symbol_that_no_demangler_reads_is_placed_by_its_row() {
         assert_eq!(said(&source, &program(&new), &moved).verdict, Verdict::Equal);
         assert_eq!(said(&source, &source, &stayed).verdict, Verdict::Equal);
         assert_eq!(said(&source, &source, &map(&[], &[])).verdict, Verdict::Equal);
-        // It keeps the old name although its class moved, takes the new one
-        // although that stayed, and the front end has no name for it.
+        // It keeps the old name although its class moved, and takes the new
+        // one although that stayed.
         let kept = said(&source, &source, &moved);
         let Verdict::NoAnswer { why, .. } = &kept.verdict else { panic!("{kept:?}") };
         assert_eq!(why, "the symbol is one entity in the source and another in the image");
-        for map in [&stayed, &map(&[], &[])] {
-            let found = said(&source, &program(&new), map);
-            assert!(matches!(found.verdict, Verdict::NoAnswer { .. }), "{found:?}");
-        }
+        let found = said(&source, &program(&new), &stayed);
+        assert!(matches!(found.verdict, Verdict::NoAnswer { .. }), "{found:?}");
+        // The front end has no name for it.
+        let found = said(&source, &program(&new), &map(&[], &[]));
+        assert_eq!(found.verdict, Verdict::Equal);
+        assert_eq!(guessed(&found), [(&*old, &*new, true)]);
     }
 }
 
@@ -591,16 +789,22 @@ fn wp713_a_function_that_the_image_lacks_differs() {
     assert_eq!(movers, &keys(&["legacy::f()", "legacy::g()"]));
 }
 
-/// §3: the same without the local binding is no answer, on either side.
+/// §3: the same without the local binding is a guess that other files have a
+/// say in. With other contents it is wrong.
 #[test]
-fn wp713_a_global_symbol_without_a_name_is_not_compared_by_contents() {
+fn wp862_a_global_symbol_without_a_name_is_a_guess_by_its_order() {
     let map = map(&["legacy::f()"], &[]);
-    let program = |space: &str| {
+    let program = |space: &str, line: &str| {
         let lambda = format!("_ZN{space}UlvE_4_FUNEv");
-        format!("{}{}", function(&lambda, &["ret"]), function(&format!("_ZN{space}1fEv"), &["ret"]))
+        let f = function(&format!("_ZN{space}1fEv"), &["ret"]);
+        function(&lambda, &[line, "ret"]) + &f
     };
-    let found = said(&program("6legacy"), &program("4acme"), &map);
-    assert!(matches!(found.verdict, Verdict::NoAnswer { .. }), "{found:?}");
+    let source = program("6legacy", "nop");
+    let found = said(&source, &program("4acme", "nop"), &map);
+    assert_eq!(found.verdict, Verdict::Equal);
+    let pair = ("_ZN6legacyUlvE_4_FUNEv", "_ZN4acmeUlvE_4_FUNEv", true);
+    assert_eq!(guessed(&found), [pair]);
+    differs(&said(&source, &program("4acme", "hlt"), &map), pair.1, "`nop` became `hlt`");
 }
 
 /// An object of the program in `section`.
@@ -979,10 +1183,11 @@ fn wp713_a_use_of_a_second_name_is_no_use_of_the_first() {
     }
 }
 
-/// §3: a second name that other files see needs a row, wherever the text says
-/// that they do. So does one that is no plain symbol: a sum or a place.
+/// §3: a second name that other files see is no local one, wherever the text
+/// says that they do. Neither is one that is no plain symbol: a sum or a place.
+/// Without a row it is a guess, and has to stand for the same.
 #[test]
-fn wp713_a_second_name_that_is_seen_or_computed_needs_a_row() {
+fn wp862_a_second_name_that_is_seen_or_computed_is_a_guess() {
     let map = map(&["legacy::f()", "legacy::g()"], &[]);
     let set = "\t.set\tTWO,_ZNROOT1fEv\n";
     let shown = [
@@ -1003,11 +1208,18 @@ fn wp713_a_second_name_that_is_seen_or_computed_needs_a_row() {
     }
     for form in forms {
         let found = said(&calls_itself("6legacy", &form), &calls_itself("4acme", &form), &map);
-        let Verdict::NoAnswer { first, why, .. } = &found.verdict else {
-            panic!("{form}: {found:?}");
-        };
-        assert_eq!(why, "the front end has no name for the symbol", "{form}");
-        assert!(first.ends_with(".localalias"), "{form}: {first}");
+        assert_eq!(found.verdict, Verdict::Equal, "{form}");
+        // What no plain symbol stands for is defined by no text.
+        let plain = form.contains("\tTWO,_ZNROOT1fEv\n");
+        let names = ["6legacy", "4acme"].map(|root| format!("_ZN{root}1fEv.localalias"));
+        assert_eq!(guessed(&found), [(&*names[0], &*names[1], plain)], "{form}");
+        // It stands for another thing.
+        let mut lines: Vec<&str> = form.lines().collect();
+        let at = lines.iter().position(|line| line.starts_with("\t.set")).unwrap();
+        lines[at] = "\t.set\tTWO,_ZNROOT1gEv";
+        let other = lines.join("\n") + "\n";
+        let found = said(&calls_itself("6legacy", &form), &calls_itself("4acme", &other), &map);
+        assert_ne!(found.verdict, Verdict::Equal, "{form}");
     }
     // With an unchanged name, a sum and a place still count.
     let text = |value: &str, before: &str| {

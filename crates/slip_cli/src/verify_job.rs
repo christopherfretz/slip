@@ -251,12 +251,13 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         // `not_parsed`: the parse task's shard, no digests, no verdict.
         return Ok(shard);
     }
-    let Some(Judged { mut post, verdict, made, fixed, symbols }) = judged else {
+    let Some(Judged { mut post, verdict, made, fixed, symbols, owners }) = judged else {
         return Err("the post-image parsed without error and the walk did not run".to_owned());
     };
     // Publish only after the parse and its callback have both succeeded.
     if params.symbols.is_some() {
-        shard.symbols = Some(crate::symbols::publish(store, &observer.main.path, &symbols)?);
+        shard.symbols =
+            Some(crate::symbols::publish(store, &observer.main.path, &symbols, &owners)?);
     }
     if !params.declared.rules().is_empty() {
         shard.pending_sites = crate::migrate_run::pending::publish(
@@ -289,6 +290,7 @@ struct Judged {
     made: Vec<slip_digest::Made>,
     fixed: Vec<slip_digest::Fixed>,
     symbols: Vec<slip_digest::symbols::Symbol>,
+    owners: slip_model::migrate::symbols::Owners,
 }
 
 impl VerifyWalk<'_> {
@@ -303,12 +305,13 @@ impl VerifyWalk<'_> {
         let made = std::mem::take(&mut output.made);
         let fixed = std::mem::take(&mut output.fixed);
         let symbols = std::mem::take(&mut output.symbols);
+        let owners = std::mem::take(&mut output.owners);
         // Kiln runs this callback on its own thread. Count nested calls
         // here, separately from the worker thread's post loading loop.
         let before = observer_frontend_runs();
         let (post, verdict) = compare_live(self, unit.inputs(), lookups, input, output, through)?;
         self.work.frontend_runs += observer_frontend_runs() - before;
-        Ok(Judged { post, verdict, made, fixed, symbols })
+        Ok(Judged { post, verdict, made, fixed, symbols, owners })
     }
 }
 

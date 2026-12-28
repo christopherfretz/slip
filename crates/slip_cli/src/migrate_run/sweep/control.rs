@@ -20,6 +20,7 @@ mod stay;
 use compare::Measured;
 use image::{Declare, Refused};
 use prepare::Prepared;
+pub(super) use stay::Narrow;
 
 type Control = protocol::Control<Prepared, Measured>;
 

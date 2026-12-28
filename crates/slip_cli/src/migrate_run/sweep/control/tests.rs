@@ -587,6 +587,60 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
     assert_eq!(p.pins, BTreeSet::from([UNIT, own]));
 }
 
+/// WP-863 §4. What stays after each refusal of one reader, whose own file has
+/// `OWN` and whose header has `READ`. The refusals name `0x10`, `0x11` and so on
+/// for their symbols; one without a symbol says that the code differs.
+fn stays_after(refusals: &[&[&str]]) -> Vec<Digest> {
+    const OWN: Digest = Digest([7; 32]);
+    const READ: Digest = Digest([8; 32]);
+    let mut p = projection();
+    p.survey = blame::Survey::with_members(&[(b"/src/m.cpp", OWN), (b"/src/h.h", READ)]);
+    let units: Vec<_> = (0x10..).take(refusals.len()).map(|n| Digest([n; 32])).collect();
+    let mut stayed = Vec::new();
+    for (symbols, unit) in refusals.iter().zip(&units) {
+        let mut refusal = crate::migrate_run::second::Refusal::default();
+        refusal.movers.insert(*unit);
+        refusal.nameless = symbols.iter().map(|s| (*s).to_owned()).collect();
+        let unread = BTreeMap::from([(READER, RecheckFailure::Unavailable)]);
+        let mut m = Measured { unread, ..measured(&p, &[], &[]) };
+        m.verdict.emitted.insert(READER, refusal);
+        let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+        let movers = units.iter().copied().chain([OWN, READ]);
+        let movers = movers.filter(|unit| !p.pins.contains(unit)).collect();
+        let before = p.pins.clone();
+        let round = with_basis("wp863-stays", |basis| {
+            let refold =
+                |_: &BTreeSet<Digest>, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let tracks = [track(READER, &["/src/m.cpp", "/src/h.h"])];
+            let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+            let (table, mut driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &movers, &table, &basis, &mut driver, 0)
+        });
+        assert!(round.is_some());
+        let new: Vec<_> = p.pins.difference(&before).copied().collect();
+        let [new] = new[..] else { panic!("{new:?}") };
+        stayed.push(new);
+    }
+    stayed
+}
+
+/// WP-863 §4. A symbol without a name that is refused again was not cured by
+/// what stayed for it: then its file stays, and then all that it reads. While
+/// all symbols are new the units that they name stay, three times. Code that
+/// differs has one such stay, and none after another.
+#[test]
+fn wp863_what_a_refusal_names_stays_while_its_symbols_are_new() {
+    let stays = |refusals: &[&[&str]]| -> Vec<u8> {
+        stays_after(refusals).into_iter().map(|unit| unit.0[0]).collect()
+    };
+    assert_eq!(stays(&[&["a"], &["a"], &["a"]]), [0x10, 7, 8]);
+    assert_eq!(stays(&[&["a"], &["b"], &["a", "c"], &["d"]]), [0x10, 0x11, 7, 8]);
+    assert_eq!(stays(&[&["a"], &["b"], &["c"], &["d"], &["e"]]), [0x10, 0x11, 0x12, 7, 8]);
+    assert_eq!(stays(&[&[], &[], &["a"]]), [0x10, 7, 8]);
+    assert_eq!(stays(&[&["a"], &[]]), [0x10, 7]);
+    assert_eq!(stays(&[&[], &["a"], &["a"]]), [0x10, 0x11, 7]);
+}
+
 /// The next plan starts at the image that was rejected. A trial after it that
 /// was refused leaves no pin and no spelling to that plan or to the report.
 #[test]

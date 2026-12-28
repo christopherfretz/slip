@@ -25,7 +25,7 @@ mod judged;
 // `emitted` asks for it by this path.
 use slip_cli::image;
 use slip_model::Digest;
-use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
+use slip_model::migrate::symbols::{Owners, SymbolRole, SymbolRow};
 
 use emitted::{Answer, Sides};
 
@@ -40,7 +40,8 @@ fn rows(pairs: &[(&str, &str)]) -> Sides {
         };
         (1..).zip(pairs).filter(|(_, pair)| !side(pair).is_empty()).map(row).collect()
     };
-    Sides { source: of(|pair| pair.0.to_owned()), image: of(|pair| pair.1.to_owned()) }
+    let [source, image] = [of(|pair| pair.0.to_owned()), of(|pair| pair.1.to_owned())];
+    Sides { source, image, owners: Owners::default() }
 }
 
 /// Why an answer is a refusal.

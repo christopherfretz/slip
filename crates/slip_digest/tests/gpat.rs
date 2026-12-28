@@ -391,6 +391,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
     if post_errors > 0 {
         let dummy = Output {
             symbols: Vec::new(),
+            owners: slip_model::migrate::symbols::Owners::default(),
             digests: slip_model::digests::Digests {
                 scheme: SCHEME,
                 tu: Digest([0; 32]),

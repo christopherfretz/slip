@@ -2,14 +2,17 @@
 //! (`spec/landed/migrate/WP-713.md` §2).
 //!
 //! A symbol is its bytes. No name is read, neither mangled nor demangled:
-//! one that changed is placed only by what the front end says of both sides.
+//! one that changed is placed by what the front end says of both sides, and one
+//! that it says nothing of by its order in the texts, as a guess
+//! ([`super::order`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use slip_model::Digest;
 use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
 
 use super::asm::{self, Name, Names};
+use super::order::Rule;
 
 /// The symbols of a unit's source and image, by the keys of the source.
 pub(super) type Sides<'a> = (&'a [SymbolRow], &'a [SymbolRow]);
@@ -77,7 +80,7 @@ impl Unplaced {
             Unplaced::TwoEntities => {
                 "the symbol is one entity in the source and another in the image"
             }
-            Unplaced::NoName => "the front end has no name for the symbol",
+            Unplaced::NoName => Rule::Numbers.why(),
             Unplaced::OtherName => {
                 "the symbol is in one text only: the entity is gone or new, or the front end has \
                  another name for it"
@@ -90,6 +93,8 @@ impl Unplaced {
 #[derive(Debug, Default)]
 pub(super) struct Symbols<'a> {
     pub all: BTreeSet<&'a str>,
+    /// The same by their first places in the text.
+    pub order: Vec<&'a str>,
     /// Those that the text defines and does not show to other files.
     pub local: BTreeSet<&'a str>,
 }
@@ -97,18 +102,40 @@ pub(super) struct Symbols<'a> {
 impl<'a> Symbols<'a> {
     pub fn of(text: &'a str) -> Self {
         let local = asm::locals(text);
-        let words: BTreeSet<&str> = asm::words(text).filter(|w| w.contains("_Z")).collect();
+        let mut met = HashSet::new();
+        let words = asm::words(text).filter(|w| w.contains("_Z"));
+        let words: Vec<&str> = words.filter(|w| met.insert(*w)).collect();
         let own = |w: &&str| w.starts_with("_Z") || !w.starts_with('.') && local.contains(w);
-        let (mut all, made): (BTreeSet<&str>, BTreeSet<&str>) = words.into_iter().partition(own);
+        let (mut all, made): (BTreeSet<&str>, BTreeSet<&str>) =
+            words.iter().copied().partition(own);
         // A name that the compiler makes of a symbol, like that of the section
         // of a function, follows the symbol. One without is a symbol itself.
         let alone: Vec<&str> =
             made.into_iter().filter(|w| asm::inside(w, |s| all.contains(s)).is_none()).collect();
         all.extend(alone);
         let local = all.intersection(&local).copied().collect();
-        Self { all, local }
+        let order = words.into_iter().filter(|w| all.contains(w)).collect();
+        Self { all, order, local }
     }
 }
+
+/// What a symbol of the source is in the image.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Pair {
+    pub now: String,
+    /// A guess: the front end names neither ([`super::order`]).
+    pub by_order: bool,
+    /// Both texts define it.
+    pub defined: bool,
+    /// For a guess the entities that use the symbol.
+    pub users: BTreeSet<Digest>,
+    /// For a guess the units that own one of its two symbols. They pair nothing:
+    /// they say what stays if the guess is refused.
+    pub owners: BTreeSet<Digest>,
+}
+
+/// By the symbol of the source.
+pub(crate) type Pairs = BTreeMap<String, Pair>;
 
 #[derive(Debug, Default)]
 pub(super) struct Identity {
@@ -116,9 +143,11 @@ pub(super) struct Identity {
     pub source: Names,
     pub image: Names,
     /// Those that changed and that other files see: before and now.
-    pub pairs: BTreeMap<String, String>,
+    pub pairs: Pairs,
     pub unplaced: BTreeMap<String, Unplaced>,
-    /// The entities of each symbol of either side, as the image writes it.
+    /// The entities of each symbol of either side, as the image writes it. A
+    /// local one that is compared by its contents has its own name here, and a
+    /// copy that the compiler made of a function (`_Zf.isra.0`) is of that one.
     pub keys: BTreeMap<String, BTreeSet<Digest>>,
 }
 
@@ -130,9 +159,9 @@ impl Identity {
     }
 }
 
-/// Places the symbols of `source` in `image`. Without rows only what is the
-/// same on both sides has a place.
-pub(super) fn identity(source: &Symbols<'_>, image: &Symbols<'_>, rows: Sides<'_>) -> Identity {
+/// Places the symbols of `source` in `image`: what is the same on both sides,
+/// what the rows name, and then what has no name, by its order.
+pub(super) fn identity<'a>(source: &Symbols<'a>, image: &Symbols<'a>, rows: Sides<'_>) -> Identity {
     let (before, after) = (Rows::of(rows.0), Rows::of(rows.1));
     let mut out = Identity::default();
     for &symbol in source.all.intersection(&image.all) {
@@ -154,8 +183,26 @@ pub(super) fn identity(source: &Symbols<'_>, image: &Symbols<'_>, rows: Sides<'_
             out.source.insert(symbol.to_owned(), Name::Changed(now.to_owned()));
             out.image.insert(now.to_owned(), Name::Kept(now.to_owned()));
             if !source.local.contains(symbol) || !image.local.contains(now) {
-                out.pairs.insert(symbol.to_owned(), now.to_owned());
+                let pair = Pair { now: now.to_owned(), ..Pair::default() };
+                out.pairs.insert(symbol.to_owned(), pair);
             }
+        }
+    }
+    // What is left on both sides without a name, the first with the first.
+    let nameless = |side: &Symbols<'a>, only: &BTreeSet<&str>, names: &Names, rows: &Rows<'_>| {
+        let free =
+            |s: &&str| only.contains(s) && !names.contains_key(*s) && !side.local.contains(s);
+        let free = side.order.iter().copied().filter(free);
+        free.filter(|s| rows.ids(s).next().is_none()).collect::<Vec<&'a str>>()
+    };
+    let old = nameless(source, &gone, &out.source, &before);
+    let now = nameless(image, &new, &out.image, &after);
+    if old.len() == now.len() {
+        for (symbol, now) in old.into_iter().zip(now) {
+            out.source.insert(symbol.to_owned(), Name::Changed(now.to_owned()));
+            out.image.insert(now.to_owned(), Name::Kept(now.to_owned()));
+            let pair = Pair { now: now.to_owned(), by_order: true, ..Pair::default() };
+            out.pairs.insert(symbol.to_owned(), pair);
         }
     }
     let sides = [
@@ -180,8 +227,15 @@ pub(super) fn identity(source: &Symbols<'_>, image: &Symbols<'_>, rows: Sides<'_
     }
     for (names, rows) in [(&out.source, &before), (&out.image, &after)] {
         for (symbol, name) in names {
-            let (Name::Kept(now) | Name::Changed(now)) = name else { continue };
-            let keys = rows.ids(symbol).map(|(key, _)| *key);
+            let (now, of) = match name {
+                Name::Kept(now) | Name::Changed(now) => (now, symbol.as_str()),
+                Name::Local => {
+                    let known = |s: &str| rows.ids(s).next().is_some();
+                    let Some((at, end)) = asm::inside(symbol, known) else { continue };
+                    (symbol, &symbol[at..end])
+                }
+            };
+            let keys = rows.ids(of).map(|(key, _)| *key);
             out.keys.entry(now.clone()).or_default().extend(keys);
         }
     }
@@ -191,12 +245,12 @@ pub(super) fn identity(source: &Symbols<'_>, image: &Symbols<'_>, rows: Sides<'_
 /// The readers of one image whose pairs do not fit those of another: over
 /// all of them one symbol of the source is one of the image, and back.
 pub(super) fn conflicts<'a>(
-    readers: impl IntoIterator<Item = (Digest, &'a BTreeMap<String, String>)>,
+    readers: impl IntoIterator<Item = (Digest, &'a Pairs)>,
 ) -> BTreeMap<Digest, &'a str> {
     type Uses<'a> = BTreeMap<&'a str, BTreeMap<&'a str, BTreeSet<Digest>>>;
     let (mut now, mut before) = (Uses::new(), Uses::new());
     for (reader, pairs) in readers {
-        for (a, b) in pairs {
+        for (a, Pair { now: b, .. }) in pairs {
             now.entry(a).or_default().entry(b).or_default().insert(reader);
             before.entry(b).or_default().entry(a).or_default().insert(reader);
         }

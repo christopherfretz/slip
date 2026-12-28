@@ -11,7 +11,7 @@ use slip_model::{Digest, Observer};
 
 use crate::emitted::build::find_program;
 use crate::emitted::tests::{observer, scratch, script, write};
-use crate::emitted::{Answer, Compilers, Judge, Reader};
+use crate::emitted::{Answer, ByOrder, Compilers, Judge, Reader, Rule};
 use crate::{rows, why};
 
 /// WP-713 §1, §7 and §8, with the compiler this machine has: a reader whose
@@ -57,7 +57,7 @@ fn wp713_each_reader_of_a_change_has_an_answer() {
     let ask = |judge: &Judge, readers: &[Reader<'_>], text: &str| {
         let changed = [(header.clone(), text.as_bytes().to_vec())].into();
         let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-        judge.compare(readers, &changed, &near, &|_| Ok(rows(&[]))).unwrap()
+        judge.compare(readers, &changed, &near, &|_| Ok(rows(&[]))).unwrap().0
     };
     let both = |value: u8| {
         format!(
@@ -177,7 +177,7 @@ fn wp713_two_readers_that_give_a_symbol_two_names_are_refused() {
                         Err("no rows".into())
                     }
                 };
-                let said = judge.compare(&asked, &changed.into(), &near, &of_reader).unwrap();
+                let said = judge.compare(&asked, &changed.into(), &near, &of_reader).unwrap().0;
                 [1, 2].map(|n| said[&Digest([n; 32])].clone())
             };
             for same in answers("acme", "acme", true) {
@@ -230,7 +230,7 @@ int f() { struct legacy::S *p = nullptr; return which(p); }
             let answer = |image: &str| {
                 let changed = [(main.clone(), image.as_bytes().to_vec())].into();
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-                let said = judge.compare(&readers, &changed, &near, &|_| Ok(rows(&[]))).unwrap();
+                let said = judge.compare(&readers, &changed, &near, &|_| Ok(rows(&[]))).unwrap().0;
                 said[&reader.id].clone()
             };
             let said = answer(&image);
@@ -310,7 +310,7 @@ int main() { return f({7}) == 7 ? legacy::h(legacy::Arg()) : 1; }
                 let changed = [(main.clone(), image.as_bytes().to_vec())].into();
                 let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
                 let said =
-                    judge.compare(&readers, &changed, &near, &|_| Ok(rows(&symbols))).unwrap();
+                    judge.compare(&readers, &changed, &near, &|_| Ok(rows(&symbols))).unwrap().0;
                 said[&reader.id].clone()
             };
             let same = answer(&right);
@@ -384,7 +384,7 @@ fn wp713_a_second_changed_file_that_only_the_compiler_reads() {
                 let changed = changed.into_iter();
                 let changed =
                     changed.map(|(path, text)| (path.clone(), text.into_bytes())).collect();
-                judge.compare(&readers, &changed, &near, &|_| Ok(rows(&[]))).unwrap()[&reader.id]
+                judge.compare(&readers, &changed, &near, &|_| Ok(rows(&[]))).unwrap().0[&reader.id]
                     .clone()
             };
             let wrong = h.replace("NEAR + FAR", "NEAR * FAR");
@@ -425,7 +425,7 @@ fn by_hand(
     let readers = [Reader { observer: &reader, inputs: Some([main.clone()].into()) }];
     let changed = [(main, image.as_bytes().to_vec())].into();
     let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
-    let said = judge.compare(&readers, &changed, &near, &|_| Ok(rows(symbols))).unwrap();
+    let said = judge.compare(&readers, &changed, &near, &|_| Ok(rows(symbols))).unwrap().0;
     said[&reader.id].clone()
 }
 
@@ -470,9 +470,10 @@ fn wp713_another_library_is_refused_on_either_side() {
 
 /// WP-713 §2: `h` moves, and its name holds the lambda in `k`, for which the
 /// front end gives no name. In the wrong image `k` moves too, and `g` is there
-/// another function: 1 and not 7. Neither image has an answer.
+/// another function: 1 and not 7. `h` is paired by its order in both, and what it
+/// does tells them apart (WP-862 §1).
 #[test]
-fn wp713_a_name_that_holds_a_lambda_has_no_place() {
+fn wp862_a_name_that_holds_a_lambda_is_paired_by_its_order() {
     let source = "constexpr int g(int) { return 7; }
 namespace acme { constexpr int g(int) { return 1; } }
 namespace legacy { template <auto F> int h() { return F(); } }
@@ -494,16 +495,12 @@ int main() { return legacy::k(); }
             for (image, symbols) in [(&right, &g[..]), (&wrong, &k)] {
                 let argv = [compiler, standard, "a.cpp"];
                 let said = by_hand(&dir, &argv, &Compilers::default(), [source, image], symbols);
-                let Answer::Refused { why, first, .. } = &said else { panic!("{at}: {said:?}") };
-                let first = first.as_deref().unwrap();
-                // Without inlining the wrong image also lacks the `g` of the source.
-                if image == &wrong && first == "_Z1gi" {
-                    let other = "the symbol is in one text only";
-                    assert!(why.contains(other), "{at}: {why}");
+                if image == &right {
+                    assert!(matches!(said, Answer::Same(_)), "{at}: {said:?}");
                     continue;
                 }
-                assert!(why.ends_with("the front end has no name for the symbol"), "{at}: {why}");
-                assert!(first.starts_with("_ZN4acme1hI"), "{at}: {first}");
+                let differs = why(&said).starts_with("the compiler emits something else: ");
+                assert!(differs, "{at}: {said:?}");
             }
         }
     }
@@ -511,13 +508,14 @@ int main() { return legacy::k(); }
 
 /// WP-713 §2: a vtable, a VTT, the typeinfo and the name of a class that moves
 /// have the front end's names, and are compared like any other object. A class
-/// that is another one in the image differs in one of them. A
-/// limit: a thunk and a construction vtable have no name.
+/// that is another one in the image differs in one of them. A thunk and a
+/// construction vtable have no name and are paired by their order (WP-862 §1).
 #[test]
 fn wp713_the_tables_of_a_class_are_compared() {
     let bases = "struct A { virtual int a() { return 1; } virtual ~A() {} };
 struct B { virtual int b() { return 2; } };
 struct M : virtual B {};
+struct C { virtual int c() { return 3; } };
 ";
     let class = "struct S : A, B { int a() override { return 7; } int s = 3; };";
     let changed = [
@@ -567,19 +565,23 @@ struct M : virtual B {};
                         assert!(matches!(said, Answer::Refused { .. }), "{at}, {what}: {said:?}");
                     }
                 }
-                // KNOWN LOSS: these images are right. Clang needs no table of
-                // the second at `-O2`.
                 let thunk = class.replace("int s", "int b() override { return 5; } int s");
                 let base = class.replace("A, B", "A, M");
-                for right in [thunk, base] {
-                    let held = answer(&right, &right);
-                    if right.contains("M ") && (compiler, level) == ("clang++-19", "-O2") {
-                        assert!(matches!(held, Answer::Same(_)), "{at}: {held:?}");
-                    } else {
-                        assert!(
-                            why(&held).ends_with("has no name for the symbol"),
-                            "{at}: {held:?}"
-                        );
+                for right in [&thunk, &base] {
+                    let same = answer(right, right);
+                    assert!(matches!(same, Answer::Same(_)), "{at}: {same:?}");
+                }
+                // Another function behind the thunk, a thunk for another place
+                // of the base, one more thunk, and another base.
+                for (one, other) in [
+                    (&thunk, thunk.replace("return 5", "return 6")),
+                    (&thunk, thunk.replace("A, B", "A, C, B")),
+                    (&thunk, class.to_owned()),
+                    (&base, class.to_owned()),
+                    (&base, base.replace("A, M", "M, A")),
+                ] {
+                    for said in [answer(one, &other), answer(&other, one)] {
+                        assert!(matches!(said, Answer::Refused { .. }), "{at}: {other}: {said:?}");
                     }
                 }
             }
@@ -624,4 +626,123 @@ int main() {{ return {space}::g() + 2 * dep::r(); }}
             assert!(why.contains("one entity in the source and another"), "{at}: {why}");
         }
     }
+}
+
+/// WP-862 §2: what one reader cannot see. The image is written by hand, the
+/// front end names nothing, and each reader is a file with its own source and
+/// image. Alone, the first is right: `old` became `other` with the same body.
+/// If a second file has an `other` of its own, or keeps `old`, two functions
+/// have become one, or one has become two. A second file that does the same
+/// is right again, and one that only the first defines is only right with it.
+#[test]
+fn wp862_a_pair_by_order_is_asked_of_every_reader() {
+    let space = |name: &str| format!("namespace {name} {{ inline int f() {{ return 7; }} }}\n");
+    let uses = |name: &str| format!("{}int NAME() {{ return {name}::f(); }}\n", space(name));
+    let only = |name: &str| {
+        format!("namespace {name} {{ int f(); }}\nint NAME() {{ return {name}::f(); }}\n")
+    };
+    let both = space("old") + &space("other") + "int NAME() { return old::f() + other::f(); }\n";
+    let to_other = both.replace("old::f()", "other::f()");
+    let no_name = "what the compiler emits cannot be compared: the front end has no name for the \
+                   symbol, and ";
+    let elsewhere = Some("another command keeps it or has its new name in the source");
+    let undefined = Some("nothing compared defines the symbol");
+    let split = Some("two commands do not agree on the name that a symbol has in the image");
+    let moves = [uses("old"), uses("other")];
+    let third = [uses("old"), uses("third")];
+    let calls = [only("old"), only("other")];
+    let stays = |text: String| [text.clone(), text + "// changed\n"];
+    // The texts of the readers, and why each is refused.
+    let cases = [
+        (vec![moves.clone()], vec![None]),
+        (vec![moves.clone(), stays(uses("other"))], vec![elsewhere, None]),
+        (vec![moves.clone(), stays(uses("old"))], vec![elsewhere, None]),
+        // The new name is in the source of a reader that is itself refused.
+        (vec![moves.clone(), [both, to_other]], vec![elsewhere, Some("")]),
+        (vec![moves.clone(), moves.clone()], vec![None, None]),
+        (vec![calls.clone()], vec![undefined]),
+        (vec![calls.clone(), calls.clone()], vec![undefined, undefined]),
+        (vec![calls.clone(), moves.clone()], vec![None, None]),
+        (vec![calls, moves.clone(), stays(uses("old"))], vec![elsewhere, elsewhere, None]),
+        // One symbol becomes two, also if the texts of one refute its guess.
+        (vec![moves.clone(), third.clone()], vec![split, split]),
+        (
+            vec![moves, third.map(|text| text.replace("third::f(); }", "third::f() + 1; }"))],
+            vec![split, split],
+        ),
+    ];
+    for compiler in ["g++", "clang++-19"] {
+        for standard in ["-std=c++20", "-std=c++23"] {
+            for (n, (texts, expected)) in cases.iter().enumerate() {
+                let at = format!("{compiler} {standard} {n}");
+                let dir = scratch(&format!("by-order-{compiler}{standard}{n}"));
+                let (said, by_order) = files(&dir, [compiler, standard], texts);
+                for (n, (said, expected)) in said.iter().zip(expected).enumerate() {
+                    match expected {
+                        None => assert!(matches!(said, Answer::Same(_)), "{at} {n}: {said:?}"),
+                        // Three symbols, of which two are left.
+                        Some("") => {
+                            assert!(why(said).contains("the symbol"), "{at} {n}: {said:?}");
+                        }
+                        why if *why == split => {
+                            assert!(
+                                self::why(said).starts_with(why.unwrap()),
+                                "{at} {n}: {said:?}"
+                            );
+                        }
+                        Some(why) => {
+                            let Answer::Refused { why: said, first, .. } = said else {
+                                panic!("{at} {n}: {said:?}");
+                            };
+                            assert_eq!(*said, format!("{no_name}{why}"), "{at} {n}");
+                            assert_eq!(first.as_deref(), Some("_ZN3old1fEv"), "{at} {n}");
+                        }
+                    }
+                    // WP-863 §4: a refusal has its symbols, for whatever reason.
+                    if let Answer::Refused { nameless, .. } = said {
+                        assert!(nameless.contains_key("_ZN3old1fEv"), "{at} {n}: {said:?}");
+                    }
+                }
+                let count = |why| expected.iter().filter(|e| **e == why).count() as u64;
+                let refused = [
+                    (Rule::Numbers, Some("")),
+                    (Rule::Elsewhere, elsewhere),
+                    (Rule::Undefined, undefined),
+                ];
+                let refused = refused.map(|(rule, why)| (rule, count(why)));
+                let refused = refused.into_iter().filter(|(_, n)| *n > 0).collect();
+                let pairs = 1 + u64::from(expected.contains(&split));
+                assert_eq!(by_order, ByOrder { pairs, refused, in_vain: 0 }, "{at}");
+            }
+        }
+    }
+}
+
+/// The answers for the files `0.cpp`, `1.cpp` and so on, each compiled alone,
+/// with its text before and now. The front end names nothing.
+pub(crate) fn files(
+    dir: &Path,
+    [compiler, standard]: [&str; 2],
+    texts: &[[String; 2]],
+) -> (Vec<Answer>, ByOrder) {
+    let names: Vec<String> = (0..texts.len()).map(|n| format!("{n}.cpp")).collect();
+    let mut changed = std::collections::BTreeMap::new();
+    let mut observers = Vec::new();
+    for ((n, name), [source, image]) in (1..).zip(&names).zip(texts) {
+        let own = |text: &str| text.replace("NAME", &format!("own{n}"));
+        let path = write(dir, name, &own(source));
+        changed.insert(path, own(image).into_bytes());
+        observers.push(observer(n, dir, &[compiler, standard, "-O0", name]));
+    }
+    let (pool, limits) = (Pool::none(), Limits::default());
+    let options = Compilers::default();
+    let judge =
+        Judge::new(dir.join("run"), &observers, &options, pool, limits, 0, &mut |_| {}).unwrap();
+    let readers = observers.iter().zip(&names);
+    let readers: Vec<_> = readers
+        .map(|(observer, name)| Reader { observer, inputs: Some([dir.join(name)].into()) })
+        .collect();
+    let near = |_: &Observer, _: &BTreeSet<PathBuf>| [dir.to_path_buf()].into();
+    let (said, by_order) = judge.compare(&readers, &changed, &near, &|_| Ok(rows(&[]))).unwrap();
+    (observers.iter().map(|observer| said[&observer.id].clone()).collect(), by_order)
 }
