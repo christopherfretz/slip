@@ -666,7 +666,7 @@ fn stays_for(
     let mut m = Measured { unread, ..m };
     m.verdict.emitted.insert(READER, refusal);
     let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
-    let movers = movers.iter().filter(|unit| !p.pins.contains(unit)).copied().collect();
+    let movers = movers.iter().copied().collect();
     let before = p.pins.clone();
     let round = with_basis("wp886-stays", |basis| {
         let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
@@ -715,6 +715,17 @@ fn wp886_only_a_printed_argument_that_the_image_writes_holds_its_names() {
         let stayed = stays_for(&mut p, m, refusal, listed, &[UNIT, own]);
         assert_eq!(stayed, [stays], "{texts} {printed} {judged:?} {later:?} {listed}");
     }
+    // What stays already is no name that could cure the reader.
+    let mut p = projection();
+    p.survey = blame::Survey::with_member(b"/src/m.cpp", own);
+    p.ladders.sites.get_mut(&at(10)).unwrap().subjects = BTreeSet::from([UNIT]);
+    p.stringized.insert(at(10));
+    p.pins.insert(UNIT);
+    assert!(p.ladders.retry(&at(10), &acme));
+    let mut refusal = crate::migrate_run::second::Refusal::default();
+    refusal.texts = true;
+    let m = measured(&p, &[], &[]);
+    assert_eq!(stays_for(&mut p, m, refusal, true, &[UNIT, own]), [file]);
 }
 
 /// WP-886. A reader has three steps for its printed arguments, each for a name
@@ -737,7 +748,12 @@ fn wp886_printed_names_stay_at_three_steps_and_before_the_file() {
             let mut refusal = crate::migrate_run::second::Refusal::default();
             (refusal.texts, refusal.movers) = (true, movers);
             let m = measured(&p, &[], &[]);
-            let movers: Vec<_> = [7, 8].into_iter().chain(0x10..0x30).map(unit).collect();
+            let movers: Vec<_> = [7, 8]
+                .into_iter()
+                .chain(0x10..0x30)
+                .map(unit)
+                .filter(|unit| !p.pins.contains(unit))
+                .collect();
             stayed.extend(stays_for(&mut p, m, refusal, true, &movers));
         }
         stayed

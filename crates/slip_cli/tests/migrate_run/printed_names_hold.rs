@@ -107,6 +107,35 @@ fn wp886_limit_a_number_made_of_a_printed_text_holds_the_file() {
     });
 }
 
+/// STATED LIMIT, §6: an argument counts though the compiler never emits its text,
+/// and so does the function that an argument is in. Both images are right without
+/// the stay of `digit` in the first and of `f` in the second.
+#[test]
+fn wp886_limit_an_argument_that_is_not_emitted_and_its_function_stay_too() {
+    let unused = SHAPE.replace(
+        "return SAID(app::digit('7')) + app::other()",
+        "if (false) SAID(app::digit('7')); return SAID(app::other())",
+    );
+    let inside = SHAPE
+        .replace("struct Wide", "inline int f() { return SAID(app::digit('7')); }\nstruct Wide")
+        .replace("return SAID(app::digit('7')) + app::other()", "return app::f() + app::other()");
+    for (tag, main, held) in [
+        ("printed-unused", &unused, ["app::digit(int)", "app::other()"]),
+        ("printed-inside", &inside, ["app::digit(int)", "app::f()"]),
+    ] {
+        let program = Program { tag, dep: DEP, main };
+        each(&program, &[], |compiler, standard, ran| {
+            let at = &ran.at;
+            let held = held.map(|name| [name, "printed_name"]).to_vec();
+            assert_eq!(stays(ran), [(held, 0)], "{at}");
+            assert!(ran.patch.contains("lib::Wide{1}.v"), "{at}: {}", ran.patch);
+            let [before, after] = [ran.root.join("src/m.cpp"), published(&ran.root)]
+                .map(|file| code_at(standard, &ran.root, (compiler.build)(), &file));
+            assert_eq!(before, after, "{at}");
+        });
+    }
+}
+
 /// §6: only the arguments in the files of a reader count for it. Each of two
 /// commands prints one function of a header, and both call a third one.
 #[test]
@@ -199,7 +228,7 @@ int main() {{
                 assert_eq!(price(row)[2..], [1, 1], "{at}: {row:?}");
                 let ran = run(&right, JUDGED);
                 assert_eq!(values(&ran), [Some(7); 2], "{}", ran.at);
-                assert_eq!(stays(&ran), [names.clone()], "{}", ran.at);
+                assert_eq!(stays(&ran), std::slice::from_ref(names), "{}", ran.at);
             }
         }
     }
