@@ -571,6 +571,7 @@ fn compare_live(
             TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
             pairs,
             &comparison.sets_only,
+            &comparison.found_differs,
             &comparison.assertion_pairs,
         );
         if let Some(outcome::Undecided { equal, differing }) = open {
@@ -2019,7 +2020,7 @@ fn nomination_witness_counters(
 }
 
 /// Step 2r's counters (`spec/verify.md` §7.2), each written only when non-zero.
-fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 20] {
+fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 21] {
     [
         ("verify.relaxed.accepted", stats.accepted),
         ("verify.relaxed.patterns", stats.patterns),
@@ -2039,6 +2040,7 @@ fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 20] {
         ("verify.relaxed.assertion_pairs_refused.units", stats.pairs_refused_units),
         ("verify.relaxed.assertion_pairs_refused.operands", stats.pairs_refused_operands),
         ("verify.relaxed.assertion_pairs_refused.step", stats.pairs_refused_step),
+        ("verify.relaxed.found_differs", stats.found_differs),
         ("verify.relaxed.attempts_accepted", stats.attempts_accepted),
         ("verify.relaxed.attempts_unproven", stats.attempts_unproven),
     ]
@@ -2595,12 +2597,13 @@ fn undecided<'f>(
     post: TierSide<'_>,
     nominations: &[ClearedNomination],
     sets_only: &[Digest],
+    found_differs: &[Digest],
     assertions: &[slip_verify::compare::AssertionPair],
 ) -> Option<outcome::Undecided<'f>> {
     let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
-    outcome::undecided(findings, &pre, &post, nominations, sets_only, assertions)
+    outcome::undecided(findings, &pre, &post, nominations, sets_only, found_differs, assertions)
 }
 
 /// The groups of `digests` that are in `g` (ascending by class and file).

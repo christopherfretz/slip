@@ -141,7 +141,7 @@ impl Case {
         let (a, b) = ([&self.pre_group], [&self.post_group]);
         let pre = Image { keys: &self.pre, groups: &a, counters: &self.pre_counters };
         let post = Image { keys: &self.post, groups: &b, counters: &self.post_counters };
-        let undecided = outcome::undecided(&self.findings, &pre, &post, pairs, &[], &[])?;
+        let undecided = outcome::undecided(&self.findings, &pre, &post, pairs, &[], &[], &[])?;
         undecided.differing.is_empty().then_some(undecided.equal)
     }
 
@@ -1371,7 +1371,7 @@ fn rows_of_what_a_template_could_find_may_differ() {
         let (a, b) = ([&c.pre_group], [&c.post_group]);
         let pre = Image { keys: &c.pre, groups: &a, counters: &c.pre_counters };
         let post = Image { keys: &c.post, groups: &b, counters: &c.post_counters };
-        let found = outcome::undecided(&c.findings, &pre, &post, &[], &[], &[])?;
+        let found = outcome::undecided(&c.findings, &pre, &post, &[], &[], &[], &[])?;
         let keys = found.differing.iter().map(|f| f.key.unwrap()).collect::<Vec<_>>();
         Some((found.equal, keys))
     };
@@ -1454,10 +1454,25 @@ fn with_marked(more: &[Finding], sets_only: &[Digest]) -> Option<(u64, Vec<u8>)>
     with_pairs(more, sets_only, &[])
 }
 
+/// The same with the `derived_changed` rows of which something found may differ.
+fn with_found(more: &[Finding], found_differs: &[Digest]) -> Option<(u64, Vec<u8>)> {
+    with_lists(more, &[], found_differs, &[])
+}
+
 /// The same with the assertions that step 2r paired.
 fn with_pairs(
     more: &[Finding],
     sets_only: &[Digest],
+    pairs: &[AssertionPair],
+) -> Option<(u64, Vec<u8>)> {
+    with_lists(more, sets_only, &[], pairs)
+}
+
+/// The same with each list that a comparison gives.
+fn with_lists(
+    more: &[Finding],
+    sets_only: &[Digest],
+    found_differs: &[Digest],
     pairs: &[AssertionPair],
 ) -> Option<(u64, Vec<u8>)> {
     let mut c = Case::good();
@@ -1467,7 +1482,7 @@ fn with_pairs(
     let (a, b) = ([&c.pre_group], [&c.post_group]);
     let pre = Image { keys: &c.pre, groups: &a, counters: &c.pre_counters };
     let post = Image { keys: &c.post, groups: &b, counters: &c.post_counters };
-    let found = outcome::undecided(&c.findings, &pre, &post, &[], sets_only, pairs)?;
+    let found = outcome::undecided(&c.findings, &pre, &post, &[], sets_only, found_differs, pairs)?;
     Some((found.equal, found.differing.iter().map(|f| f.key.unwrap().0[0]).collect()))
 }
 
@@ -1498,6 +1513,21 @@ fn other_changed_still_refuses() {
     for kind in [FindingKind::Removed, FindingKind::Added, FindingKind::SideEffectUnplaced] {
         assert_eq!(with_marked(&[finding(kind, 3)], &marked), None, "{kind:?}");
     }
+}
+
+/// WP-908: a `derived_changed` row of which something found may differ refuses the
+/// observer, also beside one of which only what could be found does. The list says
+/// nothing of another key or of a marked `changed` row.
+#[test]
+fn a_derived_row_that_found_something_else_refuses() {
+    let derived = |k| finding(FindingKind::DerivedChanged, k);
+    assert_eq!(with_found(&[derived(3)], &[]), Some((2, vec![3])));
+    assert_eq!(with_found(&[derived(3)], &[d(3)]), None);
+    assert_eq!(with_found(&[derived(3), derived(4)], &[d(4)]), None);
+    assert_eq!(with_found(&[derived(3), derived(4)], &[d(5)]), Some((2, vec![3, 4])));
+    let marked = finding(FindingKind::Changed, 5);
+    assert_eq!(with_lists(&[marked.clone(), derived(3)], &[d(5)], &[d(3)], &[]), None);
+    assert_eq!(with_lists(&[marked], &[d(5)], &[d(4)], &[]), Some((2, vec![5])));
 }
 
 /// The assertion with keys 4 and 5 of the class 3.

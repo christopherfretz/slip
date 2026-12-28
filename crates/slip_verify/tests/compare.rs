@@ -137,6 +137,7 @@ fn none() -> Comparison {
         accepted: vec![],
         sets_only: vec![],
         assertion_pairs: vec![],
+        found_differs: vec![],
         relaxed_stats: slip_verify::RelaxedStats::default(),
         unproven: Vec::new(),
         indeterminate_attempts: Vec::new(),
@@ -144,8 +145,17 @@ fn none() -> Comparison {
     }
 }
 
+/// Without the context of step 2r no record says that a `derived_changed` row
+/// differs only in what could be found (WP-908): its key is in `found_differs`.
 fn only(findings: Vec<Finding>) -> Comparison {
-    Comparison { findings, ..none() }
+    let derived = findings.iter().filter(|f| f.kind == DerivedChanged);
+    let mut found_differs: Vec<_> = derived.filter_map(|f| f.key).collect();
+    found_differs.sort_unstable();
+    let relaxed_stats = slip_verify::RelaxedStats {
+        found_differs: found_differs.len() as u64,
+        ..slip_verify::RelaxedStats::default()
+    };
+    Comparison { findings, found_differs, relaxed_stats, ..none() }
 }
 
 fn used(keys: &[u8]) -> Comparison {
@@ -625,6 +635,7 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
             accepted: vec![],
             sets_only: vec![],
             assertion_pairs: vec![],
+            found_differs: vec![],
             relaxed_stats: slip_verify::RelaxedStats::default(),
             unproven: Vec::new(),
             indeterminate_attempts: Vec::new(),
@@ -664,6 +675,7 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
             accepted: vec![],
             sets_only: vec![],
             assertion_pairs: vec![],
+            found_differs: vec![],
             relaxed_stats: slip_verify::RelaxedStats::default(),
             unproven: Vec::new(),
             indeterminate_attempts: Vec::new(),
@@ -722,7 +734,8 @@ fn s4_3_operand_unit_on_one_side_only() {
     let op = Key::operands_of(key(1)).id();
     let uo = |d: u8| Unit { key: op, digest: dg(d), flags: Unit::OPERAND };
     let found = |file: &str, pre: Option<u8>, post: Option<u8>| Comparison {
-        findings: vec![Finding {
+        operands_one_sided: 1,
+        ..only(vec![Finding {
             kind: DerivedChanged,
             key: Some(op),
             file: file.as_bytes().to_vec(),
@@ -730,9 +743,7 @@ fn s4_3_operand_unit_on_one_side_only() {
             post: post.map(dg),
             name: String::new(),
             location: None,
-        }],
-        operands_one_sided: 1,
-        ..none()
+        }])
     };
     // The parent in both images, given.
     let pre = [decl("/a.h", &[u(1, 1)]), deriv("/a.h", &[uo(9)])];
@@ -963,22 +974,7 @@ fn s4_1_the_mark_is_part_of_no_sum() {
 
 fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) -> Comparison {
     let used = used.iter().map(|&n| key(n)).collect();
-    Comparison {
-        findings,
-        only_pre,
-        only_post,
-        one_sided_derived: vec![],
-        used,
-        operands_one_sided: 0,
-        notes: vec![],
-        accepted: vec![],
-        sets_only: vec![],
-        assertion_pairs: vec![],
-        relaxed_stats: slip_verify::RelaxedStats::default(),
-        unproven: Vec::new(),
-        indeterminate_attempts: Vec::new(),
-        recorded_part_differs: 0,
-    }
+    Comparison { only_pre, only_post, used, ..only(findings) }
 }
 
 // §4 step 4, both directions: declared before and derived after (an

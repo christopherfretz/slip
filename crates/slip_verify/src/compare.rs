@@ -357,6 +357,9 @@ pub struct RelaxedStats {
     /// attempts that differ and that step 3 keeps as a finding because
     /// their places prove nothing or a unit of them differs (WP-345).
     pub attempts_unproven: u64,
+    /// `verify.relaxed.found_differs`: `derived_changed` rows of which something
+    /// that was found may differ ([`Comparison::found_differs`]; WP-908).
+    pub found_differs: u64,
 }
 
 /// Inputs to step 2r (`spec/verify.md` §4 step 2r; `m4-trusted-base-gaps.md` §1.2).
@@ -445,6 +448,12 @@ pub struct Comparison {
     /// The assertions that a class of `sets_only` lists under two keys (WP-877),
     /// ascending. The findings of all three keys stay.
     pub assertion_pairs: Vec<AssertionPair>,
+    /// The keys of the `derived_changed` findings that no record shows to differ
+    /// only in what could be found (WP-908), ascending: every one but that of a
+    /// failed substitution attempt and that of a pair whose units differ only in
+    /// the sets of step 2r. Only [`crate::outcome::undecided`] reads it, and
+    /// [`verdict`] does not.
+    pub found_differs: Vec<Digest>,
     /// Counters of step 2r (`spec/verify.md` §7.2).
     pub relaxed_stats: RelaxedStats,
     /// Each differing failed attempt's key that step 3 keeps as a
@@ -1566,8 +1575,9 @@ fn try_step_2r(
     })))
 }
 
-/// Step 2r for a derived pair. A `derived_changed` row goes to the comparison of
-/// the compiled code whatever refused it here, so none is marked sets-only.
+/// Step 2r for a derived pair. One that only the classes refuse is counted as
+/// refused by a site: its row stays `derived_changed`, and what tells it from the
+/// others is that its key is not in [`Comparison::found_differs`].
 #[allow(clippy::too_many_arguments)]
 fn derived_2r(
     key: Digest,
@@ -1578,15 +1588,12 @@ fn derived_2r(
     cx: &RelaxedContext<'_>,
     exemptions: &Exemptions,
     stats: &mut RelaxedStats,
-) -> Result<Option<Accepted>, CompareError> {
-    Ok(match try_step_2r(key, None, pk, qk, diffs, alt_keys, cx, exemptions, stats)? {
-        Step2r::Accepted(acc) => Some(*acc),
-        Step2r::SetsOnly { .. } => {
-            stats.refused_site += 1;
-            None
-        }
-        Step2r::Refused => None,
-    })
+) -> Result<Step2r, CompareError> {
+    let answer = try_step_2r(key, None, pk, qk, diffs, alt_keys, cx, exemptions, stats)?;
+    if matches!(answer, Step2r::SetsOnly { .. }) {
+        stats.refused_site += 1;
+    }
+    Ok(answer)
 }
 
 /// Sorted, deduplicated keys named by any alternate (`written_key` or `alt_key`)
@@ -1764,6 +1771,7 @@ pub fn compare_groups_full(
     // WP-299: one-sided keys of indeterminate failed attempts.
     let mut lost = Vec::new();
     let mut indeterminate_attempts = Vec::new();
+    let mut found_differs = Vec::new();
     let (only_pre, only_post, operands_one_sided) = compare_derived(
         &derived,
         &step4,
@@ -1778,8 +1786,10 @@ pub fn compare_groups_full(
         &mut one_sided_derived,
         &mut unproven,
         &mut lost,
+        &mut found_differs,
         &mut recorded_part_differs,
     )?;
+    relaxed_stats.found_differs = found_differs.len() as u64;
     if let Some(cx) = relaxed
         && !(attempts.is_empty() && lost.is_empty())
     {
@@ -1879,6 +1889,7 @@ pub fn compare_groups_full(
     one_sided_derived.sort_by(|a, b| (a.side, &a.file, a.key).cmp(&(b.side, &b.file, b.key)));
     accepted.sort_by_key(|a| (a.class, a.key));
     debug_assert!(sets_only.is_sorted(), "D is walked by key");
+    debug_assert!(found_differs.is_sorted(), "V is walked by key");
     assertion_pairs.sort_unstable();
     // Each key is visited once in D, so `used` has no two equal; it is in
     // key order already, sorted again to make that independent of `runs`.
@@ -1895,6 +1906,7 @@ pub fn compare_groups_full(
         accepted,
         sets_only,
         assertion_pairs,
+        found_differs,
         relaxed_stats,
         unproven,
         indeterminate_attempts,
@@ -1969,6 +1981,7 @@ fn compare_derived(
     one_sided_derived: &mut Vec<OneSidedDerived>,
     unproven: &mut Vec<(Digest, Unproven)>,
     lost: &mut Vec<Digest>,
+    found_differs: &mut Vec<Digest>,
     recorded_part_differs: &mut u64,
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
@@ -1997,23 +2010,32 @@ fn compare_derived(
         match (r.is_empty(), a.is_empty()) {
             (true, true) => {}
             (false, false) => {
+                let attempt = pk.iter().chain(qk).any(|o| o.substitution_attempt);
+                // Whether the records show that only what could be found differs.
+                let mut sets_only = false;
                 if let Some(cx) = relaxed
-                    && !pk.iter().chain(qk).any(|o| o.substitution_attempt)
-                    && let Some(acc) =
-                        derived_2r(key, pk, qk, (&r, &a), alt_keys, cx, exemptions, relaxed_stats)?
+                    && !attempt
                 {
-                    accepted.push(acc);
-                    continue;
+                    let diffs = (&r[..], &a[..]);
+                    match derived_2r(key, pk, qk, diffs, alt_keys, cx, exemptions, relaxed_stats)? {
+                        Step2r::Accepted(acc) => {
+                            accepted.push(*acc);
+                            continue;
+                        }
+                        Step2r::SetsOnly { .. } => sets_only = true,
+                        Step2r::Refused => {}
+                    }
                 }
                 // A failed attempt that differs: decided once every key
                 // is compared, through the selection it fed (WP-345).
-                let attempt = pk.iter().chain(qk).any(|o| o.substitution_attempt);
                 if discharge && attempt {
                     attempts.push(key);
                     continue;
                 }
                 if attempt {
                     unproven.push((key, Unproven::new(ATTEMPT_NO_CONTEXT)));
+                } else if !sets_only {
+                    found_differs.push(key);
                 }
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
             }
@@ -2038,6 +2060,7 @@ fn compare_derived(
                     && !removed_with_parent(parents, key, !r_empty) =>
             {
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
+                found_differs.push(key);
                 operands_one_sided += 1;
             }
             // Emitted unreferenced (WP-155): a finding, once per key.
@@ -2291,6 +2314,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         accepted: _,
         sets_only: _,
         assertion_pairs: _,
+        found_differs: _,
         relaxed_stats: _,
         unproven: _,
         indeterminate_attempts: _,

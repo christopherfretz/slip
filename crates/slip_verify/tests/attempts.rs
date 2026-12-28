@@ -87,7 +87,10 @@ fn run(
     .expect("comparison")
 }
 
+/// Whether the attempt is a finding. It is never one of which something that was
+/// found may differ (WP-908): a substitution that was dropped found nothing.
 fn attempt_finding(c: &Comparison) -> bool {
+    assert!(c.found_differs.binary_search(&d(ATTEMPT)).is_err(), "{:?}", c.found_differs);
     c.findings.iter().any(|f| f.kind == FindingKind::DerivedChanged && f.key == Some(d(ATTEMPT)))
 }
 

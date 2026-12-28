@@ -2720,6 +2720,18 @@ pair of `D` is marked, and only if no site refuses for another reason: a set wit
 string. A run that compares compiled code may ask it about the reader then
 (`spec/landed/migrate/WP-799.md` §1).
 
+A pair of `V` is never marked. Where only the classes of the elements, or a
+statement site that differs, refuse one, its row is a `derived_changed` like any
+other (counted in `.refused.site`), and its key is **not** in
+`Comparison::found_differs` (WP-908), which `verdict` ignores. That list has the key
+of each other `derived_changed` finding but those of a failed substitution attempt
+(a unit of the key with the flag, in either image): a pair with unequal relaxed
+digests, without a `RelaxedUnit`, with an alternate, with several units or refused
+by another site, each pair of a comparison without step 2r's context, and an operand
+unit in one image only. Of such a row the records do not say that only what could be
+found differs, so a run that compares compiled code does not ask it about the reader
+(`spec/landed/migrate/WP-908.md`).
+
 **Assertion pairs** (WP-877). A class of `D` can have member sites (`digest.md`
 §8.1). With equal relaxed digests the two images have as many, in one order. A
 site with one key in both passes. One with two keys, `gone` in the pre-image and
@@ -5350,6 +5362,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.relaxed.assertion_pairs` | assertion pairs (§4 step 2r, WP-877): a `removed` and an `added` row that are one `static_assert`. Emitted only when not 0 |
 | `verify.relaxed.assertion_pairs_refused.alike`, `.units`, `.operands`, `.step` | classes refused because a member site with two keys is no pair, by the first condition that fails. Each is also in `verify.relaxed.refused.site`. Emitted only when not 0 |
 | `verify.relaxed.refused.digest`, `.keep`, `.site`, `.no_unit` | why step 2r refused (WP-875): unequal relaxed digests or numbers of sites; first a set with `keep`; first another site, or a derived pair that only the classes refuse. These three and `.sets_only` add up to `.refused`. `.no_unit` counts pairs of one unit each where an image has no `RelaxedUnit`, and is not in `.refused`. Each emitted only when not 0 |
+| `verify.relaxed.found_differs` | `derived_changed` rows whose key is in `Comparison::found_differs` (§4 step 2r, WP-908): something that an instantiation found may differ. Emitted only when not 0 |
 | `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
