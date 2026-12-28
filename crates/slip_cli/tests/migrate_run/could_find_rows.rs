@@ -877,6 +877,28 @@ It end(const R &r) { return {r.a + 2}; }";
     }
 }
 
+/// The operator that moves in hides the global `!=` from the list. Each loop
+/// still selects that one, by ADL alone.
+#[test]
+fn range_for_operator_found_in_another_way_refuses() {
+    let w = "}
+struct It {
+  const int *p;
+  int operator*() const { return *p; }
+  It &operator++() { ++p; return *this; }
+};
+inline bool operator!=(It a, It b) { return a.p != b.p; }
+struct R {
+  int a[2] = {1, 2};
+  It begin() const { return {a}; }
+  It end() const { return {a + 2}; }
+};
+namespace acme {";
+    let main = "int main() { return acme::sum(R()) + (legacy::K{1} != legacy::K{2}); }";
+    let ran = Text { w, main, ..SUM }.run("loop-how", &clang(), "c++17", &[]);
+    refused_by_verify(&ran, &clang(), "c++17", 4);
+}
+
 /// From C++20 on the list has `==` too, for `!=` can be a rewritten one.
 #[test]
 fn range_for_list_at_cxx23() {
