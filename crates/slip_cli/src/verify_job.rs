@@ -3805,21 +3805,9 @@ mod tests {
         assert!(judged.is_none());
     }
 
-    /// A reader with equal undecided rows and one that differs. Only when the
-    /// job has placed the latter does it offer the reader to the comparison of
-    /// the compiled code: without the section nothing says that a row differs,
-    /// and the equal ones alone would let the comparison accept the reader.
-    #[test]
-    fn rows_that_differ_without_places_offer_no_reader() {
-        use crate::worker::MapTask;
-        use slip_exec::worker::Task;
-        use slip_kiln::diagnostics::{Capture, UnitEvidence};
-        use slip_model::keys::{KeyKind, Name, Parent, Rule};
-        use slip_model::transform::Ownership;
-
-        // `acme::put` drops out of the call that `can<K>` asks for, a row that
-        // differs. A local class of a lambda has the undecided ones.
-        const DEP: &str = "#pragma once
+    /// `acme::put` drops out of the call that `can<K>` asks for, a row that
+    /// differs. A local class of a lambda has the undecided ones.
+    const DEP: &str = "#pragma once
 struct X { explicit constexpr X() {} };
 struct Y { };
 struct B { };
@@ -3832,7 +3820,7 @@ struct Out { };
 template <class T, class = decltype(T() + 1)> int put(Out, T) { return 3; }
 }
 ";
-        const MAIN: &str = "#include \"dep/t.h\"
+    const MAIN: &str = "#include \"dep/t.h\"
 namespace legacy { struct K { int k = 0; }; struct E : B { int v; }; }
 template <class T, class = void> struct can { static constexpr int v = 5; };
 template <class T> struct can<T, decltype(void(put(other::Os(), T())))> { static constexpr int v = 11; };
@@ -3844,9 +3832,9 @@ template <class F, class A, class L> constexpr int ask(L, long) { return 50; }
 constexpr auto t = [](auto x) -> decltype(k({}, x), char()) { return 0; };
 int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{}, 0); }())]; return sizeof a; }
 ";
-        let (dir, store) = test_store("no-places");
-        let dir = dir.canonicalized().unwrap();
-        let bytes = |path: &Path| path.as_os_str().as_bytes().to_vec();
+
+    /// The two trees of [`DEP`] and [`MAIN`] below `dir`: as written, and moved.
+    fn source_and_image(dir: &Path) -> [PathBuf; 2] {
         let [subject, image] = ["s", "image"].map(|name| dir.join(name));
         for (tree, main) in [
             (&subject, MAIN.to_owned()),
@@ -3859,6 +3847,25 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             std::fs::write(tree.join("dep/t.h"), DEP).unwrap();
             std::fs::write(tree.join("m.cpp"), main).unwrap();
         }
+        [subject, image]
+    }
+
+    /// A reader with equal undecided rows and one that differs. Only when the
+    /// job has placed the latter does it offer the reader to the comparison of
+    /// the compiled code: without the section nothing says that a row differs,
+    /// and the equal ones alone would let the comparison accept the reader.
+    #[test]
+    fn rows_that_differ_without_places_offer_no_reader() {
+        use crate::worker::MapTask;
+        use slip_exec::worker::Task;
+        use slip_kiln::diagnostics::{Capture, UnitEvidence};
+        use slip_model::keys::{KeyKind, Name, Parent, Rule};
+        use slip_model::transform::Ownership;
+
+        let (dir, store) = test_store("no-places");
+        let dir = dir.canonicalized().unwrap();
+        let bytes = |path: &Path| path.as_os_str().as_bytes().to_vec();
+        let [subject, image] = source_and_image(&dir);
         let path = bytes(&subject.join("m.cpp"));
         let command = Command {
             directory: bytes(&subject),
