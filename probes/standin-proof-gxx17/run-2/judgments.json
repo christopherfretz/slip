@@ -50,6 +50,163 @@
       "pool_used_bytes": 6355488768,
       "coordinator_peak_bytes": 1037631488,
       "cumulative_gcc_S_calls": 63
+    },
+    {
+      "judgment": 3,
+      "map": 2,
+      "verify": 9223372036854775810,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 22,
+      "not_parsed": 73,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 95,
+      "groups": {
+        "diagnostic": 73,
+        "finding": 22
+      },
+      "issues": {
+        "binding": 5,
+        "spelling": 5
+      },
+      "wall_interval_s": 209.15,
+      "pool_used_bytes": 6313140224,
+      "coordinator_peak_bytes": 1037631488,
+      "cumulative_gcc_S_calls": 64
+    },
+    {
+      "judgment": 4,
+      "map": 2,
+      "verify": 9223372036854775811,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 80,
+      "not_parsed": 3,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 83,
+      "groups": {
+        "finding": 80,
+        "diagnostic": 3
+      },
+      "issues": {
+        "binding": 5,
+        "spelling": 5
+      },
+      "wall_interval_s": 169.02,
+      "pool_used_bytes": 6812901376,
+      "coordinator_peak_bytes": 1251549184,
+      "cumulative_gcc_S_calls": 66
+    },
+    {
+      "judgment": 5,
+      "map": 3,
+      "verify": 9223372036854775812,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 42,
+      "not_parsed": 53,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 95,
+      "groups": {
+        "finding": 42,
+        "diagnostic": 53
+      },
+      "issues": {
+        "spelling": 10
+      },
+      "wall_interval_s": 284.51,
+      "pool_used_bytes": 9722728448,
+      "coordinator_peak_bytes": 1251549184,
+      "cumulative_gcc_S_calls": 66
+    },
+    {
+      "judgment": 6,
+      "map": 3,
+      "verify": 9223372036854775813,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 79,
+      "not_parsed": 4,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 83,
+      "groups": {
+        "finding": 79,
+        "diagnostic": 4
+      },
+      "issues": {
+        "spelling": 10
+      },
+      "wall_interval_s": 168.91,
+      "pool_used_bytes": 10214076416,
+      "coordinator_peak_bytes": 1452732416,
+      "cumulative_gcc_S_calls": 66
+    },
+    {
+      "judgment": 7,
+      "map": 4,
+      "verify": 9223372036854775814,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 21,
+      "not_parsed": 74,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 95,
+      "groups": {
+        "diagnostic": 74,
+        "finding": 21
+      },
+      "issues": {},
+      "wall_interval_s": 230.24,
+      "pool_used_bytes": 10133557248,
+      "coordinator_peak_bytes": 1452732416,
+      "cumulative_gcc_S_calls": 66
+    },
+    {
+      "judgment": 8,
+      "map": 4,
+      "verify": 9223372036854775815,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 57,
+      "not_parsed": 26,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 83,
+      "groups": {
+        "diagnostic": 26,
+        "finding": 57
+      },
+      "issues": {},
+      "wall_interval_s": 117.64,
+      "pool_used_bytes": 10330071040,
+      "coordinator_peak_bytes": 1575575552,
+      "cumulative_gcc_S_calls": 66
+    },
+    {
+      "judgment": 9,
+      "map": 5,
+      "verify": 9223372036854775816,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 18,
+      "not_parsed": 77,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 95,
+      "groups": {
+        "diagnostic": 77,
+        "finding": 18
+      },
+      "issues": {},
+      "wall_interval_s": 229.09,
+      "pool_used_bytes": 10254204928,
+      "coordinator_peak_bytes": 1575575552,
+      "cumulative_gcc_S_calls": 66
     }
   ]
 }
