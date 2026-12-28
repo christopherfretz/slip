@@ -4,6 +4,7 @@
 use std::collections::BTreeSet;
 
 use super::emitted_images::{Compiler, Ran, clang, compiled_by, failing, gccs};
+use super::emitted_proposals::by_order;
 use super::refused::TEXTS;
 use super::wp438_judge::{run_text, run_to_end};
 use super::wp463_ladders::rows;
@@ -269,15 +270,14 @@ fn wp794_without_the_comparison_the_reader_stays_refused() {
     }
 }
 
-/// The end of a refusal for the want of a name.
-pub(super) const NO_NAME: &str = "the front end has no name for the symbol";
+const RELEASED: &str = "--publish-unconfirmed=MAIN";
 
-/// §2: a symbol that changed and that the front end does not name leaves the
-/// comparison without an answer, and that never accepts a reader. What the
-/// name belongs to stays where there is one, and the image after that is
-/// compared anew. The program without such a symbol is published.
+/// §5: a symbol that changed and that the front end does not name is paired by
+/// its order, and the rules of WP-862 confirm the pair here. So the comparison
+/// decides the reader: the right image is published, and the wrong one of the
+/// same rows is refused.
 #[test]
-fn wp794_a_symbol_without_a_name_decides_no_reader() {
+fn wp862_a_symbol_without_a_name_decides_an_undecided_reader() {
     // A guard; the twin's value is a constant.
     let variable = |made: &str| {
         let moved = format!("{G} inline {made} made() {{ return 0; }} inline int more = made();");
@@ -296,54 +296,62 @@ struct S : {bases} {{ int b() override {{ return 0; }} }};"
         (moved, rest)
     };
     let shapes = [
-        ("guard", variable("int"), variable("constexpr int")),
-        ("thunk", class("A, B"), class("B")),
+        ("guard", variable("int"), 1),
+        ("guard-twin", variable("constexpr int"), 0),
+        ("thunk", class("A, B"), 1),
+        ("thunk-twin", class("B"), 0),
     ];
-    let released = "--publish-unconfirmed=MAIN";
-    for (tag, held, twin) in &shapes {
+    for (tag, (moves, rest), pairs) in &shapes {
         for name in ["other", "k"] {
-            let case = |(moved, rest): &(String, &str)| asking(tag, name, moved, VALUES, rest);
+            let case = asking(tag, name, moves, VALUES, rest);
             for standard in ["c++20", "c++23"] {
                 for compiler in compilers() {
-                    let ladders = [LADDERS, "--closed-world"];
-                    let wrong = name == "k" && compiler.name != "clang";
-                    for options in [&ladders[..], &[LADDERS, "--closed-world", released]] {
-                        let ran = case(held).run(&compiler, standard, options);
-                        left_open(&ran, if wrong { "the compiler" } else { NO_NAME });
-                        let [_, _, _, by_compiler] = counted(&ran, WHOSE);
-                        assert_eq!(by_compiler, Some(0), "{}", ran.at);
-                        let [row] = rows(&ran.summary, "emitted") else { panic!("{}", ran.said) };
-                        let accepted = get_field(get_field(row, "undecided").unwrap(), "accepted");
-                        assert_eq!(accepted, Some(&Value::Bool(false)), "{}: {row:?}", ran.at);
-                    }
-                    let engine = [ENGINE, "--closed-world"];
-                    let ran = case(held).run(&compiler, standard, &engine);
-                    if *tag == "thunk" && !wrong {
+                    for mode in [ENGINE, LADDERS] {
+                        let ran = case.run(&compiler, standard, &[mode, "--closed-world"]);
+                        if name == "k" && compiler.name != "clang" {
+                            left_open(&ran, OTHER);
+                            continue;
+                        }
                         moved(&ran, &compiler, standard, [7, 7]);
                         decided(&ran);
-                        let [reader] = rows(&ran.summary, "unconfirmed") else {
-                            panic!("{}", ran.said)
-                        };
-                        assert!(
-                            get_str(reader, "reason").unwrap().ends_with(NO_NAME),
-                            "{}",
-                            ran.at
-                        );
-                    } else {
-                        assert_eq!(ran.patch, "", "{}", ran.at);
-                    }
-                    for options in [ladders, engine] {
-                        let ran = asking(&format!("{tag}-twin"), name, &twin.0, VALUES, twin.1)
-                            .run(&compiler, standard, &options);
-                        if wrong {
-                            left_open(&ran, OTHER);
-                        } else {
-                            moved(&ran, &compiler, standard, [7, 7]);
-                            decided(&ran);
-                        }
+                        assert_eq!(by_order(&ran, "elsewhere"), [*pairs, 0], "{}", ran.at);
                     }
                 }
             }
+        }
+    }
+}
+
+/// §5: a pair by order that the rules of WP-862 do not confirm decides no
+/// undecided reader, and no option releases it. Here `other.cpp` has the new
+/// name of the guard for a variable of its own, which is not 0. In the image the
+/// two are one: `more` is never written, and the program returns 7 and not 8.
+/// With the judged control `more` stays, and the image after that is right.
+#[test]
+fn wp862_a_refused_pair_by_order_decides_no_undecided_reader() {
+    let moves = format!("{G} inline int made() {{ return 1; }} inline int more = made();");
+    let rest = "int other();
+int main() { char a[ASK]; return sizeof a + legacy::g() + legacy::more + other(); }\n";
+    let mut case = asking("guard-elsewhere", "other", &moves, VALUES, rest);
+    let other = "namespace legacy { inline int none() { return 0; } }
+extern long long taken __asm__(\"_ZGVN4acme4moreE\");
+long long taken = 1;
+int other() { return legacy::none(); }\n";
+    case.files.push(("other.cpp", other.to_owned()));
+    let why = "another command keeps it or has its new name in the source";
+    for standard in ["c++20", "c++23"] {
+        for compiler in compilers() {
+            for options in
+                [&[LADDERS, "--closed-world"][..], &[LADDERS, "--closed-world", RELEASED]]
+            {
+                let ran = case.run(&compiler, standard, options);
+                left_open(&ran, why);
+                assert_eq!(by_order(&ran, "elsewhere")[1], 1, "{}", ran.at);
+            }
+            let ran = case.run(&compiler, standard, &[ENGINE, "--closed-world"]);
+            moved(&ran, &compiler, standard, [8, 8]);
+            let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+            assert!(get_str(reader, "reason").unwrap().ends_with(why), "{}: {reader:?}", ran.at);
         }
     }
 }
@@ -683,26 +691,22 @@ fn wp794_the_library_holds_no_reader_back() {
     }
 }
 
-/// §5, a KNOWN LOSS: the right image of [`with_library`] is refused with GCC
-/// without optimisation. It writes the constructor of the `std::tuple` in
+/// §5: without optimisation GCC writes the constructor of the `std::tuple` in
 /// `std::unique_ptr` out under a symbol that the front end does not give. GCC 13
 /// leaves the type of a template parameter out of it. GCC 14 gives the symbol
-/// with the constraint a second one without it, by `.set`.
+/// with the constraint a second one without it, by `.set`. They are paired by
+/// their order (WP-862), and the image of [`with_library`] is published.
 #[test]
-fn known_loss_wp794_a_constructor_of_the_library_with_a_condition() {
+fn wp862_a_constructor_of_the_library_with_a_condition_is_published() {
     let root = test_root("wp794-only-gcc-13");
     let old = only_gcc_13(&root);
     for gcc in gccs("a constructor of the library with a condition") {
-        let (options, end) = match gcc.name {
-            "gcc-13" => (&["-O0", old.as_str()][..], "ILb1ELb1EEEv"),
-            _ => (&["-O0"][..], "Ev"),
-        };
+        let options = if gcc.name == "gcc-13" { &["-O0", old.as_str()][..] } else { &["-O0"] };
         for (standard, mode) in [("c++23", ENGINE), ("c++20", LADDERS)] {
             let ran = with_library(&gcc, standard, mode, options);
-            left_open(&ran, NO_NAME);
-            let [reader] = rows(&ran.summary, "unconfirmed") else { unreachable!() };
-            let symbol = format!("_ZNSt5tupleIJPN4acme1WESt14default_deleteIS1_EEEC1{end}");
-            assert_eq!(get_str(reader, "first"), Some(&*symbol), "{}", ran.at);
+            moved(&ran, &gcc, standard, [7, 7]);
+            decided(&ran);
+            assert!(by_order(&ran, "elsewhere")[0] > 0, "{}", ran.at);
         }
     }
 }

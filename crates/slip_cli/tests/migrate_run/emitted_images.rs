@@ -798,7 +798,10 @@ fn wp713_a_call_of_a_template_that_prints_alike_is_refused() {
 
 /// WP-862 §1: `h` moves, and its name holds the lambda in `k`, for which the
 /// front end gives no name to g++. It is paired by its order, and published.
-/// With Clang verify keeps `k`, and `h` is published.
+/// A KNOWN LOSS with Clang: the image has a row that differs (WP-799), so the
+/// comparison decides it. It refuses it for a call of the other `g` and names
+/// `k`, and `h`, which owns the name with the lambda (WP-863 §2). Both stay.
+/// Either rule alone holds `k` only and publishes `h`.
 #[test]
 fn wp862_a_name_that_holds_a_lambda_is_published() {
     let dep = "namespace acme { constexpr int g(int) { return 1; } }\n";
@@ -817,7 +820,14 @@ int main() { return legacy::k(); }
             // With ladders alone verify keeps the file before anything is compared.
             let mode = "--judged-control";
             let ran = program.run_with(compiler, standard, mode, &["-O0"]);
-            ran.published(compiler, standard, [7, 7]);
+            if compiler.name == "clang" {
+                assert_eq!(ran.patch, "", "{}", ran.at);
+                assert_eq!(get_str(&ran.summary, "stop_reason"), Some("base_verified"));
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                assert_eq!(get_u64(reader, "named_movers"), Some(2), "{}: {reader:?}", ran.at);
+            } else {
+                ran.published(compiler, standard, [7, 7]);
+            }
         }
     }
 }

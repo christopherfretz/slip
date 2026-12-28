@@ -3,7 +3,8 @@
 //! `spec/landed/migrate/WP-799.md`).
 
 use super::emitted_images::{Compiler, Ran, clang, failing, gccs};
-use super::equal_undecided::{Case, NO_NAME, compilers, left_open, moved, wrapper};
+use super::emitted_proposals::by_order;
+use super::equal_undecided::{Case, compilers, decided_in, left_open, moved, wrapper};
 use super::wp463_ladders::rows;
 use super::*;
 
@@ -364,10 +365,11 @@ fn without_the_comparison_a_row_that_differs_holds_its_reader() {
 }
 
 /// A row that differs asks for no less than an equal one: another compiler that
-/// emits the same decides nothing, nor does a comparison that lacks the name of
-/// a symbol, here a guard and a thunk.
+/// emits the same decides nothing. A symbol that the front end does not name,
+/// here a guard and a thunk, is paired by its order (WP-862), and the image is
+/// published.
 #[test]
-fn a_row_that_differs_needs_the_compiler_of_the_command_and_all_names() {
+fn a_row_that_differs_needs_the_compiler_of_the_command() {
     let uses = "int use() { return can<legacy::K>::v; }";
     let dir = test_root("wp799-wrappers");
     for gcc in gccs("a compiler that stands in, and a row that differs") {
@@ -399,14 +401,13 @@ int more() { legacy::S s; legacy::B *b = &s; return b->b(); }";
     {
         let case = asking(tag, DROPPED, &format!("{uses}\n{extra}"), value);
         for compiler in compilers() {
-            let ran = case.run(&compiler, "c++23", &[LADDERS, CLOSED]);
-            assert_eq!(ran.patch, "", "{}", ran.at);
-            let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
-            // The variable of the guard, or the class of the thunk, stays. The
-            // image after that is compared anew.
-            let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
-            assert!(get_str(reader, "reason").unwrap().ends_with(NO_NAME), "{}", ran.at);
-            moved(&ran, &compiler, "c++23", [11, 11]);
+            for mode in [ENGINE, LADDERS] {
+                let ran = case.run(&compiler, "c++23", &[mode, CLOSED]);
+                moved(&ran, &compiler, "c++23", [11, 11]);
+                decided_in(&ran, "/m.cpp");
+                assert_eq!(by_order(&ran, "elsewhere"), [1, 0], "{}", ran.at);
+                assert!(rows(&ran.summary, "unconfirmed").is_empty(), "{}", ran.said);
+            }
         }
     }
 }
@@ -486,7 +487,9 @@ inline int operator%(other::W, int) { return 11; }
 
 /// A read-only template calls `hash_value`, with a using-declaration or by the
 /// argument's namespace alone. The moved overload for `Token` changes what the
-/// other calls could find, and no more; an unconstrained one takes them.
+/// other calls could find, and no more; an unconstrained one takes them. The
+/// comparison refuses the image with that one and names it (WP-863 §3), so it
+/// stays, and the rest is published in the next plan.
 #[test]
 fn an_overload_that_moves_beside_a_using_declaration() {
     let bodies = [
@@ -532,11 +535,19 @@ template <class T> int combine(const T &v) {{ {using}{body} }}
                 let compiler = &all[i % all.len()];
                 for standard in ["c++17", "c++23"] {
                     let ran = case.run(compiler, standard, &[ENGINE, CLOSED]);
+                    moved(&ran, compiler, standard, [112, 112]);
                     if end == "wrong" {
-                        left_open(&ran, ANOTHER);
+                        let [reader] = rows(&ran.summary, "unconfirmed") else {
+                            panic!("{}: {}", ran.at, ran.said)
+                        };
+                        let why = get_str(reader, "reason").unwrap();
+                        assert!(why.contains(ANOTHER), "{}: {why}", ran.at);
+                        assert_eq!(get_str(reader, "now"), Some("equal"), "{}", ran.at);
+                        let kept =
+                            "namespace legacy { template <class T> constexpr int hash_value(";
+                        assert!(ran.patch.contains(kept), "{}: {}", ran.at, ran.patch);
                         continue;
                     }
-                    moved(&ran, compiler, standard, [112, 112]);
                     // Verify accepts it by the records: no row differs.
                     assert!(released(&ran, "/m.cpp").is_empty(), "{}", ran.at);
                 }

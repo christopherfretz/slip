@@ -17,7 +17,7 @@ fn compilers(what: &str) -> Vec<Compiler> {
 }
 
 /// `[pairs, refused by the rule]` of the summary.
-fn by_order(ran: &Ran, rule: &str) -> [u64; 2] {
+pub(super) fn by_order(ran: &Ran, rule: &str) -> [u64; 2] {
     let readers = ran.summary.get("emitted_readers").unwrap();
     let counts = readers.get("paired_by_order").unwrap();
     let refused = counts.get("refused").unwrap();
