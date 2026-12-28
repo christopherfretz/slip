@@ -225,3 +225,26 @@ Comparing each full pair of canonical field streams, the image inserts
 five and two lookup keys respectively and increments the corresponding
 counts. Every source key survives in order. No other field changes.
 These are one replay per member, not a result for every reader.
+
+## E3. Changed rows in edited files
+
+Of 49 rows in 23 readers, 44 are two member templates of the same
+**stayer**. They lose lookup keys. I grouped by declaration key and
+replayed one reader for each distinct source/image digest pair. The
+fields below are the first differing canonical bytes. A type can print
+differently earlier while retaining the same encoded value.
+
+| Readers | Site and declaration | First differing field | Plan 9 status |
+|---:|---|---|---|
+| 22 | Diagnostic.h:1347, `clang::DiagnosticBuilder::operator<<(const T &)` | `DeclRefExpr` count at byte 849, 2 → 1 or 3 → 1 | Stayer through DiagnosticBuilder (S7) |
+| 22 | Diagnostic.h:1359, `clang::DiagnosticBuilder::operator<<(T &&)` | `DeclRefExpr` count at byte 1225, 2 → 1 or 3 → 1 | Stayer through DiagnosticBuilder (S7) |
+| 1 | AllDiagnostics.h:31, `clang::StringSizerHelper` | `declarations` key at byte 205, `a24129c67d95`… → `b922e52afa83`… | Stayer (S6) |
+
+For each overload, 13 readers lose the NullabilityKind insertion
+operator (sample XRayLists.cpp). Nine also lose the ObjCRuntime
+insertion operator (sample SarifTest.cpp). The DiagnosticLevelMask
+operator remains in both groups. These are lookup lists, not evidence
+of which overload ran. The third row (Warnings.cpp) replaces the key
+of the line 33 assertion in E1. It ties at one reader with four other
+rows, one each in Module.cpp and SourceManager.cpp and two in
+PartialDiagnostic.h. I broke that tie by filename.
