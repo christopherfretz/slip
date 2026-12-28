@@ -1875,14 +1875,17 @@ DifferingRow := key: KeyId, kind: FindingKind, file: bytes, name: str
 RowSites     := further: bool            it can have happened at places that the front end does not record
                 unknown: str             why its places are not known; empty: they are
                 holders: list<RowHolder>
-RowHolder    := kind: HolderKind         compiled = 0 | not_compiled = 1 | class = 2
+RowHolder    := kind: HolderKind         compiled = 0 | not_compiled = 1 | class = 2 | not_recorded = 3
                 units: list<KeyId>       the mapped keys of the function or the class
                 file: bytes, line: uv    the first place in it
 ```
 
-- **Kinds.** `compiled`: a function whose code this observer's command emits, or
-  a function template that it uses. `not_compiled`: a function whose code it does
-  not emit. `class`: a class, outside of its functions.
+- **Kinds.** `compiled`: the body of a function that this observer's command emits
+  whether or not something uses it. `not_compiled`: a function whose code it does
+  not emit. `class`: a class, outside of its functions. `not_recorded`: a function
+  that is emitted only where it is used, and that something names; no record says
+  whether the command emits it. Also a part of a function outside of its body,
+  such as a default argument.
 - **Invariants** (checked after those of `pending_sites`, `Malformed` at the
   offset named; JSON path `sections.differing_rows` or `.differing_rows[i]`):
   phase `verify`, status `ok`, verdict `mismatch`, the list not empty and

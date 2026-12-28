@@ -559,8 +559,8 @@ pub struct MigrateRunArgs {
     pub(crate) compilers: Compilers,
     /// `--records-only`: what is emitted is not compared (WP-794).
     pub records_only: bool,
-    /// `--hold-unseen-rows`: a row that differs in code that its reader does
-    /// not compile holds the reader (WP-799).
+    /// `--hold-unseen-rows`: a row that differs holds the reader unless the
+    /// front end's record says that the reader compiles its place (WP-799).
     pub hold_unseen_rows: bool,
     /// `--publish-unconfirmed`: one reader each (WP-713).
     pub(crate) unconfirmed: Vec<Vec<u8>>,

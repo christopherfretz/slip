@@ -487,6 +487,17 @@ fn a_row_that_differs_is_classed_by_all_of_its_places() {
         judged(one(std::slice::from_ref(&not)), other(), true),
         known(RowClass::OtherReader, 2)
     );
+    // No record says whether the function of a place is compiled. One that is
+    // known not to be is worse. The place can be outside of the function's body, so
+    // another reader that compiles the function does not say it either.
+    let open = at(HolderKind::NotRecorded, 8, 4);
+    let judge = |holders: &[RowHolder], other| judged(one(holders), other, true);
+    assert_eq!(judge(&[here.clone(), open.clone()], nobody()), known(RowClass::NotKnown, 4));
+    let never = at(HolderKind::NotCompiled, 10, 6);
+    assert_eq!(judge(&[never, open.clone()], nobody()), known(RowClass::NotCompiled, 6));
+    assert_eq!(judge(std::slice::from_ref(&open), other()), known(RowClass::NotKnown, 4));
+    // One that this reader does not use can be compiled by one that does.
+    assert_eq!(judge(&[not.clone()], one(&[open])), known(RowClass::NotKnown, 2));
     // One image does not know its places.
     let unknown = Some(RowSites { unknown: "place/none".into(), ..RowSites::default() });
     let found = judged([sites(std::slice::from_ref(&here)), unknown], other(), true);

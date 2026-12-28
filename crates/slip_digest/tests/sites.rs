@@ -1,10 +1,9 @@
 //! Where a row happened (WP-799, `spec/model.md` §8.15): what holds the
 //! places of a unit, and why they are not known.
 //!
-//! A snippet is parsed without the front end's record of uses, so a function
-//! that is compiled only where it is used is not classed here. The classes of
-//! such functions are tested on whole runs (`slip_cli`,
-//! `migrate_run/differing_rows.rs`).
+//! A snippet is parsed without the front end's record of uses, so no function
+//! that is compiled only where it is used is known here to have no use. That
+//! is tested on whole runs (`slip_cli`, `migrate_run/differing_rows.rs`).
 
 mod common;
 
@@ -107,9 +106,7 @@ fn a_match_happens_where_the_specialization_is_named() {
     assert!(holders.iter().any(|(_, _, name)| name.starts_with("C<W>")), "{holders:?}");
 }
 
-/// A place that is no function and no class of a template is not known, and
-/// neither is one in a function that is compiled only where it is used, when
-/// the uses are not recorded.
+/// A place that is no function and no class of a template is not known.
 #[test]
 fn a_place_that_is_not_known_says_why() {
     for (text, why) in [
@@ -119,12 +116,70 @@ fn a_place_that_is_not_known_says_why() {
             "place/variable",
         ),
         ("struct N { char c[P<W>::v]; };", "place/namespace"),
-        ("static int f() { return P<W>::v; }", "use/unknown"),
-        ("template <class T> int f(T) { return P<W>::v; }", "use/unknown"),
-        ("int f() { return [] { return P<W>::v; }(); }", "use/unknown"),
     ] {
         assert_eq!(matched(text), (Vec::new(), true, why.to_owned()), "{text}");
     }
+}
+
+/// Only the body of a function that is emitted whether or not something uses it
+/// is known to be compiled. That a function is named says nothing: neither does
+/// a default argument that nobody needs, nor a declaration beside the body.
+#[test]
+fn only_the_body_of_a_function_that_is_always_emitted_is_compiled() {
+    const HERE: HolderKind = HolderKind::Compiled;
+    const OPEN: HolderKind = HolderKind::NotRecorded;
+    let bodies = "template <class T> struct A { int m() { return P<T>::v; } };\n";
+    let nested = "struct O { O(int); int o; };\n";
+    for (text, kind) in [
+        ("int f() { return P<W>::v; }".to_owned(), HERE),
+        ("int f() {\n  return P<W>::v;\n}".to_owned(), HERE),
+        ("#define GET P<W>::v\nint f() { return GET; }".to_owned(), HERE),
+        (format!("{bodies}template struct A<W>;"), HERE),
+        ("static int f() { return P<W>::v; }".to_owned(), OPEN),
+        ("inline int f() { return P<W>::v; }\nint g() { return f(); }".to_owned(), OPEN),
+        ("constexpr int f() { return P<W>::v; }\nstatic_assert(f() > 0);".to_owned(), OPEN),
+        ("template <class T> int f(T) { return P<W>::v; }".to_owned(), OPEN),
+        (
+            "template <class T> int f(T) { return P<T>::v; }\nint g() { return f(W()); }"
+                .to_owned(),
+            OPEN,
+        ),
+        ("int f() { return [] { return P<W>::v; }(); }".to_owned(), OPEN),
+        ("int f(int n = P<W>::v) { return 3; }".to_owned(), OPEN),
+        ("int f(int n = P<W>::v) { return n; }\nint g() { return f(); }".to_owned(), OPEN),
+        ("int f(int n);\nint f(int n) { return 3; }\nint f(int n = P<W>::v);".to_owned(), OPEN),
+        ("int f() noexcept(P<W>::v > 0) { return 3; }".to_owned(), OPEN),
+        // One macro writes the default argument and the brace.
+        ("#define F int f(int n = P<W>::v) {\nF return 3; }".to_owned(), OPEN),
+        ("#define F } int f(int n = P<W>::v);\nint f(int n) { return 3; F".to_owned(), OPEN),
+        (format!("{nested}O::O(int) : o(P<W>::v) {{ }}"), OPEN),
+        ("int f() try { return P<W>::v; } catch (...) { return 0; }".to_owned(), OPEN),
+    ] {
+        let (holders, _, why) = matched(&text);
+        assert_eq!(why, "", "{text}");
+        assert!(!holders.is_empty() && holders.iter().all(|h| h.0 == kind), "{text}: {holders:?}");
+    }
+}
+
+/// Clang 22 emits a specialization that is written in its class where it is
+/// used, an earlier one with the explicit instantiation of the class. The front
+/// end has both rules and does not say which compiler builds the unit.
+#[test]
+fn a_function_that_the_compiler_versions_class_apart_is_not_classed() {
+    let class = |head: &str| {
+        format!(
+            "template <class T> struct A {{
+  template <class U> int m(U) {{ return 1; }}
+  {head} {{ return P<T>::v; }}
+}};
+template struct A<W>;
+int g(A<W> &a) {{ return a.m(1); }}"
+        )
+    };
+    let (holders, _, why) = matched(&class("template <> int m(int)"));
+    assert_eq!((holders, &*why), (Vec::new(), "emission/unknown"));
+    let (holders, _, why) = matched(&class("int m(int)"));
+    assert_eq!((holders.len(), holders[0].0, &*why), (1, HolderKind::Compiled, ""));
 }
 
 /// Another row's place is its own entity, and that of a template is the
@@ -136,8 +191,9 @@ fn a_row_of_an_entity_happened_in_it() {
     assert_eq!(found.len(), 2, "{found:?}");
     for (name, sites, _) in found {
         assert!(!sites.further, "{name}");
-        let why = if name == "f()" { "" } else { "use/unknown" };
-        assert_eq!(sites.unknown, why, "{name}");
+        assert_eq!(sites.unknown, "", "{name}");
+        // The row is the whole function, and no place in its body.
+        assert!(sites.holders.iter().all(|h| h.kind == HolderKind::NotRecorded), "{name}");
     }
 }
 

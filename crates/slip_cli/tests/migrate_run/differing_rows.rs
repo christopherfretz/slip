@@ -118,6 +118,8 @@ fn rows_that_differ_are_decided_by_the_compiled_code() {
 #[test]
 fn a_released_row_says_what_code_it_is_in() {
     const NOT: &str = "compiled_by_no_reader";
+    // It is compiled, but the front end has no record that says so.
+    const OPEN: &str = "not_known_compiled";
     const HERE: &str = "compiled_here";
     let forms = [
         // Another file can call it, although nobody does.
@@ -129,9 +131,9 @@ fn a_released_row_says_what_code_it_is_in() {
             "used-template",
             "template <class T> int t() { return can<T>::v; }",
             "t<legacy::K>()",
-            HERE,
+            OPEN,
         ),
-        ("lambda", "int use() { return [] { return can<legacy::K>::v; }(); }", "use()", HERE),
+        ("lambda", "int use() { return [] { return can<legacy::K>::v; }(); }", "use()", OPEN),
         (
             "class",
             "template <class T> struct C { char a[can<T>::v]; };",
@@ -259,7 +261,7 @@ template <class T> int print(const T &) { return prints<T>::v; }
             left_open(&run("printer-wrong", takes), OTHER);
             let right = run("printer", drops);
             moved(&right, &compiler, standard, [11, 11]);
-            assert_eq!(place(&right), ("compiled_here".into(), "own.h:10".into(), true));
+            assert_eq!(place(&right), ("not_known_compiled".into(), "own.h:10".into(), true));
         }
     }
 }
@@ -289,13 +291,13 @@ fn a_structured_binding_is_no_reason_to_hold_a_row_that_differs() {
     }
 }
 
-/// A header's function that one file uses is compiled there, and listed as
-/// such for the other file.
+/// A specialization that one file instantiates explicitly is compiled there,
+/// and listed as such for the other file, which says that it does not.
 #[test]
 fn a_row_of_code_that_another_reader_compiles_says_so() {
-    let own = format!("{CAN}inline int use() {{ return can<legacy::K>::v; }}\n");
-    let a = "#include \"own.h\"\nint a(legacy::K k) { return k.k; }\n";
-    let main = "#include \"own.h\"\nint a(legacy::K);\nint main() { return a({}) + use(); }\n";
+    let own = format!("{CAN}template <class T> constexpr int use() {{ return can<T>::v; }}\n");
+    let a = "#include \"own.h\"\nextern template int use<legacy::K>();\nint a(legacy::K k) { return use<legacy::K>() + k.k; }\n";
+    let main = "#include \"own.h\"\ntemplate int use<legacy::K>();\nint a(legacy::K);\nint main() { return a({}); }\n";
     for (names, value) in [(DROPPED, 11), (AMBIGUOUS, 0)] {
         let dep = acme(names);
         let files = [("dep/w.h", OTHERS), ("dep/t.h", &*dep), ("own.h", &*own), ("a.cpp", a)];
@@ -318,6 +320,196 @@ fn a_row_of_code_that_another_reader_compiles_says_so() {
             let other = ("compiled_by_another_reader".into(), "own.h:6".into(), true);
             assert_eq!(released(&ran, "/a.cpp"), [other], "{}", ran.at);
             assert_eq!(place(&ran), ("compiled_here".into(), "own.h:6".into(), true));
+        }
+    }
+}
+
+/// An inline function that one file uses and another does not: no record says
+/// that the first one compiles it, and none that no file does.
+#[test]
+fn a_row_of_code_that_another_reader_only_uses_is_not_known_to_be_compiled() {
+    let own = format!("{CAN}inline int use() {{ return can<legacy::K>::v; }}\n");
+    let a = "#include \"own.h\"\nint a(legacy::K k) { return k.k; }\n";
+    let main = "#include \"own.h\"\nint a(legacy::K);\nint main() { return a({}) + use(); }\n";
+    for names in [DROPPED, AMBIGUOUS] {
+        let dep = acme(names);
+        let files = [
+            ("dep/w.h", OTHERS),
+            ("dep/t.h", &*dep),
+            ("own.h", &*own),
+            ("a.cpp", a),
+            ("m.cpp", main),
+        ];
+        let case = Case::new(&format!("used-{}", names.len()), &files);
+        for compiler in compilers() {
+            let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
+            if names == AMBIGUOUS {
+                assert_eq!(ran.patch, "", "{}", ran.at);
+                continue;
+            }
+            moved(&ran, &compiler, "c++23", [11, 11]);
+            let open = ("not_known_compiled".into(), "own.h:6".into(), true);
+            assert_eq!(released(&ran, "/a.cpp"), std::slice::from_ref(&open), "{}", ran.at);
+            assert_eq!(place(&ran), open);
+        }
+    }
+}
+
+/// `cn` is 11 where `put(Os(), T())` is a call, and 5 elsewhere.
+const CONSTRAINED: &str = "#pragma once
+#include \"dep/t.h\"
+namespace legacy { struct K { int k = 0; }; }
+template <class T> constexpr int cn(int) requires requires { put(other::Os(), T()); } { return 11; }
+template <class T> constexpr int cn(long) { return 5; }
+";
+/// `can` of [`CAN`] with a function in place of the constant.
+const CALLED: &str = "#pragma once
+#include \"dep/t.h\"
+namespace legacy { struct K { int k = 0; }; }
+template <class T, class = void> struct can { static constexpr int v() { return 5; } };
+template <class T> struct can<T, decltype(void(put(other::Os(), T())))> { static constexpr int v() { return 11; } };
+";
+/// `cn` of [`CONSTRAINED`] without `requires`.
+const DEDUCED: &str = "#pragma once
+#include \"dep/t.h\"
+namespace legacy { struct K { int k = 0; }; }
+template <class T, class = decltype(put(other::Os(), T()))> constexpr int cn(int) { return 11; }
+template <class T> constexpr int cn(long) { return 5; }
+";
+
+/// Code that something names and that is not emitted: `calls` makes the
+/// compiler emit it, and `call()` then returns another value once the name has
+/// moved.
+fn named_and_not_emitted(
+    (tag, own, first): (&str, &str, &str),
+    standards: &[&str],
+    uses: &str,
+    calls: &str,
+) {
+    for compiler in compilers() {
+        for standard in standards {
+            let silent = asking_with(tag, own, AMBIGUOUS, uses, "3");
+            let ran = silent.run(&compiler, standard, &[ENGINE, CLOSED]);
+            moved(&ran, &compiler, standard, [3, 3]);
+            let found = released(&ran, "/m.cpp");
+            let open = |(class, at, _): &(String, String, bool)| {
+                class == "not_known_compiled" && at == "m.cpp:2"
+            };
+            assert!(found.iter().any(open), "{}: {found:?}", ran.at);
+            assert!(found.iter().all(|row| row.0 != "compiled_here"), "{}: {found:?}", ran.at);
+            let counts = get_field(&ran.summary, "released_by_code_comparison").unwrap();
+            let counts = get_field(counts, "rows").unwrap();
+            assert!(get_u64(counts, "not_known_compiled").unwrap() > 0, "{}", ran.at);
+            assert_eq!(get_u64(counts, "compiled_here"), Some(0), "{}", ran.at);
+            let line = "released, not_known_compiled: ";
+            assert!(printed(&ran).contains(line), "{}", ran.at);
+            let held = silent.run(&compiler, standard, &[ENGINE, CLOSED, HOLD]);
+            left_open(&held, HOLD);
+            // The reason names one of the rows with its place and class.
+            left_open(&held, first);
+            let uses = format!("{uses}\n{calls}");
+            let emitted = asking_with(&format!("{tag}-emitted"), own, AMBIGUOUS, &uses, "call()");
+            let ran = emitted.run(&compiler, standard, &[ENGINE, CLOSED]);
+            left_open(&ran, "the compiler");
+        }
+    }
+}
+
+/// An inline function that nobody calls names a specialization.
+#[test]
+fn a_template_that_only_an_unused_function_names_is_not_known_to_be_compiled() {
+    let uses = "template <class T> int probe() { return cn<T>(0); }
+inline int never() { return probe<legacy::K>(); }";
+    let calls = "int call() { return never(); }";
+    named_and_not_emitted(
+        ("unused-caller", CONSTRAINED, "m.cpp:2, not_known_compiled"),
+        &["c++20"],
+        uses,
+        calls,
+    );
+}
+
+/// The compiler evaluates the call and emits no code for it.
+#[test]
+fn a_function_that_only_a_constant_names_is_not_known_to_be_compiled() {
+    let uses = "constexpr int c() { return can<legacy::K>::v(); }\nstatic_assert(c() > 0);";
+    let calls = "int call() { return c(); }";
+    named_and_not_emitted(
+        ("constant", CALLED, "own.h:5, site_is_a_class"),
+        &["c++20"],
+        uses,
+        calls,
+    );
+    let uses = "template <class T> constexpr int probe() { return cn<T>(0); }
+constexpr int c() { return probe<legacy::K>(); }
+static_assert(c() > 0);";
+    named_and_not_emitted(
+        ("constant-through", CONSTRAINED, "m.cpp:2, not_known_compiled"),
+        &["c++20"],
+        uses,
+        calls,
+    );
+}
+
+/// The function is emitted, and its default argument is not in its code.
+#[test]
+fn a_default_argument_that_nobody_needs_is_not_known_to_be_compiled() {
+    let uses = "int g(int x = can<legacy::K>::v()) { return x; }";
+    let calls = "int call() { return g(); }";
+    named_and_not_emitted(
+        ("default", CALLED, "own.h:5, site_is_a_class"),
+        &["c++17", "c++20"],
+        uses,
+        calls,
+    );
+    let uses = "template <class T> constexpr int probe() { return cn<T>(0); }
+int g(int x = probe<legacy::K>()) { return x; }";
+    named_and_not_emitted(
+        ("default-through", DEDUCED, "m.cpp:2, compiled_by_no_reader"),
+        &["c++17"],
+        uses,
+        calls,
+    );
+    named_and_not_emitted(
+        ("default-through", CONSTRAINED, "m.cpp:2, compiled_by_no_reader"),
+        &["c++20"],
+        uses,
+        calls,
+    );
+}
+
+/// Where the function itself names the specialization, another callee is a
+/// direct difference: verify refuses that whatever is compiled.
+#[test]
+fn another_callee_in_code_that_is_not_emitted_refuses() {
+    let forms = [
+        ("constant", "constexpr int c() { return cn<legacy::K>(0); }\nstatic_assert(c() > 0);"),
+        ("default", "int g(int x = cn<legacy::K>(0)) { return 3; }"),
+    ];
+    for (tag, uses) in forms {
+        let case = asking_with(&format!("callee-{tag}"), CONSTRAINED, AMBIGUOUS, uses, "3");
+        for compiler in compilers() {
+            let ran = case.run(&compiler, "c++20", &[ENGINE, CLOSED]);
+            assert_eq!(ran.patch, "", "{}", ran.at);
+            assert!(ran.said.contains("\"Changed\""), "{}: {}", ran.at, ran.said);
+        }
+    }
+}
+
+/// The body of a function that the unit emits whether or not something calls it
+/// is known to be compiled, and its default argument is not.
+#[test]
+fn the_body_of_a_function_that_is_always_emitted_is_compiled() {
+    for (tag, parameter, found) in [
+        ("body", "", ("compiled_here", "m.cpp:4")),
+        ("body-default", "int n = can<legacy::K>::v", ("not_known_compiled", "m.cpp:2")),
+    ] {
+        let uses = format!("int never({parameter})\n{{\n  return can<legacy::K>::v;\n}}");
+        let case = asking(tag, DROPPED, &uses, "11");
+        for compiler in compilers() {
+            let ran = case.run(&compiler, "c++20", &[ENGINE, CLOSED]);
+            moved(&ran, &compiler, "c++20", [11, 11]);
+            assert_eq!(place(&ran), (found.0.into(), found.1.into(), true), "{}", ran.at);
         }
     }
 }

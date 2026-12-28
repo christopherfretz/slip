@@ -3,7 +3,8 @@
 //! list of the released ones.
 //!
 //! LIMIT: the comparison sees what the commands of the run compile. A row in
-//! code that none of them compiles is released and listed. A later
+//! code that none of them compiles, or of which no record says that one does, is
+//! released and listed. A later
 //! instantiation, or a build with other macros, can choose otherwise there.
 
 use std::collections::BTreeMap;
@@ -114,12 +115,13 @@ impl<'a> Released<'a> {
         }
         let n = |class| self.classes.get(&class).copied().unwrap_or(0);
         let mut lines = vec![format!(
-            "released by the code comparison alone: {} row(s) that differ, in {} reader(s); {} in code that the reader compiles, {} at a class, {} in code that another reader compiles, {} in code that no reader compiles",
+            "released by the code comparison alone: {} row(s) that differ, in {} reader(s); {} in code that the reader compiles, {} at a class, {} in code that another reader compiles, {} in code that no record says a reader compiles, {} in code that no reader compiles",
             self.classes.values().sum::<u64>(),
             self.readers,
             n(RowClass::Compiled),
             n(RowClass::Class),
             n(RowClass::OtherReader),
+            n(RowClass::NotKnown),
             n(RowClass::NotCompiled),
         )];
         if !self.further.is_empty() {
@@ -192,15 +194,20 @@ mod tests {
     fn the_released_rows_are_counted_and_listed() {
         let equal = of(Vec::new());
         let a = of(vec![row(RowClass::Compiled, false), row(RowClass::NotCompiled, true)]);
-        let b = of(vec![row(RowClass::NotCompiled, false), row(RowClass::Class, false)]);
+        let b = of(vec![
+            row(RowClass::NotCompiled, false),
+            row(RowClass::NotKnown, false),
+            row(RowClass::Class, false),
+        ]);
         let readers = [(Digest([1; 32]), &a), (Digest([2; 32]), &b), (Digest([3; 32]), &equal)];
         let released = Released::of(readers, |id| format!("{}.cpp", id.0[0]));
         assert_eq!(
             released.lines(),
             [
-                "released by the code comparison alone: 4 row(s) that differ, in 2 reader(s); 1 in code that the reader compiles, 1 at a class, 0 in code that another reader compiles, 2 in code that no reader compiles",
+                "released by the code comparison alone: 5 row(s) that differ, in 2 reader(s); 1 in code that the reader compiles, 1 at a class, 0 in code that another reader compiles, 1 in code that no record says a reader compiles, 2 in code that no reader compiles",
                 "further places may exist (front end WP-6645) for rows of 1.cpp (1)",
                 "released, compiled_by_no_reader: /s/a.h:7: derived_changed `f<int>`, in 2 reader(s), first 1.cpp",
+                "released, not_known_compiled: /s/a.h:7: derived_changed `f<int>`, in 1 reader(s), first 2.cpp",
                 "released, site_is_a_class: /s/a.h:7: derived_changed `f<int>`, in 1 reader(s), first 2.cpp",
             ]
         );

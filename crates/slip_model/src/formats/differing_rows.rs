@@ -25,9 +25,11 @@ impl Enumeration for HolderKind {
         (HolderKind::Compiled, 0, "compiled"),
         (HolderKind::NotCompiled, 1, "not_compiled"),
         (HolderKind::Class, 2, "class"),
+        (HolderKind::NotRecorded, 3, "not_recorded"),
     ];
     const UNLISTED: &'static str = "unlisted HolderKind value";
-    const EXPECTED: &'static str = "expected one of \"compiled\", \"not_compiled\", \"class\"";
+    const EXPECTED: &'static str =
+        "expected one of \"compiled\", \"not_compiled\", \"class\", \"not_recorded\"";
 }
 
 /// Where a section 56 invariant is violated.

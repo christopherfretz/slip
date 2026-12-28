@@ -3,8 +3,9 @@
 //! A row that differs between two images says what a template could find. What
 //! the program does with it shows in the code that uses it: the function in
 //! which the lookup, the deduction or the match happened. This module says, for
-//! each wanted key, which functions and classes these are, and whether this
-//! translation unit emits the function (`spec/model.md` §8.15).
+//! each wanted key, which functions and classes these are, and whether the front
+//! end says that this translation unit emits the function (`spec/model.md`
+//! §8.15).
 //!
 //! A substitution's places are Kiln's (§18.14.12). A place that is another key
 //! is followed to that key's places. Another row happened in its own entity.
@@ -20,9 +21,10 @@ use slip_kiln::kiln::abi::emission::{Emission, EmissionOpts, EmissionQuery, NoSy
 use slip_kiln::kiln::abi::mangle::enclosing_function;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::odr_uses::OdrUseState;
+use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::written_refs::{PlaceIncomplete, SelectionPlace, SubstKeyId, SubstKind};
 use slip_kiln::kiln::ast::{Ast, DeclId};
-use slip_kiln::kiln::source::Loc;
+use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::differing::{HolderKind, RowHolder, RowSites};
 
@@ -50,8 +52,6 @@ pub(crate) const NAMESPACE: &str = "place/namespace";
 /// Why: whether the unit emits the function depends on something the front end
 /// does not know.
 pub(crate) const EMISSION: &str = "emission/unknown";
-/// Why: whether the unit uses the function is not known.
-pub(crate) const USE: &str = "use/unknown";
 
 /// The versions at which the front end's emission rules differ: 19 stands for
 /// each below 22. A function that they class apart is not classed.
@@ -211,7 +211,7 @@ impl Reader<'_, '_> {
         let kind = ast.decls.get(d).kind();
         let function = if kind.is_function() { Some(d) } else { enclosing_function(ast, d) };
         let (kind, units) = if let Some(f) = function {
-            (compiled(ast, f)?, self.function_units(f))
+            (compiled(ast, self.w.sm, f, loc)?, self.function_units(f))
         } else if ast.decls.record(d).is_some() {
             // The members of an instantiation, not its pattern, are what a
             // use of the class reads.
@@ -255,24 +255,54 @@ impl Reader<'_, '_> {
     }
 }
 
-/// Whether the observer's own command compiles function `f`. The emission
-/// record speaks first: a function with external linkage is compiled although
-/// nothing here uses it. A function template has no code of its own; one that
-/// the unit uses counts as compiled.
-fn compiled(ast: &Ast, f: DeclId) -> Result<HolderKind, &'static str> {
-    let used = || match ast.odr_use(f).map(|u| u.state) {
-        Some(OdrUseState::Used) => Ok(HolderKind::Compiled),
-        Some(OdrUseState::NotUsed) => Ok(HolderKind::NotCompiled),
-        Some(OdrUseState::Unknown(_)) | None => Err(USE),
-    };
+/// Whether the observer's own command compiles the code at `loc`, a place in
+/// function `f`. `Compiled` needs both: the front end says that the unit emits
+/// `f` whether or not something uses it, and the place is in `f`'s own body.
+/// What is outside of it, such as a default argument, is part of the code that
+/// needs it, so it is `NotRecorded` whatever becomes of `f`.
+///
+/// A function that is emitted only where it is used, and a template, is
+/// `NotRecorded`: that something names it does not say that the unit emits it,
+/// for the user can be a function that is not emitted itself, or a constant
+/// expression. The front end has no record of the functions that a unit emits,
+/// and nothing here follows the uses in its place. Only one that nothing uses
+/// is known not to be compiled.
+fn compiled(
+    ast: &Ast,
+    sm: &SourceManager,
+    f: DeclId,
+    loc: Loc,
+) -> Result<HolderKind, &'static str> {
+    if !in_body(ast, sm, f, loc) {
+        return Ok(HolderKind::NotRecorded);
+    }
     let at = |clang_compat| match ast
         .fn_emission(f, EmissionOpts { clang_compat, ..EmissionOpts::default() })
     {
         Emission::Always(_) => Ok(HolderKind::Compiled),
-        Emission::OnUse(_) | Emission::NoSymbol(NoSymbol::Dependent) => used(),
+        Emission::OnUse(_) | Emission::NoSymbol(NoSymbol::Dependent) => {
+            let unused = ast.odr_use(f).is_some_and(|u| u.state == OdrUseState::NotUsed);
+            Ok(if unused { HolderKind::NotCompiled } else { HolderKind::NotRecorded })
+        }
         Emission::Elsewhere(_) | Emission::NoSymbol(_) => Ok(HolderKind::NotCompiled),
         Emission::Unknown(_) => Err(EMISSION),
     };
     let [low, high] = LEVELS.map(at);
     if low == high { low } else { Err(EMISSION) }
+}
+
+/// Whether `loc` is between the braces of a body of `f`. A default argument,
+/// the declarator and what a macro writes together with a brace are not.
+fn in_body(ast: &Ast, sm: &SourceManager, f: DeclId, loc: Loc) -> bool {
+    let at = sm.expansion_loc(loc);
+    std::iter::once(f).chain(ast.redecls_of(f)).any(|d| {
+        let body = ast.decls.function(d).and_then(|f| f.body);
+        let Some(body) = body.filter(|&b| ast.stmts.get(b).kind() == StmtKind::CompoundStmt) else {
+            return false;
+        };
+        let open = sm.expansion_loc(ast.stmts.get(body).loc());
+        let close = sm.expansion_loc(ast.stmts.rbrace(body));
+        let before = |a, b| sm.same_entry_distance(a, b).is_some_and(|n| n > 0);
+        before(open, at) && before(at, close)
+    })
 }
