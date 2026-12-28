@@ -4402,18 +4402,23 @@ entity: a declaration whose assembler label spells the mangled name of an
 entity that has no label itself, and the order in which the dynamic
 initialisers of implicitly instantiated specialisations run, which the
 standard leaves open ([basic.start.dynamic]: their initialisation is
-unordered). One more is known wrong, and `verify` accepts an image that
+unordered). Two more are known wrong, and `verify` accepts an image that
 changes what the program does:
 
 - a variable that takes an assembler label, or a variable or a function that
   takes a section, from a declaration at block scope in a function that one
   image alone instantiates. The definition is in both images, and in one of
   them under another name or in another section. Rule 2 reads the local
-  functions only, and no rule reads a section.
+  functions only, and no rule reads a section;
+- a `const` static data member of integral or enumeration type that is
+  initialised in its class by something that g++ computes at start-up. The
+  program must give a constant there ([class.static.data]), so rule 5 takes
+  the front end's value; g++ does not enforce that.
 
-`definitions_without_a_row.rs` of the tests of `migrate run` pins it. No
-rule is to be added here for it: WP-711 compares the definitions that both
-images make, by name, section and kind.
+`definitions_without_a_row.rs` of the tests of `migrate run` pins the first,
+`static_init_5584.rs` the second. No rule is to be added here for the first:
+WP-711 compares the definitions that both images make, by name, section and
+kind.
 
 A mark too many is a finding too many; a mark too few a wrong `verified`.
 The marks too many that remain are listed in `spec/landed/verify/WP-155.md`
