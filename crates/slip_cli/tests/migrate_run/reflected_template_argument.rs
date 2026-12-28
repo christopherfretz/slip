@@ -780,7 +780,10 @@ fn a_constraint_that_names_a_member_of_a_reflected_type_is_refused() {
                 let evidence = &ran.stays.evidence;
                 assert!(ran.stays.has("Changed "), "{evidence:?}: {}", ran.at);
                 assert!(evidence.iter().any(|row| row.contains(cause)), "{evidence:?}: {}", ran.at);
-                let kept = ["Has", "X", "f", "f", "h()"].map(|name| format!("legacy::{name}"));
+                // One `f` stays twice: at first alone, for the call in `h`, which cures
+                // nothing (WP-889), and then with the rest.
+                let kept = ["Has", "X", "f", "f", "f", "h()"];
+                let kept = kept.map(|name| format!("legacy::{name}"));
                 assert_eq!(ran.stays.units, kept, "{}", ran.at);
             }
         }
