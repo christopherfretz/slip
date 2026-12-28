@@ -104,6 +104,13 @@ pub mod kiln {
         };
     }
 
+    /// What a written qualified name holds between its components (Kiln
+    /// `spec/ast.md` "Between the components of a written name"), asked
+    /// through [`Unit::name_gaps`](crate::Unit::name_gaps).
+    pub mod name_gaps {
+        pub use kiln_driver::{NameGap, NameGapError, NameGapInfo};
+    }
+
     pub mod requal {
         pub use kiln_driver::{
             AddedUsingDirective, BoundarySide, LandingReason, MemberDeclaratorForm,
