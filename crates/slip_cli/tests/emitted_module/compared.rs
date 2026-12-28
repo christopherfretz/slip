@@ -287,6 +287,58 @@ fn wp892_a_source_place_has_one_slot() {
     }
 }
 
+/// The pairs of texts of the slots of `b()` with these objects in one section, by
+/// compiler.
+fn slots_of(name: &str, [source, image]: [&str; 2]) -> [Vec<[String; 2]>; COMPILERS.len()] {
+    let text = |space: &str, objects: &str| {
+        let objects = objects.replace("OBJECT", "__attribute__((section(\"mine2\"), used))");
+        format!("namespace {space} {{ void b() {{ {objects} }} }}\n")
+    };
+    let programs = [&text("legacy", source)[..], &text("acme", image)];
+    COMPILERS.map(|compiler| {
+        let texts = emitted(name, compiler, &["-std=c++20", "-O0"], &programs);
+        let found = compared(&texts[0], &texts[1], &[("_ZN6legacy1bEv", "_ZN4acme1bEv")]);
+        assert!(matches!(found.verdict, Verdict::Strings { .. }), "{:?}", found.verdict);
+        found.slots.iter().map(|slot| [slot.before.clone(), slot.after.clone()]).collect()
+    })
+}
+
+fn one_slot(before: &str, after: &str) -> [Vec<[String; 2]>; COMPILERS.len()] {
+    COMPILERS.map(|_| vec![[before.to_owned(), after.to_owned()]])
+}
+
+fn two_objects(a: &str, b: &str) -> String {
+    format!("static const char *s OBJECT = \"{a}\"; static const char *u OBJECT = \"{b}\";")
+}
+
+/// WP-892 §1: the image pairs the two objects crosswise by what they hold. Their
+/// positions show that the first text stays, so only the other place has a slot.
+#[test]
+fn wp892_a_source_place_whose_text_stays_has_no_slot() {
+    let found = slots_of("stays", [&two_objects("a1", "b1"), &two_objects("a1", "a0")]);
+    assert_eq!(found, one_slot("b1", "a0"));
+}
+
+/// The same where the first text changes and the second stays.
+#[test]
+fn wp892_one_slot_for_a_source_place_beside_a_text_that_stays() {
+    let found = slots_of("beside", [&two_objects("a1", "b1"), &two_objects("z1", "b1")]);
+    assert_eq!(found, one_slot("a1", "z1"));
+}
+
+/// The same for one of the constants of two arrays.
+#[test]
+fn wp892_one_changed_constant_of_two_arrays_is_one_slot() {
+    let arrays = |b: &str| {
+        format!(
+            "static const char *s[] OBJECT = {{\"a1\", \"a2\"}};
+             static const char *u[] OBJECT = {{\"{b}\", \"b2\"}};"
+        )
+    };
+    let found = slots_of("arrays", [&arrays("b1"), &arrays("a0")]);
+    assert_eq!(found, one_slot("b1", "a0"));
+}
+
 /// Two lambdas of one signature that change places (§3).
 #[test]
 fn wp713_two_lambdas_swapped_differ() {

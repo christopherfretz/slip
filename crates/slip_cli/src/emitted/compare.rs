@@ -88,6 +88,15 @@ pub(crate) struct Slot {
     pub digests: Result<(Digest, Digest), &'static str>,
 }
 
+impl Comparison {
+    /// A changed text that no slot has: definitions that are met twice can be paired
+    /// in two ways, and a place keeps one of them.
+    pub(super) fn without_slot(&self) -> Option<&Text> {
+        let Verdict::Strings { texts, .. } = &self.verdict else { return None };
+        texts.iter().find(|text| !self.slots.iter().any(|slot| slot.digests == text.digests))
+    }
+}
+
 const NOT_WHOLE: &str = "it is not all of a constant without a name";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -447,6 +456,12 @@ fn misplaced<'a>(p: &'a Emitted, q: &'a Emitted, rest: &mut Rest<'a>) -> Vec<(&'
         let [a, b] = parts.map(|part| part.map_or(&[][..], |part| &part.lines));
         for at in 0..a.len().max(b.len()) {
             let both = parts[0].zip(parts[1]).filter(|_| at < a.len().min(b.len()));
+            // The position decides: a place whose text it shows unchanged has no slot.
+            if let Some((a, _)) = both {
+                for (_, spot) in a.texts.iter().filter(|(line, _)| *line == at) {
+                    rest.slots.remove(spot);
+                }
+            }
             if !both.is_some_and(|(a, b)| rest.line(a, b, at)) {
                 out.extend([a, b].into_iter().filter_map(|l| Some((&**l.get(at)?, &**section))));
             }

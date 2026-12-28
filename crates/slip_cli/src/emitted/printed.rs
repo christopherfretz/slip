@@ -29,6 +29,7 @@ use super::{AcceptedGaps, AcceptedTexts};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Open {
     NoPair,
+    NoSlot,
     TwoWays,
     MoreThanTexts,
     AnotherConstant,
@@ -40,6 +41,7 @@ impl Open {
     pub fn why(self) -> &'static str {
         match self {
             Open::NoPair => "no accepted pair",
+            Open::NoSlot => "the comparison has no place for it",
             Open::TwoWays => "one text printed two ways",
             Open::MoreThanTexts => "the space changes more than texts",
             Open::AnotherConstant => "the image puts another constant there",
@@ -92,6 +94,9 @@ pub(super) fn of_spaces<'a>(
     let Some(first) = slots.first() else { return Ok(()) };
     if !only_texts(source) || !only_texts(image) {
         return Err((Open::MoreThanTexts, first));
+    }
+    if source.without_slot().or(image.without_slot()).is_some() {
+        return Err((Open::NoSlot, first));
     }
     let (now, spaced) = (texts(slots), texts(&image.slots));
     // One that the image changes and that is as in the source with the space is

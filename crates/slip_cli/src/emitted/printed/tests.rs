@@ -1,3 +1,4 @@
+use super::super::compare::Text;
 use super::super::tests::{scratch, write};
 use super::*;
 
@@ -125,6 +126,28 @@ fn wp893_a_constant_that_does_not_change_reacts_on_both_sides_or_on_none() {
     let source = found(vec![slot("f", "f", [S, S_SPACED])]);
     let image = found(vec![slot("f", "f", [S, B]), slot("g", "g", beside)]);
     assert_eq!(of_spaces(&slots, &source, &image), one);
+}
+
+/// WP-713 §4: a text that changes with the space and has no slot says nothing about
+/// the constant it is of, on either side.
+#[test]
+fn wp893_a_text_without_a_slot_in_a_comparison_with_spaces_is_refused() {
+    let slots = [slot("f", "f", [S, A])];
+    let with = |lost: bool, after: &str| {
+        let mut found = found(vec![slot("f", "f", [S, after])]);
+        let Verdict::Strings { texts, .. } = &mut found.verdict else { unreachable!() };
+        if lost {
+            let digests = Ok(digests("1+2", "1 +2"));
+            texts.push(Text { user: None, before: "1+2".into(), after: "1 +2".into(), digests });
+        }
+        found
+    };
+    let ask = |[source, image]: [bool; 2]| {
+        of_spaces(&slots, &with(source, S_SPACED), &with(image, B)).map_err(|(open, _)| open)
+    };
+    assert_eq!(ask([false, false]), Ok(()));
+    assert_eq!(ask([true, false]), Err(Open::NoSlot));
+    assert_eq!(ask([false, true]), Err(Open::NoSlot));
 }
 
 fn spaces(gaps: &[(&Path, u64, u64)]) -> Spaces {

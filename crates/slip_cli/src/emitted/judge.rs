@@ -177,12 +177,22 @@ impl Changed {
     /// `open`.
     fn refused(movers: BTreeSet<Digest>, slot: &Slot, open: &str) -> Answer {
         let (before, after) = from_difference(&slot.before, &slot.after);
+        Self::refused_text(movers, &slot.place.entity, [&before, &after], open)
+    }
+
+    /// The same for a text that `user` uses first.
+    fn refused_text(
+        movers: BTreeSet<Digest>,
+        user: &str,
+        [before, after]: [&str; 2],
+        open: &str,
+    ) -> Answer {
         let why = format!(
             "a string constant changed, \"{before}\" -> \"{after}\", and a changed text is not \
              accepted yet: {open}"
         );
         // A definition without a label has a name in brackets.
-        let first = Some(slot.place.entity.clone()).filter(|entity| !entity.starts_with('('));
+        let first = Some(user.to_owned()).filter(|entity| !entity.starts_with('('));
         Answer::Refused { why, first, movers, nameless: Nameless::new(), differs: true }
     }
 }
@@ -190,6 +200,7 @@ impl Changed {
 /// What `found` comes to. `same` names the compiler, and `accepted` has the texts
 /// that verify accepted for this reader and this image.
 pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) -> Settled {
+    let lost = found.without_slot().cloned();
     let (entities, moved, type_names) = (found.entities, found.moved, found.type_names);
     let same = Same { entities, moved, type_names, ..same };
     let (why, first, (movers, nameless), differs) = match found.verdict {
@@ -197,6 +208,16 @@ pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) ->
         Verdict::Strings { texts, movers } => {
             if let Err((open, slot)) = of_texts(&found.slots, accepted) {
                 return Settled::Said(Changed::refused(movers, slot, open.why()));
+            }
+            if let Some(text) = lost {
+                let user = text.user.as_deref().unwrap_or("(no label)");
+                let texts = [&*text.before, &*text.after];
+                return Settled::Said(Changed::refused_text(
+                    movers,
+                    user,
+                    texts,
+                    Open::NoSlot.why(),
+                ));
             }
             let same = Same { texts: texts.into_iter().map(Printed::of).collect(), ..same };
             return Settled::Texts(Box::new(Changed { slots: found.slots, movers, same }));

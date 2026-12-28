@@ -7,8 +7,9 @@ use slip_model::Digest;
 use slip_model::migrate::symbols::{SymbolRole, SymbolRow};
 use slip_model::relaxed::text_digest;
 
-use super::super::Sides as Rows;
+use super::super::judge::{Answer, Same, Settled, settle};
 use super::super::printed::{Open, of_spaces};
+use super::super::{AcceptedTexts, Sides as Rows};
 use super::*;
 
 /// The symbol of `legacy::f()`, `legacy::f(int)` or `legacy::v` under the root
@@ -1661,4 +1662,51 @@ fn wp893_known_loss_a_slot_that_a_shared_anchor_hides() {
     let image = [program("4acme", "f(b)"), program("4acme", "f( b)")];
     let refused = Err(Open::OneSide);
     assert_eq!(asked(source.each_ref().map(|s| &**s), image.each_ref().map(|s| &**s)), refused);
+}
+
+/// The local functions `m` and `n`, each with a constant, stand before the local
+/// functions that call them. Their symbols change, and they have no row.
+fn local_functions(space: &str, [a, b]: [&str; 2]) -> String {
+    let local = |name: &str, body: &[String]| {
+        let body: String = body.iter().map(|line| format!("\t{line}\n")).collect();
+        format!("\t.text\n_ZN{space}L1{name}Ev:\n{body}\tret\n")
+    };
+    let call = |name: &str| format!("call\t_ZN{space}L1{name}Ev");
+    literal(".LC0", a)
+        + &literal(".LC1", b)
+        + &local("m", &["leaq\t.LC0(%rip), %rdi".to_owned()])
+        + &local("n", &["leaq\t.LC1(%rip), %rdi".to_owned()])
+        + &local("l", &[call("m")])
+        + &local("k", &["nop".to_owned(), call("n")])
+}
+
+/// WP-892 §1: each place in the source has one slot, also where the image pairs the
+/// two functions crosswise by what they hold.
+#[test]
+fn wp892_no_two_slots_have_one_place_in_the_source() {
+    let [source, image] =
+        [local_functions("6legacy", ["a1", "b1"]), local_functions("4acme", ["z1", "a2"])];
+    let found = said(&source, &image, &map(&[], &[]));
+    let places: Vec<_> = slots(&found).into_iter().map(|[place, ..]| place).collect();
+    assert_eq!(places, ["_ZN6legacyL1mEv#0:0:0", "_ZN6legacyL1nEv#0:0:0"]);
+}
+
+/// WP-713 §4, condition 1: a local function is met with its caller and by what it
+/// holds, and its place keeps one of the two pairs of texts. A changed text that no
+/// slot has is refused, also if verify accepted all that the slots have.
+#[test]
+fn wp893_known_loss_a_changed_text_without_a_slot() {
+    let [source, image] =
+        [local_functions("6legacy", ["a1", "b1"]), local_functions("4acme", ["z1", "a2"])];
+    let found = said(&source, &image, &map(&[], &[]));
+    let lost = found.without_slot().expect("a text without a slot").clone();
+    let accepted: AcceptedTexts = found.slots.iter().map(|slot| slot.digests.unwrap()).collect();
+    assert!(!accepted.contains(&lost.digests.unwrap()));
+    let Settled::Said(Answer::Refused { why, .. }) = settle(found, Same::default(), &accepted)
+    else {
+        panic!("not refused")
+    };
+    let text = format!("\"{}\" -> \"{}\"", lost.before, lost.after);
+    assert!(why.contains(&text), "{why}");
+    assert!(why.ends_with(": the comparison has no place for it"), "{why}");
 }
