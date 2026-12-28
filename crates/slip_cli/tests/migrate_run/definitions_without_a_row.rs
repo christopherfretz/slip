@@ -1,11 +1,12 @@
-//! KNOWN WRONG in the ordinary mode, not wanted results. After the move the
+//! KNOWN WRONG in the ordinary mode, where a test says so. After the move the
 //! call `f(t, 0)` meets one more candidate and instantiates `g`, so one image
 //! alone defines what `g` causes to be defined, or defines it under another
 //! name or in another section. The program sees that and returns another
 //! value. No row of verify says so, and the ordinary mode publishes the image,
 //! at C++17, C++20 and C++23. The site ladders and the judged engine compile
 //! it, see that the compiler emits something else, and publish nothing
-//! (WP-713). One form has a row and needs no comparison to be refused there.
+//! (WP-713). A friend has a row since the front end joins it with a declaration
+//! at block scope in a templated body (Kiln WP-5751): no mode publishes that.
 //!
 //! The programs are wrong with Clang 19. GCC 13 and GCC 14 join no such
 //! declaration with the definition: there the value stays, or the program does
@@ -28,7 +29,7 @@ struct Program {
     clang: [i32; 2],
     /// That of GCC, where the program links.
     gcc: Option<[i32; 2]>,
-    /// What the comparison names.
+    /// What the comparison names, where one is asked.
     names: &'static [&'static str],
 }
 
@@ -77,10 +78,45 @@ fn is_published_by_the_ordinary_mode_alone(p: &Program, standards: &[&str]) {
     }
 }
 
+/// No mode publishes the program, and none asks the comparison: verify rejects
+/// the reader in which the definition comes (`false`), or the engine has no
+/// answer for the one in which it goes (`true`), and leaves that file alone.
+fn is_refused_in_every_mode(p: &Program, goes: bool, standards: &[&str]) {
+    let main = if p.two { HOOK } else { &p.main[..] };
+    let mut extra = vec![("dep/d.h", &p.dep[..])];
+    extra.extend(p.two.then_some(("a.cpp", &p.main[..])));
+    for standard in standards {
+        for (mode, options) in ALL_MODES {
+            let tag = format!("wp609-no-row-{}-{mode}-{standard}", p.tag);
+            let run = migrate_at(standard, &tag, main, &extra, "", options, None);
+            assert_eq!((run.code, &run.patch[..]), (p.clang[0], ""), "{tag}");
+            let stop = match (goes, mode) {
+                (false, _) => "base_verified",
+                (true, "ordinary") => "refusal_free",
+                (true, "ladders") => "verify_rejected",
+                (true, _) => "pass_abandoned",
+            };
+            assert_eq!(run.stop(), stop, "{tag}");
+            let census = run.summary.get("stayer_census").unwrap();
+            assert_eq!(get_u64(census, "movers"), Some(0), "{tag}");
+            if goes {
+                let units = run.summary.get("units").and_then(Value::as_array).unwrap();
+                let evidence = (units.iter())
+                    .flat_map(|unit| unit.get("round_evidence").unwrap().as_array().unwrap());
+                let failures: Vec<_> =
+                    evidence.filter_map(|row| get_str(row, "map_failure")).collect();
+                let why = "unit_unknown: kiln/explicit-inst: hook(int) under --from";
+                assert!(failures.iter().any(|f| f.starts_with(why)), "{tag}: {failures:?}");
+            }
+        }
+    }
+}
+
 const FRIEND: &str = "template <class T> struct Set { friend int hook(int) { return 50; } };";
 /// Where a declaration at block scope names the friend, always in the body of
-/// a template: the front end does not join the two, and an entity that only
-/// such a body declares has no unit that could collide with the friend's.
+/// a template. Until Kiln WP-5751 the front end did not join the two, and an
+/// entity that only such a body declares has no unit that could collide with
+/// the friend's: the ordinary mode published each of these.
 /// `before` is used before the class is instantiated.
 const ASKS: [(&str, &str); 6] = [
     ("function", "template <class U> int ask() { @ASK@ }\nint before() { return ask<int>(); }"),
@@ -130,7 +166,7 @@ fn friends(goes: bool, two: bool) -> Vec<Program> {
                 two,
                 clang: if goes { [50, 7] } else { [7, 50] },
                 gcc: two.then_some([7, 7]),
-                names: &["_Z4hooki"],
+                names: &[],
             }
         })
         .collect()
@@ -143,34 +179,33 @@ fn standards(p: &Program) -> &'static [&'static str] {
 
 /// 7 before and 50 after, with Clang 19. GCC does not link the program.
 #[test]
-fn known_wrong_a_friend_that_a_templated_body_names_is_published_by_the_ordinary_mode() {
+fn a_friend_that_a_templated_body_names_is_refused_in_every_mode() {
     for p in friends(false, false) {
-        is_published_by_the_ordinary_mode_alone(&p, standards(&p));
+        is_refused_in_every_mode(&p, false, standards(&p));
     }
 }
 
 /// Only the image before the move has the friend: 50 before and 7 after.
 #[test]
-fn known_wrong_a_friend_that_goes_and_a_templated_body_names_is_published_by_the_ordinary_mode() {
+fn a_friend_that_goes_and_a_templated_body_names_is_refused_in_every_mode() {
     for p in friends(true, false) {
-        is_published_by_the_ordinary_mode_alone(&p, standards(&p));
+        is_refused_in_every_mode(&p, true, standards(&p));
     }
 }
 
 /// The same without a weak reference: the other definition is in a second
 /// file. This form links with GCC as well.
 #[test]
-fn known_wrong_a_friend_beside_a_definition_in_another_file_is_published_by_the_ordinary_mode() {
+fn a_friend_beside_a_definition_in_another_file_is_refused_in_every_mode() {
     for p in friends(false, true) {
-        is_published_by_the_ordinary_mode_alone(&p, standards(&p));
+        is_refused_in_every_mode(&p, false, standards(&p));
     }
 }
 
 #[test]
-fn known_wrong_a_friend_that_goes_beside_a_definition_in_another_file_is_published_by_the_ordinary_mode()
- {
+fn a_friend_that_goes_beside_a_definition_in_another_file_is_refused_in_every_mode() {
     for p in friends(true, true) {
-        is_published_by_the_ordinary_mode_alone(&p, standards(&p));
+        is_refused_in_every_mode(&p, true, standards(&p));
     }
 }
 
@@ -193,11 +228,10 @@ fn a_friend_that_a_plain_body_names_is_refused_in_every_mode() {
 }
 
 /// The same friend with an array of variable length in its body, which is not
-/// recorded completely. This form has a row: the ordinary mode publishes 50 for
-/// 7 and names the reader as not verified, the site ladders and the judged
-/// engine publish nothing. The same on main before WP-609.
+/// recorded completely. Until Kiln WP-5751 the ordinary mode published 50 for 7
+/// and named the reader as not verified.
 #[test]
-fn known_wrong_such_a_friend_that_is_not_recorded_is_published_by_the_ordinary_mode() {
+fn such_a_friend_that_is_not_recorded_is_refused_in_every_mode() {
     let entity = format!(
         "template <class U> int ask() {{ {WEAK} }}\nint before() {{ return ask<int>(); }}\n\
          template <class T> struct Set {{ friend int hook(int) {{ {VLA} return 50; }} }};"
@@ -207,12 +241,7 @@ fn known_wrong_such_a_friend_that_is_not_recorded_is_published_by_the_ordinary_m
     for standard in STANDARDS {
         for (mode, options) in MODES {
             let end = migrate(&format!("no-row-vla-{mode}"), standard, options, &dep, &main);
-            let ordinary = mode == "ordinary";
-            assert_eq!(end.exits, (7, ordinary.then_some(50)), "{mode} {standard}");
-            if ordinary {
-                let named = end.gate.get("published_not_verified").and_then(Value::as_array);
-                assert_eq!(named.map(<[_]>::len), Some(1), "{standard}");
-            }
+            assert_eq!((end.exits, &end.patch[..]), ((7, None), ""), "{mode} {standard}");
         }
         let tag = format!("wp609-no-row-vla-engine-{standard}");
         let run = migrate_at(standard, &tag, &main, &[("dep/d.h", &dep)], "", JUDGED.1, None);
@@ -233,11 +262,6 @@ fn known_wrong_a_label_or_a_section_from_a_templated_body_is_published_by_the_or
                    @MAIN@return &start ? 50 : 7; }";
     let fifty = "k = [] { static int n = 50; return n; }();";
     let section_of_k = "extern int k() __attribute__((section(\"zork\")))";
-    // A friend declaration comes between the two, so the front end does not
-    // join them. Without it the image is refused.
-    let befriended = "struct Set { friend int k(); }; int k() { return 50; }";
-    let function = "extern \"C\" __attribute__((weak)) int hook();\n\
-                    @MAIN@return hook ? hook() : 7; }";
     for (name, declared, defined, main) in [
         ("label", "extern int k __asm__(\"hook\")", "int k = 50;", label),
         (
@@ -249,25 +273,44 @@ fn known_wrong_a_label_or_a_section_from_a_templated_body_is_published_by_the_or
         ("label-dynamic", "extern int k __asm__(\"hook\")", &format!("int {fifty}"), label),
         ("label-dependent", "extern typename I<T>::type k __asm__(\"hook\")", "int k = 50;", label),
         ("label-old-name", "extern int k __asm__(\"hook\")", "int k = 50;", old),
-        ("label-friend", "extern int k() __asm__(\"hook\")", befriended, function),
         ("section", section_of_k, "int k() { return 50; }", section),
         ("section-variable", &section_of_k.replace("k()", "k"), "int k = 50;", section),
     ] {
-        let int = "template <class T> struct I { using type = int; };";
-        let main = main.replace("@MAIN@", "int main() { legacy::e(); ");
-        let p = Program {
-            tag: name.to_owned(),
-            dep: CANDIDATE.replace("@ENTITY@", int).replace("@USE@", declared),
-            main: format!(
-                "{CHOSEN}namespace legacy {{ inline int e() {{ return f(S(), 0); }} }}\n\
-                 namespace acme {{ {defined} }}\n{main}\n"
-            ),
-            two: false,
-            clang: [7, 50],
-            // GCC does not compile a section of a variable at block scope.
-            gcc: (name != "section-variable").then_some([7, 7]),
-            names: &["_ZN4acme1kE"],
-        };
-        is_published_by_the_ordinary_mode_alone(&p, &STANDARDS);
+        is_published_by_the_ordinary_mode_alone(
+            &taken_over(name, declared, defined, main),
+            &STANDARDS,
+        );
     }
+}
+
+/// `defined` takes over what `declared` says of `k`.
+fn taken_over(name: &str, declared: &str, defined: &str, main: &str) -> Program {
+    let int = "template <class T> struct I { using type = int; };";
+    let main = main.replace("@MAIN@", "int main() { legacy::e(); ");
+    Program {
+        tag: name.to_owned(),
+        dep: CANDIDATE.replace("@ENTITY@", int).replace("@USE@", declared),
+        main: format!(
+            "{CHOSEN}namespace legacy {{ inline int e() {{ return f(S(), 0); }} }}\n\
+             namespace acme {{ {defined} }}\n{main}\n"
+        ),
+        two: false,
+        clang: [7, 50],
+        // GCC does not compile a section of a variable at block scope.
+        gcc: (name != "section-variable").then_some([7, 7]),
+        names: &["_ZN4acme1kE"],
+    }
+}
+
+/// The label of a function with a friend declaration between the two. Until
+/// Kiln WP-5751 the front end did not join them then, and the ordinary mode
+/// published the image.
+#[test]
+fn a_label_from_a_templated_body_with_a_friend_between_is_refused_in_every_mode() {
+    let function = "extern \"C\" __attribute__((weak)) int hook();\n\
+                    @MAIN@return hook ? hook() : 7; }";
+    let declared = "extern int k() __asm__(\"hook\")";
+    let defined = "struct Set { friend int k(); }; int k() { return 50; }";
+    let p = taken_over("label-friend", declared, defined, function);
+    is_refused_in_every_mode(&p, false, &STANDARDS);
 }
