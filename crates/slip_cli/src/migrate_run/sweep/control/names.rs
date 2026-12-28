@@ -9,8 +9,8 @@ use crate::migrate_run::census::Follows;
 /// The reason of a name that stays instead of a unit.
 pub(super) const REASON: &str = "finding_name";
 
-/// `units` with each unit of `trials` in the place of its names, for a fold that
-/// refuses a plan in which these stay. None if there is no name among them.
+/// `units` with each unit of `trials` in the place of its names. None if there is no
+/// name among them.
 pub(super) fn without(
     units: &BTreeMap<Digest, &'static str>,
     trials: &BTreeMap<Digest, BTreeSet<Digest>>,

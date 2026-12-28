@@ -216,36 +216,49 @@ impl Projection {
         let files = Value::Array(files.collect());
         // The search is over, so its answer stands if there is no such plan.
         let Some(refold) = basis.refold else { return Ok(None) };
-        let mut pins = self.trace.run.pins_with(units.keys().copied());
         // WP-819, a trial. The fold closes the ties of what stays, and what is
         // found only through all that stays then joins it, until nothing does.
-        let (mut reached, mut folds) = (BTreeMap::new(), 0);
-        let follows = loop {
-            let follows = match refold(&Pins::Exactly(pins.clone()), driver) {
-                Ok(follows) => follows,
-                Err(why) => {
-                    // WP-889: the names cannot stay, and their units may.
-                    let Some(instead) = names::without(&units, &m.trials) else { break Err(why) };
-                    units = instead;
-                    pins = self.trace.run.pins_with(units.keys().copied());
-                    reached.clear();
-                    continue;
+        let mut folds = 0;
+        let mut fold = |units: &Units| {
+            let mut pins = self.trace.run.pins_with(units.keys().copied());
+            let mut reached = BTreeMap::new();
+            let follows = loop {
+                let follows = match refold(&Pins::Exactly(pins.clone()), driver) {
+                    Ok(follows) => follows,
+                    Err(why) => break Err(why),
+                };
+                folds += 1;
+                if !reach::enabled() {
+                    break Ok(follows);
                 }
+                let held = table.reach_group(&|key| {
+                    let stays = basis.fold.stay_set.contains(key) && !back.contains(key);
+                    stays || pins.contains(key) || follows.contains_key(key)
+                });
+                if held.is_empty() {
+                    break Ok(follows);
+                }
+                pins.extend(held.keys());
+                reached.extend(held);
             };
-            folds += 1;
-            if !reach::enabled() {
-                break Ok(follows);
-            }
-            let held = table.reach_group(&|key| {
-                let stays = basis.fold.stay_set.contains(key) && !back.contains(key);
-                stays || pins.contains(key) || follows.contains_key(key)
-            });
-            if held.is_empty() {
-                break Ok(follows);
-            }
-            pins.extend(held.keys());
-            reached.extend(held);
+            let stays = follows.as_ref().ok().map(|follows| pins.len() + follows.len());
+            (follows, reached, stays)
         };
+        let (mut follows, mut reached, stays) = fold(&units);
+        // WP-889: names stay instead of their units only if no more stays with them.
+        // The next plan is the last one folded.
+        if let Some(instead) = names::without(&units, &m.trials) {
+            let least = self.trace.run.pins_with(instead.keys().copied()).len();
+            if stays.is_none_or(|stays| stays > least) {
+                let other = fold(&instead);
+                if stays.is_none_or(|stays| other.2.is_some_and(|other| other < stays)) {
+                    units = instead;
+                    (follows, reached, _) = other;
+                } else {
+                    (follows, reached, _) = fold(&units);
+                }
+            }
+        }
         let rows = units.iter().map(|(key, why)| {
             let mut row = vec![
                 ("key", Value::Str(key.to_string())),

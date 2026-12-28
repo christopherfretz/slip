@@ -549,6 +549,28 @@ int main() { app::sub::U u; app::V v; return u.f() + v.f() + app::other() - 2; }
     }
 }
 
+/// The class that declares the function as its friend stays with it. That is one
+/// more than the caller alone, so the caller stays at once.
+#[test]
+fn wp889_a_name_that_keeps_more_back_than_its_class_does_not_stay() {
+    let main = "#include \"dep/lib.h\"
+namespace app {
+inline int pick(int) { return 1; }
+struct F { friend int pick(int); int z = 0; };
+namespace sub { struct U { int f() { return pick(1); } }; }
+inline int other() { return 0; }
+}
+int main() { app::sub::U u; app::F f; return u.f() + f.z + app::other() - 1; }
+";
+    for standard in STANDARDS {
+        let ran = run("friend", PICK_IN_LIB, main, standard);
+        assert_eq!(ran.stays(), [(vec!["finding: app::sub::U".to_owned()], 0)], "{}", ran.out);
+        let stayers = vec!["app::sub::U"];
+        let end = End { stop: "refusal_free", stayers, plans: 2, judgments: 2 };
+        assert_eq!(ran.end(), end, "{}", ran.out);
+    }
+}
+
 /// The friend of the function would stay with it, and one of two equal
 /// using-directives with that. The fold refuses such a plan, so the class stays at
 /// once: no plan is spent on the function.
