@@ -19,6 +19,8 @@ pub(super) struct Measured {
     pub failures: BTreeSet<Site>,
     /// The moving units that a rejection names without a site, and why.
     pub units: BTreeMap<Digest, &'static str>,
+    /// WP-889: the units that have names in `units` in their place, with these.
+    pub trials: BTreeMap<Digest, BTreeSet<Digest>>,
     /// Those around what a rejection names, and why. See [`blame::Round`].
     pub around: BTreeMap<Digest, &'static str>,
     pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
@@ -316,11 +318,13 @@ impl Engine<'_, '_> {
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         rows.near = std::mem::take(&mut judged.blame.near);
         // WP-889: what a kept name named stays instead of the unit around it.
-        let mut units = BTreeMap::new();
+        let (mut units, mut trials) = (BTreeMap::new(), BTreeMap::new());
         for (key, why) in &judged.blame.units {
-            if let Some(names) = judged.blame.instead(key).filter(|_| *why == "finding") {
+            let names = judged.blame.instead(key).filter(|_| *why == "finding");
+            if let Some(names) = names.filter(|n| self.p.trace.run.may_try(key, n.keys())) {
+                trials.insert(*key, names.keys().copied().collect());
                 for (name, readers) in names {
-                    units.entry(*name).or_insert("finding_name");
+                    units.entry(*name).or_insert(names::REASON);
                     rows.named.entry(*name).or_default().extend(readers);
                 }
                 continue;
@@ -360,6 +364,7 @@ impl Engine<'_, '_> {
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
             units,
+            trials,
             around: judged.blame.around,
             errors: judged.blame.errors,
             unverifiable,

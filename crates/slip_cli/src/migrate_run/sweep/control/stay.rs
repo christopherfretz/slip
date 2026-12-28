@@ -2,7 +2,7 @@
 //! needs a new plan, since the names in the unit and those of its users are
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
-use super::holds::{Place, RowId, StayHold};
+use super::holds::{Place, RowId};
 use super::{
     BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, Reason, RecheckFailure,
     Result, Trace, Value, compare, json_obj, json_u64, protocol,
@@ -127,6 +127,10 @@ impl Projection {
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
             (units, files) = self.whole_files(m, &open, movers, basis.tracks, true);
+        } else if m.verdict.missing.is_empty() {
+            // WP-889: the names that cost something else move again, and their
+            // units stay. Nothing else is asked for in that step.
+            units.extend(self.trials_back(movers).into_iter().map(|unit| (unit, "finding")));
         }
         let mut answered: BTreeSet<_> = files.iter().map(|file| file.reader).collect();
         let mut doubts: Vec<(Digest, bool, BTreeSet<Digest>)> = Vec::new();
@@ -193,6 +197,8 @@ impl Projection {
         if units.is_empty() {
             return Ok(None);
         }
+        // A unit that stays gives back what stayed instead of it.
+        let back = self.trace.run.give_back(basis.round, units.keys());
         doubts.extend(
             files
                 .iter_mut()
@@ -238,7 +244,8 @@ impl Projection {
                 break Ok(follows);
             }
             let held = table.reach_group(&|key| {
-                basis.fold.stay_set.contains(key) || pins.contains(key) || follows.contains_key(key)
+                let stays = basis.fold.stay_set.contains(key) && !back.contains(key);
+                stays || pins.contains(key) || follows.contains_key(key)
             });
             if held.is_empty() {
                 break Ok(follows);
@@ -280,9 +287,10 @@ impl Projection {
             // An issue of the whole image names the units, and no reader does.
             answered.clone_from(&open);
         }
-        let keys = units.iter().map(|(key, &why)| (key, why.to_owned()));
-        let hold = StayHold::new(basis.round + 1, keys, &follows, table);
-        self.trace.run.push(hold.rows(m.row_ids(rejected, &answered)), basis.tracks)?;
+        let rows: BTreeSet<_> = m.row_ids(rejected, &answered).into_iter().collect();
+        for hold in self.step_holds(basis.round + 1, &units, &m.trials, movers, &follows, table) {
+            self.trace.run.push(hold.rows(rows.clone()), basis.tracks)?;
+        }
         self.pin_related(&units, round);
         Ok(Some(round))
     }

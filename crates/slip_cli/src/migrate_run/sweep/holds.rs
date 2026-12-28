@@ -99,7 +99,7 @@ pub(super) enum State {
     Proposed,
     Cleared,
     NotCleared,
-    /// Given back: it keeps nothing in the plans after that. No step does so yet.
+    /// Given back: it keeps nothing in the plans after that.
     Released,
 }
 
@@ -120,6 +120,23 @@ struct Tie {
     /// None if the fold gives no unit that it is tied to.
     from: Option<Digest>,
     edge: &'static str,
+}
+
+/// WP-889. The hold is a guess: what a finding on `unit` named stays instead of
+/// it. The first judgment after it decides (`control::names`).
+struct Trial {
+    unit: Digest,
+    /// The movers with a name in them that found one of the held.
+    users: BTreeSet<Digest>,
+    /// No image was judged since.
+    open: bool,
+}
+
+/// A trial that a judgment decides.
+pub(super) struct Tried {
+    pub unit: Digest,
+    pub names: BTreeSet<Digest>,
+    pub users: BTreeSet<Digest>,
 }
 
 /// What one step makes stay, and why.
@@ -146,6 +163,8 @@ pub(super) struct StayHold {
     returned: u64,
     /// An earlier step asked for the same entities for the same origin.
     repeated: bool,
+    /// Not in the report.
+    trial: Option<Trial>,
 }
 
 impl StayHold {
@@ -180,6 +199,12 @@ impl StayHold {
         self
     }
 
+    /// The keys stay instead of `unit`, until a judgment decides.
+    pub fn trial(mut self, unit: Digest, users: BTreeSet<Digest>) -> Self {
+        self.trial = Some(Trial { unit, users, open: true });
+        self
+    }
+
     /// `what` was not written at these places.
     pub fn openings(
         mut self,
@@ -201,11 +226,16 @@ impl StayHold {
         self.state != State::Released
     }
 
+    fn tries(&self) -> Option<Digest> {
+        self.trial.as_ref().map(|trial| trial.unit)
+    }
+
     fn same_step(&self, other: &Self) -> bool {
         self.keys.keys().eq(other.keys.keys())
             && self.rows == other.rows
             && self.openings.keys().eq(other.openings.keys())
             && self.bringers == other.bringers
+            && self.tries() == other.tries()
     }
 
     /// What it keeps, for what, and since which plan, in words.
@@ -366,6 +396,11 @@ pub(super) struct RunLedger {
     without_place: u64,
     /// An image was judged.
     judged: bool,
+    /// The rows of the last judgment, and those that the one before did not have.
+    last: BTreeSet<RowId>,
+    new: BTreeSet<RowId>,
+    /// The names whose hold made something else fail. They are not tried again.
+    spoiled: BTreeSet<Digest>,
 }
 
 impl RunLedger {
@@ -437,9 +472,60 @@ impl RunLedger {
             self.without_place += u64::from(!row.placed());
             seen.insert(row);
         }
+        self.new = seen.difference(&self.last).cloned().collect();
         for hold in &mut self.holds {
             hold.read(plan, &seen, movers, published);
         }
+        self.last = seen;
+    }
+
+    pub fn new_rows(&self) -> &BTreeSet<RowId> {
+        &self.new
+    }
+
+    /// Whether `names` may stay instead of `unit`. Each unit has one trial.
+    pub fn may_try<'k>(&self, unit: &Digest, names: impl IntoIterator<Item = &'k Digest>) -> bool {
+        self.holds.iter().all(|hold| hold.tries() != Some(*unit))
+            && names.into_iter().all(|name| !self.spoiled.contains(name))
+    }
+
+    /// The trials that no judgment decided before this one, and whether no other
+    /// hold is as new as they are.
+    pub fn judge_trials(&mut self) -> (Vec<Tried>, bool) {
+        let (mut open, mut plans) = (Vec::new(), BTreeSet::new());
+        for hold in self.holds.iter_mut().filter(|hold| hold.keeps()) {
+            let Some(trial) = hold.trial.as_mut().filter(|trial| trial.open) else { continue };
+            trial.open = false;
+            plans.insert(hold.plan);
+            let names = hold.keys.keys().copied().collect();
+            open.push(Tried { unit: trial.unit, names, users: trial.users.clone() });
+        }
+        let other = |hold: &StayHold| hold.trial.is_none() && plans.contains(&hold.plan);
+        let alone = !self.holds.iter().any(other);
+        (open, alone)
+    }
+
+    pub fn spoil(&mut self, names: &BTreeSet<Digest>) {
+        self.spoiled.extend(names);
+    }
+
+    /// `units` stay after the judgment of `plan`, so what stayed instead of one of
+    /// them moves again. The result is what these holds kept.
+    pub fn give_back<'k>(
+        &mut self,
+        plan: u64,
+        units: impl IntoIterator<Item = &'k Digest>,
+    ) -> BTreeSet<Digest> {
+        let units: BTreeSet<_> = units.into_iter().copied().collect();
+        let mut back = BTreeSet::new();
+        for hold in self.holds.iter_mut().filter(|hold| hold.keeps()) {
+            if hold.tries().is_some_and(|unit| units.contains(&unit)) {
+                hold.state = State::Released;
+                hold.states.push((plan, State::Released));
+                back.extend(hold.keys.keys());
+            }
+        }
+        back
     }
 
     /// Null if the run judged nothing and held nothing back.

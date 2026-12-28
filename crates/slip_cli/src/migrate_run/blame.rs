@@ -1532,6 +1532,31 @@ mod tests {
         }
     }
 
+    /// The place where the token of the finding was written has a kept name, and
+    /// so has the place where the finding is. The first is the better rank.
+    #[test]
+    fn wp889_only_the_best_rank_names_what_stays() {
+        let (mut survey, image, mut ladders, mut movers) = fixture();
+        let (named, other) = (Digest([19; 32]), Digest([20; 32]));
+        movers.extend([named, other]);
+        survey.place_spelled = true;
+        let mut second = ladders.sites[&range(2)].clone();
+        second.subjects = BTreeSet::from([other]);
+        ladders.sites.insert(range(6), second);
+        ladders.sites.get_mut(&range(2)).unwrap().subjects = BTreeSet::from([named]);
+        let mut f = finding(7, 11);
+        let at = f.location.as_mut().unwrap();
+        at.pre.source.as_mut().unwrap().spelled = Some(2);
+        at.post.source.as_mut().unwrap().spelled = Some(5);
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let mut round = Round::default();
+        round.binding(range(2), false);
+        round.binding(range(6), false);
+        round.name(KEY, READER, &f, &index, &ladders);
+        let held: Vec<_> = round.instead(&KEY).unwrap().keys().copied().collect();
+        assert_eq!(held, [named]);
+    }
+
     #[test]
     fn wp603_a_finding_is_placed_where_its_token_was_written_in_the_judged_search_only() {
         let (mut survey, image, ladders, movers) = fixture();

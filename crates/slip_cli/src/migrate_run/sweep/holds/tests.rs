@@ -431,3 +431,71 @@ fn wp820_no_key_decides_the_order_of_the_report() {
     let why: Vec<_> = rows.iter().map(|row| row.get("why").unwrap().as_str().unwrap()).collect();
     assert_eq!(why, ["diagnostic", "finding"]);
 }
+
+/// WP-889 (`spec/landed/migrate/WP-863.md` §6). `UNIT` stays instead of `unit`.
+fn trial(unit: Digest, lo: u32) -> StayHold {
+    hold([row("unknown", lo)]).trial(unit, BTreeSet::from([OTHER]))
+}
+
+/// The unit is asked for, so what stayed in its place moves again. Neither the
+/// unit nor a name that made something else fail is tried a second time.
+#[test]
+fn wp889_a_trial_that_is_given_back_keeps_nothing_and_is_not_tried_again() {
+    let [first, second, third] = [6, 7, 8].map(|n| Digest([n; 32]));
+    let mut run = RunLedger::default();
+    assert!(run.may_try(&first, [&UNIT]));
+    run.push(trial(first, 5), &[]).unwrap();
+    assert!(!run.may_try(&first, [&UNIT]) && run.may_try(&second, [&UNIT]));
+    run.read(2, [row("unknown", 5)], &BTreeSet::new(), false);
+    assert_eq!(run.give_back(2, [&second]), BTreeSet::new());
+    assert_eq!(run.pins(), BTreeSet::from([UNIT]));
+    assert_eq!(run.give_back(2, [&first, &second]), BTreeSet::from([UNIT]));
+    assert_eq!(run.pins(), BTreeSet::new());
+    let states = vec![(2, State::NotCleared), (2, State::Released)];
+    assert_eq!((run.holds[0].state, &run.holds[0].states), (State::Released, &states));
+    assert_eq!(run.give_back(3, [&first]), BTreeSet::new(), "it is given back once");
+    // Its unit had its trial, and another unit may still have one.
+    assert!(!run.may_try(&first, [&OTHER]) && run.may_try(&second, [&UNIT]));
+    run.spoil(&BTreeSet::from([UNIT]));
+    assert!(!run.may_try(&second, [&OTHER, &UNIT]) && run.may_try(&third, [&OTHER]));
+}
+
+/// Two units have a finding on one name. The name stays for the one while the
+/// other gives it back.
+#[test]
+fn wp889_two_trials_of_one_name_for_the_same_rows_are_two_holds() {
+    let [first, second] = [6, 7].map(|n| Digest([n; 32]));
+    let mut run = RunLedger::default();
+    run.push(trial(first, 5), &[]).unwrap();
+    run.push(trial(second, 5), &[]).unwrap();
+    assert!(run.holds.iter().all(|hold| !hold.repeated));
+    refused(&mut run, trial(second, 5));
+    assert_eq!(run.give_back(2, [&first]), BTreeSet::from([UNIT]));
+    assert_eq!(run.pins(), BTreeSet::from([UNIT]));
+}
+
+/// The first judgment after a trial decides it, and no later one.
+#[test]
+fn wp889_a_trial_is_judged_once_by_the_rows_that_are_new() {
+    let [first, second] = [6, 7].map(|n| Digest([n; 32]));
+    let mut run = RunLedger::default();
+    run.read(1, [row("unknown", 5)], &BTreeSet::new(), false);
+    run.push(trial(first, 5), &[]).unwrap();
+    let judged = |run: &mut RunLedger| {
+        let (open, alone) = run.judge_trials();
+        (open.into_iter().map(|t| (t.unit, t.names, t.users)).collect::<Vec<_>>(), alone)
+    };
+    run.read(2, [row("another message", 5), row("unknown", 9)], &BTreeSet::new(), false);
+    assert_eq!(*run.new_rows(), BTreeSet::from([row("unknown", 9)]));
+    let tried = |unit| (unit, BTreeSet::from([UNIT]), BTreeSet::from([OTHER]));
+    assert_eq!(judged(&mut run), (vec![tried(first)], true));
+    assert_eq!(judged(&mut run).0, []);
+    // Another hold of the same plan can be the cause of a row, one of an earlier
+    // plan cannot.
+    run.push(StayHold { plan: 3, ..hold([row("unknown", 9)]) }, &[]).unwrap();
+    run.push(StayHold { plan: 4, ..trial(second, 9) }, &[]).unwrap();
+    assert_eq!(judged(&mut run), (vec![tried(second)], true));
+    run.push(StayHold { plan: 5, ..trial(first, 9) }, &[]).unwrap();
+    run.push(StayHold { plan: 5, ..hold([row("unknown", 7)]) }, &[]).unwrap();
+    assert_eq!(judged(&mut run), (vec![tried(first)], false));
+}

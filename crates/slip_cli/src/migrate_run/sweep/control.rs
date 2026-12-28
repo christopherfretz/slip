@@ -13,6 +13,7 @@ use std::rc::Rc;
 #[cfg(test)]
 mod audit;
 mod compare;
+mod names;
 mod prepare;
 mod proposals;
 mod rows;

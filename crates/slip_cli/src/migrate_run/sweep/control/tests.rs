@@ -449,6 +449,7 @@ pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> 
         frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
         units: BTreeMap::new(),
+        trials: BTreeMap::new(),
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
         unverifiable: BTreeMap::new(),

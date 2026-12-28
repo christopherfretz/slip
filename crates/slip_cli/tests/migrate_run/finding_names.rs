@@ -55,6 +55,24 @@ impl Ran {
         stays.collect()
     }
 
+    /// The state of each hold at the end of the run.
+    fn holds(&self) -> Vec<&str> {
+        let holds = rows(control(&self.summary), "holds").iter();
+        holds.map(|hold| get_str(hold, "state").unwrap()).collect()
+    }
+
+    /// `name` stayed for `unit`, which cured nothing. Then it moved again and
+    /// `unit` stayed alone, as without the first step. `movers` move.
+    fn given_back(&self, name: &str, unit: &str, movers: usize) {
+        let steps = [format!("finding_name: {name}"), format!("finding: {unit}")];
+        assert_eq!(self.stays(), steps.map(|unit| (vec![unit], 0)), "{}", self.out);
+        assert_eq!(self.holds(), ["released", "cleared"], "{}", self.out);
+        let end = End { stop: "refusal_free", stayers: vec![unit], plans: 3, judgments: 3 };
+        assert_eq!(self.end(), end, "{}", self.out);
+        let sides = get_field(&self.summary, "sides").unwrap();
+        assert_eq!(rows(sides, "movers").len(), movers, "{}", self.out);
+    }
+
     /// The rows of the first judgment for `reason`: what each is blamed on, and
     /// the source from its place on, up to the end of the line.
     fn first(&self, reason: &str) -> Vec<(&str, &str)> {
@@ -440,5 +458,117 @@ fn wp889_character_tests_stay_and_the_classes_that_call_them_move() {
             let end = End { stop: "refusal_free", stayers: vec![DEC, HEX], plans: 2, judgments: 2 };
             assert_eq!(ran.end(), end, "{form}: {}", ran.out);
         }
+    }
+}
+
+const PICK_IN_LIB: &str =
+    "#pragma once\nnamespace lib { namespace sub { inline int pick(int) { return 50; } } }\n";
+
+/// Without the held overload its using-declaration names nothing that moves with
+/// it, and what is around that fails too. The overload moves again, and the image
+/// is the one that a run without the first step publishes.
+#[test]
+fn wp889_a_held_overload_under_a_using_declaration_still_publishes() {
+    let main = "#include \"dep/lib.h\"
+namespace app {
+inline int pick(int) { return 1; }
+inline int pick(char) { return 2; }
+namespace other_ns { using app::pick; struct W { int f() { return pick('a') + pick(1); } }; }
+namespace sub { struct U { int f() { return pick(1); } }; }
+inline int other() { return 0; }
+}
+int main() { app::sub::U u; app::other_ns::W w; return u.f() + w.f() + app::other() - 4; }
+";
+    for standard in STANDARDS {
+        let ran = run("using", PICK_IN_LIB, main, standard);
+        ran.given_back("app::pick(int)", "app::sub::U", 5);
+    }
+}
+
+/// Only the argument differs, and the callee is another one for that. The first
+/// class is written by a read-only macro, and the constant is a name.
+#[test]
+fn wp889_only_the_argument_differs_and_the_class_alone_stays() {
+    let dep = "#pragma once
+struct B { char c[4]; };
+namespace lib { struct B { char c[5]; }; inline int take(B) { return 2; } }
+#define MB() B{}
+";
+    let main = "#include \"dep/lib.h\"
+namespace app {
+inline int take(::B) { return 1; }
+struct U { int f() { return take(MB()); } };
+inline int other() { return 0; }
+}
+int main() { app::U u; return u.f() + app::other() - 1; }
+";
+    for standard in STANDARDS {
+        let ran = run("argument-callee", dep, main, standard);
+        ran.given_back("app::take(B)", "app::U", 2);
+    }
+}
+
+#[test]
+fn wp889_a_hidden_argument_name_and_the_class_alone_stays() {
+    let dep = "#pragma once
+inline constexpr long kD = 1;
+namespace lib { inline constexpr int kD = 1; inline int take(int) { return 2; } }
+";
+    let main = "#include \"dep/lib.h\"
+namespace app {
+inline int take(long) { return 1; }
+struct U { int f() { return take(kD); } };
+inline int other() { return 0; }
+}
+int main() { app::U u; return u.f() + app::other() - 1; }
+";
+    for standard in STANDARDS {
+        let ran = run("argument-name", dep, main, standard);
+        ran.given_back("app::take(long)", "app::U", 2);
+    }
+}
+
+/// A template that moves finds the held function no more, and each template that
+/// calls that one would stay after it, one plan for each.
+#[test]
+fn wp889_a_held_function_does_not_take_the_templates_with_it() {
+    let main = "#include \"dep/lib.h\"
+namespace app {
+inline int pick(int) { return 1; }
+template <class T> inline int one(T x) { return pick(x); }
+template <class T> inline int two(T x) { return one(x); }
+struct V { int f() { return two(1); } };
+namespace sub { struct U { int f() { return pick(1); } }; }
+inline int other() { return 0; }
+}
+int main() { app::sub::U u; app::V v; return u.f() + v.f() + app::other() - 2; }
+";
+    for standard in STANDARDS {
+        let ran = run("templates", PICK_IN_LIB, main, standard);
+        ran.given_back("app::pick(int)", "app::sub::U", 5);
+    }
+}
+
+/// The mark is on the name of the macro and not on that of the function in its
+/// argument. So no kept name is there, and the class stays.
+#[test]
+fn limit_wp889_a_call_inside_a_macro_argument_keeps_the_class() {
+    let dep =
+        "#pragma once\n#define ID(x) x\nnamespace lib { inline int take(int) { return 50; } }\n";
+    let main = "#include \"dep/lib.h\"
+namespace app {
+inline int take(long) { return 1; }
+struct U { int f() { return ID(take(1)); } };
+inline int other() { return 0; }
+}
+int main() { app::U u; return u.f() + app::other() - 1; }
+";
+    for standard in STANDARDS {
+        let ran = run("macro-argument", dep, main, standard);
+        assert_eq!(ran.first("finding"), [("unit", "ID(take(1)); } };")], "{}", ran.out);
+        assert_eq!(ran.stays()[0], (vec!["finding: app::U".to_owned()], 0), "{}", ran.out);
+        let end = ran.end();
+        assert_eq!(end.stop, "base_verified", "{}", ran.out);
+        assert!(end.stayers.contains(&"app::U"), "{}", ran.out);
     }
 }
