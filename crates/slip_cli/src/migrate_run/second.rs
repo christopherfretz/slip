@@ -1275,8 +1275,11 @@ pub(super) mod tests {
             let open = |answer| Covered::of(reader, &answer, &rows(class), false).err();
             assert_eq!(open(same(1)).is_none(), class != RowClass::Unknown, "{class:?}");
             for (answer, part) in [
-                (same(0), "nothing that is written with a moved name, and 1 decided row(s)"),
-                (not_read(), "nothing that is written with a moved name, and 1 decided row(s)"),
+                (same(0), "nothing that is written with a moved name, and 1 row(s) differ in more"),
+                (
+                    not_read(),
+                    "nothing that is written with a moved name, and 1 row(s) differ in more",
+                ),
                 (by_another(), "not c++ by /other/c++ (another 1.0)"),
                 (nameless([]), "the front end has no name for the symbol"),
                 (said("no compiler"), "/no/c++ is not on this machine"),
@@ -1288,12 +1291,10 @@ pub(super) mod tests {
         }
     }
 
-    /// WP-907: without a moved name a decided row of an instantiation that
-    /// differs bars the reader, and no other kind of row does. With one, nothing
-    /// changes, also where the compile lists no changed file.
-    #[test]
-    fn wp907_a_decided_row_bars_a_reader_without_a_moved_name() {
-        use FindingKind::{Changed, DerivedChanged, DerivedIndeterminate, Removed};
+    /// The answer for a reader with two rows of `kind` behind a `changed` one,
+    /// if the code is equal. With a moved name the reader is accepted, also where
+    /// the compile lists no changed file.
+    fn without_a_moved_name(kind: FindingKind) -> Option<String> {
         let reader = Digest([1; 32]);
         let row = |kind, name: &str| JudgedRow {
             key: Digest([3; 32]),
@@ -1306,17 +1307,48 @@ pub(super) mod tests {
             why: String::new(),
             further: false,
         };
-        for kind in [Changed, Removed, DerivedIndeterminate, DerivedChanged] {
-            let differing = vec![row(Changed, "S"), row(kind, "f<int>"), row(kind, "g<int>")];
-            let rows = OpenRows { equal: 1, differing };
-            let open = |answer| Covered::of(reader, &answer, &rows, false).err();
-            assert_eq!(open(same(1)), None, "{kind:?}");
-            let listed_nothing = Same { moved: 1, ..Same::default() };
-            assert_eq!(open(Answer::Same(listed_nothing)), None, "{kind:?}");
-            let why = "the compiler emits nothing that is written with a moved name, and 2 decided row(s) of an instantiation differ: `f<int>` at /s/a.h:7";
-            let why = (kind == DerivedChanged).then(|| why.to_owned());
-            assert_eq!(open(same(0)), why, "{kind:?}");
-        }
+        let changed = row(FindingKind::Changed, "S");
+        let differing = vec![changed, row(kind, "f<int>"), row(kind, "g<int>")];
+        let rows = OpenRows { equal: 1, differing };
+        let open = |answer| Covered::of(reader, &answer, &rows, false).err();
+        assert_eq!(open(same(1)), None, "{kind:?}");
+        let listed_nothing = Same { moved: 1, ..Same::default() };
+        assert_eq!(open(Answer::Same(listed_nothing)), None, "{kind:?}");
+        open(same(0))
+    }
+
+    /// How a reader is refused for two rows of a kind that `name` names.
+    fn barred_by(name: &str) -> Option<String> {
+        Some(format!(
+            "the compiler emits nothing that is written with a moved name, and 2 row(s) differ in more than the sets of lookups: {name} `f<int>` at /s/a.h:7"
+        ))
+    }
+
+    /// WP-907 §1 rule 1: a declaration that differs only in what its lookups
+    /// could find does not bar a reader without a moved name.
+    #[test]
+    fn wp907_a_changed_row_does_not_bar_a_reader_without_a_moved_name() {
+        assert_eq!(without_a_moved_name(FindingKind::Changed), None);
+    }
+
+    /// The same of one assertion under two keys.
+    #[test]
+    fn wp907_a_removed_row_does_not_bar_a_reader_without_a_moved_name() {
+        assert_eq!(without_a_moved_name(FindingKind::Removed), None);
+    }
+
+    /// WP-907 §1 rule 1: a decided row of an instantiation bars it.
+    #[test]
+    fn wp907_a_derived_changed_row_bars_a_reader_without_a_moved_name() {
+        let why = without_a_moved_name(FindingKind::DerivedChanged);
+        assert_eq!(why, barred_by("derived_changed"));
+    }
+
+    /// So does an undecided one: it can hide a decided change.
+    #[test]
+    fn wp907_a_derived_indeterminate_row_bars_a_reader_without_a_moved_name() {
+        let why = without_a_moved_name(FindingKind::DerivedIndeterminate);
+        assert_eq!(why, barred_by("derived_indeterminate"));
     }
 
     /// WP-907: a run counts the accepted readers without a moved name, and names

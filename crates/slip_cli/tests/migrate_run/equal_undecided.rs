@@ -655,7 +655,7 @@ pub(super) fn left_out(ran: &Ran, why: &str) {
 }
 
 /// §3 as WP-907 has it: equal code in which no moved name stands decides the
-/// reader too, as no decided row of an instantiation differs. The value is the
+/// reader too, as every undecided row is equal. The value is the
 /// one that the move changes with GCC if the namespace has a `k`.
 #[test]
 fn wp907_a_comparison_of_nothing_that_moved_decides_the_reader() {

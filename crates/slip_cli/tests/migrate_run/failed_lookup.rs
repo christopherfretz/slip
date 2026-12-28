@@ -218,8 +218,8 @@ fn wp907_known_loss_an_unrelated_function_in_the_destination() {
         let [reader] = wp463_ladders::rows(summary, "unconfirmed") else {
             panic!("{at}: {summary:?}")
         };
-        let why = "the compiler emits nothing that is written with a moved name, and 1 decided \
-                   row(s) of an instantiation differ: `";
+        let why = "the compiler emits nothing that is written with a moved name, and 1 row(s) \
+                   differ in more than the sets of lookups: derived_changed `";
         let reason = get_str(reader, "reason").unwrap();
         assert!(reason.starts_with(why), "{at}: {reason}");
     });

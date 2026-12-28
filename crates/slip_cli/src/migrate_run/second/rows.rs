@@ -42,19 +42,41 @@ pub(super) fn held(rows: &Undecided, hold: bool) -> Option<String> {
 }
 
 /// Why the rows of a reader bar its acceptance if the compiler emits nothing for
-/// it that is written with a moved name; `None`: they do not (WP-907). A
-/// decided row of an instantiation, such as another function that a constant
-/// expression calls, says that something selected another entity, and nothing
-/// that is emitted shows which.
+/// it that is written with a moved name; `None`: they do not (WP-907). Nothing
+/// that is emitted speaks for a row there. So each row that differs has to be one
+/// that verify decided equal but for the sets of its lookups.
 pub(super) fn held_without_a_name(rows: &Undecided) -> Option<String> {
-    let mut found = rows.differing.iter().filter(|row| row.kind == FindingKind::DerivedChanged);
+    let mut found = rows.differing.iter().filter(|row| !equal_but_for_sets(row.kind));
     let row = found.next()?;
     Some(format!(
-        "the compiler emits nothing that is written with a moved name, and {} decided row(s) of an instantiation differ: `{}` at {}",
+        "the compiler emits nothing that is written with a moved name, and {} row(s) differ in more than the sets of lookups: {} `{}` at {}",
         found.count() + 1,
+        row.kind_name(),
         row.name,
         place(row)
     ))
+}
+
+/// Whether verify leaves a row of this kind to the comparison only for what
+/// lookups could find. It decided all else in the row, and that is equal. A new
+/// kind has to be decided here.
+fn equal_but_for_sets(kind: FindingKind) -> bool {
+    match kind {
+        // A marked declaration, and one assertion under two keys. No other row
+        // of these kinds is left to the comparison (`SETS_ONLY`, `ASSERTION`).
+        FindingKind::Changed | FindingKind::Removed => true,
+        // Another choice in an instantiation.
+        FindingKind::DerivedChanged => false,
+        // One undecided part leaves the whole row undecided, and a decided
+        // change beside it does not show.
+        FindingKind::DerivedIndeterminate => false,
+        // Verify leaves no differing row of these kinds to the comparison.
+        FindingKind::Added
+        | FindingKind::Indeterminate
+        | FindingKind::DerivedOnlyPre
+        | FindingKind::DerivedOnlyPost
+        | FindingKind::SideEffectUnplaced => false,
+    }
 }
 
 fn place(row: &JudgedRow) -> String {
