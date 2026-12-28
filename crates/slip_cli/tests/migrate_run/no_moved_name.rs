@@ -254,3 +254,33 @@ fn wp907_a_reader_that_emits_nothing_is_accepted() {
         unnamed(&ran, &["only.cpp"]);
     });
 }
+
+/// §4, a limit: the front end leaves an assertion on the call of a generic
+/// lambda undecided in both images, and such a row is judged as beside a moved
+/// name (WP-877). After the move the lambda calls the function that moved. The
+/// condition holds for either, or the image would not parse.
+#[test]
+fn known_limit_wp907_an_undecided_assertion_that_calls_another_function_is_published() {
+    let dep = "#pragma once
+namespace acme { struct OS {}; template <class T> constexpr int emit(T, long) { return 1; } }
+";
+    let own = "#pragma once
+#include \"dep/w.h\"
+namespace legacy { constexpr int emit(acme::OS, int) { return 2; } }
+";
+    let asks = "static_assert([](auto t) { return emit(t, 0); }(OS()) < 9, \"x\");";
+    let main = "#include \"own.h\"\n#include \"dep/t.h\"\nint main() { return 0; }\n";
+    for (tag, asks) in [("scope", asks.to_owned()), ("class", format!("struct I {{ {asks} }};"))] {
+        let t = format!("#pragma once\n#include \"dep/w.h\"\nnamespace acme {{ {asks} }}\n");
+        let files = [("dep/w.h", dep), ("dep/t.h", &*t), ("own.h", own), ("m.cpp", main)];
+        each(|compiler, standard, mode| {
+            let case = Case::new(&format!("lambda-{tag}"), &files);
+            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            moved(&ran, compiler, standard, [0, 0]);
+            unnamed(&ran, &["m.cpp"]);
+            let said = undecided(&ran, "/m.cpp");
+            let [row] = rows(said, "differing") else { panic!("{}: {said:?}", ran.at) };
+            assert_eq!(get_str(row, "row"), Some("derived_indeterminate"), "{}", ran.at);
+        });
+    }
+}
