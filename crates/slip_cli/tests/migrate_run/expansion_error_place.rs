@@ -256,7 +256,7 @@ fn beside_argument_lookup(kinds: &[&str], prefixes: &[&str]) -> [(&'static str, 
         "#pragma once\nnamespace app {{\nstruct C {{}};\n{}}}\n",
         found.collect::<String>()
     );
-    let calls: String = prefixes.iter().map(|p| format!("{p}_##Name(c) + ")).collect();
+    let calls = prefixes.iter().flat_map(|p| [*p, "_##Name(c) + "]).collect::<String>();
     let main = format!(
         "#include \"dep/lib.h\"
 #include \"h.h\"
@@ -282,11 +282,12 @@ int main() {{ return app::f(); }}
 /// place is named: the file stays, and what `h.h` has moves.
 #[test]
 fn wp898_an_invocation_with_two_refused_names_is_not_placed() {
-    let all: [(&str, &[&str], &[&str], &[&str], u64); 2] = [
-        ("two", &["one", "two"], &["d"], &["app::e_one()", "app::e_two()", "app::f()"], 3),
-        ("five", &["one"], &["a", "b", "c", "d"], &["app::e_one()", "app::f()"], 5),
-    ];
-    for (tag, kinds, prefixes, stayers, movers) in all {
+    let two = ["app::e_one()", "app::e_two()", "app::f()"];
+    let five = ["app::e_one()", "app::f()"];
+    for (tag, kinds, prefixes, stayers, movers) in [
+        ("two", &["one", "two"][..], &["d"][..], &two[..], 3),
+        ("five", &["one"], &["a", "b", "c", "d"], &five, 5),
+    ] {
         let files = beside_argument_lookup(kinds, prefixes);
         let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
         for standard in STANDARDS {

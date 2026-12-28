@@ -151,7 +151,8 @@ pub struct RefusedName {
     pub path: Vec<u8>,
     pub lo: u64,
     pub hi: u64,
-    /// As it is spelled. Empty for an opening or a directive.
+    /// As it is spelled. For an opening or a directive, a zero byte and the digests
+    /// of what the refusal is for.
     pub name: Vec<u8>,
 }
 
@@ -549,11 +550,14 @@ impl MigrateClaimBuilder {
     }
 
     /// The names of every refusal, in the judged search. One that is for no
-    /// written name counts as a name of its own.
-    fn refused_names(&self) -> BTreeSet<RefusedName> {
+    /// written name is told from others by what it is for.
+    pub(super) fn refused_names(&self) -> BTreeSet<RefusedName> {
         let refused = self.claims.iter().filter(|c| self.judged && c.stance == Stance::Refuse);
         let rows = refused.flat_map(|c| {
-            let unnamed = c.names.is_empty().then(Vec::new);
+            let unnamed = c.names.is_empty().then(|| {
+                let subjects = c.subjects.iter().flat_map(Digest::as_bytes);
+                std::iter::once(&0).chain(subjects).copied().collect()
+            });
             c.names.iter().cloned().chain(unnamed).map(|name| RefusedName {
                 path: self.files[&c.file].path.clone(),
                 lo: c.lo,

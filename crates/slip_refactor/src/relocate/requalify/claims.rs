@@ -1797,18 +1797,19 @@ pub fn write_claims_declining<L: BasisPartLoader>(
     // WP-898: what a refusal merges, by name.
     let mut names_at: BTreeMap<(FileId, u64, u64), BTreeSet<Vec<u8>>> = BTreeMap::new();
     for (k, group) in groups {
-        if builder.judged && group.iter().any(|c| matches!(c.stance, Stance::Refuse { .. })) {
-            let edited = group
-                .iter()
-                .filter(|c| matches!(c.stance, Stance::Refuse { .. } | Stance::Replace { .. }));
-            names_at.insert(k, edited.map(|c| spelled_name(ast, c.anchor)).collect());
-        }
+        let edits = |c: &&Claim| matches!(c.stance, Stance::Refuse { .. } | Stance::Replace { .. });
+        let edited: Vec<_> = group.iter().filter(edits).map(|c| c.anchor).collect();
         if !judge_offers.is_empty() && group.len() != 1 {
             for claim in &group {
                 judge_offers.remove(&claim.anchor);
             }
         }
         if let Some(c) = settle(group, &mut counters)? {
+            // `settle` also refuses edits that differ.
+            if builder.judged && matches!(c.stance, Stance::Refuse { .. }) {
+                let names = edited.into_iter().map(|anchor| spelled_name(ast, anchor));
+                names_at.insert(k, names.collect());
+            }
             by_site.insert(k, c);
         }
     }
@@ -4350,6 +4351,40 @@ using namespace legacy::fs;
                 )
                 .unwrap();
             assert!(!delivers_nomination(id, site, old_leg, &[claim], &builder));
+        });
+    }
+
+    /// Two openings or directives that are refused at one place are two, unless they
+    /// are refused for the same entities. A written name is one more.
+    #[test]
+    fn wp898_refusals_without_a_name_are_told_apart_by_what_they_are_for() {
+        with_anchor(|_, file| {
+            let files = |_| {
+                let content = slip_model::hash::content_digest(b"");
+                Some(FileRef { path: b"/src/a.cpp".to_vec(), size: 0, content })
+            };
+            let mut builder = MigrateClaimBuilder::new();
+            let refuse = |builder: &mut MigrateClaimBuilder, of: u8| {
+                let of = vec![Digest([of; 32])];
+                let (reason, tier) = (Reason::DirectiveVisibilityUnknown, tiers::T0);
+                builder
+                    .push_refuse(file, 4, 7, reason, of.clone(), of, tier, None, &files)
+                    .unwrap();
+            };
+            refuse(&mut builder, 1);
+            assert!(builder.refused_names().is_empty(), "the judged search only");
+            builder.judged = true;
+            refuse(&mut builder, 1);
+            assert_eq!(builder.refused_names().len(), 1);
+            refuse(&mut builder, 2);
+            assert_eq!(builder.refused_names().len(), 2);
+            refuse(&mut builder, 1);
+            builder.set_last_names(BTreeSet::from([b"app::x".to_vec()]));
+            let rows = builder.refused_names();
+            assert_eq!(rows.len(), 3);
+            let place = |row: &super::super::super::blocks::RefusedName| (row.lo, row.hi);
+            assert!(rows.iter().all(|row| place(row) == (4, 7)));
+            assert!(rows.iter().any(|row| row.name == b"app::x"));
         });
     }
 
