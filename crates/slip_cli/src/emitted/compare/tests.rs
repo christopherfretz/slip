@@ -407,11 +407,10 @@ fn wp713_a_changed_text_is_named_with_its_function() {
 #[test]
 fn wp883_all_changed_texts_are_given() {
     let map = map(&["legacy::f()"], &["legacy::g()", "legacy::h()"]);
-    let program = |f: &str, texts: [&str; 3]| {
-        let [a, b, c] = texts.map(|text| text.to_owned());
-        printing(f, "", &a, "")
-            + &printing("_ZN6legacy1gEv", "", &b, "").replace(".LC0", ".LC1")
-            + &printing("_ZN6legacy1hEv", "", &c, "").replace(".LC0", ".LC2")
+    let program = |f: &str, [a, b, c]: [&str; 3]| {
+        printing(f, "", a, "")
+            + &printing("_ZN6legacy1gEv", "", b, "").replace(".LC0", ".LC1")
+            + &printing("_ZN6legacy1hEv", "", c, "").replace(".LC0", ".LC2")
     };
     let source = program("_ZN6legacy1fEv", ["legacy::a", "legacy::a", r#"legacy::\"b\""#]);
     let image = program("_ZN4acme1fEv", ["acme::a", "acme::a", r#"acme::\"b\""#]);
