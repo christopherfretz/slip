@@ -1797,6 +1797,44 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
     },
 ];
 
+/// The refuted directive of `DIRECTIVE_TAKEN` in a reader that has a refuted name too.
+const DIRECTIVE_BESIDE_A_NAME: &[Case] = &[
+    Case {
+        name: "beside-a-name",
+        main: r#"#include "a.h"
+namespace yaml { inline int pick(int) { return 50; } }
+namespace llvm { namespace yaml { inline int pick(long) { return 0; } } }
+#define KEEP int only(); struct R {};
+int other();
+namespace llvm { template <class T> int top(T x) { return x; } }
+namespace mason { inline int top(int) { return 55; } }
+#define ID(c) c
+template <class T> int call(T x) { return ID(llvm::top(x)); }
+namespace llvm {
+using namespace yaml;
+int run() { return A0().v + Y0().v + Seq<int>::n() + pick(1) + other() - 6; }
+}
+int main() { return llvm::run() + call(1) - 1; }
+"#,
+        extra: &[("a.h", "#pragma once
+namespace llvm { struct A0 { int v = 1; }; struct A1 {}; struct A2 {}; struct A3 {}; struct A4 {}; struct A5 {}; struct A6 {}; struct A7 {}; struct A8 {}; struct A9 {}; }
+namespace llvm { namespace yaml { struct Y0 { int v = 1; }; struct Y1 {}; struct Y2 {}; struct Y3 {}; struct Y4 {}; struct Y5 {}; struct Y6 {}; struct Y7 {}; struct Y8 {}; struct Y9 {}; } }
+namespace llvm { namespace yaml { template <class T> struct Seq { static int n() { return 1; } }; } }
+#define REOPEN(T) namespace llvm { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }
+REOPEN(int)
+"), ("b.h", "#pragma once
+namespace llvm { namespace yaml { struct K0 { int v = 1; }; } }
+namespace llvm { struct L0 { int v = 1; }; }
+"), ("o.cpp", r#"#include "a.h"
+#include "b.h"
+int other() { return llvm::yaml::K0().v + llvm::L0().v; }
+"#)],
+        policy: "stay llvm::yaml::K0\nstay llvm::run",
+        judged: 2,
+        end: Rejected(&["m.cpp: finding: Added", "m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged", "m.cpp: finding: Removed"]),
+    },
+];
+
 /// Limits: a right image exists, and the search does not find it.
 const LIMITS: &[Case] = &[
     Case {
@@ -2182,6 +2220,13 @@ fn wp603_tries_a_directives_original_text_last() {
 #[test]
 fn wp603_rejects_a_directive_whose_original_text_finds_another_namespace() {
     check("directive-taken", DIRECTIVE_TAKEN);
+}
+
+/// WP-884. The name holds what it names. The directive holds nothing for what is found
+/// through it: the next step holds the file, as where there is no such name.
+#[test]
+fn wp884_a_refuted_name_beside_a_refuted_directive_holds_what_it_names() {
+    check("directive", DIRECTIVE_BESIDE_A_NAME);
 }
 
 /// The site of `name` in `file`: its spelling is refused, and it has this

@@ -742,8 +742,10 @@ const PICK: &str = "namespace legacy { inline int pick(int) { return 5; } }";
 /// The rejection names no moving unit, only a place in one. That unit stays,
 /// and what is beside it moves. The next program is the same one, with a macro
 /// of the read-only header in that unit. It calls the overload that moves,
-/// and with the unit staying it would call the other one: 5 instead of 9. In
-/// the last two programs `g` moves with that overload, and the value stays 9.
+/// and with the unit staying it would call the other one: 5 instead of 9. So
+/// that overload stays too (WP-884); in `opening`, where a macro body has the
+/// call, all of the file stays. In the last two programs `g` moves with that
+/// overload. The value stays 9 in all.
 #[test]
 fn wp636_the_unit_around_the_place_of_an_error_stays() {
     let enums = ["enum E { a = 4 };", "enum class E { a = 4 }; using enum E;"];
@@ -835,10 +837,19 @@ int main() { return legacy::g(); }\n";
                 gcc_agrees(standard, &wrong);
                 continue;
             }
-            let file = ["legacy::pick(int)", "legacy::unrelated()"];
-            let steps: Vec<_> = stays(&right.summary).into_iter().map(|stay| stay.0).collect();
-            let steps: Vec<_> = steps.iter().map(|units| &units[..]).collect();
-            is_refused(&wrong, name, &steps, "finding", &file);
+            if name == "opening" {
+                let file = ["legacy::pick(int)", "legacy::unrelated()"];
+                is_refused(&wrong, name, &[&["legacy::f()"]], "finding", &file);
+                continue;
+            }
+            // The call in the unit that stayed has a name, and what it names stays
+            // for it (WP-884). What is beside them moves.
+            assert_eq!(wrong.stop(), "refusal_free", "{name}: {:?}", wrong.summary);
+            let mut steps = stays(&right.summary);
+            steps.push((vec!["legacy::pick(int)"], "refuted_name", vec!["m.cpp"]));
+            assert_eq!(stays(&wrong.summary), steps, "{name}");
+            assert_eq!(wrong.side("movers").len(), 1, "{name}");
+            gcc_agrees(standard, &wrong);
         }
     }
 }

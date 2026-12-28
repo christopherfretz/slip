@@ -502,7 +502,8 @@ fn wp802_a_specialization_that_adds_a_hiding_base_is_not_published() {
 /// The right twin: the base of the specialization hides nothing, and every compiler
 /// returns 4 before and after. The engine published it until Kiln WP-5792. Slip takes no
 /// proposal from that record, so the image keeps `p.legacy::B::m()`, which does not
-/// compile. The ladders give that name a using-declaration and publish the rest.
+/// compile. The loss is `legacy::B`: with the engine it stays for that name and the rest
+/// moves (WP-884). The ladders give the name a using-declaration and publish the rest.
 /// A closed world changes nothing: there is no code to compare (WP-799).
 #[test]
 fn wp802_known_loss_a_specialization_whose_base_hides_nothing() {
@@ -513,7 +514,14 @@ fn wp802_known_loss_a_specialization_whose_base_hides_nothing() {
             let (patch, _, summary, values) =
                 migrated_with(&both_gcc(), &tag, standard, options, &source, "");
             unmoved(&tag, &values, 4, 4);
-            assert_eq!(lost(&tag, &summary, &patch), [UNKNOWN_LEGACY], "{tag}");
+            // The class that the name was found to name stays (WP-884).
+            let first = format!("a.cpp: {UNKNOWN_LEGACY}");
+            assert_eq!(wp636_stays::first_rejection(&summary), [first], "{tag}");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            let named = (vec!["legacy::B"], "refuted_name", vec!["a.cpp"]);
+            assert_eq!(wp636_stays::stays(&summary), [named], "{tag}");
+            assert!(patch.contains("+struct Hides : acme::OB {"), "{tag}: {patch}");
+            assert_eq!(values.len(), 2, "{tag}");
         }
         for (mode, options) in PUBLISHING_LADDERS {
             let tag = format!("specialized-Plain-{standard}-{mode}");
