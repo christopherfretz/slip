@@ -1509,6 +1509,24 @@ fn wp892_the_parts_of_an_entity_count_in_the_order_of_the_text() {
     }
 }
 
+/// WP-892 §1: a part counts every definition of the entity, also one without a string
+/// constant. Two blocks have no label and headers that differ in spaces alone; only
+/// the second has a constant.
+#[test]
+fn wp892_a_definition_without_a_constant_counts_as_a_part() {
+    let program = |f: &str, text: &str| {
+        let block = |header: &str, body: &str| format!("\t.section\t{header}\n\t.long\t1\n{body}");
+        block(".info,  \"a\",@progbits", "")
+            + &function(f, &["ret"])
+            + &block(".info, \"a\",@progbits", &format!("\t.string\t\"{text}\"\n"))
+    };
+    let map = map(&["legacy::f()"], &[]);
+    let source = program("_ZN6legacy1fEv", "b");
+    let found = slots(&said(&source, &program("_ZN4acme1fEv", "v"), &map));
+    let places: Vec<_> = found.iter().map(|[at, ..]| &**at).collect();
+    assert_eq!(places, ["(no label) .info, \"a\",@progbits#1:1:0"]);
+}
+
 /// WP-892: two local functions that nothing uses are paired by what they hold, so a
 /// text that changed can put the other one beside a function. The slot says so: its
 /// place in the source is right, and that in the image is another function.
