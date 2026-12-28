@@ -549,6 +549,75 @@ int main() { app::sub::U u; app::V v; return u.f() + v.f() + app::other() - 2; }
     }
 }
 
+/// `X` stays for a finding that no kept name has, in the step that tries `pick`. The
+/// new error is in `one`, which calls `pick`: only the trial can be the cause.
+#[test]
+fn wp889_a_trial_beside_another_hold_goes_back_for_what_its_users_lose() {
+    let dep = format!(
+        "{PICK_IN_LIB}struct B {{ char c[4]; }};
+namespace lib {{ struct B {{ char c[5]; }}; }}
+#define SIZE() sizeof(B)
+"
+    );
+    let main = "#include \"dep/lib.h\"
+namespace app {
+inline int pick(int) { return 1; }
+template <class T> inline int one(T x) { return pick(x); }
+template <class T> inline int two(T x) { return one(x); }
+struct V { int f() { return two(1); } };
+namespace sub { struct U { int f() { return pick(1); } }; }
+struct X { int f() { return SIZE(); } };
+inline int other() { return 0; }
+}
+int main() { app::sub::U u; app::V v; app::X x; return u.f() + v.f() + x.f() + app::other() - 6; }
+";
+    for standard in STANDARDS {
+        let ran = run("users", &dep, main, standard);
+        let stays = [
+            (vec!["finding: app::X".to_owned(), "finding_name: app::pick(int)".to_owned()], 0),
+            (vec!["finding: app::sub::U".to_owned()], 0),
+        ];
+        assert_eq!(ran.stays(), stays, "{}", ran.out);
+        assert_eq!(ran.holds(), ["released", "cleared", "cleared"], "{}", ran.out);
+        let stayers = vec!["app::X", "app::sub::U"];
+        let end = End { stop: "refusal_free", stayers, plans: 3, judgments: 3 };
+        assert_eq!(ran.end(), end, "{}", ran.out);
+    }
+}
+
+/// `X` stays in the same step as `pick`, and its call then finds nothing. That is no
+/// reason to give `pick` back. It goes back when the file of `U` stays, and moves: one
+/// more than with `U` in the first step.
+#[test]
+fn wp889_a_row_that_another_hold_can_cause_does_not_end_a_trial() {
+    let dep = "#pragma once
+namespace lib {
+inline int pick(char) { return 50; }
+namespace sub { inline int pick(int) { return 53; } }
+inline int hid(int) { return 9; }
+}
+#define HID(s) hid(s)
+";
+    let main = "#include \"dep/lib.h\"
+namespace app {
+inline int hid(long) { return 3; }
+inline int pick(int) { return 1; }
+struct X { int f() { return HID(1); } };
+namespace sub { struct U { int f() { return pick(1); } }; }
+inline int other() { return 0; }
+}
+int main() { app::sub::U u; app::X x; return u.f() + x.f() + app::other() - 4; }
+";
+    for standard in STANDARDS {
+        let ran = run("beside", dep, main, standard);
+        assert_eq!(ran.stays().len(), 2, "{}", ran.out);
+        assert_eq!(ran.holds(), ["released", "cleared", "cleared"], "{}", ran.out);
+        let stayers = vec!["app::X", "app::hid(long)", "app::other()", "app::sub::U"];
+        let end = End { stop: "refusal_free", stayers, plans: 3, judgments: 3 };
+        assert_eq!(ran.end(), end, "{}", ran.out);
+    }
+}
+
 /// The class that declares the function as its friend stays with it. That is one
 /// more than the caller alone, so the caller stays at once.
 #[test]
