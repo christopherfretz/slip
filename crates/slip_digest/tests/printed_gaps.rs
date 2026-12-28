@@ -275,6 +275,19 @@ fn wp891_the_gap_is_where_the_tokens_are_written() {
     check(&[("main.cpp", &main), ("a.h", header)], &[], one, spaced);
 }
 
+/// `1` ends at the offset of its file at which `+` starts in another: they print
+/// without a space, and touch in no file.
+#[test]
+fn wp891_two_tokens_of_different_files_give_no_gap() {
+    let (one, plus) = ("#define A 1\n", "#define P  +\n");
+    assert_eq!(one.find('1').map(|at| at + 1), plus.find('+'));
+    let main = format!(
+        "{HEAD}#include \"a.h\"\n#include \"p.h\"\n#define ID(x) x\n\
+         void f() {{ E(ID(A)ID(P)«val»); }}\n"
+    );
+    check(&[("main.cpp", &main), ("a.h", one), ("p.h", plus)], &[], "1+val", None);
+}
+
 /// No gap at a token that `##` made or that stands in no file.
 #[test]
 fn wp891_a_token_that_no_file_has_gives_no_gap() {
