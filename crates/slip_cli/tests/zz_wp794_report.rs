@@ -5,7 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn run(tag: &str, files: &[(&str, &str)], mode: &str) -> String {
+fn run(tag: &str, files: &[(&str, &str)], mode: &str, cxx: &str) -> String {
     let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(tag);
     let _ = fs::remove_dir_all(&root);
     let src = root.join("src");
@@ -16,7 +16,7 @@ fn run(tag: &str, files: &[(&str, &str)], mode: &str) -> String {
         if name.ends_with(".cpp") {
             let file = src.join(name).display().to_string();
             db.push(format!(
-                "{{\"directory\":\"{0}\",\"file\":\"{file}\",\"arguments\":[\"g++\",\"-std=c++20\",\"-I{0}\",\"-c\",\"{file}\"]}}",
+                "{{\"directory\":\"{0}\",\"file\":\"{file}\",\"arguments\":[\"{cxx}\",\"-std=c++20\",\"-I{0}\",\"-c\",\"{file}\"]}}",
                 src.display()
             ));
         }
@@ -72,6 +72,7 @@ fn zz_wp794_a_reader_that_reads_no_changed_file() {
             ("m.cpp", "int main() { return 7; }\n"),
         ],
         "--site-ladders",
+        "g++",
     );
     assert!(summary.contains("\"compared\":1,\"no_changed_file\":3"), "{summary}");
     assert!(summary.contains("\"undecided\":2"), "{summary}");
@@ -90,11 +91,16 @@ template <class F, class A, class L, class = decltype(dv<F>()(dv<A>()))>
 constexpr int can(L, int) { return 7; }
 template <class F, class A, class L> constexpr int can(L, long) { return 50; }
 constexpr auto t = [](auto x) -> decltype(k({}, x), char()) { return 0; };
-template <int N> int f() { return N; }
-int main() { return f<([] { struct L { }; return can<decltype(t), legacy::E, L>(L{}, 0); }())>() + legacy::g(); }
+void f() noexcept(([] { struct L { }; return can<decltype(t), legacy::E, L>(L{}, 0); }()) == 7) {}
+int main() { char a[([] { struct L { }; return can<decltype(t), legacy::E, L>(L{}, 0); }())]; return sizeof a + legacy::g(); }
 ";
-    let summary =
-        run("zz-wp794-never-compared", &[("dep/dep.h", dep), ("m.cpp", main)], "--site-ladders");
-    assert!(summary.contains("cannotbecompared"), "{summary}");
+    let summary = run(
+        "zz-wp794-never-compared",
+        &[("dep/dep.h", dep), ("m.cpp", main)],
+        "--site-ladders",
+        "g++",
+    );
+    assert!(summary.contains("\"undecided\":1"), "{summary}");
+    assert!(summary.contains("source:doesnotcompile"), "{summary}");
     assert!(summary.contains("\"now\":\"undecided\""), "{summary}");
 }
