@@ -349,7 +349,7 @@ int a() { return CALL_F(legacy::T{3}) + legacy::h({2}) + f(legacy::T{0}); }\n";
     let stays = cured.stays();
     assert_eq!(stays[0], written("legacy::f(legacy::T)", &["r.cpp"]));
     let names: Vec<_> = stays.iter().flat_map(|stay| &stay.0).map(|unit| &*unit.0).collect();
-    let all = ["legacy::f(legacy::T)", "legacy::h(legacy::T)", "legacy::k(legacy::T)", "legacy::T"];
+    let all = ["legacy::f(legacy::T)", "legacy::h(legacy::T)", "legacy::T", "legacy::k(legacy::T)"];
     assert_eq!(names, all, "{stays:?}");
     cured.only_g_moved();
 }

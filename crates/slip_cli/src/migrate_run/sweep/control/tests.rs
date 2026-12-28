@@ -1308,6 +1308,9 @@ fn written_takes_back_a_write_that_is_for_no_mover_once() {
             assert!(p.ladders.advance(&at(10)));
             p.resume(trace);
             assert_eq!(p.ladders.sites[&at(10)].number(), 2);
+            // The ledger has the sites, so this is another step for the same row.
+            assert_eq!(written_after(&mut p, movers, survey()), (true, vec![]));
+            assert_eq!(p.trace.kept_written.len(), 2);
         }
     }
 }
