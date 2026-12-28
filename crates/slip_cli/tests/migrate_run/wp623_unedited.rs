@@ -618,7 +618,8 @@ fn wp623_the_rule_holds_with_passes() {
 /// the first. `c.cpp` includes `fun.h`, which only the second pass of an
 /// ordinary run edits: its first image does not have the file, and in its
 /// last its base is the source. The judged control edits it in one pass and
-/// judges `c.cpp`. No program is known whose second pass gains there.
+/// judges `c.cpp`, whose code is equal and holds no moved name (WP-907). No
+/// program is known whose second pass gains there.
 #[test]
 fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
     let defs = "namespace legacy { struct Arg { int v; }; \
@@ -663,8 +664,8 @@ fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
         assert_eq!(bases.collect::<Vec<_>>(), [None, Some(source)], "{standard}");
 
         let run = judge("second-judged", standard, &files, &["--passes", "2"]);
-        assert_eq!(run.rejected(), ["c.cpp"], "{standard}");
-        assert_eq!(run.unchanged(), (0, vec![]), "{standard}");
+        run.published();
+        assert_eq!(run.unchanged(), (1, vec!["c.cpp"]), "{standard}");
         run.values((57, 57), true);
     }
 }

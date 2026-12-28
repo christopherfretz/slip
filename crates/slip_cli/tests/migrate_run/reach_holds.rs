@@ -1220,8 +1220,9 @@ fn wp857_limit_an_operator_called_by_its_name_is_not_held() {
 
 /// LIMIT. In a template that nothing instantiates, `t + 1` has only the row of
 /// a candidate (`h_dep`, `spec/migrate.md` §2.2, kind 35), which does not say
-/// whether an operator or a name found it. An instance that picks the operator
-/// has a use of its own.
+/// whether an operator or a name found it. The operator is not held, and moves:
+/// the code is equal, also in the reader that holds no moved name (WP-907). An
+/// instance that picks the operator has a use of its own.
 #[test]
 fn wp857_limit_an_operator_in_a_template_holds_only_from_an_instance() {
     let inside = format!(
@@ -1232,7 +1233,8 @@ public:
 }};
 "
     );
-    is_not_held("no-instance", [&inside, "", "sizeof(llvm::Keep) == 1"], PLUS_NAME);
+    let program = [&*inside, "", "sizeof(llvm::Keep) == 1"];
+    holds_with_loc("no-instance", program, &[], &["llvm::Keep"], 2);
     let held = [(PLUS_NAME, "llvm::Keep")];
     let program = [&*inside, "", "llvm::Keep().add(dep::P{1}) == 2"];
     holds_with_loc("instance", program, &held, &["llvm::Keep"], 1);
