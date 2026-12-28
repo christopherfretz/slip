@@ -18,9 +18,10 @@ use super::rest::Cover;
 pub(crate) enum Rule {
     /// One text has more of them than the other.
     Numbers,
-    /// Another command keeps the old symbol, or its source has the new one, or
-    /// it has no text that says so.
+    /// Another command keeps the old symbol, or its source has the new one.
     Elsewhere,
+    /// Another command has no text that says whether it does.
+    NoText,
     /// No compared reader shows what the symbol stands for.
     Undefined,
     /// See [`shows_only_its_name`].
@@ -28,13 +29,15 @@ pub(crate) enum Rule {
 }
 
 impl Rule {
-    pub const ALL: [Rule; 4] = [Rule::Numbers, Rule::Elsewhere, Rule::Undefined, Rule::TypeName];
+    pub const ALL: [Rule; 5] =
+        [Rule::Numbers, Rule::Elsewhere, Rule::NoText, Rule::Undefined, Rule::TypeName];
 
     /// Its name in the summary.
     pub fn name(self) -> &'static str {
         match self {
             Rule::Numbers => "unequal_numbers",
             Rule::Elsewhere => "elsewhere",
+            Rule::NoText => "without_text",
             Rule::Undefined => "undefined",
             Rule::TypeName => "type_descriptor",
         }
@@ -46,6 +49,10 @@ impl Rule {
             Rule::Elsewhere => {
                 "the front end has no name for the symbol, and another command keeps it or has \
                  its new name in the source"
+            }
+            Rule::NoText => {
+                "the front end has no name for the symbol, and nothing says whether another \
+                 command keeps it"
             }
             Rule::Undefined => {
                 "the front end has no name for the symbol, and nothing compared defines the symbol"
@@ -207,7 +214,7 @@ pub(super) fn unconfirmed<'a>(
         let guess = failing(own, Rule::Elsewhere, &|a, pair| !seen.allows(a, &pair.now));
         let silent = || {
             let (command, why) = seen.silent.as_ref()?;
-            let all = failing(own, Rule::Elsewhere, &|_, _| true)?;
+            let all = failing(own, Rule::NoText, &|_, _| true)?;
             Some(Guess { first: command, silent: Some(why), ..all })
         };
         out.extend(guess.or_else(silent).map(|guess| (*id, guess)));

@@ -499,11 +499,12 @@ fn wp862_an_assembler_file_that_makes_names_is_no_text() {
         ("include", ".include \"DIR/a.inc\"\n".to_owned(), "reads_another_file"),
     ];
     for compiler in &compilers {
-        for (tag, text, kind) in &forms {
-            let tag = format!("hides-{tag}");
-            let beside = [("../a.S", &**text), ("../a.inc", &body("_ZZN6legacy1cEvE1n"))];
+        let files = ["../a.S", "../a.s"];
+        for ((tag, text, kind), file) in forms.iter().flat_map(|f| files.map(|file| (f, file))) {
+            let tag = format!("hides-{tag}-{}", if file.ends_with('S') { "cpp" } else { "raw" });
+            let beside = [(file, &**text), ("../a.inc", &body("_ZZN6legacy1cEvE1n"))];
             let summary = peeked((&tag, &[]), (compiler, LADDERS[1]), &beside);
-            assert_eq!(asked(&summary, "elsewhere"), [1, 2, 0], "{tag} {}", compiler.name);
+            assert_eq!(asked(&summary, "without_text"), [1, 2, 0], "{tag} {}", compiler.name);
             let readers = summary.get("emitted_readers").unwrap();
             let commands = readers.get("paired_by_order").unwrap().get("commands").unwrap();
             let kinds = commands.get("without_text").unwrap();
@@ -516,12 +517,54 @@ fn wp862_an_assembler_file_that_makes_names_is_no_text() {
     }
 }
 
-/// KNOWN WRONG, §2, rule 2: the object of an assembler file has the symbol, and
-/// its text does not show it in a way that is read. The pair is accepted, and
-/// the program returns 104 from the image. The last two forms are not in every
-/// assembler.
+/// The same rule: a precompiled header, as CMake asks each compiler for one,
+/// and an assembler file that is not preprocessed do not hold the pair. Clang
+/// does not say which files it reads for the second, so there the run needs an
+/// option all the same (WP-713 §8).
 #[test]
-fn wp862_known_wrong_an_assembler_file_that_hides_a_name_in_another_way() {
+fn wp862_a_precompiled_header_and_a_plain_assembler_file_hold_no_pair() {
+    let main = "namespace legacy { inline int c() { static int n = 3; return ++n; } }
+int main() { return legacy::c() + legacy::c(); }
+";
+    let plain = ".data\n.globl apart\napart: .long 1\n";
+    let extra = [("pch.hxx", "#include <cstddef>\n"), ("../pch.cxx", ""), ("../a.s", plain)];
+    let mut compilers = gccs("a precompiled header in the database");
+    compilers.push(clang());
+    for compiler in &compilers {
+        let path = compiler.path.to_str().unwrap();
+        let gcc = ["-O0", "-x", "c++-header", "-include", "pch.hxx", "-o", "../pch.hxx.gch"];
+        let of_clang = ["-O0", "-Xclang", "-emit-pch", "-Xclang", "-include", "-Xclang", "pch.hxx"];
+        let of_clang = [&of_clang[..], &["-x", "c++-header", "-o", "../pch.hxx.pch"]].concat();
+        let words = if compiler.name == "clang" { &of_clang[..] } else { &gcc };
+        let commands =
+            [(path, &["-O0"][..], "m.cpp"), (path, words, "../pch.cxx"), (path, &[], "../a.s")];
+        let root = place("holds-none", compiler, "c++20", LADDERS[1]);
+        let program = Program { main, extra: &extra, commands: &commands };
+        let clang = compiler.name == "clang";
+        let allow = |_: &Path| {
+            clang.then(|| format!("--allow-not-asked={path}")).into_iter().collect::<Vec<_>>()
+        };
+        let left = program.run(&root, (LADDERS[1], "c++20"), allow, |_| {});
+        let at = format!("{}: {}", root.display(), left.said);
+        assert_eq!(left.code, if clang { 5 } else { 0 }, "{at}");
+        assert!(left.patch.contains("namespace acme"), "{at}");
+        assert_eq!(asked(left.summary(), "without_text"), [0, 3, 1], "{at}");
+        let readers = left.summary().get("emitted_readers").unwrap();
+        let commands = readers.get("paired_by_order").unwrap().get("commands").unwrap();
+        assert_eq!(get_u64(commands, "no_object"), Some(1), "{at}");
+        let rest = readers.get("compiled_for_pairs").unwrap();
+        let counts = ["commands", "read_as_written"].map(|name| get_u64(rest, name).unwrap());
+        assert_eq!(counts, [0, 1], "{at}");
+        returns(&root, compiler, "c++20", None, [9, 9]);
+    }
+}
+
+/// A LIMIT, §2: the object of an assembler file has the symbol, and
+/// its text does not show it in a way that is read. The pair is accepted, and
+/// the program returns 104 from the image and 8 from the source. The GNU
+/// assembler 2.44 reads all three forms. That of clang 19 reads the first two.
+#[test]
+fn wp862_limit_an_assembler_file_that_hides_a_name_in_another_way() {
     let mut compilers = gccs("an assembler file that hides a name");
     compilers.push(clang());
     let body = |symbol: &str| {
@@ -567,11 +610,13 @@ fn wp862_known_wrong_an_assembler_file_that_hides_a_name_in_another_way() {
     }
 }
 
-/// KNOWN WRONG with GCC, §2: a macro of the assembler in a file that is
+/// A LIMIT with GCC, §2: a macro of the assembler in a file that is
 /// compared makes the symbol, and neither of its two texts shows it. So it is
-/// for a pair by order, and for one by a row. Clang writes what the macro makes.
+/// for a pair by order, with 8 from the source and 104 from the image, and for
+/// one by a row, with 4 and 103. So it is with g++ 13 and 14 and the GNU
+/// assembler 2.44. Clang 19 writes what the macro makes, and is refused.
 #[test]
-fn wp862_known_wrong_a_compared_file_that_makes_a_name() {
+fn wp862_limit_a_compared_file_that_makes_a_name() {
     let by_row = r#"namespace legacy { inline int f() { return 3; } }
 extern "C" int (*peek_ptr)();
 int main() { int a = legacy::f(); return a + (peek_ptr ? 1 : 100); }

@@ -206,7 +206,9 @@ impl Sources {
 pub(crate) struct Rest {
     /// The compiles of commands that were not compiled before.
     pub compiled: u64,
-    /// The CPU time of these; `None` where the system does not say it.
+    /// The assembler files that were read as they are written.
+    pub as_written: u64,
+    /// The CPU time of the compiles; `None` where the system does not say it.
     pub cpu: Option<Duration>,
     /// The commands without a text, by their main files and ids, and why.
     pub silent: BTreeMap<(String, Digest), NoText>,

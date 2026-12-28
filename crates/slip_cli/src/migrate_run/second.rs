@@ -768,6 +768,7 @@ impl Images {
         let cpu = self.rest.cpu.map_or(Value::Null, |t| Value::Float(t.as_secs_f64()));
         json_obj(vec![
             ("commands", json_u64(self.rest.compiled)),
+            ("read_as_written", json_u64(self.rest.as_written)),
             ("compiler_cpu_seconds", cpu),
             ("without_text", Value::Array(silent.collect())),
         ])

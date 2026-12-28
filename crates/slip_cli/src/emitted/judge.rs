@@ -27,7 +27,7 @@ use super::order::{
     ByOrder, Own, Rule, Seen, forget_refuted, named_in_vain, relied_on, unconfirmed,
 };
 use super::rest::{Commands, Cover, DO_NOT_ADD_UP, Kind, NoText, Outside, Rest, Sources};
-use super::tree::Tree;
+use super::tree::{Tree, read_as_written, writes_no_object};
 
 /// What the command line says of compilers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -575,19 +575,10 @@ impl Judge {
                     by_order.named_first = main.map(|main| format!("{main}: {name}"));
                 }
             }
-            let named = guess.named_by.map_or_else(String::new, |name| {
-                format!("; `{name}` names it, a form that is not read")
-            });
-            let why = guess.silent.map_or_else(
-                || format!("{}{named}", guess.rule.why()),
-                |why| {
-                    format!(
-                        "the front end has no name for the symbol, and nothing says whether \
-                         another command keeps it: {why}"
-                    )
-                },
-            );
-            let why = format!("{NO_ANSWER}: {why}");
+            let named =
+                guess.named_by.map(|name| format!("; `{name}` names it, a form that is not read"));
+            let more = named.or_else(|| Some(format!(": {}", guess.silent?))).unwrap_or_default();
+            let why = format!("{NO_ANSWER}: {}{more}", guess.rule.why());
             answer(id, together(why, guess.first.to_owned(), guess.movers));
         }
         for rule in rules {
@@ -618,6 +609,8 @@ impl Judge {
             if seen.compared.contains(&id) {
                 compared += 1;
                 cover.compared += entries;
+            } else if self.writes_no_object(&observer.command) {
+                cover.no_object += entries;
             } else if let Some(reader) = handed.get(&id) {
                 let unread = || Kind::NotListed.because(UNREAD);
                 let command = reader.inputs.as_ref().map(|_| &observer.command);
@@ -629,6 +622,10 @@ impl Judge {
         }
         for entry in self.commands.outside() {
             let command = entry.command.as_ref().map_err(Clone::clone);
+            if command.as_ref().is_ok_and(|command| self.writes_no_object(command)) {
+                cover.no_object += 1;
+                continue;
+            }
             let id =
                 command.as_ref().map_or_else(|_| content_digest(&entry.main), |c| c.observer_id());
             rest.push(Other { id, main: &entry.main, entries: 1, command });
@@ -641,10 +638,10 @@ impl Judge {
             new.into_iter().collect()
         };
         let (compiled, before) = (self.builder.compiled(), children_cpu_ns());
+        let as_written = AtomicU64::new(0);
         self.each(&new, |(id, command), peak| {
-            let side = self.source_text(command);
-            peak.fetch_max(side.as_ref().map_or(0, |side| side.peak), Ordering::Relaxed);
-            let symbols = side.as_ref().map(|side| Symbols::of(&side.text));
+            let text = self.source_text(command, peak, &as_written);
+            let symbols = text.as_ref().map(|text| Symbols::of(text));
             sources().add(*id, symbols.as_ref().map_err(|none| (*none).clone()));
         });
         let cpu = children_cpu_ns().zip(before);
@@ -673,6 +670,7 @@ impl Judge {
         }
         let mut all = self.rest.lock().unwrap_or_else(PoisonError::into_inner);
         all.compiled += self.builder.compiled() - compiled;
+        all.as_written += as_written.into_inner();
         all.cpu = all
             .cpu
             .zip(cpu)
@@ -681,14 +679,40 @@ impl Judge {
         Ok(cover)
     }
 
+    /// Whether `command` writes no object. Only the words of GCC and clang are
+    /// known.
+    fn writes_no_object(&self, command: &Command) -> bool {
+        let compiler = self.compiler_of(&named_by(command)).ok().flatten();
+        compiler.is_some_and(|compiler| compiler.family.is_some()) && writes_no_object(command)
+    }
+
     /// What `command` emits for the source, as the one text of a command that
-    /// no edit reaches.
-    fn source_text(&self, command: &Command) -> Result<Side, NoText> {
+    /// no edit reaches. An assembler file that is not preprocessed is this text
+    /// itself, and is counted in `as_written`. `peak` takes what a compile was
+    /// seen to need.
+    fn source_text(
+        &self,
+        command: &Command,
+        peak: &AtomicU64,
+        as_written: &AtomicU64,
+    ) -> Result<String, NoText> {
         let compiler = self.compiler_of(&named_by(command));
         let compiler = compiler.map_err(|why| Kind::CompilerNotKnown.because(why))?;
         let missing = || Kind::CompilerNotOnMachine.because("its compiler is not on this machine");
-        let side = self.builder.side(command, compiler.ok_or_else(missing)?, None)?;
-        hides(&side.text).map_or(Ok(side), Err)
+        let compiler = compiler.ok_or_else(missing)?;
+        let file = compiler.family.and_then(|_| read_as_written(command));
+        let text = if let Some(file) = file {
+            let none = |why: String| Kind::NoTextWritten.because(why);
+            let text = fs::read(&file)
+                .map_err(|e| none(format!("{} cannot be read: {e}", file.display())))?;
+            as_written.fetch_add(1, Ordering::Relaxed);
+            String::from_utf8(text).map_err(|_| none(format!("{} is not UTF-8", file.display())))?
+        } else {
+            let side = self.builder.side(command, compiler, None)?;
+            peak.fetch_max(side.peak, Ordering::Relaxed);
+            side.text
+        };
+        hides(&text).map_or(Ok(text), Err)
     }
 
     /// Does `work` for each of `items`, as many at once as the run may. It

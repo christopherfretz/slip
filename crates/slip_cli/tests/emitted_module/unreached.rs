@@ -45,16 +45,18 @@ fn judge_of(dir: &Path, readers: &[Observer], all: &Commands, options: &Compiler
 }
 
 /// What it says of the image that changes the first file of `readers`, or also
-/// others. A reader without files is one that the front end does not say.
+/// others, and the refusals `Elsewhere` and `NoText`. A reader without files is
+/// one that the front end does not say.
 fn ask(
     judge: &Judge,
     dir: &Path,
     readers: &[(&Observer, Option<&PathBuf>)],
     changed: &[(&PathBuf, String)],
-) -> (Vec<Option<Answer>>, u64) {
+) -> (Vec<Option<Answer>>, [u64; 2]) {
     let (said, by_order) = compare(judge, dir, readers, changed).unwrap();
     let said = readers.iter().map(|(reader, _)| said.get(&reader.id).cloned()).collect();
-    (said, by_order.refused.get(&Rule::Elsewhere).copied().unwrap_or(0))
+    let refused = |rule| by_order.refused.get(&rule).copied().unwrap_or(0);
+    (said, [Rule::Elsewhere, Rule::NoText].map(refused))
 }
 
 fn compare(
@@ -119,7 +121,7 @@ fn wp862_a_command_that_no_edit_reaches_is_asked_for_its_symbols() {
                 } else {
                     assert!(matches!(said[0], Some(Answer::Same(_))), "{at}");
                 }
-                assert_eq!(refused, u64::from(*holds), "{at}");
+                assert_eq!(refused, [u64::from(*holds), 0], "{at}");
                 assert!(said.get(1).is_none_or(Option::is_none), "{at}");
                 let rest = judge.rest();
                 assert_eq!((rest.compiled, rest.silent.len()), (1, 0), "{at}");
@@ -206,19 +208,19 @@ fn wp862_a_command_without_a_text_holds_every_pair_by_order() {
             };
             assert!(why.contains(SILENT) && why.contains(reason), "{at}");
             assert_eq!(first.as_deref(), other.to_str(), "{at}");
-            assert_eq!(refused, 1, "{at}");
+            assert_eq!(refused, [0, 1], "{at}");
             let silent = judge.rest().silent;
             assert_eq!(silent.values().map(|none| none.kind).collect::<Vec<_>>(), [kind], "{at}");
             // It is not compiled again for the next image.
             let next = calls("other") + "// changed\n";
             let (_, refused) = ask(&judge, &dir, &readers, &[(&main, next)]);
-            assert_eq!(refused, 1, "{at}");
+            assert_eq!(refused, [0, 1], "{at}");
             assert_eq!(judge.rest().compiled, u64::from(name == "broken.cpp"), "{at}");
             // Nothing is asked where no answer rests on a guess.
             let same = calls("old") + "// changed\n";
             let (said, refused) = ask(&judge, &dir, &readers, &[(&main, same)]);
             assert!(matches!(said[0], Some(Answer::Same(_))), "{at}");
-            assert_eq!(refused, 0, "{at}");
+            assert_eq!(refused, [0, 0], "{at}");
         }
     }
 }
@@ -277,23 +279,121 @@ fn wp862_the_commands_of_a_pair_add_up() {
     }
 }
 
-/// §2, a loss: neither compiler gives a text for an assembler file that is not
-/// preprocessed. This one has nothing to do with the pair, and the image is
-/// right.
+/// The judge of a file that calls `old::f` and of a command that the front end
+/// does not take, and what it says of two images that change the first.
+fn beside(dir: &Path, cxx: &str, name: &str, argv: &[&str]) -> (Judge, [Option<Answer>; 2]) {
+    let main = write(dir, "a.cpp", &calls("old"));
+    let observers = [observer(1, dir, &[cxx, "-O0", "a.cpp"])];
+    let main_of = dir.join(name).to_str().unwrap().into();
+    let outside = [Outside { main: main_of, command: Ok(command(dir, argv)) }];
+    let judge = judge(dir, &observers, &outside, &Compilers::default());
+    let readers = [(&observers[0], Some(&main))];
+    let said = ["", "// another image\n"].map(|end| {
+        let (said, _) = ask(&judge, dir, &readers, &[(&main, calls("other") + end)]);
+        said.into_iter().next().unwrap()
+    });
+    (judge, said)
+}
+
+/// §2, rule 2: neither compiler writes a text for an assembler file that is not
+/// preprocessed, for it is one. It is read, once in a run, and nothing is
+/// compiled.
 #[test]
-fn wp862_loss_an_assembler_file_that_is_not_preprocessed_holds_the_pairs() {
+fn wp862_an_assembler_file_that_is_not_preprocessed_is_read_as_written() {
+    let text = ".data\n.globl apart\napart: .long 1\n";
+    let forms: [(&str, &[&str], u64); 3] = [
+        ("b.s", &[], 0),
+        ("b.txt", &["-x", "assembler"], 0),
+        // This one is preprocessed, whatever its name.
+        ("b.s", &["-x", "assembler-with-cpp"], 1),
+    ];
     for [cxx, cc] in COMPILERS {
-        let dir = scratch(&format!("not-preprocessed-{cxx}"));
-        let main = write(&dir, "a.cpp", &calls("old"));
-        let other = write(&dir, "b.s", ".data\n.globl apart\napart: .long 1\n");
-        let observers = [observer(1, &dir, &[cxx, "-O0", "a.cpp"])];
-        let command = Ok(command(&dir, &[cc, "-c", "b.s"]));
-        let outside = [Outside { main: other.to_str().unwrap().into(), command }];
-        let judge = judge(&dir, &observers, &outside, &Compilers::default());
-        let readers = [(&observers[0], Some(&main))];
-        let (said, _) = ask(&judge, &dir, &readers, &[(&main, calls("other"))]);
-        let Some(Answer::Refused { why, first, .. }) = &said[0] else { panic!("{cxx}: {said:?}") };
-        assert!(why.contains(SILENT) && why.contains("wrote no text"), "{cxx}: {why}");
-        assert_eq!(first.as_deref(), other.to_str(), "{cxx}");
+        for (n, (name, words, compiled)) in forms.into_iter().enumerate() {
+            let dir = scratch(&format!("not-preprocessed-{cxx}-{n}"));
+            write(&dir, name, text);
+            let argv = [&[cc], words, &["-c", name]].concat();
+            let (judge, said) = beside(&dir, cxx, name, &argv);
+            let at = format!("{cxx} {argv:?}: {said:?}");
+            assert!(said.iter().all(|said| matches!(said, Some(Answer::Same(_)))), "{at}");
+            let rest = judge.rest();
+            assert_eq!((rest.compiled, rest.as_written), (compiled, 1 - compiled), "{at}");
+            assert!(rest.silent.is_empty(), "{at}");
+        }
+    }
+}
+
+/// §2, rule 2: a symbol of such a file holds the pair, also where only a comment
+/// has it. A file that cannot be read says nothing.
+#[test]
+fn wp862_an_assembler_file_as_written_holds_the_symbol_it_names() {
+    let texts: [(&[u8], &str); 5] = [
+        (b".weak _ZN3old1fEv\n", KEEPS),
+        (b".data\n.quad _ZN5other1fEv\n", KEEPS),
+        (b".weak apart\n.include \"c.s\"\n", "reads another file that its text does not show"),
+        (b".macro w\n.endm\n", "can make names that its text does not show"),
+        (b".ascii \"\xff\"\n", "is not UTF-8"),
+    ];
+    for [cxx, cc] in COMPILERS {
+        for (n, (text, end)) in texts.into_iter().enumerate() {
+            let dir = scratch(&format!("as-written-{cxx}-{n}"));
+            std::fs::write(dir.join("b.s"), text).unwrap();
+            let (judge, said) = beside(&dir, cxx, "b.s", &[cc, "-c", "b.s"]);
+            for said in said {
+                assert!(why(said.as_ref().unwrap()).ends_with(end), "{cxx}: {said:?}");
+            }
+            assert_eq!(judge.rest().compiled, 0, "{cxx} {end}");
+        }
+        let dir = scratch(&format!("as-written-{cxx}-missing"));
+        let (judge, [said, _]) = beside(&dir, cxx, "b.s", &[cc, "-c", "b.s"]);
+        assert!(why(said.as_ref().unwrap()).contains("b.s cannot be read"), "{cxx}: {said:?}");
+        let kinds: Vec<_> = judge.rest().silent.values().map(|none| none.kind).collect();
+        assert_eq!(kinds, [Kind::NoTextWritten], "{cxx}");
+    }
+}
+
+/// §2, rule 2: a precompiled header and a command that only checks write no
+/// object, so they hold nothing, although the file has the symbol of the source
+/// or the front end does not say what it reads. The same file as C++ holds the
+/// pair, and so does an assembler file, for which GCC goes on.
+#[test]
+fn wp862_a_command_that_writes_no_object_holds_nothing() {
+    let cxx_text = calls("old").replace("own1", "own2");
+    let forms: [(&str, &[&str], bool); 6] = [
+        ("b.h", &["-x", "c++-header"], true),
+        ("b.h", &["-o", "b.o"], true),
+        ("b.cpp", &["-fsyntax-only"], true),
+        ("b.h", &["-x", "c++"], false),
+        ("b.cpp", &[], false),
+        ("b.S", &["-fsyntax-only"], false),
+    ];
+    for [cxx, _] in COMPILERS {
+        for (n, (name, words, none)) in forms.into_iter().enumerate() {
+            for (taken, says) in [(false, true), (true, true), (true, false)] {
+                let dir = scratch(&format!("no-object-{cxx}-{n}-{taken}-{says}"));
+                let main = write(&dir, "a.cpp", &calls("old"));
+                let text = if name == "b.S" { ".weak _ZN3old1fEv\n" } else { &*cxx_text };
+                let other = write(&dir, name, text);
+                let argv = [&[cxx, "-O0"], words, &["-c", name]].concat();
+                let mut observers = vec![observer(1, &dir, &[cxx, "-O0", "a.cpp"])];
+                let mut outside = Vec::new();
+                if taken {
+                    observers.push(observer(2, &dir, &argv));
+                } else {
+                    let main = other.to_str().unwrap().into();
+                    outside.push(Outside { main, command: Ok(command(&dir, &argv)) });
+                }
+                let judge = judge(&dir, &observers, &outside, &Compilers::default());
+                let files = [Some(&main), Some(&other).filter(|_| says)];
+                let readers: Vec<_> = observers.iter().zip(files).collect();
+                let image = [(&main, calls("other"))];
+                let (said, counts) = compare(&judge, &dir, &readers, &image).unwrap();
+                let said = &said[&observers[0].id];
+                let at = format!("{argv:?} {taken} {says}: {said:?}");
+                assert_eq!(matches!(said, Answer::Same(_)), none, "{at}");
+                let cover = counts.commands.unwrap();
+                assert_eq!((cover.compared, cover.no_object), (1, u64::from(none)), "{at}");
+                assert_eq!(judge.rest().compiled, u64::from(!none && says), "{at}");
+            }
+        }
     }
 }
