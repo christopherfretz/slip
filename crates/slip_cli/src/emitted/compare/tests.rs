@@ -1468,6 +1468,45 @@ fn wp892_a_local_function_in_a_table_moves_no_place() {
     assert_eq!(places(&program("4acme", ["x", "y"]), &moved), expected);
 }
 
+/// WP-892: an entity can have several parts, each a block of the text. They count in the
+/// order of the source's text: the initialisers of a file, and what stands without a
+/// label in sections whose headers read alike.
+#[test]
+fn wp892_the_parts_of_an_entity_count_in_the_order_of_the_text() {
+    let program = |f: &str, texts: [&str; 5]| {
+        let block = |header: &str, text: &str| {
+            format!("\t.section\t{header}\n\t.long\t1\n\t.string\t\"{text}\"\n")
+        };
+        let start = |n: usize| {
+            let init = format!("__cxx_global_var_init.{n}");
+            format!("\t.section\t.init_array.{n},\"aw\"\n\t.quad\t{init}\n\t.text\n{init}:\n")
+                + &format!("\tleaq\t.LC{n}(%rip), %rdi\n\tret\n")
+        };
+        literal(".LC1", texts[2])
+            + &literal(".LC2", texts[3])
+            + &block(".info,\"a\",@progbits", texts[0])
+            + &function(f, &["ret"])
+            + &block(".info,  \"a\",@progbits", texts[1])
+            + &block(".info, \"a\",@progbits", texts[4])
+            + &start(1)
+            + &start(2)
+    };
+    let map = map(&["legacy::f()"], &[]);
+    let source = program("_ZN6legacy1fEv", ["b", "a", "d", "c", "e"]);
+    let expected = [
+        ("(no label) .info, \"a\",@progbits#0:1:0", "a"),
+        ("(no label) .info, \"a\",@progbits#1:1:0", "e"),
+        ("(no label) .info,\"a\",@progbits#0:1:0", "b"),
+        (".init_array#0:0:0", "d"),
+        (".init_array#1:0:0", "c"),
+    ];
+    for texts in [["v", "w", "x", "y", "z"], ["z", "y", "x", "w", "v"]] {
+        let found = slots(&said(&source, &program("_ZN4acme1fEv", texts), &map));
+        let places: Vec<_> = found.iter().map(|[at, _, before, _]| (&**at, &**before)).collect();
+        assert_eq!(places, expected);
+    }
+}
+
 /// WP-892: two local functions that nothing uses are paired by what they hold, so a
 /// text that changed can put the other one beside a function. The slot says so: its
 /// place in the source is right, and that in the image is another function.

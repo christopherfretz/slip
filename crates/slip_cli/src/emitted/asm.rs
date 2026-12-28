@@ -6,6 +6,7 @@
 //! directive this module does not know is a line like any other: it can
 //! cause a refusal and cannot hide a difference.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Directives that say something about a symbol: compared as a multiset.
@@ -801,12 +802,14 @@ impl Writer<'_> {
         if used.is_empty() {
             return out;
         }
-        let mut met: HashMap<(Option<&str>, &str), usize> = HashMap::new();
+        let mut met: HashMap<Cow<'_, str>, usize> = HashMap::new();
         for (i, Block { section, label, .. }) in self.blocks.iter().enumerate() {
-            let number = met.entry((*label, label.map_or(section, |_| ""))).or_default();
+            let name = || Cow::Owned(format!("(no label) {}", single_spaces(section)));
+            let name = label.map_or_else(name, Cow::Borrowed);
+            // Two blocks with one name have two numbers.
+            let number = met.entry(name.clone()).or_default();
             if used.contains(&i) {
-                let name = || format!("(no label) {}", single_spaces(section));
-                out.insert(i, (label.map_or_else(name, str::to_owned), *number));
+                out.insert(i, (name.into_owned(), *number));
             }
             *number += 1;
         }
