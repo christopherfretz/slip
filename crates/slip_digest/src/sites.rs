@@ -3,11 +3,15 @@
 //! A row that differs between two images says what a template could find. What
 //! the program does with it shows in the code that uses it: the function in
 //! which the lookup, the deduction or the match happened. This module says, for
-//! each wanted key, which functions and classes these are, and whether this
-//! translation unit emits the function (`spec/model.md` §8.15).
+//! each wanted key, which functions and classes these are, and whether the front
+//! end says that this translation unit emits the function (`spec/model.md`
+//! §8.15).
 //!
 //! A substitution's places are Kiln's (§18.14.12). A place that is another key
 //! is followed to that key's places. Another row happened in its own entity.
+//! A row that differs only in what its unresolved lookups could find (WP-875)
+//! is of a pattern: it happened in the specializations for which the front end
+//! recorded a selection at one of these lookups.
 //! Nothing here reads C++, and nothing here accepts a row: a place that is not
 //! known gives a named reason, and the row is held.
 //!
@@ -20,12 +24,17 @@ use slip_kiln::kiln::abi::emission::{Emission, EmissionOpts, EmissionQuery, NoSy
 use slip_kiln::kiln::abi::mangle::enclosing_function;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::odr_uses::OdrUseState;
-use slip_kiln::kiln::ast::written_refs::{PlaceIncomplete, SelectionPlace, SubstKeyId, SubstKind};
-use slip_kiln::kiln::ast::{Ast, DeclId};
-use slip_kiln::kiln::source::Loc;
+use slip_kiln::kiln::ast::stmt::StmtKind;
+use slip_kiln::kiln::ast::written_refs::{
+    PlaceIncomplete, SelectionPlace, SubstKeyId, SubstKind, TokenLessCause, WrittenRefId,
+};
+use slip_kiln::kiln::ast::{Ast, DeclId, StmtId};
+use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::differing::{HolderKind, RowHolder, RowSites};
 
+use crate::gpat::range_for_slot;
+use crate::relax::RelaxTables;
 use crate::units::Written;
 use crate::walk::Walk;
 
@@ -50,8 +59,14 @@ pub(crate) const NAMESPACE: &str = "place/namespace";
 /// Why: whether the unit emits the function depends on something the front end
 /// does not know.
 pub(crate) const EMISSION: &str = "emission/unknown";
-/// Why: whether the unit uses the function is not known.
-pub(crate) const USE: &str = "use/unknown";
+
+/// Why: the front end did not record what the specializations of this image
+/// selected, or not of all of it.
+pub(crate) const NOT_RECORDED: &str = "selection/not-recorded";
+/// Why: at a lookup of the row, a specialization's selection was missed.
+pub(crate) const MISSED: &str = "selection/missed";
+/// Why: the selections of a range-for in the row are not all recorded.
+pub(crate) const RANGE_FOR: &str = "selection/range-for";
 
 /// The versions at which the front end's emission rules differ: 19 stands for
 /// each below 22. A function that they class apart is not classed.
@@ -76,10 +91,17 @@ fn further_places(ast: &Ast, id: SubstKeyId) -> bool {
         || refs.subst_place_incomplete(id) == Some(PlaceIncomplete::UnrecordedSelection)
 }
 
-/// The sites of each key of `keys` (sorted, no duplicates) that has a unit in
-/// `written`, sorted by key. The units of one key are taken together.
-pub(crate) fn sites(w: &Walk<'_>, written: &[Written], keys: &[Digest]) -> Vec<(Digest, RowSites)> {
-    if keys.is_empty() {
+/// The sites of each key of `keys` and of `sets_only` that has a unit in
+/// `written`, sorted by key. The units of one key are taken together. The rows
+/// of `sets_only` differ only in what their unresolved lookups could find. Both
+/// lists are sorted, without duplicates, and have no key in common.
+pub(crate) fn sites(
+    w: &Walk<'_>,
+    written: &[Written],
+    keys: &[Digest],
+    sets_only: &[Digest],
+) -> Vec<(Digest, RowSites)> {
+    if keys.is_empty() && sets_only.is_empty() {
         return Vec::new();
     }
     let mut units: HashMap<DeclId, Vec<Digest>> = HashMap::new();
@@ -98,7 +120,25 @@ pub(crate) fn sites(w: &Walk<'_>, written: &[Written], keys: &[Digest]) -> Vec<(
     for of_key in wanted.chunk_by(|a, b| a.key == b.key) {
         out.push((of_key[0].key, reader.row(of_key)));
     }
+    let mut patterns: Vec<(Digest, Option<DeclId>)> = written
+        .iter()
+        .filter(|u| sets_only.binary_search(&u.key).is_ok())
+        .map(|u| (u.key, u.entity))
+        .collect();
+    patterns.sort_unstable();
+    patterns.dedup();
+    out.extend(reader.patterns(&patterns));
+    out.sort_by_key(|&(key, _)| key);
     out
+}
+
+/// The selections that the front end recorded and missed in a pattern.
+#[derive(Clone, Debug, Default)]
+struct Selections {
+    /// The specialization and the place of the lookup, in recording order.
+    places: Vec<(DeclId, Loc)>,
+    /// Why they are not all.
+    missed: Option<&'static str>,
 }
 
 struct Reader<'r, 'a> {
@@ -146,10 +186,152 @@ impl Reader<'_, '_> {
         if !unknown.is_empty() {
             return RowSites { further, unknown, holders: Vec::new() };
         }
-        holders.sort_unstable();
-        // The first place in each holder.
-        holders.dedup_by(|b, a| a.kind == b.kind && a.units == b.units);
-        RowSites { further, unknown, holders }
+        RowSites { further, unknown, holders: first_places(holders) }
+    }
+
+    /// The sites of the patterns `rows`: each a key with its entity, strictly
+    /// ascending.
+    fn patterns(&self, rows: &[(Digest, Option<DeclId>)]) -> Vec<(Digest, RowSites)> {
+        let refs = &self.w.ast.written_refs;
+        let recorded = RelaxTables::from_written_refs(refs, None).has_set_tables();
+        let entities: HashSet<DeclId> =
+            rows.iter().filter_map(|&(_, e)| e).map(|e| self.pattern(e)).collect();
+        let found = if recorded && !entities.is_empty() {
+            self.selections(entities)
+        } else {
+            HashMap::new()
+        };
+        let site = |&(key, entity): &(Digest, Option<DeclId>)| {
+            let sites = match entity {
+                None => Err(NO_ENTITY),
+                Some(_) if !recorded => Err(NOT_RECORDED),
+                Some(e) => self.specializations(key, e, &found[&self.pattern(e)]),
+            };
+            let holders =
+                sites.map_err(|why| RowSites { unknown: why.to_owned(), ..RowSites::default() });
+            (key, holders.map_or_else(|e| e, |holders| RowSites { holders, ..RowSites::default() }))
+        };
+        let mut out: Vec<_> = rows.iter().map(site).collect();
+        // Two entities with one key: the row's own is not known.
+        for i in 1..out.len() {
+            if out[i - 1].0 == out[i].0 {
+                let unknown = RowSites { unknown: NO_ENTITY.to_owned(), ..RowSites::default() };
+                (out[i - 1].1, out[i].1) = (unknown.clone(), unknown);
+            }
+        }
+        out.dedup_by_key(|&mut (key, _)| key);
+        out
+    }
+
+    /// The holders of pattern `e`, whose unit has `key`. Without a selection no
+    /// specialization of it was made here: it is a place that no command
+    /// compiles. `key` stands beside the units of each specialization that is,
+    /// or can be, compiled, so that a reader without one finds it
+    /// (`slip_verify`, `run/migration/differing.rs`).
+    fn specializations(
+        &self,
+        key: Digest,
+        e: DeclId,
+        found: &Selections,
+    ) -> Result<Vec<RowHolder>, &'static str> {
+        if let Some(why) = found.missed {
+            return Err(why);
+        }
+        if found.places.is_empty() {
+            let (file, line) = self.file_line(self.w.ast.decls.get(e).loc());
+            return Ok(vec![RowHolder {
+                kind: HolderKind::NotCompiled,
+                units: vec![key],
+                file,
+                line,
+            }]);
+        }
+        let mut holders = Vec::new();
+        for &(spec, loc) in &found.places {
+            let mut holder = self.holder(spec, loc)?;
+            if matches!(holder.kind, HolderKind::Compiled | HolderKind::NotRecorded)
+                && let Err(at) = holder.units.binary_search(&key)
+            {
+                holder.units.insert(at, key);
+            }
+            holders.push(holder);
+        }
+        Ok(first_places(holders))
+    }
+
+    /// The selections at the lookups written in each of `entities`, or in a
+    /// declaration inside of it. A miss that the front end gives to the whole
+    /// translation unit can be of any of them.
+    fn selections(&self, entities: HashSet<DeclId>) -> HashMap<DeclId, Selections> {
+        let ast = self.w.ast;
+        let refs = &ast.written_refs;
+        let mut out: HashMap<DeclId, Selections> =
+            entities.iter().map(|&e| (e, Selections::default())).collect();
+        let mut around = Around { ast, entities, known: HashMap::new() };
+        for (_, s) in refs.specs() {
+            for e in around.entry(self, s.entry) {
+                let found = out.get_mut(&e).expect("one of the entities");
+                found.places.push((s.spec, refs.get(s.entry).range.lo));
+            }
+        }
+        // A dependent range-for writes no name for what its instantiations select
+        // (WP-876). A row without a specialization is the pattern's own.
+        let mut complete: HashMap<StmtId, bool> = HashMap::new();
+        for (_, row) in refs.token_less_entries() {
+            let TokenLessCause::Stmt(st) = row.cause else { continue };
+            if range_for_slot(row.role).is_none()
+                || ast.dependent_stmt_oper_candidates(st).is_none()
+            {
+                continue;
+            }
+            let Some(holder) = row.holder else { continue };
+            for e in around.declaration(self, holder) {
+                let found = out.get_mut(&e).expect("one of the entities");
+                if !*complete.entry(st).or_insert_with(|| refs.stmt_oper_routes_complete(st)) {
+                    found.missed = Some(RANGE_FOR);
+                }
+                found.places.extend(row.spec.map(|spec| (spec, row.loc)));
+            }
+        }
+        if refs.spec_misses().is_empty() {
+            return out;
+        }
+        let mut at: HashMap<Loc, Vec<WrittenRefId>> = HashMap::new();
+        for miss in refs.spec_misses() {
+            at.entry(miss.at).or_default();
+        }
+        for (id, entry) in refs.iter() {
+            if let Some(ids) = at.get_mut(&entry.range.lo) {
+                ids.push(id);
+            }
+        }
+        for miss in refs.spec_misses() {
+            if miss.spec == ast.tu {
+                for found in out.values_mut() {
+                    found.missed = Some(MISSED);
+                }
+                break;
+            }
+            let written = ast.spec_info(miss.spec).map_or(miss.spec, |(_, info)| info.template);
+            let mut of = around.declaration(self, miss.spec);
+            of.extend(around.declaration(self, written));
+            of.extend(at[&miss.at].iter().flat_map(|&id| around.entry(self, id)));
+            for e in of {
+                out.get_mut(&e).expect("one of the entities").missed = Some(MISSED);
+            }
+        }
+        out
+    }
+
+    /// One declaration for a template, its pattern and their redeclarations.
+    fn pattern(&self, d: DeclId) -> DeclId {
+        let ast = self.w.ast;
+        ast.first(ast.described_template(d).unwrap_or(d))
+    }
+
+    fn file_line(&self, loc: Loc) -> (Vec<u8>, u64) {
+        let at = self.w.sm.line_col(self.w.sm.expansion_loc(loc));
+        at.map_or_else(|| (Vec::new(), 0), |at| ((self.w.subject_path)(at.file), at.line.into()))
     }
 
     /// Adds the declarations that hold the places of key `id`, a place that is
@@ -211,7 +393,7 @@ impl Reader<'_, '_> {
         let kind = ast.decls.get(d).kind();
         let function = if kind.is_function() { Some(d) } else { enclosing_function(ast, d) };
         let (kind, units) = if let Some(f) = function {
-            (compiled(ast, f)?, self.function_units(f))
+            (compiled(ast, self.w.sm, f, loc)?, self.function_units(f))
         } else if ast.decls.record(d).is_some() {
             // The members of an instantiation, not its pattern, are what a
             // use of the class reads.
@@ -225,9 +407,7 @@ impl Reader<'_, '_> {
         let mut units = units.ok_or(NO_UNIT)?.clone();
         units.sort_unstable();
         units.dedup();
-        let at = self.w.sm.line_col(self.w.sm.expansion_loc(loc));
-        let (file, line) = at
-            .map_or_else(|| (Vec::new(), 0), |at| ((self.w.subject_path)(at.file), at.line.into()));
+        let (file, line) = self.file_line(loc);
         Ok(RowHolder { kind, units, file, line })
     }
 
@@ -255,24 +435,104 @@ impl Reader<'_, '_> {
     }
 }
 
-/// Whether the observer's own command compiles function `f`. The emission
-/// record speaks first: a function with external linkage is compiled although
-/// nothing here uses it. A function template has no code of its own; one that
-/// the unit uses counts as compiled.
-fn compiled(ast: &Ast, f: DeclId) -> Result<HolderKind, &'static str> {
-    let used = || match ast.odr_use(f).map(|u| u.state) {
-        Some(OdrUseState::Used) => Ok(HolderKind::Compiled),
-        Some(OdrUseState::NotUsed) => Ok(HolderKind::NotCompiled),
-        Some(OdrUseState::Unknown(_)) | None => Err(USE),
-    };
+/// `holders` ascending, each with the first place in it.
+fn first_places(mut holders: Vec<RowHolder>) -> Vec<RowHolder> {
+    holders.sort_unstable();
+    holders.dedup_by(|b, a| a.kind == b.kind && a.units == b.units);
+    holders
+}
+
+/// Which of some entities a declaration is or lies inside of.
+struct Around<'a> {
+    ast: &'a Ast,
+    /// Each as [`Reader::pattern`] gives it.
+    entities: HashSet<DeclId>,
+    known: HashMap<DeclId, Vec<DeclId>>,
+}
+
+impl Around<'_> {
+    /// The entities around `d`, by the contexts it is a member of and by those
+    /// it is written in, which differ for a friend.
+    fn declaration(&mut self, reader: &Reader<'_, '_>, d: DeclId) -> Vec<DeclId> {
+        if let Some(found) = self.known.get(&d) {
+            return found.clone();
+        }
+        let mut found = Vec::new();
+        let mut seen = HashSet::from([d]);
+        let mut todo = vec![d];
+        while let Some(d) = todo.pop() {
+            let entity = reader.pattern(d);
+            if self.entities.contains(&entity) && !found.contains(&entity) {
+                found.push(entity);
+            }
+            let decls = &self.ast.decls;
+            let up = [decls.get(d).ctx(), decls.lexical_ctx(d)];
+            todo.extend(up.into_iter().flatten().filter(|&c| seen.insert(c)));
+        }
+        self.known.insert(d, found.clone());
+        found
+    }
+
+    /// The entities in which entry `id` is written.
+    fn entry(&mut self, reader: &Reader<'_, '_>, id: WrittenRefId) -> Vec<DeclId> {
+        let mut found = Vec::new();
+        for &d in self.ast.written_refs.holders(id) {
+            for e in self.declaration(reader, d) {
+                if !found.contains(&e) {
+                    found.push(e);
+                }
+            }
+        }
+        found
+    }
+}
+
+/// Whether the observer's own command compiles the code at `loc`, a place in
+/// function `f`. `Compiled` needs both: the front end says that the unit emits
+/// `f` whether or not something uses it, and the place is in `f`'s own body.
+/// What is outside of it, such as a default argument, is part of the code that
+/// needs it, so it is `NotRecorded` whatever becomes of `f`.
+///
+/// A function that is emitted only where it is used, and a template, is
+/// `NotRecorded`: that something names it does not say that the unit emits it,
+/// for the user can be a function that is not emitted itself, or a constant
+/// expression. The front end has no record of the functions that a unit emits,
+/// and nothing here follows the uses in its place. Only one that nothing uses
+/// is known not to be compiled.
+fn compiled(
+    ast: &Ast,
+    sm: &SourceManager,
+    f: DeclId,
+    loc: Loc,
+) -> Result<HolderKind, &'static str> {
+    if !in_body(ast, sm, f, loc) {
+        return Ok(HolderKind::NotRecorded);
+    }
     let at = |clang_compat| match ast
         .fn_emission(f, EmissionOpts { clang_compat, ..EmissionOpts::default() })
     {
         Emission::Always(_) => Ok(HolderKind::Compiled),
-        Emission::OnUse(_) | Emission::NoSymbol(NoSymbol::Dependent) => used(),
+        Emission::OnUse(_) | Emission::NoSymbol(NoSymbol::Dependent) => {
+            let unused = ast.odr_use(f).map(|u| u.state) == Some(OdrUseState::NotUsed);
+            Ok(if unused { HolderKind::NotCompiled } else { HolderKind::NotRecorded })
+        }
         Emission::Elsewhere(_) | Emission::NoSymbol(_) => Ok(HolderKind::NotCompiled),
         Emission::Unknown(_) => Err(EMISSION),
     };
     let [low, high] = LEVELS.map(at);
     if low == high { low } else { Err(EMISSION) }
+}
+
+/// Whether `loc` is between the braces of the body of `f`. A default argument,
+/// the declarator and what a macro writes together with a brace are not.
+fn in_body(ast: &Ast, sm: &SourceManager, f: DeclId, loc: Loc) -> bool {
+    let body = ast.decls.function(f).and_then(|f| f.body);
+    let Some(body) = body.filter(|&b| ast.stmts.get(b).kind() == StmtKind::CompoundStmt) else {
+        return false;
+    };
+    let at = sm.expansion_loc(loc);
+    let open = sm.expansion_loc(ast.stmts.get(body).loc());
+    let close = sm.expansion_loc(ast.stmts.rbrace(body));
+    let before = |a, b| sm.same_entry_distance(a, b).is_some_and(|n| n > 0);
+    before(open, at) && before(at, close)
 }

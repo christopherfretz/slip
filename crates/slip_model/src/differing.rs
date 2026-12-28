@@ -37,13 +37,16 @@ pub struct RowSites {
 /// What a place of a row stands in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum HolderKind {
-    /// A function whose code the observer's own command emits, or a function
-    /// template that it uses.
+    /// The body of a function that the observer's own command emits whether or
+    /// not something uses it.
     Compiled = 0,
     /// A function whose code the observer's own command does not emit.
     NotCompiled = 1,
     /// A class, outside of its functions.
     Class = 2,
+    /// A function of which no record says whether the observer's own command
+    /// emits it, or a part of a function outside of its body.
+    NotRecorded = 3,
 }
 
 /// The function or the class that holds a place of a row.

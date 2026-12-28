@@ -1703,6 +1703,10 @@ pub(super) mod tests {
             assert_eq!(verdict.rejected.contains_key(&reader), differs);
             assert_eq!(verdict.undecided.contains_key(&reader), differs);
             assert!(!differs || !verdict.accepts());
+            // Without a source image to compare with, a reader is not judged.
+            let gap = BTreeSet::from([reader]);
+            let without = publication::verdict_of(&report, &checked, &overlay, 1, gap, plan);
+            assert!(without.rejected.is_empty() && without.undecided.is_empty());
             verdict.accept(&super::super::second::tests::covered(reader));
             assert!(verdict.rejected.is_empty());
             if reason == "passed" {

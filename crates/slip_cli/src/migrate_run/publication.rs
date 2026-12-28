@@ -370,10 +370,7 @@ pub(super) fn verdict_of(
         })
         .collect();
     let mut undecided = report.migration_undecided();
-    undecided.retain(|id, rows| {
-        let by_these_rows = !rows.differing.is_empty() || !rejected.contains_key(id);
-        by_these_rows && !no_pre_image.contains(id)
-    });
+    undecided.retain(|id, _| !no_pre_image.contains(id));
     let (missing, complete) = report.migration_coverage();
     let acceptance = report.acceptance();
     // A reader that the comparison may still accept repairs nothing.

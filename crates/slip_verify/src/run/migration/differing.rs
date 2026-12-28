@@ -34,6 +34,9 @@ pub enum RowClass {
     Unknown,
     /// A place is in code that no reader compiles in which the row differs.
     NotCompiled,
+    /// A place is in code of which no record says that a reader compiles it: an
+    /// inline function or a template that something names, a default argument.
+    NotKnown,
     /// A place is in code that this reader does not compile. Another one, in
     /// which the row differs too, compiles it and is compared for it.
     OtherReader,
@@ -45,8 +48,14 @@ pub enum RowClass {
 }
 
 impl RowClass {
-    pub const ALL: [Self; 5] =
-        [Self::Compiled, Self::Class, Self::OtherReader, Self::NotCompiled, Self::Unknown];
+    pub const ALL: [Self; 6] = [
+        Self::Compiled,
+        Self::Class,
+        Self::OtherReader,
+        Self::NotKnown,
+        Self::NotCompiled,
+        Self::Unknown,
+    ];
 
     /// The name in the summary.
     pub fn name(self) -> &'static str {
@@ -54,6 +63,7 @@ impl RowClass {
             Self::Compiled => "compiled_here",
             Self::Class => "site_is_a_class",
             Self::OtherReader => "compiled_by_another_reader",
+            Self::NotKnown => "not_known_compiled",
             Self::NotCompiled => "compiled_by_no_reader",
             Self::Unknown => "place_not_known",
         }
@@ -85,17 +95,21 @@ impl JudgedRow {
     }
 }
 
-/// By row, the units of the functions that some reader compiles in which the
-/// row happened.
+/// By row, the units of the functions in which it happened that some reader
+/// compiles, and of those that one may compile.
 #[derive(Debug, Default)]
-pub(super) struct CompiledHere<'a>(BTreeMap<Digest, BTreeSet<&'a Digest>>);
+pub(super) struct CompiledHere<'a>(BTreeMap<Digest, [BTreeSet<&'a Digest>; 2]>);
 
 impl<'a> CompiledHere<'a> {
     pub fn of(readers: impl IntoIterator<Item = &'a [DifferingRow]>) -> Self {
         let mut out = Self::default();
         for row in readers.into_iter().flatten() {
-            let compiled = holders(row).filter(|h| h.kind == HolderKind::Compiled);
-            out.0.entry(row.key).or_default().extend(compiled.flat_map(|h| &h.units));
+            let units = out.0.entry(row.key).or_default();
+            for (kind, units) in
+                [HolderKind::Compiled, HolderKind::NotRecorded].into_iter().zip(units)
+            {
+                units.extend(holders(row).filter(|h| h.kind == kind).flat_map(|h| &h.units));
+            }
         }
         out
     }
@@ -104,11 +118,16 @@ impl<'a> CompiledHere<'a> {
         match holder.kind {
             HolderKind::Compiled => RowClass::Compiled,
             HolderKind::Class => RowClass::Class,
+            // The units of a function are those of its default arguments too, so
+            // that another reader compiles its body says nothing of this place.
+            HolderKind::NotRecorded => RowClass::NotKnown,
             HolderKind::NotCompiled => {
-                let units = self.0.get(key);
-                let other =
-                    units.is_some_and(|units| holder.units.iter().any(|u| units.contains(u)));
-                if other { RowClass::OtherReader } else { RowClass::NotCompiled }
+                let has = |units: &BTreeSet<_>| holder.units.iter().any(|u| units.contains(u));
+                match self.0.get(key) {
+                    Some([compiled, _]) if has(compiled) => RowClass::OtherReader,
+                    Some([_, open]) if has(open) => RowClass::NotKnown,
+                    _ => RowClass::NotCompiled,
+                }
             }
         }
     }

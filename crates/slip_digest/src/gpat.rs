@@ -12,11 +12,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, FriendKind, TemplLinkKind};
 use slip_kiln::kiln::ast::expr::{BinaryOp, ExprKind, UnaryOp};
-use slip_kiln::kiln::ast::ids::{DeclId, ExprId};
+use slip_kiln::kiln::ast::ids::{DeclId, ExprId, StmtId};
 use slip_kiln::kiln::ast::names::{DeclName, OverloadedOperator};
+use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::written_refs::{
-    PatternNode, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, SPEC_BUILTIN, SpecRef, SpecRefId,
-    WrittenRefId,
+    PatternNode, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, RefLookup, SPEC_BUILTIN, SpecRef,
+    SpecRefId, TokenLessCause, TokenLessRole, TokenLessSelection, WrittenRefId,
 };
 use slip_kiln::kiln::source::{Loc, SourceManager};
 use slip_kiln::whole_sets::WholeSets as _;
@@ -989,7 +990,7 @@ pub(crate) fn encode_sel_rows(
     entries: &[(u8, WrittenRefId)],
     specs_by_entry: &HashMap<WrittenRefId, Vec<SpecRefId>>,
 ) -> Option<(Vec<Vec<u8>>, u64)> {
-    let mut rows_with_kind: Vec<(Vec<u8>, u64)> = Vec::new();
+    let mut rows_with_kind = Vec::new();
     for &(slot, entry) in entries {
         let Some(spec_ids) = specs_by_entry.get(&entry) else { continue };
         for &sid in spec_ids {
@@ -997,34 +998,144 @@ pub(crate) fn encode_sel_rows(
             rows_with_kind.push(encode_one_sel_row(w, slot, row)?);
         }
     }
-    // Sort and deduplicate so `rows` matches the deduplicated `sel` rows and is
-    // independent of recording order across binary-fold slots.
+    Some(distinct_rows(rows_with_kind))
+}
+
+/// Sorts and deduplicates, so that the count of rows of kind 1 or 2 is the one
+/// of the rows in `sel` and does not depend on the order of recording.
+fn distinct_rows(mut rows_with_kind: Vec<(Vec<u8>, u64)>) -> (Vec<Vec<u8>>, u64) {
     rows_with_kind.sort_unstable();
     rows_with_kind.dedup();
     let count_1_2 = rows_with_kind.iter().filter(|&&(_, k)| k == 1 || k == 2).count() as u64;
-    let sel_rows = rows_with_kind.into_iter().map(|(b, _)| b).collect();
-    Some((sel_rows, count_1_2))
+    (rows_with_kind.into_iter().map(|(b, _)| b).collect(), count_1_2)
+}
+
+/// Why the operator list of a dependent range-for is no site (WP-876).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum StmtRefusal {
+    /// S6, as for the operator expressions.
+    Excluded,
+    /// The front end does not lead from the statement to its root pattern.
+    Origin,
+    /// The list written is not the one the front end has for the statement.
+    List,
+    /// The front end's selection rows for the statement are not all there.
+    Rows,
+    /// A declaration of the list or of a row has no reference that is the same
+    /// in both images.
+    Reference,
+}
+
+impl StmtRefusal {
+    pub(crate) const COUNT: usize = 5;
+
+    /// Each with the counter of the lists it kept strict, in declaration order.
+    pub(crate) const COUNTERS: [&str; Self::COUNT] = [
+        "digest.relax.sites.stmt_not_admitted.excluded",
+        "digest.relax.sites.stmt_not_admitted.origin",
+        "digest.relax.sites.stmt_not_admitted.list",
+        "digest.relax.sites.stmt_not_admitted.rows",
+        "digest.relax.sites.stmt_not_admitted.reference",
+    ];
+}
+
+/// The slot of a role of a range-for in its selection rows; `None` for a role of
+/// another construct.
+pub(crate) const fn range_for_slot(role: TokenLessRole) -> Option<u8> {
+    match role {
+        TokenLessRole::RangeBegin => Some(0),
+        TokenLessRole::RangeEnd => Some(1),
+        TokenLessRole::RangeNe => Some(2),
+        TokenLessRole::RangeInc => Some(3),
+        TokenLessRole::RangeDeref => Some(4),
+        _ => None,
+    }
+}
+
+/// The slot, the specialization and the row of each selection that an
+/// instantiation of the range-for `st` made, whose operator list the walk wrote
+/// as `walk_decls`. A pattern's own rows are of no instantiation and are left
+/// out. Only complete records are given (`stmt_oper_routes_complete`).
+pub(crate) fn stmt_selections<'a>(
+    ast: &'a Ast,
+    st: StmtId,
+    walk_decls: &[DeclId],
+) -> Result<Vec<(u8, DeclId, &'a TokenLessSelection)>, StmtRefusal> {
+    let refs = &ast.written_refs;
+    let root = refs.stmt_pattern_origin(st).unwrap_or(st);
+    if refs.stmt_pattern_origin(root).is_some()
+        || ast.stmts.get(root).kind() != StmtKind::CXXForRangeStmt
+    {
+        return Err(StmtRefusal::Origin);
+    }
+    let same = |st| {
+        ast.dependent_stmt_oper_candidates(st)
+            .is_some_and(|of| of.iter().map(|c| c.decl).eq(walk_decls.iter().copied()))
+    };
+    if !same(st) || !same(root) {
+        return Err(StmtRefusal::List);
+    }
+    if !ast.stmt_oper_routes_complete(root) {
+        return Err(StmtRefusal::Rows);
+    }
+    refs.token_less_ids_for_cause(TokenLessCause::Stmt(root))
+        .filter(|(_, row)| !row.is_dependent())
+        .map(|(_, row)| {
+            range_for_slot(row.role).zip(row.spec).map(|(slot, spec)| (slot, spec, row))
+        })
+        .collect::<Option<_>>()
+        .ok_or(StmtRefusal::Rows)
+}
+
+/// The `sel` rows of a range-for's operator list, as [`encode_sel_rows`] gives
+/// those of an expression, each with how the lookup found what it selected.
+pub(crate) fn encode_stmt_rows(
+    w: &mut Walk<'_>,
+    selections: &[(u8, DeclId, &TokenLessSelection)],
+) -> Option<(Vec<Vec<u8>>, u64)> {
+    let mut rows = Vec::with_capacity(selections.len());
+    for &(slot, spec, row) in selections {
+        let what = (row.entity, row.how == RefLookup::Builtin);
+        rows.push(encode_selection(w, (spec, slot), what, Some(row.how), row.flags)?);
+    }
+    Some(distinct_rows(rows))
 }
 
 fn encode_one_sel_row(w: &mut Walk<'_>, slot: u8, row: SpecRef) -> Option<(Vec<u8>, u64)> {
+    let builtin = row.flags & SPEC_BUILTIN != 0;
+    encode_selection(w, (row.spec, slot), (row.entity, builtin), None, row.flags)
+}
+
+/// One selection row: what `spec` selected at `slot`, a declaration or a
+/// built-in operator, with `how` where the row has it.
+fn encode_selection(
+    w: &mut Walk<'_>,
+    (spec, slot): (DeclId, u8),
+    (entity, builtin): (Option<DeclId>, bool),
+    how: Option<RefLookup>,
+    flags: u8,
+) -> Option<(Vec<u8>, u64)> {
     let mut s = Stream::new();
     let before_locals = w.unit.local_uses;
-    w.write_ref(&mut s, row.spec);
+    w.write_ref(&mut s, spec);
     s.uv(u64::from(slot));
-    let kind: u64 = if let Some(ent) = row.entity {
+    let kind: u64 = if let Some(ent) = entity {
         let target = w.entity(w.ast.strip_shadow(ent));
         s.uv(1);
         w.write_ref(&mut s, target);
         1
-    } else if row.flags & SPEC_BUILTIN != 0 {
+    } else if builtin {
         s.uv(2);
         2
     } else {
         s.uv(3);
         3
     };
+    if let Some(how) = how {
+        s.uv(u64::from(how as u8));
+    }
     let flags: u64 =
-        u64::from(row.flags & REF_REWRITTEN != 0) | (u64::from(row.flags & REF_REVERSED != 0) << 1);
+        u64::from(flags & REF_REWRITTEN != 0) | (u64::from(flags & REF_REVERSED != 0) << 1);
     s.uv(flags);
     if s.cause().is_some() || w.unit.local_uses != before_locals {
         return None;

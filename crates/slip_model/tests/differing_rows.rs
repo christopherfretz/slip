@@ -140,7 +140,7 @@ fn text(rows: &[DifferingRow]) -> String {
     let sites = |s: &Option<RowSites>| {
         let Some(s) = s else { return "null".to_owned() };
         let holder = |h: &RowHolder| {
-            let kind = ["compiled", "not_compiled", "class"][h.kind as usize];
+            let kind = ["compiled", "not_compiled", "class", "not_recorded"][h.kind as usize];
             let units: Vec<_> = h.units.iter().map(|u| format!("\"{u}\"")).collect();
             let file = String::from_utf8(h.file.clone()).unwrap();
             let units = units.join(",");
@@ -216,7 +216,11 @@ fn every_form() -> Vec<DifferingRow> {
     open.pre = Some(unknown("place/no-holder-unit"));
     let post = open.post.as_mut().unwrap();
     post.further = true;
-    for (kind, key) in [(HolderKind::NotCompiled, 0x43), (HolderKind::Class, 0x44)] {
+    for (kind, key) in [
+        (HolderKind::NotCompiled, 0x43),
+        (HolderKind::Class, 0x44),
+        (HolderKind::NotRecorded, 0x45),
+    ] {
         post.holders.push(RowHolder { kind, units: vec![d(key)], ..post.holders[0].clone() });
     }
     vec![row(0x10), one_sided, open]

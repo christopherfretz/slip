@@ -3,13 +3,15 @@
 //! list of the released ones.
 //!
 //! LIMIT: the comparison sees what the commands of the run compile. A row in
-//! code that none of them compiles is released and listed. A later
+//! code that none of them compiles, or of which no record says that one does, is
+//! released and listed. A later
 //! instantiation, or a build with other macros, can choose otherwise there.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use slip_model::Digest;
+use slip_model::verdict::FindingKind;
 use slip_verify::run::migration::{JudgedRow, RowClass, Undecided};
 
 use super::super::{Value, json_obj, json_u64};
@@ -43,7 +45,15 @@ fn place(row: &JudgedRow) -> String {
     format!("{}:{}", String::from_utf8_lossy(&row.file), row.line)
 }
 
+/// Why verify could not decide a `changed` row that is left to the comparison:
+/// no other `changed` row is (WP-875).
+const SETS_ONLY: &str = "sets of unresolved lookups only";
+
 pub(super) fn json(row: &JudgedRow) -> Value {
+    let why = match row.kind {
+        FindingKind::Changed if row.why.is_empty() => SETS_ONLY,
+        _ => &row.why,
+    };
     json_obj(vec![
         ("key", Value::Str(row.key.to_string())),
         ("name", Value::Str(row.name.clone())),
@@ -52,7 +62,7 @@ pub(super) fn json(row: &JudgedRow) -> Value {
         ("file", Value::Str(String::from_utf8_lossy(&row.file).into_owned())),
         ("line", json_u64(row.line)),
         ("further_places_may_exist", Value::Bool(row.further)),
-        ("why", if row.why.is_empty() { Value::Null } else { Value::Str(row.why.clone()) }),
+        ("why", if why.is_empty() { Value::Null } else { Value::Str(why.to_owned()) }),
     ])
 }
 
@@ -114,12 +124,13 @@ impl<'a> Released<'a> {
         }
         let n = |class| self.classes.get(&class).copied().unwrap_or(0);
         let mut lines = vec![format!(
-            "released by the code comparison alone: {} row(s) that differ, in {} reader(s); {} in code that the reader compiles, {} at a class, {} in code that another reader compiles, {} in code that no reader compiles",
+            "released by the code comparison alone: {} row(s) that differ, in {} reader(s); {} in code that the reader compiles, {} at a class, {} in code that another reader compiles, {} in code that no record says a reader compiles, {} in code that no reader compiles",
             self.classes.values().sum::<u64>(),
             self.readers,
             n(RowClass::Compiled),
             n(RowClass::Class),
             n(RowClass::OtherReader),
+            n(RowClass::NotKnown),
             n(RowClass::NotCompiled),
         )];
         if !self.further.is_empty() {
@@ -143,8 +154,6 @@ impl<'a> Released<'a> {
 
 #[cfg(test)]
 mod tests {
-    use slip_model::verdict::FindingKind;
-
     use super::*;
 
     fn row(class: RowClass, further: bool) -> JudgedRow {
@@ -186,21 +195,40 @@ mod tests {
         assert_eq!(held(&one, true).as_deref(), Some(why));
     }
 
+    /// A `changed` row says that only the sets differ, unless its place is not
+    /// known; then it says why.
+    #[test]
+    fn a_changed_row_says_what_differs() {
+        let of = |kind, class| {
+            let value = json(&JudgedRow { kind, ..row(class, false) });
+            value.get("why").and_then(Value::as_str).map(str::to_owned)
+        };
+        let (changed, derived) = (FindingKind::Changed, FindingKind::DerivedChanged);
+        assert_eq!(of(changed, RowClass::NotCompiled).as_deref(), Some(SETS_ONLY));
+        assert_eq!(of(changed, RowClass::Unknown).as_deref(), Some("place/none"));
+        assert_eq!(of(derived, RowClass::NotCompiled), None);
+    }
+
     /// Each released row is counted by its class, and listed once with its
     /// readers where the comparison does not see all of it.
     #[test]
     fn the_released_rows_are_counted_and_listed() {
         let equal = of(Vec::new());
         let a = of(vec![row(RowClass::Compiled, false), row(RowClass::NotCompiled, true)]);
-        let b = of(vec![row(RowClass::NotCompiled, false), row(RowClass::Class, false)]);
+        let b = of(vec![
+            row(RowClass::NotCompiled, false),
+            row(RowClass::NotKnown, false),
+            row(RowClass::Class, false),
+        ]);
         let readers = [(Digest([1; 32]), &a), (Digest([2; 32]), &b), (Digest([3; 32]), &equal)];
         let released = Released::of(readers, |id| format!("{}.cpp", id.0[0]));
         assert_eq!(
             released.lines(),
             [
-                "released by the code comparison alone: 4 row(s) that differ, in 2 reader(s); 1 in code that the reader compiles, 1 at a class, 0 in code that another reader compiles, 2 in code that no reader compiles",
+                "released by the code comparison alone: 5 row(s) that differ, in 2 reader(s); 1 in code that the reader compiles, 1 at a class, 0 in code that another reader compiles, 1 in code that no record says a reader compiles, 2 in code that no reader compiles",
                 "further places may exist (front end WP-6645) for rows of 1.cpp (1)",
                 "released, compiled_by_no_reader: /s/a.h:7: derived_changed `f<int>`, in 2 reader(s), first 1.cpp",
+                "released, not_known_compiled: /s/a.h:7: derived_changed `f<int>`, in 1 reader(s), first 2.cpp",
                 "released, site_is_a_class: /s/a.h:7: derived_changed `f<int>`, in 1 reader(s), first 2.cpp",
             ]
         );

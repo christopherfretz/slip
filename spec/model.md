@@ -139,7 +139,7 @@ Two ways of using it:
 | `slip.relaxed.frame.v1` | `lp(stream') ‖ lp(list')`: a unit's relaxed frame digest | `digest.md` §8.1 |
 | `slip.relaxed.payload.v1` | strict payload bytes replaced at a relaxed site | `digest.md` §8.1 |
 | `slip.relaxed.text.v1` | a literal's bytes without its terminator, in no other digest | §8.11 |
-| `slip.relaxed.pattern.v1` | `class`, `key`, `frame`, `count`, per set site `(pre payload, post payload)` | §8.11 |
+| `slip.relaxed.pattern.v1` | `class`, `key`, `frame`, `count`, per set site and statement site `(pre payload, post payload)` | §8.11 |
 
 `slip_model` implements BLAKE3 itself, in safe Rust, with an incremental
 interface (`new`, `update(&[u8])`, `finalize() -> Digest`) and a one-shot
@@ -858,7 +858,7 @@ After `groups` comes `alt: opt<AltDigests>`: tag `0` when absent, else
 tag `1` followed by `tu: digest` (`tu_alt`), `groups: list<AltGroupSum>`
 (`class`, `file`, `count`, `digest`), `alternates: list<Alternate>`
 (`class`, `file`, `written_key`, `written_digest`, `alt_key`,
-`alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 23 (WP-799;
+`alt_digest`). `scheme` is `slip_model::digests::SCHEME`, 24 (WP-876;
 `digest.md` §11).
 A unit's key is `digest.md` §3's, with the kinds and name forms of
 `digest-kinds.md` §3.1 and §3.2: a reader decodes a key kind or name
@@ -874,7 +874,7 @@ field).
 | # | Rule | Offset | JSON path |
 |---|---|---|---|
 | 1 | present only if the outcome's status is `ok` | `P` | `sections.digests` |
-| 2 | `scheme` = `digests::SCHEME` (23) | `P` | `sections.digests.scheme` |
+| 2 | `scheme` = `digests::SCHEME` (24) | `P` | `sections.digests.scheme` |
 | 3 | `groups` strictly ascending by `(class, file)` | the later group's first byte | `sections.digests.groups[i]` |
 | 4 | a `tu` group's `file` is empty; a `declared` group's is not | the `file` field | `sections.digests.groups[i].file` |
 | 5a | `count` ≥ 1 | the `count` field | `sections.digests.groups[i].count` |
@@ -1865,7 +1865,8 @@ Home       := key: KeyId, digest: Digest, ordinal: uv
 
 Section **56, `differing_rows`** (WP-799): the substitution rows that differ
 between the two images, or stand in one of them only, and that do not refuse the
-observer by themselves. The comparison of the compiled code decides about them
+observer by themselves, and the `changed` rows that verify marked sets-only
+(`verify.md` §4 step 2r; WP-875). The comparison of the compiled code decides about them
 (`spec/landed/migrate/WP-713.md`). Written by the verify job, in an `ok` shard of
 phase `verify`.
 
@@ -1875,14 +1876,23 @@ DifferingRow := key: KeyId, kind: FindingKind, file: bytes, name: str
 RowSites     := further: bool            it can have happened at places that the front end does not record
                 unknown: str             why its places are not known; empty: they are
                 holders: list<RowHolder>
-RowHolder    := kind: HolderKind         compiled = 0 | not_compiled = 1 | class = 2
+RowHolder    := kind: HolderKind         compiled = 0 | not_compiled = 1 | class = 2 | not_recorded = 3
                 units: list<KeyId>       the mapped keys of the function or the class
                 file: bytes, line: uv    the first place in it
 ```
 
-- **Kinds.** `compiled`: a function whose code this observer's command emits, or
-  a function template that it uses. `not_compiled`: a function whose code it does
-  not emit. `class`: a class, outside of its functions.
+- **Kinds.** `compiled`: the body of a function that this observer's command emits
+  whether or not something uses it. `not_compiled`: a function whose code it does
+  not emit. `class`: a class, outside of its functions. `not_recorded`: a function
+  that is emitted only where it is used, and that something names; no record says
+  whether the command emits it. Also a part of a function outside of its body,
+  such as a default argument.
+- **Holders of a `changed` row** (WP-875) are the specializations with a recorded
+  selection at one of its lookups, or at a dependent range-for in it (WP-876). The
+  key of the row stands among the `units` of
+  each that is `compiled` or `not_recorded`. With no selection there is one
+  `not_compiled` holder at the pattern, with that key alone, so that a reader
+  without a specialization finds one that compiles it.
 - **Invariants** (checked after those of `pending_sites`, `Malformed` at the
   offset named; JSON path `sections.differing_rows` or `.differing_rows[i]`):
   phase `verify`, status `ok`, verdict `mismatch`, the list not empty and

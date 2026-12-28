@@ -2716,6 +2716,10 @@ fixed by node kind alone:
 - **(L) String candidates**:
   4. `StringLiteral` (the contiguous strict payload `ty`, `StringKind` tag,
      and `string` value; §9).
+- **(R) Statement candidates** (WP-876):
+  5. `TemplateTables.oper_lookups` of a `CXXForRangeStmt` (`by_stmt`
+     `ref*sorted` payload immediately after its `opt` presence byte): what
+     ordinary lookup of `!=`, `++` and `*` finds at the definition.
 
 A candidate counts **only** when its bytes go directly into the unit's own
 stream hashed by `finish(UNIT_TAG)` (full walk, `in_key == 0`,
@@ -2734,7 +2738,8 @@ site byte immediately before every candidate's payload**:
 - `2`: a string site (valid only at `(L)` candidates); the marked content
   follows (`tag StringKind`, element `type` digest without array bound,
   `uv count`, then `count` parts each `uv 0, bytes` for an unmarked stretch or
-  `uv 1, bytes` for a marked run).
+  `uv 1, bytes` for a marked run);
+- `4`: a statement site (valid only at `(R)` candidates); nothing follows.
 
 `list'` is written when the strict fact list is due **or** at least one
 `Found`/`Oper` entry is a site; otherwise `list'` is empty.
@@ -2746,8 +2751,8 @@ frame(U)   = H("slip.relaxed.frame.v1", lp(stream') ‖ lp(list'))
 payload    = H("slip.relaxed.payload.v1", strict_payload_bytes)
 ```
 
-`sel` encodes the per-set-site selection rows: `uv set_site_count`, then per
-set site in order `uv row_count` followed by `row_count` sorted, deduplicated
+`sel` encodes the selection rows of the set sites and the statement sites: `uv
+site_count` of both, then per such site in order `uv row_count` followed by `row_count` sorted, deduplicated
 length-prefixed rows. A determinate unit (`cause == None`, after collisions
 and taints) with at least one site produces a `RelaxedUnit { class, key,
 digest, relaxed, frame, sites }` (sites in `stream'` order, then `list'`
@@ -2991,6 +2996,33 @@ no `RelaxedUnit` is emitted.
     `gpat::fr7_hider_reached_in_part_never_passes`,
     `verify_job::wp189_fr6_global_using_keeps_the_hider_e2e`,
     `relaxed::step_2r_fr6_hider_in_the_having_set_refuses`.
+- **The statement site (WP-876).** The operators of a dependent range-for have no
+  written name, so no `PatternNode` joins their list. The front end has the
+  selections in its token-less rows instead (Kiln `spec/ast.md` §18.15), whose
+  cause is the root pattern of the statement.
+  - *Admission.* The list is a site when a namespace rule is used and all of these
+    hold. Otherwise it stays strict, and one of the counters
+    `digest.relax.sites.stmt_not_admitted.<why>` says why:
+    - S6 above does not exclude the position (`excluded`);
+    - the statement is a root pattern or `stmt_pattern_origin` leads from it to
+      one, a `CXXForRangeStmt` (`origin`);
+    - the list that the walk wrote is the one the front end has for the statement,
+      and for its root (`list`);
+    - `stmt_oper_routes_complete`: the pattern and each specialization with a row
+      have all five roles, each with whole routes (`rows`);
+    - each element and each row can be written as references (`reference`).
+  - *`sel`.* One row for each selection of an instantiation: `ref(spec)`, `uv slot`
+    (`0` `begin`, `1` `end`, `2` `!=`, `3` `++`, `4` `*`), `kind` and entity as
+    above (`2` when `how` is `Builtin`), `uv how` (Kiln's `RefLookup`), and
+    `flags`. Sorted and deduplicated. The pattern's own rows are of no
+    instantiation and are left out.
+  - *No class.* `keep`, `hider`, `clear` and `main` are `false`, and `scoped` is
+    `0` for each element. A list that differs never passes step 2r
+    (`spec/verify.md` §4).
+  - *What is not in the list.* `begin` and `end` are found by a member lookup or by
+    ADL alone, when the template is instantiated. The definition finds nothing, so
+    no stream has a list of them. Slots 0 and 1 are all that says what was
+    selected. The tree digest writes the list as before.
 - **Strict-walk invariance.** Set-site joins during the walk are strictly
   read-only; `sel`, `scoped`, `hider`, `stream'`, `list'`, `frame`, and
   `relaxed` are finalized only after all strict outputs (`digests`, `counters`,
@@ -3051,6 +3083,9 @@ same candidates and of the exact same kinds, and equal `sel`:
      element `type` (32-byte digest), `uv count`, then `count` parts each
      `uv 0, bytes` or `uv 1, bytes`.
    Then `ColdExprData` and `templ::expr_maps` follow deterministically.
+   **`CXXForRangeStmt` (candidate R).** Its row ends with the presence bit of
+   the list. When it is `true`, one site byte follows: `0` and strict
+   `ref*sorted`, or `4` and zero payload bytes. Then the body follows.
 7. **Fact list `list'` (candidate S3).** If `list'` is empty (`len == 0`), the
    unit has no relaxed fact list. Otherwise `list'` begins with `uv count`
    (`count >= 1`), and each entry begins with its `uv` kind tag:
@@ -3617,7 +3652,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  23; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  24; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
@@ -4176,6 +4211,10 @@ digest: a verify shard of a run with ladders now names the rows that differ and
 their places (`spec/model.md` §8.15, section 56), and an older store, which has
 none, must not be read as one that says so of the same observer.
 
+WP-876 moves `scheme` to **24**. No strict digest changes. The relaxed stream of a
+unit with a dependent range-for has a site byte before the operator list (§8.1), so
+its `relaxed` and `frame` are not those of an older store.
+
 **The mark** (`crates/slip_digest/src/emitted.rs`). A unit is marked by
 either of two ways; the mark is their union.
 
@@ -4449,7 +4488,7 @@ comparison of unit sets (`verify.md`).
 | `digest.operands.names.unmet.<role>.<kind>` | the unmet site-9 entries by role and holder kind: the shapes of the names no stream walks, for the corpus run |
 | `digest.cause.<cause>.<word>` | for the causes that carry a text (`unsupported`, `unaccounted`): indeterminate keys whose first cause has this text. The word's form and the function that makes it (`slip_digest::map::cause_word`) are `spec/model.md` §8.5 |
 | `digest.causes.<cause>`, `digest.causes.<cause>.<word>`, `digest.causes.pending.<area>` | indeterminate keys that have this cause among their causes, first or not (§10 "Every cause is kept", WP-341): `.<word>` for a cause with a text, as `digest.cause.*`; `.<area>` for `pending`; the bare name for the others (`error`, `collision`, `undeclared_local`, `visibility_by_use`). A key counts once per counter. `slip_digest::map::every_cause_name` makes the name |
-| `digest.relax.sites.sets`, `.strings`, `.not_admitted`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187, WP-189): set sites admitted, string sites admitted, candidates refused by the site predicate or S6/join checks, candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
+| `digest.relax.sites.sets`, `.strings`, `.not_admitted`, `.statements`, `.stmt_not_admitted`, `.stmt_not_admitted.<why>`, `digest.relax.no_tables`, `digest.relax.no_tables.<cause>` | relaxed-pair walk counts (§8.1, WP-187, WP-189, WP-876): set sites admitted, string sites admitted, candidates refused by the site predicate or S6/join checks, operator lists of a range-for admitted, those not admitted with the breakdown (`excluded`, `origin`, `list`, `rows`, `reference`), candidates kept strict because a required recording input was absent, and the per-cause breakdown (`written_refs`, `pattern_nodes`, `spec_rows`, `pp_record`); each present only when not 0 |
 
 These three count keys, each once, under the first cause the walk met
 for it (`digest.causes.*` counts each of a key's causes); `digest.indeterminate` counts units, so the

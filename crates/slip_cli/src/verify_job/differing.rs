@@ -10,7 +10,9 @@ use crate::locate::Side;
 
 /// The keys of the findings that [`slip_verify::outcome::undecided`] can leave
 /// to the comparison, sorted, no duplicates. The pre-image's walk asks for
-/// all: which of them differ is known only later.
+/// all: which of them differ is known only later. A `changed` one is left to
+/// it only where it is one of `Comparison::sets_only`, which the walk is given
+/// apart from these.
 pub(super) fn candidates(findings: &[Finding]) -> Vec<Digest> {
     let open = findings.iter().filter(|f| {
         matches!(
@@ -24,6 +26,15 @@ pub(super) fn candidates(findings: &[Finding]) -> Vec<Digest> {
     keys.sort_unstable();
     keys.dedup();
     keys
+}
+
+/// The keys of `rows`, which are ascending by key: those of the `changed`
+/// ones, which differ only in what lookups could find (WP-875), and the others.
+pub(super) fn by_place(rows: &[Finding]) -> (Vec<Digest>, Vec<Digest>) {
+    let (sets_only, others): (Vec<_>, Vec<_>) =
+        rows.iter().partition(|f| f.kind == FindingKind::Changed);
+    let keys = |of: Vec<&Finding>| of.iter().filter_map(|f| f.key).collect();
+    (keys(sets_only), keys(others))
 }
 
 /// The section for `rows`, ascending by key. `None` if a side did not walk, or
@@ -79,6 +90,10 @@ mod tests {
             finding(FindingKind::DerivedChanged, None),
         ];
         assert_eq!(candidates(&found), [1, 2, 4].map(|k| Digest([k; 32])));
+        let mut rows = found[..4].to_vec();
+        rows.sort_by_key(|f| f.key);
+        let key = |k| Digest([k; 32]);
+        assert_eq!(by_place(&rows), (vec![key(3)], [1, 2, 4].map(key).to_vec()));
     }
 
     /// A row in one image is listed. With one that no image has there is no
