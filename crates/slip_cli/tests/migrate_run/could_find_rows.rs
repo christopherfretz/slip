@@ -1441,3 +1441,6 @@ fn range_for_list_in_an_unevaluated_operand_stays_strict() {
     assert_eq!(counter(&ran, &format!("{not_admitted}.excluded")), 2, "{}", ran.at);
     assert_eq!(counter(&ran, not_admitted), 2, "{}", ran.at);
 }
+
+#[path = "zz_moved_free_operator.rs"]
+mod zz_moved_free_operator;

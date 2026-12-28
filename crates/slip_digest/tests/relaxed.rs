@@ -1199,3 +1199,8 @@ fn n_a_set_site_elems_use_walk_encoded_refs_and_reject_mismatched_meta() {
 
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+
+#[path = "relaxed/zz_statement_rows_block_declaration.rs"]
+mod zz_statement_rows_block_declaration;
+#[path = "relaxed/zz_statement_rows_spec.rs"]
+mod zz_statement_rows_spec;
