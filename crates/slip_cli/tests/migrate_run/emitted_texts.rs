@@ -192,6 +192,31 @@ int main() {{
     refused_with_gcc("literal-pair", &main, &["which", CHANGED]);
 }
 
+/// WP-883: 7 before and 50 after. The constant of the image is a printed argument
+/// that verify accepted, written with `::acme::`. The constant of the source at
+/// that place is a literal that reads like the argument before the move, so a
+/// second image that prints another text shows nothing of it.
+#[test]
+fn wp883_a_printed_argument_does_not_explain_the_literal_it_stands_for() {
+    let main = format!(
+        "const char *volatile last;
+#define TEXT(x) text(#x, (x))
+inline const char *text(const char *t, int) {{ return t; }}
+{SPACE}{SECOND}namespace other {{ using namespace legacy;
+inline const char *which(legacy::v1::S *) {{ return \"one()\"; }}
+inline const char *which(void *) {{ return TEXT(one()); }}
+const char *any(void *p) {{ return which(p); }}
+}}
+int main() {{
+  struct legacy::S *p = nullptr;
+  last = other::which(p);
+  return last[0] == 'o' ? 7 : 50;
+}}
+"
+    );
+    refused_with_gcc("printed-for-literal", &main, &["which", CHANGED]);
+}
+
 /// 7 before and 50 after. Both are literals of the source, and the second reads
 /// like the first with the name moved.
 #[test]
