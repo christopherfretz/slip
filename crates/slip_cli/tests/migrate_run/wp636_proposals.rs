@@ -200,7 +200,7 @@ const ENDS: &[(&str, Then)] = &[
             stop: "refusal_free",
             stays: &[
                 "refuted_name: llvm::top",
-                "finding: Removed: all of m.cpp: llvm::yaml::pick(long)",
+                "finding: Added: all of m.cpp: llvm::yaml::pick(long)",
             ],
             value: 0,
         },
@@ -221,7 +221,7 @@ const ENDS: &[(&str, Then)] = &[
         "directive-taken-global-namespace-in-a-kept-function",
         Then {
             stop: "refusal_free",
-            stays: &["finding: Removed: all of m.cpp: llvm::yaml::pick(long)"],
+            stays: &["finding: Added: all of m.cpp: llvm::yaml::pick(long)"],
             value: 0,
         },
     ),

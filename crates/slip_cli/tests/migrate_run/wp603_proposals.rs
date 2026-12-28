@@ -1807,14 +1807,15 @@ namespace llvm { namespace yaml { inline int pick(long) { return 0; } } }
 #define KEEP int only(); struct R {};
 int other();
 namespace llvm { template <class T> int top(T x) { return x; } }
-namespace mason { inline int top(int) { return 55; } }
-#define ID(c) c
-template <class T> int call(T x) { return ID(llvm::top(x)); }
+namespace away { template <class T> int top(T x) { return 77; } }
+inline int say(const char *) { return 0; }
+#define SHOW(c) (say(#c) + (c))
+namespace w { namespace mason = away; template <class T> int call(T x) { return SHOW(llvm::top(x)); } }
 namespace llvm {
 using namespace yaml;
 int run() { return A0().v + Y0().v + Seq<int>::n() + pick(1) + other() - 6; }
 }
-int main() { return llvm::run() + call(1) - 1; }
+int main() { return llvm::run() + w::call(1) - 1; }
 "#,
         extra: &[("a.h", "#pragma once
 namespace llvm { struct A0 { int v = 1; }; struct A1 {}; struct A2 {}; struct A3 {}; struct A4 {}; struct A5 {}; struct A6 {}; struct A7 {}; struct A8 {}; struct A9 {}; }
@@ -1831,7 +1832,7 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
 "#)],
         policy: "stay llvm::yaml::K0\nstay llvm::run",
         judged: 2,
-        end: Rejected(&["m.cpp: finding: Added", "m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged", "m.cpp: finding: Removed"]),
+        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
     },
 ];
 
