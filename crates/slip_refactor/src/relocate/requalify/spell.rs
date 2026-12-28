@@ -2536,7 +2536,8 @@ mod judge_tests {
                         vec![row.found.or(row.entity).unwrap()]
                     })
                     .collect();
-                let (view, _) = one_namespace(ast, qualifiers.last().unwrap()).unwrap();
+                let view =
+                    qualifiers.last().map_or(ast.tu, |set| one_namespace(ast, set).unwrap().0);
                 let builder = MigrateClaimBuilder::new();
                 let world = World::build(unit, &rule, &own, &builder).unwrap();
                 let sites = Sites::new(unit, &own);
@@ -3085,6 +3086,13 @@ int f() { return o::\n p\t::al:: v; }";
         with_name(source, "n::\n S", "n", "acme", |ask, keys, view| {
             let spelling = spell(ask, keys, Rung::Full, Side::M, view).ok().unwrap();
             assert_eq!(replacement(&spelling).bytes().unwrap(), b"acme::\n S");
+        });
+        // A class of the global namespace: nothing is left before the white space.
+        let source = "struct S; struct ::\n S { int v; };";
+        with_name(source, "::\n S", "n", "acme", |ask, keys, view| {
+            let spelling =
+                spell(ask, keys, Rung::Full, Side::S, view).unwrap_or_else(|why| panic!("{why:?}"));
+            assert_eq!(replacement(&spelling).bytes().unwrap(), b"\n S");
         });
     }
 

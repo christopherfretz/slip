@@ -134,6 +134,15 @@ fn wp904_each_kind_of_name_keeps_its_line() {
     moves(&case("declarator", &body, site), ENGINE);
 }
 
+/// A name in a replacement list, whole and up to a qualifier. Neither can hold a line break.
+#[test]
+fn wp904_a_name_in_a_macro_body_keeps_its_white_space() {
+    let body = "#define REC NAME\nint main() { REC r{7}; return r.v + __LINE__; }";
+    moves(&case("body", body, ["legacy:: proj ::Rec", "acme::proj::  Rec"]), ENGINE);
+    let body = "#define MK(T) NAME::T\nint main() { MK(Rec) r{7}; return r.v + __LINE__; }";
+    moves(&case("body-head", body, ["legacy ::\tproj", "::acme::proj \t::T"]), ENGINE);
+}
+
 /// A `--from` of two components renames the second. A spelling with fewer qualifiers than
 /// the name is in `slip_refactor`'s `wp904_every_rung_keeps_the_white_space`.
 #[test]
