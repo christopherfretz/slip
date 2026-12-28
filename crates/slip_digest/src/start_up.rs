@@ -484,16 +484,25 @@ fn is_destroyed(ast: &Ast, d: DeclId) -> bool {
     ast.static_init_fact(d).and_then(|f| f.destruction) != Some(StaticDestruction::Trivial)
 }
 
-/// Whether the program demands that `d`, which Kiln finds constant, is one:
+/// Whether `d`, which Kiln finds constant, is one with every compiler: the
+/// program demands it ([`demands_constant`]), or `d` is only zeroed: it has no
+/// initialiser, and no constructor that does anything.
+fn is_fixed(ast: &Ast, d: DeclId) -> bool {
+    let mut inits = ast.redecls_of(d).chain([d]).filter_map(|r| ast.decls.var(r)?.init);
+    demands_constant(ast, d) || inits.all(|e| ast.is_trivial_default_construction(e))
+}
+
+/// Whether the program demands that `d` is initialised by a constant:
 ///
 /// - it is declared `constexpr` or `constinit`, on any of its declarations;
-/// - it is only zeroed: it has no initialiser, and no constructor that does
-///   anything;
 /// - it is a `const` static data member of integral or enumeration type that
 ///   is initialised in the class and not inline ([class.static.data]/4). g++
 ///   does not enforce that one.
-fn is_fixed(ast: &Ast, d: DeclId) -> bool {
-    let vars = || ast.redecls_of(d).chain([d]).filter_map(|r| ast.decls.var(r));
+///
+/// For any other variable a constant that Kiln finds is what its own
+/// evaluation gives, and not what the compiler of the database does.
+pub(crate) fn demands_constant(ast: &Ast, d: DeclId) -> bool {
+    let mut vars = ast.redecls_of(d).chain([d]).filter_map(|r| ast.decls.var(r));
     let in_class = |r: DeclId| {
         let node = ast.decls.get(r);
         let Some((v, ty)) = ast.decls.var(r).zip(node.ty()) else { return false };
@@ -505,10 +514,8 @@ fn is_fixed(ast: &Ast, d: DeclId) -> bool {
             && !ty.quals().is_volatile()
             && (ast.types.is_integral(ty) || ast.types.as_enum(ty).is_some())
     };
-    is_constexpr(ast, d)
-        || vars().any(|v| v.spec.is_constinit())
+    vars.any(|v| v.spec.is_constexpr() || v.spec.is_constinit())
         || ast.redecls_of(d).chain([d]).any(in_class)
-        || vars().filter_map(|v| v.init).all(|e| ast.is_trivial_default_construction(e))
 }
 
 /// Whether `d` is declared `constexpr`, on any of its declarations.
