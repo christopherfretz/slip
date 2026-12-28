@@ -139,3 +139,27 @@ templates. Counting those as template context would still leave all
 47 with removals and additions. For refutations alone the partition is
 four with only Changed, 44 with Changed, Removed and Added, and three
 with those three kinds plus DerivedIndeterminate.
+
+## D. Set arithmetic on the 717 J20 holds only
+
+| Change to the input hold | Retained union | Still pinned | Removed from this hold |
+|---|---|---:|---:|
+| None | F ∪ P ∪ G | 717 | 0 |
+| Release all 51 Changed readers | P ∪ G | **688** | 29 |
+| Narrow the three parse classes to their named entities | F ∪ T ∪ G | **512** | 205 |
+| Both changes | T ∪ G | **56** | 661 |
+
+I joined each reader's recorded inputs to survey member keys and
+intersected with plan 9 movers. Each of the 85 reader counts matched
+its stored hold and their union matched the 717 held keys exactly.
+
+* F is the union for all Changed readers (509 keys), including the
+  mixed readers in C.
+* P is the union for the three parse classes (686 keys).
+* G is the union for the two string refusals (53 keys). It overlaps
+  each of F and P in 51 keys.
+* T is the three keys in A. F already contains TokenKind and Severity.
+  Only OSTargetInfo adds to F ∪ G. G contains none of T.
+
+No earlier holds, dependent closures, new judgments or predictions of
+a published mover count enter these unions.
