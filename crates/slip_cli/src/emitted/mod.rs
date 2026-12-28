@@ -7,12 +7,14 @@ pub(crate) mod compare;
 mod identity;
 mod judge;
 mod order;
+mod printed;
 mod tree;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
 use slip_model::migrate::symbols::{Owners, SymbolRow};
+use slip_model::relaxed::Gap;
 
 pub(crate) use judge::{Answer, Asked, Compilers, Judge, Outside, Reader, Same};
 pub(crate) use order::{ByOrder, Rule};
@@ -28,11 +30,17 @@ pub(crate) struct Sides {
     /// The texts of printed macro arguments that verify accepted for this image
     /// and this reader.
     pub texts: AcceptedTexts,
+    /// The gaps of those arguments that have one in the source and in the image.
+    pub gaps: AcceptedGaps,
 }
 
 /// Pairs of [`slip_model::relaxed::text_digest`], before and after, as they are
 /// in [`slip_model::relaxed::Accepted::texts`].
 pub(crate) type AcceptedTexts = BTreeSet<(Digest, Digest)>;
+
+/// Pairs of gaps, in the source and in the image, as they are in
+/// [`slip_model::relaxed::Accepted::gaps`].
+pub(crate) type AcceptedGaps = BTreeSet<(Gap, Gap)>;
 
 impl Sides {
     pub fn both(&self) -> (&[SymbolRow], &[SymbolRow]) {

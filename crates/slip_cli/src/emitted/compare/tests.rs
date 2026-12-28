@@ -72,6 +72,7 @@ fn map(moved: &[&'static str], stayed: &[&'static str]) -> Map {
             image: rows(true),
             owners: Owners::default(),
             texts: BTreeSet::new(),
+            gaps: BTreeSet::new(),
         },
     }
 }

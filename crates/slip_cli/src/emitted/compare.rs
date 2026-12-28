@@ -255,7 +255,7 @@ fn shown(line: &str) -> String {
 }
 
 /// Two lines from a little before their first difference on.
-fn from_difference(a: &str, b: &str) -> (String, String) {
+pub(super) fn from_difference(a: &str, b: &str) -> (String, String) {
     const BEFORE: usize = 40;
     let same = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
     let from = |line: &str| {
