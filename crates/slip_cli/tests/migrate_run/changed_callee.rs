@@ -150,9 +150,12 @@ fn refused(ran: &Ran, compiler: &Compiler, standard: &str, names: &[&str], why: 
     found.sort_unstable_by_key(|row| row.1);
     let want: Vec<_> = names.iter().map(|name| (DerivedChanged, *name)).collect();
     assert_eq!(found, want, "{}", ran.at);
-    // The operand units and the bindings have no relaxed digest.
-    for name in ["found_differs", "refused.no_unit"] {
-        assert_eq!(counters.get(name), Some(&(names.len() as u64)), "{}: {counters:?}", ran.at);
+    // The operand units and the bindings have no relaxed digest, and what is an attempt
+    // in one image is not asked for one.
+    let count = |name: &str| counters.get(name).copied().unwrap_or(0);
+    let compared = count("refused.no_unit") + count("attempts_unproven");
+    for n in [count("found_differs"), compared] {
+        assert_eq!(n, names.len() as u64, "{}: {counters:?}", ran.at);
     }
     let (said, _) = not_accepted(ran, "/m.cpp");
     assert!(said.is_empty() || said.contains(why), "{}: {said}", ran.at);
@@ -323,6 +326,37 @@ namespace legacy {{ struct X {{}}; bool operator<=(X, X); }}
         decided_in(&ran, "/m.cpp");
         assert_eq!(judged(&ran, "/m.cpp").0.get("found_differs"), Some(&0), "{}", ran.at);
     });
+}
+
+/// §1: a match that is dropped in one image and holds in the other found something
+/// there, so its row is one of the three. Both classes have the same value.
+#[test]
+fn wp908_a_match_that_holds_in_one_image_only_is_refused() {
+    const CAN: &str = "namespace legacy { struct K { int k = 0; }; }
+template <class T, class = void> struct can { static constexpr int v = 11; };
+template <class T> struct can<T, decltype(void(put(other::Os(), T())))> { static constexpr int v = 11; };
+static_assert(can<legacy::K>::v == 11);
+";
+    const NAMES: &[&str] = &[
+        "bindings in the match of can<type-parameter-0-0, decltype(void(put(other::Os(), T())))> \
+         for <legacy::K, void>",
+        "can<legacy::K, void>::<definition>",
+        "can<legacy::K, void>::v",
+    ];
+    // With a function in `other` too, the call is ambiguous after the move.
+    let any = "template <class T> int put(Os, const T &) { return 7; }\n";
+    let main = format!("#include \"dep/lib.h\"\n{CAN}{EMITTED}");
+    for (tag, own) in [("holds-after", ""), ("holds-before", any)] {
+        let lib = format!(
+            "#pragma once\nnamespace other {{ struct Os {{ }};\n{own}}}
+namespace acme {{ template <class T> int put(other::Os, const T &) {{ return 3; }} }}\n"
+        );
+        let case = Case::new(tag, &[("dep/lib.h", &lib), ("m.cpp", &main)]);
+        each(&STANDARDS, |compiler, standard, mode| {
+            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            refused(&ran, compiler, standard, NAMES, "have no known place");
+        });
+    }
 }
 
 /// §1: the wrong program stays refused in a plan without a closed world, in one

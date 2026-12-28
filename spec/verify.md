@@ -2725,10 +2725,10 @@ statement site that differs, refuse one, its row is a `derived_changed` like any
 other (counted in `.refused.site`), and its key is **not** in
 `Comparison::found_differs` (WP-908), which `verdict` ignores. That list has the key
 of each other `derived_changed` finding but those of a failed substitution attempt
-(a unit of the key with the flag, in either image): a pair with unequal relaxed
+(each unit that only one image has bears the flag): a pair with unequal relaxed
 digests, without a `RelaxedUnit`, with an alternate, with several units or refused
-by another site, each pair of a comparison without step 2r's context, and an operand
-unit in one image only. Of such a row the records do not say that only what could be
+by another site, each pair of a comparison without step 2r's context, an attempt that
+only one image has beside a unit that is none, and an operand unit in one image only. Of such a row the records do not say that only what could be
 found differs, so equal code does not accept the reader
 (`spec/landed/migrate/WP-908.md`).
 

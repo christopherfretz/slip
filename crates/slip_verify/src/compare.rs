@@ -449,9 +449,9 @@ pub struct Comparison {
     /// ascending. The findings of all three keys stay.
     pub assertion_pairs: Vec<AssertionPair>,
     /// The keys of the `derived_changed` findings that no record shows to differ
-    /// only in what could be found (WP-908), ascending: every one but that of a
-    /// failed substitution attempt and that of a pair whose units differ only in
-    /// the sets of step 2r. Neither [`verdict`] nor [`crate::outcome::undecided`]
+    /// only in what could be found (WP-908), ascending: every one but that of which
+    /// only failed substitution attempts differ and that of a pair whose units differ
+    /// only in the sets of step 2r. Neither [`verdict`] nor [`crate::outcome::undecided`]
     /// reads it: its number is the counter `verify.relaxed.found_differs`, without a
     /// 0 of which no comparison of compiled code accepts the reader.
     pub found_differs: Vec<Digest>,
@@ -943,6 +943,16 @@ fn differences(p: &[Occ<'_>], q: &[Occ<'_>]) -> (Vec<Digest>, Vec<Digest>) {
     only_p.extend(p[at_p..].iter().map(|o| o.digest));
     only_q.extend(q[at_q..].iter().map(|o| o.digest));
     (only_p, only_q)
+}
+
+/// Whether each unit that only one of `p` and `q` has is a failed substitution
+/// attempt.
+fn dropped_only(p: &[Occ<'_>], q: &[Occ<'_>]) -> bool {
+    let (only_p, only_q) = differences(p, q);
+    let dropped = |run: &[Occ<'_>], only: &[Digest]| {
+        run.iter().all(|o| o.substitution_attempt || !only.contains(&o.digest))
+    };
+    dropped(p, &only_p) && dropped(q, &only_q)
 }
 
 /// The one element of `v`, counting multiplicity; else absent.
@@ -1792,6 +1802,13 @@ pub fn compare_groups_full(
         &mut found_differs,
         &mut recorded_part_differs,
     )?;
+    // What is an attempt in one image only was found in the other (WP-908).
+    let tried = attempts.iter().chain(unproven.iter().map(|(key, _)| key));
+    found_differs.extend(tried.copied().filter(|&key| {
+        let (pk, qk) = derived_runs(key);
+        !dropped_only(pk, qk)
+    }));
+    found_differs.sort_unstable();
     relaxed_stats.found_differs = found_differs.len() as u64;
     if let Some(cx) = relaxed
         && !(attempts.is_empty() && lost.is_empty())
@@ -1892,7 +1909,6 @@ pub fn compare_groups_full(
     one_sided_derived.sort_by(|a, b| (a.side, &a.file, a.key).cmp(&(b.side, &b.file, b.key)));
     accepted.sort_by_key(|a| (a.class, a.key));
     debug_assert!(sets_only.is_sorted(), "D is walked by key");
-    debug_assert!(found_differs.is_sorted(), "V is walked by key");
     assertion_pairs.sort_unstable();
     // Each key is visited once in D, so `used` has no two equal; it is in
     // key order already, sorted again to make that independent of `runs`.
