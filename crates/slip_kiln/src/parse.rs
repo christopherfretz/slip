@@ -2444,7 +2444,7 @@ mod tests {
             bytes.windows(marker.len()).position(|w| w == marker).expect("snapshot section");
         let header = &bytes[offset + marker.len()..];
         assert_eq!(&header[..4], &413u32.to_le_bytes());
-        assert_eq!(&header[4..12], &0xda42_2830_4159_05f2u64.to_le_bytes());
+        assert_eq!(&header[4..12], &0xb80e_c064_f074_3ba1u64.to_le_bytes());
         let policy = b"destructor written types";
         assert!(header.windows(policy.len()).any(|window| window == policy));
         // The attempt-evidence policy is "6" since format 352 (WP-548). Verify that

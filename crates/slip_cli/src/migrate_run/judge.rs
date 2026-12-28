@@ -645,7 +645,12 @@ impl Basis<'_> {
 
     /// Rule U accepts a reader that no edit reaches only in the judged control.
     pub(super) fn reach(&self, accept: bool) -> crate::verify_cmd::Migration<'_> {
-        crate::verify_cmd::Migration { command_files: self.command_files, accept, verdicts: true }
+        crate::verify_cmd::Migration {
+            command_files: self.command_files,
+            accept,
+            verdicts: true,
+            moved: Some((&self.args.from, &self.args.to)),
+        }
     }
 
     /// Compare one exact image. Both migration drivers use this boundary.

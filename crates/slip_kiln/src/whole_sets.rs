@@ -16,6 +16,7 @@
 //! marked too: Kiln records them for every row (`AdlSet::found`), so without them
 //! nothing says that the set is whole.
 
+use crate::kiln::ast::ids::DeclId;
 use crate::kiln::ast::written_refs::{
     AdlSet, AdlSetId, FOUND_INCOMPLETE, FOUND_INCOMPLETE_DEPTH, FOUND_INCOMPLETE_TEMPLATE_ID,
     FOUND_INCOMPLETE_UNMAPPED, FOUND_INCOMPLETE_UNRECORDED, FOUND_INCOMPLETE_UNSEARCHED, FoundSet,
@@ -90,6 +91,11 @@ pub type Whole<S> = Result<S, Incomplete>;
 pub trait WholeSets {
     /// The associated set `set`.
     fn whole_adl(&self, set: AdlSetId) -> Whole<&AdlSet>;
+    /// The associated set `set` with the places its lookup left unsearched (namespaces and
+    /// classes, Kiln `spec/ast.md` §18.13.11), when these are known and are the only cause
+    /// for which the record is not whole. The set is still not whole: who reads it has to
+    /// show that nothing of the listed places matters.
+    fn adl_with_places(&self, set: AdlSetId) -> Option<(&AdlSet, &[DeclId])>;
     /// The associated set of a main row.
     fn whole_adl_set(&self, id: WrittenRefId) -> Option<Whole<&AdlSet>>;
     /// The associated set of a per-specialization row.
@@ -109,8 +115,9 @@ pub trait WholeSets {
 #[allow(clippy::disallowed_methods, reason = "the one reader of Kiln's sets: it reads the marks")]
 mod read {
     use super::{
-        AdlSet, AdlSetId, FoundSet, FoundSetId, Incomplete, SpecRef, SubstRef, TokenLessSelection,
-        Whole, WholeSets, WrittenRefId, WrittenRefs,
+        AdlSet, AdlSetId, DeclId, FOUND_INCOMPLETE, FOUND_INCOMPLETE_UNSEARCHED, FoundSet,
+        FoundSetId, Incomplete, SpecRef, SubstRef, TokenLessSelection, Whole, WholeSets,
+        WrittenRefId, WrittenRefs,
     };
 
     fn adl<'a>(refs: &'a WrittenRefs, set: &'a AdlSet) -> Whole<&'a AdlSet> {
@@ -131,6 +138,13 @@ mod read {
     impl WholeSets for WrittenRefs {
         fn whole_adl(&self, set: AdlSetId) -> Whole<&AdlSet> {
             adl(self, self.adl_set_of(set))
+        }
+
+        fn adl_with_places(&self, set: AdlSetId) -> Option<(&AdlSet, &[DeclId])> {
+            let set = self.adl_set_of(set);
+            let causes = self.found_set(set.found()?).flags & FOUND_INCOMPLETE;
+            let known = causes == FOUND_INCOMPLETE_UNSEARCHED && !set.unsearched().is_empty();
+            known.then(|| (set, set.unsearched()))
         }
 
         fn whole_adl_set(&self, id: WrittenRefId) -> Option<Whole<&AdlSet>> {
@@ -367,5 +381,32 @@ int a = n::F{{}} + 1; int b = plus(n::F{{}});"
         let none = refs.intern_found(&[], RefLookup::Unqualified, 0);
         let whole = refs.intern_adl(AdlSet::new(&[], &[], &[]).with_found(Some(none)));
         assert!(refs.whole_adl(whole).is_ok(), "an empty set that says so is whole");
+    }
+
+    /// The places are given only when they are known and nothing else is missing.
+    #[test]
+    fn wp905_the_places_are_given_only_for_a_known_list_and_no_other_cause() {
+        let mut refs = WrittenRefs::default();
+        refs.set_on(true);
+        let place = DeclId::new(7);
+        let mut places = |mark: Option<u8>, list: &[DeclId]| {
+            let found = mark.map(|m| refs.intern_found(&[], RefLookup::Unqualified, m));
+            let set = AdlSet::new(&[], &[], &[]).with_found(found).with_unsearched(list.to_vec());
+            let id = refs.intern_adl(set);
+            refs.adl_with_places(id).map(|(_, places)| places.to_vec())
+        };
+        assert_eq!(places(Some(FOUND_INCOMPLETE_UNSEARCHED), &[place]), Some(vec![place]));
+        assert_eq!(places(Some(FOUND_INCOMPLETE_UNSEARCHED), &[]), None, "it can be anywhere");
+        assert_eq!(places(Some(0), &[]), None, "a whole set");
+        assert_eq!(places(None, &[place]), None, "no candidates");
+        for other in [
+            FOUND_INCOMPLETE_UNMAPPED,
+            FOUND_INCOMPLETE_UNRECORDED,
+            FOUND_INCOMPLETE_TEMPLATE_ID,
+            FOUND_INCOMPLETE_DEPTH,
+        ] {
+            let both = FOUND_INCOMPLETE_UNSEARCHED | other;
+            assert_eq!(places(Some(both), &[place]), None, "a second cause, {other}");
+        }
     }
 }
