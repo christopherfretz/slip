@@ -1656,7 +1656,7 @@ Accepted    := class:   GroupClass  0 declared, 1 derived, 2 tu
                gaps:    list<(before: Gap, after: Gap)>
                                     the gap of the argument that each of those literals prints, in
                                     the source and in the image, ascending, at most strings of them:
-                                    a literal without a gap on both sides has none
+                                    a literal that lacks a gap on one side has none
                entity:  opt KeyId   the mapped key of the entity whose definition or value the
                                     unit holds; none for another part, such as a default argument
                file:    bytes       as a finding's file (verify.md §6.1)

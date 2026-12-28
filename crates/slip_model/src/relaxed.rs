@@ -292,7 +292,7 @@ pub struct Accepted {
     pub texts: Vec<(Digest, Digest)>,
     /// The first [`Gap`] of the argument that each of those literals prints, in
     /// the source and in the image, in ascending order of the pairs: at most
-    /// `strings`. A literal without a gap on either side is not among them.
+    /// `strings`. A literal that lacks a gap on one side is not among them.
     pub gaps: Vec<(Gap, Gap)>,
     /// The mapped `KeyId` of the entity whose definition or value the unit
     /// holds. `None` for any other part, as a default argument: the code of
