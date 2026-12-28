@@ -577,12 +577,8 @@ namespace legacy { inline long h(long) { return 7; } }",
         policy: "",
         first: Row("finding"),
         then: Then {
-            stop: "base_verified",
-            stays: &[
-                "finding: legacy::go()",
-                "finding: Changed: \
-all of m.cpp: legacy::call; legacy::call(int (*)(int), int); legacy::h(int)",
-            ],
+            stop: "refusal_free",
+            stays: &["finding: legacy::go()", "refuted_name: legacy::call(int (*)(int), int)"],
             value: 8,
         },
     },

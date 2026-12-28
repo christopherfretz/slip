@@ -6,7 +6,7 @@ use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, migrate_flags, steps_change_files};
 use super::wp584_compilers::code_at;
-use super::wp636_stays::{answered, control};
+use super::wp636_stays::{answered, answered_beside_texts, control};
 use super::wp820_holds::{origin, states};
 use super::*;
 use std::collections::BTreeSet;
@@ -64,8 +64,8 @@ const NOT_WRITTEN: &[&str] = &["diagnostic"];
 /// The second reader selects another overload in the image.
 const CHANGED: &[&str] = &["b.cpp: finding: Changed"];
 const TAKE_STAYS: Outcome<'_> = Stays(COMPARED, CHANGED, BOTH_STAY);
-const BOTH_STAY: &str = "finding: Changed: all that b.cpp reads: \
-legacy::detail::Take(int); legacy::detail::Take(long)";
+const BOTH_STAY: &str =
+    "refuted_name: legacy::detail::Take(int); refuted_name: legacy::detail::Take(long)";
 /// No reader finds the old namespace.
 const NO_LEGACY: &[&str] = &[
     "b.cpp: diagnostic: use of undeclared identifier 'legacy'",
@@ -117,7 +117,10 @@ impl Program<'_> {
                         let reasons = reasons(&run, self.header);
                         assert_eq!(reasons, why.iter().copied().collect(), "{tag}");
                         if mode == "--judged-control" {
-                            answered(&run.root, &run.summary, first, "base_verified", &[stays]);
+                            let of = (&*run.root, &run.summary);
+                            // Where an expansion was compared, the others changed in the text.
+                            let texts = if why == COMPARED { &["c.cpp", "m.cpp"][..] } else { &[] };
+                            answered_beside_texts(of, (first, texts), "base_verified", &[stays]);
                         }
                     }
                 }
@@ -130,7 +133,6 @@ impl Program<'_> {
 /// declaration at the destination, another one.
 #[test]
 fn wp610_one_of_two_equal_calls_in_a_reader_gets_a_better_match() {
-    let refused = refused_for(TEXTS);
     let b = format!(
         "int first() {{ return EXPECT_TAKE(short(1)); }}\n{SHORT}\
          int b() {{ return first() + EXPECT_TAKE(short(1)); }}\n"
@@ -142,13 +144,11 @@ fn wp610_one_of_two_equal_calls_in_a_reader_gets_a_better_match() {
         outcome: Stays(COMPARED, &["b.cpp: finding: Changed x2"], BOTH_STAY),
     }
     .check();
-    refused.runs(3);
 }
 
 /// The better match is in an operand that is not evaluated.
 #[test]
 fn wp610_a_better_match_in_an_operand_of_sizeof_counts() {
-    let refused = refused_for(TEXTS);
     let b = format!(
         "{SHORT}int b() {{ return sizeof(EXPECT_TAKE(short(1))) + \
          sizeof(legacy::detail::Take(short(1))); }}\n"
@@ -165,7 +165,6 @@ int c() { return EXPECT_TAKE(1L) + d<char>() + d<int>(); }\n";
         outcome: Stays(COMPARED, &["b.cpp: binding", "b.cpp: finding: Changed"], BOTH_STAY),
     }
     .check();
-    refused.runs(3);
 }
 
 const TEMPLATES: &str = "namespace legacy { namespace detail {
@@ -187,8 +186,7 @@ int c() { return EXPECT_TAKE('a'); }\n";
 template <class T> inline int Take(const T *) { return 9; }
 } }\n";
     let b = "int b() { const int v = 1; return EXPECT_TAKE(&v); }\n";
-    let stays = "finding: Changed: all that b.cpp reads: \
-                 legacy::detail::Take; legacy::detail::Take";
+    let stays = "refuted_name: legacy::detail::Take; refuted_name: legacy::detail::Take";
     let stays = Stays(COMPARED, CHANGED, stays);
     for (name, b, outcome) in
         [("specialization", b, TAKE_MOVES), ("better-template", &format!("{better}{b}"), stays)]
@@ -196,7 +194,7 @@ template <class T> inline int Take(const T *) { return 9; }
         Program { name, header: &format!("{STR}{TEMPLATES}"), units: [MAIN, b, c], outcome }
             .check();
     }
-    refused.runs(9);
+    refused.runs(6);
 }
 
 const INNER: &str = "#define INNER(E) legacy::detail::Take(E)
@@ -242,11 +240,6 @@ fn wp610_limit_an_expansion_in_a_stringised_argument_stays() {
 int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
     let stays = "finding: Changed: all that b.cpp reads: legacy::detail::Take(int)";
     let stays = Stays(DIGEST, CHANGED, stays);
-    let undeclared = "diagnostic: use of undeclared identifier 'legacy': all that";
-    let all = format!(
-        "{undeclared} b.cpp reads; {undeclared} c.cpp reads; {undeclared} m.cpp reads: \
-         legacy::detail::Take(int); legacy::detail::Take(long)"
-    );
     for (name, declared, units, outcome) in [
         ("one-outer", one, [MAIN, "int b() { return OUTER(EXPECT_TAKE(1)); }\n", int], stays),
         ("one-inner", one, [MAIN, INNER, int], Moves(&["INNER", "EXPECT_TAKE"])),
@@ -259,7 +252,7 @@ int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
                 "int b() { return OUTER(EXPECT_TAKE(1L)) + OUTER(SECOND(1)); }\n",
                 "int c() { return SECOND(OUTER(SECOND(1L))); }\n",
             ],
-            Stays(NOT_WRITTEN, NO_LEGACY, &all),
+            Stays(NOT_WRITTEN, NO_LEGACY, BOTH_STAY),
         ),
     ] {
         Program { name, header: &format!("{STR}{declared}{WRAPPERS}"), units, outcome }.check();
@@ -270,7 +263,6 @@ int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
 /// The same with a better match for the inner call of one reader.
 #[test]
 fn wp610_a_nested_call_with_a_better_match() {
-    let refused = refused_for(TEXTS);
     let b = format!("{SHORT}int b() {{ return OUTER(SECOND(1)) + OUTER(SECOND(short(1))); }}\n");
     Program {
         name: "nested-better",
@@ -279,7 +271,6 @@ fn wp610_a_nested_call_with_a_better_match() {
         outcome: TAKE_STAYS,
     }
     .check();
-    refused.runs(3);
 }
 
 /// Around the expansions of two readers, namespaces called `acme` have other
@@ -397,27 +388,20 @@ fn wp713_known_loss_one_text_that_becomes_two() {
 /// a new text for the macro (`only-dependent`).
 #[test]
 fn wp610_a_dependent_call_with_a_better_match() {
-    let refused = refused_for(TEXTS);
     let template = "template <class T> int d(T v) { return EXPECT_TAKE(v); }\n";
     let main =
         format!("int b(); int c();\n{template}int main() {{ return d(1) * 10 + b() + c(); }}\n");
     let b = format!("{SHORT}{template}int b() {{ return d(short(1)) + d(1L); }}\n");
     let c = format!("{template}int c() {{ return d(1L); }}\n");
-    let undeclared = "diagnostic: use of undeclared identifier 'legacy': all that";
-    let all = format!(
-        "{undeclared} b.cpp reads; {undeclared} c.cpp reads; {undeclared} m.cpp reads: \
-         legacy::detail::Take(int); legacy::detail::Take(long)"
-    );
     // The conversions of the call in the template are rows of their own.
     let changed = ["b.cpp: finding: Changed", "b.cpp: finding: DerivedChanged x2"];
     let dependent = Stays(COMPARED, &changed, BOTH_STAY);
     for (name, units, outcome) in [
         ("dependent", [MAIN, &*b, "int c() { return EXPECT_TAKE(1L); }\n"], dependent),
-        ("only-dependent", [&main, &b, &c], Stays(NOT_WRITTEN, NO_LEGACY, &all)),
+        ("only-dependent", [&main, &b, &c], Stays(NOT_WRITTEN, NO_LEGACY, BOTH_STAY)),
     ] {
         Program { name, header: &format!("{STR}{TWO}"), units, outcome }.check();
     }
-    refused.runs(3);
 }
 
 /// Each of two names in one text has overloads.
@@ -435,7 +419,7 @@ fn wp610_two_names_in_one_text() {
         Program { name, header: &format!("{STR}{TWO}{both}"), units: [main, b, c], outcome }
             .check();
     }
-    refused.runs(9);
+    refused.runs(6);
 }
 
 /// The macro names the function without a qualifier, for callers in its
@@ -535,7 +519,7 @@ fn wp709_a_reader_that_was_decoded_again_has_no_place_for_its_call() {
             }
         }
     }
-    refused.runs(5);
+    refused.runs(2);
 }
 
 /// A KNOWN LIMIT, not wanted behaviour (WP-701 is to lift it). Each reader
@@ -567,7 +551,7 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
             [("t.h", &*header), ("a.h", &a), ("b.h", &b), ("lib.cpp", LIB), ("b.cpp", &second)];
         for standard in STANDARDS {
             for (mode, stop) in
-                [("--judged-control", "rejected"), ("--site-ladders", "base_verified")]
+                [("--judged-control", "base_verified"), ("--site-ladders", "base_verified")]
             {
                 let tag = format!("wp610-{name}-{standard}{mode}");
                 let run = migrate_at(standard, &tag, &main, &extra, "", &[mode], None);
@@ -579,13 +563,14 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
                 assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
                 assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
                 if mode == "--judged-control" {
-                    let stays =
-                        "finding: Changed: all that b.cpp reads: legacy::detail::Take(long)";
-                    answered(&run.root, &run.summary, CHANGED, stop, &[stays]);
-                    // WP-820 §4: `b.cpp` has an error in the next plan, so its
-                    // finding is not there and reads as gone.
+                    let stays = "refuted_name: legacy::detail::Take(int); \
+                                 refuted_name: legacy::detail::Take(long)";
+                    let of = (&*run.root, &run.summary);
+                    answered_beside_texts(of, (CHANGED, &["m.cpp"]), stop, &[stays]);
+                    // Nothing moves in the next plan, which clears the finding.
                     let holds = rows(control(&run.summary), "holds");
-                    assert_eq!(origin(&holds[0]), [("b.cpp", "finding", Some("Changed"))]);
+                    let found = ("b.cpp", "finding", Some("Changed"));
+                    assert_eq!(origin(&holds[0]), [found, ("m.cpp", "unverified", None)]);
                     assert_eq!(states(&run.summary), [(2, vec![(2, "cleared")])], "{tag}");
                     let control = control(&run.summary);
                     let first = rows(control, "stays")[0].get("unpublished").unwrap();
@@ -599,7 +584,7 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
             }
         }
     }
-    refused.runs(9);
+    refused.runs(6);
 }
 
 /// An `#if` declares another function for each reader of one header function.

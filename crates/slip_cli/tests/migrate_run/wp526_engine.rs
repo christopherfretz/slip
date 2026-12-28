@@ -31,7 +31,7 @@ fn keeps_the_string(name: &str, prelude: &str, value: i32) {
     let engine = migrate(&format!("wp526-engine-{name}-engine"), &source, &[], "", JUDGED, None);
     assert!(engine.patch.is_empty(), "{name}: {}", engine.patch);
     assert_eq!(engine.stop(), "base_verified", "{name}: {:?}", engine.summary);
-    let stay = "finding: Changed: all of m.cpp: legacy::S";
+    let stay = "refuted_name: legacy::S";
     assert_eq!(causes(&engine.root, &engine.summary), [stay], "{name}");
     assert_eq!(engine.code, value, "{name}");
     let ladders = migrate(&format!("wp526-engine-{name}-ladders"), &source, &[], "", LADDERS, None);

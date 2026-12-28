@@ -120,8 +120,8 @@ pub(super) fn stale(report: &Value) -> Vec<&str> {
 /// again when what the name finds stays, so no pin helps, and the whole file stays,
 /// also `k`, which has nothing to do with the name.
 ///
-/// The judged engine ends as at the pin before: it moves the first program and
-/// publishes nothing of the three others, whose name it cannot respell (WP-671).
+/// The judged engine moves the first program. In the three others it cannot respell
+/// the name (WP-671): what the name finds stays, and `k` moves (WP-884).
 ///
 /// At the pin before, the first program moved and returned 4. Of the three others
 /// only what the name finds stayed (`dependent_member_qualifier`), and `k` moved.
@@ -217,7 +217,13 @@ fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file()
             wp343_verified(&tag, &report, &patch);
         } else {
             let row = ("diagnostic", "use of undeclared identifier 'legacy'");
-            assert_eq!(rejected(&tag, &summary, &patch), [row], "{tag}");
+            assert_eq!(first_rejected(&tag, &summary), [row], "{tag}");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            let found = (vec!["legacy::In::Base"], "refuted_name", vec!["a.cpp"]);
+            assert_eq!(stays(&summary), [found], "{tag}");
+            assert!(patch.contains("+namespace acme { int k()"), "{tag}: {patch}");
+            let edits = patch.lines().filter(|l| l.starts_with(['+', '-']));
+            assert!(!edits.into_iter().any(|l| l.contains("Base")), "{tag}: {patch}");
         }
     }
 }

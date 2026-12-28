@@ -3,7 +3,7 @@
 use super::refused::{TEXTS, refused_for};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp636_stays::answered;
+use super::wp636_stays::answered_beside_texts;
 use super::*;
 use slip_model::{Shard, verdict::VerdictKind};
 
@@ -19,8 +19,7 @@ void check(const char*, int);
 const FIRST: &str = "void first(){ CALL(1); }\n";
 const SECOND: &str = "void second(){ CALL(1L); }\n";
 /// What stays when the judged control has rejected an image for `both.cpp`.
-const STAYS: &str = "finding: Changed: all that both.cpp reads: \
-legacy::choose(int); legacy::choose(long); legacy::other()";
+const STAYS: &str = "refuted_name: legacy::choose(int); refuted_name: legacy::choose(long)";
 
 fn run(root: &Path, header: &str, readers: [&str; 3]) -> Value {
     let summary = migrate(root, header, readers, "--site-ladders", "c++20");
@@ -178,12 +177,12 @@ fn wp549_three_readers_agree_on_the_first_judgment_and_on_replay() {
     refused.runs(1);
 }
 
-/// A lost move. `acme::choose` is wrong for one reader, and the original
-/// spelling would need a declaration that no run adds here. Nothing is
-/// published, by the ladder loop or by the control.
+/// `acme::choose` is wrong for one reader, and the original spelling would need
+/// a declaration that no run adds here. The ladder loop publishes nothing. The
+/// control keeps both functions and moves the rest (WP-884). `check` has no
+/// definition, so no value is checked.
 #[test]
 fn wp549_one_reader_rebinding_a_nested_call_refutes_the_body_write() {
-    let refused = refused_for(TEXTS);
     // Only this reader sees a better match at the destination. Its other
     // expansion still calls the long overload.
     let both = "namespace acme { inline int choose(short) { return 9; } }
@@ -193,18 +192,23 @@ void both(){ CALL(1L); NEST(short(1)); }
         for loop_ in ["--site-ladders", "--judged-control"] {
             let root = test_root("wp549-rebound");
             let summary = migrate(&root, OVERLOADS, [FIRST, SECOND, both], loop_, standard);
-            assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{standard}");
+            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
             if loop_ == "--judged-control" {
                 let first = ["both.cpp: finding: Changed"];
-                answered(&root, &summary, &first, "base_verified", &[STAYS]);
+                let texts = ["m.cpp", "second.cpp"];
+                let of = (&*root, &summary);
+                answered_beside_texts(of, (&first, &texts), "refusal_free", &[STAYS]);
+                let mut edits = patch.lines().filter(|line| line.starts_with(['+', '-']));
+                assert!(patch.contains("+namespace acme"), "{patch}");
+                assert!(!edits.any(|line| line.contains("choose")), "{patch}");
+            } else {
+                assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{standard}");
+                assert!(patch.is_empty(), "{patch}");
             }
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
-            assert!(patch.is_empty(), "{patch}");
             assert_eq!(get_u64(&summary, "alias_count"), Some(0));
             only_the_last_reader_is_refuted(&root, &summary);
         }
     }
-    refused.runs(3);
 }
 
 fn only_the_last_reader_is_refuted(root: &Path, summary: &Value) {
@@ -242,7 +246,6 @@ fn only_the_last_reader_is_refuted(root: &Path, summary: &Value) {
 /// Without the string the comparison names it itself, under the same key.
 #[test]
 fn wp549_a_refuted_site_names_what_it_selects_beside_an_unanswered_expansion() {
-    let refused = refused_for(TEXTS);
     let short = "namespace acme { inline int choose(short) { return 9; } }\n";
     let string = "#define STR(x) #x\n#define TEXT(x) STR(x)\n\
                   const char *shown() { return TEXT(CALL(1)); }\n";
@@ -260,7 +263,8 @@ fn wp549_a_refuted_site_names_what_it_selects_beside_an_unanswered_expansion() {
                 let readers = [FIRST, SECOND, both];
                 let summary = migrate(&root, OVERLOADS, readers, loop_, standard);
                 if loop_ == "--judged-control" {
-                    answered(&root, &summary, &[first], "base_verified", &[STAYS]);
+                    let first = (&[first][..], &["m.cpp", "second.cpp"][..]);
+                    answered_beside_texts((&root, &summary), first, "refusal_free", &[STAYS]);
                 }
                 selected_by_the_last_reader(&root, &summary)
             });
@@ -269,7 +273,6 @@ fn wp549_a_refuted_site_names_what_it_selects_beside_an_unanswered_expansion() {
             assert_eq!(found, plain, "{at}: {name}");
         }
     }
-    refused.runs(4);
 }
 
 /// The entity that the first judgment's refutation names, which has to be

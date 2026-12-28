@@ -3,6 +3,7 @@
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
 use super::holds::{Place, RowId, StayHold};
+use super::proposals;
 use super::{
     BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, Reason, RecheckFailure,
     Result, Trace, Value, compare, json_obj, json_u64, protocol,
@@ -11,8 +12,15 @@ use crate::migrate_run::UnitTrack;
 use crate::migrate_run::judge::{Basis, Driver};
 use crate::migrate_run::reach;
 use crate::migrate_run::second::Refusal;
+use crate::migrate_run::sweep::coordinates;
+use slip_verify::run::migration::SiteAnswer;
 
 type Units = BTreeMap<Digest, &'static str>;
+
+/// WP-884: why a unit stays that a refused name was found to name.
+const REFUTED_NAME: &str = "refuted_name";
+/// WP-884: why a unit stays in the files of a name that no reader answers for.
+const GATE_FILES: &str = "gate_files";
 
 /// A reader for which every mover of a file stays, or of all it reads.
 struct Whole {
@@ -123,7 +131,7 @@ impl Projection {
         // than a rejected one: the image cannot be published with either.
         let open = rejected.iter().copied().chain(m.unread.keys().map(|id| id.0)).collect();
         // The units that are named come first, then those around the names,
-        // then what a refused name was found to name, then whole files.
+        // then what a refuted name was found to name, then whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
             (units, files) = self.whole_files(m, &open, movers, basis.tracks, true);
@@ -157,22 +165,30 @@ impl Projection {
             units.extend(again.iter().flat_map(|(_, near)| *near).map(|&key| (key, "diagnostic")));
             self.trace.erred.extend(m.errors.keys());
         }
-        // WP-858: nothing that moves is around a rejected name whose caller
-        // stays. If the name is that of a member of an unnamed namespace, then
-        // no other path to it is left, and what the source's parse found it to
-        // name stays with the caller.
+        // WP-884: a place that was refuted and has no step left costs what its
+        // name was found to name, and its namer if that moves, whatever the
+        // reason of the refusal. Nothing that moves is around it, so its caller
+        // stays. For a member of an unnamed namespace the report says so
+        // (WP-858). A using-directive names a namespace, and its subjects are
+        // all that is found through it: it holds nothing here.
         if units.is_empty() {
             let unnamed = Reason::UnnamedView;
-            let sites = m.failures.iter().filter_map(|at| self.ladders.sites.get_key_value(at));
-            let refused = sites.filter(|(_, ladder)| {
-                ladder.reasons.contains(&unnamed) && !ladder.subjects.is_disjoint(movers)
-            });
-            let refused: Vec<_> = refused.collect();
+            let names = m.failures.iter().filter(|at| !proposals::directive(table, at));
+            let sites = names.filter_map(|at| self.ladders.sites.get_key_value(at));
+            let refused: Vec<_> =
+                sites.filter(|(_, ladder)| !ladder.subjects.is_disjoint(movers)).collect();
             // Those whose rows name such a place, and no other rejected one.
             let readers = refused.iter().filter_map(|(at, _)| m.requests.get(at));
             answered = readers.flat_map(BTreeMap::keys).map(|&reader| Digest(reader)).collect();
-            let found = refused.iter().flat_map(|(_, l)| l.subjects.intersection(movers));
-            units.extend(found.map(|&key| (key, unnamed.name())));
+            for (_, ladder) in refused {
+                let hidden = ladder.reasons.contains(&unnamed);
+                for &key in ladder.subjects.intersection(movers) {
+                    let why = units.entry(key).or_insert(REFUTED_NAME);
+                    if hidden {
+                        *why = unnamed.name();
+                    }
+                }
+            }
         }
         // No error and no finding names a unit. A place that no reader could
         // answer for is as it was written, and what took the answer stays.
@@ -189,6 +205,10 @@ impl Projection {
         if units.is_empty() {
             (units, files) = self.whole_files(m, &open, movers, basis.tracks, false);
             answered = files.iter().map(|file| file.reader).collect();
+        }
+        // Every reader accepts the image, and the gate refuses it all the same.
+        if units.is_empty() && open.is_empty() && result.stop == protocol::Stop::GateRejected {
+            (units, files) = self.gate_files(m, movers, basis.tracks);
         }
         if units.is_empty() {
             return Ok(None);
@@ -310,6 +330,32 @@ impl Projection {
         let refused = self.trace.refused_stay.take().map(|stay| ("refused_stay".into(), stay));
         let holds = std::mem::take(&mut self.trace.run).report();
         [("stays".into(), stays)].into_iter().chain(holds).chain(refused)
+    }
+
+    /// WP-884: no reader is rejected, and none answers for a name that was
+    /// written, so the gate refuses the image. What stays for one name can
+    /// leave another so. Every mover of all that the readers of its file read
+    /// stays, and what shares nothing with them is still published.
+    fn gate_files(
+        &self,
+        m: &Measured,
+        movers: &BTreeSet<Digest>,
+        tracks: &[UnitTrack],
+    ) -> (Units, Vec<Whole>) {
+        let silent = self.checked_slots.iter().filter(|(_, a)| **a != SiteAnswer::Confirmed);
+        let silent: BTreeSet<_> = silent.map(|(at, _)| coordinates(at).0).collect();
+        let readers =
+            tracks.iter().filter(|t| t.inputs.iter().any(|path| silent.contains(path.as_slice())));
+        let readers = readers.map(|track| track.observer.0).collect();
+        let (mut units, mut files) = self.whole_files(m, &readers, movers, tracks, true);
+        for why in units.values_mut() {
+            *why = GATE_FILES;
+        }
+        for file in &mut files {
+            file.reason = GATE_FILES;
+            file.why = "no reader answers for a name that was written".into();
+        }
+        (units, files)
     }
 
     /// No unit is named, so every mover of the rejected reader's own file
