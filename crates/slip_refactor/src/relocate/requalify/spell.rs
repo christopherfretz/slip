@@ -2933,6 +2933,7 @@ int f() {{ return sizeof(legacy::tok::Kind); }}
                 let why = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
                 assert_eq!(why, Why::from(R::AdmitImageLookupFailed));
                 assert_eq!(lookup_unanswered(ask, Side::M, view, why), unanswered, "{end}");
+                assert!(!lookup_unanswered(ask, Side::M, view, R::MacroSplitKilnRefused.into()));
             });
         }
     }
