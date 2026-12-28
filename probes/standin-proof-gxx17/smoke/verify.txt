@@ -1,0 +1,9 @@
+UNLANDED PROOF BRANCH, PARTS UNREVIEWED | e53a61659e2d372b467e7b94ac0325496fdfdfbc | Kiln 67e0dfad13bc271bf6a61fa66d3ef76cde30a7f9
+aarch64 | g++ 13.3.0 | gnu++17 | clang level 22 | libstdc++ 13 | closed world | judged engine | destination full
+Verify shards only, before compiler refusals
+Plan id: 1c4f1910593860ec4b22cfa0593a3db0f5670ce0a222a2741c38e539aad27559  (declared plans: 1)
+  plan  1: declared=79863915f648  kept=0
+
+Verify rounds (positive acceptance = verified + vbo):
+  verify.9223372036854775808 [jr=1 mr=1]: accepted=8/104 (verified=1, vbo=7), rejected=4, not_parsed=92
+  verify.9223372036854775809 [jr=2 mr=1]: accepted=21/104 (verified=5, vbo=16), rejected=40, not_parsed=43

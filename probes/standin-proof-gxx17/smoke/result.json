@@ -1,0 +1,55 @@
+{
+  "label": [
+    "UNLANDED PROOF BRANCH, PARTS UNREVIEWED | e53a61659e2d372b467e7b94ac0325496fdfdfbc | Kiln 67e0dfad13bc271bf6a61fa66d3ef76cde30a7f9",
+    "aarch64 | g++ 13.3.0 | gnu++17 | clang level 22 | libstdc++ 13 | closed world | judged engine | destination full"
+  ],
+  "stop_reason": "budget_exhausted",
+  "rounds_run": 1,
+  "judge_rounds": 2,
+  "records_only": false,
+  "emitted_readers": {
+    "readers": 104,
+    "compared": 21,
+    "no_changed_file": 0,
+    "not_accepted_by_verify": 83,
+    "not_compiled": 0,
+    "undecided": 0,
+    "decided_by_records": 5,
+    "accepted_undecided": 14,
+    "decided_by_compiler": 0,
+    "refused": 85,
+    "proposed_without_row": {
+      "readers": 19,
+      "not_asked": 2646,
+      "not_listed": 3270
+    },
+    "paired_by_order": {
+      "pairs": 1,
+      "refused": {
+        "unequal_numbers": 0,
+        "elsewhere": 0,
+        "undefined": 0,
+        "type_descriptor": 0
+      },
+      "named_not_in_text": 3200
+    }
+  },
+  "emitted_time": {
+    "compiler_cpu_seconds": 13.51,
+    "seconds": 4.811977753
+  },
+  "unconfirmed": [
+    {
+      "main": "src/clang/unittests/Basic/CharInfoTest.cpp",
+      "reason": "a string constant changed, \"isDigit('0')\" -> \"::llvm::isDigit('0')\", and a changed text is not accepted yet",
+      "first": "_ZN25CharInfoTest_isDigit_Test8TestBodyEv",
+      "now": "refused"
+    },
+    {
+      "main": "src/clang/unittests/Basic/DarwinSDKInfoTest.cpp",
+      "reason": "a string constant changed, \"VersionTuple(1)\" -> \"::llvm::VersionTuple(1)\", and a changed text is not accepted yet",
+      "first": "_ZN33DarwinSDKInfo_VersionMapping_Test8TestBodyEv",
+      "now": "refused"
+    }
+  ]
+}
