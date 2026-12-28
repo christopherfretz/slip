@@ -118,3 +118,19 @@ recorded 1,247 MiB. Compiler samples peaked at 321 MiB individually
 and 600 MiB combined. Minute samples of shared pool use peaked at
 12.38 GiB. No OOM kills, remaining workers or compiler processes,
 excess slots or lost slots were observed.
+
+### Checks on attribution
+
+The full judgment 14 refusal list had 58 finding, 25 diagnostic and
+two changed-string readers. Of these, 46, 23 and two respectively had
+no main-file key to hold. Judgment 20 had 51, 32 and two respectively.
+
+For each of the six examples above, every source lookup key survived
+in the image. All three locations acquired the same number of extra
+keys at a given step. In particular, each source names the forwarding
+`llvm::operator<<(OStream &&, const T &)` (key prefix `3bb7d0b61e`).
+Each image names it and includes the additional key `0345da65ba`
+among the new candidates. The enclosing functions are that forwarding
+operator, `llvm::operator<<(raw_ostream &, const std::optional<T> &)`,
+and `llvm::createStringError`, respectively. The key sets give evidence
+of broader lookup, with no assertion that a different function ran.
