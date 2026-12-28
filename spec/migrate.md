@@ -3113,7 +3113,8 @@ such a reader withholds the run instead
 undecided rows are equal in both images and what its compiler emits decides it
 ([WP-794](landed/migrate/WP-794.md)). With site ladders the same comparison
 also decides about a reader against which only rows of what a template could find
-speak, `derived_changed` ones as well ([WP-799](landed/migrate/WP-799.md)). So, without ladders, a reader
+speak, `derived_changed` ones as well, and `changed` ones that verify marked
+sets-only ([WP-799](landed/migrate/WP-799.md)). So, without ladders, a reader
 whose findings are all indeterminate, and that verify does not accept by
 outcome, is published only when no unit that is indeterminate in both images
 has a recorded part that differs, and no marked definition is in one image

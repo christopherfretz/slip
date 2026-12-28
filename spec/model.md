@@ -1865,7 +1865,8 @@ Home       := key: KeyId, digest: Digest, ordinal: uv
 
 Section **56, `differing_rows`** (WP-799): the substitution rows that differ
 between the two images, or stand in one of them only, and that do not refuse the
-observer by themselves. The comparison of the compiled code decides about them
+observer by themselves, and the `changed` rows that verify marked sets-only
+(`verify.md` §4 step 2r; WP-875). The comparison of the compiled code decides about them
 (`spec/landed/migrate/WP-713.md`). Written by the verify job, in an `ok` shard of
 phase `verify`.
 
@@ -1886,6 +1887,11 @@ RowHolder    := kind: HolderKind         compiled = 0 | not_compiled = 1 | class
   that is emitted only where it is used, and that something names; no record says
   whether the command emits it. Also a part of a function outside of its body,
   such as a default argument.
+- **Holders of a `changed` row** (WP-875) are the specializations with a recorded
+  selection at one of its lookups. The key of the row stands among the `units` of
+  each that is `compiled` or `not_recorded`. With no selection there is one
+  `not_compiled` holder at the pattern, with that key alone, so that a reader
+  without a specialization finds one that compiles it.
 - **Invariants** (checked after those of `pending_sites`, `Malformed` at the
   offset named; JSON path `sections.differing_rows` or `.differing_rows[i]`):
   phase `verify`, status `ok`, verdict `mismatch`, the list not empty and
