@@ -1895,7 +1895,8 @@ RowHolder    := kind: HolderKind         compiled = 0 | not_compiled = 1 | class
 - **An assertion pair** (WP-877) is ONE row, of kind `removed` with `assertion`
   set. `key` is its key in the pre-image, `pre` has its places there, and `post` those
   of its other key in the post-image. The class that lists it is a row of kind
-  `changed` with `assertion` set. The holders of a pair are those of its class.
+  `changed` with `assertion` set. The holders of a pair are the specializations of its class with a
+  selection at a lookup of the assertion.
 - **Invariants** (checked after those of `pending_sites`, `Malformed` at the
   offset named; JSON path `sections.differing_rows` or `.differing_rows[i]`):
   phase `verify`, status `ok`, verdict `mismatch`, the list not empty and

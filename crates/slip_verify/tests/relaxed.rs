@@ -2915,8 +2915,8 @@ fn differing_member_sites_are_pairs() {
     assert_eq!((one.sets_only, one.assertion_pairs), (vec![d(1)], vec![pair(2, 3)]));
     let stats = RelaxedStats { refused: 1, sets_only: 1, gained: 1, ..RelaxedStats::default() };
     assert_eq!(one.relaxed_stats, RelaxedStats { assertion_pairs: 1, ..stats });
-    let pre: &[(u8, &[u8], &[u8])] = &[(2, b"x", &[]), (4, b"y", &[])];
-    let post: &[(u8, &[u8], &[u8])] = &[(3, b"x", &[]), (5, b"y", &[])];
+    let pre: &[Assertion<'_>] = &[(2, b"x", &[]), (4, b"y", &[])];
+    let post: &[Assertion<'_>] = &[(3, b"x", &[]), (5, b"y", &[])];
     let two = listed_assertions([pre, post]);
     assert_eq!(two.assertion_pairs, [pair(2, 3), pair(4, 5)]);
     assert_eq!(two.relaxed_stats, RelaxedStats { assertion_pairs: 2, ..stats });
@@ -2926,12 +2926,23 @@ fn differing_member_sites_are_pairs() {
 /// which. The walk writes none; a record that has them is refused.
 #[test]
 fn alike_member_sites_stay_strict() {
-    let pre: &[(u8, &[u8], &[u8])] = &[(2, b"x", &[]), (4, b"x", &[])];
-    let post: &[(u8, &[u8], &[u8])] = &[(3, b"x", &[]), (5, b"x", &[])];
+    let pre: &[Assertion<'_>] = &[(2, b"x", &[]), (4, b"x", &[])];
+    let post: &[Assertion<'_>] = &[(3, b"x", &[]), (5, b"x", &[])];
     let cmp = listed_assertions([pre, post]);
     assert_eq!((cmp.sets_only, cmp.assertion_pairs), (vec![], vec![]));
     let stats = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };
     assert_eq!(cmp.relaxed_stats, RelaxedStats { pairs_refused_alike: 1, ..stats });
+}
+
+/// WP-877: a key that stands in both images is no assertion that changed its key.
+#[test]
+fn pair_needs_two_keys_of_one_image_each() {
+    let pre: &[Assertion<'_>] = &[(2, b"x", &[]), (4, b"y", &[])];
+    let post: &[Assertion<'_>] = &[(4, b"x", &[]), (2, b"y", &[])];
+    let cmp = listed_assertions([pre, post]);
+    assert_eq!((cmp.sets_only, cmp.assertion_pairs), (vec![], vec![]));
+    let stats = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };
+    assert_eq!(cmp.relaxed_stats, RelaxedStats { pairs_refused_units: 1, ..stats });
 }
 
 /// WP-877: a name that only a type of the condition holds is in the operand

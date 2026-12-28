@@ -120,7 +120,7 @@ pub(crate) fn sites(
     let mut patterns: Vec<(Digest, Option<DeclId>)> = written
         .iter()
         .filter(|u| sets_only.binary_search(&u.key).is_ok())
-        .map(|u| (u.key, u.entity.map(|e| reader.of_pattern(e))))
+        .map(|u| (u.key, u.entity))
         .collect();
     patterns.sort_unstable();
     patterns.dedup();
@@ -298,13 +298,6 @@ impl Reader<'_, '_> {
             }
         }
         out
-    }
-
-    /// The declaration of which a row of `sets_only` with entity `e` has the
-    /// places: of an assertion, its class (WP-877).
-    fn of_pattern(&self, e: DeclId) -> DeclId {
-        let decl = self.w.ast.decls.get(e);
-        decl.ctx().filter(|_| decl.kind() == DeclKind::StaticAssert).unwrap_or(e)
     }
 
     /// One declaration for a template, its pattern and their redeclarations.

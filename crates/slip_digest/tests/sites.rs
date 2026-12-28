@@ -336,11 +336,11 @@ fn pattern_places_are_its_specializations() {
     assert!(units.iter().any(|unit| unit.contains("operator()<S>")), "{units:?}");
 }
 
-/// The places of an assertion are those of its class: the specializations with a
-/// selection at a lookup of the class, or the class itself as one that is not
-/// compiled here (WP-877).
+/// The places of an assertion are the specializations of its class with a
+/// selection at a lookup in the assertion, also in a lambda there, and not in a
+/// member function. With none it is a place that is not compiled here (WP-877).
 #[test]
-fn assertion_places_are_those_of_its_class() {
+fn assertion_places_are_the_specializations_of_its_class() {
     let class = "template <class T> struct C { static_assert(sizeof(put(T(), 1)) == 4); };\n";
     let name = "C::<static_assert>";
     let used = pattern(&format!("{PUT}{class}int g() {{ return sizeof(C<S>); }}"), name).unwrap();
@@ -349,6 +349,20 @@ fn assertion_places_are_those_of_its_class() {
     let unused = pattern(&format!("{PUT}{class}"), name).unwrap();
     let [(HolderKind::NotCompiled, 2, units)] = &unused[..] else { panic!("{unused:?}") };
     assert_eq!(units[..], [name.to_owned()]);
+
+    let lambda = "constexpr int two(S) { return 2; }
+template <class T> struct C { static_assert([] { return two(T()); }() == 2); };
+int g() { return sizeof(C<S>); }";
+    let inside = pattern(&format!("{PUT}{lambda}"), name).unwrap();
+    assert!(inside.iter().all(|h| h.0 != HolderKind::NotCompiled), "{inside:?}");
+
+    let member = "template <class T> struct C {
+  static_assert(sizeof(put(T(), 1)) == 4);
+  int m() { return put(T(), 1); }
+};
+int g() { return C<S>().m(); }";
+    let beside = pattern(&format!("{PUT}{member}"), name).unwrap();
+    assert!(matches!(beside[..], [(HolderKind::Class, 3, _)]), "{beside:?}");
 }
 
 /// What has no code of its own has no place here: the initializer of a member
