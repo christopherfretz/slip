@@ -1159,6 +1159,30 @@ fn wp896_the_names_of_a_group_step_together() {
     }
 }
 
+/// From half of the judgments on, the steps of other sites are given up if a late
+/// spelling stands in the control. The steps of the kept names are not.
+#[test]
+fn wp896_what_a_late_spelling_brought_up_has_half_of_the_judgments() {
+    with_groups(kept_names(), |engine| {
+        let m = measured(engine.p, &[at(10)], &[]);
+        let choice = engine.choices(&m).unwrap().remove(0).pop_front().unwrap();
+        let (kept, ..) = choice.steps[0].clone();
+        assert!(engine.apply(&m.frame, [&kept].into_iter()));
+        let with = measured(engine.p, &[at(20)], &[]);
+        let ledger = protocol::Ledger::default();
+        let (other, ..) = engine.wanted(&with, &ledger)[0][0].clone();
+        let half = engine.basis.args.judge_rounds.div_ceil(2);
+        let of = |delta: &Delta| [Unit::one(delta.clone())];
+        for (judges, over) in [(half - 1, false), (half, true)] {
+            engine.judges = judges;
+            assert_eq!(engine.gives_up_late(&with, &of(&other)), over);
+            assert!(!engine.gives_up_late(&with, &of(&kept)));
+            assert!(!engine.gives_up_late(&m, &of(&other)));
+        }
+        assert!(engine.next_late(&m).unwrap().is_none());
+    });
+}
+
 /// STATED LIMIT: a refuted site of an atomic group is offered nothing, nor
 /// is one whose range crosses another write.
 #[test]

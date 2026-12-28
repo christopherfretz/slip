@@ -360,40 +360,66 @@ int main() { return mid::f() + app::other(); }",
     }
 }
 
-/// `ext::a` in `n` functions of `s.h`, which both files read. In the image of `a.cpp`
-/// `ext` is ambiguous. `b.cpp` has a second `outer` there, so `outer::ext::a` is
-/// ambiguous too. `clash` is a line more for the header of `b.cpp`. With `GONE` no path
-/// through `outer` names anything there.
-fn many(tag: &str, n: usize, clash: &str, standard: &str) -> Ran {
-    let dep =
-        "namespace app { }\nnamespace lib { namespace ext { inline int z() { return 9; } } }\n";
-    let other = format!("namespace lib {{ namespace outer {{ struct P {{}}; }} }}\n{clash}");
-    let mut s = String::from(
-        "#pragma once\nnamespace outer { namespace ext { enum E { a = 4 }; } }\nusing namespace outer;\n#ifdef GONE\n#define outer GONE\n#endif\n",
-    );
-    let mut sum = vec![];
-    for i in 0..n {
-        s += &format!(
-            "namespace app {{ inline int u{i}() {{ return static_cast<int>(ext::a); }} }}\n"
-        );
-        sum.push(format!("app::u{i}()"));
+/// What cures a name in the programs of `many`.
+#[derive(Clone, Copy, PartialEq)]
+enum Cure {
+    /// The first path of the offer.
+    Path,
+    /// Only the path from the root.
+    Rooted,
+    Nothing,
+}
+
+/// `s.h`, which `a.cpp` and `b.cpp` read, has for each name `n` a namespace `outer<n>`
+/// with `ext<n>::a`, and as many functions `u<n>_<i>` that return `ext<n>::a`. In the
+/// image of `a.cpp` each `ext<n>` is ambiguous. In that of `b.cpp` a second `outer<n>`
+/// makes the first path wrong too, and a macro can make every path wrong.
+fn many(rounds: &str, tag: &str, names: &[(usize, Cure)], standard: &str) -> Ran {
+    let (mut dep, mut other) = (String::from("namespace app { }\n"), String::new());
+    let (mut s, mut calls) = (String::from("#pragma once\n"), vec![]);
+    for (n, &(uses, cure)) in names.iter().enumerate() {
+        dep +=
+            &format!("namespace lib {{ namespace ext{n} {{ inline int z() {{ return 9; }} }} }}\n");
+        if cure == Cure::Nothing {
+            other += &format!("namespace gone{n} {{ }}\n#define GONE{n} gone{n}\n");
+        }
+        if cure != Cure::Path {
+            other += &format!("namespace lib {{ namespace outer{n} {{ struct P {{}}; }} }}\n");
+        }
+        s += &format!("namespace outer{n} {{ namespace ext{n} {{ enum E {{ a = 4 }}; }} }}\n");
+        s += &format!("using namespace outer{n};\n");
+        s += &format!("#ifdef GONE{n}\n#define outer{n} GONE{n}\n#endif\n");
+        for i in 0..uses {
+            s += &format!("namespace app {{ inline int u{n}_{i}() {{ return ext{n}::a; }} }}\n");
+            calls.push(format!("app::u{n}_{i}()"));
+        }
     }
     let a = format!(
         "#include \"dep/dep.h\"\n#include \"s.h\"\nint a() {{ return {} - {}; }}\n",
-        sum.join(" + "),
-        4 * n
+        calls.join(" + "),
+        4 * calls.len()
     );
-    let b = "#include \"dep/other.h\"\n#include \"s.h\"\nint b() { return app::u0() - 4; }\n";
+    let b = "#include \"dep/other.h\"\n#include \"s.h\"\nint b() { return app::u0_0() - 4; }\n";
     let main = "namespace app { inline int unrelated() { return 0; } }\nint a();\nint b();\nint main() { return a() + b() + app::unrelated(); }\n";
     let files = [
-        ("dep/dep.h", dep),
-        ("dep/other.h", other.as_str()),
+        ("dep/dep.h", dep.as_str()),
+        ("dep/other.h", &other),
         ("s.h", &s),
         ("a.cpp", &a),
         ("b.cpp", b),
         ("m.cpp", main),
     ];
-    run(tag, &files, "", standard)
+    run_within(rounds, tag, &files, "", standard)
+}
+
+/// The functions of `many` that use these names.
+fn users(names: &[(usize, Cure)], stays: impl Fn(Cure) -> bool) -> Vec<String> {
+    let names = names.iter().enumerate().filter(|(_, (_, cure))| stays(*cure));
+    let mut users: Vec<_> = names
+        .flat_map(|(n, (uses, _))| (0..*uses).map(move |i| format!("app::u{n}_{i}()")))
+        .collect();
+    users.sort_unstable();
+    users
 }
 
 /// The uses of one name step together, so 24 of them take the judgments of one. Each
@@ -402,27 +428,76 @@ fn many(tag: &str, n: usize, clash: &str, standard: &str) -> Ran {
 fn wp896_a_kept_name_in_many_functions_still_publishes() {
     for standard in STANDARDS {
         for n in [1, 24] {
-            let ran = many(&format!("many-{n}"), n, "", standard);
-            let line =
-                "namespace lib { inline int u0() { return static_cast<int>(::outer::ext::a); } }";
-            published(&ran, &[], 3, &[line]);
+            let ran = many("40", &format!("many-{n}"), &[(n, Cure::Rooted)], standard);
+            let last = format!(
+                "namespace lib {{ inline int u0_{}() {{ return ::outer0::ext0::a; }} }}",
+                n - 1
+            );
+            published(&ran, &[], 3, &[&last]);
         }
     }
 }
 
 /// No spelling is right in both files. The names get their text back, and the run ends
-/// as it does without the other spellings: what uses the names stays.
+/// as it does without the other spellings, with a judgment more for each of the two:
+/// what uses the names stays.
 #[test]
 fn wp896_a_group_that_no_spelling_cures_ends_as_with_its_text() {
-    let mut stayers: Vec<_> = (0..24).map(|i| format!("app::u{i}()")).collect();
-    stayers.sort_unstable();
-    let stayers: Vec<_> = stayers.iter().map(|s| &**s).collect();
+    let names = [(24, Cure::Nothing)];
+    let users = users(&names, |_| true);
+    let stayers: Vec<_> = users.iter().map(|s| &**s).collect();
     for standard in STANDARDS {
-        let ran = many("no-cure", 24, "#define GONE gone\n", standard);
-        let judgments = get_u64(report(&ran.summary), "judge_rounds").unwrap();
-        let end = ran.end();
-        assert_eq!((end.stop, &end.stayers), ("refusal_free", &stayers), "{end:?}");
-        assert!(judgments <= 6, "{end:?}");
+        let ran = many("40", "no-cure", &names, standard);
+        let end = End { stop: "refusal_free", stayers: stayers.clone(), plans: 3, judgments: 5 };
+        assert_eq!(ran.end(), end);
         assert!(ran.patch().contains("+namespace lib { inline int unrelated()"), "{}", ran.patch());
+    }
+}
+
+/// Four names in one trial. Those that its failures name go on, and the others keep the
+/// spelling that they have. Only the users of a name without a cure stay.
+#[test]
+fn wp896_the_names_that_a_failed_trial_does_not_name_keep_their_spelling() {
+    use Cure::{Nothing, Path, Rooted};
+    for (tag, names, plans, judgments) in [
+        ("apart", [(6, Rooted), (6, Path), (6, Rooted), (6, Path)], 1, 3),
+        ("one-gone", [(6, Rooted), (6, Nothing), (6, Rooted), (6, Path)], 3, 8),
+    ] {
+        let users = users(&names, |cure| cure == Nothing);
+        for standard in STANDARDS {
+            let ran = many("40", tag, &names, standard);
+            let stayers = users.iter().map(|s| &**s).collect();
+            assert_eq!(ran.end(), End { stop: "refusal_free", stayers, plans, judgments });
+            for (n, (_, cure)) in names.iter().enumerate() {
+                let path = match cure {
+                    Path => format!("outer{n}::ext{n}::a"),
+                    Rooted => format!("::outer{n}::ext{n}::a"),
+                    Nothing => continue,
+                };
+                let line = format!("+namespace lib {{ inline int u{n}_5() {{ return {path}; }} }}");
+                assert!(ran.patch().contains(&line), "{line}\n{}", ran.patch());
+            }
+        }
+    }
+}
+
+/// The other spellings never cost a run its image. With few judgments the names are held
+/// as they are without them, which takes two judgments at least.
+#[test]
+fn wp896_few_judgments_publish_what_they_did() {
+    for cure in [Cure::Rooted, Cure::Nothing] {
+        let names = [(6, cure)];
+        let users = users(&names, |_| true);
+        for (rounds, judgments) in [("2", 2), ("3", 3), ("4", 4), ("5", 5)] {
+            let ran = many(rounds, &format!("few-{rounds}"), &names, "c++17");
+            let end = ran.end();
+            if rounds == "5" && cure == Cure::Rooted {
+                assert_eq!((end.stop, end.stayers, end.judgments), ("refusal_free", vec![], 3));
+                continue;
+            }
+            let stayers: Vec<_> = users.iter().map(|s| &**s).collect();
+            let wanted = ("refusal_free", stayers, judgments);
+            assert_eq!((end.stop, end.stayers, end.judgments), wanted, "{rounds}");
+        }
     }
 }
