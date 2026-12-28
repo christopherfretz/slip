@@ -204,8 +204,23 @@ fn wp904_a_lost_line_break_that_the_program_sees_is_not_published() {
     }
 }
 
+/// A macro argument that starts with a splice and a name with a leading `::`. The front end
+/// has no answer for the name (`NoRecord`), so it is refused, and so are its movers. Without
+/// the splice the same argument is respelled.
+#[test]
+fn wp904_known_limit_a_leading_separator_behind_a_splice_in_an_argument_is_refused() {
+    let body = "#define ID(x) x\nint main() { ID(NAME) r{7}; return r.v + __LINE__; }";
+    let site = [":: legacy::proj::Rec", "::acme::proj:: Rec"];
+    moves(&case("argument-leading", body, site), ENGINE);
+    let held = case("", body, ["\\\n:: legacy::proj::Rec", ""]);
+    stays("argument-splice", &held);
+}
+
 fn nothing_is_published(name: &str, written: &'static str) {
-    let case = case("", CAST, [written, ""]);
+    stays(name, &case("", CAST, [written, ""]));
+}
+
+fn stays(name: &str, case: &Case) {
     let at = format!("name-gaps-{name}");
     let root = test_root(&at);
     let (code, said, summary) = run(&root, &case.source, ENGINE, "c++17", &clang());
