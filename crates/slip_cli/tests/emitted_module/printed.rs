@@ -260,7 +260,7 @@ fn wp893_without_a_place_for_a_space_nothing_is_accepted() {
     });
 }
 
-/// §4: AArch64 reaches a constant in two lines, and both are slots. The texts are
+/// §4: `AArch64` reaches a constant in two lines, and both are slots. The texts are
 /// accepted there too, and a literal beside them that reads alike is not.
 #[test]
 fn wp893_a_load_of_two_lines_is_accepted() {

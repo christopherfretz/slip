@@ -1624,7 +1624,7 @@ fn asked([source, spaced]: [&str; 2], [image, image_spaced]: [&str; 2]) -> Resul
     of_spaces(&found.slots, &by_source, &by_image).map_err(|(open, _)| open)
 }
 
-/// WP-893: AArch64 loads the address of a constant in two lines. These are two slots
+/// WP-893: `AArch64` loads the address of a constant in two lines. These are two slots
 /// with one pair of texts, and both react.
 #[test]
 fn wp893_a_load_of_two_lines_reacts_in_both() {
