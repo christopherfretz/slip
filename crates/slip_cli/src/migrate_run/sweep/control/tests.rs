@@ -773,9 +773,10 @@ fn wp886_printed_names_stay_at_three_steps_and_before_the_file() {
 /// WP-886. [`READER`] prints `0x10` and is refused for `0x20`. Its file has `0x07`,
 /// and that of [`OTHER`] has `0x08`. `then` is the answer for the image in which
 /// `0x10` stays, with `left` judgments: the units that stay after that, and
-/// after the first refusal once more if something was given back.
+/// after the first refusal once more if something was given back. The fold refuses a
+/// plan in which `refused` stays.
 fn after_a_printed_name(
-    left: u64,
+    (left, refused): (u64, u8),
     other: &[&str],
     then: impl Fn(&mut Measured, crate::migrate_run::second::Refusal),
 ) -> [Vec<u8>; 3] {
@@ -801,7 +802,10 @@ fn after_a_printed_name(
         let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
         with_basis("wp886-after", |basis| {
             let args = MigrateRunArgs { judge_rounds: left, ..basis.args.clone() };
-            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let refold = |pins: &Pins, _: &Driver| match pins {
+                Pins::Exactly(keys) if keys.contains(&Digest([refused; 32])) => Err("no".into()),
+                _ => Ok(crate::migrate_run::census::Follows::new()),
+            };
             let tracks = [track(READER, &["/src/m.cpp", "/src/n.cpp"]), track(OTHER, other)];
             let basis = Basis { args: &args, refold: Some(&refold), tracks: &tracks, ..*basis };
             let movers = [printed, named, file, header].into_iter();
@@ -860,19 +864,30 @@ fn wp886_what_a_printed_name_costs_gives_it_back() {
         m.unread.insert(reader, RecheckFailure::Unavailable);
     };
     // The image in which the name stays leaves the reader without an answer.
-    let run = |left| after_a_printed_name(left, print, |m, _| lost(m, READER));
+    let run = |left| after_a_printed_name((left, 0), print, |m, _| lost(m, READER));
     assert_eq!(run(6), [vec![0x10], vec![], vec![0x20]]);
     assert_eq!(run(5), [vec![0x20], vec![7, 0x20], vec![7, 0x20]]);
     // It is refused for its text again: that is the step of the text.
-    let again = after_a_printed_name(6, print, |m, refusal| {
+    let again = after_a_printed_name((6, 0), print, |m, refusal| {
         lost(m, READER);
         m.verdict.emitted.insert(READER, refusal);
     });
     assert_eq!(again[..2], [vec![0x10], vec![0x10, 0x20]]);
     // Another reader is lost, and reads the name or not.
-    assert_eq!(after_a_printed_name(6, print, |m, _| lost(m, OTHER))[1], [0; 0]);
-    let apart = after_a_printed_name(6, &["/src/x.cpp"], |m, _| lost(m, OTHER));
+    assert_eq!(after_a_printed_name((6, 0), print, |m, _| lost(m, OTHER))[1], [0; 0]);
+    let apart = after_a_printed_name((6, 0), &["/src/x.cpp"], |m, _| lost(m, OTHER));
     assert_eq!(apart[..2], [vec![0x10], vec![8, 0x10]]);
+    // Nothing is left to stay for it.
+    let none = after_a_printed_name((6, 0), &["/src/none.cpp"], |m, _| lost(m, OTHER));
+    assert_eq!(none, [vec![0x10], vec![], vec![0x20]]);
+    // The fold refuses the plan after the trial, or that of the trial.
+    let after = after_a_printed_name((6, 8), &["/src/x.cpp"], |m, _| lost(m, OTHER));
+    assert_eq!(after, [vec![0x10], vec![], vec![0x20]]);
+    let at_once = after_a_printed_name((6, 0x10), print, |m, refusal| {
+        lost(m, READER);
+        m.verdict.emitted.insert(READER, refusal);
+    });
+    assert_eq!(at_once[..2], [vec![], vec![0x20]]);
 }
 
 /// WP-858. Of a failed place the refusal of a name in an unnamed namespace alone
