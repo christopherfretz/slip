@@ -345,7 +345,9 @@ impl Projection {
             tracks.iter().filter(|t| t.inputs.iter().any(|path| silent.contains(path.as_slice())));
         let readers = readers.map(|track| track.observer.0).collect();
         let (mut units, mut files) = self.whole_files(m, &readers, movers, tracks, true);
-        units.values_mut().for_each(|why| *why = GATE_FILES);
+        for why in units.values_mut() {
+            *why = GATE_FILES;
+        }
         for file in &mut files {
             file.reason = GATE_FILES;
             file.why = "no reader answers for a name that was written".into();
