@@ -69,7 +69,8 @@ fn program(friends: &str, uses: &str) -> String {
 int touch(...);
 int operator+(Any, Any);
 namespace o {{ int touch(const int &, ...); struct P; int operator+(P, int); }}
-namespace legacy {{ struct F {{ {friends} }}; int touch(F, int, int); }}
+namespace legacy {{ namespace in {{ int touch(const int &, ...); struct P; int operator+(P, int); }}
+struct F {{ {friends} }}; int touch(F, int, int); }}
 template <class T> int call(T t) {{ return touch(t, 1, 2); }}
 template <class T> int plus(T t) {{ return t + 1; }}
 {uses}
@@ -79,9 +80,14 @@ template <class T> int plus(T t) {{ return t + 1; }}
 
 const FRIENDS: &str = "friend int o::touch(const int &, ...); friend int o::operator+(o::P, int);";
 
+/// [`FRIENDS`] of a namespace under the old root, which the move touches.
+const TOUCHED: &str =
+    "friend int in::touch(const int &, ...); friend int in::operator+(in::P, int);";
+
 /// A call and an operator, written and in a specialization: the holds refuse the unit and
-/// name the row; the survey records the use with no set, and counts it as one that can
-/// reach the old root.
+/// name the row if the move touches the namespace that was not searched, and read the set
+/// if not (WP-905). The survey records the use with no set in both cases, and counts it as
+/// one that can reach the old root.
 #[test]
 fn a_marked_associated_set_is_refused_and_surveyed_as_unknown() {
     for std in STANDARDS {
@@ -96,14 +102,24 @@ fn a_marked_associated_set_is_refused_and_surveyed_as_unknown() {
             let known: Vec<bool> = whole.uses.iter().map(|u| u.assoc_unknown).collect();
             assert!(!known.is_empty() && !known.contains(&true), "{what}, {std}: {known:?}");
 
-            let marked = read(&program(FRIENDS, uses), std, |_| {});
-            let why = marked.holds.expect_err(what);
+            let unknown = |marked: &Read| {
+                let unknown: Vec<bool> = marked.uses.iter().map(|u| u.assoc_unknown).collect();
+                assert!(
+                    !unknown.is_empty() && !unknown.contains(&false),
+                    "{what}, {std}: {unknown:?}"
+                );
+            };
+            let untouched = read(&program(FRIENDS, uses), std, |_| {});
+            assert_eq!(untouched.holds, whole.holds, "{what}, {std}");
+            unknown(&untouched);
+
+            let touched = read(&program(TOUCHED, uses), std, |_| {});
+            unknown(&touched);
+            let why = touched.holds.expect_err(what);
             assert!(
                 why.starts_with("lookup_unknown: ") && why.contains("not whole (not-searched;"),
                 "{what}, {std}: {why}"
             );
-            let unknown: Vec<bool> = marked.uses.iter().map(|u| u.assoc_unknown).collect();
-            assert!(!unknown.is_empty() && !unknown.contains(&false), "{what}, {std}: {unknown:?}");
         }
     }
 }

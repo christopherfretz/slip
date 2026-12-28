@@ -381,6 +381,7 @@ fn measure(demo_dir: &Path, case: &str, corpus: &Path, work: &Path) -> Counts {
         declared,
         declared_id,
         image,
+        moved: None,
         symbols: None,
         limit: 100_000,
         locate: 64,
@@ -412,9 +413,8 @@ fn measure(demo_dir: &Path, case: &str, corpus: &Path, work: &Path) -> Counts {
     c.findings.sort();
     c.findings.dedup();
     c.noted_keys = noted.len();
-    let mut names: Vec<String> = noted.into_values().collect();
-    names.sort();
-    c.names = names;
+    c.names = noted.into_values().collect();
+    c.names.sort();
     c
 }
 

@@ -708,6 +708,13 @@ impl Report {
         self.ladder_findings.as_ref().and_then(|m| m.get(reader)).map_or(&[], Vec::as_slice)
     }
 
+    /// The reason of the verdict of a reader that is `unverifiable` by its own job.
+    pub fn unverifiable_reason(&self, reader: &Digest) -> Option<&str> {
+        let entry = self.not_verified.values().find(|entry| entry.observer == *reader)?;
+        let own = entry.state == State::Unverifiable && entry.independent.is_none();
+        (own && !entry.message.is_empty()).then_some(entry.message.as_str())
+    }
+
     /// Add primary diagnostic points from the completed verify parse. The caller
     /// must bind the evidence to that exact worker result, including the attempt.
     pub fn migration_diagnostic_points(

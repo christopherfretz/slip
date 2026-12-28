@@ -47,6 +47,7 @@ use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
 use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, RuleTable};
+use slip_model::migrate::MigrateRule;
 use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
 use slip_model::owned_lists::OwnedList;
@@ -60,6 +61,7 @@ use slip_model::verdict::{
     VerdictKind,
 };
 use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Status};
+use slip_refactor::relocate::image_lookups_are_whole;
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, Unproven, at_sums,
     comparable, compare_groups_full, names_changed, unverifiable, verdict, verified,
@@ -95,6 +97,10 @@ pub struct Params {
     /// (`spec/verify.md` §9.1).
     pub declared_id: Digest,
     pub image: Image,
+    /// The rule of the migration the image is of, when its judge asks: a reader whose
+    /// image has a lookup that is not whole for the move is `unverifiable`
+    /// (`spec/verify.md` §5.2 step 2, WP-905).
+    pub moved: Option<MigrateRule>,
     /// Whose symbols the shard gets, as the front end names them (section 57).
     pub symbols: Option<Arc<Compilers>>,
     /// The findings a verdict keeps.
@@ -372,6 +378,10 @@ fn compare_live(
     };
     let guards = step_2_guards(params, observer, &pre, post_inputs, lookups, through.as_ref());
     if let Some(reason) = guards {
+        return unverifiable_now(post, &reason);
+    }
+    let whole = params.moved.as_ref().map(|rule| image_lookups_are_whole(input.ast, rule));
+    if let Some(Err(reason)) = whole {
         return unverifiable_now(post, &reason);
     }
     // Guard RB (WP-118 R6.3): after the form's other guards, before
@@ -3726,6 +3736,7 @@ mod tests {
                 declared: Declared::none(),
                 declared_id,
                 image: image.clone().with_loading_limit(limit),
+                moved: None,
                 symbols: None,
                 limit: 64,
                 locate: 16,
@@ -3804,6 +3815,7 @@ mod tests {
             declared_id: content_id(&declared.to_bytes()).unwrap(),
             declared,
             image: Image::overlay(id, overlay.into()),
+            moved: None,
             symbols: None,
             limit: 1,
             locate: 1,
@@ -3940,6 +3952,7 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
                 declared_id: content_id(&declared.to_bytes()).unwrap(),
                 declared: declared.clone(),
                 image: Image::new(vec![map.clone()]).unwrap(),
+                moved: None,
                 symbols: None,
                 limit: 64,
                 locate,
