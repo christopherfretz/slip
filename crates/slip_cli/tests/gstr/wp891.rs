@@ -4,10 +4,12 @@ use slip_model::relaxed::Gap;
 
 /// Two readers whose literals change, verified through the worker: each stored pair has
 /// the gap of its own literal in the source and in the image. The second argument
-/// begins with a macro of the command line, whose tokens touch in no file.
+/// begins with a macro of the command line, whose tokens touch in no file, the third
+/// with one of a file that is no UTF-8: its offsets are not those of the disk.
 #[test]
 fn wp891_the_stored_gap_is_in_the_source_and_in_the_image() {
     let src = "\
+#include \"r.h\"
 namespace legacy { int one(); }
 void say(const char *, int);
 #define SAID(x) say(#x, x)
@@ -15,9 +17,11 @@ void say(const char *, int);
 #define E(x) F(x)
 void plain() { SAID(legacy::one()); }
 void hops() { E(SUM + legacy::one()); }
+void recoded() { E(TWO + legacy::one()); }
 void apart() { SAID(legacy :: one ( )); }
 ";
-    let fx = Fx::new("wp891", &[("a.cpp", src)]);
+    let fx = Fx::new("wp891", &[("a.cpp", src), ("r.h", "")]);
+    std::fs::write(fx.subject.join("r.h"), b"// \xff\n#define TWO 1+2\n").unwrap();
     let o = fx.observer("a.cpp", &["-DSUM=1+2"], 0);
     fx.map_and_publish(&o);
     let key = fx.pre_key(&o, "legacy::one()");
@@ -25,6 +29,7 @@ void apart() { SAID(legacy :: one ( )); }
         ("namespace legacy", 0, lit("namespace acme")),
         ("legacy::one", 0, spelled(0, "acme::one")),
         ("legacy::one", 1, spelled(0, "acme::one")),
+        ("legacy::one", 2, spelled(0, "acme::one")),
         ("legacy :: one", 0, spelled(0, "acme :: one")),
     ];
     let (ov, ov_id) = fx.build_overlay(&[("a.cpp", edits)], vec![key]);
@@ -49,5 +54,6 @@ void apart() { SAID(legacy :: one ( )); }
     };
     assert_eq!(of("plain"), [pair("plain")]);
     assert_eq!(of("hops"), [pair("hops")]);
+    assert_eq!(of("recoded"), [pair("recoded")]);
     assert_eq!(of("apart"), []);
 }

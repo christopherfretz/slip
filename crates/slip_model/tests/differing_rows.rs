@@ -266,7 +266,7 @@ fn a_shard_without_the_section_has_none_of_it() {
 fn an_unknown_section_beside_it_is_refused() {
     let bytes = with(every_form()).to_bytes();
     let reader = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
-    for id in [58, 63] {
+    for id in [59, 63] {
         let mut w = Writer::new(Shard::KIND, Shard::VERSION);
         for id in reader.ids() {
             w.section(id, reader.section(id).unwrap());

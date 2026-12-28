@@ -267,6 +267,9 @@ fn wp891_the_gap_is_where_the_tokens_are_written() {
         one,
         Some("legacy:: one()"),
     );
+    // A byte-order mark is part of the file, so the offsets count it.
+    let marked = format!("\u{feff}{HEAD}void f() {{ SAID(«legacy¦::one»()); }}\n");
+    check(&[("main.cpp", &marked)], &[], one, spaced);
     let header = "inline void g() { SAID(«legacy¦::one»()); }\n";
     let main = format!("{HEAD}#include \"a.h\"\n");
     check(&[("main.cpp", &main), ("a.h", header)], &[], one, spaced);
