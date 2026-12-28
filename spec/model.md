@@ -1888,10 +1888,17 @@ RowHolder    := kind: HolderKind         compiled = 0 | not_compiled = 1 | class
   whether the command emits it. Also a part of a function outside of its body,
   such as a default argument.
 - **Holders of a `changed` row** (WP-875) are the specializations with a recorded
-  selection at one of its lookups. The key of the row stands among the `units` of
-  each that is `compiled` or `not_recorded`. With no selection there is one
-  `not_compiled` holder at the pattern, with that key alone, so that a reader
-  without a specialization finds one that compiles it.
+  selection at one of its lookups, and one `not_compiled` holder for each lookup
+  that has none in any specialization, at the lookup. The lookups are those that can
+  be a set site (`digest.md` §8.1) in the row's entity; both operators of a fold are
+  one. `units` has the identity of a lookup, which is no `KeyId`: alone in the holder
+  of a lookup without a selection, and beside the keys of each specialization that
+  selects at it and is `compiled` or `not_recorded`. So a reader without a selection
+  finds one that compiles the lookup. The identity is `H("slip.sites.lookup",
+  digest(key) ‖ uv(n) ‖ uv(i))`: the lookup is number `i`, from 0, of the `n` of the
+  row with `key`, in the order in which the front end recorded them. If the entity
+  has no such lookup, one `not_compiled` holder at the entity has the key of the row
+  alone.
 - **Invariants** (checked after those of `pending_sites`, `Malformed` at the
   offset named; JSON path `sections.differing_rows` or `.differing_rows[i]`):
   phase `verify`, status `ok`, verdict `mismatch`, the list not empty and
