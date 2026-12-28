@@ -15,6 +15,7 @@ use super::reach_holds::{End, JUDGED, Ran, run_between, run_with};
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::control;
 use super::*;
+use slip_model::edits::tiers;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 
@@ -138,14 +139,15 @@ fn wp884_a_type_in_the_argument_of_a_macro_stays_with_the_class_that_names_it() 
         let stayers = with_unsplit(&["app::Table", "app::tok::Kind"]);
         holds(&ran, standard, &stayers, &[["app::tok::Kind", "refuted_name"]]);
         assert_eq!(refused(&ran), Some(2), "{}", ran.out);
-        assert!(offered(&ran), "{}", ran.out);
+        assert!(offered(&ran, tiers::T1), "{}", ran.out);
     }
 }
 
-/// Whether a claim of the first plan about `main.cpp` notes an offer of WP-885.
-fn offered(ran: &Ran) -> bool {
+/// Whether a claim of the first plan about `main.cpp` notes an offer of WP-885, at
+/// the argument of a macro (`T1`) or at a name of the file (`T0`).
+fn offered(ran: &Ran, tier: u64) -> bool {
     let note = slip_model::edits::OFFERED_NOTE.to_vec();
-    claims(ran).iter().any(|c| c.notes.contains(&note))
+    claims(ran).iter().any(|c| c.tiers == tier && c.notes.contains(&note))
 }
 
 /// The same with a variable `lib::tok::Kind`. A program may declare both, and the
@@ -160,7 +162,7 @@ fn wp884_a_type_stays_whose_path_finds_a_variable_of_the_destination() {
         let ran = at(&files, "variable", &policy, standard);
         let stayers = with_unsplit(&["app::Table", "app::tok::Kind"]);
         holds(&ran, standard, &stayers, &[["app::tok::Kind", "refuted_name"]]);
-        assert!(!offered(&ran), "{}", ran.out);
+        assert!(!offered(&ran, tiers::T1), "{}", ran.out);
     }
 }
 
@@ -183,7 +185,7 @@ fn wp884_a_type_stays_for_a_class_outside_the_namespace_that_names_it() {
         let stayers = with_unsplit(&["app::tok::Kind"]);
         holds(&ran, standard, &stayers, &[["app::tok::Kind", "refuted_name"]]);
         assert_eq!(refused(&ran), Some(2), "{}", ran.out);
-        assert!(offered(&ran), "{}", ran.out);
+        assert!(offered(&ran, tiers::T1), "{}", ran.out);
     }
 }
 
@@ -694,7 +696,8 @@ fn wp885_only_the_judged_engine_offers_the_path_of_an_argument() {
             let ran = run_with(["app", "lib"], &at, &texts, &policy, None, mode, "c++17");
             assert_eq!(get_str(&ran.summary, "stop_reason"), Some("refusal_free"), "{}", ran.out);
             let (judged, patch) = (mode == JUDGED, ran.patch());
-            assert_eq!(offered(&ran), judged, "{tag} {mode:?}");
+            let tier = if tag == "argument" { tiers::T1 } else { tiers::T0 };
+            assert_eq!(offered(&ran, tier), judged, "{tag} {mode:?}");
             if tag == "argument" {
                 assert_eq!(patch.contains("lib::tok::Kind"), judged, "{mode:?}: {patch}");
             } else {
