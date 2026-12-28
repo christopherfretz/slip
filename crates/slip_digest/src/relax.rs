@@ -5,9 +5,10 @@
 //! When a walk is given [`Relax`], every candidate in a unit's own stream
 //! (`UnresolvedLookupExpr.b`, `TemplateTables.oper_lookups`, `StringLiteral`)
 //! or own fact list (`Fact::Found`, `Fact::Oper`) is recorded with a site byte
-//! before its payload (`0` not a site, `1` set site, `2` string site, `4` the
-//! operator list of a range-for, WP-876), while the strict stream `s`, its digest, `digest.bytes`, keys, memos, names, and
-//! causes remain byte-identical to a walk without `Relax`.
+//! before its payload (`0` not a site, `1` set site, `2` string site), while
+//! the strict stream `s`, its digest, `digest.bytes`, keys, memos, names, and
+//! causes remain byte-identical to a walk without `Relax`. The operator list of
+//! a dependent range-for is a candidate too, with the byte `4` (WP-876).
 //!
 //! In production (WP-187), [`Relax::production`] installs no site predicate
 //! (every candidate gets byte `0`, so no `RelaxedUnit` is ever produced and no
@@ -1835,10 +1836,9 @@ mod tests {
         let _ = ur.finish(b"0123456789");
     }
 
-    /// The statement selections of the one dependent range-for of `text` whose
-    /// list is `!=`, `++` and `*` of nobody: how many there are, or why the list
-    /// is no site.
-    fn selections(text: &str) -> Result<usize, StmtRefusal> {
+    /// The slots of the selections at the one dependent range-for of `text`, which
+    /// finds no operator at its definition, or why its list is no site.
+    fn selections(text: &str) -> Result<Vec<u8>, StmtRefusal> {
         use slip_kiln::kiln::ast::written_refs::TokenLessCause;
         use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
         let files = [("m.cpp", text)];
@@ -1859,7 +1859,11 @@ mod tests {
                 crate::gpat::stmt_selections(p.ast, st, &[p.ast.tu]).unwrap_err(),
                 StmtRefusal::List
             );
-            crate::gpat::stmt_selections(p.ast, st, &[]).map(|found| found.len())
+            crate::gpat::stmt_selections(p.ast, st, &[]).map(|found| {
+                let mut slots: Vec<u8> = found.iter().map(|&(slot, ..)| slot).collect();
+                slots.sort_unstable();
+                slots
+            })
         };
         parse_with_tables(&snippet, &Extra::default(), of).expect("the snippet parses")
     }
@@ -1874,9 +1878,10 @@ struct R { int a[2] = {}; Fn begin{a}; Fn end{a + 2}; };
 template <class C> void loop(C &c) { for (auto x : c) (void)x; }
 ";
         let with = |rest: &str| selections(&format!("{text}{rest}"));
-        assert_eq!(with(""), Ok(0));
-        assert_eq!(with("void g(int (&a)[2]) { loop(a); }"), Ok(5));
-        assert_eq!(with("void g(int (&a)[2], int (&b)[3]) { loop(a); loop(b); }"), Ok(10));
+        assert_eq!(with(""), Ok(vec![]));
+        assert_eq!(with("void g(int (&a)[2]) { loop(a); }"), Ok(vec![0, 1, 2, 3, 4]));
+        let two = with("void g(int (&a)[2], int (&b)[3]) { loop(a); loop(b); }");
+        assert_eq!(two, Ok(vec![0, 0, 1, 1, 2, 2, 3, 3, 4, 4]));
         assert_eq!(with("void g(R &r) { loop(r); }"), Err(StmtRefusal::Rows));
         assert_eq!(with("void g(int (&a)[2], R &r) { loop(a); loop(r); }"), Err(StmtRefusal::Rows));
     }

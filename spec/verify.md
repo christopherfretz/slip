@@ -2709,14 +2709,17 @@ site passes (none is recorded). Step 3 decides a failed attempt with or
 without one (WP-289: the attempt rule reads the walk's places and the
 holders' units, never a rule). If every site passes yet no site's strict payloads
 differ, the strict digests could not have differed and comparison fails with
-`CompareError::RelaxedNoSiteDiff`. Where the relaxed digests are equal and only the
-classes of the elements refuse, the row is marked sets-only. It stays `changed`:
+`CompareError::RelaxedNoSiteDiff`. A statement site (the operator list of a
+dependent range-for, `digest.md` §8.1, WP-876) passes only when its payloads are
+equal. Its elements have no class, and no exemption lets the list differ. Where the
+relaxed digests are equal and only the classes of the elements, or a statement site
+that differs, refuse, the row is marked sets-only. It stays `changed`:
 its key is in `Comparison::sets_only` (WP-875), which `verdict` ignores. Only a
 pair of `D` is marked, and only if no site refuses for another reason: a set with
 `keep`, a payload that its elements do not give, no used namespace rule, or a
 string. A run that compares compiled code may ask it about the reader then
 (`spec/landed/migrate/WP-799.md` §1). `Accepted::pattern` hashes `(class, key,
-frame, count, per set site: pre payload, post payload)` and excludes `sel`, so
+frame, count, per set site and statement site: pre payload, post payload)` and excludes `sel`, so
 observers with different specialisations share one `pattern` key for the
 cross-observer witness fold (§9.3). `verdict` ignores `Comparison::accepted`,
 as it ignores `notes`. Step 4, `removed`, `added`, `indeterminate`, the
