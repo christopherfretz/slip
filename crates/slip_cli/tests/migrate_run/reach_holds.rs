@@ -15,7 +15,7 @@ const SWITCH: &str = "SLIP_TRIAL_REACH_HOLDS";
 const LLVM: [&str; 2] = ["llvm", "mason"];
 
 pub(super) struct Ran {
-    root: case_scratch::Scratch,
+    pub(super) root: case_scratch::Scratch,
     pub(super) summary: Value,
     pub(super) out: String,
 }
