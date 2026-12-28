@@ -1097,7 +1097,7 @@ pub(super) mod tests {
     }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.
-    fn map_shard(status: Status) -> Shard {
+    pub(in super::super) fn map_shard(status: Status) -> Shard {
         let json =
             slip_model::json::parse(include_bytes!("../../../slip_model/tests/golden/shard.json"))
                 .unwrap();

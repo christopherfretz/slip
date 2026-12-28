@@ -5,10 +5,13 @@ use std::fmt::Write as _;
 
 use super::stay::{Units, Whole};
 use super::{
-    BTreeMap, BTreeSet, Basis, Digest, Failure, Measured, Physical, Projection, Result, Rung, Shard,
-    Site, Value, Written, commands, compare, coordinates, json_obj, json_u64, proposals, protocol,
+    BTreeMap, BTreeSet, Basis, Digest, Failure, Measured, Physical, Projection, Result, Rung,
+    Shard, Site, Value, Written, commands, compare, coordinates, json_obj, json_u64, proposals,
+    protocol,
 };
 use crate::migrate_run::judge::FIRST_JUDGE_ROUND;
+use crate::transform::store::DiskFiles;
+use slip_apply::Files as _;
 use slip_model::Phase;
 use slip_reduce::ladder::Piece;
 
@@ -52,6 +55,13 @@ impl Reached {
 }
 
 impl Measured {
+    /// Why `reader` is refused.
+    pub(super) fn cause(&self, reader: Digest) -> String {
+        let why = self.rows.cause(reader);
+        let unread = why.is_empty() && self.unread.contains_key(&reader);
+        if unread { "definition_recheck".into() } else { why }
+    }
+
     /// For each of the `rejected` readers the answer of verify's own check
     /// (WP-623 §2), with the changed files that only its compiler reads, if it is
     /// refused for them (WP-713).
@@ -128,7 +138,7 @@ impl Projection {
                     reader: of.reader,
                     main: of.main.clone(),
                     reason: REASON,
-                    why: past_cure.unwrap_or_else(|| m.rows.cause(of.reader)),
+                    why: past_cure.unwrap_or_else(|| m.cause(of.reader)),
                     held: units.len(),
                     units,
                 });
@@ -155,9 +165,8 @@ impl Projection {
 /// The rows of the writes that are taken back: one for each site and reader.
 pub(super) fn sites_json(
     taken: &BTreeMap<Written, BTreeSet<Digest>>,
-    m: &Measured,
     basis: &Basis<'_>,
-) -> Result<Vec<Value>> {
+) -> Vec<Value> {
     let mut texts = BTreeMap::<&[u8], Vec<u8>>::new();
     for (site, rung) in taken.keys().flatten() {
         let copied = pieces(rung).iter().filter_map(|piece| match piece {
@@ -168,10 +177,8 @@ pub(super) fn sites_json(
             if texts.contains_key(path) {
                 continue;
             }
-            let Some(file) = m.image.find(path).map(|i| &m.image.files[i]) else { continue };
-            let bytes = basis.store.read_blob(&file.pre.content);
-            let bytes = bytes.map_err(|e| commands::store_failure(basis.store.root(), &e))?;
-            texts.extend(bytes.map(|bytes| (path, bytes)));
+            let bytes = basis.pass.map_or_else(|| DiskFiles.read(path), |base| base.read(path));
+            texts.extend(bytes.ok().map(|bytes| (path, bytes)));
         }
     }
     let mut rows = Vec::new();
@@ -179,7 +186,7 @@ pub(super) fn sites_json(
         for (site, rung) in write {
             let (path, lo, hi, _) = coordinates(site);
             let before = texts.get(path).and_then(|text| text.get(..usize::try_from(lo).ok()?));
-            let line = before.map(|b| 1 + b.iter().filter(|b| **b == b'\n').count() as u64);
+            let line = before.map(|b| b.split(|byte| *byte == b'\n').count() as u64);
             for &reader in readers {
                 rows.push(json_obj(vec![
                     ("file", Value::Str(String::from_utf8_lossy(path).into_owned())),
@@ -192,7 +199,7 @@ pub(super) fn sites_json(
             }
         }
     }
-    Ok(rows)
+    rows
 }
 
 fn pieces(rung: &Rung) -> &[Piece] {

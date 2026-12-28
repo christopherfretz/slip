@@ -438,12 +438,13 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
         );
     }
     let place = |site: &Value| {
-        let line = site.get("line").and_then(Value::as_u64).unwrap_or_default();
+        let line = site.get("line").and_then(Value::as_u64);
         (field(site, "file"), line, field(site, "main"))
     };
     kept.sort_by_key(place);
     for (file, line, main) in kept.iter().map(place) {
-        let _ = writeln!(out, "kept as written {file}:{line}: for {main}");
+        let line = line.map_or_else(String::new, |line| format!(":{line}"));
+        let _ = writeln!(out, "kept as written {file}{line}: for {main}");
     }
     if let Some(stay) = control.get("refused_stay") {
         let (units, files) = named(stay);

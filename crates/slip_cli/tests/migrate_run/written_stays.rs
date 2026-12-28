@@ -59,24 +59,23 @@ fn run_with(
     let mut all = vec!["--judged-control"];
     all.extend(options);
     all.extend(release.iter().map(String::as_str));
-    let (code, text, summary) =
-        run_to_end(&root, "", main, "", &extra, (&all, standard), |db| {
-            let raw = fs::read_to_string(db).unwrap();
-            let lines = raw.lines().map(|line| {
-                let mut line = line.to_owned();
-                let of = |unit: &str| line.contains(&format!("/{unit}\""));
-                let mut with = String::new();
-                for (_, flag) in flags.iter().filter(|f| of(f.0)) {
-                    with.push_str(&format!("\"{flag}\", "));
-                }
-                if files.iter().any(|f| f.1.contains(REFLECT) && of(f.0)) {
-                    line = line.replace(&format!("\"-std={standard}\""), "\"-std=c++26\"");
-                    with.push_str("\"-freflection\", \"-DREFLECT\", ");
-                }
-                line.replacen("\"-c\"", &format!("{with}\"-c\""), 1)
-            });
-            fs::write(db, lines.collect::<Vec<_>>().join("\n")).unwrap();
+    let (code, text, summary) = run_to_end(&root, "", main, "", &extra, (&all, standard), |db| {
+        let raw = fs::read_to_string(db).unwrap();
+        let lines = raw.lines().map(|line| {
+            let mut line = line.to_owned();
+            let of = |unit: &str| line.contains(&format!("/{unit}\""));
+            let mut with = String::new();
+            for (_, flag) in flags.iter().filter(|f| of(f.0)) {
+                with.push_str(&format!("\"{flag}\", "));
+            }
+            if files.iter().any(|f| f.1.contains(REFLECT) && of(f.0)) {
+                line = line.replace(&format!("\"-std={standard}\""), "\"-std=c++26\"");
+                with.push_str("\"-freflection\", \"-DREFLECT\", ");
+            }
+            line.replacen("\"-c\"", &format!("{with}\"-c\""), 1)
         });
+        fs::write(db, lines.collect::<Vec<_>>().join("\n")).unwrap();
+    });
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let ran = Ran { root, code, text, summary, patch };
     ran.returns(files, flags, value);
@@ -139,53 +138,220 @@ impl Ran {
     }
 }
 
-#[test]
-fn written_probe() {
-    let r = |head: &str, body: &str| format!("{REFLECT}{head}int r() {{ return {body}; }}\n");
-    let own_a = "#include \"a.h\"\nint legacy::f() { return 3; }\n";
-    let b = [("a.h", A_H), ("b.h", B_H), ("b.cpp", B)];
-    let macro_a = format!("{own_a}#include \"common.h\"\nint a() {{ return CALL_F(); }}\n");
-    let macro_r = r("#include \"common.h\"\n", "1");
-    let group_h = "#pragma once\n#ifdef WITH_A\n#include \"a.h\"\n\
-                   inline int via() { return legacy::f(); }\n#endif\n";
-    let group_a = "#include \"h.h\"\nint legacy::f() { return 3; }\nint a() { return via(); }\n";
-    let group_r = r("#include \"h.h\"\n", "1");
-    let dep = "#pragma once\nnamespace legacy::sub { inline int d() { return 1; } }\n\
-               namespace acme::sub { inline int e() { return 2; } }\n";
-    let own = "#pragma once\nnamespace legacy::sub { inline int own() { return 3; } }\n";
-    let dir_a = "#include \"s.h\"\nint a() { return legacy::sub::own(); }\n";
-    let dir_r = r("#include \"dep/d.h\"\nusing namespace legacy::sub;\n", "d()");
-    let programs: [(&str, Vec<(&str, &str)>, Files); 3] = [
-        (
-            "macro",
-            [
-                &b[..],
-                &[("common.h", "#pragma once\n#define CALL_F() legacy::f()\n")],
-                &[("a.cpp", &macro_a), ("r.cpp", &macro_r)],
-            ]
-            .concat(),
-            &[],
-        ),
-        (
-            "group",
-            [&b[..], &[("h.h", group_h), ("a.cpp", group_a), ("r.cpp", &group_r)]].concat(),
-            &[("a.cpp", "-DWITH_A")],
-        ),
-        (
-            "directive",
-            [&b[1..], &[("dep/d.h", dep), ("s.h", own), ("a.cpp", dir_a), ("r.cpp", &dir_r)]]
-                .concat(),
-            &[],
-        ),
-    ];
-    for (name, files, flags) in &programs {
-        let ran = run(name, "c++20", files, flags, 8);
-        let c = ran.control();
-        eprintln!("==== {name}: exit {} stop {} forward {:?}", ran.code, ran.stop(), c.get("forward_stop"));
-        for key in ["judgments", "stays", "unpublished", "overruled", "holds"] {
-            eprintln!("{key}: {:?}", c.get(key));
-        }
-        eprintln!("{}\n{}", ran.text, ran.patch);
-        let _ = rows(c, "stays");
+/// The unit names and reasons, the readers with the reason of each, and the
+/// sites (`file:line write`, reader) of one stay.
+type Stay = (Vec<(String, String)>, Vec<(String, String)>, Vec<(String, String)>);
+
+impl Ran {
+    /// The path below the source tree.
+    fn below<'a>(&self, path: &'a str) -> &'a str {
+        path.strip_prefix(&format!("{}/", self.root.join("src").display())).unwrap_or(path)
     }
+
+    fn stays(&self) -> Vec<Stay> {
+        let of = |stay: &Value, list, first, second| {
+            let both = |row: &Value| {
+                let text = |key| self.below(get_str(row, key).unwrap()).to_owned();
+                (text(first), text(second))
+            };
+            let mut all: Vec<_> = rows(stay, list).iter().map(both).collect();
+            all.sort_unstable();
+            all
+        };
+        let one = |stay: &Value| {
+            let sites = stay.get("sites").map(|_| rows(stay, "sites")).unwrap_or_default();
+            let site = |row: &Value| {
+                let line = get_u64(row, "line").unwrap();
+                let text = |key| self.below(get_str(row, key).unwrap());
+                (format!("{}:{line} {}", text("file"), text("write")), text("main").to_owned())
+            };
+            let sites = sites.iter().map(site).collect();
+            (of(stay, "units", "name", "reason"), of(stay, "files", "main", "reason"), sites)
+        };
+        rows(self.control(), "stays").iter().map(one).collect()
+    }
+
+    fn says(&self, line: &str) -> bool {
+        let src = format!("{}/", self.root.join("src").display());
+        self.text.replace(&src, "").lines().any(|l| l == line)
+    }
+
+    /// `legacy::g` moved in its three files and no other file has an edit.
+    /// `r.cpp`, whose compiler does not take its command, was released by an
+    /// option, so the exit code says that it is not confirmed.
+    fn only_g_moved(&self) {
+        assert_eq!((self.code, self.stop()), (5, "refusal_free"), "{}", self.text);
+        let changed: Vec<_> =
+            self.patch.lines().filter_map(|line| line.strip_prefix("+++ ")).collect();
+        assert_eq!(changed, ["b.cpp", "b.h", "m.cpp"], "{}", self.patch);
+        assert!(self.says("unchanged, not decided r.cpp rows=1"), "{}", self.text);
+    }
+}
+
+fn pair(a: &str, b: &str) -> (String, String) {
+    (a.to_owned(), b.to_owned())
+}
+
+fn reader(head: &str, body: &str) -> String {
+    format!("{REFLECT}{head}int r() {{ return {body}; }}\n")
+}
+
+const WHY: &str = "unsupported Reflectee/Null; source: does not compile: clang++-19: error: \
+                   unknown argument: '-freflection'";
+
+/// `legacy::f` alone is held for `r.cpp`, and `legacy::g` moves.
+fn holds_f(tag: &str, files: Files, flags: Files) {
+    let all = [&[("a.h", A_H), ("b.h", B_H), ("b.cpp", B)], files].concat();
+    for standard in STANDARDS {
+        let ran = run(tag, standard, &all, flags, 8);
+        let held = (vec![pair("legacy::f()", "written")], vec![pair("r.cpp", "written")], vec![]);
+        assert_eq!(ran.stays(), [held], "{standard}");
+        let line = format!(
+            "stays all that is written for in what r.cpp reads: 1 mover(s) held back, {WHY}"
+        );
+        assert!(ran.says(&line), "{standard}: {}", ran.text);
+        ran.only_g_moved();
+    }
+}
+
+const DEFINES_F: &str = "#include \"a.h\"\nint legacy::f() { return 3; }\n";
+
+/// Only `a.cpp` expands the macro, so `r.cpp` reads no declaration of what its
+/// body names.
+#[test]
+fn written_a_macro_body_that_names_a_mover_holds_that_mover() {
+    let common = "#pragma once\n#define CALL_F() legacy::f()\n";
+    let a = format!("{DEFINES_F}#include \"common.h\"\nint a() {{ return CALL_F(); }}\n");
+    let r = reader("#include \"common.h\"\n", "1");
+    holds_f("macro", &[("common.h", common), ("a.cpp", &a), ("r.cpp", &r)], &[]);
+}
+
+#[test]
+fn written_text_of_a_group_only_another_reader_enters_holds_its_mover() {
+    let h = "#pragma once\n#ifdef WITH_A\n#include \"a.h\"
+inline int via() { return legacy::f(); }\n#endif\n";
+    let a = "#include \"h.h\"\nint legacy::f() { return 3; }\nint a() { return via(); }\n";
+    let r = reader("#include \"h.h\"\n", "1");
+    holds_f("group", &[("h.h", h), ("a.cpp", a), ("r.cpp", &r)], &[("a.cpp", "-DWITH_A")]);
+}
+
+const DEP: &str = "#pragma once\nnamespace legacy::sub { inline int d() { return 1; } }\n\
+                   namespace acme::sub { inline int e() { return 2; } }\n";
+
+/// The directive in `r.cpp` is written because `own` moves, so `own` is its
+/// subject, though `r.cpp` does not read `s.h`. The mover goes first: it stays,
+/// the directive is then right as it is, and no write is taken back.
+#[test]
+fn written_a_directive_rewritten_for_other_readers_is_kept_as_written() {
+    let own = "#pragma once\nnamespace legacy::sub { inline int own() { return 3; } }\n";
+    let a = "#include \"s.h\"\nint a() { return legacy::sub::own(); }\n";
+    let r = reader("#include \"dep/d.h\"\nusing namespace legacy::sub;\n", "d()");
+    let files =
+        [("b.h", B_H), ("b.cpp", B), ("dep/d.h", DEP), ("s.h", own), ("a.cpp", a), ("r.cpp", &r)];
+    for standard in STANDARDS {
+        let ran = run("directive", standard, &files, &[], 8);
+        let units = vec![pair("legacy::sub::own()", "written")];
+        assert_eq!(ran.stays(), [(units, vec![pair("r.cpp", "written")], vec![])], "{standard}");
+        ran.only_g_moved();
+    }
+}
+
+/// Writes that are for no mover: an opening without a declaration, one with an
+/// assertion alone, and the target of a namespace alias, after what `r.cpp` reads
+/// has stayed. Each stays as written, and the rest is published.
+#[test]
+fn written_text_that_is_for_no_mover_is_kept_as_written() {
+    let r = reader("#include \"common.h\"\n", "1");
+    let a = format!("{DEFINES_F}#include \"common.h\"\nint a() {{ return legacy::f(); }}\n");
+    let assertion = "#pragma once\nnamespace legacy { static_assert(sizeof(int) == 4); }\n";
+    for standard in STANDARDS {
+        for (name, common) in
+            [("empty", "#pragma once\nnamespace legacy {}\n"), ("assertion", assertion)]
+        {
+            let files = [
+                ("a.h", A_H),
+                ("b.h", B_H),
+                ("b.cpp", B),
+                ("common.h", common),
+                ("a.cpp", &a),
+                ("r.cpp", &r),
+            ];
+            let ran = run(name, standard, &files, &[], 8);
+            let site = pair("common.h:2 acme", "r.cpp");
+            assert_eq!(ran.stays(), [(vec![], vec![], vec![site])], "{name} {standard}");
+            assert!(ran.says("kept as written common.h:2: for r.cpp"), "{}", ran.text);
+            assert_eq!((ran.code, ran.stop()), (5, "refusal_free"), "{}", ran.text);
+            // Both functions move, and the header has no edit.
+            assert!(ran.patch.contains("+namespace acme { int f(); }"), "{}", ran.patch);
+            assert!(ran.patch.contains("+namespace acme { int g(); }"), "{}", ran.patch);
+            assert!(!ran.patch.contains("+++ common.h"), "{}", ran.patch);
+        }
+    }
+}
+
+/// An `asm` can say what no digest has, so `r.cpp` is judged though no edit
+/// reaches it. Nothing that it reads can stay, and nothing is written there.
+#[test]
+fn written_a_reader_no_edit_reaches_ends_the_run_and_says_so() {
+    let a = format!("{DEFINES_F}int a() {{ return legacy::f(); }}\n");
+    let r = reader("asm(\".globl unused_label\");\n", "1");
+    let files = [("a.h", A_H), ("b.h", B_H), ("b.cpp", B), ("a.cpp", &a), ("r.cpp", &r)];
+    for standard in STANDARDS {
+        let ran = run("unreached", standard, &files, &[], 8);
+        assert_eq!((ran.code, ran.stop()), (0, "rejected"), "{}", ran.text);
+        assert_eq!(get_str(ran.control(), "forward_stop"), Some("nothing_to_propose"));
+        assert!((ran.patch.is_empty(), ran.stays().is_empty()) == (true, true), "{}", ran.patch);
+        let line = "nothing is left to keep back for r.cpp: no edit reaches it";
+        assert!(ran.says(line), "{standard}: {}", ran.text);
+    }
+}
+
+/// Two refused readers of one edited header, then one that has a mover of its
+/// own, which stays first, then a mover whose stay leaves a scope that moved
+/// without it: `a.cpp` is refused, and the stays after it cure that.
+#[test]
+fn written_is_one_of_several_stays() {
+    let common = "#pragma once\n#define CALL_F() legacy::f()\n";
+    let a = format!("{DEFINES_F}#include \"common.h\"\nint a() {{ return CALL_F(); }}\n");
+    let r = reader("#include \"common.h\"\n", "1");
+    let other = r.replace("int r()", "int other()");
+    let mine = reader(
+        "#include \"common.h\"\nnamespace legacy { static int mine() { return 1; } }\n",
+        "legacy::mine()",
+    );
+    let base = [("a.h", A_H), ("b.h", B_H), ("b.cpp", B), ("common.h", common), ("a.cpp", &a)];
+    let written = |mover: &str, readers: &[&str]| -> Stay {
+        let readers = readers.iter().map(|r| pair(r, "written")).collect();
+        (vec![pair(mover, "written")], readers, vec![])
+    };
+    let two =
+        run("two", "c++20", &[&base[..], &[("r.cpp", &r), ("r2.cpp", &other)]].concat(), &[], 8);
+    assert_eq!(two.stays(), [written("legacy::f()", &["r.cpp", "r2.cpp"])]);
+    two.only_g_moved();
+    let own = run("own", "c++20", &[&base[..], &[("r.cpp", &mine)]].concat(), &[], 8);
+    let first = pair("legacy::mine()", "unverifiable");
+    let first = (vec![first], vec![pair("r.cpp", "unverifiable")], vec![]);
+    assert_eq!(own.stays(), [first, written("legacy::f()", &["r.cpp"])]);
+    own.only_g_moved();
+    let t = "#pragma once\nnamespace legacy { struct T { int v; };
+inline int k(T t) { return t.v; }\nint f(T); }\n";
+    let a = "#include \"t.h\"\n#include \"common.h\"\nint legacy::f(T t) { return k(t); }
+namespace legacy { int h(T t) { return f(t) - t.v; } }
+int a() { return CALL_F(legacy::T{3}) + legacy::h({2}) + f(legacy::T{0}); }\n";
+    let common = common.replace("CALL_F() legacy::f()", "CALL_F(X) legacy::f(X)");
+    let files = [
+        ("t.h", t),
+        ("b.h", B_H),
+        ("b.cpp", B),
+        ("common.h", &common),
+        ("a.cpp", a),
+        ("r.cpp", &r),
+    ];
+    let cured = run("cured", "c++20", &files, &[], 8);
+    let stays = cured.stays();
+    assert_eq!(stays[0], written("legacy::f(legacy::T)", &["r.cpp"]));
+    let names: Vec<_> = stays.iter().flat_map(|stay| &stay.0).map(|unit| &*unit.0).collect();
+    let all = ["legacy::f(legacy::T)", "legacy::h(legacy::T)", "legacy::k(legacy::T)", "legacy::T"];
+    assert_eq!(names, all, "{stays:?}");
+    cured.only_g_moved();
 }

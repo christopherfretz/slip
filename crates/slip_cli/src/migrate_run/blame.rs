@@ -163,14 +163,23 @@ impl Survey {
             .collect()
     }
 
-    /// The moving declarations of a file, also those outside an opening.
+    /// The moving declarations of a file, but for [`Survey::outside`].
     pub fn moving<'a>(
         &'a self,
         path: &'a [u8],
         movers: &'a BTreeSet<Digest>,
     ) -> impl Iterator<Item = Digest> + 'a {
-        let outside = self.outside.get(path).into_iter().flatten().copied();
-        self.declared(path).map(|m| m.key).chain(outside).filter(|key| movers.contains(key))
+        self.declared(path).map(|m| m.key).filter(|key| movers.contains(key))
+    }
+
+    /// The moving units that a file declares outside an opening (WP-919).
+    pub fn outside<'a>(
+        &'a self,
+        path: &'a [u8],
+        movers: &'a BTreeSet<Digest>,
+    ) -> impl Iterator<Item = Digest> + 'a {
+        let outside = self.outside.get(path).into_iter().flatten();
+        outside.filter(|key| movers.contains(key)).copied()
     }
 
     /// The units that a finding of a reader names or lies in. A finding that
@@ -1090,6 +1099,31 @@ mod tests {
         plan.file_parts.clear();
         survey.turn_aliases(&plan).unwrap();
         assert_eq!(survey.turned_by(KEY), []);
+    }
+
+    /// The record of a unit outside an opening has no place, so such a unit is a
+    /// declaration of its file and is around no offset.
+    #[test]
+    fn survey_names_a_unit_declared_outside_an_opening() {
+        use slip_model::migrate::{FactRow, Facts, MigrateRule};
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("wp919-outside").unwrap();
+        let access = slip_exec::store::Access::Exclusive;
+        let store = Store::open(scratch.as_ref(), access).unwrap();
+        let fact = MembersFact { openings: vec![], outside: vec![KEY, OUTER] };
+        let row = FactRow { kind: FACT_KIND_MEMBERS, payload: fact.to_bytes() };
+        let blob = FactBlob::new(PATH.to_vec(), vec![row]);
+        let mut shard = crate::migrate_run::judge::tests::map_shard(slip_model::Status::Ok);
+        shard.inputs = None;
+        let blobs = vec![store.publish_blob(&blob.to_bytes()).unwrap()];
+        shard.facts = Some(Facts { rule, pp_complete: true, blobs });
+        let mut survey = Survey::default();
+        survey.observe(&store, &shard).unwrap();
+        let movers = BTreeSet::from([KEY]);
+        assert_eq!(survey.outside(PATH, &movers).collect::<Vec<_>>(), [KEY]);
+        assert_eq!(survey.outside(b"/src/other.h", &movers).count(), 0);
+        assert_eq!(survey.moving(PATH, &movers).count(), 0);
+        assert_eq!(survey.enclosing(PATH, 0, &movers), BTreeSet::new());
     }
 
     const OUTER: Digest = Digest([4; 32]);
