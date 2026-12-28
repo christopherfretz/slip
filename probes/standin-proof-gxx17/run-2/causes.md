@@ -207,3 +207,21 @@ The remaining pair is the static assertion in
 The two assertions in PointerIntPair.h each have two key pairs across
 the 30 readers. Matching by line matters because both print the same
 name and the order of the keys reverses.
+
+## E2. Members of class templates
+
+**Yes for both samples.** Each canonical root is a `function` (tag
+286) defined inside the class template pattern. The first signature
+still has dependent PointerIntPair arguments, and the second has a
+dependent `this` type with both template parameters. Neither is a
+concrete instantiation. Neither header appears in the J20 edit list.
+
+| Member and reader | Key | First differing field |
+|---|---|---|
+| PointerIntPair.h:147, `llvm::PointerIntPair::operator==`, XRayLists.cpp | `89631faed223ea211eba7d37b036d7875dd7c1dcff05fd7f97e239fb33081a2e` | line 148, `DeclRefExpr` count 2 → 7 at byte 518 |
+| TypeSize.h:285, `llvm::details::FixedOrScalableQuantity::print`, WebAssembly.cpp | `2826a28e07e207ea833296156a997535969f82df2aa39583ee5cafad47f38eb7` | line 288, `CXXThisExpr` count 10 → 12 at byte 1149 |
+
+Comparing each full pair of canonical field streams, the image inserts
+five and two lookup keys respectively and increments the corresponding
+counts. Every source key survives in order. No other field changes.
+These are one replay per member, not a result for every reader.
