@@ -173,8 +173,8 @@ fn wp908_another_callee_in_an_assertion_is_refused_beside_a_moved_name() {
         if mode == ENGINE {
             assert_eq!(rows(&ran.summary, "judge_passes").len(), 2, "{}", ran.at);
             let stay = rows(get_field(&ran.summary, "stayer_census").unwrap(), "rows");
-            let named = |row| (get_str(row, "name").unwrap(), get_str(row, "cause"));
-            let held = stay.iter().map(named).filter(|(_, cause)| cause.is_some());
+            let held_by = |row| (get_str(row, "name").unwrap(), get_str(row, "cause"));
+            let held = stay.iter().map(held_by).filter(|(_, cause)| cause.is_some());
             let mut held: Vec<_> = held.collect();
             held.sort_unstable();
             let file = Some("hold:file");
