@@ -1187,6 +1187,11 @@ pub(super) mod tests {
         Answer::Same(Same { moved, image_files: 1, ..Same::default() })
     }
 
+    /// An `equal` without a moved name of a compile that read no changed file.
+    pub fn not_read() -> Answer {
+        Answer::Same(Same::default())
+    }
+
     /// No answer: a symbol that changed has no name.
     fn nameless(movers: impl IntoIterator<Item = Digest>) -> Answer {
         let why = "what the compiler emits cannot be compared: the front end has no name for \
@@ -1223,16 +1228,18 @@ pub(super) mod tests {
         images.add(image, 1, [reader], [(reader, answer)].into());
     }
 
-    /// WP-794: only a real comparison of something that moved decides a
-    /// reader that verify cannot.
+    /// WP-794: only a real comparison of the image decides a reader that verify
+    /// cannot.
     #[test]
     fn wp794_only_a_full_comparison_decides_a_reader() {
         let reader = Digest([1; 32]);
         let rows = OpenRows::default();
         let open = |answer| Covered::of(reader, &answer, &rows, false).map(|c| c.reader()).err();
         assert_eq!(open(same(1)), None);
+        // WP-907: nor does it need a moved name, if the image was compiled.
+        assert_eq!(open(same(0)), None);
         for (answer, part) in [
-            (same(0), "nothing that is written with a moved name"),
+            (not_read(), "the compile of the image read no file that the image changes"),
             (said("no compiler"), "/no/c++ is not on this machine"),
             (said("it differs"), "it differs"),
             (nameless([]), "the front end has no name for the symbol"),
@@ -1268,7 +1275,8 @@ pub(super) mod tests {
             let open = |answer| Covered::of(reader, &answer, &rows(class), false).err();
             assert_eq!(open(same(1)).is_none(), class != RowClass::Unknown, "{class:?}");
             for (answer, part) in [
-                (same(0), "nothing that is written with a moved name"),
+                (same(0), "nothing that is written with a moved name, and 1 decided row(s)"),
+                (not_read(), "nothing that is written with a moved name, and 1 decided row(s)"),
                 (by_another(), "not c++ by /other/c++ (another 1.0)"),
                 (nameless([]), "the front end has no name for the symbol"),
                 (said("no compiler"), "/no/c++ is not on this machine"),
@@ -1278,6 +1286,67 @@ pub(super) mod tests {
                 assert!(why.contains(part), "{class:?}: {why}");
             }
         }
+    }
+
+    /// WP-907: without a moved name a decided row of an instantiation that
+    /// differs bars the reader, and no other kind of row does. With one, nothing
+    /// changes, also where the compile lists no changed file.
+    #[test]
+    fn wp907_a_decided_row_bars_a_reader_without_a_moved_name() {
+        let reader = Digest([1; 32]);
+        let row = |kind, name: &str| JudgedRow {
+            key: Digest([3; 32]),
+            kind,
+            assertion: false,
+            name: name.into(),
+            class: RowClass::Class,
+            file: b"/s/a.h".to_vec(),
+            line: 7,
+            why: String::new(),
+            further: false,
+        };
+        use FindingKind::{Changed, DerivedChanged, DerivedIndeterminate, Removed};
+        for kind in [Changed, Removed, DerivedIndeterminate, DerivedChanged] {
+            let differing = vec![row(Changed, "S"), row(kind, "f<int>"), row(kind, "g<int>")];
+            let rows = OpenRows { equal: 1, differing };
+            let open = |answer| Covered::of(reader, &answer, &rows, false).err();
+            assert_eq!(open(same(1)), None, "{kind:?}");
+            let listed_nothing = Same { moved: 1, ..Same::default() };
+            assert_eq!(open(Answer::Same(listed_nothing)), None, "{kind:?}");
+            let why = "the compiler emits nothing that is written with a moved name, and 2 decided row(s) of an instantiation differ: `f<int>` at /s/a.h:7";
+            let why = (kind == DerivedChanged).then(|| why.to_owned());
+            assert_eq!(open(same(0)), why, "{kind:?}");
+        }
+    }
+
+    /// WP-907: a run counts the accepted readers without a moved name, and names
+    /// them in the order of their main files.
+    #[test]
+    fn wp907_the_accepted_readers_without_a_moved_name_are_listed() {
+        let image = Digest([9; 32]);
+        let mut images = Images::default();
+        let answers = [("d", same(0)), ("c", said("no")), ("b", same(0)), ("a", same(1))];
+        let mut readers = Vec::new();
+        for (n, (name, answer)) in (1..).zip(answers) {
+            let main = FileRef { path: format!("{name}.cpp").into(), ..observer().main };
+            readers.push(Observer { id: Digest([n; 32]), main, ..observer() });
+            decide(&mut images, image, Digest([n; 32]), answer);
+        }
+        images.add(image, readers.len(), [], BTreeMap::new());
+        let (counts, _) = images.readers(Some(image), false, &readers);
+        assert_eq!(counts.get("no_moved_name"), Some(&json_u64(2)));
+        assert_eq!(counts.get("decided_by_compiler"), Some(&json_u64(3)));
+        let mains = ["b.cpp", "d.cpp"].map(|main| Value::Str(main.into()));
+        assert_eq!(counts.get("no_moved_name_readers"), Some(&Value::Array(mains.into())));
+        assert_eq!(
+            images.no_moved_name_lines(image, &readers),
+            [
+                "accepted by equal code that holds no moved name: 2 reader(s)",
+                "no moved name is emitted: b.cpp",
+                "no moved name is emitted: d.cpp",
+            ]
+        );
+        assert!(images.no_moved_name_lines(Digest([8; 32]), &readers).is_empty());
     }
 
     /// WP-794: what an earlier comparison said of a reader does not stand for a

@@ -130,7 +130,7 @@ fn a_function_in_the_namespace_the_class_leaves_is_not_published() {
 ///
 /// The other 9 are not published since Kiln WP-5745: an operand behind the one
 /// that failed has no account any more. That refuses right images too
-/// (`wp802_known_loss_an_unrelated_function_in_the_destination`).
+/// (`wp907_known_loss_an_unrelated_function_in_the_destination`).
 #[test]
 fn known_wrong_gcc_looks_a_name_up_where_clang_does_not_and_it_is_published() {
     let (held, programs): (Vec<_>, Vec<_>) =
@@ -206,10 +206,11 @@ fn wp802_an_unrelated_function_and_a_later_class_are_published_in_a_closed_world
     });
 }
 
-/// The code of this program has no moved name, so the comparison says nothing of
-/// the move, and the reader stays refused in a closed world too (WP-794 §3).
+/// The code of this program has no moved name, and the row that differs is a
+/// `derived_changed` one: it may stand for another choice in an instantiation, so
+/// the reader stays refused in a closed world too (WP-907 §1 rule 1).
 #[test]
-fn wp802_known_loss_an_unrelated_function_in_the_destination() {
+fn wp907_known_loss_an_unrelated_function_in_the_destination() {
     unrelated_function("alias", |at, root, _, summary| {
         assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"), "{at}");
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
@@ -217,8 +218,10 @@ fn wp802_known_loss_an_unrelated_function_in_the_destination() {
         let [reader] = wp463_ladders::rows(summary, "unconfirmed") else {
             panic!("{at}: {summary:?}")
         };
-        let why = "the compiler emits nothing that is written with a moved name";
-        assert_eq!(get_str(reader, "reason"), Some(why), "{at}");
+        let why = "the compiler emits nothing that is written with a moved name, and 1 decided \
+                   row(s) of an instantiation differ: `";
+        let reason = get_str(reader, "reason").unwrap();
+        assert!(reason.starts_with(why), "{at}: {reason}");
     });
 }
 
