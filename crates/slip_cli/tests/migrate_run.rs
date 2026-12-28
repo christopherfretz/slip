@@ -3821,3 +3821,6 @@ mod wp827_friend_lines;
 
 #[path = "migrate_run/unnamed_namespace_uses.rs"]
 mod unnamed_namespace_uses;
+
+#[path = "migrate_run/zz_wp908_recorded_differs.rs"]
+mod zz_wp908_recorded_differs;
