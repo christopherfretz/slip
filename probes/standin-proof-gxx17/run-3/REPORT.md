@@ -99,11 +99,16 @@ were at a class.
 
 ### The reader still held at the wide step
 
-The controller records a finding for `DiagnosticTest.cpp`. GCC refused
-a changed string constant in `DiagnosticTest_diagnosticError_Test` from
-`"SourceLocation()"` to `"::llvm::SourceLocation()"`. Thus the comparison
-could not clear the reader's findings. The input hold reached 183 owned
-keys. Every one was also covered by another group.
+The controller records a finding for `DiagnosticTest.cpp`. The run
+summary retains the **first** string refusal in
+`DiagnosticTest_diagnosticError_Test`, where `SourceLocation()` gained
+`::llvm::` at J2. By J16 that argument had returned to its original
+spelling. The remaining changed string in the accepted unit was
+`diag::err_cannot_open_file` becoming `::llvm::diag::err_cannot_open_file`
+at line 125. I checked the J16 overlay, the exact pair of text digests
+in the verify shard and the strings in GCC assembly for that overlay.
+The controller retained 183 owned keys. Every one was also covered
+by another group.
 
 [All 158 raw findings](held-keys.tsv) give the key, kind, location and
 counter. They account for 156 differing rows. The counters below are
