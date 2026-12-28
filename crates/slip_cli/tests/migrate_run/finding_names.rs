@@ -1,8 +1,8 @@
 //! WP-889 (`spec/landed/migrate/WP-863.md` §6). A finding on a name that no
 //! edit wrote, and that finds something else in the image, holds the movers that
-//! the name named in the source, and not the moving class around it. Each program returns 0 from the sources and from
-//! each published image, with Clang 19, GCC 14, and GCC 13 where it is
-//! installed.
+//! the name named in the source, and not the moving class around it. Each program
+//! returns 0 from the sources and from each published image, with Clang 19, GCC 14,
+//! and GCC 13 where it is installed.
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::{control, same_value};
 use super::*;
@@ -614,6 +614,53 @@ int main() { app::sub::U u; app::X x; return u.f() + x.f() + app::other() - 4; }
         assert_eq!(ran.holds(), ["released", "cleared", "cleared"], "{}", ran.out);
         let stayers = vec!["app::X", "app::hid(long)", "app::other()", "app::sub::U"];
         let end = End { stop: "refusal_free", stayers, plans: 3, judgments: 3 };
+        assert_eq!(ran.end(), end, "{}", ran.out);
+    }
+}
+
+/// The finding in `Z` is only there when the error in its file is gone. By then `pick`
+/// was given back, and it is not tried for `Z` again.
+#[test]
+fn wp889_a_name_that_was_given_back_is_not_tried_for_another_unit() {
+    let dep = format!(
+        "{PICK_IN_LIB}struct Tok {{}};
+inline int need(Tok) {{ return 1; }}
+namespace lib {{ struct Tok {{}}; }}
+#define NEED() need(Tok{{}})
+"
+    );
+    let header = "#pragma once
+#include \"dep/lib.h\"
+namespace app { inline int pick(int) { return 1; } }
+";
+    let main = "#include \"p.h\"
+namespace app {
+template <class T> inline int one(T x) { return pick(x); }
+struct V { int f() { return one(1); } };
+namespace sub { struct U { int f() { return pick(1); } }; }
+}
+int b();
+int main() { app::sub::U u; app::V v; return u.f() + v.f() + b() - 4; }
+";
+    let second = "#include \"p.h\"
+namespace app {
+struct E { int f() { return NEED(); } };
+namespace sub { struct Z { int f() { return pick(2); } }; }
+}
+int b() { app::E e; app::sub::Z z; return e.f() + z.f(); }
+";
+    let files = [("dep/lib.h", &*dep), ("p.h", header), ("main.cpp", main), ("b.cpp", second)];
+    for standard in STANDARDS {
+        let ran = run_files("again", &files, standard);
+        let steps = [
+            "finding_name: app::pick(int)",
+            "finding: app::sub::U",
+            "diagnostic: app::E",
+            "finding: app::sub::Z",
+        ];
+        assert_eq!(ran.stays(), steps.map(|unit| (vec![unit.to_owned()], 0)), "{}", ran.out);
+        let stayers = vec!["app::E", "app::sub::U", "app::sub::Z"];
+        let end = End { stop: "refusal_free", stayers, plans: 5, judgments: 5 };
         assert_eq!(ran.end(), end, "{}", ran.out);
     }
 }
