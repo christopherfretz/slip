@@ -416,6 +416,11 @@ impl Ladder {
         &self.rungs[self.proposed..]
     }
 
+    /// Whether the place is a kept name: it has late rungs only.
+    pub fn is_kept(&self) -> bool {
+        !self.late().is_empty()
+    }
+
     /// What is left after the chosen rung, the late rungs last.
     pub fn after_chosen(&self) -> impl Iterator<Item = &Rung> {
         self.rungs[self.current + 1..].iter().map(|(_, rung)| rung)

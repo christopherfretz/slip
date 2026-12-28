@@ -1081,6 +1081,30 @@ fn wp584_a_refuted_site_is_offered_the_spellings_that_are_left() {
     }
 }
 
+/// The path of a kept name comes after the steps of all other sites. A name
+/// that nothing refuted is not among them.
+#[test]
+fn wp896_a_kept_name_steps_after_the_other_sites() {
+    let mut pass = Sweep::default();
+    let rungs = vec![(0, write(b"acme"))];
+    let subjects = vec![ENTITY];
+    pass.proposals.add(Proposal { site: at(20), rungs, subjects, unit: vec![] });
+    for kept in [at(10), at(30)] {
+        pass.proposals.observe(kept.clone(), &[], slip_model::edits::Reason::None);
+        pass.proposals.add_late(kept, [(4, write(b"::app::f"))]);
+    }
+    let p = pass.finish(&Offers::default(), &ContestTally::default());
+    let m = measured(&p, &[at(10), at(20)], &[]);
+    with_engine(&[], &[], p, |engine| {
+        let wanted = engine.wanted(&m, &protocol::Ledger::default());
+        let sites = proposals::kept_last(wanted, &engine.p.ladders)
+            .map(|steps| steps.into_iter().flatten().map(|(_, at, rung)| (at, rung)).collect());
+        let [others, kept]: [Vec<_>; 2] = sites;
+        assert_eq!(others, [(at(20), Rung::Base)]);
+        assert_eq!(kept, [(at(10), write(b"::app::f"))]);
+    });
+}
+
 /// STATED LIMIT: a refuted site of an atomic group is offered nothing, nor
 /// is one whose range crosses another write.
 #[test]

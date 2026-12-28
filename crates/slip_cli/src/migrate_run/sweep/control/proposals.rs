@@ -88,19 +88,38 @@ impl Engine<'_, '_> {
 
     /// The next step of each refuted site. A step that no image can take is
     /// passed over, for the one after it, and does not hold up the others.
+    /// The path of a kept name waits until no other site has a step: the name
+    /// can be wrong only because of what another site writes, as an alias.
     pub(super) fn next_units(
         &mut self,
         m: &Measured,
         ledger: &protocol::Ledger,
     ) -> Result<Vec<Unit>> {
         let wanted = self.wanted(m, ledger);
-        let (taken, left) = fit(wanted, |steps| {
-            self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
-            Ok(self.prepare(None)?.err().map(|refused| refused.why))
-        })?;
-        self.unavailable.extend(left.into_iter().map(|((delta, ..), why)| (delta, why)));
-        Ok(taken.into_iter().map(|(delta, at, _)| m.unit(delta, &at)).collect())
+        for sites in kept_last(wanted, &self.p.ladders) {
+            let (taken, left) = fit(sites, |steps| {
+                self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
+                Ok(self.prepare(None)?.err().map(|refused| refused.why))
+            })?;
+            self.unavailable.extend(left.into_iter().map(|((delta, ..), why)| (delta, why)));
+            if !taken.is_empty() {
+                return Ok(taken.into_iter().map(|(delta, at, _)| m.unit(delta, &at)).collect());
+            }
+        }
+        Ok(Vec::new())
     }
+}
+
+/// The steps of the other sites, and then those of the kept names.
+pub(super) fn kept_last(
+    wanted: Vec<VecDeque<Step>>,
+    ladders: &Ladders,
+) -> [Vec<VecDeque<Step>>; 2] {
+    let kept = |steps: &VecDeque<Step>| {
+        steps.front().is_some_and(|(_, at, _)| ladders.sites[at].is_kept())
+    };
+    let (kept, others) = wanted.into_iter().partition(kept);
+    [others, kept]
 }
 
 /// The steps to try, and those no image can take, with the reason.

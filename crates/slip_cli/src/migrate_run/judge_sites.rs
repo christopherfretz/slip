@@ -668,6 +668,11 @@ impl Offers {
                 .pasted
                 .get(&site.file.path)
                 .is_some_and(|offsets| offsets.range(site.lo..site.hi).next().is_some());
+            // A path names one entity, so it is no cure where two readers bound two.
+            let mut keys =
+                readers.values().filter_map(|o| Some(o.candidates.first()?.expected.key));
+            let first = keys.next();
+            let agreed = keys.all(|key| Some(key) == first);
             for (&reader, offer) in readers {
                 // Exclude only the additional T1 offer. An existing mapped
                 // write or a file spelling still goes to the full judge.
@@ -684,7 +689,9 @@ impl Offers {
                     // site may also use another reader's alternatives, and
                     // a judgment can refuse the kept text itself.
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::None);
-                    proposals.add_late(site.physical(), rungs);
+                    if agreed {
+                        proposals.add_late(site.physical(), rungs);
+                    }
                     continue;
                 }
                 // Entity keys of written roles are not necessarily unit
@@ -901,7 +908,7 @@ pub(super) mod tests {
             ],
         };
         let mut offers = Offers::default();
-        offers.by_site.insert(site.clone(), BTreeMap::from([(Digest([3; 32]), keep)]));
+        offers.by_site.insert(site.clone(), BTreeMap::from([(Digest([3; 32]), keep.clone())]));
         // The second reader supplies only a refusal. Its shard has no replacement bytes.
         // WP-896: without one the text is written after a failure, not before.
         for (reason, action, late) in [
@@ -920,6 +927,19 @@ pub(super) mod tests {
                 assert!(ladders.retry(&at, rung));
                 assert_eq!(offers.sweep_actions(&ladders)[&site], action);
             }
+        }
+        // WP-896: a path names one entity. It is offered where all readers bound the same.
+        for (key, late) in [(expected.key, 1), (Digest([4; 32]), 0)] {
+            let mut other = keep.clone();
+            for candidate in &mut other.candidates {
+                candidate.expected.key = key;
+            }
+            let readers = [(Digest([3; 32]), keep.clone()), (Digest([5; 32]), other)];
+            offers.by_site.insert(site.clone(), BTreeMap::from(readers));
+            let mut proposals = Proposals::default();
+            offers.propose(&mut proposals);
+            let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+            assert_eq!(ladders.sites[&site.physical()].late().len(), late);
         }
     }
 
