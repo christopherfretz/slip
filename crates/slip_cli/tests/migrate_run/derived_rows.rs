@@ -90,8 +90,8 @@ struct Program<'a> {
     causes: Vec<&'a str>,
     /// The units that verify lists under `strings` for its image, sorted.
     strings: Vec<&'a str>,
-    /// The first finding of the engine's first judgment: the kind, the node and
-    /// its line. For a program that the other modes keep without giving up its
+    /// The findings of the engine's first judgment, sorted: the kind, the node and
+    /// its line of each. For a program that the other modes keep without giving up its
     /// reader, so that `why` has no row.
     engine_row: Option<&'a str>,
     /// By path from the owned tree: `<program>.cpp`, `<program>_<file>`, or
@@ -522,13 +522,21 @@ pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     row.map(|(_, k, name)| format!("{} {name}", kind(k)))
 }
 
-/// The first finding of a reader that the judged engine rejected.
-fn first_finding(reader: &Value) -> Option<String> {
-    let row = rows(reader, "rows").iter().find(|r| get_str(r, "reason") == Some("finding"))?;
-    let evidence = get_field(row, "evidence")?;
-    let at = get_field(evidence, "pre")?;
-    let [kind, node] = [get_str(evidence, "kind")?, get_str(at, "node")?];
-    Some(format!("{kind} {node} {}", get_u64(at, "line")?))
+/// The findings of a reader that the judged engine rejected. The summary has them
+/// by an id that has the path of the scratch in it, so they are sorted.
+fn findings(reader: &Value) -> String {
+    let rows = rows(reader, "rows").iter();
+    let rows = rows.filter(|r| get_str(r, "reason") == Some("finding"));
+    let mut found: Vec<_> = rows
+        .map(|row| {
+            let evidence = get_field(row, "evidence").unwrap();
+            let at = get_field(evidence, "pre").unwrap();
+            let [kind, node] = [get_str(evidence, "kind"), get_str(at, "node")].map(Option::unwrap);
+            format!("{kind} {node} {}", get_u64(at, "line").unwrap())
+        })
+        .collect();
+    found.sort_unstable();
+    found.join(", ")
 }
 
 /// What the judged engine does with all programs of a database at once: how many
@@ -666,7 +674,7 @@ fn check_with(
             assert_eq!(first, at_once(tag), "{tag}: readers refused at first, files published");
             for p in left.iter().filter(|p| p.engine_row.is_some()) {
                 let reader = rejected.iter().find(|(reader, _)| p.has(reader, "main"));
-                let row = reader.and_then(|(reader, _)| first_finding(reader));
+                let row = reader.map(|(reader, _)| findings(reader));
                 assert_eq!(row.as_deref(), p.engine_row, "{tag}: {}", p.name);
             }
         }
@@ -1244,7 +1252,7 @@ fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
     check("comparisons", include_str!("derived_rows/comparisons_in_templates.txt"), kept);
 }
 
-/// Images that no row stops: the 28 strings, in any of the three modes and at
+/// Images that no row stops: the 24 strings, in any of the three modes and at
 /// their own standard with the engine too, are a stated limit of verify, which
 /// lists each changed literal under `strings` (the `//string` lines). The
 /// comparison of the compiled programs refuses them in the two modes that have
@@ -1255,7 +1263,7 @@ fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
 fn known_wrong_publications() {
     let refused = refused_for(TEXTS);
     let strings = programs(include_str!("derived_rows/documented_strings.txt"));
-    assert_eq!(strings.len(), 28);
+    assert_eq!(strings.len(), 24);
     check_with("documented", &strings, &strings, changed);
     let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
     check_with("c-linkage", &fixture, &fixture, changed_without_ladders);

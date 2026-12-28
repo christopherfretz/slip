@@ -2962,9 +2962,9 @@ reads the literal through a pointer (`__builtin_object_size`,
 `__builtin_strlen`) leaves a string site. It is accepted although its
 value changes when the call is evaluated at run time, or initializes a
 variable that is not a constant. A constant here is a `constexpr`
-variable, or a `static` or namespace-scope `const` variable of integral
-or enumeration type that is neither `volatile` nor `thread_local` and
-whose initializer is a constant expression (one that calls
+variable, or a variable with static or thread storage duration, whatever
+its type, whose initializer is a constant expression (Kiln evaluates each
+since its WP-5584; one that calls
 `__builtin_object_size` with type 0 or 2 on the literal is not). As an enumerator, a case
 label, an array bound or the value of a constant, the changed value is a
 finding, in a template for each instantiation. In a template that no
