@@ -1577,7 +1577,8 @@ fn try_step_2r(
 
 /// Step 2r for a derived pair. One that only the classes refuse is counted as
 /// refused by a site: its row stays `derived_changed`, and what tells it from the
-/// others is that its key is not in [`Comparison::found_differs`].
+/// others is that its key is not in [`Comparison::found_differs`]. Without `cx`
+/// nothing is compared, which refuses.
 #[allow(clippy::too_many_arguments)]
 fn derived_2r(
     key: Digest,
@@ -1585,10 +1586,11 @@ fn derived_2r(
     qk: &[Occ<'_>],
     diffs: (&[Digest], &[Digest]),
     alt_keys: &[Digest],
-    cx: &RelaxedContext<'_>,
+    cx: Option<&RelaxedContext<'_>>,
     exemptions: &Exemptions,
     stats: &mut RelaxedStats,
 ) -> Result<Step2r, CompareError> {
+    let Some(cx) = cx else { return Ok(Step2r::Refused) };
     let answer = try_step_2r(key, None, pk, qk, diffs, alt_keys, cx, exemptions, stats)?;
     if matches!(answer, Step2r::SetsOnly { .. }) {
         stats.refused_site += 1;
@@ -2011,20 +2013,14 @@ fn compare_derived(
             (true, true) => {}
             (false, false) => {
                 let attempt = pk.iter().chain(qk).any(|o| o.substitution_attempt);
+                let cx = relaxed.filter(|_| !attempt);
+                let d = (&r[..], &a[..]);
+                let step = derived_2r(key, pk, qk, d, alt_keys, cx, exemptions, relaxed_stats)?;
                 // Whether the records show that only what could be found differs.
-                let mut sets_only = false;
-                if let Some(cx) = relaxed
-                    && !attempt
-                {
-                    let diffs = (&r[..], &a[..]);
-                    match derived_2r(key, pk, qk, diffs, alt_keys, cx, exemptions, relaxed_stats)? {
-                        Step2r::Accepted(acc) => {
-                            accepted.push(*acc);
-                            continue;
-                        }
-                        Step2r::SetsOnly { .. } => sets_only = true,
-                        Step2r::Refused => {}
-                    }
+                let sets_only = matches!(step, Step2r::SetsOnly { .. });
+                if let Step2r::Accepted(acc) = step {
+                    accepted.push(*acc);
+                    continue;
                 }
                 // A failed attempt that differs: decided once every key
                 // is compared, through the selection it fed (WP-345).
