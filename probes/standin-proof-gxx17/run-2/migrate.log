@@ -1,0 +1,15 @@
+UNLANDED PROOF BRANCH, PARTS UNREVIEWED
+Slip e2135e274d44a5d8ba212ae8bca024febcd77622, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53
+aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full
+First merge + main; WITHOUT the second round of WP-862.
+slip: `/usr/bin/g++-13` is run as $OUT/gcc-wrapper (g++-13 (Debian 13.3.0-16) 13.3.0)
+slip: /usr/bin/g++-13 is g++-13 (Debian 13.3.0-16) 13.3.0
+migrate run: 1 round(s) (refusal_free), plan complete, 14 changed file(s), 0 #line, 0 line-shifting edit(s), 0 frozen, 0 unfrozen-failed, closed_world true, 0 ownership issues, 0 failed spellings, 57 movers, 804 stayers, old_spelling_aliases=true alias_count=0, 6.6% moved, assumptions=on(withheld 0 files, 0 macros)
+compared what is emitted for 8 of 104 reader(s); not for 96 that read no changed file, 0 that verify does not accept, 0 not compiled
+104 reader(s): 104 decided by the records, 5 of them although a row stayed undecided; 0 accepted by the compiled comparison; 0 refused
+2554 name(s) of 6 compared reader(s) are proposed without a row of the front end's list: not_asked 1166, not_listed 1388
+not confirmed src/clang/unittests/Basic/CharInfoTest.cpp: a string constant changed, "isDigit('0')" -> "::llvm::isDigit('0')", and a changed text is not accepted yet, first at `_ZN25CharInfoTest_isDigit_Test8TestBodyEv`; its price: 52 mover(s) held back, --publish-unconfirmed=src/clang/unittests/Basic/CharInfoTest.cpp releases them
+not confirmed src/clang/unittests/Basic/DarwinSDKInfoTest.cpp: a string constant changed, "VersionTuple(1)" -> "::llvm::VersionTuple(1)", and a changed text is not accepted yet, first at `_ZN33DarwinSDKInfo_VersionMapping_Test8TestBodyEv`; its price: 27 mover(s) held back, --publish-unconfirmed=src/clang/unittests/Basic/DarwinSDKInfoTest.cpp releases them
+note: verify.ownership.skipped_include_unread_files 16 (a skipped include of a read-only file names it and no observer reads it; what it includes is not known; not refused, limit (iii))
+judged control: published, 2 judgment(s)
+found only through what stays: 0 stay, 1 fold(s)

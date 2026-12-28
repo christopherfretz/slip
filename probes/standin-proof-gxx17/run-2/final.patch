@@ -1,0 +1,584 @@
+--- src/clang/include/clang/Basic/ExpressionTraits.h
++++ src/clang/include/clang/Basic/ExpressionTraits.h
+@@ -16,7 +16,7 @@
+ 
+ #include "llvm/Support/Compiler.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ enum ExpressionTrait {
+ #define EXPRESSION_TRAIT(Spelling, Name, Key) ET_##Name,
+--- src/clang/include/clang/Basic/MakeSupport.h
++++ src/clang/include/clang/Basic/MakeSupport.h
+@@ -12,11 +12,11 @@
+ #include "clang/Basic/LLVM.h"
+ #include "llvm/ADT/StringRef.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// Quote target names for inclusion in GNU Make dependency files.
+ /// Only the characters '$', '#', ' ', '\t' are quoted.
+-void quoteMakeTarget(StringRef Target, SmallVectorImpl<char> &Res);
++void quoteMakeTarget(::clang::StringRef Target, ::clang::SmallVectorImpl<char> &Res);
+ 
+ } // namespace clang
+ 
+--- src/clang/include/clang/Basic/OperatorPrecedence.h
++++ src/clang/include/clang/Basic/OperatorPrecedence.h
+@@ -16,7 +16,7 @@
+ 
+ #include "clang/Basic/TokenKinds.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ /// PrecedenceLevels - These are precedences for the binary/ternary
+ /// operators in the C99 grammar.  These have been named to relate
+@@ -44,7 +44,7 @@
+ }
+ 
+ /// Return the precedence of the specified binary operator token.
+-prec::Level getBinOpPrecedence(tok::TokenKind Kind, bool GreaterThanIsOperator,
++prec::Level getBinOpPrecedence(::clang::tok::TokenKind Kind, bool GreaterThanIsOperator,
+                                bool CPlusPlus11);
+ 
+ }  // end namespace clang
+--- src/clang/include/clang/Basic/Stack.h
++++ src/clang/include/clang/Basic/Stack.h
+@@ -19,7 +19,7 @@
+ #include "llvm/ADT/STLExtras.h"
+ #include "llvm/Support/Compiler.h"
+ 
+-namespace clang {
++namespace llvm {
+   /// The amount of stack space that Clang would like to be provided with.
+   /// If less than this much is available, we may be unable to reach our
+   /// template instantiation depth limit and other similar limits.
+--- src/clang/include/clang/Basic/TypeTraits.h
++++ src/clang/include/clang/Basic/TypeTraits.h
+@@ -16,7 +16,7 @@
+ 
+ #include "llvm/Support/Compiler.h"
+ 
+-namespace clang {
++namespace llvm {
+ /// Names for traits that operate specifically on types.
+ enum TypeTrait {
+ #define TYPE_TRAIT_1(Spelling, Name, Key) UTT_##Name,
+--- src/clang/include/clang/Support/RISCVVIntrinsicUtils.h
++++ src/clang/include/clang/Support/RISCVVIntrinsicUtils.h
+@@ -24,7 +24,7 @@
+ class raw_ostream;
+ } // end namespace llvm
+ 
+-namespace clang {
++namespace llvm {
+ namespace RISCV {
+ 
+ using VScaleVal = std::optional<unsigned>;
+--- src/clang/lib/Basic/Cuda.cpp
++++ src/clang/lib/Basic/Cuda.cpp
+@@ -5,16 +5,16 @@
+ #include "llvm/Support/ErrorHandling.h"
+ #include "llvm/Support/VersionTuple.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+ struct CudaVersionMapEntry {
+   const char *Name;
+-  CudaVersion Version;
++  ::clang::CudaVersion Version;
+   llvm::VersionTuple TVersion;
+ };
+ #define CUDA_ENTRY(major, minor)                                               \
+   {                                                                            \
+-    #major "." #minor, CudaVersion::CUDA_##major##minor,                       \
++    #major "." #minor, ::clang::CudaVersion::CUDA_##major##minor,                       \
+         llvm::VersionTuple(major, minor)                                       \
+   }
+ 
+@@ -43,13 +43,13 @@
+     CUDA_ENTRY(12, 3),
+     CUDA_ENTRY(12, 4),
+     CUDA_ENTRY(12, 5),
+-    {"", CudaVersion::NEW, llvm::VersionTuple(std::numeric_limits<int>::max())},
+-    {"unknown", CudaVersion::UNKNOWN, {}} // End of list tombstone.
++    {"", ::clang::CudaVersion::NEW, llvm::VersionTuple(std::numeric_limits<int>::max())},
++    {"unknown", ::clang::CudaVersion::UNKNOWN, {}} // End of list tombstone.
+ };
+ #undef CUDA_ENTRY
+ 
+-const char *CudaVersionToString(CudaVersion V) {
+-  for (auto *I = CudaNameVersionMap; I->Version != CudaVersion::UNKNOWN; ++I)
++} namespace clang { const char *CudaVersionToString(CudaVersion V) {
++  for (auto *I = ::llvm::CudaNameVersionMap; I->Version != CudaVersion::UNKNOWN; ++I)
+     if (I->Version == V)
+       return I->Name;
+ 
+@@ -58,35 +58,35 @@
+ 
+ CudaVersion CudaStringToVersion(const llvm::Twine &S) {
+   std::string VS = S.str();
+-  for (auto *I = CudaNameVersionMap; I->Version != CudaVersion::UNKNOWN; ++I)
++  for (auto *I = ::llvm::CudaNameVersionMap; I->Version != CudaVersion::UNKNOWN; ++I)
+     if (I->Name == VS)
+       return I->Version;
+   return CudaVersion::UNKNOWN;
+ }
+ 
+ CudaVersion ToCudaVersion(llvm::VersionTuple Version) {
+-  for (auto *I = CudaNameVersionMap; I->Version != CudaVersion::UNKNOWN; ++I)
++  for (auto *I = ::llvm::CudaNameVersionMap; I->Version != CudaVersion::UNKNOWN; ++I)
+     if (I->TVersion == Version)
+       return I->Version;
+   return CudaVersion::UNKNOWN;
+-}
++} } namespace llvm {
+ 
+ namespace {
+ struct OffloadArchToStringMap {
+-  OffloadArch arch;
++  ::clang::OffloadArch arch;
+   const char *arch_name;
+   const char *virtual_arch_name;
+ };
+ } // namespace
+ 
+-#define SM2(sm, ca) {OffloadArch::SM_##sm, "sm_" #sm, ca}
++#define SM2(sm, ca) {::clang::OffloadArch::SM_##sm, "sm_" #sm, ca}
+ #define SM(sm) SM2(sm, "compute_" #sm)
+-#define GFX(gpu) {OffloadArch::GFX##gpu, "gfx" #gpu, "compute_amdgcn"}
++#define GFX(gpu) {::clang::OffloadArch::GFX##gpu, "gfx" #gpu, "compute_amdgcn"}
+ static const OffloadArchToStringMap arch_names[] = {
+     // clang-format off
+-    {OffloadArch::UNUSED, "", ""},
++    {::clang::OffloadArch::UNUSED, "", ""},
+     SM2(20, "compute_20"), SM2(21, "compute_20"), // Fermi
+-    SM(30), {OffloadArch::SM_32_, "sm_32", "compute_32"}, SM(35), SM(37),  // Kepler
++    SM(30), {::clang::OffloadArch::SM_32_, "sm_32", "compute_32"}, SM(35), SM(37),  // Kepler
+     SM(50), SM(52), SM(53),          // Maxwell
+     SM(60), SM(61), SM(62),          // Pascal
+     SM(70), SM(72),                  // Volta
+@@ -110,7 +110,7 @@
+     GFX(803),  // gfx803
+     GFX(805),  // gfx805
+     GFX(810),  // gfx810
+-    {OffloadArch::GFX9_GENERIC, "gfx9-generic", "compute_amdgcn"},
++    {::clang::OffloadArch::GFX9_GENERIC, "gfx9-generic", "compute_amdgcn"},
+     GFX(900),  // gfx900
+     GFX(902),  // gfx902
+     GFX(904),  // gfx903
+@@ -122,12 +122,12 @@
+     GFX(940),  // gfx940
+     GFX(941),  // gfx941
+     GFX(942),  // gfx942
+-    {OffloadArch::GFX10_1_GENERIC, "gfx10-1-generic", "compute_amdgcn"},
++    {::clang::OffloadArch::GFX10_1_GENERIC, "gfx10-1-generic", "compute_amdgcn"},
+     GFX(1010), // gfx1010
+     GFX(1011), // gfx1011
+     GFX(1012), // gfx1012
+     GFX(1013), // gfx1013
+-    {OffloadArch::GFX10_3_GENERIC, "gfx10-3-generic", "compute_amdgcn"},
++    {::clang::OffloadArch::GFX10_3_GENERIC, "gfx10-3-generic", "compute_amdgcn"},
+     GFX(1030), // gfx1030
+     GFX(1031), // gfx1031
+     GFX(1032), // gfx1032
+@@ -135,7 +135,7 @@
+     GFX(1034), // gfx1034
+     GFX(1035), // gfx1035
+     GFX(1036), // gfx1036
+-    {OffloadArch::GFX11_GENERIC, "gfx11-generic", "compute_amdgcn"},
++    {::clang::OffloadArch::GFX11_GENERIC, "gfx11-generic", "compute_amdgcn"},
+     GFX(1100), // gfx1100
+     GFX(1101), // gfx1101
+     GFX(1102), // gfx1102
+@@ -143,40 +143,40 @@
+     GFX(1150), // gfx1150
+     GFX(1151), // gfx1151
+     GFX(1152), // gfx1152
+-    {OffloadArch::GFX12_GENERIC, "gfx12-generic", "compute_amdgcn"},
++    {::clang::OffloadArch::GFX12_GENERIC, "gfx12-generic", "compute_amdgcn"},
+     GFX(1200), // gfx1200
+     GFX(1201), // gfx1201
+-    {OffloadArch::AMDGCNSPIRV, "amdgcnspirv", "compute_amdgcn"},
+-    {OffloadArch::Generic, "generic", ""},
++    {::clang::OffloadArch::AMDGCNSPIRV, "amdgcnspirv", "compute_amdgcn"},
++    {::clang::OffloadArch::Generic, "generic", ""},
+     // clang-format on
+ };
+ #undef SM
+ #undef SM2
+ #undef GFX
+ 
+-const char *OffloadArchToString(OffloadArch A) {
++} namespace clang { const char *OffloadArchToString(OffloadArch A) {
+   auto result = std::find_if(
+-      std::begin(arch_names), std::end(arch_names),
+-      [A](const OffloadArchToStringMap &map) { return A == map.arch; });
+-  if (result == std::end(arch_names))
++      std::begin(::llvm::arch_names), std::end(::llvm::arch_names),
++      [A](const llvm::OffloadArchToStringMap &map) { return A == map.arch; });
++  if (result == std::end(::llvm::arch_names))
+     return "unknown";
+   return result->arch_name;
+ }
+ 
+ const char *OffloadArchToVirtualArchString(OffloadArch A) {
+   auto result = std::find_if(
+-      std::begin(arch_names), std::end(arch_names),
+-      [A](const OffloadArchToStringMap &map) { return A == map.arch; });
+-  if (result == std::end(arch_names))
++      std::begin(::llvm::arch_names), std::end(::llvm::arch_names),
++      [A](const llvm::OffloadArchToStringMap &map) { return A == map.arch; });
++  if (result == std::end(::llvm::arch_names))
+     return "unknown";
+   return result->virtual_arch_name;
+ }
+ 
+ OffloadArch StringToOffloadArch(llvm::StringRef S) {
+   auto result = std::find_if(
+-      std::begin(arch_names), std::end(arch_names),
+-      [S](const OffloadArchToStringMap &map) { return S == map.arch_name; });
+-  if (result == std::end(arch_names))
++      std::begin(::llvm::arch_names), std::end(::llvm::arch_names),
++      [S](const llvm::OffloadArchToStringMap &map) { return S == map.arch_name; });
++  if (result == std::end(::llvm::arch_names))
+     return OffloadArch::UNKNOWN;
+   return result->arch;
+ }
+@@ -260,5 +260,5 @@
+     return Version >= CudaVersion::CUDA_101;
+   }
+   llvm_unreachable("Unknown CUDA feature.");
+-}
++} } namespace llvm {
+ } // namespace clang
+--- src/clang/lib/Basic/ExpressionTraits.cpp
++++ src/clang/lib/Basic/ExpressionTraits.cpp
+@@ -13,7 +13,7 @@
+ #include "clang/Basic/ExpressionTraits.h"
+ #include "llvm/Support/ErrorHandling.h"
+ #include <cassert>
+-using namespace clang;
++using namespace ::llvm;
+ 
+ static constexpr const char *ExpressionTraitNames[] = {
+ #define EXPRESSION_TRAIT(Spelling, Name, Key) #Name,
+@@ -25,12 +25,12 @@
+ #include "clang/Basic/TokenKinds.def"
+ };
+ 
+-const char *clang::getTraitName(ExpressionTrait T) {
++const char *llvm::getTraitName(ExpressionTrait T) {
+   assert(T <= ET_Last && "invalid enum value!");
+   return ExpressionTraitNames[T];
+ }
+ 
+-const char *clang::getTraitSpelling(ExpressionTrait T) {
++const char *llvm::getTraitSpelling(ExpressionTrait T) {
+   assert(T <= ET_Last && "invalid enum value!");
+   return ExpressionTraitSpellings[T];
+ }
+--- src/clang/lib/Basic/MakeSupport.cpp
++++ src/clang/lib/Basic/MakeSupport.cpp
+@@ -8,7 +8,7 @@
+ 
+ #include "clang/Basic/MakeSupport.h"
+ 
+-void clang::quoteMakeTarget(StringRef Target, SmallVectorImpl<char> &Res) {
++void llvm::quoteMakeTarget(::clang::StringRef Target, ::clang::SmallVectorImpl<char> &Res) {
+   for (unsigned i = 0, e = Target.size(); i != e; ++i) {
+     switch (Target[i]) {
+     case ' ':
+--- src/clang/lib/Basic/OperatorPrecedence.cpp
++++ src/clang/lib/Basic/OperatorPrecedence.cpp
+@@ -12,12 +12,12 @@
+ //===----------------------------------------------------------------------===//
+ #include "clang/Basic/OperatorPrecedence.h"
+ 
+-namespace clang {
++namespace llvm {
+ 
+-prec::Level getBinOpPrecedence(tok::TokenKind Kind, bool GreaterThanIsOperator,
++prec::Level getBinOpPrecedence(::clang::tok::TokenKind Kind, bool GreaterThanIsOperator,
+                                bool CPlusPlus11) {
+   switch (Kind) {
+-  case tok::greater:
++  case ::clang::tok::greater:
+     // C++ [temp.names]p3:
+     //   [...] When parsing a template-argument-list, the first
+     //   non-nested > is taken as the ending delimiter rather than a
+@@ -26,7 +26,7 @@
+       return prec::Relational;
+     return prec::Unknown;
+ 
+-  case tok::greatergreater:
++  case ::clang::tok::greatergreater:
+     // C++11 [temp.names]p3:
+     //
+     //   [...] Similarly, the first non-nested >> is treated as two
+@@ -38,39 +38,39 @@
+     return prec::Unknown;
+ 
+   default:                        return prec::Unknown;
+-  case tok::comma:                return prec::Comma;
+-  case tok::equal:
+-  case tok::starequal:
+-  case tok::slashequal:
+-  case tok::percentequal:
+-  case tok::plusequal:
+-  case tok::minusequal:
+-  case tok::lesslessequal:
+-  case tok::greatergreaterequal:
+-  case tok::ampequal:
+-  case tok::caretequal:
+-  case tok::pipeequal:            return prec::Assignment;
+-  case tok::question:             return prec::Conditional;
+-  case tok::pipepipe:             return prec::LogicalOr;
+-  case tok::caretcaret:
+-  case tok::ampamp:               return prec::LogicalAnd;
+-  case tok::pipe:                 return prec::InclusiveOr;
+-  case tok::caret:                return prec::ExclusiveOr;
+-  case tok::amp:                  return prec::And;
+-  case tok::exclaimequal:
+-  case tok::equalequal:           return prec::Equality;
+-  case tok::lessequal:
+-  case tok::less:
+-  case tok::greaterequal:         return prec::Relational;
+-  case tok::spaceship:            return prec::Spaceship;
+-  case tok::lessless:             return prec::Shift;
+-  case tok::plus:
+-  case tok::minus:                return prec::Additive;
+-  case tok::percent:
+-  case tok::slash:
+-  case tok::star:                 return prec::Multiplicative;
+-  case tok::periodstar:
+-  case tok::arrowstar:            return prec::PointerToMember;
++  case ::clang::tok::comma:                return prec::Comma;
++  case ::clang::tok::equal:
++  case ::clang::tok::starequal:
++  case ::clang::tok::slashequal:
++  case ::clang::tok::percentequal:
++  case ::clang::tok::plusequal:
++  case ::clang::tok::minusequal:
++  case ::clang::tok::lesslessequal:
++  case ::clang::tok::greatergreaterequal:
++  case ::clang::tok::ampequal:
++  case ::clang::tok::caretequal:
++  case ::clang::tok::pipeequal:            return prec::Assignment;
++  case ::clang::tok::question:             return prec::Conditional;
++  case ::clang::tok::pipepipe:             return prec::LogicalOr;
++  case ::clang::tok::caretcaret:
++  case ::clang::tok::ampamp:               return prec::LogicalAnd;
++  case ::clang::tok::pipe:                 return prec::InclusiveOr;
++  case ::clang::tok::caret:                return prec::ExclusiveOr;
++  case ::clang::tok::amp:                  return prec::And;
++  case ::clang::tok::exclaimequal:
++  case ::clang::tok::equalequal:           return prec::Equality;
++  case ::clang::tok::lessequal:
++  case ::clang::tok::less:
++  case ::clang::tok::greaterequal:         return prec::Relational;
++  case ::clang::tok::spaceship:            return prec::Spaceship;
++  case ::clang::tok::lessless:             return prec::Shift;
++  case ::clang::tok::plus:
++  case ::clang::tok::minus:                return prec::Additive;
++  case ::clang::tok::percent:
++  case ::clang::tok::slash:
++  case ::clang::tok::star:                 return prec::Multiplicative;
++  case ::clang::tok::periodstar:
++  case ::clang::tok::arrowstar:            return prec::PointerToMember;
+   }
+ }
+ 
+--- src/clang/lib/Basic/Stack.cpp
++++ src/clang/lib/Basic/Stack.cpp
+@@ -37,12 +37,12 @@
+ #endif
+ }
+ 
+-void clang::noteBottomOfStack() {
++void llvm::noteBottomOfStack() {
+   if (!BottomOfStack)
+     BottomOfStack = getStackPointer();
+ }
+ 
+-bool clang::isStackNearlyExhausted() {
++bool llvm::isStackNearlyExhausted() {
+   // We consider 256 KiB to be sufficient for any code that runs between checks
+   // for stack size.
+   constexpr size_t SufficientStack = 256 << 10;
+@@ -63,7 +63,7 @@
+   return StackUsage >= DesiredStackSize - SufficientStack;
+ }
+ 
+-void clang::runWithSufficientStackSpaceSlow(llvm::function_ref<void()> Diag,
++void llvm::runWithSufficientStackSpaceSlow(llvm::function_ref<void()> Diag,
+                                             llvm::function_ref<void()> Fn) {
+   llvm::CrashRecoveryContext CRC;
+   CRC.RunSafelyOnThread([&] {
+--- src/clang/lib/Basic/TargetID.cpp
++++ src/clang/lib/Basic/TargetID.cpp
+@@ -14,7 +14,7 @@
+ #include <map>
+ #include <optional>
+ 
+-namespace clang {
++namespace llvm {
+ 
+ static llvm::SmallVector<llvm::StringRef, 4>
+ getAllPossibleAMDGPUTargetIDFeatures(const llvm::Triple &T,
+@@ -34,14 +34,14 @@
+   return Ret;
+ }
+ 
+-llvm::SmallVector<llvm::StringRef, 4>
++} namespace clang { llvm::SmallVector<llvm::StringRef, 4>
+ getAllPossibleTargetIDFeatures(const llvm::Triple &T,
+                                llvm::StringRef Processor) {
+   llvm::SmallVector<llvm::StringRef, 4> Ret;
+   if (T.isAMDGPU())
+-    return getAllPossibleAMDGPUTargetIDFeatures(T, Processor);
++    return ::llvm::getAllPossibleAMDGPUTargetIDFeatures(T, Processor);
+   return Ret;
+-}
++} } namespace llvm {
+ 
+ /// Returns canonical processor name or empty string if \p Processor is invalid.
+ static llvm::StringRef getCanonicalProcessorName(const llvm::Triple &T,
+@@ -51,11 +51,11 @@
+   return Processor;
+ }
+ 
+-llvm::StringRef getProcessorFromTargetID(const llvm::Triple &T,
++} namespace clang { llvm::StringRef getProcessorFromTargetID(const llvm::Triple &T,
+                                          llvm::StringRef TargetID) {
+   auto Split = TargetID.split(':');
+-  return getCanonicalProcessorName(T, Split.first);
+-}
++  return ::llvm::getCanonicalProcessorName(T, Split.first);
++} } namespace llvm {
+ 
+ // Parse a target ID with format checking only. Do not check whether processor
+ // name or features are valid for the processor.
+@@ -101,16 +101,16 @@
+   return Processor;
+ }
+ 
+-std::optional<llvm::StringRef>
++} namespace clang { std::optional<llvm::StringRef>
+ parseTargetID(const llvm::Triple &T, llvm::StringRef TargetID,
+               llvm::StringMap<bool> *FeatureMap) {
+   auto OptionalProcessor =
+-      parseTargetIDWithFormatCheckingOnly(TargetID, FeatureMap);
++      ::llvm::parseTargetIDWithFormatCheckingOnly(TargetID, FeatureMap);
+ 
+   if (!OptionalProcessor)
+     return std::nullopt;
+ 
+-  llvm::StringRef Processor = getCanonicalProcessorName(T, *OptionalProcessor);
++  llvm::StringRef Processor = ::llvm::getCanonicalProcessorName(T, *OptionalProcessor);
+   if (Processor.empty())
+     return std::nullopt;
+ 
+@@ -150,7 +150,7 @@
+   llvm::StringMap<Info> FeatureMap;
+   for (auto &&ID : TargetIDs) {
+     llvm::StringMap<bool> Features;
+-    llvm::StringRef Proc = *parseTargetIDWithFormatCheckingOnly(ID, &Features);
++    llvm::StringRef Proc = *::llvm::parseTargetIDWithFormatCheckingOnly(ID, &Features);
+     auto Loc = FeatureMap.find(Proc);
+     if (Loc == FeatureMap.end())
+       FeatureMap[Proc] = Info{ID, Features};
+@@ -168,9 +168,9 @@
+ bool isCompatibleTargetID(llvm::StringRef Provided, llvm::StringRef Requested) {
+   llvm::StringMap<bool> ProvidedFeatures, RequestedFeatures;
+   llvm::StringRef ProvidedProc =
+-      *parseTargetIDWithFormatCheckingOnly(Provided, &ProvidedFeatures);
++      *::llvm::parseTargetIDWithFormatCheckingOnly(Provided, &ProvidedFeatures);
+   llvm::StringRef RequestedProc =
+-      *parseTargetIDWithFormatCheckingOnly(Requested, &RequestedFeatures);
++      *::llvm::parseTargetIDWithFormatCheckingOnly(Requested, &RequestedFeatures);
+   if (ProvidedProc != RequestedProc)
+     return false;
+   for (const auto &F : ProvidedFeatures) {
+@@ -184,6 +184,6 @@
+       return false;
+   }
+   return true;
+-}
++} } namespace llvm {
+ 
+ } // namespace clang
+--- src/clang/lib/Basic/TypeTraits.cpp
++++ src/clang/lib/Basic/TypeTraits.cpp
+@@ -14,7 +14,7 @@
+ #include "llvm/Support/ErrorHandling.h"
+ #include <cassert>
+ #include <cstring>
+-using namespace clang;
++using namespace ::llvm;
+ 
+ static constexpr const char *TypeTraitNames[] = {
+ #define TYPE_TRAIT_1(Spelling, Name, Key) #Name,
+@@ -65,22 +65,22 @@
+ #include "clang/Basic/TokenKinds.def"
+ };
+ 
+-const char *clang::getTraitName(TypeTrait T) {
++const char *llvm::getTraitName(TypeTrait T) {
+   assert(T <= TT_Last && "invalid enum value!");
+   return TypeTraitNames[T];
+ }
+ 
+-const char *clang::getTraitName(ArrayTypeTrait T) {
++const char *llvm::getTraitName(ArrayTypeTrait T) {
+   assert(T <= ATT_Last && "invalid enum value!");
+   return ArrayTypeTraitNames[T];
+ }
+ 
+-const char *clang::getTraitName(UnaryExprOrTypeTrait T) {
++const char *llvm::getTraitName(UnaryExprOrTypeTrait T) {
+   assert(T <= UETT_Last && "invalid enum value!");
+   return UnaryExprOrTypeTraitNames[T];
+ }
+ 
+-const char *clang::getTraitSpelling(TypeTrait T) {
++const char *llvm::getTraitSpelling(TypeTrait T) {
+   assert(T <= TT_Last && "invalid enum value!");
+   if (T == BTT_IsDeducible) {
+     // The __is_deducible is an internal-only type trait. To hide it from
+@@ -94,17 +94,17 @@
+   return TypeTraitSpellings[T];
+ }
+ 
+-const char *clang::getTraitSpelling(ArrayTypeTrait T) {
++const char *llvm::getTraitSpelling(ArrayTypeTrait T) {
+   assert(T <= ATT_Last && "invalid enum value!");
+   return ArrayTypeTraitSpellings[T];
+ }
+ 
+-const char *clang::getTraitSpelling(UnaryExprOrTypeTrait T) {
++const char *llvm::getTraitSpelling(UnaryExprOrTypeTrait T) {
+   assert(T <= UETT_Last && "invalid enum value!");
+   return UnaryExprOrTypeTraitSpellings[T];
+ }
+ 
+-unsigned clang::getTypeTraitArity(TypeTrait T) {
++unsigned llvm::getTypeTraitArity(TypeTrait T) {
+   assert(T <= TT_Last && "invalid enum value!");
+   return TypeTraitArities[T];
+ }
+--- src/clang/lib/Support/RISCVVIntrinsicUtils.cpp
++++ src/clang/lib/Support/RISCVVIntrinsicUtils.cpp
+@@ -19,7 +19,7 @@
+ 
+ using namespace llvm;
+ 
+-namespace clang {
++namespace llvm {
+ namespace RISCV {
+ 
+ const PrototypeDescriptor PrototypeDescriptor::Mask = PrototypeDescriptor(

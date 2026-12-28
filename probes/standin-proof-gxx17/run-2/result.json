@@ -1,0 +1,134 @@
+{
+  "label": [
+    "UNLANDED PROOF BRANCH, PARTS UNREVIEWED",
+    "Slip e2135e274d44a5d8ba212ae8bca024febcd77622, Kiln 4b3c3cae9c1e3a91525dad8657591469e6f1cb53",
+    "aarch64, g++ 13.3.0, gnu++17, clang level 22, libstdc++ 13, closed world, judged engine, destination full",
+    "First merge + main; WITHOUT the second round of WP-862."
+  ],
+  "stop_reason": "refusal_free",
+  "rounds_run": 1,
+  "judge_rounds": 22,
+  "records_only": false,
+  "emitted_readers": {
+    "readers": 104,
+    "compared": 8,
+    "no_changed_file": 96,
+    "not_accepted_by_verify": 0,
+    "not_compiled": 0,
+    "undecided": 0,
+    "decided_by_records": 99,
+    "accepted_undecided": 5,
+    "decided_by_compiler": 0,
+    "refused": 0,
+    "proposed_without_row": {
+      "readers": 6,
+      "not_asked": 1166,
+      "not_listed": 1388
+    },
+    "paired_by_order": {
+      "pairs": 0,
+      "refused": {
+        "unequal_numbers": 0,
+        "elsewhere": 0,
+        "undefined": 0,
+        "type_descriptor": 0
+      },
+      "named_not_in_text": 1744
+    }
+  },
+  "emitted_time": {
+    "compiler_cpu_seconds": 18.12,
+    "seconds": 9.877765019
+  },
+  "released_by_code_comparison": {
+    "readers": 0,
+    "rows": {
+      "compiled_here": 0,
+      "site_is_a_class": 0,
+      "compiled_by_another_reader": 0,
+      "compiled_by_no_reader": 0
+    },
+    "further_places_may_exist": []
+  },
+  "movers": 57,
+  "stayers": 804,
+  "causes": {
+    "finding": 5,
+    "emitted": 1,
+    "diagnostic": 3,
+    "ownership_merge": 1,
+    "reach": 7,
+    "unnamed_view": 1,
+    "file": 33,
+    "inputs": 717,
+    "S7:dependent_to_primary": 17,
+    "S7:primary_to_dependent": 17,
+    "PhysicalFriend:physical_friend": 2
+  },
+  "emitted": [
+    {
+      "file": "RISCVVIntrinsicUtils.cpp",
+      "result": "equal",
+      "entities": 36,
+      "moved_entities": 34
+    },
+    {
+      "file": "Cuda.cpp",
+      "result": "equal",
+      "entities": 15,
+      "moved_entities": 9
+    },
+    {
+      "file": "TargetID.cpp",
+      "result": "equal",
+      "entities": 15,
+      "moved_entities": 4
+    },
+    {
+      "file": "TypeTraits.cpp",
+      "result": "equal",
+      "entities": 15,
+      "moved_entities": 7
+    },
+    {
+      "file": "OperatorPrecedence.cpp",
+      "result": "equal",
+      "entities": 2,
+      "moved_entities": 1
+    },
+    {
+      "file": "Stack.cpp",
+      "result": "equal",
+      "entities": 7,
+      "moved_entities": 4
+    },
+    {
+      "file": "ExpressionTraits.cpp",
+      "result": "equal",
+      "entities": 5,
+      "moved_entities": 2
+    },
+    {
+      "file": "MakeSupport.cpp",
+      "result": "equal",
+      "entities": 2,
+      "moved_entities": 1
+    }
+  ],
+  "history": [
+    {
+      "file": "CharInfoTest.cpp",
+      "reason": "a string constant changed, \"isDigit('0')\" -> \"::llvm::isDigit('0')\", and a changed text is not accepted yet",
+      "now": "unchanged",
+      "held": 51,
+      "named": 1
+    },
+    {
+      "file": "DarwinSDKInfoTest.cpp",
+      "reason": "a string constant changed, \"VersionTuple(1)\" -> \"::llvm::VersionTuple(1)\", and a changed text is not accepted yet",
+      "now": "unchanged",
+      "held": 27,
+      "named": 0
+    }
+  ]
+}
