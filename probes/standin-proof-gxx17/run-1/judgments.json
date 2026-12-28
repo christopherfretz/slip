@@ -74,6 +74,196 @@
       "pool_used_bytes": 6353424384,
       "coordinator_peak_bytes": 1067839488,
       "cumulative_gcc_S_calls": 64
+    },
+    {
+      "judgment": 4,
+      "map": 2,
+      "verify": 9223372036854775811,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 80,
+      "not_parsed": 3,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 83,
+      "groups": {
+        "finding": 80,
+        "diagnostic": 3
+      },
+      "issues": {
+        "binding": 5,
+        "spelling": 5
+      },
+      "wall_interval_s": 165.87,
+      "pool_used_bytes": 6628679680,
+      "coordinator_peak_bytes": 1277591552,
+      "cumulative_gcc_S_calls": 66
+    },
+    {
+      "judgment": 5,
+      "map": 3,
+      "verify": 9223372036854775812,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 5,
+      "not_parsed": 90,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 95,
+      "groups": {
+        "finding": 5,
+        "diagnostic": 90
+      },
+      "issues": {},
+      "wall_interval_s": 206.08,
+      "pool_used_bytes": 6668824576,
+      "coordinator_peak_bytes": 1277591552,
+      "cumulative_gcc_S_calls": 66
+    },
+    {
+      "judgment": 6,
+      "map": 3,
+      "verify": 9223372036854775813,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 10,
+      "not_parsed": 73,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 83,
+      "groups": {
+        "finding": 10,
+        "diagnostic": 73
+      },
+      "issues": {},
+      "wall_interval_s": 51.34,
+      "pool_used_bytes": 6788874240,
+      "coordinator_peak_bytes": 1331732480,
+      "cumulative_gcc_S_calls": 66
+    },
+    {
+      "judgment": 7,
+      "map": 4,
+      "verify": 9223372036854775814,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 8,
+      "not_parsed": 87,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 95,
+      "groups": {
+        "finding": 8,
+        "diagnostic": 87
+      },
+      "issues": {},
+      "wall_interval_s": 223.26,
+      "pool_used_bytes": 7194476544,
+      "coordinator_peak_bytes": 1331732480,
+      "cumulative_gcc_S_calls": 66
+    },
+    {
+      "judgment": 8,
+      "map": 4,
+      "verify": 9223372036854775815,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 10,
+      "not_parsed": 73,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 83,
+      "groups": {
+        "finding": 10,
+        "diagnostic": 73
+      },
+      "issues": {},
+      "wall_interval_s": 52.24,
+      "pool_used_bytes": 7397642240,
+      "coordinator_peak_bytes": 1390149632,
+      "cumulative_gcc_S_calls": 66
+    },
+    {
+      "judgment": 9,
+      "map": 5,
+      "verify": 9223372036854775816,
+      "verified": 1,
+      "vbo": 8,
+      "rejected": 8,
+      "not_parsed": 87,
+      "total": 104,
+      "accepted": 9,
+      "refuted": 95,
+      "groups": {
+        "finding": 8,
+        "diagnostic": 87
+      },
+      "issues": {},
+      "wall_interval_s": 219.26,
+      "pool_used_bytes": 7516004352,
+      "coordinator_peak_bytes": 1447440384,
+      "cumulative_gcc_S_calls": 66
+    },
+    {
+      "judgment": 10,
+      "map": 5,
+      "verify": 9223372036854775817,
+      "verified": 5,
+      "vbo": 16,
+      "rejected": 10,
+      "not_parsed": 73,
+      "total": 104,
+      "accepted": 21,
+      "refuted": 83,
+      "groups": {
+        "finding": 10,
+        "diagnostic": 73
+      },
+      "issues": {},
+      "wall_interval_s": 51.3,
+      "pool_used_bytes": 7571877888,
+      "coordinator_peak_bytes": 1464246272,
+      "cumulative_gcc_S_calls": 66
+    },
+    {
+      "judgment": 11,
+      "map": 6,
+      "verify": 9223372036854775818,
+      "verified": 3,
+      "vbo": 98,
+      "rejected": 0,
+      "not_parsed": 3,
+      "total": 104,
+      "accepted": 101,
+      "refuted": 3,
+      "groups": {
+        "diagnostic": 3
+      },
+      "issues": {},
+      "wall_interval_s": 266.48,
+      "pool_used_bytes": 7963156480,
+      "coordinator_peak_bytes": 1464246272,
+      "cumulative_gcc_S_calls": 152
+    },
+    {
+      "judgment": 12,
+      "map": 6,
+      "verify": 9223372036854775819,
+      "verified": 5,
+      "vbo": 98,
+      "rejected": 0,
+      "not_parsed": 1,
+      "total": 104,
+      "accepted": 103,
+      "refuted": 1,
+      "groups": {
+        "diagnostic": 1
+      },
+      "issues": {},
+      "wall_interval_s": 147.86,
+      "pool_used_bytes": 8445702144,
+      "coordinator_peak_bytes": 1517494272,
+      "cumulative_gcc_S_calls": 152
     }
   ]
 }
