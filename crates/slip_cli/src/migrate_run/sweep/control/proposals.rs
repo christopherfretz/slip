@@ -2,7 +2,7 @@
 use super::*;
 use slip_model::hash::tagged_digest;
 use slip_model::wire::Encoder;
-use slip_reduce::ladder::{Insertion, Piece};
+use slip_reduce::ladder::Insertion;
 use slip_refactor::relocate::requalify::PAIR_ORDER;
 use std::collections::VecDeque;
 
@@ -49,7 +49,7 @@ impl Engine<'_, '_> {
     }
 
     /// For each site that the control's comparison refuted, the steps that
-    /// are left, in order.
+    /// are left, in order. A name that keeps its text has none here (`late`).
     pub(super) fn wanted(
         &mut self,
         m: &Measured,
@@ -61,7 +61,7 @@ impl Engine<'_, '_> {
         for at in &refuted(m) {
             let Some(l) = ladders.sites.get(at) else { continue };
             // One half of an atomic group never steps alone.
-            if l.unit.is_some() || ladders.dropped.contains_key(at) {
+            if l.is_kept() || l.unit.is_some() || ladders.dropped.contains_key(at) {
                 continue;
             }
             // The original spelling is no answer while the entity moves.
@@ -86,102 +86,38 @@ impl Engine<'_, '_> {
 
     /// The next step of each refuted site. A step that no image can take is
     /// passed over, for the one after it, and does not hold up the others.
-    /// The path of a kept name waits until no other site has a step: the name
-    /// can be wrong only because of what another site writes, as an alias. It
-    /// is written in the first half of the judgments of the run. The rest is
-    /// for the plans that hold what no path cures.
+    /// The names that keep their text wait until no other site has a step: such a
+    /// name can be wrong only because of what another site writes, as an alias.
+    /// They step in the first half of the judgments of the run. What they brought
+    /// up is not searched in the other half, and their text comes back.
     pub(super) fn next_units(
         &mut self,
         m: &Measured,
         ledger: &protocol::Ledger,
     ) -> Result<Vec<Unit>> {
         let wanted = self.wanted(m, ledger);
-        let [others, mut kept] = kept_last(wanted, &self.p.ladders);
-        if self.judges.saturating_mul(2) >= self.basis.args.judge_rounds {
-            kept.clear();
+        if self.gives_up_late(m) && wanted.iter().any(|steps| !steps.is_empty()) {
+            return Ok(self.back(m, ledger, true)?.into_iter().collect());
         }
-        for steps in &mut kept {
-            let all = std::mem::take(steps);
-            for step in all {
-                if !self.stands(m, &step)? {
-                    steps.push_back(step);
-                }
-            }
+        let (taken, left) = fit(wanted, |steps| {
+            self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
+            Ok(self.prepare(None)?.err().map(|refused| refused.why))
+        })?;
+        self.unavailable.extend(left.into_iter().map(|((delta, ..), why)| (delta, why)));
+        if !taken.is_empty() {
+            return Ok(taken.into_iter().map(|(delta, at, _)| m.unit(delta, &at)).collect());
         }
-        for sites in [others, kept] {
-            let (taken, left) = fit(sites, |steps| {
-                self.apply(&m.frame, steps.iter().map(|(delta, ..)| delta));
-                Ok(self.prepare(None)?.err().map(|refused| refused.why))
-            })?;
-            self.unavailable.extend(left.into_iter().map(|((delta, ..), why)| (delta, why)));
-            if !taken.is_empty() {
-                return Ok(taken.into_iter().map(|(delta, at, _)| m.unit(delta, &at)).collect());
-            }
-        }
-        Ok(self.back(m, ledger).into_iter().collect())
-    }
-
-    /// Whether the step writes the text that the place has in the source, which
-    /// is often among the spellings of a kept name. The files of the two images
-    /// tell. Only a text of the same length can be that one.
-    fn stands(&mut self, m: &Measured, (delta, at, rung): &Step) -> Result<bool> {
-        let (Site::Range(place), Rung::Write { pieces, .. }) = (at, rung) else {
-            return Ok(false);
+        let unit = match self.next_late(m)? {
+            None => self.back(m, ledger, false)?,
+            unit => unit,
         };
-        let [Piece::Literal(text)] = &pieces[..] else { return Ok(false) };
-        if text.len() != (place.hi - place.lo) as usize {
-            return Ok(false);
-        }
-        m.frame.restore(self.p);
-        let base = step(&self.p.ladders, at, &Rung::Base);
-        self.steps.insert(base.clone(), (at.clone(), Rung::Base));
-        let mut files = Vec::new();
-        for delta in [delta, &base] {
-            self.apply(&m.frame, [delta].into_iter());
-            files.push(self.prepare(None)?.ok().map(|image| image.files));
-        }
-        Ok(files[0].is_some() && files[0] == files[1])
-    }
-
-    /// The kept names that no path cured get their text back when no refuted
-    /// site has a step left. So what holds is decided on the image that has the
-    /// text, which was judged before unless a path cured another name.
-    fn back(&mut self, m: &Measured, ledger: &protocol::Ledger) -> Option<Unit> {
-        m.frame.restore(self.p);
-        let ladders = &self.p.ladders;
-        let mut unit = Unit::default();
-        for at in m.failures.iter().cloned() {
-            let kept = ladders.sites.get(&at).filter(|l| l.is_kept() && *l.chosen() != Rung::Base);
-            let delta = step(ladders, &at, &Rung::Base);
-            if kept.is_none() || !ledger.available(&delta) {
-                continue;
-            }
-            let part = m.unit(delta.clone(), &at);
-            unit.deltas.extend(part.deltas);
-            for (reader, rows) in part.requesters {
-                unit.requesters.entry(reader).or_default().extend(rows);
-            }
-            self.steps.insert(delta, (at, Rung::Base));
-        }
-        (!unit.deltas.is_empty()).then_some(unit)
+        Ok(unit.into_iter().collect())
     }
 }
 
 /// The sites that the comparison of the control refuted, or that a row names.
 fn refuted(m: &Measured) -> BTreeSet<Site> {
     m.failures.iter().chain(m.requests.keys()).cloned().collect()
-}
-
-/// The steps of the other sites, and then those of the kept names.
-pub(super) fn kept_last(
-    wanted: Vec<VecDeque<Step>>,
-    ladders: &Ladders,
-) -> [Vec<VecDeque<Step>>; 2] {
-    let kept = |steps: &VecDeque<Step>| {
-        steps.front().is_some_and(|(_, at, _)| ladders.sites[at].is_kept())
-    };
-    let (kept, others) = wanted.into_iter().partition(kept);
-    [others, kept]
 }
 
 /// The steps to try, and those no image can take, with the reason.

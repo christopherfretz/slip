@@ -13,12 +13,14 @@ use std::rc::Rc;
 #[cfg(test)]
 mod audit;
 mod compare;
+mod late;
 mod prepare;
 mod proposals;
 mod rows;
 mod stay;
 use compare::Measured;
 use image::{Declare, Refused};
+pub(super) use late::Failed;
 use prepare::Prepared;
 pub(super) use stay::Narrow;
 
@@ -147,6 +149,7 @@ struct Engine<'a, 'b> {
     stopped: compare::Stopped,
     /// Rejecting readers that the search did not select.
     outside: BTreeSet<Digest>,
+    late: late::Late,
 }
 
 impl protocol::Driver for Engine<'_, '_> {
@@ -163,7 +166,14 @@ impl protocol::Driver for Engine<'_, '_> {
     }
 
     fn judge(&mut self, image: &Prepared) -> Result<protocol::Judgment<Measured>> {
-        self.evaluate(image, None)
+        let answer = self.evaluate(image, None)?;
+        let m = &answer.evidence;
+        self.late.judged.insert(image.id, [m.misnamed.clone(), m.failures.clone()]);
+        Ok(answer)
+    }
+
+    fn gives_up(&self, c: &Control) -> bool {
+        self.gives_up_late(&c.judgment.evidence)
     }
 
     fn gate(&self, answer: &protocol::Judgment<Measured>) -> bool {
@@ -197,7 +207,9 @@ impl protocol::Driver for Engine<'_, '_> {
         if !self.apply(&c.judgment.evidence.frame, deltas) {
             return Ok(None);
         }
-        Ok(self.prepare(None)?.ok())
+        let image = self.prepare(None)?.ok();
+        self.late.image = image.as_ref().map(|image| image.id);
+        Ok(image)
     }
 }
 
@@ -270,6 +282,7 @@ pub(super) fn run(
         unavailable: BTreeMap::new(),
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
+        late: late::Late::default(),
     };
     let searched = engine.start(complete, first_id)?;
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;

@@ -709,6 +709,16 @@ impl Offers {
         }
     }
 
+    /// The place of each offer, with its file and the key of what a reader bound.
+    pub(super) fn names(
+        &self,
+    ) -> impl Iterator<Item = (slip_reduce::ladder::Site, (Vec<u8>, Digest))> {
+        self.by_site.iter().filter_map(|(site, offers)| {
+            let key = offers.values().find_map(|o| Some(o.candidates.first()?.expected.key))?;
+            Some((site.physical(), (site.file.path.clone(), key)))
+        })
+    }
+
     /// Role obligations always name entities in the pre-image key space.
     /// A closed definition set instead embeds destination identities. Read
     /// the exact original lookup again for observers whose movement changed.

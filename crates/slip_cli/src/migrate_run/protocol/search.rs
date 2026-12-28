@@ -187,6 +187,10 @@ impl<D: Driver> Search<'_, D> {
                     self.out.ledger.decline(&batch, "budget");
                     continue;
                 }
+                if self.driver.gives_up(control) {
+                    self.out.ledger.decline(&batch, "given_up");
+                    continue;
+                }
                 if !self.trial(control, &batch, &mut halves, &mut generation)? {
                     stopped = true;
                     self.out.forward_stop = if self.contradicted {

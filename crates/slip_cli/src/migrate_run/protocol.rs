@@ -48,6 +48,9 @@ pub enum Delta {
 pub struct Unit {
     pub deltas: UnitId,
     pub requesters: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// The deltas are one choice. A refutation is of this set, and each delta may
+    /// come back in another one. Otherwise it is of every delta.
+    pub whole: bool,
 }
 
 impl Unit {
@@ -150,6 +153,11 @@ pub trait Driver {
         reader: Digest,
         judgment: &Judgment<Self::Evidence>,
     ) -> Result<Retry<Self::Evidence>, Self::Error>;
+    /// Whether what is left of the generation is given up, since no more judgments
+    /// are to be spent on what led to it. The units may be proposed again.
+    fn gives_up(&self, _control: &Control<Self::Image, Self::Evidence>) -> bool {
+        false
+    }
     /// Ask only the current control and ledger for next steps and soft repairs.
     fn propose(
         &mut self,

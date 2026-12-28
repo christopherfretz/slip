@@ -164,6 +164,7 @@ pub(super) fn with_engine_over<R>(
         unavailable: BTreeMap::new(),
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
+        late: late::Late::default(),
     })
 }
 
@@ -448,6 +449,7 @@ pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> 
     Measured {
         frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
+        misnamed: failures.iter().cloned().collect(),
         units: BTreeMap::new(),
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
@@ -1081,28 +1083,80 @@ fn wp584_a_refuted_site_is_offered_the_spellings_that_are_left() {
     }
 }
 
-/// The path of a kept name comes after the steps of all other sites. A name
-/// that nothing refuted is not among them.
-#[test]
-fn wp896_a_kept_name_steps_after_the_other_sites() {
+/// The kept names at 10, 30 and 50, each with the spellings `a::f` and `::a::f`, and
+/// a name at 20 that is written. The first two are one group.
+fn kept_names() -> Projection {
     let mut pass = Sweep::default();
     let rungs = vec![(0, write(b"acme"))];
     let subjects = vec![ENTITY];
     pass.proposals.add(Proposal { site: at(20), rungs, subjects, unit: vec![] });
-    for kept in [at(10), at(30)] {
+    for kept in [at(10), at(30), at(50)] {
         pass.proposals.observe(kept.clone(), &[], slip_model::edits::Reason::None);
-        pass.proposals.add_late(kept, [(4, write(b"::app::f"))]);
+        pass.proposals.add_late(kept, [(3, write(b"a::f")), (4, write(b"::a::f"))]);
     }
-    let p = pass.finish(&Offers::default(), &ContestTally::default());
-    let m = measured(&p, &[at(10), at(20)], &[]);
+    pass.finish(&Offers::default(), &ContestTally::default())
+}
+
+fn with_groups<R>(p: Projection, test: impl FnOnce(&mut Engine<'_, '_>) -> R) -> R {
     with_engine(&[], &[], p, |engine| {
+        for (lo, text) in [(10, b"f"), (30, b"f"), (50, b"g")] {
+            engine.late.groups.insert(at(lo), Some((text.to_vec(), ENTITY)));
+        }
+        test(engine)
+    })
+}
+
+/// The next choice of each group: its places and the text.
+fn chosen(engine: &mut Engine<'_, '_>, m: &Measured) -> Vec<Vec<(Site, Rung)>> {
+    let first = |c: VecDeque<late::Choice>| {
+        c.into_iter().next().map(|c| c.steps.into_iter().map(|(_, at, rung)| (at, rung)).collect())
+    };
+    engine.choices(m).unwrap().into_iter().filter_map(first).collect()
+}
+
+/// A kept name has no step among those of the other sites. A name that nothing
+/// refuted has none at all.
+#[test]
+fn wp896_a_kept_name_steps_after_the_other_sites() {
+    let p = kept_names();
+    let m = measured(&p, &[at(10), at(20)], &[]);
+    with_groups(p, |engine| {
         let wanted = engine.wanted(&m, &protocol::Ledger::default());
-        let sites = proposals::kept_last(wanted, &engine.p.ladders)
-            .map(|steps| steps.into_iter().flatten().map(|(_, at, rung)| (at, rung)).collect());
-        let [others, kept]: [Vec<_>; 2] = sites;
+        let others: Vec<_> = wanted.into_iter().flatten().map(|(_, at, rung)| (at, rung)).collect();
         assert_eq!(others, [(at(20), Rung::Base)]);
-        assert_eq!(kept, [(at(10), write(b"::app::f"))]);
+        assert_eq!(chosen(engine, &m), [[(at(10), write(b"a::f"))]]);
     });
+}
+
+/// The refused names of a group take one step. In a failed trial of two groups, the one
+/// that the failures name goes on to its next spelling and the other keeps this one.
+#[test]
+fn wp896_the_names_of_a_group_step_together() {
+    let p = kept_names();
+    let all = [at(10), at(30), at(50)];
+    let m = measured(&p, &all, &[]);
+    let both = |text: &[u8]| vec![(at(10), write(text)), (at(30), write(text))];
+    // What the image failed at, and the next choices: of `f` and of `g`.
+    let (first, second): (&[u8], &[u8]) = (b"a::f", b"::a::f");
+    for (failures, f, g) in [
+        (vec![at(30)], second, first),
+        (vec![at(50)], first, second),
+        (all.to_vec(), second, second),
+        // No name of the two is among them, so each can be the cause.
+        (vec![at(20)], second, second),
+    ] {
+        with_groups(kept_names(), |engine| {
+            assert_eq!(chosen(engine, &m), [both(first), vec![(at(50), write(first))]]);
+            let trial = engine.choices(&m).unwrap();
+            engine.late.trial = trial.into_iter().map(|mut c| c.pop_front().unwrap()).collect();
+            let id = protocol::ImageId { plan: ENTITY.0, overlay: ENTITY.0, declared: ENTITY.0 };
+            engine.late.image = Some(id);
+            let failures: BTreeSet<_> = failures.into_iter().collect();
+            engine.late.judged.insert(id, [failures.clone(), failures]);
+            engine.read_trial();
+            assert_eq!(chosen(engine, &m), [both(f), vec![(at(50), write(g))]]);
+        });
+    }
 }
 
 /// STATED LIMIT: a refuted site of an atomic group is offered nothing, nor

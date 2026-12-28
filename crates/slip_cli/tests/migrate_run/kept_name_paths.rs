@@ -359,3 +359,70 @@ int main() { return mid::f() + app::other(); }",
         }
     }
 }
+
+/// `ext::a` in `n` functions of `s.h`, which both files read. In the image of `a.cpp`
+/// `ext` is ambiguous. `b.cpp` has a second `outer` there, so `outer::ext::a` is
+/// ambiguous too. `clash` is a line more for the header of `b.cpp`. With `GONE` no path
+/// through `outer` names anything there.
+fn many(tag: &str, n: usize, clash: &str, standard: &str) -> Ran {
+    let dep =
+        "namespace app { }\nnamespace lib { namespace ext { inline int z() { return 9; } } }\n";
+    let other = format!("namespace lib {{ namespace outer {{ struct P {{}}; }} }}\n{clash}");
+    let mut s = String::from(
+        "#pragma once\nnamespace outer { namespace ext { enum E { a = 4 }; } }\nusing namespace outer;\n#ifdef GONE\n#define outer GONE\n#endif\n",
+    );
+    let mut sum = vec![];
+    for i in 0..n {
+        s += &format!(
+            "namespace app {{ inline int u{i}() {{ return static_cast<int>(ext::a); }} }}\n"
+        );
+        sum.push(format!("app::u{i}()"));
+    }
+    let a = format!(
+        "#include \"dep/dep.h\"\n#include \"s.h\"\nint a() {{ return {} - {}; }}\n",
+        sum.join(" + "),
+        4 * n
+    );
+    let b = "#include \"dep/other.h\"\n#include \"s.h\"\nint b() { return app::u0() - 4; }\n";
+    let main = "namespace app { inline int unrelated() { return 0; } }\nint a();\nint b();\nint main() { return a() + b() + app::unrelated(); }\n";
+    let files = [
+        ("dep/dep.h", dep),
+        ("dep/other.h", other.as_str()),
+        ("s.h", &s),
+        ("a.cpp", &a),
+        ("b.cpp", b),
+        ("m.cpp", main),
+    ];
+    run(tag, &files, "", standard)
+}
+
+/// The uses of one name step together, so 24 of them take the judgments of one. Each
+/// for itself, they took all 40 and the run ended without an image.
+#[test]
+fn wp896_a_kept_name_in_many_functions_still_publishes() {
+    for standard in STANDARDS {
+        for n in [1, 24] {
+            let ran = many(&format!("many-{n}"), n, "", standard);
+            let line =
+                "namespace lib { inline int u0() { return static_cast<int>(::outer::ext::a); } }";
+            published(&ran, &[], 3, &[line]);
+        }
+    }
+}
+
+/// No spelling is right in both files. The names get their text back, and the run ends
+/// as it does without the other spellings: what uses the names stays.
+#[test]
+fn wp896_a_group_that_no_spelling_cures_ends_as_with_its_text() {
+    let mut stayers: Vec<_> = (0..24).map(|i| format!("app::u{i}()")).collect();
+    stayers.sort_unstable();
+    let stayers: Vec<_> = stayers.iter().map(|s| &**s).collect();
+    for standard in STANDARDS {
+        let ran = many("no-cure", 24, "#define GONE gone\n", standard);
+        let judgments = get_u64(report(&ran.summary), "judge_rounds").unwrap();
+        let end = ran.end();
+        assert_eq!((end.stop, &end.stayers), ("refusal_free", &stayers), "{end:?}");
+        assert!(judgments <= 6, "{end:?}");
+        assert!(ran.patch().contains("+namespace lib { inline int unrelated()"), "{}", ran.patch());
+    }
+}
