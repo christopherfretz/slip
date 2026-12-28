@@ -762,6 +762,9 @@ macro_rules! with_match_lost {
 /// the records of the match and of the class (WP-908).
 #[test]
 fn wp908_another_match_in_compiled_code_is_refused() {
+    // How an assembler writes the four bytes: on x86-64, and on AArch64.
+    const WORDS: [&str; 2] = ["`.long 3` became `.long 4`", "`.word 3` became `.word 4`"];
+    const WORD: &str = WORDS[cfg!(target_arch = "aarch64") as usize];
     let programs = [
         ("used", MATCH, with_match!("int main() { return acme::P<acme::OS>::v(); }"), "3 became 4"),
         (
@@ -778,7 +781,7 @@ template <class T> struct P<T, decltype(void(emit(T(), 0)))> { char c[4]; };",
                 ..MATCH
             },
             with_match!("int a = sizeof(acme::P<acme::OS>);\nint main() { return a; }"),
-            "`.long 3` became `.long 4`",
+            WORD,
         ),
         (
             "fails",
