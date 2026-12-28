@@ -457,7 +457,7 @@ fn follow(ran: &Ran) -> usize {
     names.len()
 }
 
-/// g++ on AArch64 can pad between two objects with the names of types at `-O2`,
+/// g++ on `AArch64` can pad between two objects with the names of types at `-O2`,
 /// and an object with such a line is not one name. KNOWN LOSS there: the image is
 /// right.
 fn padded(compiler: &Compiler, level: &str, ran: &Ran) -> bool {

@@ -342,7 +342,7 @@ struct Reader<'a> {
 
 /// Whether `line` begins the text of an `asm` statement or ends it. Clang
 /// writes no such mark around an `asm` at the scope of the file, and the
-/// comments of AArch64 begin with `//`.
+/// comments of `AArch64` begin with `//`.
 fn region(line: &str) -> Option<bool> {
     match line {
         "#APP" | "//APP" => Some(true),

@@ -218,15 +218,11 @@ pub(crate) fn rows(w: &mut Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Cou
     let mut touch = Touch::new(ast, asked.touch);
     let mut rows = Vec::new();
     let mut members = BTreeSet::new();
-    let mut given_objects = 0;
     for d in ast.decls.ids() {
         let roles = roles(ast.decls.get(d).kind(), ast.lang_c);
         if roles.is_empty() || w.entity(d) != d {
             continue;
         }
-        let given = asm_label(ast, d).is_some();
-        // Before what has no row, for a static local can have such a name too.
-        given_objects += u64::from(given && ast.decls.function(d).is_none());
         if ast.is_static_local(d) && !ast.is_block_scope_extern(d) {
             missed.static_local += 1;
             continue;
@@ -260,6 +256,7 @@ pub(crate) fn rows(w: &mut Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Cou
                 continue;
             }
         };
+        let given = asm_label(ast, d).is_some();
         for &role in roles {
             if !has_role(ast, d, role) {
                 continue;
@@ -319,13 +316,8 @@ pub(crate) fn rows(w: &mut Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Cou
     let always = rows.iter().filter(|s| s.always).count() as u64;
     let without_row = [(NOT_ASKED, not_asked), (UNLISTED, unlisted)]
         .map(|(name, rows)| (name, rows.len() as u64));
-    let own = [
-        without_row[0],
-        without_row[1],
-        (GIVEN_OBJECTS, given_objects),
-        (GIVEN_TEXTS, given_texts(ast)),
-    ];
-    let counters = counters(always, rows.len() as u64 - always, own, &missed);
+    let mut counters = counters(always, rows.len() as u64 - always, without_row, &missed);
+    counters.extend(given(w));
     let named = rows.iter().map(|s| s.row.symbol.as_slice()).collect();
     let owners = owners::owners(w, &list, &mut touch, &members, &named);
     (rows, counters, owners)
@@ -466,6 +458,26 @@ pub const GIVEN_TEXTS: &str = "digest.symbols.given_texts";
 /// What the symbol of the name of a type begins with.
 const TYPE_NAME: &[u8] = b"_ZTS";
 
+/// What the program names itself, of which there is some: also what has no row, as a
+/// static local.
+fn given(w: &Walk<'_>) -> impl Iterator<Item = Counter> {
+    let counts = [(GIVEN_OBJECTS, given_objects(w)), (GIVEN_TEXTS, given_texts(w.ast))];
+    let some = counts.into_iter().filter(|(_, n)| *n > 0);
+    some.map(|(name, value)| Counter { name: name.to_owned(), value })
+}
+
+/// See [`GIVEN_OBJECTS`].
+fn given_objects(w: &Walk<'_>) -> u64 {
+    let ast = w.ast;
+    let objects = ast.decls.ids().filter(|&d| {
+        asm_label(ast, d).is_some()
+            && ast.decls.function(d).is_none()
+            && !roles(ast.decls.get(d).kind(), ast.lang_c).is_empty()
+            && w.entity(d) == d
+    });
+    objects.count() as u64
+}
+
 /// See [`GIVEN_TEXTS`]. What is no literal can be any text.
 fn given_texts(ast: &Ast) -> u64 {
     let names = |l| ast.strings.get(l).1.windows(TYPE_NAME.len()).any(|w| w == TYPE_NAME);
@@ -480,7 +492,12 @@ fn given_texts(ast: &Ast) -> u64 {
     declared.count() as u64 + statements.count() as u64
 }
 
-fn counters(rows: u64, untouched: u64, named: [(&str, u64); 4], missed: &Missed) -> Vec<Counter> {
+fn counters(
+    rows: u64,
+    untouched: u64,
+    proposed: [(&str, u64); 2],
+    missed: &Missed,
+) -> Vec<Counter> {
     let own = [
         ("rows", rows),
         ("untouched", untouched),
@@ -495,7 +512,7 @@ fn counters(rows: u64, untouched: u64, named: [(&str, u64); 4], missed: &Missed)
     let reasons = missed.reasons.iter();
     let reasons = reasons.map(|(reason, n)| (format!("digest.symbols.reason.{reason}"), *n));
     own.into_iter()
-        .chain(named.map(|(name, n)| (name.to_owned(), n)))
+        .chain(proposed.map(|(name, n)| (name.to_owned(), n)))
         .chain(reasons)
         .filter(|(_, n)| *n > 0)
         .map(|(name, value)| Counter { name, value })
