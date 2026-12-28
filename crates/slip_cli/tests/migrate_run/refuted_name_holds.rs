@@ -111,7 +111,7 @@ fn wp884_a_type_in_the_argument_of_a_macro_stays_with_the_class_that_names_it() 
     for standard in STANDARDS {
         let ran = at(&files, "argument", &policy, standard);
         let stayers = with_unsplit(&["app::Table", "app::tok::Kind"]);
-        holds(&ran, standard, &stayers, &[["app::tok::Kind", "refused_name"]]);
+        holds(&ran, standard, &stayers, &[["app::tok::Kind", "refuted_name"]]);
         assert_eq!(refused(&ran), Some(3), "{}", ran.out);
     }
 }
@@ -131,7 +131,7 @@ fn wp884_a_type_stays_for_a_class_outside_the_namespace_that_names_it() {
     for standard in STANDARDS {
         let ran = at(&files, "outside", UNSPLIT_STAYS, standard);
         let stayers = with_unsplit(&["app::tok::Kind"]);
-        holds(&ran, standard, &stayers, &[["app::tok::Kind", "refused_name"]]);
+        holds(&ran, standard, &stayers, &[["app::tok::Kind", "refuted_name"]]);
         assert_eq!(refused(&ran), Some(3), "{}", ran.out);
     }
 }
@@ -171,7 +171,7 @@ template <class T> struct Darwin : Base<T> {{
     for standard in STANDARDS {
         let ran = at(&files, "dependent", &policy, standard);
         let stayers = with_unsplit(&["app::targets::Base", "app::targets::Darwin"]);
-        holds(&ran, standard, &stayers, &[["app::targets::Base", "refused_name"]]);
+        holds(&ran, standard, &stayers, &[["app::targets::Base", "refuted_name"]]);
         assert_eq!(refused(&ran), Some(2), "{}", ran.out);
     }
 }
@@ -206,7 +206,7 @@ namespace app {{ struct Use {{ int f(char c) {{ return digit(c); }} }}; }}
     for standard in STANDARDS {
         let ran = at(&files, "overload", "stay app::Use\n", standard);
         let function = "app::digit(unsigned char)";
-        holds(&ran, standard, &["app::Use", function], &[[function, "refused_name"]]);
+        holds(&ran, standard, &["app::Use", function], &[[function, "refuted_name"]]);
         assert!(!ran.patch().contains("::digit"), "{}", ran.patch());
     }
 }

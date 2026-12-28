@@ -15,7 +15,7 @@ use crate::migrate_run::second::Refusal;
 type Units = BTreeMap<Digest, &'static str>;
 
 /// WP-884: why a unit stays that a refused name was found to name.
-const REFUSED_NAME: &str = "refused_name";
+const REFUTED_NAME: &str = "refuted_name";
 
 /// A reader for which every mover of a file stays, or of all it reads.
 struct Whole {
@@ -176,7 +176,7 @@ impl Projection {
             for (_, ladder) in refused {
                 let hidden = ladder.reasons.contains(&unnamed);
                 for &key in ladder.subjects.intersection(movers) {
-                    let why = units.entry(key).or_insert(REFUSED_NAME);
+                    let why = units.entry(key).or_insert(REFUTED_NAME);
                     if hidden {
                         *why = unnamed.name();
                     }

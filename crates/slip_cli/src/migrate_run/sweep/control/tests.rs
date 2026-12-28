@@ -690,15 +690,15 @@ fn wp884_a_refuted_place_holds_what_its_name_was_found_to_name() {
     let (unnamed, other) = (Reason::UnnamedView, Reason::SpellRejected);
     for (reasons, subjects, failed, around, stays) in [
         (&[unnamed][..], &[UNIT][..], 10, None, &[(UNIT, "unnamed_view")][..]),
-        (&[other], &[UNIT], 10, None, &[(UNIT, "refused_name")]),
-        (&[], &[UNIT], 10, None, &[(UNIT, "refused_name")]),
+        (&[other], &[UNIT], 10, None, &[(UNIT, "refuted_name")]),
+        (&[], &[UNIT], 10, None, &[(UNIT, "refuted_name")]),
         (&[other, unnamed], &[UNIT], 10, None, &[(UNIT, "unnamed_view")]),
         (
             &[other],
             &[UNIT, ENTITY, NEAR],
             10,
             None,
-            &[(UNIT, "refused_name"), (NEAR, "refused_name")],
+            &[(UNIT, "refuted_name"), (NEAR, "refuted_name")],
         ),
         (&[unnamed], &[UNIT], 30, None, &[(OWN, "file")]),
         (&[other], &[UNIT], 30, None, &[(OWN, "file")]),
