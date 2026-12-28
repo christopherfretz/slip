@@ -1606,3 +1606,5 @@ fn wp892_known_limit_a_shared_anchor_is_of_the_first_that_uses_it() {
     let new_names = places(&program("4acme", "b"), &map(&["legacy::f()"], &[]));
     assert_eq!(new_names, [of_l]);
 }
+
+mod zz_chain;
