@@ -51,7 +51,7 @@ use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
 use slip_model::owned_lists::OwnedList;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
-use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit, SiteKind};
+use slip_model::relaxed::{Accepted, AttemptFeed, MemberContent, RelaxedUnit, SiteKind};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{
@@ -62,7 +62,8 @@ use slip_model::verdict::{
 use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Status};
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, Unproven, at_sums,
-    comparable, compare_groups_full, names_changed, unverifiable, verdict, verified,
+    comparable, compare_groups_full, contents_differ, names_changed, unverifiable, verdict,
+    verified,
 };
 use slip_verify::guards::{
     OverlayGuard, SPANS_MISMATCH_REASON, check_overlay_spans, overlay_inputs,
@@ -458,6 +459,7 @@ fn compare_live(
         &post.digests,
         &post.relaxed_units,
         &post.attempts,
+        &post.contents,
         post.relax_scope.as_ref(),
         ns_used,
         &edits,
@@ -1579,6 +1581,7 @@ fn pre_image(
     post_digests: &Digests,
     post_relaxed: &[RelaxedUnit],
     post_attempts: &[AttemptFeed],
+    post_contents: &[MemberContent],
     post_relax_scope: Option<&RelaxScope>,
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
@@ -1713,8 +1716,11 @@ fn pre_image(
                         pre_attempts: &out.attempts,
                         post_attempts,
                     };
-                    let comparison =
+                    let mut comparison =
                         compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx));
+                    if let Ok(c) = &mut comparison {
+                        c.found(contents_differ(&out.contents, post_contents));
+                    }
                     let side = match &comparison {
                         Ok(c) if locate_n > 0 => {
                             let mut keys = locate::traced(&c.findings, limit, locate_n);
@@ -1840,6 +1846,8 @@ struct Post {
     relaxed_units: Vec<RelaxedUnit>,
     /// Post-image failed attempts' selection places from step 1 (WP-345).
     attempts: Vec<AttemptFeed>,
+    /// Post-image members of class instances that are keyed by content (WP-908).
+    contents: Vec<MemberContent>,
     /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
     relax_scope: Option<RelaxScope>,
     /// Section 54 (WP-187): accepted relaxed-pair differences from step 2r.
@@ -2158,6 +2166,7 @@ impl Post {
             ownership: None,
             relaxed_units: output.relaxed,
             attempts: output.attempts,
+            contents: output.contents,
             relax_scope: output.relax_scope,
             relaxed: Vec::new(),
             differing_rows: None,
@@ -2225,6 +2234,7 @@ impl Post {
             ownership,
             relaxed_units: _,
             attempts: _,
+            contents: _,
             relax_scope: _,
             relaxed,
             differing_rows,

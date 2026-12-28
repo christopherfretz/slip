@@ -2299,6 +2299,7 @@ fn run_decided<R>(
         skipped_group_opener: w.owned_state.skipped_group_opener.clone(),
         relaxed: Vec::new(),
         attempts: Vec::new(),
+        contents: Vec::new(),
         relax_missing: Vec::new(),
         relax_scope: None,
         owned_lists: Vec::new(),
@@ -2328,6 +2329,7 @@ fn run_decided<R>(
     );
     output.relaxed = relaxed;
     output.attempts = crate::attempts::feeds(&mut w, &written);
+    output.contents = crate::contents::of_instances(&w, &written);
     output.relax_missing = relax_missing;
     output.relax_scope = relax_scope;
     f(&mut w, &written, output)

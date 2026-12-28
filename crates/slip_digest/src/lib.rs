@@ -219,6 +219,7 @@ mod bodies;
 #[cfg(test)]
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
+mod contents;
 mod decl;
 mod decl_class;
 mod decl_func;
@@ -563,6 +564,9 @@ pub struct Output {
     /// no digest and of no shard. The comparison reads it only through
     /// step 2r's context (`spec/verify.md` §4 step 3).
     pub attempts: Vec<slip_model::relaxed::AttemptFeed>,
+    /// The members of class instances whose key is their content, sorted
+    /// (`contents.rs`, WP-908); part of no digest and of no shard.
+    pub contents: Vec<slip_model::relaxed::MemberContent>,
     /// Named fail-closed causes for recording inputs absent from `Relax`
     /// (`spec/digest.md` §8; work package WP-187), sorted and deduplicated.
     /// Empty when `Relax` is not given or all recording inputs are present.

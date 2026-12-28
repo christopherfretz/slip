@@ -369,6 +369,20 @@ pub fn pattern_digest(
     tagged_digest(RELAXED_PATTERN_TAG, e.as_bytes())
 }
 
+/// A member of a class instance whose key is its content: a `static_assert`, a
+/// friend, a `consteval` block (`spec/digest.md` §3.3; WP-908).
+///
+/// Another function selected in it gives another key, which has no counterpart to
+/// compare; the class says what it belongs with. The walk gives one per such unit
+/// (`slip_digest::Output::contents`), sorted. Part of no digest and of no shard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MemberContent {
+    /// The key of the class.
+    pub class: Digest,
+    /// The key of the member.
+    pub key: Digest,
+}
+
 /// What one failed substitution attempt's selection places prove
 /// (`spec/verify.md` §4 step 3, "A failed substitution attempt"; WP-345).
 ///

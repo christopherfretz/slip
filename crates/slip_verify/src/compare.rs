@@ -18,8 +18,9 @@ use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
     Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
-    ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
-    SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
+    ChangedSite, MemberContent, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING,
+    SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest,
+    set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
 use slip_model::verdict::{
@@ -357,7 +358,7 @@ pub struct RelaxedStats {
     /// attempts that differ and that step 3 keeps as a finding because
     /// their places prove nothing or a unit of them differs (WP-345).
     pub attempts_unproven: u64,
-    /// `verify.relaxed.found_differs`: `derived_changed` rows of which something
+    /// `verify.relaxed.found_differs`: derived rows of which something
     /// that was found may differ ([`Comparison::found_differs`]; WP-908).
     pub found_differs: u64,
 }
@@ -451,8 +452,9 @@ pub struct Comparison {
     /// The keys of the `derived_changed` findings that no record shows to differ
     /// only in what could be found (WP-908), ascending: every one but that of which
     /// only failed substitution attempts differ and that of a pair whose units differ
-    /// only in the sets of step 2r. Neither [`verdict`] nor [`crate::outcome::undecided`]
-    /// reads it: its number is the counter `verify.relaxed.found_differs`, without a
+    /// only in the sets of step 2r. And those of the `derived_indeterminate` findings
+    /// whose units differ, and what [`Comparison::found`] adds. Neither [`verdict`] nor
+    /// [`crate::outcome::undecided`] reads it: its number is the counter `verify.relaxed.found_differs`, without a
     /// 0 of which no comparison of compiled code accepts the reader.
     pub found_differs: Vec<Digest>,
     /// Counters of step 2r (`spec/verify.md` §7.2).
@@ -475,6 +477,17 @@ pub struct Comparison {
     /// image alone has a unit emitted unreferenced. The publication gate
     /// reads it; [`verdict`] does not.
     pub recorded_part_differs: u64,
+}
+
+impl Comparison {
+    /// Adds `keys` to [`Comparison::found_differs`] and its counter: a difference
+    /// for which there is no finding ([`contents_differ`]).
+    pub fn found(&mut self, keys: Vec<Digest>) {
+        self.found_differs.extend(keys);
+        self.found_differs.sort_unstable();
+        self.found_differs.dedup();
+        self.relaxed_stats.found_differs = self.found_differs.len() as u64;
+    }
 }
 
 /// First failed check of an attempt, read only after the decision.
@@ -2015,6 +2028,11 @@ fn compare_derived(
             findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
             *recorded_part_differs +=
                 u64::from(recorded_differs(pk, qk) || emitted_in_one_image(pk, qk));
+            // What the walk did record is decided, whatever else is not (WP-908).
+            let (r, a) = differences(pk, qk);
+            if !(r.is_empty() && a.is_empty()) {
+                found_differs.push(key);
+            }
             // WP-299 requires a namespace rule to list a one-sided
             // indeterminate failed attempt for step 5's R4. The finding stays.
             if relaxed.is_some_and(|cx| cx.has_namespace_rule)
@@ -2283,6 +2301,22 @@ fn removed_with_parent(
         }
         None => false,
     }
+}
+
+/// The keys of the members of class instances that differ, ascending (WP-908): of a
+/// class with such members in both images, each that only one image has. A class that
+/// one image alone has is left out: a candidate tried there may have made it.
+pub fn contents_differ(pre: &[MemberContent], post: &[MemberContent]) -> Vec<Digest> {
+    let classes = |rows: &[MemberContent]| rows.iter().map(|m| m.class).collect::<BTreeSet<_>>();
+    let both: BTreeSet<Digest> = classes(pre).intersection(&classes(post)).copied().collect();
+    let only = |a: &[MemberContent], b: &[MemberContent]| -> Vec<Digest> {
+        a.iter()
+            .filter(|m| both.contains(&m.class) && b.binary_search(m).is_err())
+            .map(|m| m.key)
+            .collect()
+    };
+    let differ: BTreeSet<Digest> = only(pre, post).into_iter().chain(only(post, pre)).collect();
+    differ.into_iter().collect()
 }
 
 /// §4.4 (WP-112): the keys that have a names digest in both images and
