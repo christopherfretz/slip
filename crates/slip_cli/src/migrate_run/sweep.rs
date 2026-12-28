@@ -18,7 +18,7 @@ use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
 use slip_model::transform::Transform;
 use slip_model::{Digest, Plan, Shard, Status};
 use slip_reduce::fold::{FoldOutput, Physical};
-use slip_reduce::ladder::{Base, Ladders, Proposals, Range, Rung, Site};
+use slip_reduce::ladder::{Base, Ladder, Ladders, Proposals, Range, Rung, Site};
 use slip_refactor::relocate::harness::STRINGIZED_SPLIT_NOTE;
 use slip_refactor::relocate::requalify::recheck::Failure as RecheckFailure;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
@@ -587,6 +587,12 @@ impl PinCause<'_> {
     }
 }
 
+/// Nothing is proposed beside the original text, and that is what stands there. A
+/// kept name with late rungs is such a place until a judgment leads to one.
+fn unedited(l: &Ladder) -> bool {
+    l.rungs().len() == 1 && l.number() == 0
+}
+
 impl Projection {
     fn record_pin(&mut self, key: Digest, cause: PinCause<'_>) {
         let (mut record, line) = cause.record(key, self.class_json(cause.at));
@@ -890,7 +896,7 @@ impl Projection {
             classes.push("unwritable");
         }
         if classes.is_empty() {
-            classes.push(if l.rungs().len() == 1 { "unedited" } else { "proposed" });
+            classes.push(if unedited(l) { "unedited" } else { "proposed" });
         }
         classes
     }
@@ -1242,7 +1248,7 @@ impl Projection {
                     SiteAnswer::Unobserved => "unobserved",
                 });
                 let classes = self.classes(at);
-                if l.rungs().len() == 1 {
+                if unedited(l) {
                     for &class in &classes {
                         *no_candidate.entry(class.to_owned()).or_default() += 1;
                         if self.trials.hard.contains(at) {

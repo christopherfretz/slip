@@ -3572,6 +3572,8 @@ mod emitted_unlisted;
 mod equal_undecided;
 #[path = "migrate_run/kept_callee.rs"]
 mod kept_callee;
+#[path = "migrate_run/kept_name_paths.rs"]
+mod kept_name_paths;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
 #[path = "migrate_run/refused.rs"]

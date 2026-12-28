@@ -104,6 +104,8 @@ pub struct Proposal {
 #[derive(Debug, Default)]
 struct Entry {
     candidates: BTreeMap<Rung, u32>,
+    /// What [`Proposals::add_late`] had for the place.
+    late: BTreeMap<Rung, u32>,
     subjects: BTreeSet<Digest>,
     reasons: BTreeSet<Reason>,
 }
@@ -129,6 +131,7 @@ impl Proposals {
                 && spans.range(..r.hi).next_back().is_some_and(|(_, &hi)| hi > r.lo)
             {
                 entry.candidates.clear();
+                entry.late.clear();
                 entry.reasons.remove(&Reason::MacroBody);
             }
         }
@@ -149,6 +152,7 @@ impl Proposals {
                 continue;
             }
             entry.reasons.remove(&Reason::MacroBody);
+            entry.late.clear();
             if entry.candidates.is_empty() {
                 comparisons.push(r.clone());
             } else {
@@ -188,6 +192,17 @@ impl Proposals {
         entry.subjects.extend(subjects);
         for (rank, rung) in rungs {
             entry.candidates.entry(rung).and_modify(|r| *r = (*r).min(rank)).or_insert(rank);
+        }
+    }
+
+    /// Other spellings of a name that keeps its text (WP-896). They are no
+    /// proposal: they have no subjects and tie nothing, and [`Self::reduce`]
+    /// drops them where the place has a refusal, a write or a unit. Elsewhere
+    /// they follow the base, and only a judgment leads to them.
+    pub fn add_late(&mut self, site: Site, rungs: impl IntoIterator<Item = (u32, Rung)>) {
+        let entry = self.entries.entry(site).or_default();
+        for (rank, rung) in rungs {
+            entry.late.entry(rung).and_modify(|r| *r = (*r).min(rank)).or_insert(rank);
         }
     }
 
@@ -303,35 +318,20 @@ impl Proposals {
         let mut unwritable = BTreeMap::new();
         let mut units: BTreeMap<Digest, Vec<Site>> = BTreeMap::new();
         for (site, entry) in self.entries {
-            let Entry { mut candidates, subjects, reasons } = entry;
+            let Entry { mut candidates, late, subjects, reasons } = entry;
+            let unit = self.ties.find(&site.id());
+            let kept = candidates.is_empty() && reasons.is_empty() && unit.is_none();
             let Base { rank, start } = base(&site, &reasons);
             candidates.insert(Rung::Base, rank);
-            let mut rungs: Vec<_> = candidates.into_iter().map(|(r, p)| (p, r)).collect();
-            rungs.sort_unstable_by(|(pa, a), (pb, b)| {
-                pa.cmp(pb).then_with(|| a.spelling().cmp(&b.spelling())).then_with(|| a.cmp(b))
-            });
-            // Of equal texts keep the first. Every reader is judged on what
-            // it selected itself, so the lost key decides nothing.
-            let first: Vec<bool> = {
-                let mut seen = BTreeSet::new();
-                rungs
-                    .iter()
-                    .map(|(_, rung)| {
-                        let token = match rung {
-                            Rung::Base => None,
-                            Rung::Write { token, .. } => Some(*token),
-                        };
-                        seen.insert((token, rung.spelling()))
-                    })
-                    .collect()
-            };
-            let mut first = first.into_iter();
-            rungs.retain(|_| first.next() == Some(true));
-            let unit = self.ties.find(&site.id());
+            let mut rungs = ranked(candidates);
+            let proposed = rungs.len();
+            if kept {
+                rungs.extend(ranked(late));
+            }
             if let Some(id) = unit {
                 units.entry(id).or_default().push(site.clone());
             }
-            let mut ladder = Ladder { rungs, subjects, reasons, unit, current: 0 };
+            let mut ladder = Ladder { rungs, proposed, subjects, reasons, unit, current: 0 };
             if unit.is_some() {
                 if let Some(first) = ladder.rungs.iter().position(|(_, r)| r != &Rung::Base) {
                     ladder.current = first;
@@ -359,6 +359,31 @@ impl Proposals {
     }
 }
 
+/// By rank, then by text. Of equal texts keep the first. Every reader is
+/// judged on what it selected itself, so the lost key decides nothing.
+fn ranked(rungs: BTreeMap<Rung, u32>) -> Vec<(u32, Rung)> {
+    let mut rungs: Vec<_> = rungs.into_iter().map(|(rung, rank)| (rank, rung)).collect();
+    rungs.sort_unstable_by(|(pa, a), (pb, b)| {
+        pa.cmp(pb).then_with(|| a.spelling().cmp(&b.spelling())).then_with(|| a.cmp(b))
+    });
+    let first: Vec<bool> = {
+        let mut seen = BTreeSet::new();
+        rungs
+            .iter()
+            .map(|(_, rung)| {
+                let token = match rung {
+                    Rung::Base => None,
+                    Rung::Write { token, .. } => Some(*token),
+                };
+                seen.insert((token, rung.spelling()))
+            })
+            .collect()
+    };
+    let mut first = first.into_iter();
+    rungs.retain(|_| first.next() == Some(true));
+    rungs
+}
+
 /// Position of the implicit base rung, and whether to start on it.
 #[derive(Debug)]
 pub struct Base {
@@ -370,7 +395,10 @@ pub struct Base {
 /// except for a forced return to the original bytes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ladder {
+    /// The proposed rungs with the base among them, then the late ones.
     rungs: Vec<(u32, Rung)>,
+    /// How many are proposed. The late rungs begin here.
+    proposed: usize,
     pub subjects: BTreeSet<Digest>,
     pub reasons: BTreeSet<Reason>,
     pub unit: Option<Digest>,
@@ -378,8 +406,19 @@ pub struct Ladder {
 }
 
 impl Ladder {
+    /// The base and what is proposed beside it, without the late rungs.
     pub fn rungs(&self) -> &[(u32, Rung)] {
-        &self.rungs
+        &self.rungs[..self.proposed]
+    }
+
+    /// Only a judgment that puts a failure on the place leads to these.
+    pub fn late(&self) -> &[(u32, Rung)] {
+        &self.rungs[self.proposed..]
+    }
+
+    /// What is left after the chosen rung, the late rungs last.
+    pub fn after_chosen(&self) -> impl Iterator<Item = &Rung> {
+        self.rungs[self.current + 1..].iter().map(|(_, rung)| rung)
     }
 
     pub fn chosen(&self) -> &Rung {
@@ -463,11 +502,12 @@ impl Ladders {
     }
 
     /// False hands the site to repair. Never advance one member of a unit.
+    /// The late rungs are for the judged engine, which goes to them by `retry`.
     pub fn advance(&mut self, site: &Site) -> bool {
         let Some(ladder) = self.sites.get_mut(site) else { return false };
         if ladder.unit.is_some()
             || self.dropped.contains_key(site)
-            || ladder.current + 1 == ladder.rungs.len()
+            || ladder.current + 1 >= ladder.proposed
         {
             return false;
         }
@@ -509,8 +549,9 @@ impl Ladders {
 
     fn resolve_crossings(&mut self) {
         // Reserve the ranges with reachable writes, including writes
-        // after a mid-ladder base. Adjacent, equal-ended or contained
-        // intervals never cross. An insertion is a point.
+        // after a mid-ladder base. A late rung reserves nothing. Adjacent,
+        // equal-ended or contained intervals never cross. An insertion is
+        // a point.
         // A reference cannot displace a unit. Within each class rank
         // wins, then the least site (members are in site order).
         let mut order = Vec::new();
@@ -533,7 +574,7 @@ impl Ladders {
                 }
             } else if matches!(site, Site::Range(_))
                 && let Some((priority, _)) =
-                    ladder.rungs[ladder.current..].iter().find(|(_, r)| r != &Rung::Base)
+                    ladder.rungs()[ladder.current..].iter().find(|(_, r)| r != &Rung::Base)
             {
                 order.push((true, *priority, site.clone()));
             }

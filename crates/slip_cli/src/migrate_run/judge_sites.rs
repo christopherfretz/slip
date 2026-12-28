@@ -675,25 +675,23 @@ impl Offers {
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::Pasted);
                     continue;
                 }
+                let rungs = offer.candidates.iter().filter_map(|c| {
+                    let JudgeAction::Replace(bytes) = &c.action else { return None };
+                    Some((1 + c.rung as u32, Rung::replace(vec![Part::Literal(bytes.clone())])))
+                });
                 if offer.original == Stance::Keep && !proposals.refused(&site.physical()) {
                     // Uncontested keeps are comparison points. A refused
-                    // site may also use another reader's alternatives.
+                    // site may also use another reader's alternatives, and
+                    // a judgment can refuse the kept text itself.
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::None);
+                    proposals.add_late(site.physical(), rungs);
                     continue;
                 }
-                let rungs = offer
-                    .candidates
-                    .iter()
-                    .filter_map(|c| {
-                        let JudgeAction::Replace(bytes) = &c.action else { return None };
-                        Some((1 + c.rung as u32, Rung::replace(vec![Part::Literal(bytes.clone())])))
-                    })
-                    .collect();
                 // Entity keys of written roles are not necessarily unit
                 // keys. Only the shard supplies the latter.
                 proposals.add(Proposal {
                     site: site.physical(),
-                    rungs,
+                    rungs: rungs.collect(),
                     subjects: Vec::new(),
                     unit: Vec::new(),
                 });
@@ -905,13 +903,23 @@ pub(super) mod tests {
         let mut offers = Offers::default();
         offers.by_site.insert(site.clone(), BTreeMap::from([(Digest([3; 32]), keep)]));
         // The second reader supplies only a refusal. Its shard has no replacement bytes.
-        for (reason, action) in [(Reason::None, JudgeAction::Keep), (Reason::SpellRejected, write)]
-        {
+        // WP-896: without one the text is written after a failure, not before.
+        for (reason, action, late) in [
+            (Reason::None, JudgeAction::Keep, Some(write.clone())),
+            (Reason::SpellRejected, write, None),
+        ] {
             let mut proposals = Proposals::default();
             proposals.observe(site.physical(), &[expected.key], reason);
             offers.propose(&mut proposals);
-            let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+            let mut ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
             assert_eq!(offers.sweep_actions(&ladders)[&site], action, "{reason:?}");
+            let at = site.physical();
+            let rungs: Vec<_> = ladders.sites[&at].late().iter().map(|(_, r)| r.clone()).collect();
+            assert_eq!(rungs.len(), usize::from(late.is_some()), "{reason:?}");
+            for (rung, action) in rungs.iter().zip(late) {
+                assert!(ladders.retry(&at, rung));
+                assert_eq!(offers.sweep_actions(&ladders)[&site], action);
+            }
         }
     }
 

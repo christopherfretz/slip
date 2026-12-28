@@ -73,11 +73,7 @@ impl Engine<'_, '_> {
             // no companion where the other part is not in this image.
             let original = !moves || directive(self.context.table, at);
             let next: VecDeque<_> = l
-                .rungs()
-                .iter()
-                .map(|(_, rung)| rung)
-                .skip_while(|rung| *rung != l.chosen())
-                .skip(1)
+                .after_chosen()
                 .filter(|rung| original || **rung != Rung::Base)
                 .map(|rung| (step(ladders, at, rung), at.clone(), rung.clone()))
                 .filter(|(delta, ..)| ledger.available(delta))
