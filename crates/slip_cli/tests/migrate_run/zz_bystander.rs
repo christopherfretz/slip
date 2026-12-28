@@ -39,12 +39,13 @@ fn run(tag: &str, free: bool, standard: &str) -> (String, String) {
             "free.h",
             "#pragma once\nnamespace app { struct Free { int v = 0; }; int free_one(Free); }\n",
         ));
-        files.push(("free.cpp", "#include \"free.h\"\nint app::free_one(Free f) { return f.v; }\n"));
+        files
+            .push(("free.cpp", "#include \"free.h\"\nint app::free_one(Free f) { return f.v; }\n"));
     }
     for (path, text) in &files {
         fs::write(src.join(path), text).unwrap();
     }
-    let units: Vec<_> = files.iter().map(|f| f.0).filter(|f| f.ends_with(".cpp")).collect();
+    let units: Vec<_> = files.iter().map(|f| f.0).filter(|f| f.contains(".cpp")).collect();
     let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
     fs::write(root.join("policy"), "stay app::tok::Kind\n").unwrap();
     let mut command = proc::program(slip_bin());
