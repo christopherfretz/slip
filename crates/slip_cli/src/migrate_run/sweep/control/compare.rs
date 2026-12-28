@@ -469,6 +469,12 @@ impl Engine<'_, '_> {
             let Some(reader) = answers.get_mut(&id.0).filter(|r| r.accepted) else { continue };
             reader.accepted = false;
             let refusal = verdict.emitted.get(&id);
+            // Its answer rests on the files of other readers too, and which of
+            // them is not known: any that an image has changed.
+            if refusal.is_some_and(|refusal| refusal.together) {
+                let read = reader.inputs.iter().chain(&self.written);
+                reader.inputs = Rc::new(read.cloned().collect());
+            }
             let why =
                 refusal.map_or_else(|| reasons(o), super::super::super::second::Refusal::text);
             // Verify accepts such a reader: its findings are not the reason.

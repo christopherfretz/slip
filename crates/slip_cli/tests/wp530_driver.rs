@@ -29,7 +29,7 @@ use slip_model::{
     json::{self, Value},
 };
 
-const CASES: [(&str, &str); 14] = [
+const CASES: [(&str, &str); 16] = [
     ("wp530_unreconciled_pass_publishes_the_first_bank", "abandon"),
     ("wp530_second_frame_rebuild_carries_or_refuses_the_forwarder", "rebuild"),
     ("wp530_replay_drops_the_first_pass_forwarder", "drop"),
@@ -44,6 +44,8 @@ const CASES: [(&str, &str); 14] = [
     ("wp584_the_accepted_steps_are_those_of_the_control", "audit"),
     ("wp584_a_reader_that_answers_twice_in_two_ways_ends_the_run", "disagree"),
     ("wp584_a_reader_that_rejects_what_it_cannot_see_ends_the_run", "no_difference"),
+    ("wp862_a_retry_of_one_reader_keeps_the_counts_of_the_image", "counts"),
+    ("wp862_a_reader_refused_elsewhere_stays_refused_when_it_is_asked_alone", "alone"),
 ];
 
 fn main() -> ExitCode {
@@ -72,8 +74,14 @@ fn main() -> ExitCode {
                 "unedited" => check_unedited(),
                 "key" => check_key(),
                 "audit" => check_audit(),
-                "disagree" => check_fault("1", "reader_retry_disagreed"),
-                "no_difference" => check_fault("2", "regression_without_difference"),
+                "disagree" => {
+                    check_fault("1", "reader_retry_disagreed", "", "int main() {}\n");
+                }
+                "no_difference" => {
+                    check_fault("2", "regression_without_difference", "", "int main() {}\n");
+                }
+                "counts" => check_counts(),
+                "alone" => check_alone(),
                 _ => check(case),
             }
             println!("test {name} ... ok");
@@ -443,13 +451,16 @@ fn judged(summary: &Value) -> &Value {
 /// b.cpp has nothing of the step in m.cpp, and still rejects the image with
 /// that step. It is asked once more, alone. Whatever it says then, one of
 /// its answers is wrong. The run ends there and publishes nothing.
-fn check_fault(times: &str, stop: &str) {
+///
+/// `more` is in m.cpp too. Gives the summary.
+fn check_fault(times: &str, stop: &str, more: &str, b: &str) -> Value {
     let main = "namespace legacy { int k(){return 7;} }
 namespace other { namespace acme { int k(); } }
 using namespace other;
 int g(){return legacy::k();}
 ";
-    let files = [("m.cpp", main), ("b.cpp", "int main() {}\n")];
+    let main = format!("{more}{main}");
+    let files = [("m.cpp", &*main), ("b.cpp", b)];
     let faults = [("WP584_AUDIT", "1"), ("WP584_FAULT", times)];
     let (root, _) = run_files(stop, &faults, &files, "", "c++20", &["--judged-control"]);
     let summary = summary(&root);
@@ -458,6 +469,36 @@ int g(){return legacy::k();}
     assert_eq!(control.get("reader_retries").unwrap().as_u64(), Some(1));
     assert_eq!(summary.get("overlay"), Some(&Value::Null));
     assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "");
+    summary
+}
+
+/// A function whose static local the front end does not name.
+const LOCAL: &str = "namespace legacy { inline int c() { static int n = 6; return ++n; } }
+int main() { return legacy::c(); }
+";
+
+/// The pairs by order in the last image, and the refusals `elsewhere` of all.
+fn by_order(summary: &Value) -> [u64; 2] {
+    let counts = summary.get("emitted_readers").unwrap().get("paired_by_order").unwrap();
+    let refused = counts.get("refused").unwrap().get("elsewhere").unwrap();
+    [counts.get("pairs").unwrap(), refused].map(|n| n.as_u64().unwrap())
+}
+
+/// Each of the two files has a pair by order. The question about b.cpp alone
+/// leaves the counts of both.
+fn check_counts() {
+    let other = LOCAL.replace("c()", "e()").replace("main", "h");
+    let summary = check_fault("1", "reader_retry_disagreed", &other, LOCAL);
+    assert_eq!(by_order(&summary), [2, 0]);
+}
+
+/// Verify accepts m.cpp only with the step, and only then is it compared. It
+/// has the symbol that the static local of b.cpp gets, so b.cpp is refused.
+/// Alone it would be accepted: the comparison is not asked about it alone.
+fn check_alone() {
+    let taken = "int taken __asm__(\"_ZZN4acme1cEvE1n\") = 1;\n";
+    let summary = check_fault("own", "regression_without_difference", taken, LOCAL);
+    assert_eq!(by_order(&summary), [1, 1]);
 }
 
 fn run_with(

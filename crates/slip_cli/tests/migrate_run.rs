@@ -3552,6 +3552,8 @@ mod emitted_ends;
 mod emitted_images;
 #[path = "migrate_run/emitted_outside.rs"]
 mod emitted_outside;
+#[path = "migrate_run/emitted_proposals.rs"]
+mod emitted_proposals;
 #[path = "migrate_run/emitted_rows.rs"]
 mod emitted_rows;
 #[path = "migrate_run/emitted_texts.rs"]

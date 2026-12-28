@@ -119,3 +119,80 @@ fn wp713_a_command_line_leads_into_the_tree() {
     assert_eq!(line.directory, elsewhere);
     assert_eq!(words(&line)[1], there(&main).to_str().unwrap());
 }
+
+/// WP-862 §2: the words by which GCC and clang write no object, each as both
+/// were seen to do. In doubt a command writes one.
+#[test]
+fn wp862_the_words_of_a_command_that_writes_no_object() {
+    let cases: [(&[&str], bool); 35] = [
+        (&["-c", "a.cpp"], false),
+        (&["-x", "c++-header", "-c", "a.cpp"], true),
+        (&["-xc++-header", "-c", "a.cpp"], true),
+        (&["--language=c-header", "-c", "a.c"], true),
+        (&["--language", "c++-header", "-c", "a.cpp"], true),
+        (&["-c", "-o", "x.o", "a.h"], true),
+        (&["-c", "a.tcc", "-O2", "-I", "d"], true),
+        (&["-x", "none", "-c", "a.hpp"], true),
+        // The language that is said last before the input is its own.
+        (&["-x", "c++", "-c", "a.h"], false),
+        (&["-x", "c++-header", "-x", "c++", "-c", "a.h"], false),
+        (&["-x", "c++-header", "-x", "none", "-c", "a.cpp"], false),
+        (&["-c", "a.cpp", "-x", "c++-header"], false),
+        (&["-x", "c++-header", "a.h", "-x", "c++", "b.cpp"], false),
+        (&["-c", "a.h", "b.cpp"], false),
+        (&["-x", "c++-header", "-c", "--", "a.cpp"], true),
+        (&["-c", "--", "-fsyntax-only"], false),
+        // What stops the compiler, also beside `-c`.
+        (&["-c", "-fsyntax-only", "a.cpp"], true),
+        (&["-fsyntax-only", "-c", "-o", "x.o", "a.cpp"], true),
+        (&["-fsyntax-only", "-fno-syntax-only", "-c", "a.cpp"], false),
+        (&["--precompile", "-c", "a.cppm"], true),
+        (&["-Xclang", "-emit-pch", "-c", "a.cpp"], true),
+        // GCC reads it as `-e mit-pch`, and not every one of its compilers knows
+        // the other.
+        (&["-emit-pch", "-c", "a.cpp"], false),
+        (&["-fmodule-only", "-c", "a.c"], false),
+        // GCC gives an assembler file to the assembler all the same.
+        (&["-fsyntax-only", "-c", "a.S"], false),
+        (&["-fsyntax-only", "-c", "a.s"], false),
+        (&["-fsyntax-only", "-x", "assembler-with-cpp", "-c", "a.cpp"], false),
+        (&["-Xclang", "-emit-pch", "-c", "a.s"], false),
+        // The value of an option is no option and no input.
+        (&["-o", "a.h", "-c", "a.cpp"], false),
+        (&["-MF", "a.h", "-c", "a.cpp"], false),
+        (&["--output", "b.cpp", "-c", "a.h"], true),
+        (&["-include", "a.h", "-c", "a.cpp"], false),
+        (&["-D", "-fsyntax-only", "-c", "a.cpp"], false),
+        (&["-include", "-fsyntax-only", "-c", "a.cpp"], false),
+        // Any words can be in a file.
+        (&["-c", "a.h", "@more"], false),
+        (&["-c", "-fsyntax-only"], false),
+    ];
+    for (words, none) in cases {
+        let argv = [&["c++"], words].concat();
+        assert_eq!(writes_no_object(&command(Path::new("/"), &argv)), none, "{argv:?}");
+    }
+}
+
+/// WP-862 §2: only an assembler file that is not preprocessed is its own text.
+#[test]
+fn wp862_the_words_of_an_assembler_file_that_is_read_as_written() {
+    let cases: [(&[&str], Option<&str>); 11] = [
+        (&["-c", "a.s"], Some("/d/a.s")),
+        (&["-c", "/e/a.s", "-o", "a.o", "-I", "i", "-Wa,-W"], Some("/e/a.s")),
+        (&["-x", "assembler", "-c", "a.txt"], Some("/d/a.txt")),
+        (&["-x", "assembler", "-c", "a.S"], Some("/d/a.S")),
+        (&["-c", "--", "-a.s"], Some("/d/-a.s")),
+        (&["-x", "assembler-with-cpp", "-c", "a.s"], None),
+        (&["-x", "assembler", "-x", "c++", "-c", "a.s"], None),
+        (&["-c", "a.S"], None),
+        (&["-c", "a.cpp"], None),
+        (&["-c", "a.s", "b.s"], None),
+        (&["-c", "a.s", "@more"], None),
+    ];
+    for (words, file) in cases {
+        let argv = [&["cc"], words].concat();
+        let read = read_as_written(&command(Path::new("/d"), &argv));
+        assert_eq!(read.as_deref(), file.map(Path::new), "{argv:?}");
+    }
+}

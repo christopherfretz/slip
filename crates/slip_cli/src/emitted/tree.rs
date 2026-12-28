@@ -381,5 +381,103 @@ impl Line {
     }
 }
 
+/// The files that a driver of GCC and clang takes for headers by their names.
+const HEADERS: [&[u8]; 9] =
+    [b".h", b".hh", b".H", b".hp", b".hxx", b".hpp", b".HPP", b".h++", b".tcc"];
+
+/// Those it gives to the assembler, preprocessed or not.
+const ASSEMBLER: [&[u8]; 4] = [b".s", b".S", b".sx", b".asm"];
+
+/// An input of a command and the language that the command says it has.
+struct Input<'a> {
+    path: &'a [u8],
+    language: Option<&'a [u8]>,
+}
+
+impl Input<'_> {
+    fn ends_in(&self, names: &[&[u8]]) -> bool {
+        names.iter().any(|name| self.path.ends_with(name))
+    }
+
+    fn is_header(&self) -> bool {
+        self.language.map_or_else(|| self.ends_in(&HEADERS), |l| l.ends_with(b"-header"))
+    }
+
+    fn is_assembler(&self) -> bool {
+        self.language.map_or_else(|| self.ends_in(&ASSEMBLER), |l| l.starts_with(b"assembler"))
+    }
+}
+
+/// The inputs of `command`, and whether its words stop the compiler before it
+/// writes an object. The value of an option that is not known here is an input
+/// too. `None` if a file has more words.
+fn inputs(command: &Command) -> Option<(Vec<Input<'_>>, bool)> {
+    let mut inputs = Vec::new();
+    let (mut stops, mut goes_on) = (false, false);
+    let mut language = None;
+    let mut next = Next::None;
+    let mut words = command.argv.iter().map(Vec::as_slice).skip(1);
+    while let Some(word) = words.next() {
+        if word.starts_with(b"@") {
+            return None;
+        }
+        if next != Next::None {
+            next = Next::None;
+            continue;
+        }
+        if word == b"--" {
+            inputs.extend(words.by_ref().map(|path| Input { path, language }));
+            break;
+        }
+        if OUTPUT.contains(&(word, 2)) {
+            words.next();
+            continue;
+        }
+        let said = if word == b"-x" || word == b"--language" {
+            words.next()
+        } else {
+            word.strip_prefix(b"-x").or_else(|| word.strip_prefix(b"--language="))
+        };
+        if said.is_some() {
+            language = said.filter(|said| said != b"none");
+            continue;
+        }
+        match word {
+            // GCC takes `-emit-pch` alone for `-e mit-pch`.
+            b"-Xclang" => stops |= words.next() == Some(b"-emit-pch"),
+            b"-fsyntax-only" | b"--precompile" => stops = true,
+            b"-fno-syntax-only" => goes_on = true,
+            _ => {
+                if path_part(word, &mut next).is_some() && !word.starts_with(b"-") {
+                    inputs.push(Input { path: word, language });
+                }
+            }
+        }
+    }
+    Some((inputs, stops && !goes_on))
+}
+
+/// Whether a compiler of a known family writes no object for `command`, by its
+/// words: it makes a precompiled header or a module interface, or only checks.
+/// GCC does not stop before the assembler for an assembler file, whatever the
+/// words. It does not always stop for `-fmodule-only` either, so that is not
+/// one of them.
+pub(super) fn writes_no_object(command: &Command) -> bool {
+    let Some((inputs, stops)) = inputs(command) else { return false };
+    !inputs.is_empty()
+        && (inputs.iter().all(Input::is_header) || stops && !inputs.iter().any(Input::is_assembler))
+}
+
+/// The assembler file that `command` gives to the assembler as it is written,
+/// if that is its one input.
+pub(super) fn read_as_written(command: &Command) -> Option<PathBuf> {
+    let (inputs, _) = inputs(command)?;
+    let [input] = &*inputs else { return None };
+    let written =
+        input.language.map_or_else(|| input.ends_in(&[b".s"]), |language| language == b"assembler");
+    let directory = Path::new(OsStr::from_bytes(&command.directory));
+    written.then(|| directory.join(OsStr::from_bytes(input.path)))
+}
+
 #[cfg(test)]
 mod tests;

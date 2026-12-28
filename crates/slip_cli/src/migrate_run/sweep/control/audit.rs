@@ -55,14 +55,20 @@ impl Engine<'_, '_> {
     }
 
     /// The second image is rejected by the reader `b.cpp`, which sees none of
-    /// its changes. `WP584_FAULT` says how many times it is.
+    /// its changes. `WP584_FAULT` says how many times it is. With `own` the
+    /// reader rejects the image by itself, for what another one emits, and is
+    /// asked once more as if only its own files could change its answer.
     pub(super) fn fault(&self, retried: bool, readers: &mut compare::Answers) {
         let Ok(times) = env::var("WP584_FAULT") else { return };
         let Some(b) = self.basis.tracks.iter().find(|t| t.main_path.ends_with(b"/b.cpp")) else {
             return;
         };
-        if self.judges == 2 && (!retried || times == "2") {
+        if self.judges == 2 && (!retried || times != "1") {
             let reader = readers.get_mut(&b.observer.0).expect("the reader was judged");
+            if times == "own" {
+                reader.inputs = Rc::clone(&self.inputs[&b.observer]);
+                return;
+            }
             assert!(reader.accepted);
             reader.accepted = false;
             reader.rows.insert([9; 32]);

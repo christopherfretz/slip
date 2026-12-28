@@ -21,6 +21,8 @@ mod asked;
 mod compared;
 #[path = "emitted_module/judged.rs"]
 mod judged;
+#[path = "emitted_module/unreached.rs"]
+mod unreached;
 
 // `emitted` asks for it by this path.
 use slip_cli::image;

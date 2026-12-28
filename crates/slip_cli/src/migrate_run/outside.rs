@@ -16,14 +16,15 @@ use slip_model::hash::content_digest;
 use slip_model::{Command, Digest, Excluded, Observer, Plan};
 use slip_spelling::real_path;
 
-use super::super::emitted::{Asked, Judge, Outside};
+use super::super::emitted::{Asked, Commands, DO_NOT_ADD_UP, Judge, Kind, Outside};
 use super::{Value, json_obj, json_u64};
-use crate::args::RunArgs;
-use crate::commands;
 
 /// How the command line and the output name the compiler of an entry that has
 /// no command.
 const NO_COMMAND: &str = "(no command)";
+
+/// Why an entry of a database that changed has no command.
+const CHANGED: &str = "the database changed since the plan: plan again";
 
 /// One such command.
 #[derive(Debug)]
@@ -64,43 +65,58 @@ pub(super) fn ids(outside: &[Outside]) -> impl Iterator<Item = (Digest, &[u8])> 
 /// reads, or `None` if it does not say what it reads.
 pub(super) type Held = (usize, Option<PathBuf>);
 
-/// The entries of `plan` that have no observer, apart from those that the
-/// selection of the command line leaves out.
-pub(super) fn of_plan(plan: &Plan, run: &RunArgs) -> (Vec<Outside>, Vec<String>) {
-    let (mut taken, mut left) = (Vec::new(), Vec::new());
+/// Every command of `plan`: its observers, and its entries that have none. Each
+/// database is read again. An error is one that has the content it had for the
+/// plan and an entry that the plan does not have.
+pub(super) fn of_plan(plan: &Plan) -> Result<Commands, String> {
+    let (mut outside, mut total, mut changed) = (Vec::new(), 0, Vec::new());
     for (at, configuration) in plan.configurations.iter().enumerate() {
-        let mut excluded =
-            plan.excluded.iter().filter(|row| row.configuration == at as u64).peekable();
-        if excluded.peek().is_none() {
+        let database = &configuration.database;
+        let of_this = |configuration: u64| configuration == at as u64;
+        let excluded = || plan.excluded.iter().filter(|row| of_this(row.configuration));
+        let origins = plan.observers.iter().flat_map(|observer| &observer.origins);
+        let origins = origins.filter(|origin| of_this(origin.configuration));
+        let held = (origins.count() + excluded().count()) as u64;
+        total += held;
+        let path = Path::new(OsStr::from_bytes(&database.path));
+        let bytes = fs::read(path).ok().filter(|b| content_digest(b) == database.content);
+        let Some(entries) = bytes.and_then(|b| read_json(&b).ok()) else {
+            changed.push(path.display().to_string());
+            // What the entries are now is not what the plan has.
+            outside.extend(excluded().map(|row| Outside {
+                main: row.file.clone(),
+                command: Err(Kind::DatabaseChanged.because(CHANGED)),
+            }));
             continue;
+        };
+        if held != entries.len() as u64 {
+            return Err(format!(
+                "the plan does not hold every entry of {}: {held} of {} ({DO_NOT_ADD_UP})",
+                path.display(),
+                entries.len()
+            ));
         }
-        let bytes = fs::read(OsStr::from_bytes(&configuration.database.path)).ok();
-        // Another database than that of the plan: its entries are not known.
-        let bytes = bytes.filter(|b| content_digest(b) == configuration.database.content);
-        let entries = bytes.and_then(|b| read_json(&b).ok()).unwrap_or_default();
-        for row in excluded {
+        outside.extend(excluded().map(|row| {
             let entry = usize::try_from(row.entry).ok().and_then(|at| entries.get(at));
-            let outside = of_entry(row, entry.and_then(|entry| entry.as_ref().ok()));
-            if run.only.is_empty() || run.only.iter().any(|s| commands::contains(&outside.main, s))
-            {
-                taken.push(outside);
-            } else {
-                left.push(String::from_utf8_lossy(&outside.main).into_owned());
-            }
-        }
+            of_entry(row, entry.and_then(|entry| entry.as_ref().ok()))
+        }));
     }
-    (taken, left)
+    Ok(Commands::of(plan.observers.clone(), outside, total, changed))
 }
 
 fn of_entry(row: &Excluded, entry: Option<&Entry>) -> Outside {
     let Some(entry) = entry else {
-        return Outside { main: row.file.clone(), command: Err(row.detail.clone()) };
+        return Outside {
+            main: row.file.clone(),
+            command: Err(Kind::NoCommand.because(&*row.detail)),
+        };
     };
     let directory = Path::new(&entry.directory);
     let main = directory.join(&entry.file);
     let main = real_path(&main).unwrap_or(main).as_os_str().as_bytes().to_vec();
     // The words as they stand: what the compiler makes of them is its own.
-    let command = slip_cdb::rsp::expand(directory, &entry.arguments).map_err(|e| e.detail);
+    let command = slip_cdb::rsp::expand(directory, &entry.arguments);
+    let command = command.map_err(|e| Kind::NoCommand.because(e.detail));
     let command = command.map(|words| {
         let launcher = |word: &String| {
             let name = word.rsplit('/').next().unwrap_or_default();
@@ -353,13 +369,11 @@ impl Silent<'_> {
 
 /// The readers that the selection of the command line leaves out, which are
 /// not compared.
-pub(super) fn not_selected(plan: &Plan, selected: &[Observer], outside: &[String]) -> Vec<String> {
+pub(super) fn not_selected(plan: &Plan, selected: &[Observer]) -> Vec<String> {
     let taken: BTreeSet<Digest> = selected.iter().map(|o| o.id).collect();
     let left = plan.observers.iter().filter(|o| !taken.contains(&o.id));
-    let mut mains: Vec<String> = left
-        .map(|o| String::from_utf8_lossy(&o.main.path).into_owned())
-        .chain(outside.iter().cloned())
-        .collect();
+    let mut mains: Vec<String> =
+        left.map(|o| String::from_utf8_lossy(&o.main.path).into_owned()).collect();
     mains.sort();
     mains
 }

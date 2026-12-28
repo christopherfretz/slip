@@ -117,9 +117,15 @@ fn walk_by(
     .unwrap();
     assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
     let read = read.unwrap();
-    // Each kept name of g++ is a proposal, and none of clang (WP-852).
-    let proposed = if family == Family::Gnu { counter(&read, "rows") } else { 0 };
-    assert_eq!(counter(&read, "proposed.not_asked"), proposed);
+    // Some kept names of g++ are proposals, and none of clang (WP-852).
+    let of_classes = read.symbols.iter().filter(|s| {
+        s.always && matches!(s.row.role, R::Vtable | R::Vtt | R::TypeInfo | R::TypeInfoName)
+    });
+    let of_classes = if family == Family::Gnu { of_classes.count() as u64 } else { 0 };
+    assert_eq!(counter(&read, "proposed.not_asked"), of_classes);
+    let unlisted = counter(&read, "proposed.without_row");
+    let most = if family == Family::Gnu { counter(&read, "rows") - of_classes } else { 0 };
+    assert!(unlisted <= most, "{unlisted} {most}");
     read
 }
 
@@ -784,11 +790,11 @@ const LIST: &[&str] = &[
     "_ZTSSt16initializer_listIN6legacy1DEE",
 ];
 
-/// WP-852 rule 3: the front end's list has names for g++ that g++ does not
-/// write, so none is read: each name is the proposal that it was before, and
-/// is counted as one. With the list read, both programs lose or change a row.
+/// WP-852 §3: for g++ a name of the front end's list is the only one of its
+/// role, one that it knows to differ gives no row, and for any other reason the
+/// proposal stays.
 #[test]
-fn no_row_of_the_list_is_read_for_gcc() {
+fn a_name_for_gcc_is_of_the_list_or_a_proposal() {
     let tagged = "\
 namespace legacy {
 template <class T> struct holder { int get(); };
@@ -805,26 +811,40 @@ inline std::initializer_list<D> il = {D{1}};
 }
 unsigned long use() { return legacy::il.size(); }
 ";
-    let of = |text: &str| {
+    let constrained = "\
+namespace legacy { struct E { int v; }; }
+template <class T> requires(sizeof(T) > 1) int g(const T &) { return 7; }
+int plain(const legacy::E &) { return 1; }
+int use() { return g(legacy::E{}); }
+";
+    let of = |text: &str, standards: &[&str]| {
         let mut all = Vec::new();
         for major in [13, 14] {
-            for standard in STANDARDS {
+            for standard in standards {
                 let argv = ["g++", &format!("-std={standard}")];
                 let touch = Some(rule_of(("legacy", "acme")));
                 let out = walk_by(&scratch(), text, &argv, (Family::Gnu, major), None, touch);
                 let kept = out.symbols.iter().filter(|s| s.always);
                 let kept: BTreeSet<_> =
                     kept.map(|s| String::from_utf8(s.row.symbol.clone()).unwrap()).collect();
-                assert_eq!(counter(&out, "proposed.not_asked"), counter(&out, "rows"));
-                assert!(!out.counters.iter().any(|c| c.name.contains(".reason.")));
-                all.push(kept);
+                let divergent = counter(&out, "reason.known_divergence");
+                all.push((kept, [counter(&out, "proposed.without_row"), divergent]));
             }
         }
         all
     };
-    for (text, want) in [(tagged, TAGGED), (list, LIST)] {
-        for kept in of(text) {
+    for (text, want, unlisted) in [(tagged, TAGGED, 1), (list, LIST, 2)] {
+        for (kept, counts) in of(text, &STANDARDS) {
             assert_eq!(kept.iter().map(String::as_str).collect::<Vec<_>>(), want);
+            assert_eq!(counts, [unlisted, 0]);
         }
     }
+    // `plain` has the name of the list. That of `g` holds a condition: the list
+    // knows that g++ 13 writes none, and does not know the form of g++ 14.
+    let plain = ["_Z5plainRKN6legacy1EE", "_ZTIN6legacy1EE", "_ZTSN6legacy1EE"].map(str::to_owned);
+    let g = "_Z1gIN6legacy1EEQgtstT_Li1EEiRKS2_".to_owned();
+    let of_13 = (BTreeSet::from(plain.clone()), [0, 1]);
+    let of_14 = (plain.into_iter().chain([g]).collect(), [1, 0]);
+    let want = [of_13.clone(), of_13, of_14.clone(), of_14];
+    assert_eq!(of(constrained, &["c++20", "c++23"]), want);
 }

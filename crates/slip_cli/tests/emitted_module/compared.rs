@@ -9,7 +9,8 @@ use slip_exec::process::Limits;
 use crate::emitted::build::{Builder, Compiler, find_program};
 use crate::emitted::compare::{Comparison, Verdict, compare};
 use crate::emitted::tests::{command, scratch, write};
-use crate::rows;
+use crate::judged::files;
+use crate::{rows, why};
 
 const COMPILERS: [&str; 2] = ["g++", "clang++-19"];
 
@@ -40,7 +41,8 @@ fn compared(before: &str, after: &str, pairs: &[(&str, &str)]) -> Comparison {
 }
 
 /// §2: functions that only a constraint or the kind of a template parameter
-/// tells apart are two, whatever a demangler prints for them.
+/// tells apart are two, whatever a demangler prints for them. These are only
+/// used: that the one became the other is a guess that no reader confirms.
 #[test]
 fn wp713_overloads_that_only_a_template_parameter_tells_apart_differ() {
     let constraint = "template <class T> concept Any = true;
@@ -60,7 +62,15 @@ int main() { return f(1); }
     let texts = emitted("overloads", "clang++-19", &["-std=c++20"], &programs);
     for pair in texts.chunks(2) {
         let found = compared(&pair[0], &pair[1], &[]);
-        assert!(matches!(found.verdict, Verdict::NoAnswer { .. }), "{found:?}");
+        let guessed: Vec<_> = found.pairs.values().filter(|pair| pair.by_order).collect();
+        assert!(matches!(guessed[..], [pair] if !pair.defined), "{found:?}");
+    }
+    let programs = programs.map(|text| text.replace("main()", "NAME()"));
+    for pair in programs.chunks(2) {
+        let texts = [[pair[0].clone(), pair[1].clone()]];
+        let dir = scratch("overloads-judged");
+        let (said, _) = files(&dir, ["clang++-19", "-std=c++20"], &texts);
+        assert!(why(&said[0]).ends_with("nothing compared defines the symbol"), "{said:?}");
     }
 }
 

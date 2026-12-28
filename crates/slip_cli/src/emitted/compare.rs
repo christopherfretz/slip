@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::Digest;
 
 use super::asm::{self, Emitted, Part};
-use super::identity::{Sides, Symbols, identity};
+use super::identity::{Identity, Pairs, Sides, Symbols, Unplaced, identity};
+use super::order::{Rule, shows_only_its_name};
 
 /// What the comparison of one command's two texts says.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,7 +46,9 @@ pub(crate) struct Comparison {
     /// The names of types that a program can read and that follow the rename.
     pub type_names: BTreeSet<(String, String)>,
     /// The symbols that changed and that other files see: before and now.
-    pub pairs: BTreeMap<String, String>,
+    pub pairs: Pairs,
+    /// The rule about symbols without a name that gives no answer.
+    pub rule: Option<Rule>,
 }
 
 /// The first text in which two definitions of an entity differ, as
@@ -179,8 +182,19 @@ fn from_difference(a: &str, b: &str) -> (String, String) {
 
 /// Compares what `source` and `image` emit, with the front end's symbols of
 /// both.
+#[cfg(test)]
 pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>) -> Comparison {
-    let mut names = identity(&Symbols::of(source), &Symbols::of(image), rows);
+    compare_symbols([source, image], [&Symbols::of(source), &Symbols::of(image)], rows)
+}
+
+/// The same with the symbols of the two texts. A pair by order that the
+/// comparison used is a guess still: [`super::order::unconfirmed`].
+pub(super) fn compare_symbols(
+    [source, image]: [&str; 2],
+    [before, after]: [&Symbols<'_>; 2],
+    rows: Sides<'_>,
+) -> Comparison {
+    let mut names = identity(before, after, rows);
     let p = asm::emitted(source, &names.source);
     let q = asm::emitted(image, &names.image);
     let mut out = Comparison {
@@ -188,10 +202,14 @@ pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>) -> Comparison 
         entities: p.entities.values().map(|parts| parts.len() as u64).sum(),
         moved: p.moved.len() as u64,
         type_names: BTreeSet::new(),
-        pairs: std::mem::take(&mut names.pairs),
+        pairs: described(&mut names, image, &p, &q),
+        rule: None,
     };
     let keys = |name: &str| names.keys.get(name).into_iter().flatten().copied();
     let mut rest = Rest::default();
+    let shows_nothing = |(a, pair): &(&String, &super::identity::Pair)| {
+        pair.by_order && (shows_only_its_name(a) || shows_only_its_name(&pair.now))
+    };
     if let Some(why) = asm::marked(source, image) {
         let first = "(characters)".to_owned();
         out.verdict = Verdict::NoAnswer { first, why, movers: BTreeSet::new() };
@@ -201,8 +219,11 @@ pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>) -> Comparison 
     } else if names.only_gone()
         && let Some((first, why)) = differs(&p, &q, &mut rest)
     {
-        let all = differing(&p, &q).into_iter().chain([first.as_str()]);
-        let movers = all.flat_map(keys).collect();
+        let all: BTreeSet<&str> = differing(&p, &q).into_iter().chain([first.as_str()]).collect();
+        // What a guess names has no entity, and is of those that use it.
+        let guessed = out.pairs.values().filter(|pair| pair.by_order && all.contains(&*pair.now));
+        let users = guessed.flat_map(|pair| pair.users.iter().copied());
+        let movers = all.iter().flat_map(|name| keys(name)).chain(users).collect();
         out.verdict = Verdict::Differs { first, why, movers };
     } else if let Some((first, why)) = names.unplaced.iter().min_by_key(|(_, why)| **why) {
         // What has no entity is of those that use it.
@@ -210,7 +231,14 @@ pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>) -> Comparison 
             names.unplaced.keys().map(String::as_str).partition(|s| keys(s).next().is_none());
         let users = [&p, &q].into_iter().flat_map(|e| e.users(&alone));
         let movers = known.iter().copied().chain(users).flat_map(keys).collect();
+        out.rule = (*why == Unplaced::NoName).then_some(Rule::Numbers);
         let (first, why) = (first.clone(), why.why().to_owned());
+        out.verdict = Verdict::NoAnswer { first, why, movers };
+    } else if let Some((first, _)) = out.pairs.iter().find(shows_nothing) {
+        let (first, why) = (first.clone(), Rule::TypeName.why().to_owned());
+        let all = out.pairs.iter().filter(shows_nothing);
+        let movers = all.flat_map(|(_, pair)| pair.users.iter().copied()).collect();
+        out.rule = Some(Rule::TypeName);
         out.verdict = Verdict::NoAnswer { first, why, movers };
     } else if let Some(text) = rest.0 {
         out.verdict = text;
@@ -221,6 +249,36 @@ pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>) -> Comparison 
         out.type_names = changed.map(|(a, b)| (a.clone(), b.clone())).collect();
     }
     out
+}
+
+/// The pairs of `names`, with whether both texts define the symbol and, for a
+/// guess, the entities that use it.
+fn described(names: &mut Identity, image: &str, p: &Emitted, q: &Emitted) -> Pairs {
+    let mut pairs = std::mem::take(&mut names.pairs);
+    for pair in pairs.values_mut() {
+        pair.defined = [p, q].iter().all(|e| e.entities.contains_key(&pair.now));
+    }
+    let guessed = pairs.values().filter(|pair| pair.by_order);
+    let guessed: Vec<String> = guessed.map(|pair| pair.now.clone()).collect();
+    if guessed.is_empty() {
+        return pairs;
+    }
+    let mut users = guessed.iter().map(|now| (now.as_str(), BTreeSet::new())).collect();
+    for side in [p, q] {
+        side.add_users(&mut users);
+    }
+    let groups = [p.groups(), q.groups()];
+    for pair in pairs.values_mut().filter(|pair| pair.by_order) {
+        // The name of a group that no line uses is defined by what it holds.
+        pair.defined |= groups.iter().all(|groups| groups.contains(&*pair.now));
+        if !pair.defined {
+            // If the texts are equal under the pairs, the source has the same line.
+            pair.named_by = asm::unread_form(image, &pair.now).map(str::to_owned);
+        }
+        let entities = users.get(pair.now.as_str()).into_iter().flatten();
+        pair.users = entities.filter_map(|e| names.keys.get(*e)).flatten().copied().collect();
+    }
+    pairs
 }
 
 /// The first entity that uses another local object or function than before,

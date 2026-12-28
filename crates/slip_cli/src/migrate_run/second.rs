@@ -9,7 +9,7 @@ use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use slip_digest::symbols::NOT_ASKED;
+use slip_digest::symbols::{NOT_ASKED, UNLISTED};
 use slip_exec::process::{self, Limits};
 use slip_exec::store::Store;
 use slip_kiln::unit_symbols::Family;
@@ -21,7 +21,9 @@ use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::MigrationReport;
 
-use super::super::emitted::{Answer, Judge, Outside, Reader, Same, build};
+use super::super::emitted::{
+    Answer, ByOrder, Commands, Cover, Judge, Outside, Reader, Rest, Rule, Same, build,
+};
 use super::super::symbols::Compilers;
 use super::MigrateRunArgs;
 use super::judge::{Basis, FIRST_JUDGE_ROUND};
@@ -29,7 +31,8 @@ use super::outside::{self, Held, Rows};
 use super::publication::Verdict;
 use super::{Failure, Result, Value, commands, json_obj, json_u64};
 
-/// What the comparison said of one image.
+/// What the comparison said of one image, when it was asked about all readers
+/// of the run the last time.
 #[derive(Debug, Default)]
 struct Said {
     /// The readers of the run, and those that it was asked about.
@@ -38,14 +41,20 @@ struct Said {
     /// By reader; a reader of nothing that the image changes has none.
     answers: BTreeMap<Digest, Answer>,
     /// By compared reader the rows of its source whose names are proposals,
-    /// not of the front end's list.
-    proposed: BTreeMap<Digest, u64>,
+    /// not of the front end's list: those of classes, for which it is not asked,
+    /// and those that it does not have.
+    proposed: BTreeMap<Digest, [u64; 2]>,
+    /// Of the symbols that the front end does not name.
+    by_order: ByOrder,
     /// The refused readers that the command line publishes all the same.
     released: BTreeSet<Digest>,
     /// The commands that the front end does not take and that may read a file
     /// which the image changes.
     outside: Vec<Held>,
 }
+
+/// Why a reader has no answer when it is asked about alone.
+const NOT_IN_THE_WHOLE: &str = "the question about all readers did not have this reader";
 
 /// What the comparison said of each image it was asked about.
 #[derive(Debug, Default)]
@@ -57,6 +66,14 @@ pub(super) struct Images {
     doubts: BTreeMap<Digest, Doubt>,
     /// The commands that the front end does not take.
     pub outside: Rows,
+    /// The databases that are not what they were for the plan.
+    pub databases_changed: Vec<String>,
+    /// The parts of the commands that were asked about pairs by order the last
+    /// time. A reader that is refused makes names stay, and the image that the
+    /// run ends with has no such pair then.
+    commands: Option<Cover>,
+    /// What was compiled for the pairs by order alone.
+    rest: Rest,
 }
 
 /// A reader that the comparison refused, and its price.
@@ -153,6 +170,8 @@ pub(super) struct Refusal {
     pub movers: BTreeSet<Digest>,
     /// The changed files that its compiler reads and the front end does not.
     pub unlisted: BTreeSet<Vec<u8>>,
+    /// What other commands emit is part of the reason.
+    pub together: bool,
     /// How verify accepts the reader.
     verify: &'static str,
 }
@@ -243,7 +262,7 @@ fn shard(
 pub(super) fn judge(
     args: &MigrateRunArgs,
     store: &Store,
-    readers: (&[Observer], &[Outside]),
+    (readers, all): (&[Observer], &Commands),
     err: &mut dyn Write,
 ) -> Result<Judge> {
     let scratch = store.scratch_dir().map_err(|e| commands::store_failure(store.root(), &e))?;
@@ -259,7 +278,7 @@ pub(super) fn judge(
         let _ = writeln!(err, "slip: {line}");
     };
     let dir = scratch.join("emitted");
-    Judge::with(dir, readers, &args.compilers, pool, limits, budget, &mut say)
+    Judge::with(dir, readers, all, &args.compilers, pool, limits, budget, &mut say)
         .map_err(|e| Failure::Input(format!("migrate run: {e}")))
 }
 
@@ -307,6 +326,11 @@ impl Second {
     /// compared too. A pass that edits the image of an earlier one is not
     /// asked about: the last gate compares the flat image with the original
     /// source.
+    ///
+    /// Only the question about all the readers of a run is put to the
+    /// compilers. What one emits can hold another back, so a question about
+    /// fewer gets what that one said of them, and changes no count of it
+    /// (WP-862 §2).
     pub fn compare(
         &self,
         images: &mut Images,
@@ -340,6 +364,19 @@ impl Second {
                     .map(|files| files.iter().map(|f| path(f)).collect()),
             })
             .collect();
+        if basis.selected.len() < basis.selection.len() {
+            let answers = readers.iter().map(|r| r.observer.id);
+            let answers = answers.filter_map(|r| Some((r, images.answer_again(id, r)?))).collect();
+            self.refuse(
+                images,
+                basis,
+                (id, movers),
+                (&readers, &changed),
+                &answers,
+                (checked, verdict),
+            );
+            return Ok(());
+        }
         let near = |reader: &Observer, files: &BTreeSet<PathBuf>| self.near(reader, files);
         let (store, plan) = (basis.store, basis.plan_id);
         // The walk of the source that verify compared the image with.
@@ -349,34 +386,66 @@ impl Second {
             let (image, _) = shard(store, (&plan, Phase::Verify, round), observer)?;
             let (source, id) = shard(store, (&plan, Phase::Map, of_source), observer)?;
             let sides = crate::symbols::sides(store, (&source, id), &image)?;
-            let rows = source.counters.iter().find(|c| c.name == NOT_ASKED).map_or(0, |c| c.value);
+            let count = |name: &str| source.counters.iter().find(|c| c.name == name);
+            let rows = [NOT_ASKED, UNLISTED].map(|name| count(name).map_or(0, |c| c.value));
             proposed.lock().unwrap_or_else(PoisonError::into_inner).insert(observer.id, rows);
             sides.ok_or_else(|| {
                 "the front end's symbols of the source and of the image are not there".to_owned()
             })
         };
-        let answers = self
+        let (answers, by_order) = self
             .judge
             .compare(&readers, &changed, &near, &known)
-            .map_err(|e| Failure::Input(format!("migrate run: the image for the compiler: {e}")))?;
+            .map_err(|e| Failure::Input(format!("migrate run: {e}")))?;
         if process::shutting_down() {
             return Err(Failure::Interrupted);
         }
-        let said = images.said.entry(id).or_default();
-        said.proposed.extend(proposed.into_inner().unwrap_or_else(PoisonError::into_inner));
-        for (observer, answer) in &answers {
-            let Answer::Refused { why, first, movers: keys } = answer else { continue };
+        images.rest = self.judge.rest();
+        let asked = readers.iter().map(|r| r.observer.id);
+        let said = Said {
+            readers: basis.selection.len(),
+            asked: asked.collect(),
+            answers: answers.clone(),
+            proposed: proposed.into_inner().unwrap_or_else(PoisonError::into_inner),
+            by_order,
+            released: BTreeSet::new(),
+            outside: images.outside.held(&changed),
+        };
+        images.add(id, said);
+        self.refuse(
+            images,
+            basis,
+            (id, movers),
+            (&readers, &changed),
+            &answers,
+            (checked, verdict),
+        );
+        Ok(())
+    }
+
+    /// Refuses in `verdict` the readers of `image` that `answers` refuses.
+    fn refuse(
+        &self,
+        images: &mut Images,
+        basis: &Basis<'_>,
+        (image, movers): (Digest, &BTreeSet<Digest>),
+        (readers, changed): (&[Reader<'_>], &BTreeMap<PathBuf, Vec<u8>>),
+        answers: &BTreeMap<Digest, Answer>,
+        (checked, verdict): (&MigrationReport, &mut Verdict),
+    ) {
+        for (observer, answer) in answers {
+            let Answer::Refused { why, first, movers: keys, together } = answer else { continue };
             if self.released.contains(observer) {
-                said.released.insert(*observer);
+                images.said.entry(image).or_default().released.insert(*observer);
                 continue;
             }
             let main = basis.selected.iter().find(|o| o.id == *observer).map(|o| &o.main.path);
             let movers = self.entities.named(*observer, keys, movers);
-            let unlisted = self.unlisted(*observer, &readers, &changed);
+            let unlisted = self.unlisted(*observer, readers, changed);
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());
             let (why, first) = (why.clone(), first.clone());
-            let refusal = Refusal { why, first, movers, unlisted, verify };
+            let refusal = Refusal { why, first, movers, unlisted, together: *together, verify };
             images
                 .doubts
                 .entry(*observer)
@@ -385,10 +454,6 @@ impl Second {
             verdict.held_back_by.add(*observer, main.map_or(&[], |m| m.as_slice()), &refusal);
             verdict.emitted.insert(*observer, refusal);
         }
-        said.outside = images.outside.held(&changed);
-        let asked = readers.iter().map(|r| r.observer.id);
-        images.add(id, basis.selection.len(), asked, answers);
-        Ok(())
     }
 
     /// The time that the comparison and the questions took in the run.
@@ -433,25 +498,38 @@ impl Second {
 }
 
 impl Images {
-    /// A run of `readers` readers asked about those of `asked`, perhaps
-    /// again about one that verify did not accept at first.
-    pub fn add(
-        &mut self,
-        image: Digest,
-        readers: usize,
-        asked: impl IntoIterator<Item = Digest>,
-        answers: BTreeMap<Digest, Answer>,
-    ) {
+    /// Notes what one question about all readers says of `image`. It takes the
+    /// place of an earlier one: each answer holds for the readers that were
+    /// asked together, so two questions do not add up to one.
+    fn add(&mut self, image: Digest, said: Said) {
         self.last = Some(image);
-        let said = self.said.entry(image).or_default();
-        said.readers = readers;
-        said.asked.extend(asked);
-        said.answers.extend(answers);
+        if let Some(commands) = &said.by_order.commands {
+            self.commands = Some(commands.clone());
+        }
+        self.said.insert(image, said);
     }
 
-    /// Whether the comparison was asked about every reader of `image`.
+    /// The answer about `reader` that the question about all readers gave, for
+    /// one about it alone. `None`: it reads nothing that the image changes.
+    fn answer_again(&self, image: Digest, reader: Digest) -> Option<Answer> {
+        match self.said.get(&image) {
+            Some(said) if said.asked.contains(&reader) => said.answers.get(&reader).cloned(),
+            _ => Some(Answer::Refused {
+                why: NOT_IN_THE_WHOLE.into(),
+                first: None,
+                movers: BTreeSet::new(),
+                together: true,
+            }),
+        }
+    }
+
+    /// Whether one question had every reader of `image`, and every command of
+    /// the database if an answer rests on a pair by order.
     pub fn compared(&self, image: Digest) -> bool {
-        self.said.get(&image).is_some_and(|said| said.asked.len() == said.readers)
+        self.said.get(&image).is_some_and(|said| {
+            let commands = said.by_order.commands.as_ref();
+            said.asked.len() == said.readers && commands.is_none_or(|c| c.not_judged == 0)
+        })
     }
 
     fn held(&self, image: Option<Digest>) -> &[Held] {
@@ -634,27 +712,84 @@ impl Images {
             "compared what is emitted for {compared} of {readers} reader(s); not for {unread} that read no changed file, {unaccepted} that verify does not accept, {missing} not compiled"
         );
         let mut fields = counts.map(|(name, n)| (name, json_u64(n as u64))).to_vec();
-        let (by, rows) = self.proposed(image);
-        let without =
-            json_obj(vec![("readers", json_u64(by as u64)), ("not_asked", json_u64(rows))]);
+        let (by, [of_classes, unlisted]) = self.proposed(image);
+        let without = json_obj(vec![
+            ("readers", json_u64(by as u64)),
+            ("not_asked", json_u64(of_classes)),
+            ("not_listed", json_u64(unlisted)),
+        ]);
         fields.push(("proposed_without_row", without));
+        fields.push(("paired_by_order", self.by_order(image)));
+        fields.push(("compiled_for_pairs", self.compiled_for_pairs()));
+        let changed = self.databases_changed.iter().cloned().map(Value::Str);
+        fields.push(("databases_changed", Value::Array(changed.collect())));
         (json_obj(fields), (unread < readers).then_some(line))
     }
 
+    /// The pairs of symbols that the front end does not name, in `image`, and
+    /// the refusals for such a symbol by each rule, in every image of the run:
+    /// a reader that is refused makes names stay, and the next image has none.
+    fn by_order(&self, image: Option<Digest>) -> Value {
+        let said = image.and_then(|image| self.said.get(&image));
+        let (pairs, in_vain) = said.map_or((0, 0), |s| (s.by_order.pairs, s.by_order.in_vain));
+        let count = |rule: Rule| {
+            let images = self.said.values();
+            json_u64(images.filter_map(|said| said.by_order.refused.get(&rule)).sum())
+        };
+        let rules = Rule::ALL.map(|rule| (rule.name(), count(rule))).to_vec();
+        let mut named_by: BTreeMap<&str, u64> = BTreeMap::new();
+        for (name, n) in self.said.values().flat_map(|said| &said.by_order.named_by) {
+            *named_by.entry(name).or_default() += n;
+        }
+        let first = self.said.values().filter_map(|said| said.by_order.named_first.as_ref()).min();
+        let mut named_by: Vec<_> =
+            named_by.into_iter().map(|(name, n)| (name, json_u64(n))).collect();
+        named_by.extend(first.map(|first| ("first", Value::Str(first.clone()))));
+        json_obj(vec![
+            ("pairs", json_u64(pairs)),
+            ("refused", json_obj(rules)),
+            ("undefined_named_by", json_obj(named_by)),
+            ("named_not_in_text", json_u64(in_vain)),
+            ("commands", self.commands.as_ref().map_or(Value::Null, cover)),
+        ])
+    }
+
+    /// The commands of the run that were compiled only to see which symbols
+    /// they have, and those that give no text.
+    fn compiled_for_pairs(&self) -> Value {
+        let silent = self.rest.silent.iter().map(|((main, id), none)| {
+            json_obj(vec![
+                ("main", Value::Str(main.clone())),
+                ("command", Value::Str(id.to_string())),
+                ("kind", Value::Str(none.kind.name().into())),
+                ("reason", Value::Str(none.why.clone())),
+            ])
+        });
+        let cpu = self.rest.cpu.map_or(Value::Null, |t| Value::Float(t.as_secs_f64()));
+        json_obj(vec![
+            ("commands", json_u64(self.rest.compiled)),
+            ("read_as_written", json_u64(self.rest.as_written)),
+            ("compiler_cpu_seconds", cpu),
+            ("without_text", Value::Array(silent.collect())),
+        ])
+    }
+
     /// The compared readers with a name in the rows of their source that is not
-    /// of the front end's list, and the number of these names.
-    fn proposed(&self, image: Option<Digest>) -> (usize, u64) {
+    /// of the front end's list, and the numbers of these names.
+    fn proposed(&self, image: Option<Digest>) -> (usize, [u64; 2]) {
         let said = image.or(self.last).and_then(|image| self.said.get(&image));
         let rows = said.into_iter().flat_map(|said| said.proposed.values());
-        rows.filter(|n| **n > 0).fold((0, 0), |(by, rows), n| (by + 1, rows + n))
+        let rows = rows.filter(|rows| **rows != [0, 0]);
+        rows.fold((0, [0, 0]), |(by, [a, b]), [c, d]| (by + 1, [a + c, b + d]))
     }
 
     /// The same as a line of the output, if there is one.
     pub fn proposed_line(&self, image: Option<Digest>) -> Option<String> {
-        let (by, rows) = self.proposed(image);
+        let (by, [of_classes, unlisted]) = self.proposed(image);
+        let rows = of_classes + unlisted;
         (rows > 0).then(|| {
             format!(
-                "{rows} name(s) of {by} compared reader(s) are proposed without a row of the front end's list: not_asked"
+                "{rows} name(s) of {by} compared reader(s) are proposed without a row of the front end's list: not_asked {of_classes}, not_listed {unlisted}"
             )
         })
     }
@@ -695,6 +830,20 @@ impl Images {
     }
 }
 
+/// The parts of the entries of the database, which add up to the first number.
+fn cover(of: &Cover) -> Value {
+    let without = of.without_text.iter().map(|(kind, n)| (kind.name(), json_u64(*n)));
+    json_obj(vec![
+        ("entries", json_u64(of.entries)),
+        ("compared", json_u64(of.compared)),
+        ("noted_from_one_text", json_u64(of.noted)),
+        ("no_object", json_u64(of.no_object)),
+        ("without_text", json_obj(without.collect())),
+        ("not_judged", json_u64(of.not_judged)),
+        ("adds_up", Value::Bool(of.adds_up())),
+    ])
+}
+
 fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
     let type_name = |(a, b): &(String, String)| {
         json_obj(vec![("before", Value::Str(a.clone())), ("after", Value::Str(b.clone()))])
@@ -725,7 +874,26 @@ pub(super) mod tests {
         match what {
             "equal" => Answer::Same(Same { version: "a compiler 1.0".into(), ..Same::default() }),
             "no compiler" => Answer::NotCompiled { compiler: "/no/c++".into() },
-            why => Answer::Refused { why: why.into(), first: None, movers: BTreeSet::new() },
+            why => Answer::Refused {
+                why: why.into(),
+                first: None,
+                movers: BTreeSet::new(),
+                together: false,
+            },
+        }
+    }
+
+    impl Images {
+        /// One question about all of `readers` readers that had `asked`.
+        pub fn tell(
+            &mut self,
+            image: Digest,
+            readers: usize,
+            asked: impl IntoIterator<Item = Digest>,
+            answers: BTreeMap<Digest, Answer>,
+        ) {
+            let asked = asked.into_iter().collect();
+            self.add(image, Said { readers, asked, answers, ..Said::default() });
         }
     }
 
@@ -773,31 +941,75 @@ pub(super) mod tests {
         let answers: BTreeMap<_, _> =
             answers.map(|(what, n)| (Digest([n; 32]), said(what))).collect();
         let mut images = Images::default();
-        images.add(image, 4, answers.keys().copied().collect::<Vec<_>>(), answers);
+        images.tell(image, 4, answers.keys().copied().collect::<Vec<_>>(), answers);
         assert_eq!(images.not_compiled(image), ["NOT COMPILED: 2 commands, /no/c++"]);
         assert!(images.not_compiled(Digest([8; 32])).is_empty());
     }
 
-    /// WP-713 §9: every reader of the run is in one part, also one that was
-    /// asked about again.
+    /// WP-713 §9: every reader of the run is in one part, by the last question
+    /// about all of them.
     #[test]
     fn wp713_the_parts_of_the_readers_add_up() {
         let image = Digest([9; 32]);
         let id = |n| Digest([n; 32]);
         let mut images = Images::default();
         let first = [(id(1), said("equal")), (id(2), said("no compiler"))].into();
-        images.add(image, 5, [1, 2, 3].map(id), first);
-        images.add(image, 5, [1, 4].map(id), [(id(1), said("no"))].into());
+        images.tell(image, 5, [1, 2, 3].map(id), first);
+        images.tell(image, 5, [1, 4].map(id), [(id(1), said("no"))].into());
         let counts = images.counts(image).unwrap();
-        assert_eq!(counts.map(|(_, n)| n), [5, 1, 2, 1, 1]);
+        assert_eq!(counts.map(|(_, n)| n), [5, 1, 1, 3, 0]);
         assert!(images.counts(id(8)).is_none());
         assert!(images.readers(Some(image)).1.is_some());
         // Everything stayed: the counts are in the summary, and no line.
-        images.add(id(7), 2, [1, 2].map(id), BTreeMap::new());
+        images.tell(id(7), 2, [1, 2].map(id), BTreeMap::new());
         let (counts, line) = images.readers(Some(id(7)));
         assert_eq!(counts.get("no_changed_file"), Some(&json_u64(2)));
         assert_eq!(line, None);
         // The same for a run that ends without an image: the last one counts.
         assert_eq!(images.readers(None), (counts, None));
+    }
+
+    /// WP-862 §2: what one question about all readers left out is not made up
+    /// by another one, whose answers rest on other readers. The commands of
+    /// the database are asked of it too, if it had a pair by order.
+    #[test]
+    fn wp862_one_question_has_to_have_every_reader() {
+        let [image, a, b, c] = [9, 1, 2, 3].map(|n| Digest([n; 32]));
+        let equal = |of: &[Digest]| of.iter().map(|id| (*id, said("equal"))).collect();
+        let mut images = Images::default();
+        images.tell(image, 3, [a, b], equal(&[a, b]));
+        assert!(!images.compared(image));
+        images.tell(image, 3, [b, c], equal(&[b, c]));
+        assert!(!images.compared(image) && !images.same(image, a) && images.same(image, c));
+        for (not_judged, compared) in [(0, true), (1, false)] {
+            let commands =
+                Cover { entries: 3 + not_judged, compared: 3, not_judged, ..Cover::default() };
+            assert!(commands.adds_up());
+            let by_order = ByOrder { commands: Some(commands), ..ByOrder::default() };
+            let (asked, answers) = ([a, b, c].into(), equal(&[a, b, c]));
+            images.add(image, Said { readers: 3, asked, answers, by_order, ..Said::default() });
+            assert_eq!(images.compared(image), compared);
+        }
+        images.tell(image, 3, [a, b, c], equal(&[a, b, c]));
+        assert!(images.compared(image));
+    }
+
+    /// WP-862 §2: a question about one reader gets what the one about all said
+    /// of it. One that this did not have is refused.
+    #[test]
+    fn wp862_a_reader_the_whole_question_did_not_have_is_refused_alone() {
+        let [image, same, unread, late] = [9, 1, 2, 3].map(|n| Digest([n; 32]));
+        let mut images = Images::default();
+        let not_there = |images: &Images, reader| {
+            let Some(Answer::Refused { why, .. }) = images.answer_again(image, reader) else {
+                return false;
+            };
+            why == "the question about all readers did not have this reader"
+        };
+        assert!(not_there(&images, same));
+        images.tell(image, 3, [same, unread], [(same, said("equal"))].into());
+        assert_eq!(images.answer_again(image, same), Some(said("equal")));
+        assert_eq!(images.answer_again(image, unread), None);
+        assert!(not_there(&images, late));
     }
 }

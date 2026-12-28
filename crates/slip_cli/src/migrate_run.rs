@@ -396,16 +396,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let sel_indices = selected_indices(&plan, &a.run, err);
     let selected: Vec<Observer> = sel_indices.iter().map(|&i| plan.observers[i].clone()).collect();
 
-    let (outside, left_out) = outside::of_plan(&plan, &a.run);
-    let released = second::released(a, &selected, &outside)?;
-    let readers = (selected.as_slice(), outside.as_slice());
+    let all = outside::of_plan(&plan).map_err(|e| Failure::Input(format!("migrate run: {e}")))?;
+    let released = second::released(a, &selected, all.outside())?;
+    let readers = (selected.as_slice(), &all);
     let second = a.site_ladders.then(|| second::judge(a, &store, readers, err)).transpose()?;
     let named = second.as_ref().map(|judge| second::name_compilers(a, &store, &selected, judge));
     let named = named.transpose()?;
     let a = named.as_ref().unwrap_or(a);
     let mut outside = second
         .as_ref()
-        .map_or_else(outside::Rows::default, |judge| outside::Rows::ask(judge, &outside, err));
+        .map_or_else(outside::Rows::default, |judge| outside::Rows::ask(judge, all.outside(), err));
     outside
         .release(&released, &a.compilers.not_asked)
         .map_err(|e| Failure::Input(format!("migrate run: {e}")))?;
@@ -649,6 +649,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     judge_driver.second =
         second.map(|judge| second::Second::new(judge, &ownership, entities, released));
     judge_driver.images.outside = outside;
+    judge_driver.images.databases_changed = all.changed().to_vec();
 
     let blob_store = StoreFactBlobs(&store);
     let mut bank: Option<passes::Bank> = None;
@@ -2281,7 +2282,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     });
     let by_another = published.map_or_else(Vec::new, |image| images.compiled_by_another(image));
     let exceptions = [&*not_confirmed, &*not_compiled, &*by_another].concat();
-    let not_selected = outside::not_selected(&plan, &selected, &left_out);
+    let not_selected = outside::not_selected(&plan, &selected);
     let (emitted_readers, compared) = images.readers(judged);
     let proposed = images.proposed_line(judged);
     let (unconfirmed, doubts) = images.unconfirmed(judged, final_edit_set.is_some(), &selected);

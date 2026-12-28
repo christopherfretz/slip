@@ -15,6 +15,7 @@ fn symbols<'a>(all: &[&'a str]) -> Symbols<'a> {
     let name = |s: &&'a str| s.trim_start_matches('~');
     Symbols {
         all: all.iter().map(name).collect(),
+        order: all.iter().map(name).collect(),
         local: all.iter().filter(|s| s.starts_with('~')).map(name).collect(),
     }
 }
@@ -26,7 +27,15 @@ fn placed(source: &[&str], image: &[&str], before: &[SymbolRow], after: &[Symbol
     let found = identity(&symbols(source), &symbols(image), (before, after));
     assert_eq!(found.source.len(), source.len());
     assert_eq!(found.image.len(), image.len());
-    (found.pairs.into_iter().collect(), found.unplaced.into_iter().collect())
+    let pairs = found.pairs.into_iter().filter(|(_, pair)| !pair.by_order);
+    (pairs.map(|(a, pair)| (a, pair.now)).collect(), found.unplaced.into_iter().collect())
+}
+
+/// The pairs by order alone, and what has no place.
+fn guessed(source: &[&str], image: &[&str], before: &[SymbolRow], after: &[SymbolRow]) -> Placed {
+    let found = identity(&symbols(source), &symbols(image), (before, after));
+    let pairs = found.pairs.into_iter().filter(|(_, pair)| pair.by_order);
+    (pairs.map(|(a, pair)| (a, pair.now)).collect(), found.unplaced.into_iter().collect())
 }
 
 fn pair(a: &str, b: &str) -> (String, String) {
@@ -55,8 +64,9 @@ fn wp713_a_changed_symbol_is_placed_by_the_rows_of_both_sides() {
     use Unplaced::{NoName, OtherName};
     let (before, after) = (plain(&[(1, "_Za")]), plain(&[(1, "_Zb")]));
     assert_eq!(placed(&["_Za"], &["_Zb"], &before, &after), (vec![pair("_Za", "_Zb")], vec![]));
-    let none = left(&[("_Za", NoName), ("_Zb", NoName)]);
-    assert_eq!(placed(&["_Za"], &["_Zb"], &[], &[]), (vec![], none));
+    // Neither has a name: only their order says that they are one.
+    assert_eq!(placed(&["_Za"], &["_Zb"], &[], &[]), (vec![], vec![]));
+    assert_eq!(guessed(&["_Za"], &["_Zb"], &[], &[]), (vec![pair("_Za", "_Zb")], vec![]));
     let one = left(&[("_Za", OtherName), ("_Zb", NoName)]);
     assert_eq!(placed(&["_Za"], &["_Zb"], &before, &[]), (vec![], one.clone()));
     // The image's row has other bytes than the compiler writes.
@@ -68,8 +78,8 @@ fn wp713_a_changed_symbol_is_placed_by_the_rows_of_both_sides() {
     assert_eq!(placed(&["_Za"], &["_Zb"], &before, &plain(&[(2, "_Zb")])), (vec![], two));
     // No rows at all.
     let found = identity(&symbols(&["_Za", "_Zc"]), &symbols(&["_Zb", "_Zc"]), (&[], &[]));
-    assert!(found.pairs.is_empty());
-    assert_eq!(found.unplaced.len(), 2);
+    assert!(found.pairs["_Za"].by_order && found.pairs.len() == 1);
+    assert!(found.unplaced.is_empty());
     assert_eq!(found.source["_Zc"], Name::Kept("_Zc".to_owned()));
 }
 
@@ -177,8 +187,10 @@ fn wp713_only_a_local_symbol_needs_no_name() {
 #[test]
 fn wp713_two_readers_with_pairs_that_do_not_fit_are_named() {
     let id = |n| Digest([n; 32]);
-    let pairs = |a: &str, b: &str| BTreeMap::from([pair(a, b)]);
-    let of = |all: &[(u8, BTreeMap<String, String>)]| -> BTreeSet<Digest> {
+    let pairs = |a: &str, b: &str| -> Pairs {
+        [(a.to_owned(), Pair { now: b.to_owned(), ..Pair::default() })].into()
+    };
+    let of = |all: &[(u8, Pairs)]| -> BTreeSet<Digest> {
         conflicts(all.iter().map(|(n, pairs)| (id(*n), pairs))).into_keys().collect()
     };
     let fits = [(1, pairs("_Za", "_Zb")), (2, pairs("_Za", "_Zb")), (3, pairs("_Zc", "_Zd"))];
@@ -189,21 +201,54 @@ fn wp713_two_readers_with_pairs_that_do_not_fit_are_named() {
     assert_eq!(of(&one), [id(1), id(2)].into());
 }
 
-/// A limit: a thunk, a guard and the functions of a `thread_local` have no
-/// row, and the rows of what they are for place none of them, so neither the
-/// right image nor a wrong one has an answer.
+/// A thunk, a guard and the functions of a `thread_local` have no row, and the
+/// rows of what they are for place none of them. Their order does, right or
+/// wrong: what they hold and all readers decide.
 #[test]
-fn wp713_limit_what_is_made_for_an_entity_has_no_place() {
+fn wp862_what_is_made_for_an_entity_is_paired_by_its_order() {
     let rows = |root: &str| plain(&[(1, &format!("_ZN{root}1gE")), (2, &format!("_ZN{root}1hE"))]);
     let (before, after) = (rows("6legacy"), rows("4acme"));
     for kind in ["_ZThn16_", "_ZTv0_n32_", "_ZTcv0_n24_h16_", "_ZGV", "_ZTW", "_ZTH"] {
         let was = format!("{kind}N6legacy1gE");
         let [right, other] = ["1g", "1h"].map(|name| format!("{kind}N4acme{name}E"));
         for now in [&*right, &other, "_ZThn24_N4acme1gE"] {
-            let (pairs, open) = placed(&[&was], &[now], &before, &after);
-            assert!(pairs.is_empty(), "{was}: {pairs:?}");
-            assert!(open.iter().all(|(_, why)| *why == Unplaced::NoName), "{was}: {open:?}");
-            assert_eq!(open.len(), 2, "{was}: {now}");
+            assert_eq!(placed(&[&was], &[now], &before, &after), (vec![], vec![]), "{was}");
+            let found = guessed(&[&was], &[now], &before, &after);
+            assert_eq!(found, (vec![pair(&was, now)], vec![]), "{was}");
         }
     }
+}
+
+/// WP-862 §1: the rows place first. What is left on both sides without a name
+/// goes in the order of the texts, and unequal numbers place nothing.
+#[test]
+fn wp862_what_has_no_name_is_paired_in_the_order_of_the_texts() {
+    use Unplaced::{NoName, OtherName, TwoEntities};
+    let (before, after) = (plain(&[(1, "_Zn")]), plain(&[(1, "_Zm")]));
+    // `_Zz` stands before `_Zb` in its text, and `_Zn` has a row.
+    let found =
+        guessed(&["_Zz", "_Zn", "_Zk", "_Zb"], &["_Zk", "_Zm", "_Zy", "_Zc"], &before, &after);
+    assert_eq!(found, (vec![pair("_Zb", "_Zc"), pair("_Zz", "_Zy")], vec![]));
+    let found = guessed(&["_Zz", "_Zb"], &["_Zy"], &[], &[]);
+    assert_eq!(found, (vec![], left(&[("_Zb", NoName), ("_Zy", NoName), ("_Zz", NoName)])));
+    // A symbol that one side names is no candidate, and neither is a local one.
+    let named = guessed(&["_Za"], &["_Zb"], &plain(&[(1, "_Za")]), &plain(&[(2, "_Zb")]));
+    assert_eq!(named, (vec![], left(&[("_Za", OtherName), ("_Zb", OtherName)])));
+    let named = guessed(&["_Za"], &["_Zb"], &plain(&[(1, "_Za")]), &[]);
+    assert_eq!(named, (vec![], left(&[("_Za", OtherName), ("_Zb", NoName)])));
+    assert_eq!(guessed(&["~_Za"], &["_Zb"], &[], &[]), (vec![], left(&[("_Zb", NoName)])));
+    let two = guessed(
+        &["_Za", "_Zb"],
+        &["_Zb"],
+        &plain(&[(1, "_Za")]),
+        &plain(&[(1, "_Zb"), (2, "_Zb")]),
+    );
+    assert_eq!(two, (vec![], left(&[("_Za", OtherName), ("_Zb", TwoEntities)])));
+}
+
+/// WP-862 §1: the place of a symbol is that of its first word in the text.
+#[test]
+fn wp862_the_order_is_that_of_the_first_words() {
+    let text = "\tcall\t_Zc\n\t.section\t.text._Za,\"ax\",@progbits\n_Za:\n\tcall\t_Zb\n\tcall\t_Zc\n\t.size\t_Zd, 1\n";
+    assert_eq!(Symbols::of(text).order, ["_Zc", "_Za", "_Zb"]);
 }

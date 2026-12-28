@@ -8,6 +8,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use super::rest::{Kind, NoText};
+
 /// Directives that say something about a symbol: compared as a multiset.
 const ATTRIBUTES: [&str; 11] = [
     ".globl",
@@ -100,6 +102,33 @@ pub(super) fn words(text: &str) -> impl Iterator<Item = &str> {
     read.flat_map(names).map(|(_, name)| name).filter(|name| made(name).is_none())
 }
 
+/// Why `text` need not show every name that its object has: a statement of it
+/// makes names, or reads another file. The assembler reads directives in any
+/// case, after labels, and several statements in a line. A `;` in a string
+/// ends one here too, which can only find more.
+pub(super) fn hides(text: &str) -> Option<NoText> {
+    text.lines().flat_map(|line| line.split(';')).find_map(|statement| {
+        let mut rest = statement.trim_start();
+        while let Some((label, after)) = rest.split_once(':')
+            && !label.is_empty()
+            && label.trim_end().chars().all(symbol_char)
+        {
+            rest = after.trim_start();
+        }
+        let directive = directive(rest).to_ascii_lowercase();
+        let kind = match &*directive {
+            ".macro" | ".irp" | ".irpc" | ".altmacro" => Kind::MakesNames,
+            ".include" => Kind::ReadsAnotherFile,
+            _ => return None,
+        };
+        let does = match kind {
+            Kind::MakesNames => "can make names",
+            _ => "reads another file",
+        };
+        Some(kind.because(format!("`{directive}` {does} that its text does not show")))
+    })
+}
+
 /// Where in the made name `word` a symbol stands of which `known` says yes:
 /// `.text._Zf`, or `.rodata._Zf.str1.1`, with what the compiler puts behind
 /// it.
@@ -135,8 +164,8 @@ pub(super) fn locals(text: &str) -> BTreeSet<&str> {
             common.extend(words(line));
         } else if matches!(name, ".local" | ".lcomm") {
             local.extend(words(line));
-        } else if let Some((name, _)) = second_name(line.trim()).filter(|(_, v)| is_symbol(v)) {
-            defined.insert(name);
+        } else if let Some(given) = given(uncommented(line).trim()).filter(Given::defines) {
+            defined.insert(given.name);
         }
     }
     let own = defined.difference(&common).copied().chain(local);
@@ -179,16 +208,63 @@ fn is_symbol(value: &str) -> bool {
         && !value.starts_with(|c: char| c.is_ascii_digit())
 }
 
-/// `<name> , <value>` of `.set`.
-fn second_name(line: &str) -> Option<(&str, &str)> {
-    let rest = line.strip_prefix(".set")?;
-    let name = rest.trim_start();
-    if name.len() == rest.len() {
-        return None;
+/// A line that gives a name a value: `.set <name>, <value>`, the same with
+/// `.equ` or `.equiv`, or `<name> = <value>`.
+#[derive(Clone, Copy)]
+struct Given<'a> {
+    /// The directive, or `=`.
+    form: &'a str,
+    name: &'a str,
+    value: &'a str,
+}
+
+fn given(line: &str) -> Option<Given<'_>> {
+    let first = directive(line);
+    let (form, rest, sign) = match first {
+        ".set" | ".equ" | ".equiv" => (first, line[first.len()..].trim_start(), ','),
+        _ => ("=", line, '='),
+    };
+    let n = rest.find(|c| !symbol_char(c)).filter(|n| *n > 0)?;
+    let (name, rest) = rest.split_at(n);
+    let value = rest.trim_start().strip_prefix(sign)?.trim_start();
+    // `. = <value>` goes to another place of the section.
+    (name != "." && !value.is_empty()).then_some(Given { form, name, value })
+}
+
+impl Given<'_> {
+    /// Whether the value says what the name stands for: one symbol, a place in
+    /// the section, or one label of the compiler, the last two with or without a
+    /// number. Any other value is not read.
+    fn defines(&self) -> bool {
+        let label = || made(self.value).is_some_and(|n| is_added(&self.value[n..]));
+        is_symbol(self.value) || self.is_place() || label()
     }
-    let n = name.find(|c| !symbol_char(c)).filter(|n| *n > 0)?;
-    let value = name[n..].trim_start().strip_prefix(',')?.trim_start();
-    (!value.is_empty()).then_some((&name[..n], value))
+
+    fn is_place(&self) -> bool {
+        self.value.strip_prefix('.').is_some_and(|rest| rest.is_empty() || is_added(rest))
+    }
+}
+
+/// `+ <number>` or `- <number>`.
+fn is_added(s: &str) -> bool {
+    let number = s.trim_start().strip_prefix(['+', '-']).map(str::trim_start);
+    let digits = number.map(|n| n.strip_prefix("0x").unwrap_or(n));
+    digits.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// The directive of the first line of `text` that says something of `symbol` in
+/// a form that is not read: `symbol` is its first operand and has another one
+/// behind it. A use, as in `.quad`, is none.
+pub(super) fn unread_form<'t>(text: &'t str, symbol: &str) -> Option<&'t str> {
+    text.lines().map(|line| uncommented(line).trim()).find_map(|line| {
+        if let Some(given) = given(line) {
+            return (given.name == symbol && !given.defines()).then_some(given.form);
+        }
+        let name = directive(line);
+        let operands = line[name.len()..].trim_start().strip_prefix(symbol)?;
+        let says = name.starts_with('.') && operands.trim_start().starts_with(',');
+        (says && !ATTRIBUTES.contains(&name) && !LEFT_OUT.contains(&name)).then_some(name)
+    })
 }
 
 /// The value of a string directive and whether a zero follows it.
@@ -251,6 +327,15 @@ fn named_section(section: &str) -> (&str, Option<&str>) {
 fn one_of_several(flags: &str) -> bool {
     let mut words = flags.split(',').map(str::trim);
     words.next().is_some_and(|f| f.contains(['G', '?', 'R', 'o'])) || words.any(|w| w == "unique")
+}
+
+/// The name of the group that a section is of: with `G` in its flags it stands
+/// before `comdat`, the last word.
+fn group(section: &str) -> Option<&str> {
+    let flags = named_section(section).1?.strip_prefix('"')?;
+    let (flags, rest) = flags.split_once('"')?;
+    let mut last = rest.rsplit(',').map(str::trim);
+    (flags.contains('G') && last.next() == Some("comdat")).then(|| last.next())?
 }
 
 fn is_start_up(section: &str) -> bool {
@@ -425,28 +510,40 @@ impl<'a> Reader<'a> {
             ".section" | ".text" | ".data" | ".bss" | ".pushsection" | ".popsection" | ".previous"
         ) {
             self.enter(text, directive);
-        } else if let Some((name, value)) =
-            second_name(text).filter(|(name, value)| is_made(name) || is_symbol(value))
-        {
+        } else if let Some(given) = given(text).filter(|g| is_made(g.name) || g.defines()) {
             // A second name for a function or a constant, compared by what it
             // names, or a label for a place in one or in this section (g++ on
-            // AArch64: `.set .LANCHOR0, . + 0`). Any other value is a line where
-            // it stands.
+            // AArch64: `.set .LANCHOR0, . + 0`; Clang there: `.set <symbol>,
+            // .L_MergedGlobals+8`). Any other value is a line where it stands.
+            let Given { name, value, .. } = given;
+            let place = given.is_place();
+            if place && !is_made(name) {
+                // What the symbol stands for is where this line is.
+                self.plain(text);
+            }
             self.blocks.push(Block {
-                section: if value.starts_with(". ") { self.section } else { "" },
+                section: if place || value.starts_with(". ") { self.section } else { "" },
                 label: Some(name),
-                lines: vec![format!("= {value}")],
+                lines: vec![match value.strip_prefix('.').filter(|_| place) {
+                    Some(number) => format!("= . {}", number.trim_start()),
+                    None => format!("= {value}"),
+                }],
             });
         } else if ATTRIBUTES.contains(&directive) {
             *self.attributes.entry(text.to_owned()).or_default() += 1;
         } else if ALIGNMENT.contains(&directive) {
             self.padding.push(text);
         } else if !LEFT_OUT.contains(&directive) {
-            if self.current.is_none() {
-                self.open(self.section, None, Vec::new());
-            }
-            self.push(text.to_owned());
+            self.plain(text);
         }
+    }
+
+    /// A line of the block that it stands in.
+    fn plain(&mut self, text: &str) {
+        if self.current.is_none() {
+            self.open(self.section, None, Vec::new());
+        }
+        self.push(text.to_owned());
     }
 }
 
@@ -491,6 +588,38 @@ impl Emitted {
             !symbols.is_empty() && parts.iter().any(|part| part.lines.iter().any(uses))
         });
         using.map(|(name, _)| name.as_str())
+    }
+
+    /// The symbols that only name a group of sections with a definition of the
+    /// text in it, as `C5` does for the variants of a constructor. What such a
+    /// symbol stands for is what the group holds. The section of a table that is
+    /// written where it is used is of a group too.
+    pub(super) fn groups(&self) -> BTreeSet<&str> {
+        let sections = self.entities.values().flatten().map(|part| part.section.as_str());
+        let mut groups: BTreeSet<&str> = sections.filter_map(group).collect();
+        if !groups.is_empty() {
+            for line in self.entities.values().flatten().flat_map(|part| &part.lines) {
+                for (at, name) in names(line) {
+                    if !line[at + name.len()..].starts_with(",comdat") {
+                        groups.remove(name);
+                    }
+                }
+            }
+        }
+        groups
+    }
+
+    /// Adds to each of `symbols` the entities whose lines hold it.
+    pub(super) fn add_users<'a>(&'a self, symbols: &mut BTreeMap<&str, BTreeSet<&'a str>>) {
+        for (entity, parts) in &self.entities {
+            for line in parts.iter().flat_map(|part| &part.lines) {
+                for (_, name) in names(line) {
+                    if let Some(users) = symbols.get_mut(name) {
+                        users.insert(entity);
+                    }
+                }
+            }
+        }
     }
 }
 
