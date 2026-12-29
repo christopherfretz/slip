@@ -621,30 +621,44 @@ fn wp858_an_argument_that_ndebug_drops_keeps_its_text() {
     }
 }
 
-/// Not cured, and not a matter of the unnamed namespace: a macro opens the
-/// block, which cannot be split then. The class stays, and all beside it too.
+/// Not a matter of the unnamed namespace: a macro opens the block, and a directive
+/// beside the function keeps the cuts inside the unnamed namespace (WP-932), where the
+/// block cannot be split. The class stays, and all beside it too. Without the directive
+/// the cuts go around the unnamed namespace, and `q` moves.
 #[test]
 fn wp858_known_limit_a_block_that_a_macro_opens_stays_whole() {
     let q = "inline int q(int x) { return x; }\n";
     let user = class("return in_mask(v, core) && q(v) == v;");
     let head = "#include \"dep/namesake.h\"\n#define BEGIN namespace llvm {\n#define END }\n";
-    let header = format!("#pragma once\n{head}BEGIN\n{IN_MASK}{q}{user}END\n");
-    let mut files = program("", "");
-    files[0].1 = header;
-    files[2].1 = files[2]
-        .1
-        .replace(" + llvm::other(0)", "")
-        .replace("namespace llvm { inline int other(int x) { return x; } }\n", "");
-    files.push(("dep/namesake.h", NAMESAKE.into()));
-    for standard in STANDARDS {
-        let ran = at(&files, "macro-block", STAY, false, standard);
-        let end = ran.end();
-        let stayers = vec![FUNCTION, OPTIONS, "llvm::q(int)"];
-        assert_eq!((end.stop, end.stayers, end.movers), ("base_verified", stayers, 0));
-        let census = get_field(&ran.summary, "stayer_census").unwrap();
-        for name in [FUNCTION, "llvm::q(int)"] {
-            let row = rows(census, "rows").iter().find(|row| get_str(row, "name") == Some(name));
-            assert_eq!(get_str(row.unwrap(), "rule"), Some("-:macro_body"), "{census:?}");
+    let split = IN_MASK.replacen("{\n", "{\n#define BESIDE 1\n", 1);
+    assert_ne!(split, IN_MASK);
+    for (tag, in_mask) in [("macro-block", &*split), ("macro-block-around", IN_MASK)] {
+        let whole = tag == "macro-block";
+        let header = format!("#pragma once\n{head}BEGIN\n{in_mask}{q}{user}END\n");
+        let mut files = program("", "");
+        files[0].1 = header;
+        files[2].1 = files[2]
+            .1
+            .replace(" + llvm::other(0)", "")
+            .replace("namespace llvm { inline int other(int x) { return x; } }\n", "");
+        files.push(("dep/namesake.h", NAMESAKE.into()));
+        for standard in STANDARDS {
+            let ran = at(&files, tag, STAY, false, standard);
+            let end = ran.end();
+            if !whole {
+                let end = (end.stop, end.stayers, end.movers);
+                assert_eq!(end, ("refusal_free", vec![FUNCTION, OPTIONS], 1), "{}", ran.patch());
+                assert!(ran.patch().contains("+} namespace mason { inline int q(int x)"));
+                continue;
+            }
+            let stayers = vec![FUNCTION, OPTIONS, "llvm::q(int)"];
+            assert_eq!((end.stop, end.stayers, end.movers), ("base_verified", stayers, 0));
+            let census = get_field(&ran.summary, "stayer_census").unwrap();
+            for name in [FUNCTION, "llvm::q(int)"] {
+                let row =
+                    rows(census, "rows").iter().find(|row| get_str(row, "name") == Some(name));
+                assert_eq!(get_str(row.unwrap(), "rule"), Some("-:macro_body"), "{census:?}");
+            }
         }
     }
 }

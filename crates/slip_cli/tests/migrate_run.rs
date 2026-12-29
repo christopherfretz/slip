@@ -3842,6 +3842,8 @@ mod conflict_list;
 mod conflict_resolutions;
 #[path = "migrate_run/destructor_qualifier.rs"]
 mod destructor_qualifier;
+#[path = "migrate_run/empty_parts.rs"]
+mod empty_parts;
 #[path = "migrate_run/expansion_error_place.rs"]
 mod expansion_error_place;
 #[path = "migrate_run/friend_block_5751.rs"]
