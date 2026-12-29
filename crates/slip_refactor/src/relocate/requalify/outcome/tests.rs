@@ -398,6 +398,31 @@ fn wp978_a_difference_beside_an_unknown_stays_one() {
     assert!(one.reason.starts_with("init_order: image: "), "{}", one.reason);
 }
 
+/// WP-978 §1, R1. The image instantiates another specialization: the front end calls
+/// the caller different and has a row on each side alone. What either outcome says of
+/// the effects of the order takes none of that away.
+#[test]
+fn wp978_unknown_effects_take_no_row_away() {
+    let one = unit(&[(digest(1, 1), LIVE)]);
+    let of = |sequence, effects| UnitOutcome { order: Order { sequence, effects }, ..one.clone() };
+    let open = RowState::Unknown(UnknownReason::Reflection);
+    let rows = [KilnVerdict::Different, KilnVerdict::Removed, KilnVerdict::Added];
+    let said = said(KilnUnit::Different, KilnVerdict::Equal, &rows);
+    for (before, after) in [(open, open), (open, digest(3, 0)), (digest(3, 0), open)] {
+        for sequence in [digest(1, 0), digest(2, 0)] {
+            let one = told(&said, &of(digest(1, 0), before), &of(sequence, after));
+            assert_eq!((one.unit, &*one.reason), (UnitVerdict::Different, ""));
+            let kept: Vec<_> = one.rows.iter().map(|row| (row.key, row.verdict)).collect();
+            let want = [
+                (Some(1), RowVerdict::Different),
+                (Some(2), RowVerdict::Removed),
+                (Some(3), RowVerdict::Added),
+            ];
+            assert_eq!(kept, want);
+        }
+    }
+}
+
 /// WP-978 §1. The image has the moved namespace without its attribute. With
 /// `-fvisibility=hidden` what is in it is exported no more. The front end does not call
 /// that equal, on either standard. With the attribute it does.
