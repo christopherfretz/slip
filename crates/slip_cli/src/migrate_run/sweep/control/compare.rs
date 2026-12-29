@@ -441,6 +441,7 @@ impl Engine<'_, '_> {
     // A site's answer and the ownership fold stand for all readers of a
     // file. They hold back the image, but reject no reader. What a reader
     // itself found at a slot, or left split, does.
+    #[allow(clippy::too_many_lines, reason = "one pass over the reasons of each reader")]
     pub(super) fn answers(
         &mut self,
         image: &gate::Compared<'_>,

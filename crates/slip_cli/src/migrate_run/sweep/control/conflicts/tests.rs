@@ -58,10 +58,10 @@ fn wp945_neither_the_order_of_the_rows_nor_a_reader_decides_an_item() {
         error(3, 1, 11),
     ];
     let list = listed(rows.clone());
-    let [seven, nine, last] = &list[..] else { panic!("{list:?}") };
-    assert_eq!([seven.1, nine.1, last.1], [2, 2, 2]);
-    assert_eq!([seven.2, nine.2, last.2], [true, true, false]);
-    assert_eq!([seven.3, nine.3, last.3], [3, 2, 3].map(|n| Some(reader(n))));
+    let [seven, nine, end] = &list[..] else { panic!("{list:?}") };
+    assert_eq!([seven.1, nine.1, end.1], [2, 2, 2]);
+    assert_eq!([seven.2, nine.2, end.2], [true, true, false]);
+    assert_eq!([seven.3, nine.3, end.3], [3, 2, 3].map(|n| Some(reader(n))));
     let after = group(rows.clone(), &name).pop().unwrap().after;
     assert_eq!(after.as_ref(), Some(&seven.0));
     for turn in 1..rows.len() {

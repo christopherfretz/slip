@@ -157,11 +157,10 @@ fn wp945_a_later_error_of_a_reader_comes_after_its_first() {
 #[test]
 fn wp945_two_causes_are_two_roots_with_the_larger_first() {
     let user = |h: &str, n: &str| format!("#include \"{h}\"\nint {n}() {{ return 1; }}\n");
-    let (a, b) = (user("t.h", "a"), user("t.h", "b"));
-    let (c, both) = (user("u.h", "c"), "#include \"t.h\"\n#include \"u.h\"\n");
-    let mut files =
-        vec![("dep/neu.h", TAKEN), ("t.h", T_H), ("u.h", U_H), ("a.cpp", &a), ("b.cpp", &b)];
-    files.push(("c.cpp", &c));
+    let two = [user("t.h", "a"), user("t.h", "b")];
+    let (one, both) = (user("u.h", "c"), "#include \"t.h\"\n#include \"u.h\"\n");
+    let mut files = vec![("dep/neu.h", TAKEN), ("t.h", T_H), ("u.h", U_H), ("a.cpp", &two[0])];
+    files.extend([("b.cpp", &*two[1]), ("c.cpp", &one)]);
     for standard in STANDARDS {
         for (tag, more, counts) in
             [("apart", None, [2, 1]), ("both", Some(("d.cpp", both)), [3, 2])]
@@ -240,9 +239,55 @@ fn wp945_a_name_that_finds_the_destination_is_a_conflict() {
                 .map(|e| (get_str(e, "side").unwrap(), get_field(e, "owned").unwrap().clone()))
                 .filter(|(side, _)| *side == "read_only")
                 .collect();
-            assert_eq!(owned, [("read_only", Value::Bool(false))]);
+            assert_eq!(owned, [("read_only", Value::Null)]);
             assert_eq!((get_u64(&list, "conflict"), get_u64(&list, "gap")), (Some(1), Some(0)));
         }
+    }
+}
+
+/// Verify gives no pair for a name of an instantiation, so its item is a gap.
+/// The function is owned and outside of what moves.
+#[test]
+fn wp945_a_row_without_both_entities_is_a_gap() {
+    let dep = "#pragma once\nstruct B {};\nconstexpr int hit(const B &) { return 1; }\n\
+               namespace neu { template <class T> constexpr int hit(const T &) { return 2; } }\n";
+    let asks = "#pragma once\n#include \"dep/x.h\"\n\
+                template <class T> int asks(T t) { return hit(t); }\n";
+    let main = "#include \"asks.h\"\nnamespace old { struct E : B { int v; }; }\n\
+                int main() { return asks(old::E{}) - 1; }\n";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp945-asks-{standard}"));
+        let files = [("dep/x.h", dep), ("asks.h", asks)];
+        let (list, _) = judged(&root, main, &files, (standard, "1"));
+        let [item] = items(&list) else { panic!("{list:?}") };
+        assert_eq!(what(item), ["proof", "DerivedChanged", "gap", "refused"]);
+        assert_eq!(at(item), ("asks.h", 3, 43));
+        let [asks] = rows(item, "entities") else { panic!("{item:?}") };
+        assert_eq!(
+            (get_str(asks, "role"), get_str(asks, "side")),
+            (Some("enclosing"), Some("stays"))
+        );
+        assert_eq!(get_field(asks, "owned"), Some(&Value::Bool(true)));
+    }
+}
+
+/// Verify accepts these readers, and the comparison of the emitted code does not.
+#[test]
+fn wp945_a_refusal_of_the_emitted_code_is_one_item_with_its_symbol() {
+    let said = "#pragma once\nnamespace old { struct E {}; }\n\
+                template <class T> inline const char *said() { return __PRETTY_FUNCTION__; }\n";
+    let user =
+        |n: &str| format!("#include \"said.h\"\nconst char *{n}() {{ return said<old::E>(); }}\n");
+    let (a, b) = (user("a"), user("b"));
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp945-emitted-{standard}"));
+        let files = [("said.h", said), ("a.cpp", &*a), ("b.cpp", &*b)];
+        let (list, _) = judged(&root, "int main() {}\n", &files, (standard, "1"));
+        let [item] = items(&list) else { panic!("{list:?}") };
+        assert_eq!(what(item), ["proof", "compiled", "gap", "refused"]);
+        assert_eq!(get_u64(readers(item), "count"), Some(2));
+        assert_eq!(get_field(item, "place"), Some(&Value::Null));
+        assert!(get_str(item, "symbol").unwrap().starts_with("_Z4saidIN3old1EEE"), "{item:?}");
     }
 }
 

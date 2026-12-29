@@ -145,8 +145,7 @@ fn check(mode: &str, flags: &[&str]) {
         .env("WP477_LOSS", mode)
         .args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"])
         .args(flags)
-        .arg("--rounds-dir")
-        .arg(root.join("rounds"))
+        .args(["--rounds-dir".into(), root.join("rounds")])
         .arg("--db")
         .arg(src.join("compile_commands.json"))
         .arg("--owned")
@@ -159,8 +158,7 @@ fn check(mode: &str, flags: &[&str]) {
         .arg(root.join("summary"))
         .arg("--relative-to")
         .arg(&src)
-        .arg("--vfs")
-        .arg(root.join("vfs"))
+        .args(["--vfs".into(), root.join("vfs")])
         .arg("--patch")
         .arg(root.join("patch"))
         .output()
@@ -178,10 +176,7 @@ fn check(mode: &str, flags: &[&str]) {
         return;
     }
     if flags.contains(&"--judged-control") {
-        assert!(patch.is_empty(), "{patch}");
-        let list = fs::read(root.join("rounds/conflicts.json")).unwrap();
-        check_list(&json::parse(&list).unwrap());
-        return;
+        return check_list(&fs::read(root.join("rounds/conflicts.json")).unwrap(), &patch);
     }
     if mode == "control" {
         assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
@@ -222,7 +217,9 @@ fn check(mode: &str, flags: &[&str]) {
 }
 
 /// `spec/landed/migrate/WP-945.md`: a reader without a verdict is never dropped.
-fn check_list(list: &Value) {
+fn check_list(list: &[u8], patch: &str) {
+    assert!(patch.is_empty(), "{patch}");
+    let list = json::parse(list).unwrap();
     let text = |of: &Value, key: &str| of.get(key).unwrap().as_str().unwrap().to_owned();
     let count = |key| list.get("readers").unwrap().get(key).unwrap().as_u64().unwrap();
     assert_eq!(["total", "accepted", "no_verdict"].map(count), [3, 2, 1], "{list:?}");

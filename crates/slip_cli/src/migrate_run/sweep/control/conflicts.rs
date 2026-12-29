@@ -206,6 +206,8 @@ struct Row {
     subjects: BTreeSet<Digest>,
     enclosing: BTreeSet<Digest>,
     near: BTreeSet<Digest>,
+    /// The entity whose text is at the place.
+    here: Option<Digest>,
     evidence: Vec<u8>,
     /// Its number among the errors of a reader that did not parse.
     error: Option<usize>,
@@ -223,6 +225,7 @@ impl Row {
             subjects: BTreeSet::new(),
             enclosing: BTreeSet::new(),
             near: BTreeSet::new(),
+            here: None,
             evidence: Vec::new(),
             error: None,
         }
@@ -331,6 +334,8 @@ struct Texts<'a> {
     basis: &'a Basis<'a>,
     image: &'a Overlay,
     read: BTreeMap<(Vec<u8>, bool), Option<Vec<u8>>>,
+    /// The entities that a finding places in an owned file.
+    here: BTreeSet<Digest>,
 }
 
 impl Texts<'_> {
@@ -339,18 +344,16 @@ impl Texts<'_> {
         let (basis, overlay) = (self.basis, self.image);
         let text = self.read.entry((path.to_vec(), image)).or_insert_with(|| {
             let changed = overlay.find(path).filter(|_| image).map(|i| &overlay.files[i]);
-            match changed {
-                Some(file) => basis.store.read_blob(&file.post.content).ok().flatten(),
-                None => {
-                    let disk = &DiskFiles as &dyn slip_apply::Files;
-                    basis.pass.map_or(disk, |p| p).read(path).ok()
-                }
+            if let Some(file) = changed {
+                return basis.store.read_blob(&file.post.content).ok().flatten();
             }
+            let disk = &DiskFiles as &dyn slip_apply::Files;
+            basis.pass.map_or(disk, |p| p).read(path).ok()
         });
         let before = text.as_ref()?.get(..usize::try_from(offset).ok()?)?;
         let start = before.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
-        let line = before.iter().filter(|b| **b == b'\n').count();
-        Some((line as u64 + 1, (before.len() - start) as u64 + 1))
+        let line = before.split(|b| *b == b'\n').count();
+        Some((line as u64, (before.len() - start) as u64 + 1))
     }
 }
 
@@ -372,13 +375,15 @@ impl<'a> Index<'a> {
         for (at, readers) in &m.requests {
             for (reader, rows) in readers {
                 let sites = out.sites.entry(Digest(*reader)).or_default();
-                rows.iter().for_each(|row| sites.entry(Digest(*row)).or_default().push(at));
+                for row in rows {
+                    sites.entry(Digest(*row)).or_default().push(at);
+                }
             }
         }
         for (key, readers) in &m.rows.near {
-            readers.iter().for_each(|reader| {
+            for reader in readers {
                 out.near.entry(*reader).or_default().insert(*key);
-            });
+            }
         }
         let mut places = BTreeSet::new();
         for found in &m.found {
@@ -417,6 +422,31 @@ fn text(bytes: &[u8]) -> Value {
 
 fn or_null(text: Option<&str>) -> Value {
     text.map_or(Value::Null, |text| Value::Str(text.into()))
+}
+
+/// The place of a row, and the one in the image if it differs.
+fn place(row: &Row, texts: &mut Texts<'_>) -> Value {
+    let line = |at: Option<(u64, u64)>| {
+        let number = |n: Option<u64>| n.map_or(Value::Null, json_u64);
+        [("line", number(at.map(|at| at.0))), ("column", number(at.map(|at| at.1)))]
+    };
+    let (path, at) = match &row.at {
+        Some(At::Offset(path, lo)) => (path, texts.line(path, *lo, false)),
+        Some(At::Line(path, line, column)) => (path, Some((*line, *column))),
+        Some(At::File(path)) => (path, None),
+        _ => return Value::Null,
+    };
+    let mut fields = vec![("file", text(path))];
+    fields.extend(line(at));
+    if let Some((file, lo)) = &row.image {
+        let there = texts.line(file, *lo, true);
+        if file != path || there != at {
+            let mut image = vec![("file", text(file))];
+            image.extend(line(there));
+            fields.push(("image", json_obj(image)));
+        }
+    }
+    json_obj(fields)
 }
 
 fn covers(site: &Site, path: &[u8], at: u64) -> bool {
@@ -537,7 +567,8 @@ impl Judged<'_> {
             row.enclosing.extend(self.enclosing(path, *lo));
         }
         if let Some(key) = about.and_then(|about| about.key) {
-            row.enclosing.insert(self.unit(key));
+            row.here = Some(self.unit(key));
+            row.enclosing.extend(row.here);
         }
         if reason == issues::SPLIT {
             row.subjects.append(&mut row.enclosing);
@@ -558,6 +589,7 @@ impl Judged<'_> {
         {
             row.class = Class::Proof;
             row.kind = "compiled".into();
+            row.message = refusal.text();
             let file = refusal.unlisted.first().cloned().map(At::File);
             row.at = refusal.first.clone().map(At::Symbol).or(file);
             row.near.extend(&refusal.movers);
@@ -649,11 +681,13 @@ impl Judged<'_> {
         out
     }
 
-    fn entity(&self, key: &Digest, role: &str) -> Value {
+    /// `here` are the entities that a finding places in an owned file.
+    fn entity(&self, key: &Digest, role: &str, here: &BTreeSet<Digest>) -> Value {
         let resident = self.table.resident(key);
         let kind = self.table.kind(key).or(resident.map(|(kind, _)| kind));
-        let owned = self.owned.contains(key) || resident.is_some();
-        let side = if self.image.1.contains(key) {
+        let moves = self.image.1.contains(key);
+        let owned = moves || self.owned.contains(key) || here.contains(key) || resident.is_some();
+        let side = if moves {
             "moves"
         } else if resident.is_some() {
             "destination"
@@ -668,35 +702,13 @@ impl Judged<'_> {
             ("key", Value::Str(key.to_string())),
             ("role", Value::Str(role.into())),
             ("side", Value::Str(side.into())),
-            ("owned", Value::Bool(owned)),
+            // No record says that an entity is not owned.
+            ("owned", if owned { Value::Bool(true) } else { Value::Null }),
         ])
     }
 
-    fn place(&self, row: &Row, texts: &mut Texts<'_>) -> Value {
-        let line = |at: Option<(u64, u64)>| {
-            let number = |n: Option<u64>| n.map_or(Value::Null, json_u64);
-            [("line", number(at.map(|at| at.0))), ("column", number(at.map(|at| at.1)))]
-        };
-        let (path, at) = match &row.at {
-            Some(At::Offset(path, lo)) => (path, texts.line(path, *lo, false)),
-            Some(At::Line(path, line, column)) => (path, Some((*line, *column))),
-            Some(At::File(path)) => (path, None),
-            _ => return Value::Null,
-        };
-        let mut fields = vec![("file", text(path))];
-        fields.extend(line(at));
-        if let Some((file, lo)) = &row.image {
-            let there = texts.line(file, *lo, true);
-            if file != path || there != at {
-                let mut image = vec![("file", text(file))];
-                image.extend(line(there));
-                fields.push(("image", json_obj(image)));
-            }
-        }
-        json_obj(fields)
-    }
-
     fn item(&self, item: &Item, name: &dyn Fn(&Digest) -> String, texts: &mut Texts<'_>) -> Value {
+        let place = place(&item.row, texts);
         let mut named: Vec<_> = item.readers.iter().map(name).collect();
         named.sort();
         named.truncate(NAMED);
@@ -709,13 +721,19 @@ impl Judged<'_> {
         let around = item.enclosing.iter().map(|key| (key, "enclosing"));
         let around = around.chain(item.near.iter().map(|key| (key, "near")));
         let listed = item.subjects.iter().map(|key| (key, "subject"));
-        let entities = listed.chain(around.take(AROUND)).map(|(key, role)| self.entity(key, role));
+        let entities = listed
+            .chain(around.take(AROUND))
+            .map(|(key, role)| self.entity(key, role, &texts.here));
         let omitted = (item.enclosing.len() + item.near.len()).saturating_sub(AROUND);
         let mut evidence = Encoder::new();
         for row in &item.evidence {
             evidence.bytes(row);
         }
         let evidence = tagged_digest("slip.control.evidence.v1", evidence.as_bytes());
+        let symbol = match &item.row.at {
+            Some(At::Symbol(name)) => Some(name.as_str()),
+            _ => None,
+        };
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),
             ("class", Value::Str(item.row.class.name().into())),
@@ -728,7 +746,8 @@ impl Judged<'_> {
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
             ("readers", readers),
-            ("place", self.place(&item.row, texts)),
+            ("place", place),
+            ("symbol", or_null(symbol)),
             ("message", Value::Str(item.row.message.clone())),
             ("entities", Value::Array(entities.collect())),
             ("entities_omitted", json_u64(omitted as u64)),
@@ -787,13 +806,20 @@ impl Judged<'_> {
         refused.extend(verdict.unaccepted.iter().chain(self.m.unread.keys()));
         let index = Index::new(self.m, &self.p.ladders);
         let mut rows: Vec<_> = refused.iter().flat_map(|id| self.rows(*id, &index)).collect();
+        let files = &self.basis.request.1.ownership;
+        let here = rows.iter().filter_map(|row| match &row.at {
+            Some(At::Offset(path, _) | At::Line(path, ..)) if files.is_owned(path) => row.here,
+            _ => None,
+        });
+        let here = here.collect();
         let mut items = group(rows.clone(), &name);
         let others = self.others(&items, items.iter().any(|item| item.not_parsed));
         if !others.is_empty() {
             rows.extend(others);
             items = group(rows, &name);
         }
-        let mut texts = Texts { basis: self.basis, image: self.image.0, read: BTreeMap::new() };
+        let mut texts =
+            Texts { basis: self.basis, image: self.image.0, read: BTreeMap::new(), here };
         let mut fields = self.header(&refused, &items);
         let items = items.iter().map(|item| self.item(item, &name, &mut texts)).collect();
         fields.push(("items", Value::Array(items)));

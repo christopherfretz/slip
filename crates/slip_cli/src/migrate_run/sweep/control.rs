@@ -244,6 +244,7 @@ impl Engine<'_, '_> {
 // The caller plans again as often as it is asked to, and a search starts
 // afresh with each plan. Each time more units stay, so that ends.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_lines, reason = "one loop: judge, publish or list, propose")]
 pub(super) fn run(
     mut p: Projection,
     basis: &Basis<'_>,
