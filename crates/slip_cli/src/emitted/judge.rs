@@ -89,7 +89,7 @@ pub(crate) enum Answer {
     /// any, moved or not, and `nameless` what it is about besides. `differs`: the
     /// two sides are not the same. Otherwise there was no comparison, as for a
     /// command that does not compile or a symbol without a name, and nothing is
-    /// known.
+    /// known. `failed`: the compiler gave no text for a side.
     Refused {
         why: String,
         first: Option<String>,
@@ -98,7 +98,21 @@ pub(crate) enum Answer {
         differs: bool,
         /// The first error line of the compiler, where it rejects the image.
         rejected: Option<String>,
+        failed: bool,
     },
+}
+
+impl Answer {
+    /// What a comparison of two texts refuses.
+    fn compared(
+        why: String,
+        first: String,
+        (movers, nameless): (BTreeSet<Digest>, Nameless),
+        differs: bool,
+    ) -> Self {
+        let (first, rejected) = (Some(first), None);
+        Self::Refused { why, first, movers, nameless, differs, rejected, failed: false }
+    }
 }
 
 /// What a comparison that found no difference covers.
@@ -201,8 +215,8 @@ impl Changed {
         );
         // A definition without a label has a name in brackets.
         let first = Some(user.to_owned()).filter(|entity| !entity.starts_with('('));
-        let nameless = Nameless::new();
-        Answer::Refused { why, first, movers, nameless, differs: true, rejected: None }
+        let (nameless, rejected) = (Nameless::new(), None);
+        Answer::Refused { why, first, movers, nameless, differs: true, rejected, failed: false }
     }
 }
 
@@ -238,17 +252,7 @@ pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) ->
             (format!("{NO_ANSWER}: {why}"), first, (movers, nameless), false)
         }
     };
-    Settled::Said(refused_by(why, first, (movers, nameless), differs))
-}
-
-/// The answer of a comparison of two sides.
-fn refused_by(
-    why: String,
-    first: String,
-    (movers, nameless): (BTreeSet<Digest>, Nameless),
-    differs: bool,
-) -> Answer {
-    Answer::Refused { why, first: Some(first), movers, nameless, differs, rejected: None }
+    Settled::Said(Answer::compared(why, first, (movers, nameless), differs))
 }
 
 /// How a refusal begins for two sides that are not the same.
@@ -268,8 +272,8 @@ const NO_ANSWER: &str = "what the compiler emits cannot be compared";
 
 fn refused(no: impl Into<NoSide>) -> Answer {
     let (movers, nameless) = Default::default();
-    let NoSide { why, rejected } = no.into();
-    Answer::Refused { why, first: None, movers, nameless, differs: false, rejected }
+    let NoSide { why, rejected, failed } = no.into();
+    Answer::Refused { why, first: None, movers, nameless, differs: false, rejected, failed }
 }
 
 fn not_compiled(observer: &Observer) -> Answer {
@@ -592,7 +596,7 @@ impl Judge {
                 match self.reads(reader.observer) {
                     Ok(Some(read)) => Some(read).filter(|read| of_image(read)),
                     Ok(None) => return answer(id, not_compiled(reader.observer)),
-                    Err(why) => return answer(id, refused(why)),
+                    Err(why) => return answer(id, refused(NoSide::of_compiler(why))),
                 }
             };
             if read.is_some() || of_image(inputs) {
@@ -658,14 +662,14 @@ impl Judge {
                 let why = "two commands do not agree on the name that a symbol has in the image";
                 let own = own.get_mut(&id).expect("it has the pair");
                 (own.equal, own.rule) = (false, None);
-                answer(id, refused_by(why.to_owned(), symbol, (movers, nameless), true));
+                answer(id, Answer::compared(why.to_owned(), symbol, (movers, nameless), true));
             }
             let mut rules: Vec<Rule> = own.values().filter_map(|own| own.rule).collect();
             for (id, guess) in unconfirmed(&own, &seen) {
                 rules.push(guess.rule);
                 let why = format!("{NO_ANSWER}: {}", guess.rule.why());
-                let first = guess.first.to_owned();
-                answer(id, refused_by(why, first, (guess.movers, guess.nameless), false));
+                let (first, near) = (guess.first.to_owned(), (guess.movers, guess.nameless));
+                answer(id, Answer::compared(why, first, near, false));
             }
             for rule in rules {
                 *by_order.refused.entry(rule).or_default() += 1;
@@ -738,10 +742,16 @@ impl Judge {
             let written = shown(&named(observer).0);
             return Err(format!("`{written}` is not known to be a compiler").into());
         }
-        let source = self.builder.side(command, compiler, None);
-        let source = source.map_err(|no| format!("source: {}", no.why))?;
-        let after = self.builder.side(command, compiler, Some(image));
-        let after = after.map_err(|no| NoSide { why: format!("image: {}", no.why), ..no })?;
+        let side = |name: &str, image: Option<&OfImage<'_>>| {
+            let side = self.builder.side(command, compiler, image);
+            side.map_err(|no| NoSide {
+                why: format!("{name}: {}", no.why),
+                rejected: no.rejected.filter(|_| image.is_some()),
+                failed: true,
+            })
+        };
+        let source = side("source", None)?;
+        let after = side("image", Some(image))?;
         peak.fetch_max(source.peak.max(after.peak), Ordering::Relaxed);
         let symbols = [Symbols::of(&source.text), Symbols::of(&after.text)];
         seen.lock().unwrap_or_else(PoisonError::into_inner).note(&symbols[0], &symbols[1]);

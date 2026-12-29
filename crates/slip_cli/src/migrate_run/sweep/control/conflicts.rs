@@ -1233,6 +1233,22 @@ impl Judged<'_> {
         row.evidence = differs.into_bytes();
     }
 
+    /// A row for each refused reader whose outcome digest is not equal, or whose
+    /// cross-check refuses it, and of which none of `rows` has the digest: verify
+    /// has undecided rows of its own there, and they stay beside this one.
+    fn digest_rows(&self, refused: &BTreeSet<Digest>, rows: &[Row]) -> Vec<Row> {
+        let has = |row: &&Row| !row.digest.is_empty() || row.no_digest.is_some();
+        let told: BTreeSet<_> = rows.iter().filter(has).filter_map(|row| row.reader).collect();
+        let row = |reader: &Digest| {
+            let said = self.m.verdict.emitted.get(reader)?.digest.as_ref()?.beside()?;
+            let mut row = Row::new(Some(*reader), Class::Proof, "");
+            row.message = said.words();
+            self.by_digest(&mut row, &said);
+            Some(row)
+        };
+        refused.difference(&told).filter_map(row).collect()
+    }
+
     /// What a message calls an entity: never by its key.
     fn words_of(&self, key: &Digest, name: Option<String>) -> String {
         let name = name.or_else(|| self.name(key));
@@ -1663,6 +1679,7 @@ impl Judged<'_> {
         let group_all = |all: &BTreeMap<Digest, All>| {
             let rows = refused.iter().flat_map(|id| self.rows(*id, &index, all.get(id)));
             let mut rows: Vec<_> = rows.collect();
+            rows.extend(self.digest_rows(&refused, &rows));
             add_silent(&mut rows, &refused, &|id| self.m.unread.contains_key(id));
             let told = all_told(&rows);
             let locals = |rows: &mut [Row]| rows.iter_mut().for_each(|row| self.name_locals(row));

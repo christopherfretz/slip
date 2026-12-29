@@ -18,7 +18,7 @@ use slip_refactor::relocate::requalify::{ReaderOutcome, with_judged_move};
 use super::{Params, Side, first_difference, pre_image_parse_options, read_pre, show_path};
 
 /// What the reason of a digest that panicked starts with.
-const PANICKED: &str = "panicked: ";
+pub(crate) const PANICKED: &str = "panicked: ";
 
 /// The outcome of one parse, or why there is none.
 type Outcome = Result<ReaderOutcome, String>;

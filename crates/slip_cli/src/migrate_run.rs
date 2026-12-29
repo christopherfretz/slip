@@ -2565,6 +2565,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let decided = judge_driver.images.decided(judged, selected.len());
     let (digest_fields, digest_lines) = judge_driver.images.digests(judged);
     let waived = judge_driver.waived(judged).filter(|_| overlay_id.is_some());
+    // It ends the first line.
+    let mut reading_only = judge_driver.images.reading_only(judged);
     let alias_count = published_alias_count(overlay_id, &aliases);
     let unwritten = census::unwritten_names(final_fold.as_ref(), &unwritten_names);
     if let Some(summary_path) = &a.summary {
@@ -2664,7 +2666,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
 
     if one_pass && overlay_id.is_some() {
-        let _ = writeln!(out, "{}", share_moved.line(waived));
+        let reading_only = std::mem::take(&mut reading_only);
+        let _ = writeln!(out, "{}{reading_only}", share_moved.line(waived));
     }
     let mut share = String::new();
     if a.site_ladders
@@ -2694,7 +2697,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let held_back = held_back.map_or_else(String::new, unaccepted::Unaccepted::line);
     let _ = writeln!(
         out,
-        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}{assumptions_suffix}{held_back}",
+        "migrate run: {} round(s) ({final_stop_reason}), plan {plan_state}, {} changed file(s), {} #line, {} line-shifting edit(s), {} frozen, {unfrozen_failed} unfrozen-failed, closed_world {}, {ownership_issues} ownership issues, {failed_spellings} failed spellings{share}{assumptions_suffix}{held_back}{reading_only}",
         rounds.len(),
         changed_files.len(),
         line_counts.directives,

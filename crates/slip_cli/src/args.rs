@@ -595,8 +595,8 @@ pub struct MigrateRunArgs {
     /// `--outcome-digest`: whether the front end's digest of what a reader
     /// resolves to is asked before its compiler (WP-953).
     pub outcome_digest: DigestUse,
-    /// `--cross-check-compiled`: the compiler is asked about a reader whose
-    /// digest is equal too, and another answer ends the run.
+    /// `--cross-check-compiled`: the compiler is asked about every reader that
+    /// it would be asked about without a digest, and another answer ends the run.
     pub cross_check_compiled: bool,
     /// `--publish-unconfirmed`: one reader each (WP-713).
     pub(crate) unconfirmed: Vec<Vec<u8>>,
