@@ -103,9 +103,9 @@
    "next_plan": 2,
    "net_loss": 3,
    "new_stays": {
-    "ownership_merge": 1,
+    "diagnostic": 1,
     "emitted": 1,
-    "diagnostic": 1
+    "ownership_merge": 1
    },
    "examples": [
     "clang::isValidAsciiIdentifier(llvm::StringRef, bool)",
@@ -212,9 +212,9 @@
    "next_plan": 3,
    "net_loss": 38,
    "new_stays": {
-    "reach": 7,
-    "S7/dependent_to_primary": 14,
     "S7/primary_to_dependent": 15,
+    "S7/dependent_to_primary": 14,
+    "reach": 7,
     "finding": 2
    },
    "examples": [
@@ -1204,12 +1204,56 @@
    "next_plan": 12,
    "net_loss": 1,
    "new_stays": {
-    "S6/pin": 1
+    "diagnostic": 1
    },
    "examples": [
     "clang::targets::AllocateTarget(const llvm::Triple &, const clang::TargetOptions &)"
    ],
    "returned_to_move": 0
+  },
+  {
+   "judgment": 23,
+   "plan": 12,
+   "verify_round": 9223372036854775830,
+   "verify": {
+    "rejected": 79,
+    "not_parsed": 22,
+    "vbo": 3
+   },
+   "verify_accepted": 3,
+   "verify_refused": 101,
+   "refuted_readers": 22,
+   "ladder_reasons": {
+    "diagnostic": 22
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 14,
+     "example": "ARC.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 7,
+     "example": "M68k.cpp",
+     "message": "no template named 'OSTargetInfo'"
+    },
+    {
+     "readers": 1,
+     "example": "OpenMPKinds.cpp",
+     "message": "use of undeclared identifier 'OMPC_SCHEDULE_static'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 9,
+    "verify.relaxed.accepted": 4,
+    "verify.relaxed.strings": 3,
+    "verify.relaxed.patterns": 1
+   },
+   "proposed_owned": 322,
+   "elapsed_s": 6724.82,
+   "interval_s": 356.86,
+   "pool_used_bytes": 8192180224
   }
  ]
 }
