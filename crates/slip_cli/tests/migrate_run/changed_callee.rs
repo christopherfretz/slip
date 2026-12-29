@@ -108,27 +108,19 @@ fn not_accepted(ran: &Ran, file: &str) -> (String, Vec<(String, BTreeSet<String>
     (why, differing_sections(ran, file))
 }
 
-/// A LOSS: the image is right and refused. Beside the dropped substitution, all
-/// that verify recorded is bindings with equal slots and equal rows, so the match
-/// or the deduction found what it did. Only their `edges` differ: one more
-/// delegation, to that substitution. Bindings have no relaxed digest, so no
-/// record that verify compares says so (`WP-908.md` §3).
-pub(super) fn edges_only_loss(ran: &Ran, file: &str) {
-    let (why, pairs) = not_accepted(ran, file);
-    assert_eq!(ran.patch, "", "{}", ran.at);
-    // The code does not differ. Other reasons are of a row or a run that the
-    // comparison does not decide in any case.
-    let other = ["have no known place", "not of a closed world", "is not on this machine"];
-    let other = other.into_iter().chain(["out of luck", "only the compiler of the command"]);
-    let known = why.is_empty() || why.contains(FOUND) || other.into_iter().any(|o| why.contains(o));
-    assert!(known, "{}: {why}", ran.at);
+/// The image is right, and beside the dropped substitution all that verify recorded is
+/// bindings with equal slots and equal rows, so the match or the deduction found what
+/// it did. Only their `edges` differ: one more delegation, to that substitution. Verify
+/// keeps its findings and counts none of them, so the code decides (WP-937).
+pub(super) fn edges_only(ran: &Ran, file: &str) {
+    let pairs = differing_sections(ran, file);
     let edges = BTreeSet::from(["edges".to_owned()]);
-    let lost = |(name, of): &(String, _)| name.starts_with("bindings in ") && *of == edges;
-    assert!(!pairs.is_empty() && pairs.iter().all(lost), "{}: {pairs:?}", ran.at);
+    let tried = |(name, of): &(String, _)| name.starts_with("bindings in ") && *of == edges;
+    assert!(!pairs.is_empty() && pairs.iter().all(tried), "{}: {pairs:?}", ran.at);
     let (counters, _) = judged(ran, file);
-    for name in ["found_differs", "refused.no_unit"] {
-        assert_eq!(counters.get(name), Some(&(pairs.len() as u64)), "{}: {counters:?}", ran.at);
-    }
+    assert_eq!(counters.get("found_differs"), Some(&0), "{}: {counters:?}", ran.at);
+    let units = pairs.len() as u64;
+    assert_eq!(counters.get("refused.no_unit"), Some(&units), "{}: {counters:?}", ran.at);
 }
 
 /// The image is wrong in a decided record: a callee, a type, a value or a match.

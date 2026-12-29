@@ -18,8 +18,8 @@ use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
     Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
-    ChangedSite, MemberContent, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING,
-    SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest,
+    ChangedSite, KeptPart, MemberContent, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING,
+    SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest,
     set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
@@ -452,9 +452,10 @@ pub struct Comparison {
     /// The keys of the `derived_changed` findings that no record shows to differ
     /// only in what could be found (WP-908), ascending: every one but that of which
     /// only failed substitution attempts differ and that of a pair whose units differ
-    /// only in the sets of step 2r. And those of the `derived_indeterminate` findings
-    /// whose units differ, but not in failed attempts alone, and what
-    /// [`Comparison::found`] adds. Neither [`verdict`] nor [`crate::outcome::undecided`]
+    /// only in the sets of step 2r, and that of a successful substitution that keeps
+    /// the same and tried another candidate ([`KeptPart`], WP-937). And those of the
+    /// `derived_indeterminate` findings whose units differ, but in neither of these
+    /// two ways alone, and what [`Comparison::found`] adds. Neither [`verdict`] nor [`crate::outcome::undecided`]
     /// reads it: its number is the counter `verify.relaxed.found_differs`, without a
     /// 0 of which no comparison of compiled code accepts the reader.
     pub found_differs: Vec<Digest>,
@@ -967,6 +968,27 @@ fn dropped_only(p: &[Occ<'_>], q: &[Occ<'_>]) -> bool {
         run.iter().all(|o| o.substitution_attempt || !only.contains(&o.digest))
     };
     dropped(p, &only_p) && dropped(q, &only_q)
+}
+
+/// Whether the units that only one of `p` and `q` has are successful substitutions
+/// that keep the same (WP-937): `kept` has the rows of each image. A unit without
+/// one row is another difference.
+fn tried_only(p: &[Occ<'_>], q: &[Occ<'_>], kept: [&[KeptPart]; 2]) -> bool {
+    let parts = |run: &[Occ<'_>], only: &[Digest], rows: &[KeptPart]| -> Option<Vec<Digest>> {
+        let key = run.first()?.key;
+        let mut parts = Vec::with_capacity(only.len());
+        for &digest in only {
+            let at = rows.partition_point(|r| (r.key, r.digest) < (key, digest));
+            let mut of = rows[at..].iter().take_while(|r| (r.key, r.digest) == (key, digest));
+            let (Some(row), None) = (of.next(), of.next()) else { return None };
+            parts.push(row.kept);
+        }
+        parts.sort_unstable();
+        Some(parts)
+    };
+    let (only_p, only_q) = differences(p, q);
+    let p = parts(p, &only_p, kept[0]);
+    p.is_some() && p == parts(q, &only_q, kept[1])
 }
 
 /// The one element of `v`, counting multiplicity; else absent.
@@ -1644,13 +1666,27 @@ fn alternate_keys(post_alternates: &[Alternate], pre_alternates: &[Alternate]) -
 
 /// [`compare_groups`] with both step 1a alternates (WP-143) and optional
 /// step 2r relaxed-pair comparison (`spec/verify.md` §4; WP-187).
-#[allow(clippy::too_many_lines, reason = "§4 steps 1, 2, 2r, 3, and 4 over D and V")]
 pub fn compare_groups_full(
     pre: &[&Group],
     post: &[&Group],
     alternates: &[Alternate],
     exemptions: &Exemptions,
     relaxed: Option<&RelaxedContext<'_>>,
+) -> Result<Comparison, CompareError> {
+    compare_groups_kept(pre, post, alternates, exemptions, relaxed, [&[], &[]])
+}
+
+/// [`compare_groups_full`] with what the successful substitutions of each image keep
+/// (`slip_digest::Output::kept_parts`), sorted: they take keys from
+/// [`Comparison::found_differs`] and change nothing else (WP-937).
+#[allow(clippy::too_many_lines, reason = "§4 steps 1, 2, 2r, 3, and 4 over D and V")]
+pub fn compare_groups_kept(
+    pre: &[&Group],
+    post: &[&Group],
+    alternates: &[Alternate],
+    exemptions: &Exemptions,
+    relaxed: Option<&RelaxedContext<'_>>,
+    kept: [&[KeptPart]; 2],
 ) -> Result<Comparison, CompareError> {
     check_groups(pre, false)?;
     check_groups(post, true)?;
@@ -1828,6 +1864,10 @@ pub fn compare_groups_full(
         let (pk, qk) = derived_runs(key);
         !dropped_only(pk, qk)
     }));
+    found_differs.retain(|&key| {
+        let (pk, qk) = derived_runs(key);
+        !tried_only(pk, qk, kept)
+    });
     found_differs.sort_unstable();
     relaxed_stats.found_differs = found_differs.len() as u64;
     if let Some(cx) = relaxed

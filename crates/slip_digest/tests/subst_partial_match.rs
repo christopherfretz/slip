@@ -48,6 +48,8 @@ mod attempt_places;
 mod attempts;
 #[path = "subst_partial_match/indeterminate_attempt.rs"]
 mod indeterminate_attempt;
+#[path = "subst_partial_match/kept_parts.rs"]
+mod kept_parts;
 #[path = "subst_partial_match/recheck_cases.rs"]
 mod recheck_cases;
 #[path = "subst_partial_match/review_cases.rs"]

@@ -135,6 +135,7 @@ Two ways of using it:
 | `slip.migrate.consult.block.v1` | consulted block decision `(file, open_offset)` | `migrate.md` §6.2 |
 | `slip.migrate.consult.file_ext.v1` | consulted per-file extension `(file, kind)` | `migrate.md` §6.2 |
 | `slip.migrate.consult.root_ext.v1` | consulted root-level extension `kind` | `migrate.md` §6.2 |
+| `slip.unit.kept.v1` | what a successful substitution keeps, in no other digest and in no shard | `landed/verify/WP-937.md` §1 |
 | `slip.relaxed.v1` | `lp(stream') ‖ lp(list') ‖ lp(sel)`: a unit's relaxed digest | `digest.md` §8.1 |
 | `slip.relaxed.frame.v1` | `lp(stream') ‖ lp(list')`: a unit's relaxed frame digest | `digest.md` §8.1 |
 | `slip.relaxed.payload.v1` | strict payload bytes replaced at a relaxed site | `digest.md` §8.1 |

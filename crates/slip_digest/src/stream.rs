@@ -626,6 +626,11 @@ impl Stream {
         self.causes.first()
     }
 
+    /// Every cause so far.
+    pub(crate) fn causes(&self) -> &Causes {
+        &self.causes
+    }
+
     /// The stream's identity (`walk::Walk::back_ref`).
     pub(crate) fn id(&self) -> u64 {
         self.id

@@ -52,7 +52,7 @@ use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
 use slip_model::owned_lists::OwnedList;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
-use slip_model::relaxed::{Accepted, AttemptFeed, MemberContent, RelaxedUnit, SiteKind};
+use slip_model::relaxed::{Accepted, AttemptFeed, KeptPart, MemberContent, RelaxedUnit, SiteKind};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{
@@ -64,7 +64,7 @@ use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Stat
 use slip_refactor::relocate::image_lookups_are_whole;
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, Unproven, at_sums,
-    comparable, compare_groups_full, contents_differ, names_changed, unverifiable, verdict,
+    comparable, compare_groups_kept, contents_differ, names_changed, unverifiable, verdict,
     verified,
 };
 use slip_verify::guards::{
@@ -470,6 +470,7 @@ fn compare_live(
         &post.relaxed_units,
         &post.attempts,
         &post.contents,
+        &post.kept_parts,
         post.relax_scope.as_ref(),
         ns_used,
         &edits,
@@ -1592,6 +1593,7 @@ fn pre_image(
     post_relaxed: &[RelaxedUnit],
     post_attempts: &[AttemptFeed],
     post_contents: &[MemberContent],
+    post_kept: &[KeptPart],
     post_relax_scope: Option<&RelaxScope>,
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
@@ -1726,8 +1728,14 @@ fn pre_image(
                         pre_attempts: &out.attempts,
                         post_attempts,
                     };
-                    let mut comparison =
-                        compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx));
+                    let mut comparison = compare_groups_kept(
+                        &pre_g,
+                        &post_g,
+                        post_alts,
+                        &exemptions,
+                        Some(&rcx),
+                        [&out.kept_parts, post_kept],
+                    );
                     if let Ok(c) = &mut comparison {
                         c.found(contents_differ(&out.contents, post_contents));
                     }
@@ -1858,6 +1866,8 @@ struct Post {
     attempts: Vec<AttemptFeed>,
     /// Post-image members of class instances that are keyed by content (WP-908).
     contents: Vec<MemberContent>,
+    /// What the post-image's successful substitutions keep (WP-937).
+    kept_parts: Vec<KeptPart>,
     /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
     relax_scope: Option<RelaxScope>,
     /// Section 54 (WP-187): accepted relaxed-pair differences from step 2r.
@@ -2177,6 +2187,7 @@ impl Post {
             relaxed_units: output.relaxed,
             attempts: output.attempts,
             contents: output.contents,
+            kept_parts: output.kept_parts,
             relax_scope: output.relax_scope,
             relaxed: Vec::new(),
             differing_rows: None,
@@ -2245,6 +2256,7 @@ impl Post {
             relaxed_units: _,
             attempts: _,
             contents: _,
+            kept_parts: _,
             relax_scope: _,
             relaxed,
             differing_rows,

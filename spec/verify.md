@@ -2756,7 +2756,11 @@ digests, without a `RelaxedUnit`, with an alternate, with several units or refus
 by another site, each pair of a comparison without step 2r's context, an attempt that
 only one image has beside a unit that is none, and an operand unit in one image only. Of such a row the records do not say that only what could be
 found differs, so equal code does not accept the reader
-(`spec/landed/migrate/WP-908.md`). It has the key of a `derived_indeterminate` finding
+(`spec/landed/migrate/WP-908.md`). Nor has it the key of a successful substitution
+whose units differ only in candidates that were tried and dropped, by the role that the
+front end gives each delegation (`slip_digest::Output::kept_parts`, part of no digest
+and no shard; WP-937, `spec/landed/verify/WP-937.md`): its finding stays. It has the key
+of a `derived_indeterminate` finding
 whose units differ too, but not one that differs in failed attempts alone: what an
 undecided walk did write is decided. And it has keys
 without a finding: the walk lists the derived units with a key of their content that
@@ -5403,7 +5407,7 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.relaxed.assertion_pairs` | assertion pairs (§4 step 2r, WP-877): a `removed` and an `added` row that are one `static_assert`. Emitted only when not 0 |
 | `verify.relaxed.assertion_pairs_refused.alike`, `.units`, `.operands`, `.step` | classes refused because a member site with two keys is no pair, by the first condition that fails. Each is also in `verify.relaxed.refused.site`. Emitted only when not 0 |
 | `verify.relaxed.refused.digest`, `.keep`, `.site`, `.no_unit` | why step 2r refused (WP-875): unequal relaxed digests or numbers of sites; first a set with `keep`; first another site, or a derived pair that only the classes refuse. These three and `.sets_only` add up to `.refused`. `.no_unit` counts pairs of one unit each where an image has no `RelaxedUnit`, and is not in `.refused`. Each emitted only when not 0 |
-| `verify.relaxed.found_differs` | the keys in `Comparison::found_differs` (§4 step 2r, WP-908), of derived rows and of members of class instances keyed by their content: something that an instantiation found may differ. Emitted when not 0, and as 0 with `verify.outcome.equal_undecided` or section 56: a shard without it does not say 0, and equal code accepts only a reader whose shard does |
+| `verify.relaxed.found_differs` | the keys in `Comparison::found_differs` (§4 step 2r, WP-908, WP-937), of derived rows and of members of class instances keyed by their content: something that an instantiation found may differ. Emitted when not 0, and as 0 with `verify.outcome.equal_undecided` or section 56: a shard without it does not say 0, and equal code accepts only a reader whose shard does |
 | `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has

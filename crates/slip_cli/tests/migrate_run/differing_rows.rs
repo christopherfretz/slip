@@ -1,11 +1,11 @@
 //! Rows of instantiations that differ (`spec/landed/migrate/WP-799.md`). Where
 //! something that was found may differ, equal code does not accept the reader
-//! (`spec/landed/migrate/WP-908.md`): each wrong image, and the right ones that
-//! are lost with them.
+//! (`spec/landed/migrate/WP-908.md`). Where a match only tried and dropped one more
+//! candidate, the code decides (`spec/landed/verify/WP-937.md`).
 
-use super::changed_callee::{FOUND, edges_only_loss, found_another};
+use super::changed_callee::{FOUND, edges_only, found_another};
 use super::emitted_images::{Compiler, Ran, clang, failing, gccs};
-use super::equal_undecided::{Case, compilers, left_open, moved, wrapper};
+use super::equal_undecided::{Case, compilers, decided_in, left_open, moved, wrapper};
 use super::wp463_ladders::rows;
 use super::*;
 
@@ -82,11 +82,17 @@ fn released(ran: &Ran, main: &str) -> Vec<(String, String, bool)> {
     out
 }
 
-/// WP-908, a LOSS: a function that drops out of the overload set changes
-/// nothing, and the match says that it was tried. One that makes the call
-/// ambiguous makes `can<K>` another class.
+/// The one place of all rows that differ in `m.cpp`.
+fn place(ran: &Ran) -> (String, String, bool) {
+    let [ref one] = released(ran, "/m.cpp")[..] else { panic!("{}: {}", ran.at, ran.said) };
+    one.clone()
+}
+
+/// A function that drops out of the overload set changes nothing, and the match says
+/// that it was tried: the code decides. One that makes the call ambiguous makes
+/// `can<K>` another class.
 #[test]
-fn wp908_known_loss_a_dropped_substitution_behind_a_binding_edge_is_refused() {
+fn wp937_a_dropped_substitution_behind_a_binding_edge_is_decided_by_the_code() {
     let uses = "int use() { return can<legacy::K>::v; }";
     for standard in ["c++17", "c++20", "c++23"] {
         for compiler in compilers() {
@@ -94,39 +100,59 @@ fn wp908_known_loss_a_dropped_substitution_behind_a_binding_edge_is_refused() {
                 let run = |tag, names| {
                     asking(tag, names, uses, "use()").run(&compiler, standard, &[mode, CLOSED])
                 };
-                edges_only_loss(&run("dropped", DROPPED), "/m.cpp");
+                let right = run("dropped", DROPPED);
+                edges_only(&right, "/m.cpp");
+                moved(&right, &compiler, standard, [11, 11]);
+                assert_eq!(place(&right), ("compiled_here".into(), "m.cpp:2".into(), true));
                 found_another(&run("ambiguous", AMBIGUOUS), "/m.cpp", OTHER);
             }
         }
     }
 }
 
-/// WP-908, a LOSS, whatever code the row is in.
+/// Whatever code the row is in, and whether or not this command compiles it.
 #[test]
-fn wp908_known_loss_an_edges_only_binding_row_in_any_code_is_refused() {
+fn wp937_an_edges_only_binding_row_in_any_code_is_decided_by_the_code() {
+    const NOT: &str = "compiled_by_no_reader";
+    // It is compiled, but the front end has no record that says so.
+    const OPEN: &str = "not_known_compiled";
+    let value = "return can<legacy::K>::v;";
     let forms = [
         // Another file can call it, although nobody does.
-        ("external", "int never() { return can<legacy::K>::v; }", "11"),
-        ("internal", "static int never() { return can<legacy::K>::v; }", "11"),
-        ("inline", "inline int never() { return can<legacy::K>::v; }", "11"),
-        ("template", "template <class T> int never() { return can<legacy::K>::v; }", "11"),
-        ("used-template", "template <class T> int t() { return can<T>::v; }", "t<legacy::K>()"),
-        ("lambda", "int use() { return [] { return can<legacy::K>::v; }(); }", "use()"),
-        ("class", "template <class T> struct C { char a[can<T>::v]; };", "sizeof(C<legacy::K>)"),
+        ("external", format!("int never() {{ {value} }}"), "11", "compiled_here"),
+        ("internal", format!("static int never() {{ {value} }}"), "11", NOT),
+        ("inline", format!("inline int never() {{ {value} }}"), "11", NOT),
+        ("template", format!("template <class T> int never() {{ {value} }}"), "11", NOT),
+        (
+            "used-template",
+            "template <class T> int t() { return can<T>::v; }".into(),
+            "t<legacy::K>()",
+            OPEN,
+        ),
+        ("lambda", format!("int use() {{ return [] {{ {value} }}(); }}"), "use()", OPEN),
+        (
+            "class",
+            "template <class T> struct C { char a[can<T>::v]; };".into(),
+            "sizeof(C<legacy::K>)",
+            "site_is_a_class",
+        ),
     ];
-    for (i, (tag, uses, value)) in forms.into_iter().enumerate() {
+    for (i, (tag, uses, value, class)) in forms.into_iter().enumerate() {
         let all = compilers();
+        let compiler = &all[i % all.len()];
         let standard = ["c++23", "c++20", "c++17"][i % 3];
-        let case = asking(tag, DROPPED, uses, value);
-        edges_only_loss(&case.run(&all[i % all.len()], standard, &[ENGINE, CLOSED]), "/m.cpp");
+        let ran = asking(tag, DROPPED, &uses, value).run(compiler, standard, &[ENGINE, CLOSED]);
+        edges_only(&ran, "/m.cpp");
+        moved(&ran, compiler, standard, [11, 11]);
+        assert_eq!(place(&ran), (class.into(), "m.cpp:2".into(), true), "{}", ran.at);
     }
 }
 
-/// WP-908, a LOSS: a class made from a template, a later use of a
-/// specialization, a use inside of it, a constraint. Whatever the place, the
-/// program where only the found set changes is refused like the wrong one.
+/// A class made from a template, a later use of a specialization, a use inside of
+/// it, a constraint. Whatever the place, the program where only the found set changes
+/// is published and the wrong one is refused.
 #[test]
-fn wp908_known_loss_an_edges_only_binding_row_at_any_place_is_refused() {
+fn wp937_an_edges_only_binding_row_at_any_place_is_decided_by_the_code() {
     const OWN: &str = "#pragma once
 #include \"dep/t.h\"
 namespace legacy { struct K { int k = 0; }; }
@@ -151,15 +177,18 @@ template <class T> requires puts<T> struct can<T> {{ static constexpr int v = 11
 int later() { return can<legacy::K>::v; }";
     let class = "template <class T> struct C { char a[can<T>::v]; };";
     let used = "int use() { return can<legacy::K>::v; }";
-    let forms: [(&str, &str, &str, &str); 6] = [
-        ("class", CAN, class, "sizeof(C<legacy::K>)"),
-        ("later", CAN, &later, "later()"),
-        ("later-unused", CAN, unused, "later()"),
-        ("itself", &itself, size, "can<legacy::K>::own()"),
-        ("constrained", &constrained, used, "use()"),
-        ("asks", &asks, "int use() { return ask<legacy::K>(); }", "use()"),
+    let here = Some("compiled_here");
+    let forms: [(&str, &str, &str, &str, Option<&str>); 6] = [
+        ("class", CAN, class, "sizeof(C<legacy::K>)", Some("site_is_a_class")),
+        // The second use is not recorded: only the first is listed.
+        ("later", CAN, &later, "later()", here),
+        ("later-unused", CAN, unused, "later()", Some("compiled_by_no_reader")),
+        ("itself", &itself, size, "can<legacy::K>::own()", here),
+        ("constrained", &constrained, used, "use()", here),
+        // The front end does not record the place in a template's body: a loss.
+        ("asks", &asks, "int use() { return ask<legacy::K>(); }", "use()", None),
     ];
-    for (i, (tag, own, uses, value)) in forms.into_iter().enumerate() {
+    for (i, (tag, own, uses, value, site)) in forms.into_iter().enumerate() {
         let standard = if i < 4 { "c++17" } else { "c++20" };
         for compiler in compilers() {
             for standard in [standard, "c++23"] {
@@ -171,7 +200,15 @@ int later() { return can<legacy::K>::v; }";
                     )
                 };
                 found_another(&run("wrong", AMBIGUOUS), "/m.cpp", OTHER);
-                edges_only_loss(&run("right", DROPPED), "/m.cpp");
+                let right = run("right", DROPPED);
+                edges_only(&right, "/m.cpp");
+                let Some(class) = site else {
+                    left_open(&right, "place/incomplete (UnsweptSpecReplay)");
+                    continue;
+                };
+                moved(&right, &compiler, standard, [11, 11]);
+                let (found, _, further) = place(&right);
+                assert_eq!((&*found, further), (class, true), "{}", right.at);
             }
         }
     }
@@ -179,10 +216,9 @@ int later() { return can<legacy::K>::v; }";
 
 /// An `operator<<` of the destination for whatever has a `message()`: a
 /// printer asks whether a moved type can be printed, and finds it. It drops
-/// out; one that takes everything makes the call ambiguous. WP-908: a LOSS for
-/// the first, which is right.
+/// out; one that takes everything makes the call ambiguous.
 #[test]
-fn wp908_known_loss_an_edges_only_binding_row_of_a_printer_is_refused() {
+fn wp937_an_edges_only_binding_row_of_a_printer_is_decided_by_the_code() {
     let own = "#pragma once
 #include \"dep/t.h\"
 namespace legacy {
@@ -203,15 +239,18 @@ template <class T> int print(const T &) { return prints<T>::v; }
                 case.run(&compiler, standard, &[ENGINE, CLOSED])
             };
             found_another(&run("printer-wrong", takes), "/m.cpp", OTHER);
-            edges_only_loss(&run("printer", drops), "/m.cpp");
+            let right = run("printer", drops);
+            edges_only(&right, "/m.cpp");
+            moved(&right, &compiler, standard, [11, 11]);
+            assert_eq!(place(&right), ("not_known_compiled".into(), "own.h:10".into(), true));
         }
     }
 }
 
 /// A structured binding at namespace scope beside a row that differs, in a
-/// namespace that stays and in the one that moves. WP-908, a LOSS in both.
+/// namespace that stays and in the one that moves.
 #[test]
-fn wp908_known_loss_an_edges_only_binding_row_beside_a_structured_binding_is_refused() {
+fn wp937_an_edges_only_binding_row_beside_a_structured_binding_is_decided_by_the_code() {
     let outside = "auto [x, y] = legacy::Two();";
     let inside = "namespace legacy { auto [x, y] = Two(); }";
     let own = format!("{CAN}namespace legacy {{ struct Two {{ int a = 4, b = 7; }}; }}\n");
@@ -224,16 +263,20 @@ fn wp908_known_loss_an_edges_only_binding_row_beside_a_structured_binding_is_ref
                 let case = asking_with(tag, &own, DROPPED, &uses, &value);
                 case.run(&compiler, standard, &[ENGINE, CLOSED])
             };
-            edges_only_loss(&run("binding-stays", outside, "x - y"), "/m.cpp");
-            edges_only_loss(&run("binding-moves", inside, "legacy::x - legacy::y"), "/m.cpp");
+            let stays = run("binding-stays", outside, "x - y");
+            let moves = run("binding-moves", inside, "legacy::x - legacy::y");
+            for ran in [stays, moves] {
+                edges_only(&ran, "/m.cpp");
+                moved(&ran, &compiler, standard, [0, 0]);
+            }
         }
     }
 }
 
 /// A specialization that one file instantiates explicitly is compiled there, and
-/// another file says that it does not. WP-908, a LOSS in both for the right image.
+/// another file says that it does not.
 #[test]
-fn wp908_known_loss_an_edges_only_binding_row_that_another_reader_compiles_is_refused() {
+fn wp937_an_edges_only_binding_row_that_another_reader_compiles_is_decided_by_the_code() {
     let own = format!("{CAN}template <class T> constexpr int use() {{ return can<T>::v; }}\n");
     let a = "#include \"own.h\"\nextern template int use<legacy::K>();\nint a(legacy::K k) { return use<legacy::K>() + k.k; }\n";
     let main = "#include \"own.h\"\ntemplate int use<legacy::K>();\nint a(legacy::K);\nint main() { return a({}); }\n";
@@ -247,8 +290,15 @@ fn wp908_known_loss_an_edges_only_binding_row_that_another_reader_compiles_is_re
                 if value == 0 {
                     found_another(&ran, file, why);
                 } else {
-                    edges_only_loss(&ran, file);
+                    edges_only(&ran, file);
                 }
+            }
+            if value != 0 {
+                moved(&ran, &compiler, "c++23", [value; 2]);
+                let other = ("compiled_by_another_reader".into(), "own.h:6".into(), true);
+                assert_eq!(released(&ran, "/a.cpp"), [other], "{}", ran.at);
+                assert_eq!(place(&ran), ("compiled_here".into(), "own.h:6".into(), true));
+                continue;
             }
             // No option lets the file through that compiles the function.
             let named = "--publish-unconfirmed=MAIN";
@@ -258,10 +308,10 @@ fn wp908_known_loss_an_edges_only_binding_row_that_another_reader_compiles_is_re
     }
 }
 
-/// An inline function that one file uses and another does not. WP-908, a LOSS in
-/// both for the right image.
+/// An inline function that one file uses and another does not: no record says that
+/// the first one compiles it, and none that no file does.
 #[test]
-fn wp908_known_loss_an_edges_only_binding_row_that_another_reader_uses_is_refused() {
+fn wp937_an_edges_only_binding_row_that_another_reader_uses_is_decided_by_the_code() {
     let own = format!("{CAN}inline int use() {{ return can<legacy::K>::v; }}\n");
     let a = "#include \"own.h\"\nint a(legacy::K k) { return k.k; }\n";
     let main = "#include \"own.h\"\nint a(legacy::K);\nint main() { return a({}) + use(); }\n";
@@ -281,8 +331,14 @@ fn wp908_known_loss_an_edges_only_binding_row_that_another_reader_uses_is_refuse
                 if names == AMBIGUOUS {
                     found_another(&ran, file, why);
                 } else {
-                    edges_only_loss(&ran, file);
+                    edges_only(&ran, file);
                 }
+            }
+            if names == DROPPED {
+                moved(&ran, &compiler, "c++23", [11, 11]);
+                let open = ("not_known_compiled".into(), "own.h:6".into(), true);
+                assert_eq!(released(&ran, "/a.cpp"), std::slice::from_ref(&open), "{}", ran.at);
+                assert_eq!(place(&ran), open);
             }
         }
     }
@@ -378,23 +434,29 @@ fn another_callee_in_code_that_is_not_emitted_refuses() {
     }
 }
 
-/// WP-908, a LOSS in the body of a function that the unit emits whether or not
-/// something calls it, and in its default argument.
+/// The body of a function that the unit emits whether or not something calls it is
+/// known to be compiled, and its default argument is not.
 #[test]
-fn wp908_known_loss_an_edges_only_binding_row_of_an_emitted_body_is_refused() {
-    for (tag, parameter) in [("body", ""), ("body-default", "int n = can<legacy::K>::v")] {
+fn wp937_an_edges_only_binding_row_of_an_emitted_body_is_decided_by_the_code() {
+    for (tag, parameter, found) in [
+        ("body", "", ("compiled_here", "m.cpp:4")),
+        ("body-default", "int n = can<legacy::K>::v", ("not_known_compiled", "m.cpp:2")),
+    ] {
         let uses = format!("int never({parameter})\n{{\n  return can<legacy::K>::v;\n}}");
         let case = asking(tag, DROPPED, &uses, "11");
         for compiler in compilers() {
-            edges_only_loss(&case.run(&compiler, "c++20", &[ENGINE, CLOSED]), "/m.cpp");
+            let ran = case.run(&compiler, "c++20", &[ENGINE, CLOSED]);
+            edges_only(&ran, "/m.cpp");
+            moved(&ran, &compiler, "c++20", [11, 11]);
+            assert_eq!(place(&ran), (found.0.into(), found.1.into(), true), "{}", ran.at);
         }
     }
 }
 
 /// The initialiser of a variable outside of functions is no code of a function,
-/// so the comparison never released such a row, a LOSS before WP-908 too.
+/// so the comparison releases no such row: a LOSS.
 #[test]
-fn wp908_known_loss_an_edges_only_binding_row_without_a_known_place_is_refused() {
+fn wp937_an_edges_only_binding_row_without_a_known_place_is_refused() {
     let member = "template <class T> struct C { static constexpr int n = can<T>::v; };";
     for (tag, uses, value) in [
         ("variable", "constexpr int n = can<legacy::K>::v;", "n"),
@@ -403,17 +465,16 @@ fn wp908_known_loss_an_edges_only_binding_row_without_a_known_place_is_refused()
         let case = asking(tag, DROPPED, uses, value);
         for compiler in compilers() {
             let ran = case.run(&compiler, "c++23", &[ENGINE, CLOSED]);
-            edges_only_loss(&ran, "/m.cpp");
+            edges_only(&ran, "/m.cpp");
             left_open(&ran, "have no known place");
             left_open(&ran, "place/variable");
         }
     }
 }
 
-/// WP-908, a LOSS whether or not a comparison could be made. Without one that
-/// speaks for every build the reason is the one that it had before the rule.
+/// No comparison, or none that speaks for every build: nothing is released.
 #[test]
-fn wp908_known_loss_an_edges_only_binding_row_without_the_comparison_is_refused() {
+fn wp937_an_edges_only_binding_row_without_the_comparison_is_refused() {
     let case = asking("options", DROPPED, "int use() { return can<legacy::K>::v; }", "use()");
     let absent = Compiler { path: "/nowhere/bin/clang++-19".into(), ..clang() };
     let missing = format!("--allow-not-compiled={}", absent.path.display());
@@ -426,7 +487,7 @@ fn wp908_known_loss_an_edges_only_binding_row_without_the_comparison_is_refused(
     ];
     for (compiler, options, why) in runs {
         let ran = case.run(compiler, "c++23", &[&[ENGINE], options].concat());
-        edges_only_loss(&ran, "/m.cpp");
+        edges_only(&ran, "/m.cpp");
         left_open(&ran, why);
     }
     for mode in [ENGINE, LADDERS] {
@@ -435,10 +496,11 @@ fn wp908_known_loss_an_edges_only_binding_row_without_the_comparison_is_refused(
     }
 }
 
-/// WP-908, a LOSS with a compiler that stands in for the command's, and beside
-/// a symbol that the front end does not name, here a guard and a thunk.
+/// A compiler that stands in for the command's decides nothing. A symbol that the
+/// front end does not name, here a guard and a thunk, is paired by its order (WP-862),
+/// and the image is published.
 #[test]
-fn wp908_known_loss_an_edges_only_binding_row_with_any_compiler_is_refused() {
+fn wp937_an_edges_only_binding_row_needs_the_compiler_of_the_command() {
     let uses = "int use() { return can<legacy::K>::v; }";
     let dir = test_root("wp799-wrappers");
     for gcc in gccs("a compiler that stands in, and a row that differs") {
@@ -451,7 +513,8 @@ fn wp908_known_loss_an_edges_only_binding_row_with_any_compiler_is_refused() {
         for mode in [ENGINE, LADDERS] {
             let options = [mode, CLOSED, "--compiler", &another, &allowed];
             let ran = asking("instead", DROPPED, uses, "use()").run(&gcc, "c++23", &options);
-            edges_only_loss(&ran, "/m.cpp");
+            edges_only(&ran, "/m.cpp");
+            assert_eq!(ran.patch, "", "{}", ran.at);
             // With the ladders alone verify's rejection ends it first.
             if mode == ENGINE {
                 left_open(&ran, "only the compiler of the command decides it, not ");
@@ -471,17 +534,20 @@ int more() { legacy::S s; legacy::B *b = &s; return b->b(); }";
         let case = asking(tag, DROPPED, &format!("{uses}\n{extra}"), value);
         for compiler in compilers() {
             for mode in [ENGINE, LADDERS] {
-                edges_only_loss(&case.run(&compiler, "c++23", &[mode, CLOSED]), "/m.cpp");
+                let ran = case.run(&compiler, "c++23", &[mode, CLOSED]);
+                edges_only(&ran, "/m.cpp");
+                moved(&ran, &compiler, "c++23", [11, 11]);
+                decided_in(&ran, "/m.cpp");
             }
         }
     }
 }
 
-/// A command that the front end does not take has no records. WP-908, a LOSS
-/// with the option that takes the command too: a row in an inline function that
-/// only such a file could use.
+/// A command that the front end does not take has no records, so it is no reader
+/// that compiles a function. With the option that takes the command, a row in an inline
+/// function that only such a file could use is one that no reader compiles.
 #[test]
-fn wp908_known_loss_an_edges_only_binding_row_beside_a_command_not_asked_is_refused() {
+fn wp937_an_edges_only_binding_row_beside_a_command_not_asked_is_decided_by_the_code() {
     let own = format!("{CAN}inline int never() {{ return can<legacy::K>::v; }}\n");
     let main = "#include \"own.h\"\nvoid named(legacy::K) { }\nint main() { return 11; }\n";
     let dep = acme(DROPPED);
@@ -503,8 +569,11 @@ fn wp908_known_loss_an_edges_only_binding_row_beside_a_command_not_asked_is_refu
             let (_, said, ran) = run(&[]);
             assert_eq!(ran.patch, "", "{}: {said}", ran.at);
             let (_, said, ran) = run(&["--allow-not-asked=ld"]);
-            assert_eq!(ran.patch, "", "{}: {said}", ran.at);
-            edges_only_loss(&ran, "/m.cpp");
+            assert!(said.contains("not compared, released by option"), "{}: {said}", ran.at);
+            edges_only(&ran, "/m.cpp");
+            moved(&ran, &compiler, "c++23", [11, 11]);
+            let row = ("compiled_by_no_reader".into(), "own.h:6".into(), true);
+            assert_eq!(place(&ran), row, "{}", ran.at);
         }
     }
 }
