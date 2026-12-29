@@ -1,7 +1,7 @@
 //! Review probes for WP-951. The union and policy tests fail at the reviewed
-//! commit. The other two pass, and each is the one test that fails when a
-//! clause of `Names::read` is taken out (hidden friends; the namespaces in the
-//! path of a root entity).
+//! commit. The other three pass, and each is the one test that fails when a
+//! clause of `Names::read` is taken out (hidden friends; the kind of a name;
+//! the namespaces in the path of a root entity).
 use super::conflict_list::{PICK, items, judged};
 use super::wp463_ladders::rows;
 use super::*;
@@ -55,4 +55,21 @@ fn zz_a_namespace_of_a_read_only_file_takes_its_name() {
     let files = [("dep/neu.h", PICK), ("dep/old.h", ns)];
     let (list, _) = judged(&root, &main, &files, ("c++17", "1"));
     assert_eq!(line(&list), "rename old::pick pick_old_2 function");
+}
+
+/// `struct count;` in a file that is only read: `slip rename` refuses to rename
+/// the destination's variable of that name, so none is printed.
+#[test]
+fn zz_no_rename_of_a_variable_whose_name_a_read_only_file_declares() {
+    let root = test_root("zz-tag");
+    let main = "#include \"dep/g.h\"\n#include \"dep/decl.h\"\n#include \"neu.h\"\n\
+                namespace old { struct Rest {}; inline int f() { return count; } }\n\
+                int main() { return old::f() - 2; }\n";
+    let files = [
+        ("dep/g.h", "#pragma once\ninline int count = 2;\n"),
+        ("dep/decl.h", "#pragma once\nnamespace neu { struct count; }\n"),
+        ("neu.h", "#pragma once\nnamespace neu { inline int count = 1; }\n"),
+    ];
+    let (list, _) = judged(&root, main, &files, ("c++17", "1"));
+    assert!(line(&list).starts_with("stay "), "{list:?}");
 }
