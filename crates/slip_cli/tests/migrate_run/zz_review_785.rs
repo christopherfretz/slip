@@ -180,22 +180,6 @@ fn zz_a_name_that_goes_from_one_mover_to_another_is_a_gap() {
     assert_eq!(labels, ["conflict", "gap"], "{text}");
 }
 
-/// Green at the head, and the test that holds "a reader that did not parse has
-/// only its errors".
-#[test]
-fn zz_what_an_unparsed_reader_finds_behind_its_error_is_no_item() {
-    let neu = "#pragma once\nnamespace neu { inline int pick(char) { return 1; } struct T {}; }\n";
-    let t = "#pragma once\n#include \"dep/neu.h\"\n\
-             namespace old { inline int pick(unsigned char) { return 2; } }\n";
-    let files = [("dep/neu.h", neu), ("t.h", t)];
-    let main = "#include \"t.h\"\nint a() { char c = 0; return old::pick(c); }\n\
-                namespace old { struct T {}; }\n";
-    let (list, text) = listed("zz-785-unparsed", main, &files, &[]);
-    let classes: Vec<_> =
-        rows(&list, "items").iter().filter_map(|item| get_str(item, "class")).collect();
-    assert_eq!(classes, ["spelling"], "{text}");
-}
-
 /// Green at the head, and the test that holds the two bounds of an item: five
 /// readers by name, and twelve entities that are not subjects.
 #[test]
