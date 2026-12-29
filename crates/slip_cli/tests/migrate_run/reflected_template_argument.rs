@@ -389,6 +389,9 @@ fn qualifier_taken() -> String {
     format!("{stays}namespace acme {{ namespace dep {{ {QUALIFIED} }} }}\n")
 }
 
+/// Nothing offers another spelling for a name in the argument of this macro.
+const NAME: &str = "#define NAME(X) X\n";
+
 /// A name that designates another type after the move, 50 for 7: the
 /// declarations of the read-only file, the name, and how `Q`'s two
 /// specialisations name the two types.
@@ -430,10 +433,10 @@ const TAKEN: [(&str, &str, &str, [&str; 2]); 6] = [
     ),
 ];
 
-/// The engine finds the change. In the last two programs the planner offers the path
-/// of the name, and the engine writes it (WP-896). In the others it leaves the four
-/// users in `legacy` and publishes the rest. The site ladders publish such an image
-/// too, by their own plan. The ordinary mode refuses all.
+/// The engine finds the change, and writes the path that the planner offers (WP-896,
+/// WP-964). A name in the argument of a macro has no such offer: the engine leaves the
+/// four users in `legacy` and publishes the rest. The site ladders publish such an
+/// image too, by their own plan. The ordinary mode refuses all.
 #[test]
 fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
     let _back_out = back_out::back_out();
@@ -448,10 +451,11 @@ fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
         assert_ne!(before, after);
         let tag = format!("taken-{name}");
         let ran = migrated(&tag, ENGINE, dep, &main);
-        if ["dependency", "directive"].contains(&name) {
-            ran.writes_the_path(operand, before, 6);
-        } else {
-            ran.leaves(&["legacy::S", "legacy::a", "legacy::c()", "legacy::d"], 2);
+        ran.writes_the_path(operand, before, 6);
+        if before.starts_with("::Dep") {
+            let in_macro = main.replace("^^Dep", "^^NAME(Dep)");
+            migrated(&format!("{tag}-macro"), ENGINE, &format!("{NAME}{dep}"), &in_macro)
+                .leaves(&["legacy::S", "legacy::a", "legacy::c()", "legacy::d"], 2);
         }
         // `AX<^^@>`: a substitution by a reflection has no account.
         let undecided = Some("unaccounted substitution/unaccounted");
@@ -461,11 +465,12 @@ fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
         assert!(image.contains("acme { struct M {}; }"), "{}", ran.at);
         assert!(image.contains(&format!("namespace legacy {{ constexpr int a = X<^^{operand}>")));
     }
-    refused.runs(12);
+    refused.runs(16);
 }
 
 /// The same through a template: `^^U`, where the argument for `U` is a name
-/// that designates another type after the move.
+/// that designates another type after the move. The engine writes its path, which is
+/// offered for a name outside the arguments of a macro only (WP-964).
 #[test]
 fn a_dependent_reflection_of_a_type_that_another_one_replaces_keeps_its_user() {
     let _back_out = back_out::back_out();
@@ -476,12 +481,17 @@ fn a_dependent_reflection_of_a_type_that_another_one_replaces_keeps_its_user() {
         template <class U> struct W { static constexpr int v = Q<^^U>; };\n\
         namespace legacy {\nconstexpr int a = W<Dep>::v;\nM m;\n}\n\
         int main() { return legacy::a; }\n";
-    migrated("dependent", ENGINE, dep, main).leaves(&["legacy::a"], 2);
+    let ran = migrated("dependent", ENGINE, dep, main);
+    assert!(ran.stop == "refusal_free", "{}", ran.at);
+    assert!(ran.image.as_deref().is_some_and(|i| i.contains("a = W<::Dep>::v;")), "{}", ran.at);
+    ran.counts(3, 0);
+    let (dep_macro, main_macro) = (format!("{NAME}{dep}"), main.replace("W<Dep>", "W<NAME(Dep)>"));
+    migrated("dependent-macro", ENGINE, &dep_macro, &main_macro).leaves(&["legacy::a"], 2);
     migrated("dependent", ORDINARY, dep, main).refuses(None);
     let ran = migrated("dependent", LADDERS, dep, main);
     let image = ran.image.as_deref().expect(&ran.at);
     assert!(image.contains("namespace legacy { constexpr int a = W<Dep>::v; }"), "{}", ran.at);
-    refused.runs(2);
+    refused.runs(3);
 }
 
 /// Declarations that are no types, each named without a qualifier in the
@@ -625,8 +635,9 @@ fn known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file() {
 /// A name in a `^^` that is another function, another namespace, or another
 /// specialisation of a variable template, after the move: 7 before, and the image by
 /// hand is 50 with g++ 16.1. The engine and the ladders leave its user in `legacy`, and
-/// the ordinary mode refuses. For the function the planner offers the name from the
-/// root, and the engine writes it (WP-896).
+/// the ordinary mode refuses. For the function and the variable the planner offers the
+/// name from the root, and the engine writes it (WP-896, WP-964); in the argument of a
+/// macro it has no such offer.
 #[test]
 fn a_reflected_declaration_that_another_one_replaces_keeps_its_user() {
     let _back_out = back_out::back_out();
@@ -664,7 +675,12 @@ fn a_reflected_declaration_that_another_one_replaces_keeps_its_user() {
         assert!([None, Some(50)].contains(&exit), "{exit:?}: {wrong}");
         let tag = format!("replaced-{name}");
         let ran = migrated(&tag, ENGINE, dep, &main);
-        if name == "function" {
+        if name == "variable-specialisation" {
+            ran.writes_the_path(operand, &format!("::{operand}"), 3);
+            let in_macro = main.replace("Q<^^object", "Q<^^NAME(object)");
+            migrated(&format!("{tag}-macro"), ENGINE, &format!("{NAME}{dep}"), &in_macro)
+                .leaves(&["legacy::a"], 2);
+        } else if name == "function" {
             ran.writes_the_path(operand, &format!("::{operand}"), 3);
         } else {
             ran.leaves(&["legacy::a"], 2);
@@ -674,7 +690,7 @@ fn a_reflected_declaration_that_another_one_replaces_keeps_its_user() {
         let kept = format!("namespace legacy {{ constexpr int a = Q<^^{operand}>; }}");
         assert!(ran.image.as_deref().is_some_and(|image| image.contains(&kept)), "{}", ran.at);
     }
-    refused.runs(8);
+    refused.runs(9);
 }
 
 /// A loss without a wrong row: the moved namespace itself, `^^legacy`. The
@@ -776,16 +792,17 @@ fn a_reflected_specialisation_that_stays_is_not_taken_for_the_destinations() {
 /// overload after the move, 50 for 7. The front end has no row for the name
 /// and still calls the satisfaction complete, so the constraint itself has to
 /// say that a part of it is not recorded: neither the engine nor the ladders
-/// accept a reader that has one.
+/// accept a reader that has one. The base is in the argument of a macro, so that its
+/// path is no way out.
 #[test]
 fn a_constraint_that_names_a_member_of_a_reflected_type_is_refused() {
     let _back_out = back_out::back_out();
-    let dep = "template <class T> struct Dep { int nb; };\n\
+    let dep = "#define NAME(X) X\ntemplate <class T> struct Dep { int nb; };\n\
                namespace acme { template <class T> struct Dep { int na; }; }\n";
     for (name, class, constraint, cause) in [
-        ("name", "struct X : Dep<int> {};", "^^T::na;", "CXXReflectExpr.a-name"),
-        ("argument", "struct X {};", "^^Dep<T>::na;", "CXXReflectExpr.a-name"),
-        ("splice", "struct X {};", "&[:^^Dep<T>::na:];", "ExprKind/CXXSpliceExpr"),
+        ("name", "struct X : NAME(Dep)<int> {};", "^^T::na;", "CXXReflectExpr.a-name"),
+        ("argument", "struct X {};", "^^NAME(Dep)<T>::na;", "CXXReflectExpr.a-name"),
+        ("splice", "struct X {};", "&[:^^NAME(Dep)<T>::na:];", "ExprKind/CXXSpliceExpr"),
     ] {
         let main = format!(
             "#include \"dep/d.h\"\nnamespace legacy {{\n\

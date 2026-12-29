@@ -661,7 +661,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     && row.site.is_some()
                     && row.site != row.landing
                     && !t0_readings.contains_key(&row.id)
-                    && let Some(view) = classifier.found_view(row.id, &mut world)
+                    && let Some(view) = match row.proposal {
+                        Proposal::Keep | Proposal::None => {
+                            classifier.judge_view(row.id, &mut world)
+                        }
+                        _ => classifier.found_view(row.id, &mut world),
+                    }
                 {
                     judge_views.insert(row.id, view);
                 }

@@ -2583,6 +2583,38 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
     }
 
+    /// The target of the later D-1 rungs of a kept name: its [`found_view`](Self::found_view). For
+    /// what is outside the root it is also the global namespace, which no namespace holds and
+    /// for which P0 has no path, and it is never an unnamed namespace but the one around it,
+    /// whose names include those (`spec/landed/migrate/WP-964.md`). A name declared in both can
+    /// be another one with a path: the judge decides that.
+    pub(in crate::relocate) fn judge_view(
+        &self,
+        id: WrittenRefId,
+        world: &mut World<'_>,
+    ) -> Option<(Side, DeclId)> {
+        let ast = self.ast;
+        let view = self.found_view(id, world);
+        if view.is_some_and(|(side, view)| side != Side::Out || !ast.is_anonymous_namespace(view)) {
+            return view;
+        }
+        let mut around = None;
+        for d in self.found(id, ast.written_refs.get(id))? {
+            if world.found_side(d) != Some(Side::Out) {
+                return None;
+            }
+            let mut holder = ast.enclosing_namespace(d);
+            while ast.is_anonymous_namespace(holder) {
+                holder = ast.enclosing_namespace(ast.semantic_parent(holder)?);
+            }
+            if around.is_some_and(|other| other != holder) {
+                return None;
+            }
+            around = Some(holder);
+        }
+        around.map(|view| (Side::Out, view))
+    }
+
     /// Whether a written name is rooted by its spelling (§11.3, the macro-body
     /// pins of 195-Ka §4): its leader is `::`, or names a namespace whose path is
     /// a prefix of `--from` (`::…`, `legacy::…`, `outer::legacy::…`).

@@ -488,7 +488,8 @@ pub(super) fn moved_nomination_spelling(
 
 /// Produce P0's candidate and the later rungs for one reader. A refused
 /// rung carries the existing reason. A `Post` candidate is geometry-checked
-/// and may be written only to the judge overlay.
+/// and may be written only to the judge overlay. The global namespace has no
+/// path without its `::`: that form is the bare name.
 pub(super) fn judge_spellings(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
@@ -497,7 +498,8 @@ pub(super) fn judge_spellings(
     expected: Option<ExpectedBinding>,
 ) -> Vec<(JudgeRung, Result<JudgeSpelling, Why>)> {
     debug_assert!(target.is_some() || p0 == Rung::Reroot);
-    let (side, view) = target.unwrap_or((Side::S, ask.unit.ast().tu));
+    let global = ask.unit.ast().tu;
+    let (side, view) = target.unwrap_or((Side::S, global));
     let mut build = |form: Form| match pieces_of(ask, keys, form, side, view, expected) {
         Ok(built) => (built.rung, checked(ask, built.candidate)),
         Err(reason) => (form.rung(), Err(reason)),
@@ -507,7 +509,8 @@ pub(super) fn judge_spellings(
     let mut out = vec![initial];
     for form in [Form::Written, Form::FullUnrooted, Form::FullRooted] {
         let rung = form.rung();
-        if target.is_some() && rung > start && (form != Form::FullUnrooted || expected.is_some()) {
+        let written = form != Form::FullUnrooted || (expected.is_some() && view != global);
+        if target.is_some() && rung > start && written {
             let candidate = build(form);
             if candidate.0 == rung {
                 out.push(candidate);
@@ -780,7 +783,9 @@ pub(super) fn refused_spellings(
         for form in std::iter::once(Form::FullUnrooted).chain(rooted) {
             if let Ok((lead, mut path)) = image_spelling(ask, form, false, &image.components) {
                 let mut anchor = anchor.clone();
-                if names_nominee(ask) && take_nominee(&mut path, &mut anchor).is_err() {
+                if names_nominee(ask, &image.components)
+                    && take_nominee(&mut path, &mut anchor).is_err()
+                {
                     continue;
                 }
                 add(form.rung(), lead, path, anchor);
@@ -1162,7 +1167,7 @@ fn pieces_of(
             };
             let (lead, mut path) =
                 image_spelling(ask, form, !unqualified && !global, &image.components)?;
-            if names_nominee(ask) {
+            if names_nominee(ask, &image.components) {
                 take_nominee(&mut path, &mut anchor)?;
             }
             (lead, path, post)
@@ -1234,11 +1239,14 @@ fn new_root_spelling(
     })
 }
 
-/// Whether the ask's view is the namespace its anchor names, not the one that holds
-/// it: the target of a namespace alias, whose nominee can be the root itself. The anchor is
-/// the terminal, which alone has that role; the comparison is for safety.
-fn names_nominee(ask: &Ask<'_>) -> bool {
-    ask.anchor == ask.terminal
+/// Whether the ask's view, whose path is `components`, is the namespace its anchor names, not
+/// the one that holds it: the target of a namespace alias, whose nominee can be the root
+/// itself. The anchor is the terminal, which alone has that role; the comparison is for safety.
+/// No alias names the global namespace: with that view the target is itself an alias, `L` in
+/// `namespace M = L;`, and the view holds it.
+fn names_nominee(ask: &Ask<'_>, components: &[ImageComponent]) -> bool {
+    !components.is_empty()
+        && ask.anchor == ask.terminal
         && ask.unit.ast().written_refs.get(ask.anchor).role == RefRole::NamespaceAlias
 }
 
@@ -1274,7 +1282,7 @@ fn image_spelling(
     let written: Vec<_> =
         ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
     // The anchor writes the last component of a nominee's own path.
-    let prefix = components.len() - usize::from(names_nominee(ask));
+    let prefix = components.len() - usize::from(names_nominee(ask, components));
     if components[dropped..prefix].iter().any(|c| c.inline && !written.contains(&c.ns)) {
         return Err(Reason::InlineView.into());
     }
@@ -3009,6 +3017,28 @@ template <class T> struct D : n::Base<T> {{ {f} }};"
             assert_eq!(refs.get(ask.anchor).flags & INCOMPLETE_BINDING, 0);
             let offered = texts(ask, keys, view).unwrap();
             assert_eq!(offered, ["acme::Base", "acme::Base", "::acme::Base"]);
+        });
+    }
+
+    /// WP-964. The global namespace has one path, `::`. Without it the form is the text that
+    /// the name has already, and it is not offered beside that.
+    #[test]
+    fn wp964_a_global_name_is_offered_from_the_root_alone() {
+        // The call is the first place with the text of the name.
+        let source = "#define JOIN(a, b) a##b
+int JOIN(pi, ck)();
+namespace old { int f() { return pick(); } }";
+        with_name(source, "pick", "old", "neu", |ask, keys, view| {
+            assert_eq!(view, ask.unit.ast().tu);
+            let spellings = judge_spellings(ask, keys, Rung::Reroot, Some((Side::Out, view)));
+            let offered: Vec<_> = spellings
+                .into_iter()
+                .filter_map(|(rung, spelling)| match spelling.ok()?.spelling {
+                    Spelled::Replace(text) => Some((rung, text.bytes()?)),
+                    Spelled::KeepCertified(_) => panic!("a keep"),
+                })
+                .collect();
+            assert_eq!(offered, [(JudgeRung::Rooted, b"::pick".to_vec())]);
         });
     }
 

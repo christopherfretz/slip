@@ -785,6 +785,12 @@ fn kept(p: &Program<'_>) -> bool {
     p.after == [After::Kept; 3]
 }
 
+/// The gate rejects the program, and only the engine publishes it, with another
+/// spelling, so that it does what it did.
+fn respelled(p: &Program<'_>) -> bool {
+    p.after == [After::Kept, After::Kept, After::Published(p.before)]
+}
+
 /// The program is published and does what it did, in the ordinary mode and
 /// with site ladders; the engine publishes it so or not at all.
 fn moved(p: &Program<'_>) -> bool {
@@ -837,7 +843,9 @@ fn a_changed_row_rejects() {
 #[test]
 fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
     let _back_out = back_out::back_out();
-    check("closures", include_str!("derived_rows/closures_in_types.txt"), kept);
+    check("closures", include_str!("derived_rows/closures_in_types.txt"), |p| {
+        if p.name.starts_with("closure_") { respelled(p) } else { kept(p) }
+    });
     let twins = |right: fn(&str) -> bool| {
         move |p: &Program<'_>| if right(p.name) { moved(p) } else { kept(p) }
     };
