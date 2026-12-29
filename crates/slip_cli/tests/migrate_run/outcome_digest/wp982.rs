@@ -3,6 +3,7 @@
 //! The programs are reduced from real code. The compiler of the commands is the clang of
 //! the tests, where a test does not say another one.
 use super::super::emitted_images::gccs;
+use super::super::wp463_ladders;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
@@ -267,6 +268,11 @@ namespace legacy { struct U { int n; }; int other() { return SIZE(legacy::U); } 
             assert_eq!(spelled(&ended), ([1, 1], vec![["m.cpp", ROW, "m.cpp"]]));
             let readers = get_field(list, "readers").unwrap();
             assert_eq!(["accepted", "refused"].map(|key| get_u64(readers, key)), [Some(1); 2]);
+            // Nor does the trace say that the accepted one holds the image back.
+            let control = wp463_ladders::report(&ended.ran.summary).get("judged_control").unwrap();
+            let held = rows(control.get("unpublished").unwrap(), "readers").iter();
+            let held: Vec<_> = held.map(|of| get_str(of, "main").unwrap()).collect();
+            assert!(matches!(held[..], [main] if main.ends_with("n.cpp")), "{held:?}");
         }
     }
 }
