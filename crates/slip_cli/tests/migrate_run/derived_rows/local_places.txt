@@ -13,8 +13,8 @@ written qualified, so the read-only template is never found. The site ladders do
 the same for the `wrong_` twins `bit_field` and `member_init_lambda`.
 The ordinary run and the ladders keep `wrong_binding` by a pin and give up no
 reader, so its row is the engine's.
-In most `wrong_` programs the engine lets only the function and its caller stay and
-publishes the rest (`-+1`): the class moves, and the call names it by its new path.
+Of most `wrong_` programs the engine publishes a rest beside what stays (`-+1`), with
+the old value.
 The `right_list_` programs vary what the destination has, what moves and how the
 call is written. In `right_list_only_pick` only the callee moves: the ordinary run
 keeps it, because the call finds it by its argument, and the judged runs move it.

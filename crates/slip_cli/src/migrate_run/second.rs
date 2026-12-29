@@ -1344,8 +1344,9 @@ pub(super) mod tests {
             settle_undecided(true, (vec![reader], false), found, &answers, &mut said, &mut verdict);
             said.undecided.remove(&reader).unwrap().open
         };
-        assert_eq!(open(Some("it found something else")).unwrap(), "it found something else");
-        assert_eq!(open(None), None);
+        for found in [Some("it found something else"), None] {
+            assert_eq!(open(found).as_deref(), found);
+        }
     }
 
     /// WP-794: only a real comparison of the image decides a reader that verify
