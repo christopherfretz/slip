@@ -16,8 +16,8 @@ use slip_model::migrate::{
     FACT_KIND_DEFINED, FACT_KIND_MACRO_NAMES, FACT_KIND_MEMBERS, FACT_KIND_ODR_USES,
     FACT_KIND_OWNERSHIP, FACT_KIND_PRIMARIES, FACT_KIND_READING, FACT_KIND_UNCOVERED, FactBlob,
     LocalResident, MacroNamesFact, MembersFact, MigrateRule, OdrUsesFact, OwnershipFact, Policy,
-    PrimariesFact, PrimaryLink, ReadingFact, RoleGap, StayReason, UncoveredCause, UncoveredFact,
-    UnnamedUnit, local_unit_key,
+    PrimariesFact, PrimaryLink, ReadingFact, RoleGap, StayReason, StayerRun, UncoveredCause,
+    UncoveredFact, UnnamedUnit, local_unit_key,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard};
@@ -819,6 +819,10 @@ fn fold_members_nested_stayer() {
 namespace legacy {
   namespace a {
     struct Dep;
+    struct Own {};
+  }
+  namespace a {
+    struct Dep;
   }
   struct Mine {};
 }
@@ -840,21 +844,23 @@ namespace legacy {
     assert!(!out.stay_set.contains(&mine_key));
 
     let part = out.file_parts.get(&fx.path("h.h")).expect("file basis part for h.h");
-    assert_eq!(part.blocks.len(), 2, "expected outer `legacy` and inner `a` openings");
+    assert_eq!(part.blocks.len(), 3, "expected outer `legacy` and two inner `a` openings");
     // Outer opening (`namespace legacy`) contains nested stayer `Dep` + mover `Mine` -> Mixed!
     // (Must NOT fold to AllMovers, which would move Dep into `acme::a`!)
     assert_eq!(part.blocks[0].disposition, BlockDisposition::Mixed);
-    assert!(
-        part.blocks[0].runs.is_empty(),
-        "outer opening has no direct stayers; runs belong at innermost level"
-    );
-    // Inner opening (`namespace a`) sits inside a Mixed outer opening and holds `Dep` -> Mixed,
-    // with the stayer run written at the innermost level!
+    // The second `a` holds nothing else, so it is a run of `legacy` as a whole (WP-932).
+    let slice = |run: &StayerRun| &h_src[run.lo as usize..run.hi as usize];
+    let outer: Vec<_> = part.blocks[0].runs.iter().map(slice).collect();
+    assert_eq!(outer, ["namespace a {\n    struct Dep;\n  }"]);
+    assert_eq!(part.blocks[0].runs[0].keys, vec![dep_key]);
+    assert_eq!(part.blocks[2].disposition, BlockDisposition::Mixed);
+    assert!(part.blocks[2].runs.is_empty());
+    // The first `a` holds `Dep` beside the mover `Own` -> Mixed, with the stayer run written
+    // at the innermost level!
     assert_eq!(part.blocks[1].disposition, BlockDisposition::Mixed);
     assert_eq!(part.blocks[1].runs.len(), 1);
     assert_eq!(part.blocks[1].runs[0].keys, vec![dep_key]);
-    let run_slice = &h_src[part.blocks[1].runs[0].lo as usize..part.blocks[1].runs[0].hi as usize];
-    assert_eq!(run_slice, "struct Dep;");
+    assert_eq!(slice(&part.blocks[1].runs[0]), "struct Dep;");
 
     // Also verify all-stayers nested openings (no movers, no skipped group) stay AllStayers.
     let fx_all = Fixture::build(
@@ -3179,8 +3185,10 @@ fn fold_w3_unnamed_nested_namespace_and_ro_internal_s1() {
     assert_eq!(fp.blocks.len(), 2, "outer legacy and nested unnamed namespace");
     assert_eq!(fp.blocks[0].disposition, BlockDisposition::Mixed);
     assert_eq!(fp.blocks[1].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp.blocks[1].runs.len(), 1, "void U::f() must be wrapped");
-    let u_key = fp.blocks[1].runs[0].keys[0];
+    // The unnamed namespace holds nothing else and is wrapped with it (WP-932).
+    assert_eq!(fp.blocks[0].runs.len(), 1, "void U::f() must be wrapped");
+    assert!(fp.blocks[1].runs.is_empty());
+    let u_key = fp.blocks[0].runs[0].keys[0];
     assert_eq!(out.stay_set.get(&u_key), Some(&[StayReason::S1Dependency][..]));
     assert!(
         out.stay_set.kept.binary_search(&u_key).is_err(),
@@ -4318,7 +4326,9 @@ fn fold_adversarial_w3_variants() {
     assert_eq!(fp_v3a.blocks[0].disposition, BlockDisposition::Mixed);
     assert_eq!(fp_v3a.blocks[1].disposition, BlockDisposition::Mixed);
     assert_eq!(fp_v3a.blocks[2].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp_v3a.blocks[2].runs.len(), 1);
+    // `U2` is all that both nested openings hold: the run goes around them (WP-932).
+    let runs: Vec<_> = fp_v3a.blocks.iter().map(|block| block.runs.len()).collect();
+    assert_eq!(runs, [1, 0, 0]);
 
     // V3b: internal-linkage `static` function declared in read-only file directly under `legacy`.
     let fx_v3b = Fixture::build(

@@ -7715,12 +7715,19 @@ const WP379_POLICY: &str = "stay legacy::Intrinsic::ID\nstay legacy::Intrinsic::
     stay legacy::Intrinsic::IndependentIntrinsics\n";
 
 /// One round of the WP-379 shape, `impl` included by `a.cpp` after its directive
-/// from `impl_path`, with `gen` rebuilt.
-fn wp379_case(name: &str, impl_path: &str, impl_text: &str, a: &str) -> Seen {
+/// from `impl_path`, with `gen` rebuilt. With `mover`, the owned part of
+/// `Intrinsic` also has a class that moves, so there is an `acme::Intrinsic`.
+/// Without it that namespace is not opened (WP-932).
+fn wp379_case(name: &str, impl_path: &str, impl_text: &str, a: &str, mover: bool) -> Seen {
+    let own = if mover {
+        WP379_OWN.replace("typedef unsigned ID;\n", "struct Own { };\ntypedef unsigned ID;\n")
+    } else {
+        WP379_OWN.to_owned()
+    };
     run(&Case {
         name,
         files: &[
-            ("own.h", WP379_OWN),
+            ("own.h", &own),
             ("gen/IntrinsicsT.h", WP379_TARGET),
             (impl_path, impl_text),
             ("a.cpp", a),
@@ -7751,23 +7758,28 @@ fn wp379_rebuilt_name_through_a_pair_unpairs_it() {
         namespace legacy { int owned_fn() { return 1; } }\n\
         #include \"gen/IntrinsicImpl.inc\"\n\
         int user() { return owned_fn() + int(Intrinsic::getForBuiltin(\"t\")); }\n";
-    let s = wp379_case("wp379-unpair", "gen/IntrinsicImpl.inc", WP379_IMPL, a);
-    let refused: Vec<&ClaimView> = s
-        .claims()
-        .iter()
-        .filter(|c| c.file == "IntrinsicImpl.inc" && c.stance == Stance::Refuse)
-        .collect();
-    assert!(refused.is_empty(), "{refused:#?}\n{}", dump(&s));
-    let counters = s.claim_counters();
-    assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&1), "{counters:?}");
-    // The mover the includer names through the kept directive is written toward it.
-    let uses: Vec<&str> = s
-        .claims()
-        .iter()
-        .filter(|c| c.file == "a.cpp" && c.text == "owned_fn" && c.stance == Stance::Replace)
-        .map(|c| c.image.as_str())
-        .collect();
-    assert_eq!(uses, ["::acme::owned_fn"], "{}", dump(&s));
+    // The mover the includer names through the kept directive is written toward it. With
+    // no `acme::Intrinsic` the pair can stand, and brings that mover.
+    for (mover, unpaired, respelled) in [(true, 1, &["::acme::owned_fn"][..]), (false, 0, &[])] {
+        let tag = format!("wp379-unpair-{mover}");
+        let s = wp379_case(&tag, "gen/IntrinsicImpl.inc", WP379_IMPL, a, mover);
+        let refused: Vec<&ClaimView> = s
+            .claims()
+            .iter()
+            .filter(|c| c.file == "IntrinsicImpl.inc" && c.stance == Stance::Refuse)
+            .collect();
+        assert!(refused.is_empty(), "{refused:#?}\n{}", dump(&s));
+        let counters = s.claim_counters();
+        assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&unpaired), "{counters:?}");
+        assert_eq!(counters.get("m4.rq.udir.pair"), Some(&(1 - unpaired)), "{counters:?}");
+        let uses: Vec<&str> = s
+            .claims()
+            .iter()
+            .filter(|c| c.file == "a.cpp" && c.text == "owned_fn" && c.stance == Stance::Replace)
+            .map(|c| c.image.as_str())
+            .collect();
+        assert_eq!(uses, respelled, "{}", dump(&s));
+    }
 }
 
 /// WP-379's rule is for `rebuilt` refusals only: the same definition written in
@@ -7782,7 +7794,12 @@ fn wp379_macro_body_name_through_a_pair_keeps_it() {
     let a = "#include \"own.h\"\n#include \"defs.h\"\nusing namespace legacy;\n\
         namespace legacy { int owned_fn() { return 1; } }\nDEFINE_GET_FOR_BUILTIN\n\
         int user() { return owned_fn() + int(Intrinsic::getForBuiltin(\"t\")); }\n";
-    let s = wp379_case("wp379-macro", "defs.h", &defs, a);
+    // Without an `acme::Intrinsic` the body's name has one side, and is kept.
+    let s = wp379_case("wp379-macro-unsplit", "defs.h", &defs, a, false);
+    let c = s.claim("defs.h", "Intrinsic::getForBuiltin");
+    assert_eq!(c.stance, Stance::Keep, "{c:?}\n{}", dump(&s));
+    assert_eq!(s.claim_counters().get("m4.rq.udir.pair"), Some(&1));
+    let s = wp379_case("wp379-macro", "defs.h", &defs, a, true);
     let c = s.claim("defs.h", "Intrinsic::getForBuiltin");
     assert_eq!(
         (c.stance, c.reason, c.tiers),

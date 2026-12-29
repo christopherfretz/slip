@@ -1175,32 +1175,34 @@ fn migration_harness_uses_the_product_plan() {
 
 /// §6.6, MF-1. The reduced set supplies the pin loop with its refusal and
 /// pins. The subsequent clean set no longer reports those refusals. The stayer
-/// `anchor` needs a wrap through an inline namespace, which P-open refuses.
+/// `anchor` needs a wrap through an inline namespace, which P-open refuses: the
+/// directive beside it keeps the cuts inside (WP-932). Without the directive the
+/// cuts are around the inline namespace, and nothing is refused.
 #[test]
 fn migration_harness_counts_the_reduced_sets_refusals_and_pins() {
     use slip_refactor::relocate::harness::{collect_refusal_pins, count_edit_set_refusals};
-    let files = [
-        ("dep/keep.h", "namespace legacy { inline namespace sub { int anchor(); } }"),
-        (
-            "a.cpp",
+    let run = |name, policy, beside: &str| {
+        let a = format!(
             "#include \"dep/keep.h\"\n\
-             namespace legacy { inline namespace sub { int anchor(); } int mover() { return 1; } }",
-        ),
-    ];
-    let run = |name, policy| {
+             namespace legacy {{ inline namespace sub {{{beside}int anchor(); }} int mover() {{ return 1; }} }}"
+        );
+        let keep = "namespace legacy { inline namespace sub { int anchor(); } }";
+        let files = [("dep/keep.h", keep), ("a.cpp", &*a)];
         run_inline_case(name, rule(), policy, &files, &[], "verified", &[], None)
             .unwrap()
             .edit_set
             .unwrap()
     };
-    let first = run("harness-pin-source", "");
+    let directive = "\n#define BESIDE 1\n";
+    assert!(!collect_refusal_pins(&run("harness-released", "", " ")).has_blocking_refusal);
+    let first = run("harness-pin-source", "", directive);
     let pins = collect_refusal_pins(&first);
     let counts = count_edit_set_refusals(&first);
     assert!(pins.has_blocking_refusal && !pins.has_pin_none);
     assert_eq!(pins.pin_keys.len(), 1);
     assert_eq!(counts.stay_not_honoured, 1);
     assert_eq!(counts.block_refusals.get("stay_not_honoured"), Some(&1));
-    let pinned = run("harness-pinned-set", "stay legacy::mover()\n");
+    let pinned = run("harness-pinned-set", "stay legacy::mover()\n", directive);
     assert!(!collect_refusal_pins(&pinned).has_blocking_refusal);
     assert!(count_edit_set_refusals(&pinned).block_refusals.is_empty());
 }
@@ -7859,7 +7861,9 @@ fn wp250_variant_three_level_nested_reopened() {
 
 /// WP-250 adversarial variant 2: `inline namespace sub` reopened across two root
 /// openings (first kept, second renamed with `#include "inc.h"`). Until WP-252:
-/// `unplanned_refusal` at `a.cpp:7:1`. From WP-252: H-F at the root.
+/// `unplanned_refusal` at `a.cpp:7:1`. From WP-252: H-F at the root. From WP-932 no
+/// inline namespace is written again once all of the second `sub` stays, so the map
+/// does not refuse and `m2` moves.
 #[test]
 fn wp250_variant_inline_nested_reopened() {
     let inc = "inline int s() { return 0; }\ninline int m() { return 1; }\n";
@@ -7874,7 +7878,7 @@ fn wp250_variant_inline_nested_reopened() {
         "legacy::s()",
         5,
         &["refuse(stay_not_honoured) a.cpp:5:1 pin legacy::m2(), legacy::m()"],
-        Some(("legacy::m()", Some("legacy::m2()"))),
+        Some(("legacy::m()", None)),
     );
 }
 

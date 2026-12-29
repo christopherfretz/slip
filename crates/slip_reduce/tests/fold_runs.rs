@@ -365,20 +365,24 @@ fn wp430_enclosure_cannot_absorb_a_nested_opening() {
 
 #[test]
 fn nested_opening_with_stayer_runs_in_its_own_block() {
-    // `legacy { M1; namespace inner { S3 } }`: the nested opening holds the run;
+    // `legacy { M1; namespace inner { M2; S3 } }`: the nested opening holds the run;
     // kind 41 is keyed by the root and lists only the opening with runs.
+    let inner = |key, stays| OwnershipEntry {
+        name: "legacy::inner::X".to_owned(),
+        namespace_path: vec![b"legacy".to_vec(), b"inner".to_vec()],
+        ..ent(key, stays, "")
+    };
     let out = fold_one(
-        vec![
-            ent(d(M1), false, "M1"),
-            OwnershipEntry {
-                name: "legacy::inner::S3".to_owned(),
-                namespace_path: vec![b"legacy".to_vec(), b"inner".to_vec()],
-                ..ent(d(S3), true, "")
-            },
-        ],
+        vec![ent(d(M1), false, "M1"), inner(d(M2), false), inner(d(S3), true)],
         vec![
             opening(&["legacy"], 0, 200, vec![mem(20, 30, d(M1))], Vec::new()),
-            opening(&["legacy", "inner"], 40, 80, vec![mem(50, 60, d(S3))], Vec::new()),
+            opening(
+                &["legacy", "inner"],
+                40,
+                80,
+                vec![mem(43, 47, d(M2)), mem(50, 60, d(S3))],
+                Vec::new(),
+            ),
         ],
     );
     assert!(runs_at(&out, 0).is_empty());
@@ -387,7 +391,94 @@ fn nested_opening_with_stayer_runs_in_its_own_block() {
     assert_eq!(k41.roots.len(), 1);
     assert_eq!(k41.roots[0].open_offset, 0);
     assert_eq!(k41.roots[0].blocks, vec![40]);
-    assert_eq!(k41.roots[0].movers, vec![d(M1)]);
+    assert_eq!(k41.roots[0].movers, vec![d(M1), d(M2)]);
+}
+
+/// WP-932. `legacy { M1 <between> namespace a { namespace b { S1 } <in a> } <after> S2 }`.
+/// Of each program the runs of the root, of `a` and of `b`.
+#[test]
+fn a_nested_opening_that_only_stays_is_one_run_of_the_opening_around_it() {
+    use BarrierKind::{ConditionalEnvelope, Directive, Include, MacroExpansion};
+    let at = |key, stays, path: &[&str]| OwnershipEntry {
+        namespace_path: path.iter().map(|p| p.as_bytes().to_vec()).collect(),
+        ..ent(key, stays, "X")
+    };
+    let b_path = ["legacy", "a", "b"];
+    let runs = |edit: &dyn Fn(&mut [NamespaceOpening; 3])| {
+        let mut openings = [
+            opening(&["legacy"], 0, 200, vec![mem(5, 9, d(M1)), mem(90, 99, d(S2))], Vec::new()),
+            opening(&b_path[..2], 20, 80, Vec::new(), Vec::new()),
+            opening(&b_path, 30, 60, vec![mem(40, 50, d(S1))], Vec::new()),
+        ];
+        edit(&mut openings);
+        // An entity has an entry where a member declares it.
+        let declared = |key| openings.iter().flat_map(|o| &o.members).any(|m| m.key == key);
+        let mut ents = vec![
+            at(d(M1), false, &b_path[..1]),
+            at(d(M2), false, &b_path[..2]),
+            at(d(S1), true, &b_path),
+            at(d(S2), true, &b_path[..1]),
+        ];
+        ents.retain(|entry| declared(entry.key));
+        let out = fold_one(ents, openings.to_vec());
+        let blocks: Vec<u64> = kind41(&out).map_or(Vec::new(), |rows| rows.roots[0].blocks.clone());
+        let found = [0, 20, 30].map(|open| runs_at(&out, open));
+        let with_runs = [0, 20, 30].into_iter().zip(&found).filter(|(_, runs)| !runs.is_empty());
+        assert_eq!(blocks, with_runs.map(|(open, _)| open).collect::<Vec<_>>());
+        found
+    };
+    let one = |lo, hi| vec![run(lo, hi, &[d(S1)])];
+    let last = || run(90, 99, &[d(S2)]);
+    let split = |inner: StayerRun| vec![inner, last()];
+    let whole = || split(run(20, 80, &[d(S1)]));
+
+    // Both openings go with the stayer, and the next stayer follows in the same run.
+    assert_eq!(runs(&|_| ()), [vec![run(20, 99, &[d(S1), d(S2)])], vec![], vec![]]);
+    // Anything between the two ends the run, a directive too.
+    for kind in [Directive, Include, MacroExpansion] {
+        for (lo, hi) in [(82, 88), (84, 84), (80, 80)] {
+            let found = runs(&|o| o[0].barriers.push(bar(lo, hi, kind)));
+            assert_eq!(found, [whole(), vec![], vec![]], "{kind:?} {lo}..{hi}");
+        }
+    }
+    // A row of `a` beside `b` keeps the cuts in `a`: a mover, a directive, an empty opening.
+    let beside = [vec![last()], one(30, 60), vec![]];
+    assert_eq!(runs(&|o| o[1].members.push(mem(65, 75, d(M2)))), beside);
+    for kind in [Directive, Include, MacroExpansion] {
+        assert_eq!(runs(&|o| o[1].barriers.push(bar(65, 75, kind))), beside, "{kind:?}");
+    }
+    // A row of `b` beside the stayer keeps the cuts in `b`.
+    let inside = [vec![last()], vec![], one(40, 50)];
+    for kind in [Directive, Include] {
+        assert_eq!(runs(&|o| o[2].barriers.push(bar(52, 58, kind))), inside, "{kind:?}");
+    }
+    // An envelope says where a cut can be, and holds no text of its own.
+    let found = runs(&|o| o[2].barriers.push(bar(35, 55, ConditionalEnvelope)));
+    assert_eq!(found, [vec![run(20, 99, &[d(S1), d(S2)])], vec![], vec![]]);
+    // A macro writes a part of `a`, or its braces.
+    let macro_text = runs(&|o| o[0].barriers.push(bar(20, 25, MacroExpansion)));
+    assert_eq!(macro_text, beside);
+}
+
+/// WP-932. An opening that the source writes empty is a row: it moves, as before.
+#[test]
+fn an_empty_opening_is_no_part_of_a_run() {
+    let path = ["legacy", "a", "none"];
+    let ents = vec![
+        ent(d(M1), false, "M1"),
+        OwnershipEntry {
+            namespace_path: vec![b"legacy".to_vec(), b"a".to_vec()],
+            ..ent(d(S1), true, "S1")
+        },
+    ];
+    let openings = vec![
+        opening(&path[..1], 0, 200, vec![mem(5, 9, d(M1))], Vec::new()),
+        opening(&path[..2], 20, 80, vec![mem(30, 40, d(S1))], Vec::new()),
+        opening(&path, 50, 60, Vec::new(), Vec::new()),
+    ];
+    let out = fold_one(ents, openings);
+    let found = [0, 20, 50].map(|open| runs_at(&out, open));
+    assert_eq!(found, [vec![], vec![run(30, 40, &[d(S1)])], vec![]]);
 }
 
 /// Every barrier kind but `Directive` ends a run, as a span between two stayers

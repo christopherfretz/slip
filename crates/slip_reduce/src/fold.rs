@@ -5192,7 +5192,9 @@ fn join_released_runs(
 fn is_envelope(kind: BarrierKind) -> bool {
     matches!(
         kind,
-        BarrierKind::ConditionalEnvelope | BarrierKind::IncludeEnvelope | BarrierKind::MacroEnvelope
+        BarrierKind::ConditionalEnvelope
+            | BarrierKind::IncludeEnvelope
+            | BarrierKind::MacroEnvelope
     )
 }
 

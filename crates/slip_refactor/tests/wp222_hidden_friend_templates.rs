@@ -939,12 +939,13 @@ int run() { legacy::Mover m; (void)m; return f(legacy::pinned::a, 1) + f(legacy:
     assert_eq!(fp_b.blocks.len(), 2);
     assert_eq!(fp_b.blocks[0].disposition, BlockDisposition::Mixed);
     assert_eq!(fp_b.blocks[1].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp_b.blocks[1].runs.len(), 1);
+    // All of `pinned` stays, so the run is the opening (WP-932).
+    assert_eq!((fp_b.blocks[0].runs.len(), fp_b.blocks[1].runs.len()), (1, 0));
     assert_eq!(
-        fp_b.blocks[1].runs[0].keys.len(),
+        fp_b.blocks[0].runs[0].keys.len(),
         6,
         "Q + a + b + 3 friend template keys in stayer run: {:?}",
-        fp_b.blocks[1].runs[0]
+        fp_b.blocks[0].runs[0]
     );
     for e in res_b.all_ownership_entries() {
         if e.name == "legacy::pinned::f" {
