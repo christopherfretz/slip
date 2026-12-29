@@ -1,0 +1,15 @@
+concepts:296:10-296:12  operator  '==' -> (unresolved) key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> routes=none unsatisfied
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> rows=1 unaccounted=3 unsatisfied cert=0
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> skipped=3 unrecorded=0 text-only=1 through=0
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> skipped-reason=unknown:3
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> skipped-after=concepts:296:6#1
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> skipped-at=concepts:297:10 reason=unknown after=concepts:296:6#1
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> skipped-at=concepts:298:10 reason=unknown after=concepts:296:6#1
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> skipped-at=concepts:299:10 reason=unknown after=concepts:296:6#1
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> delegation=alias:std::__detail::__cref@concepts:114:13<int>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> delegation=alias:std::__detail::__cref@concepts:114:13<char *>
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> place=written:concept@2:31
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> root[0]=requires (__detail::__cref<int> __t, __detail::__cref<char *> __u) { }
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> unaccounted-silent=concepts:297:10 operator '!='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> unaccounted-silent=concepts:298:10 operator '=='
+keys  key=sat:std::__detail::__weakly_eq_cmp_with@concepts:294:15<int, char *> unaccounted-silent=concepts:299:10 operator '!='
