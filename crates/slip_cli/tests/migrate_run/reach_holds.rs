@@ -1310,8 +1310,9 @@ namespace llvm {
 /// finds `gen` through `using namespace detail;`, and so does the class `Tag`,
 /// which stays. The row then leaves the ordinary route out (`spec/migrate.md`
 /// §2.2, kind 7, "Units"), reads as a call that only the class finds, and holds
-/// `gen`. The cost: nothing is published, where without the rule three units
-/// move. A row that kept its ordinary route beside the route through the class
+/// `gen`. The cost: two units move, where without the rule three do. Nothing did
+/// while the image kept an empty `mason::detail` (WP-932), which the directive
+/// then named. A row that kept its ordinary route beside the route through the class
 /// would cure it.
 #[test]
 fn wp857_limit_a_macro_call_found_through_a_using_directive_holds_its_function() {
@@ -1337,9 +1338,9 @@ int main() { return llvm::other(1) == 2 && llvm::Keep().go() == 5 ? 0 : 1; }
     for standard in SINCE_17 {
         let on = run("directive", &files, policy, true, standard);
         let end = on.end();
-        assert_eq!((end.stop, end.movers), ("base_verified", 0), "{}", on.out);
+        assert_eq!((end.stop, end.movers), ("refusal_free", 2), "{}", on.out);
         assert_eq!(on.reached(), ["1: llvm::detail::gen < llvm::detail::Tag"], "{}", on.out);
-        assert!(on.patch().is_empty(), "{}", on.patch());
+        assert!(on.patch().contains("+#define GEN(x) ::llvm::detail::gen(x)"), "{}", on.patch());
 
         let off = run("directive", &files, policy, false, standard);
         let stayers = vec!["llvm::detail::Tag", "llvm::detail::th(const llvm::detail::Tag &)"];

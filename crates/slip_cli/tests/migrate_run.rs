@@ -472,13 +472,14 @@ fn migrate_run_five_outcome_fixture_end_to_end_with_real_clang_and_verify() {
     fs::write(&unchanged_tu, "namespace other {\nint untouched() { return 2; }\n}\n").unwrap();
 
     // 3. `refused`: Mixed root (read-only stayer `dep_anchor` + owned mover `local_mover`)
-    //    whose stayer needs a cut through an inline namespace. P-open refuses it
+    //    whose stayer needs a cut through an inline namespace: the directive beside it
+    //    keeps the cut inside (WP-932). P-open refuses it
     //    with `stay_not_honoured` in round 1. Round 2 pins the mover and leaves
     //    the source unedited with its refusal history.
     let refused_tu = src.join("refused_tu.cpp");
     fs::write(
         &refused_tu,
-        "#include \"dep/keep.h\"\nnamespace legacy {\ninline namespace v1 { int dep_anchor(); }\nint local_mover() { return 3; }\n}\n",
+        "#include \"dep/keep.h\"\nnamespace legacy {\ninline namespace v1 {\n#define BESIDE 1\nint dep_anchor(); }\nint local_mover() { return 3; }\n}\n",
     )
     .unwrap();
 
@@ -938,11 +939,12 @@ fn migrate_run_respects_max_rounds_cap() {
         "#pragma once\nnamespace legacy { inline namespace v1 { int dep_anchor(); } }\n",
     )
     .unwrap();
-    // The stayer needs a cut through an inline namespace, which P-open refuses.
+    // The stayer needs a cut through an inline namespace, which P-open refuses: the
+    // directive beside it keeps the cut inside (WP-932).
     // The first round pins the mover and the cap stops before the cure.
     fs::write(
         src.join("mixed.cpp"),
-        "#include \"dep/keep.h\"\nnamespace legacy {\ninline namespace v1 { int dep_anchor(); }\nint local_mover() { return 1; }\n}\n",
+        "#include \"dep/keep.h\"\nnamespace legacy {\ninline namespace v1 {\n#define BESIDE 1\nint dep_anchor(); }\nint local_mover() { return 1; }\n}\n",
     )
     .unwrap();
     let clangxx = oracle::oracle();
