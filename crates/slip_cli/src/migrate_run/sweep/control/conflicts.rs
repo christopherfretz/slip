@@ -4,11 +4,10 @@
 //! is read, and nothing here changes a verdict or what is published.
 use super::holds::{Place, RowId, original};
 use super::*;
-use crate::emitted::SymbolList;
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::one_pass::Share;
-use crate::migrate_run::second::{Decided, Digested, Refusal, digest_row_json};
+use crate::migrate_run::second::{Decided, Digested, Refusal, SymbolList, digest_row_json};
 use crate::migrate_run::waive;
 use crate::transform::lines::shown_path;
 use crate::verify_diagnostics::{Diagnostic, Kind};

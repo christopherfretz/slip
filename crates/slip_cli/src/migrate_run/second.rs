@@ -27,9 +27,8 @@ use slip_spelling::real_path;
 use slip_verify::run::FOUND_DIFFERS_COUNTER;
 use slip_verify::run::migration::{MigrationReport, Undecided as OpenRows};
 
-use super::super::emitted::{
-    Answer, ByOrder, Judge, Nameless, Outside, Reader, Rule, Same, SymbolList, build,
-};
+pub(super) use super::super::emitted::SymbolList;
+use super::super::emitted::{Answer, ByOrder, Judge, Nameless, Outside, Reader, Rule, Same, build};
 use super::super::symbols::Compilers;
 use super::MigrateRunArgs;
 use super::judge::{Basis, FIRST_JUDGE_ROUND};

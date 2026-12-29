@@ -10,8 +10,9 @@ use super::*;
 /// `with_f` a function that does. `main` calls them all and does not change.
 fn program(members: &[&str], with_f: bool) -> String {
     let own = "const { return __PRETTY_FUNCTION__; }\n";
-    let class: String = members.iter().map(|m| format!("  const char *{m}() {own}")).collect();
-    let calls: String = members.iter().map(|m| format!("std::puts(k.{m}()); ")).collect();
+    let class: Vec<_> = members.iter().map(|m| format!("  const char *{m}() {own}")).collect();
+    let calls: Vec<_> = members.iter().map(|m| format!("std::puts(k.{m}()); ")).collect();
+    let [class, calls] = [class.concat(), calls.concat()];
     let [f, call] = if with_f {
         ["const char *f() { return __PRETTY_FUNCTION__; }\n", "std::puts(legacy::f()); "]
     } else {
