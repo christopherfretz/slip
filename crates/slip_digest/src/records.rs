@@ -956,6 +956,7 @@ mod tests {
         Output {
             symbols: Vec::new(),
             owners: slip_model::migrate::symbols::Owners::default(),
+            name_texts: None,
             digests: Digests {
                 scheme: 0,
                 tu: slip_model::Digest([0; 32]),
@@ -1068,6 +1069,7 @@ mod tests {
                 let output = Output {
                     symbols: Vec::new(),
                     owners: slip_model::migrate::symbols::Owners::default(),
+                    name_texts: None,
                     digests: Digests {
                         scheme: 0,
                         tu: slip_model::Digest([0; 32]),

@@ -14,7 +14,8 @@ use crate::kiln::ast::decl::{ConstexprKind, DeclKind, TlsKind, VarStorage, built
 use crate::kiln::ast::expr::{CastKind, ExprDeps, ExprKind, PredefinedKind, UnaryOp};
 use crate::kiln::ast::ids::RawId;
 use crate::kiln::ast::side_effects::callee_decl;
-use crate::kiln::ast::{Ast, DeclId, ExprId};
+use crate::kiln::ast::stmt::{IfKind, StmtKind};
+use crate::kiln::ast::{Ast, DeclId, ExprId, StmtId};
 
 /// How a unit uses the text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,21 +93,58 @@ pub(crate) fn uses(ast: &Ast) -> Uses {
             *mark |= now;
         }
     }
-    let mark = |e: ExprId| marks[e.raw() as usize];
-    let left = |e: ExprId| {
-        let mark = mark(e);
+    let runs = places_that_run(ast);
+    let last = u32::try_from(ast.decls.len()).unwrap_or(u32::MAX);
+    let mut starts = HashSet::new();
+    for d in (1..=last).filter_map(DeclId::from_raw) {
+        let Some(init) = ast.decls.var(d).and_then(|v| v.init) else { continue };
+        if marks[init.raw() as usize] != 0 {
+            if evaluated(ast, d, init) {
+                return Uses::Other;
+            }
+            starts.insert(init);
+        }
+    }
+    let refused = ids().any(|e| {
+        let at = e.raw() as usize;
+        let mark = marks[at];
+        // A place that is not known to run (a bound, a template argument, the condition
+        // of a `static_assert`) is one that a compiler may evaluate.
         mark & ARRAY != 0 && mark & USED == 0
-            || mark & IN_CONSTEXPR != 0 && !has_parent[e.raw() as usize]
-    };
-    if ids().any(left) {
-        return Uses::Other;
+            || mark != 0
+                && !has_parent[at]
+                && (mark & IN_CONSTEXPR != 0 || !runs.contains(&e) && !starts.contains(&e))
+    });
+    if refused { Uses::Other } else { Uses::Pointer }
+}
+
+/// The whole expressions that only the program evaluates, unless their function is
+/// `constexpr`: of statements, and the initialisers of a constructor.
+fn places_that_run(ast: &Ast) -> HashSet<ExprId> {
+    let stmts = &ast.stmts;
+    let mut runs = HashSet::new();
+    let last = u32::try_from(stmts.len()).unwrap_or(u32::MAX);
+    for s in (1..=last).filter_map(StmtId::from_raw) {
+        match stmts.get(s).kind() {
+            StmtKind::ExprStmt => runs.extend([stmts.expr_stmt_expr(s)]),
+            StmtKind::ReturnStmt => runs.extend(stmts.return_value(s)),
+            StmtKind::IfStmt if stmts.if_kind(s) == IfKind::Ordinary => {
+                runs.extend(stmts.if_data(s).cond);
+            }
+            StmtKind::SwitchStmt => runs.extend([stmts.switch_data(s).cond]),
+            StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
+                let of = stmts.loop_data(s);
+                runs.extend(of.cond.into_iter().chain(of.inc));
+            }
+            _ => {}
+        }
     }
     let last = u32::try_from(ast.decls.len()).unwrap_or(u32::MAX);
-    let constant = (1..=last).filter_map(DeclId::from_raw).any(|d| {
-        let init = ast.decls.var(d).and_then(|v| v.init);
-        init.is_some_and(|init| mark(init) != 0 && evaluated(ast, d, init))
-    });
-    if constant { Uses::Other } else { Uses::Pointer }
+    let decls = (1..=last).filter_map(DeclId::from_raw);
+    for d in decls.filter(|d| ast.decls.get(*d).kind() == DeclKind::CXXConstructor) {
+        runs.extend(ast.ctor_inits(d).map(|i| i.init));
+    }
+    runs
 }
 
 /// The values of the string literals that the unit writes, those of its macros and
@@ -226,20 +264,28 @@ extern \"C\" unsigned long strlen(const char *);
 ";
 
     #[track_caller]
-    fn check(body: &str, expected: Uses) {
-        let text = format!("{HEAD}{body}\n");
-        let files = [("m.cpp", &*text)];
-        let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std: "c++20" };
-        parse_with_tables(&snippet, &Extra::default(), |p| {
-            assert_eq!(p.errors, 0, "{body}: {}", p.diagnostics);
-            assert_eq!(uses(p.ast), expected, "{body}");
-        });
+    fn check(bodies: &[&str], expected: Uses) {
+        let mut wrong = Vec::new();
+        for body in bodies {
+            let text = format!("{HEAD}{body}\n");
+            let files = [("m.cpp", &*text)];
+            let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std: "c++20" };
+            let found = parse_with_tables(&snippet, &Extra::default(), |p| {
+                assert_eq!(p.errors, 0, "{body}: {}", p.diagnostics);
+                uses(p.ast)
+            })
+            .unwrap();
+            if found != expected {
+                wrong.push((body, found));
+            }
+        }
+        assert!(wrong.is_empty(), "not {expected:?}: {wrong:#?}");
     }
 
     /// WP-933 §2: a pointer that no compiler evaluates.
     #[test]
     fn wp933_a_text_that_is_passed_as_a_pointer_is_one() {
-        for body in [
+        let bodies = [
             "void f() { say(TEXT); }",
             "void f(int i) { (i ? void(0) : fail(__extension__ TEXT)); }",
             "constexpr int f(int i) { return (i ? void(0) : fail((TEXT))), i; }",
@@ -250,16 +296,19 @@ extern \"C\" unsigned long strlen(const char *);
             "void f() { static const char *p = TEXT; say(p); }",
             "struct P { const char *a; int b; }; void f() { static const P p = {TEXT, 3}; say(p.a); }",
             "void f() { static int n = number(TEXT); say(0, n); }",
-        ] {
-            check(body, Uses::Pointer);
-        }
+            "int f() { if (len(TEXT)) return 1; while (len(TEXT)) ; do ; while (len(TEXT)); return 2; }",
+            "void f() { for (const char *p = TEXT; len(TEXT) && *p; p += len(TEXT)) say(p); }",
+            "int f() { switch (len(TEXT)) { case 1: return 1; } return 2; }",
+            "struct S { const char *a; int n; S() : a(TEXT), n(len(TEXT)) {} }; S s;",
+        ];
+        check(&bodies, Uses::Pointer);
     }
 
     /// WP-933 §2: a body that no compiler makes code of has no text.
     #[test]
     fn wp933_a_template_that_is_not_instantiated_has_no_text() {
-        check("void f() { say(__func__); }", Uses::None);
-        check("template <class T> int f() { return sizeof(TEXT); }", Uses::None);
+        check(&["void f() { say(__func__); }"], Uses::None);
+        check(&["template <class T> int f() { return sizeof(TEXT); }"], Uses::None);
     }
 
     /// WP-933 §2: what is written, and not what the compiler makes.
@@ -277,13 +326,14 @@ const wchar_t *w = L\"w\";\n"
             let all = written(p.ast);
             let expected: [&[u8]; 4] = [b"a + b", b"in \\ t", b"mn", b"w\0\0\0"];
             assert_eq!(all.iter().map(Vec::as_slice).collect::<Vec<_>>(), expected);
-        });
+        })
+        .unwrap();
     }
 
     /// WP-933 §2: the text as an array.
     #[test]
     fn wp933_a_text_that_is_used_as_an_array_is_none() {
-        for body in [
+        let bodies = [
             "int f() { return sizeof(TEXT); }",
             "int f() { return sizeof TEXT; }",
             "template <class T> int f() { return sizeof(TEXT); } int g() { return f<int>(); }",
@@ -293,15 +343,14 @@ const wchar_t *w = L\"w\";\n"
             "template <unsigned long N> void h(const char (&)[N]) {} void f() { h(TEXT); }",
             "void f() { for (char c : TEXT) say(0, c); }",
             "template <class T> void h(const T &) {} void f() { h(TEXT); }",
-        ] {
-            check(body, Uses::Other);
-        }
+        ];
+        check(&bodies, Uses::Other);
     }
 
     /// WP-933 §2: a use that a compiler evaluates, or may.
     #[test]
     fn wp933_a_text_that_a_compiler_evaluates_is_none() {
-        for body in [
+        let bodies = [
             "void f() { constexpr const char *p = TEXT; say(p); }",
             "void f() { static constinit const char *p = TEXT; say(p); }",
             "int f() { constexpr int n = len(TEXT); return n; }",
@@ -309,6 +358,15 @@ const wchar_t *w = L\"w\";\n"
             "int f() { static_assert(len(TEXT) < 99); return 2; }",
             "template <int> struct S {}; void f() { S<len(TEXT)> s; (void)s; }",
             "int f(int i) { switch (i) { case len(TEXT): return 1; } return 2; }",
+            "int f() { int a[len(TEXT)] = {}; return a[0]; }",
+            "int f() { return new int[2][len(TEXT)] != nullptr; }",
+            "int f() { enum { N = len(TEXT) }; return N; }",
+            "int f() { struct S { int n : len(TEXT); } s = {1}; return s.n; }",
+            "int f() { alignas(len(TEXT) ? 16 : 8) int n = 0; return n; }",
+            "int f() { return noexcept(say(TEXT)) + alignof(int[len(TEXT)]); }",
+            "int f() { auto g = []() noexcept(len(TEXT) > 1) { return 1; }; return g(); }",
+            "int f() { if constexpr (requires { sizeof(char[len(TEXT)]); }) return 1; return 2; }",
+            "template <int N = 0> int t() { return N; } int f() { return t<len(TEXT)>(); }",
             "int f() { static int n = asks(TEXT); return n; }",
             "int f() { const int n = asks(TEXT); return n; }",
             "int f() { const int &n = asks(TEXT); return n; }",
@@ -319,8 +377,7 @@ const wchar_t *w = L\"w\";\n"
             "int f() { static int n = ({ asks(TEXT); }); return n; }",
             "int f() { return __builtin_constant_p(TEXT); }",
             "int f() { return __builtin_object_size(TEXT, 0); }",
-        ] {
-            check(body, Uses::Other);
-        }
+        ];
+        check(&bodies, Uses::Other);
     }
 }

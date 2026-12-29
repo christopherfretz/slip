@@ -7,7 +7,7 @@ use super::emitted_rows::read_wrongly;
 use super::emitted_texts::{RANGE, SUMMED};
 use super::equal_undecided::{Case, moved};
 use super::wp463_ladders::rows;
-use super::wp584_compilers::published;
+use super::wp584_compilers::{code_at, published};
 use super::*;
 
 const LEVELS: [&str; 2] = ["-O0", "-O2"];
@@ -504,15 +504,11 @@ int main() {{
     assert!(ran.patch.contains("namespace acme"), "{}: {}", ran.at, ran.said);
     // It is the array's own text, and no function is said to use it.
     assert_eq!(listed(&ran), [["l", "a", "_ZZ4textvE1w"]], "{}", ran.at);
-    // `published` builds without the option that the difference needs.
-    let build = [clang().path.display().to_string(), "-O2".to_owned()];
+    // The method `published` builds without the option that the difference needs.
     for (file, value) in [(ran.root.join("src/m.cpp"), 7), (published(&ran.root), 50)] {
-        let program = ran.root.join(format!("prog-{value}"));
-        let mut command = std::process::Command::new(&build[0]);
-        command.args(["-std=c++20", "-w", &build[1], "-I"]).arg(ran.root.join("src"));
-        let built = command.arg(&file).arg("-o").arg(&program).status().unwrap();
-        assert!(built.success(), "{}", ran.at);
-        let code = std::process::Command::new(&program).status().unwrap().code();
+        let mut build = (clang().build)();
+        build.arg("-O2");
+        let code = code_at("c++20", &ran.root, build, &file);
         assert_eq!(code, Some(value), "{}: {}", ran.at, file.display());
     }
 }
