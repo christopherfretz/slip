@@ -166,8 +166,9 @@ impl Covered {
     /// More is asked than of a reader that verify accepts, as nothing else
     /// speaks for this one: also that no row of `rows` bars it
     /// ([`rows::held`]), and, where the compiler emits nothing that is written
-    /// with a moved name, what [`rows::held_without_a_name`] says and that the
-    /// image was compiled. The error says what is missing.
+    /// with a moved name, what [`rows::held_without_a_name`] says, that no text
+    /// changed (WP-925) and that the image was compiled. The error says what is
+    /// missing.
     fn of(
         reader: Digest,
         answer: &Answer,
@@ -184,9 +185,21 @@ impl Covered {
                     let why = "the compile of the image read no file that the image changes";
                     (unnamed && same.image_files == 0).then(|| why.to_owned())
                 };
+                // The code is not equal byte for byte then, which is why equal code
+                // without a moved name is enough.
+                let text_changed = || {
+                    let text = same.texts.first().filter(|_| unnamed)?;
+                    Some(format!(
+                        "the compiler emits nothing that is written with a moved name, and {} text(s) in it changed: `{}` to `{}`",
+                        same.texts.len(),
+                        text.before,
+                        text.after
+                    ))
+                };
                 unnamed
                     .then(|| rows::held_without_a_name(rows))
                     .flatten()
+                    .or_else(text_changed)
                     .or_else(not_read)
                     .or_else(|| rows::held(rows, hold))
                     .map_or(Ok(Self(reader)), Err)
@@ -532,7 +545,7 @@ fn found_in(
 /// decide, whose answer is [`Covered`] and against which `found` has nothing
 /// ([`found_in`]), and says of the others why not.
 fn settle_undecided(
-    basis: &Basis<'_>,
+    closed_world: bool,
     (marked, hold): (Vec<Digest>, bool),
     found: impl Fn(Digest) -> Option<String>,
     answers: &BTreeMap<Digest, Answer>,
@@ -544,7 +557,7 @@ fn settle_undecided(
         let covered = answers.get(&reader).map(|answer| Covered::of(reader, answer, &rows, hold));
         let causes = verdict.why.get(&reader).map(|why| why.findings.causes.clone());
         let open = match covered {
-            Some(Ok(_)) if !every_build_is_seen(basis) => Some(
+            Some(Ok(_)) if !closed_world => Some(
                 "the plan is not of a closed world, and another build may use what no \
                  command here emits"
                     .to_owned(),
@@ -658,7 +671,8 @@ impl Second {
         let marked = |reader: &&Reader<'_>| verdict.undecided.contains_key(&reader.observer.id);
         let marked: Vec<Digest> = readers.iter().filter(marked).map(|r| r.observer.id).collect();
         let found = |id| found_in(store, (&plan, round), &readers, id);
-        settle_undecided(basis, (marked, self.hold), found, &answers, said, verdict);
+        let closed_world = every_build_is_seen(basis);
+        settle_undecided(closed_world, (marked, self.hold), found, &answers, said, verdict);
         let none = (BTreeSet::new(), Nameless::new());
         for (observer, answer) in &answers {
             let undecided = said.undecided.contains_key(observer);
@@ -1314,6 +1328,25 @@ pub(super) mod tests {
             assert!(found_differs(Ok(old)).unwrap().starts_with("verify does not say"));
         }
         assert_eq!(found_differs(Err("no shard".to_owned())).unwrap(), "no shard");
+    }
+
+    /// WP-925 §2: the reader is accepted if and only if nothing that was found
+    /// differs, also where the compiler emits nothing with a moved name.
+    #[test]
+    fn wp925_what_was_found_holds_a_reader_without_a_moved_name() {
+        let reader = Digest([1; 32]);
+        let open = |found: Option<&str>| {
+            let mut verdict = Verdict::default();
+            verdict.undecided.insert(reader, OpenRows { equal: 1, differing: Vec::new() });
+            let mut said = Said::default();
+            let answers = [(reader, same(0))].into();
+            let found = |_| found.map(str::to_owned);
+            settle_undecided(true, (vec![reader], false), found, &answers, &mut said, &mut verdict);
+            said.undecided.remove(&reader).unwrap().open
+        };
+        for found in [Some("it found something else"), None] {
+            assert_eq!(open(found).as_deref(), found);
+        }
     }
 
     /// WP-794: only a real comparison of the image decides a reader that verify
