@@ -27,7 +27,9 @@ use slip_spelling::real_path;
 use slip_verify::run::FOUND_DIFFERS_COUNTER;
 use slip_verify::run::migration::{MigrationReport, Undecided as OpenRows};
 
-use super::super::emitted::{Answer, ByOrder, Judge, Nameless, Outside, Reader, Rule, Same, build};
+use super::super::emitted::{
+    Answer, ByOrder, Judge, Nameless, Outside, Reader, Rule, Same, SymbolList, build,
+};
 use super::super::symbols::Compilers;
 use super::MigrateRunArgs;
 use super::judge::{Basis, FIRST_JUDGE_ROUND};
@@ -476,6 +478,8 @@ pub(super) struct Refusal {
     pub movers: BTreeSet<Digest>,
     /// The symbols that it is about, if one of them has no name.
     pub nameless: BTreeSet<String>,
+    /// The symbols that a report names.
+    pub symbols: SymbolList,
     /// The changed files that its compiler reads and the front end does not.
     pub unlisted: BTreeSet<Vec<u8>>,
     /// How verify accepts the reader.
@@ -865,6 +869,10 @@ impl Second {
             let mut digest = digests.remove(observer);
             let words = digest.as_ref().map(Digested::words).unwrap_or_default();
             let disagrees;
+            let list = match answer {
+                Some(Answer::Refused { symbols, .. }) => symbols.clone(),
+                _ => SymbolList::default(),
+            };
             let ((why, first, rejected), (keys, nameless), differs) = match (answer, open) {
                 (None, Some(why)) if !by_digest => ((why, &None, &None), (&none.0, &none.1), false),
                 (None, _) => ((&words, &None, &None), (&none.0, &none.1), true),
@@ -877,6 +885,7 @@ impl Second {
                         differs,
                         rejected,
                         failed,
+                        ..
                     }),
                     _,
                 ) if checked_digest => {
@@ -905,7 +914,7 @@ impl Second {
                 said.against.insert(*observer);
             }
             let (why, first, rejected) = (why.clone(), first.clone(), rejected.clone());
-            let of = Refusal { why, first, digest, rejected, ..Refusal::default() };
+            let of = Refusal { why, first, symbols: list, digest, rejected, ..Refusal::default() };
             // No option publishes a reader of which two judges say different things.
             if self.released.contains(observer) && !undecided && !checked_digest {
                 said.released.insert(*observer);
@@ -1660,13 +1669,14 @@ pub(super) mod tests {
             "equal" => Answer::Same(Same { version: "a compiler 1.0".into(), ..Same::default() }),
             "no compiler" => Answer::NotCompiled { compiler: "/no/c++".into() },
             why => {
-                let (movers, nameless) = Default::default();
+                let (movers, nameless, symbols) = Default::default();
                 let (why, first, rejected) = (why.into(), None, None);
                 Answer::Refused {
                     why,
                     first,
                     movers,
                     nameless,
+                    symbols,
                     differs: true,
                     rejected,
                     failed: false,
@@ -1695,6 +1705,7 @@ pub(super) mod tests {
             first,
             movers: movers.into_iter().collect(),
             nameless: Nameless::new(),
+            symbols: SymbolList::default(),
             differs: false,
             rejected: None,
             failed: false,

@@ -4,6 +4,7 @@
 //! is read, and nothing here changes a verdict or what is published.
 use super::holds::{Place, RowId, original};
 use super::*;
+use crate::emitted::SymbolList;
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::one_pass::Share;
@@ -450,6 +451,8 @@ struct Row {
     /// The key that the rule gives a mover, and the one that it has in the image,
     /// where they differ.
     keys: Option<[Digest; 2]>,
+    /// How many symbols the compiled comparison found to differ.
+    symbols_differing: Option<u64>,
     /// [`About::equal`].
     equal: bool,
     /// What a waiver has to know of it. None if it is no finding with a digest.
@@ -480,6 +483,7 @@ impl Row {
             digest: Vec::new(),
             no_digest: None,
             keys: None,
+            symbols_differing: None,
             equal: false,
             record: None,
         }
@@ -1206,14 +1210,17 @@ impl Judged<'_> {
         }
         .into();
         if row.kind == "compiled" {
-            let named = refusal.movers.iter().filter_map(|key| self.name(key));
-            let named: BTreeSet<_> = named.chain(refusal.nameless.iter().cloned()).collect();
-            if named.len() > 1 {
-                let first: Vec<_> = named.iter().take(3).map(|name| format!("`{name}`")).collect();
-                let more = if named.len() > 3 { ", ..." } else { "" };
-                let list = first.join(", ");
-                let all = format!("; {} symbols named: {list}{more}", named.len());
-                row.message.push_str(&all);
+            if refusal.digest.as_ref().is_some_and(|said| said.kind.is_some()) {
+                // The item gets the kind of the digest, and lists units (WP-953).
+                let named = refusal.movers.iter().filter_map(|key| self.name(key));
+                let named: BTreeSet<_> = named.chain(refusal.nameless.iter().cloned()).collect();
+                let first: Vec<_> = named.iter().take(SymbolList::MOST).cloned().collect();
+                row.message.push_str(&symbols_text(named.len() as u64, "named", &first));
+            } else {
+                let SymbolList { differ, count, first } = &refusal.symbols;
+                let what = if *differ { "differ" } else { "named" };
+                row.message.push_str(&symbols_text(*count, what, first));
+                row.symbols_differing = differ.then_some(*count);
             }
             differs.str(refusal.first.as_deref().unwrap_or_default());
             differs.count(refusal.nameless.len());
@@ -1580,6 +1587,7 @@ impl Judged<'_> {
             fields.push(("used_at", Value::Array(first)));
         }
         fields.push(("symbol", or_null(symbol)));
+        fields.extend(item.row.symbols_differing.map(|n| ("symbols_differing", json_u64(n))));
         fields.push(if bucket {
             ("causes", Value::Str(NOT_APART.into()))
         } else {
@@ -1984,6 +1992,17 @@ fn issue_text(issue: &Issue) -> String {
         Some(why) => format!("{}: {why}", issue.cause),
         None => issue.cause.into(),
     }
+}
+
+/// How a message ends that is about `count` symbols, of which `first` are the first.
+/// One alone is in the message already.
+fn symbols_text(count: u64, what: &str, first: &[String]) -> String {
+    if count < 2 {
+        return String::new();
+    }
+    let names: Vec<_> = first.iter().map(|name| format!("`{name}`")).collect();
+    let more = if count > first.len() as u64 { ", ..." } else { "" };
+    format!("; {count} symbols {what}: {}{more}", names.join(", "))
 }
 
 /// What to file with the owner of the tool about an item.

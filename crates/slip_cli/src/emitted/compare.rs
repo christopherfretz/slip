@@ -17,24 +17,28 @@ use super::{Nameless, Owned};
 pub(crate) enum Verdict {
     Equal,
     /// Equal apart from these texts of string constants, each pair once.
-    /// `movers` are all entities with such a text, moved or not.
+    /// `movers` are all entities with such a text, moved or not, and `symbols` the
+    /// symbols that the source gives to the definitions with one.
     Strings {
         texts: Vec<Text>,
         movers: BTreeSet<Digest>,
+        symbols: BTreeSet<String>,
     },
     /// The first entity that differs, and how; `movers` are all that differ,
-    /// moved or not.
+    /// moved or not, and `symbols` the symbols that do, named like `first`.
     Differs {
         first: String,
         why: String,
         movers: BTreeSet<Digest>,
+        symbols: BTreeSet<String>,
     },
-    /// What the texts do not settle.
+    /// What the texts do not settle, and all `symbols` for which they do not.
     NoAnswer {
         first: String,
         why: String,
         movers: BTreeSet<Digest>,
         nameless: Nameless,
+        symbols: BTreeSet<String>,
     },
 }
 
@@ -162,6 +166,22 @@ impl<'a> Rest<'a> {
             self.slots.insert(p.spot(at, text.at), (image, text.before, text.after, number));
         }
         texts.is_some()
+    }
+
+    /// The symbols of the definitions that have a changed text themselves. What only
+    /// shows the contents of such a one is as it was. A definition without a symbol of
+    /// its own is of the one that shows it.
+    fn symbols(&self, p: &Emitted) -> BTreeSet<String> {
+        let is_symbol = |label: &String| !label.starts_with(['(', '.']) && !asm::is_made(label);
+        let mut out = BTreeSet::new();
+        for part in parts(p) {
+            let changed = part.texts.iter().filter(|(_, spot)| self.slots.contains_key(spot));
+            for (_, spot) in changed {
+                let own = Some(p.place(*spot).entity).filter(is_symbol);
+                out.extend(own.or_else(|| part.symbol.clone().filter(is_symbol)));
+            }
+        }
+        out
     }
 
     /// The slots with the names of their places.
@@ -333,7 +353,14 @@ pub(super) fn compare_symbols(
         let users = guessed.flat_map(|pair| pair.users.iter().copied());
         let mut movers: BTreeSet<Digest> = users.collect();
         movers.extend(all.iter().flat_map(|name| of_entity(&names, [&p, &q], name)));
-        out.verdict = Verdict::Differs { first, why, movers };
+        // A definition without a label has a name in brackets, and a section can
+        // show what stands in it by its contents.
+        let is_symbol = |name: &&str| {
+            let defined = [&p, &q].iter().any(|side| side.entities.contains_key(*name));
+            defined && !name.starts_with('(')
+        };
+        let symbols = all.into_iter().filter(is_symbol).map(str::to_owned).collect();
+        out.verdict = Verdict::Differs { first, why, movers, symbols };
     } else if let Some((first, why)) = names.unplaced.iter().min_by_key(|(_, why)| **why) {
         // What has no entity is of those that use it.
         let (alone, known): (BTreeSet<&str>, BTreeSet<&str>) =
@@ -355,19 +382,23 @@ pub(super) fn compare_symbols(
         }
         out.rule = (*why == Unplaced::NoName).then_some(Rule::Numbers);
         let (first, why) = (first.clone(), why.why().to_owned());
-        out.verdict = Verdict::NoAnswer { first, why, movers, nameless };
+        let symbols = names.unplaced.keys().cloned().collect();
+        out.verdict = Verdict::NoAnswer { first, why, movers, nameless, symbols };
     } else if let Some((first, _)) = out.pairs.iter().find(shows_nothing) {
         let (first, why) = (first.clone(), Rule::TypeName.why().to_owned());
         let all = out.pairs.iter().filter(shows_nothing);
         let (movers, nameless) = blamed(all);
         out.rule = Some(Rule::TypeName);
-        out.verdict = Verdict::NoAnswer { first, why, movers, nameless };
+        let symbols = nameless.keys().cloned().collect();
+        out.verdict = Verdict::NoAnswer { first, why, movers, nameless, symbols };
     } else {
         if !rest.texts.is_empty() {
             let changed = entities(&p, &q).filter(|(_, a, b)| changes(*a, *b));
             let movers = changed.flat_map(|(name, ..)| of_entity(&names, [&p, &q], name));
+            let movers = movers.collect();
             out.slots = rest.named(&p, &q);
-            out.verdict = Verdict::Strings { movers: movers.collect(), texts: rest.texts };
+            let symbols = rest.symbols(&p);
+            out.verdict = Verdict::Strings { texts: rest.texts, movers, symbols };
         }
         let both = p.type_names.iter();
         let both = both.filter_map(|(entity, a)| Some((a, q.type_names.get(entity)?)));
@@ -399,7 +430,8 @@ fn of_entity(names: &Identity, sides: [&Emitted; 2], entity: &str) -> BTreeSet<D
 
 /// No answer, for a reason that names no entity.
 fn no_answer(first: String, why: String) -> Verdict {
-    Verdict::NoAnswer { first, why, movers: BTreeSet::new(), nameless: Nameless::new() }
+    let (movers, nameless, symbols) = Default::default();
+    Verdict::NoAnswer { first, why, movers, nameless, symbols }
 }
 
 /// The pairs of `names`, with whether both texts define the symbol and, for a

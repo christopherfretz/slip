@@ -3850,12 +3850,14 @@ mod expansion_error_place;
 mod friend_block_5751;
 #[path = "migrate_run/front_end_fix_6863.rs"]
 mod front_end_fix_6863;
+#[path = "migrate_run/global_name_paths.rs"]
+mod global_name_paths;
+#[path = "migrate_run/item_symbols.rs"]
+mod item_symbols;
 #[path = "migrate_run/look_past.rs"]
 mod look_past;
 #[path = "migrate_run/look_past_keys.rs"]
 mod look_past_keys;
-#[path = "migrate_run/global_name_paths.rs"]
-mod global_name_paths;
 #[path = "migrate_run/name_gaps.rs"]
 mod name_gaps;
 #[path = "migrate_run/printed_name_spaces.rs"]

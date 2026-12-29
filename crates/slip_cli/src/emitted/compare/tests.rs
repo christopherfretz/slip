@@ -217,7 +217,8 @@ fn wp863_a_symbol_without_a_name_is_of_its_owner() {
             first: symbols[0].clone(),
             why: "the front end has no name for the symbol".to_owned(),
             movers,
-            nameless: symbols.into_iter().zip(nameless).collect(),
+            nameless: symbols.iter().cloned().zip(nameless).collect(),
+            symbols: symbols.into(),
         };
         assert_eq!(found.verdict, verdict);
     }
@@ -246,13 +247,17 @@ fn wp863_a_changed_text_names_its_function() {
         let [f, g] = ["f", "g"].map(|f| format!("_ZN{}{space}1{f}Ev", space.len()));
         text(space) + &function(&f, &[uses, "ret"]) + &function(&g, &["ret"])
     };
-    for [source, image] in [[copy("legacy"), copy("acme")], [whole("legacy"), whole("acme")]] {
+    for ([source, image], entity) in [
+        ([copy("legacy"), copy("acme")], "_ZN6legacy1fEv.isra.0"),
+        ([whole("legacy"), whole("acme")], "_ZN6legacy1fEv"),
+    ] {
         // The names of the front end say which function a copy is of.
         let rows = |space| format!("\t.globl\t_ZN{space}1fEv\n");
         let [source, image] = [source + &rows("6legacy"), image + &rows("4acme")];
         let found = said(&source, &image, &map);
-        let Verdict::Strings { movers, .. } = found.verdict else { panic!("{found:?}") };
+        let Verdict::Strings { movers, symbols, .. } = found.verdict else { panic!("{found:?}") };
         assert_eq!(movers, keys(&["legacy::f()"]));
+        assert_eq!(symbols, [entity.to_owned()].into());
     }
 }
 
@@ -276,8 +281,9 @@ fn wp862_two_functions_paired_wrongly_differ() {
     let user = |f: &str, a: &str| function(f, &[&format!("call\t{a}"), "ret"]);
     let source = user("_ZN6legacy1fEv", "_Za1") + &own("_Za1", 1);
     let found = said(&source, &(user("_ZN4acme1fEv", "_Za2") + &own("_Za2", 2)), &map);
-    let Verdict::Differs { first, movers, .. } = found.verdict else { panic!() };
+    let Verdict::Differs { first, movers, symbols, .. } = found.verdict else { panic!() };
     assert_eq!((&*first, movers), ("_Za2", keys(&["legacy::f()"])));
+    assert_eq!(symbols, ["_Za2".to_owned()].into());
 }
 
 /// WP-862 §2: the name of a group of sections stands for what the group holds. A
@@ -339,13 +345,14 @@ fn wp862_a_type_descriptor_is_no_answer_by_its_order() {
         };
         let found = said(&program("6legacy"), &program("4acme"), &map);
         assert_eq!(found.rule, Some(Rule::TypeName));
-        let Verdict::NoAnswer { first, why, movers, nameless } = &found.verdict else {
+        let Verdict::NoAnswer { first, why, movers, nameless, symbols } = &found.verdict else {
             panic!("{found:?}")
         };
         assert_eq!(*first, format!("{kind}N6legacy1EE"));
         assert_eq!(why, Rule::TypeName.why());
         // WP-863 §4.
         assert_eq!(*nameless, [(first.clone(), Owned::default())].into());
+        assert_eq!(*symbols, [first.clone()].into());
         assert_eq!(movers, &keys(&["legacy::f()"]));
         // With a row it is one like any other.
         let row = self::map(&["legacy::f()"], &[])
@@ -751,8 +758,10 @@ fn wp713_all_that_differ_name_what_stays() {
     let source = program("6legacy", ["nop", "nop", "movl\t$3, %eax", "nop"]);
     let image = program("4acme", ["hlt", "nop", "movl\t$2, %eax", "hlt"]);
     let found = said(&source, &image, &map);
-    let Verdict::Differs { movers, .. } = found.verdict else { panic!("{found:?}") };
+    let Verdict::Differs { movers, symbols, .. } = found.verdict else { panic!("{found:?}") };
     assert_eq!(movers, keys(&["legacy::f()", "legacy::h()", "legacy::k()"]));
+    let differ = ["_ZN4acme1fEv", "_ZN4acme1hEv", "_ZN6legacy1kEv"].map(str::to_owned);
+    assert_eq!(symbols, differ.into());
 }
 
 /// §10: an entity in which only a text differs is no reason to refuse, so what
