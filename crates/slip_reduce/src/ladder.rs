@@ -83,6 +83,13 @@ impl Rung {
         }
         out
     }
+
+    /// What it writes, if no byte of that is copied.
+    fn text(&self) -> Option<Vec<u8>> {
+        let atoms = self.spelling().into_iter();
+        let bytes = atoms.map(|atom| if let Atom::Byte(b) = atom { Some(b) } else { None });
+        bytes.collect()
+    }
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -424,6 +431,16 @@ impl Ladder {
     /// What is left after the chosen rung, the late rungs last.
     pub fn after_chosen(&self) -> impl Iterator<Item = &Rung> {
         self.rungs[self.current + 1..].iter().map(|(_, rung)| rung)
+    }
+
+    /// WP-973: whether a path is chosen, and the form after it is the last
+    /// component of that path.
+    pub fn goes_to_name(&self) -> bool {
+        let path = self.chosen().text();
+        let name = self.after_chosen().next().and_then(Rung::text).filter(|name| !name.is_empty());
+        path.zip(name).is_some_and(|(path, name)| {
+            path.strip_suffix(name.as_slice()).is_some_and(|scope| scope.ends_with(b"::"))
+        })
     }
 
     pub fn chosen(&self) -> &Rung {

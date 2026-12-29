@@ -16,9 +16,9 @@ use slip_model::migrate::{
     RootEntitiesFact, RootEntityEntry,
 };
 use slip_model::overlay::{Content, Overlay};
-use slip_model::verdict::{Finding, FindingKind, Site as Mark};
+use slip_model::verdict::{Finding, FindingKind, Site as Mark, SourcePoint};
 use slip_model::{Digest, Shard};
-use slip_reduce::ladder::{Ladders, Site};
+use slip_reduce::ladder::{Ladder, Ladders, Site};
 
 use super::{json_obj, json_u64, map_to_json, publication, sweep::coordinates};
 use crate::commands::{Failure, Result};
@@ -199,6 +199,13 @@ impl Survey {
     /// What `path` declares: its member units and its turned aliases.
     pub fn declared(&self, path: &[u8]) -> impl Iterator<Item = &MemberUnit> {
         [&self.members, &self.turned].into_iter().filter_map(|all| all.get(path)).flatten()
+    }
+
+    /// The extent of the smallest declaration of `path` around an offset before
+    /// the edits.
+    fn extent(&self, path: &[u8], offset: u64) -> Option<(u64, u64)> {
+        let around = self.declared(path).filter(|m| (m.lo..m.hi).contains(&offset));
+        around.map(|m| (m.lo, m.hi)).min_by_key(|(lo, hi)| hi - lo)
     }
 
     /// The smallest declarations of `path` around an offset before the edits,
@@ -700,6 +707,31 @@ impl<'a> Index<'a> {
         (!hits.is_empty()).then_some((via, hits))
     }
 
+    /// WP-973: the callees that are written with a path in the declaration of a
+    /// finding that has no edit of its own, where the name alone is the next form.
+    /// A call in the signature of a function template is a part of its key, so
+    /// each image has a function that the other has not, and no place in it.
+    fn path_callees(&self, f: &Finding, ladders: &Ladders) -> BTreeSet<Site> {
+        let mut found = BTreeSet::new();
+        let kinds = [FindingKind::Changed, FindingKind::Added, FindingKind::Removed];
+        let Some(at) = f.location.as_ref().filter(|_| kinds.contains(&f.kind)) else {
+            return found;
+        };
+        for (mark, post) in [(&at.post, true), (&at.pre, false)] {
+            let path = mark.file.as_slice();
+            let known = |p: &SourcePoint| self.content(path, post) == Some(p.buffer);
+            let Some(point) = mark.source.filter(known) else { continue };
+            let offset = if post { before(self.image, path, point.offset) } else { point.offset };
+            let Some((lo, hi)) = self.survey.extent(path, offset) else { continue };
+            let inside = self.pre.get(path).into_iter().flatten();
+            let inside = inside.filter(|row| row.edited && lo <= row.lo && row.hi <= hi);
+            let of_a_call =
+                inside.filter(|row| ladders.sites.get(row.site).is_some_and(Ladder::goes_to_name));
+            found.extend(of_a_call.map(|row| row.site.clone()));
+        }
+        found
+    }
+
     fn finding(&self, f: &Finding) -> Target {
         let Some(location) = &f.location else { return Target::Unattributed };
         let mut found = Matches::default();
@@ -871,7 +903,7 @@ pub(super) struct Round {
     /// The sites of each reader's diagnostics and findings, by their
     /// index in the evidence.
     pub diagnostic_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
-    pub finding_sites: BTreeMap<(Digest, usize), Site>,
+    pub finding_sites: BTreeMap<(Digest, usize), BTreeSet<Site>>,
     pub unattributed: BTreeSet<Digest>,
     pub(super) no_verdict: BTreeSet<Digest>,
     unplaced: BTreeSet<&'static str>,
@@ -974,8 +1006,19 @@ impl Round {
                 } else {
                     index.finding(f)
                 };
+                let callees = match target.site() {
+                    Some(_) => BTreeSet::new(),
+                    None => index.path_callees(f, ladders),
+                };
+                if !callees.is_empty() {
+                    self.finding_sites.insert((id, i), callees.clone());
+                    for at in callees {
+                        self.add(Some(id), "finding", Target::Edited(at), finding_detail(f));
+                    }
+                    continue;
+                }
                 if let Some(at) = target.site() {
-                    self.finding_sites.insert((id, i), at.clone());
+                    self.finding_sites.insert((id, i), BTreeSet::from([at.clone()]));
                 }
                 self.add(Some(id), "finding", target, finding_detail(f));
             }

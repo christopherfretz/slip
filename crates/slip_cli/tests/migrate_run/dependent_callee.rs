@@ -2,168 +2,419 @@
 //! template that moves is written with the path of what its definition found, and the judge
 //! decides.
 //!
-//! The programs are reduced from real code. `run` builds the sources and the image with each
-//! compiler and compares what they return.
-use super::conflict_list::{at, items, run_with, strings, what};
+//! The programs are reduced from real code. Each compiler reads them in turn, and builds the
+//! sources and the image.
+use super::conflict_list::{at, items, strings, what};
+use super::could_find_rows::judged;
+use super::emitted_images::{Compiler, Ran, clang};
+use super::equal_undecided::{Case, compilers, moved, value};
 use super::wp463_ladders::rows;
-use super::wp636_stays::same_value;
 use super::*;
+use slip_model::verdict::FindingKind;
 
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
-const LIB: &str = "namespace old {\nstruct Nano {}; struct Micro {};\n\
-                   template <class A, class B> long conv(long v) { return v / 1000; }\n}\n";
+const CLOSED: &[&str] = &["--closed-world"];
+const CONVERTS: &str = "constexpr operator long() const { return 1000; }";
+const LIB: &str = "namespace legacy {\nstruct Nano {}; struct Micro {};\n\
+                   template <class A, class B> constexpr long conv(long v) { return v / 1000; }\n}\n";
 /// The path of the callee, with the template arguments, which have theirs without this rule.
-const PATH: &str = "return ::old::conv<::old::Nano, ::old::Micro>(ns);";
+const PATH: &str = "return ::legacy::conv<::legacy::Nano, ::legacy::Micro>(ns);";
+const BARE: &str = "return conv<::legacy::Nano, ::legacy::Micro>(ns);";
+const NOT_USED: &str = "long other() { return 1; }";
 
 /// `m.cpp` after its include: the class template with `member`, `rest`, and what `main` returns.
 fn program(member: &str, rest: &str, value: &str) -> String {
     format!(
-        "namespace old {{ namespace proj {{\n\
-         template <class T> struct Waiter {{ {member} long f(); }};\n\
-         template <class T> long Waiter<T>::f() {{ return conv<Nano, Micro>(ns); }}\n\
+        "namespace legacy {{ namespace proj {{\n\
+         template <class T> struct Waiter {{ {member} constexpr auto f() const; }};\n\
+         template <class T> constexpr auto Waiter<T>::f() const {{ return conv<Nano, Micro>(ns); }}\n\
          {rest}\n}} }}\nint main() {{ return (int)({value}); }}\n"
     )
 }
 
-struct Ran {
-    root: case_scratch::Scratch,
+/// The same with a function that is no `constexpr` one and has its type written.
+fn plain(member: &str, rest: &str, value: &str) -> String {
+    let text = program(member, rest, value);
+    text.replace("constexpr auto", "long").replace(" const;", ";").replace(" const {", " {")
+}
+
+/// `text` in the namespace that moves, and what `use` returns.
+fn whole(text: &str) -> String {
+    format!(
+        "namespace legacy {{ namespace proj {{\n{text}\n}} }}\n\
+         int main() {{ return (int)legacy::proj::use(); }}\n"
+    )
+}
+
+/// The library and a class whose namespace has a function of the name for it. `convert` is a
+/// member of the class.
+fn with_other(convert: &str) -> String {
+    format!(
+        "{LIB}namespace other {{\nstruct Tag {{ {convert} }};\n\
+         template <class A, class B> constexpr long conv(Tag) {{ return 7; }}\n}}\n"
+    )
+}
+
+struct Ended<'a> {
     code: i32,
     out: String,
+    ran: Ran,
+    by: (&'a Compiler, &'a str),
 }
 
-/// One run from `old` to `neu`. `lib` is the read-only `dep/lib.h`, and `body` returns `value`
-/// before and after.
-fn run(tag: &str, lib: &str, body: &str, standard: &str, value: i32) -> Ran {
-    let root = test_root(&format!("wp973-{tag}-{standard}"));
+/// One run from `legacy` to `acme`. `lib` is the read-only `dep/lib.h`.
+fn run<'a>(
+    tag: &str,
+    lib: &str,
+    body: &str,
+    by: (&'a Compiler, &'a str),
+    options: &[&str],
+) -> Ended<'a> {
     let lib = format!("#pragma once\n{lib}");
     let main = format!("#include \"dep/lib.h\"\n{body}");
-    let (code, summary, out) = run_with(&root, &main, "", &[("dep/lib.h", &lib)], (standard, "1"));
-    same_value(standard, &root, &summary, value);
-    Ran { root, code, out }
+    let case = Case::new(&format!("wp973-{tag}"), &[("dep/lib.h", &lib), ("m.cpp", &main)]);
+    let options = [&["--judged-control", "--rounds-dir", "ROOT/rounds"], options].concat();
+    let (code, _, ran) = case.run_beside(by.0, by.1, &options, "\"-c\"", &[]);
+    let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
+    Ended { code, out, ran, by }
 }
 
-impl Ran {
-    fn patch(&self) -> String {
-        fs::read_to_string(self.root.join("final.patch")).unwrap_or_default()
-    }
-
-    /// The run publishes, and the image has `text`.
+impl Ended<'_> {
+    /// The image is published with `text`, and returns `value` like the sources.
     #[track_caller]
-    fn writes(&self, text: &str) {
-        assert_eq!(self.code, 0, "{}", self.out);
-        let patch = self.patch();
+    fn writes(&self, text: &str, value: i32) {
+        let patch = &self.ran.patch;
+        assert_eq!(self.code, 0, "{}: {}", self.ran.at, self.out);
         assert!(patch.lines().any(|l| l.starts_with('+') && l.contains(text)), "{text}\n{patch}");
+        moved(&self.ran, self.by.0, self.by.1, [value; 2]);
     }
 
-    /// Nothing is published, and there is one cause, at the call. What was tried there.
+    /// Only the template differs, and verify marks its row and does not accept it.
     #[track_caller]
-    fn refused(&self) -> Vec<String> {
-        assert_eq!((self.code, &*self.patch()), (1, ""), "{}", self.out);
-        let list = fs::read(self.root.join("rounds/conflicts.json")).unwrap();
-        let list = json::parse(&list).unwrap();
-        let [item] = items(&list) else { panic!("{list:?}") };
-        assert_eq!((at(item).0, at(item).1), ("m.cpp", 4), "{:?} {item:?}", what(item));
-        let tried = rows(item, "tried").iter();
-        tried
-            .map(|t| {
-                assert!(!strings(t, "refuted_by").is_empty(), "{item:?}");
-                get_str(t, "spelling").unwrap().to_string()
-            })
-            .collect()
+    fn marked(&self) {
+        let (counters, findings) = judged(&self.ran, "/m.cpp");
+        assert_eq!(counters.get("sets_only"), Some(&1), "{}: {counters:?}", self.ran.at);
+        assert!(
+            matches!(&findings[..], [(FindingKind::Changed, _)]),
+            "{}: {findings:?}",
+            self.ran.at
+        );
     }
+
+    /// The first image has the path. An instantiation has another row there, so none is marked.
+    #[track_caller]
+    fn unmarked(&self) {
+        let (counters, findings) = judged(&self.ran, "/m.cpp");
+        assert_eq!(counters.get("sets_only"), None, "{}: {counters:?}", self.ran.at);
+        let derived = findings.iter().any(|(kind, _)| *kind == FindingKind::DerivedChanged);
+        assert!(derived, "{}: {findings:?}", self.ran.at);
+    }
+
+    /// Nothing is published. What is listed.
+    #[track_caller]
+    fn refused(&self, value_before: i32) -> Value {
+        assert_eq!((self.code, &*self.ran.patch), (1, ""), "{}: {}", self.ran.at, self.out);
+        let src = self.ran.root.join("src");
+        assert_eq!(value(self.by.0, self.by.1, &src, "-O0"), value_before, "{}", self.ran.at);
+        json::parse(&fs::read(self.ran.root.join("rounds/conflicts.json")).unwrap()).unwrap()
+    }
+
+    /// The one item is at the call and has both forms, each with what refused it.
+    #[track_caller]
+    fn lists_both(&self, value_before: i32) {
+        let list = self.refused(value_before);
+        let [item] = items(&list) else { panic!("{}: {list:?}", self.ran.at) };
+        assert_eq!((at(item).0, at(item).1), ("m.cpp", 4), "{}: {item:?}", self.ran.at);
+        let tried = rows(item, "tried");
+        assert!(tried.iter().all(|t| !strings(t, "refuted_by").is_empty()), "{item:?}");
+        let tried: Vec<_> = tried.iter().map(|t| get_str(t, "spelling").unwrap()).collect();
+        assert_eq!(tried, ["::legacy::conv", "conv"], "{}", self.ran.at);
+    }
+
+    /// The bare name is published, but before C++20 GCC takes no image with it: a bare name that
+    /// finds no template is none (`[temp.names]`).
+    #[track_caller]
+    fn goes_back(&self, value: i32) {
+        if self.by.0.name == "clang" || self.by.1 != "c++17" {
+            return self.writes(BARE, value);
+        }
+        let list = self.refused(value);
+        let [item] = items(&list) else { panic!("{}: {list:?}", self.ran.at) };
+        assert_eq!(what(item)[1], "compiled/image_rejected", "{}: {item:?}", self.ran.at);
+    }
+}
+
+/// `each` for every compiler with every standard.
+fn everywhere(each: impl Fn((&Compiler, &str))) {
+    for compiler in compilers() {
+        STANDARDS.iter().for_each(|standard| each((&compiler, standard)));
+    }
+}
+
+fn instantiated() -> String {
+    plain("T ns = 5000;", "long use() { return Waiter<long>().f(); }", "legacy::proj::use()")
+}
+
+fn uninstantiated() -> String {
+    plain("T ns = 5000;", NOT_USED, "legacy::proj::other() - 1")
 }
 
 /// §1: an instantiation calls what the definition found.
 #[test]
 fn wp973_the_callee_of_an_instantiated_template_gets_its_path() {
-    let body =
-        program("T ns = 5000;", "long use() { return Waiter<long>().f(); }", "old::proj::use()");
-    for standard in STANDARDS {
-        run("instantiated", LIB, &body, standard, 5).writes(PATH);
-    }
+    everywhere(|by| {
+        let ended = run("instantiated", LIB, &instantiated(), by, CLOSED);
+        ended.marked();
+        ended.writes(PATH, 5);
+    });
 }
 
-/// §1: nothing instantiates the template, so no judgment could ask for the path later. GCC
-/// refuses the bare name in the image where it stands.
+/// §1 and §3: nothing instantiates the template, so no judgment could ask for the path later. GCC
+/// refuses the bare name in the image where it stands. The row is listed.
 #[test]
 fn wp973_the_callee_of_a_template_without_an_instance_gets_its_path() {
-    let body = program("T ns = 5000;", "long other() { return 1; }", "old::proj::other() - 1");
-    for standard in STANDARDS {
-        run("uninstantiated", LIB, &body, standard, 0).writes(PATH);
-    }
+    everywhere(|by| {
+        let ended = run("uninstantiated", LIB, &uninstantiated(), by, CLOSED);
+        ended.marked();
+        ended.writes(PATH, 0);
+        let listed = "released, compiled_by_no_reader: ";
+        assert_eq!(ended.out.lines().filter(|l| l.contains(listed)).count(), 1, "{}", ended.out);
+    });
 }
 
 /// §1: the path is the one that the callee has where no argument is dependent. That one is
 /// written as before, with the same patch.
 #[test]
 fn wp973_a_callee_without_a_dependent_argument_is_written_as_before() {
-    let body = program("long ns = 5000;", "long other() { return 1; }", "old::proj::other() - 1");
-    let ran = run("no-dependent-argument", LIB, &body, "c++17", 0);
-    ran.writes(PATH);
+    let body = plain("long ns = 5000;", NOT_USED, "legacy::proj::other() - 1");
     let patch = "--- m.cpp\n+++ m.cpp\n@@ -1,7 +1,7 @@\n #include \"dep/lib.h\"\n\
-                 -namespace old { namespace proj {\n+namespace neu { namespace proj {\n \
+                 -namespace legacy { namespace proj {\n+namespace acme { namespace proj {\n \
                  template <class T> struct Waiter { long ns = 5000; long f(); };\n\
                  -template <class T> long Waiter<T>::f() { return conv<Nano, Micro>(ns); }\n\
                  +template <class T> long Waiter<T>::f() \
-                 { return ::old::conv<::old::Nano, ::old::Micro>(ns); }\n \
+                 { return ::legacy::conv<::legacy::Nano, ::legacy::Micro>(ns); }\n \
                  long other() { return 1; }\n } }\n\
-                 -int main() { return (int)(old::proj::other() - 1); }\n\
-                 +int main() { return (int)(neu::proj::other() - 1); }\n";
-    assert_eq!(ran.patch(), patch);
-}
-
-/// A class whose namespace has a function of the name for it. `convert` is a member of it.
-fn with_other(convert: &str) -> String {
-    format!(
-        "{LIB}namespace other {{\nstruct Tag {{ {convert} }};\n\
-         template <class A, class B> long conv(Tag) {{ return 7; }}\n}}\n"
-    )
+                 -int main() { return (int)(legacy::proj::other() - 1); }\n\
+                 +int main() { return (int)(acme::proj::other() - 1); }\n";
+    for compiler in compilers() {
+        let ended = run("not-dependent", LIB, &body, (&compiler, "c++17"), CLOSED);
+        assert!(judged(&ended.ran, "/m.cpp").1.is_empty(), "{}", ended.ran.at);
+        ended.writes(PATH, 0);
+        assert_eq!(ended.ran.patch, patch);
+    }
 }
 
 /// §2: one instantiation needs the path and the other the bare name, so neither form is right.
 /// The item is at the call and has both.
 #[test]
 fn wp973_a_callee_that_needs_two_forms_is_listed_with_both() {
-    let body = program(
-        "T ns;",
-        "long use() { return Waiter<long>{5000}.f() + Waiter<other::Tag>{}.f(); }",
-        "old::proj::use()",
-    );
-    for standard in STANDARDS {
-        let tried = run("two-forms", &with_other(""), &body, standard, 12).refused();
-        assert_eq!(tried, ["::old::conv", "conv"]);
-    }
+    let two = "long use() { return Waiter<long>{5000}.f() + Waiter<other::Tag>{}.f(); }";
+    let body = plain("T ns;", two, "legacy::proj::use()");
+    everywhere(|by| {
+        run("two-forms", &with_other(""), &body, by, CLOSED).lists_both(12);
+        let ended = run("two-forms-that-compile", &with_other(CONVERTS), &body, by, CLOSED);
+        ended.unmarked();
+        ended.lists_both(12);
+    });
 }
 
 /// §2: the path would compile and call another function, which returns another value. The judge
-/// refuses it, and the bare name is published. Before C++20 a bare name that finds no template is
-/// none (`[temp.names]`), so GCC takes no image with it.
+/// refuses it, and the bare name is next.
 #[test]
 fn wp973_a_callee_that_the_argument_finds_goes_back_to_its_name() {
     let body =
-        program("T ns;", "long use() { return Waiter<other::Tag>{}.f(); }", "old::proj::use()");
-    let lib = with_other("operator long() const { return 1000; }");
-    run("by-argument", &lib, &body, "gnu++23", 7)
-        .writes("return conv<::old::Nano, ::old::Micro>(ns);");
+        plain("T ns;", "long use() { return Waiter<other::Tag>{}.f(); }", "legacy::proj::use()");
+    everywhere(|by| {
+        let ended = run("by-argument", &with_other(CONVERTS), &body, by, CLOSED);
+        ended.unmarked();
+        ended.goes_back(7);
+    });
+}
+
+/// §3: the instantiation that takes the function of its argument's class is needed only where no
+/// code shows it. With the path the image compiles to the same code, so the records alone refuse
+/// it. The compiler and the front end's digest are not asked about the row.
+#[test]
+fn wp973_an_instance_that_no_code_shows_is_refused_by_its_records() {
+    let of = |rest: &str| program("T ns;", rest, "legacy::proj::use()");
+    let lambda = "long use() { auto g = [](auto x) { return conv<Nano, Micro>(x); };";
+    let tag = "Waiter<other::Tag>{}.f()";
+    let cases = [
+        ("sizeof", of(&format!("long use() {{ return sizeof({tag}); }}")), 8),
+        ("decltype", of(&format!("decltype({tag}) use() {{ return 3; }}")), 3),
+        ("assert", of(&format!("static_assert({tag} > 0);\nlong use() {{ return 3; }}")), 3),
+        ("lambda", whole(&format!("{lambda} return sizeof(g(other::Tag{{}})); }}")), 8),
+        (
+            "variable",
+            whole(
+                "template <class T> constexpr long V = conv<Nano, Micro>(T{});\n\
+                 static_assert(V<other::Tag> > 0);\nlong use() { return 3; }",
+            ),
+            3,
+        ),
+        (
+            "member",
+            whole(
+                "template <class T> struct S { static constexpr long v = conv<Nano, Micro>(T{}); };\n\
+                 static_assert(S<other::Tag>::v > 0);\nlong use() { return 3; }",
+            ),
+            3,
+        ),
+        (
+            "branch",
+            whole(
+                "template <class T> constexpr auto h(T t) {\n\
+                 if constexpr (conv<Nano, Micro>(T{}) > 0) return 1L; else return 2L; }\n\
+                 long use() { return sizeof(h(other::Tag{})); }",
+            ),
+            8,
+        ),
+    ];
+    let requires = whole(
+        "template <class T> constexpr auto h(T t) { return requires { conv<Nano, Micro>(t); }; }\n\
+         long use() { return sizeof(h(other::Tag{})); }",
+    );
+    for compiler in [clang(), compilers().remove(0)] {
+        let by = (&compiler, "gnu++23");
+        for options in [CLOSED, &["--closed-world", "--outcome-digest", "first"]] {
+            let check = |tag: &str, lib: &str, body: &str, value: i32| {
+                let ended = run(tag, lib, body, by, options);
+                ended.unmarked();
+                ended.writes("conv<::legacy::Nano, ::legacy::Micro>(", value);
+                assert!(!ended.ran.patch.contains("::legacy::conv"), "{}", ended.ran.patch);
+            };
+            for (tag, body, value) in &cases {
+                check(tag, &with_other(CONVERTS), body, *value);
+            }
+            // The path finds nothing for the class, so the requirement has another answer.
+            check("requires", &with_other(""), &requires, 1);
+        }
+    }
+}
+
+/// §3: the size of a variable whose type is written needs no initializer, so nothing instantiates
+/// the call, and the path is right.
+#[test]
+fn wp973_a_variable_whose_initializer_nothing_needs_has_no_instance() {
+    let body = whole(
+        "template <class T> constexpr long V = conv<Nano, Micro>(T{});\n\
+         long use() { return sizeof(V<other::Tag>); }",
+    );
+    for compiler in compilers() {
+        let by = (&compiler, "gnu++23");
+        let ended = run("variable-size", &with_other(CONVERTS), &body, by, CLOSED);
+        ended.marked();
+        ended.writes("::legacy::conv<::legacy::Nano, ::legacy::Micro>(T{})", 8);
+    }
+}
+
+/// §3: the comparison of the compiled code decides the row under the conditions of WP-799 only.
+/// Where they do not hold the path is refused, and the bare name is next.
+#[test]
+fn wp973_without_the_conditions_of_the_comparison_the_name_stays() {
+    let held: &[&str] = &["--closed-world", "--hold-unseen-rows"];
+    everywhere(|by| {
+        for (tag, options) in [("open", &[][..]), ("held", held)] {
+            run(&format!("{tag}-uninstantiated"), LIB, &uninstantiated(), by, options).goes_back(0);
+            run(&format!("{tag}-instantiated"), LIB, &instantiated(), by, options).lists_both(5);
+        }
+    });
+}
+
+/// §3: the front end's digest decides the marked row like that of any other lookup.
+#[test]
+fn wp973_the_digest_of_the_outcome_decides_the_row() {
+    for compiler in [clang(), compilers().remove(0)] {
+        let by = (&compiler, "c++17");
+        for mode in ["first", "only"] {
+            let digest = ["--closed-world", "--outcome-digest", mode];
+            for (tag, body, value) in
+                [("digest", instantiated(), 5), ("digest-none", uninstantiated(), 0)]
+            {
+                let ended = run(tag, LIB, &body, by, &digest);
+                ended.marked();
+                ended.writes(PATH, value);
+                assert_eq!(get_u64(&ended.ran.summary, "decided_by_digest"), Some(1));
+            }
+            let open = ["--outcome-digest", mode];
+            run("digest-open", LIB, &instantiated(), by, &open).lists_both(5);
+        }
+    }
+}
+
+/// §4: a call in the signature of a template, or in the arguments of a specialization, is a part
+/// of its key. With the path each image has a declaration that the other has not, and no place in
+/// it differs. The name is next there too.
+#[test]
+fn wp973_a_callee_in_a_signature_keeps_its_name() {
+    let cases = [
+        (
+            "result",
+            "template <class T> auto g(T t) -> decltype(conv<Nano, Micro>(t)) { return 1; }\n\
+             long use() { return 3; }",
+            3,
+        ),
+        (
+            "overload",
+            "template <class T> auto g(T t, int) -> decltype(conv<Nano, Micro>(t)) { return 1; }\n\
+             template <class T> long g(T, long) { return 2; }\n\
+             long use() { return g(other::Tag{}, 0); }",
+            1,
+        ),
+        (
+            "requires",
+            "template <class T> requires (conv<Nano, Micro>(T{}) > 0) long g(T) { return 1; }\n\
+             long use() { return g(other::Tag{}); }",
+            1,
+        ),
+        (
+            "partial",
+            "template <class T, class = void> struct D { static constexpr int v = 1; };\n\
+             template <class T> struct D<T, decltype((void)conv<Nano, Micro>(T{}))>\n\
+             { static constexpr int v = 2; };\nlong use() { return D<other::Tag>::v; }",
+            2,
+        ),
+    ];
+    for compiler in [clang(), compilers().remove(0)] {
+        for (tag, text, value) in cases {
+            let by = (&compiler, "gnu++23");
+            let tag = format!("signature-{tag}");
+            let ended = run(&tag, &with_other(CONVERTS), &whole(text), by, CLOSED);
+            ended.writes("conv<::legacy::Nano, ::legacy::Micro>(", value);
+            assert!(!ended.ran.patch.contains("::legacy::conv"), "{}", ended.ran.patch);
+        }
+    }
+}
+
+/// §5: a row without a place says only which declaration it is in. So the callee in the body goes
+/// back to its name with the one in the signature, although it could keep its path.
+#[test]
+fn limit_wp973_a_callee_in_the_signature_takes_the_path_of_the_body_with_it() {
+    let body = whole(
+        "template <class T> auto g(T t) -> decltype(conv<Nano, Micro>(t))\n\
+         { return conv<Nano, Micro>(t); }\nlong use() { return 3; }",
+    );
+    let compiler = clang();
+    let ended = run("signature-and-body", LIB, &body, (&compiler, "gnu++23"), CLOSED);
+    ended.writes(" return conv<::legacy::Nano, ::legacy::Micro>(t);", 3);
+    assert!(!ended.ran.patch.contains("::legacy::conv"), "{}", ended.ran.patch);
 }
 
 /// §1: what the definition found is in two namespaces, or on both sides of the move. No one
-/// path has all of it, so none is written.
+/// path has all of it, so none is tried.
 #[test]
 fn wp973_a_set_in_two_namespaces_or_on_two_sides_has_no_path() {
     let more = "template <class A, class B> long conv(const char *) { return 3; }";
-    let two = format!("{LIB}namespace old {{ namespace two {{ {more} }} using namespace two; }}\n");
-    let use_it = "long use() { return Waiter<long>().f(); }";
-    let body = program("T ns = 5000;", use_it, "old::proj::use()");
-    for standard in STANDARDS {
-        for (tag, lib, body) in [
-            ("two-namespaces", &two, body.clone()),
-            ("two-sides", &LIB.to_string(), format!("namespace old {{ {more} }}\n{body}")),
-        ] {
-            let ran = run(tag, lib, &body, standard, 5);
-            println!("{tag} {standard}: {} {} {}", ran.code, ran.patch(), ran.out);
-            let list = fs::read_to_string(ran.root.join("rounds/conflicts.json")).unwrap();
-            assert!(!list.contains("::old::conv"), "{list}");
+    let two =
+        format!("{LIB}namespace legacy {{ namespace two {{ {more} }} using namespace two; }}\n");
+    let sides = format!("namespace legacy {{ {more} }}\n{}", instantiated());
+    everywhere(|by| {
+        for (tag, lib, body) in [("namespaces", &*two, &instantiated()), ("sides", LIB, &sides)] {
+            let ended = run(&format!("two-{tag}"), lib, body, by, CLOSED);
+            let list = ended.refused(5);
+            let [item] = items(&list) else { panic!("{}: {list:?}", ended.ran.at) };
+            let tried = rows(item, "tried").iter().map(|t| get_str(t, "spelling").unwrap());
+            assert!(!tried.collect::<String>().contains("legacy"), "{item:?}");
         }
-    }
+    });
 }

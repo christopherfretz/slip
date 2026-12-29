@@ -330,6 +330,9 @@ fn walk_items(w: &mut Walk<'_>, s: &mut Stream, first: Item) {
                 s.flags(f);
             }
             Item::CallFlags(f, call, callee) => {
+                // The form of the callee is in these flags, so a difference here is at
+                // its name (`spec/verify.md` §6.1).
+                s.mark(NodeRef::Expr(callee));
                 let start = s.as_bytes().len();
                 s.flags(f);
                 let mark = crate::expr_core::call_mark(w.ast, call);
