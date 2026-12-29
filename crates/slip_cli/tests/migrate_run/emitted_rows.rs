@@ -318,8 +318,11 @@ fn all(what: &str) -> Vec<Compiler> {
 }
 
 /// WP-915 §2: a variable that the program calls like the name of a type is none,
-/// in a function and at the scope of a namespace. Without that rule the image was
-/// published with clang at both levels and with g++ at `-O2`, and was 50.
+/// in a function, at the scope of a namespace, and as a variable template or a
+/// specialization of one, whose name clang gives to the instance. Without that rule
+/// the image was published with clang at both levels, and was 50. So it was with g++
+/// at `-O2` but for the template and the partial specialization, whose names g++ does
+/// not use.
 #[test]
 fn wp915_a_variable_called_like_the_name_of_a_type_is_compared() {
     let local = "static const char *which(int *) {
@@ -332,7 +335,35 @@ static const char b[] asm(\"_ZTS1b\") = \"1b\";
 static const char *which(int *) { return a; }
 static const char *which(void *) { return b; }
 ";
-    for (tag, which) in [("local", local), ("namespace", of_namespace)] {
+    let template = "template <class T, int N> static const char a[] asm(\"_ZTS1a\") = \"1a\";
+template <class T, int N> static const char b[] asm(\"_ZTS1b\") = \"1b\";
+static const char *which(int *) { return a<int, 0>; }
+static const char *which(void *) { return b<int, 0>; }
+";
+    // The front end does not record the names of these two.
+    let explicit = "namespace {
+template <class T> const char a[3] = \"xx\";
+template <class T> const char b[3] = \"xx\";
+template <> const char a<int>[3] asm(\"_ZTS1a\") = \"1a\";
+template <> const char b<int>[3] asm(\"_ZTS1b\") = \"1b\";
+}
+static const char *which(int *) { return a<int>; }
+static const char *which(void *) { return b<int>; }
+";
+    let partial = "template <class T> static const char a[3] = \"xx\";
+template <class T> static const char b[3] = \"xx\";
+template <class T> static const char a<T *>[3] asm(\"_ZTS1a\") = \"1a\";
+template <class T> static const char b<T *>[3] asm(\"_ZTS1b\") = \"1b\";
+static const char *which(int *) { return a<int *>; }
+static const char *which(void *) { return b<int *>; }
+";
+    for (tag, which) in [
+        ("local", local),
+        ("namespace", of_namespace),
+        ("template", template),
+        ("explicit", explicit),
+        ("partial", partial),
+    ] {
         let main = format!("{READING}{which}{READS}");
         never_published(tag, &main, all("a variable called like a type"), &["-O0", "-O2"]);
     }

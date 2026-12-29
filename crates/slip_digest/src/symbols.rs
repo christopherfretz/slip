@@ -43,6 +43,7 @@ use slip_kiln::kiln::abi::mangle::{
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, DefinitionBits};
 use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::stmt::StmtKind;
+use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::{Ast, DeclId, StmtId};
 use slip_kiln::unit_symbols::{self, Compiler, Family, Reason, Role, Subject, SymbolName};
 use slip_model::Counter;
@@ -448,9 +449,9 @@ pub const NOT_ASKED: &str = "digest.symbols.proposed.not_asked";
 /// proposed without a row of it.
 pub const UNLISTED: &str = "digest.symbols.proposed.without_row";
 
-/// The counter of the variables to which the program gives a name of the
-/// assembler (`asm`), those without a row too: such an object can be called like
-/// the name of a type (`spec/landed/migrate/WP-915.md`).
+/// The counter of the declarations with a name of the assembler (`asm`) that are of
+/// no function, those without a row too: such an object can be called like the name
+/// of a type (`spec/landed/migrate/WP-915.md`).
 pub const GIVEN_OBJECTS: &str = "digest.symbols.given_objects";
 /// The counter of the `asm` declarations and statements whose text has
 /// [`TYPE_NAME`]: such a text can define an object of this name.
@@ -461,21 +462,36 @@ const TYPE_NAME: &[u8] = b"_ZTS";
 /// What the program names itself, of which there is some: also what has no row, as a
 /// static local.
 fn given(w: &Walk<'_>) -> impl Iterator<Item = Counter> {
-    let counts = [(GIVEN_OBJECTS, given_objects(w)), (GIVEN_TEXTS, given_texts(w.ast))];
+    let counts = [(GIVEN_OBJECTS, given_objects(w.ast)), (GIVEN_TEXTS, given_texts(w.ast))];
     let some = counts.into_iter().filter(|(_, n)| *n > 0);
     some.map(|(name, value)| Counter { name: name.to_owned(), value })
 }
 
 /// See [`GIVEN_OBJECTS`].
-fn given_objects(w: &Walk<'_>) -> u64 {
-    let ast = w.ast;
-    let objects = ast.decls.ids().filter(|&d| {
-        asm_label(ast, d).is_some()
-            && ast.decls.function(d).is_none()
-            && !roles(ast.decls.get(d).kind(), ast.lang_c).is_empty()
-            && w.entity(d) == d
-    });
-    objects.count() as u64
+fn given_objects(ast: &Ast) -> u64 {
+    let of_function = |d| {
+        ast.decls.function(d).is_some() || ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+    };
+    let given = |d| asm_label(ast, d).is_some() && !of_function(d);
+    ast.decls.ids().filter(|&d| given(d) || can_be_given(ast, d)).count() as u64
+}
+
+/// Whether `d` can be a text with a name of the assembler that the front end does not
+/// record: a specialization of a variable template that the program writes. One with
+/// an arithmetic type, as the library has many, is no text.
+fn can_be_given(ast: &Ast, d: DeclId) -> bool {
+    let decl = ast.decls.get(d);
+    let variable = matches!(
+        decl.kind(),
+        DeclKind::Var
+            | DeclKind::VarTemplateSpecialization
+            | DeclKind::VarTemplatePartialSpecialization
+    );
+    let explicit =
+        |d| ast.spec_info(d).is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
+    variable
+        && (ast.partial_spec_info(d).is_some() || explicit(d))
+        && !decl.ty().is_some_and(|q| ast.types.is_arithmetic(q))
 }
 
 /// See [`GIVEN_TEXTS`]. What is no literal can be any text.

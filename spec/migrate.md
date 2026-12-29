@@ -1357,8 +1357,9 @@ give:
 | `panicked` | the front end stopped while it made the name |
 | `untouched` | it has a name that no rule touches; see below |
 
-Two counters are of no entity without a row: `given_objects` counts the variables
-with an assembler name, and `given_texts` the `asm` whose text has `_ZTS`. Either
+Two counters are of no entity without a row: `given_objects` counts the declarations
+with an assembler name that are of no function (and those that can have one that the
+front end does not record), and `given_texts` the `asm` whose text has `_ZTS`. Either
 one turns off the rule of `spec/landed/migrate/WP-915.md`.
 
 `rows` counts the rows that every parse writes. The names that no rule
