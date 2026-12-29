@@ -22,6 +22,10 @@ pub const SCHEME: u64 = 1;
 /// answer (WP-885). The write chosen for a macro argument takes that claim's record.
 pub const OFFERED_NOTE: &[u8] = b"offered: lookup_unanswered";
 
+/// The note of an edit no observer claims (`spec/edits.md` §8.4, WP-947): in a
+/// closed world, of a place every reader's preprocessor dropped.
+pub const UNJUDGED_NOTE: &[u8] = b"unjudged: compiled in no build";
+
 /// A range of one of the section's `files` (§4): `file` is an index into
 /// them; `lo <= hi <=` the file's size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

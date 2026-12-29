@@ -1606,6 +1606,7 @@ fn verify_shard_with_relaxed(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
         base_image: None,
     };
     shard.validate().expect("valid shard");

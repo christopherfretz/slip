@@ -41,6 +41,7 @@ pub mod token_homes;
 pub mod token_use;
 pub mod transform;
 pub mod transform_run;
+pub mod uncovered;
 pub mod unit_ref;
 pub mod verdict;
 pub mod watched;

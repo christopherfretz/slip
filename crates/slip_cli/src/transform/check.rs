@@ -40,6 +40,7 @@ use super::store::{
     DiskFiles, StoreBlobs, StoreShards, map_phase_finished, map_shard_of_round, request_of_round,
     selected_of_round,
 };
+use super::unjudged::Places;
 use super::{CommandError, command_error, failure, read_checked, store_error};
 use crate::args::{self, CheckArgs, TransformOptions};
 use crate::commands::{self, open_store};
@@ -67,6 +68,10 @@ pub struct CheckInput<'a> {
     pub declared: Option<(Digest, Declared)>,
     /// `--allow-unparsed`, `--residue-ext`.
     pub options: &'a TransformOptions,
+    /// What the readers say of the places no claim covers, when the run is
+    /// over every build there is (`spec/edits.md` §8.4, WP-947): the residue
+    /// then has their classes.
+    pub places: Option<&'a Places>,
     /// `--report`, `--findings`, `--locate` (`spec/exec.md` §8.7).
     pub report: Option<&'a Path>,
     pub findings: u64,
@@ -504,6 +509,9 @@ fn scan(
         residue(input.transform, set, &pass.read_by_some, mains, &ext, threads)
     })
     .map_err(|e| CommandError::Input(format!("residue: {e}")))?;
+    if let Some(places) = input.places {
+        places.classify(&mut found);
+    }
     let Some(r) = report else {
         return Ok(found);
     };
@@ -605,8 +613,20 @@ pub fn check(
 /// as a `verified` one is, unless it has a reason a
 /// `verified_with_residue` has (WP-284).
 pub fn status_of(result: &TransformResult, set: &EditSet, wrote: bool) -> u8 {
+    status_with(result, set, wrote, false)
+}
+
+/// [`status_of`]; `listed`: the residue is all text that no build compiles,
+/// in a run over every build there is (`spec/edits.md` §8.4, WP-947), and is
+/// no reason for another status.
+pub(crate) fn status_with(
+    result: &TransformResult,
+    set: &EditSet,
+    wrote: bool,
+    listed: bool,
+) -> u8 {
     let reason = || {
-        result.residue.iter().any(|r| !r.is_label())
+        (!listed && result.residue.iter().any(|r| !r.is_label()))
             || !result.unwitnessed_patterns.is_empty()
             || set.has_refusals()
             || result.tally.failed_runs != 0
@@ -877,6 +897,7 @@ pub(crate) fn main(
         set: &set,
         declared,
         options: &a.options,
+        places: None,
         report: a.report.as_deref(),
         findings: a.findings,
         locate: a.locate,
@@ -912,6 +933,8 @@ pub(crate) fn main(
             report: checked.report.as_ref(),
             report_file: a.report.as_deref(),
             relative_to: None,
+            listed: false,
+            scanned: checked.scanned,
         },
         out,
     );

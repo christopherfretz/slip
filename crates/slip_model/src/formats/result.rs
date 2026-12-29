@@ -311,8 +311,25 @@ fn needs_v6(x: &TransformResult) -> bool {
     !x.limits.is_empty()
 }
 
+/// Version 7 (WP-947): only a result with a classed `not_compiled` place,
+/// so every result without one keeps its bytes and content id.
+fn needs_v7(x: &TransformResult) -> bool {
+    x.residue.iter().any(|r| r.category == Category::NotCompiled && r.reasons != 0)
+}
+
+/// Whether `reasons` may be a `not_compiled` place's (§8.4): none, or one
+/// class, and unjudged only of a dropped argument.
+fn place_reasons(reasons: u64) -> bool {
+    use residue_reasons::{CLASSES, DROPPED_ARGUMENT, UNJUDGED};
+    reasons == 0
+        || ((reasons & CLASSES).count_ones() == 1
+            && (reasons & UNJUDGED == 0 || reasons & CLASSES == DROPPED_ARGUMENT))
+}
+
 fn version_of(x: &TransformResult) -> u32 {
-    if needs_v6(x) {
+    if needs_v7(x) {
+        7
+    } else if needs_v6(x) {
         6
     } else if needs_v5(x) {
         5
@@ -400,6 +417,22 @@ fn violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static str)> {
         if e.column == 0 {
             return Some((Loc::ResidueColumn(i), "a residue's column is 0: columns are 1-based"));
         }
+        if e.category == Category::NotCompiled && e.reasons & !residue_reasons::ALL != 0 {
+            if e.reasons & !residue_reasons::PLACE != 0 || !place_reasons(e.reasons) {
+                return Some((
+                    Loc::ResidueReasons(i),
+                    "a not_compiled residue's reasons are not one class, with unjudged only for \
+                     dropped_argument",
+                ));
+            }
+            if version < 7 {
+                return Some((
+                    Loc::ResidueReasons(i),
+                    "a version below 7 result has a classed not_compiled residue",
+                ));
+            }
+            continue;
+        }
         if e.reasons & !residue_reasons::ALL != 0 {
             return Some((Loc::ResidueReasons(i), "residue reasons has a bit above 1 set"));
         }
@@ -409,6 +442,9 @@ fn violation(x: &TransformResult, version: u32) -> Option<(Loc, &'static str)> {
                 "residue reasons is non-zero for a category other than dependent",
             ));
         }
+    }
+    if version == 7 && !needs_v7(x) {
+        return Some((Loc::State, "a version 7 result has no classed not_compiled residue"));
     }
     let refused = x.state == State::Refused;
     if x.overlay.is_none() != refused {

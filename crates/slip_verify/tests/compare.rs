@@ -215,6 +215,7 @@ fn check_valid(v: &Verdict) {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
         base_image: None,
     };
     if let Err(e) = shard.validate() {

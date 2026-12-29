@@ -107,6 +107,7 @@ fn shard(observer: Digest, phase: Phase, round: u64) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
         base_image: None,
     }
 }

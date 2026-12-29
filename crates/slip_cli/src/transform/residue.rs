@@ -66,6 +66,8 @@ impl Cover {
 /// What covers the hits of one file of the set.
 struct Covers {
     edits: Cover,
+    /// Edits no observer claims (WP-947): edited, and still residue.
+    unjudged: Cover,
     kept: Cover,
     unresolved: Cover,
     refusals: Cover,
@@ -163,7 +165,8 @@ fn by_identity(
 /// the owned real paths in the `inputs` of some `ok` map shard of the
 /// round; `unparsed_mains` the main files of the unparsed observers under
 /// `--allow-unparsed` (scanned as files no observer read; empty without
-/// it). A script request has no residue. An error names the file.
+/// it). A script request has no residue. An unjudged edit's place is
+/// `not_compiled`, with its reasons. An error names the file.
 pub fn residue(
     transform: &Transform,
     set: &EditSet,
@@ -183,7 +186,12 @@ pub fn residue(
     }
     let files = by_identity(files, set, read_by_some);
 
-    let mut edits = by_file(set.edits.iter().map(|e| (e.file, e.lo, e.hi)));
+    let of = |unjudged: bool| {
+        let edits = set.edits.iter().filter(move |e| e.is_unjudged() == unjudged);
+        by_file(edits.map(|e| (e.file, e.lo, e.hi)))
+    };
+    let mut edits = of(false);
+    let mut unjudged = of(true);
     let mut kept = by_file(set.kept.iter().map(|p| (p.file, p.lo, p.hi)));
     let mut unresolved = by_file(set.unresolved.iter().map(|p| (p.file, p.lo, p.hi)));
     let mut refusals = by_file(set.refusals.iter().filter_map(|r| Some((r.file?, r.lo, r.hi))));
@@ -194,6 +202,7 @@ pub fn residue(
             };
             let c = Covers {
                 edits: take(&mut edits),
+                unjudged: take(&mut unjudged),
                 kept: take(&mut kept),
                 unresolved: take(&mut unresolved),
                 refusals: take(&mut refusals),
@@ -223,7 +232,10 @@ pub fn residue(
         let mut out = Vec::new();
         for h in slip_kiln::scan::scan(&bytes, name) {
             let at = |c: fn(&Covers) -> &Cover| cover.is_some_and(|x| c(x).covers(h.lo, h.hi));
-            let category = if at(|c| &c.edits) {
+            let written = at(|c| &c.unjudged);
+            let category = if written {
+                Category::NotCompiled
+            } else if at(|c| &c.edits) {
                 continue;
             } else if h.mention {
                 Category::Mention
@@ -243,7 +255,11 @@ pub fn residue(
                 hi: h.hi,
                 line: h.line,
                 column: h.column,
-                reasons: 0,
+                reasons: if written {
+                    residue_reasons::DROPPED_ARGUMENT | residue_reasons::UNJUDGED
+                } else {
+                    0
+                },
             });
         }
         Ok(out)

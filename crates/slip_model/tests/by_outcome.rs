@@ -108,6 +108,7 @@ fn verify_shard(by_outcome: Option<ByOutcome>) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
         base_image: None,
     }
 }

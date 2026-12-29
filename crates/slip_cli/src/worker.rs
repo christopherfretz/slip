@@ -751,7 +751,9 @@ fn map_shard_with_reach_net(
             // complete, and only after a walk that succeeded.
             let edits = match (transform, &walked) {
                 (Some((t, id)), Some(Ok(_))) => Some(with_input(unit, &identity, |input| {
-                    transform::run_transform(t, id, unit, input, script)
+                    let ran = transform::run_transform(t, id, unit, input, script)?;
+                    let uncovered = transform::uncovered(t, unit, &ran.0);
+                    Ok((ran, uncovered))
                 })),
                 _ => None,
             };
@@ -791,13 +793,11 @@ fn map_shard_with_reach_net(
                         let edits = match (transform, &walked) {
                             (Some((t, id)), Some(Ok(_))) => {
                                 Some(with_input(unit, &identity, |input| {
-                                    transform::run_transform(
-                                        t,
-                                        id,
-                                        unit,
-                                        input,
-                                        script.as_deref_mut(),
-                                    )
+                                    let script = script.as_deref_mut();
+                                    let ran = transform::run_transform(t, id, unit, input, script)?;
+                                    // Its bytes are an image's, not the tree's:
+                                    // nothing is written unjudged there.
+                                    Ok((ran, None))
                                 }))
                             }
                             _ => None,
@@ -837,9 +837,11 @@ fn map_shard_with_reach_net(
     if shard.outcome.status == Status::Ok {
         shard.counters.extend(counters(&output));
         if let Some((_, id)) = transform {
-            let (section, edit_counters) = checked_edits(edits, id)?;
+            let (ran, uncovered) = edits.unzip();
+            let (section, edit_counters) = checked_edits(ran, id)?;
             shard.counters.extend(edit_counters);
             shard.edits = Some(section);
+            shard.uncovered = uncovered.flatten();
         }
         if let Some((files_id, _, store, published)) = owned {
             let (section, owned_counters) = publish_owned_lists(

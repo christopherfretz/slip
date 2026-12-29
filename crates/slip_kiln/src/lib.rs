@@ -136,6 +136,7 @@ pub mod sites;
 pub mod snippet;
 pub mod toolchain;
 pub mod tree;
+pub mod uncovered;
 pub mod unit_symbols;
 pub mod whole_sets;
 pub mod written;
