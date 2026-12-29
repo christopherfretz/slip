@@ -3,6 +3,7 @@
 //! (`spec/landed/migrate/WP-907.md`).
 
 use super::emitted_images::{Compiler, Ran, clang};
+use super::emitted_texts::listed_texts;
 use super::equal_undecided::{
     CAN, Case, ENGINE, LADDERS, NOT_CLOSED, OTHER, VALUES, asking, compilers, dep, left_open,
     moved, value,
@@ -481,4 +482,53 @@ namespace legacy { constexpr int emit(acme::OS, int) { return 2; } }
             stays_refused(&ran, mode, &barred("derived_indeterminate"));
         });
     }
+}
+
+/// The program of [`assertion`] that also prints the text of `shown`, with `more`
+/// in the namespace that moves. It returns the length of the text.
+fn printing(tag: &str, shown: &str, more: &str) -> Case {
+    let main = format!(
+        "{DECLARATIONS}int total;
+void note(const char *s, int v) {{ while (*s) {{ total += 1; ++s; }} total += v - v; }}
+#define SHOW(e) note(#e, (e))
+namespace legacy {{ constexpr int K = S<1, unsigned>::size; {more}}}
+int main() {{ SHOW({shown}); return total; }}
+"
+    );
+    Case::new(tag, &[("dep/lib.h", LIB), ("m.cpp", &main)])
+}
+
+/// WP-925 §1: a changed text is not equal code, so without a moved name nothing
+/// speaks for the reader. GCC emits the constant `K`, which has a moved name.
+#[test]
+fn wp925_a_changed_text_without_a_moved_name_is_refused() {
+    let why = "the compiler emits nothing that is written with a moved name, and 1 text(s) in it \
+               changed: `legacy::K == 1` to `acme::K == 1`";
+    each(|compiler, standard, mode| {
+        let ran = printing("text", "legacy::K == 1", "").run(compiler, standard, &[mode, CLOSED]);
+        if compiler.name == "clang" {
+            stays_refused(&ran, mode, why);
+        } else {
+            moved(&ran, compiler, standard, [14, 12]);
+            unnamed(&ran, &[]);
+            assert_eq!(listed_texts(&ran.summary), [("legacy::K == 1", "acme::K == 1")]);
+        }
+    });
+}
+
+/// WP-925 §1: the same program is published if the text does not change, and if a
+/// function that moves is emitted beside the changed text.
+#[test]
+fn wp925_an_equal_text_and_a_text_beside_a_moved_name_are_published() {
+    each(|compiler, standard, mode| {
+        let run = |case: Case| case.run(compiler, standard, &[mode, CLOSED]);
+        let ran = run(printing("same-text", "total == 0", ""));
+        moved(&ran, compiler, standard, [10, 10]);
+        unnamed(&ran, if compiler.name == "clang" { &["m.cpp"] } else { &[] });
+        assert!(listed_texts(&ran.summary).is_empty(), "{}", ran.at);
+        let ran = run(printing("text-beside", "legacy::K == 1", "int emitted() { return 0; } "));
+        moved(&ran, compiler, standard, [14, 12]);
+        unnamed(&ran, &[]);
+        assert_eq!(listed_texts(&ran.summary), [("legacy::K == 1", "acme::K == 1")], "{}", ran.at);
+    });
 }
