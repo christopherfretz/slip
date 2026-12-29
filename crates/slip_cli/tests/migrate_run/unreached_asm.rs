@@ -177,7 +177,7 @@ fn wp921_a_name_that_operands_print_keeps_its_reader_judged() {
         if aarch64 && tag == "dialect" {
             continue;
         }
-        let declared: Vec<_> = functions.iter().map(|f| format!("{one} {f}();\n")).collect();
+        let declared: Vec<_> = functions.iter().map(|f| format!("{one} {f}() {{}}\n")).collect();
         let operands: Vec<_> = functions.iter().map(|f| format!("\"{symbol}\"({f})")).collect();
         let r = format!(
             "{UNDECIDED}{}extern \"C\" long in_r;\nint other() {{\n\
