@@ -1,0 +1,62 @@
+RUN 6 TOOL (`proof/run6` `cc7ecfb5d957`, UNLANDED, SEVEN REVIEWED UNITS, MERGE UNREVIEWED), stand-in = clang `Basic` into the FULL `llvm` namespace, g++ 13.3, libstdc++ 13, `-std=gnu++23`, aarch64, level 22, closed world, engine, `-DNDEBUG`.
+Pair	Side	Candidate key	Status	New mover	Owned headers
+8c5ded8b	pre	6d244921b5382db756beb811e5d647bc994d1f3bfd10115af63013f98ff2f329	retained	-	-
+8c5ded8b	pre	b627f84e85d6c279606d9bf2ab67acb002a65a84470c52cf47706f52c53b46d3	retained	-	-
+8c5ded8b	pre	d509822b1607384693cda35c677307000605c7559ce726a4e338f4499a3dd218	retained	-	-
+8c5ded8b	pre	df80af5c3bf343ed04d0815a6a42c5bd19e2321f006ecdca99abe4373fdf6674	retained	-	-
+8c5ded8b	pre	ec9ef49c4df0e2a8df30507f6741a84ecadb8f268029dda2dcfc474ee27c6acd	retained	-	-
+8c5ded8b	post	04b23ef504fa9d6acfba1870c2fccd9d778942aeb678ee6273b2884a9815acb9	added	clang::operator==	CustomizableOptional.h
+8c5ded8b	post	08946373b61127f1dc42ec2cde160388d53f4510ea3a0dccc0d30914e8d59327	added	clang::operator!=(const clang::FileEntry *, const clang::CustomizableOptional<clang::FileEntryRef> &)	FileEntry.h
+8c5ded8b	post	16cd515b30a718efa2836a90f1a093b5580e4a38bb27c31b0b84174c9a54d7e9	added	clang::operator!=(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)	FileEntry.h
+8c5ded8b	post	4dbfef24a2ebc9a525ff78ead92ecd24eb424f40947bab396cfcf014adb41013	added	clang::operator==	CustomizableOptional.h
+8c5ded8b	post	5c956b716bc1be4951401bd6c5093e8fac14c8a0495aea10c2b7f1d6b1c1fad2	added	clang::operator!=	CustomizableOptional.h
+8c5ded8b	post	6d244921b5382db756beb811e5d647bc994d1f3bfd10115af63013f98ff2f329	retained	-	-
+8c5ded8b	post	70d81c50ee8cec5a87dfe8729cb887ac6da5a37eada0ac5f1a809721f6a28e18	added	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)	FileEntry.h
+8c5ded8b	post	9c6db565ae9213205ec6e6fc6b7313ad65d5c91e05105748150b997f66c42521	added	clang::operator!=	CustomizableOptional.h
+8c5ded8b	post	b031e297e5d65c5e20146a1aea4f31b17ee1bd81c3a148ae87c203d753ea6d8c	added	clang::operator!=	CustomizableOptional.h
+8c5ded8b	post	b57cef15552248ef6cf72e9d5ff6cb0dd3d983557106811245e50908dfe30d97	added	clang::operator!=	CustomizableOptional.h
+8c5ded8b	post	b627f84e85d6c279606d9bf2ab67acb002a65a84470c52cf47706f52c53b46d3	retained	-	-
+8c5ded8b	post	d1f235b7bb7a8bbea3113e9e704f74827c67970ec4c21d1744605676256c459f	added	clang::operator==	CustomizableOptional.h
+8c5ded8b	post	d509822b1607384693cda35c677307000605c7559ce726a4e338f4499a3dd218	retained	-	-
+8c5ded8b	post	de92b9a2e17ec361563b1aa8f3d0a146f183da7ecefc5fb1259c371953a9c91f	added	clang::operator==	CustomizableOptional.h
+8c5ded8b	post	df80af5c3bf343ed04d0815a6a42c5bd19e2321f006ecdca99abe4373fdf6674	retained	-	-
+8c5ded8b	post	df8dd71d8fa8b88dcde31856c2cc13eb86b0ed6f8aaa8433f9e4b399e81383b9	added	clang::operator==(const clang::FileEntry *, const clang::CustomizableOptional<clang::FileEntryRef> &)	FileEntry.h
+8c5ded8b	post	e752168dd9ed7fcde1778001a80b8214c1de30b0d326f1ec9d20f7ec0e56641e	added	clang::operator!=	CustomizableOptional.h
+8c5ded8b	post	ec9ef49c4df0e2a8df30507f6741a84ecadb8f268029dda2dcfc474ee27c6acd	retained	-	-
+8c5ded8b	post	fe47687fc827defa592819e54d25a65e45e7e603aaee7b397671db305ad99ddd	added	clang::operator==	CustomizableOptional.h
+bee371c0	pre	b627f84e85d6c279606d9bf2ab67acb002a65a84470c52cf47706f52c53b46d3	retained	-	-
+bee371c0	pre	d509822b1607384693cda35c677307000605c7559ce726a4e338f4499a3dd218	retained	-	-
+bee371c0	post	04b23ef504fa9d6acfba1870c2fccd9d778942aeb678ee6273b2884a9815acb9	added	clang::operator==	CustomizableOptional.h
+bee371c0	post	4dbfef24a2ebc9a525ff78ead92ecd24eb424f40947bab396cfcf014adb41013	added	clang::operator==	CustomizableOptional.h
+bee371c0	post	5c956b716bc1be4951401bd6c5093e8fac14c8a0495aea10c2b7f1d6b1c1fad2	added	clang::operator!=	CustomizableOptional.h
+bee371c0	post	9c6db565ae9213205ec6e6fc6b7313ad65d5c91e05105748150b997f66c42521	added	clang::operator!=	CustomizableOptional.h
+bee371c0	post	b031e297e5d65c5e20146a1aea4f31b17ee1bd81c3a148ae87c203d753ea6d8c	added	clang::operator!=	CustomizableOptional.h
+bee371c0	post	b57cef15552248ef6cf72e9d5ff6cb0dd3d983557106811245e50908dfe30d97	added	clang::operator!=	CustomizableOptional.h
+bee371c0	post	b627f84e85d6c279606d9bf2ab67acb002a65a84470c52cf47706f52c53b46d3	retained	-	-
+bee371c0	post	d1f235b7bb7a8bbea3113e9e704f74827c67970ec4c21d1744605676256c459f	added	clang::operator==	CustomizableOptional.h
+bee371c0	post	d509822b1607384693cda35c677307000605c7559ce726a4e338f4499a3dd218	retained	-	-
+bee371c0	post	de92b9a2e17ec361563b1aa8f3d0a146f183da7ecefc5fb1259c371953a9c91f	added	clang::operator==	CustomizableOptional.h
+bee371c0	post	e752168dd9ed7fcde1778001a80b8214c1de30b0d326f1ec9d20f7ec0e56641e	added	clang::operator!=	CustomizableOptional.h
+bee371c0	post	fe47687fc827defa592819e54d25a65e45e7e603aaee7b397671db305ad99ddd	added	clang::operator==	CustomizableOptional.h
+58fb894b	pre	8837d65599ae852d691558458f8941241ac287bcccc8452c970445d08fe6a567	retained	-	-
+58fb894b	post	7638e184a318a7fcfeb846852888863d95415326c2391d940d56f54048d83740	added	clang::operator<	CustomizableOptional.h
+58fb894b	post	8837d65599ae852d691558458f8941241ac287bcccc8452c970445d08fe6a567	retained	-	-
+58fb894b	post	92ae7e02044e1a56f2303876b3cdfdfd05eccb4d09f1180efd9d00dcf14a2c50	added	clang::operator<	CustomizableOptional.h
+58fb894b	post	ca1ba9ea87240484fd518a6ccf577734d7c543feaa6830c09e90bddcdbd57e51	added	clang::operator<	CustomizableOptional.h
+58fb894b	post	de0c81ca04e6e5b9d06d85abafc32491f3a682659a6e3e822ceb0a5cc2915adb	added	clang::operator<	CustomizableOptional.h
+58fb894b	post	e7f3f8b6e6d94bd683acc11014d6dd0ce3d18da133009950010734ab76b5d339	added	clang::operator<	CustomizableOptional.h
+1af8a2c9	pre	6c8e9c99ebaa7a867e6b6ef91f7d7fa4b54d26adb00836ec57d3b796cde5c9f2	retained	-	-
+1af8a2c9	pre	6d244921b5382db756beb811e5d647bc994d1f3bfd10115af63013f98ff2f329	retained	-	-
+1af8a2c9	pre	b627f84e85d6c279606d9bf2ab67acb002a65a84470c52cf47706f52c53b46d3	retained	-	-
+1af8a2c9	pre	ec9ef49c4df0e2a8df30507f6741a84ecadb8f268029dda2dcfc474ee27c6acd	retained	-	-
+1af8a2c9	post	04b23ef504fa9d6acfba1870c2fccd9d778942aeb678ee6273b2884a9815acb9	added	clang::operator==	CustomizableOptional.h
+1af8a2c9	post	4dbfef24a2ebc9a525ff78ead92ecd24eb424f40947bab396cfcf014adb41013	added	clang::operator==	CustomizableOptional.h
+1af8a2c9	post	6c8e9c99ebaa7a867e6b6ef91f7d7fa4b54d26adb00836ec57d3b796cde5c9f2	retained	-	-
+1af8a2c9	post	6d244921b5382db756beb811e5d647bc994d1f3bfd10115af63013f98ff2f329	retained	-	-
+1af8a2c9	post	70d81c50ee8cec5a87dfe8729cb887ac6da5a37eada0ac5f1a809721f6a28e18	added	clang::operator==(const clang::CustomizableOptional<clang::FileEntryRef> &, const clang::FileEntry *)	FileEntry.h
+1af8a2c9	post	b627f84e85d6c279606d9bf2ab67acb002a65a84470c52cf47706f52c53b46d3	retained	-	-
+1af8a2c9	post	d1f235b7bb7a8bbea3113e9e704f74827c67970ec4c21d1744605676256c459f	added	clang::operator==	CustomizableOptional.h
+1af8a2c9	post	de92b9a2e17ec361563b1aa8f3d0a146f183da7ecefc5fb1259c371953a9c91f	added	clang::operator==	CustomizableOptional.h
+1af8a2c9	post	df8dd71d8fa8b88dcde31856c2cc13eb86b0ed6f8aaa8433f9e4b399e81383b9	added	clang::operator==(const clang::FileEntry *, const clang::CustomizableOptional<clang::FileEntryRef> &)	FileEntry.h
+1af8a2c9	post	ec9ef49c4df0e2a8df30507f6741a84ecadb8f268029dda2dcfc474ee27c6acd	retained	-	-
+1af8a2c9	post	fe47687fc827defa592819e54d25a65e45e7e603aaee7b397671db305ad99ddd	added	clang::operator==	CustomizableOptional.h

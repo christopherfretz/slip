@@ -102,8 +102,8 @@
    "next_plan": 2,
    "net_loss": 2,
    "new_stays": {
-    "ownership_merge": 1,
-    "diagnostic": 1
+    "diagnostic": 1,
+    "ownership_merge": 1
    },
    "examples": [
     "clang::TargetOptions",
@@ -277,8 +277,8 @@
    "net_loss": 38,
    "new_stays": {
     "S6/pin": 9,
-    "S7/primary_to_dependent": 15,
-    "S7/dependent_to_primary": 14
+    "S7/dependent_to_primary": 14,
+    "S7/primary_to_dependent": 15
    },
    "examples": [
     "clang::FileID",
@@ -384,8 +384,8 @@
    "next_plan": 4,
    "net_loss": 2,
    "new_stays": {
-    "S7/primary_to_dependent": 1,
-    "finding": 1
+    "finding": 1,
+    "S7/primary_to_dependent": 1
    },
    "examples": [
     "clang::IdentifierTable",
@@ -770,8 +770,8 @@
    "next_plan": 8,
    "net_loss": 10,
    "new_stays": {
-    "file": 7,
     "S7/dependent_to_primary": 2,
+    "file": 7,
     "S7/primary_to_dependent": 1
    },
    "examples": [
@@ -968,6 +968,56 @@
    "elapsed_s": 6180.06,
    "interval_s": 216.04,
    "pool_used_bytes": 10239541248
+  },
+  {
+   "judgment": 21,
+   "plan": 9,
+   "verify_round": 9223372036854775828,
+   "verify": {
+    "rejected": 89,
+    "not_parsed": 10,
+    "vbo": 3,
+    "verified": 2
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 10,
+   "ladder_reasons": {
+    "diagnostic": 10
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 7,
+     "example": "M68k.cpp",
+     "message": "use of undeclared identifier 'TargetInfo'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "no member named 'NUM_BUILTIN_DRIVER_DIAGNOSTICS' in namespace 'clang::diag'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticTest.cpp",
+     "message": "reference to 'diag' is ambiguous"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 21,
+    "verify.relaxed.strings": 20,
+    "verify.relaxed.attempts_accepted": 16,
+    "verify.relaxed.patterns": 1,
+    "verify.relaxed.assertion_pairs": 1,
+    "verify.relaxed.gained": 1,
+    "verify.relaxed.lost": 1,
+    "verify.relaxed.refused": 1,
+    "verify.relaxed.sets_only": 1
+   },
+   "proposed_owned": 398,
+   "elapsed_s": 6392.16,
+   "interval_s": 212.1,
+   "pool_used_bytes": 10477867008
   }
  ]
 }
