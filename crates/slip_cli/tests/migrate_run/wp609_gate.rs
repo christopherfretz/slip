@@ -551,8 +551,8 @@ const REFLECTED: [(&str, &str, &str); 2] = [
 /// reader to reject.
 #[test]
 fn a_reflection_says_which_specialisation_a_program_uses() {
-    let _back_out = back_out::back_out();
     const NOT_RUN: i32 = -1;
+    let _back_out = back_out::back_out();
     for (name, declared, program) in REFLECTED {
         let dep = format!("namespace acme {{ {declared} }}\n{declared}\n");
         let main = format!("{INFO}{program}int main() {{ return legacy::h(); }}\n");

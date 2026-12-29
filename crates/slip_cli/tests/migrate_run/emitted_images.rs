@@ -1275,8 +1275,8 @@ fn wp713_what_a_difference_names_stays_and_the_rest_moves() {
 /// back, and so does one whose reason names nothing. Both have their price.
 #[test]
 fn wp713_a_reader_that_stays_unconfirmed_has_its_price() {
-    let _back_out = back_out::back_out();
     use std::os::unix::fs::PermissionsExt;
+    let _back_out = back_out::back_out();
     // The order at start-up changes too, and names no unit.
     let order = "
 inline int n = 7;

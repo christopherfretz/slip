@@ -555,8 +555,8 @@ fn a_directive_that_rebinds_an_array_bound_is_not_published() {
 /// in `verify_wrong_images`).
 #[test]
 fn a_directive_left_at_the_old_namespace_does_not_rebind_a_defaulted_comparison() {
-    let _back_out = back_out::back_out();
     const PICKED: &str = "derived_changed g()::local(0)::operator==(const L &) const::<definition>";
+    let _back_out = back_out::back_out();
     // The program, and the image that would be wrong.
     let programs = |include: &str, stayer: &str| {
         let equal = "inline bool operator==(E, E) { return true; }";

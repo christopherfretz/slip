@@ -522,8 +522,8 @@ fn wp858_known_limit_a_call_in_a_macro_argument_holds_the_function() {
 /// `llvm` it is found by its argument, and moves.
 #[test]
 fn wp858_known_limit_an_operator_holds_all_that_its_readers_read() {
-    let _back_out = back_out::back_out();
     const PLUS: &str = "llvm::(anonymous namespace)::operator+(llvm::V, int)";
+    let _back_out = back_out::back_out();
     let class = class("return ((V{v} + 0) & core) != 0;");
     let plus = "inline int operator+(V a, int b) { return a.x + b; }\n";
     let text = |plus: &str| format!("struct V {{ int x; }};\n{plus}{class}");

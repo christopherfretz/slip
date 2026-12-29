@@ -196,12 +196,12 @@ fn wp908_another_callee_in_an_assertion_is_refused_beside_a_moved_name() {
 /// names it in an operand that is not evaluated.
 #[test]
 fn wp908_another_callee_that_leaves_no_code_is_refused() {
-    let _back_out = back_out::back_out();
     const IS: &str = "template<bool B> struct Is { enum { size = B }; };\n";
     const SIZE: &str = "static_assert(legacy::S<1, acme::X>::size == 1);";
     const HEAD: &str = "namespace legacy { template<unsigned N, class T>";
     // A row without a known place is refused for that, as before the rule.
     const PLACE: &str = "have no known place";
+    let _back_out = back_out::back_out();
     let forms: [(&str, String, &str, &[&str], &str); 9] = [
         (
             "enumerator",
@@ -281,8 +281,8 @@ fn wp908_another_callee_that_leaves_no_code_is_refused() {
 /// §1: the call chooses a partial specialization, or satisfies a constraint.
 #[test]
 fn wp908_another_callee_in_a_selection_is_refused() {
-    let _back_out = back_out::back_out();
     const SIZE: &str = "static_assert(legacy::S<1, acme::X>::size == 1);";
+    let _back_out = back_out::back_out();
     let partial = "template<bool B> struct If { }; template<> struct If<true> { using type = void; };
 namespace legacy { template<unsigned N, class T, class = void> struct S { enum { size = 2 }; };
 template<unsigned N, class T> struct S<N, T, typename If<(N <= T(~0U))>::type> { enum { size = 1 }; }; }
@@ -339,7 +339,6 @@ namespace legacy {{ struct X {{}}; bool operator<=(X, X); }}
 /// there, so its row is one of the three. Both classes have the same value.
 #[test]
 fn wp908_a_match_that_holds_in_one_image_only_is_refused() {
-    let _back_out = back_out::back_out();
     const CAN: &str = "namespace legacy { struct K { int k = 0; }; }
 template <class T, class = void> struct can { static constexpr int v = 11; };
 template <class T> struct can<T, decltype(void(put(other::Os(), T())))> { static constexpr int v = 11; };
@@ -351,6 +350,7 @@ static_assert(can<legacy::K>::v == 11);
         "can<legacy::K, void>::<definition>",
         "can<legacy::K, void>::v",
     ];
+    let _back_out = back_out::back_out();
     // With a function in `other` too, the call is ambiguous after the move.
     let any = "template <class T> int put(Os, const T &) { return 7; }\n";
     let main = format!("#include \"dep/lib.h\"\n{CAN}{EMITTED}");
@@ -374,8 +374,8 @@ namespace acme {{ template <class T> int put(other::Os, const T &) {{ return 3; 
 /// set has grown is published there, so nothing but the rule refuses the wrong one.
 #[test]
 fn wp908_another_callee_is_refused_without_a_whole_closed_world() {
-    let _back_out = back_out::back_out();
     const NAMES: &[&str] = &["legacy::S<1, acme::X>::<definition>::<operands>"];
+    let _back_out = back_out::back_out();
     let uses = "static_assert(legacy::S<1, acme::X>::size == 1);";
     let main = |rest: &str| format!("#include \"dep/lib.h\"\n{rest}\n{EMITTED}");
     let low = ("low.S", "  .section .note.GNU-stack,\"\",@progbits\n");
@@ -440,9 +440,9 @@ fn released_with(ran: &Ran, compiler: &Compiler, standard: &str, unproven: u64) 
 /// undecided too, and in both images that row has the callee that was found.
 #[test]
 fn wp908_another_callee_beside_an_undecided_member_is_refused() {
-    let _back_out = back_out::back_out();
     const LAMBDA: &[FindingKind] = &[Indeterminate, DerivedIndeterminate];
     const LOOKUP: &[FindingKind] = &[DerivedChanged, DerivedIndeterminate];
+    let _back_out = back_out::back_out();
     let forms: [(&str, &str, &[FindingKind]); 5] = [
         ("lambda", "static_assert([] { return true; }(), \"other\");", LAMBDA),
         ("generic", "static_assert([](auto t) { return t; }(true), \"other\");", LAMBDA),

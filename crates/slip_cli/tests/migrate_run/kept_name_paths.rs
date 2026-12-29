@@ -463,8 +463,8 @@ fn wp896_a_group_that_no_spelling_cures_ends_as_with_its_text() {
 /// spelling that they have. Only the users of a name without a cure stay.
 #[test]
 fn wp896_the_names_that_a_failed_trial_does_not_name_keep_their_spelling() {
-    let _back_out = back_out::back_out();
     use Cure::{Nothing, Path, Rooted};
+    let _back_out = back_out::back_out();
     for (tag, names, plans, judgments) in [
         ("apart", [(6, Rooted), (6, Path), (6, Rooted), (6, Path)], 1, 3),
         ("one-gone", [(6, Rooted), (6, Nothing), (6, Rooted), (6, Path)], 3, 8),

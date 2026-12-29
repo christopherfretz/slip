@@ -750,8 +750,8 @@ fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
 /// with all of the old root renamed by hand the program gives 1.
 #[test]
 fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
-    let _back_out = back_out::back_out();
     const OTHER: &str = "#pragma once\nnamespace other {";
+    let _back_out = back_out::back_out();
     let go = "template <class T> int go(const T &v) { return legacy::isa<Token>(v) + 1; }\n";
     let main = "#include \"a.h\"\nint main() { legacy::Token t{3}; return legacy::go(t); }\n";
     let own = format!("using other::isa;\n{TOKEN}");
