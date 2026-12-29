@@ -102,12 +102,15 @@ impl<'a> Sides<'a> {
         let gone = || format!("the image is {} and gave no unit", status.name());
         let after = match take(&self.image).unwrap_or_else(|| Err(gone())) {
             // An outcome of a unit that is not used otherwise either.
-            Ok(outcome) if status != Status::Ok && outcome.has_rows() => Err(gone()),
+            Ok(outcome) => match outcome.no_rows() {
+                Some(why) => Err(why),
+                None if status != Status::Ok => Err(gone()),
+                None => Ok(outcome),
+            },
             other => other,
         };
         let after = match after {
-            Ok(outcome) if outcome.has_rows() => outcome,
-            Ok(outcome) => return Some(outcome.compare(&outcome)),
+            Ok(outcome) => outcome,
             Err(why) => return Some(OutcomeDigest::unknown(&of_side("image", why))),
         };
         let before = take(&self.source).unwrap_or_else(|| self.parse_source(store, job));

@@ -45,6 +45,17 @@ fn run_by(
     compiler: impl FnOnce(&Path) -> String,
     options: &[&str],
 ) -> Ended {
+    run_at(tag, case, compiler, options, (STANDARD, "\"-c\""))
+}
+
+/// [`run_by`] with the standard and the words that stand for `-c` in the commands.
+fn run_at(
+    tag: &str,
+    case: &Case,
+    compiler: impl FnOnce(&Path) -> String,
+    options: &[&str],
+    (standard, level): (&str, &str),
+) -> Ended {
     let tools = test_root(&format!("wp953-tools-{tag}"));
     let absent = Compiler { path: ABSENT.into(), ..clang() };
     let instead = format!("{ABSENT}={}", compiler(&tools));
@@ -53,7 +64,7 @@ fn run_by(
     let judged = if options.contains(&OPEN_WORLD) { &JUDGED[..1] } else { &JUDGED[..] };
     let options = options.iter().copied().filter(|option| *option != OPEN_WORLD);
     let options: Vec<_> = judged.iter().copied().chain(own).chain(options).collect();
-    let (code, _, ran) = case.run_beside(&absent, STANDARD, &options, "\"-c\"", &[]);
+    let (code, _, ran) = case.run_beside(&absent, standard, &options, level, &[]);
     let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
     let conflicts = fs::read(rounds.join("conflicts.json")).ok();
     let conflicts = conflicts.map(|list| json::parse(&list).unwrap());
@@ -137,6 +148,9 @@ fn wp953_off_writes_nothing_of_a_digest() {
         let new = [
             "decided_by_digest",
             "digest_table",
+            "digest_rows_not_live_unequal",
+            "map_entries_dropped",
+            "map_refusals",
             "digest_unknown_reasons",
             "digest_different",
             "digest_panics",
@@ -410,7 +424,11 @@ fn wp953_an_unknown_digest_accepts_nothing() {
 }
 
 /// Why the digest does not know [`UNNAMED_CLASS`].
-const UNNAMED_REASONS: [&str; 2] = ["Unkeyable(UnnamedClass)", "RefersToUnkeyable(UnnamedClass)"];
+const UNNAMED_REASONS: [&str; 3] = [
+    "image: Unkeyable(UnnamedClass)",
+    "source: RefersToUnkeyable(UnnamedClass)",
+    "source: Unkeyable(UnnamedClass)",
+];
 
 /// The compiler of the command decides this reader without the option, for the
 /// constant that a lambda asks for. The digest knows what the lambda resolves to.
@@ -525,3 +543,5 @@ int main() { return legacy::g() - 7; }\n";
 
 #[path = "outcome_digest/wp958.rs"]
 mod wp958;
+#[path = "outcome_digest/wp978.rs"]
+mod wp978;

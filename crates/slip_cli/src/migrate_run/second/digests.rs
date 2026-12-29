@@ -8,7 +8,9 @@ use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use slip_model::outcome_digest::{OutcomeDigest, OutcomeRow, RowKind, RowVerdict, UnitVerdict};
+use slip_model::outcome_digest::{
+    OutcomeDigest, OutcomeRow, RowCounts, RowKind, RowVerdict, UnitVerdict,
+};
 use slip_model::{Digest, Observer};
 
 use super::super::{Value, json_obj, json_u64};
@@ -188,9 +190,43 @@ pub struct Table {
     dropped: BTreeMap<String, u64>,
     /// The readers whose move the front end refuses, by the kind of refusal.
     refusals: BTreeMap<String, u64>,
+    /// The rows that live on neither side and are known to be unequal, and the
+    /// readers with one. They decide nothing.
+    not_live: NotLive,
     /// The first reader that the records accept and the digest calls
     /// different: its main file, and what differs.
     hole: Option<(String, String)>,
+}
+
+/// Counts of rows that are not live, by verdict.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct NotLive {
+    readers: u64,
+    different: u64,
+    added: u64,
+    removed: u64,
+}
+
+impl NotLive {
+    fn count(&mut self, of: RowCounts) {
+        let RowCounts { different, added, removed, .. } = of;
+        if [different, added, removed] == [0; 3] {
+            return;
+        }
+        self.readers += 1;
+        self.different = self.different.saturating_add(different);
+        self.added = self.added.saturating_add(added);
+        self.removed = self.removed.saturating_add(removed);
+    }
+
+    fn json(self) -> Value {
+        json_obj(vec![
+            ("readers", json_u64(self.readers)),
+            ("different", json_u64(self.different)),
+            ("added", json_u64(self.added)),
+            ("removed", json_u64(self.removed)),
+        ])
+    }
 }
 
 impl Table {
@@ -225,6 +261,9 @@ impl Table {
             let kind = reason.strip_prefix("DestinationCollision ").unwrap_or(reason);
             *self.refusals.entry(kind.split(':').next().unwrap_or(kind).to_owned()).or_default() +=
                 1;
+        }
+        if let Ok(said) = said {
+            self.not_live.count(said.not_live);
         }
         let rows = said.map_or(&[][..], |said| &said.reasons);
         for (why, n) in rows {
@@ -289,6 +328,7 @@ impl Table {
         let holes = json_obj(vec![("readers", json_u64(self.holes())), ("first", first)]);
         let mut fields = vec![
             ("digest_table", json_obj(counts.collect())),
+            ("digest_rows_not_live_unequal", self.not_live.json()),
             ("map_entries_dropped_not_at_namespace_scope", json_u64(self.dropped.values().sum())),
             ("map_entries_dropped_by_owner", Self::summary_counts(&self.dropped)),
             ("map_refusals", Self::summary_counts(&self.refusals)),

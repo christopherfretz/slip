@@ -384,3 +384,26 @@ fn wp966_counts_owners_and_distinguishes_map_refusals() {
         .unwrap();
     assert_eq!(total.1.as_u64(), Some(3));
 }
+
+/// WP-978 §1, R3. One entity that the image alone has. In the first reader it is not
+/// live: the reader is equal, and the summary has the count. In the second it is, and
+/// the digest accepts nothing.
+#[test]
+fn wp978_an_added_row_counts_where_it_is_not_live_and_decides_where_it_is() {
+    for verdict in [RowVerdict::Added, RowVerdict::Removed] {
+        let mut without = equal();
+        without.not_live.add(verdict);
+        let with = made(UnitVerdict::Different, &[RowVerdict::Equal, verdict]);
+        let mut table = Table::default();
+        for (main, said) in [("/s/a.cpp", &without), ("/s/b.cpp", &with)] {
+            table.add(&observer(main), Records::Undecided, Ok(said));
+        }
+        assert_eq!(table.counts[Records::Undecided as usize], [1, 0, 1, 0]);
+        let (_, count) =
+            table.json().into_iter().find(|(k, _)| *k == "digest_rows_not_live_unequal").unwrap();
+        let of = |key| count.get(key).and_then(Value::as_u64);
+        assert_eq!((of("readers"), of(verdict_name(verdict))), (Some(1), Some(1)), "{count:?}");
+        let end = |said| ask(said, (DigestUse::First, true, false), (true, true)).end;
+        assert_eq!((end(&without), end(&with)), (End::Accepted, End::Compiled));
+    }
+}

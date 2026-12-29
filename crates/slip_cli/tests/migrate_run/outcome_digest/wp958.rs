@@ -62,7 +62,7 @@ int main() { return acme::g() + legacy::g() - 5; }\n",
         "sema_redefinition",
         "unknown",
     );
-    assert_eq!(ended.reasons(), ["UnitHasErrors"]);
+    assert_eq!(ended.reasons(), ["image: UnitHasErrors"]);
 }
 
 #[test]
@@ -76,7 +76,7 @@ int main() { return legacy::g(legacy::R{0}); }\n",
         "sema_using_decl_conflict",
         "unknown",
     );
-    assert_eq!(ended.reasons(), ["UnitHasErrors"]);
+    assert_eq!(ended.reasons(), ["image: UnitHasErrors"]);
 }
 
 #[test]
