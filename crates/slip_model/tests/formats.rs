@@ -997,7 +997,7 @@ fn unknown_ignorable_section() {
         // (`blame`), 68 (`one_sided_derived`), 69 (`attempt_blame`), 70
         // (`uncovered`) and 71 (`fresh_name`) are known. 72 is the first
         // unknown ignorable id.
-        (*b"SHRD", raw_shard_sections(&sample_shard()), sample_shard().to_bytes(), 71u64),
+        (*b"SHRD", raw_shard_sections(&sample_shard()), sample_shard().to_bytes(), 72u64),
     ] {
         sections.push((unknown_id, b"\x00\xffhello".to_vec()));
         sections.push((1000, Vec::new()));
