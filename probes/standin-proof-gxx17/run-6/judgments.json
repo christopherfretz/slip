@@ -102,8 +102,8 @@
    "next_plan": 2,
    "net_loss": 2,
    "new_stays": {
-    "diagnostic": 1,
-    "ownership_merge": 1
+    "ownership_merge": 1,
+    "diagnostic": 1
    },
    "examples": [
     "clang::TargetOptions",
@@ -276,8 +276,8 @@
    "next_plan": 3,
    "net_loss": 38,
    "new_stays": {
-    "S7/dependent_to_primary": 14,
     "S7/primary_to_dependent": 15,
+    "S7/dependent_to_primary": 14,
     "S6/pin": 9
    },
    "examples": [
@@ -336,6 +336,111 @@
    "elapsed_s": 2169.85,
    "interval_s": 404.27,
    "pool_used_bytes": 9145999360
+  },
+  {
+   "judgment": 8,
+   "plan": 3,
+   "verify_round": 9223372036854775815,
+   "verify": {
+    "rejected": 98,
+    "vbo": 2,
+    "verified": 3,
+    "not_parsed": 1
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 7,
+   "ladder_reasons": {
+    "finding": 6,
+    "diagnostic": 1
+   },
+   "other_issues": {
+    "spelling": 10
+   },
+   "first_diagnostics": [
+    {
+     "readers": 1,
+     "example": "OpenCLOptions.cpp",
+     "message": "use of undeclared identifier 'OCL_C_11P'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 1088,
+    "verify.relaxed.strings": 31,
+    "verify.relaxed.attempts_accepted": 220,
+    "verify.relaxed.gained": 7474,
+    "verify.relaxed.refused": 7580,
+    "verify.relaxed.sets_only": 7580,
+    "verify.relaxed.assertion_pairs": 110,
+    "verify.relaxed.lost": 125,
+    "verify.relaxed.patterns": 1057,
+    "verify.relaxed.refused.no_unit": 7,
+    "verify.relaxed.found_differs": 3
+   },
+   "proposed_owned": 821,
+   "elapsed_s": 2439.35,
+   "interval_s": 269.5,
+   "pool_used_bytes": 8878149632,
+   "next_plan": 4,
+   "net_loss": 2,
+   "new_stays": {
+    "S7/primary_to_dependent": 1,
+    "finding": 1
+   },
+   "examples": [
+    "clang::IdentifierTable",
+    "clang::IdentifierInfo"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 9,
+   "plan": 4,
+   "verify_round": 9223372036854775816,
+   "verify": {
+    "not_parsed": 50,
+    "rejected": 53,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 55,
+   "ladder_reasons": {
+    "diagnostic": 50,
+    "finding": 5
+   },
+   "other_issues": {
+    "spelling": 10
+   },
+   "first_diagnostics": [
+    {
+     "readers": 49,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 1,
+     "example": "OpenCLOptions.cpp",
+     "message": "use of undeclared identifier 'OCL_C_11P'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 120,
+    "verify.relaxed.gained": 5881,
+    "verify.relaxed.refused": 5975,
+    "verify.relaxed.sets_only": 5975,
+    "verify.relaxed.accepted": 628,
+    "verify.relaxed.assertion_pairs": 76,
+    "verify.relaxed.lost": 96,
+    "verify.relaxed.patterns": 604,
+    "verify.relaxed.refused.no_unit": 7,
+    "verify.relaxed.strings": 24,
+    "verify.relaxed.found_differs": 1
+   },
+   "proposed_owned": 819,
+   "elapsed_s": 2848.32,
+   "interval_s": 408.97,
+   "pool_used_bytes": 9302355968
   }
  ]
 }
