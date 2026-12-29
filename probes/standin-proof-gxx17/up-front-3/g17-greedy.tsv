@@ -1,0 +1,9 @@
+UP-FRONT PASS TOOL (`proof/run7` `00b31e18e13c`, UNLANDED AND IN REWORK), stand-in = clang `Basic` into the FULL `llvm` namespace, g++ 13.3, libstdc++ 13, `-std=gnu++17`, aarch64, level 22, closed world, engine, `-DNDEBUG`, collisions held by hand.
+Step	Rule	Kind	Cause	Additional	Cumulative	Remaining
+1	r1	changed	changed	27	27	54
+2	r4	alias	unaccounted substitution/unaccounted	1	28	53
+3	r1	added	added	0	28	53
+4	r1	removed	removed	51	79	2
+5	r1	derived_changed	derived_changed	0	79	2
+6	r4	deduction	unaccounted substitution/unaccounted	0	79	2
+7	r4	partial_match	unaccounted substitution/unaccounted	2	81	0

@@ -1,0 +1,10 @@
+UP-FRONT PASS TOOL (`proof/run7` `00b31e18e13c`, UNLANDED AND IN REWORK), stand-in = clang `Basic` into the FULL `llvm` namespace, g++ 13.3, libstdc++ 13, `-std=gnu++17` and `-std=gnu++23`, aarch64, level 22, closed world, engine, `-DNDEBUG`, collisions held by hand.
+Rule	Kind	Cause	Compiler 17	Compiler 23	Compiler both	All 17	All 23	All both
+r1	added	added	53	52	52	55	55	55
+r1	changed	changed	81	80	80	83	83	83
+r1	derived_changed	derived_changed	2	1	1	2	2	2
+r1	removed	removed	53	52	52	55	55	55
+r3	satisfaction	unaccounted substitution/row-unresolved	0	96	0	0	99	0
+r4	alias	unaccounted substitution/unaccounted	21	20	20	21	21	21
+r4	deduction	unaccounted substitution/unaccounted	2	1	1	2	2	2
+r4	partial_match	unaccounted substitution/unaccounted	2	1	1	4	4	4
