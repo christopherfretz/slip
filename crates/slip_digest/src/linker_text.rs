@@ -5,7 +5,7 @@
 use slip_kiln::kiln::ast::attr::AttrKind;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::expr::ExprKind;
-use slip_kiln::kiln::ast::stmt::StmtKind;
+use slip_kiln::kiln::ast::stmt::{StmtKind, asm_bits};
 use slip_kiln::kiln::ast::strings::StringEncoding;
 use slip_kiln::kiln::ast::{Ast, AttrId, ExprId, StmtId, StringLitId};
 
@@ -20,8 +20,8 @@ const NAMES: [AttrKind; 4] =
 
 /// A mangled name of the Itanium ABI, and `_` before what can end a piece of a
 /// name: a quoted piece (`"_" "Z1fv"`), an alternative of the dialects
-/// (`_{Z|Z}1fv`), an operand (`_%c0`).
-const NAMED: [&[u8]; 6] = [b"_Z", b"_\"", b"_{", b"_|", b"_}", b"_%"];
+/// (`_{Z|Z}1fv`). For the operands of a statement see [`joins_an_operand`].
+const NAMED: [&[u8]; 5] = [b"_Z", b"_\"", b"_{", b"_|", b"_}"];
 
 /// The assembler's own means to make a name of pieces or to read a file. The
 /// directives count in any case, as the assembler reads them. `.irp` is also
@@ -42,9 +42,48 @@ fn makes_names(text: &[u8]) -> bool {
 /// move changes. Such a name is a mangled one, so it has `_Z`. A text without
 /// it that cannot make it of pieces, or read it from a file, names none.
 fn could_name(text: &[u8]) -> bool {
-    // An operand that prints `_` can stand before the `Z`: `%c0Z1fv`, `%c[a]Z1fv`.
-    let after_operand = |at: &[u8]| at[1] == b'Z' && (at[0].is_ascii_digit() || at[0] == b']');
-    has(text, &NAMED) || text.windows(2).any(after_operand) || makes_names(text)
+    has(text, &NAMED) || makes_names(text)
+}
+
+/// Whether what an operand prints can be one name with what is beside it in the
+/// template of a statement: a character of a name, another operand, or what the
+/// compiler or the assembler takes away between two pieces of one (a quotation
+/// mark, an alternative of the dialects). An operand prints the names of the
+/// program, so with a piece beside it the name can be any: `%c0N1a1gEv` with an
+/// operand `_Z`. Without one it is a whole name, which the front end resolves.
+fn joins_an_operand(template: &[u8]) -> bool {
+    let joins = |byte: &u8| {
+        byte.is_ascii_alphanumeric() || !byte.is_ascii() || b"_.$?%\"{|}".contains(byte)
+    };
+    let mut at = 0;
+    while let Some(found) = template[at..].iter().position(|&byte| byte == b'%') {
+        let start = at + found;
+        let mut end = start + 1;
+        // `%%`, `%{`, `%|` and `%}` print the character, `%=` a number.
+        if template.get(end).is_some_and(|byte| b"%{|}=".contains(byte)) {
+            at = end + 1;
+            continue;
+        }
+        let run = |from: usize, of: fn(&u8) -> bool| {
+            from + template[from..].iter().take_while(|&byte| of(byte)).count()
+        };
+        end = run(end, u8::is_ascii_alphabetic);
+        if template.get(end) == Some(&b'[') {
+            end = run(end, |&byte| byte != b']') + 1;
+        } else {
+            end = run(end, u8::is_ascii_digit);
+        }
+        // `%&` prints a name too, so `%` takes any other character with it.
+        if end == start + 1 {
+            end += 1;
+        }
+        let before = start.checked_sub(1).and_then(|i| template.get(i));
+        if before.is_some_and(joins) || template.get(end).is_some_and(joins) {
+            return true;
+        }
+        at = end.min(template.len());
+    }
+    false
 }
 
 /// The bytes of a string for the assembler, if Kiln has them.
@@ -67,7 +106,8 @@ fn literal(ast: &Ast, mut e: ExprId) -> Option<StringLitId> {
 
 /// Whether Kiln recorded an asm label, a `weakref`, `alias` or `ifunc`
 /// attribute, or an `asm` declaration or statement of the unit outside a
-/// system header, whose text could name what a move renames ([`could_name`]).
+/// system header, whose text could name what a move renames ([`could_name`]),
+/// for a statement also with its operands ([`joins_an_operand`]).
 /// The front end resolves no such text. A string whose bytes Kiln does not
 /// give counts.
 ///
@@ -112,7 +152,11 @@ pub fn has_linker_text(input: &Input<'_>) -> bool {
         if s.kind() != StmtKind::GCCAsmStmt {
             continue;
         }
-        if counts(s.loc(), string(ast, ast.stmts.asm_data(id).string)) {
+        let template = string(ast, ast.stmts.asm_data(id).string);
+        // A statement without any `:` has no operands, and `%` is a plain character.
+        let printed = ast.stmts.asm_bits(id) & asm_bits::BASIC == 0;
+        let joined = printed && template.is_some_and(joins_an_operand);
+        if counts(s.loc(), template) || joined && !input.sm.is_in_system_header(s.loc()) {
             return true;
         }
         // The front end resolves what an operand names, but not a string's text.
@@ -130,7 +174,7 @@ pub fn has_linker_text(input: &Input<'_>) -> bool {
 mod tests {
     use slip_kiln::snippet::{Snippet, parse};
 
-    use super::{could_name, has_linker_text};
+    use super::{could_name, has_linker_text, joins_an_operand};
     use crate::Input;
 
     // `spec/landed/migrate/WP-623.md` §3: the text of a record.
@@ -167,11 +211,66 @@ mod tests {
             "call _{Z|Z}N6legacy1fEv",
             "call {x|_}ZN6legacy1fEv",
             "call {_|x}ZN6legacy1fEv",
-            "call _%P0",
-            "call %P0ZN6legacy1fEv",
-            "call %P[a]ZN6legacy1fEv",
         ] {
             assert!(could_name(text.as_bytes()), "{text}");
+        }
+    }
+
+    // §3: what an operand prints and the text beside it.
+    #[test]
+    fn wp921_an_operand_that_the_text_can_make_part_of_a_name() {
+        for text in [
+            "",
+            "nop",
+            "%0",
+            "xchgq %%rbx, %q1\n\tcpuid\n\txchgq %%rbx, %q1",
+            "lock; cmpxchg16b %1",
+            "mrs %0, cntvct_el0",
+            "ldxr %w0, [%1]\n\tstxr %w[flag], %w2, [%[to]]",
+            "movl (%0), %k1; addl %1,(%0)",
+            "call %P0@PLT",
+            "%c0: .quad %c0-., %c[a]+8",
+            "movq %%r8d, %%xmm0z",
+            "1%=: jmp 1%=b",
+            "%{%%k1%}",
+            "%",
+            "%%",
+        ] {
+            assert!(!joins_an_operand(text.as_bytes()), "{text}");
+        }
+        for text in [
+            "%c0N6legacy1fEv",
+            "%c0%c1N6legacy1fEv",
+            "%c0%c1",
+            "%c[a]%c[b]",
+            "%cc0N6legacy1fEv",
+            "%0ZN6legacy1fEv",
+            "%c12ZN6legacy1fEv",
+            "%c[a]ZN6legacy1fEv",
+            "nop; call _%P0",
+            "call _%P[a]",
+            "%c0_",
+            "%c0.x",
+            "%c0$x",
+            "%c0?",
+            "%c0\u{e9}",
+            "\"%c0\" \"ZN6legacy1fEv\"",
+            "\"%c0\"/**/\"ZN6legacy1fEv\"",
+            "%c0\"x\"",
+            "%c0{Z|Z}N6legacy1fEv",
+            "%c0{Z}N6legacy1fEv",
+            "%c0{Z|x}N6legacy1fEv",
+            "%c0{|Z}N6legacy1fEv",
+            "%c0{}ZN6legacy1fEv",
+            "{%c0|x}ZN6legacy1fEv",
+            "{x|%c0}ZN6legacy1fEv",
+            "%c0%{",
+            "%%%c0Z",
+            "%=%c0Z",
+            "%&Z",
+            "mov %0, %1; %c0N6legacy1fEv",
+        ] {
+            assert!(joins_an_operand(text.as_bytes()), "{text}");
         }
     }
 
@@ -234,6 +333,43 @@ mod tests {
         assert!(!has_text("#define TEXT(x) #x\nint g() asm(TEXT(other));\n"));
         assert!(!has_text("void g() { asm(\"nop\\n\\tnop\"); }\n"));
         assert!(!has_text("int g();\n"));
+    }
+
+    // §3: an operand that is a string literal is read under a cast and parentheses.
+    #[test]
+    fn wp921_an_operand_that_is_a_string_is_read() {
+        for operand in ["\"r\"(\"@\")", "\"m\"((\"@\"))", "\"r\"(((\"@\")))"] {
+            for (text, counts) in [("other", false), (NAME, true)] {
+                let source =
+                    format!("void g() {{ asm(\"\" :: {}); }}\n", operand.replace('@', text));
+                assert_eq!(has_text(&source), counts, "{source}");
+            }
+        }
+    }
+
+    // §3: the operands of a statement can print a part of a name, whatever they are.
+    #[test]
+    fn wp921_a_statement_counts_if_an_operand_can_be_part_of_a_name() {
+        let names = "extern \"C\" { void _(); void Z(); void _Z(); }\n";
+        for (statement, counts) in [
+            ("asm(\".quad %c0N6legacy1fEv\" :: \"i\"(_Z));", true),
+            ("asm(\".quad %c0%c1N6legacy1fEv\" :: \"i\"(_), \"i\"(Z));", true),
+            ("asm(\".quad %c[a]ZN6legacy1fEv\" :: [a] \"i\"(_));", true),
+            ("asm(\".quad _%c0\" :: \"i\"(Z));", true),
+            ("asm(\".quad \\\"%c0\\\" \\\"ZN6legacy1fEv\\\"\" :: \"i\"(_));", true),
+            ("asm(\".quad %c0{Z|Z}N6legacy1fEv\" :: \"i\"(_));", true),
+            ("asm(\".quad %c0{Z}N6legacy1fEv\" :: \"i\"(_));", true),
+            ("asm(\".quad {%c0|x}ZN6legacy1fEv\" :: \"i\"(_));", true),
+            ("asm(\".quad %c0\" :: \"i\"(_Z));", false),
+            ("asm(\".quad %c0, %c1\" :: \"i\"(_), \"i\"(Z));", false),
+            // No operands: `%` begins a register.
+            ("asm(\"mov %r8d, %r9d\");", false),
+        ] {
+            let source = format!("{names}void g() {{ {statement} }}\n");
+            assert_eq!(has_text(&source), counts, "{source}");
+            let system = format!("# 1 \"q.h\" 1 3\n{source}# 9 \"main.cpp\" 2\n");
+            assert!(!has_text(&system), "{system}");
+        }
     }
 
     // §3: a macro that a system header gives the assembler makes names of what
