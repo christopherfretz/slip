@@ -3821,6 +3821,8 @@ mod wp820_holds;
 #[path = "migrate_run/wp827_friend_lines.rs"]
 mod wp827_friend_lines;
 
+#[path = "migrate_run/expansion_error_place.rs"]
+mod expansion_error_place;
 #[path = "migrate_run/refuted_name_holds.rs"]
 mod refuted_name_holds;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]

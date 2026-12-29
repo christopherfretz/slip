@@ -1006,6 +1006,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     if let Some(table) = &mut fold_out.physical {
                         table.add_written(&raw).map_err(|e| Failure::Input(e.to_string()))?;
                     }
+                    if a.judged_control {
+                        let path = sites_dir.join(format!("{}.refused", obs.id));
+                        let failed = |e| Failure::Input(format!("{}: {e}", path.display()));
+                        let raw = fs::read(&path).map_err(|e| failed(e.to_string()))?;
+                        pass.refused_names(&raw).map_err(|e| failed(e.to_string()))?;
+                    }
                 }
                 tally.add(&sites);
                 unwritten.observe(&sites, shard.edits.as_ref());

@@ -769,7 +769,8 @@ int main() {
 
 /// Unqualified operator calls (`operator+(Tag{3}, 4)`, plain and inside a
 /// macro argument) stay outside WP-766's qualified-name admission: each mode's
-/// end is pinned as a known cost (of the plain call the engine keeps the caller), and dropping `RouteKind::Qualified` in
+/// end is pinned as a known cost (the engine keeps the caller, of the call in the
+/// macro since WP-898), and dropping `RouteKind::Qualified` in
 /// either `anchor_piece` or `qualified_operator_anchor` fails this test. All
 /// three modes run at C++17, C++20 and C++23.
 #[test]
@@ -812,7 +813,7 @@ int main() { return legacy::go(); }
                 );
 
                 match (variant, mode_name) {
-                    ("plain", "engine") => {
+                    ("plain" | "macro", "engine") => {
                         // `go` holds the call, and `mv` moves (WP-884).
                         assert_eq!(
                             causes(&root, &summary),
@@ -827,7 +828,7 @@ int main() { return legacy::go(); }
                         assert_eq!(movers, Some(1), "{tag}: {summary:?}");
                         same_value(standard, &root, &summary, 8);
                     }
-                    ("macro", "engine" | "ladders") => {
+                    ("macro", "ladders") => {
                         assert_eq!(
                             get_str(&summary, "stop_reason"),
                             Some("base_verified"),

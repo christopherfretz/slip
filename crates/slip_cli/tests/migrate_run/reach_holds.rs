@@ -816,7 +816,8 @@ int main() {{
 
 /// With the switch the run publishes after one judgment. `Loc`, its friend,
 /// its operators and `held` stay, each of `held` for the unit after it,
-/// `kept` stays for a tie, and `movers` units move. Without it none moves.
+/// `kept` stays for a tie, and `movers` units move. Without it none moves, after
+/// two plans, or after three if an error is put on a refused invocation first.
 fn holds_with_loc(
     tag: &str,
     program: [&str; 3],
@@ -843,7 +844,12 @@ fn holds_with_loc(
 
         let off = run_loc(tag, program, STAY_LOC, false, standard);
         let end = off.end();
-        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, 2), "{tag}");
+        // In these two an operator is called by its name in an invocation. The error
+        // there is put on it, and the operator stays. The errors at the comparisons
+        // have no place and return, so all that the reader has stays one plan later
+        // than before WP-898.
+        let plans = if matches!(tag, "name-macro" | "name-class") { 3 } else { 2 };
+        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, plans), "{tag}");
         assert!(off.reached().is_empty(), "{}", off.out);
         on
     })
@@ -1247,7 +1253,8 @@ fn wp857_limit_an_operator_called_by_its_name_is_not_held() {
     is_not_held("name-plain", [&inside, "", test], PLUS_NAME, true);
     let plus = format!("{PLUS}#define ADD(p) operator+(p, 1)\n");
     let inside = keep(&plus, "return ADD(dep::P{1});");
-    is_not_held("name-macro-alone", [&inside, "", test], PLUS_NAME, false);
+    // Its error is at the invocation, whose place was refused (WP-898).
+    is_not_held("name-macro-alone", [&inside, "", test], PLUS_NAME, true);
     let inside = keep(OPS, "return operator-(dep::P{3}, 1);");
     is_not_held("name-using-alone", [&inside, "", test], "llvm::operator-", false);
 }

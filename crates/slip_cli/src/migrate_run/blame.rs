@@ -38,6 +38,8 @@ pub(super) struct Survey {
     /// written, inside a macro's argument or body.
     pub place_spelled: bool,
     pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
+    /// WP-898: the names that the plan of any reader refused at a place.
+    pub refused_names: BTreeMap<Site, BTreeSet<Vec<u8>>>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
     pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
@@ -59,6 +61,21 @@ pub(super) struct Survey {
 impl Survey {
     pub(super) fn pending(&self, id: Digest) -> Option<super::pending::Survey> {
         self.pending_sites.get(&id).copied().flatten()
+    }
+
+    /// The rows of one reader, as its map worker wrote them.
+    pub fn add_refused_names(
+        &mut self,
+        raw: &[u8],
+    ) -> std::result::Result<(), slip_model::wire::Error> {
+        let mut rows = slip_model::wire::Decoder::new(raw);
+        for _ in 0..rows.count()? {
+            let path = rows.bytes()?.to_vec();
+            let at = slip_reduce::ladder::Range { path, lo: rows.uv()?, hi: rows.uv()? };
+            let name = rows.bytes()?.to_vec();
+            self.refused_names.entry(Site::Range(at)).or_default().insert(name);
+        }
+        rows.finish()
     }
 
     pub fn observe(&mut self, store: &Store, shard: &Shard) -> Result<()> {
@@ -526,6 +543,35 @@ impl<'a> Index<'a> {
         found.resolve()
     }
 
+    /// WP-898: the places without an edit that begin, in the image, exactly
+    /// where the outermost invocation around an error begins. A name that an
+    /// expansion makes and that no file has written is refused there.
+    fn at_invocation(&self, d: &Diagnostic) -> BTreeSet<Site> {
+        let mut found = BTreeSet::new();
+        // The judged search alone holds what a refused name was found to name.
+        if !self.survey.place_spelled {
+            return found;
+        }
+        for mark in d.sites.iter().filter(|s| s.kind == Kind::Expansion) {
+            let file = &mark.file;
+            if self.content(&file.path, true)
+                != Some(Content { size: file.size, content: file.content })
+            {
+                continue;
+            }
+            let at = u64::from(mark.lo);
+            for row in self.post.get(file.path.as_slice()).into_iter().flatten() {
+                // A component of an old name can begin elsewhere than its place.
+                let start = coordinates(row.site).1;
+                let own = start == before(self.image, &file.path, row.lo);
+                if !row.edited && row.lo < row.hi && row.lo == at && own {
+                    found.insert(row.site.clone());
+                }
+            }
+        }
+        found
+    }
+
     /// The units around each error of a reader that has any, in the order in
     /// which the front end reported them. An error can cause those after it,
     /// in whatever file they are.
@@ -952,6 +998,26 @@ impl Round {
                     continue;
                 }
                 target = Target::Edited(hits.into_iter().next().unwrap());
+            }
+            if target == Target::Unattributed {
+                // WP-898: one refused place, or none is named. The error does not
+                // say which name of an invocation failed, so the place names
+                // nothing either if more than one was refused there.
+                let places = index.at_invocation(d).into_iter();
+                let mut refused = places.filter(|at| !ladders.sites[at].reasons.is_empty());
+                if let (Some(at), None) = (refused.next(), refused.next())
+                    && let Some(names) = index.survey.refused_names.get(&at).map(BTreeSet::len)
+                    && let Value::Object(fields) = &mut detail
+                {
+                    let one = names == 1;
+                    let via = if one { "refused_place" } else { "refused_place_ambiguous" };
+                    fields.push(("via".into(), Value::Str(via.into())));
+                    if one {
+                        target = Target::Unedited(at);
+                    } else {
+                        fields.push(("refused_names".into(), json_u64(names as u64)));
+                    }
+                }
             }
             if let Some(at) = target.site() {
                 self.diagnostic_sites.insert((id, ordinal), BTreeSet::from([at.clone()]));
@@ -1420,6 +1486,161 @@ mod tests {
         let mut absent = finding(5, 8);
         absent.location = None;
         assert_eq!(lookup(absent), Target::Unattributed);
+    }
+
+    /// The fixture for the judged search, in which `c` was refused for a reason.
+    /// It is at 6 before the edits and at 10 after them.
+    fn refused() -> (Survey, Overlay, Ladders, BTreeSet<Digest>) {
+        let (mut survey, image, mut ladders, movers) = fixture();
+        survey.place_spelled = true;
+        let mut ladder = ladders.sites[&range(2)].clone();
+        ladder.reasons.insert(slip_model::edits::Reason::Crossing);
+        ladders.sites.insert(range(6), ladder);
+        for (path, lo, hi) in
+            [(PATH, 2, 3), (PATH, 6, 7), (PATH, 6, 9), (PATH, 5, 7), (b"/src/other.h", 6, 6)]
+        {
+            let at = Site::Range(Range { path: path.to_vec(), lo, hi });
+            survey.refused_names.insert(at, BTreeSet::from([b"c".to_vec()]));
+        }
+        (survey, image, ladders, movers)
+    }
+
+    /// What one error is put on, and the `via` of its row.
+    fn placed(
+        (survey, image, ladders, movers): &(Survey, Overlay, Ladders, BTreeSet<Digest>),
+        error: Diagnostic,
+    ) -> (Target, Option<String>) {
+        let index = Index::new(survey, image, ladders, movers);
+        let mut round = Round::default();
+        let unit = UnitEvidence { diagnostics: vec![error], ..UnitEvidence::default() };
+        round.diagnostics(READER, &unit, &index, ladders);
+        let [row] = round.rows.as_slice() else { panic!("{:?}", round.rows) };
+        let via = row.get("evidence").unwrap().get("via").and_then(Value::as_str);
+        (round.first[&READER].clone(), via.map(str::to_owned))
+    }
+
+    /// An error whose outermost invocation is `lo..hi` of the image.
+    fn invocation(lo: u32, hi: u32) -> Diagnostic {
+        let mut error = diag(&[(Kind::Expansion, lo)]);
+        error.sites[0].hi = hi;
+        error
+    }
+
+    /// `spec/landed/migrate/WP-884.md`, "An error inside an expansion".
+    #[test]
+    fn wp898_an_error_in_an_expansion_is_put_on_the_one_refused_place_at_its_start() {
+        let at = refused();
+        let hit = (Target::Unedited(range(6)), Some("refused_place".to_owned()));
+        let none = (Target::Unattributed, None);
+        assert_eq!(placed(&at, invocation(10, 13)), hit);
+        // Neither a place inside the invocation nor one that is near it.
+        assert_eq!(placed(&at, invocation(9, 13)), none);
+        assert_eq!(placed(&at, invocation(11, 13)), none);
+        // Only the mark of the invocation, and only in the image that was read.
+        assert_eq!(placed(&at, diag(&[(Kind::Range, 10)])), none);
+        let mut stale = invocation(10, 13);
+        stale.sites[0].file.content = KEY;
+        assert_eq!(placed(&at, stale), none);
+        // The search by ladders is as it was.
+        let mut ladders = at;
+        ladders.0.place_spelled = false;
+        assert_eq!(placed(&ladders, invocation(10, 13)), none);
+    }
+
+    #[test]
+    fn wp898_two_refused_places_or_one_without_a_reason_name_nothing() {
+        let none = (Target::Unattributed, None);
+        let hit = (Target::Unedited(range(6)), Some("refused_place".to_owned()));
+        let mut two = refused();
+        let longer = Site::Range(Range { path: PATH.to_vec(), lo: 6, hi: 9 });
+        let mut ladder = two.2.sites[&range(6)].clone();
+        two.2.sites.insert(longer.clone(), ladder.clone());
+        assert_eq!(placed(&two, invocation(10, 13)), none);
+        // A place that nothing was refused for does not count beside another.
+        ladder.reasons.clear();
+        two.2.sites.insert(longer, ladder.clone());
+        assert_eq!(placed(&two, invocation(10, 13)), hit);
+        let mut one = refused();
+        one.2.sites.insert(range(6), ladder);
+        assert_eq!(placed(&one, invocation(10, 13)), none);
+    }
+
+    #[test]
+    fn wp898_an_edited_place_inside_the_invocation_goes_first() {
+        let mut at = refused();
+        let refused = at.2.sites.remove(&range(6)).unwrap();
+        at.2.sites.insert(range(2), refused);
+        // `b cc` has the refused `b` at its start and the write `cc` in it.
+        let edited = (Target::Edited(range(4)), Some("expansion".to_owned()));
+        assert_eq!(placed(&at, invocation(5, 9)), edited);
+        let unedited = (Target::Unedited(range(2)), Some("refused_place".to_owned()));
+        assert_eq!(placed(&at, invocation(5, 6)), unedited);
+        // An invocation that ends inside a write does not contain it. The write is
+        // at its start and has a refusal, and it is no place without an edit.
+        at.2.sites.get_mut(&range(4)).unwrap().reasons.insert(slip_model::edits::Reason::Crossing);
+        assert_eq!(placed(&at, invocation(7, 8)), (Target::Unattributed, None));
+    }
+
+    #[test]
+    fn wp898_a_component_away_from_the_start_of_its_place_is_not_the_place() {
+        let mut at = refused();
+        let refused = at.2.sites.remove(&range(6)).unwrap();
+        let wide = Range { path: PATH.to_vec(), lo: 5, hi: 7 };
+        at.2.sites.insert(Site::Range(wide.clone()), refused);
+        at.0.old_components.insert(wide.clone(), BTreeSet::from([(6, 7)]));
+        assert_eq!(placed(&at, invocation(10, 13)), (Target::Unattributed, None));
+        assert_eq!(placed(&at, invocation(9, 13)).0, Target::Unedited(Site::Range(wide)));
+    }
+
+    #[test]
+    fn wp898_a_mark_of_its_own_goes_first() {
+        let mut at = refused();
+        let mut ladder = at.2.sites[&range(6)].clone();
+        at.2.sites.insert(range(2), ladder.clone());
+        ladder.reasons.clear();
+        at.2.sites.insert(range(6), ladder);
+        let mut error = diag(&[(Kind::Caret, 10), (Kind::Expansion, 5)]);
+        error.sites[1].hi = 7;
+        assert_eq!(placed(&at, error), (Target::Unedited(range(6)), None));
+    }
+
+    #[test]
+    fn wp898_an_empty_place_is_no_place() {
+        let mut at = refused();
+        let ladder = at.2.sites.remove(&range(6)).unwrap();
+        let other = b"/src/other.h".to_vec();
+        at.0.files.insert(other.clone(), content(POST));
+        at.2.sites.insert(Site::Range(Range { path: other.clone(), lo: 6, hi: 6 }), ladder);
+        let mut error = invocation(6, 9);
+        error.sites[0].file.path = other;
+        error.sites[0].file.size = content(POST).size;
+        error.sites[0].file.content = content(POST).content;
+        assert_eq!(placed(&at, error), (Target::Unattributed, None));
+    }
+
+    /// The rows are those of the map worker. A name that two readers refused, or one
+    /// reader twice, is one name.
+    #[test]
+    fn wp898_a_place_that_stands_for_two_names_is_ambiguous() {
+        let mut at = refused();
+        let rows = |names: &[&[u8]]| {
+            let mut rows = slip_model::wire::Encoder::new();
+            rows.count(names.len());
+            for name in names {
+                rows.bytes(PATH).uv(6).uv(7).bytes(name);
+            }
+            rows.into_bytes()
+        };
+        at.0.add_refused_names(&rows(&[b"c", b"c"])).unwrap();
+        let hit = (Target::Unedited(range(6)), Some("refused_place".to_owned()));
+        assert_eq!(placed(&at, invocation(10, 13)), hit);
+        at.0.add_refused_names(&rows(&[b"d"])).unwrap();
+        let ambiguous = (Target::Unattributed, Some("refused_place_ambiguous".to_owned()));
+        assert_eq!(placed(&at, invocation(10, 13)), ambiguous);
+        // A place whose names are not known is not taken.
+        at.0.refused_names.clear();
+        assert_eq!(placed(&at, invocation(10, 13)), (Target::Unattributed, None));
+        assert!(at.0.add_refused_names(&rows(&[b"d"])[..4]).is_err());
     }
 
     #[test]

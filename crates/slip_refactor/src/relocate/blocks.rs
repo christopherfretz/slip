@@ -140,6 +140,20 @@ pub struct MigratePlan {
     pub next_rungs: Vec<NextRung>,
     /// Old-root qualified references at exact claim sites, for ladder repair.
     pub old_names: BTreeSet<OldName>,
+    /// The names refused at each place, for the judged search only (WP-898).
+    pub refused_names: BTreeSet<RefusedName>,
+}
+
+/// One name that was refused at `lo..hi` of `path`. Many can be at one place, such
+/// as an invocation whose body pastes them, and the claim there is one.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub struct RefusedName {
+    pub path: Vec<u8>,
+    pub lo: u64,
+    pub hi: u64,
+    /// As it is spelled. For an opening or a directive, a zero byte and the digests
+    /// of what the refusal is for.
+    pub name: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -175,6 +189,8 @@ struct RawClaim {
     notes: Vec<Vec<u8>>,
     /// `spec/edits.md` §4.3: the derivations the claim stands for.
     votes: u64,
+    /// The written names that a refusal stands for. No part of the claim.
+    names: BTreeSet<Vec<u8>>,
 }
 
 #[derive(Clone, Debug)]
@@ -376,6 +392,7 @@ impl MigrateClaimBuilder {
             macro_site,
             notes: Vec::new(),
             votes: 1,
+            names: BTreeSet::new(),
         });
         Ok(())
     }
@@ -403,6 +420,7 @@ impl MigrateClaimBuilder {
             macro_site,
             notes: Vec::new(),
             votes: 1,
+            names: BTreeSet::new(),
         });
         Ok(())
     }
@@ -435,6 +453,7 @@ impl MigrateClaimBuilder {
             macro_site,
             notes: Vec::new(),
             votes: 1,
+            names: BTreeSet::new(),
         });
         merge_pin_set(&mut self.pins, RawPinSite::Range(file, lo, hi), pin_set, [reason]);
         Ok(())
@@ -521,6 +540,32 @@ impl MigrateClaimBuilder {
         if let Some(c) = self.claims.last_mut() {
             c.votes = votes.max(1);
         }
+    }
+
+    /// Sets the written names that the last claim pushed was refused for.
+    pub(super) fn set_last_names(&mut self, names: BTreeSet<Vec<u8>>) {
+        if let Some(c) = self.claims.last_mut() {
+            c.names = names;
+        }
+    }
+
+    /// The names of every refusal, in the judged search. One that is for no
+    /// written name is told from others by what it is for.
+    pub(super) fn refused_names(&self) -> BTreeSet<RefusedName> {
+        let refused = self.claims.iter().filter(|c| self.judged && c.stance == Stance::Refuse);
+        let rows = refused.flat_map(|c| {
+            let unnamed = c.names.is_empty().then(|| {
+                let subjects = c.subjects.iter().flat_map(Digest::as_bytes);
+                std::iter::once(&0).chain(subjects).copied().collect()
+            });
+            c.names.iter().cloned().chain(unnamed).map(|name| RefusedName {
+                path: self.files[&c.file].path.clone(),
+                lo: c.lo,
+                hi: c.hi,
+                name,
+            })
+        });
+        rows.collect()
     }
 
     /// Records a `note` report at `[lo, hi)` of `file` (the file must already hold a
@@ -1682,9 +1727,19 @@ pub(super) fn finish_unit_plan<L: BasisPartLoader>(
     let judge_sites = builder.take_judge_sites();
     let old_names = std::mem::take(&mut builder.old_names);
     let next_rungs = std::mem::take(&mut builder.next_rungs);
+    let refused_names = builder.refused_names();
     let (edits, pins, counters) = builder.finish(transform_id);
     let consulted = basis.into_consulted();
-    MigratePlan { edits, pins, consulted, counters, judge_sites, next_rungs, old_names }
+    MigratePlan {
+        edits,
+        pins,
+        consulted,
+        counters,
+        judge_sites,
+        next_rungs,
+        old_names,
+        refused_names,
+    }
 }
 
 // ---------------------------------------------------------------------------

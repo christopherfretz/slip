@@ -845,7 +845,8 @@ int main() {{ return P<int>().run(); }}
 /// image renames the first opening alone. The ladder loop pins an entity
 /// there and publishes a right image, but the kept directive is not in the
 /// agreement of the run, so a separate verify refuses it. The control cannot
-/// pin and publishes nothing.
+/// pin and publishes nothing. Both errors have a place, the second one since
+/// WP-898: the refused place at the invocation.
 #[test]
 fn wp584_limit_a_directive_in_a_macro_that_opens_the_source_namespace() {
     let source =
@@ -869,7 +870,7 @@ int main() { return legacy::gr() - legacy::w(); }
         let run = first_answer(standard, &then, parts, run);
         let mut left = first_rows(&run);
         left.sort_unstable();
-        assert_eq!(left, [("diagnostic", false), ("diagnostic", true)], "{standard}");
+        assert_eq!(left, [("diagnostic", true), ("diagnostic", true)], "{standard}");
 
         let tag = format!("wp584-directive-pin-{standard}");
         let run = migrate_at(standard, &tag, source, &[], "", &["--site-ladders"], None);

@@ -1692,6 +1692,14 @@ fn map_shard_migrate_plan(
                 }
                 bytes.extend(names.into_bytes());
             }
+            let refused = mp.judged.then(|| {
+                let mut rows = slip_model::wire::Encoder::new();
+                rows.count(plan.refused_names.len());
+                for row in &plan.refused_names {
+                    rows.bytes(&row.path).uv(row.lo).uv(row.hi).bytes(&row.name);
+                }
+                ("refused", rows.into_bytes())
+            });
             let regular = ("sites", encode_site_proposals(&rq.sites, &rq.brought));
             let judge = mp.judge_sites.then(|| {
                 let mut raw =
@@ -1705,6 +1713,7 @@ fn map_shard_migrate_plan(
                 .chain(judge)
                 .chain(census)
                 .chain(written.map(|rows| ("written", rows)))
+                .chain(refused)
             {
                 // test-scratch: one case owner: the CLI test supplies a private output tree.
                 let tmp = dir.join(format!(".{}.{kind}.{}.tmp", observer.id, std::process::id()));

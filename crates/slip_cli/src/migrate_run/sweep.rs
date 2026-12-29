@@ -75,6 +75,7 @@ pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
 impl Sweep {
     pub fn new(mut survey: blame::Survey) -> Self {
         survey.stringized.clear();
+        survey.refused_names.clear();
         Self { survey, ..Self::default() }
     }
 
@@ -93,6 +94,14 @@ impl Sweep {
         } else {
             table.old_names.clear();
         }
+    }
+
+    /// The names that one reader's plan refused, by place (WP-898).
+    pub fn refused_names(
+        &mut self,
+        raw: &[u8],
+    ) -> std::result::Result<(), slip_model::wire::Error> {
+        self.survey.add_refused_names(raw)
     }
 
     pub fn observe(&mut self, shard: &Shard, sites: &[SiteProposal]) -> Result<()> {
