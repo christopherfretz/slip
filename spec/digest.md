@@ -3118,7 +3118,9 @@ same candidates and of the exact same kinds, and equal `sel`:
    - `FACT_FOUND (1)` or `FACT_OPER (2)`: deterministically followed by one
      site byte `b` (`0` + strict `ref*sorted`, or `1` + zero payload bytes);
    - `FACT_ALIAS (3)`, `FACT_CHOSEN (4)`, `FACT_PROFILE (5)`, `FACT_ROUND (6)`,
-     `FACT_REDECL (7)`, `FACT_CONVERSION (8)`, `FACT_OWNER (9)`: followed by
+     `FACT_REDECL (7)`, `FACT_CONVERSION (8)`, `FACT_OWNER (9)`,
+     `FACT_MEMBER_FOUND (10)`, `FACT_ALIGN (11)`,
+     `FACT_DESTRUCTOR_QUALIFIER (12)`: followed by
      their exact self-delimiting strict payloads unchanged.
 9. **Nested streams and grammar-determined states excluded.**
    - **Distinct stream ids.** Any type digest (`type_nesting`), key (`in_key`),

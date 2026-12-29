@@ -254,8 +254,11 @@ const UNDECIDED: &str = "static_assert([] { return 4; }() == 4);\n";
 /// `legacy::moves` moves in `m.cpp`, and nothing else does.
 const MOVES: &str = "namespace legacy { int moves() { return 7; } }\nint other();\n\
                      int main() { return legacy::moves() + other(); }\n";
-/// A read-only template that no digest decides.
-const GONE: &str = "#pragma once\nstruct Q { int v = 1; };\n\
+/// A read-only template that no digest decides: the front end does not keep the qualifier.
+const GONE: &str = "#pragma once\nstruct Q { int v = 1; };\ntypedef int I;\n\
+                    template <class T> int gone(T *) { int i = 0; return (i.I::~I(), 7); }\n";
+/// The digest decides this one since WP-923.
+const KEPT: &str = "#pragma once\nstruct Q { int v = 1; };\n\
                     template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }\n";
 
 /// The only undecided part is in `b.cpp`, which no edit reaches. In the
@@ -286,6 +289,16 @@ fn wp623_a_reader_that_no_edit_reaches_does_not_stop_the_run() {
             assert!(rows(run.control(), "unverified").is_empty());
             run.values((7, 7), gcc);
         }
+    }
+
+    // Verify decides this one (WP-923), so the reader is not listed.
+    let b = format!("{gone}{end}");
+    let files = [("m.cpp", MOVES), ("b.cpp", &b), ("dep/dep.h", KEPT)];
+    for standard in ALL {
+        let run = judge("gone-kept", standard, &files, &[]);
+        run.published();
+        assert_eq!(run.unchanged(), (1, vec![]), "{standard}");
+        run.values((7, 7), true);
     }
 }
 
@@ -412,6 +425,17 @@ namespace acme {{ constexpr int hit(const K<long> &) {{ return 1; }} }}
                 let why = get_str(reader, "reason").unwrap();
                 assert!(why.starts_with(OTHER), "{} {standard}: {why}", gcc.name);
             }
+
+            // The digest decides this header, and the wrong image is refused all the same.
+            // `b.cpp` is verified in the end, not only unchanged.
+            let order = order.replace(GONE, KEPT);
+            let mut files = files;
+            files[1].1 = &order;
+            let program = Program { files: &files, ..program };
+            let run = judge_program("order-kept", standard, program, &[]);
+            run.refused_first(&["b.cpp"], "legacy::E", (7, 50), &gcc_14());
+            assert_eq!(run.stop(), "base_verified", "{standard}");
+            assert_eq!(run.unchanged(), (2, vec![]), "{standard}");
         }
     }
 }
@@ -505,7 +529,9 @@ fn wp623_a_reader_that_embeds_an_edited_file_is_judged() {
 /// One undecided header for an unedited and an edited reader: only the edited
 /// one is judged. In the closed world the comparison accepts it and all moves
 /// (WP-794). Without it that reader keeps the image back. What moved in it
-/// stays then, so no edit reaches it any more, and the rest is published. The
+/// stays then, so no edit reaches it any more, and the rest is published. With
+/// a header that the digest decides, both move without a comparison and without
+/// the closed world (WP-923). The
 /// wrong twin is `wp623_a_reader_of_an_edited_header_is_judged`.
 #[test]
 fn wp623_the_same_header_in_an_edited_reader_is_judged() {
@@ -543,6 +569,19 @@ fn wp623_the_same_header_in_an_edited_reader_is_judged() {
         let (count, mut listed) = run.unchanged();
         listed.sort_unstable();
         assert_eq!((count, &listed[..]), (2, &["b.cpp", "c.cpp"][..]), "{standard}");
+        run.values((7, 7), true);
+
+        let mut files = files;
+        files[3].1 = KEPT;
+        let program = Program { files: &files, ..Program::default() };
+        let root = test_root(&format!("wp623-both-kept-{standard}"));
+        let summary = run_program(&root, standard, program, &["--judged-control"]);
+        let run = Judged { root, summary, standard, program };
+        run.published();
+        assert_eq!(movers(&run.summary), Some(2), "{standard}");
+        assert!(rows(run.control(), "stays").is_empty(), "{standard}");
+        // `c.cpp` has no edit, and verify decides it.
+        assert_eq!(run.unchanged(), (1, vec![]), "{standard}");
         run.values((7, 7), true);
     }
 }
@@ -678,9 +717,10 @@ fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
 /// has two.
 #[test]
 fn wp623_the_rows_that_the_report_leaves_out_are_counted() {
-    let part = |i| format!("template <class T> int h{i}(T *p) {{ return (p->Q::~Q(), 7); }}\n");
+    let part =
+        |i| format!("template <class T> int h{i}(T *) {{ int n = 0; return (n.I::~I(), 7); }}\n");
     let parts: String = (0..35).map(part).collect();
-    let b = format!("struct Q {{ int v; }};\n{parts}int other() {{ return 0; }}\n");
+    let b = format!("typedef int I;\n{parts}int other() {{ return 0; }}\n");
     let files = [("m.cpp", MOVES), ("b.cpp", &b)];
     for standard in ALL {
         let run = judge("rows", standard, &files, &[]);

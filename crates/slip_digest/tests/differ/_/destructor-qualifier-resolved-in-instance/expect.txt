@@ -1,0 +1,3 @@
+exact derived
+changed template <class, class> void f(type-parameter-0-0 *, type-parameter-0-1 *)
+derived-changed f<V, V>(V *, V *)::<definition>

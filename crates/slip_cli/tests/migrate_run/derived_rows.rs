@@ -1266,6 +1266,18 @@ fn a_unit_not_recorded_in_either_image_does_not_reject() {
     }
 }
 
+/// These programs were in `published_not_verified.txt` until the front end kept the qualifier
+/// (WP-923): the site ladders and the engine held them. Verify has no cause for them now.
+#[test]
+fn a_destructor_name_with_a_qualifier_is_verified() {
+    let fixture = include_str!("derived_rows/destructor_names.txt");
+    check("destructor-names", fixture, moved);
+    let root = test_root("wp923-causes");
+    for p in &programs(fixture) {
+        assert_eq!(causes(&root, p), [] as [&str; 0], "{}", p.name);
+    }
+}
+
 #[test]
 fn an_order_unit_that_is_not_complete_does_not_reject() {
     let fixture = include_str!("derived_rows/order_unit.txt");
