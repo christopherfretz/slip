@@ -820,3 +820,5 @@ int main(int n, char **) { return n > 9 ? other::g(n) : legacy::f(7); }
         assert_ne!(ran.patch, "", "{} {standard}: {}", compiler.name, ran.said);
     });
 }
+
+mod zz_one_literal;
