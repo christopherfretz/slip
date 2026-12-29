@@ -3,6 +3,7 @@
 //! asked about, the entities of each, and what it said of each image.
 
 mod digests;
+mod over;
 mod rows;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -37,6 +38,7 @@ use super::{Failure, Result, Value, commands, json_obj, json_u64};
 use crate::args::DigestUse;
 pub(super) use digests::{Digested, NameText, Use, row_json as digest_row_json};
 use digests::{Digests, Kind as DigestKind, Records, Table};
+pub(super) use over::{Over, Overruled, Refusing};
 
 /// The count of [`Said::reading_only`] in the summary.
 const READING_ONLY: &str = "front_end_reading_only";
@@ -73,6 +75,10 @@ struct Said {
     reading_only: BTreeSet<Digest>,
     /// The digests of all readers. `None` if the run asks none.
     digests: Option<Table>,
+    /// Of a run that asks the digest also of the readers that verify refuses
+    /// (WP-979): those of `asked` that it accepts over the records, and those that
+    /// stay refused though it is equal.
+    over_records: Option<Overruled>,
     /// Those in which verify leaves a row undecided, accepted or not.
     with_undecided_rows: BTreeSet<Digest>,
     /// The commands that the front end does not take and that may read a file
@@ -85,7 +91,7 @@ impl Said {
     /// which a row is not, and of the latter those that only this comparison
     /// decides.
     fn accepted(&self) -> [usize; 3] {
-        let accepted = self.accepted_readers();
+        let accepted = self.accepted_readers().filter(|&reader| !self.is_over(*reader));
         let by_compiler = |reader: &&Digest| self.undecided.contains_key(reader);
         let open =
             |reader: &&Digest| by_compiler(reader) || self.with_undecided_rows.contains(reader);
@@ -96,10 +102,20 @@ impl Said {
         ]
     }
 
+    /// Whether the digest accepts the reader over verify's records.
+    fn is_over(&self, reader: Digest) -> bool {
+        self.over_records.as_ref().is_some_and(|over| over.is(reader))
+    }
+
+    fn overruled(&self) -> usize {
+        self.over_records.as_ref().map_or(0, |over| over.accepted.len())
+    }
+
     /// The readers that the digest settles and no compiler was asked about.
     fn digest_alone(&self) -> usize {
         let settled = [&self.by_digest, &self.against, &self.barred].into_iter().flatten();
-        let settled: BTreeSet<_> = settled.collect();
+        let over = self.over_records.iter().flat_map(|over| over.accepted.keys());
+        let settled: BTreeSet<_> = settled.chain(over).collect();
         settled.into_iter().filter(|reader| !self.answers.contains_key(reader)).count()
     }
 
@@ -113,13 +129,28 @@ impl Said {
         self.asked.iter().filter(move |reader| !refused(reader))
     }
 
+    /// Takes in a reader that verify refuses and something else accepts, with what its
+    /// compiler says if that was asked.
+    fn ask_over(&mut self, reader: Digest, answer: Option<Answer>) {
+        self.asked.insert(reader);
+        if !matches!(answer, Some(Answer::Same(_) | Answer::Refused { .. })) {
+            self.reading_only.insert(reader);
+        }
+        self.answers.extend(answer.map(|answer| (reader, answer)));
+    }
+
     /// Each of `readers` readers in one part: by what it is accepted, or not
     /// at all (WP-942). The command line decides nothing: a reader that it only
     /// publishes all the same is refused.
     fn decided(&self, readers: usize) -> Decided {
         let digest = self.digests.as_ref().map(|_| 0);
-        let mut by = Decided { nobody: readers, digest, ..Decided::default() };
+        let over_records = self.over_records.as_ref().map(|_| 0);
+        let mut by = Decided { nobody: readers, digest, over_records, ..Decided::default() };
         for reader in self.accepted_readers().filter(|&reader| !self.released.contains(reader)) {
+            if self.is_over(*reader) {
+                by = by.overruled(1);
+                continue;
+            }
             if let Some(n) = by.digest.as_mut().filter(|_| self.by_digest.contains(reader)) {
                 *n += 1;
             }
@@ -149,9 +180,14 @@ impl Said {
     fn whose(&self) -> ([(&'static str, usize); 5], String) {
         let [decided, accepted_undecided, by_compiler] = self.accepted();
         let own = accepted_undecided - by_compiler;
-        let refused = self.readers - decided - accepted_undecided;
+        let over = self.overruled();
+        let refused = self.readers - decided - accepted_undecided - over;
+        let digest = match over {
+            0 => String::new(),
+            n => format!("; {n} accepted by the outcome digest over the records"),
+        };
         let line = format!(
-            "{} reader(s): {} decided by the records, {own} of them although a row stayed undecided; {by_compiler} accepted by the compiled comparison; {refused} refused",
+            "{} reader(s): {} decided by the records, {own} of them although a row stayed undecided; {by_compiler} accepted by the compiled comparison{digest}; {refused} refused",
             self.readers,
             decided + own,
         );
@@ -192,13 +228,24 @@ pub(super) struct Decided {
     /// Those of `records` that the outcome digest accepts, if the run asks for
     /// it (WP-953).
     digest: Option<usize>,
+    /// By the outcome digest over verify's records, which refuse them, if the run
+    /// asks for it (WP-979). They are in no other part.
+    over_records: Option<usize>,
 }
 
 impl Decided {
     /// The counts under their names in the summary.
     pub fn counts(self) -> Vec<(&'static str, usize)> {
         let digest = self.digest.map(|n| ("decided_by_digest", n));
-        self.parts().into_iter().chain(digest).collect()
+        let over = self.over_records.map(|n| ("decided_by_digest_over_records", n));
+        self.parts().into_iter().chain(digest).chain(over).collect()
+    }
+
+    /// The same with `n` of the readers that nobody accepted accepted by the digest
+    /// over the records.
+    pub fn overruled(self, n: usize) -> Self {
+        let over_records = self.over_records.map(|over| over + n);
+        Self { nobody: self.nobody - n, over_records, ..self }
     }
 
     fn parts(self) -> [(&'static str, usize); 4] {
@@ -212,6 +259,7 @@ impl Decided {
 
     pub fn line(self) -> String {
         let readers: usize = self.parts().iter().map(|(_, n)| n).sum();
+        let readers = readers + self.over_records.unwrap_or_default();
         let counts = self.counts().into_iter();
         let parts: Vec<_> = counts.map(|(name, n)| format!("{n} {name}")).collect();
         format!("{readers} reader(s): {}", parts.join(", "))
@@ -258,7 +306,7 @@ impl Undecided {
 /// first, from the answer for this reader and this image, and
 /// [`Covered::by_digest`] the other: no option and no other rule accepts such a
 /// reader.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Covered(Digest);
 
 impl Covered {
@@ -309,7 +357,7 @@ impl Covered {
     }
 
     /// The front end resolves everything in the reader to the same things
-    /// (WP-953). `rows` are those that verify cannot decide. A row of code that
+    /// (WP-953). `rows` are those that verify leaves to it. A row of code that
     /// is not live in this reader is not of the digest's verdict, so the
     /// commands have to be all that will ever compile it, and
     /// `--hold-unseen-rows` holds the reader here too. The error is what bars an
@@ -318,7 +366,7 @@ impl Covered {
     fn by_digest(
         reader: Digest,
         said: &Digested,
-        rows: &OpenRows,
+        rows: Left<'_>,
         (closed_world, hold): (bool, bool),
     ) -> std::result::Result<Self, Option<String>> {
         if said.unit != UnitVerdict::Equal {
@@ -335,21 +383,36 @@ impl Covered {
     }
 }
 
-/// Why no outcome digest accepts a reader of which verify cannot decide `rows`,
+/// What verify's records leave to the digest in one reader.
+#[derive(Clone, Copy, Debug)]
+enum Left<'a> {
+    /// These rows, which they cannot decide.
+    Rows(&'a OpenRows),
+    /// They refuse the reader (WP-979).
+    Refused,
+}
+
+/// Why verify's own word against a reader holds it under `--hold-unseen-rows`.
+const HOLDS_REFUSED: &str = "verify refuses it, and `--hold-unseen-rows` holds each such reader: no record says where all the code of its rows is compiled";
+
+/// Why no outcome digest accepts a reader of which verify leaves `rows` to it,
 /// whatever it says; `None`: it can.
-fn digest_barred(rows: &OpenRows, (closed_world, hold): (bool, bool)) -> Option<String> {
-    let unseen = rows::held(rows, hold).filter(|_| hold);
-    unseen.or_else(|| (!closed_world).then(|| NOT_CLOSED.to_owned()))
+fn digest_barred(rows: Left<'_>, (closed_world, hold): (bool, bool)) -> Option<String> {
+    let unseen = match rows {
+        Left::Rows(rows) => rows::held(rows, hold),
+        Left::Refused => Some(HOLDS_REFUSED.to_owned()),
+    };
+    unseen.filter(|_| hold).or_else(|| (!closed_world).then(|| NOT_CLOSED.to_owned()))
 }
 
 /// The rows for which the line `waive-class name-text` can accept a refused reader
 /// with the digest `said` (`spec/landed/migrate/WP-963.md` §2); none if it cannot.
-/// `rows` are those that verify cannot decide, if there are any, and `answer` is what
+/// `rows` are what verify leaves to the digest, if there is anything, and `answer` is what
 /// the compiled comparison says, if it was asked.
 fn by_name_text(
     said: &Digested,
     (uses, closed_world, hold): (DigestUse, bool, bool),
-    rows: Option<&OpenRows>,
+    rows: Option<Left<'_>>,
     answer: Option<&Answer>,
 ) -> NameText {
     let compiled = match answer {
@@ -798,26 +861,25 @@ impl Second {
             })?;
             changed.insert(path(&file.path), bytes);
         }
-        let readers: Vec<Reader<'_>> = basis
-            .selected
-            .iter()
-            .filter(|o| !refused.contains(&o.id))
-            .map(|observer| Reader {
-                observer,
-                inputs: inputs
-                    .get(&observer.id)
-                    .map(|files| files.iter().map(|f| path(f)).collect()),
-            })
-            .collect();
+        let readers = basis.selected.iter().map(|observer| Reader {
+            observer,
+            inputs: inputs.get(&observer.id).map(|files| files.iter().map(|f| path(f)).collect()),
+        });
+        let (readers, against): (Vec<Reader<'_>>, Vec<_>) =
+            readers.partition(|r| !refused.contains(&r.observer.id));
         let near = |reader: &Observer, files: &BTreeSet<PathBuf>| self.near(reader, files);
         let (store, plan) = (basis.store, basis.plan_id);
         let closed_world = every_build_is_seen(basis);
         let mut digests = self.read_digests(basis, round, refused, verdict);
         let how = (self.digests.digest, closed_world, self.hold);
         let settled = settle_by_digest(how, &mut digests.of, (&readers, &changed), verdict);
+        let mut over = over_records(how, &mut digests.of, (&against, &changed));
         let to_compile: Vec<_> = readers
             .iter()
             .filter(|r| self.digests.asks_compiler(settled.accepted.contains(&r.observer.id)))
+            .chain(against.iter().filter(|r| {
+                over.get(&r.observer.id).is_some_and(|over| over.asks_compiler(self.digests))
+            }))
             .map(|r| Reader { observer: r.observer, inputs: r.inputs.clone() })
             .collect();
         let asked: BTreeSet<Digest> = to_compile.iter().map(|r| r.observer.id).collect();
@@ -838,15 +900,24 @@ impl Second {
                 "the front end's symbols of the source and of the image are not there".to_owned()
             })
         };
-        let (answers, by_order) = self
+        let (mut answers, by_order) = self
             .judge
             .compare(&to_compile, &changed, &near, &known)
             .map_err(|e| Failure::Input(format!("migrate run: the image for the compiler: {e}")))?;
         if process::shutting_down() {
             return Err(Failure::Interrupted);
         }
+        // They are no answers of the image until something accepts the reader.
+        for (reader, over) in &mut over {
+            over.answer = answers.remove(reader);
+            over.name_text =
+                by_name_text(&over.digest, how, Some(Left::Refused), over.answer.as_ref());
+        }
+        verdict.over = over;
         images.forget(id, basis.selected.iter().map(|o| o.id));
         let said = images.said.entry(id).or_default();
+        let over = said.over_records.take().unwrap_or_default();
+        said.over_records = (closed_world && self.digests.digest != DigestUse::Off).then_some(over);
         // An image that is asked about again is asked about as a whole.
         said.by_order = by_order;
         said.proposed.extend(proposed.into_inner().unwrap_or_else(PoisonError::into_inner));
@@ -893,7 +964,7 @@ impl Second {
             let mut digest = digests.remove(observer);
             // The digest of a reader that reads no changed file is not asked.
             let name_text = digest.as_ref().filter(|_| !unread).map(|digest| {
-                let rows = said.undecided.get(observer).map(|u| &u.rows);
+                let rows = said.undecided.get(observer).map(|u| Left::Rows(&u.rows));
                 by_name_text(digest, how, rows, answers.get(observer))
             });
             let name_text = name_text.unwrap_or_default();
@@ -982,9 +1053,7 @@ impl Second {
         Ok(())
     }
 
-    /// The outcome digests in the verify pass `round`: those of the readers that
-    /// are asked about, which are the ones that verify does not refuse, and the
-    /// table of all.
+    /// The outcome digests in the verify pass `round`, and the table of them.
     fn read_digests(
         &self,
         basis: &Basis<'_>,
@@ -1010,9 +1079,7 @@ impl Second {
                 Err(_) => Err("this pass has no verify result of it"),
             };
             out.table.add(observer, records, said.as_ref().map_err(|why| *why));
-            if records != Records::Refused {
-                out.add(id, said);
-            }
+            out.add(id, said);
         }
         out
     }
@@ -1085,15 +1152,14 @@ fn settle_by_digest(
     }
     for reader in readers {
         let id = reader.observer.id;
-        let unread = |files: &BTreeSet<PathBuf>| !changed.keys().any(|f| files.contains(f));
-        if reader.inputs.as_ref().is_some_and(unread) {
+        if reads_nothing(reader, changed) {
             out.unread.insert(id);
             continue;
         }
         let Some(said) = digests.get_mut(&id) else { continue };
         let undecided = verdict.undecided.get(&id);
         let accepted = if let Some(rows) = undecided {
-            let covered = Covered::by_digest(id, said, rows, (closed_world, hold));
+            let covered = Covered::by_digest(id, said, Left::Rows(rows), (closed_world, hold));
             covered.map(|covered| verdict.accept(&covered))
         } else {
             said.against().map_or(Ok(()), |_| Err(None))
@@ -1113,6 +1179,41 @@ fn settle_by_digest(
         }
     }
     out
+}
+
+/// Whether the front end reads no file of `changed` for `reader`. Its digest then
+/// says nothing of the image.
+fn reads_nothing(reader: &Reader<'_>, changed: &BTreeMap<PathBuf, Vec<u8>>) -> bool {
+    let unread = |files: &BTreeSet<PathBuf>| !changed.keys().any(|f| files.contains(f));
+    reader.inputs.as_ref().is_some_and(unread)
+}
+
+/// What the digest says of `readers`, which verify refuses (WP-979): it is asked as
+/// it is of one that verify cannot decide. None in an open world, where it could
+/// accept none of them.
+fn over_records(
+    (uses, closed_world, hold): (DigestUse, bool, bool),
+    digests: &mut BTreeMap<Digest, Digested>,
+    (readers, changed): (&[Reader<'_>], &BTreeMap<PathBuf, Vec<u8>>),
+) -> BTreeMap<Digest, Over> {
+    if uses == DigestUse::Off || !closed_world {
+        return BTreeMap::new();
+    }
+    let ask = |reader: &Reader<'_>| {
+        let id = reader.observer.id;
+        let mut digest = digests.remove(&id)?;
+        let unread = reads_nothing(reader, changed);
+        if unread {
+            digest.name_text = NameText::default();
+        }
+        let said = Covered::by_digest(id, &digest, Left::Refused, (closed_world, hold));
+        let said = said.and_then(|covered| {
+            let why = || Some("the front end reads no file that the image changes".to_owned());
+            if unread { Err(why()) } else { Ok(covered) }
+        });
+        Some((id, Over { digest, said, answer: None, name_text: NameText::default() }))
+    };
+    readers.iter().filter_map(ask).collect()
 }
 
 /// Whether the commands of the run are all that will ever compile what it
@@ -1196,7 +1297,27 @@ impl Images {
             said.against.remove(&reader);
             said.barred.remove(&reader);
             said.reading_only.remove(&reader);
+            if let Some(over) = &mut said.over_records {
+                over.accepted.remove(&reader);
+                over.refused.remove(&reader);
+            }
         }
+    }
+
+    /// Notes what came of the digest for the readers of `image` that verify refuses:
+    /// those of `over` that it accepts, with what their compiler says, are asked
+    /// about now.
+    pub fn overrule(
+        &mut self,
+        image: Digest,
+        over: Overruled,
+        verdict: &mut BTreeMap<Digest, Over>,
+    ) {
+        let Some(said) = self.said.get_mut(&image) else { return };
+        for reader in over.accepted.keys() {
+            said.ask_over(*reader, verdict.get_mut(reader).and_then(|over| over.answer.take()));
+        }
+        said.over_records = Some(over);
     }
 
     /// The readers of `image` that verify cannot decide, each with whether
@@ -1208,8 +1329,20 @@ impl Images {
 
     /// Notes that a line of the steps file accepts `readers` of `image` by their
     /// digests (WP-963). No compiler was asked about some of them.
-    pub fn note_name_text(&mut self, image: Digest, readers: impl Iterator<Item = Digest>) {
+    /// Verify refuses those in `over`, so they are asked about only now (WP-979).
+    pub fn note_name_text(
+        &mut self,
+        image: Digest,
+        readers: impl Iterator<Item = Digest> + Clone,
+        over: &mut BTreeMap<Digest, Over>,
+    ) {
         let Some(said) = self.said.get_mut(&image) else { return };
+        for reader in readers.clone() {
+            if let Some(over) = over.get_mut(&reader) {
+                said.ask_over(reader, over.answer.take());
+                said.against.insert(reader);
+            }
+        }
         let asked = |id: &Digest| {
             matches!(said.answers.get(id), Some(Answer::Same(_) | Answer::Refused { .. }))
         };
@@ -1251,7 +1384,17 @@ impl Images {
         let Some((said, table)) = table else { return Default::default() };
         let mut fields = vec![(READING_ONLY, json_u64(said.reading_only.len() as u64))];
         fields.extend(table.json());
-        (fields, table.lines())
+        let mut lines = table.lines();
+        if let Some(over) = &said.over_records {
+            fields.extend(over.json());
+            lines.extend(over.lines());
+        }
+        (fields, lines)
+    }
+
+    /// How many readers of `image` the digest accepts over verify's records.
+    pub fn overruled(&self, image: Option<Digest>) -> usize {
+        image.and_then(|image| self.said.get(&image)).map_or(0, Said::overruled)
     }
 
     /// The same image: what the first line of the output says of the readers that

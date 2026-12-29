@@ -422,7 +422,7 @@ fn wp963_only_rows_that_differ_by_a_name_alone_are_of_the_class() {
 #[test]
 fn wp963_the_compiled_comparison_has_to_agree() {
     use super::super::tests::{said as answer, same};
-    use super::super::{Answer, by_name_text};
+    use super::super::{Answer, Left, by_name_text};
     let digest = Digested::of(&core(&[NAME]));
     let strings = |to: bool| {
         let mut answer = answer("a string constant changed");
@@ -449,7 +449,7 @@ fn wp963_the_compiled_comparison_has_to_agree() {
     for uses in ALL {
         for (closed_world, hold, accepted) in [(true, false, true), (false, false, false)] {
             let how = (uses, closed_world, hold);
-            let rows = by_name_text(&digest, how, Some(&open), Some(&answer));
+            let rows = by_name_text(&digest, how, Some(Left::Rows(&open)), Some(&answer));
             assert_eq!(!rows.is_empty(), accepted, "{uses:?}, closed world: {closed_world}");
             // One that verify accepts is not barred.
             assert_eq!(by_name_text(&digest, how, None, Some(&answer)).len(), 1);

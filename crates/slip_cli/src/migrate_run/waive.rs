@@ -291,7 +291,7 @@ impl Accepted {
     }
 
     /// The readers that the line `waive-class name-text` accepts.
-    pub fn by_name_text(&self) -> impl Iterator<Item = Digest> {
+    pub fn by_name_text(&self) -> impl Iterator<Item = Digest> + Clone {
         self.name_text.iter().map(|(waived, ..)| waived.reader())
     }
 

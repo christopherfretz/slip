@@ -221,7 +221,9 @@ fn rows_of(m: &Measured, table: &Physical) -> Vec<Row> {
 
 fn first_item(m: &Measured) -> Value {
     of(m, &Physical::default(), |judged| {
-        let (list, ..) = judged.list(&judged.causes(&[]).unwrap(), &BTreeSet::new()).unwrap();
+        let (list, ..) = judged
+            .list(&judged.causes(&[], Overruled::default()).unwrap(), &BTreeSet::new())
+            .unwrap();
         list.get("items").and_then(Value::as_array).unwrap()[0].clone()
     })
 }
@@ -297,7 +299,9 @@ fn wp945_a_key_of_several_units_is_no_evidence_of_a_conflict() {
         let survey = blame::Survey::with_units(units);
         let p = Projection { survey, ..Projection::default() };
         with(&m, &Physical::default(), &p, |judged| {
-            let (list, ..) = judged.list(&judged.causes(&[]).unwrap(), &BTreeSet::new()).unwrap();
+            let (list, ..) = judged
+                .list(&judged.causes(&[], Overruled::default()).unwrap(), &BTreeSet::new())
+                .unwrap();
             let item = &list.get("items").and_then(Value::as_array).unwrap()[0];
             let entities = item.get("entities").and_then(Value::as_array).unwrap();
             let mut named =
@@ -319,7 +323,9 @@ fn wp945_an_entity_without_a_name_is_not_called_by_its_key() {
     let nameless = Found { name: String::new(), ..found(FOUND) };
     let m = Measured { found: vec![nameless], ..nothing() };
     let (list, text) = of(&m, &Physical::default(), |judged| {
-        let (list, ..) = judged.list(&judged.causes(&[]).unwrap(), &BTreeSet::new()).unwrap();
+        let (list, ..) = judged
+            .list(&judged.causes(&[], Overruled::default()).unwrap(), &BTreeSet::new())
+            .unwrap();
         let text = words(&list);
         (list, text)
     });
@@ -408,12 +414,12 @@ fn wp945_a_reason_without_a_reader_is_an_item() {
         entity: Some(MOVER),
     });
     of(&m, &Physical::default(), |judged| {
-        let rows = judged.others(&[], false);
+        let rows = judged.others(&[], false, false);
         let [item] = &group(rows, &name)[..] else { panic!("one item") };
         assert_eq!((&item.row.kind[..], item.readers.len()), ("ownership", 0));
         assert_eq!(item.subjects, BTreeSet::from([MOVER]));
         // What an item of a reader names already is not said again.
-        assert!(judged.others(std::slice::from_ref(item), false).is_empty());
+        assert!(judged.others(std::slice::from_ref(item), false, false).is_empty());
     });
 }
 
@@ -727,7 +733,7 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
         // The first line about the reader adds its other rows to the list.
         let mut lines = Vec::new();
         for _ in 0..2 {
-            let causes = judged.causes(&lines).unwrap();
+            let causes = judged.causes(&lines, Overruled::default()).unwrap();
             let line = |item: &Item| WaiverStep {
                 line: 1,
                 differs: false,
@@ -738,12 +744,13 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
             lines = causes.items.iter().map(line).collect();
         }
         match judged.apply((&lines, None), of.stop) {
-            Ok(Applied::Accepted(accepted)) => {
+            Ok(Applied::Accepted(accepted, over)) => {
                 let readers: Vec<_> = accepted.each().map(waive::Waived::reader).collect();
                 assert_eq!(readers, [READER]);
+                assert!(over.accepted.is_empty());
                 Ok(())
             }
-            Ok(Applied::Refused(_)) => Err("a cause has no line".into()),
+            Ok(Applied::Refused(..)) => Err("a cause has no line".into()),
             Ok(Applied::Wrong(_, why)) => Err(why),
             Err(other) => panic!("another failure: {other:?}"),
         }
