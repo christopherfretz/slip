@@ -11,6 +11,8 @@ UP-FRONT PASS TOOL (`proof/run7` `00b31e18e13c`, UNLANDED AND IN REWORK), stand-
 
 ## Which readers needed compiled code
 
+The 16 readers that switched to records under GNU++17 were `CharInfo.cpp`, `CharInfoTest.cpp`, `Cuda.cpp`, `DarwinSDKInfo.cpp`, `DarwinSDKInfoTest.cpp`, `FileSystemStatCache.cpp`, `LangStandards.cpp`, `MakeSupport.cpp`, `RISCVVIntrinsicUtils.cpp`, `SanitizerSpecialCaseList.cpp`, `Sanitizers.cpp`, `SanitizersTest.cpp`, `Stack.cpp`, `TargetID.cpp`, `Version.cpp`, and `XRayInstr.cpp`.
+
 All 80 shared readers had differences in what lookup could find (`sets_only`). The 81st GNU++17 compiler decision was `SourceManagerTest.cpp`, which GNU++23 refused. That one reader explains the difference of one in each shared class below. The columns count readers accepted by compiled comparison, with the intersection in the last column.
 
 | Rule | Kind | Cause | GNU++17 | GNU++23 | Both |
@@ -103,6 +105,47 @@ For each reader I joined `verdict.findings` to `causes.findings` by finding inde
 - `r3 satisfaction` has equal source and image digests but a cause the outcome rule does not waive. `r4` covers the two-sided indeterminate substitutions with unequal digests. One-sided attempts that the tier excuses are shown separately in the reader tables. Counting every differing or indeterminate row as a blocker would include waived keys.
 
 The greedy estimate removes the class that would clear the most remaining readers at each step. Ties favor the class touching more remaining readers and then lexical order of the rule, kind and cause. A zero gain means a second class still blocks every reader affected. This estimate assumes a sound records decision for every key in each chosen class and holds the other findings fixed. It measures coverage, not the safety of waiving a rule.
+
+## Three GNU++17 examples
+
+I used `slip units --fields --diff` against the stored control overlay at verify round `9223372036854775809`, and joined candidate keys to the plan’s `slip units --fields` listing. All four finding streams matched their stored digests. The keys below are prefixes from [the GNU++17 table](g17-keys.tsv). The namespace on an image candidate is its spelling after the proposed move.
+
+### A lookup gained one candidate and the instantiated operation stayed the same
+
+`IdentifierTable.cpp` had 42 unwaived keys, all `r1 changed` and `sets_only`. In `llvm::DenseMapBase::initEmpty()` (key `80eae61fef`), verify marks `DenseMap.h:424:15`, the `B` in `&B->getFirst()`. The changed lookup is unary `operator&` at column 14.
+
+- Source had no candidate in this set.
+- Image added just `llvm::operator&(llvm::DiagnosticLevelMask, llvm::DiagnosticLevelMask)` (source key `5f41bac990` in `clang`). The set at byte 2449 is the only change to this pattern’s stream.
+
+The reader has one resolved definition of this member, for the map from `unsigned int` to `clang::DiagnosticMapping` (image `llvm::DiagnosticMapping`). The per-specialization definition key `93de4973bc` has identical bytes and digest `85b69e1399d0…` on both sides. Fields 443–449 record a built-in unary address-of returning `unsigned int *`, so there is no selected overload entity for `&`. Field 482 selects `llvm::detail::DenseMapPair<unsigned int, clang::DiagnosticMapping>::getFirst()` on the source and its `llvm::DiagnosticMapping` counterpart on the image, both reference key `4f4371872f`. This establishes equality for that instantiation in this reader.
+
+### Two keys describe one assertion
+
+`M68k.cpp` gains clearance at the `removed` step. Both `removed` key `5eb277221a` and `added` key `b361e2e0b7` name `llvm::PointerIntPairInfo::<static_assert>` at `PointerIntPair.h:169:3`. The written comparison is `PtrTraits::NumLowBitsAvailable < std::numeric_limits<uintptr_t>::digits`.
+
+Both sides list `llvm::operator<(llvm::StringRef, llvm::StringRef)` and `llvm::operator<(long, const llvm::APSInt &)`. The image additionally lists five `llvm::operator<` templates. With `C<T>` standing for `llvm::CustomizableOptional<T>`, their parameter lists are
+
+- `(std::nullopt_t, const C<T> &)`
+- `(const C<T> &, const C<U> &)`
+- `(const C<T> &, const T &)`
+- `(const C<T> &, std::nullopt_t)`
+- `(const T &, const C<T> &)`
+
+The candidate count goes from 2 to 7 at byte 277. Everything else in the two streams matches. Slip’s `assertion_pair` pairs the old and new member at the same class site. It checks uniqueness within that class, equal relaxed digests and operand records, and differences confined to lookup sets. The two names and locations alone would not establish that. This pair counts twice in `not_waived` and once in `differing_rows`.
+
+### An alias attempt lost an associated namespace
+
+In `M68k.cpp`, key `22debb2718` is the failed substitution of `llvm::HashBuilder<llvm::hashbuilder_detail::HashCodeHasher, llvm::endianness::little>::HasAddHashT<const clang::FileEntry *>` at `HashBuilder.h:208:9`. Its written call is `addHash(std::declval<HashBuilder &>(), std::declval<T &>())` on line 209. The image uses `const llvm::FileEntry *`.
+
+Neither attempt lists a candidate route or a selected entity for `addHash`. Both resolve the two `std::declval` calls to the same respective keys after mapping. The only byte difference starts at 431 in the associated namespaces for argument-dependent lookup. Let `H` denote `llvm::hashbuilder_detail::HashCodeHasher`.
+
+| Namespace | Source associations | Image associations |
+| --- | --- | --- |
+| `llvm::hashbuilder_detail` | `H` | `H` |
+| `clang` | `clang::FileEntry` | absent |
+| `llvm` | `llvm::HashBuilderBase<H>`, `llvm::HashBuilder<H, llvm::endianness::little>` | both plus `llvm::FileEntry` |
+
+The four associated classes keep the same mapped keys. The namespace count falls from three to two. These are lookup inputs, with no successful `addHash` binding on either side.
 
 ## One GNU++23 finding per class
 
