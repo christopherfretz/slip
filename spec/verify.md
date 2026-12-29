@@ -4656,7 +4656,8 @@ the overlay is in the `inputs` of its pre shard. Two things limit that:
   0 is a determinism defect (`spec/harness.md` §9.6).
 - **The judged control** of `slip migrate run` (`--judged-control`, WP-623)
   uses Rule U too. There response files are inputs, and a reader with text for
-  the assembler or the linker is compared (`spec/landed/migrate/WP-623.md`).
+  the assembler or the linker that could name what the move renames is compared
+  (`spec/landed/migrate/WP-623.md` §3).
   `slip verify` and the other modes of `slip migrate run` do not use the rule.
 - An observer whose pre shard is not usable is never unchanged: there is
   no `inputs` to decide it from.

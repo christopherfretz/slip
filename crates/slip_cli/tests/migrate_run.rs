@@ -3845,5 +3845,7 @@ mod static_init_5584;
 mod static_texts_5584;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]
 mod unnamed_namespace_uses;
+#[path = "migrate_run/unreached_asm.rs"]
+mod unreached_asm;
 #[path = "migrate_run/unsearched_places.rs"]
 mod unsearched_places;
