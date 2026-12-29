@@ -39,10 +39,11 @@ fn original(image: &Overlay, path: &[u8], buffer: Content, offset: u64) -> Optio
 }
 
 impl Place {
-    /// The first place of the subject of an error, else its first caret.
+    /// The first place of the subject of an error, else its first caret. An error
+    /// at a token that no file has is where its outermost invocation begins.
     pub fn of_error(d: &Diagnostic, image: &Overlay) -> Option<Self> {
         let first = |kind| d.sites.iter().find(|s| s.kind == kind);
-        let at = first(Kind::Subject).or_else(|| first(Kind::Caret))?;
+        let at = [Kind::Subject, Kind::Caret, Kind::Expansion].into_iter().find_map(first)?;
         let buffer = Content { size: at.file.size, content: at.file.content };
         let lo = original(image, &at.file.path, buffer, at.lo.into())?;
         Some(Self::At(at.file.path.clone(), lo))

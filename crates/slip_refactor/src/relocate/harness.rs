@@ -223,7 +223,13 @@ pub fn plan_unit_with_census<L: BasisPartLoader>(
         }
     }
     rq.chains = chains;
-    Ok((finish_unit_plan(builder, transform_id, basis), rq))
+    let found = if builder.judged {
+        let mut files = super::FileCache::new(ownership, subject_path);
+        super::found::collect(unit, rule, &mut keys, &mut files)
+    } else {
+        super::found::Found::new()
+    };
+    Ok((MigratePlan { found, ..finish_unit_plan(builder, transform_id, basis) }, rq))
 }
 
 /// Runs only the product claim writers (`plan_blocks` and

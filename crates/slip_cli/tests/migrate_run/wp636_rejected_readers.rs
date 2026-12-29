@@ -395,7 +395,7 @@ int b() { return legacy::g() + legacy::h(); }
     for standard in ["c++17", "c++20", "c++23"] {
         let run = run("each", standard, main, &extra, 4);
         assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-        let stays = ["diagnostic: legacy::f0()", "diagnostic: legacy::W"];
+        let stays = ["diagnostic: legacy::f0()", "diagnosed_name: legacy::W"];
         assert_eq!(causes(&run.root, &run.summary), stays);
         assert_eq!(run.side("movers").len(), 2);
     }
@@ -466,7 +466,7 @@ int main() { return legacy::g() + legacy::h(); }
     for standard in ["c++20", "c++23"] {
         let run = run("caused", standard, main, &[("dep/dep.h", ONLY)], 2);
         assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-        assert_eq!(causes(&run.root, &run.summary), ["diagnostic: legacy::W"]);
+        assert_eq!(causes(&run.root, &run.summary), ["diagnosed_name: legacy::W"]);
         assert_eq!(run.side("movers").len(), 2);
     }
 }
@@ -488,7 +488,7 @@ fn wp636_the_users_of_a_type_that_is_lost_do_not_stay_for_their_own_errors() {
     for standard in ["c++17", "c++20", "c++23"] {
         let run = run("users", standard, &main, &extra, 21);
         assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-        assert_eq!(causes(&run.root, &run.summary), ["diagnostic: legacy::T"]);
+        assert_eq!(causes(&run.root, &run.summary), ["diagnosed_name: legacy::T"]);
         let flags = [&*format!("-std={standard}")];
         let tag = format!("wp636-readers-users-ladders-{standard}");
         let ladders = migrate_limited("40", &flags, &tag, &main, &extra, "", &["--site-ladders"]);
@@ -498,10 +498,10 @@ fn wp636_the_users_of_a_type_that_is_lost_do_not_stay_for_their_own_errors() {
     }
 }
 
-/// STATED LIMIT, not wanted behaviour. With a second cause in the file, the
-/// users of the alias stay with it, although the alias would be enough.
+/// With a second cause in the file, the alias stays for the errors of its users, which
+/// name it (WP-938), and the users move.
 #[test]
-fn wp636_limit_after_the_first_error_the_errors_that_others_cause_count_too() {
+fn wp636_a_second_cause_does_not_hold_the_users_of_a_lost_alias() {
     let main = "#include \"dep/dep.h\"
 namespace legacy { int first() { return K(); }
 struct W { using type = TYPE(); };
@@ -513,9 +513,9 @@ int main() { return legacy::first() + legacy::g() + legacy::h() + legacy::unrela
     for standard in ["c++20", "c++23"] {
         let run = run("two-causes", standard, main, &[("dep/dep.h", ONLY)], 5);
         assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
-        let all = "diagnostic: legacy::W; diagnostic: legacy::g(); diagnostic: legacy::h()";
-        assert_eq!(causes(&run.root, &run.summary), ["diagnostic: legacy::first()", all]);
-        assert_eq!(run.side("movers").len(), 1);
+        let stays = ["diagnosed_name: legacy::W", "diagnostic: legacy::first()"];
+        assert_eq!(causes(&run.root, &run.summary), stays);
+        assert_eq!(run.side("movers").len(), 3);
     }
 }
 

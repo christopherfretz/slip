@@ -142,6 +142,9 @@ pub struct MigratePlan {
     pub old_names: BTreeSet<OldName>,
     /// The names refused at each place, for the judged search only (WP-898).
     pub refused_names: BTreeSet<RefusedName>,
+    /// What the source's parse found at each name, for the judged search only
+    /// (WP-938).
+    pub found: super::found::Found,
 }
 
 /// One name that was refused at `lo..hi` of `path`. Many can be at one place, such
@@ -1739,6 +1742,7 @@ pub(super) fn finish_unit_plan<L: BasisPartLoader>(
         next_rungs,
         old_names,
         refused_names,
+        found: super::found::Found::new(),
     }
 }
 

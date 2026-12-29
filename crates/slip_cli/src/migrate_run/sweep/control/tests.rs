@@ -453,6 +453,7 @@ pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> 
         units: BTreeMap::new(),
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
+        diagnosed: Vec::new(),
         unverifiable: BTreeMap::new(),
         unread: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
@@ -914,7 +915,18 @@ fn stays_unnamed(
     readers: &[(Digest, &str, &str)],
     judges: u64,
 ) -> Vec<(Digest, String)> {
-    let mut m = measured(p, &[], &[]);
+    let m = measured(p, &[], &[]);
+    stays_for(p, m, table, readers, judges)
+}
+
+/// [`stays_unnamed`] with what else the judgment has in `m`.
+fn stays_for(
+    p: &mut Projection,
+    mut m: Measured,
+    table: &Physical,
+    readers: &[(Digest, &str, &str)],
+    judges: u64,
+) -> Vec<(Digest, String)> {
     for (&(reader, ..), lo) in readers.iter().zip([10, 20]) {
         m.rows.add(reader, ENTITY, "binding", Value::Null);
         let place = Some(holds::Place::of_site(&at(lo)));
@@ -1081,6 +1093,86 @@ fn wp934_the_report_names_the_rung() {
         let expected = format!("judged control: published, 1 judgment(s)\n{printed}");
         assert_eq!(String::from_utf8(out).unwrap(), expected);
     }
+}
+
+/// An error of `reader` at `lo` of `h.h`, where no edit is and where its source was
+/// found to name `units`.
+fn diagnosed(reader: Digest, lo: u64, units: &[Digest]) -> blame::diagnosed::Diagnosed {
+    let written = Some((b"/src/h.h".to_vec(), lo));
+    let place = slip_refactor::relocate::found::Place { written, invocation: None };
+    let error = blame::diagnosed::Error { reader, place, message: format!("no name {lo}") };
+    blame::diagnosed::Diagnosed { error, units: units.iter().copied().collect() }
+}
+
+/// What more stays after an image in which `readers` have `errors`, with `units` as
+/// what a row names and `around` as what is around the errors.
+fn stays_diagnosed(
+    p: &mut Projection,
+    readers: &[(Digest, &str, &str)],
+    errors: &[(Digest, u64, &[Digest])],
+    [units, around]: [Option<Digest>; 2],
+) -> Vec<(Digest, String)> {
+    let mut m = measured(p, &[], &[]);
+    m.diagnosed = errors.iter().map(|&(id, lo, units)| diagnosed(id, lo, units)).collect();
+    m.units.extend(units.map(|key| (key, "binding")));
+    m.around.extend(around.map(|key| (key, "diagnostic")));
+    stays_for(p, m, &Physical::default(), readers, 0)
+}
+
+/// WP-938, "The order". A unit that a row names goes first, and then the source's
+/// name at the error is not asked. That name goes before what is around the error,
+/// which is as before if the place has no name of a mover.
+#[test]
+fn wp938_the_name_at_the_error_goes_between_the_rows_and_what_is_around() {
+    let at_a: &[(Digest, u64, &[Digest])] = &[(READER, 10, &[A])];
+    for (errors, named, stays) in [
+        (at_a, [Some(C), Some(B)], each(&[C], "binding")),
+        (at_a, [None, Some(B)], each(&[A], "diagnosed_name")),
+        (&[], [None, Some(B)], each(&[B], "diagnostic")),
+    ] {
+        let mut p = naming(&[]);
+        assert_eq!(stays_diagnosed(&mut p, ONE, errors, named), stays, "{named:?}");
+    }
+}
+
+/// WP-938, "What stays". One step takes the errors of all readers, and all that is
+/// named at each place.
+#[test]
+fn wp938_one_step_holds_what_all_the_errors_name() {
+    let mut p = naming(&[]);
+    let errors: &[(Digest, u64, &[Digest])] =
+        &[(READER, 10, &[A]), (READER, 30, &[A]), (SECOND, 20, &[B, C])];
+    let stays = stays_diagnosed(&mut p, TWO, errors, [None; 2]);
+    assert_eq!(stays, each(&[A, B, C], "diagnosed_name"));
+    let stays = p.stayed().next().unwrap().1;
+    let stay = &stays.as_array().unwrap()[0];
+    let listed = stay.get("errors").unwrap().as_array().unwrap().iter().map(|error| {
+        let text = |key| error.get(key).and_then(Value::as_str).unwrap().to_owned();
+        let keys = error.get("keys").unwrap().as_array().unwrap().len();
+        (text("main"), text("message"), error.get("offset").unwrap().as_u64(), keys)
+    });
+    let row = |main: &str, lo, keys| (main.to_owned(), format!("no name {lo}"), Some(lo), keys);
+    assert_eq!(
+        listed.collect::<Vec<_>>(),
+        [row("/src/a.cpp", 10, 1), row("/src/a.cpp", 30, 1), row("/src/b.cpp", 20, 2)]
+    );
+}
+
+/// WP-938, "Once for an error". The error is there again although its unit stays, and
+/// now its place names one more: the steps after this one are next. Another error of
+/// the same reader still gives what it names.
+#[test]
+fn wp938_an_error_that_comes_back_gives_nothing() {
+    let mut p = naming(&[("/src/a.cpp", 10, &[B])]);
+    let again: &[(Digest, u64, &[Digest])] = &[(READER, 10, &[A, C])];
+    assert_eq!(
+        stays_diagnosed(&mut p, ONE, &[(READER, 10, &[A])], [None; 2]),
+        each(&[A], "diagnosed_name")
+    );
+    assert_eq!(stays_diagnosed(&mut p, ONE, again, [None; 2]), each(&[B], "named"));
+    let other: &[(Digest, u64, &[Digest])] = &[(READER, 10, &[A, C]), (READER, 30, &[D])];
+    assert_eq!(stays_diagnosed(&mut p, ONE, other, [None; 2]), each(&[D], "diagnosed_name"));
+    assert_eq!(stays_diagnosed(&mut p, ONE, again, [None; 2]), each(&[C], "inputs"));
 }
 
 /// WP-858, for the origin of WP-820. The hold for a refused name answers the

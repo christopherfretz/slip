@@ -5,6 +5,7 @@ use super::wp571_split::{OPEN, Run, USER as SPLIT_USER, migrate_limited};
 use super::wp636_rejected_readers::{ALONE, chain};
 use super::wp636_stays::{control, kept_by_the_ledger, same_value};
 use super::*;
+use std::collections::BTreeMap;
 
 const JUDGED: &[&str] = &["--judged-control", "--closed-world"];
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -336,13 +337,13 @@ int main() { return CALL(ah) + legacy::mine() + n() + p(); }
     holds.iter().flat_map(|hold| rows(hold, "tied")).map(words).collect()
 }
 
-/// Rules 2 and 5. The functions of `h.h` are asked for, and those of `n.cpp`
-/// are written by the same macro text. The names in `n.cpp` and `p.cpp` get
+/// Rules 2 and 5. The function `ah` of `h.h` is asked for (WP-938), and `aspare` and
+/// those of `n.cpp` are written by the same macro text. The names in `n.cpp` and `p.cpp` get
 /// their paths (WP-896), so only `m.cpp` is left to answer. All are local to a file, so their keys
 /// have the directory in them, and each directory puts them in another order.
 #[test]
 fn wp820_the_ties_of_a_hold_do_not_depend_on_the_directory() {
-    let want = ["legacy::bh()", "legacy::bspare()"]
+    let want = ["legacy::aspare()", "legacy::bh()", "legacy::bspare()"]
         .map(|name| [name, "legacy::ah()", "shared_text"].map(str::to_owned));
     for n in 0..8 {
         let standard = STANDARDS[n % 3];
@@ -350,8 +351,8 @@ fn wp820_the_ties_of_a_hold_do_not_depend_on_the_directory() {
     }
 }
 
-/// `q.cpp` uses `h` by the text of a read-only macro. Its error names no unit,
-/// and only the last hold answers it.
+/// `q.cpp` uses `h` by the text of a read-only macro. Its error names no unit, and
+/// the source's name at its place does (WP-938).
 const OTHER: [(&str, &str); 3] = [
     CALL,
     ("h.h", "#pragma once\nnamespace legacy { inline int h() { return 2; } }\n"),
@@ -434,13 +435,17 @@ int main() { return legacy::h(3) + q(); }
             let flags = [&*format!("-std={standard}")];
             let run = migrate_limited("40", &flags, &tag, main, &extra, "", JUDGED);
             same_value(standard, &run.root, &run.summary, value);
-            let all = rows(control(&run.summary), "holds");
-            let keys: Vec<_> =
-                rows(&all[0], "keys").iter().map(|k| (text(k, "name"), text(k, "why"))).collect();
-            assert_eq!(keys, [asked], "{tag}");
-            assert_eq!(origin(&all[0]), origin_rows, "{tag}");
-            let last = all.last().unwrap();
-            assert_eq!(origin(last), [("q.cpp", "diagnostic", None)], "{tag}");
+            let holds = rows(control(&run.summary), "holds").iter();
+            let found: BTreeMap<_, _> = holds
+                .map(|hold| {
+                    let keys = rows(hold, "keys").iter().map(|k| (text(k, "name"), text(k, "why")));
+                    (keys.collect::<Vec<_>>(), origin(hold))
+                })
+                .collect();
+            let h = ("legacy::h()", "diagnosed_name");
+            let other = vec![("q.cpp", "diagnostic", None)];
+            assert_eq!(found.get(&vec![asked]), Some(&origin_rows), "{tag}: {found:?}");
+            assert_eq!(found.get(&vec![h]), Some(&other), "{tag}: {found:?}");
         }
     }
 }

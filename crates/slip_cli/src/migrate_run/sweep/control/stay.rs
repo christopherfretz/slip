@@ -20,6 +20,9 @@ type Units = BTreeMap<Digest, &'static str>;
 
 /// WP-884: why a unit stays that a refused name was found to name.
 const REFUTED_NAME: &str = "refuted_name";
+/// WP-938: why a unit stays that the source was found to name where an image has
+/// an error and no edit.
+const DIAGNOSED_NAME: &str = "diagnosed_name";
 /// WP-884: why a unit stays in the files of a name that no reader answers for.
 const GATE_FILES: &str = "gate_files";
 /// WP-934: why a unit stays that the main files of several rejected readers name.
@@ -178,7 +181,8 @@ impl Projection {
         // A reader without a key at a place that nothing decided is no better
         // than a rejected one: the image cannot be published with either.
         let open = rejected.iter().copied().chain(m.unread.keys().map(|id| id.0)).collect();
-        // The units that are named come first, then those around the names,
+        // The units that are named come first, then what the source was found to
+        // name at an error without an edit, then those around the names,
         // then what a refuted name was found to name, then whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
@@ -198,6 +202,23 @@ impl Projection {
                     answered.insert(reader);
                     doubts.push((reader, true, refusal.movers.clone()));
                 }
+            }
+        }
+        // WP-938: such an error is about a name that the source found and the image
+        // does not. All of them at once: each stay costs a plan. One that is there
+        // again although its units stay gives nothing.
+        let mut errors = Vec::new();
+        if units.is_empty() {
+            answered.clear();
+            for found in &m.diagnosed {
+                let live = found.units.intersection(movers).filter(|key| !self.pins.contains(key));
+                let live: Vec<_> = live.copied().collect();
+                if live.is_empty() || !self.trace.diagnosed.insert(found.error.clone()) {
+                    continue;
+                }
+                errors.push(found.json(compare::main_of(basis.tracks, found.error.reader), &live));
+                answered.insert(found.error.reader);
+                units.extend(live.into_iter().map(|key| (key, DIAGNOSED_NAME)));
             }
         }
         if units.is_empty() {
@@ -338,6 +359,9 @@ impl Projection {
             ("files", files),
             ("unpublished", why),
         ];
+        if !errors.is_empty() {
+            stay.push(("errors", Value::Array(errors)));
+        }
         if reach::enabled() {
             stay.push((reach::FOLDS, json_u64(folds)));
         }

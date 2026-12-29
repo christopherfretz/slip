@@ -477,21 +477,21 @@ namespace legacy { int unrelated() { return 7; } }";
 /// The staying unit no longer sees its moved neighbours, and nothing can
 /// respell what the macro writes. With `f` staying, its call takes another
 /// function or none: that image is refused. In the first two what the name was
-/// found to name stays next (WP-884), and in the last the whole file. The
+/// found to name stays next (WP-884), and in the last first the class at the error
+/// (WP-938) and then the function. The
 /// program returns 5, and the wrong image of the first two returns 9.
 #[test]
 fn wp636_a_stay_that_changes_what_a_macro_names_is_refused() {
     let use_f = "namespace legacy { int f() { return SIZE(); } }
 int main() { return legacy::f(); }
 ";
-    for (name, dep, text, main, reason, file) in [
+    for (name, dep, text, main, then) in [
         (
             "overload",
             "inline int pick(long) { return 5; }",
             "(sizeof(B) + pick(0))",
             "#include \"dep/dep.h\"\nnamespace legacy { inline int pick(int) { return 1; } }\n",
-            "finding",
-            &["legacy::pick(int)"][..],
+            &[("legacy::pick(int)", "refuted_name")][..],
         ),
         (
             "outer",
@@ -499,8 +499,7 @@ int main() { return legacy::f(); }
             "(sizeof(B) + k())",
             "inline int k() { return 5; }\n#include \"dep/dep.h\"
 namespace legacy { inline int k() { return 1; } }\n",
-            "finding",
-            &["legacy::k()"],
+            &[("legacy::k()", "refuted_name")],
         ),
         (
             "adl",
@@ -508,8 +507,7 @@ namespace legacy { inline int k() { return 1; } }\n",
             "(sizeof(B) + d(S{0}, 0))",
             "#include \"dep/dep.h\"
 namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
-            "diagnostic",
-            &["legacy::S", "legacy::d(legacy::S, int)"],
+            &[("legacy::S", "diagnosed_name"), ("legacy::d(legacy::S, int)", "refuted_name")],
         ),
     ] {
         let dep = header(dep, text, 5);
@@ -517,14 +515,10 @@ namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
         for standard in STANDARDS {
             let run = run(&format!("twin-{name}"), standard, &main, &[("dep/dep.h", &dep)], "");
             assert_eq!(run.code, 5, "{name}");
-            if name == "adl" {
-                is_refused(&run, name, &[&["legacy::f()"]], reason, file);
-            } else {
-                let held = [(&["legacy::f()"][..], reason), (file, "refuted_name")];
-                let held = held.map(|(units, why)| (units.to_vec(), why, vec!["m.cpp"]));
-                assert_eq!(stays(&run.summary), held, "{name}");
-                assert_eq!(run.stop(), "base_verified", "{name}");
-            }
+            let mut held = vec![(vec!["legacy::f()"], "finding", vec!["m.cpp"])];
+            held.extend(then.iter().map(|&(unit, why)| (vec![unit], why, vec!["m.cpp"])));
+            assert_eq!(stays(&run.summary), held, "{name}");
+            assert_eq!(run.stop(), "base_verified", "{name}");
             assert!(run.patch.is_empty(), "{name}: {}", run.patch);
         }
     }
@@ -909,7 +903,7 @@ int main() { return Gl::read(legacy::F{}); }
     for standard in STANDARDS {
         let extra = [("dep/dep.h", dep), B];
         let run = run("global-friend", standard, main, &extra, "");
-        assert_eq!(stays(&run.summary), [(vec!["legacy::F"], "diagnostic", vec!["m.cpp"])]);
+        assert_eq!(stays(&run.summary), [(vec!["legacy::F"], "diagnosed_name", vec!["m.cpp"])]);
         assert!(control(&run.summary).get("refused_stay").is_none(), "{:?}", run.summary);
         let tag = format!("wp636-global-friend-ordinary-{standard}");
         let ordinary = migrate_at(standard, &tag, main, &extra, "", &[], None);

@@ -1,6 +1,7 @@
 //! WP-465. Join each piece of judge evidence independently against the exact
 //! image the worker read. No tokenization or lookup is done here.
 
+pub(super) mod diagnosed;
 pub(super) mod directives;
 mod issues;
 
@@ -40,6 +41,9 @@ pub(super) struct Survey {
     pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
     /// WP-898: the names that the plan of any reader refused at a place.
     pub refused_names: BTreeMap<Site, BTreeSet<Vec<u8>>>,
+    /// WP-938: the directory with what each reader's source was found to name, a
+    /// file for each. Only a rejected reader's is read.
+    pub found: Option<std::path::PathBuf>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
     pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
@@ -1107,6 +1111,7 @@ mod tests {
     use slip_model::verdict::SourcePoint;
     use slip_model::verdict::{FindingKind, Where};
     use slip_reduce::ladder::{Base, Insertion, Piece, Proposal, Proposals, Range, Rung};
+    use slip_refactor::relocate::found;
 
     const PATH: &[u8] = b"/src/pattern.h";
     const KEY: Digest = Digest([2; 32]);
@@ -1527,6 +1532,70 @@ mod tests {
         let mut error = diag(&[(Kind::Expansion, lo)]);
         error.sites[0].hi = hi;
         error
+    }
+
+    /// The place at `written` of `PATH`, for an invocation that begins at `mark`.
+    fn place(written: Option<u64>, mark: Option<u64>) -> found::Place {
+        let point = |at: Option<u64>| at.map(|at| (PATH.to_vec(), at));
+        found::Place { written: point(written), invocation: point(mark) }
+    }
+
+    /// `spec/landed/migrate/WP-938.md`, "Which place". The place of an error is one
+    /// of the sources, and there is none where an edit is, or beside one, or if the
+    /// text is not that of the image.
+    #[test]
+    fn wp938_only_a_place_without_an_edit_counts() {
+        let (survey, image, ladders, movers) = fixture();
+        let index = Index::new(&survey, &image, &ladders, &movers);
+        let places = |sites: &[(Kind, u32)]| index.unedited(&diag(sites));
+        // 5 is the 2 of the sources. The writes are 0..4 and 7..9 of the image.
+        assert_eq!(places(&[(Kind::Caret, 5)]), [place(Some(2), None)]);
+        for lo in [0, 2, 4, 7, 8, 9] {
+            assert_eq!(places(&[(Kind::Caret, lo)]), [], "{lo}");
+        }
+        // What the error is about goes before its caret. A frame is another place.
+        let both = [place(Some(6), None), place(Some(2), None)];
+        assert_eq!(places(&[(Kind::Caret, 5), (Kind::Frame, 6), (Kind::Subject, 10)]), both);
+        assert_eq!(places(&[(Kind::Frame, 5), (Kind::Range, 5), (Kind::Declaration, 5)]), []);
+        // A token of an expansion: where it is written, else only the invocation.
+        let of_macro = [(Kind::Caret, 5), (Kind::Expansion, 10)];
+        assert_eq!(places(&of_macro), [place(Some(2), Some(6))]);
+        assert_eq!(index.unedited(&invocation(10, 13)), [place(None, Some(6))]);
+        assert_eq!(index.unedited(&invocation(5, 9)), [], "a write is in the invocation");
+        let mut stale = diag(&[(Kind::Caret, 5)]);
+        stale.sites[0].file.content = content_digest(PRE);
+        assert_eq!(index.unedited(&stale), []);
+    }
+
+    /// The same. A name that is written once and expanded twice is told by its
+    /// invocation, where the error has it. All that is named at a place counts, and
+    /// of that what moves.
+    #[test]
+    fn wp938_a_place_names_all_the_movers_that_were_found_there() {
+        let [a, b, c, stays] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
+        let movers = BTreeSet::from([a, b, c]);
+        let rows = BTreeSet::from([
+            (place(Some(2), None), a),
+            (place(Some(2), None), stays),
+            (place(Some(6), Some(20)), a),
+            (place(Some(6), Some(30)), b),
+            (place(None, Some(20)), b),
+            (place(None, Some(20)), c),
+            (place(None, Some(30)), stays),
+        ]);
+        for (at, units) in [
+            (place(Some(2), None), &[a][..]),
+            (place(Some(3), None), &[]),
+            (place(Some(6), Some(20)), &[a]),
+            (place(Some(6), Some(30)), &[b]),
+            (place(Some(6), Some(40)), &[]),
+            (place(Some(6), None), &[a, b]),
+            (place(None, Some(20)), &[b, c]),
+            (place(None, Some(30)), &[]),
+        ] {
+            let units: BTreeSet<_> = units.iter().copied().collect();
+            assert_eq!(diagnosed::named(&rows, &at, &movers), units, "{at:?}");
+        }
     }
 
     /// `spec/landed/migrate/WP-884.md`, "An error inside an expansion".
