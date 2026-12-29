@@ -195,6 +195,147 @@
    "elapsed_s": 1260.87,
    "interval_s": 272.68,
    "pool_used_bytes": 7763374080
+  },
+  {
+   "judgment": 5,
+   "plan": 2,
+   "verify_round": 9223372036854775812,
+   "verify": {
+    "rejected": 99,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 6,
+   "ladder_reasons": {
+    "finding": 6
+   },
+   "other_issues": {
+    "binding": 5,
+    "spelling": 5
+   },
+   "first_diagnostics": [],
+   "counters": {
+    "verify.relaxed.accepted": 1185,
+    "verify.relaxed.strings": 32,
+    "verify.relaxed.attempts_accepted": 211,
+    "verify.relaxed.gained": 7552,
+    "verify.relaxed.refused": 7557,
+    "verify.relaxed.sets_only": 7557,
+    "verify.relaxed.assertion_pairs": 112,
+    "verify.relaxed.patterns": 1153,
+    "verify.relaxed.refused.no_unit": 7,
+    "verify.relaxed.attempts_unproven": 2,
+    "verify.relaxed.found_differs": 3,
+    "verify.relaxed.lost": 3
+   },
+   "proposed_owned": 859,
+   "elapsed_s": 1512.26,
+   "interval_s": 251.39,
+   "pool_used_bytes": 7966625792
+  },
+  {
+   "judgment": 6,
+   "plan": 2,
+   "verify_round": 9223372036854775813,
+   "verify": {
+    "rejected": 99,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 6,
+   "ladder_reasons": {
+    "finding": 6
+   },
+   "other_issues": {
+    "binding": 5,
+    "spelling": 5
+   },
+   "first_diagnostics": [],
+   "counters": {
+    "verify.relaxed.accepted": 1185,
+    "verify.relaxed.strings": 32,
+    "verify.relaxed.attempts_accepted": 211,
+    "verify.relaxed.gained": 7552,
+    "verify.relaxed.refused": 7557,
+    "verify.relaxed.sets_only": 7557,
+    "verify.relaxed.assertion_pairs": 112,
+    "verify.relaxed.patterns": 1153,
+    "verify.relaxed.refused.no_unit": 7,
+    "verify.relaxed.attempts_unproven": 2,
+    "verify.relaxed.found_differs": 3,
+    "verify.relaxed.lost": 3
+   },
+   "proposed_owned": 859,
+   "elapsed_s": 1765.58,
+   "interval_s": 253.32,
+   "pool_used_bytes": 8667328512,
+   "next_plan": 3,
+   "net_loss": 38,
+   "new_stays": {
+    "S7/dependent_to_primary": 14,
+    "S7/primary_to_dependent": 15,
+    "S6/pin": 9
+   },
+   "examples": [
+    "clang::FileID",
+    "clang::PartialDiagnostic",
+    "clang::operator==(const clang::SourceLocation &, const clang::SourceLocation &)",
+    "clang::ASTWriter"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 7,
+   "plan": 3,
+   "verify_round": 9223372036854775814,
+   "verify": {
+    "not_parsed": 50,
+    "rejected": 53,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 55,
+   "ladder_reasons": {
+    "diagnostic": 50,
+    "finding": 5
+   },
+   "other_issues": {
+    "spelling": 10
+   },
+   "first_diagnostics": [
+    {
+     "readers": 49,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 1,
+     "example": "OpenCLOptions.cpp",
+     "message": "use of undeclared identifier 'OCL_C_11P'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 123,
+    "verify.relaxed.gained": 5897,
+    "verify.relaxed.refused": 5974,
+    "verify.relaxed.sets_only": 5974,
+    "verify.relaxed.accepted": 635,
+    "verify.relaxed.assertion_pairs": 76,
+    "verify.relaxed.lost": 95,
+    "verify.relaxed.patterns": 611,
+    "verify.relaxed.refused.no_unit": 7,
+    "verify.relaxed.strings": 24,
+    "verify.relaxed.found_differs": 1
+   },
+   "proposed_owned": 821,
+   "elapsed_s": 2169.85,
+   "interval_s": 404.27,
+   "pool_used_bytes": 9145999360
   }
  ]
 }
