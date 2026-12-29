@@ -154,7 +154,8 @@ fn wp904_a_root_of_two_components_keeps_the_line() {
 
 /// Anything else between two components is still refused. The refusal is asserted in
 /// `slip_refactor`'s `rq_comment_in_name_refuses`; the same program with a line break alone
-/// is published above.
+/// is published above. The name keeps its text, so the class it names stays (WP-884), and
+/// `It`, which has the name in it. The function beside them moves.
 #[test]
 fn wp904_a_comment_or_a_line_splice_in_a_name_is_still_not_respelled() {
     for (name, written) in [
@@ -163,7 +164,16 @@ fn wp904_a_comment_or_a_line_splice_in_a_name_is_still_not_respelled() {
         ("splice", "legacy::proj::\\\n Rec"),
         ("break-and-comment", "legacy::\n proj::/*c*/Rec"),
     ] {
-        nothing_is_published(name, written);
+        let case = case(name, CAST, [written, written]);
+        moves(&case, ENGINE);
+        let root = test_root(&format!("name-gaps-{name}-stays"));
+        let (_, said, summary) = run(&root, &case.source, ENGINE, "c++17", &clang());
+        let census = get_field(&summary, "stayer_census").unwrap();
+        let rows = get_field(census, "rows").and_then(Value::as_array).unwrap();
+        let mut stay: Vec<_> = rows.iter().filter_map(|row| get_str(row, "name")).collect();
+        stay.sort_unstable();
+        assert_eq!(stay, ["legacy::proj::It", "legacy::proj::Rec"], "{name}: {said}");
+        assert_eq!(get_u64(census, "movers"), Some(1), "{name}: {said}");
     }
 }
 
