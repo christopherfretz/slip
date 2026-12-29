@@ -1,0 +1,3 @@
+move legacy::cfg -> acme::cfg: regAll
+# accepted by: records
+unit equal

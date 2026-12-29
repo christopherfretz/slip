@@ -1,0 +1,3 @@
+move legacy -> acme: proj
+# accepted by: records (the log: accepted 1 changed text of a printed macro argument)
+unit equal

@@ -1,0 +1,3 @@
+rename legacy -> acme
+# accepted by: compiled comparison, g++ 13.3.0
+unit equal

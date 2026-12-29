@@ -1,0 +1,3 @@
+move legacy::proj -> acme::proj: Rec
+# accepted by: records
+unit equal

@@ -1,0 +1,3 @@
+# map not expressible: `legacy::proj::imp::R` stays; `A` of the same namespace moves, and so do `f`, `g` one level up. One `move` line takes direct members of one namespace, and `stay` takes only specializations.
+# accepted by: records
+unit equal
