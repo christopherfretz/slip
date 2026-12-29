@@ -857,8 +857,13 @@ fn wp979_an_equal_digest_speaks_against_proof_rows_alone() {
         m.rows.place(OTHER, RowId { reader: READER, kind, place });
     };
     refused("an item of another class", &|of| of.more_of = spelling, "an item of class spelling");
-    let split: fn(&mut Measured) = |m| m.rows.add(READER, OTHER, issues::SPLIT, Value::Null);
-    refused("a split unit", &|of| of.more_of = split, "");
+    // It has a place, so its row is of the class `proof`.
+    let split: fn(&mut Measured) = |m| {
+        let (kind, place) = ((issues::SPLIT, None), Some(Place::Key(MOVER)));
+        m.rows.add(READER, OTHER, issues::SPLIT, Value::Null);
+        m.rows.place(OTHER, RowId { reader: READER, kind, place });
+    };
+    refused("a split unit", &|of| of.more_of = split, "more against it than rows");
     refused("more than rows", &|of| of.by_rows = false, "more against it than rows");
     refused("a row that is not written", &|of| of.more = 1, "not every row of it is recorded");
     refused("no verdict", &|of| of.lost = true, "it has no verdict");
