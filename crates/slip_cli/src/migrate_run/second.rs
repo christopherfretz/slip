@@ -1351,6 +1351,21 @@ pub(super) mod tests {
         assert_eq!(why, Some(barred_by("derived_indeterminate")));
     }
 
+    #[test]
+    fn zz_every_other_kind_bars_a_reader_without_a_moved_name() {
+        for kind in [
+            FindingKind::Added,
+            FindingKind::Indeterminate,
+            FindingKind::DerivedOnlyPre,
+            FindingKind::DerivedOnlyPost,
+            FindingKind::SideEffectUnplaced,
+        ] {
+            let why = without_a_moved_name(kind);
+            println!("zz {kind:?}: {why:?}");
+            assert!(why.is_some(), "{kind:?}");
+        }
+    }
+
     /// WP-907: a run counts the accepted readers without a moved name, and names
     /// them in the order of their main files.
     #[test]
