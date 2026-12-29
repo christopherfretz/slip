@@ -102,8 +102,8 @@
    "next_plan": 2,
    "net_loss": 2,
    "new_stays": {
-    "ownership_merge": 1,
-    "diagnostic": 1
+    "diagnostic": 1,
+    "ownership_merge": 1
    },
    "examples": [
     "clang::TargetOptions",
@@ -276,9 +276,9 @@
    "next_plan": 3,
    "net_loss": 38,
    "new_stays": {
-    "S7/primary_to_dependent": 15,
     "S7/dependent_to_primary": 14,
-    "S6/pin": 9
+    "S6/pin": 9,
+    "S7/primary_to_dependent": 15
    },
    "examples": [
     "clang::FileID",
@@ -384,8 +384,8 @@
    "next_plan": 4,
    "net_loss": 2,
    "new_stays": {
-    "finding": 1,
-    "S7/primary_to_dependent": 1
+    "S7/primary_to_dependent": 1,
+    "finding": 1
    },
    "examples": [
     "clang::IdentifierTable",
@@ -544,6 +544,154 @@
    "elapsed_s": 3483.65,
    "interval_s": 360.93,
    "pool_used_bytes": 9561436160
+  },
+  {
+   "judgment": 12,
+   "plan": 5,
+   "verify_round": 9223372036854775819,
+   "verify": {
+    "rejected": 58,
+    "not_parsed": 41,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 43,
+   "ladder_reasons": {
+    "diagnostic": 41,
+    "finding": 2
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 41,
+     "example": "ARC.cpp",
+     "message": "unknown type name 'OpenCLVersionID'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 459,
+    "verify.relaxed.strings": 25,
+    "verify.relaxed.attempts_accepted": 77,
+    "verify.relaxed.gained": 5370,
+    "verify.relaxed.refused": 5449,
+    "verify.relaxed.sets_only": 5449,
+    "verify.relaxed.assertion_pairs": 72,
+    "verify.relaxed.lost": 81,
+    "verify.relaxed.patterns": 434,
+    "verify.relaxed.found_differs": 3
+   },
+   "proposed_owned": 816,
+   "elapsed_s": 3656.48,
+   "interval_s": 172.83,
+   "pool_used_bytes": 9574547456,
+   "next_plan": 6,
+   "net_loss": 1,
+   "new_stays": {
+    "diagnostic": 1
+   },
+   "examples": [
+    "clang::(anonymous namespace)::encodeOpenCLVersion(unsigned int)"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 13,
+   "plan": 6,
+   "verify_round": 9223372036854775820,
+   "verify": {
+    "not_parsed": 62,
+    "rejected": 41,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 63,
+   "ladder_reasons": {
+    "diagnostic": 62,
+    "finding": 1
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 41,
+     "example": "ARC.cpp",
+     "message": "unknown type name 'OpenCLVersionID'"
+    },
+    {
+     "readers": 21,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 65,
+    "verify.relaxed.gained": 4337,
+    "verify.relaxed.refused": 4406,
+    "verify.relaxed.sets_only": 4406,
+    "verify.relaxed.accepted": 370,
+    "verify.relaxed.assertion_pairs": 58,
+    "verify.relaxed.lost": 71,
+    "verify.relaxed.patterns": 352,
+    "verify.relaxed.strings": 18,
+    "verify.relaxed.found_differs": 1
+   },
+   "proposed_owned": 815,
+   "elapsed_s": 4009.44,
+   "interval_s": 352.96,
+   "pool_used_bytes": 9727115264
+  },
+  {
+   "judgment": 14,
+   "plan": 6,
+   "verify_round": 9223372036854775821,
+   "verify": {
+    "rejected": 58,
+    "not_parsed": 41,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 43,
+   "ladder_reasons": {
+    "diagnostic": 41,
+    "finding": 2
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 41,
+     "example": "ARC.cpp",
+     "message": "unknown type name 'OpenCLVersionID'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 459,
+    "verify.relaxed.strings": 25,
+    "verify.relaxed.attempts_accepted": 77,
+    "verify.relaxed.gained": 5370,
+    "verify.relaxed.refused": 5449,
+    "verify.relaxed.sets_only": 5449,
+    "verify.relaxed.assertion_pairs": 72,
+    "verify.relaxed.lost": 81,
+    "verify.relaxed.patterns": 434,
+    "verify.relaxed.found_differs": 3
+   },
+   "proposed_owned": 815,
+   "elapsed_s": 4179.39,
+   "interval_s": 169.95,
+   "pool_used_bytes": 9903910912,
+   "next_plan": 7,
+   "net_loss": 1,
+   "new_stays": {
+    "S6/pin": 1
+   },
+   "examples": [
+    "clang::(anonymous namespace)::isOpenCLVersionContainedInMask(const clang::LangOptions &, unsigned int)"
+   ],
+   "returned_to_move": 0
   }
  ]
 }
