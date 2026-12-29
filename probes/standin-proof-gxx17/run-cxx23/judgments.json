@@ -103,8 +103,8 @@
    "next_plan": 2,
    "net_loss": 3,
    "new_stays": {
-    "diagnostic": 1,
     "emitted": 1,
+    "diagnostic": 1,
     "ownership_merge": 1
    },
    "examples": [
@@ -212,10 +212,10 @@
    "next_plan": 3,
    "net_loss": 38,
    "new_stays": {
-    "S7/dependent_to_primary": 14,
-    "reach": 7,
+    "finding": 2,
     "S7/primary_to_dependent": 15,
-    "finding": 2
+    "S7/dependent_to_primary": 14,
+    "reach": 7
    },
    "examples": [
     "clang::FileID",
@@ -452,10 +452,242 @@
    "next_plan": 5,
    "net_loss": 1,
    "new_stays": {
-    "S6/pin": 1
+    "unnamed_view": 1
    },
    "examples": [
     "clang::(anonymous namespace)::OpenCLVersionID"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 9,
+   "plan": 5,
+   "verify_round": 9223372036854775816,
+   "verify": {
+    "not_parsed": 64,
+    "rejected": 39,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 66,
+   "ladder_reasons": {
+    "diagnostic": 64,
+    "finding": 2
+   },
+   "other_issues": {
+    "spelling": 3
+   },
+   "first_diagnostics": [
+    {
+     "readers": 41,
+     "example": "ARC.cpp",
+     "message": "unknown type name 'OpenCLVersionID'"
+    },
+    {
+     "readers": 21,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "use of undeclared identifier 'diag'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 65,
+    "verify.relaxed.gained": 4131,
+    "verify.relaxed.refused": 4196,
+    "verify.relaxed.sets_only": 4196,
+    "verify.relaxed.accepted": 317,
+    "verify.relaxed.assertion_pairs": 55,
+    "verify.relaxed.lost": 66,
+    "verify.relaxed.patterns": 298,
+    "verify.relaxed.strings": 19,
+    "verify.relaxed.refused.no_unit": 2
+   },
+   "proposed_owned": 817,
+   "elapsed_s": 2795.43,
+   "interval_s": 344.67,
+   "pool_used_bytes": 9158860800
+  },
+  {
+   "judgment": 10,
+   "plan": 5,
+   "verify_round": 9223372036854775817,
+   "verify": {
+    "rejected": 56,
+    "not_parsed": 43,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 45,
+   "ladder_reasons": {
+    "diagnostic": 43,
+    "finding": 2
+   },
+   "other_issues": {
+    "spelling": 3
+   },
+   "first_diagnostics": [
+    {
+     "readers": 41,
+     "example": "ARC.cpp",
+     "message": "unknown type name 'OpenCLVersionID'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "use of undeclared identifier 'diag'"
+    },
+    {
+     "readers": 1,
+     "example": "IdentifierTable.cpp",
+     "message": "use of undeclared identifier 'tok'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 406,
+    "verify.relaxed.strings": 26,
+    "verify.relaxed.attempts_accepted": 77,
+    "verify.relaxed.gained": 5164,
+    "verify.relaxed.refused": 5239,
+    "verify.relaxed.sets_only": 5239,
+    "verify.relaxed.assertion_pairs": 69,
+    "verify.relaxed.lost": 76,
+    "verify.relaxed.patterns": 380,
+    "verify.relaxed.refused.no_unit": 2
+   },
+   "proposed_owned": 817,
+   "elapsed_s": 2949.27,
+   "interval_s": 153.84,
+   "pool_used_bytes": 9241243648,
+   "next_plan": 6,
+   "net_loss": 1,
+   "new_stays": {
+    "diagnostic": 1
+   },
+   "examples": [
+    "clang::(anonymous namespace)::encodeOpenCLVersion(unsigned int)"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 11,
+   "plan": 6,
+   "verify_round": 9223372036854775818,
+   "verify": {
+    "not_parsed": 64,
+    "rejected": 39,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 66,
+   "ladder_reasons": {
+    "diagnostic": 64,
+    "finding": 2
+   },
+   "other_issues": {
+    "spelling": 3
+   },
+   "first_diagnostics": [
+    {
+     "readers": 41,
+     "example": "ARC.cpp",
+     "message": "unknown type name 'OpenCLVersionID'"
+    },
+    {
+     "readers": 21,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "use of undeclared identifier 'diag'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 65,
+    "verify.relaxed.gained": 4131,
+    "verify.relaxed.refused": 4196,
+    "verify.relaxed.sets_only": 4196,
+    "verify.relaxed.accepted": 317,
+    "verify.relaxed.assertion_pairs": 55,
+    "verify.relaxed.lost": 66,
+    "verify.relaxed.patterns": 298,
+    "verify.relaxed.strings": 19,
+    "verify.relaxed.refused.no_unit": 2
+   },
+   "proposed_owned": 816,
+   "elapsed_s": 3290.14,
+   "interval_s": 340.87,
+   "pool_used_bytes": 9224830976
+  },
+  {
+   "judgment": 12,
+   "plan": 6,
+   "verify_round": 9223372036854775819,
+   "verify": {
+    "rejected": 56,
+    "not_parsed": 43,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 45,
+   "ladder_reasons": {
+    "diagnostic": 43,
+    "finding": 2
+   },
+   "other_issues": {
+    "spelling": 3
+   },
+   "first_diagnostics": [
+    {
+     "readers": 41,
+     "example": "ARC.cpp",
+     "message": "unknown type name 'OpenCLVersionID'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "use of undeclared identifier 'diag'"
+    },
+    {
+     "readers": 1,
+     "example": "IdentifierTable.cpp",
+     "message": "use of undeclared identifier 'tok'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 406,
+    "verify.relaxed.strings": 26,
+    "verify.relaxed.attempts_accepted": 77,
+    "verify.relaxed.gained": 5164,
+    "verify.relaxed.refused": 5239,
+    "verify.relaxed.sets_only": 5239,
+    "verify.relaxed.assertion_pairs": 69,
+    "verify.relaxed.lost": 76,
+    "verify.relaxed.patterns": 380,
+    "verify.relaxed.refused.no_unit": 2
+   },
+   "proposed_owned": 816,
+   "elapsed_s": 3444.03,
+   "interval_s": 153.89,
+   "pool_used_bytes": 9378336768,
+   "next_plan": 7,
+   "net_loss": 1,
+   "new_stays": {
+    "S6/pin": 1
+   },
+   "examples": [
+    "clang::(anonymous namespace)::isOpenCLVersionContainedInMask(const clang::LangOptions &, unsigned int)"
    ],
    "returned_to_move": 0
   }
