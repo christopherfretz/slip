@@ -1,0 +1,105 @@
+reader	previous	digest	compiled	decision	unit_reason	live_equal	live_equal_in_core	live_different	live_unknown	live_added	live_removed	listed	unknown_rows_by_reason	dropped	by_owner	verify_wall_s	verify_cpu_s	verify_peak_bytes
+AArch64.cpp	unknown	unknown	equal	compiled	-	1816	0	0	1	0	0	1	1 NotCovered(type as written)	0	none	11.433	11.390	912957440
+AMDGPU.cpp	unknown	equal	equal	records+digest	-	1334	0	0	0	0	0	0	none	0	none	9.859	9.830	735690752
+ARC.cpp	unknown	equal	equal	records+digest	-	822	0	0	0	0	0	0	none	0	none	8.160	8.140	641314816
+ARM.cpp	unknown	unknown	equal	compiled	-	1582	0	0	1	0	0	1	1 NotCovered(type as written)	0	none	10.422	10.400	850964480
+ASTSourceDescriptor.cpp	equal	equal	equal	records+digest	-	504	0	0	0	0	0	0	none	0	none	4.450	4.430	354512896
+AVR.cpp	unknown	unknown	equal	compiled	-	1088	0	0	2	0	0	2	2 RefersToUnkeyable(Unsupported)	0	none	6.806	6.780	488648704
+Attributes.cpp	unknown	equal	equal	records+digest	-	1059	0	0	0	0	0	0	none	0	none	9.302	9.270	615469056
+BPF.cpp	unknown	equal	equal	records+digest	-	918	0	0	0	0	0	0	none	0	none	8.197	8.170	630534144
+Builtins.cpp	unknown	equal	equal	records+digest	-	1031	0	0	0	0	0	0	none	0	none	7.579	7.560	526872576
+CLWarnings.cpp	equal	equal	equal	records+digest	-	30	0	0	0	0	0	0	none	0	none	0.245	0.230	74981376
+CSKY.cpp	unknown	equal	equal	records+digest	-	930	0	0	0	0	0	0	none	0	none	6.784	6.760	514031616
+CharInfo.cpp	equal	equal	equal	records+digest	-	67	0	0	0	0	0	0	none	0	none	3.034	3.020	282574848
+CharInfoTest.cpp	equal_in_core	equal_in_core	equal	compiled	-	755	16	0	0	0	0	16	none	0	none	7.287	7.260	480174080
+CodeGenOptions.cpp	equal	equal	equal	records+digest	-	437	0	0	0	0	0	0	none	0	none	4.640	4.620	372269056
+Cuda.cpp	equal	equal	equal	records+digest	-	178	0	0	0	0	0	0	none	0	none	3.224	3.210	275763200
+DarwinSDKInfo.cpp	unknown	unknown	equal	compiled	-	1257	0	0	1	0	0	1	1 NotCovered(type as written)	0	none	9.341	9.300	716120064
+DarwinSDKInfoTest.cpp	equal_in_core	equal_in_core	equal	compiled	-	970	7	0	0	0	0	7	none	0	none	12.941	12.890	881094656
+DependencyDirectivesScanner.cpp	different	equal	equal	records+digest	-	1029	0	0	0	0	0	0	none	0	none	7.069	7.050	485765120
+Diagnostic.cpp	unknown	unknown	equal	compiled	-	2344	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	12.634	12.590	808521728
+DiagnosticIDs.cpp	equal	equal	equal	records+digest	-	1585	0	0	0	0	0	0	none	0	none	30.551	30.510	1146568704
+DiagnosticOptions.cpp	equal	equal	equal	records+digest	-	85	0	0	0	0	0	0	none	0	none	3.450	3.440	278597632
+DiagnosticTest.cpp	equal_in_core	equal_in_core	equal	compiled	-	1630	1	0	0	0	0	1	none	0	none	9.321	9.290	653991936
+DirectX.cpp	unknown	equal	equal	records+digest	-	791	0	0	0	0	0	0	none	0	none	6.673	6.650	483377152
+ExpressionTraits.cpp	equal	equal	equal	records+digest	-	5	0	0	0	0	0	0	none	0	none	0.087	0.080	61440000
+FileEntry.cpp	equal	equal	equal	records+digest	-	308	0	0	0	0	0	0	none	0	none	7.859	7.820	608022528
+FileEntryTest.cpp	equal	equal	equal	records+digest	-	1527	0	0	0	0	0	0	none	0	none	7.375	7.350	522379264
+FileManager.cpp	unknown	unknown	equal	compiled	-	2248	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	9.802	9.760	679747584
+FileManagerTest.cpp	equal	equal	equal	records+digest	-	2525	0	0	0	0	0	0	none	0	none	13.180	13.140	936833024
+FileSystemStatCache.cpp	equal	equal	equal	records+digest	-	582	0	0	0	0	0	0	none	0	none	7.729	7.700	603910144
+HeaderMap.cpp	equal	equal	equal	records+digest	-	879	0	0	0	0	0	0	none	0	none	9.399	9.370	635711488
+HeaderSearch.cpp	different	equal	equal	records+digest	-	5082	0	0	0	0	0	0	none	0	none	18.382	18.330	1133363200
+Hexagon.cpp	unknown	equal	equal	records+digest	-	1042	0	0	0	0	0	0	none	0	none	8.543	8.520	640299008
+IdentifierTable.cpp	different	equal	equal	records+digest	-	1277	0	0	0	0	0	0	none	0	none	8.609	8.570	643112960
+InitHeaderSearch.cpp	different	equal	equal	records+digest	-	2446	0	0	0	0	0	0	none	0	none	14.976	14.930	964390912
+Lanai.cpp	unknown	equal	equal	records+digest	-	941	0	0	0	0	0	0	none	0	none	6.922	6.900	486371328
+LangOptions.cpp	equal	equal	equal	records+digest	-	700	0	0	0	0	0	0	none	0	none	4.310	4.290	382414848
+LangStandards.cpp	equal	equal	equal	records+digest	-	231	0	0	0	0	0	0	none	0	none	3.592	3.580	324218880
+Le64.cpp	unknown	equal	equal	records+digest	-	792	0	0	0	0	0	0	none	0	none	7.968	7.940	632438784
+Lexer.cpp	unknown	unknown	equal	compiled	-	2987	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	19.953	19.780	1086173184
+LineOffsetMappingTest.cpp	equal	equal	equal	records+digest	-	669	0	0	0	0	0	0	none	0	none	14.221	14.120	921706496
+LiteralSupport.cpp	unknown	equal	equal	records+digest	-	2926	0	0	0	0	0	0	none	0	none	18.731	18.680	1121529856
+LoongArch.cpp	unknown	unknown	equal	compiled	-	1161	0	0	2	0	0	2	2 RefersToUnkeyable(Unsupported)	0	none	9.810	9.780	751210496
+M68k.cpp	unknown	unknown	equal	compiled	-	1126	0	0	2	0	0	2	2 RefersToUnkeyable(Unsupported)	0	none	8.727	8.680	664748032
+MSP430.cpp	unknown	equal	equal	records+digest	-	820	0	0	0	0	0	0	none	0	none	6.921	6.890	483540992
+MacroArgs.cpp	different	equal	equal	records+digest	-	1866	0	0	0	0	0	0	none	0	none	15.966	15.920	1067786240
+MacroInfo.cpp	different	unknown	equal	compiled	-	1727	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	15.718	15.660	1080164352
+MakeSupport.cpp	equal	equal	equal	records+digest	-	101	0	0	0	0	0	0	none	0	none	3.045	3.030	266862592
+Mips.cpp	unknown	equal	equal	records+digest	-	1263	0	0	0	0	0	0	none	0	none	9.852	9.820	705232896
+Module.cpp	unknown	equal	equal	records+digest	-	3032	0	0	0	0	0	0	none	0	none	12.432	12.380	791871488
+ModuleMap.cpp	unknown	unknown	equal	compiled	-	5668	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	18.578	18.530	1095897088
+NVPTX.cpp	unknown	equal	equal	records+digest	-	1094	0	0	0	0	0	0	none	0	none	8.298	8.280	646774784
+NoSanitizeList.cpp	equal	equal	equal	records+digest	-	748	0	0	0	0	0	0	none	0	none	10.841	10.790	777211904
+OSTargets.cpp	unknown	unknown	equal	compiled	-	378	0	0	1	0	0	1	1 NotCovered(type as written)	0	none	6.115	6.090	475074560
+ObjCRuntime.cpp	unknown	unknown	equal	compiled	-	276	0	0	1	0	0	1	1 NotCovered(type as written)	0	none	3.734	3.710	334032896
+OpenCLOptions.cpp	unknown	equal	equal	records+digest	-	1078	0	0	0	0	0	0	none	0	none	7.273	7.250	536137728
+OpenMPKinds.cpp	equal	equal	equal	records+digest	-	1109	0	0	0	0	0	0	none	0	none	5.999	5.980	478556160
+OperatorPrecedence.cpp	equal	equal	equal	records+digest	-	3	0	0	0	0	0	0	none	0	none	0.566	0.550	102871040
+PNaCl.cpp	unknown	equal	equal	records+digest	-	824	0	0	0	0	0	0	none	0	none	6.746	6.730	483459072
+PPC.cpp	unknown	unknown	equal	compiled	-	1473	0	0	1	0	0	1	1 NotCovered(type as written)	0	none	9.865	9.830	773332992
+PPCaching.cpp	different	equal	equal	records+digest	-	1851	0	0	0	0	0	0	none	0	none	15.791	15.730	1063645184
+PPCallbacks.cpp	equal	equal	equal	records+digest	-	504	0	0	0	0	0	0	none	0	none	11.302	11.260	797380608
+PPConditionalDirectiveRecord.cpp	equal	equal	equal	records+digest	-	820	0	0	0	0	0	0	none	0	none	11.409	11.370	792649728
+PPDirectives.cpp	unknown	unknown	equal	compiled	-	5759	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	21.643	21.550	1198456832
+PPExpressions.cpp	unknown	unknown	equal	compiled	-	2892	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	19.079	19.030	1042522112
+PPLexerChange.cpp	unknown	unknown	equal	compiled	-	4190	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	17.054	17.000	1106608128
+PPMacroExpansion.cpp	unknown	unknown	equal	compiled	-	4752	0	0	3	0	0	3	2 NotCovered(type as written), 1 RefersToUnkeyable(Unsupported)	0	none	20.384	20.310	1177006080
+ParsedAttrInfo.cpp	equal	equal	equal	records+digest	-	252	0	0	0	0	0	0	none	0	none	4.496	4.480	356397056
+Pragma.cpp	unknown	equal	equal	records+digest	-	3865	0	0	0	0	0	0	none	0	none	18.431	18.370	1005613056
+PreprocessingRecord.cpp	unknown	unknown	equal	compiled	-	1364	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	11.900	11.860	818491392
+Preprocessor.cpp	unknown	unknown	equal	compiled	-	5646	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	19.714	19.660	1056342016
+PreprocessorLexer.cpp	different	unknown	equal	compiled	-	1467	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	15.830	15.770	1072271360
+ProfileList.cpp	different	equal	equal	records+digest	-	1030	0	0	0	0	0	0	none	0	none	11.746	11.710	817025024
+RISCV.cpp	unknown	unknown	equal	compiled	-	1995	0	0	2	0	0	2	2 RefersToUnkeyable(Unsupported)	0	none	10.531	10.500	817664000
+RISCVVIntrinsicUtils.cpp	equal	equal	equal	records+digest	-	1376	0	0	0	0	0	0	none	0	none	4.572	4.550	362860544
+SPIR.cpp	unknown	equal	equal	records+digest	-	1142	0	0	0	0	0	0	none	0	none	6.921	6.900	489615360
+SanitizerSpecialCaseList.cpp	different	equal	equal	records+digest	-	592	0	0	0	0	0	0	none	0	none	4.478	4.450	398561280
+Sanitizers.cpp	equal	equal	equal	records+digest	-	443	0	0	0	0	0	0	none	0	none	3.888	3.880	327802880
+SanitizersTest.cpp	equal	equal	equal	records+digest	-	934	0	0	0	0	0	0	none	0	none	7.831	7.800	596152320
+Sarif.cpp	unknown	unknown	equal	compiled	-	2050	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	12.212	12.170	877539328
+SarifTest.cpp	unknown	unknown	equal	compiled	-	3645	1	0	2	0	0	3	2 NotCovered(type as written)	0	none	19.231	19.160	1205178368
+ScratchBuffer.cpp	unknown	unknown	equal	compiled	-	505	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	11.092	11.040	758652928
+SourceLocation.cpp	unknown	unknown	equal	compiled	-	918	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	10.759	10.720	769638400
+SourceManager.cpp	unknown	unknown	equal	compiled	source: the front end refuses the move of the plan: DestinationAmbiguous: `clang::operator==` and `llvm::operator==(const llvm::DenseMapIterator<clang::FileID, Entry> &, const llvm::DenseMapIterator<clang::FileID, Entry> &)`	0	0	0	0	0	0	0	none	0	none	12.850	12.800	853430272
+SourceManagerTest.cpp	unknown	unknown	different	refused	-	4857	5	0	1	0	0	6	1 RefersToUnkeyable(Unsupported)	0	none	22.609	22.540	1253134336
+SourceMgrAdapter.cpp	unknown	unknown	equal	compiled	-	1041	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	10.708	10.670	769241088
+Sparc.cpp	unknown	equal	equal	records+digest	-	977	0	0	0	0	0	0	none	0	none	6.776	6.760	486899712
+Stack.cpp	equal	equal	equal	records+digest	-	83	0	0	0	0	0	0	none	0	none	3.055	3.040	271310848
+SystemZ.cpp	unknown	equal	equal	records+digest	-	994	0	0	0	0	0	0	none	0	none	8.129	8.100	635916288
+TCE.cpp	unknown	equal	equal	records+digest	-	826	0	0	0	0	0	0	none	0	none	6.956	6.930	483090432
+TargetID.cpp	unknown	unknown	equal	compiled	-	889	0	0	3	0	0	3	1 NotCovered(type as written), 2 RefersToUnkeyable(Unsupported)	0	none	4.183	4.170	340447232
+TargetInfo.cpp	unknown	equal	equal	records+digest	-	1248	0	0	0	0	0	0	none	0	none	8.119	8.100	554962944
+Targets.cpp	unknown	unknown	equal	compiled	-	10864	0	0	3	0	0	3	1 NotCovered(type as written), 2 RefersToUnkeyable(Unsupported)	0	none	26.800	26.680	1539739648
+TokenConcatenation.cpp	different	equal	equal	records+digest	-	1421	0	0	0	0	0	0	none	0	none	17.207	17.160	1009098752
+TokenKinds.cpp	equal	equal	equal	records+digest	-	10	0	0	0	0	0	0	none	0	none	0.600	0.580	116355072
+TokenLexer.cpp	different	unknown	equal	compiled	-	2077	0	0	1	0	0	1	1 RefersToUnkeyable(Unsupported)	0	none	17.331	17.270	1120952320
+TypeTraits.cpp	equal	equal	equal	records+digest	-	17	0	0	0	0	0	0	none	0	none	0.117	0.110	68579328
+VE.cpp	unknown	equal	equal	records+digest	-	840	0	0	0	0	0	0	none	0	none	8.365	8.340	641142784
+Version.cpp	equal	equal	equal	records+digest	-	217	0	0	0	0	0	0	none	0	none	3.211	3.190	271241216
+Warnings.cpp	equal	equal	equal	records+digest	-	518	0	0	0	0	0	0	none	0	none	5.940	5.920	442290176
+WebAssembly.cpp	unknown	equal	equal	records+digest	-	1166	0	0	0	0	0	0	none	0	none	9.605	9.580	734777344
+X86.cpp	unknown	unknown	equal	compiled	-	1812	0	0	2	0	0	2	2 RefersToUnkeyable(Unsupported)	0	none	10.253	10.230	808542208
+XCore.cpp	unknown	equal	equal	records+digest	-	828	0	0	0	0	0	0	none	0	none	8.142	8.120	631095296
+XRayInstr.cpp	equal	equal	equal	records+digest	-	177	0	0	0	0	0	0	none	0	none	3.218	3.200	271765504
+XRayLists.cpp	equal	equal	equal	records+digest	-	761	0	0	0	0	0	0	none	0	none	10.872	10.830	785059840
