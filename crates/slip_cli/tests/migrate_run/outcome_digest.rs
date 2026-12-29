@@ -17,10 +17,14 @@ int main() { return legacy::g() - 7; }\n";
 /// The same with a class.
 const CLASS: &str = "namespace legacy { struct S { int v; }; inline int g() { return 7; } }
 int main() { legacy::S s{0}; return legacy::g() - 7 + s.v; }\n";
-/// The same with an unnamed class, for which this front end has no key.
-const UNNAMED_CLASS: &str =
+/// The front end can key the unnamed member type by its ordinal in S.
+const UNNAMED_MEMBER: &str =
     "namespace legacy { struct S { union { int i; char c; } u; }; inline int g() { return 7; } }
 int main() { legacy::S s{{0}}; return legacy::g() - 7 + s.u.i; }\n";
+/// An object at namespace scope does not give its type a linkage name.
+const UNNAMED_CLASS: &str = "static union { int i; char c; } u;
+namespace legacy { inline int g() { return 7; } }
+int main() { return legacy::g() - 7 + u.i; }\n";
 
 struct Ended {
     code: i32,
@@ -193,15 +197,14 @@ int main() { return legacy::stay() + legacy::g() - 7; }\n";
     unknown_for("unnamed-stay", &case, "StayInUnnamedNamespace");
 }
 
-/// The front end moves a whole namespace only to a path that the source does not
-/// have. A destination that holds code already makes the reader `unknown`. The list
-/// of the members that move, which the map was before, is `equal` here.
+/// WP-958 §1. A namespace can merge into one that already has members.
 #[test]
-fn known_front_end_wp956_an_occupied_destination_is_unknown() {
+fn wp956_an_occupied_destination_is_equal() {
     let main = "namespace acme { inline int there() { return 3; } }
 namespace legacy { inline int g() { return 4; } }
 int main() { return acme::there() + legacy::g() - 7; }\n";
-    unknown_for("occupied", &program("occupied", main), "DestinationCollision of the namespace");
+    let ended = equal_without_a_compiler("occupied", &program("occupied", main));
+    assert_eq!(ended.table("accepted", "equal"), 1);
 }
 
 /// The front end refuses the map of the reader with `error`. The records accept the
@@ -284,7 +287,7 @@ fn wp953_an_unknown_digest_accepts_nothing() {
 }
 
 /// Why the digest does not know [`UNNAMED_CLASS`].
-const UNNAMED_REASONS: [&str; 2] = ["RefersToUnkeyable(UnnamedClass)", "Unkeyable(UnnamedClass)"];
+const UNNAMED_REASONS: [&str; 2] = ["Unkeyable(UnnamedClass)", "RefersToUnkeyable(UnnamedClass)"];
 
 /// The compiler of the command decides this reader without the option, for the
 /// constant that a lambda asks for. The digest knows what the lambda resolves to.
@@ -396,3 +399,6 @@ int main() { return legacy::g() - 7; }\n";
     assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{}", ended.out);
     assert_eq!(ended.count("decided_by_digest").unwrap_or(0), 0);
 }
+
+#[path = "outcome_digest/wp958.rs"]
+mod wp958;
