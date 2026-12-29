@@ -1,0 +1,114 @@
+{
+ "label": "RUN 6 TOOL (`proof/run6` `cc7ecfb5d957`, UNLANDED, SEVEN REVIEWED UNITS, MERGE UNREVIEWED), stand-in = clang `Basic` into the FULL `llvm` namespace, g++ 13.3, libstdc++ 13, `-std=gnu++23`, aarch64, level 22, closed world, engine, `-DNDEBUG`.",
+ "scope": "Verify counts precede the compiler comparison. Refused includes parse failures. Ladder reasons count distinct readers. Control counts include the compiler decision and appear when the final trace identifies a control. A transition records newly held owned keys and any keys that return to moving. Pin reasons are available with the next judgment or the final trace. The first interval includes survey and planning.",
+ "rows": [
+  {
+   "judgment": 1,
+   "plan": 1,
+   "verify_round": 9223372036854775808,
+   "verify": {
+    "not_parsed": 92,
+    "rejected": 11,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 93,
+   "ladder_reasons": {
+    "diagnostic": 92,
+    "finding": 1
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 48,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 41,
+     "example": "ARC.cpp",
+     "message": "redefinition of 'TargetOptions'"
+    },
+    {
+     "readers": 2,
+     "example": "Lexer.cpp",
+     "message": "redefinition of 'isASCII'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 4,
+    "verify.relaxed.gained": 225,
+    "verify.relaxed.refused": 225,
+    "verify.relaxed.sets_only": 225,
+    "verify.relaxed.assertion_pairs": 4,
+    "verify.relaxed.accepted": 1,
+    "verify.relaxed.patterns": 1,
+    "verify.relaxed.found_differs": 1
+   },
+   "proposed_owned": 861,
+   "elapsed_s": 487.29,
+   "interval_s": 487.29,
+   "pool_used_bytes": 8584101888
+  },
+  {
+   "judgment": 2,
+   "plan": 1,
+   "verify_round": 9223372036854775809,
+   "verify": {
+    "rejected": 56,
+    "not_parsed": 43,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 45,
+   "ladder_reasons": {
+    "diagnostic": 43,
+    "finding": 2
+   },
+   "other_issues": {
+    "ownership_merge": 1
+   },
+   "first_diagnostics": [
+    {
+     "readers": 41,
+     "example": "ARC.cpp",
+     "message": "redefinition of 'TargetOptions'"
+    },
+    {
+     "readers": 2,
+     "example": "Lexer.cpp",
+     "message": "redefinition of 'isASCII'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 428,
+    "verify.relaxed.strings": 28,
+    "verify.relaxed.attempts_accepted": 70,
+    "verify.relaxed.gained": 5100,
+    "verify.relaxed.refused": 5102,
+    "verify.relaxed.sets_only": 5102,
+    "verify.relaxed.assertion_pairs": 68,
+    "verify.relaxed.patterns": 400,
+    "verify.relaxed.attempts_unproven": 1,
+    "verify.relaxed.found_differs": 3
+   },
+   "proposed_owned": 861,
+   "elapsed_s": 679.42,
+   "interval_s": 192.13,
+   "pool_used_bytes": 8440377344,
+   "next_plan": 2,
+   "net_loss": 2,
+   "new_stays": {
+    "S6/pin": 2
+   },
+   "examples": [
+    "clang::TargetOptions",
+    "clang::isASCII(char)"
+   ],
+   "returned_to_move": 0
+  }
+ ]
+}
