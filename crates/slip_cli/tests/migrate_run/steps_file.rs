@@ -338,32 +338,41 @@ fn wp952_a_collision_and_an_image_that_does_not_parse_are_not_waivable() {
     }
 }
 
-/// §5: the plan does not know of the lines, and it does of the policy.
+/// §1: the plan does not know of the lines, and it does of the policy.
 #[test]
 fn wp952_the_plan_id_is_that_of_the_policy_alone() {
     let root = test_root("wp952-plan-id");
     let mut program = equal(&root, "c++17", "other");
     program.options.clear();
-    program.open_world = true;
-    // The digest that has the policy, and the edits.
+    // The digest that has the policy, and that of the image that was judged.
     let plan = || {
         let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
         let [round] = rows(&summary, "rounds") else { panic!("{summary:?}") };
-        ["basis_id", "edit_set_id"].map(|id| text(round, id).to_owned())
+        let mut control = round;
+        for field in ["site_ladders", "judged_control", "control"] {
+            control = get_field(control, field).unwrap();
+        }
+        [(round, "basis_id"), (control, "overlay")].map(|(of, id)| text(of, id).to_owned())
     };
-    let items = program.refused("");
+    program.published("");
     let without = plan();
     // There is a `legacy::g` and no `legacy::f`, as after such a rename.
-    let lines = format!("rename legacy::f g function\n{}", all("waive", &items));
-    let (out, summary) = program.published(&lines);
+    let rename = "rename legacy::f g function\n";
+    let (out, summary) = program.published(rename);
     assert_eq!(plan(), without);
     assert!(out.contains("\nchecked: rename legacy::f g function\n"), "{out}");
     assert_eq!(strs(&summary, "renames_checked"), ["rename legacy::f g function"]);
-    let (code, out) = program.run(&format!("{lines}stay legacy::g\n"));
+    // In an open world the image is another one. Its reader is refused, and lines accept it.
+    program.open_world = true;
+    let lines = all("waive", &program.refused(""));
+    let without = plan();
+    program.published(&format!("{rename}{lines}"));
+    assert_eq!(plan(), without);
+    let (code, out) = program.run(&format!("{rename}{lines}stay legacy::g\n"));
     assert_eq!(code, 0, "{out}");
     assert!(out.starts_with("moved 1/2, declared stays 1, waived 1\n"), "{out}");
-    let [basis, edits] = plan();
-    assert!(basis != without[0] && edits != without[1]);
+    let [basis, image] = plan();
+    assert!(basis != without[0] && image != without[1]);
 }
 
 /// §2: a rename that was not done ends the run with the command that does it.
