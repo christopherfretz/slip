@@ -91,9 +91,11 @@ pub struct Digested {
 
 impl Digested {
     pub fn of(said: &OutcomeDigest) -> Self {
-        // One that names a difference says more than one that is not known.
+        // The message has the first row alone. In a unit that is not known it is one
+        // with a reason; in another one a row that names a difference says more.
+        let open = said.unit == UnitVerdict::Unknown;
         let mut rows: Vec<_> = said.rows.iter().collect();
-        rows.sort_by_key(|row| row.verdict == RowVerdict::Unknown);
+        rows.sort_by_key(|row| (row.verdict == RowVerdict::Unknown) != open);
         Self {
             unit: said.unit,
             kind: None,
