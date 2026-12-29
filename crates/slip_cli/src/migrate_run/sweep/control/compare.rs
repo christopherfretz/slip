@@ -24,8 +24,6 @@ pub(super) struct Measured {
     pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
     /// The readers that no edit can cure.
     pub unverifiable: BTreeMap<Digest, Unverifiable>,
-    /// The readers that verify alone refuses: none of their rows has a site.
-    pub refused: protocol::Readers,
     /// The readers without a key at a place that nothing decided, and why each
     /// has none (WP-793).
     pub unread: BTreeMap<Digest, RecheckFailure>,
@@ -317,7 +315,7 @@ impl Engine<'_, '_> {
         let held_back_by = &judged.verdict.held_back_by;
         self.driver.record(overlay_id, judged.publishes(), held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
-        let (refused, unverifiable) =
+        let unverifiable =
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         rows.near = std::mem::take(&mut judged.blame.near);
         for key in judged.blame.units.keys() {
@@ -358,7 +356,6 @@ impl Engine<'_, '_> {
             around: judged.blame.around,
             errors: judged.blame.errors,
             unverifiable,
-            refused,
             unread: judge_sites::unread(&image.unkeyed, &image.choices, &checked.sites),
             requests,
             rows,
@@ -513,21 +510,20 @@ impl Engine<'_, '_> {
     /// Reject the readers that every rule above lets pass and verify does
     /// not accept: `Judged::publishes` says no because of them. The ordinary
     /// gate counts them as `unverified`. No row of theirs has a site. Give
-    /// them, and those that no edit can cure.
+    /// those that no edit can cure.
     fn reject_unaccepted(
         &mut self,
         image: &gate::Compared<'_>,
         verdict: &publication::Verdict,
         answers: &mut Answers,
         rows: &mut Rows,
-    ) -> Result<(protocol::Readers, BTreeMap<Digest, Unverifiable>)> {
-        let (mut refused, mut past_cure) = (protocol::Readers::new(), BTreeMap::new());
+    ) -> Result<BTreeMap<Digest, Unverifiable>> {
+        let mut past_cure = BTreeMap::new();
         let unaccepted = &verdict.unaccepted;
         for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
             let id = o.observer;
             let Some(reader) = answers.get_mut(&id.0).filter(|r| r.accepted) else { continue };
             reader.accepted = false;
-            refused.insert(id.0);
             let refusal = verdict.emitted.get(&id);
             let why =
                 refusal.map_or_else(|| reasons(o), super::super::super::second::Refusal::text);
@@ -565,7 +561,7 @@ impl Engine<'_, '_> {
             let listed = listed.into_iter().map(|(_, detail)| detail).collect();
             self.stopped.insert(id, (why, listed));
         }
-        Ok((refused, past_cure))
+        Ok(past_cure)
     }
 
     /// The sites that still have a choice to offer a split entity.

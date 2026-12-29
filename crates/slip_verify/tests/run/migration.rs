@@ -1311,6 +1311,63 @@ fn kept_name_asked_of(
     report
 }
 
+/// WP-919. The changed files that a reader read, as the overlay spells them, also
+/// where the reader has another spelling of the file. An overlay file whose bytes
+/// stay is no change, though it may be the reason why an edit may reach the
+/// reader. The reason is that of `why`.
+#[test]
+fn written_reach_names_the_changed_files_under_their_overlay_spelling() {
+    const LINK: &[u8] = b"/s/link.h";
+    const EDITED: &[u8] = b"/s/z.h";
+    let [pre, post] = BOTH.map(Option::unwrap);
+    let file = |path: &[u8], post| OverlayFile { path: path.to_vec(), pre, post, spans: vec![] };
+    let overlay = Overlay {
+        edits: d(0xaa),
+        files: vec![file(FILE, pre), file(EDITED, post)],
+        spellings: vec![],
+        heads: vec![],
+        spelling_roles: vec![],
+        residue: vec![],
+    };
+    let read = |path: &str| Some(format!("its map shard read the overlay's {path}"));
+    let linked = Some("its map shard read an overlay file as /s/link.h".to_owned());
+    for (inputs, linked_to, migration, why, files) in [
+        (vec![(EDITED, pre)], 2, true, read("/s/z.h"), vec![EDITED]),
+        (vec![(LINK, pre)], 2, true, linked.clone(), vec![EDITED]),
+        (vec![(FILE, pre), (LINK, pre)], 2, true, linked.clone(), vec![EDITED]),
+        (vec![(LINK, pre)], 3, true, None, vec![]),
+        // `FILE` is in the overlay and its bytes stay.
+        (vec![(FILE, pre)], 3, true, None, vec![]),
+        (vec![(FILE, post)], 3, true, read("/s/shared.h"), vec![]),
+        (vec![(LINK, pre)], 1, true, None, vec![]),
+        (vec![(LINK, pre)], 1, false, linked, vec![]),
+        (vec![(FILE, pre)], 3, false, read("/s/shared.h"), vec![]),
+    ] {
+        let mut report = Report::new(header(vec![], 1), &Declared::none());
+        if migration {
+            report.migration_edits(false);
+        }
+        report.overlay(IMAGE, &overlay);
+        report.identities(BTreeMap::from([
+            (FILE.to_vec(), (1, 1)),
+            (EDITED.to_vec(), (1, 2)),
+            (LINK.to_vec(), (1, linked_to)),
+        ]));
+        let mut map = verified(2);
+        (map.phase, map.round, map.binding, map.verdict) = (Phase::Map, 0, None, None);
+        let input = |&(path, bytes): &(&[u8], Content)| FileRef {
+            path: path.to_vec(),
+            size: bytes.size,
+            content: bytes.content,
+        };
+        map.inputs = Some(inputs.iter().map(input).collect());
+        let reach = report.edit_reach();
+        let files = files.into_iter().map(<[u8]>::to_vec).collect();
+        assert_eq!(reach.files(&overlay, &d(2), &map), (why.clone(), files), "{inputs:?}");
+        assert_eq!(reach.why(&overlay, &d(2), &map), why, "{inputs:?}");
+    }
+}
+
 #[test]
 fn wp463_retired_shared_reading_requires_unchanged_inputs_and_keeps_the_other_trial() {
     for changed in [false, true] {

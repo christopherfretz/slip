@@ -1,7 +1,7 @@
-//! WP-919. The last tier of a stay. Nothing that the rejected readers read
-//! declares a mover, and an edit still reaches one that verify alone refuses, so
-//! that no row of it says what is wrong. What such an edit is
-//! written for stays. An edit that is written for no mover is taken back.
+//! WP-919. The last tier of a stay. Nothing that the refused readers read
+//! declares a mover, and an edit still reaches one of them, whether or not a
+//! row of it says what is wrong. What such an edit is written for stays. An
+//! edit that is written for no mover is taken back.
 use std::fmt::Write as _;
 
 use super::stay::{Units, Whole};
@@ -37,6 +37,11 @@ pub(super) struct Tier {
 }
 
 impl Reached {
+    /// Whether an edit reaches the reader, or verify cannot rule one out.
+    pub fn edited(&self) -> bool {
+        self.why.is_some() || !self.files.is_empty()
+    }
+
     /// Why the run ends with this reader refused.
     pub fn line(&self) -> String {
         let main = self.main.as_str().unwrap_or("a reader without a file");
@@ -102,7 +107,7 @@ impl Projection {
     pub(super) fn written(
         &self,
         m: &Measured,
-        readers: &[&Reached],
+        readers: &[Reached],
         movers: &BTreeSet<Digest>,
         table: &Physical,
     ) -> Tier {

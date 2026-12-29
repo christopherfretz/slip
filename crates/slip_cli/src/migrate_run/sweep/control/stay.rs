@@ -204,21 +204,20 @@ impl Projection {
             (units, files) = self.whole_files(m, &open, movers, basis.tracks, WholeFiles::Openings);
             answered = files.iter().map(|file| file.reader).collect();
         }
-        // WP-919: a unit that is declared outside an opening is asked for only
-        // where the run would end.
-        if units.is_empty() {
-            (units, files) = self.whole_files(m, &open, movers, basis.tracks, WholeFiles::Outside);
-            answered = files.iter().map(|file| file.reader).collect();
-        }
-        // WP-919: nothing that they read declares a mover, and an edit still
-        // reaches one that verify alone refuses. The rows of the others name
-        // what is wrong, and the stays above have answered them.
+        // WP-919: here the run would end. An edit may still reach a reader that
+        // is refused. First the units that its files declare outside an opening
+        // stay, then what the edits are written for.
         let mut taken = BTreeMap::new();
         if units.is_empty() {
             let reached = m.reached(&open, basis)?;
-            let alone = reached.iter().filter(|of| m.refused.contains(&of.reader.0));
-            let tier = self.written(m, &alone.collect::<Vec<_>>(), movers, table);
-            (units, files, taken) = (tier.units, tier.files, tier.taken);
+            let edited: protocol::Readers =
+                reached.iter().filter(|of| of.edited()).map(|of| of.reader.0).collect();
+            (units, files) =
+                self.whole_files(m, &edited, movers, basis.tracks, WholeFiles::Outside);
+            if units.is_empty() {
+                let tier = self.written(m, &reached, movers, table);
+                (units, files, taken) = (tier.units, tier.files, tier.taken);
+            }
             if units.is_empty() && taken.is_empty() {
                 driver.ended = reached.iter().map(Reached::line).collect();
                 return Ok(None);
