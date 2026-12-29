@@ -22,7 +22,7 @@ const ALL: &[&str] = &["c++17", "c++20", "c++23"];
 /// A lambda in an unevaluated operand is C++20.
 const LAMBDA: &[&str] = &["c++20", "c++23"];
 
-type Files<'a> = &'a [(&'a str, &'a str)];
+pub(super) type Files<'a> = &'a [(&'a str, &'a str)];
 
 /// The first file is `m.cpp`. In an option, `{dir}` is the directory of the
 /// sources.
@@ -53,7 +53,7 @@ impl Program<'_> {
     }
 }
 
-struct Judged<'a> {
+pub(super) struct Judged<'a> {
     root: case_scratch::Scratch,
     summary: Value,
     standard: &'a str,
@@ -61,7 +61,12 @@ struct Judged<'a> {
 }
 
 /// Runs the judged control over `files` in the closed world.
-fn judge<'a>(tag: &str, standard: &'a str, files: Files<'a>, options: &[&str]) -> Judged<'a> {
+pub(super) fn judge<'a>(
+    tag: &str,
+    standard: &'a str,
+    files: Files<'a>,
+    options: &[&str],
+) -> Judged<'a> {
     judge_program(tag, standard, Program { files, ..Program::default() }, options)
 }
 
@@ -120,12 +125,12 @@ impl Judged<'_> {
         get_str(&self.summary, "stop_reason").unwrap()
     }
 
-    fn published(&self) {
+    pub(super) fn published(&self) {
         assert_eq!(self.stop(), "refusal_free", "{}: {:?}", self.standard, self.control());
     }
 
     /// How many readers are `unchanged`, and those of them with rows.
-    fn unchanged(&self) -> (u64, Vec<&str>) {
+    pub(super) fn unchanged(&self) -> (u64, Vec<&str>) {
         let overruled = rows(self.control(), "overruled");
         assert!(overruled.iter().all(|r| !rows(r, "rows").is_empty()), "{overruled:?}");
         let names = overruled.iter().map(main_name).collect();
@@ -133,7 +138,7 @@ impl Judged<'_> {
     }
 
     /// The readers that verify does not accept.
-    fn rejected(&self) -> Vec<&str> {
+    pub(super) fn rejected(&self) -> Vec<&str> {
         assert_eq!(self.stop(), "rejected", "{:?}", self.control());
         let patch = fs::read_to_string(self.root.join("final.patch")).unwrap_or_default();
         assert_eq!(patch, "");
@@ -167,7 +172,7 @@ impl Judged<'_> {
     }
 
     /// Writes out the sources in the image that the run judged last.
-    fn post(&self) -> PathBuf {
+    pub(super) fn post(&self) -> PathBuf {
         self.post_in(rows(report(&self.summary), "blame").last().unwrap())
     }
 
@@ -195,7 +200,7 @@ impl Judged<'_> {
 
     /// The program returns `before` as it was and `after` in the image that the
     /// run judged last, with Clang and `with_gcc` also with GCC.
-    fn values(&self, values: (i32, i32), with_gcc: bool) {
+    pub(super) fn values(&self, values: (i32, i32), with_gcc: bool) {
         let gccs = if with_gcc { gcc_14() } else { Vec::new() };
         self.values_in(rows(report(&self.summary), "blame").last().unwrap(), values, &gccs);
     }
@@ -210,7 +215,7 @@ impl Judged<'_> {
 
     /// Builds both trees with Clang and with `gccs`, each unit with its own
     /// options, and gives what each program returns, or the linker's message.
-    fn linked(
+    pub(super) fn linked(
         &self,
         link: &[&str],
         gccs: &[oracle::Subject],
@@ -250,7 +255,7 @@ impl Judged<'_> {
 
 /// A line that no digest decides: each comparison of a reader with it is a
 /// mismatch.
-const UNDECIDED: &str = "static_assert([] { return 4; }() == 4);\n";
+pub(super) const UNDECIDED: &str = "static_assert([] { return 4; }() == 4);\n";
 /// `legacy::moves` moves in `m.cpp`, and nothing else does.
 const MOVES: &str = "namespace legacy { int moves() { return 7; } }\nint other();\n\
                      int main() { return legacy::moves() + other(); }\n";
@@ -709,8 +714,9 @@ fn readers(first: &str, texts: &[(&str, &str)]) -> (String, Vec<(String, String)
 
 /// Every form of text for the assembler or the linker that the front end
 /// records. Each reader returns 1 while the name `_ZN6legacy5movedEv`, or the
-/// text `legacy` in `h.h`, is there. `same` and `resolver` name what stays.
-/// The first line of the unit is undecided.
+/// text `legacy` in `h.h`, is there. `same` and `resolver` name what stays, and
+/// their text has no mangled name (WP-921). The first line of the unit is
+/// undecided.
 const TEXTS: [(&str, &str); 8] = [
     (
         "label",
@@ -760,9 +766,10 @@ const TEXTS: [(&str, &str); 8] = [
 ];
 
 /// The front end does not resolve such text, so the run cannot say that the
-/// move does not reach its reader. An undecided line rejects it, as without
-/// the rule. The values show why: without the rule for text, the image would
-/// be published.
+/// move does not reach its reader if the text could name what moves. An
+/// undecided line rejects it, as without the rule. The values show why: without
+/// the rule for text, the image would be published. A text that cannot name
+/// what moves leaves its reader `unchanged` (WP-921).
 #[test]
 fn wp623_a_reader_with_text_for_the_assembler_or_the_linker_is_judged() {
     let (main, units) = readers(UNDECIDED, &TEXTS);
@@ -774,27 +781,40 @@ fn wp623_a_reader_with_text_for_the_assembler_or_the_linker_is_judged() {
         let run = judge_program("texts", standard, program, &[]);
         let mut rejected = run.rejected();
         rejected.sort_unstable();
-        let mut all: Vec<_> = units.iter().map(|u| &u.0[..]).collect();
+        let stays = ["resolver.cpp", "same.cpp"];
+        let all = units.iter().map(|u| &u.0[..]);
+        let mut all: Vec<_> = all.filter(|u| !stays.contains(u)).collect();
         all.sort_unstable();
         assert_eq!(rejected, all, "{standard}");
-        assert_eq!(run.unchanged(), (0, vec![]), "{standard}");
+        let (unchanged, mut listed) = run.unchanged();
+        listed.sort_unstable();
+        assert_eq!((unchanged, listed), (2, stays.to_vec()), "{standard}");
         run.values((6, 0), true);
     }
 }
 
-/// `#pragma weak a = b` is an alias too. GCC mangles `b` in another way than
-/// Clang and does not link this program.
+/// `#pragma weak a = b` is an alias too, and `b` is its text. GCC mangles `a` in
+/// another way than Clang and does not link this program. The alias needs its
+/// target in the same unit, so the target here stays: that its name begins as a
+/// mangled one is enough.
 #[test]
 fn wp623_a_reader_with_a_weak_alias_pragma_is_judged() {
-    let b = format!(
-        "{UNDECIDED}extern \"C\" int target() {{ return 0; }}\n#pragma weak again = target\n\
-         int again();\nint other() {{ return again(); }}\n"
-    );
-    let files = [("m.cpp", MOVES), ("b.cpp", &b)];
-    for standard in ALL {
-        let run = judge("weak-pragma", standard, &files, &[]);
-        assert_eq!(run.rejected(), ["b.cpp"], "{standard}");
-        run.values((7, 7), false);
+    for (target, judged) in [("_Ztarget", true), ("target", false)] {
+        let b = format!(
+            "{UNDECIDED}extern \"C\" int {target}() {{ return 0; }}\n\
+             #pragma weak again = {target}\nint again();\nint other() {{ return again(); }}\n"
+        );
+        let files = [("m.cpp", MOVES), ("b.cpp", &b)];
+        for standard in ALL {
+            let run = judge(&format!("weak-pragma-{judged}"), standard, &files, &[]);
+            if judged {
+                assert_eq!(run.rejected(), ["b.cpp"], "{standard}");
+            } else {
+                run.published();
+                assert_eq!(run.unchanged(), (1, vec!["b.cpp"]), "{standard}");
+            }
+            run.values((7, 7), false);
+        }
     }
 }
 
@@ -816,7 +836,7 @@ fn wp623_a_reader_of_a_standard_header_is_unchanged() {
 
 /// The compilers for a wrong image that a run publishes: GCC 14, and GCC 13
 /// where the host has it.
-fn both_gccs() -> Vec<oracle::Subject> {
+pub(super) fn both_gccs() -> Vec<oracle::Subject> {
     let gcc = gcc("the wrong images of WP-623");
     gcc.into_iter().chain(oracle::find_subject(&["g++-13"])).collect()
 }

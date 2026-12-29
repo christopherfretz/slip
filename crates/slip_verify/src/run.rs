@@ -1109,8 +1109,9 @@ pub const SITES_ACCEPTED_COUNTER: &str = "verify.sites.accepted";
 
 /// Verify shard counter of a job over an overlay: 1 if the front end recorded
 /// text for the assembler or a linkage name written as a string outside a
-/// system header (§5.5): an asm label, a `weakref`, `alias` or `ifunc`
-/// attribute, an `asm` declaration or statement. Written only when not 0.
+/// system header (§5.5) that could name what a move renames: an asm label, a
+/// `weakref`, `alias` or `ifunc` attribute, an `asm` declaration or statement
+/// (`slip_digest::has_linker_text`). Written only when not 0.
 pub const LINKER_TEXT_COUNTER: &str = "verify.linker_text";
 
 /// §7.2 (WP-291): the prefix of the counters of the specialisations that
