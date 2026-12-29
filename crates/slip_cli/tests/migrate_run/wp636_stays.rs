@@ -73,6 +73,20 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
             units.map(|u| (get_str(u, "name").unwrap(), get_str(u, "reason").unwrap())).collect();
         names.sort_unstable();
         let files = rows(stay, "files");
+        // A stay of sites has no unit and no file.
+        if let Some(sites) = stay.get("sites") {
+            assert!(names.is_empty() && files.is_empty(), "{stay:?}");
+            let line = |site: &Value| {
+                let of = |key| get_str(site, key).unwrap();
+                let (file, main, line) = (of("file"), of("main"), get_u64(site, "line").unwrap());
+                said(format!("kept as written {file}:{line}: for {main}\n"));
+                let [file, main] = [file, main].map(|path| path.rsplit_once('/').unwrap().1);
+                format!("as written for {main}: {file}:{line} {}", of("write"))
+            };
+            let mut sites: Vec<_> = sites.as_array().unwrap().iter().map(line).collect();
+            sites.sort_unstable();
+            return sites.join("; ");
+        }
         if files.is_empty() {
             for (name, reason) in &names {
                 said(format!("stays {name}: {reason}\n"));
@@ -87,6 +101,7 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
                 let (main, why, held) = (of("main"), of("why"), get_u64(file, "held").unwrap());
                 let all = match of("reason") {
                     "file" => ["of ", ""],
+                    "written" => ["that is written for in what ", " reads"],
                     "unverifiable" | "inputs" => ["that ", " reads"],
                     other => panic!("{other}"),
                 };
@@ -951,24 +966,31 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
     }
 }
 
-/// STATED LIMIT, not wanted behaviour (WP-693). An opening moves although no
-/// unit is in it, so nothing can stay for it: that of a `using enum`, and that
-/// of a `static_assert` in a header. Both name what a read-only macro writes.
+/// An opening moves although no unit is in it, so nothing can stay for it: that
+/// of a `using enum`, and that of a `static_assert` in a header. Both name what
+/// a read-only macro writes. When all of the file stays, the opening is taken
+/// back, and the rest is published (WP-919).
 #[test]
-fn wp636_limit_an_opening_without_a_unit_moves_and_is_rejected() {
+fn wp636_an_opening_without_a_unit_is_kept_as_written() {
     let dep = "#pragma once
 namespace legacy { struct B { static constexpr int k() { return 4; } }; }
 #define DEPK() B::k()\n";
     let using_enum = "#include \"dep/dep.h\"
 namespace legacy { template <int N> struct Q { enum class E { ea = 4 }; }; }\n// apart\n// apart
 namespace legacy { using enum Q<DEPK()>::E; }\n// apart\n// apart
-namespace legacy { int unrelated() { return 0; } }\nint main() { return 0; }\n";
+namespace legacy { int unrelated() { return 4; } }\nint b();
+int main() { return legacy::unrelated() + b(); }\n";
     let own = "#pragma once\n#include \"dep/dep.h\"
 namespace legacy { static_assert([] { return DEPK(); }() == 4); }\n";
-    let assertion = "#include \"own.h\"\nnamespace legacy { int unrelated() { return 0; } }
-int main() { return legacy::unrelated(); }\n";
-    let other =
-        |include| format!("{include}namespace legacy {{ int elsewhere() {{ return 0; }} }}\n");
+    let assertion =
+        "#include \"own.h\"\nnamespace legacy { int unrelated() { return 4; } }\nint b();
+int main() { return legacy::unrelated() + b(); }\n";
+    let other = |include| {
+        format!(
+            "{include}namespace legacy {{ int elsewhere() {{ return 4; }} }}\n\
+             int b() {{ return legacy::elsewhere(); }}\n"
+        )
+    };
     let why = "diagnostic: use of undeclared identifier 'B'";
     let [alone, beside] = ["", "#include \"own.h\"\n"].map(other);
     let programs = [
@@ -977,6 +999,8 @@ int main() { return legacy::unrelated(); }\n";
             using_enum,
             vec![("dep/dep.h", dep), ("b.cpp", &*alone)],
             format!("{why}: all of m.cpp: legacy::Q; legacy::unrelated()"),
+            "as written for m.cpp: m.cpp:5 ::legacy::Q; as written for m.cpp: m.cpp:5 acme",
+            ("refusal_free", 1),
         ),
         (
             "assert",
@@ -986,18 +1010,22 @@ int main() { return legacy::unrelated(); }\n";
                 "{why}: all of b.cpp; {why}: all of m.cpp: \
 legacy::elsewhere(); legacy::unrelated()"
             ),
+            "as written for b.cpp: own.h:3 acme; as written for m.cpp: own.h:3 acme",
+            ("base_verified", 0),
         ),
     ];
     for standard in STANDARDS {
-        for (name, main, extra, stayed) in &programs {
+        for (name, main, extra, stayed, written, (stop, moved)) in &programs {
             let run = run(&format!("opening-{name}"), standard, main, extra, "");
-            assert_eq!(run.stop(), "rejected", "{name}: {:?}", run.summary);
-            assert_eq!(causes(&run.root, &run.summary), [&**stayed], "{name}");
-            let last = rejection(control(&run.summary).get("unpublished").unwrap());
+            assert_eq!(run.stop(), *stop, "{name}: {:?}", run.summary);
+            assert_eq!(causes(&run.root, &run.summary), [&**stayed, written], "{name}");
+            let last = rows(control(&run.summary), "stays").last().unwrap();
+            let last = rejection(last.get("unpublished").unwrap());
             let undeclared =
                 last.iter().any(|row| row.contains(": use of undeclared identifier 'B'"));
             assert!(undeclared, "{name}: {last:?}");
-            same_value(standard, &run.root, &run.summary, 0);
+            assert_eq!(run.side("movers").len(), *moved, "{name}");
+            same_value(standard, &run.root, &run.summary, 8);
         }
     }
 }

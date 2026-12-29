@@ -1,6 +1,6 @@
-//! WP-919. A reader that no verification can accept, and an edit in a file it
-//! reads that no unit declared there explains: what the edit is written for
-//! stays, and the rest is published.
+//! WP-919. A refused reader, and an edit in a file it reads that no unit
+//! declared there explains: what the edit is written for stays, and the rest is
+//! published.
 //!
 //! `r.cpp` is that reader. It has a reflection without a digest, before the
 //! edits as after them. The rule moves `legacy` to `acme`, and what is under
@@ -8,7 +8,7 @@
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::{report, rows};
 use super::wp584_operators::write_image;
-use super::wp636_stays::gccs;
+use super::wp636_stays::{gccs, rejection};
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -37,15 +37,22 @@ struct Ran {
 /// the `flags` listed for it. The program returns the same before and after,
 /// with every compiler and at every standard.
 fn run(tag: &str, standard: &str, files: Files, flags: Files, value: i32) -> Ran {
-    run_with(tag, standard, files, flags, &["--closed-world"], value)
+    run_with(tag, standard, files, &[], flags, value)
 }
 
+/// GCC has `using enum` from C++20 on, and Clang at every standard.
+fn lacks_using_enum(gcc: bool, standard: &str, files: Files) -> bool {
+    gcc && standard == "c++17" && files.iter().any(|f| f.1.contains("using enum"))
+}
+
+/// The same with `links`: the name of a hard link, and the file that it names
+/// too.
 fn run_with(
     tag: &str,
     standard: &str,
     files: Files,
+    links: Files,
     flags: Files,
-    options: &[&str],
     value: i32,
 ) -> Ran {
     let root = test_root(&format!("written-{tag}-{standard}"));
@@ -56,10 +63,12 @@ fn run_with(
         .filter(|f| f.1.contains(REFLECT))
         .map(|f| format!("--publish-unconfirmed={}", root.join("src").join(f.0).display()))
         .collect();
-    let mut all = vec!["--judged-control"];
-    all.extend(options);
+    let mut all = vec!["--judged-control", "--closed-world"];
     all.extend(release.iter().map(String::as_str));
     let (code, text, summary) = run_to_end(&root, "", main, "", &extra, (&all, standard), |db| {
+        for (name, to) in links {
+            fs::hard_link(root.join("src").join(to), root.join("src").join(name)).unwrap();
+        }
         let raw = fs::read_to_string(db).unwrap();
         let lines = raw.lines().map(|line| {
             let mut line = line.to_owned();
@@ -76,7 +85,7 @@ fn run_with(
     });
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let ran = Ran { root, code, text, summary, patch };
-    ran.returns(files, flags, value);
+    ran.returns(files, links, flags, value);
     ran
 }
 
@@ -89,7 +98,7 @@ impl Ran {
         report(&self.summary).get("judged_control").unwrap()
     }
 
-    fn returns(&self, files: Files, flags: Files, value: i32) {
+    fn returns(&self, files: Files, links: Files, flags: Files, value: i32) {
         let src = self.root.join("src");
         let mut trees = vec![src.clone()];
         if !self.patch.is_empty() {
@@ -100,6 +109,9 @@ impl Ran {
                     fs::copy(src.join(name), image.join(name)).unwrap();
                 }
             }
+            for (name, to) in links {
+                fs::copy(image.join(to), image.join(name)).unwrap();
+            }
             trees.push(image);
         }
         let units = files.iter().map(|f| f.0).filter(|f| f.contains(".cpp") && *f != "m.cpp");
@@ -107,6 +119,9 @@ impl Ran {
         for tree in trees {
             for standard in STANDARDS {
                 for of in 0..=gccs().count() {
+                    if lacks_using_enum(of > 0, standard, files) {
+                        continue;
+                    }
                     let compiler = || match of {
                         0 => oracle::oracle().link(),
                         n => gccs().nth(n - 1).unwrap(),
@@ -174,14 +189,26 @@ impl Ran {
         self.text.replace(&src, "").lines().any(|l| l == line)
     }
 
+    /// The files with an edit in the published image.
+    fn changed(&self, files: &[&str]) {
+        let changed: Vec<_> =
+            self.patch.lines().filter_map(|line| line.strip_prefix("+++ ")).collect();
+        assert_eq!(changed, files, "{}", self.patch);
+    }
+
+    /// Why the image before the last stay was refused: each reader with the
+    /// message of its rows that have one.
+    fn refused(&self) -> Vec<String> {
+        let last = rows(self.control(), "stays").last().unwrap();
+        rejection(last.get("unpublished").unwrap())
+    }
+
     /// `legacy::g` moved in its three files and no other file has an edit.
     /// `r.cpp`, whose compiler does not take its command, was released by an
     /// option, so the exit code says that it is not confirmed.
     fn only_g_moved(&self) {
         assert_eq!((self.code, self.stop()), (5, "refusal_free"), "{}", self.text);
-        let changed: Vec<_> =
-            self.patch.lines().filter_map(|line| line.strip_prefix("+++ ")).collect();
-        assert_eq!(changed, ["b.cpp", "b.h", "m.cpp"], "{}", self.patch);
+        self.changed(&["b.cpp", "b.h", "m.cpp"]);
         assert!(self.says("unchanged, not decided r.cpp rows=1"), "{}", self.text);
     }
 }
@@ -240,7 +267,7 @@ const DEP: &str = "#pragma once\nnamespace legacy::sub { inline int d() { return
 /// subject, though `r.cpp` does not read `s.h`. The mover goes first: it stays,
 /// the directive is then right as it is, and no write is taken back.
 #[test]
-fn written_a_directive_rewritten_for_other_readers_is_kept_as_written() {
+fn written_a_directive_for_another_readers_mover_holds_the_mover() {
     let own = "#pragma once\nnamespace legacy::sub { inline int own() { return 3; } }\n";
     let a = "#include \"s.h\"\nint a() { return legacy::sub::own(); }\n";
     let r = reader("#include \"dep/d.h\"\nusing namespace legacy::sub;\n", "d()");
@@ -250,6 +277,142 @@ fn written_a_directive_rewritten_for_other_readers_is_kept_as_written() {
         let ran = run("directive", standard, &files, &[], 8);
         let units = vec![pair("legacy::sub::own()", "written")];
         assert_eq!(ran.stays(), [(units, vec![pair("r.cpp", "written")], vec![])], "{standard}");
+        ran.only_g_moved();
+    }
+}
+
+/// The directive names an empty namespace, so its site has no moving subject.
+/// It and the opening stay as written, and both functions move.
+#[test]
+fn written_a_directive_without_a_moving_subject_is_kept_as_written() {
+    let common = "#pragma once\nnamespace legacy {}\n";
+    let a = format!("{DEFINES_F}#include \"common.h\"\nint a() {{ return legacy::f(); }}\n");
+    let r = reader("#include \"common.h\"\nusing namespace legacy;\n", "1");
+    let files = [
+        ("a.h", A_H),
+        ("b.h", B_H),
+        ("b.cpp", B),
+        ("common.h", common),
+        ("a.cpp", &a),
+        ("r.cpp", &r),
+    ];
+    for standard in STANDARDS {
+        let ran = run("directive-empty", standard, &files, &[], 8);
+        let sites = vec![pair("common.h:2 acme", "r.cpp"), pair("r.cpp:6 ::acme", "r.cpp")];
+        assert_eq!(ran.stays(), [(vec![], vec![], sites)], "{standard}");
+        assert!(ran.says("kept as written r.cpp:6: for r.cpp"), "{}", ran.text);
+        assert_eq!((ran.code, ran.stop()), (5, "refusal_free"), "{}", ran.text);
+        ran.changed(&["a.cpp", "a.h", "b.cpp", "b.h", "m.cpp"]);
+    }
+}
+
+const ALIAS: &str = "#pragma once\nnamespace legacy {}\nnamespace al = legacy;\n";
+
+/// The stay of the first image, `held` for a `reason` of `reader`, then a stay
+/// that only takes back writes for the error that this leaves.
+fn then_as_written(held: &[&str], (reader, reason): (&str, &str), sites: &[&str]) -> [Stay; 2] {
+    let units = held.iter().map(|unit| pair(unit, reason)).collect();
+    let sites = sites.iter().map(|site| pair(site, reader)).collect();
+    [(units, vec![pair(reader, reason)], vec![]), (vec![], vec![], sites)]
+}
+
+/// When `legacy::f` stays, the alias in the shared header still names `acme`,
+/// which nothing declares there: an error of the refused reader's own. The
+/// write is for no mover, so it is taken back. The same for a `using enum`
+/// that names what a read-only macro writes.
+#[test]
+fn written_a_reader_with_its_own_error_keeps_the_alias_target_as_written() {
+    let through = format!("{ALIAS}#define CALL_F() al::f()\n");
+    let programs = [
+        ("macro", &*through, "CALL_F()"),
+        ("direct", ALIAS, "al::f()"),
+        ("beside", ALIAS, "legacy::f()"),
+    ];
+    let r = reader("#include \"common.h\"\n", "1");
+    let dep = "#pragma once\nnamespace legacy { struct B { \
+               static constexpr int k() { return 4; } }; }\n#define DEPK() B::k()\n";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { template <int N> struct Q { enum class E { ea = 4 }; }; }\n// apart\n// apart
+namespace legacy { using enum Q<DEPK()>::E; }\n// apart\n// apart
+namespace legacy { int unrelated() { return 0; } }\nint b();
+int main() { return static_cast<int>(legacy::ea) + legacy::unrelated() + b(); }\n";
+    let b = "namespace legacy { int elsewhere() { return 4; } }\n\
+             int b() { return legacy::elsewhere(); }\n";
+    for standard in STANDARDS {
+        for (name, common, call) in programs {
+            let a = format!("{DEFINES_F}#include \"common.h\"\nint a() {{ return {call}; }}\n");
+            let files = [
+                ("a.h", A_H),
+                ("b.h", B_H),
+                ("b.cpp", B),
+                ("common.h", common),
+                ("a.cpp", &a),
+                ("r.cpp", &r),
+            ];
+            let ran = run(&format!("alias-{name}"), standard, &files, &[], 8);
+            let reader = ("r.cpp", "unverifiable");
+            let stays = then_as_written(&["legacy::f()"], reader, &["common.h:2 acme"]);
+            assert_eq!(ran.stays(), stays, "{name} {standard}");
+            assert_eq!(ran.refused(), ["r.cpp: diagnostic: expected namespace name"], "{name}");
+            ran.only_g_moved();
+        }
+        let files = [("m.cpp", main), ("dep/dep.h", dep), ("b.cpp", b)];
+        let ran = run("using-enum", standard, &files, &[], 8);
+        let held = ["legacy::Q", "legacy::unrelated()"];
+        let stays =
+            then_as_written(&held, ("m.cpp", "file"), &["m.cpp:5 acme", "m.cpp:5 ::legacy::Q"]);
+        assert_eq!(ran.stays(), stays, "{standard}");
+        let undeclared = "m.cpp: diagnostic: use of undeclared identifier 'B'".to_owned();
+        assert!(ran.refused().contains(&undeclared), "{:?}", ran.refused());
+        assert_eq!((ran.code, ran.stop()), (0, "refusal_free"), "{}", ran.text);
+        ran.changed(&["b.cpp"]);
+    }
+}
+
+/// The reader with an error of its own has a mover of its own too, or shares
+/// the header with a reader that has nothing but the error.
+#[test]
+fn written_is_for_every_reader_with_an_error_of_its_own() {
+    let common = format!("{ALIAS}#define CALL_F() al::f()\n");
+    let a = format!("{DEFINES_F}#include \"common.h\"\nint a() {{ return CALL_F(); }}\n");
+    let r = reader("#include \"common.h\"\n", "1");
+    let mine = reader(
+        "#include \"common.h\"\nnamespace legacy { static int mine() { return 1; } }\n",
+        "legacy::mine()",
+    );
+    let base = [("a.h", A_H), ("b.h", B_H), ("b.cpp", B), ("common.h", &common), ("a.cpp", &a)];
+    let first = ("r.cpp", "unverifiable");
+    let own = run("error-own", "c++20", &[&base[..], &[("r.cpp", &mine)]].concat(), &[], 8);
+    let held = ["legacy::f()", "legacy::mine()"];
+    assert_eq!(own.stays(), then_as_written(&held, first, &["common.h:2 acme"]));
+    own.only_g_moved();
+    let other = [("r.cpp", &*r), ("r2.cpp", "#include \"common.h\"\nint other() { return 1; }\n")];
+    let two = run("error-two", "c++20", &[&base[..], &other].concat(), &[], 8);
+    let mut stays = then_as_written(&["legacy::f()"], first, &["common.h:2 acme"]);
+    stays[1].2.push(pair("common.h:2 acme", "r2.cpp"));
+    assert_eq!(two.stays(), stays);
+    two.only_g_moved();
+}
+
+/// `r.cpp` reads the edited header by the name of a hard link to it, and
+/// verify names the file that has the edit.
+#[test]
+fn written_a_reader_through_a_hard_link_is_answered() {
+    let common = "#pragma once\n#define CALL_F() legacy::f()\n";
+    let a = format!("{DEFINES_F}#include \"common.h\"\nint a() {{ return CALL_F(); }}\n");
+    let r = reader("#include \"link.h\"\n", "1");
+    let files = [
+        ("a.h", A_H),
+        ("b.h", B_H),
+        ("b.cpp", B),
+        ("common.h", common),
+        ("a.cpp", &a),
+        ("r.cpp", &r),
+    ];
+    for standard in STANDARDS {
+        let ran = run_with("hard-link", standard, &files, &[("link.h", "common.h")], &[], 8);
+        let held = (vec![pair("legacy::f()", "written")], vec![pair("r.cpp", "written")], vec![]);
+        assert_eq!(ran.stays(), [held], "{standard}");
         ran.only_g_moved();
     }
 }

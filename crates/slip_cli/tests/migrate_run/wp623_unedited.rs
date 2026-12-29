@@ -65,26 +65,50 @@ fn judge<'a>(tag: &str, standard: &'a str, files: Files<'a>, options: &[&str]) -
     judge_program(tag, standard, Program { files, ..Program::default() }, options)
 }
 
+/// The judgments of a run that has enough of them.
+const ENOUGH: &str = "40";
+
 fn judge_program<'a>(
     tag: &str,
     standard: &'a str,
     program: Program<'a>,
     options: &[&str],
 ) -> Judged<'a> {
+    judge_limited(tag, standard, program, options, ENOUGH)
+}
+
+/// The same with no more than `limit` judgments.
+fn judge_limited<'a>(
+    tag: &str,
+    standard: &'a str,
+    program: Program<'a>,
+    options: &[&str],
+    limit: &str,
+) -> Judged<'a> {
     let root = test_root(&format!("wp623-{tag}-{standard}"));
     let options = [&["--judged-control", "--closed-world"], options].concat();
-    let summary = run_program(&root, standard, program, &options);
+    let summary = run_limited(&root, standard, program, &options, limit);
     Judged { root, summary, standard, program }
 }
 
 fn run_program(root: &Path, standard: &str, program: Program<'_>, options: &[&str]) -> Value {
+    run_limited(root, standard, program, options, ENOUGH)
+}
+
+fn run_limited(
+    root: &Path,
+    standard: &str,
+    program: Program<'_>,
+    options: &[&str],
+    limit: &str,
+) -> Value {
     let src = root.join("src");
     for (name, to) in program.links {
         fs::create_dir_all(&src).unwrap();
         std::os::unix::fs::symlink(to, src.join(name)).unwrap();
     }
     let (main, extra) = program.files.split_first().unwrap();
-    run_fixture(root, "40", main.1, "", extra, (options, standard), |cdb| {
+    run_fixture(root, limit, main.1, "", extra, (options, standard), |cdb| {
         let mut text = fs::read_to_string(cdb).unwrap();
         for unit in program.units() {
             let own = format!("\"-c\", \"{}\"", src.join(unit).display());
@@ -151,19 +175,37 @@ impl Judged<'_> {
         values: (i32, i32),
         gccs: &[oracle::Subject],
     ) {
+        self.refused_until(readers, &[(kept, values.1)], values.0, gccs);
+    }
+
+    /// Each image is refused for `readers`, and after that the one unit of its
+    /// place in `kept` stays and nothing else. The program returns `before` as it
+    /// was and in each of those images what is beside the unit.
+    fn refused_until(
+        &self,
+        readers: &[&str],
+        kept: &[(&str, i32)],
+        before: i32,
+        gccs: &[oracle::Subject],
+    ) {
         let all = rows(self.control(), "stays");
-        let units: Vec<_> = all.iter().flat_map(|stay| rows(stay, "units")).collect();
-        let names: Vec<_> = units.iter().map(|unit| get_str(unit, "name").unwrap()).collect();
-        assert_eq!(names, [kept], "{}", self.standard);
-        let first = &all[0];
-        let mut refused: Vec<_> =
-            rows(first.get("unpublished").unwrap(), "readers").iter().map(main_name).collect();
-        refused.sort_unstable();
-        assert_eq!(refused, readers, "{}: {first:?}", self.standard);
-        let round = |v| get_u64(v, "verify_round").unwrap();
-        let judged = rows(report(&self.summary), "blame").iter();
-        let image = judged.clone().find(|image| round(image) == round(first)).unwrap();
-        self.values_in(image, values, gccs);
+        let names = |stay| {
+            let units = rows(stay, "units").iter();
+            units.map(|unit| get_str(unit, "name").unwrap()).collect::<Vec<_>>()
+        };
+        let stayed: Vec<_> = all.iter().flat_map(names).collect();
+        let one_each: Vec<_> = kept.iter().map(|(unit, _)| *unit).collect();
+        assert_eq!((all.len(), stayed), (kept.len(), one_each), "{}", self.standard);
+        for (stay, (_, after)) in all.iter().zip(kept) {
+            let mut refused: Vec<_> =
+                rows(stay.get("unpublished").unwrap(), "readers").iter().map(main_name).collect();
+            refused.sort_unstable();
+            assert_eq!(refused, readers, "{}: {stay:?}", self.standard);
+            let round = |v| get_u64(v, "verify_round").unwrap();
+            let mut judged = rows(report(&self.summary), "blame").iter();
+            let image = judged.find(|image| round(image) == round(stay)).unwrap();
+            self.values_in(image, (before, *after), gccs);
+        }
     }
 
     /// Writes out the sources in the image that the run judged last.
@@ -466,7 +508,9 @@ fn wp623_a_reader_that_embeds_an_unedited_file_is_unchanged() {
 }
 
 /// The wrong twin: the embedded `m.cpp` has edits of its own, and the text in
-/// each reader changes with it.
+/// each reader changes with it. That image is refused: `moved` stays,
+/// which `m.cpp` declares, and then `zero`, which `h.h` declares and `m.cpp`
+/// names (WP-919).
 #[test]
 fn wp623_a_reader_that_embeds_an_edited_file_is_judged() {
     let [named, linked, searched] = [
@@ -494,11 +538,17 @@ fn wp623_a_reader_that_embeds_an_edited_file_is_judged() {
     };
     for standard in ALL {
         let run = judge_program("embed-edited", standard, program, &[]);
-        let mut rejected = run.rejected();
-        rejected.sort_unstable();
-        assert_eq!(rejected, ["linked.cpp", "named.cpp", "searched.cpp"], "{standard}");
-        assert_eq!(run.unchanged(), (0, vec![]), "{standard}");
-        run.values((6, 3), false);
+        // Three readers count the text, which `m.cpp` has twice. Both images
+        // write only the call of `zero`.
+        let readers = ["linked.cpp", "named.cpp", "searched.cpp"];
+        let kept = [("legacy::moved()", 3), ("legacy::zero()", 3)];
+        run.refused_until(&readers, &kept, 6, &[]);
+        assert_eq!(run.stop(), "base_verified", "{standard}");
+        assert_eq!(movers(&run.summary), Some(0), "{standard}");
+        let (unchanged, mut listed) = run.unchanged();
+        listed.sort_unstable();
+        assert_eq!((unchanged, &listed[..]), (4, &readers[..]), "{standard}");
+        run.values((6, 6), false);
     }
 }
 
@@ -1098,6 +1148,9 @@ return f_direct() + f_nested() + f_below() + f_linked() + f_other(); }
         ..Program::default()
     };
     for standard in ALL {
+        // In the image that is refused, no edit reaches `other.cpp`.
+        let first = judge_limited("response-first", standard, program, &[], "1");
+        assert_eq!(first.unchanged(), (1, vec!["other.cpp"]), "{standard}");
         let run = judge_program("response", standard, program, &[]);
         let refused = ["below.cpp", "direct.cpp", "linked.cpp", "nested.cpp"];
         run.refused_first(&refused, "legacy::f()", (5, 1), &gcc_14());
