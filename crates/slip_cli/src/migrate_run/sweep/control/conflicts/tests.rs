@@ -531,7 +531,7 @@ const EMITTED: &str = "the compiler emits something else: `a` became `b`, first 
 /// `_Z1fv` and other symbols, `n` in all.
 fn symbols(n: usize, differ: bool) -> SymbolList {
     let first = (1..n).map(|n| format!("_Z2s{n}v")).take(2);
-    let first = ["_Z1fv".to_owned()].into_iter().chain(first).collect();
+    let first = ["_Z1fv".to_owned()].into_iter().chain(first).take(n).collect();
     SymbolList { differ, count: n as u64, first }
 }
 
@@ -540,6 +540,8 @@ fn symbols(n: usize, differ: bool) -> SymbolList {
 #[test]
 fn wp961_a_refused_reader_is_one_item_with_its_symbols() {
     for (n, list) in [
+        // Only what has no symbol differs.
+        (0, ""),
         (1, ""),
         (2, "; 2 symbols differ: `_Z1fv`, `_Z2s1v`"),
         (3, "; 3 symbols differ: `_Z1fv`, `_Z2s1v`, `_Z2s2v`"),

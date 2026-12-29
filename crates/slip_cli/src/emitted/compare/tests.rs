@@ -618,7 +618,11 @@ fn wp713_a_text_that_no_longer_equals_another_is_a_constant_of_its_own() {
     let found = said(&source, &number, &map);
     assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
     let table = "\t.type\t.L.table,@object\n";
-    differs(&said(&source, &(image + table), &map), "(attributes)", ".type .L,@object");
+    let found = said(&source, &(image + table), &map);
+    differs(&found, "(attributes)", ".type .L,@object");
+    // WP-968 §1: a name in brackets is no symbol.
+    let Verdict::Differs { symbols, .. } = found.verdict else { panic!() };
+    assert_eq!(symbols, BTreeSet::new());
 }
 
 /// §3: an object without a value has no label. Here two of them, which
