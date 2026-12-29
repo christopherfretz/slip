@@ -8,23 +8,23 @@ use super::{Out, Tree, oracle, proc, run_bounded};
 
 /// A reader in which the library asks a constraint of pointers: keys that the
 /// front end leaves undecided and equal in both images.
-const COMPARE: &str = "#include <compare>\n\
+pub const COMPARE: &str = "#include <compare>\n\
     bool less(const int *a, const int *b) { return std::compare_three_way{}(a, b) < 0; }\n";
 
 const WHY: &str = "the front end has a fixed meaning for it: ";
 
-type File<'a> = (&'a str, &'a str);
+pub type File<'a> = (&'a str, &'a str);
 
-struct Run<'a> {
-    name: &'a str,
-    std: &'a str,
-    files: &'a [File<'a>],
+pub struct Run<'a> {
+    pub name: &'a str,
+    pub std: &'a str,
+    pub files: &'a [File<'a>],
     /// Flags of the one command, beside the standard.
-    flags: &'a str,
-    rename: (&'a str, &'a str),
+    pub flags: &'a str,
+    pub rename: (&'a str, &'a str),
     /// More arguments of `slip rename`.
-    more: &'a [&'a str],
-    closed: bool,
+    pub more: &'a [&'a str],
+    pub closed: bool,
 }
 
 impl Default for Run<'_> {
@@ -41,15 +41,20 @@ impl Default for Run<'_> {
     }
 }
 
-struct End {
-    t: Tree,
-    out: Out,
+pub struct End {
+    pub t: Tree,
+    pub out: Out,
     report: Value,
     before: std::collections::BTreeMap<String, String>,
 }
 
+/// The report that a run left in `t`, or null.
+pub fn report(t: &Tree) -> Value {
+    std::fs::read(t.path("report.json")).map_or(Value::Null, |bytes| json::parse(&bytes).unwrap())
+}
+
 impl Run<'_> {
-    fn end(&self) -> End {
+    pub fn end(&self) -> End {
         let t = Tree::new(&format!("wp957-{}", self.name));
         for (path, text) in self.files {
             t.write(path, text);
@@ -68,13 +73,12 @@ impl Run<'_> {
         args.extend(["--owned", "src", "--store", "store", "--report", "report.json", "--write"]);
         args.extend(self.more);
         let out = t.slip(&args);
-        let report = std::fs::read(t.path("report.json"))
-            .map_or(Value::Null, |bytes| json::parse(&bytes).unwrap());
+        let report = report(&t);
         End { t, out, report, before }
     }
 
     /// Builds and links what the tree holds, as `m`.
-    fn links(&self, t: &Tree) -> Out {
+    pub fn links(&self, t: &Tree) -> Out {
         let mut c = oracle::oracle().link();
         c.env("TMPDIR", t.path("")).current_dir(t.path(""));
         c.arg(format!("-std={}", self.std)).args(self.flags.split_whitespace());
@@ -93,19 +97,19 @@ impl Run<'_> {
 impl End {
     /// The report's one row of the rule, for the one reader.
     #[track_caller]
-    fn row(&self) -> &Value {
+    pub fn row(&self) -> &Value {
         let rows = self.report.get("fresh_name").and_then(Value::as_array);
         let rows = rows.unwrap_or_else(|| panic!("no row: {:?}", self.out));
         assert_eq!(rows.len(), 1, "{:?}", self.out);
         &rows[0]
     }
 
-    fn keys(&self) -> u64 {
+    pub fn keys(&self) -> u64 {
         self.row().get("keys").and_then(Value::as_u64).unwrap()
     }
 
     /// State, reason and name of one condition.
-    fn condition(&self, word: &str) -> [&str; 3] {
+    pub fn condition(&self, word: &str) -> [&str; 3] {
         let c = self.row().get(word).unwrap();
         ["state", "why", "name"].map(|m| c.get(m).and_then(Value::as_str).unwrap_or_default())
     }
@@ -121,14 +125,14 @@ impl End {
     }
 
     #[track_caller]
-    fn written(&self) {
+    pub fn written(&self) {
         assert_eq!(self.out.code(), Some(0), "{:?}", self.out);
         assert_ne!(self.t.snapshot(), self.before, "{:?}", self.out);
     }
 
     /// The rule decided the one reader, and the count line has all its keys.
     #[track_caller]
-    fn released(&self) {
+    pub fn released(&self) {
         assert!(self.out.has_line("state verified_by_outcome"), "{:?}", self.out);
         let keys = self.keys();
         assert!(keys > 0, "{:?}", self.out);
@@ -141,7 +145,7 @@ impl End {
 
     /// No reader was decided by the records, and nothing is written.
     #[track_caller]
-    fn unreleased(&self) {
+    pub fn unreleased(&self) {
         assert_eq!(self.out.code(), Some(1), "{:?}", self.out);
         assert!(!self.out.has_line("decided by records"), "{:?}", self.out);
         assert!(!self.out.has_line("written "), "{:?}", self.out);
@@ -410,5 +414,29 @@ fn known_wrong_wp961_a_rename_of_a_function_that_a_label_names_does_not_link() {
         let out = run.links(&end.t);
         assert_ne!(out.code(), Some(0), "{std}: {out:?}");
         assert!(out.stderr.contains("old::f(old::S)"), "{std}: {out:?}");
+    }
+}
+
+/// Known wrong, as above: a variable has its name for its symbol, and an asm
+/// label or an `asm` declaration names it, with no macro.
+#[test]
+fn known_wrong_wp961_a_rename_of_a_variable_that_an_asm_names_does_not_link() {
+    for (name, asm) in [
+        ("variable-label", "extern int other __asm__(\"counter\");"),
+        ("variable-set", "__asm__(\".globl other\\n.set other, counter\"); extern int other;"),
+    ] {
+        let text = format!("{COMPARE}int counter = 3;\n{asm}\nint main() {{ return other; }}\n");
+        let files = [("src/a.cpp", text.as_str())];
+        let rename = ("counter", "counter2");
+        let run = Run { name, files: &files, rename, ..Run::default() };
+        let before = Tree::new(&format!("wp961-{name}-before"));
+        before.write("src/a.cpp", &text);
+        assert_eq!(run.runs(&before), Some(3), "{name}");
+        let end = run.end();
+        end.released();
+        end.written();
+        let out = run.links(&end.t);
+        assert_ne!(out.code(), Some(0), "{name}: {out:?}");
+        assert!(out.stderr.contains("counter"), "{name}: {out:?}");
     }
 }

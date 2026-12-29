@@ -3852,6 +3852,8 @@ mod friend_block_5751;
 mod front_end_fix_6863;
 #[path = "migrate_run/global_name_paths.rs"]
 mod global_name_paths;
+#[path = "migrate_run/item_symbols.rs"]
+mod item_symbols;
 #[path = "migrate_run/look_past.rs"]
 mod look_past;
 #[path = "migrate_run/look_past_keys.rs"]

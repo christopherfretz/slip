@@ -503,32 +503,87 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
     assert_eq!(row.said.as_deref(), Some("library mismatch"));
 }
 
+/// The item of a reader that the comparison refuses for these symbols, and its fields.
+fn of_symbols(symbols: SymbolList, digest: Option<Digested>) -> (Item, Value) {
+    let mut refusal = refusal("the compiler emits something else: `a` became `b`", None);
+    refusal.first = Some("_Z1fv".into());
+    // Units that are held back are no symbols, and `near` has them.
+    refusal.movers = [MOVER, OTHER].into();
+    refusal.symbols = symbols;
+    refusal.digest = digest;
+    let mut m = nothing();
+    m.rows.add(
+        reader(1),
+        rows::named("compiled", Digest([0; 32])),
+        "unverified",
+        Value::Str(refusal.text()),
+    );
+    m.verdict.emitted.insert(reader(1), refusal);
+    let mut items = group(rows_of(&m, &Physical::default()), &name);
+    assert_eq!(items.len(), 1, "{items:?}");
+    let item = items.remove(0);
+    let fields = of(&nothing(), &Physical::default(), |judged| {
+        let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
+        let names = Names::default();
+        let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+        judged.item((&item, false), &name, &BTreeMap::new(), &mut texts, &rules).0
+    });
+    (item, fields)
+}
+
+const EMITTED: &str = "the compiler emits something else: `a` became `b`, first at `_Z1fv`";
+
+/// `_Z1fv` and other symbols, `n` in all.
+fn symbols(n: usize, differ: bool) -> SymbolList {
+    let first = (1..n).map(|n| format!("_Z2s{n}v")).take(2);
+    let first = ["_Z1fv".to_owned()].into_iter().chain(first).take(n).collect();
+    SymbolList { differ, count: n as u64, first }
+}
+
 /// The comparison refuses a reader once, however many of its symbols differ. The one item
-/// has the first three of them and how many there are.
+/// has the first three of them and how many there are (`spec/landed/migrate/WP-968.md`).
 #[test]
 fn wp961_a_refused_reader_is_one_item_with_its_symbols() {
-    let of_symbols = |n: usize| {
-        let mut refusal = refusal("the compiler emits something else: `a` became `b`", None);
-        refusal.first = Some("_Z1fv".into());
-        refusal.nameless = (0..n).map(|n| format!("_Z2s{n}v")).collect();
-        let mut m = nothing();
-        m.rows.add(
-            reader(1),
-            rows::named("compiled", Digest([0; 32])),
-            "unverified",
-            Value::Str(refusal.text()),
-        );
-        m.verdict.emitted.insert(reader(1), refusal);
-        let items = group(rows_of(&m, &Physical::default()), &name);
-        let [item] = &items[..] else { panic!("{items:?}") };
+    for (n, list) in [
+        // Only what has no symbol differs.
+        (0, ""),
+        (1, ""),
+        (2, "; 2 symbols differ: `_Z1fv`, `_Z2s1v`"),
+        (3, "; 3 symbols differ: `_Z1fv`, `_Z2s1v`, `_Z2s2v`"),
+        (4, "; 4 symbols differ: `_Z1fv`, `_Z2s1v`, `_Z2s2v`, ..."),
+        (9, "; 9 symbols differ: `_Z1fv`, `_Z2s1v`, `_Z2s2v`, ..."),
+    ] {
+        let (item, fields) = of_symbols(symbols(n, true), None);
         assert_eq!((item.row.class.name(), &item.row.kind[..]), ("proof", "compiled"));
-        item.row.message.clone()
+        assert_eq!(get(&fields, "message"), format!("{EMITTED}{list}"));
+        assert_eq!(fields.get("symbols_differing").and_then(Value::as_u64), Some(n as u64));
+        assert!(item.near.is_superset(&[MOVER, OTHER].into()), "{item:?}");
+    }
+}
+
+/// Of a symbol for which the comparison has no answer nobody knows whether it differs, and
+/// an item of another kind has no such number.
+#[test]
+fn wp968_only_what_is_known_to_differ_is_counted() {
+    let (item, fields) = of_symbols(symbols(4, false), None);
+    assert_eq!(&item.row.kind[..], "compiled");
+    let list = "; 4 symbols named: `_Z1fv`, `_Z2s1v`, `_Z2s2v`, ...";
+    assert_eq!(get(&fields, "message"), format!("{EMITTED}{list}"));
+    assert_eq!(fields.get("symbols_differing"), None);
+    let (item, fields) = of_symbols(symbols(4, true), Digested::unknown("").beside());
+    assert_eq!(&item.row.kind[..], "digest_unknown");
+    assert!(!get(&fields, "message").contains("symbols differ"), "{fields:?}");
+    assert_eq!(fields.get("symbols_differing"), None);
+}
+
+/// The symbols are in neither the id nor the evidence of an item.
+#[test]
+fn wp968_the_symbols_change_no_id() {
+    let of = |n| {
+        let (_, fields) = of_symbols(symbols(n, true), None);
+        [get(&fields, "id"), get(&fields, "evidence")]
     };
-    let one = "the compiler emits something else: `a` became `b`, first at `_Z1fv`";
-    assert_eq!(of_symbols(1), one);
-    assert_eq!(of_symbols(3), format!("{one}; 3 symbols named: `_Z2s0v`, `_Z2s1v`, `_Z2s2v`"));
-    let all = format!("{one}; 9 symbols named: `_Z2s0v`, `_Z2s1v`, `_Z2s2v`, ...");
-    assert_eq!(of_symbols(9), all);
+    assert_eq!(of(1), of(6));
 }
 
 fn get(item: &Value, key: &str) -> String {

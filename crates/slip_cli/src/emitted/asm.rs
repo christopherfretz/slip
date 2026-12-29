@@ -71,7 +71,7 @@ fn made(s: &str) -> Option<usize> {
     Some(end)
 }
 
-fn is_made(s: &str) -> bool {
+pub(super) fn is_made(s: &str) -> bool {
     made(s) == Some(s.len())
 }
 
