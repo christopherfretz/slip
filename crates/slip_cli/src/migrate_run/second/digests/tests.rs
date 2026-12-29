@@ -458,3 +458,27 @@ fn wp963_the_compiled_comparison_has_to_agree() {
     let equal = Digested::of(&equal());
     assert!(by_name_text(&equal, (DigestUse::Only, true, false), None, None).is_empty());
 }
+
+/// A row that differs and has no known place bars an equal digest (WP-971), and so the
+/// line `waive-class name-text`, also without `--hold-unseen-rows`.
+#[test]
+fn wp981_a_row_of_no_known_place_bars_the_line() {
+    use super::super::by_name_text;
+    let digest = Digested::of(&core(&[NAME]));
+    for class in RowClass::ALL {
+        let row = JudgedRow {
+            key: Digest([3; 32]),
+            kind: FindingKind::DerivedChanged,
+            assertion: false,
+            name: "f<int>".into(),
+            class,
+            file: b"/s/a.h".to_vec(),
+            line: 7,
+            why: "place/none".into(),
+            further: false,
+        };
+        let rows = OpenRows { equal: 0, differing: vec![row] };
+        let accepted = by_name_text(&digest, (DigestUse::Only, true, false), Some(&rows), None);
+        assert_eq!(accepted.is_empty(), class == RowClass::Unknown, "{class:?}");
+    }
+}
