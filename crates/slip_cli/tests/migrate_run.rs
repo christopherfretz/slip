@@ -3833,5 +3833,7 @@ mod static_texts_5584;
 mod unnamed_namespace_uses;
 #[path = "migrate_run/unreached_asm.rs"]
 mod unreached_asm;
+#[path = "migrate_run/zz_splice.rs"]
+mod zz_splice;
 #[path = "migrate_run/unsearched_places.rs"]
 mod unsearched_places;
