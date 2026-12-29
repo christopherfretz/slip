@@ -538,7 +538,10 @@ TWO(f)
         assert_eq!(keys_of(s, d, Value::Reference(refs[0])), Err(Why::TwoUnits));
         let held: Vec<Result<Vec<String>, Why>> =
             calls(s, "f").into_iter().map(|x| keys_of(s, d, Value::Expression(x))).collect();
-        assert_eq!(held, [["a1", "a1::<value>"], ["a2", "a2::<value>"]].map(|keys| Ok(strs(&keys))));
+        assert_eq!(
+            held,
+            [["a1", "a1::<value>"], ["a2", "a2::<value>"]].map(|keys| Ok(strs(&keys)))
+        );
     });
 }
 
