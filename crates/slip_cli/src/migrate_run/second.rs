@@ -532,7 +532,7 @@ fn found_in(
 /// decide, whose answer is [`Covered`] and against which `found` has nothing
 /// ([`found_in`]), and says of the others why not.
 fn settle_undecided(
-    basis: &Basis<'_>,
+    closed_world: bool,
     (marked, hold): (Vec<Digest>, bool),
     found: impl Fn(Digest) -> Option<String>,
     answers: &BTreeMap<Digest, Answer>,
@@ -544,7 +544,7 @@ fn settle_undecided(
         let covered = answers.get(&reader).map(|answer| Covered::of(reader, answer, &rows, hold));
         let causes = verdict.why.get(&reader).map(|why| why.findings.causes.clone());
         let open = match covered {
-            Some(Ok(_)) if !every_build_is_seen(basis) => Some(
+            Some(Ok(_)) if !closed_world => Some(
                 "the plan is not of a closed world, and another build may use what no \
                  command here emits"
                     .to_owned(),
@@ -658,7 +658,14 @@ impl Second {
         let marked = |reader: &&Reader<'_>| verdict.undecided.contains_key(&reader.observer.id);
         let marked: Vec<Digest> = readers.iter().filter(marked).map(|r| r.observer.id).collect();
         let found = |id| found_in(store, (&plan, round), &readers, id);
-        settle_undecided(basis, (marked, self.hold), found, &answers, said, verdict);
+        settle_undecided(
+            every_build_is_seen(basis),
+            (marked, self.hold),
+            found,
+            &answers,
+            said,
+            verdict,
+        );
         let none = (BTreeSet::new(), Nameless::new());
         for (observer, answer) in &answers {
             let undecided = said.undecided.contains_key(observer);
@@ -1298,6 +1305,18 @@ pub(super) mod tests {
         let undecided = Undecided { rows, causes: BTreeMap::new(), covers, open };
         images.said.entry(image).or_default().undecided.insert(reader, undecided);
         images.add(image, 1, [reader], [(reader, answer)].into());
+    }
+
+    #[test]
+    fn zz765_what_was_found_holds_a_reader_without_a_moved_name() {
+        let reader = Digest([1; 32]);
+        let mut verdict = Verdict::default();
+        verdict.undecided.insert(reader, OpenRows { equal: 1, differing: Vec::new() });
+        let mut said = Said::default();
+        let answers = [(reader, same(0))].into();
+        let found = |_| Some("something else was found".to_owned());
+        settle_undecided(true, (vec![reader], false), found, &answers, &mut said, &mut verdict);
+        assert_eq!(said.undecided[&reader].open.as_deref(), Some("something else was found"));
     }
 
     /// WP-908: only a shard that says 0 accepts. One without the counter, as each
