@@ -20,6 +20,8 @@ fn decided(obs: u8, total: u64) -> Shard {
         skipped_group: 0,
         unexpanded_body: 0,
         dropped_argument: 0,
+        stringized: 0,
+        pasted: 0,
     });
     s.validate().unwrap();
     s

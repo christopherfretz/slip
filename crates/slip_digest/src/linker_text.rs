@@ -4,10 +4,9 @@
 
 use slip_kiln::kiln::ast::attr::AttrKind;
 use slip_kiln::kiln::ast::decl::DeclKind;
-use slip_kiln::kiln::ast::expr::ExprKind;
 use slip_kiln::kiln::ast::stmt::{StmtKind, asm_bits};
-use slip_kiln::kiln::ast::strings::StringEncoding;
-use slip_kiln::kiln::ast::{Ast, AttrId, ExprId, StmtId, StringLitId};
+use slip_kiln::kiln::ast::{AttrId, StmtId, StringLitId};
+use slip_kiln::linker_strings::{literal, string};
 
 use crate::Input;
 
@@ -84,24 +83,6 @@ fn joins_an_operand(template: &[u8]) -> bool {
         at = end.min(template.len());
     }
     false
-}
-
-/// The bytes of a string for the assembler, if Kiln has them.
-fn string(ast: &Ast, id: StringLitId) -> Option<&[u8]> {
-    let known = usize::try_from(id.index()).is_ok_and(|i| i <= ast.strings.len());
-    let (encoding, bytes) = known.then(|| ast.strings.get(id))?;
-    (encoding == StringEncoding::Ordinary).then_some(bytes)
-}
-
-/// The string literal that `e` is, under parentheses and implicit casts.
-fn literal(ast: &Ast, mut e: ExprId) -> Option<StringLitId> {
-    loop {
-        match ast.exprs.get(e).kind() {
-            ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => e = ast.exprs.operand(e),
-            ExprKind::StringLiteral => return Some(ast.exprs.string_lit(e)),
-            _ => return None,
-        }
-    }
 }
 
 /// Whether Kiln recorded an asm label, a `weakref`, `alias` or `ifunc`

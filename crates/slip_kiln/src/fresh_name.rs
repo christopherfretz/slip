@@ -17,10 +17,13 @@
 //! each such token (`PpRecord::fates`, a closed list) and which tokens a paste
 //! made; its written-reference and declaration-extent tables say what the
 //! parser took a delivered token for. An A or B that no parser received takes
-//! part in no lookup: it is counted and otherwise left out. One that acts on
-//! the unit without an entry of the tables (a macro's name, a directive, a
-//! label, a symbol name) fails the condition [`FreshName::records`], and so
-//! does every token whose way the records do not tell. Two words with the
+//! part in no lookup: it is counted and otherwise left out. So is an A or B
+//! that a macro makes a string of, and one that a macro pastes to a name that
+//! is neither, unless the rename wrote it: the made token is the same in the
+//! source. One that acts on the unit without an entry of the tables (a
+//! macro's name, a directive, a label, a symbol name) fails the condition
+//! [`FreshName::records`], and so does every token whose way the records do
+//! not tell. Two words with the
 //! letters are no use of the name at all: the header name of an inclusion,
 //! which is a file's, and a parameter of a macro.
 
@@ -40,6 +43,7 @@ use kiln_source::{FileId, Loc, Span};
 use slip_model::fresh_name::{FreshCondition, FreshName, FreshState};
 
 use crate::Unit;
+use crate::linker_strings::symbol_text;
 use crate::readings::{InstanceKind, Lexes, Readings};
 
 /// The fixed meanings that `spelling` has in the front end's own table for a
@@ -61,6 +65,8 @@ type Token = (u32, u32, bool);
 type Literal = (u32, bool);
 
 const UNTOLD: &str = "the preprocessing record does not say what became of the name";
+const PASTED: &str = "a macro pastes the name to another token";
+const DIRECTIVE: &str = "a directive names it";
 
 /// The extents of directives that a name's letters are looked up in.
 struct Directives {
@@ -160,12 +166,15 @@ pub fn facts(unit: &Unit<'_>, rename: &Rename<'_>) -> FreshName {
             skipped_group: 0,
             unexpanded_body: 0,
             dropped_argument: 0,
+            stringized: 0,
+            pasted: 0,
         },
     };
     f.unit_as_a_whole();
     if let Some(pp) = unit.pp_record() {
         f.macros(pp);
         f.written(pp);
+        f.symbols();
         f.made(pp);
         f.delivered.sort_by_key(|d| d.at);
         f.take();
@@ -401,8 +410,25 @@ impl Facts<'_, '_> {
                     _ => false,
                 };
                 if names {
-                    self.fail(Which::Records, "a directive names it", new, Some(at));
+                    self.fail(Which::Records, DIRECTIVE, new, Some(at));
                 }
+            }
+        }
+    }
+
+    /// A string can be the name of a symbol, and no record leads from the text
+    /// that the linker or the assembler gets to the tokens that made it. So
+    /// with an operand of `#` or `##` left out, all such text is asked for the
+    /// names, written or made alike. `alias`, `ifunc` and `weakref` need no
+    /// question: `unit_as_a_whole` refuses each.
+    fn symbols(&mut self) {
+        if self.out.stringized + self.out.pasted == 0 {
+            return;
+        }
+        for (name, new) in [(self.rename.was, false), (self.rename.now, true)] {
+            if let Some(at) = symbol_text(self.unit.ast(), name) {
+                let why = "an asm label or the text of an asm names it";
+                self.fail(Which::Records, why, new, valid(at));
             }
         }
     }
@@ -448,6 +474,7 @@ impl Facts<'_, '_> {
         } else if fates.iter().all(|(_, f)| matches!(f, Fate::Dropped { .. })) {
             self.out.dropped_argument += 1;
         }
+        let (mut stringized, mut pasted) = (false, false);
         for (of, fate) in fates {
             if is_header_name(pp, &directives.headers, self.read_at(pp, at, of), fate) {
                 continue;
@@ -458,14 +485,78 @@ impl Facts<'_, '_> {
                     continue;
                 }
                 Fate::Dropped { .. } => continue,
-                Fate::Stringized { .. } => "a macro makes a string of the name",
-                Fate::Pasted { .. } => "a macro pastes the name to another token",
+                Fate::Stringized { made } => match self.use_of_made(pp, directives, made, true) {
+                    None => {
+                        stringized = true;
+                        continue;
+                    }
+                    Some(why) => why,
+                },
+                Fate::Pasted { made } if !written => {
+                    match self.use_of_made(pp, directives, made, false) {
+                        None => {
+                            pasted = true;
+                            continue;
+                        }
+                        Some(why) => why,
+                    }
+                }
+                Fate::Pasted { .. } => PASTED,
                 Fate::Invoked { .. } => "the preprocessor consumed the name",
-                Fate::Directive { .. } => "a directive names it",
+                Fate::Directive { .. } => DIRECTIVE,
                 Fate::Unrecorded => UNTOLD,
             };
             self.fail(Which::Records, why, new, Some(at));
         }
+        self.out.stringized += u64::from(stringized);
+        self.out.pasted += u64::from(pasted);
+    }
+
+    /// Why the token made at `made` of an A or B, or one made of it by further
+    /// pastes, is a use of the name: it is spelled A or B, or it is a string
+    /// that a directive reads as one reads the operand of a `_Pragma`. `None`
+    /// when it is no use. `string`: the token is a string literal, and so is
+    /// what a paste makes of it (`L ## #x`).
+    fn use_of_made(
+        &self,
+        pp: &PpRecord,
+        directives: &Directives,
+        made: Loc,
+        string: bool,
+    ) -> Option<&'static str> {
+        let sm = self.unit.sm();
+        let (mut todo, mut seen) = (vec![(made, string)], Vec::new());
+        while let Some((made, string)) = todo.pop() {
+            if seen.contains(&(made, string)) {
+                continue;
+            }
+            seen.push((made, string));
+            match pp.made_text(sm, made) {
+                Some(text) if text == self.rename.was || text == self.rename.now => {
+                    return Some("a macro pastes the name into the old or the new name");
+                }
+                Some(_) => {}
+                None => return Some(UNTOLD),
+            }
+            let fates = pp.fates_of_made(sm, made);
+            if fates.len() == 0 {
+                return Some(UNTOLD);
+            }
+            for fate in fates {
+                match fate {
+                    Fate::Delivered { .. } | Fate::Dropped { .. } | Fate::Invoked { .. } => {}
+                    Fate::Stringized { made } => todo.push((made, true)),
+                    Fate::Pasted { made } => todo.push((made, string)),
+                    Fate::Directive { .. } => {
+                        if string && !within(&directives.files, sm.expansion_loc(made)) {
+                            return Some(DIRECTIVE);
+                        }
+                    }
+                    Fate::Unrecorded => return Some(UNTOLD),
+                }
+            }
+        }
+        None
     }
 
     fn deliver(&mut self, at: Loc, from: Loc, new: bool, written: bool) {
