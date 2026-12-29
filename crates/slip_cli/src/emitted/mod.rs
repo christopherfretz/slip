@@ -95,6 +95,11 @@ impl SymbolList {
         let count = symbols.len() as u64;
         Self { differ, count, first: all.take(Self::MOST).cloned().collect() }
     }
+
+    /// The symbols without a name, of which nobody knows whether they differ.
+    fn unknown(nameless: &Nameless, first: &str) -> Self {
+        Self::of(&nameless.keys().cloned().collect(), first, false)
+    }
 }
 
 #[cfg(test)]

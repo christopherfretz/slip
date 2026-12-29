@@ -489,6 +489,16 @@ impl Row {
         }
     }
 
+    /// The first symbol that differs, and how many do.
+    fn symbol_fields(&self) -> impl Iterator<Item = (&'static str, Value)> + use<> {
+        let symbol = match &self.at {
+            Some(At::Symbol(name)) => Some(name.as_str()),
+            _ => None,
+        };
+        let differing = self.symbols_differing.map(|n| ("symbols_differing", json_u64(n)));
+        std::iter::once(("symbol", or_null(symbol))).chain(differing)
+    }
+
     /// The same for each reader and in each plan, as long as the text before the
     /// place is.
     fn id(&self) -> String {
@@ -1552,10 +1562,6 @@ impl Judged<'_> {
             let rows = item.row.digest.iter().map(digest_row_json).collect();
             evidence = json_obj(vec![("id", evidence), ("digest", Value::Array(rows))]);
         }
-        let symbol = match &item.row.at {
-            Some(At::Symbol(name)) => Some(name.as_str()),
-            _ => None,
-        };
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),
             ("class", Value::Str(class.into())),
@@ -1586,8 +1592,7 @@ impl Judged<'_> {
             fields.push(("uses", json_u64(item.uses.len() as u64)));
             fields.push(("used_at", Value::Array(first)));
         }
-        fields.push(("symbol", or_null(symbol)));
-        fields.extend(item.row.symbols_differing.map(|n| ("symbols_differing", json_u64(n))));
+        fields.extend(item.row.symbol_fields());
         fields.push(if bucket {
             ("causes", Value::Str(NOT_APART.into()))
         } else {

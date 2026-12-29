@@ -679,7 +679,7 @@ impl Judge {
                 let own = own.get_mut(&id).expect("it has the pair");
                 (own.equal, own.rule) = (false, None);
                 // They are of other names, which says nothing of what they define.
-                let symbols = SymbolList::of(&nameless.keys().cloned().collect(), &symbol, false);
+                let symbols = SymbolList::unknown(&nameless, &symbol);
                 let near = (movers, nameless);
                 answer(id, Answer::compared(why.to_owned(), symbol, near, symbols, true));
             }
@@ -687,8 +687,7 @@ impl Judge {
             for (id, guess) in unconfirmed(&own, &seen) {
                 rules.push(guess.rule);
                 let why = format!("{NO_ANSWER}: {}", guess.rule.why());
-                let symbols = guess.nameless.keys().cloned().collect();
-                let symbols = SymbolList::of(&symbols, guess.first, false);
+                let symbols = SymbolList::unknown(&guess.nameless, guess.first);
                 let (first, near) = (guess.first.to_owned(), (guess.movers, guess.nameless));
                 answer(id, Answer::compared(why, first, near, symbols, false));
             }
