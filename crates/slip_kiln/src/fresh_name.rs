@@ -53,6 +53,8 @@ type Token = (u32, u32, bool);
 /// A string literal with the letters of A or B: its start, and whether of B.
 type Literal = (u32, bool);
 
+const UNTOLD: &str = "the preprocessing record does not say what became of the name";
+
 /// The extents of directives that a name's letters are looked up in.
 struct Directives {
     /// The header names of the inclusions, or the invocations that made them.
@@ -396,22 +398,6 @@ impl Facts<'_, '_> {
         of.map_or(at, |e| self.unit.sm().expansion_loc(pp.exp(e).name))
     }
 
-    /// Whether the token read at `at` became part of the header name of an
-    /// inclusion or of a `__has_include`: a file's name.
-    fn is_header_name(&self, pp: &PpRecord, headers: &[Span], at: Loc, fate: Fate) -> bool {
-        match fate {
-            Fate::Directive { .. } => within(headers, at),
-            Fate::Invoked { exp } => {
-                let asks = pp.def(pp.exp(exp).def).def.builtin();
-                matches!(
-                    asks,
-                    Some(Builtin::HasInclude | Builtin::HasIncludeNext | Builtin::HasEmbed)
-                ) && pp.query(exp).is_some_and(|q| within(&[q.name], at))
-            }
-            _ => false,
-        }
-    }
-
     /// What became of the token written at `at`.
     fn one_written(
         &mut self,
@@ -441,7 +427,6 @@ impl Facts<'_, '_> {
                 return;
             }
         }
-        const UNTOLD: &str = "the preprocessing record does not say what became of the name";
         let fates: Vec<_> = pp.fates(self.unit.sm(), at).collect();
         if fates.is_empty() {
             self.fail(Which::Records, UNTOLD, new, Some(at));
@@ -449,7 +434,7 @@ impl Facts<'_, '_> {
             self.out.dropped_argument += 1;
         }
         for (of, fate) in fates {
-            if self.is_header_name(pp, &directives.headers, self.read_at(pp, at, of), fate) {
+            if is_header_name(pp, &directives.headers, self.read_at(pp, at, of), fate) {
                 continue;
             }
             let why = match fate {
@@ -620,6 +605,20 @@ impl Facts<'_, '_> {
                 self.fail(Which::Records, "the entity has an asm label", new, at);
             }
         }
+    }
+}
+
+/// Whether the token read at `at` became part of the header name of an
+/// inclusion or of a `__has_include`: a file's name.
+fn is_header_name(pp: &PpRecord, headers: &[Span], at: Loc, fate: Fate) -> bool {
+    match fate {
+        Fate::Directive { .. } => within(headers, at),
+        Fate::Invoked { exp } => {
+            let asks = pp.def(pp.exp(exp).def).def.builtin();
+            matches!(asks, Some(Builtin::HasInclude | Builtin::HasIncludeNext | Builtin::HasEmbed))
+                && pp.query(exp).is_some_and(|q| within(&[q.name], at))
+        }
+        _ => false,
     }
 }
 
