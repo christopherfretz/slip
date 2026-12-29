@@ -3835,6 +3835,8 @@ mod friend_block_5751;
 mod front_end_fix_6863;
 #[path = "migrate_run/name_gaps.rs"]
 mod name_gaps;
+#[path = "migrate_run/printed_name_spaces.rs"]
+mod printed_name_spaces;
 #[path = "migrate_run/refuted_name_holds.rs"]
 mod refuted_name_holds;
 #[path = "migrate_run/static_init_5584.rs"]

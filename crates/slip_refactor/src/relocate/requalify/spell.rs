@@ -30,7 +30,7 @@
 //! - **Only white space inside the name (ledger row 110, WP-904).** Where the
 //!   recorded tokens are not separated by exactly a `::`'s two bytes, Kiln's
 //!   `qualified_name_gaps` says what lies between them. White space is copied
-//!   in front of the anchor of whatever is written ([`gap_space`]), so every
+//!   to the same side of the same `::` ([`gap_space`], [`separators`]), so every
 //!   token from the anchor on keeps its line; anything else is
 //!   `refuse(comment_in_name)`. The gaps' bytes are never read for a decision.
 //!
@@ -1534,20 +1534,46 @@ fn projected_keep(
 
 fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Replacement {
     let mut pieces = Vec::with_capacity(path.len() * 2 + 2);
+    let (colons, left) = separators(path.len() + usize::from(lead), lead, anchor.space);
+    let mut colons = colons.into_iter().map(Piece::Literal);
     if lead {
-        pieces.push(Piece::Literal(b"::".to_vec()));
+        pieces.extend(colons.next());
     }
-    for comp in path {
+    for (comp, colons) in path.into_iter().zip(colons) {
         pieces.push(Piece::Identifier { text: comp, key: None });
-        pieces.push(Piece::Literal(b"::".to_vec()));
+        pieces.push(colons);
     }
     let unkeyed = matches!(anchor.piece, Piece::Identifier { key: None, .. } | Piece::Literal(_));
-    push_literal(&mut pieces, anchor.space);
+    push_literal(&mut pieces, left);
     match anchor.piece {
         Piece::Literal(tail) => push_literal(&mut pieces, tail),
         piece => pieces.push(piece),
     }
     Replacement { pieces, rung, unkeyed }
+}
+
+/// The `count` separators of a replacement, the first a leading `::` with `lead`, each
+/// with the white space of the written name: the last gap of the name is at the last
+/// separator, and so on towards the front, each on the side of the `::` where it was. The
+/// white space of the gaps that the replacement has no separator for stands before that
+/// of its first one. Without a separator it is left, for the front of the anchor.
+fn separators(count: usize, lead: bool, space: Vec<Space>) -> (Vec<Vec<u8>>, Vec<u8>) {
+    let plain = count.saturating_sub(space.len());
+    let surplus = space.len().saturating_sub(count);
+    let mut space = space.into_iter();
+    let mut left: Vec<u8> = space.by_ref().take(surplus).flatten().flatten().collect();
+    let mut out = Vec::with_capacity(count);
+    for at in 0..count {
+        let [before, after] = if at < plain { None } else { space.next() }.unwrap_or_default();
+        let mut text = std::mem::take(&mut left);
+        text.extend(before);
+        // Nothing of the replacement stands before a leading `::`.
+        let colons = if lead && at == 0 { 0 } else { text.len() };
+        text.splice(colons..colons, *b"::");
+        text.extend(after);
+        out.push(text);
+    }
+    (out, left)
 }
 
 /// Appends `text`. No literal piece is empty and no two are neighbours
@@ -1678,14 +1704,18 @@ fn in_place_member_path(
         .collect())
 }
 
+/// The white space of a gap between two components of a written name, or of the one
+/// behind a leading `::`: before its `::` and after it.
+type Space = [Vec<u8>; 2];
+
 /// The anchor's piece and the byte where it starts inside the claim.
 #[derive(Clone)]
 struct AnchorPiece {
     piece: Piece,
     lo: u32,
-    /// What is written directly before the piece, after every qualifier: the
-    /// white space between the components of the written name.
-    space: Vec<u8>,
+    /// The white space between the components of the written name, in source
+    /// order; none if it has none.
+    space: Vec<Space>,
 }
 
 /// Whether `row` is a qualified namespace operator or literal-operator
@@ -1997,7 +2027,7 @@ fn operator_anchor(ask: &Ask<'_>, row: &WrittenRef) -> Result<(u32, Vec<u8>), Wh
 }
 
 /// Row 110 (WP-249 FR1, WP-904): the white space between the components of the
-/// written name, which the replacement writes again. The claim site holds the
+/// written name, which the replacement writes again ([`separators`]). The claim site holds the
 /// name's recorded tokens and, between them, a `::` with nothing or white space
 /// around it; a respelling replaces the whole site, so it would drop anything
 /// else (`a::/*c*/b`), and such a site is refused `comment_in_name`.
@@ -2011,7 +2041,7 @@ fn gap_space(
     qualifiers: &[WrittenRefId],
     global: bool,
     anchor_lo: Option<u32>,
-) -> Result<Vec<u8>, Why> {
+) -> Result<Vec<Space>, Why> {
     let ast = ask.unit.ast();
     let (file, lo, hi) = ask.site;
     let mut components = Vec::with_capacity(qualifiers.len() + 1);
@@ -2044,10 +2074,10 @@ fn gap_space(
     written_space(ask, &components, global).ok_or_else(|| Reason::CommentInName.into())
 }
 
-/// The bytes of every gap of the claim site on both sides of its `::`, in
+/// The bytes of every gap of the claim site on each side of its `::`, in
 /// source order, when Kiln answers `WhiteSpace` for each gap. Kiln also says
 /// where the `::` stands. The bytes are copied and never read.
-fn written_space(ask: &Ask<'_>, components: &[(u32, u32)], global: bool) -> Option<Vec<u8>> {
+fn written_space(ask: &Ask<'_>, components: &[(u32, u32)], global: bool) -> Option<Vec<Space>> {
     let (file, lo, hi) = ask.site;
     let gaps = ask.unit.name_gaps(file, (lo, hi), components, global).ok()?;
     // Each gap's end is the start of a component: of all, or of all but the first.
@@ -2060,8 +2090,8 @@ fn written_space(ask: &Ask<'_>, components: &[(u32, u32)], global: bool) -> Opti
     let mut space = Vec::new();
     for (gap, &(start, end)) in gaps.iter().zip(starts) {
         let (NameGap::WhiteSpace, Some((from, to))) = (gap.kind, gap.colons) else { return None };
-        space.extend_from_slice(text.get(at as usize..from as usize)?);
-        space.extend_from_slice(text.get(to as usize..start as usize)?);
+        let bytes = |lo: u32, hi: u32| text.get(lo as usize..hi as usize).map(<[u8]>::to_vec);
+        space.push([bytes(at, from)?, bytes(to, start)?]);
         at = end;
     }
     Some(space)
@@ -2102,14 +2132,15 @@ fn head_pieces(
 }
 
 /// A head's pieces: `::` before each component of `path`, each an
-/// identifier without a key, then the white space of the written head; rung 3.
-fn head_replacement(path: Vec<Vec<u8>>, space: Vec<u8>) -> Replacement {
+/// identifier without a key, with the white space of the written head; rung 3.
+fn head_replacement(path: Vec<Vec<u8>>, space: Vec<Space>) -> Replacement {
     let mut pieces = Vec::with_capacity(path.len() * 2);
-    for text in path {
-        pieces.push(Piece::Literal(b"::".to_vec()));
+    let (colons, left) = separators(path.len(), true, space);
+    for (colons, text) in colons.into_iter().zip(path) {
+        pieces.push(Piece::Literal(colons));
         pieces.push(Piece::Identifier { text, key: None });
     }
-    push_literal(&mut pieces, space);
+    push_literal(&mut pieces, left);
     Replacement { pieces, rung: 3, unkeyed: false }
 }
 
@@ -3164,9 +3195,8 @@ template <class T> int call(T x) { return (f)(x); }
         });
     }
 
-    /// WP-904: every rung keeps the white space of the written name before its last
-    /// component, a head site at its end, and a class head that loses its leading
-    /// `::` keeps it too.
+    /// WP-904, WP-929: every rung and a head site keep the white space of the written
+    /// name at its `::`, and a class head that loses its leading `::` keeps it too.
     #[test]
     fn wp904_every_rung_keeps_the_white_space() {
         let source = "namespace n { namespace d { int v; } } int f() { return n::\n d ::v; }";
@@ -3176,20 +3206,20 @@ template <class T> int call(T x) { return (f)(x); }
                 String::from_utf8(bytes).unwrap()
             };
             let mut at = |ask: &Ask<'_>, rung| text(spell(ask, keys, rung, Side::M, view));
-            assert_eq!(at(ask, Rung::Reroot), "acme::d::\n  v");
-            assert_eq!(at(ask, Rung::Written), "acme::d::\n  v");
-            assert_eq!(at(ask, Rung::Full), "::acme::d::\n  v");
+            assert_eq!(at(ask, Rung::Reroot), "acme::\n d ::v");
+            assert_eq!(at(ask, Rung::Written), "acme::\n d ::v");
+            assert_eq!(at(ask, Rung::Full), "::acme::\n d ::v");
             let (file, lo, hi) = ask.site;
             ask.site = (file, lo, hi - 4);
             ask.head = true;
-            assert_eq!(at(ask, Rung::Full), "::acme::d\n ");
+            assert_eq!(at(ask, Rung::Full), "::acme::\n d");
         });
         // Through an alias: the replacement has two qualifiers less than the name.
         let source = "namespace n { int v; } namespace o { namespace p { namespace al = n; } }
 int f() { return o::\n p\t::al:: v; }";
         with_name(source, "o::\n p\t::al:: v", "n", "acme", |ask, keys, view| {
             let spelling = spell(ask, keys, Rung::Full, Side::M, view).ok().unwrap();
-            assert_eq!(replacement(&spelling).bytes().unwrap(), b"::acme::\n \t v");
+            assert_eq!(replacement(&spelling).bytes().unwrap(), b"::\n \tacme:: v");
         });
         let source = "namespace n { struct S; } struct n::\n S { int v; };";
         with_name(source, "n::\n S", "n", "acme", |ask, keys, view| {
@@ -3205,6 +3235,31 @@ int f() { return o::\n p\t::al:: v; }";
         });
     }
 
+    /// WP-929: each gap stays at its separator, counted from the last one. What the
+    /// replacement has no separator for goes to its first one, and nothing stands before
+    /// a leading `::`. No byte is lost, and the order is the one of the source.
+    #[test]
+    fn wp929_the_white_space_stays_at_its_separator() {
+        let gap = |before: &str, after: &str| [before.into(), after.into()];
+        let three = || vec![gap("a", "b"), gap("c", "d"), gap("e", "f")];
+        for (count, lead, space, want, left) in [
+            (2, false, vec![], &["::", "::"][..], ""),
+            (2, false, vec![gap("a", "b")], &["::", "a::b"], ""),
+            (3, true, vec![gap("a", "b")], &["::", "::", "a::b"], ""),
+            (3, false, three(), &["a::b", "c::d", "e::f"], ""),
+            (3, true, three(), &["::ab", "c::d", "e::f"], ""),
+            (2, false, three(), &["abc::d", "e::f"], ""),
+            (2, true, three(), &["::abcd", "e::f"], ""),
+            (1, true, three(), &["::abcdef"], ""),
+            (0, false, three(), &[], "abcdef"),
+        ] {
+            let (got, rest) = separators(count, lead, space);
+            let got: Vec<_> = got.into_iter().map(|s| String::from_utf8(s).unwrap()).collect();
+            assert_eq!(got, want, "{count} {lead}");
+            assert_eq!(rest, left.as_bytes(), "{count} {lead}");
+        }
+    }
+
     /// WP-904: where Kiln has no answer (here because the last range is not the one of
     /// a token), the name is refused as with a comment.
     #[test]
@@ -3218,7 +3273,7 @@ int f() { return o::\n p\t::al:: v; }";
                 let (components, global) = chain(ask.unit.ast(), ask.anchor).unwrap();
                 let (_, lo, _) = ask.site;
                 let space = |at| gap_space(ask, &components[..1], global, Some(lo + at));
-                assert_eq!(space(4), Ok(b"\n".to_vec()));
+                assert_eq!(space(4), Ok(vec![[vec![], b"\n".to_vec()]]));
                 assert_eq!(space(5), Err(Reason::CommentInName.into()));
             },
         );

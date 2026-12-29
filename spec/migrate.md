@@ -5024,9 +5024,10 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
   the leading gap 2 with a leading `::` and 0 without, there is nothing but
   the `::`. For any other site Kiln's `qualified_name_gaps` is asked once
   (ledger row 110). If it answers `WhiteSpace` for every gap, the bytes on
-  both sides of each `::`, whose place Kiln gives, are copied in source order
-  directly before the anchor, on every rung; a head site, which ends at a
-  qualifier, has them at its end. So the replacement has every line break of
+  both sides of each `::`, whose place Kiln gives, are copied to the same sides
+  of the same `::` of the replacement, counted from the last one, on every rung
+  and at a head site. A replacement with fewer `::` has the rest at its first
+  one, or before the anchor if it has none, in source order. So the replacement has every line break of
   the name, and each token from the anchor on keeps its line: a line that
   moved would change `__LINE__` and what is derived from it. A comment, a
   line splice, a part from a macro, any other token (the keyword `template`),

@@ -6731,7 +6731,7 @@ fn rq_view_split_claim_refuses_dependent_set() {
 /// its tokens is more than `::` and white space is `refuse(comment_in_name)`, never
 /// respelled without the comment. Pins: the found `f` (it moves; the holder `main`
 /// is outside the root). White space alone is respelled (WP-904,
-/// `rq_white_space_in_a_name_is_kept_before_its_last_component`).
+/// `rq_white_space_in_a_name_stays_where_it_was_written`).
 #[test]
 fn rq_comment_in_name_refuses() {
     let src = |name: &str| {
@@ -6773,18 +6773,18 @@ fn rq_comment_in_name_refuses() {
     );
 }
 
-/// WP-904 (`spec/landed/migrate/WP-904.md`): white space beside a `::` of a name, as
-/// Kiln's `qualified_name_gaps` answers it, is copied before the last component of the
-/// replacement, in source order.
+/// WP-904 and WP-929 (`spec/landed/migrate/WP-904.md`): white space beside a `::` of a
+/// name, as Kiln's `qualified_name_gaps` answers it, is copied to the same side of the
+/// same `::` of the replacement.
 #[test]
-fn rq_white_space_in_a_name_is_kept_before_its_last_component() {
+fn rq_white_space_in_a_name_stays_where_it_was_written() {
     for (tag, name, image) in [
-        ("rq-ws-blank", "legacy :: a::f", "acme::a::  f"),
-        ("rq-ws-break", "legacy::\n  a::f", "acme::a::\n  f"),
-        ("rq-ws-vtab", "legacy\x0b::a::f", "acme::a::\x0bf"),
-        ("rq-ws-ff", "legacy\x0c::a::f", "acme::a::\x0cf"),
-        ("rq-ws-each", "legacy\n::\ta \n ::  f", "acme::a::\n\t \n   f"),
-        ("rq-ws-global", "::\nlegacy::a:: f", "::acme::a::\n f"),
+        ("rq-ws-blank", "legacy :: a::f", "acme :: a::f"),
+        ("rq-ws-break", "legacy::\n  a::f", "acme::\n  a::f"),
+        ("rq-ws-vtab", "legacy\x0b::a::f", "acme\x0b::a::f"),
+        ("rq-ws-ff", "legacy\x0c::a::f", "acme\x0c::a::f"),
+        ("rq-ws-each", "legacy\n::\ta \n ::  f", "acme\n::\ta \n ::  f"),
+        ("rq-ws-global", "::\nlegacy::a:: f", "::\nacme::a:: f"),
     ] {
         let text = format!(
             "namespace legacy {{ namespace a {{ inline int f() {{ return 1; }} }} }}\nint main() {{ return {name}() - 1; }}\n"

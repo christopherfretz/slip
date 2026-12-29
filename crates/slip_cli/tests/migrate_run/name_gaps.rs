@@ -27,7 +27,9 @@ fn case(name: &'static str, body: &str, site: [&'static str; 2]) -> Case {
          namespace legacy {{ namespace proj {{\nstruct Rec {{ int v; }};\n}} }}\n{}\n",
         body.replace("NAME", site[0])
     );
-    let line = 1 + source[..source.find("__LINE__").unwrap()].matches('\n').count();
+    // A `\r` alone ends a line too.
+    let before = source[..source.find("__LINE__").unwrap()].replace("\r\n", "\n");
+    let line = 1 + before.matches(['\n', '\r']).count();
     Case { name, source, site, value: 7 + i32::try_from(line).unwrap() }
 }
 
@@ -90,16 +92,17 @@ fn wp904_a_name_over_a_line_break_is_respelled_and_keeps_its_line() {
     moves(&case("cast", CAST, site), ENGINE);
 }
 
-/// White space on each side of each `::`. All of it stands before the last name in the
-/// image, in its order.
+/// White space on each side of each `::`. The image has each at its place (WP-929). A
+/// `\r` before a `::` and a `\n` behind it stay two line breaks.
 #[test]
-fn wp904_white_space_at_each_place_of_a_name_goes_before_its_last_component() {
+fn wp904_white_space_at_each_place_of_a_name_stays_there() {
     for (name, site) in [
-        ("blank-before", ["legacy ::proj::Rec", "acme::proj:: Rec"]),
-        ("blank-after", ["legacy:: proj::Rec", "acme::proj:: Rec"]),
-        ("break-before", ["legacy::proj\n  ::Rec", "acme::proj::\n  Rec"]),
-        ("two-breaks", ["legacy::\n proj\n  ::\n\tRec", "acme::proj::\n \n  \n\tRec"]),
-        ("leading", ["::\n legacy::proj::Rec", "::acme::proj::\n Rec"]),
+        ("blank-before", ["legacy ::proj::Rec", "acme ::proj::Rec"]),
+        ("blank-after", ["legacy:: proj::Rec", "acme:: proj::Rec"]),
+        ("break-before", ["legacy::proj\n  ::Rec", "acme::proj\n  ::Rec"]),
+        ("two-breaks", ["legacy::\n proj\n  ::\n\tRec", "acme::\n proj\n  ::\n\tRec"]),
+        ("leading", ["::\n legacy::proj::Rec", "::\n acme::proj::Rec"]),
+        ("joined-break", ["legacy::proj\r::\nRec", "acme::proj\r::\nRec"]),
         ("crlf", ["legacy::proj::\r\n Rec", "acme::proj::\r\n Rec"]),
     ] {
         moves(&case(name, CAST, site), ENGINE);
@@ -138,9 +141,9 @@ fn wp904_each_kind_of_name_keeps_its_line() {
 #[test]
 fn wp904_a_name_in_a_macro_body_keeps_its_white_space() {
     let body = "#define REC NAME\nint main() { REC r{7}; return r.v + __LINE__; }";
-    moves(&case("body", body, ["legacy:: proj ::Rec", "acme::proj::  Rec"]), ENGINE);
+    moves(&case("body", body, ["legacy:: proj ::Rec", "acme:: proj ::Rec"]), ENGINE);
     let body = "#define MK(T) NAME::T\nint main() { MK(Rec) r{7}; return r.v + __LINE__; }";
-    moves(&case("body-head", body, ["legacy ::\tproj", "::acme::proj \t::T"]), ENGINE);
+    moves(&case("body-head", body, ["legacy ::\tproj", "::acme ::\tproj::T"]), ENGINE);
 }
 
 /// A `--from` of two components renames the second. A spelling with fewer qualifiers than
@@ -148,7 +151,7 @@ fn wp904_a_name_in_a_macro_body_keeps_its_white_space() {
 #[test]
 fn wp904_a_root_of_two_components_keeps_the_line() {
     let options = [ENGINE, &["--from", "legacy::proj", "--to", "legacy::acme"]].concat();
-    let site = ["legacy::\n proj::\n  Rec", "legacy::acme::\n \n  Rec"];
+    let site = ["legacy::\n proj::\n  Rec", "legacy::\n acme::\n  Rec"];
     moves(&case("inner-root", CAST, site), &options);
 }
 
@@ -202,16 +205,11 @@ fn wp904_a_character_that_is_no_white_space_is_not_lost() {
     }
 }
 
-/// Two names that lose a line break: a splice directly before a component is in the
-/// component's range, and a `\r` and a `\n` on the two sides of a `::` become one line
-/// break. The judge sees the other `__LINE__` and refuses.
+/// A name that loses a line break: a splice directly before a component is in the
+/// component's range. The judge sees the other `__LINE__` and refuses.
 #[test]
 fn wp904_a_lost_line_break_that_the_program_sees_is_not_published() {
-    for (name, written) in
-        [("splice-in-range", "legacy::\\\nproj::Rec"), ("joined-break", "legacy::proj\r::\nRec")]
-    {
-        nothing_is_published(name, written);
-    }
+    nothing_is_published("splice-in-range", "legacy::\\\nproj::Rec");
 }
 
 /// A macro argument that starts with a splice and a name with a leading `::`. The front end
@@ -220,7 +218,7 @@ fn wp904_a_lost_line_break_that_the_program_sees_is_not_published() {
 #[test]
 fn wp904_known_limit_a_leading_separator_behind_a_splice_in_an_argument_is_refused() {
     let body = "#define ID(x) x\nint main() { ID(NAME) r{7}; return r.v + __LINE__; }";
-    let site = [":: legacy::proj::Rec", "::acme::proj:: Rec"];
+    let site = [":: legacy::proj::Rec", ":: acme::proj::Rec"];
     moves(&case("argument-leading", body, site), ENGINE);
     let held = case("", body, ["\\\n:: legacy::proj::Rec", ""]);
     stays("argument-splice", &held);
