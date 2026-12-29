@@ -588,8 +588,8 @@ fn wp793_a_member_of_an_inline_namespace_is_a_member_of_the_destination() {
     holds(&program, &["legacy::Opt"], &["legacy::Opt"]);
 }
 
-/// `using std::swap;` is in both namespaces. `four.cpp` has nothing to do with it,
-/// or with what stays, and its class is published.
+/// `using std::swap;` is in both namespaces, and moves with the rest. `four.cpp` has
+/// nothing to do with it, or with what stays, and its class is published.
 #[test]
 fn wp793_an_import_that_both_namespaces_hold_loses_no_unrelated_unit() {
     let _back_out = back_out::back_out();
@@ -605,6 +605,7 @@ fn wp793_an_import_that_both_namespaces_hold_loses_no_unrelated_unit() {
             let tag = format!("{} {std}", mode.0);
             assert!(patch.contains("+++ four.cpp"), "{tag}\n{patch}");
             assert!(patch.contains("+namespace acme { struct Far"), "{tag}\n{patch}");
+            assert_eq!(stays(&summary), BTreeSet::from(["legacy::Late".to_owned()]), "{tag}");
             verified(&root, &summary, false, &tag);
         }
     }
