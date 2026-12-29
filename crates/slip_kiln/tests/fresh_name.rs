@@ -497,6 +497,12 @@ fn wp970_a_made_string_that_a_directive_reads() {
         // The prefix makes another string of it.
         ("#define DO(x) _Pragma(L ## #x)\nDO(weak A)\n", (2, 9)),
         ("#define DO(x) _Pragma(#x)\n#define ON(x) DO(x)\nON(push_macro(\"_\") A)\n", (3, 20)),
+        // The string is made of what a paste made.
+        (
+            "#define C(a, b) a##b\n#define DO(x) _Pragma(#x)\n#define ON(x) DO(x)\n\
+             ON(weak C(A, _x))\n",
+            (4, 11),
+        ),
     ] {
         fails(&of(text).records, why, "A", place);
     }

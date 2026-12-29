@@ -96,6 +96,8 @@ fn wp970_a_test_with_the_name_of_the_function() {
     assert!(end.leaves_an_operand(), "{:?}", end.out);
     // The test's name is both; the call is delivered and stringized.
     assert_eq!(end.inert(), [2, 1], "{:?}", end.out);
+    let line = "\n  only in a made token: stringized 2, pasted 1\n";
+    assert!(end.out.stdout.contains(line), "{:?}", end.out);
     let before = built_before("test", "gnu++23", &text);
     assert_eq!(before, (Some(3), "isDigit('0')\nisDigit\n".to_owned()));
     assert_eq!(built(&end.t, "gnu++23"), (Some(3), "isDigitChar('0')\nisDigit\n".to_owned()));
