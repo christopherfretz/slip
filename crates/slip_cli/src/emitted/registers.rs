@@ -19,7 +19,7 @@ struct Register {
     class: Class,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Class {
     AArch64,
     X86,
@@ -31,6 +31,39 @@ const fn arm(number: &'static str, views: &'static [&'static str]) -> Register {
 
 const fn x86(number: &'static str, views: &'static [&'static str]) -> Register {
     Register { number, views, class: Class::X86 }
+}
+
+/// The compilers, by the major version of GCC and the machine, that have no calling
+/// convention with an argument in a register of [`REGISTERS`]. For any other such a
+/// register can be the argument of a call, and nothing in a body shows it: clang has
+/// `__attribute__((preserve_none))`.
+const COMPILERS: [(&str, Class); 4] =
+    [("13", Class::AArch64), ("13", Class::X86), ("14", Class::AArch64), ("14", Class::X86)];
+
+/// The major version of GCC in what the compiler of `text` says of itself there
+/// (`.ident "GCC: (Debian 13.3.0-16) 13.3.0"`). `None` for another compiler, and where
+/// nothing says it.
+fn gcc(text: &str) -> Option<&str> {
+    let mut stamps = stamps(text);
+    let stamp = stamps.next()?;
+    // A program can write a stamp of its own (`#ident`).
+    if stamps.next().is_some() {
+        return None;
+    }
+    let (package, version) = stamp.strip_prefix("\"GCC: (")?.split_once(") ")?;
+    let (major, rest) = version.split_once('.')?;
+    let known = COMPILERS.iter().any(|(known, _)| *known == major);
+    (known && !package.contains('(') && rest.starts_with(|c: char| c.is_ascii_digit()))
+        .then_some(major)
+}
+
+fn stamps(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter_map(|line| Some(line.trim_start().strip_prefix(".ident")?.trim()))
+}
+
+/// The major version of the GCC that wrote both texts, if it is one of [`COMPILERS`].
+pub(super) fn one_gcc<'a>([source, image]: [&'a str; 2]) -> Option<&'a str> {
+    gcc(source).filter(|_| stamps(source).eq(stamps(image)))
 }
 
 /// The front end has no such table. Which registers a function saves is from
@@ -358,8 +391,8 @@ fn is_number(s: &str) -> bool {
 }
 
 /// The registers by which the body `b` differs from `a`, if it differs in nothing
-/// else. `None` for equal bodies too.
-pub(super) fn exchange(a: &[String], b: &[String]) -> Option<Exchange> {
+/// else. `None` for equal bodies too. `gcc` wrote both ([`one_gcc`]).
+pub(super) fn exchange(a: &[String], b: &[String], gcc: &str) -> Option<Exchange> {
     if a.len() != b.len() || a == b {
         return None;
     }
@@ -387,6 +420,7 @@ pub(super) fn exchange(a: &[String], b: &[String]) -> Option<Exchange> {
     let exchanged: BTreeSet<Index> =
         mapping.now.keys().copied().filter(|a| mapping.exchanges(*a)).collect();
     if exchanged.is_empty()
+        || exchanged.iter().any(|r| !COMPILERS.contains(&(gcc, REGISTERS[*r].class)))
         || lines.iter().any(|line| !line.pinned.is_disjoint(&exchanged))
         || !frame_holds(a, b, &lines, &mapping, &exchanged)
     {

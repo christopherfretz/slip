@@ -474,14 +474,18 @@ fn wp941_two_variables_in_registers_are_two() {
     }
 }
 
-/// WP-941 §2: the marks that a compiler writes around the text of an `asm` statement on
-/// this machine. The comparison knows a body that has them.
+/// WP-941 §2: the marks that a compiler writes around the text of an `asm` statement,
+/// g++ on this machine and clang for both. The comparison knows a body that has them.
 #[test]
 fn wp941_the_marks_of_an_asm_statement_are_these() {
     let text = "int f(int a) { asm(\"nop\"); return a; }\n";
-    let sign = if cfg!(target_arch = "x86_64") { "#" } else { "//" };
-    for (compiler, sign) in [("g++", "#"), ("clang++-19", sign)] {
-        let texts = emitted("marks", compiler, &["-O2"], &[text]);
+    let compilers: [(&str, &[&str], &str); 3] = [
+        ("g++", &["-O2"], "#"),
+        ("clang++-19", &["-O2", "--target=x86_64-linux-gnu"], "#"),
+        ("clang++-19", &["-O2", "--target=aarch64-linux-gnu"], "//"),
+    ];
+    for (compiler, flags, sign) in compilers {
+        let texts = emitted("marks", compiler, flags, &[text]);
         for mark in ["APP", "NO_APP"] {
             let mark = format!("{sign}{mark}");
             let found = texts[0].lines().filter(|line| line.trim() == mark).count();
@@ -492,10 +496,11 @@ fn wp941_the_marks_of_an_asm_statement_are_these() {
 
 /// The text of `f` with two registers of its middle exchanged, as a compiler can choose
 /// them. The lines of the frame go by the register.
+#[cfg(target_arch = "x86_64")]
 fn with_registers_exchanged(text: &str) -> String {
-    let [one, two] = if cfg!(target_arch = "x86_64") { ["%rbx", "%r12"] } else { ["x19", "x20"] };
+    let [one, two] = ["%rbx", "%r12"];
     let line = |line: &str| {
-        if ["push", "pop", ".cfi_", "[sp"].iter().any(|word| line.contains(word)) {
+        if ["push", "pop", ".cfi_"].iter().any(|word| line.contains(word)) {
             return format!("{line}\n");
         }
         format!("{}\n", line.replace(one, "\u{7f}").replace(two, one).replace('\u{7f}', two))
@@ -504,7 +509,9 @@ fn with_registers_exchanged(text: &str) -> String {
 }
 
 /// WP-941 §1 on a whole function of the compiler of this machine: the frame that it
-/// writes is the one that the rule knows, with every other line exchanged.
+/// writes is the one that the rule knows, with every other line exchanged. The pair of
+/// the unit tests is what g++ wrote for AArch64.
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn wp941_a_function_of_this_compiler_can_be_exchanged() {
     let text = "long h(long); long k(long, long, long);
@@ -534,26 +541,55 @@ long f() {
     }
 }
 
-/// WP-941 §5: a convention that passes arguments in registers which a function saves.
+/// WP-941 §2: a convention that passes arguments in registers which a function saves.
 /// The two programs return 13 and 22 if `h` returns its argument and `g` returns
 /// `a * 10 + b`, and nothing in the body tells an argument from a value that is kept.
-/// clang ends a function for x86-64 with `retq`, which is not in the table.
+/// So the compiler has to be one that has no such convention.
 #[test]
-fn known_wrong_wp941_two_arguments_in_saved_registers_are_equal() {
+fn wp941_two_arguments_in_saved_registers_are_two() {
     let text = "long h(long);
 __attribute__((preserve_none)) long g(long a, long b);
 long f() { long x = h(1), y = h(2); return g(ARGUMENTS) + 1; }
 ";
     let texts = ["x, y", "y, x"].map(|arguments| text.replace("ARGUMENTS", arguments));
     let texts = texts.each_ref().map(String::as_str);
-    let said = |target| {
+    for target in ["--target=aarch64-linux-gnu", "--target=x86_64-linux-gnu"] {
         let texts = emitted("convention", "clang++-19", &[target, "-O2"], &texts);
-        compared(&texts[0], &texts[1], &[])
+        let found = compared(&texts[0], &texts[1], &[]);
+        assert!(matches!(found.verdict, Verdict::Differs { .. }), "{target}: {found:?}");
+        if target.contains("aarch64") {
+            // Only the compiler refuses it.
+            let by_gcc = texts.iter().map(|text| {
+                let line = |line: &str| match line.trim_start().starts_with(".ident") {
+                    true => "\t.ident\t\"GCC: (GNU) 14.2.0\"\n".to_owned(),
+                    false => format!("{line}\n"),
+                };
+                text.lines().map(line).collect::<String>()
+            });
+            let by_gcc: Vec<_> = by_gcc.collect();
+            let found = compared(&by_gcc[0], &by_gcc[1], &[]);
+            assert_eq!((found.verdict, found.exchanged.len()), (Verdict::Equal, 1));
+        }
+    }
+}
+
+/// WP-941 §5, a known wrong end: without optimisation g++ keeps a local variable in the
+/// register that the program names, and saves it as it does its own. If `h` reads `%r12`
+/// through a global register variable, as `one * 100`, then `f(1, 2)` is 103 in the first
+/// program and 203 in the second.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn known_wrong_wp941_two_local_variables_in_named_registers_are_equal() {
+    let text = |a: &str, b: &str| {
+        format!(
+            "long h();\nlong f(long p, long q) {{\n  register long a asm(\"{a}\") = p;\n  \
+             register long b asm(\"{b}\") = q;\n  long r = h();\n  return r + a + b;\n}}\n"
+        )
     };
-    let found = said("--target=aarch64-linux-gnu");
-    assert_eq!(found.verdict, Verdict::Equal);
-    let [body] = &found.exchanged[..] else { panic!("{found:?}") };
-    assert_eq!(body.registers, [("x20", "x21"), ("x21", "x20")]);
-    let found = said("--target=x86_64-linux-gnu");
-    assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
+    let texts = [text("r12", "r13"), text("r13", "r12")];
+    let texts = texts.each_ref().map(String::as_str);
+    let texts = emitted("named", "g++", &["-std=gnu++14", "-O0"], &texts);
+    let found = compared(&texts[0], &texts[1], &[]);
+    assert_eq!(found.verdict, Verdict::Equal, "{texts:?}");
+    assert_eq!(found.exchanged.len(), 1);
 }

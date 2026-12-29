@@ -1723,6 +1723,13 @@ fn keeps(symbol: &str, middle: &[&str]) -> String {
     function(symbol, &[&before, middle, &["popq\t%rbx", "popq\t%r12", "ret"][..]].concat())
 }
 
+/// The two texts as g++ 13 ends them, compared.
+fn said_by_gcc(source: &str, image: &str, map: &Map) -> Comparison {
+    let [source, image] =
+        [source, image].map(|text| format!("{text}\t.ident\t\"GCC: (GNU) 13.3.0\"\n"));
+    said(&source, &image, map)
+}
+
 const IN_RBX: [&str; 2] = ["movq\t%rax, %rbx", "movq\t%rdx, %r12"];
 const IN_R12: [&str; 2] = ["movq\t%rax, %r12", "movq\t%rdx, %rbx"];
 
@@ -1741,10 +1748,10 @@ fn wp941_a_body_that_is_equal_by_an_exchange_is_listed() {
         names.iter().zip(bodies).map(|(name, body)| keeps(name, body)).collect::<String>()
     };
     let source = text("_ZN6legacy1fEv", [&IN_RBX, &IN_RBX, &IN_RBX]);
-    let same = said(&source, &text("_ZN4acme1fEv", [&IN_RBX, &IN_RBX, &IN_RBX]), &map);
+    let same = said_by_gcc(&source, &text("_ZN4acme1fEv", [&IN_RBX, &IN_RBX, &IN_RBX]), &map);
     assert_eq!((&same.verdict, same.exchanged.len()), (&Verdict::Equal, 0));
     let image = text("_ZN4acme1fEv", [&IN_R12, &IN_RBX, &IN_R12]);
-    let found = said(&source, &image, &map);
+    let found = said_by_gcc(&source, &image, &map);
     assert_eq!(found.verdict, Verdict::Equal);
     let pair = ("%rbx", "%r12");
     assert_eq!(exchanged_in(&found), [("_ZN4acme1fEv", pair), ("_ZN6legacy1hEv", pair)]);
@@ -1756,10 +1763,13 @@ fn wp941_a_body_that_is_equal_by_an_exchange_is_listed() {
     };
     assert_eq!(same.exchanged, found.exchanged);
 
+    // Nothing says which compiler wrote them.
+    differs(&said(&source, &image, &map), "_ZN4acme1fEv", "%rbx");
+
     // Another entity differs: nothing is equal, and nothing is listed. The one with an
     // exchange is not among those that the refusal names.
     let image = text("_ZN4acme1fEv", [&IN_R12, &["nop", "nop"], &IN_RBX]);
-    let found = said(&source, &image, &map);
+    let found = said_by_gcc(&source, &image, &map);
     differs(&found, "_ZN6legacy1gEv", "");
     let Verdict::Differs { movers, .. } = &found.verdict else { panic!() };
     assert_eq!((movers, found.exchanged.len()), (&keys(&["legacy::g()"]), 0));
@@ -1775,7 +1785,7 @@ fn wp941_a_changed_text_beside_an_exchange_is_a_text() {
         format!("{}{user}{}", keeps(f, body), literal(".LC0", said))
     };
     let source = text("_ZN6legacy1fEv", &IN_RBX, "legacy::one()");
-    let found = said(&source, &text("_ZN4acme1fEv", &IN_R12, "acme::one()"), &map);
+    let found = said_by_gcc(&source, &text("_ZN4acme1fEv", &IN_R12, "acme::one()"), &map);
     let Verdict::Strings { texts, movers } = &found.verdict else { panic!("{found:?}") };
     assert_eq!((texts.len(), movers), (1, &keys(&["legacy::g()"])));
     assert_eq!(exchanged_in(&found), [("_ZN4acme1fEv", ("%rbx", "%r12"))]);
@@ -1785,7 +1795,7 @@ fn wp941_a_changed_text_beside_an_exchange_is_a_text() {
         format!("{}{}", keeps(f, &body), literal(".LC0", said))
     };
     let source = text("_ZN6legacy1fEv", &IN_RBX, "legacy::one()");
-    let found = said(&source, &text("_ZN4acme1fEv", &IN_R12, "acme::one()"), &map);
+    let found = said_by_gcc(&source, &text("_ZN4acme1fEv", &IN_R12, "acme::one()"), &map);
     differs(&found, "_ZN4acme1fEv", "%rbx");
 }
 
@@ -1807,14 +1817,14 @@ fn wp941_a_body_with_an_asm_statement_has_no_exchange() {
     for marks in marks {
         let own = |body: [&'static str; 2]| [&marks[..], &body].concat();
         let source = text("_ZN6legacy1fEv", &own(IN_RBX), &["ret"]);
-        let found = said(&source, &text("_ZN4acme1fEv", &own(IN_R12), &["ret"]), &map);
+        let found = said_by_gcc(&source, &text("_ZN4acme1fEv", &own(IN_R12), &["ret"]), &map);
         differs(&found, "_ZN4acme1fEv", "%rbx");
         let source = text("_ZN6legacy1fEv", &IN_RBX, &marks);
-        let found = said(&source, &text("_ZN4acme1fEv", &IN_R12, &marks), &map);
+        let found = said_by_gcc(&source, &text("_ZN4acme1fEv", &IN_R12, &marks), &map);
         assert_eq!((&found.verdict, found.exchanged.len()), (&Verdict::Equal, 1), "{marks:?}");
     }
     // A function that such a text defines.
     let whole = |f: &str, body: [&str; 2]| format!("#APP\n{}#NO_APP\n", keeps(f, &body));
-    let found = said(&whole("_ZN6legacy1fEv", IN_RBX), &whole("_ZN4acme1fEv", IN_R12), &map);
+    let found = said_by_gcc(&whole("_ZN6legacy1fEv", IN_RBX), &whole("_ZN4acme1fEv", IN_R12), &map);
     differs(&found, "_ZN4acme1fEv", "%rbx");
 }

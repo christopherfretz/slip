@@ -12,7 +12,12 @@ pub(in super::super) fn lines(text: &str) -> Vec<String> {
 }
 
 fn found(source: &str, image: &str) -> Option<Exchange> {
-    exchange(&lines(source), &lines(image))
+    let found = ["13", "14"].map(|gcc| exchange(&lines(source), &lines(image), gcc));
+    assert_eq!(found[0], found[1]);
+    let other = exchange(&lines(source), &lines(image), "15");
+    assert_eq!(other, None, "a compiler that is not in the table");
+    let [found, _] = found;
+    found
 }
 
 /// `body` with `new` for `old`, which stands in it `times` times.
@@ -380,4 +385,44 @@ fn wp941_the_lines_that_save_are_these() {
     for line in others {
         assert!(save(line).is_none() && restore(line).is_none(), "{line}");
     }
+}
+
+/// §2: the compilers are a closed table, by what they write of themselves in both texts.
+#[test]
+fn wp941_only_a_compiler_of_the_table_can_exchange() {
+    use Class::{AArch64, X86};
+    assert_eq!(COMPILERS, [("13", AArch64), ("13", X86), ("14", AArch64), ("14", X86)]);
+    let text = |said: &str| format!("\t.text\n\tnop\n\t.ident\t\"{said}\"\n");
+    let known = [
+        ("GCC: (GNU) 13.3.0", "13"),
+        ("GCC: (Debian 14.2.0-19) 14.2.0", "14"),
+        ("GCC: (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0", "13"),
+        ("GCC: (GNU) 14.2.1 20240912 (Red Hat 14.2.1-3)", "14"),
+    ];
+    for (said, major) in known {
+        assert_eq!(one_gcc([&text(said), &text(said)]), Some(major), "{said}");
+    }
+    let unknown = [
+        "GCC: (GNU) 12.4.0",
+        "GCC: (Debian 13.1-1) 15.1.0",
+        "GCC: (GNU) 16.0.1",
+        "GCC: (GNU) 130.1",
+        "GCC: (GNU) 13",
+        "GCC: 13.3.0",
+        "Debian clang version 19.1.7 (3)",
+        "clang version 13.0.1",
+        "13.3.0",
+        "",
+        "GCC: (a (b) 13.1) 15.1.0",
+    ];
+    for said in unknown {
+        assert_eq!(one_gcc([&text(said), &text(said)]), None, "{said}");
+    }
+    let [one, two] = [text("GCC: (GNU) 13.3.0"), text("GCC: (GNU) 13.2.0")];
+    assert_eq!(one_gcc([&one, &two]), None, "two compilers");
+    assert_eq!((one_gcc([&one, "\tnop\n"]), one_gcc(["\tnop\n", &one])), (None, None));
+    assert_eq!(one_gcc(["\tnop\n", "\tnop\n"]), None, "nothing says it");
+    // What `#ident` writes beside the stamp of the compiler.
+    let both = format!("{}{one}", text("clang version 19.1.7"));
+    assert_eq!(one_gcc([&both, &both]), None);
 }

@@ -250,6 +250,7 @@ int main() { return make() ? legacy::Other().id - 1 : 1; }
 /// WP-941: a compiler that keeps two values in each other's register for the image. The
 /// reader is accepted, its row lists the body with the registers, and the summary and
 /// the output count it. With one place that does not follow nothing is published.
+#[cfg(target_arch = "x86_64")]
 #[test]
 fn wp941_a_body_with_two_registers_exchanged_is_accepted_and_listed() {
     use std::os::unix::fs::PermissionsExt;
@@ -262,9 +263,9 @@ namespace legacy { long f() {
 } }
 int main() { return legacy::f() != 0; }
 ";
-    let [one, two] = if cfg!(target_arch = "x86_64") { ["%rbx", "%r12"] } else { ["x19", "x20"] };
+    let [one, two] = ["%rbx", "%r12"];
     // The lines of the frame go by the register.
-    let exchange = format!("/push|pop|cfi|\\[sp/!{{s/{one}/~/g;s/{two}/{one}/g;s/~/{two}/g}}");
+    let exchange = format!("/push|pop|cfi/!{{s/{one}/~/g;s/{two}/{one}/g;s/~/{two}/g}}");
     for gcc in gccs("wp941_a_body_with_two_registers_exchanged_is_accepted_and_listed") {
         for (tag, more) in
             [("all", String::new()), ("one-less", format!(";0,/{two}, /s//{one}, /"))]

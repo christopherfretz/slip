@@ -10,7 +10,7 @@ use slip_model::relaxed::text_digest;
 use super::asm::{self, ChangedText, Emitted, Part, Place, Spot};
 use super::identity::{Identity, Pairs, Sides, Symbols, Unplaced, identity};
 use super::order::{Rule, blamed, owned, shows_only_its_name};
-use super::registers::{Exchange, exchange};
+use super::registers::{Exchange, exchange, one_gcc};
 use super::{Nameless, Owned};
 
 /// What the comparison of one command's two texts says.
@@ -146,12 +146,15 @@ struct Rest<'a> {
     /// The registers of each pair of parts that only an exchange makes equal, since
     /// they were last taken.
     registers: Vec<Exchange>,
+    /// The compiler that wrote both texts, if a register that a function saves is no
+    /// argument for it.
+    gcc: Option<&'a str>,
 }
 
 /// The registers that make two definitions equal which are not the same lines. Each
 /// body stands alone: a function keeps these registers for its caller.
-fn registers(a: &Part, b: &Part) -> Option<Exchange> {
-    if a.authored || b.authored { None } else { exchange(&a.lines, &b.lines) }
+fn registers(a: &Part, b: &Part, gcc: Option<&str>) -> Option<Exchange> {
+    if a.authored || b.authored { None } else { exchange(&a.lines, &b.lines, gcc?) }
 }
 
 impl<'a> Rest<'a> {
@@ -163,7 +166,7 @@ impl<'a> Rest<'a> {
                 if a.section != b.section || a.lines.len() != b.lines.len() {
                     return false;
                 }
-                if let Some(found) = registers(a, b) {
+                if let Some(found) = registers(a, b, self.gcc) {
                     self.registers.push(found);
                     return true;
                 }
@@ -341,7 +344,8 @@ pub(super) fn compare_symbols(
         rule: None,
     };
     let keys = |name: &str| names.keys.get(name).into_iter().flatten().copied();
-    let (mut rest, mut by_registers) = (Rest::default(), Vec::new());
+    let gcc = one_gcc([source, image]);
+    let (mut rest, mut by_registers) = (Rest { gcc, ..Rest::default() }, Vec::new());
     let shows_nothing = |(a, pair): &(&String, &super::identity::Pair)| {
         pair.by_order && (shows_only_its_name(a) || shows_only_its_name(&pair.now))
     };
@@ -354,7 +358,8 @@ pub(super) fn compare_symbols(
     } else if names.only_gone()
         && let Some((first, why)) = differs(&p, &q, &mut rest, &mut by_registers)
     {
-        let all: BTreeSet<&str> = differing(&p, &q).into_iter().chain([first.as_str()]).collect();
+        let all: BTreeSet<&str> =
+            differing(&p, &q, gcc).into_iter().chain([first.as_str()]).collect();
         // What a guess names has no entity, and is of those that use it.
         let guessed = out.pairs.values().filter(|pair| pair.by_order && all.contains(&*pair.now));
         let users = guessed.flat_map(|pair| pair.users.iter().copied());
@@ -392,7 +397,7 @@ pub(super) fn compare_symbols(
     } else {
         out.exchanged = by_registers;
         if !rest.texts.is_empty() {
-            let changed = entities(&p, &q).filter(|(_, a, b)| changes(*a, *b));
+            let changed = entities(&p, &q).filter(|(_, a, b)| changes(*a, *b, gcc));
             let movers = changed.flat_map(|(name, ..)| of_entity(&names, [&p, &q], name));
             out.slots = rest.named(&p, &q);
             out.verdict = Verdict::Strings { movers: movers.collect(), texts: rest.texts };
@@ -511,19 +516,20 @@ fn entities<'a>(
 }
 
 /// The names of all entities that differ by more than texts.
-fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> BTreeSet<&'a str> {
+fn differing<'a>(p: &'a Emitted, q: &'a Emitted, gcc: Option<&'a str>) -> BTreeSet<&'a str> {
+    let rest = || Rest { gcc, ..Rest::default() };
     let differ = entities(p, q)
-        .filter(|(_, a, b)| !a.zip(*b).is_some_and(|(a, b)| Rest::default().add(a, b)))
+        .filter(|(_, a, b)| !a.zip(*b).is_some_and(|(a, b)| rest().add(a, b)))
         .map(|(entity, ..)| entity);
-    differ.chain(misplaced(p, q, &mut Rest::default()).into_iter().map(|(e, _)| e)).collect()
+    differ.chain(misplaced(p, q, &mut rest()).into_iter().map(|(e, _)| e)).collect()
 }
 
 /// Whether two definitions differ in a line, be it in a text, and not only by an
 /// exchange of registers.
-fn changes(a: Parts<'_>, b: Parts<'_>) -> bool {
+fn changes(a: Parts<'_>, b: Parts<'_>, gcc: Option<&str>) -> bool {
     let [a, b] = [a, b].map(|parts| parts.map_or(&[][..], Vec::as_slice));
     a.len() != b.len()
-        || a.iter().zip(b).any(|(a, b)| a.lines != b.lines && registers(a, b).is_none())
+        || a.iter().zip(b).any(|(a, b)| a.lines != b.lines && registers(a, b, gcc).is_none())
 }
 
 /// The first entity that differs by more than texts. The first text goes to
