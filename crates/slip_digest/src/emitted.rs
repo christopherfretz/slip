@@ -15,12 +15,13 @@
 //!   the pattern an instantiation was made from too), or its type, through
 //!   arrays and references, is a class whose definition is missing or has
 //!   no `DefinitionBits::TRIVIAL_DTOR`, or it is not known to be
-//!   constant-initialised: its `VarData` `eval` (the state the resolved
-//!   unit `value` reads, `demand::value`) is not `Value`, except a
-//!   variable no declaration of which has an initialiser and whose type
-//!   is not a class (zero-initialised, [basic.start.static]/2). Static
-//!   and thread storage alike: a thread-local is marked under the same
-//!   conditions, although its initialisation is lazy.
+//!   constant-initialised ([`constant_initialised`]): the program demands
+//!   a constant and Kiln found one (`VarData` `eval`), or the variable is
+//!   only zeroed ([basic.start.static]/2), or its initialiser is plainly
+//!   constant ([`plain`]). A value that Kiln found for a variable that
+//!   need not be a constant proves nothing: a compiler may compute it at
+//!   start-up. Static and thread storage alike: a thread-local is marked
+//!   under the same conditions, although its initialisation is lazy.
 //! - A function is marked when it has the attribute `constructor`,
 //!   `destructor` or `used` (`Ast::inherited_attr`).
 //! - A definition a program can miss although nothing names its key anew
@@ -157,9 +158,13 @@ fn befriended(w: &Walk<'_>, e: DeclId, def: DeclId) -> bool {
 
 /// Whether variable `e` is known to be constant-initialised
 /// (`spec/digest.md` §11, "The mark"):
-/// - its evaluated state is `Value`, read as the resolved unit `value`
-///   reads it (over every declaration, the out-of-line definition an
-///   instantiation made included);
+/// - the program demands a constant (`start_up::demands_constant`:
+///   `constexpr`, `constinit`, a `const` integral member initialised in its
+///   class), and its evaluated state is `Value`, read as the resolved unit
+///   `value` reads it (over every declaration, the out-of-line definition
+///   an instantiation made included). Of any other variable the value is
+///   what the front end's own evaluation gives, and the compiler of the
+///   database can still initialise it at start-up (WP-903);
 /// - or no declaration has an initialiser and its type `ty` is not a
 ///   class, or is a class (or an array of one) whose default constructor
 ///   is trivial; or the initialiser is the call, with no argument, of a
@@ -177,7 +182,9 @@ fn constant_initialised(w: &mut Walk<'_>, e: DeclId, rep: DeclId, ty: Option<Qua
     let eval = crate::decl_func::var_eval(w, rep);
     let chain = w.redecls(e);
     w.unit.definition = in_definition;
-    if matches!(eval.state(), VarEvalState::Value(_)) {
+    if matches!(eval.state(), VarEvalState::Value(_))
+        && chain.iter().any(|&d| crate::start_up::demands_constant(ast, d))
+    {
         return true;
     }
     let Some(ty) = ty else { return false };
@@ -358,10 +365,8 @@ fn runs_or_used(w: &Walk<'_>, f: DeclId) -> bool {
 /// a declaration of another name may have the same). For a block-scope
 /// declaration a label counts only where `f` has a definition here: else it
 /// names a function that is elsewhere. One of the attributes counts without
-/// it: the definition can inherit it although the front end does not join the
-/// two, as where a friend declaration comes between them. That refuses a move
-/// too many where no definition inherits it: the function is defined in
-/// another file or nowhere.
+/// it. That refuses a move too many where no definition inherits it: the
+/// function is defined in another file or nowhere.
 fn attributed(w: &Walk<'_>, f: DeclId) -> bool {
     runs_or_used(w, f) || w.ast.inherited_attr(f, AttrKind::ASM_LABEL).is_some()
 }

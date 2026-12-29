@@ -72,6 +72,8 @@ pub(super) struct Driver {
     pub(super) waivers: Vec<WaiverStep>,
     /// What they accepted, by image.
     waived: BTreeMap<Digest, Accepted>,
+    /// Why the last search ended with nothing left to keep back (WP-919).
+    pub(super) ended: Vec<String>,
 }
 
 /// The readers that verify does not accept, which the second judge is not
@@ -105,6 +107,7 @@ impl Default for Driver {
             images: Images::default(),
             waivers: Vec::new(),
             waived: BTreeMap::new(),
+            ended: Vec::new(),
         }
     }
 }
@@ -1123,7 +1126,7 @@ pub(super) mod tests {
     }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.
-    fn map_shard(status: Status) -> Shard {
+    pub(in super::super) fn map_shard(status: Status) -> Shard {
         let json =
             slip_model::json::parse(include_bytes!("../../../slip_model/tests/golden/shard.json"))
                 .unwrap();

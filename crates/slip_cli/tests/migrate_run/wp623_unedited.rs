@@ -22,7 +22,7 @@ const ALL: &[&str] = &["c++17", "c++20", "c++23"];
 /// A lambda in an unevaluated operand is C++20.
 const LAMBDA: &[&str] = &["c++20", "c++23"];
 
-type Files<'a> = &'a [(&'a str, &'a str)];
+pub(super) type Files<'a> = &'a [(&'a str, &'a str)];
 
 /// The first file is `m.cpp`. In an option, `{dir}` is the directory of the
 /// sources.
@@ -53,7 +53,7 @@ impl Program<'_> {
     }
 }
 
-struct Judged<'a> {
+pub(super) struct Judged<'a> {
     root: case_scratch::Scratch,
     summary: Value,
     standard: &'a str,
@@ -61,7 +61,12 @@ struct Judged<'a> {
 }
 
 /// Runs the judged control over `files` in the closed world.
-fn judge<'a>(tag: &str, standard: &'a str, files: Files<'a>, options: &[&str]) -> Judged<'a> {
+pub(super) fn judge<'a>(
+    tag: &str,
+    standard: &'a str,
+    files: Files<'a>,
+    options: &[&str],
+) -> Judged<'a> {
     judge_program(tag, standard, Program { files, ..Program::default() }, options)
 }
 
@@ -120,12 +125,12 @@ impl Judged<'_> {
         get_str(&self.summary, "stop_reason").unwrap()
     }
 
-    fn published(&self) {
+    pub(super) fn published(&self) {
         assert_eq!(self.stop(), "refusal_free", "{}: {:?}", self.standard, self.control());
     }
 
     /// How many readers are `unchanged`, and those of them with rows.
-    fn unchanged(&self) -> (u64, Vec<&str>) {
+    pub(super) fn unchanged(&self) -> (u64, Vec<&str>) {
         let overruled = rows(self.control(), "overruled");
         assert!(overruled.iter().all(|r| !rows(r, "rows").is_empty()), "{overruled:?}");
         let names = overruled.iter().map(main_name).collect();
@@ -133,7 +138,7 @@ impl Judged<'_> {
     }
 
     /// The readers that verify does not accept.
-    fn rejected(&self) -> Vec<&str> {
+    pub(super) fn rejected(&self) -> Vec<&str> {
         assert_eq!(self.stop(), "rejected", "{:?}", self.control());
         let patch = fs::read_to_string(self.root.join("final.patch")).unwrap_or_default();
         assert_eq!(patch, "");
@@ -167,7 +172,7 @@ impl Judged<'_> {
     }
 
     /// Writes out the sources in the image that the run judged last.
-    fn post(&self) -> PathBuf {
+    pub(super) fn post(&self) -> PathBuf {
         self.post_in(rows(report(&self.summary), "blame").last().unwrap())
     }
 
@@ -195,7 +200,7 @@ impl Judged<'_> {
 
     /// The program returns `before` as it was and `after` in the image that the
     /// run judged last, with Clang and `with_gcc` also with GCC.
-    fn values(&self, values: (i32, i32), with_gcc: bool) {
+    pub(super) fn values(&self, values: (i32, i32), with_gcc: bool) {
         let gccs = if with_gcc { gcc_14() } else { Vec::new() };
         self.values_in(rows(report(&self.summary), "blame").last().unwrap(), values, &gccs);
     }
@@ -210,7 +215,7 @@ impl Judged<'_> {
 
     /// Builds both trees with Clang and with `gccs`, each unit with its own
     /// options, and gives what each program returns, or the linker's message.
-    fn linked(
+    pub(super) fn linked(
         &self,
         link: &[&str],
         gccs: &[oracle::Subject],
@@ -250,14 +255,16 @@ impl Judged<'_> {
 
 /// A line that no digest decides: each comparison of a reader with it is a
 /// mismatch.
-const UNDECIDED: &str = "static_assert([] { return 4; }() == 4);\n";
+pub(super) const UNDECIDED: &str = "static_assert([] { return 4; }() == 4);\n";
 /// `legacy::moves` moves in `m.cpp`, and nothing else does.
 const MOVES: &str = "namespace legacy { int moves() { return 7; } }\nint other();\n\
                      int main() { return legacy::moves() + other(); }\n";
-/// A read-only header with a line that no digest decides, [`UNDECIDED`].
-const GONE: &str = "#pragma once\nstruct Q { int v = 1; };\n\
-                    template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }\n\
-                    static_assert([] { return 4; }() == 4);\n";
+/// A read-only template that no digest decides: the front end does not keep the qualifier.
+const GONE: &str = "#pragma once\nstruct Q { int v = 1; };\ntypedef int I;\n\
+                    template <class T> int gone(T *) { int i = 0; return (i.I::~I(), 7); }\n";
+/// The digest decides this one since WP-923.
+const KEPT: &str = "#pragma once\nstruct Q { int v = 1; };\n\
+                    template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }\n";
 
 /// The only undecided part is in `b.cpp`, which no edit reaches. In the
 /// `wp584_limit_*` tests, the same part in an edited file keeps the image back.
@@ -287,6 +294,16 @@ fn wp623_a_reader_that_no_edit_reaches_does_not_stop_the_run() {
             assert!(rows(run.control(), "unverified").is_empty());
             run.values((7, 7), gcc);
         }
+    }
+
+    // Verify decides this one (WP-923), so the reader is not listed.
+    let b = format!("{gone}{end}");
+    let files = [("m.cpp", MOVES), ("b.cpp", &b), ("dep/dep.h", KEPT)];
+    for standard in ALL {
+        let run = judge("gone-kept", standard, &files, &[]);
+        run.published();
+        assert_eq!(run.unchanged(), (1, vec![]), "{standard}");
+        run.values((7, 7), true);
     }
 }
 
@@ -414,6 +431,17 @@ namespace acme {{ constexpr int hit(const K<long> &) {{ return 1; }} }}
                 let why = get_str(reader, "reason").unwrap();
                 assert!(why.starts_with(OTHER), "{} {standard}: {why}", gcc.name);
             }
+
+            // The digest decides this header, and the wrong image is refused all the same.
+            // `b.cpp` is verified in the end, not only unchanged.
+            let order = order.replace(GONE, KEPT);
+            let mut files = files;
+            files[1].1 = &order;
+            let program = Program { files: &files, ..program };
+            let run = judge_program("order-kept", standard, program, &[]);
+            run.refused_first(&["b.cpp"], "legacy::E", (7, 50), &gcc_14());
+            assert_eq!(run.stop(), "base_verified", "{standard}");
+            assert_eq!(run.unchanged(), (2, vec![]), "{standard}");
         }
     }
 }
@@ -508,7 +536,9 @@ fn wp623_a_reader_that_embeds_an_edited_file_is_judged() {
 /// One undecided header for an unedited and an edited reader: only the edited
 /// one is judged. In the closed world the comparison accepts it and all moves
 /// (WP-794). Without it that reader keeps the image back. What moved in it
-/// stays then, so no edit reaches it any more, and the rest is published. The
+/// stays then, so no edit reaches it any more, and the rest is published. With
+/// a header that the digest decides, both move without a comparison and without
+/// the closed world (WP-923). The
 /// wrong twin is `wp623_a_reader_of_an_edited_header_is_judged`.
 #[test]
 fn wp623_the_same_header_in_an_edited_reader_is_judged() {
@@ -538,7 +568,7 @@ fn wp623_the_same_header_in_an_edited_reader_is_judged() {
         let run = Judged { root, summary, standard, program };
         assert_eq!(movers(&run.summary), Some(1), "{standard}");
         let stay = format!(
-            "unsupported local/closure-owner; {NOT_CLOSED}: \
+            "unaccounted spelling/pseudo-destructor-qualifier; {NOT_CLOSED}: \
              all that b.cpp reads: legacy::also()"
         );
         assert_eq!(causes(&run.root, &run.summary), [stay], "{standard}");
@@ -547,6 +577,19 @@ fn wp623_the_same_header_in_an_edited_reader_is_judged() {
         let (count, mut listed) = run.unchanged();
         listed.sort_unstable();
         assert_eq!((count, &listed[..]), (2, &["b.cpp", "c.cpp"][..]), "{standard}");
+        run.values((7, 7), true);
+
+        let mut files = files;
+        files[3].1 = KEPT;
+        let program = Program { files: &files, ..Program::default() };
+        let root = test_root(&format!("wp623-both-kept-{standard}"));
+        let summary = run_program(&root, standard, program, &["--judged-control"]);
+        let run = Judged { root, summary, standard, program };
+        run.published();
+        assert_eq!(movers(&run.summary), Some(2), "{standard}");
+        assert!(rows(run.control(), "stays").is_empty(), "{standard}");
+        // `c.cpp` has no edit, and verify decides it.
+        assert_eq!(run.unchanged(), (1, vec![]), "{standard}");
         run.values((7, 7), true);
     }
 }
@@ -679,13 +722,14 @@ fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
     }
 }
 
-/// More rows than the report lists: it says how many it leaves out. Each line
-/// has one.
+/// More rows than the report lists: it says how many it leaves out. A function
+/// has two.
 #[test]
 fn wp623_the_rows_that_the_report_leaves_out_are_counted() {
-    let part = |i| format!("static_assert([] {{ return {i}; }}() == {i});\n");
-    let parts: String = (0..70).map(part).collect();
-    let b = format!("{parts}int other() {{ return 0; }}\n");
+    let part =
+        |i| format!("template <class T> int h{i}(T *) {{ int n = 0; return (n.I::~I(), 7); }}\n");
+    let parts: String = (0..35).map(part).collect();
+    let b = format!("typedef int I;\n{parts}int other() {{ return 0; }}\n");
     let files = [("m.cpp", MOVES), ("b.cpp", &b)];
     for standard in ALL {
         let run = judge("rows", standard, &files, &[]);
@@ -719,8 +763,9 @@ fn readers(first: &str, texts: &[(&str, &str)]) -> (String, Vec<(String, String)
 
 /// Every form of text for the assembler or the linker that the front end
 /// records. Each reader returns 1 while the name `_ZN6legacy5movedEv`, or the
-/// text `legacy` in `h.h`, is there. `same` and `resolver` name what stays.
-/// The first line of the unit is undecided.
+/// text `legacy` in `h.h`, is there. `same` and `resolver` name what stays, and
+/// their text has no mangled name (WP-921). The first line of the unit is
+/// undecided.
 const TEXTS: [(&str, &str); 8] = [
     (
         "label",
@@ -770,9 +815,10 @@ const TEXTS: [(&str, &str); 8] = [
 ];
 
 /// The front end does not resolve such text, so the run cannot say that the
-/// move does not reach its reader. An undecided line rejects it, as without
-/// the rule. The values show why: without the rule for text, the image would
-/// be published.
+/// move does not reach its reader if the text could name what moves. An
+/// undecided line rejects it, as without the rule. The values show why: without
+/// the rule for text, the image would be published. A text that cannot name
+/// what moves leaves its reader `unchanged` (WP-921).
 #[test]
 fn wp623_a_reader_with_text_for_the_assembler_or_the_linker_is_judged() {
     let _back_out = back_out::back_out();
@@ -785,28 +831,41 @@ fn wp623_a_reader_with_text_for_the_assembler_or_the_linker_is_judged() {
         let run = judge_program("texts", standard, program, &[]);
         let mut rejected = run.rejected();
         rejected.sort_unstable();
-        let mut all: Vec<_> = units.iter().map(|u| &u.0[..]).collect();
+        let stays = ["resolver.cpp", "same.cpp"];
+        let all = units.iter().map(|u| &u.0[..]);
+        let mut all: Vec<_> = all.filter(|u| !stays.contains(u)).collect();
         all.sort_unstable();
         assert_eq!(rejected, all, "{standard}");
-        assert_eq!(run.unchanged(), (0, vec![]), "{standard}");
+        let (unchanged, mut listed) = run.unchanged();
+        listed.sort_unstable();
+        assert_eq!((unchanged, listed), (2, stays.to_vec()), "{standard}");
         run.values((6, 0), true);
     }
 }
 
-/// `#pragma weak a = b` is an alias too. GCC mangles `b` in another way than
-/// Clang and does not link this program.
+/// `#pragma weak a = b` is an alias too, and `b` is its text. GCC mangles `a` in
+/// another way than Clang and does not link this program. The alias needs its
+/// target in the same unit, so the target here stays: that its name begins as a
+/// mangled one is enough.
 #[test]
 fn wp623_a_reader_with_a_weak_alias_pragma_is_judged() {
     let _back_out = back_out::back_out();
-    let b = format!(
-        "{UNDECIDED}extern \"C\" int target() {{ return 0; }}\n#pragma weak again = target\n\
-         int again();\nint other() {{ return again(); }}\n"
-    );
-    let files = [("m.cpp", MOVES), ("b.cpp", &b)];
-    for standard in ALL {
-        let run = judge("weak-pragma", standard, &files, &[]);
-        assert_eq!(run.rejected(), ["b.cpp"], "{standard}");
-        run.values((7, 7), false);
+    for (target, judged) in [("_Ztarget", true), ("target", false)] {
+        let b = format!(
+            "{UNDECIDED}extern \"C\" int {target}() {{ return 0; }}\n\
+             #pragma weak again = {target}\nint again();\nint other() {{ return again(); }}\n"
+        );
+        let files = [("m.cpp", MOVES), ("b.cpp", &b)];
+        for standard in ALL {
+            let run = judge(&format!("weak-pragma-{judged}"), standard, &files, &[]);
+            if judged {
+                assert_eq!(run.rejected(), ["b.cpp"], "{standard}");
+            } else {
+                run.published();
+                assert_eq!(run.unchanged(), (1, vec!["b.cpp"]), "{standard}");
+            }
+            run.values((7, 7), false);
+        }
     }
 }
 
@@ -828,7 +887,7 @@ fn wp623_a_reader_of_a_standard_header_is_unchanged() {
 
 /// The compilers for a wrong image that a run publishes: GCC 14, and GCC 13
 /// where the host has it.
-fn both_gccs() -> Vec<oracle::Subject> {
+pub(super) fn both_gccs() -> Vec<oracle::Subject> {
     let gcc = gcc("the wrong images of WP-623");
     gcc.into_iter().chain(oracle::find_subject(&["g++-13"])).collect()
 }
@@ -1061,7 +1120,8 @@ fn wp623_two_entities_with_one_linkage_name_are_refused_and_one_stays() {
 /// The response files of a command are inputs of its reader. The run edits
 /// `x.rsp`, which `m.cpp` includes. `direct` names it, `nested` and `below`
 /// name one that names it, always from the directory of the command, and
-/// `linked` names a link to it. No edit reaches `other.rsp`.
+/// `linked` names a link to it. No edit reaches `other.rsp`. The first image is
+/// wrong and refused, and what `x.rsp` is edited for stays (WP-919).
 #[test]
 fn wp623_a_reader_whose_response_file_is_edited_is_judged() {
     let _back_out = back_out::back_out();
@@ -1110,11 +1170,11 @@ return f_direct() + f_nested() + f_below() + f_linked() + f_other(); }
     };
     for standard in ALL {
         let run = judge_program("response", standard, program, &[]);
-        let mut rejected = run.rejected();
-        rejected.sort_unstable();
-        assert_eq!(rejected, ["below.cpp", "direct.cpp", "linked.cpp", "nested.cpp"], "{standard}");
-        assert_eq!(run.unchanged(), (1, vec!["other.cpp"]), "{standard}");
-        run.values((5, 1), true);
+        let refused = ["below.cpp", "direct.cpp", "linked.cpp", "nested.cpp"];
+        run.refused_first(&refused, "legacy::f()", (5, 1), &gcc_14());
+        assert_eq!(run.stop(), "base_verified", "{standard}");
+        assert_eq!(movers(&run.summary), Some(0), "{standard}");
+        run.values((5, 5), true);
     }
 }
 
@@ -1122,8 +1182,9 @@ return f_direct() + f_nested() + f_below() + f_linked() + f_other(); }
 /// one and from `x.rsp`, which the run edits, in the other. They are one
 /// reader, and a file that any entry names is an input of it, in either order.
 /// If only the first entry were asked, the run would publish an image in which
-/// the program with the object of the second returns 0 for 1. With the words
-/// written out in both, no edit reaches the reader.
+/// the program with the object of the second returns 0 for 1. That image is
+/// refused, and `f` stays (WP-919). With the words written out in both, no edit
+/// reaches the reader.
 #[test]
 fn wp623_a_reader_of_two_entries_has_the_response_files_of_both() {
     let _back_out = back_out::back_out();
@@ -1172,9 +1233,10 @@ return other(); }
                 assert_eq!(run.unchanged(), (1, vec!["b.cpp"]), "{standard}");
                 run.values((1, 1), true);
             } else {
-                assert_eq!(run.rejected(), ["b.cpp"], "{tag} {standard}");
-                assert_eq!(run.unchanged(), (0, vec![]), "{tag} {standard}");
-                run.values((1, 0), true);
+                run.refused_first(&["b.cpp"], "legacy::f()", (1, 0), &gcc_14());
+                assert_eq!(run.stop(), "base_verified", "{tag} {standard}");
+                assert_eq!(movers(&run.summary), Some(0), "{tag} {standard}");
+                run.values((1, 1), true);
             }
         }
     }

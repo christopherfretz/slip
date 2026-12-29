@@ -288,21 +288,22 @@ pub(crate) fn compare(source: &str, image: &str, rows: Sides<'_>) -> Comparison 
 #[cfg(test)]
 fn compare_owned([source, image]: [&str; 2], rows: Sides<'_>, owners: &Owners) -> Comparison {
     let symbols = [&Symbols::of(source), &Symbols::of(image)];
-    compare_symbols([source, image], symbols, rows, owners)
+    compare_symbols([source, image], symbols, rows, owners, false)
 }
 
 /// The same with the symbols of the two texts. A pair by order that the
 /// comparison used is a guess still: [`super::order::unconfirmed`]. `owners` say
-/// only what a refusal names.
+/// only what a refusal names. `given_objects` is that of [`super::Sides`].
 pub(super) fn compare_symbols(
     [source, image]: [&str; 2],
     [before, after]: [&Symbols<'_>; 2],
     rows: Sides<'_>,
     owners: &Owners,
+    given_objects: bool,
 ) -> Comparison {
     let mut names = identity(before, after, rows);
-    let p = asm::emitted(source, &names.source);
-    let q = asm::emitted(image, &names.image);
+    let p = asm::emitted(source, &names.source, given_objects);
+    let q = asm::emitted(image, &names.image, given_objects);
     let mut out = Comparison {
         verdict: Verdict::Equal,
         slots: Vec::new(),
@@ -370,10 +371,20 @@ pub(super) fn compare_symbols(
         }
         let both = p.type_names.iter();
         let both = both.filter_map(|(entity, a)| Some((a, q.type_names.get(entity)?)));
-        let changed = both.filter(|(a, b)| a != b);
+        // The lines are equal, so each part of the one text has as many as that
+        // of the other.
+        let at_uses =
+            parts(&p).zip(parts(&q)).flat_map(|(a, b)| a.type_names.iter().zip(&b.type_names));
+        let changed = both.chain(at_uses).filter(|(a, b)| a != b);
         out.type_names = changed.map(|(a, b)| (a.clone(), b.clone())).collect();
     }
     out
+}
+
+/// Every part of a text: those of its entities, of the start-up and of the
+/// sections with a name of the program's.
+fn parts(side: &Emitted) -> impl Iterator<Item = &Part> {
+    side.entities.values().flatten().chain(&side.start_up).chain(side.order.values())
 }
 
 /// The keys of an entity that differs, and of the local functions and objects

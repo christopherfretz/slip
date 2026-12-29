@@ -140,8 +140,9 @@ int main() { return L::m::u0() + a() + n(); }\n";
 /// moved `h(...)` is found by the argument's type and the kept `h(int)` is not,
 /// and the image that has them apart is refused too. The compiled code names `A`
 /// then (WP-863), so it stays as well, and `h(...)` moves alone. In the twin nothing is
-/// apart. An `asm` in `a.cpp` can say what no digest has, so that file is judged
-/// although no edit reaches it, and the run ends there. In the closed world the
+/// apart. An `asm` in `a.cpp` with a linkage name can say what no digest has, so
+/// that file is judged although no edit reaches it, and the run ends there. With
+/// another text (WP-921) it ends as the twin does. In the closed world the
 /// compiler decides `a.cpp`, so nothing stays and nothing is apart.
 #[test]
 fn wp636_a_reader_that_became_unchanged_does_not_excuse_another() {
@@ -174,7 +175,8 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
         for (name, main, a, stop, stays) in [
             ("apart", &apart, a(""), "refusal_free", &[kept, rest][..]),
             ("twin", &twin, a(""), "refusal_free", &[kept]),
-            ("asm", &twin, a("asm(\".globl unused_label\");\n"), "rejected", &[kept]),
+            ("asm", &twin, a("asm(\".globl _Zunused\");\n"), "rejected", &[kept]),
+            ("asm-other", &twin, a("asm(\".globl unused_label\");\n"), "refusal_free", &[kept]),
         ] {
             let tag = format!("unchanged-{name}");
             let closed = run_closed(&tag, standard, main, &[("a.cpp", &a)], 7);
@@ -198,7 +200,7 @@ int other();\nint main() {{ return c(legacy::A{{1}}) + other(); }}\n"
             answered(&run.root, &run.summary, &first, stop, stays);
             assert!(matches!(overruled[..], [main] if main.ends_with("/a.cpp")), "{overruled:?}");
             assert_eq!(run.side("movers").len(), 1);
-            if name == "twin" {
+            if name != "apart" {
                 continue;
             }
             // The image that the second refusal is for, beside the published one.

@@ -735,6 +735,7 @@ impl<'a, 'b, 'c> TreeBuilder<'a, 'b, 'c> {
                 | Fact::Profile(_)
                 | Fact::Round(..)
                 | Fact::Conversion(..)
+                | Fact::DestructorQualifier(..)
                 | Fact::Owner(_)
                 | Fact::MemberFound(_)
                 | Fact::Align(_) => {}

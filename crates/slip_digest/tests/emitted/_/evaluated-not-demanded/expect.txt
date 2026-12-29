@@ -1,0 +1,8 @@
+marked-a Tr<int>::member::<definition>
+marked-a Tr<int>::constant::<definition>
+marked-a Tr<int>::in_class::<definition>
+marked-a Tr<int>::thread::<definition>
+marked-a Tr<int>::array::<definition>
+marked-a variable<int>::<definition>
+# `demanded`, `initialised` and `integral` are not marked: the program demands
+# the constant. Nor is `local`, whose variable starts at the first call.

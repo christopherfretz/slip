@@ -166,6 +166,8 @@ struct Block<'a> {
     section: &'a str,
     /// `None`: lines before any label of their section.
     label: Option<&'a str>,
+    /// An `asm` statement of the program defines the label.
+    given: bool,
     lines: Vec<String>,
 }
 
@@ -335,13 +337,26 @@ struct Reader<'a> {
     before: &'a str,
     stack: Vec<&'a str>,
     padding: Vec<&'a str>,
+    /// The lines are the text of an `asm` statement ([`region`]).
+    given: bool,
+}
+
+/// Whether `line` begins the text of an `asm` statement or ends it. Clang
+/// writes no such mark around an `asm` at the scope of the file, and the
+/// comments of `AArch64` begin with `//`.
+fn region(line: &str) -> Option<bool> {
+    match line {
+        "#APP" | "//APP" => Some(true),
+        "#NO_APP" | "//NO_APP" => Some(false),
+        _ => None,
+    }
 }
 
 impl<'a> Reader<'a> {
     fn open(&mut self, section: &'a str, label: Option<&'a str>, lines: Vec<String>) {
         self.last_of.insert(section, self.blocks.len());
         self.current = Some(self.blocks.len());
-        self.blocks.push(Block { section, label, lines });
+        self.blocks.push(Block { section, label, given: self.given, lines });
     }
 
     /// Alignment before a line inside a block: padding in code, else data.
@@ -419,6 +434,9 @@ impl<'a> Reader<'a> {
     fn line(&mut self, line: &'a str) {
         let line = uncommented(line);
         let text = line.trim();
+        if let Some(given) = region(text) {
+            self.given = given;
+        }
         if text.is_empty() || text.starts_with('#') {
             return;
         }
@@ -445,6 +463,7 @@ impl<'a> Reader<'a> {
             self.blocks.push(Block {
                 section: if value.starts_with(". ") { self.section } else { "" },
                 label: Some(name),
+                given: self.given,
                 lines: vec![format!("= {value}")],
             });
         } else if ATTRIBUTES.contains(&directive) {
@@ -500,6 +519,9 @@ pub(super) struct Part {
     /// The texts of string constants in the lines, in their order, each with the
     /// number of its line here.
     pub texts: Vec<(usize, Spot)>,
+    /// The names of types whose objects the lines show by their contents, in
+    /// the order of use. The lines have for each only that it is one.
+    pub type_names: Vec<String>,
 }
 
 impl Part {
@@ -588,6 +610,10 @@ struct Writer<'t> {
     next: Spot,
     /// The spots of the texts in the line that is written.
     spots: Vec<Spot>,
+    /// [`Part::type_names`] of what is written.
+    type_names: Vec<String>,
+    /// [`super::Sides::given_objects`].
+    given_objects: bool,
 }
 
 /// The places met while one entity is written, and the blocks open in it.
@@ -659,7 +685,7 @@ impl Writer<'_> {
     /// Whether what `block` defines is another thing than a second one with
     /// the same contents: one can be written to, or has a name.
     fn has_identity(&self, block: usize) -> bool {
-        let Block { section, label, lines } = &self.blocks[block];
+        let Block { section, label, lines, .. } = &self.blocks[block];
         label.is_some_and(|l| self.names.get(l) == Some(&Name::Local))
             // It is in no section, and `section` is the one around it. What both
             // compilers write so has a name; the assembler asks for none.
@@ -726,7 +752,17 @@ impl Writer<'_> {
             places.open.push(block);
             self.used.insert(block);
             text.push_str(&self.section(self.blocks[block].section));
-            for (k, line) in self.contents(block).iter().enumerate() {
+            let mut lines = self.contents(block);
+            // What has its name from the program can be called like the name of a
+            // type, and its text is then the program's.
+            if !self.given_objects
+                && !self.blocks[block].given
+                && let Some((name, line)) = type_name(label, &lines)
+            {
+                self.type_names.push(name.to_owned());
+                lines = vec![line.to_owned()];
+            }
+            for (k, line) in lines.iter().enumerate() {
                 if self.next.block == block {
                     (self.next.line, self.next.ordinal) = (k, 0);
                 }
@@ -820,6 +856,7 @@ impl Writer<'_> {
     fn entity(&mut self, i: usize, out: &mut Emitted) {
         self.changed = false;
         self.locals.clear();
+        self.type_names.clear();
         let label = self.blocks[i].label;
         let section = self.section(self.blocks[i].section);
         let mut places = Places { numbers: HashMap::new(), open: vec![i] };
@@ -827,7 +864,8 @@ impl Writer<'_> {
         if label == Some(".init_array") {
             let (lines, texts) = self.lines(i, &lines, &mut places);
             let locals = std::mem::take(&mut self.locals);
-            out.start_up.push(Part { symbol: None, section, lines, locals, texts });
+            let type_names = std::mem::take(&mut self.type_names);
+            out.start_up.push(Part { symbol: None, section, lines, locals, texts, type_names });
             return;
         }
         let key = match label {
@@ -845,9 +883,11 @@ impl Writer<'_> {
             out.moved.insert(key.clone());
         }
         let locals = std::mem::take(&mut self.locals);
+        let type_names = std::mem::take(&mut self.type_names);
         // A label of the compiler says nothing of what it stands for.
         let symbol = label.filter(|l| !is_made(l)).map(str::to_owned);
-        out.entities.entry(key).or_default().push(Part { symbol, section, lines, locals, texts });
+        let part = Part { symbol, section, lines, locals, texts, type_names };
+        out.entities.entry(key).or_default().push(part);
     }
 
     /// See [`Emitted::order`]. An entity stands there by its name, and one
@@ -873,17 +913,20 @@ impl Writer<'_> {
             };
             let section = self.name(&name);
             let locals = std::mem::take(&mut self.locals);
+            let type_names = std::mem::take(&mut self.type_names);
             let part = out.entry(section.clone()).or_insert_with(|| Part {
                 symbol: None,
                 section,
                 lines: Vec::new(),
                 locals: Vec::new(),
                 texts: Vec::new(),
+                type_names: Vec::new(),
             });
             let at = part.lines.len();
             part.texts.extend(self.spots.drain(..).map(|spot| (at, spot)));
             part.lines.push(line);
             part.locals.extend(locals);
+            part.type_names.extend(type_names);
         }
         out.retain(|_, part| part.lines.len() > 1);
         out
@@ -976,11 +1019,12 @@ fn common<'t>(line: &'t str, names: &Names) -> Option<Block<'t>> {
     let found = matches!(directive, ".comm" | ".lcomm")
         && (is_made(label) || names.get(label) == Some(&Name::Local));
     let lines = vec![format!("{directive} {size}")];
-    found.then_some(Block { section: "", label: Some(label), lines })
+    found.then_some(Block { section: "", label: Some(label), given: false, lines })
 }
 
-/// What `text` emits, with every name as `names` gives it.
-pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
+/// What `text` emits, with every name as `names` gives it. `given_objects` is
+/// that of [`super::Sides`].
+pub(super) fn emitted(text: &str, names: &Names, given_objects: bool) -> Emitted {
     let mut read = Reader {
         blocks: Vec::new(),
         attributes: BTreeMap::new(),
@@ -991,6 +1035,7 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
         before: "",
         stack: Vec::new(),
         padding: Vec::new(),
+        given: false,
     };
     for line in text.lines() {
         read.line(line);
@@ -1024,6 +1069,8 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
         locals: Vec::new(),
         next: Spot { block: 0, line: 0, ordinal: 0 },
         spots: Vec::new(),
+        type_names: Vec::new(),
+        given_objects,
     };
     let mut out = Emitted::default();
     // Last what is compared by what it points to: such a block is written
@@ -1054,6 +1101,7 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
         }
     }
     w.locals.clear();
+    w.type_names.clear();
     out.order = w.order();
     let parts = out.entities.values().flatten().chain(&out.start_up).chain(out.order.values());
     out.spots = w.named_spots(parts);

@@ -195,7 +195,8 @@ class Case(unittest.TestCase):
             label, _, value = line.rpartition(" ")
             self.assertRegex(value, r"\A-?[0-9]+\Z")
             for word in re.split("[ +:]+", label.strip()):
-                self.assertIn(word, counts.ALL_WORDS)
+                if not re.match(r"judgment_[0-9]+\Z", word):
+                    self.assertIn(word, counts.ALL_WORDS)
         self.assertNotIn("secret", (out + err).lower())
         self.assertEqual(code == 0, err == "")
         if err:
@@ -281,7 +282,9 @@ class Leaks(Case):
     def test_emit_refuses(self):
         for label, value in (("secret", 1), ("shard secret", 1), ("shard ok", "1"),
                              ("shard ok", 1.5), ("shard ok", True), ("shard ok", None),
-                             (None, 1), ("shard ok\nsecret", 1), ("shard/ok", 1)):
+                             (None, 1), ("shard ok\nsecret", 1), ("shard/ok", 1),
+                             ("judgment_0", 1), ("judgment_1secret", 1), ("judgment_", 1),
+                             ("judgment_1\n", 1)):
             with self.assertRaises(counts.Stop):
                 counts.emit(label, value)
 
@@ -410,15 +413,20 @@ class Values(Case):
                 "census by_rule other:other": "7"}
         self.assertEqual({k: got.get(k) for k in want}, want)
 
-    def test_the_first_two_judgments_are_the_lowest_verify_rounds(self):
+    def test_every_judgment_is_counted_in_the_order_of_the_verify_rounds(self):
         os.makedirs(self.at("store/shards/0123/verify.9"))
         self.write("store/shards/0123/verify.9/0", json.dumps(SHARDS[0]))
         self.write("store/shards/0123/verify.9/1", json.dumps(SHARDS[0]))
         self.write("rounds/site-ladders-1.json", json.dumps(dict(LADDERS, verify_round=9)))
         got = self.lines(self.JUDGMENT)
-        self.assertEqual((got["judgment_1 verify_round"], got["judgment_2 verify_round"]),
-                         ("4", "5"))
-        self.assertEqual(got["judgment_2 readers"], "1")
+        rounds = [got["judgment_%d verify_round" % i] for i in (1, 2, 3)]
+        self.assertEqual(rounds, ["4", "5", "9"])
+        self.assertEqual([got["judgment_%d readers" % i] for i in (2, 3)], ["1", "2"])
+        columns = [{label.split(" ", 1)[1] for label in got if label.startswith(of)}
+                   for of in ("judgment_2 ", "judgment_3 ")]
+        self.assertEqual(columns[0], columns[1])
+        self.assertNotIn("judgment_4 verify_round", got)
+        self.check_clean(self.JUDGMENT)
 
     def test_message_classes(self):
         for message, name in (

@@ -242,27 +242,30 @@ fn wp571_a_reader_accepted_by_outcome_still_publishes() {
     let [("legacy::f()", Some(_))] = run.splits("direct")[..] else { panic!("{:?}", run.summary) };
 }
 
-/// What a run does today, not what it should do: one line verify has no
+/// What a run does today, not what it should do: one name verify has no
 /// verdict on holds back the whole image. `b.cpp` reads nothing that moves,
-/// and the image is right, as ordinary mode shows. Verify does not account
-/// for the call of a closure in a `static_assert`. Without that line the same
-/// program is published, also with the qualifier of `p->Q::~Q()`, which held it
-/// back until the front end kept it.
+/// and the image is right, as ordinary mode shows. The front end does not keep
+/// the qualifier of `i.I::~I()` for an `int`
+/// (`unaccounted spelling/pseudo-destructor-qualifier`). Without the qualifier
+/// the same program is published, and so it is with `p->Q::~Q()`, whose
+/// qualifier verify reads since WP-923. Nor does verify account for the call of a
+/// closure in a `static_assert`.
 #[test]
 fn wp571_a_reader_of_no_mover_can_hold_back_the_image() {
     let main = "namespace legacy { int moves() { return 5; } }\n\
                 int main() { return legacy::moves(); }\n";
     let other = "#include \"dep/q.h\"\nint other() { Q q; return gone(&q); }\n";
-    let header = |name: &str, rest: &str| {
+    let header = |call: &str, rest: &str| {
         format!(
-            "#pragma once\nstruct Q {{ int v = 1; }};\n\
-             template <class T> int gone(T *p) {{ return (p->{name}(), 7); }}\n{rest}"
+            "#pragma once\nstruct Q {{ int v = 1; }};\ntypedef int I;\n\
+             template <class T> int gone(T *p) {{ int i = 0; return ({call}, (void)p, i + 7); }}\n{rest}"
         )
     };
     for (name, written, rest, published) in [
-        ("undecided", "~T", "static_assert([] { return 4; }() == 4);\n", false),
-        ("qualified", "Q::~Q", "", true),
-        ("unqualified", "~T", "", true),
+        ("undecided", "p->~T()", "static_assert([] { return 4; }() == 4);\n", false),
+        ("scalar", "i.I::~I()", "", false),
+        ("qualified", "p->Q::~Q()", "", true),
+        ("unqualified", "p->~T()", "", true),
     ] {
         let tag = format!("wp571-no-mover-{name}");
         let header = header(written, rest);

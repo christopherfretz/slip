@@ -1,6 +1,7 @@
-The program names a destructor with a qualifier in a template, and means the
-same. In the `_apart_` ones the template stays and only an unrelated function
-moves.
+A template names a destructor with a qualifier, `p->B::~B()` or `p->T::~T()`, on
+an object of the type of its parameter. The front end keeps the qualifier, so
+the digest covers the call. In the `_apart_` programs the template stays and only
+an unrelated function moves.
 //== dtor_class_17 c++17 7 7
 #include <new>
 namespace llvm::sys { namespace dtor_class_17 { struct B { int v; ~B() { } }; template<class T> int f(T* p) { return (p->B::~B(), 7); } } }

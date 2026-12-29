@@ -1288,15 +1288,13 @@ fn a_unit_not_recorded_in_either_image_does_not_reject() {
     }
 }
 
-/// These were programs of the fixture above until the front end kept the qualifier
-/// of `p->Q::~Q()`. Verify has no cause left against them, and all modes publish
-/// them.
+/// These programs were in `published_not_verified.txt` until the front end kept the qualifier
+/// (WP-923): the site ladders and the engine held them. Verify has no cause for them now.
 #[test]
-fn a_qualified_pseudo_destructor_is_verified_and_published() {
-    let _back_out = back_out::back_out();
-    let fixture = include_str!("derived_rows/qualified_destructors.txt");
-    check("qualified-destructors", fixture, moved);
-    let root = test_root("wp609-qualified-destructors-causes");
+fn a_destructor_name_with_a_qualifier_is_verified() {
+    let fixture = include_str!("derived_rows/destructor_names.txt");
+    check("destructor-names", fixture, moved);
+    let root = test_root("wp923-causes");
     for p in &programs(fixture) {
         assert_eq!(causes(&root, p), [] as [&str; 0], "{}", p.name);
     }

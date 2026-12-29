@@ -14,7 +14,7 @@ use super::wp584_compilers::movers;
 use super::wp584_control::{SYS, bound_by_operator};
 use super::wp584_operators::print_conversion;
 use super::wp584_readers::{
-    APART, DESTROYS, LAMBDA_ASSERT, LAMBDA_ENUM, LAMBDA_INSTANTIATION, MOVES, USES,
+    APART, DESTROYS_INT, LAMBDA_ASSERT, LAMBDA_ENUM, LAMBDA_INSTANTIATION, MOVES, USES,
 };
 use super::wp636_stays::{causes, first_rejection};
 use super::*;
@@ -155,13 +155,14 @@ fn wp794_a_lambda_at_namespace_scope_in_the_closed_world() {
     }
 }
 
-/// `lost-read` of `wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published`.
+/// `lost-read` of `wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published`, whose
+/// qualifier no record has.
 /// In the wrong program the same file has an array whose bound changes with GCC.
 #[test]
 fn wp794_a_read_pseudo_destructor_in_the_closed_world() {
     let _back_out = back_out::back_out();
     let library =
-        format!("#pragma once\nnamespace legacy {{ struct B {{ int d = 9; }}; }}\n{DESTROYS}");
+        format!("#pragma once\nnamespace legacy {{ struct B {{ int d = 9; }}; }}\n{DESTROYS_INT}");
     let main = format!("#include \"dep/dep.h\"\n{APART}");
     let case = Case::new("destroys", &[("dep/dep.h", &library), ("m.cpp", &main)]);
     for compiler in compilers() {
@@ -173,7 +174,7 @@ fn wp794_a_read_pseudo_destructor_in_the_closed_world() {
         .replace("+ 7;", "+ sizeof a;")
         .replace("{ return legacy", "{ char a[ASK]; return legacy");
     assert!(main.contains("ASK") && main.contains("sizeof a"));
-    let library = format!("{}{DESTROYS}", dep("k"));
+    let library = format!("{}{DESTROYS_INT}", dep("k"));
     let case = Case::new("destroys-asks", &[("dep/dep.h", &library), ("m.cpp", &asks(&main))]);
     wrong_with_gcc(&case, "/m.cpp", &ByGcc::Returns(50));
 }

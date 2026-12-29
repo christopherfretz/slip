@@ -877,12 +877,10 @@ fn the_judged_engine_refuses_a_definition_of_one_image() {
             let run = migrate_at(standard, &tag, &main, &extra, "", &["--judged-control"], None);
             // An array of variable length is recorded in neither image. When
             // everything in the reader stays (WP-636), it is `unchanged` all the
-            // same, but for a label: that is text for the assembler (WP-623).
-            let label = dep.contains("__asm__");
-            let stop = if dep.contains(VLA) && label { "rejected" } else { "base_verified" };
+            // same, with a label too: `hook` names nothing that moves (WP-921).
             // Nothing is published, so the value is that of the program itself.
             let end = (run.stop(), &run.patch[..], run.code);
-            assert_eq!(end, (stop, "", value), "{tag}");
+            assert_eq!(end, ("base_verified", "", value), "{tag}");
             let census = get_field(&run.summary, "stayer_census").unwrap();
             assert_eq!(get_u64(census, "movers"), Some(0), "{tag}");
             refused_an_image(&tag, &run.summary);

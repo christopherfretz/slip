@@ -346,10 +346,10 @@ fn s5_2_verified_at_the_sums() {
 }
 
 // `spec/landed/migrate/WP-623.md` §3: only a job over an overlay says that its
-// unit has text for the linker. This one is over a tree.
+// unit has text for the linker. This one is over a tree, and its text counts.
 #[test]
 fn wp623_a_job_over_a_tree_does_not_count_linker_text() {
-    let tree = Tree::new("linker-text", &[("a.cpp", "int f() __asm__(\"g\");\n")]);
+    let tree = Tree::new("linker-text", &[("a.cpp", "int f() __asm__(\"_ZN1a1gEv\");\n")]);
     let o = tree.observer();
     tree.map(&o);
     let v = tree.verify(&o);

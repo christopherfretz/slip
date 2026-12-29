@@ -7,7 +7,7 @@ mod case_scratch;
 use std::collections::BTreeSet;
 
 use slip_digest::map::with_input;
-use slip_digest::symbols::Asked;
+use slip_digest::symbols::{Asked, GIVEN_OBJECTS, GIVEN_TEXTS};
 use slip_digest::{Detail, Options, Output, ReadOnly, digest};
 use slip_kiln::unit_symbols::{Family, compiler_of};
 use slip_kiln::{ParseOptions, parse_observer_with};
@@ -315,6 +315,78 @@ int more() { return each(1); }
             assert!(!holds("_ZZ3useiE4kept"), "{names:?}");
             assert_eq!(counter(&out, "static_local"), 1);
             assert!(counter(&out, "numbered") >= 3, "{:?}", out.counters);
+        }
+    }
+}
+
+/// WP-915 §2: each declaration with a name of the assembler is counted but those of
+/// functions, whatever its kind: a static local, which has no row, and what a
+/// template gives.
+#[test]
+fn wp915_a_declaration_with_a_given_name_is_counted() {
+    let counted = [
+        "const char *f() { static const char a[] asm(\"x\") = \"y\"; return a; }",
+        "static const char a[] asm(\"x\") = \"y\"; const char *f() { return a; }",
+        "namespace legacy { extern int a asm(\"x\"); } int f() { return legacy::a; }",
+        "extern int a; int f() { extern int a asm(\"x\"); return a; }",
+        "struct S { static int a asm(\"x\"); }; int f() { return S::a; }",
+        "template <class T> struct S { static int a asm(\"x\"); }; int f() { return S<int>::a; }",
+        "inline auto f = [] { static int a asm(\"x\"); return ++a; }; int g() { return f(); }",
+        "template <class T> int f(T) { static int a asm(\"x\"); return ++a; } int g() { return f(1); }",
+        "template <class T> static int a asm(\"x\") = 1; int f() { return a<int>; }",
+        "template <class T> static int a asm(\"x\") = 1; int f() { return 1; }",
+        "template <class T> static const char a[2] = \"y\"; template <> const char a<int>[2] asm(\"x\") = \"z\";
+const char *f() { return a<int>; }",
+        "template <class T> static const char a[2] = \"y\";
+template <class T> static const char a<T *>[2] asm(\"x\") = \"z\"; const char *f() { return a<int *>; }",
+        // The front end does not record whether such a one has a name.
+        "template <class T> constexpr char a[2] = \"y\"; template <> constexpr char a<int>[2] = \"z\";
+const char *f() { return a<int>; }",
+        "struct S { template <class T> static int a asm(\"x\"); }; int f() { return S::a<int>; }",
+    ];
+    let others = [
+        "int f() asm(\"g\"); int g() { return f(); }",
+        "template <class T> int f(T) asm(\"g\"); int g() { return f(1); }",
+        "struct S { int f() asm(\"g\"); }; int g() { return S().f(); }",
+        "int a; int f() { static int b; return a + ++b; }",
+        "template <class T> static const char a[2] = \"y\"; const char *f() { return a<int>; }",
+        "template <class T, class U> constexpr bool same = false; template <class T> constexpr bool same<T, T> = true;
+template <> constexpr bool same<int, long> = true; bool f() { return same<int, int> && same<int, long>; }",
+    ];
+    let texts = counted.map(|t| (t, true)).into_iter().chain(others.map(|t| (t, false)));
+    for (text, given) in texts {
+        for compiler in COMPILERS {
+            for standard in STANDARDS {
+                let out = walk(text, &[compiler, &format!("-std={standard}")], None, true);
+                let at = format!("{compiler} {standard}: {text}");
+                assert_eq!(counter(&out, "given_objects") > 0, given, "{at}");
+                assert_eq!(out.counters.iter().any(|c| c.name == GIVEN_OBJECTS), given, "{at}");
+            }
+        }
+    }
+}
+
+/// WP-915 §2: an `asm` is counted where its text has the symbol of the name of a
+/// type: at the scope of the file, in a function and in a template. Any other is
+/// not, for the library has them too.
+#[test]
+fn wp915_an_asm_with_the_name_of_a_type_is_counted() {
+    for (text, texts) in [
+        ("asm(\"_ZTS1a: .string \\\"1a\\\"\");", 1),
+        ("namespace legacy { asm(\"_ZT\" \"S1a:\"); }", 1),
+        ("int f() { asm(\"_ZTS1a:\"); asm volatile(\"_ZTS1b:\" : : : \"memory\"); return 1; }", 2),
+        ("template <class T> int f(T) { asm(\"_ZTS1a:\"); return 1; }", 1),
+        ("asm(\"nop\"); int f() { asm(\"\" : : : \"memory\"); asm(\"_ZTI1a:\"); return 1; }", 0),
+        ("const char *f() { return \"_ZTS1a:\"; }", 0),
+    ] {
+        for compiler in COMPILERS {
+            for standard in STANDARDS {
+                let out = walk(text, &[compiler, &format!("-std={standard}")], None, true);
+                let at = format!("{compiler} {standard}: {text}");
+                assert_eq!(counter(&out, "given_texts"), texts, "{at}");
+                let written = out.counters.iter().any(|c| c.name == GIVEN_TEXTS);
+                assert_eq!(written, texts > 0, "{at}");
+            }
         }
     }
 }

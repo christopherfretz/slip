@@ -3838,6 +3838,8 @@ mod wp827_friend_lines;
 mod conflict_list;
 #[path = "migrate_run/conflict_resolutions.rs"]
 mod conflict_resolutions;
+#[path = "migrate_run/destructor_qualifier.rs"]
+mod destructor_qualifier;
 #[path = "migrate_run/expansion_error_place.rs"]
 mod expansion_error_place;
 #[path = "migrate_run/friend_block_5751.rs"]
@@ -3862,5 +3864,10 @@ mod static_texts_5584;
 mod steps_file;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]
 mod unnamed_namespace_uses;
+#[path = "migrate_run/unreached_asm.rs"]
+mod unreached_asm;
 #[path = "migrate_run/unsearched_places.rs"]
 mod unsearched_places;
+
+#[path = "migrate_run/written_stays.rs"]
+mod written_stays;
