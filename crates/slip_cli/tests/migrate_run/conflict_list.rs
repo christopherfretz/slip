@@ -348,6 +348,8 @@ fn wp945_an_error_of_an_expansion_is_put_where_its_name_is_written() {
     let [t, u] = items(&list) else { panic!("{list:?}") };
     assert_eq!([what(t), what(u)], [REDEFINED; 2]);
     assert_eq!([at(t), at(u)], [("m.cpp", 3, 22), ("m.cpp", 3, 30)]);
+    // The argument is in the use itself.
+    assert_eq!([t, u].map(|item| get_field(item, "uses")), [None; 2]);
     assert_eq!(get_str(u, "after"), Some(id(t)));
 }
 
@@ -650,6 +652,48 @@ fn wp945_what_the_compiler_rejects_is_one_item_with_a_line_for_each_reader() {
     }
 }
 
+/// The image is in a directory of the process, which is gone after the run. Neither the
+/// evidence nor the line that is printed has it.
+#[test]
+fn wp945_two_runs_of_a_tree_that_the_compiler_rejects_have_one_list() {
+    use std::os::unix::fs::PermissionsExt;
+    let own = test_root("wp945-retur-own");
+    let wrapper = own.join("clang++");
+    let real = oracle::oracle().as_command_word().to_string_lossy().into_owned();
+    let script = format!(
+        "#!/bin/sh\ncase \"$PWD\" in */emitted/image/*) exec {real} -Dreturn=retur \"$@\";; esac\n\
+         exec {real} \"$@\"\n"
+    );
+    fs::write(&wrapper, script).unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+    let neu = "#pragma once\nnamespace neu { inline int z() { return 0; } }\n";
+    let t =
+        "#pragma once\n#include \"dep/neu.h\"\nnamespace old { inline int f() { return 2; } }\n";
+    let main = "#include \"t.h\"\nint m() { return old::f(); }\n";
+    let files = [("dep/neu.h", neu), ("t.h", t)];
+    let compiler = format!("--compiler={real}={}", wrapper.display());
+    let root = test_root("wp945-retur");
+    let run = || {
+        let (list, text) = listed(&root, main, &files, "", &[&compiler]);
+        // Nor has a report of the run.
+        for file in fs::read_dir(root.join("rounds")).unwrap().map(|file| file.unwrap().path()) {
+            let said = fs::read(&file).unwrap_or_default();
+            assert!(!String::from_utf8_lossy(&said).contains("/emitted/image/"), "{file:?}");
+        }
+        fs::remove_dir_all(root.join("store")).unwrap();
+        (list, fs::read(root.join("rounds/conflicts.json")).unwrap(), text)
+    };
+    let (one, two) = (run(), run());
+    let [item] = items(&one.0) else { panic!("{}", one.2) };
+    assert_eq!(what(item), ["proof", "compiled/image_rejected", "gap", "refused"]);
+    let [named] = rows(readers(item), "named") else { panic!("{}", one.2) };
+    let main = Path::new(get_str(named, "reader").unwrap());
+    let line = get_str(named, "first_error").unwrap();
+    let file = main.with_file_name("dep").join("neu.h");
+    assert!(line.starts_with(&format!("{}:2:", file.display())), "{line}");
+    assert_eq!((one.1, one.2), (two.1, two.2));
+}
+
 #[test]
 fn wp945_the_text_has_the_header_of_the_list() {
     let main = "#include \"t.h\"\nint m() { return 1; }\n";
@@ -753,10 +797,11 @@ fn wp945_a_list_does_not_depend_on_where_the_tree_is() {
     assert_eq!(one.1, two.1);
 }
 
-/// A collision is where the name of the mover is written, which for the body of a macro
-/// is one place for all of its uses. Each use is an item of its own.
+/// The body of the macro is one place, and the two declarations that its uses define
+/// again are two causes: each collision has a mover of its own. (The front end records
+/// no use of a macro without parentheses.)
 #[test]
-fn wp945_a_collision_in_the_body_of_a_macro_is_an_item_for_each_use() {
+fn wp945_two_declarations_through_one_macro_are_two_items() {
     let neu = "#pragma once\nnamespace neu { struct T {}; namespace a { struct T {}; } }\n";
     let main = "#include \"dep/neu.h\"\n#define DECL() struct T {};\n\
                 namespace old { DECL() }\nnamespace old { namespace a { DECL() } }\nint main() {}\n";
@@ -766,4 +811,184 @@ fn wp945_a_collision_in_the_body_of_a_macro_is_an_item_for_each_use() {
     assert_eq!([at(t), at(u)], [("m.cpp", 2, 23); 2], "{text}");
     assert_eq!([entities(t)[0][0], entities(u)[0][0]], ["old::T", "old::a::T"], "{text}");
     assert_ne!(id(t), id(u), "{text}");
+    let declared = |item| place(get_field(item, "declaration").unwrap());
+    assert_eq!([declared(t), declared(u)], [("neu.h", 2, 24), ("neu.h", 2, 51)], "{text}");
+    assert_eq!([used(t), used(u)], [(1, vec![("m.cpp", 3, 17)]), (1, vec![("m.cpp", 4, 31)])]);
+}
+
+/// How often the macro is used that has the error in its body, and the first places.
+fn used(item: &Value) -> (u64, Vec<(&str, u64, u64)>) {
+    (get_u64(item, "uses").unwrap(), rows(item, "used_at").iter().map(place).collect())
+}
+
+/// One call in the body of a macro is one cause, however often the macro is used.
+#[test]
+fn wp945_a_call_in_the_body_of_a_macro_is_one_item_for_all_uses() {
+    let neu = "#pragma once\nnamespace neu { inline int f(int v) { return v; } }\n";
+    let nested = "#define OUTER() CALL()\n";
+    for (tag, more, macro_name, uses) in [("one", "", "CALL", 5), ("nested", nested, "OUTER", 50)] {
+        let t = format!(
+            "#pragma once\n#include \"dep/neu.h\"\n\
+             namespace old {{ inline int f(char v) {{ return v; }} }}\n\
+             #define CALL() old::f(1L)\n{more}"
+        );
+        let user = |i| format!("int u{i}() {{ return {macro_name}(); }}\n");
+        let main: String = (0..uses).map(user).collect();
+        let main = format!("#include \"t.h\"\n{main}");
+        let files = [("dep/neu.h", neu), ("t.h", &*t)];
+        let (list, text) = listed(&test_root(&format!("wp945-uses-{tag}")), &main, &files, "", &[]);
+        let [item] = items(&list) else { panic!("{text}") };
+        assert_eq!(what(item), ["spelling", "sema_ovl_ambiguous_call", "gap", "not_parsed"]);
+        assert_eq!((at(item).0, at(item).1), ("t.h", 4), "{text}");
+        let (count, first) = used(item);
+        assert_eq!(count, uses, "{text}");
+        assert_eq!(first, [2, 3, 4, 5, 6].map(|line| ("m.cpp", line, 19)), "{text}");
+        let line = text.lines().find_map(|l| l.trim().strip_prefix("used at ")).unwrap();
+        assert!(line.starts_with(&format!("{uses} places: ")), "{text}");
+        assert_eq!(line.matches("m.cpp:").count(), 5, "{text}");
+        assert!(line.ends_with("m.cpp:6:19"), "{text}");
+    }
+}
+
+/// Two errors of one kind in one use of a macro are at two places of its body.
+#[test]
+fn wp945_two_errors_in_the_body_of_a_macro_are_two_items() {
+    let neu = "#pragma once\nnamespace neu { inline long f(char) { return 1; } \
+               inline long g(char) { return 1; } }\n";
+    let t = "#pragma once\n#include \"dep/neu.h\"\n\
+             #define CHECK() static_assert(sizeof(old::f((char)1)) == sizeof(int), \"f\"); \
+             static_assert(sizeof(old::g((char)1)) == sizeof(int), \"g\")\n\
+             namespace old { inline int f(unsigned char) { return 2; } \
+             inline int g(unsigned char) { return 2; } }\nCHECK();\n";
+    let main = "#include \"t.h\"\nint m() { return 1; }\n";
+    let files = [("dep/neu.h", neu), ("t.h", t)];
+    let (list, text) = listed(&test_root("wp945-checks"), main, &files, "", &[]);
+    let [f, g] = items(&list) else { panic!("{text}") };
+    assert_eq!([at(f), at(g)], [("t.h", 3, 31), ("t.h", 3, 91)], "{text}");
+    assert_eq!([used(f), used(g)], [(1, vec![("t.h", 5, 1)]), (1, vec![("t.h", 5, 1)])]);
+    // The name in the first one has two more letters in the image.
+    let image = get_field(get_field(g, "place").unwrap(), "image").map(place);
+    assert_eq!(image, Some(("t.h", 3, 93)), "{text}");
+    assert!(text.contains("  used at 1 place: "), "{text}");
+}
+
+/// One call of a header finds more candidates in one reader than in the other. It is one
+/// cause. Two calls through one macro with other candidates each are two.
+#[test]
+fn wp945_the_candidates_of_a_call_tell_only_the_uses_of_a_macro_apart() {
+    let neu = "#pragma once\nnamespace neu { inline int f(int v) { return v; } \
+               namespace a { inline int f(int v) { return v; } } }\n";
+    let more = "#pragma once\nnamespace neu { inline int f(short v) { return v; } }\n";
+    let f = "inline int f(char v) { return v; } inline int h() { return CALL; }";
+    let plain = format!("namespace old {{ {} }}\n", f.replace("CALL", "f(1L)"));
+    let twice = f.replace("CALL", "CALL()");
+    let twice =
+        format!("#define CALL() f(1L)\nnamespace old {{ {twice} namespace a {{ {twice} }} }}\n");
+    let other = "#include \"dep/e.h\"\n#include \"t.h\"\nint b() { return 1; }\n";
+    let main = "#include \"t.h\"\nint a() { return 1; }\n";
+    for (tag, t, files, readers_of) in
+        [("plain", plain, 4, vec![2]), ("macro", twice, 2, vec![1; 2])]
+    {
+        let t = format!("#pragma once\n#include \"dep/neu.h\"\n{t}");
+        let all = [("dep/neu.h", neu), ("t.h", &*t), ("dep/e.h", more), ("b.cpp", other)];
+        let root = test_root(&format!("wp945-candidates-{tag}"));
+        let (list, text) = listed(&root, main, &all[..files], "", &[]);
+        let kinds = items(&list).iter().map(|item| get_str(item, "kind"));
+        assert!(kinds.into_iter().all(|kind| kind == Some("sema_ovl_ambiguous_call")), "{text}");
+        let counts: Vec<_> =
+            items(&list).iter().map(|item| get_u64(readers(item), "count").unwrap()).collect();
+        assert_eq!(counts, readers_of, "{text}");
+    }
+}
+
+/// The run has a reason of its own for the spelling at this place. It has the key of
+/// `g` without a file, and is the cause that the reader's item has.
+#[test]
+fn wp945_a_reason_of_the_run_with_a_file_local_key_is_no_item_of_its_own() {
+    let g = "namespace old { inline namespace v1 { static int g(int) { return 3; } \
+             static int g(long) { return 4; } } }\n";
+    let t = G_H.split_inclusive('\n').take(3).chain([g]).collect::<String>();
+    let main = "#include \"t.h\"\nint a() { char c = 0; return old::g(old::pick(c)); }\n";
+    let other = format!("{g}int b() {{ return old::g(1); }}\n");
+    let files = [("dep/neu.h", LONG_PICK), ("t.h", &*t), ("n.cpp", &*other)];
+    let (list, text) = listed(&test_root("wp945-local-run"), main, &files, "", &[]);
+    let kinds: Vec<_> = items(&list).iter().map(|i| (what(i)[1], what(i)[2], at(i))).collect();
+    let [pick, g] = [37, 30].map(|column| ("m.cpp", 2, column));
+    assert_eq!(kinds, [("denotes_other", "conflict", pick), ("denotes_other", "gap", g)], "{text}");
+}
+
+/// A file declares both `g` before the header that defines them, and another reader
+/// has that header alone. Two files that the reader reads have a unit of the key then:
+/// nothing says which it is, so nothing is said of it but its name.
+#[test]
+fn wp945_a_file_local_entity_that_two_files_can_have_is_a_gap_without_a_side() {
+    let t = format!(
+        "{}namespace old {{ static int g(int); static int g(long); }}\n#include \"b.h\"\n",
+        G_H.split_inclusive('\n').take(3).collect::<String>()
+    );
+    let g = G_H.lines().last().unwrap();
+    let b = format!("#pragma once\n{g}\n");
+    let other = "#include \"b.h\"\nint b() { return old::g(1) + old::g(1L); }\n";
+    let main = "#include \"t.h\"\nint a() { char c = 0; return old::g(old::pick(c)); }\n";
+    let files = [("dep/neu.h", LONG_PICK), ("t.h", &*t), ("b.h", &*b), ("n.cpp", other)];
+    let (list, text) = listed(&test_root("wp945-local-apart"), main, &files, "", &[]);
+    let mut all = items(&list).iter().filter(|item| at(item) == ("m.cpp", 2, 30));
+    let g = all.next().unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(what(g), ["proof", "denotes_other", "gap", "refused"], "{text}");
+    let subjects: BTreeSet<_> =
+        entities(g).into_iter().filter(|e| e[1] == "subject").map(|e| (e[0], e[2])).collect();
+    assert_eq!(subjects, [("old::g(int)", "unknown"), ("neu::g(long)", "unknown")].into());
+    for entity in rows(g, "entities").iter().filter(|e| get_str(e, "role") == Some("subject")) {
+        assert_eq!(get_field(entity, "owned"), Some(&Value::Null), "{text}");
+        assert_eq!(get_field(entity, "local_to"), Some(&Value::Null), "{text}");
+    }
+    let message = "the name of a file-local entity old::g(int) is bound to a file-local entity \
+                   neu::g(long)";
+    assert_eq!(get_str(g, "message"), Some(message));
+    assert!(text.contains(message) && !has_key(&text), "{text}");
+    assert_eq!(get_u64(&list, "conflict"), Some(1), "{text}");
+}
+
+/// Whether `text` has a key in it: 64 hexadecimal digits.
+fn has_key(text: &str) -> bool {
+    text.split(|c: char| !c.is_ascii_hexdigit()).any(|word| word.len() >= 64)
+}
+
+const G_H: &str = "#pragma once\n#include \"dep/neu.h\"\n\
+     namespace old { inline int pick(unsigned char) { return 2; } }\n\
+     namespace old { static int g(int) { return 3; } static int g(long) { return 4; } }\n";
+const LONG_PICK: &str = "#pragma once\nnamespace neu { inline long pick(char) { return 1; } }\n";
+
+/// Both `g` are local to their file and move. Another file with the same two names is
+/// not read by the reader, so it changes nothing.
+#[test]
+fn wp945_a_name_between_two_file_local_movers_is_a_gap() {
+    let main = "#include \"t.h\"\nint a() { char c = 0; return old::g(old::pick(c)); }\n";
+    let other = "namespace old { static int g(int) { return 5; } static int g(long) { return 6; } }\n\
+                 int b() { return old::g(1); }\n";
+    let files = [("dep/neu.h", LONG_PICK), ("t.h", G_H), ("n.cpp", other)];
+    for (tag, count) in [("alone", 2), ("twice", 3)] {
+        let root = test_root(&format!("wp945-local-{tag}"));
+        let (list, text) = listed(&root, main, &files[..count], "", &[]);
+        let of = |label| {
+            let mut all = items(&list).iter().filter(move |i| get_str(i, "label") == Some(label));
+            let first = all.next().unwrap_or_else(|| panic!("no {label}: {text}"));
+            assert!(all.next().is_none(), "{text}");
+            first
+        };
+        assert_eq!(items(&list).len(), 2, "{text}");
+        let (pick, g) = (of("conflict"), of("gap"));
+        assert_eq!((at(pick), at(g)), (("m.cpp", 2, 37), ("m.cpp", 2, 30)), "{text}");
+        assert_eq!(what(g), ["proof", "denotes_other", "gap", "refused"]);
+        let subjects = |item| {
+            let all = entities(item).into_iter().filter(|e| e[1] == "subject");
+            all.map(|e| (e[0], e[2])).collect::<BTreeSet<_>>()
+        };
+        assert_eq!(subjects(g), [("old::g(int)", "moves"), ("old::g(long)", "moves")].into());
+        for entity in rows(g, "entities").iter().filter(|e| get_str(e, "role") == Some("subject")) {
+            assert!(get_str(entity, "local_to").unwrap().ends_with("/t.h"), "{text}");
+        }
+        let messages = items(&list).iter().map(|i| get_str(i, "message").unwrap());
+        assert!(!messages.chain([&*text]).any(has_key), "{text}");
+    }
 }
