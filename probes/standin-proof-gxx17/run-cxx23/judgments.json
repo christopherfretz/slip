@@ -103,9 +103,9 @@
    "next_plan": 2,
    "net_loss": 3,
    "new_stays": {
+    "ownership_merge": 1,
     "emitted": 1,
-    "diagnostic": 1,
-    "ownership_merge": 1
+    "diagnostic": 1
    },
    "examples": [
     "clang::isValidAsciiIdentifier(llvm::StringRef, bool)",
@@ -212,10 +212,10 @@
    "next_plan": 3,
    "net_loss": 38,
    "new_stays": {
-    "finding": 2,
-    "S7/primary_to_dependent": 15,
     "S7/dependent_to_primary": 14,
-    "reach": 7
+    "S7/primary_to_dependent": 15,
+    "reach": 7,
+    "finding": 2
    },
    "examples": [
     "clang::FileID",
@@ -684,10 +684,121 @@
    "next_plan": 7,
    "net_loss": 1,
    "new_stays": {
-    "S6/pin": 1
+    "diagnostic": 1
    },
    "examples": [
     "clang::(anonymous namespace)::isOpenCLVersionContainedInMask(const clang::LangOptions &, unsigned int)"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 13,
+   "plan": 7,
+   "verify_round": 9223372036854775820,
+   "verify": {
+    "not_parsed": 52,
+    "rejected": 51,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 57,
+   "ladder_reasons": {
+    "diagnostic": 52,
+    "finding": 5
+   },
+   "other_issues": {
+    "spelling": 10
+   },
+   "first_diagnostics": [
+    {
+     "readers": 49,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 2,
+     "example": "IdentifierTable.cpp",
+     "message": "use of undeclared identifier 'tok'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "use of undeclared identifier 'diag'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 115,
+    "verify.relaxed.gained": 5587,
+    "verify.relaxed.refused": 5676,
+    "verify.relaxed.sets_only": 5676,
+    "verify.relaxed.accepted": 603,
+    "verify.relaxed.assertion_pairs": 73,
+    "verify.relaxed.lost": 90,
+    "verify.relaxed.patterns": 580,
+    "verify.relaxed.refused.no_unit": 7,
+    "verify.relaxed.strings": 23
+   },
+   "proposed_owned": 815,
+   "elapsed_s": 3832.1,
+   "interval_s": 388.07,
+   "pool_used_bytes": 9612926976
+  },
+  {
+   "judgment": 14,
+   "plan": 7,
+   "verify_round": 9223372036854775821,
+   "verify": {
+    "rejected": 96,
+    "not_parsed": 3,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 8,
+   "ladder_reasons": {
+    "finding": 5,
+    "diagnostic": 3
+   },
+   "other_issues": {
+    "spelling": 10
+   },
+   "first_diagnostics": [
+    {
+     "readers": 2,
+     "example": "IdentifierTable.cpp",
+     "message": "use of undeclared identifier 'tok'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "use of undeclared identifier 'diag'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 1056,
+    "verify.relaxed.strings": 30,
+    "verify.relaxed.attempts_accepted": 212,
+    "verify.relaxed.gained": 7163,
+    "verify.relaxed.refused": 7282,
+    "verify.relaxed.sets_only": 7282,
+    "verify.relaxed.assertion_pairs": 107,
+    "verify.relaxed.lost": 120,
+    "verify.relaxed.patterns": 1026,
+    "verify.relaxed.refused.no_unit": 7
+   },
+   "proposed_owned": 815,
+   "elapsed_s": 4076.46,
+   "interval_s": 244.36,
+   "pool_used_bytes": 9908236288,
+   "next_plan": 8,
+   "net_loss": 1,
+   "new_stays": {
+    "S6/pin": 1
+   },
+   "examples": [
+    "clang::diag::CustomDiagInfo"
    ],
    "returned_to_move": 0
   }
