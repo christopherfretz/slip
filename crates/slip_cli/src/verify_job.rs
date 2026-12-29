@@ -2280,6 +2280,7 @@ impl Post {
     /// The post shard of §5.4: step 1's outcome and inputs (already in
     /// `shard`), its counters and those of §7.2, sorted by name; step 1's
     /// `digests` without unit lists; `v`.
+    #[allow(clippy::too_many_lines, reason = "one line per field of the shard")]
     fn finish(self, shard: &mut Shard, v: Verdict) -> Shard {
         let Post {
             directives: _,

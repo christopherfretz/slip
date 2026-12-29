@@ -46,6 +46,11 @@ pub fn fixed_names(_spelling: &str, _options: LexOptions) -> Option<BTreeSet<&'s
     None
 }
 
+/// An identifier A or B of a file: its bytes, and whether it is B.
+type Token = (u32, u32, bool);
+/// A string literal with the letters of A or B: its start, and whether of B.
+type Literal = (u32, bool);
+
 /// What the rename says of itself.
 pub struct Rename<'a> {
     /// The name before (A) and after (B), as identifiers.
@@ -400,7 +405,7 @@ impl Facts<'_, '_> {
     /// The identifiers A and B of `file`, as the front end's lexer lexes it:
     /// `(lo, hi, is B)`; and the string literals that hold the letters of
     /// one, in whatever word: `(lo, is B)`.
-    fn lex(&self, file: FileId) -> (Vec<(u32, u32, bool)>, Vec<(u32, bool)>) {
+    fn lex(&self, file: FileId) -> (Vec<Token>, Vec<Literal>) {
         let sm = self.unit.sm();
         let base = sm.loc(file, 0);
         let len = u32::try_from(sm.text(file).len()).unwrap_or(u32::MAX);
