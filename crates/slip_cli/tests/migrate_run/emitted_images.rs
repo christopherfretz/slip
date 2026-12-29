@@ -798,22 +798,26 @@ fn wp713_a_call_of_a_template_that_prints_alike_is_published() {
 
 /// WP-862 §1: `h` moves, and its name holds the lambda in `k`, for which the
 /// front end gives no name to g++. It is paired by its order, and published.
-/// A KNOWN LOSS with Clang: the image has a row that differs (WP-799), so the
-/// comparison decides it. It refuses it for a call of the other `g` and names
-/// `k`, and `h`, which owns the name with the lambda (WP-863 §2). Both stay.
-/// Either rule alone holds `k` only and publishes `h`.
+/// With Clang the image has a row that differs (WP-799), so the comparison
+/// decides it. It refuses it for a call of the other `g`, and the next image
+/// calls `::g` (WP-964). Where `::g` is another function, the comparison names
+/// `k`, and `h`, which owns the name with the lambda (WP-863 §2): both stay, a
+/// KNOWN LOSS. Either rule alone holds `k` only and publishes `h`.
 #[test]
 fn wp862_a_name_that_holds_a_lambda_is_published() {
     let _back_out = back_out::back_out();
     let dep = "namespace acme { constexpr int g(int) { return 1; } }\n";
-    let main = "constexpr int g(int) { return 7; }
-namespace legacy {
+    let global = "constexpr int g(int) { return 7; }\n";
+    let main = "namespace legacy {
 template <auto F> int h() { return F(); }
 inline int k() { return h<[] { return g(0); }>(); }
 }
 int main() { return legacy::k(); }
 ";
-    let program = Program { tag: "unread", dep, main };
+    let refuted = format!("namespace {{ {global}}}\nconstexpr int g(long) {{ return 5; }}\n{main}");
+    let main = format!("{global}{main}");
+    let program = Program { tag: "unread", dep, main: &main };
+    let refuted = Program { tag: "unread-refuted", dep, main: &refuted };
     let mut compilers = gccs("a lambda as a template argument");
     compilers.push(clang());
     for standard in STANDARDS {
@@ -821,13 +825,14 @@ int main() { return legacy::k(); }
             // With ladders alone verify keeps the file before anything is compared.
             let mode = "--judged-control";
             let ran = program.run_with(compiler, standard, mode, &["-O0"]);
+            ran.published(compiler, standard, [7, 7]);
             if compiler.name == "clang" {
+                assert!(ran.patch.contains("return ::g(0);"), "{}: {}", ran.at, ran.patch);
+                let ran = refuted.run_with(compiler, standard, mode, &["-O0"]);
                 assert_eq!(ran.patch, "", "{}", ran.at);
                 assert_eq!(get_str(&ran.summary, "stop_reason"), Some("base_verified"));
                 let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
                 assert_eq!(get_u64(reader, "named_movers"), Some(2), "{}: {reader:?}", ran.at);
-            } else {
-                ran.published(compiler, standard, [7, 7]);
             }
         }
     }
