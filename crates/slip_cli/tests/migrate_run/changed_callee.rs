@@ -50,35 +50,38 @@ fn each(standards: &[&str], mut check: impl FnMut(&Compiler, &str, &str)) {
 /// The `derived_changed` pairs of the first judgment of the reader `file`: the
 /// name, and the sections of its record that differ (`spec/verify.md` §6.1).
 fn differing_sections(ran: &Ran, file: &str) -> Vec<(String, BTreeSet<String>)> {
-    let round = get_u64(&rows(&ran.summary, "judge_passes")[0], "verify_round").unwrap();
     let findings = first_shard(ran, file).verdict.unwrap().findings;
     let pairs = findings
         .into_iter()
         .filter(|f| f.kind == DerivedChanged && f.pre.is_some() && f.post.is_some());
-    let of = |key: &Digest| {
-        let mut units = proc::program(env!("CARGO_BIN_EXE_slip"));
-        units.args(["units", "--plan", get_str(&ran.summary, "plan").unwrap(), "--fields"]);
-        units.args(["--diff", &key.to_string(), "--round", &round.to_string(), "--only", file]);
-        let out = units.arg("--store").arg(ran.root.join("store")).output().unwrap();
-        assert!(out.status.success(), "{}: {}", ran.at, String::from_utf8_lossy(&out.stderr));
-        let out = String::from_utf8(out.stdout).unwrap();
-        // side, number, offset, section, kind, shown, bytes
-        let fields = |side: &str| {
-            let mut sections: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            for line in out.lines() {
-                let words: Vec<_> = line.split('\t').collect();
-                if words[0] == side && words.len() > 4 {
-                    let bytes = format!("{} {}", words[4], words[words.len() - 1]);
-                    sections.entry(words[3].to_owned()).or_default().push(bytes);
-                }
+    pairs.map(|f| (f.name, sections_of(ran, file, &f.key.unwrap()))).collect()
+}
+
+/// The sections of the record `key` that differ in the first judgment of the
+/// reader `file`.
+pub(super) fn sections_of(ran: &Ran, file: &str, key: &Digest) -> BTreeSet<String> {
+    let round = get_u64(&rows(&ran.summary, "judge_passes")[0], "verify_round").unwrap();
+    let mut units = proc::program(env!("CARGO_BIN_EXE_slip"));
+    units.args(["units", "--plan", get_str(&ran.summary, "plan").unwrap(), "--fields"]);
+    units.args(["--diff", &key.to_string(), "--round", &round.to_string(), "--only", file]);
+    let out = units.arg("--store").arg(ran.root.join("store")).output().unwrap();
+    assert!(out.status.success(), "{}: {}", ran.at, String::from_utf8_lossy(&out.stderr));
+    let out = String::from_utf8(out.stdout).unwrap();
+    // side, number, offset, section, kind, shown, bytes
+    let fields = |side: &str| {
+        let mut sections: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for line in out.lines() {
+            let words: Vec<_> = line.split('\t').collect();
+            if words[0] == side && words.len() > 4 {
+                let bytes = format!("{} {}", words[4], words[words.len() - 1]);
+                sections.entry(words[3].to_owned()).or_default().push(bytes);
             }
-            sections
-        };
-        let (pre, post) = (fields("pre"), fields("post"));
-        let all: BTreeSet<_> = pre.keys().chain(post.keys()).cloned().collect();
-        all.into_iter().filter(|name| pre.get(name) != post.get(name)).collect()
+        }
+        sections
     };
-    pairs.map(|f| (f.name, of(&f.key.unwrap()))).collect()
+    let (pre, post) = (fields("pre"), fields("post"));
+    let all: BTreeSet<_> = pre.keys().chain(post.keys()).cloned().collect();
+    all.into_iter().filter(|name| pre.get(name) != post.get(name)).collect()
 }
 
 /// Why equal code does not accept a reader (`WP-908.md` §1).

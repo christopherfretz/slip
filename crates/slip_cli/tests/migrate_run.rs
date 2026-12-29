@@ -3550,6 +3550,8 @@ mod using_enum;
 mod changed_callee;
 #[path = "migrate_run/closed_world_limits.rs"]
 mod closed_world_limits;
+#[path = "migrate_run/considered_candidate.rs"]
+mod considered_candidate;
 #[path = "migrate_run/could_find_rows.rs"]
 mod could_find_rows;
 #[path = "migrate_run/differing_rows.rs"]
