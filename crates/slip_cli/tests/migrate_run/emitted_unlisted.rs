@@ -280,3 +280,91 @@ fn wp862_a_reader_that_only_the_compiler_sees_is_published_if_equal() {
         }
     }
 }
+
+/// Probe: a reader whose front end reads no changed file while its compiler
+/// does is asked by someone, also with `only`.
+#[test]
+fn zz_wp953_a_reader_that_only_the_compiler_takes_to_the_change_is_asked() {
+    let unread = calls("", "dep/any.h", FORMS[0].1);
+    for (mode, options) in [
+        ("only", &["--judged-control", "--outcome-digest", "only"][..]),
+        ("cross", &["--judged-control", "--outcome-digest", "only", "--cross-check-compiled"]),
+    ] {
+        for compiler in gccs("zz").into_iter().take(1) {
+            zz_is_not_published(&format!("unread-{mode}"), &unread, &compiler, options);
+        }
+    }
+}
+
+/// Probe: a branch that only the compiler takes, in files that the front end
+/// reads, is not published on the digest's word.
+#[test]
+fn zz_wp953_a_branch_that_only_the_compiler_takes_is_not_published() {
+    let both = "#include \"dep/any.h\"\n#include \"lib.h\"\n#if __GNUC__ >= 13\n\
+                int main() { return legacy::f(1); }\n#else\nint main() { return 7; }\n#endif\n";
+    for (mode, options) in [
+        ("first", &["--judged-control", "--outcome-digest", "first"][..]),
+        ("only", &["--judged-control", "--outcome-digest", "only"]),
+    ] {
+        for compiler in gccs("zz").into_iter().take(1) {
+            zz_is_not_published(&format!("both-{mode}"), both, &compiler, options);
+        }
+    }
+}
+
+/// Probe: a disagreement of `--cross-check-compiled` names no option that would
+/// publish, as none does.
+#[test]
+fn zz_wp953_a_disagreement_offers_no_release() {
+    let both = "#include \"dep/any.h\"\n#include \"lib.h\"\n#if __GNUC__ >= 13\n\
+                int main() { return legacy::f(1); }\n#else\nint main() { return 7; }\n#endif\n";
+    let options: &[&str] =
+        &["--judged-control", "--outcome-digest", "first", "--cross-check-compiled"];
+    for compiler in gccs("zz").into_iter().take(1) {
+        let (code, said, root) = zz_run("release", both, &compiler, options);
+        assert_eq!(code, 1, "{said}");
+        let summary = fs::read_to_string(root.join("summary.json")).unwrap();
+        assert!(!said.contains("--publish-unconfirmed"), "{said}");
+        assert!(!summary.contains("--publish-unconfirmed"), "{summary}");
+    }
+}
+
+/// Probe: without `--closed-world`, `only` says that this is why a reader that
+/// verify cannot decide is refused, and not that an equal digest is unknown.
+#[test]
+fn zz_wp953_only_names_the_closed_world() {
+    let undecided = "static_assert([] { return 4; }() == 4);\n\
+                     namespace legacy { inline int g() { return 7; } }\n\
+                     int main() { return legacy::g() - 7; }\n";
+    let options: &[&str] = &["--judged-control", "--outcome-digest", "only"];
+    for compiler in gccs("zz").into_iter().take(1) {
+        let (code, said, _root) = zz_run("closed", undecided, &compiler, options);
+        assert_eq!(code, 1, "{said}");
+        assert!(said.contains("closed world"), "{said}");
+    }
+}
+
+fn zz_run(
+    tag: &str,
+    text: &str,
+    compiler: &Compiler,
+    options: &[&str],
+) -> (i32, String, case_scratch::Scratch) {
+    let root = test_root(&format!("wp953-zz-{tag}-{}", compiler.name));
+    let files = [
+        ("lib.h", LIBRARY),
+        ("other.h", "#pragma once\n#define CALL 7\n"),
+        ("dep/any.h", ANY),
+        ("x.cpp", text),
+    ];
+    let (code, said) = run_text(&root, "20", MAIN, "", &files, (options, "c++20"), |db| {
+        compiled_by(db, compiler.path.to_str().unwrap());
+    });
+    (code, said, root)
+}
+
+fn zz_is_not_published(tag: &str, text: &str, compiler: &Compiler, options: &[&str]) {
+    let (code, said, root) = zz_run(tag, text, compiler, options);
+    let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+    assert_eq!(patch, "", "{tag}: code {code}\n{said}");
+}
