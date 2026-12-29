@@ -2,6 +2,10 @@
 //! emits nothing that is written with a moved name
 //! (`spec/landed/migrate/WP-907.md`).
 
+use slip_model::verdict::FindingKind::{self, DerivedChanged, DerivedIndeterminate};
+
+use super::changed_callee::FOUND;
+use super::could_find_rows::judged;
 use super::emitted_images::{Compiler, Ran, clang};
 use super::equal_undecided::{
     CAN, Case, ENGINE, LADDERS, NOT_CLOSED, OTHER, VALUES, asking, compilers, dep, left_open,
@@ -92,6 +96,20 @@ fn stays_refused(ran: &Ran, mode: &str, why: &str) {
     } else {
         assert!(rows(&ran.summary, "unconfirmed").is_empty(), "{}: {}", ran.at, ran.said);
     }
+}
+
+/// Nothing is published beside a moved name either: `count` rows and keys are of
+/// something that a template found and that may differ (`WP-908.md` §1), and the
+/// derived rows are of `kinds`.
+fn found_beside(ran: &Ran, mode: &str, count: u64, kinds: &[FindingKind]) {
+    stays_refused(ran, mode, &format!("{FOUND}{count} row(s) of verify"));
+    let (counters, findings) = judged(ran, "/m.cpp");
+    assert_eq!(counters.get("found_differs"), Some(&count), "{}: {counters:?}", ran.at);
+    let derived = findings.iter().map(|(kind, _)| *kind);
+    let mut derived: Vec<_> =
+        derived.filter(|k| [DerivedChanged, DerivedIndeterminate].contains(k)).collect();
+    derived.dedup();
+    assert_eq!(derived, kinds, "{}: {findings:?}", ran.at);
 }
 
 /// Runs `check` for each standard and mode with each compiler of
@@ -353,7 +371,7 @@ fn wp907_a_call_that_no_instance_has_does_not_hold_the_reader() {
 /// instantiated outer one, and the `<=` in it could find one function less
 /// after the move. The outer one's row is undecided, so nothing says that only
 /// this set differs. Both images call the built-in operator. Beside a moved name
-/// the same is published.
+/// the same is refused, by WP-908.
 #[test]
 fn wp907_known_loss_a_set_in_a_nested_generic_lambda() {
     let program = |tag: &str, more: &str, value: &str| {
@@ -377,38 +395,32 @@ int main() {{ return {value}; }}
         stays_refused(&ran, mode, &barred("derived_indeterminate"));
         let beside = program("nested-beside", "int emitted() { return 0; } ", "legacy::emitted()");
         let ran = beside.run(compiler, standard, &[mode, CLOSED]);
-        moved(&ran, compiler, standard, [0, 0]);
-        unnamed(&ran, &[]);
-        let said = undecided(&ran, "/m.cpp");
-        let [row] = rows(said, "differing") else { panic!("{}: {said:?}", ran.at) };
-        assert_eq!(get_str(row, "row"), Some("derived_indeterminate"), "{}", ran.at);
+        found_beside(&ran, mode, 1, &[DerivedIndeterminate]);
+        let src = ran.root.join("src");
+        assert_eq!(value(compiler, standard, &src, "-O0"), 0, "{}", ran.at);
     });
 }
 
-/// §4, KNOWN WRONG and older than this rule: with any emitted function that
-/// moves beside it the same assertion calls the other operator after the move
-/// and is published, also where a lambda leaves the row undecided. The program
-/// returns what it did.
+/// §4: with an emitted function that moves beside it the same assertion calls the
+/// other operator after the move, also where a lambda leaves the row undecided.
+/// This rule does not ask there, and that was published until WP-908 asked.
 #[test]
-fn known_wrong_wp907_another_callee_beside_a_moved_name_is_published() {
+fn wp907_another_callee_beside_a_moved_name_is_refused() {
     let rest = format!("namespace legacy {{ int emitted() {{ return 0; }} }}\n{SIZE}");
     let asks = "static_assert(LAMBDA, \"\"); static_assert(CALLEE, \"small\");";
     let undecided_row = CALLS.replace("static_assert(CALLEE, \"small\");", asks);
     assert_ne!(undecided_row, CALLS);
     let programs = [
-        ("callee-beside", CALLS, "derived_changed"),
-        ("lambda-beside", &*undecided_row, "derived_indeterminate"),
+        ("callee-beside", CALLS, DerivedChanged),
+        ("lambda-beside", &*undecided_row, DerivedIndeterminate),
     ];
     for (tag, class, kind) in programs {
         each(|compiler, standard, mode| {
             let case = callee_in(tag, (STAYS, class), &rest, "legacy::emitted()");
             let ran = case.run(compiler, standard, &[mode, CLOSED]);
-            moved(&ran, compiler, standard, [0, 0]);
-            unnamed(&ran, &[]);
-            let said = undecided(&ran, "/m.cpp");
-            let [row] = rows(said, "differing") else { panic!("{}: {said:?}", ran.at) };
-            assert_eq!(get_str(row, "row"), Some(kind), "{}", ran.at);
-            assert!(get_u64(said, "moved").unwrap() > 0, "{}: {said:?}", ran.at);
+            found_beside(&ran, mode, 3, &[kind]);
+            let src = ran.root.join("src");
+            assert_eq!(value(compiler, standard, &src, "-O0"), 0, "{}", ran.at);
         });
     }
 }
