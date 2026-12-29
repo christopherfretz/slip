@@ -8152,9 +8152,9 @@ int main() { return client::h(); }
     }
 }
 
-/// WP-973 (`spec/landed/migrate/WP-973.md` §1): the bare `name<...>` that a dependent call in
-/// moved text calls has a path when what its definition found is in one namespace on one other
-/// side. No other call has it, and the row stays class A without a site.
+/// WP-973 (`spec/landed/migrate/WP-973.md` §1): the bare `name<...>` of a dependent call has a
+/// path when what its definition found needs one, and is in one namespace on one side. No other
+/// call has it, and the row stays class A without a site.
 #[test]
 fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
     let lib = "namespace legacy {\n\
@@ -8165,7 +8165,8 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
         namespace two { template <class A> long both(char *) { return 0; } }\n\
         using namespace two;\n\
         template <class A> long sides(long v) { return v; }\n\
-        }\n";
+        }\n\
+        namespace other { struct Tag {}; template <class A> long only(Tag) { return 0; } }\n";
     let main = "#include \"dep/lib.h\"\n\
         #define SAME(x) x\n\
         #define BODY(v) conv<Nano>(v)\n\
@@ -8181,6 +8182,7 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
         template <class T> long argument(T v) { return SAME(conv<Nano>(v)); }\n\
         template <class T> long body(T v) { return BODY(v); }\n\
         inline long known(long v) { return conv<Nano>(v); }\n\
+        inline long adl(other::Tag v) { return only<Nano>(v); }\n\
         } }\n\
         namespace client { using legacy::conv; using legacy::Nano;\n\
         template <class T> long stays(T v) { return conv<Nano>(v); }\n\
@@ -8201,7 +8203,9 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
     };
     let s = run_planned(&case, false, &[], true).pop().unwrap();
     let d = dump(&s);
-    let lines: Vec<_> = s.rows.iter().filter(|r| r.dependent_callee).map(|r| r.line).collect();
+    let paths =
+        s.rows.iter().filter(|r| r.dependent_callee && r.proposal_text.starts_with("spell"));
+    let lines: Vec<_> = paths.map(|r| r.line).collect();
     assert_eq!(lines, [6], "{d}");
     let row = s.row(6, "conv");
     assert_eq!((row.class, row.proposal_text.as_str()), (RowClass::A, "spell_s"), "{d}");

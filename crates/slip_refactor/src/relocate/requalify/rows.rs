@@ -45,7 +45,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     AdlSet, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, DependentLookupKind, QualLink,
     QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole, RefUdirPath, Route,
-    RouteKind, RouteState, TemplateIdContext, WrittenRef, WrittenRefId, WrittenRefs,
+    RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
@@ -289,9 +289,9 @@ pub struct Row {
     /// certificate, keep or pin may rest on it.
     pub(super) definition_only: Option<Proposal>,
     /// Where the name of a class A row stands that is the callee `name<...>` of a
-    /// dependent call in the text that moves, when what its definition found is on
-    /// another side of the move. Plain tier-0 text of an owned file. The claim is
-    /// written for the judged search alone (`spec/landed/migrate/WP-973.md`).
+    /// dependent call. Plain tier-0 text of an owned file. A path is written there
+    /// if the row proposes one, for the judged search alone
+    /// (`spec/landed/migrate/WP-973.md`).
     pub dependent_callee: Option<Site>,
 }
 
@@ -1203,9 +1203,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let route_decls = drain_sorted(&mut cx.route_decls, mark_route);
         let bringers = drain_sorted(&mut cx.bringers, mark_bringers);
         let definition_only = self.definition_only(chain, anchor, outcome.unseen, start, cx);
-        let whole = classes[last].1.filter(|_| class == RowClass::A && chain.len() == 1);
-        let dependent_callee =
-            whole.filter(|_| self.dependent_callee(terminal, start, outcome.proposal));
+        // WP-973: in class A a template-id is the bare `name` of a call `name<...>(...)`
+        // whose function the argument can find. The template-id is Kiln's record
+        // (`spec/ast.md` §18.18), and no text is read here.
+        let callee = class == RowClass::A
+            && self.ast.written_refs.template_id_recognition(terminal).is_some();
+        let dependent_callee = classes[last].1.filter(|_| callee);
         Ok(Named {
             classes,
             last,
@@ -1237,27 +1240,6 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     .map(|h| self.holder_side(h, cx)),
             ),
         }
-    }
-
-    /// Whether the row is the bare name of a call `name<...>(...)` in text that moves,
-    /// whose definition found functions of the other side with one path, and whose
-    /// function an instantiation chooses (`spec/landed/migrate/WP-973.md`). Its callee is known no
-    /// better than that of `name(...)`, but the template-id is Kiln's record
-    /// (`spec/ast.md` §18.18), and no text is read here.
-    fn dependent_callee(&self, id: WrittenRefId, start: Start, proposal: Proposal) -> bool {
-        let refs = &self.ast.written_refs;
-        let row = refs.get(id);
-        start == Start::Holder(Some(Side::M))
-            && matches!(proposal, Proposal::Spell { side: Side::S | Side::Out, .. })
-            && row.role == RefRole::Expr
-            && row.flags & REF_DEPENDENT != 0
-            && row.qualifier.link() == QualLink::None
-            && refs.template_id_recognition(id).is_some_and(|written| {
-                written.context == TemplateIdContext::Expr
-                    && written.is_followed_by_lparen()
-                    && !written.is_qualified()
-                    && !written.is_operator_name()
-            })
     }
 
     /// What P0 would propose for a name that Kiln gives no route because a

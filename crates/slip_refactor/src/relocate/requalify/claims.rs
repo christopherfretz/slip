@@ -1597,8 +1597,6 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     // name is the next form.
                     if builder.judged
                         && let Some(site) = row.dependent_callee
-                        && !t0_readings.contains_key(&row.id)
-                        && !decline(row.id)
                         && let Proposal::Spell { side, view } = row.proposal
                     {
                         let ask = Ask {
