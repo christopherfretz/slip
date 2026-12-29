@@ -104,8 +104,8 @@
    "net_loss": 3,
    "new_stays": {
     "ownership_merge": 1,
-    "diagnostic": 1,
-    "emitted": 1
+    "emitted": 1,
+    "diagnostic": 1
    },
    "examples": [
     "clang::isValidAsciiIdentifier(llvm::StringRef, bool)",
@@ -212,9 +212,9 @@
    "next_plan": 3,
    "net_loss": 38,
    "new_stays": {
-    "S7/dependent_to_primary": 14,
-    "S7/primary_to_dependent": 15,
     "reach": 7,
+    "S7/primary_to_dependent": 15,
+    "S7/dependent_to_primary": 14,
     "finding": 2
    },
    "examples": [
@@ -334,8 +334,8 @@
    "next_plan": 4,
    "net_loss": 2,
    "new_stays": {
-    "S7/primary_to_dependent": 1,
-    "finding": 1
+    "finding": 1,
+    "S7/primary_to_dependent": 1
    },
    "examples": [
     "clang::IdentifierTable",
@@ -1297,8 +1297,8 @@
    "next_plan": 13,
    "net_loss": 17,
    "new_stays": {
-    "unverifiable": 6,
-    "file": 11
+    "file": 11,
+    "unverifiable": 6
    },
    "examples": [
     "clang::ExternalPreprocessingRecordSource",
@@ -1470,7 +1470,7 @@
    "next_plan": 15,
    "net_loss": 55,
    "new_stays": {
-    "S6/pin": 55
+    "inputs": 55
    },
    "examples": [
     "clang::isOpenMPLoopDirective(llvm::omp::Directive)",
@@ -1479,6 +1479,40 @@
     "clang::isOpenMPSimdDirective(llvm::omp::Directive)"
    ],
    "returned_to_move": 0
+  },
+  {
+   "judgment": 29,
+   "plan": 15,
+   "verify_round": 9223372036854775836,
+   "verify": {
+    "rejected": 87,
+    "not_parsed": 14,
+    "vbo": 3
+   },
+   "verify_accepted": 3,
+   "verify_refused": 101,
+   "refuted_readers": 14,
+   "ladder_reasons": {
+    "diagnostic": 14
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 14,
+     "example": "ARC.cpp",
+     "message": "expected namespace name"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 12,
+    "verify.relaxed.accepted": 4,
+    "verify.relaxed.strings": 3,
+    "verify.relaxed.patterns": 1
+   },
+   "proposed_owned": 226,
+   "elapsed_s": 8460.88,
+   "interval_s": 365.78,
+   "pool_used_bytes": 9465122816
   }
  ]
 }
