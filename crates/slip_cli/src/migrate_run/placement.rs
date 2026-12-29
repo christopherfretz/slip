@@ -873,7 +873,7 @@ fn format_excluded_reason(entry: &slip_model::Excluded) -> String {
     if entry.detail.is_empty() { label.to_owned() } else { format!("{label}: {}", entry.detail) }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Report {
     requested: bool,
     enabled: bool,

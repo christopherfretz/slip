@@ -1616,6 +1616,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     follows: follows.clone(),
                     unwritten_names: unwritten_names.clone(),
                     images: judge_driver.images.clone(),
+                    placement_report: placement_report.clone(),
                 });
                 keep_back(&mut next, &mut pins, &mut pinned_by, &mut follows)?;
                 (ladder_survey, sweep_trace) = (next.survey, next.trace);
@@ -2202,6 +2203,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         (pinned_by, follows) = (first.pinned_by, first.follows);
         unwritten_names = first.unwritten_names;
         judge_driver.images = first.images;
+        placement_report = first.placement_report;
     }
     if frames.len() > 1 {
         #[cfg(test)]
@@ -3069,6 +3071,7 @@ struct Proposed {
     follows: BTreeMap<Digest, Option<Digest>>,
     unwritten_names: BTreeMap<Digest, (Vec<u8>, u64, u64)>,
     images: second::Images,
+    placement_report: placement::Report,
 }
 
 /// What the next plan keeps back.
