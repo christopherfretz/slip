@@ -317,7 +317,21 @@ fn wp883_an_accepted_pair_does_not_explain_a_literal_that_reads_like_it() {
 }}
 "
     );
-    wrong_text("literal-pair-for", RANGE, &main, NOT_PRINTED);
+    // In a function of its own. In `main`, Clang at `-O0` for AArch64 keeps the address of the
+    // text for the second use, and the space makes two texts: it changes the code too.
+    let apart = format!(
+        "{SAID}{SUMMED}__attribute__((noinline)) static void put() {{
+  constexpr const char *w = legacy::run() == 7 ? \"legacy::one()\" : \"acme::one()\";
+  last = w;
+}}
+int main() {{
+  int n = SAID(legacy::one());
+  put();
+  return last[0] == 'l' ? 7 : 50 * n;
+}}
+"
+    );
+    wrong_text("literal-pair-for", RANGE, &apart, NOT_PRINTED);
     // The literals read like the argument with the space.
     let spaced = main
         .replace("\"legacy::one()\"", "\"legacy ::one()\"")
