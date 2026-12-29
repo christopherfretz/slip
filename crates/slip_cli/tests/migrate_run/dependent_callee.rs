@@ -238,6 +238,31 @@ fn wp973_a_callee_without_a_dependent_argument_is_written_as_before() {
     }
 }
 
+/// §1: one file is read as code and in a macro argument, and the call is dependent in both. The
+/// path is written once and serves both readings.
+#[test]
+fn wp973_a_callee_that_a_macro_argument_also_reads_gets_its_path() {
+    let main = "#include \"dep/lib.h\"\nnamespace legacy { namespace proj {\n\
+                inline long NAME(long v) { return v; }\n\
+                template <class T> long code(T v) { return\n#include \"names.def\"\n; }\n\
+                #define NAME(...) template <class T> long argument(T v) { return __VA_ARGS__; }\n\
+                #include \"names.def\"\n\
+                long use() { return code(5000L) + argument(2000L); }\n} }\n\
+                int main() { return (int)legacy::proj::use(); }\n";
+    let lib = format!("#pragma once\n{LIB}");
+    let files =
+        [("dep/lib.h", &*lib), ("names.def", "NAME(conv<Nano, Micro>(v))\n"), ("m.cpp", main)];
+    let options = ["--judged-control", "--rounds-dir", "ROOT/rounds", "--closed-world"];
+    for compiler in compilers() {
+        let case = Case::new("wp973-two-readings", &files);
+        let (code, _, ran) = case.run_beside(&compiler, "gnu++23", &options, "\"-c\"", &[]);
+        assert_eq!(code, 0, "{}", ran.at);
+        let path = "+NAME(::legacy::conv<::legacy::Nano, ::legacy::Micro>(v))\n";
+        assert!(ran.patch.contains(path), "{}", ran.patch);
+        moved(&ran, &compiler, "gnu++23", [7; 2]);
+    }
+}
+
 /// §2: one instantiation needs the path and the other the bare name, so neither form is right.
 /// The item is at the call and has both.
 #[test]
@@ -419,6 +444,86 @@ fn wp973_a_callee_in_a_signature_keeps_its_name() {
     }
 }
 
+/// §4: the declarations of one entity agree in the callee of its signature. So the one in the
+/// class and the one behind it go back to the name together, and so do two declarations of a
+/// function, a friend's among them.
+#[test]
+fn wp973_an_out_of_line_member_with_a_callee_in_its_signature_is_published() {
+    const E: &str = "conv<Nano, Micro>(T{})";
+    let cases = [
+        (
+            "result",
+            "template <class T> struct S { decltype(E) f(); };\n\
+             template <class T> decltype(E) S<T>::f() { return 1; }",
+        ),
+        (
+            "trailing",
+            "template <class T> struct S { auto f() -> decltype(E); };\n\
+             template <class T> auto S<T>::f() -> decltype(E) { return 1; }",
+        ),
+        (
+            "parameter",
+            "template <class T> struct S { long f(char (&)[sizeof(E)]); };\n\
+             template <class T> long S<T>::f(char (&)[sizeof(E)]) { return 1; }",
+        ),
+        (
+            "member",
+            "template <class T> struct S { static const decltype(E) m; };\n\
+             template <class T> const decltype(E) S<T>::m = 1;",
+        ),
+        (
+            "partial",
+            "template <class T, class = void> struct D { long f(); };\n\
+             template <class T> struct D<T, decltype((void)E)> { long f(); };\n\
+             template <class T> long D<T, decltype((void)E)>::f() { return 1; }",
+        ),
+        (
+            "requires",
+            "template <class T> requires (sizeof(E) > 0) struct S { long f(); };\n\
+             template <class T> requires (sizeof(E) > 0) long S<T>::f() { return 1; }",
+        ),
+        (
+            "function",
+            "template <class T> decltype(E) g(T);\n\
+             template <class T> decltype(E) g(T) { return 1; }",
+        ),
+        (
+            "friend",
+            "template <class T> decltype(E) g(T);\n\
+             struct F { template <class T> friend decltype(E) g(T); };\n\
+             template <class T> decltype(E) g(T) { return 1; }",
+        ),
+        (
+            "specialization",
+            "template <class T> struct S { template <class U> long f(U); };\n\
+             template <> struct S<int> { template <class T> decltype(E) f(T); };\n\
+             template <class T> decltype(E) S<int>::f(T) { return 1; }",
+        ),
+    ];
+    // Behind the namespace, where the record of the file has no place for the declaration.
+    let behind = "namespace legacy { namespace proj {\n\
+                  template <class T> struct S { auto f() -> decltype(conv<Nano, Micro>(T{})); };\n\
+                  long use() { return 3; }\n} }\n\
+                  template <class T> auto legacy::proj::S<T>::f() \
+                  -> decltype(conv<Nano, Micro>(T{})) { return 1; }\n\
+                  int main() { return (int)legacy::proj::use(); }\n";
+    let compiler = clang();
+    let by = (&compiler, "gnu++23");
+    let check = |tag: &str, body: &str, options: &[&str]| {
+        let ended = run(&format!("redeclared-{tag}"), LIB, body, by, options);
+        assert_eq!(ended.code, 0, "{}: {}", ended.ran.at, ended.out);
+        assert!(!ended.ran.patch.contains("::legacy::conv"), "{}", ended.ran.patch);
+        ended.writes("conv<::legacy::Nano, ::legacy::Micro>(T{})", 3);
+    };
+    for (tag, text) in cases {
+        let text = format!("{}\nlong use() {{ return 3; }}", text.replace('E', E));
+        for options in [CLOSED, &[]] {
+            check(tag, &whole(&text), options);
+        }
+    }
+    check("behind", behind, CLOSED);
+}
+
 /// §5: a row without a place says only which declaration it is in. So the callee in the body goes
 /// back to its name with the one in the signature, although it could keep its path.
 #[test]
@@ -450,4 +555,22 @@ fn wp973_a_set_in_two_namespaces_or_on_two_sides_has_no_path() {
             assert!(!tried.collect::<String>().contains("legacy"), "{item:?}");
         }
     });
+}
+
+/// §5: a callee in a type of the body is part of a type. The path makes another type, and the
+/// bare name does not compile where an instantiation needs the path, as without this rule.
+#[test]
+fn limit_wp973_a_callee_in_a_local_type_is_listed() {
+    let body = whole(
+        "template <class T> long g(T t) { decltype(conv<Nano, Micro>(t)) r = 1; return r; }\n\
+         long use() { return g(5000L) + 2; }",
+    );
+    let compiler = clang();
+    let ended = run("local-type", LIB, &body, (&compiler, "gnu++23"), CLOSED);
+    let list = ended.refused(3);
+    let [item] = items(&list) else { panic!("{}: {list:?}", ended.ran.at) };
+    let tried = rows(item, "tried");
+    assert!(tried.iter().all(|t| !strings(t, "refuted_by").is_empty()), "{item:?}");
+    let tried: Vec<_> = tried.iter().map(|t| get_str(t, "spelling").unwrap()).collect();
+    assert_eq!(tried, ["::legacy::conv", "conv"], "{}", ended.ran.at);
 }
