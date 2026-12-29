@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use slip_digest::query::Keys;
+use slip_digest::query::{Keys, NoKey};
 use slip_digest::{Input, ReadOnly};
 use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::ids::DeclId;
@@ -63,11 +63,15 @@ fn sides(
         }
         let unit = namespace_scope_unit(ast, keys, entity);
         let stay = !keys.owned(unit) || {
-            let key = keys.key_id(unit).map_err(|why| {
-                let name = slip_digest::display_name(ast, unit);
-                format!("no key says whether `{name}` moves: {why:?}")
-            })?;
-            kept.binary_search(&key).is_ok()
+            match keys.key_id(unit) {
+                Ok(key) => kept.binary_search(&key).is_ok(),
+                // A template parameter, whose place is that of its template.
+                Err(NoKey::NotAUnit) => continue,
+                Err(why) => {
+                    let name = slip_digest::display_name(ast, unit);
+                    return Err(format!("no key says whether `{name}` moves: {why:?}"));
+                }
+            }
         };
         stays.insert(entity, stay);
     }
