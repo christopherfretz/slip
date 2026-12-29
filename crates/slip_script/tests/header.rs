@@ -17,6 +17,7 @@ mod oracle;
 mod proc;
 
 use std::ffi::OsStr;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -366,6 +367,72 @@ fn s2_1_6_examples_under_another_compiler() {
                 if line.contains("warning:") {
                     assert!(is_allowed_warning(line), "{cxx} {example}: {line}");
                 }
+            }
+        }
+    }
+}
+
+/// A transform over `E x` with a `switch` that names every value.
+fn every_value(name: &str, values: &[&str], default: bool) -> String {
+    let mut out = format!("consteval int all(slip::{name} x) {{\n  switch (x) {{\n");
+    for v in values {
+        writeln!(out, "    case slip::{name}::{v}: return 1;").unwrap();
+    }
+    if default {
+        out += "    default: return 2;\n";
+    }
+    out + "  }\n  return 0;\n}\n"
+}
+
+/// §6.9: the header's `syntax` and `part` hold the names and the numbers of
+/// the host's tables, no other but the reserved one, and are open: a
+/// `switch` that names them all and has no `default` is warned about by a
+/// compiler that has the warning, one with a `default` is not.
+#[test]
+fn s6_9_the_enumerations_are_the_hosts_and_open() {
+    use slip_script::syntax::{Part, Syntax};
+    let syntaxes: Vec<&str> = Syntax::ALL.iter().map(|s| s.name()).collect();
+    let parts: Vec<&str> = Part::ALL.iter().map(|p| p.name()).collect();
+    let mut equal = String::new();
+    for (name, values) in [("syntax", &syntaxes), ("part", &parts)] {
+        for (i, v) in values.iter().enumerate() {
+            writeln!(equal, "static_assert(static_cast<unsigned>(slip::{name}::{v}) == {i});")
+                .unwrap();
+        }
+        writeln!(
+            equal,
+            "static_assert(static_cast<unsigned>(slip::{name}::__later) == 0xffffffff);"
+        )
+        .unwrap();
+    }
+    common::load(
+        "enumerations.cpp",
+        &common::with_meta(&(equal + "consteval void transform() {}")),
+        &[],
+    )
+    .expect("the values agree");
+
+    let s = Scratch::new("open");
+    let include = repository_resource().join("include");
+    let tmp = s.0.join("tmp");
+    std::fs::create_dir_all(&tmp).unwrap();
+    for (cxx, compiler, version) in &suitable_compilers(&s.0) {
+        for (name, values) in [("syntax", &syntaxes), ("part", &parts)] {
+            for default in [false, true] {
+                let file = s.0.join("open.cpp");
+                let body =
+                    format!("#include <slip/meta.h>\n{}", every_value(name, values, default));
+                std::fs::write(&file, body).unwrap();
+                let mut cmd = compiler.command(&tmp);
+                cmd.args(["-std=c++26", "-fsyntax-only", "-Wswitch", "-I"]).arg(&include);
+                let out = cmd.arg(&file).output().unwrap();
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                let what = format!("{cxx} ({version}) {name}, default {default}:\n{stderr}");
+                assert!(out.status.success(), "{what}");
+                let warned: Vec<&str> =
+                    stderr.lines().filter(|l| l.contains("[-Wswitch]")).collect();
+                assert_eq!(warned.len(), usize::from(!default), "{what}");
+                assert!(warned.iter().all(|l| l.contains("__later")), "{what}");
             }
         }
     }

@@ -1,0 +1,68 @@
+class_definition struct [[nodiscard]] A { [[maybe_unused]] int f; void m [[deprecated]] (int p [[maybe_unused]]) const; };
+  attributes: attribute nodiscard
+  members: member_declaration [[maybe_unused]] int f;
+    attributes: attribute maybe_unused
+  members: function_declaration void m [[deprecated]] (int p [[maybe_unused]]) const;
+    attributes: attribute deprecated
+    parameters: parameter_declaration int p [[maybe_unused]]
+      attributes: attribute maybe_unused
+function_declaration [[noreturn]] void nr();
+  attributes: attribute noreturn
+function_declaration void at(__attribute__((unused)) int x);
+  parameters: parameter_declaration __attribute__((unused)) int x
+    attributes: attribute unused
+class_definition struct B : [[unknown::a]] A { };
+  bases: base_specifier [[unknown::a]] A
+    attributes: attribute unknown::a
+variable_declaration int * [[unknown::b]] pp;
+variable_declaration [[]] int em;
+function_declaration [[using gnu: const, pure]] int us();
+  attributes: attribute const
+  attributes: attribute pure
+function_declaration int trail() __attribute__((const));
+  attributes: attribute const
+variable_declaration alignas(int) alignas(4 * 2) char buf[2];
+  attributes: attribute alignas(int)
+  attributes: attribute alignas(4 * 2)
+    operand: binary 4 * 2
+      left: literal 4
+      right: literal 2
+enum_definition enum En { a1 [[deprecated]], a2 };
+  enumerators: enumerator a1 [[deprecated]]
+    attributes: attribute deprecated
+  enumerators: enumerator a2
+namespace_definition namespace [[deprecated]] ns { }
+  attributes: attribute deprecated
+function_declaration void f(int i) { [[unlikely]] i++; [[unknown::q]]; for ([[maybe_unused]] int j = 0;;) {} [[assume(i > 0)]];  auto l = [] () __attribute__((always_inline)) {}; }
+  parameters: parameter_declaration int i
+  body: compound { [[unlikely]] i++; [[unknown::q]]; for ([[maybe_unused]] int j = 0;;) {} [[assume(i > 0)]];  auto l = [] () __attribute__((always_inline)) {}; }
+    statements: other_statement [[unlikely]] i++;
+      attributes: attribute unlikely
+      inner: expression_statement i++;
+        operand: unary i++
+          operand: name i
+    statements: null_statement ;
+      attributes: attribute unknown::q
+    statements: for_statement for ([[maybe_unused]] int j = 0;;) {}
+      init: declaration_statement [[maybe_unused]] int j = 0;
+        declarators: variable_declaration [[maybe_unused]] int j = 0;
+          attributes: attribute maybe_unused
+          initializer: literal 0
+      body: compound {}
+    statements: other_statement [[assume(i > 0)]];
+      attributes: attribute assume(i > 0)
+        operand: binary i > 0
+          left: name i
+          right: literal 0
+      inner: null_statement ;
+    statements: declaration_statement auto l = [] () __attribute__((always_inline)) {};
+      declarators: variable_declaration auto l = [] () __attribute__((always_inline)) {};
+        initializer: lambda [] () __attribute__((always_inline)) {}
+          attributes: attribute always_inline
+          body: compound {}
+template_declaration template<class T> void tp();
+  template_parameters: parameter_declaration class T
+  inner: function_declaration -
+other_declaration extern "C++" [[noreturn]] void ex();
+  members: function_declaration extern "C++" [[noreturn]] void ex();
+    attributes: attribute noreturn

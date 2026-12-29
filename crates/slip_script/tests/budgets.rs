@@ -93,7 +93,7 @@ fn reports(o: &Outcome) -> usize {
 
 /// The refusal of `misuse()`, as the host words it.
 const EXTENT_OF: &str =
-    "extent_of: expected a reference or an expression; given an entity (wrong_kind)";
+    "extent_of: expected a reference or a node of the written tree; given an entity (wrong_kind)";
 
 // §2.8, `spec/edits.md` §4.6: each failure kind, its message (the cause,
 // with no place in it) and its place (the line of the transform that

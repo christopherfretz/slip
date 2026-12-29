@@ -1,0 +1,40 @@
+template_declaration template<class T> struct X {\n  template<class U> void m(U);\n  template<class U> struct N;\n  template<class U> static int v;\n  void p(T);\n  struct Q;\n};
+  template_parameters: parameter_declaration class T
+  inner: class_definition struct X {\n  template<class U> void m(U);\n  template<class U> struct N;\n  template<class U> static int v;\n  void p(T);\n  struct Q;\n};
+    members: template_declaration template<class U> void m(U);
+      template_parameters: parameter_declaration class U
+      inner: function_declaration -
+        parameters: parameter_declaration U
+    members: template_declaration template<class U> struct N;
+      template_parameters: parameter_declaration class U
+      inner: other_declaration struct N;
+    members: template_declaration template<class U> static int v;
+      template_parameters: parameter_declaration class U
+      inner: member_declaration -
+    members: function_declaration void p(T);
+      parameters: parameter_declaration T
+    members: other_declaration struct Q;
+template_declaration template<class T> template<class U> void X<T>::m(U) { }
+  template_parameters: parameter_declaration class U
+  inner: function_declaration -
+    parameters: parameter_declaration U
+    body: compound { }
+template_declaration template<class T> template<class U> struct X<T>::N { };
+  template_parameters: parameter_declaration class U
+  inner: class_definition struct X<T>::N { };
+template_declaration template<class T> template<class U> int X<T>::v = 1;
+  template_parameters: parameter_declaration class U
+  inner: variable_declaration -
+    initializer: literal 1
+function_declaration template<class T> void X<T>::p(T) { }
+  parameters: parameter_declaration T
+  body: compound { }
+class_definition template<class T> struct X<T>::Q { };
+template_declaration template<> template<class U> void X<int>::m(U) { }
+  template_parameters: parameter_declaration class U
+  inner: function_declaration -
+    parameters: parameter_declaration U
+    body: compound { }
+function_declaration template<> template<> void X<char>::m(int) { }
+  parameters: parameter_declaration int
+  body: compound { }

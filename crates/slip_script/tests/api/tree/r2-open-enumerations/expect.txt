@@ -1,0 +1,8 @@
+transform <id>
+report - note "a value of a later version is representable: yes"
+report - note "it has no nodes: yes"
+report - note "no child is part::none: yes"
+report - note "no child is that part: yes"
+report - note "nodes_of(syntax::none) is empty: yes"
+report - note "nor is one: yes"
+report - note "the names in f: yes"

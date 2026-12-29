@@ -21,6 +21,7 @@ use slip_model::{Counter, Digest};
 use crate::effects::{Effect, Effects};
 use crate::output::{Changed, Edit, Piece, Report, RunOutput};
 use crate::subject::{Entity, File, PlaceOf, Range, Subject, Value};
+use crate::syntax::{Part, Syntax};
 use crate::wire::{self, Errc, Operation};
 
 /// Where a host call writes its answer (Kiln's `HostOut`, without its
@@ -158,6 +159,15 @@ pub(crate) enum Answer {
     Effect(Effect),
 }
 
+/// How many sorts an `info` has (§5.1).
+const SORTS: usize = Value::TAGS.len();
+
+/// The place of sort `tag` in the host's tables; `None` for a tag that is
+/// not a sort's (§3.4: a code's or a group's, or none).
+fn sort_slot(tag: u8) -> Option<usize> {
+    Value::TAGS.iter().position(|&t| t == tag)
+}
+
 /// The host of one run.
 ///
 /// The subject is `Sync`, so that a `Host` is `Send` (`docs/wp/WP-089.md`
@@ -167,10 +177,10 @@ pub(crate) enum Answer {
 pub struct Host<'s> {
     pub(crate) subject: &'s (dyn Subject + Sync),
     pub(crate) limits: Limits,
-    /// Per sort (tag - 1): the subject's number of each index issued.
-    issued: [Vec<u32>; 4],
+    /// Per sort ([`sort_slot`]): the subject's number of each index issued.
+    issued: [Vec<u32>; SORTS],
     /// Per sort: the index issued for a subject number.
-    index_of: [HashMap<u32, u64>; 4],
+    index_of: [HashMap<u32, u64>; SORTS],
     /// The file of each file handle issued (handle = position + 1).
     files: Vec<File>,
     file_handle: HashMap<File, u32>,
@@ -325,7 +335,7 @@ impl<'s> Host<'s> {
     /// The run output in canonical form (§7.6), with the counters the host
     /// keeps (§7.6 rule 6): `api.edits`, `api.reports`,
     /// `api.unresolved_spelling_matches` (§6.5 rule 6),
-    /// `api.one_shot_key_servers` when not 0, and one
+    /// `api.one_shot_key_servers` and `api.trees_built` when not 0, and one
     /// `api.op.<name>` per operation that succeeded at least once, counting
     /// its successful calls. `api.host_calls`, `api.steps` and
     /// `api.peak_bytes` are the evaluator's and are added by the driver.
@@ -379,6 +389,10 @@ impl<'s> Host<'s> {
         if one_shot > 0 {
             counters.push(Counter { name: "api.one_shot_key_servers".to_owned(), value: one_shot });
         }
+        let trees = self.subject.trees_built();
+        if trees > 0 {
+            counters.push(Counter { name: "api.trees_built".to_owned(), value: trees });
+        }
         counters.sort();
         out.counters = counters;
         out
@@ -430,18 +444,26 @@ impl<'s> Host<'s> {
         if h == 0 {
             return refuse(Errc::InvalidHandle, "a null info where a value is required");
         }
-        let Some(tag @ wire::TAG_ENTITY..=wire::TAG_EXPRESSION) = wire::handle_tag(h) else {
+        let Some((tag, slot)) = wire::handle_tag(h).and_then(|tag| Some((tag, sort_slot(tag)?)))
+        else {
             return refuse(Errc::InvalidHandle, "not the handle of an info");
         };
         let index = wire::handle_index(h);
-        let Some(&n) =
-            usize::try_from(index).ok().and_then(|i| self.issued[tag as usize - 1].get(i))
-        else {
+        let Some(&n) = usize::try_from(index).ok().and_then(|i| self.issued[slot].get(i)) else {
             return refuse(Errc::InvalidHandle, "an info this run was not given");
         };
         match Value::from_tag(tag, n) {
             Some(v) => Ok(v),
             None => unreachable!("tag {tag} is a sort of info"),
+        }
+    }
+
+    /// The live value of handle `h` where the written tree is asked: every
+    /// sort but an entity (§6.9 rule 7).
+    fn node_arg(&self, h: u64) -> Step<Value> {
+        match self.value_arg(h)? {
+            v @ Value::Entity(_) => Err(self.wrong_kind(v, "a node of the written tree")),
+            v => Ok(v),
         }
     }
 
@@ -558,7 +580,7 @@ impl<'s> Host<'s> {
                     | match v {
                         Value::Entity(_) => wire::KIND_ENTITY_BITS,
                         Value::Declaration(_) => wire::KIND_DEFINITION,
-                        Value::Reference(_) => 0,
+                        Value::Reference(_) | Value::Statement(_) | Value::Clause(_) => 0,
                         Value::Expression(_) => wire::KIND_CALL,
                     };
                 if bits & v.sort_bit() == 0 || bits & !allowed != 0 {
@@ -571,7 +593,7 @@ impl<'s> Host<'s> {
             }
             wire::OP_IDENTIFIER_OF => {
                 let v = self.value_arg(ints[0])?;
-                if let Value::Expression(_) = v {
+                if let Value::Expression(_) | Value::Statement(_) | Value::Clause(_) = v {
                     return Err(self.wrong_kind(v, "an entity, a declaration or a reference"));
                 }
                 match s.identifier(v) {
@@ -579,7 +601,7 @@ impl<'s> Host<'s> {
                     None => {
                         return Err(Stop::Internal(format!(
                             "Subject::identifier gave None for {}; §6.3 allows wrong_kind only \
-                             for an expression",
+                             for an expression, a statement or a clause",
                             v.sort_name()
                         )));
                     }
@@ -595,7 +617,7 @@ impl<'s> Host<'s> {
             wire::OP_PARAMETERS_OF => {
                 let v = self.value_arg(ints[0])?;
                 let expected = "a function, a function template or a declaration of one";
-                if let Value::Reference(_) | Value::Expression(_) = v {
+                if !matches!(v, Value::Entity(_) | Value::Declaration(_)) {
                     return Err(self.wrong_kind(v, expected));
                 }
                 match s.parameters(v) {
@@ -618,7 +640,7 @@ impl<'s> Host<'s> {
                 }
             }
             wire::OP_ENTITY_OF => match self.value_arg(ints[0])? {
-                Value::Declaration(d) => Answer::Info(Some(Value::Entity(s.entity_of(d)))),
+                Value::Declaration(d) => Answer::Info(s.entity_of(d).map(Value::Entity)),
                 v => return Err(self.wrong_kind(v, "a declaration")),
             },
             wire::OP_LOOKUP_IN => {
@@ -645,7 +667,7 @@ impl<'s> Host<'s> {
             },
             wire::OP_NAME_RANGE_OF => {
                 let v = self.value_arg(ints[0])?;
-                if let Value::Entity(_) | Value::Expression(_) = v {
+                if !matches!(v, Value::Declaration(_) | Value::Reference(_)) {
                     return Err(self.wrong_kind(v, "a declaration or a reference"));
                 }
                 match s.name_range(v) {
@@ -657,18 +679,8 @@ impl<'s> Host<'s> {
             }
             wire::OP_EXTENT_OF => {
                 let v = self.value_arg(ints[0])?;
-                match v {
-                    Value::Entity(_) => {
-                        return Err(self.wrong_kind(v, "a reference or an expression"));
-                    }
-                    Value::Declaration(_) => {
-                        return Err(self.refusal_at(
-                            v,
-                            Errc::Unsupported,
-                            "the extent of a declaration is not in this version".to_owned(),
-                        ));
-                    }
-                    Value::Reference(_) | Value::Expression(_) => {}
+                if let Value::Entity(_) = v {
+                    return Err(self.wrong_kind(v, "a reference or a node of the written tree"));
                 }
                 match s.extent(v) {
                     Ok(r) => Answer::Range(r),
@@ -723,6 +735,35 @@ impl<'s> Host<'s> {
                     Some(a) => a,
                     None => return Err(self.wrong_kind(v, "a call")),
                 }
+            }
+            wire::OP_SYNTAX_OF => {
+                Answer::Word(u64::from(s.syntax(self.node_arg(ints[0])?).number()))
+            }
+            wire::OP_PART_OF => Answer::Word(u64::from(s.part(self.node_arg(ints[0])?).number())),
+            wire::OP_PARENT_NODE_OF => Answer::Info(s.parent_node(self.node_arg(ints[0])?)),
+            wire::OP_CHILDREN_OF => Answer::Values(s.children(self.node_arg(ints[0])?, None)),
+            // §6.9 rule 4 and "Both enumerations are open": a part with no
+            // name, and a part no child is, is an empty answer.
+            wire::OP_CHILDREN_IN => {
+                let v = self.node_arg(ints[0])?;
+                Answer::Values(
+                    Part::from_number(ints[1]).map_or_else(Vec::new, |p| s.children(v, Some(p))),
+                )
+            }
+            wire::OP_CHILD_OF => {
+                let v = self.node_arg(ints[0])?;
+                Answer::Info(
+                    Part::from_number(ints[1]).filter(|p| !p.is_list()).and_then(|p| s.child(v, p)),
+                )
+            }
+            wire::OP_NODES_OF => {
+                let within = match ints[1] {
+                    0 => None,
+                    h => Some(self.node_arg(h)?),
+                };
+                Answer::Values(
+                    Syntax::from_number(ints[0]).map_or_else(Vec::new, |x| s.nodes(x, within)),
+                )
             }
             _ if row.effect => self.effect(row, ints, bytes)?,
             _ => unreachable!("operation {} is in the table and not dispatched", row.op),
@@ -868,7 +909,9 @@ impl<'s> Host<'s> {
     /// The handle of live value `v`, issuing one the first time. `Err`
     /// (a host failure) when 2^48 values of one sort were issued.
     pub(crate) fn issue(&mut self, v: Value) -> Result<u64, String> {
-        let sort = v.tag() as usize - 1;
+        let Some(sort) = sort_slot(v.tag()) else {
+            unreachable!("the tag of a value is a sort's");
+        };
         let n = v.number();
         if let Some(&index) = self.index_of[sort].get(&n) {
             return Ok(wire::handle(v.tag(), index));

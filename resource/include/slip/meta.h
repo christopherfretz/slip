@@ -34,6 +34,7 @@
 #define __slip_lib_meta_edits 202611L     // replace, groups, reports, declared changes
 #define __slip_lib_meta_scope_lookup 202611L  // lookup(info scope, identifier)
 #define __slip_lib_meta_identifier 202611L    // identifier(name), a piece of code
+#define __slip_lib_meta_tree 202611L      // the written tree: syntax, part, nodes_of
 
 namespace slip {
 inline namespace v0 {
@@ -72,8 +73,8 @@ class error {
 // Values (spec/api.md §5).
 
 // A piece of the subject translation unit: an entity, a declaration, a
-// written reference to an entity, or an expression. Opaque. A
-// default-constructed info is null and denotes nothing.
+// written reference to an entity, an expression, a statement or a clause.
+// Opaque. A default-constructed info is null and denotes nothing.
 class info {
   __l0::__u64 __h = 0;
   constexpr explicit info(__l0::__u64 __handle) noexcept : __h(__handle) {}
@@ -176,7 +177,8 @@ consteval std::vector<info> parameters_of(info __function);
 // unit order.
 consteval std::vector<info> declarations_of(info __entity);
 
-// The entity a declaration declares.
+// The entity a declaration declares. Null for a declaration that declares
+// none (a static_assert, a template parameter).
 consteval info entity_of(info __declaration);
 
 // ---------------------------------------------------------------------------
@@ -194,16 +196,20 @@ consteval info referent_of(info __reference);
 // reference without its qualifier. Null if they are not one range.
 consteval range name_range_of(info __declaration_or_reference);
 
-// Everything a reference or an expression is written with: for a reference
-// its qualifier and its name; for an expression, its first token to its
-// last. Null if that is not one range.
-consteval range extent_of(info __reference_or_expression);
+// Everything a reference or a node is written with: for a reference its
+// qualifier and its name; for a node (an expression, a statement, a
+// declaration, a clause), its first token to its last. Null if that is not
+// one range, or is not known exactly.
+consteval range extent_of(info __reference_or_node);
 
 // The bytes of a range.
 consteval std::string source_text_of(range);
 
 // Whether Slip may edit this range. False for a null range.
 consteval bool is_editable(range);
+
+// is_editable(extent_of(x)).
+consteval bool is_editable(info __reference_or_node);
 
 // ---------------------------------------------------------------------------
 // Calls (spec/api.md §6.7). PROVISIONAL names: __slip_lib_meta_calls.
@@ -221,6 +227,146 @@ consteval info callee_reference_of(info __call);
 // The argument expressions between the parentheses of a call, as written:
 // no defaulted argument, no object expression.
 consteval std::vector<info> arguments_as_written(info __call);
+
+// ---------------------------------------------------------------------------
+// The written tree (spec/api.md §6.9): __slip_lib_meta_tree.
+//
+// A node is what is written in one place of the source: an expression, a
+// statement, a declaration, or a clause (a base, a capture, a member
+// initializer, a template argument, an attribute). A node has one parent
+// and is one part of it. What the compiler adds is no node.
+
+// What a node is. Open: later versions add values, so a switch over it needs
+// a default.
+enum class syntax : unsigned {
+  none = 0,                   // not a node
+  // Expressions.
+  name = 1,                   // x, N::x, f<int>, an implicit this->x
+  member_access = 2,          // o.m, p->m
+  call = 3,                   // f(a), o(a), A(a) of no type
+  construction = 4,           // T(a, b), T{a}, O o(1)
+  literal = 5,                // 1, "s", true, nullptr, 1_km
+  unary = 6,                  // -a, *p, i++
+  binary = 7,                 // a + b, a == b, a, b
+  assignment = 8,             // a = b, a += b
+  conditional = 9,            // a ? b : c, a ?: b
+  cast = 10,                  // (T)a, static_cast<T>(a), int(a)
+  subscript = 11,             // a[i]
+  lambda = 12,                // [c](int a) { ... }
+  parenthesized = 13,         // (a)
+  braced_list = 14,           // {1, 2}
+  new_expression = 15,
+  delete_expression = 16,
+  this_expression = 17,
+  throw_expression = 18,
+  size_query = 19,            // sizeof, alignof, sizeof...
+  other_expression = 20,      // any other, now or later
+  // Statements.
+  compound = 21,              // { ... }
+  if_statement = 22,
+  switch_statement = 23,
+  case_label = 24,            // case 1: s, default: s
+  while_statement = 25,
+  do_statement = 26,
+  for_statement = 27,
+  range_for_statement = 28,
+  return_statement = 29,
+  break_statement = 30,
+  continue_statement = 31,
+  goto_statement = 32,
+  label = 33,                 // l: s
+  expression_statement = 34,
+  declaration_statement = 35,
+  try_block = 36,
+  handler = 37,               // catch (...) { ... }
+  null_statement = 38,
+  other_statement = 39,       // any other, now or later
+  // Declarations.
+  namespace_definition = 40,
+  function_declaration = 41,  // also a definition
+  variable_declaration = 42,  // not of a class
+  member_declaration = 43,    // a data member, static or not
+  class_definition = 44,      // also a union
+  enum_definition = 45,
+  alias_declaration = 46,
+  using_declaration = 47,
+  using_directive = 48,
+  namespace_alias = 49,
+  template_declaration = 50,
+  parameter_declaration = 51, // of a function or a template
+  enumerator = 52,
+  other_declaration = 53,     // any other, now or later
+  // Clauses.
+  member_initializer = 54,    // : m(1)
+  base_specifier = 55,        // struct D : public B
+  capture = 56,               // [&x, y = 1]
+  template_argument = 57,     // the int of f<int>
+  attribute = 58,             // the nodiscard of [[nodiscard]]
+  __later = 0xffffffff,       // no node's: a switch over all of the above warns
+};
+
+// Which part of its parent a node is. Open, like syntax.
+enum class part : unsigned {
+  none = 0,                   // no node, or a node with no parent
+  // At most one of a node.
+  condition = 1,
+  then_branch = 2,            // also the second operand of a conditional
+  else_branch = 3,            // also the third
+  body = 4,
+  init = 5,                   // of if, switch, for and range-based for
+  increment = 6,              // of for
+  callee = 7,
+  object = 8,                 // of a member access, a subscript, a call that names it
+  left = 9,
+  right = 10,
+  operand = 11,               // the one expression of a node that has one
+  initializer = 12,           // also a default argument
+  inner = 13,                 // what a template, an alias or a list of attributes holds
+  variable = 14,              // of a range-based for or a handler
+  // Any number of a node.
+  arguments = 15,
+  parameters = 16,
+  statements = 17,
+  members = 18,
+  bases = 19,
+  member_initializers = 20,
+  enumerators = 21,
+  captures = 22,
+  template_arguments = 23,
+  template_parameters = 24,
+  declarators = 25,
+  attributes = 26,
+  handlers = 27,
+  __later = 0xffffffff,       // no node's part, as for syntax
+};
+
+consteval bool is_statement(info);
+consteval bool is_clause(info);
+
+// What a node is; syntax::none for an info that is no node (an entity, a
+// reference).
+consteval syntax syntax_of(info);
+
+// Which part of its parent a node is; part::none for one without a parent
+// and for an info that is no node.
+consteval part part_of(info);
+
+// The node a node is a part of; null for a declaration of the unit itself.
+// Of a reference, the node that writes it.
+consteval info parent_node_of(info);
+
+// The nodes that are parts of a node, or those that are this part of it, in
+// source order.
+consteval std::vector<info> children_of(info);
+consteval std::vector<info> children_of(info, part);
+
+// The node that is this part of a node; null if there is none, and for a
+// part a node may have several of (arguments and those after it).
+consteval info child_of(info, part);
+
+// The nodes of this syntax in the subject unit, or in this node (itself
+// included), a node before its parts.
+consteval std::vector<info> nodes_of(syntax, info __within = {});
 
 // ---------------------------------------------------------------------------
 // Code values (spec/api.md §7.1). PROVISIONAL names: __slip_lib_meta_code.
@@ -506,6 +652,44 @@ consteval info callee_reference_of(info __call) {
 consteval std::vector<info> arguments_as_written(info __call) {
   return __impl::__infos1(__l0::__op_arguments_as_written, __call);
 }
+
+consteval bool is_statement(info __i) {
+  return (__impl::__kind(__i) & __l0::__kind_statement) != 0;
+}
+consteval bool is_clause(info __i) { return (__impl::__kind(__i) & __l0::__kind_clause) != 0; }
+
+consteval syntax syntax_of(info __i) {
+  return static_cast<syntax>(__impl::__v1(__l0::__op_syntax_of, __access::__raw(__i)));
+}
+
+consteval part part_of(info __i) {
+  return static_cast<part>(__impl::__v1(__l0::__op_part_of, __access::__raw(__i)));
+}
+
+consteval info parent_node_of(info __i) {
+  return __impl::__info1(__l0::__op_parent_node_of, __i);
+}
+
+consteval std::vector<info> children_of(info __i) {
+  return __impl::__infos1(__l0::__op_children_of, __i);
+}
+
+consteval std::vector<info> children_of(info __i, part __p) {
+  __l0::__u64 __in[2] = {__access::__raw(__i), static_cast<__l0::__u64>(__p)};
+  return __impl::__infos(__l0::__op_children_in, __in, 2);
+}
+
+consteval info child_of(info __i, part __p) {
+  __l0::__u64 __in[2] = {__access::__raw(__i), static_cast<__l0::__u64>(__p)};
+  return __access::__info(__impl::__v(__l0::__op_child_of, __in, 2));
+}
+
+consteval std::vector<info> nodes_of(syntax __s, info __within) {
+  __l0::__u64 __in[2] = {static_cast<__l0::__u64>(__s), __access::__raw(__within)};
+  return __impl::__infos(__l0::__op_nodes_of, __in, 2);
+}
+
+consteval bool is_editable(info __i) { return is_editable(extent_of(__i)); }
 
 consteval code text(std::string_view __s) {
   return __access::__code(__impl::__v(__l0::__op_code_text, nullptr, 0, __s));

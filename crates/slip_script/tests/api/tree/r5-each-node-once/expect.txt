@@ -1,0 +1,6 @@
+transform <id>
+report - note "a node is a child of its parent, by its part: yes"
+report - note "each node has one syntax: yes"
+report - note "nodes_of(s, n) is the subtree of n: yes"
+report - note "the parts of a node are its children: yes"
+report - note "there are nodes: yes"

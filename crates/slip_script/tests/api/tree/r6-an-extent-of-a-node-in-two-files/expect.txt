@@ -1,0 +1,10 @@
+transform <id>
+report - note "000 none function_declaration int f(S s) { return s.b; }"
+report - note "001   parameters parameter_declaration S s"
+report - note "002   body compound { return s.b; }"
+report - note "003     statements return_statement return s.b;"
+report - note "004       operand member_access s.b"
+report - note "005         object name s"
+report - note "006 none class_definition - (not editable)"
+report - note "007   members member_declaration int a;"
+report - note "008   members member_declaration int b;"

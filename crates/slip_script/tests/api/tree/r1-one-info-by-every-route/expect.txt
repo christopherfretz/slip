@@ -1,0 +1,9 @@
+transform <id>
+report - note "a declaration: yes"
+report - note "its arguments: yes"
+report - note "its syntax: yes"
+report - note "the call: yes"
+report - note "the entity it declares: yes"
+report - note "the node of its callee's reference: yes"
+report - note "the parent of an argument: yes"
+report - note "their extents: yes"

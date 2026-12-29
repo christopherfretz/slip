@@ -43,6 +43,15 @@ pub const OP_REPORT: u32 = 82;
 pub const OP_EXPECT_CHANGED: u32 = 83;
 pub const OP_EXPECT_RENAMED: u32 = 84;
 
+// The written tree (§6.9).
+pub const OP_SYNTAX_OF: u32 = 96;
+pub const OP_PART_OF: u32 = 97;
+pub const OP_PARENT_NODE_OF: u32 = 98;
+pub const OP_CHILDREN_OF: u32 = 99;
+pub const OP_CHILDREN_IN: u32 = 100;
+pub const OP_CHILD_OF: u32 = 101;
+pub const OP_NODES_OF: u32 = 102;
+
 // ---------------------------------------------------------------------------
 // Statuses (§3.5, §4).
 
@@ -138,6 +147,8 @@ pub const TAG_REFERENCE: u8 = 3;
 pub const TAG_EXPRESSION: u8 = 4;
 pub const TAG_CODE: u8 = 5;
 pub const TAG_GROUP: u8 = 6;
+pub const TAG_STATEMENT: u8 = 7;
+pub const TAG_CLAUSE: u8 = 8;
 
 /// Indices are 48 bits.
 pub const INDEX_MASK: u64 = (1 << 48) - 1;
@@ -162,6 +173,8 @@ pub const KIND_ENTITY: u64 = 1 << 0;
 pub const KIND_DECLARATION: u64 = 1 << 1;
 pub const KIND_REFERENCE: u64 = 1 << 2;
 pub const KIND_EXPRESSION: u64 = 1 << 3;
+pub const KIND_STATEMENT: u64 = 1 << 6;
+pub const KIND_CLAUSE: u64 = 1 << 7;
 
 pub const KIND_NAMESPACE: u64 = 1 << 8;
 pub const KIND_TYPE: u64 = 1 << 9;
@@ -184,6 +197,8 @@ pub const KINDS: &[(&str, u64)] = &[
     ("declaration", KIND_DECLARATION),
     ("reference", KIND_REFERENCE),
     ("expression", KIND_EXPRESSION),
+    ("statement", KIND_STATEMENT),
+    ("clause", KIND_CLAUSE),
     ("namespace", KIND_NAMESPACE),
     ("type", KIND_TYPE),
     ("function", KIND_FUNCTION),
@@ -245,7 +260,8 @@ const fn row(
     text: bool,
     convention: Convention,
 ) -> Operation {
-    Operation { op, name, ints: Arity::Exactly(ints), text, convention, effect: op >= 64 }
+    let effect = op >= OP_CODE_TEXT && op <= OP_EXPECT_RENAMED;
+    Operation { op, name, ints: Arity::Exactly(ints), text, convention, effect }
 }
 
 use Convention::{B, V};
@@ -289,6 +305,13 @@ pub const OPERATIONS: &[Operation] = &[
     row(OP_REPORT, "report", 4, true, V),
     row(OP_EXPECT_CHANGED, "expect_changed", 1, true, V),
     row(OP_EXPECT_RENAMED, "expect_renamed", 1, true, V),
+    row(OP_SYNTAX_OF, "syntax_of", 1, false, V),
+    row(OP_PART_OF, "part_of", 1, false, V),
+    row(OP_PARENT_NODE_OF, "parent_node_of", 1, false, V),
+    row(OP_CHILDREN_OF, "children_of", 1, false, B),
+    row(OP_CHILDREN_IN, "children_in", 2, false, B),
+    row(OP_CHILD_OF, "child_of", 2, false, V),
+    row(OP_NODES_OF, "nodes_of", 2, false, B),
 ];
 
 /// The row of `op`, or `None` for a number the host does not have.

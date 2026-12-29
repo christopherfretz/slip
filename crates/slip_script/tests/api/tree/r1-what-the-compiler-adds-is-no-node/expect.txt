@@ -1,0 +1,9 @@
+transform <id>
+report - note "calls: [take(a[0], 'c')] [take(1)] [twice(x)] [twice(2L)]"
+report - note "casts:"
+report - note "constructions:"
+report - note "functions: [S(int);] [S(const S &) = default;] [int get() { return m; }] [void take(S s, long l = 7);] [-] [void g(int (&a)[3]) {\n  take(a[0], 'c');\n  take(1);\n  for (int x : a) twice(x);\n  twice(2L);\n}]"
+report - note "literals: [7] [0] ['c'] [1] [2L]"
+report - note "names: [m] [t] [t] [take] [a] [take] [a] [twice] [x] [twice]"
+report - note "this:"
+report - note "variables: [int x]"

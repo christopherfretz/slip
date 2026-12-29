@@ -89,6 +89,14 @@ enum : unsigned {
   __op_report = 82,
   __op_expect_changed = 83,
   __op_expect_renamed = 84,
+
+  __op_syntax_of = 96,
+  __op_part_of = 97,
+  __op_parent_node_of = 98,
+  __op_children_of = 99,
+  __op_children_in = 100,
+  __op_child_of = 101,
+  __op_nodes_of = 102,
 };
 
 // Bits of the value of __op_kind (spec/api.md §3.4).
@@ -97,6 +105,8 @@ enum : __u64 {
   __kind_declaration = 1ull << 1,
   __kind_reference = 1ull << 2,
   __kind_expression = 1ull << 3,
+  __kind_statement = 1ull << 6,
+  __kind_clause = 1ull << 7,
 
   __kind_namespace = 1ull << 8,
   __kind_type = 1ull << 9,

@@ -1,0 +1,220 @@
+class_definition struct R { int* begin(); int* end(); };
+  members: function_declaration int* begin();
+  members: function_declaration int* end();
+function_declaration R mk();
+function_declaration int c();
+class_definition struct X {};
+function_declaration void ex();
+function_declaration int s(int i, R r) {\n  ;\n  { i++; }\n  if (i) i++; else i--;\n  if (int k = c(); k > 1) { } else if (c()) ;\n  if (int k = c()) i = k;\n  if constexpr (sizeof(int) == 4) { }\n  while (i) { continue; } while (int w = c()) break;\n  do i--; while (i);\n  for (int j = 0, l = 1; j < l; ++j) c(); for (;;) break; for (i = 0; i < 2; i++) {}\n  for (int x : r) c();  \n  for (int z = 1; int y : mk()) { }\n  switch (int q = c(); q) { case 1: c(); case 2: case 3: { c(); break; } case 4 ... 5: break; default: c(); }\n  lab: c(); goto lab;\n  try { ex(); throw X(); } catch (X& e) { c(); } catch (...) { }\n  int a = 1, *b = &a, d; static int st; struct Loc { int z; } loc; using T = int; typedef int U; static_assert(true, "m"); extern int ee;\n  [[likely]] if (i) {} [[maybe_unused]] int mu = 0;\n  asm("nop" : "=r"(i) : "r"(a));\n  return i;\n}
+  parameters: parameter_declaration int i
+  parameters: parameter_declaration R r
+  body: compound {\n  ;\n  { i++; }\n  if (i) i++; else i--;\n  if (int k = c(); k > 1) { } else if (c()) ;\n  if (int k = c()) i = k;\n  if constexpr (sizeof(int) == 4) { }\n  while (i) { continue; } while (int w = c()) break;\n  do i--; while (i);\n  for (int j = 0, l = 1; j < l; ++j) c(); for (;;) break; for (i = 0; i < 2; i++) {}\n  for (int x : r) c();  \n  for (int z = 1; int y : mk()) { }\n  switch (int q = c(); q) { case 1: c(); case 2: case 3: { c(); break; } case 4 ... 5: break; default: c(); }\n  lab: c(); goto lab;\n  try { ex(); throw X(); } catch (X& e) { c(); } catch (...) { }\n  int a = 1, *b = &a, d; static int st; struct Loc { int z; } loc; using T = int; typedef int U; static_assert(true, "m"); extern int ee;\n  [[likely]] if (i) {} [[maybe_unused]] int mu = 0;\n  asm("nop" : "=r"(i) : "r"(a));\n  return i;\n}
+    statements: null_statement ;
+    statements: compound { i++; }
+      statements: expression_statement i++;
+        operand: unary i++
+          operand: name i
+    statements: if_statement if (i) i++; else i--;
+      condition: name i
+      then_branch: expression_statement i++;
+        operand: unary i++
+          operand: name i
+      else_branch: expression_statement i--;
+        operand: unary i--
+          operand: name i
+    statements: if_statement if (int k = c(); k > 1) { } else if (c()) ;
+      init: declaration_statement int k = c();
+        declarators: variable_declaration int k = c();
+          initializer: call c()
+            callee: name c
+      condition: binary k > 1
+        left: name k
+        right: literal 1
+      then_branch: compound { }
+      else_branch: if_statement if (c()) ;
+        condition: call c()
+          callee: name c
+        then_branch: null_statement ;
+    statements: if_statement if (int k = c()) i = k;
+      condition: variable_declaration int k = c()
+        initializer: call c()
+          callee: name c
+      then_branch: expression_statement i = k;
+        operand: assignment i = k
+          left: name i
+          right: name k
+    statements: if_statement if constexpr (sizeof(int) == 4) { }
+      condition: binary sizeof(int) == 4
+        left: size_query sizeof(int)
+        right: literal 4
+      then_branch: compound { }
+    statements: while_statement while (i) { continue; }
+      condition: name i
+      body: compound { continue; }
+        statements: continue_statement continue;
+    statements: while_statement while (int w = c()) break;
+      condition: variable_declaration int w = c()
+        initializer: call c()
+          callee: name c
+      body: break_statement break;
+    statements: do_statement do i--; while (i);
+      body: expression_statement i--;
+        operand: unary i--
+          operand: name i
+      condition: name i
+    statements: for_statement for (int j = 0, l = 1; j < l; ++j) c();
+      init: declaration_statement int j = 0, l = 1;
+        declarators: variable_declaration j = 0
+          initializer: literal 0
+        declarators: variable_declaration l = 1
+          initializer: literal 1
+      condition: binary j < l
+        left: name j
+        right: name l
+      increment: unary ++j
+        operand: name j
+      body: expression_statement c();
+        operand: call c()
+          callee: name c
+    statements: for_statement for (;;) break;
+      body: break_statement break;
+    statements: for_statement for (i = 0; i < 2; i++) {}
+      init: expression_statement i = 0;
+        operand: assignment i = 0
+          left: name i
+          right: literal 0
+      condition: binary i < 2
+        left: name i
+        right: literal 2
+      increment: unary i++
+        operand: name i
+      body: compound {}
+    statements: range_for_statement for (int x : r) c();
+      variable: variable_declaration int x
+      operand: name r
+      body: expression_statement c();
+        operand: call c()
+          callee: name c
+    statements: range_for_statement for (int z = 1; int y : mk()) { }
+      init: declaration_statement int z = 1;
+        declarators: variable_declaration int z = 1;
+          initializer: literal 1
+      variable: variable_declaration int y
+      operand: call mk()
+        callee: name mk
+      body: compound { }
+    statements: switch_statement switch (int q = c(); q) { case 1: c(); case 2: case 3: { c(); break; } case 4 ... 5: break; default: c(); }
+      init: declaration_statement int q = c();
+        declarators: variable_declaration int q = c();
+          initializer: call c()
+            callee: name c
+      condition: name q
+      body: compound { case 1: c(); case 2: case 3: { c(); break; } case 4 ... 5: break; default: c(); }
+        statements: case_label case 1: c();
+          left: literal 1
+          body: expression_statement c();
+            operand: call c()
+              callee: name c
+        statements: case_label case 2: case 3: { c(); break; }
+          left: literal 2
+          body: case_label case 3: { c(); break; }
+            left: literal 3
+            body: compound { c(); break; }
+              statements: expression_statement c();
+                operand: call c()
+                  callee: name c
+              statements: break_statement break;
+        statements: case_label case 4 ... 5: break;
+          left: literal 4
+          right: literal 5
+          body: break_statement break;
+        statements: case_label default: c();
+          body: expression_statement c();
+            operand: call c()
+              callee: name c
+    statements: label lab: c();
+      body: expression_statement c();
+        operand: call c()
+          callee: name c
+    statements: goto_statement goto lab;
+    statements: try_block try { ex(); throw X(); } catch (X& e) { c(); } catch (...) { }
+      body: compound { ex(); throw X(); }
+        statements: expression_statement ex();
+          operand: call ex()
+            callee: name ex
+        statements: expression_statement throw X();
+          operand: throw_expression throw X()
+            operand: construction X()
+      handlers: handler catch (X& e) { c(); }
+        variable: variable_declaration X& e
+        body: compound { c(); }
+          statements: expression_statement c();
+            operand: call c()
+              callee: name c
+      handlers: handler catch (...) { }
+        body: compound { }
+    statements: declaration_statement int a = 1, *b = &a, d;
+      declarators: variable_declaration a = 1
+        initializer: literal 1
+      declarators: variable_declaration *b = &a
+        initializer: unary &a
+          operand: name a
+      declarators: variable_declaration d
+    statements: declaration_statement static int st;
+      declarators: variable_declaration static int st;
+    statements: declaration_statement struct Loc { int z; } loc;
+      declarators: class_definition struct Loc { int z; }
+        members: member_declaration int z;
+      declarators: variable_declaration loc
+    statements: declaration_statement using T = int;
+      declarators: alias_declaration using T = int;
+    statements: declaration_statement typedef int U;
+      declarators: alias_declaration typedef int U;
+    statements: declaration_statement static_assert(true, "m");
+      declarators: other_declaration static_assert(true, "m");
+        condition: literal true
+        operand: literal "m"
+    statements: declaration_statement extern int ee;
+      declarators: variable_declaration extern int ee;
+    statements: other_statement [[likely]] if (i) {}
+      attributes: attribute likely
+      inner: if_statement if (i) {}
+        condition: name i
+        then_branch: compound {}
+    statements: declaration_statement [[maybe_unused]] int mu = 0;
+      declarators: variable_declaration [[maybe_unused]] int mu = 0;
+        attributes: attribute maybe_unused
+        initializer: literal 0
+    statements: other_statement asm("nop" : "=r"(i) : "r"(a));
+      arguments: name i
+      arguments: name a
+    statements: return_statement return i;
+      operand: name i
+function_declaration int tryfn() try { return 1; } catch (int) { return 2; }
+  body: try_block try { return 1; } catch (int) { return 2; }
+    body: compound { return 1; }
+      statements: return_statement return 1;
+        operand: literal 1
+    handlers: handler catch (int) { return 2; }
+      variable: variable_declaration int
+      body: compound { return 2; }
+        statements: return_statement return 2;
+          operand: literal 2
+class_definition struct PP { int x, y; };
+  members: member_declaration x
+  members: member_declaration y
+function_declaration PP pr();
+variable_declaration PP arrp[2];
+function_declaration void sb() { auto [a, b] = pr(); for (auto& [c, d] : arrp) c = d; }
+  body: compound { auto [a, b] = pr(); for (auto& [c, d] : arrp) c = d; }
+    statements: declaration_statement auto [a, b] = pr();
+      declarators: variable_declaration auto [a, b] = pr();
+        initializer: call pr()
+          callee: name pr
+    statements: range_for_statement for (auto& [c, d] : arrp) c = d;
+      variable: variable_declaration auto& [c, d]
+      operand: name arrp
+      body: expression_statement c = d;
+        operand: assignment c = d
+          left: name c
+          right: name d
