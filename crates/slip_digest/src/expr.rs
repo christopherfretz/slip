@@ -83,6 +83,9 @@ pub(crate) enum Item {
     Bool(bool),
     Tag(Row),
     Flags(FlagWord),
+    /// The flag word of the call, whose callee takes its function from a set
+    /// ([`crate::gpat::callee_form`]).
+    CallFlags(FlagWord, ExprId, ExprId),
     Count(usize),
     Opt(bool),
     Ref(DeclId),
@@ -325,6 +328,12 @@ fn walk_items(w: &mut Walk<'_>, s: &mut Stream, first: Item) {
             }
             Item::Flags(f) => {
                 s.flags(f);
+            }
+            Item::CallFlags(f, call, callee) => {
+                let start = s.as_bytes().len();
+                s.flags(f);
+                let mark = crate::expr_core::call_mark(w.ast, call);
+                w.relax_call(s, callee, start, mark);
             }
             Item::Count(n) => {
                 s.count(n);

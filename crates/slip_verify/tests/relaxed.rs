@@ -57,6 +57,7 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         spaces: Vec::new(),
         text: None,
         gap: None,
+        call: None,
     }
 }
 
@@ -75,6 +76,7 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         spaces: Vec::new(),
         text: Some(text_digest(payload_bytes)),
         gap: None,
+        call: None,
     }
 }
 
@@ -1132,6 +1134,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         spaces: Vec::new(),
         text: None,
         gap: None,
+        call: None,
     };
     let ru_post_dup = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![dup_post_site])];
     let cmp3 = compare_groups_relaxed(
