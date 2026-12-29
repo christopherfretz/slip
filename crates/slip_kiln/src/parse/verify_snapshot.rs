@@ -178,6 +178,7 @@ pub fn with_verify_snapshot<T: Send>(
                     fact_placement: None,
                     placement_discovery: std::sync::Mutex::default(),
                     outcome: None,
+                    wp960_stream: None,
                 }))
             })
             .ok()?

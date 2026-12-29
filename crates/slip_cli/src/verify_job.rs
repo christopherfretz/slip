@@ -4684,3 +4684,6 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
         }
     }
 }
+
+#[cfg(test)]
+mod wp960;

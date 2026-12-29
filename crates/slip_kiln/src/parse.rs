@@ -511,6 +511,13 @@ pub struct Unit<'r> {
     /// The front end's digest of what the unit resolved to; `None` without a
     /// live front end (a snippet, a kept parse).
     outcome: Option<&'r OutcomeOf<'r>>,
+    pub wp960_stream: Option<
+        &'r dyn Fn(
+            OutcomeMap<'_>,
+            u128,
+        )
+            -> Result<kiln_driver::outcome::RowStream, kiln_driver::outcome::NoRowStream>,
+    >,
 }
 
 type OutcomeOf<'r> = dyn Fn(OutcomeMap<'_>) -> UnitOutcome + 'r;
@@ -555,6 +562,7 @@ impl<'r> Unit<'r> {
             fact_placement: None,
             placement_discovery: std::sync::Mutex::default(),
             outcome: None,
+            wp960_stream: None,
         }
     }
 
@@ -1435,6 +1443,7 @@ fn parse_observer_hooked<R: Send>(
             inc
         });
         let main_exposure = main_exposure_of(&main_given, fe.main_file, fe.ast, &buffers, &inputs);
+        let stream = |map: OutcomeMap<'_>, key| kiln_driver::outcome::row_stream(fe, map, key);
         let outcome = |map: OutcomeMap<'_>| kiln_driver::outcome::unit_outcome(fe, map);
         let unit = Unit {
             ast: fe.ast,
@@ -1456,6 +1465,7 @@ fn parse_observer_hooked<R: Send>(
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
             outcome: Some(&outcome),
+            wp960_stream: Some(&stream),
         };
         let value = Some(f(&unit));
         let diagnostic_inputs =
