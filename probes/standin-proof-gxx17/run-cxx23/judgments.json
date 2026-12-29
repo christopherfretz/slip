@@ -103,8 +103,8 @@
    "next_plan": 2,
    "net_loss": 3,
    "new_stays": {
-    "emitted": 1,
     "ownership_merge": 1,
+    "emitted": 1,
     "diagnostic": 1
    },
    "examples": [
@@ -212,9 +212,9 @@
    "next_plan": 3,
    "net_loss": 38,
    "new_stays": {
+    "reach": 7,
     "S7/dependent_to_primary": 14,
     "S7/primary_to_dependent": 15,
-    "reach": 7,
     "finding": 2
    },
    "examples": [
@@ -334,8 +334,8 @@
    "next_plan": 4,
    "net_loss": 2,
    "new_stays": {
-    "S7/primary_to_dependent": 1,
-    "finding": 1
+    "finding": 1,
+    "S7/primary_to_dependent": 1
    },
    "examples": [
     "clang::IdentifierTable",
@@ -1102,13 +1102,112 @@
    "next_plan": 11,
    "net_loss": 4,
    "new_stays": {
-    "S6/pin": 4
+    "diagnostic": 4
    },
    "examples": [
     "clang::targets::DarwinAArch64TargetInfo",
     "clang::targets::DarwinARMTargetInfo",
     "clang::targets::DarwinX86_64TargetInfo",
     "clang::targets::DarwinI386TargetInfo"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 21,
+   "plan": 11,
+   "verify_round": 9223372036854775828,
+   "verify": {
+    "rejected": 72,
+    "not_parsed": 29,
+    "vbo": 3
+   },
+   "verify_accepted": 3,
+   "verify_refused": 101,
+   "refuted_readers": 29,
+   "ladder_reasons": {
+    "diagnostic": 29
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 24,
+     "example": "ARC.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "OpenMPKinds.cpp",
+     "message": "use of undeclared identifier 'OMPC_SCHEDULE_static'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 16,
+    "verify.relaxed.lost": 3,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 3,
+    "verify.relaxed.sets_only": 3,
+    "verify.relaxed.attempts_accepted": 5,
+    "verify.relaxed.strings": 3
+   },
+   "proposed_owned": 323,
+   "elapsed_s": 6168.81,
+   "interval_s": 350.89,
+   "pool_used_bytes": 7973093376
+  },
+  {
+   "judgment": 22,
+   "plan": 11,
+   "verify_round": 9223372036854775829,
+   "verify": {
+    "rejected": 94,
+    "not_parsed": 5,
+    "vbo": 3,
+    "verified": 2
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 5,
+   "ladder_reasons": {
+    "diagnostic": 5
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "OpenMPKinds.cpp",
+     "message": "use of undeclared identifier 'OMPC_SCHEDULE_static'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 10,
+    "verify.relaxed.accepted": 16,
+    "verify.relaxed.lost": 3,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 3,
+    "verify.relaxed.sets_only": 3,
+    "verify.relaxed.strings": 3
+   },
+   "proposed_owned": 323,
+   "elapsed_s": 6367.96,
+   "interval_s": 199.15,
+   "pool_used_bytes": 8161726464,
+   "next_plan": 12,
+   "net_loss": 1,
+   "new_stays": {
+    "S6/pin": 1
+   },
+   "examples": [
+    "clang::targets::AllocateTarget(const llvm::Triple &, const clang::TargetOptions &)"
    ],
    "returned_to_move": 0
   }
