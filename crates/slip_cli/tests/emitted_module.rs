@@ -23,6 +23,8 @@ mod compared;
 mod judged;
 #[path = "emitted_module/printed.rs"]
 mod printed;
+#[path = "emitted_module/zz_review_wp941.rs"]
+mod zz_review_wp941;
 
 use std::collections::BTreeSet;
 
