@@ -111,6 +111,71 @@ fn wp953_a_row_that_is_not_live_is_counted_only() {
     assert!(said.rows.is_empty());
 }
 
+/// A row that lives in one of the two units has a digest there alone. The front
+/// end calls the units different, or unknown if a row is not known, and the row is
+/// `unknown` with the front end's word for it.
+#[test]
+fn wp956_a_row_that_lives_on_one_side_accepts_nothing() {
+    let equal = (digest(1, 1), LIVE);
+    let lives = unit(&[equal, (digest(2, 1), LIVE)]);
+    let does_not = unit(&[equal, (RowState::NotLive, !LIVE)]);
+    for (before, after) in [(&lives, &does_not), (&does_not, &lives)] {
+        let said = compared(before, after);
+        assert_eq!(said.unit, UnitVerdict::Different);
+        assert_eq!((said.live.equal, said.live.unknown), (1, 1));
+        assert_eq!(said.reasons, [("LiveOnOneSide".to_owned(), 1)]);
+        assert_eq!((said.rows[0].verdict, said.rows[0].key), (RowVerdict::Unknown, Some(2)));
+    }
+    let open = (RowState::Unknown(UnknownReason::Reflection), LIVE);
+    let said =
+        compared(&unit(&[open, (digest(2, 1), LIVE)]), &unit(&[open, (RowState::NotLive, !LIVE)]));
+    assert_eq!((said.unit, said.live.unknown), (UnitVerdict::Unknown, 2));
+}
+
+/// A row that lives in neither unit was not compared: it is counted as not known,
+/// beside the live ones, and decides nothing. One that is live and has no digest
+/// all the same is not known.
+#[test]
+fn wp956_a_row_that_lives_nowhere_is_never_equal() {
+    let of = |live| unit(&[(digest(1, 1), LIVE), (RowState::NotLive, live)]);
+    let said = compared(&of(!LIVE), &of(!LIVE));
+    assert_eq!((said.unit, said.live.equal), (UnitVerdict::Equal, 1));
+    assert_eq!((said.not_live.equal, said.not_live.unknown), (0, 1));
+    assert!(said.rows.is_empty() && said.reasons.is_empty());
+    let said = compared(&of(LIVE), &of(LIVE));
+    assert_eq!((said.unit, said.live.unknown), (UnitVerdict::Unknown, 1));
+    assert_eq!(said.reasons, [("NotCompared".to_owned(), 1)]);
+}
+
+/// What the front end counts as `non_live_unequal` refuses nothing, and is what
+/// the shard counts of the rows that are not live.
+#[test]
+fn wp956_unequal_rows_that_are_not_live_are_counted_and_refuse_nothing() {
+    let one = unit(&[(digest(1, 1), LIVE)]);
+    let more = unit(&[(digest(1, 1), LIVE), (RowState::NotLive, !LIVE)]);
+    for (before, after, counts) in [(&one, &more, [1, 0]), (&more, &one, [0, 1])] {
+        assert_eq!(compare(before, after).non_live_unequal, 1);
+        let said = compared(before, after);
+        assert_eq!((said.unit, &*said.reason), (UnitVerdict::Equal, ""));
+        assert_eq!([said.not_live.added, said.not_live.removed], counts);
+    }
+}
+
+/// The order in which the unit starts its variables is in no row. Another one is
+/// at best equal in core, and one that is not known is unknown.
+#[test]
+fn wp956_the_order_of_the_start_is_part_of_the_verdict() {
+    let one = unit(&[(digest(1, 1), LIVE)]);
+    let of = |init_order| UnitOutcome { init_order, ..one.clone() };
+    let said = compared(&of(digest(1, 0)), &of(digest(2, 0)));
+    assert_eq!((said.unit, said.live.equal), (UnitVerdict::EqualInCore, 1));
+    assert!(said.reason.contains("in another order"), "{}", said.reason);
+    let why = UnknownReason::Reflection;
+    let said = compared(&of(digest(1, 0)), &of(RowState::Unknown(why)));
+    assert_eq!(said.unit, UnitVerdict::Unknown);
+    assert!(said.reason.ends_with(&why.to_string()), "{}", said.reason);
+}
+
 /// A unit without rows names its reason, whichever side it is. So does one
 /// that was digested with other settings, and one whose items beside the rows
 /// differ.

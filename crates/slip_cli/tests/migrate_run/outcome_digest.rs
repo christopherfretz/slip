@@ -133,9 +133,10 @@ fn wp953_off_writes_nothing_of_a_digest() {
     assert_eq!(runs[0], runs[1]);
 }
 
-/// A stay that the policy declares is one in the digest too. As a mover it would
-/// have the new name in the source alone, and the reader would go to its
-/// compiler, which fails.
+/// A stay that the policy declares is one in the digest too: the front end is told
+/// of the namespace that moves and of what stays in it. As a mover it would have the
+/// new name in the source alone, and the reader would go to its compiler, which
+/// fails.
 #[test]
 fn wp953_a_declared_stay_is_a_stay_of_the_digest() {
     let main = "namespace legacy {
@@ -144,11 +145,83 @@ inline int stays() { return 4; }
 }
 int main() { return legacy::g() + legacy::stays() - 7; }\n";
     let case = Case::with_policy("wp953-stay", "stay legacy::stays()\n", &[("m.cpp", main)]);
-    let ended = without_a_compiler("stay", &case, &FIRST);
-    ended.published();
-    assert_eq!(ended.count("decided_by_digest"), Some(1), "{}", ended.out);
+    let ended = equal_without_a_compiler("stay", &case);
     assert!(ended.ran.patch.contains("acme::g()"), "{}", ended.ran.patch);
     assert!(!ended.ran.patch.contains("acme::stays()"), "{}", ended.ran.patch);
+}
+
+/// So is what a file declares that the run does not own.
+#[test]
+fn wp956_a_read_only_entity_is_a_stay_of_the_digest() {
+    let dep = "namespace legacy { struct Dep { int v; }; inline int dep(Dep d) { return d.v; } }\n";
+    let main = "#include \"dep/dep.h\"
+namespace legacy { namespace { int h() { return 3; } } inline int g() { return h(); } }
+int main() { return legacy::g() + legacy::dep({4}) - 7; }\n";
+    let case = Case::new("wp956-read-only", &[("dep/dep.h", dep), ("m.cpp", main)]);
+    equal_without_a_compiler("read-only", &case);
+}
+
+/// One overload stays and its two siblings move: a stay is an entity, not a name.
+#[test]
+fn wp956_one_overload_stays_and_its_siblings_move() {
+    let main = "namespace legacy {
+inline int f(char) { return 1; }
+inline int f(int) { return 2; }
+inline int f(long) { return 4; }
+}
+int main() { return legacy::f('a') + legacy::f(0) + legacy::f(0L) - 7; }\n";
+    let case = Case::with_policy("wp956-overload", "stay legacy::f(char)\n", &[("m.cpp", main)]);
+    let ended = equal_without_a_compiler("overload", &case);
+    assert!(
+        ended.ran.patch.contains("legacy::f('a') + acme::f(0) + acme::f(0L)"),
+        "{}",
+        ended.ran.patch
+    );
+}
+
+/// The front end cannot leave a member of an unnamed namespace behind. The reader's
+/// digest is `unknown` with the front end's name for that, and the compiler is asked.
+#[test]
+fn wp956_a_stay_in_an_unnamed_namespace_is_unknown() {
+    let main = "namespace legacy {
+namespace { int stay() { return 3; } }
+inline int g() { return 4; }
+}
+int main() { return legacy::stay() + legacy::g() - 7; }\n";
+    let policy = "stay legacy::(anonymous namespace)::stay()\n";
+    let case = Case::with_policy("wp956-unnamed-stay", policy, &[("m.cpp", main)]);
+    unknown_for("unnamed-stay", &case, "StayInUnnamedNamespace");
+}
+
+/// The front end moves a whole namespace only to a path that the source does not
+/// have. A destination that holds code already makes the reader `unknown`. The list
+/// of the members that move, which the map was before, is `equal` here.
+#[test]
+fn known_front_end_wp956_an_occupied_destination_is_unknown() {
+    let main = "namespace acme { inline int there() { return 3; } }
+namespace legacy { inline int g() { return 4; } }
+int main() { return acme::there() + legacy::g() - 7; }\n";
+    unknown_for("occupied", &program("occupied", main), "DestinationCollision of the namespace");
+}
+
+/// The front end refuses the map of the reader with `error`. The records accept the
+/// reader, and the compiler has the last word as without the digest.
+fn unknown_for(tag: &str, case: &Case, error: &str) {
+    let clang = |_: &Path| clang().path.display().to_string();
+    let ended = run_by(tag, case, clang, &FIRST);
+    ended.published();
+    assert_eq!(ended.count("decided_by_digest"), Some(0), "{}", ended.out);
+    assert_eq!(ended.table("accepted", "unknown"), 1, "{}", ended.out);
+    let why = format!("source: the front end refuses the move of the plan: {error}");
+    assert_eq!(ended.reasons(), [why]);
+}
+
+/// The digest accepts the reader, with `first` and a compiler that fails if it runs.
+fn equal_without_a_compiler(tag: &str, case: &Case) -> Ended {
+    let ended = without_a_compiler(tag, case, &FIRST);
+    ended.published();
+    assert_eq!(ended.count("decided_by_digest"), Some(1), "{}", ended.out);
+    ended
 }
 
 /// With `--cross-check-compiled` an equal digest does not hide what the compiler
@@ -258,44 +331,54 @@ fn wp956_a_class_is_equal() {
     }
 }
 
-/// `main` is moved right, and the digest calls it different, for a row that the
-/// source alone has: the run names the reader and its first row, which has `name`.
-fn wrongly_different(tag: &str, main: &str, name: &str) {
-    let case = program(tag, main);
+/// The name that a function has of itself is other text after the move. It is in no
+/// code here, so the records and the compiler accept the reader. The digest is equal
+/// only in its core, which accepts nothing, and `only` refuses.
+#[test]
+fn wp956_equal_in_core_accepts_nothing() {
+    let main = "namespace legacy {
+inline int g() { if (false) (void)__PRETTY_FUNCTION__[0]; return 7; }
+}
+int main() { return legacy::g() - 7; }\n";
+    let case = program("core", main);
     let clang = |_: &Path| clang().path.display().to_string();
-    let first = run_by(tag, &case, clang, &FIRST);
+    let first = run_by("core", &case, clang, &FIRST);
     first.published();
-    assert_eq!(first.table("accepted", "different"), 1);
-    let line = first.out.lines().find(|l| l.starts_with("accepted by records, digest different"));
-    let line = line.unwrap();
-    assert!(line.contains(": 1 reader(s), first ") && line.contains(name), "{line}");
-    refused_for(&run_by(tag, &case, clang, &ONLY), "digest_different", "removed");
+    assert_eq!(first.count("decided_by_digest"), Some(0), "{}", first.out);
+    assert_eq!(first.table("accepted", "equal_in_core"), 1, "{}", first.out);
+    refused_for(&run_by("core-only", &case, clang, &ONLY), "digest_different", "equal_in_core");
 }
 
-/// The front end's move map cannot select an unnamed namespace, so its members
-/// keep the old name in the source.
+/// The members of an unnamed namespace move with the namespace around it, also
+/// where something else in that one stays.
 #[test]
-fn known_wrong_wp953_a_member_of_an_unnamed_namespace_is_different() {
+fn wp956_a_member_of_an_unnamed_namespace_is_equal() {
     let main = "namespace legacy { namespace { int h() { return 7; } } int g() { return h(); } }
 int main() { return legacy::g() - 7; }\n";
-    wrongly_different("unnamed", main, "::h()`");
+    equal_without_a_compiler("unnamed", &program("unnamed", main));
+    let main = "namespace legacy {
+namespace { int h() { return 3; } }
+int g() { return h(); }
+int stays() { return 4; }
+}
+int main() { return legacy::g() + legacy::stays() - 7; }\n";
+    let policy = "stay legacy::stays()\n";
+    let case = Case::with_policy("wp956-unnamed-beside", policy, &[("m.cpp", main)]);
+    equal_without_a_compiler("unnamed-beside", &case);
 }
 
-/// The key of a function template has the expression in its return type, and a
-/// function template that is called there by a qualified name keeps its old name in
-/// the source. Without the qualifier, or for a function that is no template, the
-/// two sides are equal.
+/// The key of a function template has the expression in its return type. A template
+/// that is called there by a qualified name moves in it, also beside a stay.
 #[test]
-fn known_wrong_wp953_a_qualified_call_in_a_signature_is_different() {
+fn wp956_a_qualified_call_in_a_signature_is_equal() {
     let main = "namespace legacy { namespace in { template <class T> int k(T) { return 7; } }
-template <class T> auto f(T t) -> decltype(in::k(t)) { return in::k(t); } }
-int main() { return legacy::f(0) - 7; }\n";
-    // `main` differs for what it calls.
-    wrongly_different("signature", main, "`main()` different");
-    let equal = main.replace("decltype(in::k(t))", "int");
-    let ended = without_a_compiler("signature-plain", &program("signature-plain", &equal), &FIRST);
-    ended.published();
-    assert_eq!(ended.count("decided_by_digest"), Some(1), "{}", ended.out);
+template <class T> auto f(T t) -> decltype(in::k(t)) { return in::k(t); }
+inline int stays() { return 0; } }
+int main() { return legacy::f(0) - 7 + legacy::stays(); }\n";
+    equal_without_a_compiler("signature", &program("signature", main));
+    let policy = "stay legacy::stays()\n";
+    let case = Case::with_policy("wp956-signature-beside", policy, &[("m.cpp", main)]);
+    equal_without_a_compiler("signature-beside", &case);
 }
 
 /// A reader that does not parse has no digest that is equal, also if no edit
