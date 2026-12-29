@@ -5,7 +5,7 @@ use super::wp463_ladders::rows;
 use super::*;
 use std::collections::BTreeSet;
 
-const STANDARDS: [&str; 2] = ["c++17", "c++23"];
+pub(super) const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 const DECIDED: [&str; 4] = [
     "decided_by_records",
     "decided_by_compiler_equal_rows",
@@ -77,7 +77,7 @@ fn run(
     (code, summary, fs::read_to_string(root.join("stdout")).unwrap())
 }
 
-fn items(list: &Value) -> &[Value] {
+pub(super) fn items(list: &Value) -> &[Value] {
     rows(list, "items")
 }
 
@@ -85,11 +85,11 @@ fn readers(item: &Value) -> &Value {
     get_field(item, "readers").unwrap()
 }
 
-fn strings<'a>(of: &'a Value, key: &str) -> Vec<&'a str> {
+pub(super) fn strings<'a>(of: &'a Value, key: &str) -> Vec<&'a str> {
     rows(of, key).iter().map(|v| v.as_str().unwrap()).collect()
 }
 
-fn id(item: &Value) -> &str {
+pub(super) fn id(item: &Value) -> &str {
     get_str(item, "id").unwrap()
 }
 
@@ -104,16 +104,17 @@ fn place(of: &Value) -> (&str, u64, u64) {
     (file, get_u64(of, "line").unwrap(), get_u64(of, "column").unwrap())
 }
 
-fn at(item: &Value) -> (&str, u64, u64) {
+pub(super) fn at(item: &Value) -> (&str, u64, u64) {
     place(get_field(item, "place").unwrap())
 }
 
-fn entities(item: &Value) -> Vec<[&str; 3]> {
+pub(super) fn entities(item: &Value) -> Vec<[&str; 3]> {
     let listed = rows(item, "entities").iter();
     listed.map(|e| ["name", "role", "side"].map(|key| get_str(e, key).unwrap())).collect()
 }
 
-const REDEFINED: [&str; 4] = ["spelling", "sema_redefinition", "gap", "not_parsed"];
+const REDEFINED: [&str; 4] =
+    ["collision/declaration", "sema_redefinition", "conflict", "not_parsed"];
 
 #[test]
 fn wp945_the_readers_of_one_cause_are_one_item() {
@@ -127,21 +128,25 @@ fn wp945_the_readers_of_one_cause_are_one_item() {
         let [item] = items(&list) else { panic!("{list:?}") };
         assert_eq!(what(item), REDEFINED);
         assert_eq!((get_u64(item, "order"), get_field(item, "after")), (Some(1), None));
-        assert_eq!(get_str(item, "state"), Some("open"));
+        assert_eq!(get_str(item, "state"), Some("looked_past"));
         assert_eq!(get_u64(readers(item), "count"), Some(3));
         let mains = strings(readers(item), "first");
         let ends: Vec<_> = mains.iter().map(|m| m.rsplit('/').next().unwrap()).collect();
         assert_eq!(ends, ["a.cpp", "b.cpp", "m.cpp"]);
         assert_eq!(get_str(readers(item), "witness"), Some(mains[0]));
         assert_eq!(at(item), ("t.h", 3, 24));
-        assert_eq!(entities(item), [["old::T", "enclosing", "moves"]]);
+        let pair = [["old::T", "subject", "moves"], ["neu::T", "other", "read_only"]];
+        assert_eq!(entities(item), pair);
         assert!(rows(item, "resolutions").is_empty());
-        assert_eq!((get_u64(&list, "conflict"), get_u64(&list, "gap")), (Some(0), Some(1)));
+        assert_eq!((get_u64(&list, "conflict"), get_u64(&list, "gap")), (Some(1), Some(0)));
         // The last line names the file, and the text has the same item.
         let file = root.join("rounds/conflicts.json");
         assert_eq!(line, format!("1 cause(s) in {}", file.display()));
         let text = fs::read_to_string(root.join("rounds/conflicts.txt")).unwrap();
-        assert!(text.contains(&format!("\n{} gap spelling (sema_redefinition)\n", id(item))));
+        assert!(text.contains(&format!(
+            "\n{} conflict collision/declaration (sema_redefinition), looked past\n",
+            id(item)
+        )));
         // Nothing is written of the image.
         assert!(!root.join("final.patch").exists());
     }

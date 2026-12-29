@@ -109,6 +109,8 @@ pub const DEFAULT_LOCATE: u64 = 16;
 /// `--max-rounds` default for hidden `slip migrate run` (`docs/wp/WP-272.md`).
 pub const DEFAULT_MIGRATE_MAX_ROUNDS: u64 = 4;
 pub const DEFAULT_MIGRATE_JUDGE_ROUNDS: u64 = 4;
+/// `--look-past` (WP-950).
+const DEFAULT_LOOK_PAST: u64 = 2;
 
 /// What the command line asks for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -559,6 +561,9 @@ pub struct MigrateRunArgs {
     /// Without it one plan is searched and a rejection ends the run (WP-942).
     /// For comparisons, so no usage text names it.
     pub back_out: bool,
+    /// `--look-past`: how many more plans a judged run makes to see what its
+    /// collisions of declarations hide (WP-950). None of them is published.
+    pub look_past: u64,
     /// `--compiler`, `--allow-not-compiled` and `--allow-not-asked` (WP-713).
     pub(crate) compilers: Compilers,
     /// `--records-only`: what is emitted is not compared (WP-794).
@@ -1674,6 +1679,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--residue-budget",
         "--passes",
         "--judge-rounds",
+        "--look-past",
         "--site-ladders",
         "--judged-control",
         "--back-out",
@@ -1739,6 +1745,14 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     if back_out && !judged_control {
         return usage("`--back-out` requires `--judged-control`");
     }
+    let look_past = values.number("--look-past", 0)?;
+    if look_past.is_some() && !judged_control {
+        return usage("`--look-past` requires `--judged-control`");
+    }
+    if look_past.is_some_and(|plans| plans > 0) && back_out {
+        return usage("`--look-past` is not for `--back-out`, whose plans can be published");
+    }
+    let look_past = look_past.unwrap_or(DEFAULT_LOOK_PAST);
     let no_old_spelling_aliases = values.flag("--no-old-spelling-aliases");
     if no_old_spelling_aliases && !site_ladders {
         return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
@@ -1819,6 +1833,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         site_ladders,
         judged_control,
         back_out,
+        look_past,
         records_only,
         hold_unseen_rows,
         compilers,

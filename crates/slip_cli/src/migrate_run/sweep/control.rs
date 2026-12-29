@@ -8,7 +8,7 @@
 //! Only with `--back-out` do the moving units that the rejection names stay,
 //! and the next search starts from a new plan (`stay`).
 use super::*;
-use crate::migrate_run::{protocol, reach};
+use crate::migrate_run::{one_pass, protocol, reach};
 use protocol::{Delta, Unit};
 use std::rc::Rc;
 #[cfg(test)]
@@ -16,6 +16,7 @@ mod audit;
 mod compare;
 pub(in super::super) mod conflicts;
 mod late;
+mod past;
 mod prepare;
 mod proposals;
 mod rows;
@@ -23,6 +24,7 @@ mod stay;
 use compare::Measured;
 use image::{Declare, Refused};
 pub(super) use late::Failed;
+pub(super) use past::LookPast;
 use prepare::Prepared;
 pub(super) use stay::Narrow;
 
@@ -257,8 +259,12 @@ pub(super) fn run(
     driver: &mut Driver,
     err: &mut dyn Write,
 ) -> Result<Outcome> {
-    // The caller can plan again. A list is of the last plan alone.
-    basis.args.rounds_dir.as_deref().map_or(Ok(()), conflicts::clear)?;
+    // The caller can plan again. A list is of the last plan alone, and of those
+    // that only look past what it shows.
+    let looks_past = p.trace.past.plans > 0;
+    if !looks_past {
+        basis.args.rounds_dir.as_deref().map_or(Ok(()), conflicts::clear)?;
+    }
     let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
     let owned = movers.iter().chain(&plan.stayer_units).copied().collect();
     let complete = complete_map(basis, driver, err)?;
@@ -266,7 +272,7 @@ pub(super) fn run(
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
     if complete && p.keep_unwritten(basis, first_id, context.table, driver)? {
-        let pins = Pins::Exactly(p.trace.run.pins());
+        let pins = Pins::Exactly(p.trace.pins_with([]));
         return Ok(p.plan_again((basis.round, basis_id, 0), counts, judged, pins));
     }
     let mut engine = Engine {
@@ -324,10 +330,14 @@ pub(super) fn run(
                 }
                 let answer = Rc::into_inner(c.judgment).expect("the search dropped its cache");
                 let m = answer.evidence;
-                driver.images.ends_on(Digest(c.id.overlay));
+                // What the summary says of the readers is of the image proposed.
+                if !looks_past {
+                    driver.images.ends_on(Digest(c.id.overlay));
+                }
                 m.frame.restore(&mut p);
                 p.last_round = m.verdict.verify_round;
-                if result.stop == protocol::Stop::Published {
+                let accepted = result.stop == protocol::Stop::Published;
+                if accepted && !looks_past {
                     let image = c.image;
                     basis.publish(&image.set, image.set_id)?;
                     p.placement = m.evidence;
@@ -355,8 +365,15 @@ pub(super) fn run(
                         table: context.table,
                         p: &p,
                         basis,
+                        accepted,
                     };
-                    fields.extend(judged.write()?.map(|at| (conflicts::FIELD.into(), at)));
+                    let list = judged.list();
+                    if p.look_past(list, basis, context.table, driver, judges)? {
+                        let pins = Pins::Exactly(p.trace.pins_with([]));
+                        let at = (basis.round, basis_id, p.last_round);
+                        p.trace.past.searched.push(trace);
+                        return Ok(p.plan_again(at, counts, judges, pins));
+                    }
                 }
                 gate = Some(m.verdict);
                 refutations = m.refutations;
@@ -364,7 +381,10 @@ pub(super) fn run(
             stop
         }
     };
+    let stop = if looks_past { one_pass::CONFLICTS } else { stop };
+    let mut trace = p.trace.past.report(trace);
     if let Value::Object(fields) = &mut trace {
+        fields.extend(p.trace.past.written().map(|at| (conflicts::FIELD.into(), at)));
         fields.extend(p.stayed());
     }
     let gate = (gate, refutations);

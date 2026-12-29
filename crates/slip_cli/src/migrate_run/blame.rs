@@ -151,7 +151,7 @@ impl Survey {
     }
 
     /// What `path` declares: its member units and its turned aliases.
-    fn declared(&self, path: &[u8]) -> impl Iterator<Item = &MemberUnit> {
+    pub fn declared(&self, path: &[u8]) -> impl Iterator<Item = &MemberUnit> {
         [&self.members, &self.turned].into_iter().filter_map(|all| all.get(path)).flatten()
     }
 

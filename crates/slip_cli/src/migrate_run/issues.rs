@@ -159,6 +159,7 @@ fn folded(o: &slip_verify::ownership::OwnershipFoldResult, out: &mut Vec<Issue>)
             vec![
                 ("kind", Value::Str(c.kind.name().into())),
                 ("key", digest(&c.key)),
+                ("name", Value::Str(c.name.clone())),
                 ("made_key", digest(&c.made_key)),
                 ("made", place(&c.made_file, c.made_line, c.made_column)),
                 ("fixed", place(&c.fixed_file, c.fixed_line, c.fixed_column)),

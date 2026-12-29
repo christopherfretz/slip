@@ -143,7 +143,7 @@ impl Projection {
         let name = |key: &Digest| table.label(key).unwrap_or_default().to_owned();
         let judged = basis.args.judged_control;
         let pins = if judged {
-            Pins::Exactly(self.trace.run.pins_with(unwritten.keys().copied()))
+            Pins::Exactly(self.trace.pins_with(unwritten.keys().copied()))
         } else {
             Pins::Add(self.pins.iter().chain(unwritten.keys()).copied().collect())
         };

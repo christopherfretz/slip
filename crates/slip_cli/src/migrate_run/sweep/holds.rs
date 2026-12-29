@@ -483,7 +483,22 @@ impl Trace {
     }
 
     pub(in super::super) fn causes(&self) -> Causes {
-        self.run.causes()
+        let mut kept = self.run.causes();
+        self.past.explain(&mut kept);
+        kept
+    }
+
+    /// All that the next plan keeps back, with `more`.
+    pub(in super::super) fn pins_with(
+        &self,
+        more: impl IntoIterator<Item = Digest>,
+    ) -> BTreeSet<Digest> {
+        self.run.pins_with(self.past.stays().chain(more))
+    }
+
+    /// The plans made only to look past a collision.
+    pub(in super::super) fn looked_past(&self) -> u64 {
+        self.past.plans
     }
 
     /// WP-819, a trial: what a trial keeps back in the first plan, as the hold of
@@ -519,7 +534,7 @@ impl Trace {
             places.entry((path.clone(), *lo)).or_insert_with(BTreeSet::new).insert(key);
         }
         self.run.push(hold.openings("name", places), &[])?;
-        Ok(self.run.pins())
+        Ok(self.pins_with([]))
     }
 }
 

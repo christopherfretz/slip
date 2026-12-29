@@ -651,6 +651,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_created = BTreeSet::new();
     let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
+    let mut looked_past = 0;
     let mut judge_driver = judge::Driver::new(a.site_ladders, a.records_only);
     judge_driver.second = second.map(|judge| {
         second::Second::new(judge, &ownership, entities, released, a.hold_unseen_rows)
@@ -1285,6 +1286,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     }
                     ladder_survey = next.survey;
                     sweep_trace = next.trace;
+                    looked_past = sweep_trace.looked_past();
                     refolded = next_fold.take();
                     sweep_replans += 1;
                     continue;
@@ -2301,7 +2303,15 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
     let one_pass = a.judged_control && !a.back_out;
-    if one_pass && final_edit_set.is_none() && one_pass::is_conflict(&final_stop_reason) {
+    // A plan that looks past a collision keeps back what nobody declared to stay.
+    // Nothing of it is published, however it ended (WP-950).
+    if looked_past > 0 {
+        (final_edit_set, final_judged) = (None, None);
+    }
+    if one_pass
+        && final_edit_set.is_none()
+        && (looked_past > 0 || one_pass::is_conflict(&final_stop_reason))
+    {
         one_pass::CONFLICTS.clone_into(&mut final_stop_reason);
         if let Some(last) = rounds.last_mut() {
             last.stop_reason.clone_from(&final_stop_reason);

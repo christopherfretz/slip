@@ -389,6 +389,8 @@ pub(super) struct Trace {
     /// Each hold of the judged control with its origin. What that keeps back is
     /// what these say.
     run: holds::RunLedger,
+    /// WP-950: what stays only to see what a collision hides, and the list.
+    past: control::LookPast,
     /// The units that the judged control kept back, for its report.
     stays: Vec<Value>,
     /// The readers for whose first error a unit stayed.

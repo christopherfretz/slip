@@ -1,0 +1,340 @@
+//! WP-950, `spec/landed/migrate/WP-950.md`: a redefinition is a conflict by equal
+//! keys, and a run that stops on one plans again to list what it hides.
+use super::conflict_list::{STANDARDS, at, entities, id, items, strings};
+use super::wp438_judge::run_to_end;
+use super::wp463_ladders::rows;
+use super::*;
+use std::collections::BTreeSet;
+
+/// The exit code, the summary, the list and the output of a run.
+fn run(
+    root: &Path,
+    main: &str,
+    files: &[(&str, &str)],
+    standard: &str,
+    more: &[&str],
+) -> (i32, Value, Option<Value>, String) {
+    let rounds = root.join("rounds");
+    let mut options = vec!["--judged-control", "--closed-world", "--from", "old", "--to", "neu"];
+    options.extend(["--rounds-dir", rounds.to_str().unwrap()]);
+    options.extend(more);
+    if !more.contains(&"-j") {
+        options.extend(["-j", "1"]);
+    }
+    let (code, _, summary) = run_to_end(root, "40", main, "", files, (&options, standard), |_| {});
+    let list = fs::read(rounds.join("conflicts.json")).ok();
+    let list = list.map(|bytes| json::parse(&bytes).unwrap());
+    // Nothing is written of any image, and the tree is as it was.
+    if code != 0 {
+        assert!(!root.join("final.patch").exists());
+    }
+    for (name, text) in files.iter().chain([&("m.cpp", main)]) {
+        assert_eq!(fs::read_to_string(root.join("src").join(name)).unwrap(), *text);
+    }
+    (code, summary, list, fs::read_to_string(root.join("stdout")).unwrap())
+}
+
+/// The same for a run that ends with a list.
+fn listed(
+    root: &Path,
+    main: &str,
+    files: &[(&str, &str)],
+    standard: &str,
+    more: &[&str],
+) -> (Value, String) {
+    let (code, summary, list, out) = run(root, main, files, standard, more);
+    assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{out}");
+    let list = list.unwrap_or_else(|| panic!("{out}"));
+    let count = items(&list).len();
+    assert!(out.ends_with(&format!(
+        "{count} cause(s) in {}\n",
+        root.join("rounds/conflicts.json").display()
+    )));
+    let of = |label| items(&list).iter().filter(|i| get_str(i, "label") == Some(label)).count();
+    let said = ["conflict", "gap"].map(|label| get_u64(&list, label));
+    assert_eq!(said, ["conflict", "gap"].map(|label| Some(of(label) as u64)));
+    (list, out)
+}
+
+/// The plans after the first, and what stayed in them.
+fn past(list: &Value) -> (u64, Vec<&str>) {
+    let header = get_field(list, "look_past").unwrap();
+    (get_u64(header, "plans").unwrap(), strings(header, "stays"))
+}
+
+/// Class, kind and state.
+fn of(item: &Value) -> [&str; 3] {
+    ["class", "kind", "state"].map(|key| get_str(item, key).unwrap())
+}
+
+fn seen_past(item: &Value) -> Vec<&str> {
+    get_field(item, "seen_past").map_or_else(Vec::new, |_| strings(item, "seen_past"))
+}
+
+fn owned(item: &Value) -> Vec<Value> {
+    rows(item, "entities").iter().map(|e| get_field(e, "owned").unwrap().clone()).collect()
+}
+
+const CLASS: &str = "collision/declaration";
+const REDEFINED: [&str; 3] = [CLASS, "sema_redefinition", "looked_past"];
+
+#[test]
+fn wp950_two_classes_of_one_reader_are_two_collisions() {
+    let taken = "#pragma once\nnamespace neu { struct T { int v; }; struct U { int v; }; }\n";
+    let main = "#include \"dep/neu.h\"\nnamespace old { struct T {}; struct U {}; }\n\
+                int main() { old::T t; old::U u; (void)t; (void)u; }\n";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp950-two-{standard}"));
+        let (list, _) = listed(&root, main, &[("dep/neu.h", taken)], standard, &[]);
+        let [t, u] = items(&list) else { panic!("{list:?}") };
+        for (item, name, column) in [(t, "T", 24), (u, "U", 37)] {
+            assert_eq!((of(item), get_str(item, "label")), (REDEFINED, Some("conflict")));
+            assert_eq!(at(item), ("m.cpp", 2, column));
+            let (mover, met) = (format!("old::{name}"), format!("neu::{name}"));
+            assert_eq!(
+                entities(item),
+                [[&*mover, "subject", "moves"], [&*met, "other", "read_only"]]
+            );
+            assert_eq!(owned(item), [Value::Bool(true), Value::Null]);
+            let kinds: Vec<_> =
+                rows(item, "entities").iter().map(|e| get_str(e, "kind").unwrap()).collect();
+            assert_eq!(kinds, ["class", "class"]);
+            assert!(seen_past(item).is_empty());
+        }
+        assert_eq!(past(&list), (1, vec!["old::T", "old::U"]));
+    }
+}
+
+const HIDES: &str = "#pragma once\nnamespace neu { struct T { int v; }; \
+                     inline int pick(char) { return 1; } }\n";
+const HIDDEN: &str = "#include \"dep/neu.h\"\nnamespace old { struct T {}; }\n\
+                      namespace old { inline int pick(unsigned char) { return 2; } }\n\
+                      int main() { old::T t; (void)t; char c = 0; return old::pick(c) - 2; }\n";
+
+#[test]
+fn wp950_a_cause_behind_a_collision_is_seen_past_it() {
+    for standard in STANDARDS {
+        let mut ids = Vec::new();
+        let root = test_root(&format!("wp950-behind-{standard}"));
+        for more in [["-j", "1"], ["-j", "4"]] {
+            if root.join("store").exists() {
+                fs::remove_dir_all(root.join("store")).unwrap();
+            }
+            let (list, _) = listed(&root, HIDDEN, &[("dep/neu.h", HIDES)], standard, &more);
+            let [t, pick] = items(&list) else { panic!("{list:?}") };
+            assert_eq!(of(t), REDEFINED);
+            assert_eq!(of(pick), ["collision/binding", "denotes_other", "open"]);
+            assert_eq!((seen_past(t), seen_past(pick)), (vec![], vec![id(t)]));
+            assert_eq!(past(&list), (1, vec!["old::T"]));
+            ids.push([t, pick].map(|item| id(item).to_owned()));
+        }
+        assert_eq!(ids[0], ids[1], "one worker and four");
+        fs::remove_dir_all(root.join("store")).unwrap();
+        let off = ["--look-past", "0"];
+        let (list, _) = listed(&root, HIDDEN, &[("dep/neu.h", HIDES)], standard, &off);
+        let [t] = items(&list) else { panic!("{list:?}") };
+        assert_eq!((of(t), id(t)), ([CLASS, "sema_redefinition", "open"], &*ids[0][0]));
+        assert_eq!(past(&list), (0, vec![]));
+    }
+}
+
+#[test]
+fn wp950_one_function_defined_in_both_is_a_collision() {
+    let taken = "#pragma once\nnamespace neu { inline bool isA(char c) { return c == 'a'; } }\n";
+    let main = "#include \"dep/neu.h\"\n\
+                namespace old { inline bool isA(char c) { return c == 'A'; } }\n\
+                int main() { return old::isA('b'); }\n";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp950-function-{standard}"));
+        let (list, _) = listed(&root, main, &[("dep/neu.h", taken)], standard, &[]);
+        let [item] = items(&list) else { panic!("{list:?}") };
+        assert_eq!(of(item), REDEFINED);
+        let named = entities(item);
+        assert_eq!([named[0][1], named[1][1]], ["subject", "other"], "{named:?}");
+        assert!(named[0][0].starts_with("old::isA"), "{named:?}");
+        assert!(named[1][0].starts_with("neu::isA"), "{named:?}");
+    }
+}
+
+/// Two declarations are named, and their keys differ.
+#[test]
+fn wp950_a_failed_call_with_candidates_is_no_collision() {
+    let taken = "#pragma once\nnamespace neu { struct P {}; inline int pick(P) { return 1; } }\n";
+    let main = "#include \"dep/neu.h\"\nnamespace old { struct A { operator neu::P() const \
+                { return {}; } operator int() const { return 0; } };\n\
+                inline int pick(int) { return 2; }\n\
+                inline int use() { return pick(A{}); } }\n\
+                int main() { return old::use() - 2; }\n";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp950-call-{standard}"));
+        let (list, _) = listed(&root, main, &[("dep/neu.h", taken)], standard, &[]);
+        let [item] = items(&list) else { panic!("{list:?}") };
+        assert_eq!(of(item), ["spelling", "sema_ovl_ambiguous_call", "open"]);
+        assert_eq!(get_str(item, "label"), Some("gap"));
+        assert_eq!(past(&list), (0, vec![]));
+    }
+}
+
+/// With `T` in its place every reader accepts the image, and still nothing is
+/// published.
+#[test]
+fn wp950_an_accepted_plan_that_looks_past_is_not_published() {
+    let taken = "#pragma once\nnamespace neu { struct T { int v; }; }\n";
+    let two = "#include \"dep/neu.h\"\nnamespace old { struct T {}; struct V { int v; }; }\n\
+               int main() { old::T t; old::V v{0}; (void)t; return v.v; }\n";
+    let one = "#include \"dep/neu.h\"\nnamespace old { struct T {}; }\n\
+               int main() { old::T t; (void)t; }\n";
+    for standard in STANDARDS {
+        // In the second program nothing is left to move.
+        for (tag, main) in [("two", two), ("one", one)] {
+            let root = test_root(&format!("wp950-accepted-{tag}-{standard}"));
+            let (list, out) = listed(&root, main, &[("dep/neu.h", taken)], standard, &[]);
+            let [t] = items(&list) else { panic!("{list:?}") };
+            assert_eq!((of(t), past(&list)), (REDEFINED, (1, vec!["old::T"])), "{tag}");
+            // The report is that of the plan that was proposed.
+            assert!(out.contains("0 decided_by_compiler_differing_rows, 1 not_decided"), "{out}");
+            assert!(out.contains("\njudged control: rejected, "), "{out}");
+        }
+    }
+}
+
+/// Each collision is there only when the one before it is out of the way: a
+/// refused definition leaves the type that the next one is declared with.
+const CHAIN: [&str; 2] = [
+    "#pragma once\nnamespace neu { struct T { long v; }; inline char f(int) { return 1; }\n\
+     inline int g(int) { return 1; } }\n",
+    "#include \"dep/neu.h\"\nnamespace old { struct T { int v; };\n\
+     inline int f(decltype(T::v)) { return 2; }\n\
+     inline int g(decltype(f(0))) { return 3; } }\nint main() { return old::g(1) - 3; }\n",
+];
+
+#[test]
+fn wp950_no_more_plans_are_made_than_asked_for() {
+    let [taken, main] = CHAIN;
+    for standard in STANDARDS {
+        for (most, plans) in [("0", 0), ("1", 1), ("2", 2), ("3", 3)] {
+            let root = test_root(&format!("wp950-chain-{most}-{standard}"));
+            let more = ["--look-past", most];
+            let (list, _) = listed(&root, main, &[("dep/neu.h", taken)], standard, &more);
+            let found: Vec<_> = items(&list).iter().filter(|i| of(i)[0] == CLASS).collect();
+            assert_eq!(past(&list).0, plans, "{list:?}");
+            assert_eq!(found.len() as u64, (plans + 1).min(3), "{list:?}");
+            for (n, item) in found.iter().enumerate() {
+                let state = if (n as u64) < plans { "looked_past" } else { "open" };
+                assert_eq!(of(item)[2], state, "{list:?}");
+                let before: BTreeSet<_> = found[..n].iter().map(|i| id(i)).collect();
+                assert_eq!(seen_past(item).into_iter().collect::<BTreeSet<_>>(), before);
+            }
+        }
+    }
+}
+
+#[test]
+fn wp950_an_owned_destination_is_named_with_its_side() {
+    let files = [("n.h", "#pragma once\nnamespace neu { struct T { int v; }; }\n")];
+    let main = "#include \"n.h\"\nnamespace old { struct T {}; }\n\
+                int main() { old::T t; neu::T n{0}; (void)t; return n.v; }\n";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp950-owned-{standard}"));
+        let (list, _) = listed(&root, main, &files, standard, &[]);
+        let [item] = items(&list) else { panic!("{list:?}") };
+        assert_eq!(of(item), REDEFINED);
+        assert_eq!(
+            entities(item),
+            [["old::T", "subject", "moves"], ["neu::T", "other", "destination"]]
+        );
+        assert_eq!(owned(item), [Value::Bool(true), Value::Bool(true)]);
+    }
+}
+
+/// The two have one name and two keys, and C++ lets them be declared together.
+#[test]
+fn wp950_a_function_and_a_class_of_one_name_have_two_keys() {
+    let taken = "#pragma once\nnamespace neu { struct T { int v; }; }\n";
+    let main = "#include \"dep/neu.h\"\nnamespace old { inline int T(char) { return 0; } }\n\
+                int main() { neu::T t{0}; return old::T('a') + t.v; }\n";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp950-kinds-{standard}"));
+        let (_, _, list, out) = run(&root, main, &[("dep/neu.h", taken)], standard, &[]);
+        if let Some(list) = list {
+            assert!(items(&list).iter().all(|i| of(i)[0] != CLASS), "{list:?}");
+            assert_eq!(past(&list), (0, vec![]), "{out}");
+        }
+    }
+}
+
+#[test]
+fn wp950_a_collision_is_seen_through_an_expansion() {
+    // One macro has the name as its argument, and the other one in its body.
+    let def = "#pragma once\n#define DEF struct T { int v; };\n";
+    let taken = "#pragma once\nnamespace neu { DEF }\n";
+    let body = "#include \"def.h\"\n#include \"dep/neu.h\"\nnamespace old { DEF }\nint main() { old::T t{0}; return t.v; }\n";
+    let argument = "#include \"def.h\"\n#include \"dep/neu.h\"\n#define DECL(N) struct N {};\n\
+                    namespace old { DECL(T) }\nint main() { old::T t; (void)t; }\n";
+    for standard in STANDARDS {
+        for (tag, main) in [("body", body), ("argument", argument)] {
+            let root = test_root(&format!("wp950-macro-{tag}-{standard}"));
+            let (list, _) =
+                listed(&root, main, &[("dep/neu.h", taken), ("def.h", def)], standard, &[]);
+            let [item] = items(&list) else { panic!("{tag}: {list:?}") };
+            assert_eq!(of(item), REDEFINED, "{tag}");
+            let named = entities(item);
+            assert_eq!(named[..2].iter().map(|e| e[0]).collect::<Vec<_>>(), ["old::T", "neu::T"]);
+        }
+    }
+}
+
+/// No reader sees both, so each of them parses.
+#[test]
+fn wp950_two_declarations_that_no_reader_sees_together_collide() {
+    let a = "namespace old { struct T { int v; }; }\nint a() { return old::T{1}.v; }\n";
+    let main = "#include \"dep/neu.h\"\nint main() { return neu::T{0}.v; }\n";
+    let taken = "#pragma once\nnamespace neu { struct T { int v; }; }\n";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp950-apart-{standard}"));
+        let files = [("dep/neu.h", taken), ("a.cpp", a)];
+        let (list, _) = listed(&root, main, &files, standard, &[]);
+        let [item] = items(&list) else { panic!("{list:?}") };
+        assert_eq!(of(item), [CLASS, "ownership_merge", "looked_past"]);
+        assert_eq!(
+            entities(item),
+            [["old::T", "subject", "moves"], ["neu::T", "other", "read_only"]]
+        );
+        assert_eq!(past(&list), (1, vec!["old::T"]));
+    }
+}
+
+/// The two readers include the two headers in another order, so the front end
+/// refuses another one of the two in each.
+#[test]
+fn wp950_a_collision_is_one_item_from_both_sides() {
+    let taken = "#pragma once\nnamespace neu { struct T { int v; }; }\n";
+    let t = "#pragma once\nnamespace old { struct T {}; }\n";
+    let main = "#include \"t.h\"\n#include \"dep/neu.h\"\nint main() {}\n";
+    let a = "#include \"dep/neu.h\"\n#include \"t.h\"\n";
+    let files = [("dep/neu.h", taken), ("t.h", t), ("a.cpp", a)];
+    let root = test_root("wp950-sides");
+    let (list, _) = listed(&root, main, &files, "c++17", &[]);
+    let [item] = items(&list) else { panic!("{list:?}") };
+    assert_eq!((of(item), at(item)), (REDEFINED, ("t.h", 2, 24)));
+    assert_eq!(get_u64(get_field(item, "readers").unwrap(), "count"), Some(2));
+}
+
+#[test]
+fn wp950_look_past_is_an_option_of_the_judged_run() {
+    let said = |more: &[&str]| {
+        let root = test_root("wp950-usage");
+        let mut args = os(&["migrate", "run", "--db", "none", "--from", "a", "--to", "b"]);
+        args.extend(os(&["--owned"]));
+        args.push(root.as_os_str().to_owned());
+        args.extend(os(more));
+        let (code, _, err) = run_slip_env(&args, Some("1"));
+        (code, err)
+    };
+    let (code, err) = said(&["--look-past", "1"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("`--look-past` requires `--judged-control`"), "{err}");
+    let (code, err) = said(&["--judged-control", "--back-out", "--look-past", "1"]);
+    assert_eq!(code, 2, "{err}");
+    assert!(err.contains("`--look-past` is not for `--back-out`"), "{err}");
+}
