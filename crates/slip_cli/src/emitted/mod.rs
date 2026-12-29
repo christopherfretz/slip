@@ -12,10 +12,14 @@ mod tree;
 use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
-use slip_model::migrate::symbols::{Owners, SymbolRow};
+use slip_model::migrate::symbols::{NameTexts, Owners, SymbolRow};
 
+pub(crate) use compare::ChangedText;
 pub(crate) use judge::{Answer, Asked, Compilers, Judge, Outside, Reader, Same};
 pub(crate) use order::{ByOrder, Rule};
+
+/// What stands for the compiler's text of the name of the function around it.
+pub(crate) const FUNCTION_NAME: &str = "__PRETTY_FUNCTION__";
 
 /// The rows of one unit's source and image, by the keys of the source: of
 /// what a rule touches and of what has an assembler name. The owners are of
@@ -30,6 +34,9 @@ pub(crate) struct Sides {
     /// (`spec/landed/migrate/WP-915.md` §2). What that symbol stands for can be
     /// the program's.
     pub given_objects: bool,
+    /// What the source and the image do with the texts of `__PRETTY_FUNCTION__`; `None`
+    /// where it is not known (`spec/landed/migrate/WP-933.md` §2).
+    pub name_texts: [Option<NameTexts>; 2],
 }
 
 impl Sides {

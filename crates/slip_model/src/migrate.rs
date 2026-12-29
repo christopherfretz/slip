@@ -1040,10 +1040,13 @@ fn validate_builtin_fact_row_wire(kind: u64, payload: &[u8]) -> Result<(), Error
         symbols::FACT_KIND_OWNERS => {
             symbols::Owners::read(payload)?;
         }
+        symbols::FACT_KIND_NAME_TEXTS => {
+            symbols::NameTexts::read(payload)?;
+        }
         FACT_KIND_MACRO_OPENINGS => {
             MacroOpeningUse::read_row(payload)?;
         }
-        // Unknown future fact kinds (`8..=15`, `30..=31`, `37..=40`, `43..`) are admitted without error
+        // Unknown future fact kinds (`8..=15`, `30..=31`, `37..=40`, `44..`) are admitted without error
         // so later packages never require a FactBlob version change.
         _ => {}
     }

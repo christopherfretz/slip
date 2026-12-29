@@ -169,3 +169,68 @@ impl Owners {
         Ok(out)
     }
 }
+
+/// Fact kind of [`NameTexts`].
+pub const FACT_KIND_NAME_TEXTS: u64 = 43;
+
+/// What a unit does with the texts that the compiler makes of the names of functions,
+/// `__PRETTY_FUNCTION__` (`spec/landed/migrate/WP-933.md` §2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NameTexts {
+    /// No function that is compiled uses such a text.
+    Unused,
+    /// The unit can define, undefine or test a macro of this name.
+    Macro,
+    /// A use is no pointer, or a compiler can evaluate it.
+    Value,
+    /// Every use is a pointer. The values of the string literals that the unit writes.
+    Pointer(BTreeSet<Vec<u8>>),
+}
+
+impl NameTexts {
+    /// The fact row of the texts.
+    pub fn row(&self) -> FactRow {
+        let mut e = Encoder::new();
+        match self {
+            NameTexts::Unused => _ = e.u8(0),
+            NameTexts::Macro => _ = e.u8(1),
+            NameTexts::Value => _ = e.u8(2),
+            NameTexts::Pointer(written) => {
+                e.u8(3).count(written.len());
+                for text in written {
+                    e.bytes(text);
+                }
+            }
+        }
+        FactRow { kind: FACT_KIND_NAME_TEXTS, payload: e.into_bytes() }
+    }
+
+    /// Reads a payload of kind [`FACT_KIND_NAME_TEXTS`].
+    ///
+    /// # Errors
+    /// On a payload that [`NameTexts::row`] does not write.
+    pub fn read(bytes: &[u8]) -> Result<Self, Error> {
+        let mut d = Decoder::new(bytes);
+        let at = d.offset();
+        let out = match d.u8()? {
+            0 => NameTexts::Unused,
+            1 => NameTexts::Macro,
+            2 => NameTexts::Value,
+            3 => {
+                let mut written: BTreeSet<Vec<u8>> = BTreeSet::new();
+                for _ in 0..d.count()? {
+                    let at = d.offset();
+                    let text = d.bytes()?.to_vec();
+                    if written.last().is_some_and(|prev| *prev >= text) {
+                        return Err(malformed(at, "the texts are not strictly ascending"));
+                    }
+                    written.insert(text);
+                }
+                NameTexts::Pointer(written)
+            }
+            _ => return Err(malformed(at, "unknown use of the names of functions")),
+        };
+        d.finish()?;
+        Ok(out)
+    }
+}

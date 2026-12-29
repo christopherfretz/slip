@@ -258,8 +258,7 @@ int main() {{ return other::f(4) + other::g(1) + SAID(legacy::one()); }}
     each("stays", &main, |_, _, ran| refused(ran, &[CHANGED]));
 }
 
-/// KNOWN LOSS: two right images. The text of an assertion names what moved, and
-/// so does the text that a compiler makes of the name of a function. The reason
+/// KNOWN LOSS: a right image. The text of an assertion names what moved. The reason
 /// has the text before and after.
 #[test]
 fn wp713_known_loss_a_text_that_names_what_moved() {
@@ -270,27 +269,16 @@ namespace legacy { inline int one() { return 1; } }
 int main(int n, char **) { CHECK(legacy::one() == n); return 7; }
 void fails(const char *text) { last = text; throw 1; }
 ";
-    let name = "const char *volatile last;
-namespace legacy { __attribute__((noinline)) int f() { last = __PRETTY_FUNCTION__; return 7; } }
-int main() { return legacy::f(); }
-";
-    for (tag, main, before, after) in [
-        ("assertion", assertion, "legacy::one() == n", "acme::one() == n"),
-        ("function-name", name, "int legacy::f()", "int acme::f()"),
-    ] {
-        let reason = format!("a string constant changed, \"{before}\" -> \"{after}\", {CHANGED}");
-        let program = Program { tag, dep: "", main };
-        for compiler in compilers("a text that names what moved") {
-            for standard in STANDARDS {
-                program.run_with(&compiler, standard, "", &[]).published(
-                    &compiler,
-                    standard,
-                    [7, 7],
-                );
-            }
+    let [before, after] = ["legacy::one() == n", "acme::one() == n"];
+    let reason = format!("a string constant changed, \"{before}\" -> \"{after}\", {CHANGED}");
+    let program = Program { tag: "assertion", dep: "", main: assertion };
+    for compiler in compilers("a text that names what moved") {
+        for standard in STANDARDS {
+            let ran = program.run_with(&compiler, standard, "", &[]);
+            ran.published(&compiler, standard, [7, 7]);
         }
-        each(tag, main, |_, _, ran| refused(ran, &[&reason]));
     }
+    each("assertion", assertion, |_, _, ran| refused(ran, &[&reason]));
 }
 
 /// 7 before and 50 after, in every mode without the comparison and in none with
@@ -311,7 +299,7 @@ fn wrong_text(tag: &str, dep: &str, main: &str) {
 /// The image finds another `operator!=` in the range-based `for` of a generic
 /// lambda that stays, while the program is compiled: `run()` is 7 before and
 /// another number after.
-const RANGE: &str = "#pragma once
+pub(super) const RANGE: &str = "#pragma once
 namespace other {
 struct It { const int *p; };
 struct Any { It i; constexpr Any(It x) : i(x) {} };
@@ -326,7 +314,7 @@ struct R {
 }
 namespace legacy { inline constexpr bool operator!=(other::It a, other::It b) { return a.p != b.p; } }
 ";
-const SUMMED: &str = "namespace legacy {
+pub(super) const SUMMED: &str = "namespace legacy {
 inline constexpr auto sum = [](const auto &q) { int s = 0; for (int v : q) s += v; return s; };
 inline constexpr int one() { return 1; }
 constexpr int run() { constexpr other::R r; return sum(r); }

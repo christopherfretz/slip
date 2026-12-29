@@ -16,11 +16,14 @@ use slip_exec::process::Limits;
 use slip_exec::worker::children_cpu_ns;
 use slip_kiln::toolchain::{CompilerDoubt, cxx_library};
 use slip_model::hash::content_digest;
+use slip_model::migrate::symbols::NameTexts;
 use slip_model::{Command, Digest, Observer};
 use slip_spelling::real_path;
 
-use super::build::{Builder, Compiler, Family, OfImage, Side, find_program, library, said_by_name};
-use super::compare::{Comparison, Verdict, compare_symbols};
+use super::build::{
+    Builder, Compiler, Family, Names, OfImage, Side, find_program, library, said_by_name,
+};
+use super::compare::{ChangedText, Comparison, Verdict, compare_symbols};
 use super::identity::{Pair, Symbols, conflicts};
 use super::order::{ByOrder, Own, Rule, Seen, blamed, forget_refuted, named_in_vain, unconfirmed};
 use super::tree::Tree;
@@ -106,6 +109,75 @@ pub(crate) struct Same {
     pub library: Option<PathBuf>,
     /// The names of types that the program can read, before and now.
     pub type_names: BTreeSet<(String, String)>,
+    /// The texts made of the names of functions that changed
+    /// (`spec/landed/migrate/WP-933.md`).
+    pub function_names: BTreeSet<ChangedText>,
+}
+
+/// What the guards say of a reader (`spec/landed/migrate/WP-933.md` §2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Guard {
+    Macro,
+    Value,
+    Written,
+    Passed,
+}
+
+/// What the guards say of a reader that differs in `texts` alone; `None` if the source or
+/// the image has no name of a function as a text, or it is not known what they do with it.
+fn guard(uses: &[Option<NameTexts>; 2], texts: &BTreeSet<ChangedText>) -> Option<Guard> {
+    let [Some(source), Some(image)] = uses else { return None };
+    let written = match (source, image) {
+        (NameTexts::Unused, _) | (_, NameTexts::Unused) => return None,
+        (NameTexts::Macro, _) | (_, NameTexts::Macro) => return Some(Guard::Macro),
+        (NameTexts::Value, _) | (_, NameTexts::Value) => return Some(Guard::Value),
+        (NameTexts::Pointer(source), NameTexts::Pointer(image)) => [source, image],
+    };
+    let own = texts.iter().any(|t| {
+        [&t.before, &t.after].into_iter().zip(written).any(|(text, written)| is_in(text, written))
+    });
+    Some(if own { Guard::Written } else { Guard::Passed })
+}
+
+/// Whether `text`, as the assembler reads it, is one of `written` or a part of one: an
+/// optimiser drops the end of what `printf` prints. `true` if the text cannot be read.
+fn is_in(text: &str, written: &BTreeSet<Vec<u8>>) -> bool {
+    let Some(mut text) = unescaped(text) else { return true };
+    // An array longer than its text ends in zeros.
+    while text.last() == Some(&0) {
+        text.pop();
+    }
+    text.is_empty() || written.iter().any(|w| w.windows(text.len()).any(|part| part == text))
+}
+
+/// The bytes that the string `text` of the assembler stands for.
+fn unescaped(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut bytes = text.bytes().peekable();
+    while let Some(b) = bytes.next() {
+        if b != b'\\' {
+            out.push(b);
+            continue;
+        }
+        out.push(match bytes.next()? {
+            b'b' => 8,
+            b't' => b'\t',
+            b'n' => b'\n',
+            b'f' => 12,
+            b'r' => b'\r',
+            same @ (b'"' | b'\\') => same,
+            first @ b'0'..=b'7' => {
+                let mut value = u32::from(first - b'0');
+                for _ in 0..2 {
+                    let Some(next) = bytes.next_if(|b| (b'0'..=b'7').contains(b)) else { break };
+                    value = value * 8 + u32::from(next - b'0');
+                }
+                u8::try_from(value).ok()?
+            }
+            _ => return None,
+        });
+    }
+    Some(out)
 }
 
 /// The answer that `found` is. `same` names the compiler.
@@ -119,6 +191,7 @@ pub(super) fn settle(found: Comparison, same: Same) -> Answer {
             entities: found.entities,
             moved: found.moved,
             type_names: found.type_names,
+            function_names: found.texts,
             ..same
         }),
         // How a text reads does not prove which one of the program it is.
@@ -302,6 +375,24 @@ pub(crate) struct Spent {
     pub elapsed: Duration,
     /// The CPU time of the compilers; `None` where the system does not say it.
     pub compilers: Option<Duration>,
+    pub again: Again,
+}
+
+/// The readers that differ in texts alone and use the names of functions, why some of
+/// them were not compiled once more without these, how many were and were accepted by
+/// it, and the time that it took, added up (`spec/landed/migrate/WP-933.md` §2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Again {
+    pub asked: u64,
+    /// The unit can define, undefine or test the macro.
+    pub of_macro: u64,
+    /// The unit uses the text not as a pointer alone.
+    pub of_value: u64,
+    /// The unit writes one of the texts itself.
+    pub written: u64,
+    pub compiled: u64,
+    pub accepted: u64,
+    pub elapsed: Duration,
 }
 
 #[derive(Debug)]
@@ -352,7 +443,7 @@ impl Judge {
         let compilers = look_up(commands.chain(outside), options, say)?;
         fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
         let builder = Builder::new(dir.clone(), limits);
-        let spent = Spent { elapsed: Duration::ZERO, compilers: Some(Duration::ZERO) };
+        let spent = Spent { compilers: Some(Duration::ZERO), ..Spent::default() };
         let (lists, spent) = (Mutex::default(), Mutex::new(spent));
         Ok(Self { dir, builder, compilers, lists, spent, pool, budget })
     }
@@ -606,10 +697,12 @@ impl Judge {
             let written = shown(&named(observer).0);
             return Err(format!("`{written}` is not known to be a compiler"));
         }
-        let source =
-            self.builder.side(command, compiler, None).map_err(|e| format!("source: {e}"))?;
-        let after =
-            self.builder.side(command, compiler, Some(image)).map_err(|e| format!("image: {e}"))?;
+        let source = self
+            .side(observer, compiler, None, Names::Whole)
+            .map_err(|e| format!("source: {e}"))?;
+        let after = self
+            .side(observer, compiler, Some(image), Names::Whole)
+            .map_err(|e| format!("image: {e}"))?;
         peak.fetch_max(source.peak.max(after.peak), Ordering::Relaxed);
         let symbols = [Symbols::of(&source.text), Symbols::of(&after.text)];
         seen.lock().unwrap_or_else(PoisonError::into_inner).note(&symbols[0], &symbols[1]);
@@ -641,6 +734,11 @@ impl Judge {
         {
             *why = format!("only the compiler reads `{}`, and {why}", file.display());
         }
+        if matches!(found.verdict, Verdict::Strings { .. })
+            && self.same_without_names(observer, compiler, image, [&source, &after], &known, &found)
+        {
+            found.verdict = Verdict::Equal;
+        }
         let equal = found.verdict == Verdict::Equal;
         let differs = matches!(found.verdict, Verdict::Differs { .. });
         let own = Own {
@@ -661,6 +759,73 @@ impl Judge {
             ..Same::default()
         };
         Ok((settle(found, same), Some(own)))
+    }
+
+    fn side(
+        &self,
+        observer: &Observer,
+        compiler: &Compiler,
+        image: Option<&OfImage<'_>>,
+        texts: Names,
+    ) -> Result<Side, String> {
+        self.builder.side(&observer.command, compiler, image, texts)
+    }
+
+    /// Whether the two sides, which differ in the texts of `found` alone, are the
+    /// same when `__PRETTY_FUNCTION__` stands for a pointer of unknown value
+    /// (`spec/landed/migrate/WP-933.md` §1). Then each of these texts is that of the
+    /// name of a function, or is made of it.
+    fn same_without_names(
+        &self,
+        observer: &Observer,
+        compiler: &Compiler,
+        image: &OfImage<'_>,
+        first: [&Side; 2],
+        known: &Sides,
+        found: &Comparison,
+    ) -> bool {
+        let Some(guard) = guard(&known.name_texts, &found.texts) else { return false };
+        let spent = || self.spent.lock().unwrap_or_else(PoisonError::into_inner);
+        let start = Instant::now();
+        {
+            let again = &mut spent().again;
+            again.asked += 1;
+            match guard {
+                Guard::Macro => again.of_macro += 1,
+                Guard::Value => again.of_value += 1,
+                Guard::Written => again.written += 1,
+                Guard::Passed => again.compiled += 1,
+            }
+        }
+        if guard != Guard::Passed {
+            return false;
+        }
+        let same = || {
+            let source = self.side(observer, compiler, None, Names::Unknown).ok()?;
+            let after = self.side(observer, compiler, Some(image), Names::Unknown).ok()?;
+            // The macro decides which files are read only where it is tested.
+            if [&source, &after].into_iter().zip(first).any(|(now, first)| now.read != first.read) {
+                return None;
+            }
+            let symbols = [Symbols::of(&source.text), Symbols::of(&after.text)];
+            let again = compare_symbols(
+                [&source.text, &after.text],
+                symbols.each_ref(),
+                known.both(),
+                &known.owners,
+                known.given_objects,
+            );
+            // Only the pairs of the first texts are asked of the other readers.
+            let guessed = again.pairs.iter().filter(|(_, pair)| pair.by_order);
+            let mut of_first = guessed
+                .map(|(symbol, pair)| found.pairs.get(symbol).is_some_and(|p| p.now == pair.now));
+            (again.verdict == Verdict::Equal && of_first.all(|of| of)).then_some(())
+        };
+        let same = same().is_some();
+        let again = &mut spent().again;
+        again.accepted += u64::from(same);
+        again.elapsed += start.elapsed();
+        same
     }
 
     /// Whether the compile of the image read each changed file that the

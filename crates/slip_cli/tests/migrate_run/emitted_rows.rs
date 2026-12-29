@@ -267,7 +267,12 @@ int main() { return legacy::run(); }
 /// Runs `main` with a compiler that reads the image with `-DWRONG`, which the
 /// front end does not see. The reason if nothing is published, and else the value
 /// of the image.
-fn read_wrongly(tag: &str, main: &str, compiler: &Compiler, level: &str) -> Result<i32, String> {
+pub(super) fn read_wrongly(
+    tag: &str,
+    main: &str,
+    compiler: &Compiler,
+    level: &str,
+) -> Result<i32, String> {
     let at = format!("wp915-{tag}-{}{level}", compiler.name);
     let root = test_root(&at);
     let own = compiler.path.display().to_string();

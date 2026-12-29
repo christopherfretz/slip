@@ -7,7 +7,7 @@ use std::path::Path;
 
 use slip_exec::process::Limits;
 
-use crate::emitted::build::{Builder, Compiler, find_program};
+use crate::emitted::build::{Builder, Compiler, Names, find_program};
 use crate::emitted::compare::{Comparison, Verdict, compare};
 use crate::emitted::tests::{command, scratch, write};
 use crate::judged::files;
@@ -30,7 +30,7 @@ fn emitted(name: &str, compiler: &str, flags: &[&str], texts: &[&str]) -> Vec<St
         .map(|(i, text)| {
             let own = dir.join(i.to_string());
             write(&own, "a.cpp", text);
-            let side = builder.side(&command(&own, &argv), &compiler, None);
+            let side = builder.side(&command(&own, &argv), &compiler, None, Names::Whole);
             side.unwrap_or_else(|e| panic!("{name}: {e}\n{text}")).text
         })
         .collect()

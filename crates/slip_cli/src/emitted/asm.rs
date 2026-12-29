@@ -1009,14 +1009,14 @@ pub(super) fn marked(source: &str, image: &str) -> Option<String> {
     Some(format!("a text has the character U+{:04X}, a mark of the comparison", u32::from(mark)))
 }
 
-/// The first text of a string constant that differs between two lines, before
-/// and after and without its directive, if they differ in such texts alone.
-pub(super) fn changed_text<'a>(a: &'a str, b: &'a str) -> Option<(&'a str, &'a str)> {
+/// The texts of string constants that differ between two lines, before and after
+/// and without their directives, if the lines differ and in such texts alone.
+pub(super) fn changed_texts<'a>(a: &'a str, b: &'a str) -> Option<Vec<(&'a str, &'a str)>> {
     let (mut a, mut b) = (a, b);
-    let mut first = None;
+    let mut texts = Vec::new();
     loop {
         match (a.split_once(OPEN), b.split_once(OPEN)) {
-            (None, None) => return first.filter(|_| a == b),
+            (None, None) => return (a == b && !texts.is_empty()).then_some(texts),
             (Some((left, in_a)), Some((right, in_b))) if left == right => {
                 let (x, rest_a) = in_a.split_once(CLOSE)?;
                 let (y, rest_b) = in_b.split_once(CLOSE)?;
@@ -1025,7 +1025,7 @@ pub(super) fn changed_text<'a>(a: &'a str, b: &'a str) -> Option<(&'a str, &'a s
                     if x == y || ends_x != ends_y {
                         return None;
                     }
-                    first = first.or(Some((x, y)));
+                    texts.push((x, y));
                 }
                 (a, b) = (rest_a, rest_b);
             }

@@ -18,6 +18,7 @@ use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Command, Digest};
 use slip_spelling::real_path;
 
+use super::FUNCTION_NAME;
 use super::tree::{Line, Tree};
 
 /// Part of every key, to be raised when a flag or the entry changes.
@@ -151,6 +152,19 @@ pub(crate) struct Side {
     pub peak: u64,
 }
 
+/// What `__PRETTY_FUNCTION__` stands for in a compile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Names {
+    /// The compiler's text, with the namespaces and the types of the function.
+    Whole,
+    /// A pointer that no compiler knows the value of ([`UNKNOWN`]).
+    Unknown,
+}
+
+/// A `const char *` that no constant expression can hold and no optimiser can fold,
+/// so that neither chooses code by what a text says.
+const UNKNOWN: &str = "(static_cast<const char*>(__builtin_return_address(0)))";
+
 /// The image a command is compiled on.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OfImage<'a> {
@@ -207,18 +221,23 @@ impl Builder {
     }
 
     /// The text of `command` on the source, or on the image `tree` with the
-    /// contents `changed`. An error is the reason why there is none.
+    /// contents `changed`, with `texts` for the names of functions. An error is the
+    /// reason why there is none.
     pub fn side(
         &self,
         command: &Command,
         compiler: &Compiler,
         image: Option<&OfImage<'_>>,
+        texts: Names,
     ) -> Result<Side, String> {
         let now = |path: &Path| match image.and_then(|i| i.changed.get(path)) {
             Some(digest) => Some(*digest),
             None => self.digest(path),
         };
-        let line = Line::of(command);
+        let mut line = Line::of(command);
+        if texts == Names::Unknown {
+            line.add([format!("-D{FUNCTION_NAME}={UNKNOWN}").into_bytes()]);
+        }
         let key = key(command, &line, compiler, image);
         let entry = self.dir.join(key.to_string());
         if let Some(side) = read_entry(&entry, &key)

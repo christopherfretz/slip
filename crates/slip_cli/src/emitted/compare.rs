@@ -47,18 +47,31 @@ pub(crate) struct Comparison {
     pub entities: u64,
     /// How many of them hold a name that moved.
     pub moved: u64,
-    /// The names of types that a program can read and that follow the rename.
+    /// The names of types that a program can read and that follow the rename, if the
+    /// texts are equal or differ in string constants alone.
     pub type_names: BTreeSet<(String, String)>,
+    /// Every changed text of [`Verdict::Strings`], whole.
+    pub texts: BTreeSet<ChangedText>,
     /// The symbols that changed and that other files see: before and now.
     pub pairs: Pairs,
     /// The rule about symbols without a name that gives no answer.
     pub rule: Option<Rule>,
 }
 
+/// A string constant that changed.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ChangedText {
+    pub before: String,
+    pub after: String,
+    /// The symbol that the source gives to the function or object that uses it, if
+    /// it has one.
+    pub user: Option<String>,
+}
+
 /// The first text in which two definitions of an entity differ, as
-/// [`Verdict::Strings`].
+/// [`Verdict::Strings`], and all of them.
 #[derive(Default)]
-struct Rest(Option<Verdict>);
+struct Rest(Option<Verdict>, BTreeSet<ChangedText>);
 
 impl Rest {
     /// `false`: something else differs. A number is no text, even where it is
@@ -79,9 +92,14 @@ impl Rest {
         if a == b {
             return true;
         }
-        let Some((before, after)) = asm::changed_text(a, b) else { return false };
+        let Some(texts) = asm::changed_texts(a, b) else { return false };
+        self.1.extend(texts.iter().map(|(before, after)| ChangedText {
+            before: (*before).to_owned(),
+            after: (*after).to_owned(),
+            user: symbol.map(str::to_owned),
+        }));
         self.0.get_or_insert_with(|| {
-            let (before, after) = from_difference(before, after);
+            let (before, after) = from_difference(texts[0].0, texts[0].1);
             let first = symbol.map(str::to_owned);
             Verdict::Strings { first, before, after, movers: BTreeSet::new() }
         });
@@ -117,7 +135,7 @@ fn difference(entity: &str, a: Option<&Vec<Part>>, b: Option<&Vec<Part>>) -> Str
     let (gone, new) = (missing(&a, &b), missing(&b, &a));
     // A line that only its text sets apart is named if there is no other.
     let first = |lines: &[String], others: &[String]| {
-        let text = |l: &&String| others.iter().any(|o| asm::changed_text(l, o).is_some());
+        let text = |l: &&String| others.iter().any(|o| asm::changed_texts(l, o).is_some());
         lines.iter().find(|l| !text(l)).cloned()
     };
     let (a, b) = match (first(&gone, &new), first(&new, &gone)) {
@@ -217,6 +235,7 @@ pub(super) fn compare_symbols(
         entities: p.entities.values().map(|parts| parts.len() as u64).sum(),
         moved: p.moved.len() as u64,
         type_names: BTreeSet::new(),
+        texts: BTreeSet::new(),
         pairs: described(&mut names, &p, &q, owners),
         rule: None,
     };
@@ -269,16 +288,18 @@ pub(super) fn compare_symbols(
         let (movers, nameless) = blamed(all);
         out.rule = Some(Rule::TypeName);
         out.verdict = Verdict::NoAnswer { first, why, movers, nameless };
-    } else if let Some(mut text) = rest.0 {
-        if let Verdict::Strings { movers, .. } = &mut text {
-            let changed = entities(&p, &q).filter(|(_, a, b)| changes(*a, *b));
-            movers.extend(changed.flat_map(|(name, ..)| of_entity(&names, [&p, &q], name)));
-        }
-        out.verdict = text;
     } else {
+        if let Some(mut text) = rest.0 {
+            if let Verdict::Strings { movers, .. } = &mut text {
+                let changed = entities(&p, &q).filter(|(_, a, b)| changes(*a, *b));
+                movers.extend(changed.flat_map(|(name, ..)| of_entity(&names, [&p, &q], name)));
+            }
+            out.verdict = text;
+            out.texts = rest.1;
+        }
         let both = p.type_names.iter();
         let both = both.filter_map(|(entity, a)| Some((a, q.type_names.get(entity)?)));
-        // The lines are equal, so each part of the one text has as many as that
+        // The lines are equal but for texts, so each part of the one text has as many as that
         // of the other.
         let at_uses =
             parts(&p).zip(parts(&q)).flat_map(|(a, b)| a.type_names.iter().zip(&b.type_names));

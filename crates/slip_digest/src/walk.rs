@@ -2272,6 +2272,7 @@ fn run_decided<R>(
         digests,
         symbols,
         owners,
+        name_texts: None,
         counters,
         causes,
         all_causes,

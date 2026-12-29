@@ -67,7 +67,15 @@ fn map(moved: &[&'static str], stayed: &[&'static str]) -> Map {
         all().filter_map(row).collect()
     };
     let (source, image) = (rows(false), rows(true));
-    Map { rows: Rows { source, image, owners: Owners::default(), given_objects: false } }
+    Map {
+        rows: Rows {
+            source,
+            image,
+            owners: Owners::default(),
+            given_objects: false,
+            name_texts: [None, None],
+        },
+    }
 }
 
 fn function(symbol: &str, body: &[&str]) -> String {

@@ -726,13 +726,22 @@ fn map_shard_with_reach_net(
         symbols: symbols.map(|(_, asked)| asked),
     };
     let identity = |path: &[u8]| path.to_vec();
-    let parse = map_parse_options(
+    let mut parse = map_parse_options(
         negatives,
         transform.is_some(),
         owned.is_some(),
         options.reach_net,
         script.is_some(),
     );
+    // `crate::symbols::name_texts` asks the preprocessing record.
+    parse.pp_record |= options.symbols.is_some();
+    let map_plain = |unit: &slip_kiln::Unit<'_>| {
+        let mut walked = map_unit(unit, &options, &identity);
+        if let (Some(Ok(output)), true) = (&mut walked, options.symbols.is_some()) {
+            output.name_texts = Some(crate::symbols::name_texts(unit));
+        }
+        walked
+    };
     let ownership = owned.as_ref().map(|(_, o, _, _)| *o);
     let directory = &observer.command.directory;
     let (mut shard, ran) = match base_image {
@@ -745,7 +754,7 @@ fn map_shard_with_reach_net(
             });
             let walked = match ownership {
                 Some(o) => map_unit_owned(unit, o, &identity),
-                None => map_unit(unit, &options, &identity),
+                None => map_plain(unit),
             };
             // §8.1: the transform is entered once the walk's output is
             // complete, and only after a walk that succeeded.
@@ -786,7 +795,7 @@ fn map_shard_with_reach_net(
                         });
                         let walked = match ownership {
                             Some(o) => map_unit_owned(unit, o, &identity),
-                            None => map_unit(unit, &options, &identity),
+                            None => map_plain(unit),
                         };
                         let edits = match (transform, &walked) {
                             (Some((t, id)), Some(Ok(_))) => {
@@ -859,6 +868,7 @@ fn map_shard_with_reach_net(
                 &observer.main.path,
                 &output.symbols,
                 &output.owners,
+                output.name_texts.as_ref(),
             )?);
         }
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1530,6 +1540,9 @@ fn map_shard_migrate_plan(
                 symbols,
             };
             pre = map_unit(unit, &options, &identity);
+            if let (Some(Ok(output)), true) = (&mut pre, symbols.is_some()) {
+                output.name_texts = Some(crate::symbols::name_texts(unit));
+            }
         }
         let places = unit.lookups().map(|l| {
             (crate::negatives::places(directory, l), crate::negatives::found_places(directory, l))
@@ -1602,6 +1615,7 @@ fn map_shard_migrate_plan(
                 &observer.main.path,
                 &output.symbols,
                 &output.owners,
+                output.name_texts.as_ref(),
             )?);
         }
         plain.digests = Some(output.digests);

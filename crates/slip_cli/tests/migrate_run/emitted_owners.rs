@@ -26,8 +26,10 @@ fn price(ran: &Ran) -> (&str, [u64; 3], &str) {
     (text("reason"), counts, text("now"))
 }
 
-/// A member that counts letters of its own name.
+/// A member that counts letters of its own name. It also asks the compiler about the
+/// name, for WP-933 accepts the text of the name else.
 const SPELLED: &str = "__attribute__((noinline)) int spelled() {
+  (void)__builtin_constant_p(__PRETTY_FUNCTION__);
   int n = 0;
   for (const char *p = __PRETTY_FUNCTION__; *p; ++p) n += *p == 'l';
   return n;

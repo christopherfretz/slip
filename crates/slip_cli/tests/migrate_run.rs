@@ -3554,6 +3554,8 @@ mod could_find_rows;
 mod differing_rows;
 #[path = "migrate_run/emitted_ends.rs"]
 mod emitted_ends;
+#[path = "migrate_run/emitted_function_names.rs"]
+mod emitted_function_names;
 #[path = "migrate_run/emitted_images.rs"]
 mod emitted_images;
 #[path = "migrate_run/emitted_outside.rs"]

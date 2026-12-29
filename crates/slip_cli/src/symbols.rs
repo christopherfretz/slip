@@ -8,15 +8,18 @@ use std::path::Path;
 use slip_cdb::check::FrontEndCheck;
 use slip_digest::symbols::{Asked, GIVEN_OBJECTS, GIVEN_TEXTS, Symbol};
 use slip_exec::store::Store;
+use slip_kiln::name_text::Uses;
 use slip_kiln::unit_symbols::{Compiler, Family, compiler_of};
-use slip_kiln::{KilnCheck, clang_level};
+use slip_kiln::{KilnCheck, Unit, clang_level};
 use slip_model::keys::RuleTable;
 use slip_model::migrate::FactBlob;
-use slip_model::migrate::symbols::{FACT_KIND_OWNERS, FACT_KIND_SYMBOLS, Owners, SymbolRow};
+use slip_model::migrate::symbols::{
+    FACT_KIND_NAME_TEXTS, FACT_KIND_OWNERS, FACT_KIND_SYMBOLS, NameTexts, Owners, SymbolRow,
+};
 use slip_model::wire::{self, Decoder, Encoder};
 use slip_model::{Digest, Observer, Shard};
 
-use super::emitted::Sides;
+use super::emitted::{FUNCTION_NAME, Sides};
 
 /// By observer the compiler that writes its texts: the family and the major
 /// version, as the second judge found them before the run started its workers
@@ -86,6 +89,17 @@ impl Compilers {
     }
 }
 
+/// What `unit` does with the texts of `__PRETTY_FUNCTION__`, as far as its preprocessing
+/// record and its tree say (`spec/landed/migrate/WP-933.md` §2).
+pub(crate) fn name_texts(unit: &Unit<'_>) -> NameTexts {
+    match unit.function_text_uses() {
+        Uses::None => NameTexts::Unused,
+        _ if unit.may_use_macro(FUNCTION_NAME) => NameTexts::Macro,
+        Uses::Other => NameTexts::Value,
+        Uses::Pointer => NameTexts::Pointer(unit.written_texts()),
+    }
+}
+
 /// Publishes the rows of the unit whose main file is `main`: those that it
 /// needs in any case ([`Symbol::always`]). All of them would be about a hundred
 /// times as much. Whoever misses one knows nothing of the entity's name, and
@@ -95,9 +109,12 @@ pub(crate) fn publish(
     main: &[u8],
     symbols: &[Symbol],
     owners: &Owners,
+    texts: Option<&NameTexts>,
 ) -> Result<Digest, String> {
     let rows: Vec<SymbolRow> = symbols.iter().filter(|s| s.always).map(|s| s.row.clone()).collect();
-    let blob = FactBlob::new(main.to_vec(), vec![SymbolRow::row(&rows), owners.row()]);
+    let mut facts = vec![SymbolRow::row(&rows), owners.row()];
+    facts.extend(texts.map(NameTexts::row));
+    let blob = FactBlob::new(main.to_vec(), facts);
     store.publish_blob(&blob.to_bytes()).map_err(|e| format!("publish symbols: {e}"))
 }
 
@@ -126,7 +143,7 @@ pub(crate) fn sides(
         shard.counters.iter().any(|c| [GIVEN_OBJECTS, GIVEN_TEXTS].contains(&&*c.name))
     };
     let given_objects = given(source) || given(image);
-    let (Some((source, mut owners)), Some((image, more))) =
+    let (Some((source, mut owners, before)), Some((image, more, after))) =
         (read(store, source)?, read(store, image)?)
     else {
         return Ok(None);
@@ -134,10 +151,13 @@ pub(crate) fn sides(
     // Both walks give unit ids of the source.
     owners.members.extend(more.members);
     owners.symbols.extend(more.symbols);
-    Ok(Some(Sides { source, image, owners, given_objects }))
+    Ok(Some(Sides { source, image, owners, given_objects, name_texts: [before, after] }))
 }
 
-fn read(store: &Store, shard: &Shard) -> Result<Option<(Vec<SymbolRow>, Owners)>, String> {
+/// The rows of a shard. One without [`NameTexts`] says nothing of them.
+type Read = (Vec<SymbolRow>, Owners, Option<NameTexts>);
+
+fn read(store: &Store, shard: &Shard) -> Result<Option<Read>, String> {
     let Some(id) = &shard.symbols else {
         return Ok(None);
     };
@@ -149,7 +169,9 @@ fn read(store: &Store, shard: &Shard) -> Result<Option<(Vec<SymbolRow>, Owners)>
     let row = |kind| blob.row(kind).ok_or_else(|| format!("symbols {id}: no row {kind}"));
     let at = |e: wire::Error| format!("symbols {id}: {e}");
     let rows = SymbolRow::read(row(FACT_KIND_SYMBOLS)?).map_err(at)?;
-    Ok(Some((rows, Owners::read(row(FACT_KIND_OWNERS)?).map_err(at)?)))
+    let owners = Owners::read(row(FACT_KIND_OWNERS)?).map_err(at)?;
+    let texts = blob.row(FACT_KIND_NAME_TEXTS).map(NameTexts::read).transpose().map_err(at)?;
+    Ok(Some((rows, owners, texts)))
 }
 
 #[cfg(test)]

@@ -629,6 +629,38 @@ impl<'r> Unit<'r> {
         self.pp_record
     }
 
+    /// How the unit uses the text of `__PRETTY_FUNCTION__`
+    /// (`spec/landed/migrate/WP-933.md` §2).
+    pub fn function_text_uses(&self) -> crate::name_text::Uses {
+        crate::name_text::uses(self.ast)
+    }
+
+    /// The values of the string literals that the unit writes, without the texts of
+    /// `__PRETTY_FUNCTION__`.
+    pub fn written_texts(&self) -> BTreeSet<Vec<u8>> {
+        crate::name_text::written(self.ast)
+    }
+
+    /// Whether the command line or the unit can define, undefine or test a macro
+    /// `name`: also `true` where the preprocessing record is missing or not whole. A
+    /// skipped `#define` or `#undef` counts, for another front end can enter its
+    /// group; a test in a skipped group is not recorded.
+    pub fn may_use_macro(&self, name: &str) -> bool {
+        let Some(pp) = self.pp_record.filter(|pp| pp.is_complete()) else { return true };
+        if pp.skipped_macros().iter().any(|m| m.name() == Some(name)) {
+            return true;
+        }
+        let Some(symbol) = self.interner.get(name) else { return false };
+        let reads = |owner: kiln_pp::ReadOwner| pp.reads(owner).iter().any(|r| r.name == symbol);
+        let conds = (0..pp.conds().len()).map(kiln_pp::CondIx::from_index);
+        let incs = (0..pp.incs().len()).map(kiln_pp::IncIx::from_index);
+        pp.defs().iter().any(|d| d.def.name() == symbol)
+            || pp.undefs().iter().any(|u| u.name == symbol)
+            || pp.stack_events().iter().any(|e| e.name == symbol)
+            || conds.into_iter().any(|c| pp.reads_partial(c) || reads(c.into()))
+            || incs.into_iter().any(|i| reads(i.into()))
+    }
+
     /// The translation unit's inclusion rows (`spec/verify.md` §2.1, WP-180),
     /// extracted from [`Unit::pp_record`] when recorded (or from a snippet's
     /// parse); `None` when the preprocessing record was not requested.

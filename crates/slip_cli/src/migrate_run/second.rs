@@ -24,7 +24,9 @@ use slip_model::{Digest, Observer, Phase, Shard};
 use slip_spelling::real_path;
 use slip_verify::run::migration::{MigrationReport, Undecided as OpenRows};
 
-use super::super::emitted::{Answer, ByOrder, Judge, Nameless, Outside, Reader, Rule, Same, build};
+use super::super::emitted::{
+    Answer, ByOrder, ChangedText, Judge, Nameless, Outside, Reader, Rule, Same, build,
+};
 use super::super::symbols::Compilers;
 use super::MigrateRunArgs;
 use super::judge::{Basis, FIRST_JUDGE_ROUND};
@@ -613,9 +615,20 @@ impl Second {
     pub fn spent(&self) -> Value {
         let spent = self.judge.spent();
         let compilers = spent.compilers.map_or(Value::Null, |t| Value::Float(t.as_secs_f64()));
+        let again = spent.again;
+        let without_names = json_obj(vec![
+            ("asked", json_u64(again.asked)),
+            ("refused_macro", json_u64(again.of_macro)),
+            ("refused_use", json_u64(again.of_value)),
+            ("refused_written", json_u64(again.written)),
+            ("compiled", json_u64(again.compiled)),
+            ("accepted", json_u64(again.accepted)),
+            ("seconds", Value::Float(again.elapsed.as_secs_f64())),
+        ]);
         json_obj(vec![
             ("compiler_cpu_seconds", compilers),
             ("seconds", Value::Float(spent.elapsed.as_secs_f64())),
+            ("without_function_names", without_names),
         ])
     }
 
@@ -1074,6 +1087,14 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         json_obj(vec![("before", Value::Str(a.clone())), ("after", Value::Str(b.clone()))])
     };
     let type_names = same.type_names.iter().map(type_name).collect();
+    let function_name = |text: &ChangedText| {
+        json_obj(vec![
+            ("before", Value::Str(text.before.clone())),
+            ("after", Value::Str(text.after.clone())),
+            ("used_by", text.user.clone().map_or(Value::Null, Value::Str)),
+        ])
+    };
+    let function_names = same.function_names.iter().map(function_name).collect();
     let library = same.library.as_ref().map(|l| Value::Str(l.display().to_string()));
     vec![
         ("result", Value::Str("equal".into())),
@@ -1084,6 +1105,7 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         ("entities", json_u64(same.entities)),
         ("moved_entities", json_u64(same.moved)),
         ("type_names", Value::Array(type_names)),
+        ("function_names", Value::Array(function_names)),
     ]
 }
 

@@ -12,6 +12,7 @@ fn wp713_a_changed_text_is_refused_and_named() {
         entities: 3,
         moved: 2,
         type_names: BTreeSet::from([("N6legacy1SE".into(), "N4acme1SE".into())]),
+        texts: BTreeSet::new(),
         pairs: BTreeMap::new(),
         rule: None,
     };
@@ -192,4 +193,48 @@ fn wp713_another_compiler_is_of_the_same_family() {
             }
         }
     }
+}
+
+/// WP-933 §2: which guard refuses, and that a side of which nothing is known is not asked.
+#[test]
+fn wp933_the_guards_are_asked_of_both_sides() {
+    let pointer = |texts: &[&str]| {
+        Some(NameTexts::Pointer(texts.iter().map(|t| t.as_bytes().to_vec()).collect()))
+    };
+    let pair = |before: &str, after: &str| {
+        let (before, after) = (before.to_owned(), after.to_owned());
+        BTreeSet::from([ChangedText { before, after, user: None }])
+    };
+    let texts = pair("int a::f()", "int b::f()");
+    let plain = || pointer(&["other"]);
+    let ask = |source, image| guard(&[source, image], &texts);
+    assert_eq!(ask(plain(), plain()), Some(Guard::Passed));
+    for (uses, expected) in [
+        (None, None),
+        (Some(NameTexts::Unused), None),
+        (Some(NameTexts::Macro), Some(Guard::Macro)),
+        (Some(NameTexts::Value), Some(Guard::Value)),
+    ] {
+        assert_eq!(ask(uses.clone(), plain()), expected, "{uses:?}");
+        assert_eq!(ask(plain(), uses.clone()), expected, "{uses:?}");
+    }
+    // One written text is enough, on its own side.
+    assert_eq!(ask(pointer(&["int a::f()"]), plain()), Some(Guard::Written));
+    assert_eq!(ask(plain(), pointer(&["int b::f()"])), Some(Guard::Written));
+    assert_eq!(ask(pointer(&["int b::f()"]), pointer(&["int a::f()"])), Some(Guard::Passed));
+}
+
+/// WP-933 §2: a text is compared as the bytes that the assembler makes of it.
+#[test]
+fn wp933_a_text_is_found_among_the_literals_by_its_bytes() {
+    let written = BTreeSet::from([b"a\"\\\n\t\xe9z\n".to_vec(), b"xy\0".to_vec()]);
+    for text in
+        ["a\\\"\\\\\\n\\t\\351z\\n", "a\\\"\\\\\\n\\t\\351z", "xy", "xy\\000\\000", "", "\\q"]
+    {
+        assert!(is_in(text, &written), "{text}");
+    }
+    for text in ["a\\\"\\\\\\n\\t\\350z", "yx", "xyz"] {
+        assert!(!is_in(text, &written), "{text}");
+    }
+    assert_eq!(unescaped("\\1012\\0").unwrap(), b"A2\0");
 }

@@ -2,7 +2,8 @@
 
 use slip_model::Digest;
 use slip_model::migrate::symbols::{
-    FACT_KIND_OWNERS, FACT_KIND_SYMBOLS, Owners, SymbolRole, SymbolRow,
+    FACT_KIND_NAME_TEXTS, FACT_KIND_OWNERS, FACT_KIND_SYMBOLS, NameTexts, Owners, SymbolRole,
+    SymbolRow,
 };
 use slip_model::migrate::{FactBlob, FactRow};
 
@@ -102,4 +103,17 @@ fn owners_that_are_not_canonical_are_refused() {
     assert!(read(&[], &[f.clone(), f]).is_err());
     assert!(read(&[], &[symbol(b"", 1)]).is_err());
     assert!(Owners::read(&[0, 0, 0]).is_err());
+}
+
+#[test]
+fn wp933_the_uses_of_the_names_of_functions_round_trip() {
+    let written = NameTexts::Pointer([b"".to_vec(), b"a \xff".to_vec()].into());
+    for texts in [NameTexts::Unused, NameTexts::Macro, NameTexts::Value, written] {
+        let bytes = FactBlob::new(b"/w/a.cpp".to_vec(), vec![texts.row()]).to_bytes();
+        let back = FactBlob::from_bytes(&bytes).unwrap();
+        assert_eq!(NameTexts::read(back.row(FACT_KIND_NAME_TEXTS).unwrap()).unwrap(), texts);
+    }
+    for bad in [&[][..], &[4], &[0, 0], &[3, 2, 1, b'b', 1, b'a'], &[3, 2, 1, b'a', 1, b'a']] {
+        assert!(NameTexts::read(bad).is_err(), "{bad:?}");
+    }
 }
