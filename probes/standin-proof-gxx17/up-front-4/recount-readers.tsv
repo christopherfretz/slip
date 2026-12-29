@@ -1,0 +1,53 @@
+UP-FRONT PASS TOOL (`work/wp-948-fresh-name-rule` `30b08d9f30e9`, UNLANDED AND IN WORK), stand-in = clang `Basic` into the FULL `llvm` namespace, g++ 13.3, libstdc++ 13, `-std=gnu++23`, aarch64, level 22, closed world, engine, `-DNDEBUG`, rename facts reported by `slip rename`.
+Old	New	Reader	Keys	N1	N2	N3 from Kiln	Records	Would release	N3 in report	Skipped groups	Unexpanded macro bodies	Dropped arguments	First failing check	First failing name	First reason	First place	All failures
+isDigit	isDigitChar	CharInfo.cpp	563	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	Diagnostic.cpp	5414	holds	holds	holds	holds	1	unknown	0	0	2	-	-	-	-	-
+isDigit	isDigitChar	IdentifierTable.cpp	1626	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	Module.cpp	4845	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	TargetInfo.cpp	2300	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	DependencyDirectivesScanner.cpp	1581	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	HeaderMap.cpp	3850	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	Lexer.cpp	7721	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	LiteralSupport.cpp	8000	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	ModuleMap.cpp	8423	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	PPDirectives.cpp	9211	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	PPExpressions.cpp	7796	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	PPMacroExpansion.cpp	8432	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	Pragma.cpp	7849	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	Preprocessor.cpp	8429	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	TokenConcatenation.cpp	7219	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isDigit	isDigitChar	CharInfoTest.cpp	1861	holds	holds	holds	fails	0	unknown	0	0	0	records	isDigit	a macro makes a string of the name	src/clang/unittests/Basic/CharInfoTest.cpp:159:20	records / isDigit / a macro makes a string of the name / src/clang/unittests/Basic/CharInfoTest.cpp:159:20
+isHexDigit	isHexDigitChar	CharInfo.cpp	563	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	Diagnostic.cpp	5414	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	IdentifierTable.cpp	1626	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	Module.cpp	4845	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	TargetInfo.cpp	2300	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	DependencyDirectivesScanner.cpp	1581	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	HeaderMap.cpp	3850	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	Lexer.cpp	7721	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	LiteralSupport.cpp	8000	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	ModuleMap.cpp	8423	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	PPDirectives.cpp	9211	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	PPExpressions.cpp	7796	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	PPMacroExpansion.cpp	8432	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	Pragma.cpp	7849	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	Preprocessor.cpp	8429	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	TokenConcatenation.cpp	7219	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isHexDigit	isHexDigitChar	CharInfoTest.cpp	1861	holds	holds	holds	fails	0	unknown	0	0	0	records	isHexDigit	a macro makes a string of the name	src/clang/unittests/Basic/CharInfoTest.cpp:180:20	records / isHexDigit / a macro makes a string of the name / src/clang/unittests/Basic/CharInfoTest.cpp:180:20
+isASCII	isASCIIChar	CharInfo.cpp	563	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	Diagnostic.cpp	5414	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	IdentifierTable.cpp	1626	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	Module.cpp	4845	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	TargetInfo.cpp	2300	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	DependencyDirectivesScanner.cpp	1581	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	HeaderMap.cpp	3850	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	Lexer.cpp	7721	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	LiteralSupport.cpp	8000	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	ModuleMap.cpp	8423	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	PPDirectives.cpp	9211	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	PPExpressions.cpp	7796	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	PPMacroExpansion.cpp	8432	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	Pragma.cpp	7849	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	Preprocessor.cpp	8429	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	TokenConcatenation.cpp	7219	holds	holds	holds	holds	1	unknown	0	0	0	-	-	-	-	-
+isASCII	isASCIIChar	CharInfoTest.cpp	1861	holds	holds	holds	fails	0	unknown	0	0	0	records	isASCII	a macro makes a string of the name	src/clang/unittests/Basic/CharInfoTest.cpp:42:20	records / isASCII / a macro makes a string of the name / src/clang/unittests/Basic/CharInfoTest.cpp:42:20
