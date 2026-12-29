@@ -16,7 +16,6 @@
 //! in an `unverifiable` verdict, a shard without a verdict (the
 //! post-image does not parse), or the job's `Err`.
 
-mod declared;
 mod differing;
 mod expansions;
 mod pre_cache;
@@ -1209,7 +1208,7 @@ fn overlay_walk(
                 let missing = l.missing(unit.inputs(), &read);
                 if ladder && missing.is_empty() && unit.errors() != 0 {
                     openings = slip_kiln::diagnostics::namespace_openings(unit);
-                    twice = declared::rows(unit, subject);
+                    twice = slip_refactor::declared_twice::rows(unit, subject);
                 }
                 if (!missing.is_empty() && !stop) || unit.errors() != 0 {
                     return (missing, None);
@@ -1325,7 +1324,7 @@ fn overlay_walk(
         }
         if let Some(slip_kiln::diagnostics::Capture::Ladder(unit)) = &mut diagnostics {
             unit.openings = openings;
-            unit.declared = declared::named(twice, unit);
+            unit.declared = slip_refactor::declared_twice::named(twice, unit);
         }
         let Some((missing, walked)) = ran else {
             // A stopped parse gives input identities but never runs the

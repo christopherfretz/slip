@@ -524,7 +524,7 @@ impl Engine<'_, '_> {
                     let detail = blame::diagnostic_detail(d);
                     let is = (
                         RowId::error(id, d, overlay),
-                        Some(About::error(i, d, &unit.map_or(&[][..], |u| &u.declared), overlay)),
+                        Some(About::error(i, d, unit.map_or(&[][..], |u| &u.declared), overlay)),
                     );
                     add(rows::diagnostic(d, overlay), is, detail, &mut { at });
                 }

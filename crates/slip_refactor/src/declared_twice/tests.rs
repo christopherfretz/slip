@@ -1,3 +1,4 @@
+use crate::case_scratch::Scratch;
 use slip_kiln::ParseOptions;
 use slip_kiln::diagnostics::{Capture, Declared, UnitEvidence};
 use slip_model::{Command, Digest, FileRef, Language, Observer, Origin, Phase};
@@ -5,13 +6,12 @@ use std::collections::BTreeSet;
 use std::os::unix::ffi::OsStrExt;
 
 fn parse(name: &str, source: &str) -> (UnitEvidence, Vec<Declared>) {
-    let dir = std::env::temp_dir().join(format!("wp950-{}-{name}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let dir = std::fs::canonicalize(dir).unwrap();
+    let dir = Scratch::in_test_root_or_temp(&format!("wp950-{name}")).unwrap();
+    let dir = dir.canonicalized().unwrap();
     std::fs::write(dir.join("m.cpp"), source).unwrap();
     let words = ["c++", "-std=c++17", "m.cpp"];
     let command = Command {
-        directory: dir.as_os_str().as_bytes().to_vec(),
+        directory: dir.path().as_os_str().as_bytes().to_vec(),
         argv: words.map(|w| w.as_bytes().to_vec()).to_vec(),
         env: vec![],
     };
@@ -33,7 +33,6 @@ fn parse(name: &str, source: &str) -> (UnitEvidence, Vec<Declared>) {
         Some(&mut capture),
     )
     .unwrap();
-    std::fs::remove_dir_all(&dir).unwrap();
     let Capture::Ladder(evidence) = capture else { unreachable!() };
     let rows = super::named(rows.unwrap(), &evidence);
     (evidence, rows)

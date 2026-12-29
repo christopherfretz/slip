@@ -25,7 +25,7 @@ fn scope(ast: &Ast, d: DeclId) -> Option<DeclId> {
 /// The declarations of a scope that declares one name more than once, where the
 /// front end refused one of them. None if the walk fails: this is evidence for a
 /// report, and no shard and no verdict may depend on it.
-pub(super) fn rows(unit: &Unit<'_>, subject: &dyn Fn(&[u8]) -> Vec<u8>) -> Vec<Declared> {
+pub fn rows(unit: &Unit<'_>, subject: &dyn Fn(&[u8]) -> Vec<u8>) -> Vec<Declared> {
     let walk = || with_input(unit, subject, |input| collect(unit, input));
     catch_unwind(AssertUnwindSafe(walk)).ok().and_then(Result::ok).unwrap_or_default()
 }
@@ -68,7 +68,7 @@ fn collect(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Declared> {
 }
 
 /// Only what is at a place that an error names.
-pub(super) fn named(mut rows: Vec<Declared>, unit: &UnitEvidence) -> Vec<Declared> {
+pub fn named(mut rows: Vec<Declared>, unit: &UnitEvidence) -> Vec<Declared> {
     let sites = unit.diagnostics.iter().flat_map(|d| &d.sites);
     let places: BTreeSet<_> = sites
         .filter(|s| matches!(s.kind, Kind::Subject | Kind::Declaration | Kind::Caret))

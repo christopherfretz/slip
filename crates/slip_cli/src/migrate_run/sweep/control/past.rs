@@ -6,6 +6,7 @@ use super::conflicts;
 use super::*;
 use crate::migrate_run::census::Follows;
 use std::cmp::Reverse;
+use std::collections::btree_map::Entry;
 
 /// What moves in each collision of declarations of a list, by the item's id.
 pub(super) type Collisions = BTreeMap<String, BTreeSet<Digest>>;
@@ -74,8 +75,8 @@ impl LookPast {
             kept.causes.entry(key).or_insert_with(|| REASON.into());
         }
         for (&key, &of) in &self.ties {
-            if !kept.causes.contains_key(&key) {
-                kept.causes.insert(key, format!("{REASON}:tie"));
+            if let Entry::Vacant(cause) = kept.causes.entry(key) {
+                cause.insert(format!("{REASON}:tie"));
                 kept.follows.insert(key, of);
             }
         }
