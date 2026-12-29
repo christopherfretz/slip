@@ -2731,7 +2731,8 @@ by another site, each pair of a comparison without step 2r's context, an attempt
 only one image has beside a unit that is none, and an operand unit in one image only. Of such a row the records do not say that only what could be
 found differs, so equal code does not accept the reader
 (`spec/landed/migrate/WP-908.md`). It has the key of a `derived_indeterminate` finding
-whose units differ too: what an undecided walk did write is decided. And it has keys
+whose units differ too, but not one that differs in failed attempts alone: what an
+undecided walk did write is decided. And it has keys
 without a finding: the walk lists the derived units with a key of their content that
 are members of a class (`slip_digest::Output::contents`, part of no digest and no
 shard), and of a class that has some in both images, each key that one image alone has

@@ -367,6 +367,26 @@ fn wp908_an_attempt_in_both_images_is_nothing_that_was_found() {
     let c = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), None).unwrap();
     assert!(attempt_finding(&c), "{:?}", c.findings);
     assert_eq!(c.found_differs, []);
+
+    // It is dropped as well if the account of why it failed has a gap; a unit that is
+    // no attempt, with or without a gap, found something.
+    let open = |unit: Unit| Unit { flags: unit.flags | Unit::INDETERMINATE, ..unit };
+    let side = |unit| group(GroupClass::Derived, b"a.cpp", vec![unit]);
+    let pre = side(open(attempt(ATTEMPT, 2)));
+    for (post, found) in [
+        (open(attempt(ATTEMPT, 3)), vec![]),
+        (attempt(ATTEMPT, 3), vec![]),
+        (unit(ATTEMPT, 3), vec![d(ATTEMPT)]),
+        (open(unit(ATTEMPT, 3)), vec![d(ATTEMPT)]),
+    ] {
+        let post = side(post);
+        for (p, q) in [(&pre, &post), (&post, &pre)] {
+            let c = compare_groups_relaxed(&[p], &[q], &Exemptions::none(), None).unwrap();
+            assert_eq!(c.findings.len(), 1, "{:?}", c.findings);
+            assert_eq!(c.findings[0].kind, FindingKind::DerivedIndeterminate);
+            assert_eq!(c.found_differs, found);
+        }
+    }
 }
 
 /// An attempt on both sides with other digests: each side's unmatched

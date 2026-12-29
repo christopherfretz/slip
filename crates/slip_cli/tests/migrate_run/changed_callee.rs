@@ -414,7 +414,7 @@ fn refused_with(ran: &Ran, found: u64, kinds: &[FindingKind]) {
     let (counters, findings) = judged(ran, "/m.cpp");
     assert_eq!(counters.get("found_differs"), Some(&found), "{}: {counters:?}", ran.at);
     let all: BTreeSet<_> = findings.iter().map(|(kind, _)| *kind).collect();
-    let want: BTreeSet<_> = kinds.iter().map(|kind| *kind).collect();
+    let want: BTreeSet<_> = kinds.iter().copied().collect();
     assert_eq!(all, want, "{}: {findings:?}", ran.at);
     let (said, _) = not_accepted(ran, "/m.cpp");
     assert!(said.is_empty() || said.contains(FOUND), "{}: {said}", ran.at);
@@ -574,6 +574,17 @@ constexpr int take(W w) { return w.v; }
     }
 }
 
+/// A form's name, what is declared before the class, the member, the standards, and
+/// the count and the kinds of the findings.
+type Form = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+    u64,
+    &'static [FindingKind],
+);
+
 /// The same selection of a function, whose row the operands of the class have too,
 /// and of a constructor by a constraint.
 #[test]
@@ -585,7 +596,7 @@ template<class U> constexpr int make(U, long) { return 1; }
   template<class U> requires requires(U u) { pick(0u, u); } constexpr W(U, int) : v(2) {}
   template<class U> constexpr W(U, long) : v(1) {} };
 ";
-    let forms: [(&str, &str, &str, &[&str], u64, &[FindingKind]); 2] = [
+    let forms: [Form; 2] = [
         ("function", make, "static_assert(make(T(), 0) > 0);", &STANDARDS, 3, &[DerivedChanged]),
         (
             "requires",
@@ -607,24 +618,31 @@ template<class U> constexpr int make(U, long) { return 1; }
 }
 
 /// §1 item 1: a substitution that is dropped in both images, for another set, or that
-/// holds in one of them and is not selected. Each image is right, verify has a
-/// `derived_changed` row for it that no place accepts, and nothing but the item
+/// holds in one of them and is not selected, or whose failure is undecided. Each image is right, verify has a
+/// derived row for it that no place accepts, and nothing but the item
 /// releases it.
 #[test]
 fn wp908_a_dropped_substitution_is_still_released() {
     let fails = "constexpr int pick(unsigned (&)[2], T) { return 2; }";
     let before = format!("template<int N> struct I {{ }};\n{W}");
-    for (what, pick, rank) in [("dropped", fails, "0"), ("unselected", PICK, "0L")] {
+    // The front end's account of this failure has a gap, so the row is undecided.
+    let open = before.replace("decltype(pick(0u, U()))", "decltype(none(pick(0u, U())))");
+    for (what, before, pick, rank, unproven) in [
+        ("dropped", &before, fails, "0", 1),
+        ("unselected", &before, PICK, "0L", 1),
+        ("undecided", &open, fails, "0", 0),
+        ("undecided-found", &open, PICK, "0", 0),
+    ] {
         let call = format!("W(T(), {rank})");
         for (tag, member) in [
             ("value", format!("static_assert({call}.v == 1);")),
             ("sizeof", format!("static_assert(sizeof({call}) > 0);")),
             ("friend", format!("friend struct I<{call}.v>;")),
         ] {
-            let case = picked(&format!("{what}-{tag}"), HOLDS_AFTER, &before, &member, pick);
+            let case = picked(&format!("{what}-{tag}"), HOLDS_AFTER, before, &member, pick);
             each(&STANDARDS, |compiler, standard, mode| {
                 let ran = case.run(compiler, standard, &[mode, CLOSED]);
-                released_with(&ran, compiler, standard, 1);
+                released_with(&ran, compiler, standard, unproven);
             });
         }
     }

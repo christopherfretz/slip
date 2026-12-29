@@ -453,8 +453,9 @@ pub struct Comparison {
     /// only in what could be found (WP-908), ascending: every one but that of which
     /// only failed substitution attempts differ and that of a pair whose units differ
     /// only in the sets of step 2r. And those of the `derived_indeterminate` findings
-    /// whose units differ, and what [`Comparison::found`] adds. Neither [`verdict`] nor
-    /// [`crate::outcome::undecided`] reads it: its number is the counter `verify.relaxed.found_differs`, without a
+    /// whose units differ, but not in failed attempts alone, and what
+    /// [`Comparison::found`] adds. Neither [`verdict`] nor [`crate::outcome::undecided`]
+    /// reads it: its number is the counter `verify.relaxed.found_differs`, without a
     /// 0 of which no comparison of compiled code accepts the reader.
     pub found_differs: Vec<Digest>,
     /// Counters of step 2r (`spec/verify.md` §7.2).
@@ -1815,9 +1816,11 @@ pub fn compare_groups_full(
         &mut found_differs,
         &mut recorded_part_differs,
     )?;
-    // What is an attempt in one image only was found in the other (WP-908).
-    let tried = attempts.iter().chain(unproven.iter().map(|(key, _)| key));
-    found_differs.extend(tried.copied().filter(|&key| {
+    // What is an attempt in one image only was found in the other. And what the walk
+    // did record of an undecided row is decided (WP-908).
+    let tried = attempts.iter().copied().chain(unproven.iter().map(|&(key, _)| key));
+    let undecided = findings.iter().filter(|f| f.kind == FindingKind::DerivedIndeterminate);
+    found_differs.extend(tried.chain(undecided.filter_map(|f| f.key)).filter(|&key| {
         let (pk, qk) = derived_runs(key);
         !dropped_only(pk, qk)
     }));
@@ -2028,11 +2031,6 @@ fn compare_derived(
             findings.push(indeterminate(FindingKind::DerivedIndeterminate, key, pk, qk));
             *recorded_part_differs +=
                 u64::from(recorded_differs(pk, qk) || emitted_in_one_image(pk, qk));
-            // What the walk did record is decided, whatever else is not (WP-908).
-            let (r, a) = differences(pk, qk);
-            if !(r.is_empty() && a.is_empty()) {
-                found_differs.push(key);
-            }
             // WP-299 requires a namespace rule to list a one-sided
             // indeterminate failed attempt for step 5's R4. The finding stays.
             if relaxed.is_some_and(|cx| cx.has_namespace_rule)
