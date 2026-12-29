@@ -312,7 +312,8 @@ fn wp945_a_key_of_several_units_is_no_evidence_of_a_conflict() {
     assert_eq!(listed(&[(FOUND, OTHER)]), ("gap".into(), side("moves")));
 }
 
-/// No message and no line of the text has a key in it, where no record has a name too.
+/// No message and no line of the text has a key in it, where no record has a name too. Only
+/// the step has one (WP-951): it is a line of the policy, and `@` is how that says a key.
 #[test]
 fn wp945_an_entity_without_a_name_is_not_called_by_its_key() {
     let nameless = Found { name: String::new(), ..found(FOUND) };
@@ -327,7 +328,11 @@ fn wp945_an_entity_without_a_name_is_not_called_by_its_key() {
     let message = "the name of an entity without a name is bound to an entity without a name";
     assert_eq!(get(item, "message"), message);
     assert!(text.contains(message) && text.contains("subject an entity without a name: "));
-    assert!([MOVER, FOUND].iter().all(|key| !text.contains(&key.to_string())), "{text}");
+    let (steps, said): (Vec<_>, Vec<_>) =
+        text.lines().partition(|line| line.trim_start().starts_with("> "));
+    let keys = [MOVER, FOUND].map(|key| key.to_string());
+    assert!(said.iter().all(|line| keys.iter().all(|key| !line.contains(key))), "{text}");
+    assert_eq!(steps, [format!("  > stay @{MOVER} (workaround)")], "{text}");
     let words = [(true, None), (true, Some("f")), (false, Some("f"))];
     let words = words.map(|(local, name)| in_words(local, name));
     assert_eq!(words, ["a file-local entity", "a file-local entity f", "f"]);

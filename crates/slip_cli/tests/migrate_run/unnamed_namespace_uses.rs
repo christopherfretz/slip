@@ -627,6 +627,7 @@ fn wp858_an_argument_that_ndebug_drops_keeps_its_text() {
 /// the cuts go around the unnamed namespace, and `q` moves.
 #[test]
 fn wp858_known_limit_a_block_that_a_macro_opens_stays_whole() {
+    let _back_out = back_out::back_out();
     let q = "inline int q(int x) { return x; }\n";
     let user = class("return in_mask(v, core) && q(v) == v;");
     let head = "#include \"dep/namesake.h\"\n#define BEGIN namespace llvm {\n#define END }\n";

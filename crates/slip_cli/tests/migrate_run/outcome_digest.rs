@@ -345,7 +345,10 @@ fn wp953_only_names_the_closed_world() {
 #[test]
 fn wp953_the_digest_is_listed_beside_the_rows_of_verify() {
     let main = "#include \"dep/x.h\"
-namespace legacy { template <class T> int h() { return sizeof(char[1u <= T(1) ? 1 : 2]); } }
+namespace legacy { template <class T> int h() {
+  bool least = 1u <= T(1);
+  return sizeof(char[1u <= T(1) ? 1 : 2]) + least - 1;
+} }
 namespace legacy { template <class T> constexpr bool operator<=(unsigned, T) { return false; } }
 int main() { return legacy::h<acme::X>() - 1; }\n";
     let header = "#pragma once

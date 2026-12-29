@@ -466,6 +466,7 @@ fn an_opening_of_an_inline_namespace_is_not_cut_around() {
 /// on both openings the class moves.
 #[test]
 fn limit_an_attribute_on_the_opening_that_stays_loses_the_other_movers() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once\nnamespace legacy { namespace [[deprecated]] v1 { struct Date { int d; }; } }\n";
     for (tag, second, moves) in
         [("attribute", "", false), ("attribute-both", "[[deprecated]] ", true)]
@@ -536,6 +537,7 @@ fn a_namespace_that_the_source_writes_empty_moves_as_before() {
 /// that may judge only two images ends before that plan, with nothing.
 #[test]
 fn moved_text_that_named_the_empty_part_is_judged() {
+    let _back_out = back_out::back_out();
     let header = |uses: &str, name: &str| {
         format!(
             "#pragma once\nnamespace legacy {{\nnamespace vend {{ struct Date; }}\n\

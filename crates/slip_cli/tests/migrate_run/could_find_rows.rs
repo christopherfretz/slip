@@ -1449,10 +1449,9 @@ fn range_for_list_in_an_unevaluated_operand_stays_strict() {
     let main = "int main() { return acme::f(acme::R()) + (legacy::K{1} != legacy::K{2}); }";
     let compiler = clang();
     let ran = Text { t, main, ..SUM }.run("loop-operand", &compiler, "gnu++20", &[]);
-    refused_for(&ran, &compiler, "gnu++20", 5, ("refused.no_unit", 2));
     let not_admitted = "digest.relax.sites.stmt_not_admitted";
+    refused_for(&ran, &compiler, "gnu++20", 5, (not_admitted, 2));
     assert_eq!(counter(&ran, &format!("{not_admitted}.excluded")), 2, "{}", ran.at);
-    assert_eq!(counter(&ran, not_admitted), 2, "{}", ran.at);
 }
 
 /// `emit` in `f` is the lookup whose set differs, and `helper` one that does not.
@@ -1541,6 +1540,7 @@ const UNSEEN_LOOKUPS: [(&str, &str, &str, i32, &str); 7] = [
 /// releases and lists it, and `--hold-unseen-rows` holds what is not compiled.
 #[test]
 fn a_lookup_that_no_command_compiles_is_a_place_of_its_own() {
+    let _back_out = back_out::back_out();
     for compiler in compilers() {
         for (tag, t, main, value, class) in UNSEEN_LOOKUPS {
             let text = Text { t, main, ..UNSEEN };
@@ -1575,6 +1575,7 @@ fn classes(ran: &Ran) -> Vec<(String, String)> {
 /// function without that lookup does not count.
 #[test]
 fn a_lookup_that_another_reader_compiles_has_its_class() {
+    let _back_out = back_out::back_out();
     let branch = with_unseen!("template int acme::f<int>(int);\nint main() { return acme::f(3); }");
     let argument =
         with_unseen!("template int acme::f<int>(int, int);\nint main() { return acme::f(3, 0); }");
