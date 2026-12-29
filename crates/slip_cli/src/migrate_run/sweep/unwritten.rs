@@ -24,8 +24,9 @@ use crate::migrate_run::census::Follows;
 pub(super) struct Refusals(BTreeMap<Vec<u8>, BTreeMap<u64, Refused>>);
 
 /// The first reason in alphabetical order, with the certificate's word for it
-/// if there is one, the whole of what that claim says, and the movers that would have to stay for the opening to
-/// be written. A refusal of the planner names one at least.
+/// if there is one, the whole of what that refusal says, and the movers that would
+/// have to stay for the opening to be written. A refusal of the planner names one at
+/// least.
 struct Refused {
     why: String,
     said: String,

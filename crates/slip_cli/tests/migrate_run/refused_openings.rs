@@ -156,6 +156,8 @@ int Mask::get() const { return bits; }\n}\nint main() { legacy::Mask m(3); retur
 pub(super) struct Ran {
     pub(super) root: case_scratch::Scratch,
     pub(super) summary: Value,
+    /// The summary of the run before it, if that one kept movers back.
+    pub(super) listed: Option<Value>,
     pub(super) out: String,
 }
 
@@ -198,7 +200,8 @@ impl Ran {
     /// not all of its opening stays, and `+ units` for those tied to them.
     pub(super) fn kept(&self) -> Vec<String> {
         let rows = wp463_ladders::rows;
-        let ladders = rows(&self.summary, "rounds")[0].get("site_ladders").unwrap();
+        let summary = self.listed.as_ref().unwrap_or(&self.summary);
+        let ladders = rows(summary, "rounds")[0].get("site_ladders").unwrap();
         let short = |v: &Value| get_str(v, "name").unwrap().replace("legacy::", "");
         let steps = rows(ladders, "unwritten_openings").iter().map(|step| {
             let units = rows(step, "units").iter().map(|unit| {
@@ -257,17 +260,13 @@ fn is_source(name: &str) -> bool {
     Path::new(name).extension().is_some_and(|ext| ext == "cpp")
 }
 
-/// One run. The program returns 3 before it, and after it if it publishes,
-/// when Clang builds it and when each of `gcc` does.
-pub(super) fn run(
-    tag: &str,
+/// The sources and the dependency below `root`, and a run's command for them.
+pub(super) fn command(
+    root: &Path,
     files: &Files,
     standard: &str,
     options: &[&str],
-    gcc: &[oracle::Subject],
-) -> Ran {
-    let options_name = options.concat().replace('/', "-");
-    let root = test_root(&format!("refused-opening-{tag}-{standard}{options_name}"));
+) -> Vec<OsString> {
     let (src, dep) = (root.join("src"), root.join("dep"));
     fs::create_dir(&src).unwrap();
     fs::create_dir(&dep).unwrap();
@@ -290,14 +289,46 @@ pub(super) fn run(
         ("--store", root.join("store")),
         ("--summary", root.join("summary.json")),
         ("--patch", root.join("final.patch")),
-        ("--relative-to", src.clone()),
+        ("--relative-to", src),
     ] {
         args.extend([OsString::from(flag), path.into()]);
     }
-    let (code, out, err) = run_slip_env(&args, Some("1"));
+    if options.contains(&"--judged-control") {
+        args.extend(["--rounds-dir".into(), root.join("rounds").into()]);
+    }
+    args
+}
+
+/// One run. The program returns 3 before it, and after it if it publishes,
+/// when Clang builds it and when each of `gcc` does.
+///
+/// A run of the judged control that keeps movers back for an opening publishes
+/// nothing (WP-980). Then this is the run after it, with the lines it proposed.
+pub(super) fn run(
+    tag: &str,
+    files: &Files,
+    standard: &str,
+    options: &[&str],
+    gcc: &[oracle::Subject],
+) -> Ran {
+    let options_name = options.concat().replace('/', "-");
+    let root = test_root(&format!("refused-opening-{tag}-{standard}{options_name}"));
+    let mut args = command(&root, files, standard, options);
+    let include = format!("-I{}", root.join("dep").display());
+    let src = root.join("src");
+    let summary = || json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let (mut code, mut out, mut err) = run_slip_env(&args, Some("1"));
+    let mut listed = None;
+    if code == 1 && options.contains(&"--judged-control") {
+        listed = Some(summary());
+        let steps = root.join("rounds/steps.proposed");
+        assert!(steps.exists(), "{tag}: {out}\n{err}");
+        args.extend(["--steps".into(), steps.into()]);
+        (code, out, err) = run_slip_env(&args, Some("1"));
+    }
     assert_eq!(code, 0, "{tag}: {out}\n{err}");
-    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
-    let ran = Ran { root, summary, out };
+    let summary = summary();
+    let ran = Ran { root, summary, listed, out };
     let image = ran.root.join("image");
     fs::create_dir(&image).unwrap();
     for (name, text) in files {
