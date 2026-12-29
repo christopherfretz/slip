@@ -8,10 +8,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use slip_model::hash::content_digest;
 use slip_model::keys::KeyKind;
 use slip_model::migrate::{
-    BASIS_FILE_EXT_ROOT_MOVERS, BarrierKind, BlockDisposition, BlockRefusalKind, FACT_KIND_MEMBERS,
-    FACT_KIND_READING, FactBlob, FactRow, Facts, MemberBarrier, MemberUnit, MembersFact,
+    BASIS_FILE_EXT_MACRO_ROOT_CUTS, BASIS_FILE_EXT_ROOT_MOVERS, BarrierKind, BlockDisposition,
+    BlockRefusalKind, FACT_KIND_MEMBERS, FACT_KIND_READING, FactBlob, FactRow, Facts,
+    MacroOpeningFate, MacroOpeningUse, MacroRootCuts, MemberBarrier, MemberUnit, MembersFact,
     MigrateRule, NamespaceOpening, OpeningRole, OwnershipEntry, OwnershipFact, ReadInstance,
-    ReadingFact, RootMovers, StayReason, StayerRun,
+    ReadingFact, RootMovers, StayReason, StayerRun, UnnamedUnit,
 };
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
 use slip_reduce::Shards;
@@ -191,8 +192,18 @@ fn reading(openings: &[NamespaceOpening]) -> ReadingFact {
 /// Stores the blob of `FILE` holding `ents` and `openings`, and returns its id.
 fn put(
     store: &mut BTreeMap<Digest, Vec<u8>>,
+    ents: Vec<OwnershipEntry>,
+    openings: Vec<NamespaceOpening>,
+) -> Digest {
+    put_beside(store, ents, openings, Vec::new())
+}
+
+/// The same with more `rows`.
+fn put_beside(
+    store: &mut BTreeMap<Digest, Vec<u8>>,
     mut ents: Vec<OwnershipEntry>,
     openings: Vec<NamespaceOpening>,
+    more: Vec<FactRow>,
 ) -> Digest {
     ents.sort_by_key(|e| e.key);
     let mut rows = vec![
@@ -200,6 +211,7 @@ fn put(
         reading(&openings).into_row(),
         MembersFact { outside: Vec::new(), openings }.into_row(),
     ];
+    rows.extend(more);
     rows.sort_by_key(|r| r.kind);
     assert!(rows.iter().any(|r| r.kind == FACT_KIND_MEMBERS));
     assert!(rows.iter().any(|r| r.kind == FACT_KIND_READING));
@@ -219,6 +231,16 @@ fn fold_one(ents: Vec<OwnershipEntry>, openings: Vec<NamespaceOpening>) -> FoldO
     let b = put(&mut store, ents, openings);
     let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), vec![b])))] };
     fold(&shards, &store, &NoFiles, &mut opts()).unwrap()
+}
+
+/// Folds one observer's view of `FILE` with these `rows`.
+fn fold_rows(store: &mut BTreeMap<Digest, Vec<u8>>, mut rows: Vec<FactRow>) -> FoldOutput {
+    rows.sort_by_key(|r| r.kind);
+    let bytes = FactBlob::new(FILE.to_vec(), rows).to_bytes();
+    let id = content_digest(&bytes);
+    store.insert(id, bytes);
+    let shards = VecShards { items: vec![(d(0x10), Some(make_shard(d(0x10), vec![id])))] };
+    fold(&shards, &*store, &NoFiles, &mut opts()).unwrap()
 }
 
 fn runs_at(out: &FoldOutput, open: u64) -> Vec<StayerRun> {
@@ -458,6 +480,180 @@ fn a_nested_opening_that_only_stays_is_one_run_of_the_opening_around_it() {
     // A macro writes a part of `a`, or its braces.
     let macro_text = runs(&|o| o[0].barriers.push(bar(20, 25, MacroExpansion)));
     assert_eq!(macro_text, beside);
+}
+
+/// WP-932. An entry of `path` for `key`.
+fn ent_in(path: &[&str], key: u8, stays: bool) -> OwnershipEntry {
+    OwnershipEntry {
+        namespace_path: path.iter().map(|p| p.as_bytes().to_vec()).collect(),
+        ..ent(d(key), stays, "X")
+    }
+}
+
+/// WP-932. A run that is an envelope stays its own beside a released opening: the map
+/// binds its cuts to the directives of the envelope.
+#[test]
+fn a_released_opening_does_not_join_an_envelope_run() {
+    use BarrierKind::{MacroEnvelope, MacroExpansion};
+    let own = |after: u64| {
+        // The envelope after the opening, and before it.
+        let (nested, inner, envelope, text, last) = if after == 0 {
+            ((20, 80), (40, 50), (82, 100), (88, 100), (90, 99))
+        } else {
+            ((40, 100), (60, 70), (20, 38), (26, 38), (28, 37))
+        };
+        let openings = vec![
+            opening(
+                &["legacy"],
+                0,
+                200,
+                vec![mem(5, 9, d(M1)), mem(last.0, last.1, d(S2))],
+                vec![
+                    bar(envelope.0, envelope.1, MacroEnvelope),
+                    bar(text.0, text.1, MacroExpansion),
+                ],
+            ),
+            opening(
+                &["legacy", "a"],
+                nested.0,
+                nested.1,
+                vec![mem(inner.0, inner.1, d(S1))],
+                Vec::new(),
+            ),
+        ];
+        let ents = vec![
+            ent_in(&["legacy"], M1, false),
+            ent_in(&["legacy", "a"], S1, true),
+            ent_in(&["legacy"], S2, true),
+        ];
+        runs_at(&fold_one(ents, openings), 0)
+    };
+    assert_eq!(own(0), [run(20, 80, &[d(S1)]), run(82, 100, &[d(S2)])]);
+    assert_eq!(own(1), [run(20, 38, &[d(S2)]), run(40, 100, &[d(S1)])]);
+}
+
+/// WP-932. An envelope run can hold an unnamed unit (a using-directive). When its opening
+/// is released, the unit stays by the run of the opening around it.
+#[test]
+fn an_unnamed_unit_in_a_released_opening_stays() {
+    use BarrierKind::{MacroEnvelope, MacroExpansion};
+    let directive =
+        |lo, hi| UnnamedUnit { lo, hi, key: d(M2), flags: UnnamedUnit::USING_DIRECTIVE };
+    // The directive in the envelope beside the stayer, and behind it.
+    for (at, runs, stays) in [
+        ((56, 60), [vec![run(20, 80, &[d(S1)])], vec![]], true),
+        ((72, 76), [vec![], vec![run(30, 70, &[d(S1)])]], false),
+    ] {
+        let mut nested = opening(
+            &["legacy", "a"],
+            20,
+            80,
+            vec![mem(40, 50, d(S1))],
+            vec![bar(30, 70, MacroEnvelope), bar(38, 64, MacroExpansion)],
+        );
+        nested.unnamed.push(directive(at.0, at.1));
+        let out = fold_one(
+            vec![ent_in(&["legacy"], M1, false), ent_in(&["legacy", "a"], S1, true)],
+            vec![opening(&["legacy"], 0, 200, vec![mem(5, 9, d(M1))], Vec::new()), nested],
+        );
+        assert_eq!([runs_at(&out, 0), runs_at(&out, 20)], runs, "{at:?}");
+        assert_eq!(out.stay_set.contains(&d(M2)), stays, "{at:?}");
+    }
+}
+
+/// WP-932. `legacy { M1; namespace v1 { S1 } namespace v1 { M2 } }`, where `v1` is inline.
+/// The cuts stay in the opening that only stays, also if it is the one written without
+/// `inline`, or one that names `v1` on the way to another namespace, or one around it.
+#[test]
+fn an_opening_of_an_inline_namespace_keeps_its_cuts() {
+    let paths: [&[&str]; 3] = [&["legacy"], &["legacy", "v1"], &["legacy", "v1", "w"]];
+    let runs = |inline: &[u64], outer_inline: bool, nested: bool| {
+        let mut openings = vec![
+            opening(paths[0], 0, 200, vec![mem(5, 9, d(M1))], Vec::new()),
+            opening(paths[1 + usize::from(outer_inline)], 20, 80, Vec::new(), Vec::new()),
+        ];
+        let stayer = mem(40, 50, d(S1));
+        if nested {
+            openings.push(opening(paths[2], 30, 60, vec![stayer], Vec::new()));
+        } else {
+            openings[1].members.push(stayer);
+        }
+        for o in &mut openings {
+            o.is_inline = inline.contains(&o.open_offset);
+        }
+        let mut read = reading(&openings);
+        if outer_inline {
+            // `namespace v1::w {`: the row of `v1`, before the one of `w`.
+            read.paths.insert(1, vec![b"legacy".to_vec(), b"v1".to_vec()]);
+            let roles = &mut read.instances[0].roles;
+            let at = roles.iter().position(|r| r.open == 20).unwrap();
+            roles[at].component = (1, 2);
+            roles[at].path = 2;
+            let outer = OpeningRole {
+                component: (0, 2),
+                path: 1,
+                name: Some((18, 19)),
+                inline: true,
+                ..roles[at]
+            };
+            roles.insert(at, outer);
+        }
+        let path = paths[1 + usize::from(nested || outer_inline)];
+        let mut ents = vec![ent_in(paths[0], M1, false), ent_in(path, S1, true)];
+        ents.sort_by_key(|e| e.key);
+        let mut store = BTreeMap::new();
+        let rows = vec![
+            OwnershipFact { entities: ents, local: Vec::new() }.into_row(),
+            read.into_row(),
+            MembersFact { outside: Vec::new(), openings: openings.clone() }.into_row(),
+        ];
+        let out = fold_rows(&mut store, rows);
+        openings.iter().map(|o| runs_at(&out, o.open_offset)).collect::<Vec<_>>()
+    };
+    let one = |lo, hi| vec![run(lo, hi, &[d(S1)])];
+    assert_eq!(runs(&[], false, false), [one(20, 80), vec![]]);
+    assert_eq!(runs(&[20], false, false), [vec![], one(40, 50)]);
+    assert_eq!(runs(&[], true, false), [vec![], one(40, 50)]);
+    // One inside an inline one goes to it, and no further. An inline one inside keeps all.
+    assert_eq!(runs(&[], false, true), [one(20, 80), vec![], vec![]]);
+    assert_eq!(runs(&[20], false, true), [vec![], one(30, 60), vec![]]);
+    assert_eq!(runs(&[30], false, true), [vec![], vec![], one(40, 50)]);
+}
+
+/// WP-932. `OPEN namespace a { M1 } }`, where a macro writes the head of the root. The cut
+/// goes before `a`, unless its readings disagree about where it ends, or it is inline.
+#[test]
+fn the_first_cut_goes_around_an_opening_with_one_reading() {
+    let cut = |closes: &[u64], inline: bool| {
+        let mut store = BTreeMap::new();
+        let mut shards = Vec::new();
+        for (n, &close) in closes.iter().enumerate() {
+            let mut root = opening(&["legacy"], 10, 200, Vec::new(), Vec::new());
+            // The macro writes the name.
+            root.owned_macro = true;
+            let path = ["legacy", "a"];
+            let mut nested = opening(&path, 20, close, vec![mem(30, 40, d(M1))], Vec::new());
+            nested.is_inline = inline;
+            let fate = MacroOpeningFate::Root { file: FILE.to_vec(), offset: 10 };
+            let uses = BTreeSet::from([MacroOpeningUse { lo: 1, hi: 5, fate }]);
+            let blob = put_beside(
+                &mut store,
+                vec![ent_in(&path, M1, false)],
+                vec![root, nested],
+                vec![MacroOpeningUse::fact_row(&uses)],
+            );
+            let observer = d(0x10 + u8::try_from(n).unwrap());
+            shards.push((observer, Some(make_shard(observer, vec![blob]))));
+        }
+        let out = fold(&VecShards { items: shards }, &store, &NoFiles, &mut opts()).unwrap();
+        assert!(refusals_at(&out, 10).is_empty(), "{:?}", refusals_at(&out, 10));
+        let cuts = out.file_parts[FILE].extension(BASIS_FILE_EXT_MACRO_ROOT_CUTS).unwrap();
+        MacroRootCuts::from_bytes(cuts).unwrap().into_cut(10).unwrap().first_mover
+    };
+    assert_eq!(cut(&[80], false), 20);
+    assert_eq!(cut(&[80, 80], false), 20);
+    assert_eq!(cut(&[80, 90], false), 30);
+    assert_eq!(cut(&[80], true), 30);
 }
 
 /// WP-932. An opening that the source writes empty is a row: it moves, as before.
