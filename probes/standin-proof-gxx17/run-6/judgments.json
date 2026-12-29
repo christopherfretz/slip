@@ -276,9 +276,9 @@
    "next_plan": 3,
    "net_loss": 38,
    "new_stays": {
+    "S7/primary_to_dependent": 15,
     "S7/dependent_to_primary": 14,
-    "S6/pin": 9,
-    "S7/primary_to_dependent": 15
+    "S6/pin": 9
    },
    "examples": [
     "clang::FileID",
@@ -384,8 +384,8 @@
    "next_plan": 4,
    "net_loss": 2,
    "new_stays": {
-    "S7/primary_to_dependent": 1,
-    "finding": 1
+    "finding": 1,
+    "S7/primary_to_dependent": 1
    },
    "examples": [
     "clang::IdentifierTable",
@@ -686,10 +686,99 @@
    "next_plan": 7,
    "net_loss": 1,
    "new_stays": {
-    "S6/pin": 1
+    "diagnostic": 1
    },
    "examples": [
     "clang::(anonymous namespace)::isOpenCLVersionContainedInMask(const clang::LangOptions &, unsigned int)"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 15,
+   "plan": 7,
+   "verify_round": 9223372036854775822,
+   "verify": {
+    "not_parsed": 49,
+    "rejected": 54,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 51,
+   "ladder_reasons": {
+    "diagnostic": 49,
+    "finding": 2
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 49,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 122,
+    "verify.relaxed.gained": 5977,
+    "verify.relaxed.refused": 6073,
+    "verify.relaxed.sets_only": 6073,
+    "verify.relaxed.accepted": 657,
+    "verify.relaxed.assertion_pairs": 78,
+    "verify.relaxed.lost": 98,
+    "verify.relaxed.patterns": 635,
+    "verify.relaxed.strings": 22,
+    "verify.relaxed.found_differs": 1
+   },
+   "proposed_owned": 814,
+   "elapsed_s": 4591.7,
+   "interval_s": 412.31,
+   "pool_used_bytes": 10562412544
+  },
+  {
+   "judgment": 16,
+   "plan": 7,
+   "verify_round": 9223372036854775823,
+   "verify": {
+    "rejected": 99,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 3,
+   "ladder_reasons": {
+    "finding": 3
+   },
+   "other_issues": {},
+   "first_diagnostics": [],
+   "counters": {
+    "verify.relaxed.accepted": 1110,
+    "verify.relaxed.strings": 29,
+    "verify.relaxed.attempts_accepted": 219,
+    "verify.relaxed.gained": 7553,
+    "verify.relaxed.refused": 7679,
+    "verify.relaxed.sets_only": 7679,
+    "verify.relaxed.assertion_pairs": 112,
+    "verify.relaxed.lost": 128,
+    "verify.relaxed.patterns": 1081,
+    "verify.relaxed.found_differs": 3
+   },
+   "proposed_owned": 814,
+   "elapsed_s": 4862.26,
+   "interval_s": 270.56,
+   "pool_used_bytes": 10727825408,
+   "next_plan": 8,
+   "net_loss": 10,
+   "new_stays": {
+    "S7/primary_to_dependent": 1,
+    "S6/pin": 7,
+    "S7/dependent_to_primary": 2
+   },
+   "examples": [
+    "clang::FileEntryTestHelper",
+    "clang::FileManager",
+    "clang::(anonymous namespace)::DirectoryEntryTest_DenseMapInfo_Test",
+    "clang::(anonymous namespace)::FileEntryTest_equals_Test"
    ],
    "returned_to_move": 0
   }
