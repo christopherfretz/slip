@@ -3527,6 +3527,8 @@ mod wp636_proposals;
 #[path = "migrate_run/wp636_rejected_readers.rs"]
 mod wp636_rejected_readers;
 
+#[path = "migrate_run/one_loop.rs"]
+mod one_loop;
 #[path = "migrate_run/outcome_digest.rs"]
 mod outcome_digest;
 #[path = "migrate_run/wp636_stays.rs"]

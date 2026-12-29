@@ -203,6 +203,7 @@ fn a_replaced_parameter_as_qualifier_is_decided() {
 /// of `p->N::Y<T>::~Y()`, which Clang does not accept.
 #[test]
 fn a_qualifier_without_a_record_stays_undecided() {
+    let _back_out = back_out::back_out();
     let int = limit(
         "int",
         "",

@@ -2,6 +2,7 @@
 //! rule of WP-623 from a reader that no edit reaches only if the text could name
 //! what the move renames. Every reader here has a line that no digest decides,
 //! so without the rule nothing is published.
+use super::back_out;
 use super::wp623_unedited::{Files, Judged, UNDECIDED, both_gccs, judge};
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
@@ -47,6 +48,7 @@ fn does_not_link(run: &Judged<'_>) {
 /// The wrong twin: the text names `legacy::f`, and the image does not link.
 #[test]
 fn wp921_a_label_that_names_what_moves_keeps_its_reader_judged() {
+    let _back_out = back_out::back_out();
     let r = format!("{UNDECIDED}{LABEL}");
     let files: Files<'_> = &[("m.cpp", MOVES), ("r.cpp", &r)];
     for standard in STANDARDS {
@@ -126,6 +128,7 @@ fn readers(name: impl Fn(&str) -> &'static str) -> (String, Vec<(String, String)
 /// judged, and the values show why; one that does not leaves it `unchanged`.
 #[test]
 fn wp921_the_text_counts_wherever_it_is_written() {
+    let _back_out = back_out::back_out();
     let moved = |place: &str| match place {
         "variable" => "_ZN6legacy1vE",
         "raw" => "\"_ZN6legacy1fEv\"",
@@ -163,6 +166,7 @@ fn wp921_the_text_counts_wherever_it_is_written() {
 /// nothing has the name.
 #[test]
 fn wp921_a_name_that_operands_print_keeps_its_reader_judged() {
+    let _back_out = back_out::back_out();
     // The constraint for the name of a function in position-independent code.
     let aarch64 = cfg!(target_arch = "aarch64");
     let symbol = if aarch64 { "S" } else { "i" };

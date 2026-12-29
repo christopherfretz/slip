@@ -114,10 +114,10 @@ fn wp937_a_dropped_substitution_behind_a_binding_edge_is_decided_by_the_code() {
 /// Whatever code the row is in, and whether or not this command compiles it.
 #[test]
 fn wp937_an_edges_only_binding_row_in_any_code_is_decided_by_the_code() {
-    let _back_out = back_out::back_out();
     const NOT: &str = "compiled_by_no_reader";
     // It is compiled, but the front end has no record that says so.
     const OPEN: &str = "not_known_compiled";
+    let _back_out = back_out::back_out();
     let value = "return can<legacy::K>::v;";
     let forms = [
         // Another file can call it, although nobody does.

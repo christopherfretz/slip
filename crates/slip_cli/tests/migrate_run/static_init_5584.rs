@@ -173,6 +173,7 @@ const WHAT: &str = "a constant that g++ computes at start-up";
 /// "The mark"), and verify refuses the image: with g++ it returns 1 and 2, and not 0.
 #[test]
 fn wp903_a_static_value_that_gcc_computes_at_start_up_keeps_the_mark() {
+    let _back_out = back_out::back_out();
     let scalar = "template <class T> struct Tr { static int r; };\n\
                   template <class T> int Tr<T>::r = pick(1);";
     let array = "template <class T> struct Tr { static P r[2]; };\n\
@@ -297,6 +298,7 @@ fn wp903_known_loss_a_const_integral_that_nothing_demands_is_held() {
 /// The site ladders and the engine compare what the compiler emits, and publish nothing.
 #[test]
 fn wp903_known_wrong_a_const_member_initialized_in_its_class_is_published_with_gcc() {
+    let _back_out = back_out::back_out();
     let dep = dependency(
         PICK,
         "template <class T> struct Tr { static const int r = pick(1); };\n\

@@ -838,7 +838,7 @@ impl Second {
                 said.against.insert(*observer);
             }
             let (why, first, rejected) = (why.clone(), first.clone(), rejected.clone());
-            let of = Refusal { why, first, rejected, digest, ..Refusal::default() };
+            let of = Refusal { why, first, digest, rejected, ..Refusal::default() };
             // No option publishes a reader of which two judges say different things.
             if self.released.contains(observer) && !undecided && !checked_digest {
                 said.released.insert(*observer);

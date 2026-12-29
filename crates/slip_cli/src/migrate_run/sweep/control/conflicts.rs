@@ -1147,6 +1147,15 @@ impl Judged<'_> {
         }
         .into();
         if row.kind == "compiled" {
+            let named = refusal.movers.iter().filter_map(|key| self.name(key));
+            let named: BTreeSet<_> = named.chain(refusal.nameless.iter().cloned()).collect();
+            if named.len() > 1 {
+                let first: Vec<_> = named.iter().take(3).map(|name| format!("`{name}`")).collect();
+                let more = if named.len() > 3 { ", ..." } else { "" };
+                let list = first.join(", ");
+                let all = format!("; {} symbols named: {list}{more}", named.len());
+                row.message.push_str(&all);
+            }
             differs.str(refusal.first.as_deref().unwrap_or_default());
             differs.count(refusal.nameless.len());
             for name in &refusal.nameless {
@@ -1360,8 +1369,8 @@ impl Judged<'_> {
         let kind = self.table.kind(key).or(resident.map(|(kind, _)| kind));
         let kind = kind.or(met.and_then(|met| met.kind)).or(told.and_then(|told| told.kind));
         let (side, owned) = self.side(key, met, told);
-        let names = met.map(|met| &met.name).into_iter().chain(told.map(|told| &told.name));
-        let own = || names.cloned().find(|name| !name.is_empty());
+        let mut names = met.map(|met| &met.name).into_iter().chain(told.map(|told| &told.name));
+        let own = move || names.find(|name| !name.is_empty()).cloned();
         // The key of the plan for an entity that is local to a file has the whole
         // path in it. That of verify is without it.
         let local = self.table.local(key);
@@ -1901,6 +1910,7 @@ fn at_text(at: &Value) -> String {
 }
 
 /// The list in words: the header, then each item in at most [`LINES`] lines.
+#[allow(clippy::too_many_lines, reason = "one step for each line of the text")]
 fn words(list: &Value) -> String {
     let none = Value::Null;
     let of = |v: &Value, key: &str| v.get(key).cloned().unwrap_or(Value::Null);

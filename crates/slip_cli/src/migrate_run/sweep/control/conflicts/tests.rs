@@ -421,6 +421,34 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers_and_their_lines() {
     assert_eq!(row.said.as_deref(), Some("library mismatch"));
 }
 
+/// The comparison refuses a reader once, however many of its symbols differ. The one item
+/// has the first three of them and how many there are.
+#[test]
+fn wp961_a_refused_reader_is_one_item_with_its_symbols() {
+    let of_symbols = |n: usize| {
+        let mut refusal = refusal("the compiler emits something else: `a` became `b`", None);
+        refusal.first = Some("_Z1fv".into());
+        refusal.nameless = (0..n).map(|n| format!("_Z2s{n}v")).collect();
+        let mut m = nothing();
+        m.rows.add(
+            reader(1),
+            rows::named("compiled", Digest([0; 32])),
+            "unverified",
+            Value::Str(refusal.text()),
+        );
+        m.verdict.emitted.insert(reader(1), refusal);
+        let items = group(rows_of(&m, &Physical::default()), &name);
+        let [item] = &items[..] else { panic!("{items:?}") };
+        assert_eq!((item.row.class.name(), &item.row.kind[..]), ("proof", "compiled"));
+        item.row.message.clone()
+    };
+    let one = "the compiler emits something else: `a` became `b`, first at `_Z1fv`";
+    assert_eq!(of_symbols(1), one);
+    assert_eq!(of_symbols(3), format!("{one}; 3 symbols named: `_Z2s0v`, `_Z2s1v`, `_Z2s2v`"));
+    let all = format!("{one}; 9 symbols named: `_Z2s0v`, `_Z2s1v`, `_Z2s2v`, ...");
+    assert_eq!(of_symbols(9), all);
+}
+
 /// The witness of a bucket has its line, also where it is not one of the first five.
 #[test]
 fn wp945_a_bucket_names_its_witness() {

@@ -218,6 +218,7 @@ const DEFINES_F: &str = "#include \"a.h\"\nint legacy::f() { return 3; }\n";
 /// body names.
 #[test]
 fn written_a_macro_body_that_names_a_mover_holds_that_mover() {
+    let _back_out = back_out::back_out();
     let common = "#pragma once\n#define CALL_F() legacy::f()\n";
     let a = format!("{DEFINES_F}#include \"common.h\"\nint a() {{ return CALL_F(); }}\n");
     let r = reader("#include \"common.h\"\n", "1");
@@ -226,6 +227,7 @@ fn written_a_macro_body_that_names_a_mover_holds_that_mover() {
 
 #[test]
 fn written_text_of_a_group_only_another_reader_enters_holds_its_mover() {
+    let _back_out = back_out::back_out();
     let h = "#pragma once\n#ifdef WITH_A\n#include \"a.h\"
 inline int via() { return legacy::f(); }\n#endif\n";
     let a = "#include \"h.h\"\nint legacy::f() { return 3; }\nint a() { return via(); }\n";
@@ -241,6 +243,7 @@ const DEP: &str = "#pragma once\nnamespace legacy::sub { inline int d() { return
 /// the directive is then right as it is, and no write is taken back.
 #[test]
 fn written_a_directive_rewritten_for_other_readers_is_kept_as_written() {
+    let _back_out = back_out::back_out();
     let own = "#pragma once\nnamespace legacy::sub { inline int own() { return 3; } }\n";
     let a = "#include \"s.h\"\nint a() { return legacy::sub::own(); }\n";
     let r = reader("#include \"dep/d.h\"\nusing namespace legacy::sub;\n", "d()");
@@ -258,6 +261,7 @@ fn written_a_directive_rewritten_for_other_readers_is_kept_as_written() {
 /// an assertion alone. Each stays as written, and the rest is published.
 #[test]
 fn written_text_that_is_for_no_mover_is_kept_as_written() {
+    let _back_out = back_out::back_out();
     let r = reader("#include \"common.h\"\n", "1");
     let a = format!("{DEFINES_F}#include \"common.h\"\nint a() {{ return legacy::f(); }}\n");
     let assertion = "#pragma once\nnamespace legacy { static_assert(sizeof(int) == 4); }\n";
@@ -286,12 +290,13 @@ fn written_text_that_is_for_no_mover_is_kept_as_written() {
     }
 }
 
-/// An `asm` can say what no digest has, so `r.cpp` is judged though no edit
-/// reaches it. Nothing that it reads can stay, and nothing is written there.
+/// The `asm` has a `_Z`, so its text could name what moves (WP-921), and
+/// `r.cpp` is judged though no edit reaches it. Nothing that it reads can stay, and nothing is written there.
 #[test]
 fn written_a_reader_no_edit_reaches_ends_the_run_and_says_so() {
+    let _back_out = back_out::back_out();
     let a = format!("{DEFINES_F}int a() {{ return legacy::f(); }}\n");
-    let r = reader("asm(\".globl unused_label\");\n", "1");
+    let r = reader("asm(\".globl _Zunused\");\n", "1");
     let files = [("a.h", A_H), ("b.h", B_H), ("b.cpp", B), ("a.cpp", &a), ("r.cpp", &r)];
     for standard in STANDARDS {
         let ran = run("unreached", standard, &files, &[], 8);
@@ -308,6 +313,7 @@ fn written_a_reader_no_edit_reaches_ends_the_run_and_says_so() {
 /// without it: `a.cpp` is refused, and the stays after it cure that.
 #[test]
 fn written_is_one_of_several_stays() {
+    let _back_out = back_out::back_out();
     let common = "#pragma once\n#define CALL_F() legacy::f()\n";
     let a = format!("{DEFINES_F}#include \"common.h\"\nint a() {{ return CALL_F(); }}\n");
     let r = reader("#include \"common.h\"\n", "1");

@@ -179,6 +179,7 @@ fn accepted_by_the_code(ran: &Ran, name: &str, kind: FindingKind) {
 /// is equal, accepts the reader: the match has no whole account, and has one.
 #[test]
 fn a_candidate_that_a_match_drops_is_decided_by_the_code() {
+    let _back_out = back_out::back_out();
     let program = Program::new(FORWARDS, POINTER, SELECTED);
     let whole = Program::new(FORWARDS, POINTER, SELECTED).asking_in_return();
     let cases = [("default", &program), ("return", &whole)]
@@ -202,6 +203,7 @@ fn a_candidate_that_a_match_drops_is_decided_by_the_code() {
 /// program sees it.
 #[test]
 fn what_a_dropped_candidate_instantiates_is_refused() {
+    let _back_out = back_out::back_out();
     let program = |value: &str| {
         let mut program = Program::new(INJECTS, POINTER, value);
         let asks = "template <class T> int asks() { return acme::sees<T>(0); }\nint main()";
@@ -241,6 +243,7 @@ fn what_a_dropped_candidate_instantiates_is_refused() {
 /// result has another type, also the function that asks for its size.
 #[test]
 fn another_operator_that_a_match_selects_is_refused() {
+    let _back_out = back_out::back_out();
     let silent = Program::new(TAKES, POINTER, SELECTED);
     let another = Program::new(TAKES_AND_RETURNS_ANOTHER, POINTER, RETURNED);
     let prints = (DerivedChanged, PRINTS.to_owned());
@@ -264,6 +267,7 @@ fn another_operator_that_a_match_selects_is_refused() {
 /// specialization is selected.
 #[test]
 fn another_match_that_a_match_makes_is_refused() {
+    let _back_out = back_out::back_out();
     let program = Program::new(TAKES, "const int *p;", SELECTED);
     let case = Case::new("match-made", &program.files());
     each(STANDARDS, |compiler, standard, mode| {
@@ -318,6 +322,7 @@ const CONCEPTS: [&str; 2] = ["c++20", "c++23"];
 /// which is no place that code is emitted for.
 #[test]
 fn another_constructor_of_a_braced_list_is_not_accepted_by_verify() {
+    let _back_out = back_out::back_out();
     let function = "template <class T> requires C<T> constexpr int S() { return 1; }";
     let concept = |body: &str| format!("template <class T> concept C = {body};\n{function}");
     let forms = [
@@ -380,6 +385,7 @@ fn another_constructor_of_a_braced_list_is_not_accepted_by_verify() {
 /// says that the code of the function that returns it differs.
 #[test]
 fn another_constructor_of_a_braced_list_that_changes_a_value_is_refused() {
+    let _back_out = back_out::back_out();
     let forms = [
         (
             "default",

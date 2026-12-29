@@ -30,7 +30,7 @@ fn source(root: &Path) -> String {
 }
 
 /// Run a command line as a person does who copied it.
-fn shell(root: &Path, line: &str) -> (i32, String) {
+pub(super) fn shell(root: &Path, line: &str) -> (i32, String) {
     let slip = slip_bin();
     assert_eq!(slip.file_stem().unwrap(), "slip");
     let path = std::env::var_os("PATH").unwrap_or_default();
