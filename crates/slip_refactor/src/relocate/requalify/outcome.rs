@@ -26,13 +26,43 @@ pub struct ReaderOutcome(UnitOutcome);
 impl ReaderOutcome {
     /// Of a unit as it is; `None` without a live front end.
     pub fn plain(unit: &Unit<'_>) -> Option<Self> {
-        unit.outcome(OutcomeMap::Identity).map(Self)
+        unit.outcome(OutcomeMap::Identity).map(|out| Self::measured(unit, out, "image"))
     }
 
     /// Of a unit under the names that `map` gives it; `None` without a live
     /// front end.
     pub fn moved(unit: &Unit<'_>, map: &DeclIdentityMove<'_>) -> Option<Self> {
-        unit.outcome(OutcomeMap::Move(map)).map(Self)
+        unit.outcome(OutcomeMap::Move(map)).map(|out| Self::measured(unit, out, "source"))
+    }
+
+    // Measurement only. Resolve each declaration in the parse that owns its ID.
+    // The worker log keeps the job and side apart. No ID leaves the parse.
+    fn measured(unit: &Unit<'_>, out: UnitOutcome, side: &str) -> Self {
+        use std::io::Write as _;
+
+        if std::env::var_os("SLIP_MEASURE_UNKEYABLE").is_some_and(|v| v == "1") {
+            let mut log = String::new();
+            for (key, row) in out
+                .rows
+                .iter()
+                .map(|(k, r)| (Some(k), r))
+                .chain(out.unkeyed.iter().map(|r| (None, r)))
+            {
+                let Some(reason) = row.state.unknown() else { continue };
+                let Some(id) = reason.decl() else { continue };
+                let kind = unit.ast().decls.get(id).kind();
+                let place = out.entity(id).and_then(|e| e.place.as_ref());
+                let (file, offset) = place.map_or(("-", 0), |p| (p.file.as_ref(), p.offset));
+                let key = key.map_or_else(|| "-".to_owned(), |k| format!("{k:032x}"));
+                use std::fmt::Write as _;
+                let _ = writeln!(
+                    log,
+                    "unkeyable\\t{side}\\t{key}\\t{reason}\\t{kind:?}\\t{file}\\t{offset}"
+                );
+            }
+            let _ = std::io::stderr().lock().write_all(log.as_bytes());
+        }
+        Self(out)
     }
 
     /// Whether the unit was digested. One that has errors, say, was not.
