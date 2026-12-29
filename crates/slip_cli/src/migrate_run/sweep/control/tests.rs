@@ -454,6 +454,7 @@ pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> 
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
         unverifiable: BTreeMap::new(),
+        refused: protocol::Readers::new(),
         unread: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
         rows: compare::Rows::default(),
@@ -463,6 +464,15 @@ pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> 
         publishes: false,
         unverified: vec![],
         unchanged: IdenticalFold::default(),
+        image: Arc::new(Overlay {
+            edits: ENTITY,
+            files: vec![],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        }),
+        reach: slip_verify::run::EditReach::default(),
     }
 }
 
@@ -1490,4 +1500,142 @@ fn wp636_the_text_has_the_rejected_readers_by_path() {
     let nothing = "judged control: nothing to publish, 1 judgment(s)\nfirst rejected a.cpp: of a\n";
     assert_eq!(printed(true), format!("{nothing}{stays}"));
     assert_eq!(printed(false), format!("judged control: published, 1 judgment(s)\n{stays}"));
+}
+
+/// The stay after a refusal of `READER`, whose own file has no unit. The
+/// changed files are given as those that only its compiler reads. Whether there
+/// is one, and why the run ends if there is none.
+fn written_after(
+    p: &mut Projection,
+    movers: &[Digest],
+    survey: blame::Survey,
+    alone: bool,
+) -> (bool, Vec<String>) {
+    p.survey = survey;
+    let mut m = Measured {
+        unread: BTreeMap::from([(READER, RecheckFailure::Unavailable)]),
+        refused: if alone { protocol::Readers::from([READER.0]) } else { BTreeSet::new() },
+        ..measured(p, &[], &[])
+    };
+    let mut refusal = crate::migrate_run::second::Refusal::default();
+    refusal.unlisted.insert(b"/src/n.cpp".to_vec());
+    m.verdict.emitted.insert(READER, refusal);
+    let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+    with_basis("wp919-written", |basis| {
+        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let tracks = [track(READER, &["/src/m.cpp", "/src/h.h"])];
+        let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        let movers = movers.iter().copied().collect();
+        let round = p.stay(&result, &movers, &table, &basis, &mut driver, 0).unwrap();
+        (round.is_some(), driver.ended)
+    })
+}
+
+/// The reasons of the files and the offsets of the sites of the latest stay.
+fn latest(p: &Projection) -> (Vec<&str>, Vec<u64>) {
+    let stay = p.trace.stays.last().unwrap();
+    let all = |key| stay.get(key).and_then(Value::as_array).unwrap_or_default();
+    let reasons = all("files").iter().map(|f| f.get("reason").unwrap().as_str().unwrap());
+    let sites = all("sites").iter().map(|s| s.get("offset").unwrap().as_u64().unwrap());
+    (reasons.collect(), sites.collect())
+}
+
+/// WP-919. What a changed file is written for stays only when nothing that the
+/// reader reads declares a mover.
+#[test]
+fn written_is_not_tried_while_an_earlier_tier_holds() {
+    let (own, read) = (Digest([7; 32]), Digest([8; 32]));
+    for (files, stays, reason) in [
+        (&[(&b"/src/m.cpp"[..], own), (b"/src/h.h", read)][..], own, "file"),
+        (&[(b"/src/h.h", read)], read, "inputs"),
+        (&[(b"/src/n.cpp", own)], own, "inputs"),
+        (&[(b"/src/other.h", own)], ENTITY, "written"),
+    ] {
+        let mut p = projection();
+        assert_eq!(p.ladders.sites[&at(10)].number(), 1);
+        let survey = blame::Survey::with_members(files);
+        assert_eq!(written_after(&mut p, &[ENTITY, own, read], survey, true), (true, vec![]));
+        assert_eq!(p.pins, BTreeSet::from([stays]), "{reason}");
+        assert_eq!(latest(&p), (vec![reason], vec![]));
+        assert!(p.trace.kept_written.is_empty());
+    }
+    // A reader with rows of its own, which say what is wrong, is not answered.
+    let mut p = projection();
+    let (stays, ended) = written_after(&mut p, &[ENTITY], blame::Survey::default(), false);
+    assert_eq!((stays, ended.len()), (false, 1), "{ended:?}");
+    assert!(p.pins.is_empty() && p.trace.kept_written.is_empty());
+    // A unit outside an opening is asked for after those of the openings.
+    for (files, stays) in [(&[][..], own), (&[(&b"/src/h.h"[..], read)], read)] {
+        let mut p = projection();
+        let survey = blame::Survey::with_members(files).and_outside(b"/src/m.cpp", own);
+        assert_eq!(written_after(&mut p, &[ENTITY, own, read], survey, true), (true, vec![]));
+        assert_eq!(p.pins, BTreeSet::from([stays]));
+    }
+}
+
+/// WP-919. A write that is for no mover is taken back once, with all of its
+/// group. A group with a site whose text before is no answer is for its mover.
+#[test]
+fn written_takes_back_a_write_that_is_for_no_mover_once() {
+    let group = || {
+        let mut p = projection_in(vec![at(10), at(30)]);
+        let mut pass = Sweep::default();
+        for lo in [10, 30] {
+            pass.proposals.add(Proposal {
+                site: at(lo),
+                rungs: vec![(0, write(b"acme"))],
+                subjects: if lo == 30 { vec![ENTITY] } else { vec![] },
+                unit: vec![at(10), at(30)],
+            });
+        }
+        p.ladders = pass.finish(&Offers::default(), &ContestTally::default()).ladders;
+        assert!(p.ladders.sites[&at(10)].unit.is_some());
+        p
+    };
+    for (name, start, movers, pins, taken) in [
+        ("alone", projection(), &[][..], None, vec![10]),
+        ("group", group(), &[], None, vec![10, 30]),
+        ("group of a mover", group(), &[ENTITY], Some(ENTITY), vec![]),
+    ] {
+        let mut p = start;
+        for at in p.ladders.sites.keys().cloned().collect::<Vec<_>>() {
+            if p.ladders.sites[&at].number() == 0 {
+                assert!(p.ladders.advance(&at), "{name}");
+            }
+        }
+        let next = p.ladders.clone();
+        let survey = blame::Survey::default;
+        assert_eq!(written_after(&mut p, movers, survey(), true), (true, vec![]), "{name}");
+        assert_eq!(p.pins, pins.into_iter().collect(), "{name}");
+        assert_eq!(latest(&p).1, taken, "{name}");
+        if taken.is_empty() {
+            continue;
+        }
+        // The plan after it has the same writes. They are not made, and they
+        // are not taken back twice.
+        let kept = p.trace.kept_written.clone();
+        assert_eq!(kept.len(), 1, "{name}");
+        p.ladders = next.clone();
+        let trace = std::mem::take(&mut p.trace);
+        p.resume(trace);
+        assert!(p.ladders.sites.values().all(|l| l.number() == 0), "{name}");
+        p.ladders = next.clone();
+        let (again, ended) = written_after(&mut p, movers, survey(), true);
+        assert!(!again, "{name}");
+        let [line] = &ended[..] else { panic!("{ended:?}") };
+        assert!(line.ends_with(": an edit reaches it in /src/n.cpp"), "{line}");
+        assert_eq!(p.trace.kept_written, kept, "{name}");
+        // Another text at a site is another write.
+        let trace = std::mem::take(&mut p.trace);
+        p.ladders = next;
+        if name == "alone" {
+            assert!(p.ladders.advance(&at(10)));
+            p.resume(trace);
+            assert_eq!(p.ladders.sites[&at(10)].number(), 2);
+            // The ledger has the sites, so this is another step for the same row.
+            assert_eq!(written_after(&mut p, movers, survey(), true), (true, vec![]));
+            assert_eq!(p.trace.kept_written.len(), 2);
+        }
+    }
 }

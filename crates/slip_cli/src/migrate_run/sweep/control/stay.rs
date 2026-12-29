@@ -4,11 +4,13 @@
 //! other, and nothing here says that it is right.
 use super::holds::{Place, RowId, StayHold};
 use super::proposals;
+use super::written::{Reached, sites_json};
 use super::{
     BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, Reason, RecheckFailure,
     Result, Trace, Value, compare, json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
+use crate::migrate_run::census::Follows;
 use crate::migrate_run::issues;
 use crate::migrate_run::judge::{Basis, Driver};
 use crate::migrate_run::reach;
@@ -16,7 +18,7 @@ use crate::migrate_run::second::Refusal;
 use crate::migrate_run::sweep::coordinates;
 use slip_verify::run::migration::SiteAnswer;
 
-type Units = BTreeMap<Digest, &'static str>;
+pub(super) type Units = BTreeMap<Digest, &'static str>;
 
 /// WP-884: why a unit stays that a refused name was found to name.
 const REFUTED_NAME: &str = "refuted_name";
@@ -24,13 +26,13 @@ const REFUTED_NAME: &str = "refuted_name";
 const GATE_FILES: &str = "gate_files";
 
 /// A reader for which every mover of a file stays, or of all it reads.
-struct Whole {
-    reader: Digest,
-    units: BTreeSet<Digest>,
-    main: Value,
-    reason: &'static str,
-    why: String,
-    held: usize,
+pub(super) struct Whole {
+    pub reader: Digest,
+    pub units: BTreeSet<Digest>,
+    pub main: Value,
+    pub reason: &'static str,
+    pub why: String,
+    pub held: usize,
 }
 
 /// WP-863: the stays for what the refusals of one reader's emitted code name.
@@ -41,6 +43,17 @@ pub(in super::super) struct Narrow {
     symbols: BTreeSet<String>,
     /// From here on whole files stay for the reader.
     over: bool,
+}
+
+/// Which movers a stay for whole files asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WholeFiles {
+    /// Those of the openings, first of a reader's own file.
+    Openings,
+    /// Those of the openings in all that a reader reads: the last stay.
+    Last,
+    /// As the first, with the units declared outside an opening.
+    Outside,
 }
 
 impl Narrow {
@@ -119,6 +132,7 @@ impl Projection {
         driver: &mut Driver,
         judges: u64,
     ) -> Result<Option<u64>> {
+        driver.ended.clear();
         let left = basis.args.judge_rounds.saturating_sub(judges);
         let before = self.trace.stays.last().and_then(|stay| stay.get("judgments"));
         let last = left > 0 && left < 2 * before.and_then(Value::as_u64).unwrap_or(1);
@@ -135,7 +149,7 @@ impl Projection {
         // then what a refuted name was found to name, then whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
-            (units, files) = self.whole_files(m, &open, movers, basis.tracks, true);
+            (units, files) = self.whole_files(m, &open, movers, basis.tracks, WholeFiles::Last);
         }
         let mut answered: BTreeSet<_> = files.iter().map(|file| file.reader).collect();
         let mut doubts: Vec<(Digest, bool, BTreeSet<Digest>)> = Vec::new();
@@ -204,15 +218,34 @@ impl Projection {
             units.extend(live.iter().map(|&(_, key)| (key, "definition_recheck")));
         }
         if units.is_empty() {
-            (units, files) = self.whole_files(m, &open, movers, basis.tracks, false);
+            (units, files) = self.whole_files(m, &open, movers, basis.tracks, WholeFiles::Openings);
             answered = files.iter().map(|file| file.reader).collect();
         }
         // Every reader accepts the image, and the gate refuses it all the same.
         if units.is_empty() && open.is_empty() && result.stop == protocol::Stop::GateRejected {
             (units, files) = self.gate_files(m, movers, basis.tracks, last);
         }
+        // WP-919: a unit that is declared outside an opening is asked for only
+        // where the run would end.
         if units.is_empty() {
-            return Ok(None);
+            (units, files) = self.whole_files(m, &open, movers, basis.tracks, WholeFiles::Outside);
+            answered = files.iter().map(|file| file.reader).collect();
+        }
+        // WP-919: nothing that they read declares a mover, and an edit still
+        // reaches one that verify alone refuses. The rows of the others name
+        // what is wrong, and the stays above have answered them.
+        let mut taken = BTreeMap::new();
+        if units.is_empty() {
+            let reached = m.reached(&open, basis)?;
+            let alone = reached.iter().filter(|of| m.refused.contains(&of.reader.0));
+            let tier = self.written(m, &alone.collect::<Vec<_>>(), movers, table);
+            (units, files, taken) = (tier.units, tier.files, tier.taken);
+            if units.is_empty() && taken.is_empty() {
+                driver.ended = reached.iter().map(Reached::line).collect();
+                return Ok(None);
+            }
+            answered = files.iter().map(|file| file.reader).collect();
+            answered.extend(taken.values().flatten());
         }
         doubts.extend(
             files
@@ -294,6 +327,9 @@ impl Projection {
         if reach::enabled() {
             stay.push((reach::FOLDS, json_u64(folds)));
         }
+        if !taken.is_empty() {
+            stay.push(("sites", Value::Array(sites_json(&taken, basis))));
+        }
         self.trace.stays.push(json_obj(stay));
         let answered: protocol::Readers = answered.iter().map(|reader| reader.0).collect();
         let mut answered: protocol::Readers = answered.intersection(&open).copied().collect();
@@ -302,8 +338,12 @@ impl Projection {
             answered.clone_from(&open);
         }
         let keys = units.iter().map(|(key, &why)| (key, why.to_owned()));
+        // Where only writes are taken back, no mover stays that did not before.
+        let follows = if units.is_empty() { Follows::new() } else { follows };
         let hold = StayHold::new(basis.round + 1, keys, &follows, table);
+        let hold = hold.taken(taken.keys().cloned().collect());
         self.trace.run.push(hold.rows(m.row_ids(rejected, &answered)), basis.tracks)?;
+        self.trace.kept_written.extend(taken.into_keys());
         self.pin_related(&units, round);
         Ok(Some(round))
     }
@@ -385,7 +425,8 @@ impl Projection {
         let named = |path: &[u8]| silent.contains(path) || own.is_empty() && failed(path);
         let readers = tracks.iter().filter(|t| t.inputs.iter().any(|path| named(path)));
         let readers = readers.map(|track| track.observer.0).collect();
-        let (mut units, mut files) = self.whole_files(m, &readers, movers, tracks, true);
+        let (mut units, mut files) =
+            self.whole_files(m, &readers, movers, tracks, WholeFiles::Last);
         for file in &mut files {
             file.reason = GATE_FILES;
             file.why = "no reader answers for a name that was written".into();
@@ -413,44 +454,43 @@ impl Projection {
     /// its own file goes first: less can cure the difference, and what
     /// accepts the reader then may not mind the cause. If all this keeps
     /// nothing back, then every mover of all that the rejected readers read
-    /// stays, and at once if this is the `last` stay. Nothing wider is ever
-    /// asked for.
+    /// stays, and at once if this is the last stay.
     fn whole_files(
         &self,
         m: &Measured,
         rejected: &protocol::Readers,
         movers: &BTreeSet<Digest>,
         tracks: &[UnitTrack],
-        last: bool,
+        which: WholeFiles,
     ) -> (Units, Vec<Whole>) {
+        let moving = |path: &[u8]| -> BTreeSet<Digest> {
+            let outside = which == WholeFiles::Outside;
+            let outside = outside.then(|| self.survey.outside(path, movers));
+            self.survey.moving(path, movers).chain(outside.into_iter().flatten()).collect()
+        };
         let read = |track: &UnitTrack| {
             // With the files that only its compiler reads, if it is refused
             // for them (WP-713).
             let refusal = m.verdict.emitted.get(&track.observer);
             let more = refusal.into_iter().flat_map(|refusal| &refusal.unlisted);
             let all = track.inputs.iter().chain(more);
-            let all = all.flat_map(|path| self.survey.moving(path, movers));
+            let all = all.flat_map(|path| moving(path));
             all.collect::<BTreeSet<_>>()
         };
         let rejected = || tracks.iter().filter(|t| rejected.contains(&t.observer.0));
-        let cause = |id| {
-            let why = m.rows.cause(id);
-            let unread = why.is_empty() && m.unread.contains_key(&id);
-            if unread { "definition_recheck".into() } else { why }
-        };
         let first = rejected().map(|track| {
             let id = track.observer;
-            let own: BTreeSet<_> = self.survey.moving(&track.main_path, movers).collect();
+            let own = moving(&track.main_path);
             match m.unverifiable.get(&id).filter(|u| !u.differs || own.is_empty()) {
                 Some(u) => (id, "unverifiable", u.why.clone(), read(track)),
-                None => (id, "file", cause(id), own),
+                None => (id, "file", m.cause(id), own),
             }
         });
-        let mut held: Vec<_> = if last { Vec::new() } else { first.collect() };
+        let mut held: Vec<_> = if which == WholeFiles::Last { Vec::new() } else { first.collect() };
         if held.iter().all(|(.., units)| units.is_empty()) {
             let all = rejected().map(|track| {
                 let id = track.observer;
-                (id, "inputs", cause(id), read(track))
+                (id, "inputs", m.cause(id), read(track))
             });
             held = all.collect();
         }

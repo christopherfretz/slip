@@ -28,6 +28,8 @@ pub(super) struct Measured {
     pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
     /// The readers that no edit can cure.
     pub unverifiable: BTreeMap<Digest, Unverifiable>,
+    /// The readers that verify alone refuses: none of their rows has a site.
+    pub refused: protocol::Readers,
     /// The readers without a key at a place that nothing decided, and why each
     /// has none (WP-793).
     pub unread: BTreeMap<Digest, RecheckFailure>,
@@ -43,6 +45,9 @@ pub(super) struct Measured {
     pub unverified: Vec<(Digest, String, bool)>,
     /// The readers of no edited file, whatever verify said of them.
     pub unchanged: slip_verify::run::IdenticalFold,
+    /// The image, and which of its edits reach which reader.
+    pub image: Arc<Overlay>,
+    pub reach: slip_verify::run::EditReach,
 }
 
 /// How many rows of one unchanged reader the report lists.
@@ -316,7 +321,7 @@ impl Engine<'_, '_> {
         let held_back_by = &judged.verdict.held_back_by;
         self.driver.record(overlay_id, judged.publishes(), held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
-        let unverifiable =
+        let (refused, unverifiable) =
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         rows.near = std::mem::take(&mut judged.blame.near);
         for key in judged.blame.units.keys() {
@@ -359,6 +364,7 @@ impl Engine<'_, '_> {
             around: judged.blame.around,
             errors: judged.blame.errors,
             unverifiable,
+            refused,
             unread: judge_sites::unread(&image.unkeyed, &image.choices, &checked.sites),
             requests,
             rows,
@@ -369,6 +375,8 @@ impl Engine<'_, '_> {
             publishes,
             unverified,
             unchanged: report.identical().clone(),
+            image: Arc::clone(&image.overlay),
+            reach: report.edit_reach(),
         };
         Ok(protocol::Judgment { evidence, readers })
     }
@@ -536,20 +544,21 @@ impl Engine<'_, '_> {
     /// Reject the readers that every rule above lets pass and verify does
     /// not accept: `Judged::publishes` says no because of them. The ordinary
     /// gate counts them as `unverified`. No row of theirs has a site. Give
-    /// those that no edit can cure.
+    /// them, and those that no edit can cure.
     fn reject_unaccepted(
         &mut self,
         image: &gate::Compared<'_>,
         verdict: &publication::Verdict,
         answers: &mut Answers,
         rows: &mut Rows,
-    ) -> Result<BTreeMap<Digest, Unverifiable>> {
-        let mut past_cure = BTreeMap::new();
+    ) -> Result<(protocol::Readers, BTreeMap<Digest, Unverifiable>)> {
+        let (mut refused, mut past_cure) = (protocol::Readers::new(), BTreeMap::new());
         let unaccepted = &verdict.unaccepted;
         for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
             let id = o.observer;
             let Some(reader) = answers.get_mut(&id.0).filter(|r| r.accepted) else { continue };
             reader.accepted = false;
+            refused.insert(id.0);
             let refusal = verdict.emitted.get(&id);
             let why =
                 refusal.map_or_else(|| reasons(o), super::super::super::second::Refusal::text);
@@ -587,7 +596,7 @@ impl Engine<'_, '_> {
             let listed = listed.into_iter().map(|(_, detail)| detail).collect();
             self.stopped.insert(id, (why, listed));
         }
-        Ok(past_cure)
+        Ok((refused, past_cure))
     }
 
     /// The sites that still have a choice to offer a split entity.

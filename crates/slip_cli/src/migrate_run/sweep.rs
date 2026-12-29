@@ -353,6 +353,9 @@ pub(super) enum Outcome {
     Done(Box<ResultOfPass>),
 }
 
+/// What is written together or not at all, with the text of each site.
+type Written = BTreeMap<Site, Rung>;
+
 /// What a new plan keeps back.
 pub(super) enum Pins {
     /// These too: the site ladders only ever keep back more.
@@ -386,6 +389,9 @@ pub(super) struct Trace {
     replans: Vec<Value>,
     repairs: Vec<Value>,
     terminal_resets: BTreeMap<Site, Rung>,
+    /// WP-919: the writes that the judged control took back, each a site alone
+    /// or an atomic group with all its sites.
+    kept_written: BTreeSet<Written>,
     /// Each hold of the judged control with its origin. What that keeps back is
     /// what these say.
     run: holds::RunLedger,
@@ -986,6 +992,24 @@ impl Projection {
                 self.ladders.undo(at);
             }
         }
+        let kept = self.trace.kept_written.iter().filter(|write| self.writes(write));
+        for at in kept.filter_map(|write| write.keys().next()).cloned().collect::<Vec<_>>() {
+            self.ladders.undo(&at);
+        }
+    }
+
+    /// What is written together with `at`, or its text alone.
+    fn write_of(&self, at: &Site) -> Written {
+        let group = self.ladders.sites.get(at).and_then(|l| self.ladders.units.get(&l.unit?));
+        let sites = group.map_or(std::slice::from_ref(at), Vec::as_slice);
+        let text = |at: &Site| Some((at.clone(), self.ladders.sites.get(at)?.chosen().clone()));
+        sites.iter().filter_map(text).collect()
+    }
+
+    /// Whether this plan has the same write: the same sites, of a group no more
+    /// and no fewer, and the same texts.
+    fn writes(&self, write: &Written) -> bool {
+        write.keys().next().is_some_and(|at| self.write_of(at) == *write)
     }
 
     fn pin_related(&mut self, units: &BTreeMap<Digest, &'static str>, round: u64) -> bool {

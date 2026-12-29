@@ -18,6 +18,7 @@ mod prepare;
 mod proposals;
 mod rows;
 mod stay;
+mod written;
 use compare::Measured;
 use image::{Declare, Refused};
 pub(super) use late::Failed;
@@ -418,10 +419,14 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
     };
     let whole = |file: &Value| match &*field(file, "reason") {
         "file" => format!("all of {}", field(file, "main")),
+        written::REASON => {
+            format!("all that is written for in what {} reads", field(file, "main"))
+        }
         _ => format!("all that {} reads", field(file, "main")),
     };
-    let mut files = Vec::new();
+    let (mut files, mut kept) = (Vec::new(), Vec::new());
     for stay in rows(control, "stays") {
+        kept.extend(rows(&stay, "sites"));
         let (units, more) = named(&stay);
         for unit in units {
             let _ = writeln!(out, "stays {}: {}", field(&unit, "name"), field(&unit, "reason"));
@@ -442,6 +447,15 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
             held(&file),
             field(&file, "why")
         );
+    }
+    let place = |site: &Value| {
+        let line = site.get("line").and_then(Value::as_u64);
+        (field(site, "file"), line, field(site, "main"))
+    };
+    kept.sort_by_key(place);
+    for (file, line, main) in kept.iter().map(place) {
+        let line = line.map_or_else(String::new, |line| format!(":{line}"));
+        let _ = writeln!(out, "kept as written {file}{line}: for {main}");
     }
     if let Some(stay) = control.get("refused_stay") {
         let (units, files) = named(stay);

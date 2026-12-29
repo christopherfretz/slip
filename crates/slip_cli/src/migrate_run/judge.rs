@@ -64,6 +64,8 @@ pub(super) struct Driver {
     records_only: bool,
     pub(super) second: Option<Second>,
     pub(super) images: Images,
+    /// Why the last search ended with nothing left to keep back (WP-919).
+    pub(super) ended: Vec<String>,
 }
 
 /// The readers that verify does not accept, which the second judge is not
@@ -95,6 +97,7 @@ impl Default for Driver {
             records_only: false,
             second: None,
             images: Images::default(),
+            ended: Vec::new(),
         }
     }
 }
@@ -1095,7 +1098,7 @@ pub(super) mod tests {
     }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.
-    fn map_shard(status: Status) -> Shard {
+    pub(in super::super) fn map_shard(status: Status) -> Shard {
         let json =
             slip_model::json::parse(include_bytes!("../../../slip_model/tests/golden/shard.json"))
                 .unwrap();

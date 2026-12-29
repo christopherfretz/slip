@@ -134,6 +134,8 @@ pub(super) struct StayHold {
     /// movers in them, and what is there: an opening or a name.
     openings: BTreeMap<(Vec<u8>, u64), BTreeSet<Digest>>,
     written: &'static str,
+    /// WP-919: the writes that are taken back.
+    taken: BTreeSet<Written>,
     /// The staying entities through which alone the keys are found. None is one
     /// that has no key.
     bringers: BTreeSet<Option<Digest>>,
@@ -190,6 +192,12 @@ impl StayHold {
         self
     }
 
+    /// These are not written again.
+    pub fn taken(mut self, writes: BTreeSet<Written>) -> Self {
+        self.taken = writes;
+        self
+    }
+
     fn bringers(mut self, bringers: impl IntoIterator<Item = UnitRef>) -> Self {
         let key = |unit| if let UnitRef::Keyed(key) = unit { Some(key) } else { None };
         self.bringers = bringers.into_iter().map(key).collect();
@@ -205,6 +213,7 @@ impl StayHold {
         self.keys.keys().eq(other.keys.keys())
             && self.rows == other.rows
             && self.openings.keys().eq(other.openings.keys())
+            && self.taken == other.taken
             && self.bringers == other.bringers
     }
 
@@ -225,13 +234,17 @@ impl StayHold {
         });
         let openings =
             self.openings.keys().map(|(path, lo)| format!("{} at {}", self.written, at(path, *lo)));
+        let taken = self.taken.iter().flat_map(BTreeMap::keys).map(|site| {
+            let (path, lo, ..) = coordinates(site);
+            format!("what is written at {}", at(path, lo))
+        });
         let bringers = self.bringers.iter().map(|key| {
             let key = key.map_or_else(|| "without a key".into(), |key| key.to_string());
             format!("bringer {key}")
         });
         let origin: Vec<_> = rows.chain(openings).chain(bringers).collect();
         let origin = if origin.is_empty() { "nothing".into() } else { origin.join(", ") };
-        let keys: Vec<_> = keys.collect();
+        let keys: Vec<_> = keys.chain(taken).collect();
         format!("the hold of plan {} on {}, whose origin is {origin}", self.plan, keys.join(", "))
     }
 
@@ -294,13 +307,18 @@ impl StayHold {
                 ("key", key),
             ]
         });
-        let openings = self.openings.keys().map(|(path, lo)| {
+        let openings = self.openings.keys().map(|(path, lo)| (self.written, path.as_slice(), *lo));
+        let taken = self.taken.iter().flat_map(BTreeMap::keys).map(|site| {
+            let (path, lo, ..) = coordinates(site);
+            ("written", path, lo)
+        });
+        let places = openings.chain(taken).map(|(kind, path, lo)| {
             vec![
                 ("reader", Value::Null),
-                ("kind", Value::Str(self.written.into())),
+                ("kind", Value::Str(kind.into())),
                 ("finding", Value::Null),
                 ("path", path_text(path)),
-                ("offset", json_u64(*lo)),
+                ("offset", json_u64(lo)),
                 ("key", Value::Null),
             ]
         });
@@ -325,7 +343,7 @@ impl StayHold {
             ("repeated", Value::Bool(self.repeated)),
             ("keys", sorted(keys)),
             ("tied", sorted(tied)),
-            ("origin", sorted(rows.chain(openings).chain(bringers))),
+            ("origin", sorted(rows.chain(places).chain(bringers))),
         ])
     }
 }
