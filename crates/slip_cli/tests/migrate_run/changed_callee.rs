@@ -341,7 +341,6 @@ namespace legacy {{ struct X {{}}; bool operator<=(X, X); }}
 fn wp908_a_match_that_holds_in_one_image_only_is_refused() {
     const CAN: &str = "namespace legacy { struct K { int k = 0; }; }
 template <class T, class = void> struct can { static constexpr int v = 11; };
-    let _back_out = back_out::back_out();
 template <class T> struct can<T, decltype(void(put(other::Os(), T())))> { static constexpr int v = 11; };
 static_assert(can<legacy::K>::v == 11);
 ";
@@ -351,6 +350,7 @@ static_assert(can<legacy::K>::v == 11);
         "can<legacy::K, void>::<definition>",
         "can<legacy::K, void>::v",
     ];
+    let _back_out = back_out::back_out();
     // With a function in `other` too, the call is ambiguous after the move.
     let any = "template <class T> int put(Os, const T &) { return 7; }\n";
     let main = format!("#include \"dep/lib.h\"\n{CAN}{EMITTED}");
