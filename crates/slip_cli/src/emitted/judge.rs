@@ -121,6 +121,7 @@ pub(crate) struct Same {
 
 /// A changed text that is accepted as a printed macro argument.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Printed {
     /// For a report, from a little before the first difference on.
     pub before: String,

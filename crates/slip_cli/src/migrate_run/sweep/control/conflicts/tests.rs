@@ -1,5 +1,14 @@
 //! `spec/landed/migrate/WP-945.md`, "An item is a cause", on rows alone.
+use super::super::compare::tests::rows_of;
+use super::super::tests::{READER, measured, projection};
 use super::*;
+use crate::migrate_run::issues::tests::fold_with_movers;
+use crate::migrate_run::judge::tests::with_basis;
+use crate::migrate_run::judge_sites::tests::mismatching_reader;
+use crate::migrate_run::second;
+use slip_model::Phase;
+use slip_model::verdict::{Site as Mark, Where};
+use slip_verify::run::migration::Undecided as OpenRows;
 
 fn reader(n: u8) -> Digest {
     Digest([n; 32])
@@ -125,5 +134,146 @@ fn wp945_the_text_of_an_item_has_at_most_twelve_lines() {
         let hidden = item.lines().last().unwrap().trim().strip_prefix("and ");
         let hidden = hidden.map_or(0, |more| more.strip_suffix(" more").unwrap().parse().unwrap());
         assert_eq!(item.matches("near old::f").count() as u64 + hidden, count, "{item}");
+    }
+}
+
+/// A reader that verify does not accept for one row that is equal in both images, and
+/// what is said of it.
+struct Refused {
+    findings: Vec<Finding>,
+    /// The rows that a template finds different, as the shard says.
+    found: Option<u64>,
+    open: OpenRows,
+    by_rows: bool,
+    /// Verify counted more findings than it wrote.
+    more: u64,
+    lost: bool,
+    equal_by: Option<&'static str>,
+    but_for: Option<BTreeSet<Digest>>,
+    stop: protocol::Stop,
+}
+
+const JUDGE: &str = "a judge";
+
+fn finding(kind: FindingKind, key: u8, line: u64) -> Finding {
+    let pre = Mark { file: b"/src/m.cpp".to_vec(), line, column: 1, ..Mark::default() };
+    Finding {
+        kind,
+        key: Some(Digest([key; 32])),
+        file: b"/src/m.cpp".to_vec(),
+        pre: Some(Digest([4; 32])),
+        post: Some(Digest([4; 32])),
+        name: "f".into(),
+        location: Some(Where { pre, ..Where::default() }),
+    }
+}
+
+/// What a `waive` line for each cause of the reader comes to: `Ok` if it is accepted.
+fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> {
+    let mut of = Refused {
+        findings: vec![finding(FindingKind::Indeterminate, 2, 3)],
+        found: Some(0),
+        open: OpenRows { equal: 1, differing: vec![] },
+        by_rows: true,
+        more: 0,
+        lost: false,
+        equal_by: Some(JUDGE),
+        but_for: Some(BTreeSet::from([READER])),
+        stop: protocol::Stop::Rejected,
+    };
+    change(&mut of);
+    let rows = rows_of(&of.findings);
+    let (_, mut shard) = mismatching_reader(READER, of.findings);
+    if let Some(value) = of.found {
+        shard.counters.push(slip_model::Counter { name: FOUND_DIFFERS_COUNTER.into(), value });
+        shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    shard.verdict.as_mut().unwrap().total += of.more;
+    let p = projection();
+    let mut m = Measured { rows, but_for: of.but_for, ..measured(&p, &[], &[]) };
+    m.by_rows.extend(of.by_rows.then_some(READER));
+    m.verdict.verify_round = 1;
+    m.verdict.unaccepted.insert(READER);
+    m.verdict.missing.extend(of.lost.then_some(READER));
+    m.verdict.undecided.insert(READER, of.open);
+    let overlay = Overlay {
+        edits: Digest([1; 32]),
+        files: vec![],
+        spellings: vec![],
+        heads: vec![],
+        spelling_roles: vec![],
+        residue: vec![],
+    };
+    let none = BTreeSet::new();
+    with_basis("wp952-waived", |basis| {
+        let (plan, bytes) = (&basis.plan_id, shard.to_bytes());
+        basis.store.publish_shard(plan, Phase::Verify, 1, &READER, &bytes).unwrap();
+        let judged = Judged {
+            m: &m,
+            refused: BTreeSet::from([READER]),
+            image: (&overlay, &none),
+            proposed: &none,
+            plan: &fold_with_movers(&[]),
+            owned: &none,
+            decided: Decided::default(),
+            equal_by: &|id| of.equal_by.filter(|_| id == READER),
+            table: &Physical::default(),
+            p: &p,
+            basis,
+        };
+        // The first line about the reader adds its other rows to the list.
+        let mut lines = Vec::new();
+        for _ in 0..2 {
+            let causes = judged.causes(&lines).unwrap();
+            let line = |item: &Item| WaiverStep {
+                line: 1,
+                differs: false,
+                id: item.id.clone(),
+                evidence: item.evidence(),
+                reason: "looked at".into(),
+            };
+            lines = causes.items.iter().map(line).collect();
+        }
+        match judged.apply(&lines, of.stop) {
+            Ok(Ok(accepted)) => {
+                let readers: Vec<_> = accepted.each().iter().map(waive::Waived::reader).collect();
+                assert_eq!(readers, [READER]);
+                Ok(())
+            }
+            Ok(Err(_)) => Err("a cause has no line".into()),
+            Err(Failure::Input(why)) => Err(why),
+            Err(_) => panic!("another failure"),
+        }
+    })
+}
+
+/// WP-952: each thing without which a line accepts nothing, taken away alone.
+#[test]
+fn wp952_a_line_accepts_a_reader_only_with_all_that_is_asked() {
+    const ROW: &str = "a row of the item differs, or is not shown to be equal";
+    const IMAGE: &str = "the image is refused for more than its readers";
+    assert_eq!(waived(|_| ()), Ok(()));
+    let refused = |what: &str, change: &dyn Fn(&mut Refused), part: &str| {
+        let why = waived(|of| change(of)).expect_err(what);
+        assert!(why.contains(part), "{what}: {why}");
+    };
+    refused("no judge found it equal", &|of| of.equal_by = None, "not compared: ");
+    refused("a template found another thing", &|of| of.found = Some(1), ROW);
+    refused("verify does not say what was found", &|of| of.found = None, ROW);
+    refused("one equal row of two", &|of| of.open.equal = 2, ROW);
+    let known = |of: &mut Refused| {
+        let row = second::tests::differing_row(Digest([2; 32]));
+        of.open = OpenRows { equal: 0, differing: vec![row] };
+    };
+    refused("a row that verify says differs", &known, ROW);
+    let changed = |of: &mut Refused| of.findings.insert(0, finding(FindingKind::Changed, 9, 5));
+    refused("a changed row beside it", &changed, ROW);
+    refused("verify has more against it", &|of| of.by_rows = false, "more against it than rows");
+    refused("a finding that is not written", &|of| of.more = 1, "not every row of it");
+    refused("no verdict", &|of| of.lost = true, "not waivable");
+    refused("something wrong with the image", &|of| of.but_for = None, IMAGE);
+    for stop in [protocol::Stop::ReaderRetryDisagreed, protocol::Stop::RegressionWithoutDifference]
+    {
+        refused("two answers that disagree", &|of| of.stop = stop, IMAGE);
     }
 }

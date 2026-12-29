@@ -201,11 +201,10 @@ impl Verdict {
         self.take_out(covered.reader());
     }
 
-    /// Accepts a reader because a line of the steps file accepts each of its rows
-    /// (`spec/landed/migrate/WP-952.md`).
+    /// Accepts a reader whose compiled code is equal, because a line of the steps
+    /// file accepts each of its rows (`spec/landed/migrate/WP-952.md`).
     pub fn waive(&mut self, waived: &super::waive::Waived) {
         self.take_out(waived.reader());
-        self.emitted.remove(&waived.reader());
     }
 
     /// The one way out of `unaccepted`.

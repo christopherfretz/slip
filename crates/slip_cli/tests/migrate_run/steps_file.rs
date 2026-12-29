@@ -1,7 +1,9 @@
 //! WP-952, `spec/landed/migrate/WP-952.md`: the steps file, with the renames that a
 //! run checks and the refusals of the judge that someone accepts.
+//!
+//! No line accepts a reader whose compiled code no judge found equal in the run.
 use super::emitted_images::{Compiler, clang, compiled_by, gccs};
-use super::equal_undecided::{ENGINE, VALUES, asking, value};
+use super::equal_undecided::{ENGINE, LADDERS, VALUES, asking, value};
 use super::skipped_includes::copy_tree;
 use super::wp438_judge::run_text;
 use super::wp463_ladders::rows;
@@ -30,7 +32,9 @@ impl Program<'_> {
     fn run(&self, steps: &str) -> (i32, String) {
         let rounds = self.root.join("rounds");
         let [from, to] = self.names;
-        let mut options = vec![ENGINE, "--from", from, "--to", to];
+        let mut options = vec!["--from", from, "--to", to];
+        // `--site-ladders` is the other engine.
+        options.extend((!self.options.contains(&LADDERS)).then_some(ENGINE));
         options.extend((!self.open_world).then_some("--closed-world"));
         options.extend(["--rounds-dir", rounds.to_str().unwrap()]);
         options.extend(&self.options);
@@ -161,16 +165,17 @@ fn states(items: &[Value]) -> Vec<&str> {
     items.iter().map(|item| text(item, "state")).collect()
 }
 
-/// The three counts of the summary, each with its readers and its items.
-fn counts(summary: &Value) -> [[u64; 2]; 3] {
+/// The readers and the items that the summary counts.
+fn counts(summary: &Value) -> [u64; 2] {
     let waived = get_field(summary, "waived").unwrap();
-    ["waived_uncertified", "waived_unjudged", "waived_differing"].map(|name| {
-        let count = get_field(waived, name).unwrap();
-        ["readers", "items"].map(|of| get_u64(count, of).unwrap())
-    })
+    let count = get_field(waived, "waived_uncertified").unwrap();
+    ["readers", "items"].map(|of| get_u64(count, of).unwrap())
 }
 
-const NOT_COMPARED: &str = "not waivable here: no outcome was compared";
+const NOT_COMPARED: &str = "not compared: no judge of compiled code ran on it and found it equal";
+const DIFFERS: &str = "not waivable: a row of the item differs, or is not shown to be equal";
+const NOT_AVAILABLE: &str = "is not available: accepting a change needs a judge that answers per \
+                             entity; this tool has none yet; nothing is published";
 
 /// §3: the compiled comparison finds the reader equal and does not accept it, for the
 /// world is not closed. That is what `waive` is for.
@@ -183,7 +188,7 @@ fn wp952_a_row_that_is_only_not_certified_is_waived() {
         program.open_world = true;
         let items = program.refused("");
         assert_eq!(items.len(), 3, "{items:?}");
-        program.fails(&all("accept-change", &items), "not waivable with `accept-change`");
+        program.fails(&all("accept-change", &items), NOT_AVAILABLE);
         // 6: a reader with one more open row stays refused.
         let some = program.refused(&all("waive", &items[..2]));
         assert_eq!(states(&some), ["waived", "waived", "open"]);
@@ -194,7 +199,7 @@ fn wp952_a_row_that_is_only_not_certified_is_waived() {
         assert!(line.starts_with("waive "), "{line}");
         let end = "1 reader(s), equal by the compiled comparison: \"equal code, reviewed\"";
         assert!(line.ends_with(end), "{line}");
-        assert_eq!(counts(&summary), [[1, 3], [0, 0], [0, 0]]);
+        assert_eq!(counts(&summary), [1, 3]);
         assert_eq!(program.values(), [7, 7]);
     }
 }
@@ -234,31 +239,30 @@ fn wp952_a_line_without_a_refusal_is_stale() {
     program.fails(line, "stale: the judge accepts every reader");
 }
 
-/// §4: a change that someone accepts is in the first line. Verify writes a second
-/// row, which the judge does not list for a reader that it rejects.
+/// §3: a change that someone accepts by name is not published. The line is read, and the
+/// run ends before a judgment, without what an earlier run published.
 #[test]
-fn wp952_a_row_that_differs_is_accepted_by_its_own_line() {
+fn wp952_a_row_that_differs_is_accepted_by_no_line() {
     for standard in STANDARDS {
         let root = test_root(&format!("wp952-differs-{standard}"));
         let program = differing(&root, standard);
         let items = program.refused("");
         assert_eq!(items.len(), 1, "{items:?}");
-        program.fails(&all("waive", &items), "not waivable with `waive`");
-        let items = program.refused(&all("accept-change", &items));
-        assert_eq!(states(&items), ["waived", "open"]);
-        let (out, summary) = program.published(&all("accept-change", &items));
-        let at = root.join("src/asks.h").display().to_string() + ":3:43";
-        let first = format!("moved 1/1, declared stays 0, waived 1, waived_differing 1: {at}\n");
-        assert!(out.starts_with(&first), "{out}");
-        assert_eq!(counts(&summary), [[0, 0], [0, 0], [1, 2]]);
-        assert_eq!(program.values(), [0, 1]);
+        program.fails(&all("waive", &items), DIFFERS);
+        let sources = || ["m.cpp", "asks.h"].map(|f| fs::read(root.join("src").join(f)).unwrap());
+        let before = sources();
+        program.fails(&all("accept-change", &items), NOT_AVAILABLE);
+        assert_eq!(sources(), before);
+        // The form of the line is still asked for.
+        let line = "accept-change 0123456789abcdef 01234567 \" \"\n";
+        program.fails(line, "needs a reason that is not empty");
     }
 }
 
-/// §3 and §4: the front end records the same for both images, and GCC calls another
-/// function in the second. Only the compiled comparison sees it. Where it says nothing,
-/// `waive` is refused, and `accept-change` says that the program may change. The mark
-/// of the comparison in a text of the program makes it say nothing.
+/// §3: the front end records the same for both images, and GCC calls another function in
+/// the second. Only the compiled comparison sees it. Where it says nothing, no line
+/// accepts the reader. The mark of the comparison in a text of the program makes it say
+/// nothing.
 #[test]
 fn wp952_equal_records_without_a_compared_outcome_are_no_waiver() {
     for standard in STANDARDS {
@@ -275,13 +279,7 @@ fn wp952_equal_records_without_a_compared_outcome_are_no_waiver() {
                 let items = program.refused("");
                 assert_eq!(items.len(), 3, "{items:?}");
                 program.fails(&all("waive", &items), NOT_COMPARED);
-                let (out, summary) = program.published(&all("accept-change", &items));
-                let first = "moved 2/2, declared stays 0, waived 1, waived_unjudged 1: ";
-                assert!(out.starts_with(first), "{out}");
-                assert!(out.lines().next().unwrap().contains("src/m.cpp:8:5"), "{out}");
-                assert!(out.contains("1 reader(s), no outcome was compared: \""), "{out}");
-                assert_eq!(counts(&summary), [[0, 0], [1, 3], [0, 0]]);
-                assert_eq!(program.values(), [7, 50]);
+                program.fails(&all("accept-change", &items), NOT_AVAILABLE);
             }
         }
     }
@@ -296,16 +294,153 @@ fn wp952_what_the_comparison_finds_different_is_not_waivable() {
             let root = test_root(&format!("wp952-compiled-{standard}-{}", compiler.name));
             let mut program = equal(&root, standard, "k");
             program.compiler = compiler;
-            let before = all("accept-change", &program.refused(""));
+            let before = all("waive", &program.refused(""));
             program.options.clear();
             let items = program.refused("");
             assert_eq!(items.iter().map(|i| text(i, "kind")).collect::<Vec<_>>(), ["compiled"]);
-            for word in ["waive", "accept-change"] {
-                let why = "not waivable here: the compiled comparison refuses the item";
-                program.fails(&all(word, &items), why);
-            }
+            program.fails(&all("waive", &items), NOT_COMPARED);
+            program.fails(&all("accept-change", &items), NOT_AVAILABLE);
             program.fails(&before, "stale: the list has no such item");
         }
+    }
+}
+
+/// `int a, b` record in which order two templates start. The bound of `q` changes that
+/// order once `legacy::E` is in `acme`: the program returns 7 before and 50 after.
+const ORDER_DEP: &str = "#pragma once\n\
+    template <class T, class U> struct second { using type = U; };\n\
+    inline int n = 7;\n\
+    template <class T> struct S { static int v; };\n\
+    template <class T> int S<T>::v = (n = sizeof(T) == 4 ? 50 : 7);\n\
+    int hit(...);\n\
+    template <class T> struct K {\n\
+      static constexpr int *p = &S<typename second<T, long>::type>::v;\n\
+      char c[p ? 1 : 2];\n\
+    };\n\
+    namespace acme { int hit(const K<int> &); }\n\
+    struct B { };\n\
+    constexpr int pik(const B &) { return 1; }\n\
+    namespace acme { template <class T> constexpr int pik(const T &) { return 2; } }\n";
+const ORDER: &str = "#include \"dep/dep.h\"\n\
+    namespace legacy { struct E { int v; }; }\n\
+    inline int q = sizeof(hit(legacy::E{}));\n\
+    int *a = &S<int>::v;\n\
+    int *b = &S<long>::v;\n\
+    int z = sizeof(K<int>);\n\
+    template <class T> int asks(T t) { BODY }\n\
+    namespace legacy { struct F : B { int v; }; }\n\
+    int other() { return asks(legacy::F{}); }\n\
+    int main() { return n; }\n";
+
+/// Another program of the names `legacy` and `acme` that `compiler` builds.
+fn gnu<'a>(
+    root: &'a Path,
+    standard: &'a str,
+    compiler: &Rc<Compiler>,
+    (dep, main): (&str, String),
+) -> Program<'a> {
+    let mut program = differing(root, standard);
+    program.names = ["legacy", "acme"];
+    program.files = vec![("dep/dep.h", dep.to_owned())];
+    program.main = main;
+    program.compiler = Rc::clone(compiler);
+    program
+}
+
+impl Program<'_> {
+    /// No lines about the items publish the program: about all, about each alone, and
+    /// about all that the list has after that.
+    fn no_lines_publish(&self) {
+        for open_world in [false, true] {
+            let program = Program {
+                names: self.names,
+                main: self.main.clone(),
+                files: self.files.clone(),
+                options: self.options.clone(),
+                compiler: Rc::clone(&self.compiler),
+                open_world,
+                ..*self
+            };
+            let first = program.refused("");
+            let refuses = |lines: &str| {
+                let (code, out) = program.run(lines);
+                assert!(matches!(code, 1 | 3), "{lines}: {out}");
+                program.nothing(&out);
+            };
+            for item in &first {
+                refuses(&all("waive", std::slice::from_ref(item)));
+            }
+            refuses(&all("waive", &first));
+            // The first line about a reader adds its other rows to the list.
+            let more = program.items();
+            assert!(more.len() >= first.len(), "{more:?}");
+            program.fails(&all("waive", &more), "; nothing is published");
+            program.fails(&all("accept-change", &more), NOT_AVAILABLE);
+        }
+    }
+}
+
+/// §3: verify rejects the reader for a row that differs, so the comparison is not in the
+/// list, and what it finds is another start-up order.
+#[test]
+fn wp952_a_compiled_difference_beside_a_differing_row_is_not_published() {
+    for compiler in gccs("a start-up order").into_iter().map(Rc::new) {
+        let root = test_root(&format!("wp952-order-{}", compiler.name));
+        let main = ORDER.replace("BODY", "constexpr int v = pik(T{}); return v;");
+        gnu(&root, "c++20", &compiler, (ORDER_DEP, main)).no_lines_publish();
+    }
+}
+
+/// §3: the same where the comparison cannot compare.
+#[test]
+fn wp952_a_comparison_that_cannot_compare_is_not_published() {
+    for compiler in gccs("a start-up order").into_iter().map(Rc::new) {
+        let root = test_root(&format!("wp952-cannot-{}", compiler.name));
+        let main = ORDER.replace("BODY", "return pik(t);");
+        gnu(&root, "c++20", &compiler, (ORDER_DEP, main)).no_lines_publish();
+    }
+}
+
+/// §3: the image does not compile with the compiler of the command, and the front end
+/// takes it: alone, and beside a row that differs.
+#[test]
+fn wp952_an_image_that_does_not_compile_is_not_waived() {
+    let dep = "#pragma once\n\
+        struct X { explicit constexpr X() {} };\n\
+        struct Y { };\n\
+        struct B { };\n\
+        constexpr int k(Y, const B &) { return 7; }\n\
+        namespace legacy { }\n\
+        namespace acme { constexpr int k(X, const B &) { return 9; } }\n\
+        constexpr int pik(const B &) { return 1; }\n\
+        namespace acme { template <class T> constexpr int pik(const T &) { return 2; } }\n";
+    let main = "#include \"dep/dep.h\"\n\
+        namespace legacy { struct E : B { int v; }; int g() { return 0; } }\n\
+        template <class T> T &&dv();\n\
+        template <class F, class A, class L, class = decltype(dv<F>()(dv<A>()))>\n\
+        constexpr int can(L, int) { return 7; }\n\
+        template <class F, class A, class L> constexpr int can(L, long) { return 50; }\n\
+        constexpr auto t = [](auto x) -> decltype(k({}, x), char()) { return 0; };\n\
+        int main() {\n\
+          char a[([] { struct L { }; return can<decltype(t), legacy::E, L>(L{}, 0); }())];\n\
+          static_assert(sizeof a == 7); return sizeof a + legacy::g();\n\
+        }\n";
+    let differs = "template <class T> int asks(T t) { return pik(t); }\n\
+        namespace legacy { struct F : B { int v; }; }\n\
+        int other() { return asks(legacy::F{}); }\n";
+    for compiler in gccs("a call that GCC resolves in another way").into_iter().map(Rc::new) {
+        let root = test_root(&format!("wp952-compile-{}", compiler.name));
+        let mut program = gnu(&root, "c++17", &compiler, (dep, main.to_owned()));
+        program.no_lines_publish();
+        // The list has only rows that are equal in both images.
+        let items = program.refused("");
+        let kinds: Vec<_> = items.iter().map(|i| text(i, "kind")).collect();
+        assert_eq!(kinds, ["DerivedIndeterminate"; 3]);
+        let summary = fs::read_to_string(root.join("summary.json")).unwrap();
+        assert!(summary.contains("image: does not compile: "), "{summary}");
+        program.fails(&all("waive", &items), NOT_COMPARED);
+        program.main += differs;
+        program.no_lines_publish();
     }
 }
 
@@ -331,9 +466,8 @@ fn wp952_a_collision_and_an_image_that_does_not_parse_are_not_waivable() {
             program.main = main.to_owned();
             let items = program.refused("");
             assert_eq!(items.iter().map(|i| text(i, "class")).collect::<Vec<_>>(), [class]);
-            for word in ["waive", "accept-change"] {
-                program.fails(&all(word, &items), &format!("not waivable: {why}"));
-            }
+            program.fails(&all("waive", &items), &format!("not waivable: {why}"));
+            program.fails(&all("accept-change", &items), NOT_AVAILABLE);
         }
     }
 }
@@ -375,24 +509,22 @@ fn wp952_the_plan_id_is_that_of_the_policy_alone() {
     assert!(basis != without[0] && image != without[1]);
 }
 
-/// §2: a rename that was not done ends the run with the command that does it.
-#[test]
-fn wp952_a_rename_is_checked_and_not_done() {
-    let main = "namespace old { int f() { return 3; } }\n\
-                namespace old { struct f2x {}; }\n\
-                int main() { return old::f(); }\n";
-    for standard in STANDARDS {
-        let root = test_root(&format!("wp952-rename it's-{standard}"));
-        let mut program = differing(&root, standard);
-        program.files.clear();
-        program.main = main.to_owned();
-        let steps = "rename old::f f2 function\n";
-        let out = program.fails(steps, "is not applied: `old::f` is still there; run\n");
-        assert_eq!(fs::read_to_string(root.join("src/m.cpp")).unwrap(), main);
-        // The kind decides which entity is meant.
-        program.fails("rename old::f f2 class\n", "is not applied: there is no `old::f2`; run\n");
+/// A program without other files, in which `old` moves to `neu`.
+fn renaming<'a>(root: &'a Path, standard: &'a str, main: &str) -> Program<'a> {
+    let mut program = differing(root, standard);
+    program.files.clear();
+    program.main = main.to_owned();
+    program
+}
+
+impl Program<'_> {
+    /// Runs the command that a run with the line `step` prints, and takes over what it
+    /// writes. The command.
+    fn renames(&mut self, step: &str, why: &str) -> String {
+        let out = self.fails(step, &format!("is not applied: {why} is still there; run\n"));
+        let source = self.root.join("src/m.cpp");
+        assert_eq!(fs::read_to_string(&source).unwrap(), self.main);
         let command = out.lines().find(|line| line.starts_with("slip rename ")).unwrap();
-        assert!(command.contains(" --from old::f --to f2 --kind function --db "), "{command}");
         let slip = Path::new(env!("CARGO_BIN_EXE_slip"));
         let path = env::join_paths(
             [slip.parent().unwrap().to_owned()]
@@ -402,12 +534,147 @@ fn wp952_a_rename_is_checked_and_not_done() {
         let mut shell = proc::program(Path::new("/bin/sh"));
         let ran = shell.args(["-c", command]).env("PATH", path.unwrap()).output().unwrap();
         assert!(ran.status.success(), "{command}: {}", String::from_utf8_lossy(&ran.stderr));
-        program.main = fs::read_to_string(root.join("src/m.cpp")).unwrap();
+        self.main = fs::read_to_string(&source).unwrap();
+        command.to_owned()
+    }
+
+    /// The run publishes and says that `step` was checked.
+    fn checked(&self, step: &str) {
+        let (out, summary) = self.published(step);
+        let step = step.trim_end();
+        assert!(out.contains(&format!("\nchecked: {step}\n")), "{out}");
+        assert_eq!(strs(&summary, "renames_checked"), [step]);
+    }
+
+    /// The message has no command.
+    fn without_command(&self, step: &str, why: &str) {
+        let out = self.fails(step, why);
+        assert!(!out.contains("slip rename --from"), "{out}");
+    }
+}
+
+/// §2: a rename that was not done ends the run with the command that does it.
+#[test]
+fn wp952_a_rename_is_checked_and_not_done() {
+    let main = "namespace old { int f() { return 3; } }\n\
+                namespace old { struct f2x {}; }\n\
+                int main() { return old::f(); }\n";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp952-rename it's-{standard}"));
+        let mut program = renaming(&root, standard, main);
+        // The kind decides which entity is meant.
+        let why = "is not applied: there is no `old::f2`; needs: rename-kind";
+        program.without_command("rename old::f f2 class\n", why);
+        let why = "is not applied: there is no `old::g2`; nothing is called `old::g`";
+        program.without_command("rename old::g g2\n", why);
+        let steps = "rename old::f f2 function\n";
+        let command = program.renames(steps, "`old::f`");
+        assert!(command.contains(" --from old::f --to f2 --kind function --db "), "{command}");
         assert!(program.main.contains("int f2() { return 3; }"), "{}", program.main);
-        let (out, summary) = program.published(steps);
-        assert!(out.contains("\nchecked: rename old::f f2 function\n"), "{out}");
-        assert_eq!(strs(&summary, "renames_checked"), ["rename old::f f2 function"]);
+        program.checked(steps);
         assert_eq!(program.values(), [3, 3]);
+    }
+}
+
+/// §2: the members of a class are asked too. The command renames the function, and then
+/// the line holds.
+#[test]
+fn wp952_a_member_function_is_renamed_and_checked() {
+    let main = "namespace old { struct S { int k() { return 0; } static int n; int d = 0; };\n\
+                int S::n = 0; }\n\
+                int main() { old::S s; return s.k() + old::S::n + s.d; }\n";
+    let root = test_root("wp952-member");
+    let mut program = renaming(&root, "c++17", main);
+    // No record shows a data member, so none is called renamed, or still there.
+    let why = "is not checkable: `old::S::d` can be a data member";
+    program.without_command("rename old::S::d k\n", why);
+    program.without_command("rename old::S::e d\n", "is not checkable: `old::S::e` can be a data");
+    for (step, name) in [
+        ("rename old::S::k m function\n", "`old::S::k`"),
+        ("rename old::S::n r variable\n", "`old::S::n`"),
+    ] {
+        program.renames(step, name);
+        program.checked(step);
+    }
+}
+
+/// §2: what still has the old name is found, whatever it is. `slip rename` does not take
+/// these, so there is no command.
+#[test]
+fn wp952_every_kind_of_owned_declaration_with_the_old_name_is_still_there() {
+    let y = "namespace old { inline int y = 0; }\nint main() { return old::y; }\n";
+    let needs = |kind: &str| format!("needs: rename-kind (`slip rename` takes no {kind})");
+    for (tag, main, line, why) in [
+        (
+            "space",
+            "namespace old { namespace x { inline int z = 0; } }\n",
+            "x y",
+            needs("namespace"),
+        ),
+        ("empty-space", "namespace old { namespace x { } }\n", "x y", needs("namespace")),
+        ("enumerator", "namespace old { enum E { x }; }\n", "x y", needs("enumerator")),
+        ("scoped", "namespace old { enum class E { x, y }; }\n", "E::x y", needs("enumerator")),
+        ("enum", "namespace old { enum x { A }; }\n", "x y", needs("enumeration")),
+        ("alias", "namespace old { using x = int; }\n", "x y", needs("alias")),
+        ("class", "namespace old { struct x { }; }\n", "x y", needs("class")),
+        ("class-kind", "namespace old { struct x { }; }\n", "x y class", needs("class")),
+        ("template", "namespace old { template <class T> struct x { }; }\n", "x y", needs("class")),
+        (
+            "unnamed",
+            "namespace old { namespace { int x = 0; } int h() { return x; } }\n",
+            "x y",
+            "for it is in an unnamed namespace".to_owned(),
+        ),
+        (
+            "unnamed-kind",
+            "namespace old { namespace { int x() { return 0; } } int h() { return x(); } }\n",
+            "x y function",
+            "for it is in an unnamed namespace".to_owned(),
+        ),
+    ] {
+        let root = test_root(&format!("wp952-there-{tag}"));
+        let program = renaming(&root, "c++17", &format!("{main}{y}"));
+        let line = format!("rename old::{line}\n");
+        let out = program.fails(&line, " is still there; ");
+        assert!(out.contains("is not applied: `old::"), "{tag}: {out}");
+        program.without_command(&line, &why);
+    }
+}
+
+/// §2: an inline namespace can be left out of the name, and the command has it.
+#[test]
+fn wp952_a_name_through_an_inline_namespace_is_renamed_and_checked() {
+    let main = "namespace old { inline namespace v1 { int f() { return 3; } } }\n\
+                int main() { return old::f(); }\n";
+    let root = test_root("wp952-inline");
+    let mut program = renaming(&root, "c++17", main);
+    let step = "rename old::f f2\n";
+    let command = program.renames(step, "`old::f`");
+    assert!(command.contains(" --from old::v1::f --to f2 --db "), "{command}");
+    program.checked(step);
+}
+
+/// §2: only owned files count, for the old name and for the new one, and the destination
+/// has its own names.
+#[test]
+fn wp952_a_rename_is_of_the_owned_files() {
+    let root = test_root("wp952-owned");
+    let dep = "#pragma once\nnamespace old { inline int f() { return 0; } }\n\
+               namespace neu { inline int h() { return 0; } }\n";
+    let main = "#include \"dep/x.h\"\nnamespace old { int f2() { return 0; } }\n\
+                namespace neu { int g2() { return 0; } }\n\
+                int main() { return old::f2() + neu::g2(); }\n";
+    let mut program = renaming(&root, "c++17", main);
+    program.files = vec![("dep/x.h", dep.to_owned())];
+    // The old name is only in a file that the run does not edit.
+    program.checked("rename old::f f2\n");
+    // The new name is in the destination already.
+    program.checked("rename neu::g g2 function\n");
+    program.without_command("rename old::e f\n", "there is no `old::f`");
+    program.without_command("rename neu::e h\n", "there is no `neu::h`");
+    program.without_command("rename old::f2 g2 variable\n", "there is no `old::g2`");
+    for name in ["old", "std::x"] {
+        program.without_command(&format!("rename {name} y\n"), "is not checkable: ");
     }
 }
 
@@ -418,6 +685,12 @@ fn wp952_a_line_that_cannot_be_read_or_used_ends_the_run() {
     let mut program = equal(&root, "c++17", "other");
     let line = |reason: &str| format!("waive 0123456789abcdef 01234567 \"{reason}\"\n");
     program.fails(&line(" "), "needs a reason that is not empty");
-    program.options.push("--back-out");
-    program.fails(&line("why"), "`waive` in line 1 of the steps file is not for a run with");
+    for (more, why) in [
+        (&["--back-out"][..], "is not for a run with `--back-out`"),
+        (&["--passes", "2"], "is not for a run with more than one of `--passes`"),
+        (&[LADDERS], "needs `--judged-control`"),
+    ] {
+        program.options = more.to_vec();
+        program.fails(&line("why"), &format!("`waive` in line 1 of the steps file {why}"));
+    }
 }

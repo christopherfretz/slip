@@ -32,8 +32,6 @@ pub struct Physical {
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
     kinds: BTreeMap<Digest, KeyKind>,
-    /// Those that some reader saw as owned.
-    owned: BTreeSet<Digest>,
     /// The owned entities that the destination has already.
     residents: BTreeMap<Digest, (KeyKind, String)>,
     written: ByExtent<BTreeSet<Digest>>,
@@ -174,9 +172,6 @@ impl Physical {
         for (&key, info) in entities {
             self.labels.insert(key, info.name.clone());
             self.kinds.insert(key, info.kind);
-            if info.ever_owned {
-                self.owned.insert(key);
-            }
             if let Some(d) = &info.designator {
                 self.names.insert(key, (info.namespace_path.clone(), d.clone()));
             }
@@ -289,13 +284,6 @@ impl Physical {
         residents: impl Iterator<Item = (Digest, KeyKind, String)>,
     ) {
         self.residents.extend(residents.map(|(key, kind, name)| (key, (kind, name))));
-    }
-
-    /// The owned entities of the source with their kinds and names, those that the
-    /// destination has already among them.
-    pub fn owned_names(&self) -> impl Iterator<Item = (KeyKind, &str)> {
-        let own = self.owned.iter().filter_map(|key| Some((self.kind(key)?, self.label(key)?)));
-        own.chain(self.residents.values().map(|(kind, name)| (*kind, name.as_str())))
     }
 
     pub fn kind(&self, key: &Digest) -> Option<KeyKind> {

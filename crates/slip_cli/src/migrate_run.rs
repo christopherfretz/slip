@@ -82,6 +82,7 @@ pub(crate) mod placement;
 pub mod protocol;
 mod publication;
 mod reach;
+mod renames;
 
 pub(crate) fn pre_lane(pass: u64) -> u64 {
     judge::FIRST_JUDGE_ROUND + pass - 1
@@ -361,7 +362,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     let Steps { policy, renames, waivers } = {
         let steps = steps::read(a.policy.as_deref())?;
-        steps::fits(&steps, a)?;
         if !steps.renames.is_empty() || !steps.waivers.is_empty() {
             // A line that does not hold ends the run early, and what an earlier
             // run published is not to look like its result.
@@ -369,6 +369,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 one_pass::remove_stale(file)?;
             }
         }
+        steps::fits(&steps, a)?;
         steps
     };
 
@@ -442,6 +443,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // Initialise per-observer tracking from round-0 shards.
     let mut ladder_survey = blame::Survey::default();
     ladder_survey.place_spelled = a.judged_control;
+    let mut declared = renames::Declared::default();
     let mut entities = second::Entities::default();
     let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
@@ -464,6 +466,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
+            if !renames.is_empty() {
+                declared.observe(&store, &ownership, &shard)?;
+            }
             if a.site_ladders && shard.outcome.status == Status::Ok {
                 if with_second {
                     entities.observe(&store, &shard)?;
@@ -503,6 +508,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
         tracks.push(track);
     }
+
+    // Before any judgment: a rename that was not done would be one more cause.
+    declared.check(&renames, selected.len(), &rule, a)?;
 
     // Fail closed on owned non-header files read by no unit of the run (from
     // Kiln's per-unit input records), unless explicitly declared `--unobserved`
@@ -820,12 +828,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 break;
             }
         };
-
-        // Before any judgment: a rename that was not done would be one more cause.
-        if round == 1 && !renames.is_empty() {
-            let physical = fold_out.physical.as_ref().expect("ladder fold");
-            steps::check_renames(&renames, physical, a)?;
-        }
 
         // WP-819, a trial: the functions found only through what the first fold
         // keeps stay in the first plan. Each further fold closes their ties.

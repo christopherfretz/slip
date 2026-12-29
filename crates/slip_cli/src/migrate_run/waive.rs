@@ -1,11 +1,11 @@
-//! WP-952. The lines `waive` and `accept-change` of the steps file: someone
-//! looked at a cause of the list of WP-945 and decided that it is no reason
-//! against its readers (`spec/landed/migrate/WP-952.md`).
+//! WP-952. The line `waive` of the steps file: someone looked at a cause of the list
+//! of WP-945 and decided that it is no reason against its readers
+//! (`spec/landed/migrate/WP-952.md`).
 //!
-//! This is the one place where a reader is accepted that the judge refused. It
-//! changes no row, no plan and no image.
+//! This is the one place where a reader is accepted that the judge refused, and only
+//! one whose compiled code a judge found equal in this run. It changes no row, no
+//! plan and no image.
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt::Write as _;
 
 use slip_model::Digest;
 use slip_model::migrate::WaiverStep;
@@ -29,8 +29,6 @@ pub(super) struct Cause {
     pub readers: BTreeSet<Digest>,
     /// Why no line accepts it, whatever its rows say.
     pub never: Option<&'static str>,
-    /// It is a refusal of the compiled comparison.
-    pub compiled: bool,
     /// None is a reason that is no row of the records.
     pub rows: BTreeSet<Option<Row>>,
     pub place: String,
@@ -39,7 +37,6 @@ pub(super) struct Cause {
 
 /// What the judge says of one refused reader besides its rows.
 #[derive(Clone, Copy, Debug, Default)]
-#[allow(clippy::struct_excessive_bools)]
 pub(super) struct Refused {
     /// It has a verdict, and its image parses.
     pub judged: bool,
@@ -47,54 +44,10 @@ pub(super) struct Refused {
     pub by_rows: bool,
     /// Each of these findings is in a cause.
     pub listed: bool,
-    /// The compiler of its command gives no answer for the image, for a reason
-    /// that names nothing: the image may not compile.
-    pub not_compiled: bool,
-    /// The outcome judge that was asked for this reader in this run and found the
-    /// image equal. Equal records are no such judge: another compiler than the front
-    /// end can call another function where they say the same.
+    /// The outcome judge that ran on the image of this reader in this run and found
+    /// its code equal. Equal records are no such judge: another compiler than the
+    /// front end can call another function where they say the same.
     pub equal_by: Option<&'static str>,
-}
-
-/// What it means to accept a cause. The directive says the first or one of the
-/// other two.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-enum Kind {
-    /// The rows are equal, and an outcome judge found each reader equal.
-    Uncertified,
-    /// The rows are equal, and for some reader no outcome was compared.
-    Unjudged,
-    /// A row differs.
-    Differing,
-}
-
-impl Kind {
-    const ALL: [Self; 3] = [Self::Uncertified, Self::Unjudged, Self::Differing];
-
-    fn count_name(self) -> &'static str {
-        match self {
-            Self::Uncertified => "waived_uncertified",
-            Self::Unjudged => "waived_unjudged",
-            Self::Differing => "waived_differing",
-        }
-    }
-
-    fn directive(self) -> &'static str {
-        if self == Self::Uncertified { "waive" } else { "accept-change" }
-    }
-}
-
-impl Cause {
-    fn kind(&self, refused: &BTreeMap<Digest, Refused>) -> Kind {
-        let equal = |id| refused.get(id).is_some_and(|said| said.equal_by.is_some());
-        if self.rows.contains(&Some(Row::Differs)) {
-            Kind::Differing
-        } else if self.readers.iter().all(equal) {
-            Kind::Uncertified
-        } else {
-            Kind::Unjudged
-        }
-    }
 }
 
 /// A reader that the judge refuses and the steps file accepts. Only
@@ -102,8 +55,6 @@ impl Cause {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Waived {
     reader: Digest,
-    /// The worst that is accepted of it.
-    kind: Kind,
 }
 
 impl Waived {
@@ -115,9 +66,7 @@ impl Waived {
         causes: &[(&Cause, &WaiverStep)],
     ) -> Result<Self, String> {
         let said = refused.get(&reader).filter(|said| said.judged).ok_or("it has no verdict")?;
-        if said.not_compiled {
-            return Err("its compiler gives no answer for the image".into());
-        }
+        found_equal(reader, refused)?;
         if !said.by_rows {
             return Err("verify has more against it than rows".into());
         }
@@ -127,20 +76,13 @@ impl Waived {
         if causes.is_empty() {
             return Err("the list has no cause of it".into());
         }
-        let own = if said.equal_by.is_some() { Kind::Uncertified } else { Kind::Unjudged };
-        let mut kind = own;
         for (cause, line) in causes {
             if !cause.readers.contains(&reader) {
                 return Err(format!("{} is no cause of it", cause.id));
             }
-            if own == Kind::Unjudged && !line.differs {
-                return Err(NOT_COMPARED.into());
-            }
-            if check(cause, line, refused)? == Kind::Differing {
-                kind = Kind::Differing;
-            }
+            check(cause, line, refused)?;
         }
-        Ok(Self { reader, kind })
+        Ok(Self { reader })
     }
 
     pub fn reader(&self) -> Digest {
@@ -148,14 +90,24 @@ impl Waived {
     }
 }
 
-const NOT_COMPARED: &str = "not waivable here: no outcome was compared";
+const NOT_COMPARED: &str = "not compared: no judge of compiled code ran on it and found it equal";
 
-/// What `line` accepts with `cause`. The error says why it cannot.
+/// The judge that found the compiled code of `reader` equal in this run. The one
+/// condition under which a line accepts a reader: whatever else a judge says, and
+/// that none was asked, is not that.
+fn found_equal(
+    reader: Digest,
+    refused: &BTreeMap<Digest, Refused>,
+) -> Result<&'static str, String> {
+    refused.get(&reader).and_then(|said| said.equal_by).ok_or_else(|| NOT_COMPARED.into())
+}
+
+/// Whether `line` accepts `cause`. The error says why it does not.
 fn check(
     cause: &Cause,
     line: &WaiverStep,
     refused: &BTreeMap<Digest, Refused>,
-) -> Result<Kind, String> {
+) -> Result<(), String> {
     if line.id != cause.id {
         return Err(format!("stale: it is not about {}", cause.id));
     }
@@ -168,29 +120,16 @@ fn check(
     if let Some(never) = cause.never {
         return Err(format!("not waivable: {never}"));
     }
-    if cause.compiled {
-        return Err("not waivable here: the compiled comparison refuses the item".into());
+    if cause.rows.contains(&Some(Row::Differs)) {
+        return Err("not waivable: a row of the item differs, or is not shown to be equal".into());
     }
-    let has = |row| cause.rows.contains(&row);
-    if cause.rows.is_empty() || has(None) {
+    for reader in &cause.readers {
+        found_equal(*reader, refused)?;
+    }
+    if cause.rows != BTreeSet::from([Some(Row::Equal)]) {
         return Err("not waivable: the item is no row of the front end's records".into());
     }
-    let kind = cause.kind(refused);
-    match (line.differs, kind) {
-        (false, Kind::Unjudged) => {
-            Err(format!("{NOT_COMPARED}; `accept-change` accepts a change that nothing shows"))
-        }
-        (false, Kind::Differing) => {
-            Err("not waivable with `waive`: a row of the item differs, or is not \
-                              shown to be equal; `accept-change` accepts it"
-                .into())
-        }
-        (true, Kind::Uncertified) => Err("not waivable with `accept-change`: all that is \
-                                          recorded and all that is compared is equal; `waive` \
-                                          accepts it"
-            .into()),
-        _ => Ok(kind),
-    }
+    Ok(())
 }
 
 /// What the lines accept of one image.
@@ -203,7 +142,6 @@ pub(super) struct Accepted {
 #[derive(Clone, Debug)]
 struct Item {
     id: String,
-    kind: Kind,
     /// The judges that found its readers equal.
     judges: BTreeSet<&'static str>,
     readers: usize,
@@ -274,20 +212,19 @@ pub(super) fn decide(
         let why = "not waivable: the image is refused for more than its readers";
         return Err(lines.first().map_or_else(|| why.into(), |line| named(line, why)));
     }
-    let items = causes.iter().map(|cause| {
-        let line = of[&*cause.id];
-        Item {
-            id: cause.id.clone(),
-            kind: cause.kind(refused),
-            judges: cause.readers.iter().filter_map(|id| refused.get(id)?.equal_by).collect(),
-            readers: cause.readers.len(),
-            place: cause.place.clone(),
-            message: cause.message.clone(),
-            reason: line.reason.clone(),
-        }
+    let items = causes.iter().map(|cause| Item {
+        id: cause.id.clone(),
+        judges: cause.readers.iter().filter_map(|id| found_equal(*id, refused).ok()).collect(),
+        readers: cause.readers.len(),
+        place: cause.place.clone(),
+        message: cause.message.clone(),
+        reason: of[&*cause.id].reason.clone(),
     });
     Ok(Decision::All(Accepted { readers, items: items.collect() }))
 }
+
+/// The count of the output and of the summary.
+const COUNT: &str = "waived_uncertified";
 
 impl Accepted {
     pub fn each(&self) -> &[Waived] {
@@ -298,71 +235,30 @@ impl Accepted {
         self.readers.iter().map(Waived::reader).collect()
     }
 
-    /// The readers of which `kind` is the worst, and the items of that kind.
-    fn count(&self, kind: Kind) -> [usize; 2] {
-        let readers = self.readers.iter().filter(|r| r.kind == kind).count();
-        [readers, self.items.iter().filter(|i| i.kind == kind).count()]
-    }
-
-    /// What the first line of the output says after the number of the readers: all
-    /// that may change what a program does, with each place.
-    pub fn first_line(&self) -> String {
-        let mut out = String::new();
-        for kind in [Kind::Differing, Kind::Unjudged] {
-            let [readers, items] = self.count(kind);
-            if readers + items > 0 {
-                let places = self.items.iter().filter(|i| i.kind == kind).map(|i| &*i.place);
-                let places: Vec<_> = places.collect::<BTreeSet<_>>().into_iter().collect();
-                let name = kind.count_name();
-                let _ = write!(out, ", {name} {readers}: {}", places.join(", "));
-            }
-        }
-        out
-    }
-
-    /// One line for each count that is not 0, and one for each item.
+    /// One line for the count, and one for each item.
     pub fn lines(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for kind in Kind::ALL {
-            let [readers, items] = self.count(kind);
-            if readers + items > 0 {
-                out.push(format!("{} {readers} reader(s), {items} item(s)", kind.count_name()));
-            }
-            for item in self.items.iter().filter(|i| i.kind == kind) {
-                let judged = match kind {
-                    Kind::Uncertified => {
-                        let judges: Vec<_> = item.judges.iter().copied().collect();
-                        format!("equal by {}", judges.join(", "))
-                    }
-                    Kind::Unjudged => "no outcome was compared".into(),
-                    Kind::Differing => "a row differs".into(),
-                };
-                out.push(format!(
-                    "{} {} at {}: {}, {} reader(s), {judged}: \"{}\"",
-                    kind.directive(),
-                    item.id,
-                    item.place,
-                    item.message,
-                    item.readers,
-                    item.reason
-                ));
-            }
-        }
+        let (readers, items) = (self.readers.len(), self.items.len());
+        let mut out = vec![format!("{COUNT} {readers} reader(s), {items} item(s)")];
+        out.extend(self.items.iter().map(|item| {
+            let judges: Vec<_> = item.judges.iter().copied().collect();
+            format!(
+                "waive {} at {}: {}, {} reader(s), equal by {}: \"{}\"",
+                item.id,
+                item.place,
+                item.message,
+                item.readers,
+                judges.join(", "),
+                item.reason
+            )
+        }));
         out
     }
 
     pub fn json(&self) -> Value {
-        let count = |kind| {
-            let [readers, items] = self.count(kind);
-            let of = [("readers", readers), ("items", items)];
-            json_obj(of.map(|(name, n)| (name, json_u64(n as u64))).to_vec())
-        };
         let items = self.items.iter().map(|item| {
             let judges = item.judges.iter().map(|judge| Value::Str((*judge).into()));
             json_obj(vec![
                 ("id", Value::Str(item.id.clone())),
-                ("directive", Value::Str(item.kind.directive().into())),
-                ("counted", Value::Str(item.kind.count_name().into())),
                 ("equal_by", Value::Array(judges.collect())),
                 ("place", Value::Str(item.place.clone())),
                 ("message", Value::Str(item.message.clone())),
@@ -370,10 +266,9 @@ impl Accepted {
                 ("reason", Value::Str(item.reason.clone())),
             ])
         });
-        let mut fields: Vec<_> =
-            Kind::ALL.map(|kind| (kind.count_name(), count(kind))).into_iter().collect();
-        fields.push(("items", Value::Array(items.collect())));
-        json_obj(fields)
+        let count = [("readers", self.readers.len()), ("items", self.items.len())];
+        let count = count.map(|(name, n)| (name, json_u64(n as u64)));
+        json_obj(vec![(COUNT, json_obj(count.to_vec())), ("items", Value::Array(items.collect()))])
     }
 }
 
@@ -383,6 +278,8 @@ mod tests {
 
     const ID: &str = "0123456789abcdef";
     const JUDGE: &str = "the compiled comparison";
+    const EQUAL: Refused =
+        Refused { judged: true, by_rows: true, listed: true, equal_by: Some(JUDGE) };
 
     fn d(byte: u8) -> Digest {
         Digest([byte; 32])
@@ -394,109 +291,98 @@ mod tests {
             evidence: "ab".repeat(32),
             readers: BTreeSet::from([d(1)]),
             never: None,
-            compiled: false,
             rows: BTreeSet::from([row]),
             place: "a.h:1:2".into(),
             message: "a row".into(),
         }
     }
 
-    fn line(differs: bool) -> WaiverStep {
+    fn line() -> WaiverStep {
         let [id, evidence, reason] = [ID, "abababab", "seen"].map(str::to_owned);
-        WaiverStep { line: 1, differs, id, evidence, reason }
+        WaiverStep { line: 1, differs: false, id, evidence, reason }
     }
 
-    fn said(equal_by: Option<&'static str>) -> Refused {
-        Refused { judged: true, by_rows: true, listed: true, not_compiled: false, equal_by }
+    /// What the reader and the line for its one cause come to.
+    fn of(said: Refused, cause: &Cause) -> Result<Waived, String> {
+        Waived::of(d(1), &BTreeMap::from([(d(1), said)]), &[(cause, &line())])
     }
 
-    fn of(said: Refused, cause: &Cause, differs: bool) -> Result<Kind, String> {
-        let refused = BTreeMap::from([(d(1), said)]);
-        Waived::of(d(1), &refused, &[(cause, &line(differs))]).map(|waived| waived.kind)
-    }
-
-    fn refuses(answer: Result<Kind, String>, why: &str) {
+    fn refuses(answer: Result<Waived, String>, why: &str) {
         let error = answer.unwrap_err();
         assert!(error.contains(why), "{error}");
     }
 
-    /// §3: which line accepts a reader depends on its rows and on whether an outcome was
-    /// compared for it.
+    /// §3: one kind of reader is accepted.
     #[test]
-    fn wp952_each_line_accepts_its_own_kind_of_reader() {
-        let (equal, differs) = (cause(Some(Row::Equal)), cause(Some(Row::Differs)));
-        assert_eq!(of(said(Some(JUDGE)), &equal, false), Ok(Kind::Uncertified));
-        assert_eq!(of(said(None), &equal, true), Ok(Kind::Unjudged));
-        assert_eq!(of(said(None), &differs, true), Ok(Kind::Differing));
-        assert_eq!(of(said(Some(JUDGE)), &differs, true), Ok(Kind::Differing));
-        refuses(of(said(None), &equal, false), NOT_COMPARED);
-        refuses(of(said(None), &differs, false), "not waivable");
-        refuses(of(said(Some(JUDGE)), &differs, false), "`accept-change` accepts it");
-        refuses(of(said(Some(JUDGE)), &equal, true), "`waive` accepts it");
+    fn wp952_only_a_reader_that_a_judge_found_equal_is_accepted() {
+        let [equal, differs] = [Row::Equal, Row::Differs].map(|row| cause(Some(row)));
+        assert_eq!(of(EQUAL, &equal), Ok(Waived { reader: d(1) }));
+        refuses(of(Refused { equal_by: None, ..EQUAL }, &equal), "not compared: ");
+        refuses(of(EQUAL, &differs), "not waivable: a row of the item differs");
+        // The refusal of the comparison itself is no row.
+        refuses(of(Refused { equal_by: None, ..EQUAL }, &cause(None)), "not compared: ");
     }
 
     /// §3: what no line accepts, for a reader that the line would accept otherwise.
     #[test]
-    fn wp952_nothing_but_rows_is_accepted() {
-        let whole = said(None);
-        let rows = cause(Some(Row::Differs));
+    fn wp952_nothing_but_equal_rows_is_accepted() {
+        let rows = cause(Some(Row::Equal));
         for (said, why) in [
-            (Refused { judged: false, ..whole }, "no verdict"),
-            (Refused { not_compiled: true, ..whole }, "no answer for the image"),
-            (Refused { by_rows: false, ..whole }, "more against it than rows"),
-            (Refused { listed: false, ..whole }, "not every row"),
+            (Refused { judged: false, ..EQUAL }, "no verdict"),
+            (Refused { by_rows: false, ..EQUAL }, "more against it than rows"),
+            (Refused { listed: false, ..EQUAL }, "not every row"),
         ] {
-            refuses(of(said, &rows, true), why);
+            refuses(of(said, &rows), why);
         }
-        let mixed = BTreeSet::from([None, Some(Row::Differs)]);
+        let mixed = |row| BTreeSet::from([row, Some(Row::Equal)]);
         for (cause, why) in [
             (Cause { never: Some("for a reason"), ..rows.clone() }, "not waivable: for a reason"),
-            (Cause { compiled: true, ..rows.clone() }, "not waivable here: the compiled"),
-            (Cause { rows: mixed, ..rows.clone() }, "is no row of the front end's records"),
+            (Cause { rows: mixed(None), ..rows.clone() }, "is no row of the front end's records"),
+            (Cause { rows: mixed(Some(Row::Differs)), ..rows.clone() }, "a row of the item"),
             (Cause { rows: BTreeSet::new(), ..rows.clone() }, "is no row of the front end's"),
             (Cause { evidence: "cd".repeat(32), ..rows.clone() }, "stale: the evidence"),
             (Cause { id: "f".repeat(16), ..rows.clone() }, "stale: it is not about"),
             (Cause { readers: BTreeSet::from([d(2)]), ..rows.clone() }, "is no cause of it"),
         ] {
-            refuses(of(whole, &cause, true), why);
+            refuses(of(EQUAL, &cause), why);
         }
-        let refused = BTreeMap::from([(d(1), whole)]);
+        let refused = BTreeMap::from([(d(1), EQUAL)]);
         assert!(Waived::of(d(1), &refused, &[]).is_err());
-        assert!(Waived::of(d(2), &refused, &[(&rows, &line(true))]).is_err());
+        assert!(Waived::of(d(2), &refused, &[(&rows, &line())]).is_err());
     }
 
-    /// §3: the item is one decision about all its readers, so one of them that nobody
-    /// compared is enough.
+    /// §4: the item is one decision about all its readers, and each of them needs its
+    /// own judge.
     #[test]
     fn wp952_one_reader_that_was_not_compared_takes_the_item_from_waive() {
         let both = BTreeSet::from([d(1), d(2)]);
         let cause = Cause { readers: both.clone(), ..cause(Some(Row::Equal)) };
-        let refused = BTreeMap::from([(d(1), said(Some(JUDGE))), (d(2), said(None))]);
-        let run = |differs, but_for: Option<&BTreeSet<Digest>>| {
-            let lines = [line(differs)];
-            decide(&lines, std::slice::from_ref(&cause), &refused, but_for, &|id| id.to_string())
+        let run = |second, but_for: Option<&BTreeSet<Digest>>| {
+            let refused = BTreeMap::from([(d(1), EQUAL), (d(2), second)]);
+            let causes = std::slice::from_ref(&cause);
+            decide(&[line()], causes, &refused, but_for, &|id| id.to_string())
         };
-        assert!(run(false, Some(&both)).unwrap_err().contains(NOT_COMPARED));
-        let Decision::All(accepted) = run(true, Some(&both)).unwrap() else { panic!() };
+        let error = run(Refused { equal_by: None, ..EQUAL }, Some(&both)).unwrap_err();
+        assert!(error.contains(NOT_COMPARED), "{error}");
+        let Decision::All(accepted) = run(EQUAL, Some(&both)).unwrap() else { panic!() };
         assert_eq!(accepted.readers(), both);
-        assert_eq!(accepted.count(Kind::Unjudged), [1, 1]);
-        assert_eq!(accepted.first_line(), ", waived_unjudged 1: a.h:1:2");
+        assert_eq!(accepted.lines()[0], "waived_uncertified 2 reader(s), 1 item(s)");
         // Something else is wrong with the image.
         for but_for in [None, Some(&BTreeSet::from([d(1), d(3)]))] {
-            assert!(run(true, but_for).unwrap_err().contains("more than its readers"));
+            assert!(run(EQUAL, but_for).unwrap_err().contains("more than its readers"));
         }
     }
 
     /// §3: a reader with a cause that no line is about stays refused.
     #[test]
     fn wp952_a_second_cause_keeps_the_reader_refused() {
-        let first = cause(Some(Row::Differs));
+        let first = cause(Some(Row::Equal));
         let second = Cause { id: "f".repeat(16), ..first.clone() };
-        let refused = BTreeMap::from([(d(1), said(None))]);
+        let refused = BTreeMap::from([(d(1), EQUAL)]);
         let readers = BTreeSet::from([d(1)]);
         let causes = [first, second];
         let name = |id: &Digest| id.to_string();
-        let decision = decide(&[line(true)], &causes, &refused, Some(&readers), &name);
+        let decision = decide(&[line()], &causes, &refused, Some(&readers), &name);
         let Decision::Some(waived) = decision.unwrap() else { panic!() };
         assert_eq!(waived, BTreeSet::from([ID.to_owned()]));
     }

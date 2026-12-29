@@ -647,4 +647,4 @@ impl Engine<'_, '_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

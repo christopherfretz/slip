@@ -417,8 +417,6 @@ pub(super) struct Refusal {
     /// Verify cannot decide the reader, and the comparison found no
     /// difference and names nothing: the rows of verify stand.
     pub open: bool,
-    /// It names no symbol, as when the image does not compile (WP-952).
-    pub failed: bool,
 }
 
 impl Refusal {
@@ -758,9 +756,8 @@ impl Second {
             let verify = level.map_or("", |o| o.tier.name());
             let (why, first) = (why.clone(), first.clone());
             let open = undecided && !differs && movers.is_empty();
-            let failed = matches!(answer, Answer::Refused { first: None, .. });
             let refusal =
-                Refusal { why, first, movers, nameless, unlisted, verify, undecided, open, failed };
+                Refusal { why, first, movers, nameless, unlisted, verify, undecided, open };
             doubt(&mut images.doubts, *observer, &refusal);
             verdict.unaccepted.insert(*observer);
             // Verify's list has it already where verify does not accept it.
@@ -904,11 +901,9 @@ impl Images {
         said.flat_map(|said| said.undecided.iter().map(|(id, u)| (*id, u.open.is_none())))
     }
 
-    /// Whether the comparison was asked about every reader of `image` apart from
-    /// `waived`: one that verify refuses for a difference is not asked about.
-    pub fn compared(&self, image: Digest, waived: &BTreeSet<Digest>) -> bool {
-        let all = |said: &Said| said.asked.union(waived).count() == said.readers;
-        self.said.get(&image).is_some_and(all)
+    /// Whether the comparison was asked about every reader of `image`.
+    pub fn compared(&self, image: Digest) -> bool {
+        self.said.get(&image).is_some_and(|said| said.asked.len() == said.readers)
     }
 
     fn held(&self, image: Option<Digest>) -> &[Held] {
@@ -1400,6 +1395,53 @@ pub(super) mod tests {
         let undecided = Undecided { rows, causes: BTreeMap::new(), covers, open };
         images.said.entry(image).or_default().undecided.insert(reader, undecided);
         images.add(image, 1, [reader], [(reader, answer)].into());
+    }
+
+    /// A row of a reader that differs, under `key`.
+    pub fn differing_row(key: Digest) -> JudgedRow {
+        JudgedRow {
+            key,
+            kind: FindingKind::DerivedChanged,
+            assertion: false,
+            name: "f<int>".into(),
+            class: RowClass::Compiled,
+            file: b"/s/a.h".to_vec(),
+            line: 7,
+            why: String::new(),
+            further: false,
+        }
+    }
+
+    /// WP-952: a judge that found the reader equal ran on this image of this reader, with
+    /// the command's own compiler, and found no difference at all.
+    #[test]
+    fn wp952_only_an_equal_of_the_own_compiler_is_an_outcome() {
+        let [reader, other, image, before] = [1, 2, 8, 9].map(|n| Digest([n; 32]));
+        let found = |answer| {
+            let mut images = Images::default();
+            images.add(image, 1, [reader], [(reader, answer)].into());
+            assert_eq!(images.found_equal(image, other), None);
+            assert_eq!(images.found_equal(before, reader), None);
+            images.found_equal(image, reader)
+        };
+        let equal = |change: fn(&mut Same)| {
+            let mut same = Same { moved: 1, image_files: 1, ..Same::default() };
+            change(&mut same);
+            Answer::Same(same)
+        };
+        assert_eq!(found(equal(|_| ())), Some("the compiled comparison"));
+        assert_eq!(found(equal(|same| same.moved = 0)), Some("the compiled comparison"));
+        for (what, answer) in [
+            ("another compiler", equal(|same| same.instead = Some("c++ (another 1.0)".into()))),
+            ("a changed text", equal(|same| same.texts = vec![Default::default()])),
+            ("no changed file was read", equal(|same| same.image_files = 0)),
+            ("no compiler", said("no compiler")),
+            ("another code", said("it differs")),
+            ("no name for a symbol", nameless([])),
+        ] {
+            assert_eq!(found(answer), None, "{what}");
+        }
+        assert_eq!(Images::default().found_equal(image, reader), None);
     }
 
     /// WP-908: only a shard that says 0 accepts. One without the counter, as each

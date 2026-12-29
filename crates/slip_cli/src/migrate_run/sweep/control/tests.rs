@@ -2,7 +2,7 @@ use super::super::publication_tests;
 use super::*;
 use crate::migrate_run::issues::tests::{fold_with_movers, track};
 use crate::migrate_run::judge::tests::with_basis;
-use crate::migrate_run::judge_sites::tests::stale_reader;
+use crate::migrate_run::judge_sites::tests::{mismatching_reader, stale_reader};
 use crate::migrate_run::{UnitRound, UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
 use slip_model::FileRef;
@@ -1493,4 +1493,68 @@ fn wp636_the_text_has_the_rejected_readers_by_path() {
     let nothing = "judged control: nothing to publish, 1 judgment(s)\nfirst rejected a.cpp: of a\n";
     assert_eq!(printed(true), format!("{nothing}{stays}"));
     assert_eq!(printed(false), format!("judged control: published, 1 judgment(s)\n{stays}"));
+}
+
+/// WP-952: the readers but for which an image could be published. Something that is
+/// wrong with the image itself is not of its readers, so no line about these helps.
+#[test]
+fn wp952_what_holds_an_image_back_is_not_all_of_its_readers() {
+    use slip_verify::run::migration::MigrationReason;
+    use slip_verify::run::migration::MigrationReport;
+    type Change<'a> = &'a dyn Fn(&mut MigrationReport, &mut publication::Verdict);
+    let row = slip_model::verdict::Finding {
+        kind: slip_model::verdict::FindingKind::Indeterminate,
+        key: Some(ENTITY),
+        file: b"/src/m.cpp".to_vec(),
+        pre: None,
+        post: None,
+        name: "f".into(),
+        location: None,
+    };
+    let (report, _) = mismatching_reader(READER, vec![row]);
+    let overlay = stale_reader(READER, ENTITY).2;
+    let judge = |change: Change<'_>| {
+        let mut checked = publication_tests::checked();
+        checked.sites.clear();
+        let mut verdict = publication::Verdict { checked: true, ..Default::default() };
+        verdict.unaccepted.insert(READER);
+        change(&mut checked, &mut verdict);
+        with_basis("wp952-gate", |basis| {
+            let mut plan = basis.plan.clone();
+            plan.observers.truncate(1);
+            let basis = Basis { plan: &plan, ..*basis };
+            let context = Context {
+                table: &Physical::default(),
+                rule: &MigrateRule::parse("legacy", "acme").unwrap(),
+            };
+            let image = gate::Compared {
+                round: 1,
+                overlay: &overlay,
+                report: &report,
+                checked: &checked,
+                evidence: &Evidence::new(),
+                slots: &[],
+                sites: &[],
+            };
+            let mut p = projection();
+            p.judge(&basis, context, &BTreeSet::new(), &image, verdict).but_for().cloned()
+        })
+    };
+    assert_eq!(judge(&|_, _| ()), Some(BTreeSet::from([READER])));
+    let reason = |reason: MigrationReason| {
+        move |c: &mut MigrationReport, _: &mut publication::Verdict| {
+            c.observers[0].reasons.insert(reason);
+        }
+    };
+    let cases: [(&str, Change<'_>); 6] = [
+        ("a reader does not cover the image", &reason(MigrationReason::Coverage)),
+        ("a spelling", &reason(MigrationReason::Spelling)),
+        ("an owner that is not settled", &reason(MigrationReason::Ownership)),
+        ("a reader without an answer", &|c, _| c.observers.clear()),
+        ("a name without an answer", &|c, _| c.sites.push(SiteAnswer::Confirmed)),
+        ("nothing was checked", &|_, v| v.checked = false),
+    ];
+    for (what, change) in cases {
+        assert_eq!(judge(change), None, "{what}");
+    }
 }

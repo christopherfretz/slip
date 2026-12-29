@@ -66,7 +66,7 @@ pub(super) struct Driver {
     records_only: bool,
     pub(super) second: Option<Second>,
     pub(super) images: Images,
-    /// The `waive` and `accept-change` lines of the steps file (WP-952).
+    /// The `waive` lines of the steps file (WP-952).
     pub(super) waivers: Vec<WaiverStep>,
     /// What they accepted, by image.
     waived: BTreeMap<Digest, Accepted>,
@@ -197,7 +197,7 @@ impl Driver {
                     covered && self.emits_the_same(id, reader) || waived.contains(&reader)
                 };
                 self.accepted.contains(&id)
-                    && (!self.needs_second || self.images.compared(id, &waived))
+                    && (!self.needs_second || self.images.compared(id))
                     && self.images.outside_passes(id)
                     && self.images.undecided(id).all(decided)
             })
@@ -1112,7 +1112,7 @@ pub(super) mod tests {
             (said("no"), true),
         ] {
             decide(&mut driver.images, image, reader, answer);
-            assert!(driver.images.compared(image, &BTreeSet::new()));
+            assert!(driver.images.compared(image));
             assert_eq!(driver.withholds(SetState::Accepted, Some(image)), withheld);
         }
     }

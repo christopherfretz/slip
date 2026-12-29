@@ -235,12 +235,15 @@ fn no_line_accepts(
     run: &dyn Fn(Option<&std::path::Path>) -> std::process::Output,
 ) {
     let steps = root.join("steps");
-    for word in ["waive", "accept-change"] {
+    for (word, why) in [
+        ("waive", "or a reader without a verdict; nothing is published"),
+        ("accept-change", "is not available: accepting a change needs a judge"),
+    ] {
         fs::write(&steps, format!("{word} {id} {} \"seen\"\n", &evidence[..8])).unwrap();
         let output = run(Some(&steps));
         let error = String::from_utf8_lossy(&output.stderr);
         assert_eq!(output.status.code(), Some(3), "{error}");
-        assert!(error.contains("or a reader without a verdict; nothing is published"), "{error}");
+        assert!(error.contains(why), "{error}");
         assert!(!root.join("patch").exists(), "{error}");
     }
 }

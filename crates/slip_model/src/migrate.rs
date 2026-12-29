@@ -750,7 +750,8 @@ impl RenameKind {
 }
 
 /// `waive` or `accept-change <id> <evidence> "<reason>"`: someone decided that a
-/// cause of the list of WP-945 is no reason against its readers.
+/// cause of the list of WP-945 is no reason against its readers. A run accepts nothing
+/// by an `accept-change` yet: it ends on the line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WaiverStep {
     /// 1-based line number.

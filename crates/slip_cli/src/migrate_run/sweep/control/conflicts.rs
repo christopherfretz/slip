@@ -18,8 +18,6 @@ use slip_verify::spelling::Outcome;
 use std::cmp::Reverse;
 use std::path::Path;
 
-/// The kind of an item of the compiled comparison.
-const COMPILED: &str = "compiled";
 /// The field of the control's report that names the list.
 pub(super) const FIELD: &str = "conflicts";
 const JSON: &str = "conflicts.json";
@@ -653,7 +651,7 @@ impl Judged<'_> {
         } else if let Some(refusal) = refusal.filter(|_| reason == "unverified" && about.is_none())
         {
             row.class = Class::Proof;
-            row.kind = COMPILED.into();
+            row.kind = "compiled".into();
             row.message = refusal.text();
             let file = refusal.unlisted.first().cloned().map(At::File);
             row.at = refusal.first.clone().map(At::Symbol).or(file);
@@ -947,12 +945,10 @@ impl Judged<'_> {
                 || m.verdict.no_pre_image.contains(id)
                 || m.unread.contains_key(id);
             let parsed = !m.rows.of(*id).any(|(_, reason, ..)| reason == "diagnostic");
-            let refusal = m.verdict.emitted.get(id);
             waive::Refused {
                 judged: !lost && parsed,
                 by_rows: m.by_rows.contains(id),
                 listed: causes.all.get(id).is_some_and(|all| all.whole),
-                not_compiled: refusal.is_some_and(|refusal| refusal.failed),
                 equal_by: (self.equal_by)(*id),
             }
         };
@@ -967,7 +963,6 @@ impl Judged<'_> {
             evidence: item.evidence(),
             readers: item.readers.clone(),
             never: item.never(),
-            compiled: item.row.kind == COMPILED,
             rows: item.records.clone(),
             place: match place(&item.row, &mut texts) {
                 Value::Null => "no known place".into(),

@@ -54,8 +54,7 @@ impl Share {
     pub fn line(self, waived: Option<&Accepted>) -> String {
         let Self { moved, owned, declared } = self;
         let readers = waived.map_or(0, |waived| waived.each().len());
-        let differing = waived.map(Accepted::first_line).unwrap_or_default();
-        format!("moved {moved}/{owned}, declared stays {declared}, waived {readers}{differing}")
+        format!("moved {moved}/{owned}, declared stays {declared}, waived {readers}")
     }
 
     /// The `plan_state` of a run that stopped with `stop`. `state` is the one of
