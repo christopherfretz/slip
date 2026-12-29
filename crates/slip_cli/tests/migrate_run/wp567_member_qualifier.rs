@@ -212,13 +212,9 @@ fn wp567_member_destructor_name_is_never_respelled() {
         judged("qualified-destructor", &template("(p->B::~B(), 7)", "legacy::B"), 7, &[]);
     assert_eq!(lines, [] as [&str; 0]);
     assert_eq!(get_u64(&sites, "spell_rejected:dependent_member_qualifier"), Some(1), "{sites:?}");
-    // Verify accounts for no `pseudo-destructor-qualifier`, edited or not: the
-    // template is the same in both images.
-    assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{report:?}");
-    assert!(
-        format!("{report:?}").contains("unaccounted spelling/pseudo-destructor-qualifier"),
-        "{report:?}"
-    );
+    // Verify reads the qualifier (WP-923): the template is the same in both images.
+    assert_eq!(get_str(&report, "verdict"), Some("verified"), "{report:?}");
+    assert!(!format!("{report:?}").contains("pseudo-destructor-qualifier"), "{report:?}");
 }
 
 /// A leading namespace name after `->` is itself looked up in the object's
@@ -508,12 +504,11 @@ fn wp567_refusal_holds_no_neighbour() {
 /// for a refused spelling pass the same check: without it the read-only `B` is
 /// written `p->legacy::B::~B()`, which Clang rejects.
 ///
-/// The qualified name is a KNOWN LIMIT: a right move, lost with ladders. Verify
-/// has no verdict on a qualified pseudo-destructor, edited or not, and with
-/// ladders a run publishes only what verify accepts of every reader (WP-571).
-/// Ordinary mode publishes the image, and it is right. WP-616 is to give verify
-/// the verdict. Then the finding goes and ladders publish again: `f` held in an
-/// opening of its own (WP-471), the name as written, `unrelated` moved.
+/// The qualified name was a known limit with ladders until WP-923: verify had
+/// no verdict on it, and with ladders a run publishes only what verify accepts
+/// of every reader (WP-571). It reads the qualifier now, and both modes publish
+/// an image with the name as written and `unrelated` moved. With ladders `f`
+/// stays in an opening of its own (WP-471).
 #[test]
 fn wp567_member_destructor_name_is_no_ladder_candidate() {
     let ladders = ["--site-ladders", "--judge-rounds", "10"];
@@ -528,30 +523,24 @@ fn wp567_member_destructor_name_is_no_ladder_candidate() {
             let tag = format!("wp567-destructor-{standard}-{mode}");
             migrate_at(standard, &tag, &source, &[("dep/dep.h", DEP)], "", options, None)
         };
-        let held = run("ladders", LADDERS);
-        assert_eq!(held.stop(), "reader_not_accepted", "{standard}: {:?}", held.summary);
-        assert!(held.patch.is_empty() && held.declared.is_none(), "{standard}: {}", held.patch);
-
         // `migrate_at` compares what the sources and the image return.
-        let run = run("ordinary", &[]);
-        assert_eq!((run.stop(), run.code), ("refusal_free", 7), "{standard}: {:?}", run.summary);
-        let written: Vec<_> = run.patch.lines().filter(|l| l.starts_with('+')).skip(1).collect();
-        assert_eq!(written, [format!("+{MOVED}")], "{standard}");
-        // Nothing but the missing verdict speaks against the image.
-        let report = verify_whole_image(&run.root, "store");
-        assert_eq!(get_str(&report, "verdict"), Some("not_verified"), "{standard}");
-        let groups = array(get_field(&report, "findings").unwrap(), "groups");
-        let found: Vec<_> = groups
-            .iter()
-            .map(|g| {
-                assert!(get_str(g, "pre").is_some(), "{standard}: {g:?}");
-                assert_eq!(get_str(g, "pre"), get_str(g, "post"), "{standard}: {g:?}");
-                (get_str(g, "kind").unwrap(), get_str(g, "cause").unwrap())
-            })
-            .collect();
-        let cause = "unaccounted spelling/pseudo-destructor-qualifier";
-        let expected = [("indeterminate", cause), ("derived_indeterminate", cause)];
-        assert_eq!(found, expected, "{standard}: {report:?}");
+        for (mode, options) in [("ordinary", &[][..]), ("ladders", LADDERS)] {
+            let run = run(mode, options);
+            assert_eq!((run.stop(), run.code), ("refusal_free", 7), "{mode} {standard}");
+            let added = run.patch.lines().filter(|l| l.starts_with('+'));
+            let added: Vec<_> = added.skip(1).collect();
+            let unrelated = format!("+{MOVED}");
+            let split = format!(
+                "+namespace acme {{ }} {} namespace acme {{  }}",
+                body.lines().next().unwrap().replacen("{ ", "{  ", 1)
+            );
+            let wanted = if mode == "ladders" { vec![split, unrelated] } else { vec![unrelated] };
+            assert_eq!(added, wanted, "{mode} {standard}");
+            let report = verify_whole_image(&run.root, "store");
+            assert_eq!(get_str(&report, "verdict"), Some("verified"), "{mode} {standard}");
+            let groups = array(get_field(&report, "findings").unwrap(), "groups");
+            assert!(groups.is_empty(), "{mode} {standard}: {groups:?}");
+        }
     }
 }
 
@@ -594,7 +583,7 @@ fn array<'a>(value: &'a Value, key: &str) -> &'a [Value] {
 /// `slip verify` of the image the run in `root` wrote, over every unit, edited or
 /// not, with the declared set of the run. It reads `store`, the run's own, which
 /// has the blob of an image equal to the text as written too.
-fn verify_whole_image(root: &Path, store: &str) -> Value {
+pub(super) fn verify_whole_image(root: &Path, store: &str) -> Value {
     let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
     let Some(overlay) = get_str(&summary, "overlay") else { return Value::Null };
     let (src, store) = (root.join("src"), root.join(store));

@@ -318,19 +318,25 @@ int main() { return c(legacy::A{1}); }
     }
 }
 
-/// A read-only header with a pseudo-destructor, and a file that reads it.
-pub(super) const DESTROYS: &str = "struct Q { int v = 1; };
+/// A read-only header with a destructor call, and a file that reads it.
+const DESTROYS: &str = "struct Q { int v = 1; };
 template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }
+";
+/// The same with the qualified destructor name of a scalar, which the front end does not keep.
+pub(super) const DESTROYS_INT: &str = "struct Q { int v = 1; };
+typedef int I;
+template <class T> int gone(T *) { int i = 0; return (i.I::~I(), 7); }
 ";
 pub(super) const APART: &str = "namespace legacy { int unrelated() { return 0; } }
 int main() { return legacy::unrelated() + 7; }
 ";
 
-/// STATED LIMITS, not wanted behaviour. Verify has no reading for the
-/// qualifier of a pseudo-destructor and rejects an edited reader of one
-/// (`lost-read`; WP-623 has the reader that no edit reaches). The reason is
-/// that of WP-794: in the closed world the comparison decides such a reader
-/// (`closed_world_limits.rs`). The
+/// STATED LIMITS, not wanted behaviour. The front end does not keep the
+/// qualifier of the pseudo-destructor of a scalar, so verify rejects an edited
+/// reader of one (`lost-read`; WP-623 has the reader that no edit reaches). The
+/// reason is that of WP-794: in the closed world the comparison decides such a
+/// reader (`closed_world_limits.rs`). It keeps the one of `p->Q::~Q()` since
+/// WP-923, and `read` is published. The
 /// qualifier gets no new spelling either (WP-567), so a template
 /// that moves with one does not build (`lost-qualified`, WP-616). An
 /// unqualified one in a moving template is a changed reading without a site
@@ -339,7 +345,7 @@ int main() { return legacy::unrelated() + 7; }
 #[test]
 fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
     let used = "#pragma once\nnamespace legacy { struct B { int d = 9; }; }\n";
-    let library = &format!("{used}{DESTROYS}");
+    let library = &format!("{used}{DESTROYS_INT}");
     let template = |call: &str| {
         format!(
             "#include \"dep/dep.h\"\n\
@@ -392,6 +398,10 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
         let code = proc::program(run.root.join("prog")).status().unwrap().code();
         assert_eq!(code, Some(7), "{name}");
     }
+
+    let run = judge("read", &reads, &[("dep/dep.h", &format!("{used}{DESTROYS}"))]);
+    run.published();
+    assert!(run.patch.contains("+namespace acme { int unrelated()"), "{}", run.patch);
 }
 
 /// A use that reaches an enumerator through a using-declaration or a `using

@@ -53,7 +53,7 @@ impl Case {
     }
 
     /// `level` stands in every command for its `-c`. `MAIN` in an option is the
-    /// path of `m.cpp`, `LOW` that of `low.S` beside it.
+    /// path of `m.cpp`, `LOW` that of `low.S` beside it, `ROOT` the directory of the run.
     fn run_with(&self, compiler: &Compiler, standard: &str, options: &[&str], level: &str) -> Ran {
         let (code, _, ran) = self.run_beside(compiler, standard, options, level, &[]);
         assert_eq!(code, 0, "{}", ran.at);
@@ -81,7 +81,9 @@ impl Case {
         let main = root.join("src/m.cpp");
         let options = options.iter().map(|o| {
             let low = main.with_file_name("low.S");
-            o.replace("MAIN", main.to_str().unwrap()).replace("LOW", low.to_str().unwrap())
+            o.replace("MAIN", main.to_str().unwrap())
+                .replace("LOW", low.to_str().unwrap())
+                .replace("ROOT", root.to_str().unwrap())
         });
         let options: Vec<_> = options.collect();
         let options: Vec<_> = options.iter().map(String::as_str).collect();
