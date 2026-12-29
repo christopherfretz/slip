@@ -194,8 +194,8 @@ fn wp951_two_classes_of_one_name_have_a_rename_of_a_class() {
     let (list, _) = judged(&root, main, &files, ("c++17", "1"));
     let [item] = items(&list) else { panic!("{list:?}") };
     assert_eq!((what(item)[0], at(item)), ("collision/declaration", ("t.h", 3, 24)));
-    let subjects = entities(item).into_iter().filter(|e| e[1] == "subject").count();
-    assert_eq!(subjects, 2);
+    let sides: Vec<_> = entities(item).into_iter().filter(|e| e[1] != "enclosing").collect();
+    assert_eq!(sides, [["old::T", "subject", "moves"], ["neu::T", "other", "read_only"]]);
     let rename = rows(item, "resolutions").iter().find(|r| get_str(r, "step") == Some("rename"));
     let rename = rename.unwrap();
     assert_eq!(get_str(rename, "line"), Some("rename old::T T_old class"));
