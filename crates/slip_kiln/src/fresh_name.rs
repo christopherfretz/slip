@@ -6,8 +6,8 @@
 //!
 //! - **N1** every written B is a token of the rename,
 //! - **N2** every written A is a non-dependent reference to a recorded entity
-//!   or a declaration outside every template, so that no instantiation looks A
-//!   up later, and
+//!   or a declaration outside every template, and no written B is dependent,
+//!   so that no instantiation looks either up later, and
 //! - **N3** the front end looks neither name up without a token.
 //!
 //! The names are the front end's. Its lexer says where a file that the unit
@@ -490,17 +490,12 @@ impl Facts<'_, '_> {
                     self.fail(Which::Records, "a label has the name", new, at);
                     return;
                 }
-                if !new {
-                    let why = if r.flags & REF_DEPENDENT != 0 || r.would_be_dependent() {
-                        Some("a dependent name")
-                    } else if r.entity.is_none() || r.flags & REF_UNRESOLVED != 0 {
-                        Some("a name without a recorded entity")
-                    } else {
-                        None
-                    };
-                    if let Some(why) = why {
-                        self.fail(Which::N2, why, new, at);
-                    }
+                // A dependent B too: the rename wrote it for what the recorded
+                // instances found, and one that no record has may find another.
+                if r.flags & REF_DEPENDENT != 0 || r.would_be_dependent() {
+                    self.fail(Which::N2, "a dependent name", new, at);
+                } else if !new && (r.entity.is_none() || r.flags & REF_UNRESOLVED != 0) {
+                    self.fail(Which::N2, "a name without a recorded entity", new, at);
                 }
                 r.entity
             }

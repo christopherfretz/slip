@@ -1420,6 +1420,9 @@ struct ByOutcomeAt {
     observer: Digest,
     main: Vec<u8>,
     section: ByOutcome,
+    /// It has no section 49: the records of the front end decide it
+    /// (`spec/landed/verify/WP-948.md`), and `section` has only its count.
+    fresh_name: bool,
 }
 
 /// Section 70 of one observer.
@@ -1512,6 +1515,8 @@ pub struct Report {
     /// 5, §7.1; WP-342), by plan position: a tier counted apart from
     /// `verified`, never added to it.
     by_outcome: BTreeMap<u64, ByOutcomeAt>,
+    /// The run is one rename and nothing else ([`Report::set_fresh_name_premise`]).
+    fresh_name_premise: bool,
     /// Section 70 of the `mismatch` observers that have one, by plan
     /// position (WP-948).
     fresh_names: BTreeMap<u64, FreshNameAt>,
@@ -1721,6 +1726,7 @@ impl Report {
             compared: 0,
             indeterminate_only: 0,
             by_outcome: BTreeMap::new(),
+            fresh_name_premise: false,
             fresh_names: BTreeMap::new(),
             total: 0,
             listed: 0,
@@ -1788,6 +1794,18 @@ impl Report {
         assert!(self.selected == 0);
         assert!(!requested || (declared && !strict));
         self.pattern_premise = PatternPremise { declared, requested, strict };
+    }
+
+    /// Says that the run is a rename of one entity: one rule, and no key or
+    /// token exempted. Only then do the records of the front end decide an
+    /// observer (`spec/landed/verify/WP-948.md`).
+    ///
+    /// # Panics
+    ///
+    /// If called after adding an observer.
+    pub fn set_fresh_name_premise(&mut self, one_rename: bool) {
+        assert!(self.selected == 0);
+        self.fresh_name_premise = one_rename;
     }
 
     fn closed_world_complete(&self) -> bool {
@@ -4194,6 +4212,14 @@ impl Report {
         if !self.fresh_names.is_empty() {
             members.push(("fresh_name", self.fresh_name_json()));
         }
+        let (readers, keys) = self.fresh_name_counts(&self.outcome_observers());
+        if readers > 0 {
+            let of = obj(vec![("readers", uv(readers)), ("keys", uv(keys))]);
+            members.push((
+                "decided_by_records",
+                obj(vec![("readers", uv(readers)), ("fresh_name", of)]),
+            ));
+        }
         members
     }
 
@@ -4442,8 +4468,55 @@ impl Report {
     fn tier(&mut self, index: u64, observer: &Digest, main: &[u8], shard: Option<&Shard>) {
         if let Some(b) = shard.and_then(|s| s.by_outcome.as_ref()) {
             let section = b.clone();
-            self.by_outcome
-                .insert(index, ByOutcomeAt { observer: *observer, main: main.to_vec(), section });
+            self.by_outcome.insert(
+                index,
+                ByOutcomeAt {
+                    observer: *observer,
+                    main: main.to_vec(),
+                    section,
+                    fresh_name: false,
+                },
+            );
+        } else if let Some(keys) = shard.and_then(|s| self.decided_by_records(s)) {
+            let section = ByOutcome {
+                keys,
+                waived: Vec::new(),
+                templates: Vec::new(),
+                templates_more: 0,
+                nominations: Vec::new(),
+            };
+            self.by_outcome.insert(
+                index,
+                ByOutcomeAt { observer: *observer, main: main.to_vec(), section, fresh_name: true },
+            );
+        }
+    }
+
+    /// The findings of a `mismatch` shard when its section 70 decides it:
+    /// under the premise, with every condition held, when each finding is an
+    /// equal key whose substitutions alone are not accounted for.
+    fn decided_by_records(&self, shard: &Shard) -> Option<u64> {
+        let facts = shard.fresh_name.as_ref().filter(|_| self.fresh_name_premise)?;
+        let findings = shard.verdict.as_ref()?.total;
+        (facts.is_held() && facts.keys > 0 && facts.keys == findings).then_some(findings)
+    }
+
+    /// How many observers and keys the records of the front end decide.
+    fn fresh_name_counts(&self, outcome: &OutcomeObservers<'_>) -> (u64, u64) {
+        outcome
+            .values()
+            .filter_map(|(w, _)| w.filter(|w| w.fresh_name))
+            .fold((0, 0), |(n, keys), w| (n + 1, keys + w.section.keys))
+    }
+
+    /// `decided by records: ...`, when they decide an observer.
+    pub fn decided_by_records_text(&self, out: &mut String) {
+        let (readers, keys) = self.fresh_name_counts(&self.outcome_observers());
+        if readers > 0 {
+            let _ = writeln!(
+                out,
+                "decided by records: {readers}, of which fresh_name: {readers} readers, {keys} keys"
+            );
         }
     }
 
@@ -4503,6 +4576,9 @@ impl Report {
                 if sites > 0 {
                     fields.push(("pattern_sites", uv(sites)));
                 }
+                if waiver.is_some_and(|w| w.fresh_name) {
+                    fields.push(("decided_by", Value::Str("fresh_name".to_owned())));
+                }
                 obj(fields)
             })
             .collect();
@@ -4535,6 +4611,9 @@ impl Report {
             );
             if sites > 0 {
                 let _ = writeln!(out, "  waived pattern_unwitnessed {sites}");
+            }
+            if waiver.is_some_and(|w| w.fresh_name) {
+                out.push_str("  decided by records: fresh_name\n");
             }
             if let Some(s) = section {
                 for w in &s.waived {
@@ -5166,6 +5245,7 @@ impl Report {
         let _ = writeln!(out, "mismatch indeterminate_only {}", self.indeterminate_only);
         let outcome = self.outcome_observers();
         let _ = writeln!(out, "mismatch verified_by_outcome {}", outcome.len());
+        self.decided_by_records_text(&mut out);
         if self.pattern_premise.declared || !self.entities_by_outcome.is_empty() {
             let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict());
         }

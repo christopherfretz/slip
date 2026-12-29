@@ -61,6 +61,9 @@ pub fn result_summary(
         if let Some(r) = report {
             let acceptance = r.acceptance();
             let _ = writeln!(out, "{}", acceptance.tier_line());
+            let mut records = String::new();
+            r.decided_by_records_text(&mut records);
+            let _ = out.write_all(records.as_bytes());
             if let Some(line) = acceptance.consequence_line() {
                 let _ = writeln!(out, "{line}");
             }

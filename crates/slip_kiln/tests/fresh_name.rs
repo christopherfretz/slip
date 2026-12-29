@@ -92,6 +92,15 @@ fn wp948_n2_a_dependent_name() {
     fails(&f.n2, "a dependent name", "A", (2, 32));
 }
 
+/// The rename wrote the token, for the instances that found its entity.
+#[test]
+fn wp948_n2_a_dependent_token_of_the_rename() {
+    let f = of("namespace n { struct S {}; int B$(S); }\n\
+                template <class T> int g(T t) { return B$(t); }\nint x = g(n::S{});\n");
+    assert!(f.n1.is_held() && f.records.is_held(), "{f:#?}");
+    fails(&f.n2, "a dependent name", "B", (2, 40));
+}
+
 #[test]
 fn wp948_n2_a_dependent_name_in_a_pattern_that_a_requirement_completes() {
     let f = of("template <class T> struct W { using X = decltype(A(T())); };\n\

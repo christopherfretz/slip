@@ -5196,7 +5196,9 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   `verify.findings.nominations_clear`; WP-255). An observer is `indeterminate_only` when `findings` equals
   `indeterminate`.
 - `verified_by_outcome` (WP-342, §4 step 5): `observers.verified_by_outcome`
-  counts the `mismatch` observers whose shard has a `by_outcome` section;
+  counts the `mismatch` observers whose shard has a `by_outcome` section,
+  and those that the records of a fresh name decide (`decided_by`:
+  `fresh_name`; WP-948, `spec/landed/verify/WP-948.md` §4);
   the member lists them in plan order with the section. They stay in
   `mismatch` and `not_verified` and count in `indeterminate_only` only
   when all their findings are indeterminate as defined above. They
@@ -5314,6 +5316,7 @@ selected <n> of <observers of the plan>
 observer <state> <n>                             one line per state in the order of the table, zeros included
 mismatch indeterminate_only <n>
 mismatch verified_by_outcome <n>                 WP-342: counted apart from `observer verified`
+decided by records: <n>, of which fresh_name: <readers> readers, <keys> keys    only when <n> > 0 (WP-948)
 finding <kind> <key, first 16 digits> observers <n> <name>          at most 100 groups, in report order
                                                  (under --strict-names, `finding names_changed …`
                                                  and its `first` line, after the other groups)
@@ -5337,6 +5340,7 @@ defect: unmarked invalid declarations: <decls> in <observers> observer(s)   only
 verified_by_outcome <main file> keys <n>         per tier observer, at most 100, then `verified_by_outcome: <n> more`
   waived <cause> <kind> <n>                      each of its section's waived entries
   template <n> <name>                            each listed template, then `  templates: <n> more`
+  decided by records: fresh_name                 an observer without the section (WP-948)
 nomination <main file> <file>:<line>:<column> witnesses 0    every accepted directive, uncapped
 one_sided_derived <only_pre|only_post> <key, first 16 digits> observers <n> <name>   at most 100 groups, in report order (when `one_sided_derived` is present)
   first <main file>
@@ -5499,6 +5503,8 @@ Per observer, in plan order, a **tier** with its **reasons**:
   tier of §4 step 5, or an observer whose unwitnessed pattern sites the
   closed world waives (§9.3), both as `outcome_observers` gives them (none
   when the comparison requested the closed world and it is not complete).
+  In a rename of one entity, also a `mismatch` that the front end's records
+  of the two names decide (WP-948; `spec/landed/verify/WP-948.md`).
 - `by_outcome` also: a `verified` observer in which, without a namespace
   rule, step 2r accepted a changed string literal (§4.4; WP-285), with the
   reason `strings_changed`.
@@ -5620,6 +5626,8 @@ for an observer in the outcome set; the observer is `by_outcome`, never
 ```
 tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …][; limits open_configuration <n>]
 ```
+
+then the `decided by records:` line of §7.1, when there is one,
 
 and, only when some observer has a `consequence`, three more:
 

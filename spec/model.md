@@ -744,7 +744,7 @@ took section 47 for `cmdline_skipped`; WP-220 fix round 2 took section 48
 for `rule_use` (29 retired); WP-385 took section 50 for `incomplete`; WP-294
 took section 39 for `token_homes`; WP-477 took section 52 for
 `pending_sites`; WP-799 took section 56 for `differing_rows`; WP-713 took section 57 for `symbols`; section 64 (ignorable,
-`>= FIRST_IGNORABLE`) is `read_only_cuts`, 65 `made_by`, 66 `causes`, 67 `blame` and 68 `one_sided_derived`).
+`>= FIRST_IGNORABLE`) is `read_only_cuts`, 65 `made_by`, 66 `causes`, 67 `blame`, 68 `one_sided_derived` and 70 `fresh_name`).
 Sections 17, 24, 25 and 26 were added by M2, 28 by work
 package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
@@ -753,7 +753,7 @@ package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 follow-up), 48 by WP-220 (fix round 2) and 39 by WP-294, plus 52 by WP-477, 56 by WP-799 and 57 by WP-713 as critical sections, and 64 by the read-only includer diagnostic
 (`read_only_cuts`), 65 by WP-254 (`made_by`), 66 by the cause census of
 the outcome tier (`causes`), 67 by the blame detail of the verify report
-(`blame`, WP-287) and 68 by the one-sided derived key diagnostic (`one_sided_derived`) as ignorable sections (an older reader skips one without
+(`blame`, WP-287), 68 by the one-sided derived key diagnostic (`one_sided_derived`) and 70 by WP-948 (`fresh_name`) as ignorable sections (an older reader skips one without
 refusing the shard, while a reader that knows the section validates its
 invariants as for any known section), without a change of the
 shard's version: a reader that predates a critical section refuses a shard that has it,

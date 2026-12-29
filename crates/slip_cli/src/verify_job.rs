@@ -331,6 +331,20 @@ impl VerifyWalk<'_> {
     }
 }
 
+/// The old and the new name when `rules` is one rule that gives an entity
+/// another identifier in its own scope.
+fn one_new_name(rules: &RuleTable) -> Option<(&str, &str)> {
+    let [rule] = rules.rules() else { return None };
+    // A rule leads from the image back to the source.
+    let (Name::Identifier(now), Name::Identifier(was)) = (&rule.name, &rule.to_name) else {
+        return None;
+    };
+    if rule.parent != rule.to_parent || was == now {
+        return None;
+    }
+    Some((std::str::from_utf8(was).ok()?, std::str::from_utf8(now).ok()?))
+}
+
 /// Section 70 (`spec/landed/verify/WP-948.md`): under one rule that gives an
 /// entity another identifier in its own scope, what the front end's records
 /// of the image say of the two names. By itself it accepts nothing.
@@ -340,15 +354,7 @@ fn fresh_name(
     overlay: &Overlay,
     post: &Post,
 ) -> Option<FreshName> {
-    let [rule] = rules.rules() else { return None };
-    // A rule leads from the image back to the source.
-    let (Name::Identifier(now), Name::Identifier(was)) = (&rule.name, &rule.to_name) else {
-        return None;
-    };
-    if rule.parent != rule.to_parent || was == now {
-        return None;
-    }
-    let (was, now) = (std::str::from_utf8(was).ok()?, std::str::from_utf8(now).ok()?);
+    let (was, now) = one_new_name(rules)?;
     let wrote = |path: &[u8], lo: u64, hi: u64| {
         overlay.find(path).is_some_and(|index| {
             overlay
@@ -923,7 +929,8 @@ pub(crate) fn overlay_walk_parse_options<'a>(
     let obligated = loaded.overlay().obligation_count() != 0;
     options.pp_record |= !declared.rules().is_empty() || obligated;
     options.resolve_skipped_includes |= !declared.rules().is_empty();
-    options.decl_extents_only |= obligated;
+    // Section 70 reads the names of the declarations too (WP-948).
+    options.decl_extents_only |= obligated || one_new_name(declared.rules()).is_some();
     options
 }
 

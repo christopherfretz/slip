@@ -1,0 +1,266 @@
+//! `spec/landed/verify/WP-948.md`: a rename whose readers have keys that the
+//! front end does not account for, equal in both images (the constraints of
+//! the C++20 library). The front end does not yet say which names it looks up
+//! without a token (N3), so each program ends `not_verified`; the tests that
+//! need the answer are ignored, each beside a twin that pins today's end.
+
+use slip_model::json::{self, Value};
+
+use super::Tree;
+
+/// A reader in which the library asks a constraint of pointers.
+const COMPARE: &str = "#include <compare>\n\
+    bool less(const int *a, const int *b) { return std::compare_three_way{}(a, b) < 0; }\n";
+
+struct End {
+    out: super::Out,
+    /// The report's one `fresh_name` entry.
+    facts: Option<Value>,
+    /// Whether the source changed.
+    written: bool,
+}
+
+fn renamed(name: &str, text: &str, from: &str, to: &str) -> End {
+    let t = Tree::new(&format!("wp948-{name}"));
+    let text = format!("{COMPARE}{text}");
+    t.write("src/a.cpp", &text);
+    t.db(&["src/a.cpp"]);
+    t.write("cdb.json", &t.read("cdb.json").replace("c++17", "c++20"));
+    let plan = t.plan("store");
+    let out = t.slip(&[
+        "rename",
+        "--plan",
+        &plan,
+        "--from",
+        from,
+        "--to",
+        to,
+        "--owned",
+        "src",
+        "--store",
+        "store",
+        "--report",
+        "report.json",
+        "--write",
+    ]);
+    let facts = std::fs::read(t.path("report.json")).ok().and_then(|bytes| {
+        let report = json::parse(&bytes).unwrap();
+        let rows = report.get("fresh_name")?.as_array()?;
+        assert_eq!(rows.len(), 1, "{out:?}");
+        Some(rows[0].clone())
+    });
+    End { facts, written: t.read("src/a.cpp") != text, out }
+}
+
+impl End {
+    fn condition(&self, word: &str) -> [String; 3] {
+        let c = self.facts.as_ref().unwrap_or_else(|| panic!("no facts: {:?}", self.out));
+        let c = c.get(word).unwrap();
+        ["state", "why", "name"]
+            .map(|m| c.get(m).and_then(Value::as_str).unwrap_or_default().to_owned())
+    }
+
+    fn count(&self, word: &str) -> u64 {
+        self.facts.as_ref().unwrap().get(word).unwrap().as_u64().unwrap()
+    }
+
+    /// Refused, nothing written, and the equal keys are all that speaks
+    /// against the reader.
+    #[track_caller]
+    fn refused(&self) {
+        assert!(self.out.has_line("state not_verified"), "{:?}", self.out);
+        assert!(!self.written);
+        assert!(self.count("keys") > 0, "{:?}", self.out);
+    }
+
+    #[track_caller]
+    fn fails(&self, word: &str, why: &str, name: &str) {
+        self.refused();
+        assert_eq!(self.condition(word), ["fails", why, name], "{:?}", self.out);
+    }
+
+    /// Today's end of a rename that the rule is for: not released, N3 unknown
+    /// and every other condition held.
+    #[track_caller]
+    fn only_n3_is_missing(&self) {
+        self.refused();
+        for word in ["n1", "n2", "records"] {
+            assert_eq!(self.condition(word)[0], "holds", "{word} {:?}", self.out);
+        }
+        assert_eq!(self.condition("n3")[0], "unknown", "{:?}", self.out);
+    }
+
+    #[track_caller]
+    fn released(&self) {
+        assert!(self.out.has_line("state verified_by_outcome"), "{:?}", self.out);
+        let line = "decided by records: 1, of which fresh_name: 1 readers, ";
+        assert!(self.out.has_line(line), "{:?}", self.out);
+        assert!(self.written);
+    }
+}
+
+const F: &str = "namespace old { struct S {}; int f(S); }\nint x = f(old::S{});\n";
+
+fn f_and(name: &str, more: &str) -> End {
+    renamed(name, &format!("{F}{more}"), "old::f", "f2")
+}
+
+// Test 1.
+fn plain(name: &str) -> End {
+    f_and(name, "")
+}
+
+#[test]
+fn wp948_a_fresh_name_waits_for_the_front_ends_table() {
+    plain("plain").only_n3_is_missing();
+}
+
+#[test]
+#[ignore = "needs the front end's table"]
+fn wp948_a_fresh_name_is_released() {
+    plain("plain-r").released();
+}
+
+// Test 2.
+const ANOTHER: &str = "namespace neu { int f(int); }\nint y = neu::f(1);\n";
+
+#[test]
+fn wp948_another_entity_of_the_old_name_waits_for_the_table() {
+    f_and("another", ANOTHER).only_n3_is_missing();
+}
+
+#[test]
+#[ignore = "needs the front end's table"]
+fn wp948_another_entity_of_the_old_name_is_released() {
+    f_and("another-r", ANOTHER).released();
+}
+
+// Test 3.
+#[test]
+fn wp948_a_dependent_call_that_is_never_instantiated() {
+    let end = f_and("dependent", "template <class T> int g(T t) { return f(t); }\n");
+    end.fails("n2", "a dependent name", "f");
+}
+
+/// The rename writes the dependent token itself, and every key is equal.
+#[test]
+fn wp948_a_dependent_call_that_finds_the_entity() {
+    let end = f_and(
+        "instantiated",
+        "template <class T> int g(T t) { return f(t); }\nint z = g(old::S{});\n",
+    );
+    end.fails("n2", "a dependent name", "f2");
+}
+
+// Test 4.
+#[test]
+fn wp948_a_requirement_that_completes_a_class_that_asks_for_the_name() {
+    let end = f_and(
+        "completes",
+        "template <class T> struct W { using X = decltype(f(T())); };\n\
+         template <class T> concept C = requires { sizeof(W<T>); };\n\
+         static_assert(C<old::S>);\n",
+    );
+    // `W::X` has other digests besides.
+    assert!(end.out.has_line("state not_verified"), "{:?}", end.out);
+    assert!(!end.written);
+    assert_eq!(end.condition("n2"), ["fails", "a dependent name", "f2"]);
+    assert_eq!(end.count("keys"), 0);
+}
+
+// Test 5.
+#[test]
+fn wp948_a_name_that_the_front_end_looks_up_without_a_token() {
+    let end = renamed(
+        "begin",
+        "namespace old { struct S {}; int first(S); }\nint x = first(old::S{});\n\
+         template <class T> void g() { for (auto i : T::template of<old::S>()) (void)i; }\n",
+        "old::first",
+        "begin",
+    );
+    end.only_n3_is_missing();
+}
+
+#[test]
+fn wp948_a_name_that_the_library_has() {
+    let text = format!("#include <utility>\n{F}");
+    let end = renamed("swap", &text, "old::f", "swap");
+    end.fails("n1", "a written name is no token of the rename", "swap");
+}
+
+// Test 6.
+#[test]
+fn wp948_a_friend_that_a_class_template_declares() {
+    let end = f_and("friend", "template <class T> struct W { friend void f(W) {} };\n");
+    end.fails("n2", "a declaration in a template", "f");
+}
+
+// Test 7.
+#[test]
+fn wp948_the_new_name_in_another_namespace() {
+    let end = f_and("elsewhere", "namespace m { int f2; }\n");
+    end.fails("n1", "a written name is no token of the rename", "f2");
+}
+
+// Test 8.
+const CLASS: &str = "namespace old { struct A { A(); ~A(); int v; }; }\n\
+    struct C { operator old::A(); };\nstruct D : old::A { A *p; };\n";
+
+/// A class is not renamed yet: `crates/slip_kiln/tests/fresh_name.rs` has
+/// what the records say of these programs.
+#[test]
+fn wp948_a_class_is_no_subject_yet() {
+    let end = renamed("class", CLASS, "old::A", "A2");
+    assert!(end.out.has_line("refused subject_unsupported 1"), "{:?}", end.out);
+    assert!(!end.written);
+}
+
+#[test]
+#[ignore = "needs the rename of a class and the front end's table"]
+fn wp948_a_class_is_released() {
+    renamed("class-r", CLASS, "old::A", "A2").released();
+}
+
+// Test 9.
+#[test]
+fn wp948_a_name_that_a_macro_pastes() {
+    let end = f_and("paste", "#define CAT(a, b) a##b\nnamespace m { int CAT(f, 2); }\n");
+    end.fails("n1", "a written name is no token of the rename", "f2");
+}
+
+#[test]
+fn wp948_a_macro_of_the_new_name_is_refused_as_before() {
+    let text = format!("int g(int);\n#define f2 g\n{F}");
+    let end = renamed("macro", &text, "old::f", "f2");
+    assert!(!end.out.has_line("state verified"), "{:?}", end.out);
+    assert!(!end.written);
+}
+
+#[test]
+fn wp948_a_directive_that_asks_for_the_new_name() {
+    let end = f_and("ifdef", "#ifdef f2\n#endif\n");
+    end.fails("records", "a directive names it", "f2");
+}
+
+// Test 10.
+const UNREAD: &str = "// f2\n#if 0\nint f2;\n#endif\n";
+
+#[test]
+fn wp948_a_name_that_no_parser_receives_waits_for_the_table() {
+    for (name, more, count) in [
+        ("group", UNREAD, "skipped_group"),
+        ("body", "#define NEVER f2\n", "unexpanded_body"),
+        ("dropped", "#define NONE(x)\nNONE(f2)\n", "dropped_argument"),
+    ] {
+        let text = format!("{F}{more}").replace("f(", "a_name(").replace("f2", "b_name");
+        let end = renamed(name, &text, "old::a_name", "b_name");
+        end.only_n3_is_missing();
+        assert_eq!(end.count(count), 1, "{name}");
+    }
+}
+
+#[test]
+#[ignore = "needs the front end's table"]
+fn wp948_a_name_that_no_parser_receives_is_released() {
+    f_and("group-r", UNREAD).released();
+}

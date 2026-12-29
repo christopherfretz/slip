@@ -361,6 +361,8 @@ fn verify(
     };
     let mut report = Report::new(header, declared.1);
     report.set_pattern_premise(input.plan.closed_world, false, false);
+    // WP-948: a rename of one entity, with nothing exempted.
+    report.set_fresh_name_premise(one_rename(input.transform.kind, declared.1));
     crate::skipped_includes::tell_left_out(&mut report, input.plan);
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
@@ -916,4 +918,43 @@ pub(crate) fn main(
         out,
     );
     Ok(status_of(&checked.result, &set, true))
+}
+
+/// The premise of the fresh-name rule (`spec/landed/verify/WP-948.md`): the
+/// run renames one entity and exempts no key and no token.
+fn one_rename(kind: TransformKind, declared: &Declared) -> bool {
+    kind == TransformKind::Rename
+        && declared.rules().rules().len() == 1
+        && declared.changed().is_empty()
+        && declared.tokens().is_empty()
+}
+
+#[cfg(test)]
+mod fresh_name_tests {
+    use slip_model::keys::{Name, Parent, Rule};
+
+    use super::*;
+
+    fn declared(rules: usize, changed: Vec<Digest>) -> Declared {
+        let rule = |n: usize| Rule {
+            parent: Parent::Root,
+            kind: slip_model::keys::KeyKind::Function,
+            name: Name::Identifier(format!("b{n}").into_bytes()),
+            disc: None,
+            to_parent: Parent::Root,
+            to_name: Name::Identifier(format!("a{n}").into_bytes()),
+        };
+        Declared::new((0..rules).map(rule).collect(), changed, Vec::new(), Vec::new()).unwrap()
+    }
+
+    #[test]
+    fn wp948_the_premise_is_one_rename_and_nothing_exempted() {
+        let one = declared(1, Vec::new());
+        assert!(one_rename(TransformKind::Rename, &one));
+        // A script with the same row.
+        assert!(!one_rename(TransformKind::Script, &one));
+        assert!(!one_rename(TransformKind::Rename, &declared(0, Vec::new())));
+        assert!(!one_rename(TransformKind::Rename, &declared(2, Vec::new())));
+        assert!(!one_rename(TransformKind::Rename, &declared(1, vec![Digest([1; 32])])));
+    }
 }

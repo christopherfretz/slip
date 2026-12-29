@@ -137,8 +137,7 @@ fn wp948_section_70_refuses_what_no_worker_writes() {
     let refused = |change: &dyn Fn(&mut FreshName), what: &str| {
         let mut f = sample();
         change(&mut f);
-        let bytes = shard(VerdictKind::Mismatch, Some(f)).to_bytes();
-        let e = Shard::from_bytes(&bytes).unwrap_err().to_string();
+        let e = shard(VerdictKind::Mismatch, Some(f)).validate().unwrap_err();
         assert!(e.contains(what), "{e}");
     };
     refused(&|f| f.now.clone_from(&f.was), "not two names");
@@ -147,6 +146,6 @@ fn wp948_section_70_refuses_what_no_worker_writes() {
     refused(&|f| f.n1.name.push('x'), "holds with a name");
     refused(&|f| f.n2.line = 0, "a part of a place");
     let verified = shard(VerdictKind::Verified, Some(sample()));
-    let e = Shard::from_bytes(&verified.to_bytes()).unwrap_err().to_string();
+    let e = verified.validate().unwrap_err();
     assert!(e.contains("without a mismatch verdict"), "{e}");
 }
