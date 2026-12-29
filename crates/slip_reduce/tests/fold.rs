@@ -2860,28 +2860,30 @@ fn fold_sf2_incomplete_is_per_observer_never_pooled() {
     );
 }
 
+/// Shards with the file that each observer is of.
+struct NamedShards {
+    items: Vec<(Digest, String, Vec<u8>)>,
+}
+
+impl Shards for NamedShards {
+    fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
+        Ok(Some(self.items[index].2.clone()))
+    }
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+    fn observer(&self, index: usize) -> Digest {
+        self.items[index].0
+    }
+    fn observer_file(&self, index: usize) -> Option<String> {
+        Some(self.items[index].1.clone())
+    }
+}
+
 /// SF2' (`09` §3.1): an observer with an error diagnostic fails the fold with
 /// `FoldError::ObserverErrors` naming each such observer and its first error.
 #[test]
 fn fold_rejects_observer_with_error_diagnostic() {
-    struct NamedShards {
-        items: Vec<(Digest, String, Vec<u8>)>,
-    }
-    impl Shards for NamedShards {
-        fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
-            Ok(Some(self.items[index].2.clone()))
-        }
-        fn len(&self) -> usize {
-            self.items.len()
-        }
-        fn observer(&self, index: usize) -> Digest {
-            self.items[index].0
-        }
-        fn observer_file(&self, index: usize) -> Option<String> {
-            Some(self.items[index].1.clone())
-        }
-    }
-
     let make_err_shard = |obs: Digest, msg: &str| {
         let mut s = Shard {
             observer: obs,
