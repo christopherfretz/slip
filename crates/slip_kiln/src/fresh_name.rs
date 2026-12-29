@@ -25,7 +25,7 @@
 use std::collections::BTreeSet;
 
 use kiln_ast::attr::AttrKind;
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::ids::DeclId;
 use kiln_ast::linkage::LanguageLinkage;
 use kiln_ast::written_refs::{REF_DEPENDENT, REF_UNRESOLVED, RefRole, WrittenRef};
@@ -310,8 +310,18 @@ impl Facts<'_, '_> {
         }
         let directives = Directives::of(pp);
         for file in readings.files().collect::<Vec<_>>() {
+            // The bytes of an `#embed` are data, no names. The front end only
+            // identifies such a file, and an imported one: it has no text.
+            let instances = readings.instances(file);
+            if instances.iter().any(|i| i.kind == InstanceKind::Imported) {
+                self.unfit("a file was imported");
+                continue;
+            }
+            if instances.iter().all(|i| i.kind == InstanceKind::Embedded) {
+                continue;
+            }
             let (tokens, literals) = self.lex(file);
-            for (i, instance) in readings.instances(file).iter().enumerate() {
+            for (i, instance) in instances.iter().enumerate() {
                 if instance.kind == InstanceKind::Embedded {
                     continue;
                 }
@@ -323,7 +333,7 @@ impl Facts<'_, '_> {
                             continue;
                         }
                         Lexes::Opaque => {
-                            let why = "a file that was imported has the name";
+                            let why = "the preprocessing record is not complete";
                             self.fail(Which::Records, why, new, None);
                             continue;
                         }
@@ -624,7 +634,9 @@ fn within(spans: &[Span], at: Loc) -> bool {
 }
 
 /// `d` is a template, a template's pattern or parameter, or inside one, by
-/// its semantic or lexical context. A chain that does not end within the
+/// its semantic or lexical context, by the declaration that holds the lambda
+/// it is in, or by the front end's own mark of a dependent context (a lambda
+/// in a variable template has the namespace for its context). A chain that does not end within the
 /// bound counts as one.
 fn templated(unit: &Unit<'_>, d: DeclId) -> bool {
     let ast = unit.ast();
@@ -652,6 +664,7 @@ fn templated(unit: &Unit<'_>, d: DeclId) -> bool {
                 | DeclKind::TemplateTemplateParm
         ) || ast.described_template(x).is_some()
             || ast.partial_spec_info(x).is_some()
+            || ast.decls.get(x).has(DeclFlags::DEPENDENT_CTX)
         {
             return true;
         }
@@ -660,6 +673,7 @@ fn templated(unit: &Unit<'_>, d: DeclId) -> bool {
         }
         todo.extend(ast.decls.get(x).ctx());
         todo.extend(ast.decls.lexical_ctx(x));
+        todo.extend(ast.closure_owner(x));
     }
     false
 }

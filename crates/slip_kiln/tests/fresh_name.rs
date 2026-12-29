@@ -30,6 +30,15 @@ fn of(text: &str) -> FreshName {
     facts_with(text, "c++20", &Extra::default())
 }
 
+/// The facts of the last of `files` for a rename of `was` to `now` that wrote
+/// no token; the headers are in `inc`, a directory of the search path.
+fn named(files: &[(&str, &str)], was: &str, now: &str, extra: &Extra<'_>) -> FreshName {
+    let main = files.last().unwrap().0;
+    let snippet = Snippet { files, main, include: &["inc"], std: "c++20" };
+    let rename = Rename { was, now, wrote: &|_, _, _| false };
+    parse_with_tables(&snippet, extra, |p| facts(p.unit(), &rename)).unwrap()
+}
+
 /// The condition fails for `why`, first at `line:column`.
 #[track_caller]
 fn fails(c: &FreshCondition, why: &str, name: &str, (line, column): (u64, u64)) {
@@ -186,4 +195,282 @@ fn wp948_a_name_that_no_parser_receives() {
     let f = of("int B$();\nint A;\n#define M A\nint x = M;\nnamespace m { int B; }\n");
     assert!(f.n2.is_held() && f.records.is_held(), "{f:#?}");
     assert_eq!(f.unexpanded_body, 0, "{f:#?}");
+}
+
+/// The header name of an inclusion is a file's name, whatever letters it has.
+#[test]
+fn wp948_a_header_name_that_has_the_letters_is_no_use_of_the_name() {
+    let header = ("inc/sys/TargetOptions.h", "#pragma once\nstruct Of;\n");
+    let next = ("inc/next.h", "#include_next <sys/TargetOptions.h>\n");
+    for text in [
+        "#include \"sys/TargetOptions.h\"\n",
+        "#include <sys/TargetOptions.h>\n",
+        "#import <sys/TargetOptions.h>\n",
+        "#include \"inc/next.h\"\n",
+        "#if __has_include(\"sys/TargetOptions.h\")\n#endif\n",
+        "#if __has_include(<sys/TargetOptions.h>)\n#endif\n",
+        "#if __has_include(<no/TargetOptions.h>)\n#include <no/TargetOptions.h>\n#endif\n",
+        // Made by a macro.
+        "#define H \"sys/TargetOptions.h\"\n#include H\n",
+        "#define H <sys/TargetOptions.h>\n#include H\n",
+        "#define IN(x) <sys/x>\n#include IN(TargetOptions.h)\n",
+        "#define HAS __has_include(<sys/TargetOptions.h>)\n#if HAS\n#endif\n",
+        "#define HAS(x) __has_include(x)\n#if HAS(<sys/TargetOptions.h>)\n#endif\n",
+        // A line marker has a file's name too.
+        "#line 7 \"TargetOptions.h\"\n",
+        "# 7 \"TargetOptions.h\"\n",
+        // In a group that is skipped.
+        "#if 0\n#include \"sys/TargetOptions.h\"\n#endif\n",
+    ] {
+        let files = [header, next, ("t.cpp", text)];
+        free(&named(&files, "TargetOptions", "Options", &Extra::default()));
+        free(&named(&files, "Other", "TargetOptions", &Extra::default()));
+        // Letters of a name.
+        free(&named(&files, "Target", "Options", &Extra::default()));
+    }
+}
+
+/// Beside a header name, a directive's words are what they were.
+#[test]
+fn wp948_records_a_directive_beside_a_header_name() {
+    let header = ("inc/A.h", "");
+    for (text, place) in [
+        ("#include \"A.h\"\n#if defined(A)\n#endif\n", (2, 13)),
+        ("#if __has_include(\"A.h\") && defined(A)\n#endif\n", (1, 37)),
+        ("#if __has_include(<A.h>) && A\n#endif\n", (1, 29)),
+        ("#include \"A.h\"\n#ifndef A\n#endif\n", (2, 9)),
+        ("#include \"A.h\"\n#pragma weak A\n", (2, 14)),
+    ] {
+        let f = named(&[header, ("t.cpp", text)], "A", "B", &Extra::default());
+        fails(&f.records, "a directive names it", "A", place);
+    }
+    // An operand of another question.
+    let f = of("#if __has_cpp_attribute(A)\n#endif\n");
+    fails(&f.records, "the preprocessor consumed the name", "A", (1, 25));
+}
+
+#[test]
+fn wp948_records_the_string_of_a_pragma() {
+    for (text, place) in [
+        ("#pragma push_macro(\"A\")\n", (1, 20)),
+        ("_Pragma(\"push_macro(\\\"A\\\")\")\n", (1, 9)),
+        ("#define P _Pragma(\"weak A\")\nP\n", (1, 19)),
+        ("#define P(x) _Pragma(x)\nP(\"weak A\")\n", (2, 3)),
+    ] {
+        fails(&of(text).records, "a directive names it", "A", place);
+    }
+    // No directive has it.
+    free(&of("const char *s = \"A\";\nstatic_assert(true, \"B\");\n"));
+}
+
+/// The record has no row for a directive that is neither an inclusion, a
+/// condition nor a line marker, so its string counts as a pragma's.
+#[test]
+fn limit_wp948_the_string_of_a_warning_counts_as_a_pragmas() {
+    let f = of("#warning \"A\"\n");
+    fails(&f.records, "a directive names it", "A", (1, 10));
+}
+
+/// The body of a macro of the command line is written in no file.
+#[test]
+fn wp948_n2_a_dependent_call_through_a_command_line_macro() {
+    let text = "namespace n { struct S {}; int B$(S); }\n\
+                template <class T> int g(T t) { return HOOK(t); }\nint x = g(n::S{});\n";
+    let hook = |defines| facts_with(text, "c++20", &Extra { defines, ..Extra::default() });
+    let f = hook(&["HOOK=A"]);
+    assert_eq!((f.n2.state, f.n2.why.as_str()), (FreshState::Fails, "a dependent name"), "{f:#?}");
+    assert_eq!((f.n2.name.as_str(), f.n2.file.as_slice()), ("A", &b"<built-in>"[..]), "{f:#?}");
+    // Through a second macro, in either order.
+    for defines in [&["HOOK=IN", "IN=A"], &["IN=A", "HOOK=IN"]] {
+        assert_eq!(hook(defines).n2.why, "a dependent name");
+    }
+    // Another name.
+    let f = hook(&["HOOK=other"]);
+    assert_eq!(f.n1, FreshCondition::holds(), "{f:#?}");
+}
+
+#[test]
+fn wp948_a_command_line_macro_with_the_name() {
+    let with = |text: &str, defines: &[&str]| {
+        facts_with(text, "c++20", &Extra { defines, ..Extra::default() })
+    };
+    // N1: an unedited B.
+    let f = with("int B$();\nnamespace m { int NAME; }\n", &["NAME=B"]);
+    assert_eq!(f.n1.why, "a written name is no token of the rename", "{f:#?}");
+    // A reference to a recorded entity, in a body as in a file.
+    free(&with("int B$();\nint A;\nint x = NAME;\n", &["NAME=A"]));
+    // A directive and a body that nothing expands.
+    let f = with("int B$();\n#if ON\n#endif\n", &["ON=A"]);
+    assert_eq!(f.records.why, "a directive names it", "{f:#?}");
+    let f = with("int B$();\nON\n", &["ON=_Pragma(\"weak A\")"]);
+    assert_eq!(f.records.why, "a directive names it", "{f:#?}");
+    let f = with("int B$();\n", &["NEVER=A+B"]);
+    free(&f);
+    assert_eq!(f.unexpanded_body, 2, "{f:#?}");
+    // A header of the command line.
+    let extra = Extra { defines: &["H=\"inc/A.h\""], ..Extra::default() };
+    free(&named(&[("inc/A.h", ""), ("t.cpp", "#include H\n")], "A", "B", &extra));
+}
+
+/// The parameter of a macro is looked up in its definition alone.
+#[test]
+fn wp948_a_macro_parameter_of_the_name_is_no_macro_of_it() {
+    for text in [
+        "int B$();\n#define W(A) A + 1\nint x = W(2);\n",
+        "int B$();\n#define W(B, y) B + y\nint x = W(2, 1);\n",
+        "int B$();\n#define W(A) #A\nconst char *x = W(2);\n",
+        "int B$();\n#define W(A) x##A\nint W(2);\n",
+        "int B$();\n#define W(A...) A\nint x = W(2);\n",
+        "int B$();\n#define W(A, B) A\n",
+    ] {
+        let f = of(text);
+        free(&f);
+        assert_eq!(f.unexpanded_body, 0, "{f:#?}");
+    }
+    // The macro itself, and a use of the name in the body of another one.
+    let f = of("int B$();\n#define A(A) A\n");
+    fails(&f.records, "a macro has the name", "A", (2, 1));
+    let f = of("int B$();\n#define W(A) A\n#define S(x) #x\nconst char *s = S(A);\n");
+    fails(&f.records, "a macro makes a string of the name", "A", (4, 19));
+}
+
+/// `W(B)` was `f(B)`: the rename's token is now the parameter.
+#[test]
+fn wp948_n1_a_macro_parameter_that_takes_a_token_of_the_rename() {
+    let f = of("int g(int);\n#define W(B) B$(B)\nint x = W(g)(1);\n");
+    fails(&f.n1, "a macro's parameter takes a token of the rename", "B", (2, 14));
+}
+
+/// A test macro prints what it is given: the text has the old name.
+#[test]
+fn limit_wp948_a_string_of_an_argument_with_the_old_name() {
+    let f = of("#define CHECK(x) check(x, #x)\nint check(int, const char *);\n\
+                namespace m { int A(); }\nint B$();\nint x = CHECK(m::A());\n");
+    fails(&f.records, "a macro makes a string of the name", "A", (5, 18));
+}
+
+#[test]
+fn wp948_n2_a_member_of_a_partial_specialization() {
+    let f = of("int B$();\ntemplate <class T> struct W {};\n\
+                template <class T> struct W<T *> { int A; };\n");
+    fails(&f.n2, "a declaration in a template", "A", (3, 40));
+    let f = of("int B$();\ntemplate <class T> int v = 0;\n\
+                template <class T> int v<T *> = [] { int A = 1; return A; }();\n");
+    assert_eq!(f.n2.why, "a declaration in a template", "{f:#?}");
+}
+
+#[test]
+fn wp948_records_a_label_without_a_goto() {
+    let f = of("int B$();\nvoid g() { A:; }\n");
+    fails(&f.records, "a label has the name", "A", (2, 12));
+}
+
+/// One program for each kind of template, parameter and context.
+#[test]
+fn wp948_n2_every_declaration_in_a_template() {
+    for text in [
+        "template <class T> struct A;",
+        "template <class T> int A(T);",
+        "template <class T> int A = 0;",
+        "template <class T> using A = T *;",
+        "template <class T> concept A = true;",
+        "template <class A> struct W;",
+        "template <int A> struct W;",
+        "template <template <class> class A> struct W;",
+        "template <class T> struct W { int A; };",
+        "template <class T> struct W { struct I { enum { A }; }; };",
+        "template <class T> void g() { int A; }",
+        "template <class T> struct W { void g(); }; template <class T> void W<T>::g() { int A; }",
+        // Its context is the namespace, its lexical context the template.
+        "template <class T> struct W { friend int A(int) { return 0; } };",
+        "template <class T> struct W { friend struct A; };",
+    ] {
+        let f = of(&format!("int B$();\n{text}\n"));
+        assert_eq!(f.n2.why, "a declaration in a template", "{text} {f:#?}");
+        assert_eq!(f.n2.name, "A", "{text}");
+    }
+    // An explicit specialization is no template.
+    free(&of("int B$();\ntemplate <class T> struct W;\ntemplate <> struct W<int> { int A; };\n"));
+}
+
+#[test]
+fn wp948_n2_a_name_without_an_entity() {
+    // An error of the unit fails `records` alone.
+    let f = of("int B$();\nint x = A;\n");
+    fails(&f.n2, "a name without a recorded entity", "A", (2, 9));
+    let f = of("int B$();\nvoid A(int);\nvoid A(long);\nvoid g() { A(nullptr); }\n");
+    fails(&f.n2, "a name without a recorded entity", "A", (4, 12));
+}
+
+/// A name of the current instantiation: found, and dependent for another one.
+#[test]
+fn wp948_n2_a_name_that_would_be_dependent() {
+    let f = of("int B$();\nnamespace m { template <class T> int A(T); }\n\
+                template <int N> int g() { return m::A(N); }\n");
+    assert_eq!(f.n2.state, FreshState::Fails, "{f:#?}");
+}
+
+#[test]
+fn wp948_records_a_pasted_name_in_a_directive() {
+    let text = "#define CAT(a, b) a##b\n#if CAT(B, 2)\n#endif\n";
+    let f = named(&[("t.cpp", text)], "A", "B2", &Extra::default());
+    fails(&f.records, "a macro pastes the name", "B2", (2, 5));
+}
+
+/// The one identifier of a replacement list that no expansion copies and that
+/// is no parameter.
+#[test]
+fn wp948_records_a_word_without_a_fate() {
+    let text = "#define V(x, ...) x __VA_OPT__(+ 1)\nint x = V(1, 2);\n";
+    let f = named(&[("t.cpp", text)], "__VA_OPT__", "B", &Extra::default());
+    let why = "the preprocessing record does not say what became of the name";
+    fails(&f.records, why, "__VA_OPT__", (1, 21));
+}
+
+#[test]
+fn wp948_records_an_asm_label_on_a_redeclaration() {
+    let f = of("int f0() __asm__(\"s\");\nint B$();\n");
+    free(&f);
+    for text in ["int B$();\nint B$() __asm__(\"s\");\n", "int B$() __asm__(\"s\");\nint B$();\n"] {
+        let f = of(text);
+        assert_eq!(f.records.why, "the entity has an asm label", "{f:#?}");
+    }
+}
+
+/// A lambda in a template's initializer, default argument or constraint has
+/// the namespace for its context, and a function type's parameter has none.
+#[test]
+fn wp948_n2_a_declaration_in_a_lambda_of_a_template() {
+    for text in [
+        "template <class T> int v = [] { int A = 1; return A; }();",
+        "template <class T> int v = 0; template <class T> int v<T *> = [] { int A = 1; return A; }();",
+        "template <class T> struct W { int m = [] { int A = 1; return A; }(); };",
+        "template <class T> struct W { static inline int m = [] { int A = 1; return A; }(); };",
+        "template <class T> void g(int = [] { int A = 1; return A; }());",
+        "template <class T, int N = [] { int A = 1; return A; }()> struct W;",
+        "template <class T> concept C = [] { int A = 1; return A; }();",
+        "template <class T> using X = decltype([] { int A = 1; return A; }());",
+        "template <class T> void g() requires ([] { int A = 1; return A; }() == 1);",
+        "template <class T> void g() noexcept([] { int A = 1; return A; }());",
+        "template <class T> auto g() -> decltype([] { int A = 1; return A; }());",
+        "template <class T> int v = [] { struct L { int A; }; return 0; }();",
+        "template <class T> int v = [](int A) { return A; }(1);",
+        "auto l = []<class T>(T) { int A = 1; return A; };",
+        "auto l = [](auto x) { int A = 1; return A; };",
+        "auto l = [](auto A) { return A; };",
+        "void g(auto A);",
+        "template <class T> struct W { struct I; }; template <class T> struct W<T>::I { int A; };",
+        "template <class T> struct W { static int s; }; template <class T> int W<T>::s = [] { int A = 1; return A; }();",
+        "template <class T> void g(int A);",
+        "template <class T> using X = int (*)(int A);",
+        "template <class T> int v = sizeof(int (*)(int A));",
+    ] {
+        let f = of(&format!("int B$();\n{text}\n"));
+        let column = u64::try_from(1 + text.find('A').unwrap()).unwrap();
+        fails(&f.n2, "a declaration in a template", "A", (2, column));
+    }
+    // In no template.
+    free(&of(
+        "int B$();\nint v = [](int A) { return A; }(1);\nauto l = [] { int A = 1; return A; };\n",
+    ));
 }

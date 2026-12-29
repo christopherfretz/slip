@@ -21,11 +21,25 @@ struct End {
 }
 
 fn renamed(name: &str, text: &str, from: &str, to: &str) -> End {
+    renamed_with(name, text, (from, to), "", &[])
+}
+
+/// With `flags` on the command line and empty files at `headers`.
+fn renamed_with(
+    name: &str,
+    text: &str,
+    (from, to): (&str, &str),
+    flags: &str,
+    headers: &[&str],
+) -> End {
     let t = Tree::new(&format!("wp948-{name}"));
     let text = format!("{COMPARE}{text}");
     t.write("src/a.cpp", &text);
+    for header in headers {
+        t.write(header, "");
+    }
     t.db(&["src/a.cpp"]);
-    t.write("cdb.json", &t.read("cdb.json").replace("c++17", "c++20"));
+    t.write("cdb.json", &t.read("cdb.json").replace("c++17", &format!("c++20{flags}")));
     let plan = t.plan("store");
     let out = t.slip(&[
         "rename",
@@ -274,6 +288,62 @@ fn wp948_a_macro_that_makes_a_string_of_the_name() {
     let place = "src/a.cpp:7:15\n";
     let line = end.out.stdout.lines().find(|l| l.contains(why)).unwrap_or_default();
     assert!(format!("{line}\n").ends_with(place), "{line}");
+}
+
+/// The header's name has the letters of the new name, and is no use of it.
+#[test]
+fn wp948_a_quoted_header_name_that_has_the_letters_is_no_directive_name() {
+    for (name, include, header, to) in [
+        ("quoted", "\"sz.h\"", "src/sz.h", "sz"),
+        ("angled", "<sz.h>", "src/sz.h", "sz"),
+        ("directory", "\"llvm/Error.h\"", "src/llvm/Error.h", "Error"),
+    ] {
+        let text = format!("#include {include}\n{F}");
+        let end = renamed_with(name, &text, ("old::f", to), " -Isrc", &[header]);
+        end.only_n3_is_missing();
+    }
+}
+
+#[test]
+fn wp948_a_pragma_that_saves_a_macro_of_the_new_name() {
+    let text = "#pragma push_macro(\"saved\")\n\
+                namespace old { struct S {}; int first(S); }\nint x = first(old::S{});\n";
+    let end = renamed("push", text, "old::first", "saved");
+    end.fails("records", "a directive names it", "saved");
+}
+
+/// `HOOK(t)` is the dependent call `f(t)`, written in no file.
+#[test]
+fn wp948_a_dependent_call_through_a_macro_of_the_command_line() {
+    let text = format!(
+        "int f(...) {{ return 0; }}\n{F}template <class T> int g(T t) {{ return HOOK(t); }}\n"
+    );
+    let end = renamed_with("hook", &text, ("old::f", "f2"), " -DHOOK=f", &[]);
+    end.fails("n2", "a dependent name", "f");
+}
+
+/// `<cstdio>` has macros with a parameter `name`.
+#[test]
+fn wp948_a_parameter_of_a_library_macro_with_the_new_name() {
+    for to in ["name", "alias"] {
+        let text = format!("#include <cstdio>\n{F}");
+        let end = renamed(&format!("parameter-{to}"), &text, "old::f", to);
+        assert_eq!(end.condition("records")[0], "holds", "{:?}", end.out);
+    }
+}
+
+/// The text names the conditions only of a reader that they could decide.
+#[test]
+fn wp948_the_text_is_silent_about_a_reader_that_something_else_refuses() {
+    assert!(plain("told").out.stdout.contains("fresh_name"));
+    let end = f_and(
+        "silent",
+        "template <class T> struct W { using X = decltype(f(T())); };\n\
+         template <class T> concept C = requires { sizeof(W<T>); };\n\
+         static_assert(C<old::S>);\n",
+    );
+    assert_eq!(end.count("keys"), 0);
+    assert!(!end.out.stdout.contains("fresh_name"), "{:?}", end.out);
 }
 
 // Test 10.
