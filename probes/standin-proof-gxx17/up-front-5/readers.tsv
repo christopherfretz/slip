@@ -1,0 +1,105 @@
+reader	prior_decision	digest	compiled	unit_reason	live_equal	live_equal_in_core	live_different	live_unknown	live_added	live_removed	listed	verify_wall_s	verify_cpu_s	verify_peak_bytes
+AArch64.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	11.374	11.340	924299264
+AMDGPU.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	9.671	9.630	732176384
+ARC.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	7.894	7.870	631099392
+ARM.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	10.398	10.360	847704064
+ASTSourceDescriptor.cpp	compiler	equal	equal	-	504	0	0	0	0	0	0	4.444	4.410	355389440
+AVR.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	6.562	6.540	487608320
+Attributes.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	9.177	9.140	625000448
+BPF.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	11.666	11.550	632242176
+Builtins.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	7.611	7.590	532774912
+CLWarnings.cpp	records	equal	equal	-	30	0	0	0	0	0	0	0.244	0.220	75264000
+CSKY.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	6.660	6.630	511860736
+CharInfo.cpp	compiler	equal	equal	-	67	0	0	0	0	0	0	3.680	3.660	283303936
+CharInfoTest.cpp	compiler	equal_in_core	equal	-	755	16	0	0	0	0	16	7.285	7.260	479170560
+CodeGenOptions.cpp	compiler	equal	equal	-	437	0	0	0	0	0	0	5.653	5.610	371838976
+Cuda.cpp	compiler	equal	equal	-	178	0	0	0	0	0	0	3.221	3.200	274649088
+DarwinSDKInfo.cpp	compiler	unknown	equal	-	1257	0	0	1	0	0	1	9.435	9.400	725381120
+DarwinSDKInfoTest.cpp	compiler	equal_in_core	equal	-	970	7	0	0	0	0	7	12.849	12.790	839503872
+DependencyDirectivesScanner.cpp	compiler	different	equal	-	938	0	91	0	0	0	50	6.937	6.920	485179392
+Diagnostic.cpp	compiler	unknown	equal	-	2344	0	0	1	0	0	1	12.965	12.920	811765760
+DiagnosticIDs.cpp	compiler	equal	equal	-	1585	0	0	0	0	0	0	30.602	30.560	1101144064
+DiagnosticOptions.cpp	compiler	equal	equal	-	85	0	0	0	0	0	0	3.264	3.240	277794816
+DiagnosticTest.cpp	compiler	equal_in_core	equal	-	1630	1	0	0	0	0	1	9.341	9.300	654540800
+DirectX.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	6.439	6.420	475262976
+ExpressionTraits.cpp	records	equal	equal	-	5	0	0	0	0	0	0	0.093	0.080	61255680
+FileEntry.cpp	compiler	equal	equal	-	308	0	0	0	0	0	0	7.704	7.670	609386496
+FileEntryTest.cpp	refused	equal	equal	-	1527	0	0	0	0	0	0	7.333	7.310	520900608
+FileManager.cpp	compiler	unknown	equal	-	2248	0	0	1	0	0	1	9.667	9.640	677449728
+FileManagerTest.cpp	refused	equal	equal	-	2525	0	0	0	0	0	0	13.160	13.110	919924736
+FileSystemStatCache.cpp	compiler	equal	equal	-	582	0	0	0	0	0	0	9.172	9.120	604508160
+HeaderMap.cpp	compiler	equal	equal	-	879	0	0	0	0	0	0	9.465	9.430	630788096
+HeaderSearch.cpp	compiler	different	equal	-	4650	0	432	0	0	0	50	18.423	18.370	1072635904
+Hexagon.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	8.370	8.340	686903296
+IdentifierTable.cpp	compiler	different	equal	-	1256	0	21	0	0	0	21	8.493	8.470	602517504
+InitHeaderSearch.cpp	compiler	different	equal	-	2310	0	136	0	0	0	50	14.893	14.850	954830848
+Lanai.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	7.550	7.490	486764544
+LangOptions.cpp	compiler	equal	equal	-	700	0	0	0	0	0	0	4.364	4.340	377036800
+LangStandards.cpp	compiler	equal	equal	-	231	0	0	0	0	0	0	4.372	4.350	315940864
+Le64.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	7.818	7.800	665972736
+Lexer.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	19.391	19.290	1069232128
+LineOffsetMappingTest.cpp	compiler	equal	equal	-	669	0	0	0	0	0	0	14.771	14.700	911101952
+LiteralSupport.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	18.541	18.490	1110863872
+LoongArch.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	9.687	9.620	751493120
+M68k.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	8.660	8.630	664395776
+MSP430.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	6.952	6.890	483643392
+MacroArgs.cpp	compiler	different	equal	-	1819	0	47	0	0	0	47	16.467	16.410	1052270592
+MacroInfo.cpp	compiler	different	equal	-	1687	0	40	1	0	0	41	15.893	15.790	1076158464
+MakeSupport.cpp	compiler	equal	equal	-	101	0	0	0	0	0	0	3.082	3.060	263151616
+Mips.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	9.719	9.690	702308352
+Module.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	12.244	12.200	800903168
+ModuleMap.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	18.330	18.270	1037807616
+NVPTX.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	8.088	8.070	695570432
+NoSanitizeList.cpp	compiler	equal	equal	-	748	0	0	0	0	0	0	11.475	11.390	772268032
+OSTargets.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	6.020	6.000	475967488
+ObjCRuntime.cpp	compiler	unknown	equal	-	276	0	0	1	0	0	1	4.902	4.880	334315520
+OpenCLOptions.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	7.225	7.200	498958336
+OpenMPKinds.cpp	compiler	equal	equal	-	1109	0	0	0	0	0	0	5.942	5.920	471912448
+OperatorPrecedence.cpp	records	equal	equal	-	3	0	0	0	0	0	0	0.719	0.700	103170048
+PNaCl.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	6.681	6.660	485879808
+PPC.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	9.840	9.810	775487488
+PPCaching.cpp	compiler	different	equal	-	1758	0	93	0	0	0	50	15.958	15.880	1063780352
+PPCallbacks.cpp	compiler	equal	equal	-	504	0	0	0	0	0	0	11.283	11.200	791957504
+PPConditionalDirectiveRecord.cpp	compiler	equal	equal	-	820	0	0	0	0	0	0	11.436	11.380	786214912
+PPDirectives.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	21.325	21.230	1197465600
+PPExpressions.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	18.852	18.800	1040707584
+PPLexerChange.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	16.932	16.850	1102839808
+PPMacroExpansion.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	20.252	20.200	1177505792
+ParsedAttrInfo.cpp	compiler	equal	equal	-	252	0	0	0	0	0	0	4.531	4.480	356298752
+Pragma.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	18.183	18.120	1011134464
+PreprocessingRecord.cpp	compiler	unknown	equal	-	1364	0	0	1	0	0	1	11.820	11.780	804786176
+Preprocessor.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	19.510	19.450	1061638144
+PreprocessorLexer.cpp	compiler	different	equal	-	1432	0	35	1	0	0	36	16.049	15.990	1080709120
+ProfileList.cpp	compiler	different	equal	-	944	0	86	0	0	0	50	11.373	11.330	818556928
+RISCV.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	10.332	10.310	780234752
+RISCVVIntrinsicUtils.cpp	compiler	equal	equal	-	1376	0	0	0	0	0	0	4.575	4.550	366231552
+SPIR.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	6.744	6.720	490414080
+SanitizerSpecialCaseList.cpp	compiler	different	equal	-	586	0	6	0	0	0	6	4.580	4.550	397434880
+Sanitizers.cpp	compiler	equal	equal	-	443	0	0	0	0	0	0	4.667	4.640	325566464
+SanitizersTest.cpp	compiler	equal	equal	-	934	0	0	0	0	0	0	7.944	7.910	594231296
+Sarif.cpp	compiler	unknown	equal	-	2050	0	0	1	0	0	1	12.282	12.230	871071744
+SarifTest.cpp	compiler	unknown	equal	-	3645	1	0	2	0	0	3	19.267	19.190	1186537472
+ScratchBuffer.cpp	compiler	unknown	equal	-	505	0	0	1	0	0	1	13.640	13.570	753467392
+SourceLocation.cpp	compiler	unknown	equal	-	918	0	0	1	0	0	1	10.959	10.910	769753088
+SourceManager.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationAmbiguous	0	0	0	0	0	0	0	12.777	12.730	839344128
+SourceManagerTest.cpp	refused	unknown	different	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	21.934	21.880	1221820416
+SourceMgrAdapter.cpp	compiler	unknown	equal	-	1041	0	0	1	0	0	1	10.973	10.910	767377408
+Sparc.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	6.653	6.630	486383616
+Stack.cpp	compiler	equal	equal	-	83	0	0	0	0	0	0	4.757	4.730	265965568
+SystemZ.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	8.060	8.030	633634816
+TCE.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	7.065	7.030	483201024
+TargetID.cpp	compiler	unknown	equal	-	889	0	0	3	0	0	3	4.116	4.100	338186240
+TargetInfo.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	8.051	8.030	521699328
+Targets.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	26.443	26.310	1540849664
+TokenConcatenation.cpp	compiler	different	equal	-	1381	0	40	0	0	0	40	17.053	16.990	1015586816
+TokenKinds.cpp	records	equal	equal	-	10	0	0	0	0	0	0	0.634	0.620	116580352
+TokenLexer.cpp	compiler	different	equal	-	1976	0	101	1	0	0	50	17.674	17.590	1112952832
+TypeTraits.cpp	records	equal	equal	-	17	0	0	0	0	0	0	0.139	0.120	68517888
+VE.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	8.449	8.420	684703744
+Version.cpp	compiler	equal	equal	-	217	0	0	0	0	0	0	4.276	4.240	270086144
+Warnings.cpp	compiler	equal	equal	-	518	0	0	0	0	0	0	5.865	5.830	442945536
+WebAssembly.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	9.407	9.390	726159360
+X86.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	10.157	10.130	807657472
+XCore.cpp	compiler	unknown	equal	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	0	0	0	0	0	0	0	8.150	8.120	630882304
+XRayInstr.cpp	compiler	equal	equal	-	177	0	0	0	0	0	0	3.233	3.210	267530240
+XRayLists.cpp	compiler	equal	equal	-	761	0	0	0	0	0	0	13.600	13.440	785788928
