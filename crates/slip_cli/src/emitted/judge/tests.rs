@@ -35,7 +35,8 @@ fn strings(texts: &[(&str, &str)]) -> Comparison {
     };
     let slots: Vec<Slot> = texts.iter().enumerate().map(slot).collect();
     let texts = slots.iter().map(text).collect();
-    found(Verdict::Strings { texts, movers: [Digest([7; 32])].into() }, slots)
+    let symbols = slots.iter().map(|slot| slot.place.entity.clone()).collect();
+    found(Verdict::Strings { texts, movers: [Digest([7; 32])].into(), symbols }, slots)
 }
 
 /// WP-713 §4 and §9: only a comparison without a difference is an answer that
@@ -49,7 +50,12 @@ fn wp713_a_difference_is_refused_and_named() {
     let first = || "_Z1av".to_owned();
     for (verdict, begin, differ) in [
         (
-            Verdict::Differs { first: first(), why: "one".into(), movers: BTreeSet::new() },
+            Verdict::Differs {
+                first: first(),
+                why: "one".into(),
+                movers: BTreeSet::new(),
+                symbols: [first()].into(),
+            },
             "the compiler emits something else: one",
             true,
         ),
@@ -59,14 +65,37 @@ fn wp713_a_difference_is_refused_and_named() {
                 why: "two".into(),
                 movers: BTreeSet::new(),
                 nameless: Nameless::new(),
+                symbols: [first()].into(),
             },
             "what the compiler emits cannot be compared: two",
             false,
         ),
     ] {
         let said = settle(verdict);
-        let Settled::Said(Answer::Refused { why, first, differs, .. }) = said else { panic!() };
+        let Settled::Said(Answer::Refused { why, first, differs, symbols, .. }) = said else {
+            panic!()
+        };
         assert_eq!((&*why, first.as_deref(), differs), (begin, Some("_Z1av"), differ));
+        // Of a symbol without an answer it is not known whether it differs.
+        let one = SymbolList { differ, count: 1, first: vec!["_Z1av".into()] };
+        assert_eq!(symbols, one);
+    }
+}
+
+/// WP-968 §1: the symbol at `first at` is the first of the list, also if its name is
+/// not the smallest, and the others follow in their order. What is no symbol is not
+/// put there.
+#[test]
+fn wp968_the_list_begins_with_the_first_that_was_met() {
+    let all = ["_Za", "_Zb", "_Zc", "_Zd"].map(str::to_owned).into();
+    for (first, names) in [
+        ("_Zd", ["_Zd", "_Za", "_Zb"]),
+        ("_Zb", ["_Zb", "_Za", "_Zc"]),
+        ("(start-up order)", ["_Za", "_Zb", "_Zc"]),
+    ] {
+        let list = SymbolList::of(&all, first, true);
+        let first = names.map(str::to_owned).into();
+        assert_eq!(list, SymbolList { differ: true, count: 4, first });
     }
 }
 

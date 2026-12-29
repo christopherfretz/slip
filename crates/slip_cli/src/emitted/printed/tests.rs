@@ -26,7 +26,7 @@ fn found(slots: Vec<Slot>) -> Comparison {
     let verdict = if slots.is_empty() {
         Verdict::Equal
     } else {
-        Verdict::Strings { texts: Vec::new(), movers: BTreeSet::new() }
+        Verdict::Strings { texts: Vec::new(), movers: BTreeSet::new(), symbols: BTreeSet::new() }
     };
     Comparison {
         verdict,
@@ -84,8 +84,12 @@ fn wp893_a_changed_constant_reacts_on_both_sides() {
     // With the space the image has the text of the source.
     assert_eq!(of(&reacts(), &still()), Err(Open::AnotherConstant));
     let mut other = reacts();
-    other.verdict =
-        Verdict::Differs { first: "f".into(), why: String::new(), movers: BTreeSet::new() };
+    other.verdict = Verdict::Differs {
+        first: "f".into(),
+        why: String::new(),
+        movers: BTreeSet::new(),
+        symbols: ["f".into()].into(),
+    };
     assert_eq!(of(&other, &image(B)), Err(Open::MoreThanTexts));
     assert_eq!(of(&reacts(), &other), Err(Open::MoreThanTexts));
     other.verdict = Verdict::NoAnswer {
@@ -93,6 +97,7 @@ fn wp893_a_changed_constant_reacts_on_both_sides() {
         why: String::new(),
         movers: BTreeSet::new(),
         nameless: super::super::Nameless::new(),
+        symbols: BTreeSet::new(),
     };
     assert_eq!(of(&reacts(), &other), Err(Open::MoreThanTexts));
 }

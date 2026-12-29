@@ -186,7 +186,9 @@ fn wp713_a_text_made_inside_a_macro_body_is_named_with_its_function() {
                     after: after.to_owned(),
                     digests: Ok((digest("legacy::f(1)"), digest(after))),
                 };
-                let named = Verdict::Strings { texts: vec![text], movers: BTreeSet::new() };
+                let symbols = ["_Z3runv".to_owned()].into();
+                let texts = vec![text];
+                let named = Verdict::Strings { texts, movers: BTreeSet::new(), symbols };
                 assert_eq!(found.verdict, named, "{compiler} {level}");
             }
         }
