@@ -20,6 +20,8 @@ pub(in super::super::super) struct LookPast {
     /// The list of all plans so far, and where it is. Its header is that of the
     /// first plan, whose image is the one that was proposed.
     list: Option<Value>,
+    /// What can be done about each item of it.
+    steps: conflicts::Steps,
     written: Option<Value>,
     /// What the search of each plan reports.
     pub(super) searched: Vec<Value>,
@@ -66,7 +68,8 @@ impl LookPast {
 
     /// Add to the list what the last plan shows and no plan before it did, with
     /// the collisions that hid it.
-    fn add(&mut self, mut list: Value) {
+    fn add(&mut self, mut list: Value, steps: conflicts::Steps) {
+        self.steps.add(steps);
         let Some(all) = &mut self.list else {
             self.list = Some(list);
             return;
@@ -97,7 +100,7 @@ impl LookPast {
 
     /// Write what is known now. A later plan can end without an image, and then
     /// this is the list of the run.
-    fn write(&mut self, dir: &std::path::Path) -> Result<()> {
+    fn write(&mut self, dir: &std::path::Path, basis: &Basis<'_>) -> Result<()> {
         let Some(list) = &mut self.list else { return Ok(()) };
         let mut items = take_items(list);
         for item in &mut items {
@@ -113,7 +116,8 @@ impl LookPast {
         let mut header = vec![("plans", json_u64(self.plans)), ("stays", Value::Array(names))];
         header.extend(self.refused.clone().map(|why| ("refused", Value::Str(why))));
         set(list, "look_past", json_obj(header));
-        self.written = Some(conflicts::write(dir, list)?);
+        set(list, "tool_gaps", self.steps.gaps());
+        self.written = Some(conflicts::write(dir, list, &self.steps, basis)?);
         Ok(())
     }
 }
@@ -124,14 +128,14 @@ impl Projection {
     /// collision that no plan before had.
     pub(super) fn look_past(
         &mut self,
-        (list, collisions): (Value, Collisions),
+        (list, collisions, steps): (Value, Collisions, conflicts::Steps),
         basis: &Basis<'_>,
         table: &Physical,
         driver: &Driver,
         judges: u64,
     ) -> Result<bool> {
         let Some(dir) = &basis.args.rounds_dir else { return Ok(false) };
-        self.trace.past.add(list);
+        self.trace.past.add(list, steps);
         let past = &self.trace.past;
         let new: BTreeMap<_, _> =
             collisions.into_iter().filter(|(id, _)| !past.past.contains(id)).collect();
@@ -159,7 +163,7 @@ impl Projection {
                 Err(why) => past.refused = Some(why),
             }
         }
-        self.trace.past.write(dir)?;
+        self.trace.past.write(dir, basis)?;
         Ok(again)
     }
 }

@@ -165,6 +165,7 @@ pub(super) fn with_engine_over<R>(
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
         late: late::Late::default(),
+        tried: conflicts::Tried::new(),
     })
 }
 

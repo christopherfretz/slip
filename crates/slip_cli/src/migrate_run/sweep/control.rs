@@ -154,6 +154,8 @@ struct Engine<'a, 'b> {
     /// Rejecting readers that the search did not select.
     outside: BTreeSet<Digest>,
     late: late::Late,
+    /// What each judged image refuted, for the list of causes.
+    tried: conflicts::Tried,
 }
 
 impl protocol::Driver for Engine<'_, '_> {
@@ -173,6 +175,9 @@ impl protocol::Driver for Engine<'_, '_> {
         let answer = self.evaluate(image, None)?;
         let m = &answer.evidence;
         self.late.judged.insert(image.id, [m.misnamed.clone(), m.failures.clone()]);
+        if self.basis.args.rounds_dir.is_some() {
+            conflicts::refuted(&mut self.tried, m);
+        }
         Ok(answer)
     }
 
@@ -263,8 +268,8 @@ pub(super) fn run(
     // that only look past what it shows.
     let looks_past = p.trace.past.plans > 0;
     let mut next = None;
-    if !looks_past {
-        basis.args.rounds_dir.as_deref().map_or(Ok(()), conflicts::clear)?;
+    if let Some(dir) = basis.args.rounds_dir.as_ref().filter(|_| !looks_past) {
+        conflicts::clear(dir, basis.args.policy.as_deref(), Some(basis.given))?;
     }
     let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
     let owned = movers.iter().chain(&plan.stayer_units).copied().collect();
@@ -295,9 +300,10 @@ pub(super) fn run(
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
         late: late::Late::default(),
+        tried: conflicts::Tried::new(),
     };
     let searched = engine.start(complete, first_id)?;
-    let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
+    let Engine { counts, judges, outside, unavailable, steps, stopped, movers, tried, .. } = engine;
     if let Ok(result) = &searched {
         p.read_holds(basis.round, result, &movers);
         if let Some(round) = p.back_out(result, &movers, context.table, basis, driver, judges)? {
@@ -352,6 +358,7 @@ pub(super) fn run(
                     fields.push(("unpublished".into(), why));
                     let judged = conflicts::Judged {
                         m: &m,
+                        tried: &tried,
                         refused: rejected.iter().map(|&id| Digest(id)).chain(outside).collect(),
                         image: (&c.image.overlay, &c.image.movers),
                         proposed: &movers,
@@ -364,7 +371,7 @@ pub(super) fn run(
                         root: conflicts::Root::of(basis.args),
                         accepted,
                     };
-                    let list = judged.list();
+                    let list = judged.list()?;
                     if p.look_past(list, basis, context.table, driver, judges)? {
                         let pins = Pins::Exactly(p.trace.pins_with([]));
                         if looks_past {

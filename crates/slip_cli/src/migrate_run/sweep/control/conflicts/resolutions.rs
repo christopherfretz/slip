@@ -1,0 +1,416 @@
+//! WP-951. What can be done about a cause, for the one who chooses
+//! (`spec/landed/migrate/WP-951.md`). Nothing here is applied, and nothing here
+//! changes a verdict.
+use super::*;
+use crate::args::{self, MigrateRunArgs, PlanSource};
+use slip_model::designator::Designator;
+use slip_model::keys::{KeyKind, Name};
+use slip_model::migrate::{DestDeclKind, Policy};
+use slip_model::transform::Ownership;
+use std::ffi::{OsStr, OsString};
+
+/// `slip rename` does not yet verify a fresh name where a reader is compiled as
+/// C++20 or later. The one place to change once it does.
+const RENAME_FRESH_NAME: bool = false;
+const FRESH_NAME: &str = "rename-fresh-name";
+const RENAME_KIND: &str = "rename-kind";
+
+/// The files of the lines, beside the list.
+pub(super) const PROPOSED: &str = "steps.proposed";
+pub(super) const NEXT: &str = "steps.next";
+
+/// What `tool_gaps` says of a gap that an entry `needs`.
+fn gap(id: &str) -> &'static str {
+    match id {
+        FRESH_NAME => {
+            "`slip rename` does not verify a new name where a reader is compiled as C++20 or later"
+        }
+        _ => "`slip rename` of this version does not take the kind of the entity",
+    }
+}
+
+/// An entity of an item, as the rules read it.
+#[derive(Clone, Debug)]
+pub(super) struct Side {
+    pub key: Digest,
+    /// As the reports name it.
+    pub label: Option<String>,
+    /// Its namespaces and its name, if each of them is an identifier.
+    pub path: Option<Vec<String>>,
+    pub kind: Option<KeyKind>,
+    pub moves: bool,
+    /// One of the two that compete for the name. Only such an entity has a rename.
+    pub rival: bool,
+    pub owned: bool,
+}
+
+/// What the rules read of an item.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Cause<'a> {
+    pub id: &'a str,
+    pub class: &'a str,
+    /// The subjects, else the movers around the place.
+    pub sides: Vec<Side>,
+    pub evidence: &'a str,
+    /// Each row has the same digest on both sides and is only not certified.
+    pub equal: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Resolution {
+    pub step: &'static str,
+    /// For the steps file.
+    pub line: Option<String>,
+    pub command: Option<String>,
+    pub effect: String,
+    /// It leaves the cause where it is.
+    pub workaround: bool,
+    pub needs: Option<&'static str>,
+    /// The qualified name that it is about.
+    of: Option<String>,
+}
+
+impl Resolution {
+    pub fn json(&self) -> Value {
+        let mut fields = vec![
+            ("step", Value::Str(self.step.into())),
+            ("line", or_null(self.line.as_deref())),
+            ("command", or_null(self.command.as_deref())),
+            ("effect", Value::Str(self.effect.clone())),
+        ];
+        if self.workaround {
+            fields.push(("workaround", Value::Bool(true)));
+        }
+        fields.extend(self.needs.map(|id| ("needs", Value::Str(id.into()))));
+        json_obj(fields)
+    }
+}
+
+/// What the survey says of names, read when a list is written.
+#[derive(Default)]
+pub(super) struct Names {
+    /// Every name in a namespace under one of the two roots.
+    taken: BTreeSet<Vec<u8>>,
+    /// The destination's functions by key, and its other names as they are written.
+    functions: BTreeMap<Digest, Vec<Vec<u8>>>,
+    others: BTreeMap<String, Vec<Vec<u8>>>,
+    /// The functions, and apart from them the rest, that a file declares which is
+    /// not owned. A rename is of every one of the name.
+    foreign: BTreeSet<(bool, Vec<Vec<u8>>)>,
+}
+
+impl Names {
+    pub fn read(survey: &blame::Survey, store: &Store, files: &Ownership) -> Result<Self> {
+        let mut names = Self::default();
+        survey.declared_names(store, |found| {
+            let foreign = !files.is_owned(&found.file);
+            for d in found.destination {
+                names.taken.insert(d.ident.clone());
+                let path: Vec<_> = d.ns_path.iter().chain([&d.ident]).cloned().collect();
+                if foreign && d.kind != DestDeclKind::Namespace {
+                    names.foreign.insert((d.kind != DestDeclKind::Other, path.clone()));
+                }
+                match d.kind {
+                    DestDeclKind::Function(key) | DestDeclKind::GreedyTemplate(key) => {
+                        names.functions.insert(key, path);
+                    }
+                    DestDeclKind::Namespace => {}
+                    DestDeclKind::Other => {
+                        let name = String::from_utf8_lossy(&path.join(&b"::"[..])).into_owned();
+                        names.others.insert(name, path);
+                    }
+                }
+            }
+            for e in found.roots {
+                // Not a member of a class, which has the path of the class.
+                if foreign && (e.unit == e.key || e.is_hidden_friend) {
+                    let path = e.namespace_path.iter().chain([&e.ident]).cloned().collect();
+                    names.foreign.insert((kind_word(e.kind) == Some("function"), path));
+                }
+                // An unlisted namespace has its name in the path of its members.
+                names.taken.extend(e.namespace_path);
+                names.taken.insert(e.ident);
+            }
+            names.taken.extend(found.namespaces.into_iter().flatten());
+        })?;
+        Ok(names)
+    }
+
+    #[cfg(test)]
+    pub fn of(taken: &[&str]) -> Self {
+        Self { taken: taken.iter().map(|n| n.as_bytes().to_vec()).collect(), ..Self::default() }
+    }
+
+    /// The path of an entity that the destination has already.
+    pub fn resident(&self, key: &Digest, name: &str) -> Option<Vec<String>> {
+        plain(self.functions.get(key).or_else(|| self.others.get(name))?)
+    }
+
+    /// Whether a file that is not owned declares one of what the path names.
+    fn is_foreign(&self, path: &[String], function: bool) -> bool {
+        let path = path.iter().map(|part| part.as_bytes().to_vec()).collect();
+        self.foreign.contains(&(function, path))
+    }
+
+    /// `T_old`, else `T_old_2` to `T_old_9`: the first that neither side has, as
+    /// far as the survey records names. No two underscores meet, since such a name
+    /// is reserved.
+    fn free(&self, name: &str, root: &str) -> Option<String> {
+        let first = format!("{}_{}", name.trim_end_matches('_'), root.trim_start_matches('_'));
+        let more = (2..=9).map(|n| format!("{first}_{n}"));
+        let mut all = std::iter::once(first.clone()).chain(more);
+        all.find(|new| !self.taken.contains(new.as_bytes()))
+    }
+}
+
+/// The components as text, if a command can name each of them.
+fn plain(path: &[Vec<u8>]) -> Option<Vec<String>> {
+    let one = |part: &Vec<u8>| {
+        let text = std::str::from_utf8(part).ok()?;
+        let letter = |b: u8| b.is_ascii_alphabetic() || b == b'_';
+        let mut bytes = text.bytes();
+        let fits =
+            bytes.next().is_some_and(letter) && bytes.all(|b| letter(b) || b.is_ascii_digit());
+        fits.then(|| text.to_owned())
+    };
+    path.iter().map(one).collect()
+}
+
+/// None if a namespace around it has no name, or its name is no identifier.
+pub(super) fn path_of(name: &Designator) -> Option<Vec<String>> {
+    let Name::Identifier(ident) = &name.name else { return None };
+    let named = name.scope.iter().all(|part| !part.unnamed);
+    let scope = name.scope.iter().map(|part| part.name.clone());
+    plain(&scope.chain([ident.clone()]).collect::<Vec<_>>()).filter(|_| named)
+}
+
+/// Whether an item of the class is for the owner of the tool.
+pub(super) fn to_file(class: &str) -> bool {
+    matches!(class, "spelling" | "unattributed" | "search_budget")
+}
+
+/// The word of `--kind`. No other kind has a rename.
+fn kind_word(kind: KeyKind) -> Option<&'static str> {
+    match kind {
+        KeyKind::Function | KeyKind::FunctionTemplate => Some("function"),
+        KeyKind::Variable | KeyKind::VariableTemplate => Some("variable"),
+        KeyKind::Class => Some("class"),
+        _ => None,
+    }
+}
+
+/// THE COMMAND LINE of a rename with the run's own database, files and store.
+/// None if a word of it is not text. The paths are absolute, so it runs in any
+/// directory.
+pub(super) fn rename_command(
+    a: &MigrateRunArgs,
+    (from, to, kind): (&str, &str, &str),
+) -> Option<(Vec<OsString>, String)> {
+    let mut words: Vec<OsString> = Vec::new();
+    let whole = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let mut add = |option: &str, value: OsString| words.extend([option.into(), value]);
+    add("--from", from.into());
+    add("--to", to.into());
+    add("--kind", kind.into());
+    match &a.source {
+        PlanSource::Plan(plan) => {
+            let file = Path::new(plan);
+            add("--plan", if file.exists() { whole(file).into() } else { plan.clone() });
+        }
+        PlanSource::Db(dbs) => {
+            for db in dbs {
+                let mut value = OsString::new();
+                if let Some(name) = &db.name {
+                    value.push(name);
+                    value.push("=");
+                }
+                value.push(whole(&db.path));
+                add("--db", value);
+            }
+        }
+    }
+    let files = [("--owned", &a.owned), ("--readonly", &a.readonly), ("--rebuilt", &a.rebuilt)];
+    for (option, paths) in files {
+        for path in paths {
+            add(option, whole(path).into());
+        }
+    }
+    add("--store", whole(&a.run.store).into());
+    let run = &a.run;
+    let jobs = run.jobs.map(|n| n as u64);
+    for (option, value) in [
+        ("-j", jobs),
+        ("--memory", run.memory),
+        ("--observer-memory", run.observer_memory),
+        ("--observer-timeout", run.observer_timeout),
+        ("--estimate-base", run.estimate_base),
+        ("--estimate-per-byte", run.estimate_per_byte),
+        ("--worker-jobs", Some(run.worker_jobs).filter(|n| *n != args::DEFAULT_WORKER_JOBS)),
+        ("--worker-stack", Some(run.worker_stack).filter(|n| *n != args::DEFAULT_WORKER_STACK)),
+    ] {
+        if let Some(value) = value {
+            add(option, value.to_string().into());
+        }
+    }
+    words.insert(0, "rename".into());
+    words.push("--write".into());
+    let quoted: Option<Vec<_>> = words.iter().map(|word| quoted(word)).collect();
+    Some((words, format!("slip {}", quoted?.join(" "))))
+}
+
+/// `word` as a POSIX shell reads it back. None if it is not text, or has a line's
+/// end in it.
+fn quoted(word: &OsStr) -> Option<String> {
+    let text = word.to_str().filter(|text| !text.contains(['\n', '\r', '\0']))?;
+    let bare = |b: u8| b.is_ascii_alphanumeric() || b"_-./:=,+@%".contains(&b);
+    if !text.is_empty() && text.bytes().all(bare) {
+        return Some(text.into());
+    }
+    Some(format!("'{}'", text.replace('\'', r"'\''")))
+}
+
+/// What the entries of one list share.
+pub(super) struct Rules<'a> {
+    pub args: &'a MigrateRunArgs,
+    pub names: &'a Names,
+    /// The last part of the old root.
+    pub root: &'a str,
+    /// A reader is compiled as C++20 or later.
+    pub cxx20: bool,
+}
+
+impl Rules<'_> {
+    fn stay(side: &Side) -> Resolution {
+        // The label if the policy reads it back as it is, else the key.
+        let line = side.label.as_ref().map(|label| format!("stay {label}"));
+        let line = line.filter(|line| {
+            let read = Policy::parse(line).ok();
+            read.is_some_and(|p| p.entries.len() == 1 && p.entries[0].to_string() == *line)
+        });
+        let name = side.label.clone().unwrap_or_else(|| side.key.to_string());
+        Resolution {
+            step: "stay",
+            line: Some(line.unwrap_or_else(|| format!("stay @{}", side.key))),
+            effect: format!("{name} does not move"),
+            of: side.path.as_ref().map(|path| path.join("::")),
+            ..Resolution::default()
+        }
+    }
+
+    /// None if the entity does not compete for the name, if no command can rename
+    /// it, or if every proposed name is taken.
+    fn rename(&self, side: &Side) -> Option<Resolution> {
+        let path = side.path.as_ref().filter(|_| side.owned && side.rival)?;
+        let (from, kind) = (path.join("::"), kind_word(side.kind?)?);
+        if self.names.is_foreign(path, kind == "function") {
+            return None;
+        }
+        let new = self.names.free(path.last()?, self.root)?;
+        let (words, command) = rename_command(self.args, (&from, &new, kind))?;
+        let needs = if args::parse(&words).is_err() {
+            Some(RENAME_KIND)
+        } else {
+            (self.cxx20 && !RENAME_FRESH_NAME).then_some(FRESH_NAME)
+        };
+        Some(Resolution {
+            step: "rename",
+            line: Some(format!("rename {from} {new} {kind}")),
+            command: Some(command),
+            effect: format!("each {kind} `{from}` is named `{new}`, and the two names do not meet"),
+            needs,
+            of: Some(from),
+            ..Resolution::default()
+        })
+    }
+
+    /// The recommended one first.
+    pub fn of(&self, cause: &Cause<'_>) -> Vec<Resolution> {
+        let movers = || cause.sides.iter().filter(|side| side.moves);
+        let others = cause.sides.iter().filter(|side| !side.moves);
+        let stays: Vec<_> = movers().map(Self::stay).collect();
+        let renames: Vec<_> = movers().chain(others).filter_map(|side| self.rename(side)).collect();
+        if cause.class.starts_with("collision/") {
+            // A rename that the tool cannot do yet comes after what it can.
+            let (last, first): (Vec<_>, _) = renames.into_iter().partition(|r| r.needs.is_some());
+            return first.into_iter().chain(stays).chain(last).collect();
+        }
+        let mut out = stays;
+        if cause.class == "search_budget" {
+            out.push(Resolution {
+                step: "rerun",
+                effect: format!(
+                    "the search goes on with a larger `--judge-rounds` than {}",
+                    self.args.judge_rounds
+                ),
+                ..Resolution::default()
+            });
+        }
+        if cause.class == "proof" {
+            out.extend(renames);
+        }
+        for one in out.iter_mut().filter(|one| one.step != "rerun") {
+            one.workaround = true;
+        }
+        if cause.class == "proof" && cause.equal {
+            let reason = "every row is equal on both sides and only not certified";
+            out.push(Resolution {
+                step: "waive",
+                line: Some(format!("waive {} {} \"{reason}\"", cause.id, cause.evidence)),
+                effect: "the item is accepted as it is, as long as its evidence is the same".into(),
+                ..Resolution::default()
+            });
+        }
+        out
+    }
+}
+
+/// The gaps that the entries of a list, or the readers of its run, meet.
+pub(super) fn gaps<'a>(entries: impl Iterator<Item = &'a Resolution>, cxx20: bool) -> Value {
+    let readers = (cxx20 && !RENAME_FRESH_NAME).then_some(FRESH_NAME);
+    let ids: BTreeSet<_> = entries.filter_map(|r| r.needs).chain(readers).collect();
+    let gaps = ids.into_iter().map(|id| {
+        json_obj(vec![("id", Value::Str(id.into())), ("what", Value::Str(gap(id).into()))])
+    });
+    Value::Array(gaps.collect())
+}
+
+/// The line of the first resolution of each root that is not a waiver, once. An
+/// entity has no second step beside its rename: its old name is gone then.
+/// `given` is the text of the policy file.
+pub(super) fn proposed<'a>(
+    roots: impl Iterator<Item = &'a [Resolution]>,
+    given: &str,
+) -> Vec<String> {
+    // As the policy reads it, so that a comment or a blank makes no second entry.
+    let read = |line: &str| match Policy::parse(line) {
+        Ok(one) => one.to_string().trim().to_owned(),
+        Err(_) => line.split('#').next().unwrap_or_default().trim().to_owned(),
+    };
+    let mut seen: BTreeSet<String> = given.lines().map(read).collect();
+    let mut names = BTreeMap::<&str, bool>::new();
+    let mut lines = Vec::new();
+    for resolutions in roots {
+        let Some(first) = resolutions.iter().find(|r| r.step != "waive") else { continue };
+        let Some(line) = &first.line else { continue };
+        let renames = first.step == "rename";
+        if let Some(name) = &first.of {
+            match names.get(&**name) {
+                Some(gone) if renames || *gone => continue,
+                _ => names.insert(name, renames),
+            };
+        }
+        if seen.insert(line.clone()) {
+            lines.push(line.clone());
+        }
+    }
+    lines
+}
+
+/// The lines of the policy file, then those that are proposed.
+pub(super) fn next(given: &str, proposed: &str) -> String {
+    let end = if given.is_empty() || given.ends_with('\n') { "" } else { "\n" };
+    format!("{given}{end}{proposed}")
+}
+
+#[cfg(test)]
+mod tests;

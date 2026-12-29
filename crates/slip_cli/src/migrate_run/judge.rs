@@ -366,6 +366,8 @@ pub(super) struct Basis<'a> {
     pub request: (Digest, &'a Transform),
     pub round: u64,
     pub args: &'a MigrateRunArgs,
+    /// The text of `--policy`, as the run read it.
+    pub given: &'a str,
     pub pass: Option<&'a super::passes::Base<'a>>,
     pub ordinary: &'a EditSet,
     pub directive_fallback: &'a BTreeSet<(Vec<u8>, u64)>,
@@ -1363,6 +1365,7 @@ pub(super) mod tests {
             request: (ordinary.transform, &transform),
             round: ordinary.round,
             args: &args,
+            given: "",
             ordinary: &ordinary,
             directive_fallback: &BTreeSet::new(),
             tracks: &[],

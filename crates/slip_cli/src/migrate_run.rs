@@ -350,8 +350,16 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     if let Err(msg) = require_harness_gate() {
         return Err(Failure::Input(format!("migrate run: {msg}")));
     }
+    // Read once: it can be a pipe, or a file of `--rounds-dir` that this run
+    // writes again (WP-951).
+    let given = a.policy.as_ref().map_or(Ok(String::new()), |path| {
+        fs::read_to_string(path).map_err(|e| Failure::Input(format!("{}: {e}", path.display())))
+    });
     // Before anything can end the run: a list is of the last run alone (WP-945).
-    a.rounds_dir.as_deref().map_or(Ok(()), sweep::control::conflicts::clear)?;
+    if let Some(dir) = &a.rounds_dir {
+        sweep::control::conflicts::clear(dir, a.policy.as_deref(), given.as_deref().ok())?;
+    }
+    let given = given?;
 
     let from_str =
         a.from.to_str().ok_or_else(|| Failure::Usage("`--from` must be valid UTF-8".to_owned()))?;
@@ -360,14 +368,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let rule = MigrateRule::parse(from_str, to_str)
         .map_err(|e| Failure::Usage(format!("migrate run: {e}")))?;
 
-    let policy = match &a.policy {
-        None => Policy::empty(),
-        Some(path) => {
-            let text = fs::read_to_string(path)
-                .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
-            Policy::parse(&text).map_err(|e| Failure::Input(e.to_string()))?
-        }
-    };
+    let policy = Policy::parse(&given).map_err(|e| Failure::Input(e.to_string()))?;
 
     let ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
         .ok_or_else(|| Failure::Usage("`migrate run` needs `--owned`".to_owned()))?;
@@ -1238,6 +1239,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 request: (transform_id, &transform),
                 round,
                 args: a,
+                given: &given,
                 ordinary: &first,
                 directive_fallback: &fallback,
                 tracks: &tracks,
@@ -1641,6 +1643,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 request: (transform_id, &transform),
                 round,
                 args: a,
+                given: &given,
                 ordinary: &edit_set,
                 directive_fallback: &fallback,
                 tracks: &tracks,
@@ -1902,6 +1905,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 request: (transform_id, &transform),
                 round,
                 args: a,
+                given: &given,
                 ordinary: &edit_set,
                 directive_fallback: &fallback,
                 tracks: &tracks,
@@ -2196,6 +2200,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             request: (transform_id, &transform),
             round: frames.len() as u64,
             args: a,
+            given: &given,
             ordinary: &current.flat,
             directive_fallback: &fallback,
             tracks: &tracks,

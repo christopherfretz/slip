@@ -98,6 +98,13 @@ impl Rows {
         })
     }
 
+    /// What a row says it is, else its reason.
+    pub fn kind(&self, reader: protocol::Digest, row: protocol::Digest) -> Option<&str> {
+        let key = (reader, row);
+        let about = self.abouts.get(&key).map(About::kind);
+        about.or_else(|| self.all.get(&key).map(|(reason, _)| *reason))
+    }
+
     /// The issue of a split has no reader, but its rows here have one.
     fn name_splits(&mut self, splits: &BTreeMap<Digest, BTreeSet<Digest>>) {
         for (&id, units) in splits {

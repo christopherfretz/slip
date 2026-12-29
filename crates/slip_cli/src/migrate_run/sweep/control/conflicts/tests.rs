@@ -189,6 +189,7 @@ fn of<R>(m: &Measured, table: &Physical, test: impl FnOnce(&Judged<'_>) -> R) ->
             basis,
             root: Root::default(),
             accepted: false,
+            tried: &Tried::new(),
         })
     })
 }
@@ -202,7 +203,7 @@ fn rows_of(m: &Measured, table: &Physical) -> Vec<Row> {
 
 fn first_item(m: &Measured) -> Value {
     of(m, &Physical::default(), |judged| {
-        let (list, _) = judged.list();
+        let (list, ..) = judged.list().unwrap();
         list.get("items").and_then(Value::as_array).unwrap()[0].clone()
     })
 }
@@ -428,7 +429,9 @@ fn wp945_a_bucket_names_its_witness() {
     let item = items.iter().find(|item| !item.said.is_empty()).unwrap();
     let list = of(&nothing(), &Physical::default(), |judged| {
         let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
-        judged.item(item, &name, &BTreeMap::new(), &mut texts)
+        let names = Names::default();
+        let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+        judged.item(item, &name, &BTreeMap::new(), &mut texts, &rules).0
     });
     let readers = list.get("readers").unwrap();
     let named = readers.get("named").and_then(Value::as_array).unwrap();
@@ -448,4 +451,66 @@ fn wp945_a_path_in_the_root_is_kept_without_it() {
         assert_eq!(root.whole(outside), outside);
     }
     assert_eq!(root.without("/r/src/t.h:3: error: /usr/x.h"), "t.h:3: error: /usr/x.h");
+}
+
+/// The steps of an item come before what is only near, and within its lines.
+#[test]
+fn wp951_the_text_has_the_steps_before_what_is_near() {
+    let entity = |role: &str, n: u64| {
+        json_obj(vec![
+            ("name", Value::Str(format!("old::f{n}"))),
+            ("role", Value::Str(role.into())),
+            ("side", Value::Str("moves".into())),
+        ])
+    };
+    let step = |n: u64| {
+        let line = Value::Str(format!("stay old::f{n}"));
+        json_obj(vec![("line", line), ("workaround", Value::Bool(true))])
+    };
+    for (subjects, near, steps) in
+        [(1, 0, 1), (0, 9, 2), (2, 9, 3), (0, 0, 3), (2, 0, 3), (9, 9, 9), (3, 1, 0), (1, 2, 30)]
+    {
+        let entities = (0..subjects).map(|n| entity("subject", n));
+        let entities = entities.chain((0..near).map(|n| entity("near", n)));
+        let item = json_obj(vec![
+            ("after", Value::Str("fedcba9876543210".into())),
+            ("entities", Value::Array(entities.collect())),
+            ("resolutions", Value::Array((0..steps).map(step).collect())),
+        ]);
+        let text = words(&json_obj(vec![("items", Value::Array(vec![item]))]));
+        let (_, item) = text.split_once("\n\n").unwrap();
+        let lines: Vec<_> = item.lines().map(str::trim).collect();
+        assert!(lines.len() <= LINES, "{item}");
+        let at = |what: &str| lines.iter().position(|line| line.starts_with(what));
+        let last = |what: &str| lines.iter().rposition(|line| line.starts_with(what));
+        assert_eq!(at("> stay old::f0 (workaround)").is_some(), steps > 0, "{item}");
+        assert!(at("near").is_none() || last(">") < at("near"), "{item}");
+        assert!(at(">").is_none() || last("subject") < at(">"), "{item}");
+        let left = |head: &str| {
+            let line = lines.iter().find_map(|line| line.strip_prefix(head)?.strip_suffix(" more"));
+            line.map_or(0, |n| n.parse::<u64>().unwrap())
+        };
+        let count = |head: &str| lines.iter().filter(|line| line.starts_with(head)).count() as u64;
+        assert_eq!(count("> stay") + left("> and "), steps, "{item}");
+        assert_eq!(count("near") + count("subject") + left("and "), subjects + near, "{item}");
+    }
+}
+
+/// An item is equal only if each of its rows is.
+#[test]
+fn wp951_one_row_that_differs_makes_an_item_differ() {
+    let row = |id: u8, equal| Row {
+        error: None,
+        equal,
+        ..Row { class: Class::Proof, ..error(id, 0, 7) }
+    };
+    for (rows, equal) in [
+        (vec![row(1, true), row(2, true)], true),
+        (vec![row(1, true), row(2, false)], false),
+        (vec![row(1, false), row(2, true)], false),
+    ] {
+        let items = group(rows, &name);
+        let [item] = &items[..] else { panic!("{items:?}") };
+        assert_eq!(item.equal, equal);
+    }
 }

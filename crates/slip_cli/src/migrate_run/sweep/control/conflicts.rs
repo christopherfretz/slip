@@ -17,10 +17,15 @@ use slip_model::migrate::{PolicyKind, local_unit_key};
 use slip_model::outcome_digest::{OutcomeRow, RowVerdict};
 use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
+use slip_reduce::ladder::Piece;
 use slip_verify::run::Report;
 use slip_verify::spelling::Outcome;
 use std::cmp::Reverse;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+
+mod resolutions;
+use resolutions::{Cause, Names, Resolution, Rules, Side};
 
 /// The field of the control's report that names the list.
 pub(super) const FIELD: &str = "conflicts";
@@ -65,9 +70,16 @@ pub(super) struct About {
     /// What the front end declares at the places of an error that names a
     /// declaration, where it refuses one of two of one name.
     twice: Vec<Declared>,
+    /// Both images have the same open cause and the same digest here, so nothing
+    /// differs and nothing is certified.
+    equal: bool,
 }
 
 impl About {
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
     pub fn error(number: usize, d: &Diagnostic, twice: &[Declared], image: &Overlay) -> Self {
         let before = |site: &crate::verify_diagnostics::Site, offset: u32| {
             let buffer = Content { size: site.file.size, content: site.file.content };
@@ -140,6 +152,8 @@ impl About {
         let pre = marks.map(|at| &at.pre).filter(|mark| !mark.file.is_empty() && mark.line > 0);
         let source = post.and_then(|mark| Some((mark, mark.source?)));
         let mut evidence = vec![(Vec::new(), row.into_bytes())];
+        let open = matches!(f.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate);
+        let same = marks.is_some_and(|m| !m.pre.what.is_empty() && m.pre.what == m.post.what);
         if let Some((mark, at)) = source {
             let at = original(image, &mark.file, at.buffer, at.offset);
             let mut row = Encoder::new();
@@ -187,6 +201,7 @@ impl About {
             whole,
             from,
             evidence,
+            equal: open && same && f.pre == f.post,
             ..Self::default()
         }
     }
@@ -386,6 +401,8 @@ struct Row {
     /// What the subjects collide with. It has their key in the image, so the id
     /// does not need it.
     met: BTreeMap<Digest, Met>,
+    /// The two entities that compete for the name, where a record names both.
+    rivals: BTreeSet<Digest>,
     enclosing: BTreeSet<Digest>,
     near: BTreeSet<Digest>,
     /// The declaration that an error names, where it has no place of its own.
@@ -406,6 +423,8 @@ struct Row {
     /// The key that the rule gives a mover, and the one that it has in the image,
     /// where they differ.
     keys: Option<[Digest; 2]>,
+    /// [`About::equal`].
+    equal: bool,
 }
 
 impl Row {
@@ -419,6 +438,7 @@ impl Row {
             message: String::new(),
             subjects: BTreeSet::new(),
             met: BTreeMap::new(),
+            rivals: BTreeSet::new(),
             enclosing: BTreeSet::new(),
             near: BTreeSet::new(),
             declared: None,
@@ -430,6 +450,7 @@ impl Row {
             digest: Vec::new(),
             no_digest: None,
             keys: None,
+            equal: false,
         }
     }
 
@@ -472,11 +493,14 @@ struct Item {
     row: Row,
     subjects: BTreeSet<Digest>,
     met: BTreeMap<Digest, Met>,
+    rivals: BTreeSet<Digest>,
     enclosing: BTreeSet<Digest>,
     near: BTreeSet<Digest>,
     evidence: BTreeSet<Vec<u8>>,
     /// What was said of each reader, where the causes are not told apart.
     said: BTreeMap<Digest, String>,
+    /// Every row is only not certified.
+    equal: bool,
 }
 
 /// A row for each refused reader that has none. No refused reader is dropped.
@@ -528,10 +552,12 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 row: rows[0].clone(),
                 subjects: BTreeSet::new(),
                 met: BTreeMap::new(),
+                rivals: BTreeSet::new(),
                 enclosing: BTreeSet::new(),
                 near: BTreeSet::new(),
                 evidence: BTreeSet::new(),
                 said: BTreeMap::new(),
+                equal: rows.iter().all(|row| row.equal),
                 id,
             };
             for row in rows {
@@ -540,6 +566,7 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 for (key, met) in row.met {
                     item.met.entry(key).or_insert(met);
                 }
+                item.rivals.extend(row.rivals);
                 item.enclosing.extend(row.enclosing);
                 item.near.extend(row.near);
                 item.evidence.insert(row.evidence);
@@ -566,8 +593,8 @@ struct Texts<'a> {
 }
 
 impl Texts<'_> {
-    /// Line and column of an offset, from 1. None if the file cannot be read.
-    fn line(&mut self, path: &[u8], offset: u64, image: bool) -> Option<(u64, u64)> {
+    /// None if the file cannot be read.
+    fn of(&mut self, path: &[u8], image: bool) -> Option<&[u8]> {
         let (basis, overlay) = (self.basis, self.image);
         let text = self.read.entry((path.to_vec(), image)).or_insert_with(|| {
             let changed = overlay.find(path).filter(|_| image).map(|i| &overlay.files[i]);
@@ -577,7 +604,40 @@ impl Texts<'_> {
             let disk = &DiskFiles as &dyn slip_apply::Files;
             basis.pass.map_or(disk, |p| p).read(path).ok()
         });
-        let before = text.as_ref()?.get(..usize::try_from(offset).ok()?)?;
+        text.as_deref()
+    }
+
+    /// The text that a rung writes at a site. None if a file cannot be read.
+    fn spelling(&mut self, at: &Site, rung: &Rung) -> Option<String> {
+        let mut out = Vec::new();
+        let mut copy = |path: &[u8], lo: u64, hi: u64| {
+            let range = usize::try_from(lo).ok()?..usize::try_from(hi).ok()?;
+            Some(self.of(path, false)?.get(range)?.to_vec())
+        };
+        match rung {
+            Rung::Base => {
+                let (path, lo, hi, _) = coordinates(at);
+                out = copy(path, lo, hi)?;
+            }
+            Rung::Write { pieces, .. } => {
+                for piece in pieces {
+                    match piece {
+                        Piece::Copy(range) => out.extend(copy(&range.path, range.lo, range.hi)?),
+                        Piece::Literal(text)
+                        | Piece::Spelled { text, .. }
+                        | Piece::Identifier { text, .. }
+                        | Piece::Dependent { text, .. } => out.extend(text),
+                    }
+                }
+            }
+        }
+        Some(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// Line and column of an offset, from 1. None if the file cannot be read.
+    fn line(&mut self, path: &[u8], offset: u64, image: bool) -> Option<(u64, u64)> {
+        let text = self.of(path, image)?;
+        let before = text.get(..usize::try_from(offset).ok()?)?;
         let start = before.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
         let line = before.split(|b| *b == b'\n').count();
         Some((line as u64, (before.len() - start) as u64 + 1))
@@ -632,9 +692,44 @@ impl<'a> Index<'a> {
     }
 }
 
+/// The spellings that the search judged at each place where one was refuted, in
+/// that order, with the kinds of the rows that name the place.
+pub(super) type Tried = BTreeMap<Site, Vec<(Rung, BTreeSet<String>)>>;
+
+/// Take what one judged image refutes.
+pub(super) fn refuted(tried: &mut Tried, m: &Measured) {
+    let sites: BTreeSet<_> = m.failures.iter().chain(m.requests.keys()).collect();
+    if sites.is_empty() {
+        return;
+    }
+    let found: BTreeSet<_> = m.found.iter().map(|f| (&f.path[..], f.at)).collect();
+    for at in sites {
+        let Some(ladder) = m.frame.ladders.sites.get(at) else { continue };
+        let mut kinds = BTreeSet::new();
+        for (reader, asked) in m.requests.get(at).into_iter().flatten() {
+            for row in asked {
+                kinds.extend(m.rows.kind(*reader, *row).map(ToOwned::to_owned));
+            }
+        }
+        let (path, lo, hi, _) = coordinates(at);
+        if found.range((path, lo)..=(path, hi)).any(|(_, offset)| covers(at, path, *offset)) {
+            kinds.insert("denotes_other".into());
+        }
+        if kinds.is_empty() {
+            kinds.insert("not_confirmed".into());
+        }
+        let rungs = tried.entry(at.clone()).or_default();
+        match rungs.iter_mut().find(|(rung, _)| rung == ladder.chosen()) {
+            Some((_, all)) => all.append(&mut kinds),
+            None => rungs.push((ladder.chosen().clone(), kinds)),
+        }
+    }
+}
+
 /// The image that was not published, and what it was judged by.
 pub(super) struct Judged<'a> {
     pub m: &'a Measured,
+    pub tried: &'a Tried,
     /// The readers that did not accept it.
     pub refused: BTreeSet<Digest>,
     pub image: (&'a Overlay, &'a BTreeSet<Digest>),
@@ -810,6 +905,7 @@ impl Judged<'_> {
                 // Found, and not listed: no record says that the run owns it.
                 let told = Told { name: f.name.clone(), read_only: true, ..Told::default() };
                 row.told = Some((after, told));
+                row.rivals = BTreeSet::from([f.before, f.after]);
                 row.enclosing = self.enclosing(&f.path, lo);
                 row.near.clone_from(&near);
                 (f, site, row)
@@ -839,6 +935,7 @@ impl Judged<'_> {
             for two in two {
                 let mut row = Row { class: Class::Declaration, keys: None, ..row.clone() };
                 (row.subjects, row.met) = (two.movers, two.met);
+                row.rivals = row.subjects.iter().chain(row.met.keys()).copied().collect();
                 (row.at, row.image) = (Some(two.at), Some(two.image));
                 row.declared = None;
                 out.push(row);
@@ -867,6 +964,7 @@ impl Judged<'_> {
             row.message.clone_from(&about.message);
             row.image.clone_from(&about.image);
             row.evidence = about.evidence(&self.root);
+            row.equal = about.equal;
         }
         let ladders = &self.p.ladders.sites;
         row.subjects = sites
@@ -963,6 +1061,7 @@ impl Judged<'_> {
         let Some(kind) = said.kind else { return };
         row.class = Class::Proof;
         row.kind = kind.name().into();
+        row.equal = false;
         if row.at.is_none() {
             row.at = said.rows.iter().find_map(place).map(|(path, lo)| self.at(&path, lo));
         }
@@ -1036,6 +1135,7 @@ impl Judged<'_> {
         row.subjects.insert(mover);
         let name = word("name").unwrap_or_default().to_owned();
         row.met.insert(other, Met { name, kind: self.table.kind(key), read_only: true });
+        row.rivals = BTreeSet::from([mover, other]);
         let declared = self.p.survey.declared(file).filter(|m| m.key == mover);
         row.at = declared.map(|m| m.lo).min().map(|lo| self.at(file, lo));
         Some(row)
@@ -1112,6 +1212,49 @@ impl Judged<'_> {
         out
     }
 
+    fn kind(&self, key: &Digest) -> Option<KeyKind> {
+        self.table.kind(key).or_else(|| self.table.resident(key).map(|(kind, _)| kind))
+    }
+
+    /// The entities that the resolutions of an item are about: its subjects and
+    /// what they collide with, and where none of them moves, the movers around the
+    /// place too.
+    fn sides(&self, item: &Item, names: &Names, told: &BTreeMap<Digest, Told>) -> Vec<Side> {
+        let moves = |key: &&Digest| self.image.1.contains(key);
+        let around = item.enclosing.iter().filter(moves);
+        let around = around.filter(|_| !item.subjects.iter().any(|key| moves(&key)));
+        let side = |key: &Digest| {
+            let own = self.table.names.get(key).map(|(_, name)| resolutions::path_of(name));
+            let met = item.met.get(key);
+            let label = self.name(key).or_else(|| met.map(|met| met.name.clone()));
+            let resident = || names.resident(key, label.as_deref()?);
+            Side {
+                key: *key,
+                path: own.unwrap_or_else(resident),
+                kind: self.kind(key).or_else(|| met?.kind),
+                moves: moves(&key),
+                rival: item.rivals.contains(key),
+                owned: self.side(key, met, told.get(key)).1,
+                label,
+            }
+        };
+        item.subjects.iter().chain(item.met.keys()).chain(around).map(side).collect()
+    }
+
+    /// The spellings that the search judged at the place of an item.
+    fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Vec<String>)> {
+        let Some(At::Offset(path, lo)) = &item.row.at else { return Vec::new() };
+        let path = self.root.whole(path);
+        let mut out = Vec::new();
+        for (at, rungs) in self.tried.iter().filter(|(at, _)| covers(at, &path, *lo)) {
+            for (rung, kinds) in rungs {
+                let text = texts.spelling(at, rung).unwrap_or_else(|| "?".into());
+                out.push((text, kinds.iter().cloned().collect()));
+            }
+        }
+        out
+    }
+
     /// Whether the plan or the image lists an entity, and on which side.
     fn listed(&self, key: &Digest) -> Option<&'static str> {
         let stays = || {
@@ -1129,12 +1272,7 @@ impl Judged<'_> {
 
     /// The side of an entity, and whether it is known to be owned. What no list
     /// has is on the side of what it is made from, if a record says so.
-    fn side(
-        &self,
-        key: &Digest,
-        met: Option<&Met>,
-        told: Option<&Told>,
-    ) -> (&'static str, bool) {
+    fn side(&self, key: &Digest, met: Option<&Met>, told: Option<&Told>) -> (&'static str, bool) {
         if let Some(side) = self.listed(key) {
             return (side, true);
         }
@@ -1183,13 +1321,15 @@ impl Judged<'_> {
         json_obj(fields)
     }
 
+    /// The item, and what can be done about it.
     fn item(
         &self,
         item: &Item,
         name: &dyn Fn(&Digest) -> String,
         told: &BTreeMap<Digest, Told>,
         texts: &mut Texts<'_>,
-    ) -> Value {
+        rules: &Rules<'_>,
+    ) -> (Value, Vec<Resolution>) {
         let at = place(item.row.at.as_ref(), item.row.image.as_ref(), &self.root, texts);
         let declared = item.row.declared.as_ref();
         let declared = declared.map(|at| place(Some(at), None, &self.root, texts));
@@ -1221,15 +1361,24 @@ impl Judged<'_> {
         let around = in_order(&item.enclosing, "enclosing").chain(in_order(&item.near, "near"));
         let met = item.met.iter().map(|(key, met)| (*key, ("other", Some(met))));
         let listed = in_order(&item.subjects, "subject").chain(met);
-        let entities =
-            listed.chain(around.take(AROUND)).map(|(key, role)| self.entity(&key, role, told));
+        let entities = listed.chain(around.take(AROUND));
+        let entities = entities.map(|(key, role)| self.entity(&key, role, told)).collect();
         let omitted = (item.enclosing.len() + item.near.len()).saturating_sub(AROUND);
         let mut evidence = Encoder::new();
         for row in &item.evidence {
             evidence.bytes(row);
         }
-        let evidence = tagged_digest("slip.control.evidence.v1", evidence.as_bytes());
-        let mut evidence = Value::Str(evidence.to_string());
+        let evidence = tagged_digest("slip.control.evidence.v1", evidence.as_bytes()).to_string();
+        let tried = self.tried(item, texts);
+        let class = item.row.class.name();
+        let resolutions = rules.of(&Cause {
+            id: &item.id,
+            class,
+            sides: self.sides(item, rules.names, told),
+            evidence: &evidence,
+            equal: item.equal,
+        });
+        let mut evidence = Value::Str(evidence);
         if !item.row.digest.is_empty() {
             let rows = item.row.digest.iter().map(digest_row_json).collect();
             evidence = json_obj(vec![("id", evidence), ("digest", Value::Array(rows))]);
@@ -1240,13 +1389,22 @@ impl Judged<'_> {
         };
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),
-            ("class", Value::Str(item.row.class.name().into())),
+            ("class", Value::Str(class.into())),
             ("kind", Value::Str(item.row.kind.clone())),
             ("label", Value::Str(item.row.class.label().into())),
             ("state", Value::Str("open".into())),
             ("order", json_u64(if item.after.is_some() { 2 } else { 1 })),
         ];
         fields.extend(item.after.clone().map(|id| ("after", Value::Str(id))));
+        let report = resolutions::to_file(class).then(|| {
+            let at = item.row.at.is_some().then_some(&at);
+            report(item, at, witness.as_deref(), &tried)
+        });
+        let tried = tried.into_iter().map(|(text, kinds)| {
+            let kinds = kinds.into_iter().map(Value::Str).collect();
+            json_obj(vec![("spelling", Value::Str(text)), ("refuted_by", Value::Array(kinds))])
+        });
+        let tried = tried.collect();
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
             ("readers", json_obj(readers)),
@@ -1260,16 +1418,18 @@ impl Judged<'_> {
             ("message", Value::Str(item.row.message.clone()))
         });
         fields.extend([
-            ("entities", Value::Array(entities.collect())),
+            ("entities", Value::Array(entities)),
             ("entities_omitted", json_u64(omitted as u64)),
             ("evidence", evidence),
-            ("resolutions", Value::Array(Vec::new())),
+            ("tried", Value::Array(tried)),
+            ("resolutions", Value::Array(resolutions.iter().map(Resolution::json).collect())),
         ]);
         fields.extend(item.row.keys.map(|keys| {
             let [rule, image] = keys.map(|key| Value::Str(key.to_string()));
             ("keys", json_obj(vec![("rule", rule), ("image", image)]))
         }));
-        json_obj(fields)
+        fields.extend(report.map(|text| ("report", Value::Str(text))));
+        (json_obj(fields), resolutions)
     }
 
     fn header(&self, refused: &BTreeSet<Digest>, items: &[Item]) -> Vec<(&'static str, Value)> {
@@ -1318,8 +1478,9 @@ impl Judged<'_> {
         row.local = row.subjects.iter().map(|key| (*key, self.without_root(key))).collect();
     }
 
-    /// The list of this image, and what moves in each collision of declarations.
-    pub fn list(&self) -> (Value, past::Collisions) {
+    /// The list of this image, what moves in each collision of declarations, and
+    /// what can be done about each item.
+    pub fn list(&self) -> Result<(Value, past::Collisions, Steps)> {
         let tracks = self.basis.tracks.iter();
         let mains: BTreeMap<_, _> = tracks
             .map(|t| (t.observer, String::from_utf8_lossy(&t.main_path).into_owned()))
@@ -1345,12 +1506,27 @@ impl Judged<'_> {
         let collisions = items.iter().filter(|item| item.row.class == Class::Declaration);
         let collisions = collisions.map(|item| (item.id.clone(), item.subjects.clone())).collect();
         let mut texts = Texts { basis: self.basis, image: self.image.0, read: BTreeMap::new() };
+        let names = Names::read(&self.p.survey, self.basis.store, &self.basis.request.1.ownership)?;
+        let args = self.basis.args;
+        let from = args.from.to_string_lossy();
+        let cxx20 =
+            |o: &slip_model::Observer| slip_kiln::cxx20_or_later(&o.command).unwrap_or(false);
+        let rules = Rules {
+            args,
+            names: &names,
+            root: from.rsplit("::").next().unwrap_or_default().trim(),
+            cxx20: self.basis.selected.iter().any(cxx20),
+        };
         let mut fields = self.header(&refused, &items);
-        let items = items.iter().map(|item| self.item(item, &name, &told, &mut texts)).collect();
-        // `LookPast` fills this.
+        let (items, found): (Vec<_>, Vec<_>) =
+            items.iter().map(|item| self.item(item, &name, &told, &mut texts, &rules)).unzip();
+        let ids = items.iter().map(|item| word(item, "id").to_owned());
+        let steps = Steps { of: ids.zip(found).collect(), cxx20: rules.cxx20 };
+        // `LookPast` fills these.
         fields.push(("look_past", Value::Null));
+        fields.push(("tool_gaps", Value::Null));
         fields.push(("items", Value::Array(items)));
-        (json_obj(fields), collisions)
+        Ok((json_obj(fields), collisions, steps))
     }
 }
 
@@ -1389,8 +1565,57 @@ fn all_told(rows: &[Row]) -> BTreeMap<Digest, Told> {
     all
 }
 
-/// Write the list, and say where it is.
-pub(super) fn write(dir: &Path, list: &Value) -> Result<Value> {
+/// What can be done about each item, by its id.
+#[derive(Clone, Default)]
+pub(super) struct Steps {
+    of: BTreeMap<String, Vec<Resolution>>,
+    /// A reader is compiled as C++20 or later.
+    cxx20: bool,
+}
+
+impl Steps {
+    /// Take the steps of the items that a later plan of the run shows. An item that
+    /// is listed already keeps its own.
+    pub fn add(&mut self, more: Self) {
+        self.cxx20 |= more.cxx20;
+        for (id, steps) in more.of {
+            self.of.entry(id).or_insert(steps);
+        }
+    }
+
+    pub fn gaps(&self) -> Value {
+        resolutions::gaps(self.of.values().flatten(), self.cxx20)
+    }
+
+    /// The lines that the items propose for the steps file, of which `given` has
+    /// some already.
+    fn proposed(&self, list: &Value, given: &str) -> String {
+        let items = list.get("items").and_then(Value::as_array).unwrap_or_default();
+        let roots = items.iter().filter(|item| item.get("after").is_none());
+        let of = roots.filter_map(|item| self.of.get(word(item, "id")));
+        let mut lines = resolutions::proposed(of.map(|steps| &steps[..]), given);
+        for line in &mut lines {
+            line.push('\n');
+        }
+        lines.concat()
+    }
+}
+
+fn word<'a>(item: &'a Value, key: &str) -> &'a str {
+    item.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// Write the list and the files of its steps, and say where the list is.
+pub(super) fn write(dir: &Path, list: &Value, steps: &Steps, basis: &Basis<'_>) -> Result<Value> {
+    let (given, policy) = (basis.given, basis.args.policy.as_deref());
+    let proposed = steps.proposed(list, given);
+    let next = resolutions::next(given, &proposed);
+    for (name, lines) in [(resolutions::PROPOSED, &proposed), (resolutions::NEXT, &next)] {
+        let path = dir.join(name);
+        // The file that was given keeps its lines, whichever of the two it is.
+        let lines = if is_file(&path, policy) { &next } else { lines };
+        crate::migrate_run::write_file_atomic(&path, lines.as_bytes())?;
+    }
     let path = dir.join(JSON);
     let json = slip_model::json::write_pretty(list)
         .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
@@ -1408,6 +1633,32 @@ fn issue_text(issue: &Issue) -> String {
         Some(why) => format!("{}: {why}", issue.cause),
         None => issue.cause.into(),
     }
+}
+
+/// What to file with the owner of the tool about an item.
+fn report(
+    item: &Item,
+    place: Option<&Value>,
+    witness: Option<&str>,
+    tried: &[(String, Vec<String>)],
+) -> String {
+    let mut out = format!("class: {}\nkind: {}", item.row.class.name(), item.row.kind);
+    let at = |key: &str| place.and_then(|at| at.get(key));
+    if let Some(file) = at("file").and_then(Value::as_str) {
+        let _ = write!(out, "\nplace: {file}");
+        for n in ["line", "column"].iter().filter_map(|key| at(key)?.as_u64()) {
+            let _ = write!(out, ":{n}");
+        }
+    }
+    let _ = write!(out, "\nwitness: {}", witness.unwrap_or("the image, no reader"));
+    let _ = write!(out, "\nsaid: {}", item.row.message);
+    for (text, kinds) in tried {
+        let _ = write!(out, "\ntried: `{text}`, refuted by {}", kinds.join(", "));
+    }
+    if tried.is_empty() {
+        out.push_str("\ntried: no spelling at this place");
+    }
+    out
 }
 
 /// The list in words: the header, then what was looked past, then each item in at most [`LINES`] lines.
@@ -1506,15 +1757,26 @@ fn words(list: &Value) -> String {
         let entities = item.get("entities").and_then(Value::as_array).unwrap_or_default();
         let omitted = item.get("entities_omitted").and_then(Value::as_u64).unwrap_or_default();
         let room = LINES - lines.len();
+        // The steps come before what is only near, and leave two lines at least.
+        let steps = steps(item, room.saturating_sub(2));
+        let room = room - steps.len();
         let all = entities.len() <= room && omitted == 0;
         let shown = if all { entities.len() } else { entities.len().min(room - 1) };
-        for entity in &entities[..shown] {
+        let near = |e: &&Value| e.get("role").and_then(Value::as_str) == Some("near");
+        let first = entities[..shown].iter().take_while(|e| !near(e)).count();
+        for (n, entity) in entities[..shown].iter().enumerate() {
+            if n == first {
+                lines.extend(steps.iter().cloned());
+            }
             let name = if entity.get("name").and_then(Value::as_str).is_some() {
                 word(entity, "name")
             } else {
                 word(entity, "key")
             };
             lines.push(format!("{} {name}: {}", word(entity, "role"), word(entity, "side")));
+        }
+        if first == shown {
+            lines.extend(steps);
         }
         if !all {
             lines.push(format!("and {} more", (entities.len() - shown) as u64 + omitted));
@@ -1524,10 +1786,57 @@ fn words(list: &Value) -> String {
     out
 }
 
-/// A list of an earlier run is not one of this run.
-pub(in super::super::super) fn clear(dir: &Path) -> Result<()> {
-    for name in [JSON, TEXT] {
+/// The resolutions of an item in at most `room` lines.
+fn steps(item: &Value, room: usize) -> Vec<String> {
+    let all = item.get("resolutions").and_then(Value::as_array).unwrap_or_default();
+    if room == 0 {
+        return Vec::new();
+    }
+    let shown = if all.len() > room { room - 1 } else { all.len() };
+    let said = |step: &Value| {
+        let text = |key: &str| step.get(key).and_then(Value::as_str);
+        let what = text("line").or_else(|| text("effect")).unwrap_or("?");
+        let mut line = format!("> {what}");
+        if step.get("workaround").is_some() {
+            line.push_str(" (workaround)");
+        }
+        if let Some(id) = text("needs") {
+            let _ = write!(line, " (needs {id})");
+        }
+        line
+    };
+    let mut lines: Vec<_> = all[..shown].iter().map(said).collect();
+    if shown < all.len() {
+        lines.push(format!("> and {} more", all.len() - shown));
+    }
+    lines
+}
+
+/// Whether `path` is the policy file, by whatever name that was given.
+fn is_file(path: &Path, policy: Option<&Path>) -> bool {
+    let id = |path| std::fs::metadata(path).ok().map(|of| (of.dev(), of.ino()));
+    policy.and_then(id).is_some_and(|policy| id(path) == Some(policy))
+}
+
+/// A list of an earlier run is not one of this run. The file given as `--policy`
+/// is input: it stays, with the text `given` that the run read, if it could.
+pub(in super::super::super) fn clear(
+    dir: &Path,
+    policy: Option<&Path>,
+    given: Option<&str>,
+) -> Result<()> {
+    for name in [JSON, TEXT, resolutions::PROPOSED, resolutions::NEXT] {
         let path = dir.join(name);
+        if is_file(&path, policy) {
+            // A list of this run's earlier plan can have added lines to it.
+            let given = given.map(str::as_bytes);
+            if let Some(given) =
+                given.filter(|given| std::fs::read(&path).is_ok_and(|t| t != *given))
+            {
+                crate::migrate_run::write_file_atomic(&path, given)?;
+            }
+            continue;
+        }
         match std::fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 return Err(Failure::Input(format!("{}: {e}", path.display())));

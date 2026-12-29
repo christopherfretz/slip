@@ -11,8 +11,9 @@ use slip_exec::store::Store;
 
 use slip_model::json::Value;
 use slip_model::migrate::{
-    AliasMoves, AliasesFact, BASIS_EXT_ALIASES, FACT_KIND_ALIASES, FACT_KIND_MEMBERS,
-    FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, RootEntitiesFact,
+    AliasMoves, AliasesFact, BASIS_EXT_ALIASES, DestDecl, FACT_KIND_ALIASES, FACT_KIND_MEMBERS,
+    FACT_KIND_NAMES, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, NamesFact,
+    RootEntitiesFact, RootEntityEntry,
 };
 use slip_model::overlay::{Content, Overlay};
 use slip_model::verdict::{Finding, FindingKind, Site as Mark};
@@ -56,6 +57,16 @@ pub(super) struct Survey {
     /// that holds it there. Such an alias moves with that unit and stays with it.
     turned: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
     units: BTreeMap<Digest, BTreeSet<Digest>>,
+}
+
+/// The names that one file declares, as one or more readers see it.
+pub(super) struct Declared {
+    pub file: Vec<u8>,
+    pub destination: Vec<DestDecl>,
+    /// The entities under the old root.
+    pub roots: Vec<RootEntityEntry>,
+    /// The path of each namespace that an owned file opens, also an empty one.
+    pub namespaces: Vec<Vec<Vec<u8>>>,
 }
 
 impl Survey {
@@ -121,6 +132,31 @@ impl Survey {
                     self.units.entry(e.key).or_default().insert(e.unit);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Give `each` what the survey found of names, a file at a time. The facts are
+    /// read again, since only the list of a run that publishes nothing asks for
+    /// them.
+    pub fn declared_names(&self, store: &Store, mut each: impl FnMut(Declared)) -> Result<()> {
+        let malformed = |e: slip_model::wire::Error| Failure::Input(e.to_string());
+        for &id in &self.seen {
+            let bytes = StoreBlobs(store).get(id).map_err(|e| Failure::Input(e.to_string()))?;
+            let blob = FactBlob::from_bytes(&bytes).map_err(malformed)?;
+            let names = blob.row(FACT_KIND_NAMES).map(NamesFact::from_bytes);
+            let names = names.transpose().map_err(malformed)?;
+            let roots = blob.row(FACT_KIND_ROOT_ENTITIES).map(RootEntitiesFact::from_bytes);
+            let roots = roots.transpose().map_err(malformed)?;
+            let members = blob.row(FACT_KIND_MEMBERS).map(MembersFact::from_bytes);
+            let members = members.transpose().map_err(malformed)?;
+            let openings = members.into_iter().flat_map(|fact| fact.openings);
+            each(Declared {
+                destination: names.map_or_else(Vec::new, |fact| fact.dest_decls),
+                roots: roots.map_or_else(Vec::new, |fact| fact.entities),
+                namespaces: openings.map(|opening| opening.namespace_path).collect(),
+                file: blob.file,
+            });
         }
         Ok(())
     }

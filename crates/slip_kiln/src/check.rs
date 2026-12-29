@@ -7,6 +7,7 @@
 //! is compiled.
 
 use kiln_driver::args::{Action, ArgError, Args, AsmKind, Input, Lang, ModuleHeaderJob};
+use kiln_driver::toolchain::LangStd;
 use slip_cdb::check::{FrontEndCheck, Rejection};
 use slip_model::{Command, Language};
 
@@ -169,6 +170,23 @@ fn refusing_argument(program: &str, rest: &[String]) -> String {
 pub fn clang_level(command: &Command) -> Option<u32> {
     let (argv0, rest) = utf8_command(command).ok()?;
     Some(Args::parse_as(&program(&argv0), &front_end_line(&rest)).predef.clang_compat.major())
+}
+
+/// Whether the front end compiles the input of `command` as C++20 or later
+/// (`-std`, `-ansi`, else Kiln's default for C++). `None`: the command is not
+/// UTF-8, has not one input, or names a standard that Kiln does not know.
+pub fn cxx20_or_later(command: &Command) -> Option<bool> {
+    let (argv0, rest) = utf8_command(command).ok()?;
+    let args = Args::parse_as(&program(&argv0), &front_end_line(&rest));
+    let [input] = args.inputs.as_slice() else { return None };
+    if args.ansi || args.input_lang(input) != Lang::Cxx {
+        return Some(false);
+    }
+    let std = match &args.std {
+        Some(std) => LangStd::parse(std)?,
+        None => LangStd::default_for(true),
+    };
+    Some(std.cxx20())
 }
 
 /// The front-end check of the linked Kiln (`spec/cdb.md` §6).
@@ -335,7 +353,8 @@ fn input_language(args: &Args, input: &Input) -> Result<Language, Rejection> {
 
 #[cfg(test)]
 mod tests {
-    use super::{ArgError, Args, front_end_line, written_argument};
+    use super::{ArgError, Args, cxx20_or_later, front_end_line, written_argument};
+    use slip_model::Command;
 
     // spec/cdb.md §6.1: the line is `argv[0] -fsyntax-only
     // -fkiln-reproducible-time argv[1..]` (after `argv[0]`).
@@ -377,6 +396,28 @@ mod tests {
             let args = Args::parse_as(program, &front_end_line(&words));
             assert_eq!(args.errors.first(), Some(&expected_error), "{words:?}");
             assert_eq!(written_argument(&args.errors[0], &words), expected_word);
+        }
+    }
+
+    #[test]
+    fn wp951_the_standard_is_that_of_the_front_end() {
+        for (words, later) in [
+            ("m.cpp", Some(false)),
+            ("-std=c++17 m.cpp", Some(false)),
+            ("-std=gnu++20 m.cpp", Some(true)),
+            ("--std=c++2b m.cpp", Some(true)),
+            ("-std=c++23 -std=c++14 m.cpp", Some(false)),
+            ("-std=c++20 -ansi m.cpp", Some(false)),
+            ("-ansi -std=c++20 m.cpp", Some(true)),
+            ("-std=c17 m.c", Some(false)),
+            ("-std=c++20 -x c++ m.c", Some(true)),
+            ("-std=nothing m.cpp", None),
+            ("-std=c++20", None),
+        ] {
+            let words = std::iter::once("clang++").chain(words.split(' '));
+            let argv = words.map(|word| word.as_bytes().to_vec()).collect();
+            let command = Command { directory: b"/src".to_vec(), argv, env: Vec::new() };
+            assert_eq!(cxx20_or_later(&command), later, "{command:?}");
         }
     }
 }
