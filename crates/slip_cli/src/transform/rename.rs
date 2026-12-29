@@ -113,7 +113,11 @@ pub(crate) fn main(
         let places = if every_build {
             let (plan, round) = (&s.plan, s.round);
             let places = Places::read(&store, &s.plan_id, plan, round, &s.selected, &request)?;
-            if let Some(set) = places.unjudged(&reduced.1, &request) {
+            // §8.4 (WP-962): a place no build compiles is edited only when
+            // asked for.
+            if a.options.write_unjudged
+                && let Some(set) = places.unjudged(&reduced.1, &request)
+            {
                 reduced = unjudged::publish(&store, set, &request)?;
             }
             Some(places)

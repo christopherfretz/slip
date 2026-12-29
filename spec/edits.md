@@ -2614,8 +2614,11 @@ is declared a closed world (`--closed-world`, `verify.md` §9.3), all of it
 is selected, and `--strict-residue` is not given, the readers of the run
 are every build there is. A place that none of them received, and that
 every reader of its file classed (below), is compiled in no build: it does
-not stop `rename`'s `--write` or `--patch`, and is listed. A place that
-one reader received, or that one did not class, stops them as everywhere.
+not stop `rename`'s `--write` or `--patch`; it is left as written, and
+listed. `rename` edits and judges what the given commands compile: a
+database of the build that compiles the place judges it as any other. A
+place that one reader received, or that one did not class, stops them as
+everywhere.
 
 Each rename map job of an owned file classes every identifier token that
 spells the old name and that no claim of the shard covers, from the
@@ -2636,20 +2639,21 @@ classified when one reader has no class for it, or two saw different bytes;
 else `made_operand` when one says so, `dropped_argument` when all do, and
 `other`.
 
-A `dropped_argument` place gets an edit of its own, the new name, with
-the note `unjudged: compiled in no build` and no subject, when no record
-of the file gives the old spelling to anything else: the set has no
+Every such place is left. With `--write-unjudged` (WP-962), and only
+then, a `dropped_argument` place gets an edit of its own, the new name,
+with the note `unjudged: compiled in no build` and no subject, when no
+record of the file gives the old spelling to anything else: the set has no
 `kept`, `unresolved` or refused range in the file, no reader has a
 `received` place there, every reader read the same bytes, every selected
 observer has an `ok` shard, and the file has one link. (In a file where
-the old name is recorded nowhere, that holds.) Any other place is left. The set with these edits
-is the run's edit set: published, applied and verified whole like every
-other (§8.2). If the readers' records were wrong about such a place, the image
+the old name is recorded nowhere, that holds.) Any other place is left
+with the option too. The set with these edits is the run's edit set:
+published, applied and verified whole like every other (§8.2). If the readers' records were wrong about such a place, the image
 shows it, and the run is refused as for any edit.
 
-An unjudged place stays residue `not_compiled`: no observer accounted
-for it. The write is then permitted without `--allow-residue` when every
-residue that is not a label is `not_planned` (a file no reader read) or a
+A place left, and one edited so, is residue `not_compiled`: no observer
+accounted for it. The write is permitted without `--allow-residue` when
+every residue that is not a label is `not_planned` (a file no reader read) or a
 `not_compiled` place of class `made_operand`, `dropped_argument` or
 `other`, the set has no refusal, no pattern is unwitnessed and `unparsed` is 0; the state
 stays `verified_with_residue` and the exit status is 0. A `dependent`,
@@ -2693,7 +2697,7 @@ column in bytes. In version 2 of `RSLT`, `reasons` is absent and read as
 0; in versions 3 to 6 it has no bit above bit 1 set and is 0 unless
 `category` is `dependent`. In version 7 a `not_compiled` entry has none,
 or exactly one of the bits 4, 8, 16 and 64, and 32 only beside 8: the place
-was edited, and no build judged it.
+was edited (`--write-unjudged`), and no build judged it.
 
 The scan is made for a request of kind `rename`. A script has no old
 name to scan for: its result has no residue, and what its run did not
@@ -4137,8 +4141,12 @@ exactly one file of its kind in the store, as for `--plan` (`exec.md`
      twice kept once. `map` and `rename` accept it; with `--transform`, or
      with a value that is no qualified name, it is a usage error.
    - `--strict-residue` (`rename`; not with `--allow-residue`, a usage
-     error): in a closed world too, residue needs `--allow-residue`, and
-     no place is written unjudged (§8.4, WP-947).
+     error): in a closed world too, residue needs `--allow-residue`
+     (§8.4, WP-947).
+   - `--write-unjudged` (`rename`; not with `--strict-residue`, a usage
+     error): in a closed world, a macro argument that every reader dropped
+     is edited too, unjudged (§8.4, WP-962). Without it such a place is
+     left and listed. In an open world it changes nothing.
    - `--owned`, `--readonly` and `--rebuilt` are made real paths. A path
      given in two of them, once resolved, is an `Input` error (`<path>:
      given as --owned and as --rebuilt`); `--rebuilt` without `--owned`
@@ -4358,8 +4366,8 @@ member a template calls into `verified_with_residue`, a state that then
 says nothing.
 
 The `renamed` line counts the edits some observer claimed, the edits none
-judged, and the residue that is neither a label nor edited. It counts the
-edit set's, as the `edit` line does: whether the tree was written is said
+judged (0 without `--write-unjudged`), and the residue that is neither a
+label nor edited. It counts the edit set's, as the `edit` line does: whether the tree was written is said
 by `written`. A `place` line follows for each of the last two, in the residue's order. `<class>` is
 `made_operand`, `dropped_argument`, `other`, `received` or `not_classified` for a
 `not_compiled` place, and `dependent` or `not_planned` for those. The
