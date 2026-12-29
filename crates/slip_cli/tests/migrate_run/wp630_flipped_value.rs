@@ -277,15 +277,32 @@ fn wp630_a_specialization_for_the_destination_that_flips_a_value_is_not_publishe
     nothing_is_published("specialization", CONCEPTS, [1, 2], dependency, &programs);
 }
 
-const NOEXCEPT_DEP: &str = "void hit(int);\nnamespace acme { void hit(int) noexcept; }\n\
+const NOEXCEPT_DEP: &str = "#define NAME(X) X\n\
+                            void hit(int);\nnamespace acme { void hit(int) noexcept; }\n\
                             template <int N> struct I { static constexpr int n = N; };\n";
 
+/// The callee is in the argument of a macro, where it is offered in no other spelling.
 fn noexcept_program(uses: &str) -> String {
     format!(
         "#include \"dep/dep.h\"\n\
-         namespace legacy {{ struct X {{ X() noexcept(noexcept(hit(0))) {{}} }}; }}\n\
+         namespace legacy {{ struct X {{ X() noexcept(noexcept(NAME(hit)(0))) {{}} }}; }}\n\
          {uses}int main() {{ return sizeof(a) / sizeof(int); }}\n"
     )
+}
+
+/// The same program with the plain name: the engine writes `::hit`, which is the function
+/// of the source, and nothing flips (WP-964).
+fn the_path_is_published(name: &str, source: &str, value: i32) {
+    let source = source.replace("NAME(hit)", "hit");
+    let gcc = both_gcc();
+    for standard in CONCEPTS {
+        let tag = format!("flip-noexcept-{name}-path-{standard}");
+        let (patch, _, summary, values) =
+            migrated_with(&gcc, &tag, standard, ENGINE, &source, NOEXCEPT_DEP);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+        assert!(patch.contains("noexcept(::hit(0))"), "{tag}: {patch}");
+        assert_eq!(values, vec![vec![value; gcc.len() + 1]; 2], "{tag}");
+    }
 }
 
 /// The constructor of the moved class is `noexcept` only in `acme`, where `hit` is
@@ -303,6 +320,7 @@ fn wp630_a_flipped_noexcept_in_a_constraint_is_not_published() {
         "derived_changed Z<legacy::X *>::n::<value>",
         "derived_changed legacy::X::X()::<operands>",
     ];
+    the_path_is_published("constraint", &source, 1);
     let programs = [("constraint", source, "base_verified", &findings[..])];
     nothing_is_published("noexcept", CONCEPTS, [1, 2], NOEXCEPT_DEP, &programs);
 }
@@ -324,6 +342,7 @@ fn wp630_a_flipped_noexcept_behind_an_alias_is_not_published() {
         "derived_changed v<int>::<value>",
         "derived_indeterminate bindings in alias R<int>: unaccounted substitution/unaccounted",
     ];
+    the_path_is_published("alias", &source, 2);
     let programs = [("alias", source, "base_verified", &findings[..])];
     nothing_is_published("noexcept", CONCEPTS, [2, 1], NOEXCEPT_DEP, &programs);
 }

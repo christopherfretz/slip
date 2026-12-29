@@ -146,7 +146,7 @@ namespace { constexpr int g(int) { return 7; } }
 constexpr int g(long) { return 5; }
 namespace llvm::sys { namespace refuted_argument_23 { template <class F> struct S { static int r() { return F{}(); } }; using L = S<decltype([] { return g(0); })>; } }
 int main() { return llvm::sys::refuted_argument_23::L::r(); }
-//== refuted_value_23 c++23 7 - derived_changed llvm::sys::refuted_value_23::k()::local(0)
+//== refuted_value_23 c++23 7 -/-/-+7 derived_changed llvm::sys::refuted_value_23::k()::local(0)
 //-- ../dep.h
 namespace llvm::msys { namespace refuted_value_23 { struct Dep { int v; }; constexpr int g(int) { return 1; } } }
 //-- m.cpp

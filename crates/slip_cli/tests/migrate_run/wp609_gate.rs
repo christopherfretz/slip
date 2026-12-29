@@ -420,8 +420,10 @@ fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
 
 /// A class that only `struct Nowhere *` in a block declares is recorded
 /// (WP-652), so the function that names it has no gap. The function that changes
-/// has a `changed` row, and no mode publishes it. Without the change every mode
-/// publishes it, verified.
+/// has a `changed` row, and no mode publishes it so. The engine then writes
+/// `::Dep` (WP-964), which is right; a name in the argument of a macro has no such
+/// offer, and nothing is published. Without the change every mode publishes it,
+/// verified.
 ///
 /// In the last program the image finds a `Nowhere` of the destination. Until
 /// WP-652 the function was indeterminate in the source only, and the ordinary
@@ -430,16 +432,23 @@ fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
 fn a_class_that_a_block_declares_hides_no_change_beside_it() {
     let _back_out = back_out::back_out();
     let programs = [
-        ("same", DEP.to_owned(), Some(7)),
-        ("changed", format!("{DEP_OF_ACME}{DEP}"), None),
-        ("one-image", format!("namespace acme {{ struct Nowhere; }}\n{DEP_OF_ACME}{DEP}"), None),
+        ("same", DEP.to_owned(), "Dep", [Some(7); 2]),
+        ("changed", format!("{DEP_OF_ACME}{DEP}"), "Dep", [None, Some(7)]),
+        ("changed-macro", format!("{NAME}{DEP_OF_ACME}{DEP}"), "NAME(Dep)", [None; 2]),
+        (
+            "one-image",
+            format!("{NAME}namespace acme {{ struct Nowhere; }}\n{DEP_OF_ACME}{DEP}"),
+            "NAME(Dep)",
+            [None; 2],
+        ),
     ];
-    let main = "#include \"dep/d.h\"\nnamespace legacy {\n\
+    let with_dep = "#include \"dep/d.h\"\nnamespace legacy {\n\
         int h() { struct Nowhere *p = nullptr; return Dep().k() + (p != nullptr); }\n}\n\
         int main() { return legacy::h(); }\n";
     for standard in STANDARDS {
-        for (name, dep, after) in &programs {
+        for (name, dep, written, [after, engine]) in &programs {
             let root = test_root(&format!("wp609-block-class-by-hand-{name}-{standard}"));
+            let main = &with_dep.replace("Dep()", &format!("{written}()"));
             let moved = main.replace("legacy", "acme");
             for (main, value) in [(main, 7), (&moved, after.unwrap_or(50))] {
                 let exit = gnu_exit("g++-14", &root, &[&format!("-std={standard}")], dep, main);
@@ -449,6 +458,7 @@ fn a_class_that_a_block_declares_hides_no_change_beside_it() {
                 let tag = format!("block-class-{name}-{mode}");
                 let end = migrate(&tag, standard, options, dep, main);
                 let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
+                let after = if mode == JUDGED.0 { engine } else { after };
                 assert_eq!(end.exits, (7, *after), "{at}");
                 if after.is_some() {
                     assert_eq!(get_u64(&end.gate, "unverified"), Some(0), "{at}");
@@ -523,6 +533,8 @@ fn known_wrong_a_gap_in_one_image_or_around_the_changed_name_is_published() {
 /// The one name of `<meta>` that the programs need, without the header.
 const INFO: &str = "#include \"dep/d.h\"\n\
     namespace std { namespace meta { using info = decltype(^^int); } }\n";
+/// Nothing offers another spelling for a name in the argument of this macro.
+const NAME: &str = "#define NAME(X) X\n";
 /// Programs in which a reflection is only a template argument, and which ask
 /// what specialisation it makes: by its static, or by its address. The
 /// destination has an entity of the same name.
@@ -532,14 +544,14 @@ const REFLECTED: [(&str, &str, &str); 2] = [
         "void on_open();",
         "template <std::meta::info E> int hits = 0;\n\
          inline int read_open() { return hits<^^on_open> == 1 ? 7 : 50; }\n\
-         namespace legacy { int h() { hits<^^on_open>++; return ::read_open(); } }\n",
+         namespace legacy { int h() { hits<^^NAME(on_open)>++; return ::read_open(); } }\n",
     ),
     (
         "address",
         "struct Dep {};",
         "template <std::meta::info E> int id = 0;\n\
          int *outer() { return &id<^^Dep>; }\n\
-         namespace legacy { int h() { return &id<^^Dep> == ::outer() ? 7 : 50; } }\n",
+         namespace legacy { int h() { return &id<^^NAME(Dep)> == ::outer() ? 7 : 50; } }\n",
     ),
 ];
 
@@ -548,13 +560,14 @@ const REFLECTED: [(&str, &str, &str); 2] = [
 /// which returns 50 for 7 with GCC 16. Before that the ordinary mode published
 /// both. No row is undecided. The engine leaves the function in place, and then
 /// nothing moves. The ladders plan the stay themselves, so their gate has no
-/// reader to reject.
+/// reader to reject. The name is in the argument of a macro: a plain one has its
+/// path (WP-964), and that image is right.
 #[test]
 fn a_reflection_says_which_specialisation_a_program_uses() {
     let _back_out = back_out::back_out();
     const NOT_RUN: i32 = -1;
     for (name, declared, program) in REFLECTED {
-        let dep = format!("namespace acme {{ {declared} }}\n{declared}\n");
+        let dep = format!("{NAME}namespace acme {{ {declared} }}\n{declared}\n");
         let main = format!("{INFO}{program}int main() {{ return legacy::h(); }}\n");
         let moved = main.replace("legacy", "acme");
         let root = test_root(&format!("wp609-reflected-{name}"));

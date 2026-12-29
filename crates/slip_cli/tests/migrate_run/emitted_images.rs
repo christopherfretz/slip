@@ -800,9 +800,9 @@ fn wp713_a_call_of_a_template_that_prints_alike_is_published() {
 /// front end gives no name to g++. It is paired by its order, and published.
 /// With Clang the image has a row that differs (WP-799), so the comparison
 /// decides it. It refuses it for a call of the other `g`, and the next image
-/// calls `::g` (WP-964). Where `::g` is another function, the comparison names
-/// `k`, and `h`, which owns the name with the lambda (WP-863 §2): both stay, a
-/// KNOWN LOSS. Either rule alone holds `k` only and publishes `h`.
+/// calls `::g` (WP-964). A name in the argument of a macro has no such offer: the
+/// comparison names `k`, and `h`, which owns the name with the lambda (WP-863 §2),
+/// and both stay, a KNOWN LOSS. Either rule alone holds `k` only and publishes `h`.
 #[test]
 fn wp862_a_name_that_holds_a_lambda_is_published() {
     let _back_out = back_out::back_out();
@@ -814,10 +814,10 @@ inline int k() { return h<[] { return g(0); }>(); }
 }
 int main() { return legacy::k(); }
 ";
-    let refuted = format!("namespace {{ {global}}}\nconstexpr int g(long) {{ return 5; }}\n{main}");
+    let kept = format!("#define NAME(X) X\n{global}{}", main.replace("g(0)", "NAME(g)(0)"));
     let main = format!("{global}{main}");
     let program = Program { tag: "unread", dep, main: &main };
-    let refuted = Program { tag: "unread-refuted", dep, main: &refuted };
+    let kept = Program { tag: "unread-macro", dep, main: &kept };
     let mut compilers = gccs("a lambda as a template argument");
     compilers.push(clang());
     for standard in STANDARDS {
@@ -828,7 +828,7 @@ int main() { return legacy::k(); }
             ran.published(compiler, standard, [7, 7]);
             if compiler.name == "clang" {
                 assert!(ran.patch.contains("return ::g(0);"), "{}: {}", ran.at, ran.patch);
-                let ran = refuted.run_with(compiler, standard, mode, &["-O0"]);
+                let ran = kept.run_with(compiler, standard, mode, &["-O0"]);
                 assert_eq!(ran.patch, "", "{}", ran.at);
                 assert_eq!(get_str(&ran.summary, "stop_reason"), Some("base_verified"));
                 let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
