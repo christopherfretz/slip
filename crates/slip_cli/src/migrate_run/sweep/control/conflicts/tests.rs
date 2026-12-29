@@ -9,6 +9,7 @@ use crate::migrate_run::second;
 use slip_model::Phase;
 use slip_model::designator::{Designator, DesignatorHow};
 use slip_model::keys::Name;
+use slip_model::outcome_digest::UnitVerdict;
 use slip_model::verdict::{Site as Mark, Where};
 use slip_verify::run::migration::Undecided as OpenRows;
 
@@ -657,9 +658,14 @@ struct Refused {
     equal_by: Option<&'static str>,
     but_for: Option<BTreeSet<Digest>>,
     stop: protocol::Stop,
+    /// What its outcome digest says.
+    over: Option<Over>,
+    /// What else is measured.
+    more_of: fn(&mut Measured),
 }
 
 const JUDGE: &str = "a judge";
+const IMAGE: &str = "the image is refused for more than its readers";
 
 fn open_finding(kind: FindingKind, key: u8, line: u64) -> Finding {
     let pre = Mark { file: b"/src/m.cpp".to_vec(), line, column: 1, ..Mark::default() };
@@ -674,8 +680,11 @@ fn open_finding(kind: FindingKind, key: u8, line: u64) -> Finding {
     }
 }
 
-/// What a `waive` line for each cause of the reader comes to: `Ok` if it is accepted.
-fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> {
+/// What `test` says of the image with that reader, and of how its search ended.
+fn with_refused<R>(
+    change: impl FnOnce(&mut Refused),
+    test: impl FnOnce(&Judged<'_>, protocol::Stop) -> R,
+) -> R {
     let mut of = Refused {
         findings: vec![open_finding(FindingKind::Indeterminate, 2, 3)],
         found: Some(0),
@@ -686,6 +695,8 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
         equal_by: Some(JUDGE),
         but_for: Some(BTreeSet::from([READER])),
         stop: protocol::Stop::Rejected,
+        over: None,
+        more_of: |_| (),
     };
     change(&mut of);
     let rows = judged_rows(&of.findings);
@@ -702,6 +713,8 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
     m.verdict.unaccepted.insert(READER);
     m.verdict.missing.extend(of.lost.then_some(READER));
     m.verdict.undecided.insert(READER, of.open);
+    m.verdict.over.extend(of.over.map(|over| (READER, over)));
+    (of.more_of)(&mut m);
     let overlay = Overlay {
         edits: Digest([1; 32]),
         files: vec![],
@@ -730,6 +743,13 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
             tried: &Tried::new(),
             accepted: false,
         };
+        test(&judged, of.stop)
+    })
+}
+
+/// What a `waive` line for each cause of the reader comes to: `Ok` if it is accepted.
+fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> {
+    with_refused(change, |judged, stop| {
         // The first line about the reader adds its other rows to the list.
         let mut lines = Vec::new();
         for _ in 0..2 {
@@ -743,7 +763,7 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
             };
             lines = causes.items.iter().map(line).collect();
         }
-        match judged.apply((&lines, None), of.stop) {
+        match judged.apply((&lines, None), stop) {
             Ok(Applied::Accepted(accepted, over)) => {
                 let readers: Vec<_> = accepted.each().map(waive::Waived::reader).collect();
                 assert_eq!(readers, [READER]);
@@ -761,7 +781,6 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
 #[test]
 fn wp952_a_line_accepts_a_reader_only_with_all_that_is_asked() {
     const ROW: &str = "a row of the item differs, or is not shown to be equal";
-    const IMAGE: &str = "the image is refused for more than its readers";
     assert_eq!(waived(|_| ()), Ok(()));
     let refused = |what: &str, change: &dyn Fn(&mut Refused), part: &str| {
         let why = waived(|of| change(of)).expect_err(what);
@@ -786,5 +805,76 @@ fn wp952_a_line_accepts_a_reader_only_with_all_that_is_asked() {
     for stop in [protocol::Stop::ReaderRetryDisagreed, protocol::Stop::RegressionWithoutDifference]
     {
         refused("two answers that disagree", &|of| of.stop = stop, IMAGE);
+    }
+}
+
+/// What is refused of the reader although its digest is equal, or its rows if that
+/// accepts it. No line of the steps file is given.
+fn overruled(change: impl FnOnce(&mut Refused)) -> std::result::Result<Vec<String>, String> {
+    let change = |of: &mut Refused| {
+        of.findings = vec![
+            open_finding(FindingKind::Changed, 2, 3),
+            Finding { name: "g".into(), ..open_finding(FindingKind::Changed, 5, 5) },
+            open_finding(FindingKind::Indeterminate, 6, 3),
+        ];
+        of.over = second::tests::over(READER, UnitVerdict::Equal, None);
+        change(of);
+    };
+    with_refused(change, |judged, stop| {
+        let (published, over) = match judged.apply((&[], None), stop).unwrap() {
+            Applied::Accepted(waived, over) => {
+                assert_eq!(waived.each().count(), 0);
+                (true, over)
+            }
+            Applied::Refused(_, over) => (false, over),
+            Applied::Wrong(_, why) => panic!("{why}"),
+        };
+        assert_eq!((published, over.accepted.len()), (over.is(READER), usize::from(published)));
+        let rows = |rows: &BTreeSet<second::Refusing>| {
+            rows.iter().map(|row| format!("{} {}", row.kind, row.entity)).collect()
+        };
+        match over.refused.get(&READER) {
+            Some((_, why)) => Err(why.clone()),
+            None => Ok(over.accepted.get(&READER).map(|(_, all)| rows(all)).unwrap_or_default()),
+        }
+    })
+}
+
+/// WP-979: an equal digest accepts a reader over rows of the class `proof`, and names
+/// those that refuse it. Anything else that speaks against the reader or the image keeps
+/// the refusal, and is said.
+#[test]
+fn wp979_an_equal_digest_speaks_against_proof_rows_alone() {
+    assert_eq!(overruled(|_| ()), Ok(vec!["Changed f".to_owned(), "Changed g".to_owned()]));
+    let refused = |what: &str, change: &dyn Fn(&mut Refused), part: &str| {
+        let why = overruled(|of| change(of)).expect_err(what);
+        assert!(why.contains(part), "{what}: {why}");
+    };
+    let spelling: fn(&mut Measured) = |m| {
+        let place = Some(Place::At(b"/src/t.h".to_vec(), 7));
+        let kind = ("diagnostic", None);
+        m.rows.add(READER, OTHER, "diagnostic", Value::Null);
+        m.rows.place(OTHER, RowId { reader: READER, kind, place });
+    };
+    refused("an item of another class", &|of| of.more_of = spelling, "an item of class spelling");
+    let split: fn(&mut Measured) = |m| m.rows.add(READER, OTHER, issues::SPLIT, Value::Null);
+    refused("a split unit", &|of| of.more_of = split, "");
+    refused("more than rows", &|of| of.by_rows = false, "more against it than rows");
+    refused("a row that is not written", &|of| of.more = 1, "not every row of it is recorded");
+    refused("no verdict", &|of| of.lost = true, "it has no verdict");
+    refused("an image that is wrong", &|of| of.but_for = None, IMAGE);
+    for stop in [protocol::Stop::ReaderRetryDisagreed, protocol::Stop::RegressionWithoutDifference]
+    {
+        refused("two answers that disagree", &|of| of.stop = stop, IMAGE);
+    }
+    let check = |of: &mut Refused| {
+        let answer = second::tests::said("other code");
+        of.over = second::tests::over(READER, UnitVerdict::Equal, Some(answer));
+    };
+    refused("a compiler that disagrees", &check, "compiled code differs: other code");
+    // Where the digest is not equal, nothing is said that it has not said elsewhere.
+    for unit in [UnitVerdict::EqualInCore, UnitVerdict::Different, UnitVerdict::Unknown] {
+        let said = overruled(|of| of.over = second::tests::over(READER, unit, None));
+        assert_eq!(said, Ok(vec![]), "{unit:?}");
     }
 }

@@ -1836,6 +1836,7 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
 #[cfg(test)]
 pub(super) mod tests {
     use slip_exec::store::Access;
+    use slip_model::outcome_digest::{OutcomeDigest, UnitVerdict};
     use slip_model::verdict::FindingKind;
     use slip_model::{Command, FileRef, Language, Origin};
     use slip_verify::run::migration::{JudgedRow, RowClass};
@@ -1863,6 +1864,29 @@ pub(super) mod tests {
                 }
             }
         }
+    }
+
+    /// What an outcome digest with the verdict `unit` says of `reader`, which verify
+    /// refuses, and what its compiler does.
+    pub fn over(reader: Digest, unit: UnitVerdict, answer: Option<Answer>) -> Option<Over> {
+        let said = OutcomeDigest { unit, ..OutcomeDigest::unknown("a made reason") };
+        let how = (DigestUse::First, true, false);
+        over_of(reader, &said, how, true).map(|over| Over { answer, ..over })
+    }
+
+    /// `changes`: the reader reads a file that the image changes.
+    pub fn over_of(
+        reader: Digest,
+        said: &OutcomeDigest,
+        how: (DigestUse, bool, bool),
+        changes: bool,
+    ) -> Option<Over> {
+        let observer = Observer { id: reader, ..observer() };
+        let edits = BTreeMap::from([("/s/a.h".into(), Vec::new())]);
+        let file = if changes { "/s/a.h" } else { "/s/b.h" };
+        let readers = [Reader { observer: &observer, inputs: Some([file.into()].into()) }];
+        let mut digests = BTreeMap::from([(reader, Digested::of(said))]);
+        over_records(how, &mut digests, (&readers, &edits)).remove(&reader)
     }
 
     /// An `equal` in which `moved` entities are written with a moved name.
