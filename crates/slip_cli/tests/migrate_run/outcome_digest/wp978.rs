@@ -181,3 +181,91 @@ inline int h() { return 0; }
     assert_eq!((ended.table("refused", "equal"), ended.table("refused", "different")), (1, 1));
     assert_eq!(not_live(&ended), [1, 0, 1, 1]);
 }
+
+/// One row of the unit is unknown, and another one, which stands before it in the unit, is
+/// equal in core. The item's message has the reason, with its side.
+#[test]
+fn wp978_the_message_of_an_unknown_has_the_reason_of_its_row() {
+    let main = "namespace acme { inline int there() { return 0; } }
+namespace legacy {
+template <class T> int g() { if constexpr (__builtin_strlen(__PRETTY_FUNCTION__) > 30) return 1; else return 0; }
+int h() { return 5; }
+int __attribute__((alias(\"_ZN6legacy1hEv\"))) ag();
+}
+int main() { return legacy::g<int>() + legacy::ag() + acme::there(); }\n";
+    let ended = without_a_compiler("reason", &program("wp978-reason", main), &ONLY);
+    let item = ended.refused();
+    assert_eq!(what(item), ["proof", "digest_unknown"], "{item:?}");
+    let verdicts: Vec<_> = rows(get_field(item, "evidence").unwrap(), "digest")
+        .iter()
+        .map(|row| get_str(row, "verdict").unwrap())
+        .collect();
+    assert_eq!(verdicts, ["unknown", "equal_in_core"], "{item:?}");
+    let message = get_str(item, "message").unwrap();
+    assert!(message.contains("image: SymbolNameString"), "{message}");
+}
+
+/// A known limit of the front end's digest: the symbol name of an entity that moves,
+/// written as text. The front end compares an asm label, `asm` at namespace scope and `asm`
+/// in a function as strings. The text is the same in the image, and the symbol is not.
+///
+/// The first end is WRONG: `only`, and `first` without the cross-check, publish the image.
+/// With the label it returns 2 and not 0. It has to become a refusal when the front end
+/// answers `unknown` here, as it does for the target of an `alias`. The compiled comparison
+/// refuses the image.
+#[test]
+fn wp978_known_limit_a_symbol_name_in_asm_text_reads_equal() {
+    let label = "namespace acme { inline int there() { return 0; } }
+namespace legacy { int g() { return 5; } }
+extern __attribute__((weak)) int ref() asm(\"_ZN6legacy1gEv\");
+int main() { return (ref ? ref() : 7) - 5 + acme::there(); }\n";
+    let block = "namespace acme { inline int there() { return 0; } }
+namespace legacy { int v = 3; }
+extern \"C\" int alias_v;
+asm(\".globl alias_v\\n.set alias_v, _ZN6legacy1vE\\n\");
+int main() { return alias_v - 3 + acme::there(); }\n";
+    // The block is in a header, so nothing in `m.cpp` changes its place.
+    let lib = "#pragma once\nnamespace legacy { int v = 3; }\n";
+    let inside = "#include \"lib.h\"
+extern \"C\" int alias_v;
+int main() {
+  asm(\".globl alias_v\\n.set alias_v, _ZN6legacy1vE\\n\");
+  return alias_v - 3;
+}\n";
+    let by = |_: &Path| clang().path.display().to_string();
+    for (tag, files) in [
+        ("label", vec![("m.cpp", label)]),
+        ("block", vec![("m.cpp", block)]),
+        ("inside", vec![("lib.h", lib), ("m.cpp", inside)]),
+    ] {
+        let case = Case::new(&format!("wp978-asm-{tag}"), &files);
+        for how in [ONLY, FIRST] {
+            let ended = run_by(&format!("asm-{tag}-{}", how[1]), &case, by, &how);
+            assert_eq!((ended.code, ended.table("accepted", "equal")), (0, 1), "{}", ended.out);
+            assert!(ended.ran.patch.contains("+namespace acme { int "), "{}", ended.ran.patch);
+            if tag == "label" {
+                moved(&ended.ran, &clang(), STANDARD, [0, 2]);
+            }
+        }
+
+        let options = [&FIRST[..], &[CROSS]].concat();
+        let crossed = run_by(&format!("asm-{tag}-cross"), &case, by, &options);
+        let off = run_by(&format!("asm-{tag}-off"), &case, by, &[]);
+        for (ended, kind, begin) in [
+            (
+                crossed,
+                "cross_check_unanswered",
+                "the outcome digest is equal, and the cross-check has no answer: ",
+            ),
+            (off, "compiled", ""),
+        ] {
+            let item = ended.refused();
+            assert_eq!(what(item), ["proof", kind], "{tag}: {item:?}");
+            let message = get_str(item, "message").unwrap();
+            assert!(message.starts_with(begin), "{tag}: {message}");
+            let words = "the symbol is one entity in the source and another in the image, first at \
+                         `_ZN6legacy1";
+            assert!(message.contains(words), "{tag}: {message}");
+        }
+    }
+}

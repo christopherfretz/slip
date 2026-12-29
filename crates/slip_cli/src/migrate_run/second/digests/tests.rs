@@ -426,3 +426,20 @@ fn wp978_an_added_row_counts_where_it_is_not_live_and_decides_where_it_is() {
         assert_eq!((end(&without), end(&with)), (End::Accepted, End::Compiled));
     }
 }
+
+/// WP-978 §1, R4. The message names one row. Where the unit is not known it is one that
+/// has the reason, wherever the row stands. In a unit with another verdict it is the
+/// first row that names a difference, as before.
+#[test]
+fn wp978_the_message_has_the_reason_of_an_unknown() {
+    use RowVerdict::{Different, EqualInCore, Unknown};
+    let words = |unit, rows: &[RowVerdict]| Digested::of(&made(unit, rows)).words();
+    for rows in [[Unknown, EqualInCore], [EqualInCore, Unknown]] {
+        let open = words(UnitVerdict::Unknown, &rows);
+        assert!(open.contains(OPEN), "{rows:?}: {open}");
+    }
+    for rows in [[Unknown, Different], [Different, Unknown]] {
+        let different = words(UnitVerdict::Different, &rows);
+        assert!(different.ends_with(" different"), "{rows:?}: {different}");
+    }
+}
