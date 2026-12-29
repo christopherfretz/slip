@@ -951,6 +951,34 @@ fn wp915_the_name_of_a_local_type_counts_where_an_object_has_a_given_name() {
     assert!(found.type_names.is_empty());
 }
 
+/// Before the text of an `asm` statement g++ says where it is written, by a comment.
+/// The image has another path and often another line there, which is no difference.
+/// The text of the statement is compared, with a comment of its own.
+#[test]
+fn the_place_of_an_asm_statement_is_not_compared() {
+    let map = map(&["legacy::f()"], &[]);
+    let f = |space: &str, mark: &str, place: &str, text: &str| {
+        let [begin, end] = [format!("{mark} {place} 1"), format!("{mark} 0 \"\" 2")];
+        function(
+            &format!("_ZN{}{space}1fEv", space.len()),
+            &["#APP", &begin, text, &end, "#NO_APP"],
+        )
+    };
+    for mark in ["#", "//"] {
+        let source = f("legacy", mark, "8 \"/src/m.cpp\"", "nop");
+        let verdict =
+            |place: &str, text: &str| said(&source, &f("acme", mark, place, text), &map).verdict;
+        let image = "11 \"/image/a \"b\" 2/_Zm.string.cpp\"";
+        assert_eq!(verdict(image, "nop"), Verdict::Equal, "{mark}");
+        assert_ne!(verdict(image, "ret"), Verdict::Equal, "{mark}");
+    }
+    let source = f("legacy", "//", "8 \"m.cpp\"", "nop");
+    for other in ["8 \"m.cpp\" nop", "8 m.cpp", "\"m.cpp\"", "x \"m.cpp\""] {
+        let image = f("acme", "//", other, "nop");
+        assert_ne!(said(&source, &image, &map).verdict, Verdict::Equal, "{other}");
+    }
+}
+
 /// WP-915 §2: what an `asm` statement of the program defines is no name of a type,
 /// whatever it is called, and the text counts. What the compiler writes behind the
 /// statement is one again. A region without an end has all that follows.
