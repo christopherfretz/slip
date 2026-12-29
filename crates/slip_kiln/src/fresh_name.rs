@@ -636,8 +636,8 @@ fn within(spans: &[Span], at: Loc) -> bool {
 /// `d` is a template, a template's pattern or parameter, or inside one, by
 /// its semantic or lexical context, by the declaration that holds the lambda
 /// it is in, or by the front end's own mark of a dependent context (a lambda
-/// in a variable template has the namespace for its context). A chain that does not end within the
-/// bound counts as one.
+/// in a variable template has the namespace for its context). A chain that
+/// does not end within the bound counts as one.
 fn templated(unit: &Unit<'_>, d: DeclId) -> bool {
     let ast = unit.ast();
     let (mut todo, mut seen) = (vec![d], Vec::new());
