@@ -129,11 +129,11 @@ fn wp908_known_loss_an_edges_only_binding_row_in_any_code_is_refused() {
 /// program where only the found set changes is refused like the wrong one.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_at_any_place_is_refused() {
-    let _back_out = back_out::back_out();
     const OWN: &str = "#pragma once
 #include \"dep/t.h\"
 namespace legacy { struct K { int k = 0; }; }
 ";
+    let _back_out = back_out::back_out();
     let itself = format!(
         "{OWN}template <class T, class = void> struct can {{ static constexpr int v = 5; static int own() {{ return can<T>::v; }} }};
 template <class T> struct can<T, decltype(void(put(other::Os(), T())))> {{ static constexpr int v = 11; static int own() {{ return can<T>::v; }} }};

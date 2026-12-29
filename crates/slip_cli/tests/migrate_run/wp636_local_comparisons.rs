@@ -246,9 +246,9 @@ inline std::strong_ordering operator<=>(const ext::G &a, const ext::G &b) { retu
 /// ordinary run keeps the two together and moves something else.
 #[test]
 fn wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison() {
-    let _back_out = back_out::back_out();
     const EQUAL: &str = "bool operator==(const N &) const = default;";
     const SIZE: &str = "static int s() { return SIZE(); }";
+    let _back_out = back_out::back_out();
     let of = |member: &str, size: &str, compare: &str| {
         format!("template <class T> struct N {{ {member} g; {size} {compare} }};")
     };
