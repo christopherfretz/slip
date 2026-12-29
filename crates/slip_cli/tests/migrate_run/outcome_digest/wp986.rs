@@ -21,20 +21,21 @@ template <class E> struct is_mask<E, decltype(void(E::{trait_name}))> {{
 }};
 template <class E> using mask = typename only<is_mask<E>::value, E>::type;\n"
     );
-    for operator in operators {
-        out += "template <class E, class = mask<E>> constexpr E ";
-        out += &match operator.strip_suffix('=') {
+    let templates = operators.iter().map(|operator| {
+        let rest = match operator.strip_suffix('=') {
             Some(op) => format!(
-                "&operator{operator}(E &a, E b) {{ return a = E(unsigned(a) {op} unsigned(b)); }}\n"
+                "&operator{operator}(E &a, E b) {{ return a = E(unsigned(a) {op} unsigned(b)); }}"
             ),
-            None if *operator == "~" => format!(
-                "operator~(E a) {{ return E(~unsigned(a) & unsigned(E::{trait_name})); }}\n"
-            ),
+            None if *operator == "~" => {
+                format!("operator~(E a) {{ return E(~unsigned(a) & unsigned(E::{trait_name})); }}")
+            }
             None => format!(
-                "operator{operator}(E a, E b) {{ return E(unsigned(a) {operator} unsigned(b)); }}\n"
+                "operator{operator}(E a, E b) {{ return E(unsigned(a) {operator} unsigned(b)); }}"
             ),
         };
-    }
+        format!("template <class E, class = mask<E>> constexpr E {rest}\n")
+    });
+    out.extend(templates);
     out + "}\n"
 }
 
