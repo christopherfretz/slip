@@ -144,7 +144,7 @@ mod tests {
     use super::*;
     use crate::case_scratch::Scratch;
     use slip_kiln::kiln::definition_lookup::{
-        DeclIdentityMoveError as Error, DestinationCollisionKind,
+        DeclIdentityMoveError as Error, DestinationCollisionKind, MergedEntity,
     };
     use slip_kiln::{ParseOptions, tree::Tree};
 
@@ -169,13 +169,13 @@ mod tests {
             Error::DestinationCollision {
                 incoming: d,
                 existing: other,
-                kind: DestinationCollisionKind::Redundant,
+                kind: DestinationCollisionKind::OneEntity(MergedEntity::Function),
             },
             Error::DestinationInlineMismatch { incoming: d, existing: other },
             Error::DestinationCollision {
                 incoming: d,
                 existing: other,
-                kind: DestinationCollisionKind::DifferentTargets,
+                kind: DestinationCollisionKind::SpecializationMayRebind { primary: other },
             },
             Error::DestinationAmbiguous { incoming: d, scope: other, existing: other },
         ] {
