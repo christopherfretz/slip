@@ -914,7 +914,7 @@ fn write_slot(
 /// writes its roots and rows, even when several keys delegate to it.
 ///
 /// Returns the same of the delegations that the substitution produced ([`Kept`]),
-/// each with the account of its target.
+/// each with the account of its target and whether that diverged.
 fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Edges) -> Stream {
     let refs = &w.ast.written_refs;
     let roles = refs.subst_delegation_roles(id);
@@ -945,6 +945,7 @@ fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Ed
         encoded.push((one.as_bytes().to_vec(), tag, edge.kind));
         if roles.get(i) != Some(&DelegationRole::Attempt) {
             write_account(&mut one, target.and_then(|t| refs.subst_key(t).unaccounted()));
+            one.uv(u64::from(target.is_some_and(|t| refs.subst_diverged(t))));
             kept.absorb_stream(&one);
             produced.push(one.as_bytes().to_vec());
         }

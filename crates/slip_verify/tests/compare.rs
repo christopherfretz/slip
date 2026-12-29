@@ -639,7 +639,7 @@ fn wp937_a_key_that_keeps_the_same_is_not_counted() {
     // Another part is kept, or one image has no such row (an attempt), or two.
     assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&one, &[(1, 2, 8)]]), 1);
     assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&one, &[]]), 1);
-    assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&one, &[(1, 2, 8), (1, 2, 9)]]), 1);
+    assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&one, &[(1, 2, 9), (1, 2, 10)]]), 1);
     // The rows are of another key.
     assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&[(2, 1, 9)], &[(2, 2, 9)]]), 1);
     // The unit of an attempt, which has no row, differs beside it; and so does another

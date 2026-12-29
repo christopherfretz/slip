@@ -1,7 +1,9 @@
 //! A candidate that a substitution tries and drops, and one that it selects (WP-937,
 //! `spec/landed/verify/WP-937.md`).
 
-use slip_model::verdict::FindingKind::{self, Changed, DerivedChanged, DerivedIndeterminate};
+use slip_model::verdict::FindingKind::{
+    self, Changed, DerivedChanged, DerivedIndeterminate, SideEffectUnplaced,
+};
 
 use super::changed_callee::{FOUND, found_another};
 use super::could_find_rows::{first_shard, judged};
@@ -47,6 +49,15 @@ std::enable_if_t<!std::is_reference_v<OStream> && std::is_base_of_v<raw, OStream
 operator<<(OStream &&os, const T &) { return static_cast<OStream &&>(os); }";
 /// `R` can be printed as a pointer, by the member of the stream.
 const POINTER: &str = "const int *p; operator const int *() const { return p; }";
+
+/// One that asks for a member of a class before it drops out. The class defines a
+/// function that was only declared, and `sees` returns 1 if it is defined.
+const INJECTS: &str = "struct Tag {};
+constexpr int found(Tag);
+template <class T> struct Inject { friend constexpr int found(Tag) { return 1; } static constexpr bool v = false; };
+template <typename T> std::enable_if_t<Inject<T>::v, std::ostream &> operator<<(std::ostream &os, const T &);
+template <class T, int = found(T{})> constexpr int sees(int) { return 1; }
+template <class T> constexpr int sees(long) { return 0; }";
 
 /// A `<<` for the stream itself, better for a moved type than the member.
 const TAKES: &str =
@@ -189,6 +200,46 @@ fn a_candidate_that_a_match_drops_is_decided_by_the_code() {
     });
 }
 
+/// The candidate that is dropped leaves an instantiation, and a delegation says no
+/// more of it. Verify has a finding of its own for what it defines, whether or not the
+/// program sees it.
+#[test]
+fn what_a_dropped_candidate_instantiates_is_refused() {
+    let program = |value: &str| {
+        let mut program = Program::new(INJECTS, POINTER, value);
+        let asks = "template <class T> int asks() { return acme::sees<T>(0); }\nint main()";
+        program.main = program.main.replace("int main()", asks);
+        program
+    };
+    let programs = [
+        ("unseen", program(SELECTED), 2, None),
+        ("seen", program(&format!("{SELECTED} + acme::sees<acme::Tag>(0)")), 3, Some("main()")),
+        (
+            "seen-inside",
+            program(&format!("{SELECTED} + asks<acme::Tag>()")),
+            3,
+            Some("asks<acme::Tag>()::<definition>"),
+        ),
+    ]
+    .map(|(tag, program, after, sees)| {
+        let case = Case::new(&format!("instantiates-{tag}"), &program.files());
+        (case, program, after, sees)
+    });
+    let defined = (SideEffectUnplaced, "acme::found(acme::Tag)::<injected_friend>".to_owned());
+    each(&["c++17"], |compiler, standard, mode| {
+        for (case, program, after, sees) in &programs {
+            assert_eq!(program.values(compiler, standard), [2, *after]);
+            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            assert_eq!(ran.patch, "", "{}", ran.at);
+            let decided = decided(&ran);
+            assert!(decided.contains(&defined), "{}: {decided:?}", ran.at);
+            let changed = |name| decided.iter().any(|(_, of)| of == name);
+            assert!(sees.is_none_or(changed), "{}: {decided:?}", ran.at);
+            assert_eq!(decided.len() > 1, sees.is_some(), "{}: {decided:?}", ran.at);
+        }
+    });
+}
+
 /// The match holds in both images, and its `<<` is the one of the destination in
 /// the second. What refuses is the row of the operands of `PrintValue`; if the
 /// result has another type, also the function that asks for its size.
@@ -206,7 +257,7 @@ fn another_operator_that_a_match_selects_is_refused() {
         let ran = first.run(compiler, standard, &[mode, CLOSED]);
         assert_eq!(ran.patch, "", "{}", ran.at);
         found_another(&ran, "/m.cpp", FOUND);
-        assert_eq!(decided(&ran), [prints.clone()], "{}", ran.at);
+        assert_eq!(decided(&ran), std::slice::from_ref(&prints), "{}", ran.at);
         let ran = second.run(compiler, standard, &[mode, CLOSED]);
         assert_eq!(ran.patch, "", "{}", ran.at);
         assert_eq!(decided(&ran), [(Changed, "main()".into()), prints.clone()], "{}", ran.at);

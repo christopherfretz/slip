@@ -21,10 +21,16 @@ enum To {
 
 /// The V3 case with a match under another template that has `outcome` and
 /// `edges`. The accounts are of the match and of the default-argument key.
-fn with_edges(
+fn with_edges(outcome: SubstOutcome, accounts: [u16; 2], edges: &[(To, DelegationRole)]) -> Output {
+    with_diverged(outcome, accounts, edges, [false; 2])
+}
+
+/// The same, where the match and the default-argument key diverged or not.
+fn with_diverged(
     outcome: SubstOutcome,
     [own, account]: [u16; 2],
     edges: &[(To, DelegationRole)],
+    [holder_diverged, target_diverged]: [bool; 2],
 ) -> Output {
     digest_after_edit(V3_FAIL_CLOSED_BODY, &|a, _| {
         let (id, key) = a.written_refs.subst_keys().next().expect("the real match");
@@ -56,7 +62,8 @@ fn with_edges(
         {
             let SubstDelegation { kind, template, args, extra } = target(to);
             let account = SubstAccountCommit { unaccounted, ..SubstAccountCommit::default() };
-            a.written_refs
+            let committed = a
+                .written_refs
                 .commit_subst_with_account(
                     kind,
                     SubstOutcome::Substituted,
@@ -68,6 +75,9 @@ fn with_edges(
                     account,
                 )
                 .expect("committed target");
+            if to == To::Default && target_diverged {
+                a.written_refs.mark_subst_diverged(committed);
+            }
         }
         let (delegations, roles): (Vec<_>, Vec<_>) =
             edges.iter().map(|&(to, role)| (target(to), role)).unzip();
@@ -76,7 +86,8 @@ fn with_edges(
             .ids()
             .find(|&d| d != key.template && a.decls.get(d).kind() == DeclKind::ClassTemplate)
             .expect("the primary");
-        a.written_refs
+        let committed = a
+            .written_refs
             .commit_subst_with_account(
                 SubstKind::PartialMatch,
                 outcome,
@@ -94,6 +105,9 @@ fn with_edges(
                 },
             )
             .expect("committed holder");
+        if holder_diverged {
+            a.written_refs.mark_subst_diverged(committed);
+        }
     })
 }
 
@@ -161,5 +175,23 @@ fn what_a_match_keeps_has_its_account() {
             assert_eq!(target.0, digest);
             assert_eq!(target.1 == kept, role == Attempt, "{account}");
         }
+    }
+}
+
+/// So is that one of them diverged, a cause that writes no byte of a unit.
+#[test]
+fn what_a_match_keeps_has_its_causes() {
+    let of = |diverged, role| {
+        let edges = [(To::Default, role)];
+        holder(&with_diverged(SubstOutcome::Substituted, [0, 0], &edges, diverged))
+    };
+    for role in [Produced, Attempt] {
+        let (digest, kept) = of([false, false], role);
+        let own = of([true, false], role);
+        assert_eq!(own.0, digest);
+        assert_ne!(own.1, kept);
+        let target = of([false, true], role);
+        assert_eq!(target.0, digest);
+        assert_eq!(target.1 == kept, role == Attempt);
     }
 }
