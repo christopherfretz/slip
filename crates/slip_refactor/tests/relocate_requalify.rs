@@ -1085,6 +1085,17 @@ fn run_with_judge_sites(c: &Case<'_>, collect_judge_sites: bool) -> Vec<Seen> {
 /// [`run_with_judge_sites`], where only the parse of round 1 has `arguments`. The fold
 /// accepts no unit with an error, so a test of one brings the error in here.
 fn run_with_arguments(c: &Case<'_>, collect_judge_sites: bool, arguments: &[&str]) -> Vec<Seen> {
+    run_planned(c, collect_judge_sites, arguments, false)
+}
+
+/// [`run_with_arguments`]; with `physical_only` on the first plan of the judged search, which no
+/// lookup holds back.
+fn run_planned(
+    c: &Case<'_>,
+    collect_judge_sites: bool,
+    arguments: &[&str],
+    physical_only: bool,
+) -> Vec<Seen> {
     let file_pairs: Vec<(&str, &[u8])> = c.files.iter().map(|&(k, v)| (k, v.as_bytes())).collect();
     let tree_parent = case_scratch::Scratch::from_root(common::work_root, "fixture-tree").unwrap();
     let tree = Tree::new(&tree_parent, c.name, &file_pairs).unwrap();
@@ -1115,6 +1126,7 @@ fn run_with_arguments(c: &Case<'_>, collect_judge_sites: bool, arguments: &[&str
     );
     let mut opts = FoldOptions::new(rule_from(&from), ownership.clone(), c.wraps, Derived::Unwired);
     opts.policy = policy;
+    opts.physical_only = physical_only;
     let folded = fold(&TestShards(r0), &store, &mem_files, &mut opts).unwrap();
     let fold_refusals = refusals_of(&folded.file_parts);
     let mut root_part = folded.basis.clone();
@@ -8158,7 +8170,7 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
         #define SAME(x) x\n\
         #define BODY(v) conv<Nano>(v)\n\
         namespace legacy { template <class A> long sides(char *) { return 0; }\n\
-        template <class A> long mine(long v) { return v; }\n\
+        namespace proj { template <class A> long mine(long v) { return v; }\n\
         template <class T> long bare(T v) { return conv<Nano>(v); }\n\
         template <class T> long plain(T v) { return same(v); }\n\
         template <class T> long path(T v) { return legacy::conv<Nano>(v); }\n\
@@ -8169,11 +8181,11 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
         template <class T> long argument(T v) { return SAME(conv<Nano>(v)); }\n\
         template <class T> long body(T v) { return BODY(v); }\n\
         inline long known(long v) { return conv<Nano>(v); }\n\
-        }\n\
+        } }\n\
         namespace client { using legacy::conv; using legacy::Nano;\n\
         template <class T> long stays(T v) { return conv<Nano>(v); }\n\
         }\n";
-    let s = run(&Case {
+    let case = Case {
         name: "wp973-callees",
         files: &[("dep/lib.h", lib), ("a.cpp", main)],
         readonly: Some("dep"),
@@ -8186,9 +8198,8 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
         wraps: Wraps::Wired,
         whole: false,
         decline: &[],
-    })
-    .pop()
-    .unwrap();
+    };
+    let s = run_planned(&case, false, &[], true).pop().unwrap();
     let d = dump(&s);
     let lines: Vec<_> = s.rows.iter().filter(|r| r.dependent_callee).map(|r| r.line).collect();
     assert_eq!(lines, [6], "{d}");

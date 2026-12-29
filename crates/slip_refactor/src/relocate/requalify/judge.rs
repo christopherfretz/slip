@@ -45,7 +45,8 @@ pub struct JudgeSite {
 }
 
 /// The rooted spelling of a site whose claim renames the written qualifier, or
-/// the bare name of a dependent call whose claim is a path (WP-973). The judged search tries it once the image refutes the claim there. No
+/// the bare name of a dependent call whose claim is a path (WP-973).
+/// The judged search tries it once the image refutes the claim there. No
 /// binding is promised, so there is none to check: the image alone decides.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NextRung {

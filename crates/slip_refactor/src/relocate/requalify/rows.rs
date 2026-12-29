@@ -1209,12 +1209,9 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let route_decls = drain_sorted(&mut cx.route_decls, mark_route);
         let bringers = drain_sorted(&mut cx.bringers, mark_bringers);
         let definition_only = self.definition_only(chain, anchor, outcome.unseen, start, cx);
+        let whole = classes[last].1.filter(|_| class == RowClass::A && chain.len() == 1);
         let dependent_callee =
-            classes[last].1.filter(|_| class == RowClass::A && chain.len() == 1).filter(|_| {
-                start == Start::Holder(Some(Side::M))
-                    && matches!(outcome.proposal, Proposal::Spell { side: Side::S | Side::Out, .. })
-                    && self.dependent_callee(terminal)
-            });
+            whole.filter(|_| self.dependent_callee(terminal, start, outcome.proposal));
         Ok(Named {
             classes,
             last,
@@ -1232,14 +1229,17 @@ impl<'u, 'c> Classifier<'u, 'c> {
         })
     }
 
-    /// Whether the row is the bare name of a call `name<...>(...)` whose function an
-    /// instantiation chooses (`spec/landed/migrate/WP-973.md`). Its callee is known no
+    /// Whether the row is the bare name of a call `name<...>(...)` in text that moves,
+    /// whose definition found functions of the other side with one path, and whose
+    /// function an instantiation chooses (`spec/landed/migrate/WP-973.md`). Its callee is known no
     /// better than that of `name(...)`, but the template-id is Kiln's record
     /// (`spec/ast.md` §18.18), and no text is read here.
-    fn dependent_callee(&self, id: WrittenRefId) -> bool {
+    fn dependent_callee(&self, id: WrittenRefId, start: Start, proposal: Proposal) -> bool {
         let refs = &self.ast.written_refs;
         let row = refs.get(id);
-        row.role == RefRole::Expr
+        start == Start::Holder(Some(Side::M))
+            && matches!(proposal, Proposal::Spell { side: Side::S | Side::Out, .. })
+            && row.role == RefRole::Expr
             && row.flags & REF_DEPENDENT != 0
             && row.qualifier.link() == QualLink::None
             && refs.template_id_recognition(id).is_some_and(|written| {
