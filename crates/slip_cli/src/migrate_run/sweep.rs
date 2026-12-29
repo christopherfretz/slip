@@ -351,6 +351,9 @@ pub(super) fn project(
 pub(super) enum Outcome {
     Replan(Box<Replan>),
     Done(Box<ResultOfPass>),
+    /// WP-950: the last plan that only looked past a collision. The report of the
+    /// run is that of the plan before them.
+    LookedPast(Box<control::LookPast>),
 }
 
 /// What a new plan keeps back.
@@ -375,9 +378,11 @@ pub(super) struct Replan {
     pub survey: blame::Survey,
     pub pins: Pins,
     pub trace: Trace,
+    /// WP-950: the end of this plan, if what is planned next only looks past it.
+    pub end: Option<Box<ResultOfPass>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Trace {
     pub ledger: ledger::Ledger,
     judges: u64,
@@ -1046,7 +1051,8 @@ impl Projection {
         self.trace.evidence = self.evidence;
         self.trace.history = self.history;
         self.trace.repairs = self.trials.records;
-        Outcome::Replan(Box::new(Replan { survey: self.survey, pins, trace: self.trace }))
+        let (survey, trace) = (self.survey, self.trace);
+        Outcome::Replan(Box::new(Replan { survey, pins, trace, end: None }))
     }
 
     fn undo_pinned<'a>(

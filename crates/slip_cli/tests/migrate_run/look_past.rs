@@ -60,12 +60,11 @@ pub(super) fn listed(
     let (code, summary, list, out) = run(root, main, files, standard, more);
     assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{out}");
     let list = list.unwrap_or_else(|| panic!("{out}"));
-    // What stays only to look past a collision has its cause, and no `stay` line.
+    // What stays only to look past a collision moves in the plan that was proposed.
     let census = get_field(&summary, "stayer_census").unwrap();
     assert_eq!(get_u64(census, "unexplained"), Some(0), "{census:?}");
     let causes = get_field(census, "pinned_by_class").unwrap();
-    let stays = strings(get_field(&list, "look_past").unwrap(), "stays").len() as u64;
-    assert_eq!(get_u64(causes, "look_past").unwrap_or(0), stays, "{census:?}");
+    assert_eq!(get_u64(causes, "look_past"), None, "{census:?}");
     assert_eq!(get_u64(&list, "declared_stays"), Some(0));
     let count = items(&list).len();
     assert!(out.ends_with(&format!(
@@ -197,20 +196,71 @@ fn wp950_a_failed_call_with_candidates_is_no_collision() {
     }
 }
 
+const TAKEN: &str = "#pragma once\nnamespace neu { struct T { int v; }; }\n";
+const TWO: &str = "#include \"dep/neu.h\"\nnamespace old { struct T {}; struct V { int v; }; }\n\
+                   int main() { old::T t; old::V v{0}; (void)t; return v.v; }\n";
+const ONE: &str = "#include \"dep/neu.h\"\nnamespace old { struct T {}; }\n\
+                   int main() { old::T t; (void)t; }\n";
+
+/// The summary and the output of a run, but for what `--look-past` adds: the items
+/// behind a collision and their number, the marks of what was looked past. What is
+/// measured differs from run to run.
+fn proposed(root: &Path, main: &str, taken: &str, standard: &str, more: &[&str]) -> [String; 2] {
+    if root.join("store").exists() {
+        fs::remove_dir_all(root.join("store")).unwrap();
+    }
+    let files = [("dep/neu.h", taken)];
+    let (_, summary, _, out) = run(root, main, &files, standard, more);
+    let lines = out.lines().filter(|line| !line.contains(" cause(s) in "));
+    let list = |line: &&str| !["conflict ", "gap ", "  "].iter().any(|s| line.starts_with(s));
+    let lines: Vec<_> = lines.filter(list).collect();
+    [format!("{:#?}", unmeasured(&summary)), lines.join("\n")]
+}
+
+fn unmeasured(of: &Value) -> Value {
+    match of {
+        Value::Object(fields) => {
+            let left_out = ["look_past", "conflicts", "emitted_time", "verify_cpu_ns", "wall_ns"];
+            let measured = |key: &str| left_out.contains(&key) || key.starts_with("peak_rss");
+            let kept = fields.iter().filter(|(key, _)| !measured(key));
+            Value::Object(kept.map(|(k, v)| (k.clone(), unmeasured(v))).collect())
+        }
+        Value::Array(all) => Value::Array(all.iter().map(unmeasured).collect()),
+        other => other.clone(),
+    }
+}
+
+/// The report is that of the plan that was proposed, whatever the others say.
+#[test]
+fn wp950_the_report_is_that_of_the_first_plan() {
+    let programs = [
+        ("two", TAKEN, TWO),
+        ("one", TAKEN, ONE),
+        ("hidden", HIDES, HIDDEN),
+        ("chain", CHAIN[0], CHAIN[1]),
+    ];
+    for standard in STANDARDS {
+        for (tag, taken, main) in programs {
+            let root = test_root(&format!("wp950-report-{tag}-{standard}"));
+            let [with, without] = [&[][..], &["--look-past", "0"]]
+                .map(|more| proposed(&root, main, taken, standard, more));
+            assert_eq!(with[1], without[1], "{tag}");
+            let differs = with[0].lines().zip(without[0].lines()).find(|(a, b)| a != b);
+            assert_eq!(differs, None, "{tag}");
+            assert_eq!(with[0].lines().count(), without[0].lines().count(), "{tag}");
+        }
+    }
+}
+
 /// With `T` in its place every reader accepts the image, and still nothing is
 /// published.
 #[test]
 fn wp950_an_accepted_plan_that_looks_past_is_not_published() {
-    let taken = "#pragma once\nnamespace neu { struct T { int v; }; }\n";
-    let two = "#include \"dep/neu.h\"\nnamespace old { struct T {}; struct V { int v; }; }\n\
-               int main() { old::T t; old::V v{0}; (void)t; return v.v; }\n";
-    let one = "#include \"dep/neu.h\"\nnamespace old { struct T {}; }\n\
-               int main() { old::T t; (void)t; }\n";
     for standard in STANDARDS {
         // In the second program nothing is left to move.
-        for (tag, main) in [("two", two), ("one", one)] {
+        for (tag, main) in [("two", TWO), ("one", ONE)] {
             let root = test_root(&format!("wp950-accepted-{tag}-{standard}"));
-            let (list, out) = listed(&root, main, &[("dep/neu.h", taken)], standard, &[]);
+            let (list, out) = listed(&root, main, &[("dep/neu.h", TAKEN)], standard, &[]);
             let [t] = items(&list) else { panic!("{list:?}") };
             assert_eq!((of(t), past(&list)), (REDEFINED, (1, vec!["old::T"])), "{tag}");
             // The report is that of the plan that was proposed.

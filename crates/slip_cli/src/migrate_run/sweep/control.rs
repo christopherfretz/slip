@@ -8,7 +8,7 @@
 //! Only with `--back-out` do the moving units that the rejection names stay,
 //! and the next search starts from a new plan (`stay`).
 use super::*;
-use crate::migrate_run::{one_pass, protocol, reach};
+use crate::migrate_run::{protocol, reach};
 use protocol::{Delta, Unit};
 use std::rc::Rc;
 #[cfg(test)]
@@ -262,6 +262,7 @@ pub(super) fn run(
     // The caller can plan again. A list is of the last plan alone, and of those
     // that only look past what it shows.
     let looks_past = p.trace.past.plans > 0;
+    let mut next = None;
     if !looks_past {
         basis.args.rounds_dir.as_deref().map_or(Ok(()), conflicts::clear)?;
     }
@@ -328,10 +329,7 @@ pub(super) fn run(
                 }
                 let answer = Rc::into_inner(c.judgment).expect("the search dropped its cache");
                 let m = answer.evidence;
-                // What the summary says of the readers is of the image proposed.
-                if !looks_past {
-                    driver.images.ends_on(Digest(c.id.overlay));
-                }
+                driver.images.ends_on(Digest(c.id.overlay));
                 m.frame.restore(&mut p);
                 p.last_round = m.verdict.verify_round;
                 let accepted = result.stop == protocol::Stop::Published;
@@ -368,9 +366,14 @@ pub(super) fn run(
                     let list = judged.list();
                     if p.look_past(list, basis, context.table, driver, judges)? {
                         let pins = Pins::Exactly(p.trace.pins_with([]));
-                        let at = (basis.round, basis_id, p.last_round);
-                        p.trace.past.searched.push(trace);
-                        return Ok(p.plan_again(at, counts, judges, pins));
+                        if looks_past {
+                            let at = (basis.round, basis_id, p.last_round);
+                            p.trace.past.searched.push(trace);
+                            return Ok(p.plan_again(at, counts, judges, pins));
+                        }
+                        let trace = Trace { counts: counts.clone(), judges, ..p.trace.clone() };
+                        let survey = std::mem::take(&mut p.survey);
+                        next = Some(Replan { survey, pins, trace, end: None });
                     }
                 }
                 gate = Some(m.verdict);
@@ -379,8 +382,10 @@ pub(super) fn run(
             stop
         }
     };
-    let stop = if looks_past { one_pass::CONFLICTS } else { stop };
-    let mut trace = p.trace.past.report(trace);
+    if looks_past {
+        p.trace.past.searched.push(trace);
+        return Ok(Outcome::LookedPast(Box::new(p.trace.past)));
+    }
     if let Value::Object(fields) = &mut trace {
         fields.extend(p.trace.past.written().map(|at| (conflicts::FIELD.into(), at)));
         fields.extend(p.stayed());
@@ -391,7 +396,11 @@ pub(super) fn run(
     if let Value::Object(fields) = &mut pass.report {
         fields.push(("judged_control".into(), trace));
     }
-    Ok(Outcome::Done(Box::new(pass)))
+    let pass = Box::new(pass);
+    Ok(match next {
+        Some(next) => Outcome::Replan(Box::new(Replan { end: Some(pass), ..next })),
+        None => Outcome::Done(pass),
+    })
 }
 
 /// The report of a search that had no first image.

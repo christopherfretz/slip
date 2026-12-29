@@ -4,23 +4,17 @@
 //! plan of that kind is published, whatever its verdict is.
 use super::conflicts;
 use super::*;
-use crate::migrate_run::census::Follows;
 use std::cmp::Reverse;
-use std::collections::btree_map::Entry;
 
 /// What moves in each collision of declarations of a list, by the item's id.
 pub(super) type Collisions = BTreeMap<String, BTreeSet<Digest>>;
 
-/// Why such a unit stays in the words of the census.
-const REASON: &str = "look_past";
-
-#[derive(Default)]
-pub(in super::super) struct LookPast {
+#[derive(Clone, Default)]
+pub(in super::super::super) struct LookPast {
     /// The plans made only to look past a collision.
     pub plans: u64,
     /// What stays in them, with its name.
     stays: BTreeMap<Digest, String>,
-    ties: BTreeMap<Digest, Option<Digest>>,
     /// The collisions that they stay for.
     past: BTreeSet<String>,
     /// The list of all plans so far, and where it is. Its header is that of the
@@ -70,18 +64,6 @@ impl LookPast {
         self.written.clone()
     }
 
-    pub(in super::super) fn explain(&self, kept: &mut Causes) {
-        for &key in self.stays.keys() {
-            kept.causes.entry(key).or_insert_with(|| REASON.into());
-        }
-        for (&key, &of) in &self.ties {
-            if let Entry::Vacant(cause) = kept.causes.entry(key) {
-                cause.insert(format!("{REASON}:tie"));
-                kept.follows.insert(key, of);
-            }
-        }
-    }
-
     /// Add to the list what the last plan shows and no plan before it did, with
     /// the collisions that hid it.
     fn add(&mut self, mut list: Value) {
@@ -101,15 +83,16 @@ impl LookPast {
         set(all, "items", Value::Array(items));
     }
 
-    /// The report of the run: that of the first plan, with those of the others.
-    pub(super) fn report(&mut self, last: Value) -> Value {
-        if self.searched.is_empty() {
-            return last;
+    /// Add to the report of the plan that was proposed what the others found.
+    pub(in super::super::super) fn report(self, ladders: &mut Value) {
+        let Value::Object(fields) = ladders else { return };
+        let Some((_, first)) = fields.iter_mut().find(|(key, _)| key == "judged_control") else {
+            return;
+        };
+        set(first, "look_past", Value::Array(self.searched));
+        if let Some(written) = self.written {
+            set(first, conflicts::FIELD, written);
         }
-        self.searched.push(last);
-        let mut first = self.searched.remove(0);
-        set(&mut first, "look_past", Value::Array(std::mem::take(&mut self.searched)));
-        first
     }
 
     /// Write what is known now. A later plan can end without an image, and then
@@ -161,16 +144,15 @@ impl Projection {
         let mut again = false;
         if let Some(refold) = basis.refold.filter(|_| left) {
             let all = self.trace.run.pins_with(past.stays().chain(more.iter().copied()));
-            let folded: std::result::Result<Follows, _> = refold(&Pins::Exactly(all), driver);
+            let folded = refold(&Pins::Exactly(all), driver);
             let past = &mut self.trace.past;
             match folded {
-                Ok(follows) => {
+                Ok(_) => {
                     let name = |key: &Digest| {
                         table.label(key).map_or_else(|| key.to_string(), ToOwned::to_owned)
                     };
                     past.plans += 1;
                     past.stays.extend(more.iter().map(|key| (*key, name(key))));
-                    past.ties.extend(follows.into_iter().map(|(key, (_, of))| (key, of)));
                     past.past.extend(new.into_keys());
                     again = true;
                 }

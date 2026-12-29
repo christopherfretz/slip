@@ -652,7 +652,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_created = BTreeSet::new();
     let mut aliases = BTreeSet::new();
     let mut sweep_trace = sweep::Trace::default();
-    let mut looked_past = 0;
+    // WP-950: the plan that was proposed, while others look past its collisions.
+    let mut proposed_plan: Option<Proposed> = None;
     let mut judge_driver = judge::Driver::new(a.site_ladders, a.records_only);
     judge_driver.second = second.map(|judge| {
         second::Second::new(judge, &ownership, entities, released, a.hold_unseen_rows)
@@ -735,6 +736,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     bank.as_ref().unwrap().id,
                 );
                 (tracks, frozen) = saved_tracks.take().expect("banked tracks");
+                break;
+            }
+            Err(_) if proposed_plan.is_some() => {
+                let ladders = rounds.last_mut().and_then(|last| last.ladder_report.as_mut());
+                sweep_trace.end_past().report(ladders.expect("the proposed plan has a report"));
                 break;
             }
             Err(e @ slip_reduce::fold::FoldError::UnlistedDeclaringFiles { .. }) => {
@@ -1237,7 +1243,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 heads: &heads,
                 refold: Some(&refold),
             };
-            let mut result = match projection.run(
+            let (mut result, next) = match projection.run(
                 &basis,
                 id,
                 &mut offers,
@@ -1260,37 +1266,21 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 basis_id,
                 err,
             )? {
-                sweep::Outcome::Done(result) => *result,
-                sweep::Outcome::Replan(next) => {
-                    match next.pins {
-                        // These are keys of current movers, so each return to
-                        // fold strictly grows its input. A judgment names them,
-                        // or a refusal of the planner (`sweep::unwritten`).
-                        sweep::Pins::Add(more) => {
-                            for key in more {
-                                if !pins.adopted.insert(key) {
-                                    return Err(Failure::Input(format!(
-                                        "site ladder: re-pinned a staying unit {key}"
-                                    )));
-                                }
-                                let why = next.trace.causes.get(&key);
-                                let why = why.map_or("judge", String::as_str);
-                                pinned_by.entry(key).or_default().insert(why.into());
-                            }
-                            follows.clone_from(&next.trace.follows);
-                        }
-                        // The ledger refuses a step that it has already.
-                        sweep::Pins::Exactly(all) => {
-                            let causes = next.trace.causes();
-                            pins.replace(all, causes, &mut pinned_by, &mut follows);
-                        }
-                    }
-                    ladder_survey = next.survey;
-                    sweep_trace = next.trace;
-                    looked_past = sweep_trace.looked_past();
-                    refolded = next_fold.take();
-                    sweep_replans += 1;
-                    continue;
+                sweep::Outcome::Done(result) => (*result, None),
+                sweep::Outcome::LookedPast(past) => {
+                    let ladders = rounds.last_mut().and_then(|last| last.ladder_report.as_mut());
+                    past.report(ladders.expect("the plan that was proposed has a report"));
+                    break;
+                }
+                sweep::Outcome::Replan(mut next) => {
+                    let Some(end) = next.end.take() else {
+                        keep_back(&mut next, &mut pins, &mut pinned_by, &mut follows)?;
+                        (ladder_survey, sweep_trace) = (next.survey, next.trace);
+                        refolded = next_fold.take();
+                        sweep_replans += 1;
+                        continue;
+                    };
+                    (*end, Some((next, tracks.clone(), frozen.clone(), pinned_by.clone())))
                 }
             };
             let mut advance = false;
@@ -1587,6 +1577,23 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                     t.refusal_reasons.clear();
                 }
                 fact_placement = placement::Prepared::default();
+                continue;
+            }
+            // WP-950: this is the report of the run. What the next plans do to its
+            // state is taken back after them.
+            if let Some((mut next, own_tracks, own_frozen, own_pinned)) = next {
+                proposed_plan = Some(Proposed {
+                    tracks: std::mem::replace(&mut tracks, own_tracks),
+                    frozen: std::mem::replace(&mut frozen, own_frozen),
+                    pinned_by: std::mem::replace(&mut pinned_by, own_pinned),
+                    follows: follows.clone(),
+                    unwritten_names: unwritten_names.clone(),
+                    images: judge_driver.images.clone(),
+                });
+                keep_back(&mut next, &mut pins, &mut pinned_by, &mut follows)?;
+                (ladder_survey, sweep_trace) = (next.survey, next.trace);
+                refolded = next_fold.take();
+                sweep_replans += 1;
                 continue;
             }
             break;
@@ -2160,6 +2167,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
     }
 
+    let looked_past = proposed_plan.is_some();
+    if let Some(first) = proposed_plan {
+        (tracks, frozen) = (first.tracks, first.frozen);
+        (pinned_by, follows) = (first.pinned_by, first.follows);
+        unwritten_names = first.unwritten_names;
+        judge_driver.images = first.images;
+    }
     if frames.len() > 1 {
         #[cfg(test)]
         passes::driver::lose_banked(&store, bank.as_mut().expect("accepted bank"))?;
@@ -2306,12 +2320,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let one_pass = a.judged_control && !a.back_out;
     // A plan that looks past a collision keeps back what nobody declared to stay.
     // Nothing of it is published, however it ended (WP-950).
-    if looked_past > 0 {
+    if looked_past {
         (final_edit_set, final_judged) = (None, None);
     }
     if one_pass
         && final_edit_set.is_none()
-        && (looked_past > 0 || one_pass::is_conflict(&final_stop_reason))
+        && (looked_past || one_pass::is_conflict(&final_stop_reason))
     {
         one_pass::CONFLICTS.clone_into(&mut final_stop_reason);
         if let Some(last) = rounds.last_mut() {
@@ -2989,6 +3003,48 @@ fn gate_record(verdict: &publication::Verdict, tracks: &mut [UnitTrack]) -> Gate
         }
     }
     record
+}
+
+/// WP-950. What the report says of the plan that was proposed and a later plan
+/// changes.
+struct Proposed {
+    tracks: Vec<UnitTrack>,
+    frozen: BTreeMap<Digest, FrozenMapFailure>,
+    pinned_by: BTreeMap<Digest, BTreeSet<String>>,
+    follows: BTreeMap<Digest, Option<Digest>>,
+    unwritten_names: BTreeMap<Digest, (Vec<u8>, u64, u64)>,
+    images: second::Images,
+}
+
+/// What the next plan keeps back.
+fn keep_back(
+    next: &mut sweep::Replan,
+    pins: &mut RunPins,
+    pinned_by: &mut BTreeMap<Digest, BTreeSet<String>>,
+    follows: &mut BTreeMap<Digest, Option<Digest>>,
+) -> Result<()> {
+    match std::mem::replace(&mut next.pins, sweep::Pins::Add(BTreeSet::new())) {
+        // These are keys of current movers, so each return to
+        // fold strictly grows its input. A judgment names them,
+        // or a refusal of the planner (`sweep::unwritten`).
+        sweep::Pins::Add(more) => {
+            for key in more {
+                if !pins.adopted.insert(key) {
+                    return Err(Failure::Input(format!(
+                        "site ladder: re-pinned a staying unit {key}"
+                    )));
+                }
+                let why = next.trace.causes.get(&key).map_or("judge", String::as_str);
+                pinned_by.entry(key).or_default().insert(why.into());
+            }
+            follows.clone_from(&next.trace.follows);
+        }
+        // The ledger refuses a step that it has already.
+        sweep::Pins::Exactly(all) => {
+            pins.replace(all, next.trace.causes(), pinned_by, follows);
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default)]

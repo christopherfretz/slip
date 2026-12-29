@@ -115,6 +115,7 @@ impl State {
 }
 
 /// An entity that stays because of another one.
+#[derive(Clone)]
 struct Tie {
     name: Option<String>,
     /// None if the fold gives no unit that it is tied to.
@@ -123,7 +124,7 @@ struct Tie {
 }
 
 /// What one step makes stay, and why.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct StayHold {
     /// Each entity that was asked for, with its name and why.
     keys: BTreeMap<Digest, (Option<String>, String)>,
@@ -354,7 +355,7 @@ fn sorted(rows: impl Iterator<Item = Vec<(&'static str, Value)>>) -> Value {
 }
 
 /// Every hold of the run, in the order in which they were made.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct RunLedger {
     /// What stayed before the first search of the engine, for another cause than
     /// a hold. It is stored once and does not change.
@@ -483,9 +484,7 @@ impl Trace {
     }
 
     pub(in super::super) fn causes(&self) -> Causes {
-        let mut kept = self.run.causes();
-        self.past.explain(&mut kept);
-        kept
+        self.run.causes()
     }
 
     /// All that the next plan keeps back, with `more`.
@@ -496,9 +495,10 @@ impl Trace {
         self.run.pins_with(self.past.stays().chain(more))
     }
 
-    /// The plans made only to look past a collision.
-    pub(in super::super) fn looked_past(&self) -> u64 {
-        self.past.plans
+    /// What the plans that look past a collision found, if the next one cannot be
+    /// made.
+    pub(in super::super) fn end_past(&mut self) -> Box<control::LookPast> {
+        Box::new(std::mem::take(&mut self.past))
     }
 
     /// WP-819, a trial: what a trial keeps back in the first plan, as the hold of
