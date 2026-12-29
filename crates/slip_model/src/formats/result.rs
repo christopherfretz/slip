@@ -322,7 +322,7 @@ fn needs_v7(x: &TransformResult) -> bool {
 fn place_reasons(reasons: u64) -> bool {
     use residue_reasons::{CLASSES, DROPPED_ARGUMENT, UNJUDGED};
     reasons == 0
-        || ((reasons & CLASSES).count_ones() == 1
+        || ((reasons & CLASSES).is_power_of_two()
             && (reasons & UNJUDGED == 0 || reasons & CLASSES == DROPPED_ARGUMENT))
 }
 

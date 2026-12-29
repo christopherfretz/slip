@@ -4279,8 +4279,9 @@ member a template calls into `verified_with_residue`, a state that then
 says nothing.
 
 The `renamed` line counts the edits some observer claimed, the edits none
-judged, and the residue that is neither a label nor edited. A `place` line
-follows for each of the last two, in the residue's order. `<class>` is
+judged, and the residue that is neither a label nor edited. It counts the
+edit set's, as the `edit` line does: whether the tree was written is said
+by `written`. A `place` line follows for each of the last two, in the residue's order. `<class>` is
 `made_operand`, `dropped_argument`, `other` or `not_classified` for a
 `not_compiled` place, and `dependent` or `not_planned` for those. The
 `residue` lines are then of labels only.

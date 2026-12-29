@@ -2841,8 +2841,8 @@ fn section_70_round_trips_and_is_ignorable() {
 
 #[test]
 fn section_70_invariants() {
-    let list = |s: &mut Shard, f: fn(&mut Vec<Uncovered>)| f(s.uncovered.as_mut().unwrap());
-    let cases: [(fn(&mut Vec<Uncovered>), &str); 6] = [
+    type Change = fn(&mut Vec<Uncovered>);
+    let cases: [(Change, &str); 6] = [
         (|l| l.clear(), "an uncovered section is empty"),
         (|l| l.swap(0, 1), "not strictly ascending by (input, lo)"),
         (|l| l[1].lo = l[0].lo, "not strictly ascending by (input, lo)"),
@@ -2852,7 +2852,7 @@ fn section_70_invariants() {
     ];
     for (mutate, want) in cases {
         let mut s = uncovered_shard();
-        list(&mut s, mutate);
+        mutate(s.uncovered.as_mut().unwrap());
         let err = s.validate().unwrap_err();
         assert!(err.contains("sections.uncovered") && err.contains(want), "{want}: {err}");
         let je = Shard::from_json(&s.to_json()).unwrap_err();
