@@ -281,11 +281,12 @@ int main() {{
     right("text", &main, 7, true);
 }
 
-/// WP-883: 7 before and 50 after. Verify accepted the pair of the text that `SAID`
-/// makes, and the constant that changes in the code is another literal with the
-/// same two texts.
+/// WP-883: verify accepted the pair of the text that `SAID` makes, and beside it is
+/// another literal with the same two texts. g++ took it in the image, 50 for 7, until the
+/// front end refused such an image: now the literal keeps its text. The wrong images are
+/// those of the next test.
 #[test]
-fn wp883_an_accepted_pair_does_not_explain_a_literal_that_reads_like_it() {
+fn wp883_a_literal_that_reads_like_an_accepted_pair_keeps_its_text() {
     let main = format!(
         "{SAID}{SPACE}{SECOND}inline const char *which(legacy::v1::S *) {{ return \"legacy::one()\"; }}
 inline const char *which(void *) {{ return \"acme::one()\"; }}
@@ -299,22 +300,39 @@ int main() {{
 "
     );
     right("literal-pair", &main, 7, true);
+}
+
+/// WP-883: 7 before and 50 after, with Clang. Verify accepted the pair of the text that
+/// `SAID` makes, and the constant that changes in the code is another literal with the
+/// same two texts.
+#[test]
+fn wp883_an_accepted_pair_does_not_explain_a_literal_that_reads_like_it() {
+    let main = format!(
+        "{SAID}{SUMMED}int main() {{
+  constexpr const char *w = legacy::run() == 7 ? \"legacy::one()\" : \"acme::one()\";
+  int n = SAID(legacy::one());
+  last = w;
+  return last[0] == 'l' ? 7 : 50 * n;
+}}
+"
+    );
+    wrong_text("literal-pair-for", RANGE, &main, NOT_PRINTED);
     // The literals read like the argument with the space.
     let spaced = main
         .replace("\"legacy::one()\"", "\"legacy ::one()\"")
         .replace("\"acme::one()\"", "\"acme ::one()\"");
-    right("literal-spaced", &spaced, 7, true);
+    wrong_text("literal-spaced-for", RANGE, &spaced, NO_PAIR);
     // In the body of a macro the image writes `::acme::one()`.
     let second = "#define PRINT(x) SAID(x)
 #define ONE legacy::one()
 __attribute__((noinline)) int two() { return PRINT(ONE) + SAID(0); }
 int main() {";
     let two = main.replace("int main() {", second).replace("50 * n", "50 * n * two()");
-    refused_with_gcc_for("literal-two-ways", &two, TWO_WAYS);
+    wrong_text("literal-two-ways-for", RANGE, &two, TWO_WAYS);
 }
 
-/// WP-883: 7 before and 50 after. The constant of the image is a printed argument
-/// that verify accepted, written with `::acme::`. The constant of the source at
+/// WP-883: 7 before and 50 after, with Clang. The constant of the image is a printed
+/// argument that verify accepted, written with `::acme::`. The constant of the source at
 /// that place is a literal that reads like the argument before the move, so a
 /// second image that prints another text shows nothing of it.
 #[test]
@@ -322,20 +340,20 @@ fn wp883_a_printed_argument_does_not_explain_the_literal_it_stands_for() {
     let main = format!(
         "const char *volatile last;
 #define TEXT(x) text(#x, (x))
-inline const char *text(const char *t, int) {{ return t; }}
-{SPACE}{SECOND}namespace other {{ using namespace legacy;
-inline const char *which(legacy::v1::S *) {{ return \"one()\"; }}
-inline const char *which(void *) {{ return TEXT(one()); }}
-const char *any(void *p) {{ return which(p); }}
+constexpr const char *text(const char *t, int) {{ return t; }}
+{SUMMED}namespace other {{ using namespace legacy;
+const char *word() {{
+  constexpr const char *w = legacy::run() == 7 ? \"one()\" : TEXT(one());
+  return w;
+}}
 }}
 int main() {{
-  struct legacy::S *p = nullptr;
-  last = other::which(p);
+  last = other::word();
   return last[0] == 'o' ? 7 : 50;
 }}
 "
     );
-    refused_with_gcc_for("printed-for-literal", &main, ONE_SIDE);
+    wrong_text("printed-for-literal", RANGE, &main, ONE_SIDE);
 }
 
 /// Both are literals of the source, and the second reads like the first with the
@@ -661,15 +679,15 @@ int main() { return legacy::f(); }
 }
 
 /// 7 before and 50 after, in every mode without the comparison and in none with
-/// it, with Clang.
-fn wrong_text(tag: &str, dep: &str, main: &str) {
+/// it, with Clang. `why` is in the reason.
+fn wrong_text(tag: &str, dep: &str, main: &str, why: &str) {
     let program = Program { tag, dep, main };
     for standard in ["c++17", "c++20", "c++23"] {
         let ran = program.run_with(&clang(), standard, "", &[]);
         ran.published(&clang(), standard, [7, 50]);
         for level in LEVELS {
             for mode in LADDERS {
-                refused(&program.run_with(&clang(), standard, mode, &[level]), &[CHANGED]);
+                refused(&program.run_with(&clang(), standard, mode, &[level]), &[why]);
             }
         }
     }
@@ -716,7 +734,7 @@ fn wp713_a_text_that_is_never_emitted_does_not_explain_another() {
 }}
 "
     );
-    wrong_text("dead", RANGE, &main);
+    wrong_text("dead", RANGE, &main, CHANGED);
 }
 
 /// The text of a macro and a literal that no rename changes are two arguments
@@ -736,7 +754,7 @@ int main() {{
 }}
 "
     );
-    wrong_text("shared", RANGE, &main);
+    wrong_text("shared", RANGE, &main, CHANGED);
 }
 
 /// Two objects of the program whose names hold one that g++ gives to the text
