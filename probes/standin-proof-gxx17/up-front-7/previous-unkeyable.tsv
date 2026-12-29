@@ -1,0 +1,33 @@
+category	reader	key	holder	current_row_status	current_digest
+SLocEntry constructor	Diagnostic.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	Lexer.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	MacroInfo.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	ModuleMap.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	PPDirectives.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	PPExpressions.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	PPLexerChange.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	PPMacroExpansion.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	unknown
+SLocEntry constructor	PreprocessingRecord.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	Preprocessor.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	PreprocessorLexer.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	Sarif.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	ScratchBuffer.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	SourceLocation.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	SourceManagerTest.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal_in_core
+SLocEntry constructor	SourceMgrAdapter.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SLocEntry constructor	TokenLexer.cpp	49397b78b9b5b03e8528d24f48b97e1b	clang::SrcMgr::SLocEntry::SLocEntry()	not listed	equal
+SmallSetIterator constructors	AVR.cpp	11c9a666f99f08051011b7fe4871cc12	llvm::SmallSetIterator<int, 4, std::less<int>>::SmallSetIterator(const int *)	not listed	equal
+SmallSetIterator constructors	AVR.cpp	8b3f5138441209560a500be62fdf355c	llvm::SmallSetIterator<int, 4, std::less<int>>::SmallSetIterator(std::_Rb_tree_const_iterator<int>)	not listed	equal
+SmallSetIterator constructors	LoongArch.cpp	11c9a666f99f08051011b7fe4871cc12	llvm::SmallSetIterator<int, 4, std::less<int>>::SmallSetIterator(const int *)	not listed	equal
+SmallSetIterator constructors	LoongArch.cpp	8b3f5138441209560a500be62fdf355c	llvm::SmallSetIterator<int, 4, std::less<int>>::SmallSetIterator(std::_Rb_tree_const_iterator<int>)	not listed	equal
+SmallSetIterator constructors	M68k.cpp	11c9a666f99f08051011b7fe4871cc12	llvm::SmallSetIterator<int, 4, std::less<int>>::SmallSetIterator(const int *)	not listed	equal
+SmallSetIterator constructors	M68k.cpp	8b3f5138441209560a500be62fdf355c	llvm::SmallSetIterator<int, 4, std::less<int>>::SmallSetIterator(std::_Rb_tree_const_iterator<int>)	not listed	equal
+SmallSetIterator constructors	RISCV.cpp	11c9a666f99f08051011b7fe4871cc12	llvm::SmallSetIterator<int, 4, std::less<int>>::SmallSetIterator(const int *)	not listed	equal
+SmallSetIterator constructors	RISCV.cpp	8b3f5138441209560a500be62fdf355c	llvm::SmallSetIterator<int, 4, std::less<int>>::SmallSetIterator(std::_Rb_tree_const_iterator<int>)	not listed	equal
+SmallSetIterator constructors	TargetID.cpp	ab0c26844393184bde6a96cc0a3cee84	llvm::SmallSetIterator<llvm::StringRef, 4, std::less<llvm::StringRef>>::SmallSetIterator(std::_Rb_tree_const_iterator<llvm::StringRef>)	not listed	unknown
+SmallSetIterator constructors	TargetID.cpp	e1938fd2287a112a677fa2821956e6d8	llvm::SmallSetIterator<llvm::StringRef, 4, std::less<llvm::StringRef>>::SmallSetIterator(const llvm::StringRef *)	not listed	unknown
+SmallSetIterator constructors	Targets.cpp	11c9a666f99f08051011b7fe4871cc12	llvm::SmallSetIterator<int, 4, std::less<int>>::SmallSetIterator(const int *)	not listed	unknown
+SmallSetIterator constructors	Targets.cpp	8b3f5138441209560a500be62fdf355c	llvm::SmallSetIterator<int, 4, std::less<int>>::SmallSetIterator(std::_Rb_tree_const_iterator<int>)	not listed	unknown
+SmallSetIterator constructors	X86.cpp	11c9a666f99f08051011b7fe4871cc12	llvm::SmallSetIterator<int, 4, std::less<int>>::SmallSetIterator(const int *)	not listed	equal
+SmallSetIterator constructors	X86.cpp	8b3f5138441209560a500be62fdf355c	llvm::SmallSetIterator<int, 4, std::less<int>>::SmallSetIterator(std::_Rb_tree_const_iterator<int>)	not listed	equal
+hash_combine_recursive_helper::combine_data	FileManager.cpp	9085c1946a5dde364ce4a7c61de79a15	llvm::hashing::detail::hash_combine_recursive_helper::combine_data<unsigned long>(unsigned long &, char *, char *, unsigned long)	same reason	unknown
