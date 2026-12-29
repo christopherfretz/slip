@@ -6391,6 +6391,16 @@ node.
 | `nodes` | bookkeeping | out | - | arena: reached through `AttrId` |
 | `kinds` | bookkeeping | out | - | which kinds occur at all: a cache |
 | `decl_attrs` | flag | in | attrs | by declaration |
+| `dropped` | bookkeeping | out | - | the declarations with a written attribute that the front end did not keep: it does not know the attribute, or a check dropped it (Kiln WP-5787). A fact about the text, which the front end's plain grade of an initialiser reads and nothing else; no node says which attribute it was, and the rows above are as before. An attribute that a check drops in one image alone differs there in `decl_attrs` |
+| `unit_effects` | bookkeeping | out | - | what the unit's pragmas and file-scope `asm` texts can do to an address or a constant (Kiln WP-5787): one answer for the whole unit, for the plain grade alone |
+
+### `kiln_ast::attr::UnitEffects`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `0` | bookkeeping | out | - | bits: an address can be chosen at load time, a constant can be read at start-up (Kiln WP-5787). See `AttrArena` `unit_effects` |
 
 ### 10.2 Names
 
