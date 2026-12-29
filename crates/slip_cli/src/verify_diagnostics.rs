@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use slip_model::formats::content_id;
+use slip_model::keys::KeyKind;
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
 
@@ -156,6 +157,21 @@ pub(crate) fn write_ladder(
             .map_err(|_| std::io::Error::other("namespace outside the post-image"))?;
         e.str(name).uv(input as u64).uv(*offset);
     }
+    // What the list of causes alone reads. It never fails the shard.
+    let index = |(path, offset): &(Vec<u8>, u64)| {
+        let input = inputs.binary_search_by(|f| f.path.cmp(path)).ok()?;
+        (*offset < inputs[input].size).then_some([input as u64, *offset])
+    };
+    let rows = unit.declared.iter();
+    let rows = rows.filter_map(|row| Some((index(&row.written)?, index(&row.expanded)?, row)));
+    let declared: Vec<_> = rows.collect();
+    e.count(declared.len());
+    for (written, expanded, row) in declared {
+        for n in written.into_iter().chain(expanded) {
+            e.uv(n);
+        }
+        e.digest(&row.key).uv(row.kind.code()).str(&row.name);
+    }
     let path = dir.join(format!("{id}.ladder"));
     let tmp = crate::verify_cmd::beside(&path);
     std::fs::write(&tmp, e.into_bytes())?;
@@ -207,8 +223,28 @@ pub(crate) fn read_ladder(
             return None;
         }
     }
+    let mut declared = Vec::new();
+    for _ in 0..d.count().ok()? {
+        let mut place = || {
+            let file = shard.inputs.as_ref()?.get(usize::try_from(d.uv().ok()?).ok()?)?;
+            let offset = d.uv().ok().filter(|offset| *offset < file.size)?;
+            Some((file.path.clone(), offset))
+        };
+        let (written, expanded) = (place()?, place()?);
+        let (key, kind) = (d.digest().ok()?, KeyKind::decode(&mut d).ok()?);
+        declared.push(slip_kiln::diagnostics::Declared {
+            written,
+            expanded,
+            key,
+            kind,
+            name: d.str().ok()?.to_owned(),
+        });
+    }
+    if cut_short && !declared.is_empty() {
+        return None;
+    }
     d.finish().ok()?;
-    Some(UnitEvidence { cut_short, diagnostics, openings })
+    Some(UnitEvidence { cut_short, diagnostics, openings, declared })
 }
 
 /// The shard failed but its sidecar is missing or unusable. Keep the

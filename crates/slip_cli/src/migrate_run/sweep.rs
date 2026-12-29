@@ -3251,6 +3251,7 @@ mod physical_tests {
                 READER,
                 UnitEvidence {
                     openings: BTreeMap::new(),
+                    declared: Vec::new(),
                     cut_short: false,
                     diagnostics: vec![Diagnostic {
                         id: String::new(),

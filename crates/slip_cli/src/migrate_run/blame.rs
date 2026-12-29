@@ -2029,6 +2029,7 @@ mod tests {
             READER,
             UnitEvidence {
                 openings: BTreeMap::new(),
+                declared: Vec::new(),
                 cut_short: false,
                 diagnostics: vec![diag(&[(Kind::Caret, 5), (Kind::Declaration, 10)])],
             },
@@ -2092,6 +2093,7 @@ mod tests {
             READER,
             UnitEvidence {
                 openings: BTreeMap::new(),
+                declared: Vec::new(),
                 cut_short: false,
                 diagnostics: vec![
                     diag(&[(Kind::Caret, 9)]),
