@@ -657,6 +657,10 @@ fn known_wrong_wp908_another_constructor_in_an_array_bound_is_published() {
     for (tag, member) in [
         ("field", "char a[W(T(), 0).v > 0 ? 1 : 2];"),
         ("asserted", "static_assert(sizeof(char[W(T(), 0).v > 0 ? 1 : 2]) == 1);"),
+        ("lambda", "static_assert([] { return W(T(), 0).v; }() > 0);"),
+        ("lambda-local", "static_assert([] { constexpr int k = W(T(), 0).v; return k > 0; }());"),
+        ("lambda-enum", "enum { e = [] { return W(T(), 0).v; }() > 0 };"),
+        ("vector", "typedef int V __attribute__((vector_size(W(T(), 0).v > 0 ? 8 : 16))); V v;"),
     ] {
         for (when, lib) in [("after", HOLDS_AFTER), ("before", HOLDS_BEFORE)] {
             let case = picked(&format!("bound-{when}-{tag}"), lib, W, member, PICK);
