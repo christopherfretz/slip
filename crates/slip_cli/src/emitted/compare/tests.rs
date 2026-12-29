@@ -652,7 +652,9 @@ fn wp968_a_changed_text_counts_beside_changed_code() {
             + &function(&symbol("k"), &["ret"])
             + &local(&copy, ".LC1")
             + &local(&start, ".LC2")
-            + &format!("\t.globl\tmain\n\t.type\tmain, @function\nmain:\n\tcall\t{copy}\n\tret\n")
+            + &format!(
+                "\t.globl\tmain\n\t.type\tmain, @function\nmain:\n\tnop\n\tcall\t{copy}\n\tret\n"
+            )
             + &format!("\t.section\t.init_array,\"aw\"\n\t.quad\t{start}\n")
     };
     let source = program("6legacy", "legacy", 6);
@@ -670,10 +672,14 @@ fn wp968_a_changed_text_counts_beside_changed_code() {
     let [copy, start] = ["_ZN4acme1kEv.isra.0", "_GLOBAL__sub_I__ZN4acme1kEv"];
     let all = [start, code[0], "_ZN4acme1gEv", code[1], copy];
     assert_eq!(symbols_of(&program("4acme", "acme", 4), &held), all);
+    // Behind a line that differs too.
+    let held = ["legacy::f()", "legacy::h()", "legacy::k()"];
+    let behind = program("4acme", "acme", 4).replace("\tnop\n", "\thlt\n");
+    let with_main = [&all[..], &["main"]].concat();
+    assert_eq!(symbols_of(&behind, &held), with_main);
     // Known limits: the code of such a local function is of the one that shows it, and
     // its text is not found behind a definition with another number of lines.
     let other_copy = same_texts.replace(".LC1(%rip), %rax", ".LC1(%rip), %rcx");
-    let held = ["legacy::f()", "legacy::h()", "legacy::k()"];
     assert_eq!(symbols_of(&other_copy, &held), [code[0], code[1], "main"]);
     let longer = program("4acme", "acme", 4).replace(".isra.0\n\tret", ".isra.0\n\tnop\n\tret");
     assert_eq!(symbols_of(&longer, &held), [start, code[0], "_ZN4acme1gEv", code[1], "main"]);
