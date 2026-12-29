@@ -825,3 +825,6 @@ fn wp952_a_line_accepts_a_reader_only_with_all_that_is_asked() {
         refused("two answers that disagree", &|of| of.stop = stop, IMAGE);
     }
 }
+
+#[path = "zz_image_reason.rs"]
+mod zz_image_reason;
