@@ -82,6 +82,7 @@ fn map_shard(observer: Digest) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        outcome_digest: None,
         base_image: None,
     }
 }

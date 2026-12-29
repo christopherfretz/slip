@@ -159,7 +159,7 @@ impl<'a> Sides<'a> {
 /// of it after this call.
 fn caught<R>(ask: impl FnOnce() -> R) -> Result<R, String> {
     catch_unwind(AssertUnwindSafe(ask))
-        .map_err(|payload| format!("{PANICKED}{}", crate::payload_text(&*payload)))
+        .map_err(|payload| format!("{PANICKED}{}", super::super::payload_text(&*payload)))
 }
 
 /// The same words of both sides for a panic, as one defect can be in both.
