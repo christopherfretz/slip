@@ -27,6 +27,7 @@ use slip_spelling::real_path;
 use slip_verify::run::FOUND_DIFFERS_COUNTER;
 use slip_verify::run::migration::{MigrationReport, Undecided as OpenRows};
 
+pub(super) use super::super::emitted::SymbolList;
 use super::super::emitted::{Answer, ByOrder, Judge, Nameless, Outside, Reader, Rule, Same, build};
 use super::super::symbols::Compilers;
 use super::MigrateRunArgs;
@@ -311,8 +312,9 @@ impl Covered {
     /// The front end resolves everything in the reader to the same things
     /// (WP-953). `rows` are those that verify cannot decide. A row of code that
     /// is not live in this reader is not of the digest's verdict, so the
-    /// commands have to be all that will ever compile it, and
-    /// `--hold-unseen-rows` holds the reader here too. The error is what bars an
+    /// commands have to be all that will ever compile it, and what
+    /// [`rows::held`] says holds the reader here too: a row without a known place
+    /// always, and more with `--hold-unseen-rows`. The error is what bars an
     /// equal digest, in the words of the compiled comparison, or `None` for one
     /// that is not equal.
     fn by_digest(
@@ -324,8 +326,8 @@ impl Covered {
         if said.unit != UnitVerdict::Equal {
             return Err(None);
         }
-        match rows::held(rows, hold).filter(|_| hold) {
-            Some(unseen) => Err(Some(unseen)),
+        match rows::held(rows, hold) {
+            Some(bar) => Err(Some(bar)),
             None if !closed_world => Err(Some(NOT_CLOSED.to_owned())),
             None => Ok(Self(reader)),
         }
@@ -333,6 +335,26 @@ impl Covered {
 
     pub fn reader(&self) -> Digest {
         self.0
+    }
+}
+
+/// Why the answer of the cross-check does not confirm a reader that verify cannot
+/// decide and only the digest accepted, where it is no refusal of its own; `None`:
+/// it does. The reader ends as without a digest, so the answer has to be
+/// [`Covered`], and nothing in `found` against it ([`found_in`]). A command that was
+/// not compiled confirms nobody.
+fn not_confirmed(
+    reader: Digest,
+    answer: Option<&Answer>,
+    (rows, hold): (&OpenRows, bool),
+    found: impl Fn(Digest) -> Option<String>,
+) -> Option<String> {
+    match answer {
+        None => Some("nothing compared what its compiler emits".to_owned()),
+        Some(Answer::Refused { .. }) => None,
+        Some(answer) => {
+            Covered::of(reader, answer, rows, hold).map_or_else(Some, |_| found(reader))
+        }
     }
 }
 
@@ -476,6 +498,8 @@ pub(super) struct Refusal {
     pub movers: BTreeSet<Digest>,
     /// The symbols that it is about, if one of them has no name.
     pub nameless: BTreeSet<String>,
+    /// The symbols that a report names.
+    pub symbols: SymbolList,
     /// The changed files that its compiler reads and the front end does not.
     pub unlisted: BTreeSet<Vec<u8>>,
     /// How verify accepts the reader.
@@ -848,8 +872,16 @@ impl Second {
         };
         let marking = (marked, self.hold);
         settle_undecided(closed_world, marking, found, not_asked, &answers, said, verdict);
+        let to_confirm = settled.accepted.iter().filter(|_| self.digests.cross_check);
+        let unconfirmed: BTreeMap<Digest, String> = to_confirm
+            .filter_map(|id| {
+                let rows = (verdict.undecided.get(id)?, self.hold);
+                Some((*id, not_confirmed(*id, answers.get(id), rows, found)?))
+            })
+            .collect();
         let none = (BTreeSet::new(), Nameless::new());
         let not_asked = settled.refused.iter().chain(settled.barred.keys());
+        let not_asked = not_asked.chain(unconfirmed.keys());
         let not_asked = not_asked.filter(|observer| !answers.contains_key(observer));
         let not_asked = not_asked.map(|observer| (observer, None));
         let each = answers.iter().map(|(observer, answer)| (observer, Some(answer)));
@@ -864,23 +896,32 @@ impl Second {
                 || self.digests.cross_check && unread && !undecided;
             let mut digest = digests.remove(observer);
             let words = digest.as_ref().map(Digested::words).unwrap_or_default();
+            let of_check = if let Some(Answer::Refused {
+                why,
+                first,
+                movers,
+                nameless,
+                differs,
+                rejected,
+                failed,
+                ..
+            }) = answer
+            {
+                let kind = DigestKind::of_check(*differs, *failed);
+                Some((kind, (why, first, rejected), (movers, nameless)))
+            } else {
+                let why = unconfirmed.get(observer);
+                why.map(|why| (DigestKind::Unanswered, (why, &None, &None), (&none.0, &none.1)))
+            };
+            let of_check = of_check.filter(|_| checked_digest);
             let disagrees;
-            let ((why, first, rejected), (keys, nameless), differs) = match (answer, open) {
-                (None, Some(why)) if !by_digest => ((why, &None, &None), (&none.0, &none.1), false),
-                (None, _) => ((&words, &None, &None), (&none.0, &none.1), true),
-                (
-                    Some(Answer::Refused {
-                        why,
-                        first,
-                        movers,
-                        nameless,
-                        differs,
-                        rejected,
-                        failed,
-                    }),
-                    _,
-                ) if checked_digest => {
-                    let kind = DigestKind::of_check(*differs, *failed);
+            let list = match answer {
+                Some(Answer::Refused { symbols, .. }) => symbols.clone(),
+                _ => SymbolList::default(),
+            };
+            let ((why, first, rejected), (keys, nameless), differs) = match (of_check, answer, open)
+            {
+                (Some((kind, (why, first, rejected), named)), ..) => {
                     let ground = if unread {
                         // Nobody asked for the digest of such a reader.
                         digest = Some(Digested::unknown(""));
@@ -890,22 +931,27 @@ impl Second {
                     };
                     disagrees = kind.check_words(ground, why);
                     digest.as_mut().expect("the reader has one").kind = Some(kind);
-                    ((&disagrees, first, rejected), (movers, nameless), true)
+                    ((&disagrees, first, rejected), named, true)
                 }
+                (_, None, Some(why)) if !by_digest => {
+                    ((why, &None, &None), (&none.0, &none.1), false)
+                }
+                (_, None, _) => ((&words, &None, &None), (&none.0, &none.1), true),
                 (
+                    _,
                     Some(Answer::Refused {
                         why, first, movers, nameless, differs, rejected, ..
                     }),
                     _,
                 ) => ((why, first, rejected), (movers, nameless), *differs),
-                (_, Some(why)) => ((why, &None, &None), (&none.0, &none.1), false),
+                (_, _, Some(why)) => ((why, &None, &None), (&none.0, &none.1), false),
                 _ => continue,
             };
             if by_digest || checked_digest {
                 said.against.insert(*observer);
             }
             let (why, first, rejected) = (why.clone(), first.clone(), rejected.clone());
-            let of = Refusal { why, first, digest, rejected, ..Refusal::default() };
+            let of = Refusal { why, first, symbols: list, digest, rejected, ..Refusal::default() };
             // No option publishes a reader of which two judges say different things.
             if self.released.contains(observer) && !undecided && !checked_digest {
                 said.released.insert(*observer);
@@ -938,7 +984,9 @@ impl Second {
             |id| asked.contains(id) && !matches!(answers.get(id), Some(Answer::NotCompiled { .. }));
         let of_records = settled.unread.iter().filter(|id| !said.undecided.contains_key(id));
         let on_reading = settled.accepted.iter().chain(of_records).filter(|id| !compared(id));
-        said.reading_only.extend(on_reading.copied());
+        let on_reading = on_reading.filter(|id| !said.against.contains(id));
+        let on_reading: Vec<_> = on_reading.copied().collect();
+        said.reading_only.extend(on_reading);
         said.barred.extend(settled.barred.into_keys());
         said.by_digest.extend(settled.accepted);
         said.outside = images.outside.held(&changed);
@@ -1663,13 +1711,14 @@ pub(super) mod tests {
             "equal" => Answer::Same(Same { version: "a compiler 1.0".into(), ..Same::default() }),
             "no compiler" => Answer::NotCompiled { compiler: "/no/c++".into() },
             why => {
-                let (movers, nameless) = Default::default();
+                let (movers, nameless, symbols) = Default::default();
                 let (why, first, rejected) = (why.into(), None, None);
                 Answer::Refused {
                     why,
                     first,
                     movers,
                     nameless,
+                    symbols,
                     differs: true,
                     rejected,
                     failed: false,
@@ -1698,6 +1747,7 @@ pub(super) mod tests {
             first,
             movers: movers.into_iter().collect(),
             nameless: Nameless::new(),
+            symbols: SymbolList::default(),
             differs: false,
             rejected: None,
             failed: false,
@@ -2037,6 +2087,74 @@ pub(super) mod tests {
             assert_eq!(doubt.refusal.undecided, first.undecided && then.undecided);
             // What it holds back is not forgotten with the reason.
             assert_eq!(doubt.held.len(), 1);
+        }
+    }
+
+    /// WP-971: the refusal of the cross-check counts before a plain one, whichever
+    /// comes first: no option releases the reader then.
+    #[test]
+    fn wp971_a_refusal_of_the_cross_check_counts_before_any_other() {
+        let reader = Digest([1; 32]);
+        let plain = Refusal { why: "plain".into(), ..Refusal::default() };
+        let digest = Digested { kind: Some(DigestKind::Disagrees), ..Digested::unknown("") };
+        let check = Refusal { why: "check".into(), digest: Some(digest), ..Refusal::default() };
+        for order in [[&plain, &check], [&check, &plain]] {
+            let mut doubts = BTreeMap::new();
+            for refusal in order {
+                doubt(&mut doubts, reader, refusal);
+            }
+            assert_eq!(doubts[&reader].refusal, check);
+        }
+    }
+
+    /// WP-971: what confirms a reader that only the digest accepted. A command that
+    /// was not compiled confirms nobody, and an answer has to be one that would accept
+    /// the reader without a digest.
+    #[test]
+    fn wp971_what_the_cross_check_does_not_confirm() {
+        let reader = Digest([1; 32]);
+        let rows = OpenRows::default();
+        let lacks = |answer: Option<Answer>, found: Option<&str>| {
+            not_confirmed(reader, answer.as_ref(), (&rows, false), |_| found.map(str::to_owned))
+        };
+        assert_eq!(lacks(Some(same(1)), None), None);
+        // It is a refusal by itself, with its own kind.
+        assert_eq!(lacks(Some(said("it differs")), None), None);
+        for (answer, found, part) in [
+            (None, None, "nothing compared what its compiler emits"),
+            (Some(said("no compiler")), None, "/no/c++ is not on this machine"),
+            (Some(by_another()), None, "not c++ by /other/c++ (another 1.0)"),
+            (Some(not_read()), None, "the compile of the image read no file that the image"),
+            (Some(same(1)), Some("it found something else"), "it found something else"),
+        ] {
+            let why = lacks(answer, found).unwrap();
+            assert!(why.contains(part), "{why}");
+        }
+    }
+
+    /// WP-971: a row that differs and has no known place bars an equal digest as it
+    /// bars equal code, also without `--hold-unseen-rows`.
+    #[test]
+    fn wp971_a_row_of_no_known_place_bars_an_equal_digest() {
+        let reader = Digest([1; 32]);
+        let equal = Digested { unit: UnitVerdict::Equal, ..Digested::unknown("") };
+        for class in RowClass::ALL {
+            let row = JudgedRow {
+                key: Digest([3; 32]),
+                kind: FindingKind::DerivedChanged,
+                assertion: false,
+                name: "f<int>".into(),
+                class,
+                file: b"/s/a.h".to_vec(),
+                line: 7,
+                why: "place/none".into(),
+                further: false,
+            };
+            let rows = OpenRows { equal: 0, differing: vec![row] };
+            let by_digest = Covered::by_digest(reader, &equal, &rows, (true, false)).err();
+            let by_code = Covered::of(reader, &same(1), &rows, false).err();
+            assert_eq!(by_digest, by_code.map(Some), "{class:?}");
+            assert_eq!(by_digest.is_some(), class == RowClass::Unknown, "{class:?}");
         }
     }
 

@@ -6133,6 +6133,13 @@ impl Report {
                 "  not parsed: skipped group {}, unexpanded macro body {}, dropped argument {}",
                 f.facts.skipped_group, f.facts.unexpanded_body, f.facts.dropped_argument
             );
+            if f.facts.stringized + f.facts.pasted > 0 {
+                let _ = writeln!(
+                    out,
+                    "  only in a made token: stringized {}, pasted {}",
+                    f.facts.stringized, f.facts.pasted
+                );
+            }
         }
         let more = decidable().skip(TEXT_MAX).count();
         if more > 0 {
@@ -6169,6 +6176,8 @@ impl Report {
             fields.push(("skipped_group", uv(f.facts.skipped_group)));
             fields.push(("unexpanded_body", uv(f.facts.unexpanded_body)));
             fields.push(("dropped_argument", uv(f.facts.dropped_argument)));
+            fields.push(("stringized", uv(f.facts.stringized)));
+            fields.push(("pasted", uv(f.facts.pasted)));
             obj(fields)
         });
         Value::Array(rows.collect())

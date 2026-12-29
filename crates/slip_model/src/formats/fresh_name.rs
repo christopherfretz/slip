@@ -6,6 +6,7 @@
 //!              was: str, now: str               two names, not empty, not equal
 //!              n1, n2, n3, records: Condition
 //!              skipped_group: uv, unexpanded_body: uv, dropped_argument: uv
+//!              stringized: uv, pasted: uv
 //! Condition := state: uv                        0 holds, 1 fails, 2 unknown
 //!              why: str, name: str              why empty exactly when it holds
 //!              file: bytes, line: uv, column: uv
@@ -70,6 +71,8 @@ pub(super) fn encode(e: &mut Encoder, f: &FreshName) {
     e.uv(f.skipped_group);
     e.uv(f.unexpanded_body);
     e.uv(f.dropped_argument);
+    e.uv(f.stringized);
+    e.uv(f.pasted);
 }
 
 /// The section and the offset it starts at.
@@ -96,6 +99,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(FreshName, usize)> {
     };
     let (n1, n2, n3, records) = (condition()?, condition()?, condition()?, condition()?);
     let (skipped_group, unexpanded_body, dropped_argument) = (d.uv()?, d.uv()?, d.uv()?);
+    let (stringized, pasted) = (d.uv()?, d.uv()?);
     let f = FreshName {
         keys,
         was,
@@ -107,6 +111,8 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(FreshName, usize)> {
         skipped_group,
         unexpanded_body,
         dropped_argument,
+        stringized,
+        pasted,
     };
     Ok((f, start))
 }
@@ -134,6 +140,8 @@ pub(super) fn render(f: &FreshName) -> Value {
     fields.push(("skipped_group", json_uv(f.skipped_group)));
     fields.push(("unexpanded_body", json_uv(f.unexpanded_body)));
     fields.push(("dropped_argument", json_uv(f.dropped_argument)));
+    fields.push(("stringized", json_uv(f.stringized)));
+    fields.push(("pasted", json_uv(f.pasted)));
     object(fields)
 }
 
@@ -156,22 +164,25 @@ fn read_condition(v: &Value, at: &At<'_>) -> JResult<FreshCondition> {
 }
 
 pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<FreshName> {
-    let [keys, was, now, n1, n2, n3, records, skipped, body, dropped] = read_record(
-        v,
-        at,
-        [
-            "keys",
-            "was",
-            "now",
-            "n1",
-            "n2",
-            "n3",
-            "records",
-            "skipped_group",
-            "unexpanded_body",
-            "dropped_argument",
-        ],
-    )?;
+    let [keys, was, now, n1, n2, n3, records, skipped, body, dropped, stringized, pasted] =
+        read_record(
+            v,
+            at,
+            [
+                "keys",
+                "was",
+                "now",
+                "n1",
+                "n2",
+                "n3",
+                "records",
+                "skipped_group",
+                "unexpanded_body",
+                "dropped_argument",
+                "stringized",
+                "pasted",
+            ],
+        )?;
     Ok(FreshName {
         keys: read_uv(keys, &at.key("keys"))?,
         was: read_str(was, &at.key("was"))?.to_owned(),
@@ -183,5 +194,7 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<FreshName> {
         skipped_group: read_uv(skipped, &at.key("skipped_group"))?,
         unexpanded_body: read_uv(body, &at.key("unexpanded_body"))?,
         dropped_argument: read_uv(dropped, &at.key("dropped_argument"))?,
+        stringized: read_uv(stringized, &at.key("stringized"))?,
+        pasted: read_uv(pasted, &at.key("pasted"))?,
     })
 }

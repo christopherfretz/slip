@@ -2,13 +2,15 @@
 //! a kept dependent call finds, when nothing that moves is among it. Before,
 //! that reader was not asked, and one such call kept the whole patch back.
 //!
-//! In every program `two.cpp` has no movement: the front end counts `using
-//! third::look;` in the old root as a collision with what the destination finds
-//! through a using-directive, although the image compiles. `only` has to stay
-//! beside the destination's own `only`. A using-declaration of a name of the
-//! destination itself is no collision any more (WP-793). Each program runs in the engine and with the site
-//! ladders, at C++17 and C++23, with `g++-13` as the command. The values are
-//! those of clang++ and g++ 13. `slip verify` accepts every published image.
+//! `only` has to stay beside the destination's own `only`. Until it does,
+//! `two.cpp` has no movement. `using third::look;` in the old root names what the
+//! destination finds through a using-directive. The front end counted that as a
+//! collision once, and `two.cpp` never had a movement. It is one entity, and the
+//! reader has a movement as soon as `only` stays (WP-967). A using-declaration of
+//! a name of the destination itself is no collision either (WP-793). Each program
+//! runs in the engine and with the site ladders, at C++17 and C++23, with `g++-13`
+//! as the command. The values are those of clang++ and g++ 13. `slip verify`
+//! accepts every published image.
 
 use std::collections::BTreeSet;
 
@@ -42,7 +44,7 @@ namespace third { inline int look(int v) { return v; } }
 namespace acme { using namespace third; }
 ";
 
-/// Leaves the reader without a movement.
+/// Leaves the reader without a movement until `only` stays.
 const COLLISION: &str = "#pragma once
 #include \"dep/dep.h\"
 #include \"opt.h\"
@@ -324,15 +326,6 @@ fn publishes_at(program: &Program, namespace: &str, standards: &[&str]) {
     }
 }
 
-/// The run ends as `stop` with nothing published, and names only `place`.
-fn kept_back(program: &Program, mode: (&str, &[&str]), stop: &str, std: &str, place: &str) {
-    let (_root, summary, patch) = migrate(program, mode, std);
-    let tag = format!("{} {} {std}", program.name, mode.0);
-    assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}: {summary:?}");
-    assert!(patch.is_empty(), "{tag}\n{patch}");
-    assert_eq!(unobserved(&summary), [place], "{tag}");
-}
-
 /// WP-884. The gate refuses the last image of the engine that has an edit, for `place`
 /// alone. Then all that the readers of its file read stays, and nothing is left to write.
 fn kept_by_the_gate(program: &Program, std: &str, place: &str) {
@@ -350,14 +343,6 @@ fn kept_by_the_gate(program: &Program, std: &str, place: &str) {
     let [lo, hi] = ["lo", "hi"].map(|end| get_u64(slot, end).unwrap() as usize);
     let file = fs::read_to_string(get_str(slot, "path").unwrap()).unwrap();
     assert_eq!(&file[lo..hi], place, "{tag}");
-}
-
-/// The patch is kept back everywhere, and `place` is the only place named.
-fn keeps_back(program: &Program, place: &str) {
-    for std in STANDARDS {
-        kept_by_the_gate(program, std, place);
-        kept_back(program, MODES[1], "verify_rejected", std, place);
-    }
 }
 
 /// Only the engine keeps the patch back. The ladders publish.
@@ -604,43 +589,34 @@ fn with_a_destination_name(mut program: Program, name: &'static str) -> Program 
 
 /// The image in which the reader without a movement finds `other` is wrong: its
 /// object has 43, and the program ends with 93 in place of 7. The compilers
-/// accept it. Nothing is published. The runs end as `stops`.
-fn never_finds_the_other(program: &Program, stops: [&str; 2]) {
+/// accept it. Nothing is published.
+fn never_finds_the_other(program: &Program) {
     for std in STANDARDS {
         assert_eq!(value(&by_hand(program, std, |_, text| text.to_owned()), "hand", std), 7);
         assert_eq!(value(&by_hand(program, std, class_moves), "hand", std), 93, "{std}");
-        for (mode, stop) in MODES.into_iter().zip(stops) {
+        for mode in MODES {
             let (_root, summary, patch) = migrate(program, mode, std);
             let tag = format!("{} {} {std}", program.name, mode.0);
-            assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}: {summary:?}");
+            let stop = get_str(&summary, "stop_reason");
+            assert_eq!(stop, Some("base_verified"), "{tag}: {summary:?}");
             assert!(patch.is_empty(), "{tag}\n{patch}");
         }
     }
 }
 
-/// WP-884. Every reader accepts the image, and none answers for the name that
-/// was written. What the readers of its file read stays, and nothing is left.
-fn all_that_its_readers_read_stays(program: &Program) {
-    for std in STANDARDS {
-        let (root, summary, patch) = migrate(program, MODES[0], std);
-        let kept = causes(&root, &summary);
-        assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{std}: {kept:?}");
-        assert_eq!((kept, &*patch), (BY_THE_GATE.map(str::to_owned).to_vec(), ""), "{std}");
-    }
-}
+/// The destination has its own `only`.
+const ONLY: &str = "diagnostic: legacy::only(char)";
 
-const BY_THE_GATE: [&str; 2] = [
-    "diagnostic: legacy::only(char)",
-    "no reader answers for a name that was written: all that m.cpp reads; \
-     no reader answers for a name that was written: all that two.cpp reads: \
-     legacy::Opt; legacy::S; legacy::detail::twist; legacy::look",
-];
-
-/// WP-884. `free.cpp` shares nothing with the two units that read the name
-/// without an answer, so it moves while they stay as they are. In the wrong
-/// twin the image with the class moved returns 93.
+/// WP-884. `free.cpp` shares nothing with the two units that read the kept call.
+/// All three units change. In the wrong twin the image with the class moved returns
+/// 93, and the class stays.
+///
+/// Only `free.cpp` changed before WP-967. The earlier end rested on a refused
+/// construction of the move: `using third::look;` counted as a collision, `two.cpp`
+/// had no movement, and no reader answered for the call. Now that reader states the
+/// set after its move. The image has the same one, or one more function in the twin.
 #[test]
-fn wp884_what_shares_nothing_with_a_name_without_an_answer_moves() {
+fn wp884_what_shares_nothing_with_a_kept_call_moves_with_or_without_its_class() {
     let _back_out = back_out::back_out();
     let detail = "namespace legacy { namespace detail { template <class T> T twist(T &t) { return t; } } }\n";
     let right = planned_reader_uses_it("under-free", opt("", detail, "detail::twist(y)"));
@@ -649,15 +625,10 @@ fn wp884_what_shares_nothing_with_a_name_without_an_answer_moves() {
                  template <class T> T twist(T &t) { T r = t; r.n += 40; return r; } } }\n";
     let class = opt("", &detail, "detail::twist(y)");
     let wrong = unplanned_reader_uses_it("under-wrong-free", ("dep/other.h", other), class, true);
-    let of_wrong = [
-        "diagnostic: legacy::only(char)",
-        "finding: legacy::Opt",
-        "refuted_name: legacy::detail::twist",
-        "no reader answers for a name that was written: all that m.cpp reads; \
-         no reader answers for a name that was written: all that two.cpp reads: \
-         legacy::S; legacy::look",
-    ];
-    for (mut program, kept) in [(right, &BY_THE_GATE[..]), (wrong, &of_wrong)] {
+    let of_wrong = [ONLY, "finding: legacy::Opt", "refuted_name: legacy::detail::twist"];
+    for (mut program, kept, class, movers) in
+        [(right, &[ONLY][..], "acme", 6), (wrong, &of_wrong, "legacy", 4)]
+    {
         let free = "namespace legacy { struct Free { int n = 0; }; \
                     int free_one() { return Free().n; } }\n";
         program.files.push(("free.cpp", free.to_owned()));
@@ -667,30 +638,33 @@ fn wp884_what_shares_nothing_with_a_name_without_an_answer_moves() {
             assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
             assert_eq!(causes(&root, &summary), kept, "{tag}");
             let changed: Vec<_> = patch.lines().filter_map(|l| l.strip_prefix("+++ ")).collect();
-            assert_eq!(changed, ["free.cpp"], "{tag}\n{patch}");
+            assert_eq!(changed, ["c.h", "free.cpp", "m.cpp", "opt.h", "two.cpp"], "{tag}\n{patch}");
             let census = get_field(&summary, "stayer_census").unwrap();
-            assert_eq!(get_u64(census, "movers"), Some(2), "{tag}: {census:?}");
+            assert_eq!(get_u64(census, "movers"), Some(movers), "{tag}: {census:?}");
+            verified(&root, &summary, true, &tag);
             let units = ["m.cpp", "two.cpp", "free.cpp"];
             let before = value_of(&root, "src", &units, std);
             apply(&root);
             assert_eq!((before, value_of(&root, "src", &units, std)), (7, 7), "{tag}\n{patch}");
+            assert_eq!(holder(&root), class, "{tag}");
         }
     }
 }
 
-/// The candidates are under the old root. Without a movement nothing says
-/// where they go, so this reader has no answer and the patch is kept back.
-/// Where the destination has a better `twist` that only this reader sees, the
-/// same edit gives 93 in place of 7.
+/// The candidates are under the old root, and a movement says where they go.
+/// The class moves. Where the destination has a better `twist` that only `two.cpp`
+/// sees, the same edit gives 93 in place of 7: that reader finds two functions for
+/// one, that image is refused, and the published one keeps the class where it was.
+///
+/// Nothing was published before WP-967. The earlier end rested on a refused
+/// construction of the move: `using third::look;` counted as a collision, and
+/// `two.cpp` had no movement and no answer.
 #[test]
-fn wp798_candidates_under_the_old_root_keep_the_patch_back() {
+fn wp798_candidates_under_the_old_root_go_where_the_movement_puts_them() {
     let _back_out = back_out::back_out();
     let detail = "namespace legacy { namespace detail { template <class T> T twist(T &t) { return t; } } }\n";
     let program = planned_reader_uses_it("under", opt("", detail, "detail::twist(y)"));
-    all_that_its_readers_read_stays(&program);
-    for std in STANDARDS {
-        kept_back(&program, MODES[1], "verify_rejected", std, "detail::twist");
-    }
+    publishes(&program, "acme");
     let named = planned_reader_uses_it("under", opt("", detail, "detail::twist(y)"));
     let named = with_a_destination_name(named, "under-named");
     publishes_at(&named, "acme", &["c++17", "c++20", "c++23"]);
@@ -701,20 +675,26 @@ fn wp798_candidates_under_the_old_root_keep_the_patch_back() {
                  template <class T> T twist(T &t) { T r = t; r.n += 40; return r; } } }\n";
     let class = opt("", &detail, "detail::twist(y)");
     let wrong = unplanned_reader_uses_it("under-wrong", ("dep/other.h", other), class, true);
-    never_finds_the_other(&wrong, ["base_verified", "verify_rejected"]);
+    for std in STANDARDS {
+        assert_eq!(value(&by_hand(&wrong, std, class_moves), "hand", std), 93, "{std}");
+    }
+    publishes(&wrong, "legacy");
 }
 
 /// The call finds `std::move` through a using-declaration of the old root. The
-/// function stays where it is, but the using-declaration moves, and it is part
-/// of the set. Without a movement the reader has no answer. With one it knows
-/// the set, and the patch is published. Where the destination has a better
-/// `move` in the same place, the same edit gives 93 in place of 7.
+/// function stays where it is, but the using-declaration moves. With a movement
+/// the reader knows the set, and the patch is published. Where the destination
+/// has a better `move` in the same place, the same edit gives 93 in place of 7.
+///
+/// The first program published nothing before WP-967. The earlier end rested on a
+/// refused construction of the move: `using third::look;` counted as a collision,
+/// and `two.cpp` had no movement and no answer.
 #[test]
-fn wp798_a_set_found_through_a_using_declaration_needs_a_movement() {
+fn wp798_a_set_found_through_a_using_declaration_of_the_old_root_is_known() {
     let _back_out = back_out::back_out();
     let ut = "namespace legacy { namespace ut { using std::move; } }\n";
     let program = planned_reader_uses_it("using", opt(INCLUDE, ut, "ut::move(y)"));
-    keeps_back(&program, "ut::move");
+    publishes(&program, "acme");
     let named = planned_reader_uses_it("using", opt(INCLUDE, ut, "ut::move(y)"));
     let named = with_a_destination_name(named, "using-named");
     publishes_at(&named, "acme", &["c++17", "c++20", "c++23"]);
@@ -724,7 +704,7 @@ fn wp798_a_set_found_through_a_using_declaration_needs_a_movement() {
                  template <class T> T move(T &t) { T r = t; r.n += 40; return r; } } }\n";
     let class = opt(INCLUDE, ut, "ut::move(y)");
     let wrong = unplanned_reader_uses_it("using-wrong", ("dep/other.h", other), class, true);
-    never_finds_the_other(&wrong, ["base_verified", "base_verified"]);
+    never_finds_the_other(&wrong);
 }
 
 /// `Opt` and `S` stay, as the destination has its own. `X` moves, and only

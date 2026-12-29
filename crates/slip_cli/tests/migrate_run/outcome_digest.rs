@@ -475,16 +475,18 @@ fn wp956_a_class_is_equal() {
     }
 }
 
+/// A right image of which the digest is equal only in its core.
+const CORE: &str = "namespace legacy {
+inline int g() { if (false) (void)__PRETTY_FUNCTION__[0]; return 7; }
+}
+int main() { return legacy::g() - 7; }\n";
+
 /// The name that a function has of itself is other text after the move. It is in no
 /// code here, so the records and the compiler accept the reader. The digest is equal
 /// only in its core, which accepts nothing, and `only` refuses.
 #[test]
 fn wp956_equal_in_core_accepts_nothing() {
-    let main = "namespace legacy {
-inline int g() { if (false) (void)__PRETTY_FUNCTION__[0]; return 7; }
-}
-int main() { return legacy::g() - 7; }\n";
-    let case = program("core", main);
+    let case = program("core", CORE);
     let clang = |_: &Path| clang().path.display().to_string();
     let first = run_by("core", &case, clang, &FIRST);
     first.published();
@@ -541,7 +543,141 @@ int main() { return legacy::g() - 7; }\n";
     assert_eq!(ended.count("decided_by_digest").unwrap_or(0), 0);
 }
 
+/// The case's command names a compiler that is not there, and the run allows that
+/// it is not compiled.
+fn not_compiled(tag: &str, case: &Case, options: &[&str]) -> Ended {
+    let tools = test_root(&format!("wp971-tools-{tag}"));
+    let absent = Compiler { path: ABSENT.into(), ..clang() };
+    let allowed = format!("--allow-not-compiled={ABSENT}");
+    let rounds = tools.join("rounds");
+    let own = [&allowed, "--rounds-dir", rounds.to_str().unwrap()];
+    let options: Vec<_> = [&JUDGED[..], &own, options].concat();
+    let (code, _, ran) = case.run_beside(&absent, STANDARD, &options, "\"-c\"", &[]);
+    let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
+    let conflicts = fs::read(rounds.join("conflicts.json")).ok();
+    let conflicts = conflicts.map(|list| json::parse(&list).unwrap());
+    Ended { code, ran, out, conflicts, tools }
+}
+
+/// The cross-check refuses the only reader for a command that was not compiled, and
+/// nothing offers a release.
+fn refused_as_not_compiled(ended: &Ended) {
+    let item = ended.refused();
+    assert_eq!(what(item), ["proof", "cross_check_unanswered"], "{item:?}");
+    let words = format!(
+        "the outcome digest is equal, and the cross-check has no answer: {ABSENT} is not on this \
+         machine"
+    );
+    let message = get_str(item, "message").unwrap();
+    assert!(message.starts_with(&words), "{message}");
+    let [reader] = rows(&ended.ran.summary, "unconfirmed") else { panic!("{}", ended.out) };
+    assert_eq!((get_str(reader, "release"), get_str(reader, "now")), (None, Some("refused")));
+    assert!(!ended.out.contains("--publish-unconfirmed"), "{}", ended.out);
+    // It is not accepted, so not on the front end's reading either.
+    assert_eq!(ended.count("front_end_reading_only"), Some(0), "{}", ended.out);
+    assert_eq!(ended.count("decided_by_digest"), Some(0), "{}", ended.out);
+}
+
+/// A reader that verify cannot decide, and its digest is equal.
+fn undecided_call(tag: &str) -> Case {
+    program(tag, &format!("static_assert([] {{ return 4; }}() == 4);\n{CALL}"))
+}
+
+/// `spec/landed/migrate/WP-953.md` §3: under the cross-check of `first`, a command that
+/// no compiler compiled confirms nobody, as without a digest.
+#[test]
+fn wp971_first_refuses_what_the_cross_check_did_not_compile() {
+    let case = undecided_call("absent-first");
+    let off = not_compiled("absent-off", &case, &[]);
+    assert_eq!((off.code, &*off.ran.patch), (1, ""), "{}", off.out);
+    let ended = not_compiled("absent-first", &case, &[&FIRST[..], &[CROSS]].concat());
+    refused_as_not_compiled(&ended);
+}
+
+/// The same of `only`.
+#[test]
+fn wp971_only_refuses_what_the_cross_check_did_not_compile() {
+    let case = undecided_call("absent-only");
+    let ended = not_compiled("absent-only", &case, &[&ONLY[..], &[CROSS]].concat());
+    refused_as_not_compiled(&ended);
+}
+
+/// A reader that verify accepts ends under the cross-check as without a digest:
+/// `--allow-not-compiled` releases it, with its label and exit code. No compiler
+/// confirmed it, so it is counted.
+#[test]
+fn wp971_the_cross_check_releases_what_a_run_without_a_digest_does() {
+    let case = program("absent-accepted", CALL);
+    let off = not_compiled("accepted-off", &case, &[]);
+    for (tag, how) in [("accepted-first", FIRST), ("accepted-only", ONLY)] {
+        let ended = not_compiled(tag, &case, &[&how[..], &[CROSS]].concat());
+        for ended in [&off, &ended] {
+            assert_eq!((ended.code, &ended.conflicts), (4, &None), "{}", ended.out);
+            let label = format!("NOT COMPILED: 1 commands, {ABSENT}\n");
+            assert!(ended.ran.patch.starts_with(&label), "{}", ended.ran.patch);
+        }
+        assert_eq!(ended.ran.patch, off.ran.patch);
+        assert_eq!(ended.count("front_end_reading_only"), Some(1), "{}", ended.out);
+    }
+}
+
+/// Without the cross-check nobody asks the compiler, and the reader is accepted on the
+/// front end's reading.
+#[test]
+fn wp971_without_the_cross_check_an_absent_compiler_refuses_nobody() {
+    let case = undecided_call("absent-alone");
+    for (tag, how) in [("alone-first", FIRST), ("alone-only", ONLY)] {
+        let ended = not_compiled(tag, &case, &how);
+        ended.published();
+        assert_eq!(ended.count("front_end_reading_only"), Some(1), "{}", ended.out);
+        assert_eq!(ended.count("decided_by_digest"), Some(1), "{}", ended.out);
+    }
+}
+
+/// `first` asks the compiler about a reader of which the front end reads no changed
+/// file. If that was not compiled, the reader is accepted on the front end's reading
+/// alone and is counted.
+#[test]
+fn wp971_a_reader_that_was_not_compiled_is_on_the_front_ends_reading() {
+    let files = [("m.cpp", CALL), ("other.cpp", "int other() { return 1; }\n")];
+    let case = Case::new("wp971-counted", &files);
+    let ended = not_compiled("counted", &case, &FIRST);
+    assert_eq!(ended.code, 4, "{}", ended.out);
+    assert!(ended.ran.patch.contains("NOT COMPILED: 1 commands"), "{}", ended.ran.patch);
+    assert_eq!(ended.count("front_end_reading_only"), Some(2), "{}", ended.out);
+    assert_eq!(ended.count("decided_by_digest"), Some(1), "{}", ended.out);
+}
+
+/// `only` with a compiler that finds the image equal: what the digest refuses stays
+/// refused, for the digest.
+#[test]
+fn wp971_the_cross_check_accepts_nobody_that_the_digest_refuses() {
+    let clang = |_: &Path| clang().path.display().to_string();
+    let options = [&ONLY[..], &[CROSS]].concat();
+    let ended = run_by("core-cross", &program("core-cross", CORE), clang, &options);
+    refused_for(&ended, "digest_different", "equal_in_core");
+}
+
+/// The summary says of such a reader that it is refused, whether a compiler was asked
+/// about it or not.
+#[test]
+fn wp971_the_summary_calls_a_reader_that_the_digest_refuses_refused() {
+    let clang = |_: &Path| clang().path.display().to_string();
+    let case = program("core-now", CORE);
+    let now = [("now-cross", &[CROSS][..]), ("now-alone", &[])].map(|(tag, more)| {
+        let ended = run_by(tag, &case, clang, &[&ONLY[..], more].concat());
+        assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{}", ended.out);
+        let readers = rows(&ended.ran.summary, "unconfirmed").iter();
+        readers.map(|of| get_str(of, "now").unwrap().to_owned()).collect::<Vec<_>>()
+    });
+    assert_eq!(now, [["refused"], ["refused"]]);
+}
+
 #[path = "outcome_digest/wp958.rs"]
 mod wp958;
+
+#[path = "outcome_digest/wp967.rs"]
+mod wp967;
+
 #[path = "outcome_digest/wp978.rs"]
 mod wp978;

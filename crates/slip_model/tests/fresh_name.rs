@@ -112,6 +112,8 @@ fn sample() -> FreshName {
         skipped_group: 1,
         unexpanded_body: 2,
         dropped_argument: 3,
+        stringized: 4,
+        pasted: 5,
     }
 }
 
