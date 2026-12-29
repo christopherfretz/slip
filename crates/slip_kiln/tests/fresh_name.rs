@@ -135,9 +135,10 @@ fn wp948_n1_a_pasted_name() {
     };
     let f = named("A", "B2");
     fails(&f.n1, "a written name is no token of the rename", "B2", (2, 5));
-    // An operand of the paste.
+    // An operand of the paste: the token made is neither name.
     let f = named("B", "C");
-    fails(&f.records, "a macro pastes the name to another token", "B", (2, 9));
+    free(&f);
+    assert_eq!((f.stringized, f.pasted), (0, 1), "{f:#?}");
 }
 
 #[test]
@@ -200,8 +201,10 @@ fn wp948_records_a_pragma_a_label_and_a_string() {
     assert_eq!(f.records.state, FreshState::Fails, "{f:#?}");
     let f = of("int B$();\nvoid g() { goto A; A:; }\n");
     fails(&f.records, "a label has the name", "A", (2, 17));
+    // A string is no word for a lookup.
     let f = of("#define S(x) #x\nint B$();\nconst char *s = S(A);\n");
-    fails(&f.records, "a macro makes a string of the name", "A", (3, 19));
+    free(&f);
+    assert_eq!((f.stringized, f.pasted), (1, 0), "{f:#?}");
 }
 
 #[test]
@@ -386,8 +389,9 @@ fn wp948_a_macro_parameter_of_the_name_is_no_macro_of_it() {
     // The macro itself, and a use of the name in the body of another one.
     let f = of("int B$();\n#define A(A) A\n");
     fails(&f.records, "a macro has the name", "A", (2, 1));
-    let f = of("int B$();\n#define W(A) A\n#define S(x) #x\nconst char *s = S(A);\n");
-    fails(&f.records, "a macro makes a string of the name", "A", (4, 19));
+    let f = of("int B$();\n#define W(A) A\n#define S(x) x##_y\nint S(A);\n");
+    free(&f);
+    assert_eq!(f.pasted, 1, "{f:#?}");
 }
 
 /// `W(B)` was `f(B)`: the rename's token is now the parameter.
@@ -397,12 +401,150 @@ fn wp948_n1_a_macro_parameter_that_takes_a_token_of_the_rename() {
     fails(&f.n1, "a macro's parameter takes a token of the rename", "B", (2, 14));
 }
 
-/// A test macro prints what it is given: the text has the old name.
+/// A test macro prints what it is given: the text has the old name in both
+/// images, and the name itself is delivered and judged as any other.
 #[test]
-fn limit_wp948_a_string_of_an_argument_with_the_old_name() {
+fn wp970_a_string_of_an_argument_with_the_old_name() {
     let f = of("#define CHECK(x) check(x, #x)\nint check(int, const char *);\n\
                 namespace m { int A(); }\nint B$();\nint x = CHECK(m::A());\n");
-    fails(&f.records, "a macro makes a string of the name", "A", (5, 18));
+    free(&f);
+    assert_eq!((f.stringized, f.pasted), (1, 0), "{f:#?}");
+    let f = of("#define CHECK(x) check(x, #x)\nint check(int, const char *);\n\
+                int B$();\ntemplate <class T> int g(T t) { return CHECK(A(t)); }\n");
+    fails(&f.n2, "a dependent name", "A", (4, 46));
+    assert!(f.records.is_held(), "{f:#?}");
+}
+
+const PASTED: &str = "a macro pastes the name to another token";
+const INTO: &str = "a macro pastes the name into the old or the new name";
+
+/// What the rename wrote: a string changes by its own text alone, a paste
+/// makes another token than in the source.
+#[test]
+fn wp970_an_operand_that_the_rename_wrote() {
+    let f = of("#define CHECK(x) check(x, #x)\nint check(int, const char *);\n\
+                int B$();\nint x = CHECK(B$());\n");
+    free(&f);
+    assert_eq!((f.stringized, f.pasted), (1, 0), "{f:#?}");
+    let f = of("#define REG(x) int reg_##x = x()\nint B$();\nREG(B$);\n");
+    fails(&f.records, PASTED, "B", (3, 5));
+    assert_eq!(f.pasted, 0, "{f:#?}");
+}
+
+/// The tokens a paste makes are followed to the last one.
+#[test]
+fn wp970_a_paste_of_a_paste() {
+    let head = "#define C2(a, b) a##b\n#define C1(a, b) C2(a, b)\n#define S2(x) #x\n\
+                #define S1(x) S2(x)\n";
+    let with = |line: &str, was: &str, now: &str| {
+        let text = format!("{head}{line}\n");
+        named(&[("t.cpp", &text)], was, now, &Extra::default())
+    };
+    for (line, counts) in [
+        ("int C1(C2(x_, A), _y);", (0, 1)),
+        ("int C1(C1(C2(A, _), _), _);", (0, 1)),
+        ("const char *s = S1(C2(A, _B));", (0, 1)),
+        ("const char *s = S2(C2(A, _));", (1, 0)),
+        // A string that a paste gives a prefix.
+        ("const wchar_t *s = C1(L, S2(A));", (1, 0)),
+        // The argument is dropped before a paste, or a condition reads the token.
+        ("#define NONE(x)\nNONE(C2(A, _))", (0, 0)),
+        ("#if C2(A, _)\n#endif", (0, 1)),
+    ] {
+        let f = with(line, "A", "B");
+        free(&f);
+        assert_eq!((f.stringized, f.pasted), counts, "{line} {f:#?}");
+    }
+    // Into the new name, in one step and in two; and into the old one.
+    let at = |f: &FreshName| f.records.column;
+    let f = with("int C2(A, 2);", "A", "A2");
+    fails(&f.records, INTO, "A", (5, 8));
+    let f = with("int C1(C2(A, 2), 3);", "A", "A23");
+    fails(&f.records, INTO, "A", (5, 11));
+    let f = with("int C2(A, 2);", "A2", "A");
+    assert_eq!((f.records.why.as_str(), at(&f)), (INTO, 8), "{f:#?}");
+    // Through the new name to a third.
+    let f = with("int C1(C2(A, 2), 3);", "A", "A2");
+    fails(&f.records, INTO, "A", (5, 11));
+    // Made and printed: the parser receives no name.
+    let f = with("const char *s = S1(C2(A, 2));", "A", "A2");
+    fails(&f.records, INTO, "A", (5, 23));
+}
+
+/// One use of a macro's body is inert and another is not.
+#[test]
+fn wp970_each_use_of_a_body_counts() {
+    let f = named(
+        &[("t.cpp", "#define P(x) A##x\nint P(_a);\nint P(_b);\n")],
+        "A",
+        "A_b",
+        &Extra::default(),
+    );
+    fails(&f.records, INTO, "A", (1, 14));
+    // One written token of two uses counts once.
+    let f = of("int B$();\n#define P(x) A##x\nint P(_a);\nint P(_b);\n");
+    free(&f);
+    assert_eq!((f.stringized, f.pasted), (0, 1), "{f:#?}");
+}
+
+/// A string that a directive reads is words of the directive. That of an
+/// inclusion names a file.
+#[test]
+fn wp970_a_made_string_that_a_directive_reads() {
+    let why = "a directive names it";
+    for (text, place) in [
+        ("#define DO(x) _Pragma(#x)\nDO(weak A)\n", (2, 9)),
+        // The prefix makes another string of it.
+        ("#define DO(x) _Pragma(L ## #x)\nDO(weak A)\n", (2, 9)),
+        ("#define DO(x) _Pragma(#x)\n#define ON(x) DO(x)\nON(push_macro(\"_\") A)\n", (3, 20)),
+        // The string is made of what a paste made.
+        (
+            "#define C(a, b) a##b\n#define DO(x) _Pragma(#x)\n#define ON(x) DO(x)\n\
+             ON(weak C(A, _x))\n",
+            (4, 11),
+        ),
+    ] {
+        fails(&of(text).records, why, "A", place);
+    }
+    let header = ("inc/A", "");
+    let text = "#define S(x) #x\n#include S(A)\n";
+    let f = named(&[header, ("t.cpp", text)], "A", "B", &Extra::default());
+    free(&f);
+}
+
+/// A string that a macro made is the text of an asm label or of an asm: it is
+/// found by its value, as one written in the source.
+#[test]
+fn wp970_a_made_string_that_names_a_symbol() {
+    const WHY: &str = "an asm label or the text of an asm names it";
+    let s = "#define S(x) #x\nint B$();\n";
+    for text in [
+        "int x() __asm__(S(A));",
+        "int x() __asm__(\"_ZN1n1\" S(A) \"Ev\");",
+        "int x() __asm__(\"_\" S(A));",
+        "__asm__(\".set x, \" S(A));",
+        "void g() { __asm__(\"call \" S(A)); }",
+        "void g() { __asm__(\"call \" S(A) \"@PLT\" : : ); }",
+        // Written in the source, with a string elsewhere.
+        "const char *s = S(A); int x() __asm__(\"A\");",
+        "const char *s = S(A); int x() __asm__(\"B\");",
+        "const char *s = S(A); __asm__(\".set x, $A\");",
+        "int S2_ = sizeof(S(A)); template <class T> void g() { __asm__(\"call A\"); }",
+    ] {
+        let f = of(&format!("{s}{text}\n"));
+        assert_eq!((f.records.why.as_str(), f.records.line), (WHY, 3), "{text} {f:#?}");
+    }
+    // Other words, and a section.
+    for text in [
+        "const char *s = S(A); int x() __asm__(\"xA\"); int y() __asm__(\"A_y\");",
+        "const char *s = S(A); int x() __asm__(\"_Z2ABv\"); __asm__(\".set x, 0xA0\");",
+        "__attribute__((section(S(A)))) int x;",
+    ] {
+        free(&of(&format!("{s}{text}\n")));
+    }
+    // With no operand of the name the text is not asked: a limit of the rename
+    // before this rule (`known_wrong_wp961_a_rename_of_a_variable_…`).
+    free(&of("int B$();\nint x() __asm__(\"A\");\n"));
 }
 
 #[test]
