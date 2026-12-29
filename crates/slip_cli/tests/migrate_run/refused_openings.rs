@@ -658,7 +658,8 @@ int main() { return legacy::f() + legacy::other(); }\n";
 
 /// With more than one pass the rule is off, and the run says so. The image is
 /// judged with `Mask` divided, and the run ends as it would without the rule:
-/// nothing is published. One pass publishes the program.
+/// the ladders publish nothing. In the engine `Mask` and the two functions that
+/// `m.cpp` names stay, and `Kind` moves (WP-934). One pass publishes the program.
 #[test]
 fn with_more_passes_the_rule_is_off_and_the_run_says_so() {
     let files = used(&[FN, MASK].concat(), true);
@@ -667,12 +668,17 @@ fn with_more_passes_the_rule_is_off_and_the_run_says_so() {
     for standard in STANDARDS {
         for mode in [ENGINE, LADDERS] {
             let two = [mode, &["--passes", "2"]].concat();
-            let two = run("passes", &files, standard, &two, &[]);
+            let two = run("passes", &files, standard, &two, gcc.as_slice());
             assert_eq!(two.out.matches(line).count(), 1, "{standard}: {}", two.out);
             let report = wp463_ladders::report(&two.summary);
             assert_eq!(report.get("unwritten_openings"), Some(&Value::Null), "{standard}");
-            assert_eq!(two.stop(), "base_verified", "{standard} {mode:?}");
-            assert_eq!(two.published(&files), [""; 0], "{standard} {mode:?}");
+            let (stop, changed) = if mode == ENGINE {
+                ("refusal_free", &["kind.h"][..])
+            } else {
+                ("base_verified", &[][..])
+            };
+            assert_eq!(two.stop(), stop, "{standard} {mode:?}");
+            assert_eq!(two.published(&files), changed, "{standard} {mode:?}");
             let one = [mode, &["--passes", "1"]].concat();
             let one = run("pass", &files, standard, &one, gcc.as_slice());
             assert!(!one.out.contains(line), "{standard}: {}", one.out);

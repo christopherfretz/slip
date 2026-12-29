@@ -923,7 +923,8 @@ int main() { return Gl::read(legacy::F{}); }
 /// that header. The plan writes both names there and has no second choice,
 /// and the old one does not exist yet. An opening of the old namespace before
 /// the directive would be right. In the second program the stay is a policy's.
-/// Then all that the reader reads stays, `Bits` too, and nothing is written.
+/// Then what the reader's file names stays, which is `Bits` (WP-934), and nothing
+/// is written.
 #[test]
 fn wp636_known_loss_a_stay_behind_a_planned_directive_pair_holds_back_the_reader() {
     let headers = [
@@ -942,7 +943,8 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
     let q = "#pragma once\nnamespace legacy { struct Q { int n = 4; }; }\n";
     let checks = "#pragma once\nnamespace legacy { extern int checks; }\n";
     let dep = "#pragma once\nnamespace acme { struct Q { int n = 0; }; }\n";
-    let bits = "diagnostic: expected namespace name: all that m.cpp reads: legacy::Bits";
+    let bits =
+        "diagnostic: expected namespace name, named in m.cpp: what m.cpp names: legacy::Bits";
     let lost = "m.cpp: diagnostic: expected namespace name";
     let taken = "m.cpp: diagnostic: redefinition of 'Q'";
     for (name, main, late, dep, stay, first, kept) in [

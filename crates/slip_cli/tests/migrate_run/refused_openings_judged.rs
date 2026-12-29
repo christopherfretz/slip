@@ -110,8 +110,8 @@ fn limit_the_members_of_a_class_in_a_refused_opening_end_the_search_with_two_pas
 /// `Mask`, so `Mask` stays before the image is judged. The rule does not reach
 /// the operator: with `Mask` kept, the only opening of the operator is cut and
 /// written, so the operator moves. The dependency's template then finds no `==`
-/// for `Mask`. The error is in the template and names nothing that moves, so all
-/// that `m.cpp` reads stays.
+/// for `Mask`. The error is at the comparison in the template, where the source found
+/// the operator. So the operator stays, and `size` moves (WP-938).
 #[test]
 fn an_image_that_the_rule_does_not_reach_is_answered_by_the_engine() {
     let equal = "inline bool operator==(const Mask &a, const Mask &b) \
@@ -134,18 +134,16 @@ fn an_image_that_the_rule_does_not_reach_is_answered_by_the_engine() {
 
         let ran = run("engine-answer", &files, standard, ENGINE, &gcc);
         let kept = stays(&ran.summary);
-        let [(mask, "opening", _), (units, "inputs", mains)] = &kept[..] else {
-            panic!("{standard}: {kept:?}")
-        };
-        assert_eq!((&mask[..], &mains[..]), (&["legacy::Mask"][..], &["m.cpp"][..]), "{standard}");
-        let mut units = units.clone();
-        units.sort_unstable();
-        let read = [
-            "legacy::operator==(const legacy::Mask &, const legacy::Mask &)",
-            "legacy::size(const legacy::Mask &)",
+        let equal = "legacy::operator==(const legacy::Mask &, const legacy::Mask &)";
+        let want = [
+            (vec!["legacy::Mask"], "opening", vec![]),
+            (vec![equal], "diagnosed_name", vec!["m.cpp"]),
         ];
-        assert_eq!(units, read, "{standard}");
-        assert_eq!((ran.stop(), &ran.published(&files)[..]), ("base_verified", &[][..]));
+        assert_eq!(kept, want, "{standard}");
+        assert_eq!(
+            (ran.stop(), &ran.published(&files)[..]),
+            ("refusal_free", &["c.h", "m.cpp"][..])
+        );
         // The first hold answers the opening whose `==` moves in plan 2 (WP-820).
         let cleared = (3, "cleared");
         let held = [(2, vec![(2, "not_cleared"), cleared]), (3, vec![cleared])];

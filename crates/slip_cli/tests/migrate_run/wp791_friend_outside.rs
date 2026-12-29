@@ -409,7 +409,8 @@ fn wp791_an_owned_base_still_shares_the_side_of_the_class() {
 /// using-declaration moves away from it, and the image has no template for the
 /// line. The engine then writes `other::peek<Args>` there (WP-896). LIMIT: the
 /// ladders publish nothing. With another `peek` in the destination the moved line
-/// names that one, and the image is refused.
+/// names that one, and the image is refused. `m.cpp` names the class, which stays
+/// then, and the engine publishes the rest (WP-934).
 #[test]
 fn wp791_a_specialization_of_a_function_as_the_friend() {
     let friend = "friend int peek<Args>(const Args &);";
@@ -417,12 +418,12 @@ fn wp791_a_specialization_of_a_function_as_the_friend() {
     let peek = |body: &str| format!("template <class A> int peek(const A &a) {{ return {body}; }}");
     let main = "#include \"a.h\"\nusing namespace legacy;\n\
                 int main() { Args a(4); return other::peek(a) + 3; }\n";
-    let refused = ["base_verified"; 2];
+    let kept = ["refusal_free", "base_verified"];
     for (tag, body, there, end) in [
         ("moves", MOVES, String::new(), PUBLISHED),
-        ("stays", STAYS, String::new(), ["refusal_free", "base_verified"]),
-        ("other-moves", MOVES, peek("9"), refused),
-        ("other-stays", STAYS, peek("9"), ["refusal_free", "base_verified"]),
+        ("stays", STAYS, String::new(), kept),
+        ("other-moves", MOVES, peek("9"), kept),
+        ("other-stays", STAYS, peek("9"), kept),
     ] {
         let [(dep, text), (own, header)] = files(&p, body);
         let text =

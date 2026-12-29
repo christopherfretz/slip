@@ -177,7 +177,7 @@ fn wp827_a_named_class_that_reads_a_private_member_holds_the_class() {
     ends(&p, None, &stay(&["legacy::A", "legacy::B", "legacy::C", "legacy::W"]));
     let on = End {
         stay: &["legacy::B", "legacy::W"],
-        causes: &["diagnostic: 'n' is a private member of 'B': all that w.cpp reads: legacy::B"],
+        causes: &["diagnosed_name: legacy::B"],
         plans: &[2, 1],
         stale: &["a.cpp", "c.cpp"],
     };
@@ -213,7 +213,7 @@ fn wp827_a_lost_access_without_an_error_is_refused() {
     ends(&p, None, &stay(&both));
     let on = End {
         stay: &both,
-        causes: &["finding: DerivedChanged: all that w.cpp reads: legacy::B"],
+        causes: &["finding: DerivedChanged, named in w.cpp: what w.cpp names: legacy::B"],
         plans: &[2, 1],
         stale: &[],
     };
@@ -355,7 +355,10 @@ fn wp827_limit_one_reader_of_a_moved_and_a_staying_line_is_undecided() {
     ends(&p, None, &stay(&all));
     let on = End {
         stay: &all,
-        causes: &["split: legacy::W", "unverified: Indeterminate: all that m.cpp reads: legacy::B"],
+        causes: &[
+            "split: legacy::W",
+            "unverified: Indeterminate, named in m.cpp: what m.cpp names: legacy::B",
+        ],
         plans: &[1, 1, 1],
         stale: &[],
     };

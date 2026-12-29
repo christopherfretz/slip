@@ -132,10 +132,10 @@ fn at(text: &str, what: &str) -> u64 {
     text.find(what).unwrap() as u64
 }
 
-/// Rules 1 to 3. The first hold answers a row and does not cure it. The second
-/// answers the same row, and what it asks for does. The published image clears
-/// the first one too. If the error is at an invocation, the first hold is for the
-/// name there and cures it (WP-898).
+/// Rules 1 to 3. The first hold is for the name at the error, in the text of a macro
+/// with and without parameters, and cures it (WP-938). Before, the error in the second
+/// one held `mine` first, which cured nothing. A first hold that is not cleared by its
+/// own plan is in `an_image_that_the_rule_does_not_reach_is_answered_by_the_engine`.
 #[test]
 fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
     let error = ("diagnostic", "m.cpp", at(NAMELESS, "h) +"));
@@ -144,7 +144,7 @@ fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
         let want = [Hold {
             plan: 2,
             states: vec![(2, "cleared")],
-            keys: vec![("legacy::h()", "refuted_name")],
+            keys: vec![("legacy::h()", "diagnosed_name")],
             origin: vec![error],
         }];
         assert_eq!(holds(&run), want, "{standard}");
@@ -153,24 +153,20 @@ fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
     let error = ("diagnostic", "call.h", at(BARE.1, "h()"));
     for standard in STANDARDS {
         let run = bare("nameless-bare", standard);
-        let all = ["legacy::Extra", "legacy::h()", "legacy::spare()"];
-        let want = [
-            Hold {
-                plan: 2,
-                states: vec![(2, "not_cleared"), (3, "cleared")],
-                keys: vec![("legacy::mine()", "file")],
-                origin: vec![error],
-            },
-            Hold {
-                plan: 3,
-                states: vec![(3, "cleared")],
-                keys: all.map(|name| (name, "inputs")).to_vec(),
-                origin: vec![error],
-            },
-        ];
+        let want = [Hold {
+            plan: 2,
+            states: vec![(2, "cleared")],
+            keys: vec![("legacy::h()", "diagnosed_name")],
+            origin: vec![error],
+        }];
         assert_eq!(holds(&run), want, "{standard}");
-        assert_eq!(run.side("movers").len(), 2, "{standard}");
-        let new = ["+namespace acme { int solo() ", " struct Alone { int v; }; }"];
+        assert_eq!(run.side("movers").len(), 5, "{standard}");
+        let new = [
+            "+namespace acme { int solo() ",
+            " struct Alone { int v; }; }",
+            "+namespace acme { inline int spare() ",
+            "+namespace acme { struct Extra ",
+        ];
         assert!(new.iter().all(|text| run.patch.contains(text)), "{}", run.patch);
     }
 }
@@ -184,7 +180,7 @@ fn wp820_the_census_says_which_hold_keeps_an_entity() {
         kept_by_the_ledger(&run.summary, &[]);
         let census = get_field(&run.summary, "stayer_census").unwrap();
         let [row] = rows(census, "rows") else { panic!("{census:?}") };
-        assert_eq!([text(row, "name"), text(row, "cause")], ["legacy::h()", "hold:refuted_name"]);
+        assert_eq!([text(row, "name"), text(row, "cause")], ["legacy::h()", "hold:diagnosed_name"]);
 
         let run = bare("census-bare", standard);
         kept_by_the_ledger(&run.summary, &[]);
@@ -194,17 +190,12 @@ fn wp820_the_census_says_which_hold_keeps_an_entity() {
             .map(|row| (text(row, "name"), text(row, "cause")))
             .collect();
         causes.sort_unstable();
-        let want = [
-            ("legacy::Extra", "hold:inputs"),
-            ("legacy::h()", "hold:inputs"),
-            ("legacy::mine()", "hold:file"),
-            ("legacy::spare()", "hold:inputs"),
-        ];
+        let want = [("legacy::h()", "hold:diagnosed_name")];
         assert_eq!(causes, want, "{standard}");
         let classes = get_field(census, "pinned_by_class").unwrap();
         let count = |class| get_u64(classes, class);
-        assert_eq!([count("hold:file"), count("hold:inputs")], [Some(1), Some(3)]);
-        assert_eq!(run.side("movers").len(), 2, "{standard}");
+        assert_eq!([count("hold:diagnosed_name"), count("hold:file")], [Some(1), None]);
+        assert_eq!(run.side("movers").len(), 5, "{standard}");
     }
 }
 
