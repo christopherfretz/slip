@@ -54,6 +54,30 @@ fn wp948_the_records_decide_a_reader_by_outcome() {
     assert_eq!(n.get("keys").unwrap().as_u64(), Some(3));
 }
 
+/// The names left out as operands of `#` and `##` are counted by their fate.
+#[test]
+fn wp970_the_report_counts_the_names_only_in_a_made_token() {
+    let mut s = decided(1, 3);
+    let of = |s: &Shard| {
+        let r = report(true, s);
+        let j = r.to_json();
+        let row = &j.get("fresh_name").unwrap().as_array().unwrap()[0];
+        let count = |word: &str| row.get(word).unwrap().as_u64().unwrap();
+        (r.to_text(), [count("stringized"), count("pasted")])
+    };
+    let (text, counts) = of(&s);
+    assert!(!text.contains("only in a made token"), "{text}");
+    assert_eq!(counts, [0, 0]);
+    for (stringized, pasted) in [(2, 1), (4, 0), (0, 5)] {
+        let f = s.fresh_name.as_mut().unwrap();
+        (f.stringized, f.pasted) = (stringized, pasted);
+        let (text, counts) = of(&s);
+        let line = format!("  only in a made token: stringized {stringized}, pasted {pasted}\n");
+        assert!(text.contains(&line), "{text}");
+        assert_eq!(counts, [stringized, pasted]);
+    }
+}
+
 /// Test 12: a script or a migration with the same rows never sets it.
 #[test]
 fn wp948_without_the_premise_the_records_decide_nothing() {

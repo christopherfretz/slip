@@ -2,6 +2,8 @@
 //! not refuse a rename (`spec/landed/verify/WP-948.md` §2). What is written is
 //! built and run. The programs are reduced from real code. Work package WP-970.
 
+use slip_model::json::Value;
+
 use super::wp957::{COMPARE, End, Run};
 use super::{Tree, proc, run_bounded};
 
@@ -27,9 +29,10 @@ const PASTED: &str = "a macro pastes the name to another token";
 const INTO: &str = "a macro pastes the name into the old or the new name";
 const ASM: &str = "an asm label or the text of an asm names it";
 
+/// In a closed world: elsewhere a name that stays keeps the rename from writing.
 fn end_of(name: &str, std: &str, text: &str, rename: (&str, &str), more: &[&str]) -> End {
     let files = [("src/a.cpp", text)];
-    Run { name, std, files: &files, rename, more, ..Run::default() }.end()
+    Run { name, std, files: &files, rename, more, closed: true, ..Run::default() }.end()
 }
 
 /// `text` renamed in a reader with undecided keys, at C++23.
@@ -310,13 +313,14 @@ fn wp970_only_the_reader_that_makes_the_name_is_refused() {
     assert_eq!(out.code(), Some(1), "{out:?}");
     let report = super::wp957::report(&t);
     let rows = report.get("fresh_name").unwrap().as_array().unwrap();
-    let states: Vec<_> = (rows.iter())
-        .map(|r| {
-            let c = r.get("records").unwrap();
-            ["state", "why"].map(|w| c.get(w).and_then(|v| v.as_str()).unwrap_or_default())
-        })
-        .collect();
-    assert_eq!(states, [["holds", ""], ["fails", INTO]], "{out:?}");
+    let why = |main: &str| {
+        let of = |r: &&Value| r.get("main").and_then(Value::as_str).unwrap().ends_with(main);
+        let c = rows.iter().find(of).and_then(|r| r.get("records")).unwrap();
+        ["state", "why"].map(|w| c.get(w).and_then(Value::as_str).unwrap_or_default())
+    };
+    assert_eq!(rows.len(), 2, "{out:?}");
+    assert_eq!(why("a.cpp"), ["holds", ""], "{out:?}");
+    assert_eq!(why("b.cpp"), ["fails", INTO], "{out:?}");
     assert!(out.has_line("decided by records: 1, of which fresh_name: 1 readers"), "{out:?}");
     std::fs::remove_file(t.path("report.json")).unwrap();
     assert_eq!(t.snapshot(), before, "{out:?}");
