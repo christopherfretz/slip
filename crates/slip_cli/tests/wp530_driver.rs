@@ -451,7 +451,8 @@ int g(){return legacy::k();}
 ";
     let files = [("m.cpp", main), ("b.cpp", "int main() {}\n")];
     let faults = [("WP584_AUDIT", "1"), ("WP584_FAULT", times)];
-    let (root, _) = run_files(stop, &faults, &files, "", "c++20", &["--judged-control", "--back-out"]);
+    let (root, _) =
+        run_files(stop, &faults, &files, "", "c++20", &["--judged-control", "--back-out"]);
     let summary = summary(&root);
     let control = judged(&summary);
     assert_eq!((field(&summary, "stop_reason"), field(control, "stop")), (stop, stop));
