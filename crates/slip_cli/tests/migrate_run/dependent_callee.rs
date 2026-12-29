@@ -238,6 +238,53 @@ fn wp973_a_callee_without_a_dependent_argument_is_written_as_before() {
     }
 }
 
+/// §1: the call stays in `legacy` and its function moves. The callee has the new path, whether or
+/// not something instantiates the template, and a later instantiation compiles.
+#[test]
+fn wp973_a_callee_in_text_that_stays_gets_the_new_path() {
+    let lib = "#pragma once\nnamespace legacy { struct Nano {}; }\n";
+    let main = |returned: &str| {
+        format!(
+            "#include \"dep/lib.h\"\nnamespace legacy {{\n\
+             template <class A> constexpr long conv(long v) {{ return v; }}\n\
+             template <class T> long stays(T t) {{ return conv<int>(t); }}\n}}\n\
+             int main() {{ return {returned}; }}\n"
+        )
+    };
+    let compiler = clang();
+    let options = ["--judged-control", "--rounds-dir", "ROOT/rounds", "--closed-world"];
+    for (tag, returned) in [("used", "(int)legacy::stays(3L)"), ("unused", "3")] {
+        let main = main(returned);
+        let files = [("dep/lib.h", lib), ("m.cpp", &*main)];
+        let case = Case::with_policy(&format!("wp973-stays-{tag}"), "stay legacy::stays\n", &files);
+        let (code, out, ran) = case.run_beside(&compiler, "gnu++23", &options, "\"-c\"", &[]);
+        assert_eq!(code, 0, "{}: {out}", ran.at);
+        assert!(ran.patch.contains("{ return ::acme::conv<int>(t); }"), "{}", ran.patch);
+        let [_, image] = moved(&ran, &compiler, "gnu++23", [3; 2]);
+        let file = image.join("m.cpp");
+        let text = fs::read_to_string(&file).unwrap();
+        fs::write(&file, text + "template long legacy::stays<long>(long);\n").unwrap();
+        assert_eq!(value(&compiler, "gnu++23", &image, "-O0"), 3);
+    }
+}
+
+/// §1: the argument of a call that is not dependent finds the function in the image too, so its
+/// name is written as before.
+#[test]
+fn wp973_a_callee_that_only_a_known_argument_finds_keeps_its_name() {
+    let lib = "namespace legacy {\nstruct Nano {};\n\
+               template <class A, class T> long pick(const T &t) { return t.v; }\n}\n";
+    let body = "namespace legacy {\ntemplate <class X> struct Box { long v = 3; };\n\
+                namespace proj {\ntemplate <class A> long pick(char *) { return 0; }\n\
+                inline long use() { return pick<int>(Box<Nano>{}); }\n} }\n\
+                int main() { return (int)legacy::proj::use(); }\n";
+    let compiler = clang();
+    for options in [CLOSED, &[]] {
+        let ended = run("known-argument", lib, body, (&compiler, "gnu++23"), options);
+        ended.writes("{ return pick<int>(Box<::legacy::Nano>{}); }", 3);
+    }
+}
+
 /// §1: one file is read as code and in a macro argument, and the call is dependent in both. The
 /// path is written once and serves both readings.
 #[test]
@@ -508,9 +555,8 @@ fn wp973_an_out_of_line_member_with_a_callee_in_its_signature_is_published() {
                   -> decltype(conv<Nano, Micro>(T{})) { return 1; }\n\
                   int main() { return (int)legacy::proj::use(); }\n";
     let compiler = clang();
-    let by = (&compiler, "gnu++23");
-    let check = |tag: &str, body: &str, options: &[&str]| {
-        let ended = run(&format!("redeclared-{tag}"), LIB, body, by, options);
+    let check = |tag: &str, body: &str, standard: &str, options: &[&str]| {
+        let ended = run(&format!("redeclared-{tag}"), LIB, body, (&compiler, standard), options);
         assert_eq!(ended.code, 0, "{}: {}", ended.ran.at, ended.out);
         assert!(!ended.ran.patch.contains("::legacy::conv"), "{}", ended.ran.patch);
         ended.writes("conv<::legacy::Nano, ::legacy::Micro>(T{})", 3);
@@ -518,10 +564,13 @@ fn wp973_an_out_of_line_member_with_a_callee_in_its_signature_is_published() {
     for (tag, text) in cases {
         let text = format!("{}\nlong use() {{ return 3; }}", text.replace('E', E));
         for options in [CLOSED, &[]] {
-            check(tag, &whole(&text), options);
+            check(tag, &whole(&text), "gnu++23", options);
+        }
+        if tag == "result" || tag == "trailing" {
+            check(tag, &whole(&text), "c++17", CLOSED);
         }
     }
-    check("behind", behind, CLOSED);
+    check("behind", behind, "gnu++23", CLOSED);
 }
 
 /// §5: a row without a place says only which declaration it is in. So the callee in the body goes
