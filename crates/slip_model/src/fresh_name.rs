@@ -2,6 +2,32 @@
 //! records of the image say of the two names of a rename
 //! (`spec/landed/verify/WP-948.md`).
 
+use crate::keys::{KeyKind, Name, RuleTable};
+
+/// The old and the new name when `rules` are those of one rename request:
+/// each gives an entity of the same scope the same new identifier for the
+/// same old one. An overload set has a rule for each of its entities. Not the
+/// rule of a namespace, which is a migration's.
+pub fn one_new_name(rules: &RuleTable) -> Option<(&str, &str)> {
+    let rules = rules.rules();
+    let first = rules.first()?;
+    // A rule leads from the image back to the source.
+    let (Name::Identifier(now), Name::Identifier(was)) = (&first.name, &first.to_name) else {
+        return None;
+    };
+    let one = rules.iter().all(|r| {
+        r.kind != KeyKind::Namespace
+            && r.parent == first.parent
+            && r.to_parent == first.parent
+            && r.name == first.name
+            && r.to_name == first.to_name
+    });
+    if !one || was == now {
+        return None;
+    }
+    Some((std::str::from_utf8(was).ok()?, std::str::from_utf8(now).ok()?))
+}
+
 /// What one condition came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FreshState {

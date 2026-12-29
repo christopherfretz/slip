@@ -45,9 +45,9 @@ use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::differing::DifferingRow;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
-use slip_model::fresh_name::{FreshCondition, FreshName, FreshState};
+use slip_model::fresh_name::{FreshCondition, FreshName, FreshState, one_new_name};
 use slip_model::hash::content_digest;
-use slip_model::keys::{KeyKind, Name, RuleTable};
+use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::migrate::MigrateRule;
 use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
@@ -331,23 +331,8 @@ impl VerifyWalk<'_> {
     }
 }
 
-/// The old and the new name when `rules` is one rule that gives an entity
-/// another identifier in its own scope. Not the rule of a namespace, which is
-/// a migration's.
-fn one_new_name(rules: &RuleTable) -> Option<(&str, &str)> {
-    let [rule] = rules.rules() else { return None };
-    // A rule leads from the image back to the source.
-    let (Name::Identifier(now), Name::Identifier(was)) = (&rule.name, &rule.to_name) else {
-        return None;
-    };
-    if rule.kind == KeyKind::Namespace || rule.parent != rule.to_parent || was == now {
-        return None;
-    }
-    Some((std::str::from_utf8(was).ok()?, std::str::from_utf8(now).ok()?))
-}
-
-/// Section 70 (`spec/landed/verify/WP-948.md`): under one rule that gives an
-/// entity another identifier in its own scope, what the front end's records
+/// Section 70 (`spec/landed/verify/WP-948.md`): in one rename request
+/// ([`one_new_name`]), what the front end's records
 /// of the image say of the two names. By itself it accepts nothing.
 fn fresh_name(
     unit: &slip_kiln::Unit<'_>,

@@ -1797,8 +1797,8 @@ impl Report {
         self.pattern_premise = PatternPremise { declared, requested, strict };
     }
 
-    /// Says that the run is a rename of one entity: one rule, and no key or
-    /// token exempted. Only then do the records of the front end decide an
+    /// Says that the run is one rename request, of an entity or an overload
+    /// set, with no key or token exempted. Only then do the records of the front end decide an
     /// observer (`spec/landed/verify/WP-948.md`).
     ///
     /// # Panics

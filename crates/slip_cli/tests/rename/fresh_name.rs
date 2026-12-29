@@ -135,6 +135,23 @@ fn wp948_another_entity_of_the_old_name_is_released() {
     f_and("another-r", ANOTHER).released();
 }
 
+/// One rule for each entity, one request.
+const OVERLOADS: &str = "namespace old { struct S {}; int f(S); int f(S, int); int f(S, long); }\n\
+    int x = f(old::S{}) + old::f(old::S{}, 1) + f(old::S{}, 1L);\n";
+
+#[test]
+fn wp948_an_overload_set_waits_for_the_table() {
+    let end = renamed("overloads", OVERLOADS, "old::f", "f2");
+    assert!(end.out.stdout.contains(": rules 3, exempt 0\n"), "{:?}", end.out);
+    end.only_n3_is_missing();
+}
+
+#[test]
+#[ignore = "needs the front end's table"]
+fn wp948_an_overload_set_is_released() {
+    renamed("overloads-r", OVERLOADS, "old::f", "f2").released();
+}
+
 // Test 3.
 #[test]
 fn wp948_a_dependent_call_that_is_never_instantiated() {
@@ -240,6 +257,23 @@ fn wp948_a_macro_of_the_new_name_is_refused_as_before() {
 fn wp948_a_directive_that_asks_for_the_new_name() {
     let end = f_and("ifdef", "#ifdef f2\n#endif\n");
     end.fails("records", "a directive names it", "f2");
+}
+
+/// The reader stays refused, and the report has the place.
+#[test]
+fn wp948_a_macro_that_makes_a_string_of_the_name() {
+    let end = f_and(
+        "string",
+        "#define CHECK(x) check(x, #x)\nint check(int, const char *);\n\
+                               int y = CHECK(f(old::S{}));\n",
+    );
+    assert!(end.out.has_line("state not_verified"), "{:?}", end.out);
+    assert!(!end.written);
+    let why = "a macro makes a string of the name";
+    assert_eq!(end.condition("records"), ["fails", why, "f2"], "{:?}", end.out);
+    let place = "src/a.cpp:7:15\n";
+    let line = end.out.stdout.lines().find(|l| l.contains(why)).unwrap_or_default();
+    assert!(format!("{line}\n").ends_with(place), "{line}");
 }
 
 // Test 10.
