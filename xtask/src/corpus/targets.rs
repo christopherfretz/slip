@@ -921,8 +921,8 @@ pub struct RunOptions {
     pub judged_control: bool,
     pub back_out: bool,
     pub no_old_spelling_aliases: bool,
-    /// Forwarded: `--compiler`, `--allow-not-compiled`, `--allow-not-asked` and
-    /// `--publish-unconfirmed` with their values.
+    /// Forwarded: `--outcome-digest`, `--compiler`, `--allow-not-compiled`,
+    /// `--allow-not-asked` and `--publish-unconfirmed` with their values.
     pub compilers: Vec<String>,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
@@ -970,6 +970,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
                 o.no_old_spelling_aliases = true;
             }
             "--compiler"
+            | "--outcome-digest"
             | "--allow-not-compiled"
             | "--allow-not-asked"
             | "--publish-unconfirmed" => {

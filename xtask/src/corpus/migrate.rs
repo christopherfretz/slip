@@ -123,8 +123,8 @@ pub struct Options {
     /// Forward `--back-out`, for a comparison (WP-942).
     pub back_out: bool,
     pub no_old_spelling_aliases: bool,
-    /// Forwarded: `--compiler`, `--allow-not-compiled`, `--allow-not-asked` and
-    /// `--publish-unconfirmed` with their values.
+    /// Forwarded: `--outcome-digest`, `--compiler`, `--allow-not-compiled`,
+    /// `--allow-not-asked` and `--publish-unconfirmed` with their values.
     pub compilers: Vec<String>,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
@@ -559,6 +559,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--unobserved" => unobserved.push(PathBuf::from(value()?)),
             "--only" => only.push(value()?),
             "--compiler"
+            | "--outcome-digest"
             | "--allow-not-compiled"
             | "--allow-not-asked"
             | "--publish-unconfirmed" => {
