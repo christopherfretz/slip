@@ -9,6 +9,9 @@
 //! One text, such as a directive, can declare a stayer and movers. The refusal
 //! names only those movers then. They stay first, and the rest of the opening
 //! only if it is refused again.
+//!
+//! WP-980. In a judged run a stay is a line of the steps file. What the rule keeps
+//! back there is for the list of causes, and the image is not published.
 use std::collections::btree_map::Entry;
 
 use slip_reduce::fold::DeclarationRoot;
@@ -21,10 +24,11 @@ use crate::migrate_run::census::Follows;
 pub(super) struct Refusals(BTreeMap<Vec<u8>, BTreeMap<u64, Refused>>);
 
 /// The first reason in alphabetical order, with the certificate's word for it
-/// if there is one, and the movers that would have to stay for the opening to
+/// if there is one, the whole of what that claim says, and the movers that would have to stay for the opening to
 /// be written. A refusal of the planner names one at least.
 struct Refused {
     why: String,
+    said: String,
     named: BTreeSet<Digest>,
 }
 
@@ -53,8 +57,35 @@ impl Unwritten<'_> {
 struct Held {
     at: Site,
     reason: String,
+    said: String,
     named: bool,
 }
+
+/// An opening that is not written and for which movers stay that no line of the
+/// steps file names.
+#[derive(Clone, Default)]
+pub(super) struct Gap {
+    /// The planner's word for the refusal, and the whole of what it says. A later
+    /// plan of the run can say another.
+    said: BTreeSet<(String, String)>,
+    pub movers: BTreeSet<Digest>,
+}
+
+impl Gap {
+    /// What the planner says of the opening, in its own words.
+    pub fn message(&self) -> String {
+        let said: BTreeSet<_> = self.said.iter().map(|(_, said)| &**said).collect();
+        said.into_iter().collect::<Vec<_>>().join("; ")
+    }
+
+    /// The same without the numbers of declarations, which differ between readers.
+    pub fn reasons(&self) -> BTreeSet<&str> {
+        self.said.iter().map(|(why, _)| &**why).collect()
+    }
+}
+
+/// The gaps of a run by file and first byte.
+pub(super) type Gaps = BTreeMap<(Vec<u8>, u64), Gap>;
 
 impl Refusals {
     pub(super) fn observe(&mut self, shard: &Shard) {
@@ -66,6 +97,11 @@ impl Refusals {
             });
             let mut why = c.reason.name().to_owned();
             why.extend(note.into_iter().flat_map(|word| [":".to_owned(), word]));
+            let notes: Vec<_> = c.notes.iter().map(|n| String::from_utf8_lossy(n)).collect();
+            let mut said = c.reason.name().to_owned();
+            if !notes.is_empty() {
+                let _ = write!(said, ": {}", notes.join("; "));
+            }
             let path = &edits.files[c.file as usize].path;
             if !self.0.contains_key(path) {
                 self.0.insert(path.clone(), BTreeMap::new());
@@ -73,13 +109,13 @@ impl Refusals {
             let named = c.subjects.iter().copied();
             match self.0.get_mut(path).unwrap().entry(c.lo) {
                 Entry::Vacant(new) => {
-                    new.insert(Refused { why, named: named.collect() });
+                    new.insert(Refused { why, said, named: named.collect() });
                 }
                 Entry::Occupied(mut old) => {
                     let old = old.get_mut();
                     old.named.extend(named);
-                    if why < old.why {
-                        old.why = why;
+                    if (&why, &said) < (&old.why, &old.said) {
+                        (old.why, old.said) = (why, said);
                     }
                 }
             }
@@ -99,6 +135,23 @@ impl Trace {
     /// if the rule is off.
     pub(super) fn unwritten(&self) -> Value {
         if self.unwritten_off { Value::Null } else { Value::Array(self.unwritten.clone()) }
+    }
+
+    /// The gaps for the report of the judged control.
+    pub(super) fn gaps(&self, table: &Physical) -> Value {
+        let gaps = self.gaps.iter().map(|((path, lo), gap)| {
+            let movers = gap.movers.iter().map(|key| {
+                let name = table.label(key).map_or_else(|| key.to_string(), ToOwned::to_owned);
+                json_obj(vec![("key", Value::Str(key.to_string())), ("name", Value::Str(name))])
+            });
+            json_obj(vec![
+                ("path", Value::Str(String::from_utf8_lossy(path).into_owned())),
+                ("lo", json_u64(*lo)),
+                ("said", Value::Str(gap.message())),
+                ("movers", Value::Array(movers.collect())),
+            ])
+        });
+        Value::Array(gaps.collect())
     }
 }
 
@@ -130,9 +183,13 @@ impl Projection {
             return Ok(false);
         }
         let (mut unwritten, mut origins) = (BTreeMap::new(), BTreeMap::new());
+        let mut gaps = Vec::new();
         for opening in openings {
             for (key, held) in self.held(&opening, &moved) {
                 let at = held.at.clone();
+                let (path, lo, ..) = coordinates(&at);
+                let said = (held.reason.clone(), held.said.clone());
+                gaps.push(((path.to_vec(), lo), said, key));
                 origins.entry(at).or_insert_with(BTreeSet::new).extend(&opening.units);
                 unwritten.entry(key).or_insert(held);
             }
@@ -178,6 +235,15 @@ impl Projection {
         row.extend(refused.map(|why| ("refused", Value::Str(why))));
         self.trace.unwritten.push(json_obj(row));
         if kept {
+            // With `--back-out` units stay without a line, as they do after a
+            // rejection.
+            if judged && !basis.args.back_out {
+                for (at, said, key) in gaps {
+                    let gap = self.trace.gaps.entry(at).or_default();
+                    gap.said.insert(said);
+                    gap.movers.insert(key);
+                }
+            }
             // The ladder loop has the rule too, and no ledger of holds.
             if judged {
                 let keys = unwritten.iter().map(|(key, held)| (key, cause(&held.reason)));
@@ -224,7 +290,12 @@ impl Projection {
         let first = self.trace.refused_before.insert(place);
         let named_only = first && named.len() < movers.len() && named.is_subset(&split);
         let stay = if named_only { named } else { &split };
-        let held = || Held { at: opening.at(), reason: refused.why.clone(), named: named_only };
+        let held = || Held {
+            at: opening.at(),
+            reason: refused.why.clone(),
+            said: refused.said.clone(),
+            named: named_only,
+        };
         stay.iter().map(|&key| (key, held())).collect()
     }
 }
@@ -270,6 +341,23 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value) {
         }
     }
 }
+
+/// How many openings are not written in a judged run and keep movers back that no
+/// line of the steps file names, and these movers, for the summary.
+pub(in super::super) fn summary(ladders: Option<&Value>) -> [(String, Value); 2] {
+    let gaps = ladders.and_then(|l| l.get("judged_control")?.get(GAPS)?.as_array());
+    let gaps = gaps.unwrap_or_default();
+    let movers = gaps.iter().filter_map(|gap| gap.get("movers")?.as_array()).flatten();
+    let word = |mover: &Value, key| mover.get(key).and_then(Value::as_str).map(ToOwned::to_owned);
+    let movers: BTreeSet<_> = movers.map(|m| (word(m, "name"), word(m, "key"))).collect();
+    let names = movers.into_iter().filter_map(|(name, _)| name).map(Value::Str).collect();
+    [(GAPS.into(), json_u64(gaps.len() as u64)), (KEPT.into(), Value::Array(names))]
+}
+
+/// The field of the control's report that has the gaps, and that of the summary with
+/// their number.
+pub(super) const GAPS: &str = "openings_not_written";
+const KEPT: &str = "openings_not_written_movers";
 
 #[cfg(test)]
 mod tests {

@@ -8,6 +8,7 @@
 //! Only with `--back-out` do the moving units that the rejection names stay,
 //! and the next search starts from a new plan (`stay`).
 use super::*;
+use crate::migrate_run::one_pass::NOT_WRITTEN;
 use crate::migrate_run::{protocol, reach, waive};
 use protocol::{Delta, Unit};
 use std::rc::Rc;
@@ -328,7 +329,13 @@ pub(super) fn run(
             }
             let mut stop = result.stop.as_str();
             let accepted = result.stop == protocol::Stop::Published;
-            if let Some(why) = waive::no_list(&driver.waivers).filter(|_| accepted && !looks_past) {
+            // Such an image has stays that nobody declared (WP-980).
+            let publishes = accepted && !looks_past && p.trace.gaps.is_empty();
+            if accepted && !publishes && !looks_past {
+                stop = NOT_WRITTEN;
+                set_stop(&mut trace, stop);
+            }
+            if let Some(why) = waive::no_list(&driver.waivers).filter(|_| publishes) {
                 return Err(Failure::Input(why));
             }
             if let Some(c) = result.control.take() {
@@ -344,7 +351,7 @@ pub(super) fn run(
                 m.frame.restore(&mut p);
                 p.last_round = m.verdict.verify_round;
                 let mut unpublished = None;
-                if !accepted || looks_past {
+                if !publishes {
                     let why = m.unpublished(&rejected, basis.tracks, &p);
                     let judged = conflicts::Judged {
                         m: &m,
@@ -385,11 +392,14 @@ pub(super) fn run(
                     if p.look_past(list, basis, context.table, driver, judges)? {
                         let pins = Pins::Exactly(p.trace.pins_with([]));
                         if looks_past {
+                            // The list has them. The next plan adds only its own.
+                            p.trace.gaps.clear();
                             let at = (basis.round, basis_id, p.last_round);
                             p.trace.past.searched.push(trace);
                             return Ok(p.plan_again(at, counts, judges, pins));
                         }
-                        let trace = Trace { counts: counts.clone(), judges, ..p.trace.clone() };
+                        let mut trace = Trace { counts: counts.clone(), judges, ..p.trace.clone() };
+                        trace.gaps.clear();
                         let survey = std::mem::take(&mut p.survey);
                         next = Some(Replan { survey, pins, trace, end: None });
                     }
@@ -421,6 +431,9 @@ pub(super) fn run(
     if let Value::Object(fields) = &mut trace {
         fields.extend(p.trace.past.written().map(|at| (conflicts::FIELD.into(), at)));
         fields.extend(p.stayed());
+        if !p.trace.gaps.is_empty() {
+            fields.push((unwritten::GAPS.into(), p.trace.gaps(context.table)));
+        }
     }
     let gate = (gate, refutations);
     let mut pass =
@@ -433,6 +446,14 @@ pub(super) fn run(
         Some(next) => Outcome::Replan(Box::new(Replan { end: Some(pass), ..next })),
         None => Outcome::Done(pass),
     })
+}
+
+/// The end of the search is not that of the run.
+fn set_stop(trace: &mut Value, stop: &str) {
+    let Value::Object(fields) = trace else { return };
+    if let Some((_, old)) = fields.iter_mut().find(|(key, _)| key == "stop") {
+        *old = Value::Str(stop.into());
+    }
 }
 
 /// The report of a search that had no first image.

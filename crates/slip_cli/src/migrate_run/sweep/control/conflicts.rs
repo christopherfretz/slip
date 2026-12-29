@@ -6,7 +6,7 @@ use super::holds::{Place, RowId, original};
 use super::*;
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
-use crate::migrate_run::one_pass::Share;
+use crate::migrate_run::one_pass::{NOT_WRITTEN, Share};
 use crate::migrate_run::second::{Decided, Digested, Refusal, digest_row_json};
 use crate::migrate_run::waive;
 use crate::transform::lines::shown_path;
@@ -1377,6 +1377,24 @@ impl Judged<'_> {
         out
     }
 
+    /// WP-980. The openings that are not written, each with the movers that stay for
+    /// it and what the planner says of it.
+    fn openings(&self) -> Vec<Row> {
+        let gaps = self.p.trace.gaps.iter().map(|((path, lo), gap)| {
+            let mut row = Row::new(None, Class::Spelling, NOT_WRITTEN);
+            row.at = Some(self.at(path, *lo));
+            row.message = self.root.without(&gap.message());
+            row.subjects.clone_from(&gap.movers);
+            let mut said = Encoder::new();
+            for reason in gap.reasons() {
+                said.str(reason);
+            }
+            row.evidence = said.into_bytes();
+            row
+        });
+        gaps.collect()
+    }
+
     fn kind(&self, key: &Digest) -> Option<KeyKind> {
         self.table.kind(key).or_else(|| self.table.resident(key).map(|(kind, _)| kind))
     }
@@ -1385,7 +1403,9 @@ impl Judged<'_> {
     /// what they collide with, and where none of them moves, the movers around the
     /// place too.
     fn sides(&self, item: &Item, names: &Names, told: &BTreeMap<Digest, Told>) -> Vec<Side> {
-        let moves = |key: &&Digest| self.image.1.contains(key);
+        // What stays for an opening is to move, though not in this image.
+        let kept = item.row.kind == NOT_WRITTEN;
+        let moves = |key: &&Digest| kept || self.image.1.contains(key);
         let around = item.enclosing.iter().filter(moves);
         let around = around.filter(|_| !item.subjects.iter().any(|key| moves(&key)));
         let side = |key: &Digest| {
@@ -1691,6 +1711,8 @@ impl Judged<'_> {
             locals(&mut rows);
             let mut items = group(rows.clone(), &name);
             let mut others = self.others(&items, items.iter().any(|item| item.not_parsed));
+            // None of these is about the image, so they change no other item.
+            others.extend(self.openings());
             locals(&mut others);
             if !others.is_empty() {
                 rows.extend(others);
@@ -1902,8 +1924,14 @@ impl Steps {
     fn proposed(&self, list: &Value, given: &str) -> String {
         let items = list.get("items").and_then(Value::as_array).unwrap_or_default();
         let roots = items.iter().filter(|item| item.get("after").is_none());
-        let of = roots.filter_map(|item| self.of.get(own_text(item, "id")));
-        let mut lines = resolutions::proposed(of.map(|steps| &steps[..]), given);
+        // The stays for an opening are one step together. Of other steps each is a
+        // way of its own to end the item.
+        let of = roots.flat_map(|item| {
+            let steps = self.of.get(own_text(item, "id")).map_or(&[][..], Vec::as_slice);
+            let together = own_text(item, "kind") == NOT_WRITTEN;
+            steps.chunks(if together { 1 } else { steps.len().max(1) })
+        });
+        let mut lines = resolutions::proposed(of, given);
         for line in &mut lines {
             line.push('\n');
         }

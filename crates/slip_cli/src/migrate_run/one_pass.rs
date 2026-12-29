@@ -13,6 +13,10 @@ use super::{Failure, Result, RoundSummary};
 /// publishes none.
 pub(super) const CONFLICTS: &str = "conflicts";
 
+/// The stop word of a search whose image every reader accepts, but in which movers
+/// stay for an opening that is not written (WP-980).
+pub(super) const NOT_WRITTEN: &str = "opening_not_written";
+
 /// Whether a run that publishes nothing stopped with `stop` because of what a
 /// judgment said. The report of the search keeps that word. A run that judged
 /// nothing keeps its own.
@@ -26,6 +30,7 @@ pub(super) fn is_conflict(stop: &str) -> bool {
             | "reader_retry_disagreed"
             | "reader_not_accepted"
             | "verify_rejected"
+            | NOT_WRITTEN
     )
 }
 
@@ -122,6 +127,7 @@ mod tests {
         for stop in ["rejected", "gate_rejected", "budget_exhausted", "reader_not_accepted"] {
             assert!(is_conflict(stop), "{stop}");
         }
+        assert!(is_conflict(NOT_WRITTEN));
         for stop in ["base_verified", "pass_abandoned", "incomplete_verification", "fold_error"] {
             assert!(!is_conflict(stop), "{stop}");
         }
