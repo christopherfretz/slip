@@ -290,6 +290,16 @@ fn wp623_a_reader_that_no_edit_reaches_does_not_stop_the_run() {
             run.values((7, 7), gcc);
         }
     }
+
+    // Verify decides this one (WP-923), so the reader is not listed.
+    let b = format!("{gone}{end}");
+    let files = [("m.cpp", MOVES), ("b.cpp", &b), ("dep/dep.h", KEPT)];
+    for standard in ALL {
+        let run = judge("gone-kept", standard, &files, &[]);
+        run.published();
+        assert_eq!(run.unchanged(), (1, vec![]), "{standard}");
+        run.values((7, 7), true);
+    }
 }
 
 /// Only the judged control has the rule. The ordinary run publishes and counts
@@ -415,6 +425,17 @@ namespace acme {{ constexpr int hit(const K<long> &) {{ return 1; }} }}
                 let why = get_str(reader, "reason").unwrap();
                 assert!(why.starts_with(OTHER), "{} {standard}: {why}", gcc.name);
             }
+
+            // The digest decides this header, and the wrong image is refused all the same.
+            // `b.cpp` is verified in the end, not only unchanged.
+            let order = order.replace(GONE, KEPT);
+            let mut files = files;
+            files[1].1 = &order;
+            let program = Program { files: &files, ..program };
+            let run = judge_program("order-kept", standard, program, &[]);
+            run.refused_first(&["b.cpp"], "legacy::E", (7, 50), &gcc_14());
+            assert_eq!(run.stop(), "base_verified", "{standard}");
+            assert_eq!(run.unchanged(), (2, vec![]), "{standard}");
         }
     }
 }
