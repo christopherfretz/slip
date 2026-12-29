@@ -207,3 +207,31 @@ fn zz_review_wp941_each_exchanged_body_is_listed() {
     let found = compared(&two(&source), &two(&image));
     assert_eq!((found.verdict, found.exchanged.len()), (Verdict::Equal, 2), "{}", two(&source));
 }
+
+/// The marks of an `asm` statement of a function that g++ inlines are in the body
+/// that it is inlined into, so that body has no exchange.
+#[test]
+fn zz_review_wp941_an_inlined_asm_statement_keeps_its_marks() {
+    let text = "long h(long);
+inline void touch() { asm volatile(\"nop\"); }
+long f() { long x = h(1), y = h(2); h(x); touch(); h(y); return x - y; }
+"
+    .to_owned();
+    let source = gpp("zz-inline", &["-O2"], &[text]).remove(0);
+    let [one, two] = if cfg!(target_arch = "x86_64") { ["%rbx", "%r12"] } else { ["x19", "x20"] };
+    let image: String = source
+        .lines()
+        .map(|line| {
+            if ["push", "pop", "stp", "ldp", ".cfi_"].iter().any(|word| line.contains(word)) {
+                return format!("{line}\n");
+            }
+            format!("{}\n", line.replace(one, "~").replace(two, one).replace('~', two))
+        })
+        .collect();
+    assert_ne!(source, image);
+    let without = |text: &str| text.replace("#APP", "#").replace("#NO_APP", "#");
+    let marked = compared(&source, &image);
+    let unmarked = compared(&without(&source), &without(&image));
+    assert_eq!(unmarked.verdict, Verdict::Equal, "{source}");
+    assert!(matches!(marked.verdict, Verdict::Differs { .. }), "{marked:?}\n{source}");
+}
