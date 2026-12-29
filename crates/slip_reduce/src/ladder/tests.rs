@@ -41,6 +41,7 @@ fn reader() -> Edits {
         instances: vec![],
         insertions: vec![],
         insert_groups: vec![],
+        free_in: None,
     }
 }
 fn claim(lo: u64, hi: u64, stance: Stance, reason: Reason) -> Claim {

@@ -187,6 +187,7 @@ fn transform(case: &Case, root: &str) -> Transform {
             kind: case.kind,
             new_name: case.new_name.clone(),
             dependent: case.dependent,
+            free_in: Vec::new(),
         }),
         script: None,
     }
@@ -4374,6 +4375,7 @@ fn rename_of_a_dependency(
                 kind: TargetKind::Function,
                 new_name: b"h".to_vec(),
                 dependent: Dependent::default(),
+                free_in: Vec::new(),
             }),
             script: None,
         }
@@ -4451,6 +4453,7 @@ fn s5_1_one_header_under_two_spellings_is_one_file_of_the_edit_set() {
             kind: TargetKind::Function,
             new_name: b"h".to_vec(),
             dependent: Dependent::default(),
+            free_in: Vec::new(),
         }),
         script: None,
     };

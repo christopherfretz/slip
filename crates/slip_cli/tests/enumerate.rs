@@ -6342,6 +6342,7 @@ fn wp223_check_declared_filters_against_round_map_shard() {
             instances: Vec::new(),
             insertions: Vec::new(),
             insert_groups: Vec::new(),
+            free_in: None,
         }
     };
     let a_id = wp223_observer(&plan, "a.cpp").id;

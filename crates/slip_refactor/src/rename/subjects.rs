@@ -8,6 +8,7 @@ use slip_digest::query::Keys;
 use slip_kiln::kiln::ast::decl::{DeclKind, DefinitionBits, NamespaceData};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::{Ast, DeclId};
+use slip_kiln::kiln::source::Span;
 use slip_kiln::written::{self, DeclNameKind, Role as RefRole, WrittenRef};
 use slip_model::edits::{KeyId, Link, Role, Subject, subject_flags};
 use slip_model::keys::Rule;
@@ -254,14 +255,21 @@ pub(crate) fn flag_name_taken(ctx: &mut Ctx<'_, '_, '_>) {
 /// refuses a unit without the record, so it is there; were it not, every
 /// subject would be taken (the safe answer).
 fn macro_named(unit: &slip_kiln::Unit<'_>, name: &[u8]) -> bool {
-    let Some(record) = unit.pp_record() else { return true };
+    unit.pp_record().is_none() || !macros_named(unit, name).is_empty()
+}
+
+/// The name token of every definition of a macro named `name` in the
+/// preprocessing record of `unit`, in its order (invalid for a builtin).
+pub(crate) fn macros_named(unit: &slip_kiln::Unit<'_>, name: &[u8]) -> Vec<Span> {
     let symbols = unit.ast().symbols();
-    record.defs().iter().any(|d| symbols.as_str(d.def.name()).as_bytes() == name)
+    let defs = unit.pp_record().map_or(&[][..], |r| r.defs());
+    let named = defs.iter().filter(|d| symbols.as_str(d.def.name()).as_bytes() == name);
+    named.map(|d| d.def.span()).collect()
 }
 
 /// The scopes the name of declaration `d` enters, each as its entity
 /// (`Keys::entity`), innermost first.
-fn entered(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Vec<DeclId> {
+pub(crate) fn entered(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Vec<DeclId> {
     let node = ast.decls.get(d);
     if matches!(
         node.kind(),

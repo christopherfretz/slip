@@ -17,7 +17,7 @@ pub struct Ownership {
     pub readonly: Vec<Vec<u8>>,
     /// The same; sorted, no two equal, none also in `owned` or in
     /// `readonly`, none `/` (WP-118). Not empty exactly in version 3 of
-    /// `TRFM` and `DECL`.
+    /// `TRFM` and `DECL`; version 4 of `TRFM` has it either way (WP-943).
     pub rebuilt: Vec<Vec<u8>>,
 }
 
@@ -166,6 +166,11 @@ pub struct Rename {
     pub new_name: Vec<u8>,
     /// Since version 2 (`docs/wp/WP-139.md`).
     pub dependent: Dependent,
+    /// Namespaces `new_name` must be free in besides the scopes it enters
+    /// (`spec/edits.md` §9.5; WP-943): qualified names, outermost component
+    /// first, each at least one component; sorted, no two equal. Not empty
+    /// exactly in version 4 of `TRFM`.
+    pub free_in: Vec<Vec<Vec<u8>>>,
 }
 
 /// A programmable transform (`spec/edits.md` §3, `spec/api.md` §2).
@@ -184,7 +189,8 @@ pub struct Script {
 }
 
 /// A transform request, kind `TRFM`, version 2, or 3 when
-/// `ownership.rebuilt` is not empty (`spec/edits.md` §3, WP-118). Its
+/// `ownership.rebuilt` is not empty (`spec/edits.md` §3, WP-118), or 4 when
+/// the rename's `free_in` is not empty (WP-943). Its
 /// content id is the request id a map job and a map shard name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Transform {

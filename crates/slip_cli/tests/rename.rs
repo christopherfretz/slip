@@ -3661,3 +3661,6 @@ mod wp540;
 
 #[path = "rename/wp631.rs"]
 mod wp631;
+
+#[path = "rename/wp943.rs"]
+mod wp943;

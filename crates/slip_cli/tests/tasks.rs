@@ -150,6 +150,7 @@ impl Tree {
                 kind: TargetKind::Any,
                 new_name: b"g".to_vec(),
                 dependent: slip_model::transform::Dependent::default(),
+                free_in: Vec::new(),
             }),
             script: None,
         };

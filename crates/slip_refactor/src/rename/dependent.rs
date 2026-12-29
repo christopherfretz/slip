@@ -1472,6 +1472,7 @@ mod tests {
             kind: TargetKind::Function,
             new_name: new_name.as_bytes().to_vec(),
             dependent: Dependent::Offer,
+            free_in: Vec::new(),
         };
         let obs = tree.observer("main.cpp", "c++20", &[]);
         let mut o = ParseOptions::default();

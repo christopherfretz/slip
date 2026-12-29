@@ -2041,6 +2041,7 @@ fn known_sections_of_m2() {
         instances: Vec::new(),
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in: None,
     });
     round_trip(&s);
 }

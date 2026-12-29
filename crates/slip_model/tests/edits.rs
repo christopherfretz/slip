@@ -533,6 +533,7 @@ fn sample() -> Edits {
         ],
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in: None,
     }
 }
 
@@ -565,6 +566,7 @@ fn failed_run() -> Edits {
         instances: Vec::new(),
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in: None,
     }
 }
 
@@ -2243,6 +2245,7 @@ fn rename_request() -> Transform {
             kind: TargetKind::Function,
             new_name: b"g".to_vec(),
             dependent: slip_model::transform::Dependent::Offer,
+            free_in: Vec::new(),
         }),
         script: None,
     }
@@ -2795,4 +2798,22 @@ fn transform_v3_without_rebuilt_is_refused() {
     let mut j = rename_request_v3().to_json();
     set(&mut j, &["version"], Value::Int(2));
     assert!(Transform::from_json(&j).is_err());
+}
+
+// spec/edits.md §3 (WP-943): a request without `free_in` has the bytes and
+// the id it had before the member was added. The ids below were computed by
+// this test at the parent of the commit that added it.
+#[test]
+fn a_request_without_free_in_keeps_its_id() {
+    let id = |t: &Transform| content_id(&t.to_bytes()).unwrap().to_string();
+    assert_eq!(rename_request().to_bytes(), rename_bytes());
+    let have = [id(&rename_request()), id(&rename_request_v3()), id(&script_request())];
+    assert_eq!(
+        have,
+        [
+            "cb3667ba901da6672742f1f60c9aff56315644adfcd8056bc6f1d9819ed60e4d",
+            "dd3302895c40b0b3b351f7c1cedc058c861989de9eb7a684d682416847fe1eac",
+            "fc3267cc241bf22f9f19e367c7bb1637a0372af1b1bd49ecc7d2ee56658a5a7e",
+        ]
+    );
 }

@@ -528,6 +528,23 @@ pub struct Edits {
     /// insertion (§4.4, WP-174). Pure `replace` groups stay in `groups`.
     /// Serialised in shard section 38 (`insertions`).
     pub insert_groups: Vec<Vec<GroupMember>>,
+    /// What this observer says of the rename request's `free_in` (§9.5,
+    /// WP-943); `None` when the request has none. Serialised in shard
+    /// section 59 (`free_in`) when present, leaving section 32 unchanged.
+    pub free_in: Option<FreeIn>,
+}
+
+/// One observer's answer to a rename's `free_in` (`spec/edits.md` §9.5,
+/// WP-943). An observer that has no subject of the rename answers too, so
+/// a declaration only it sees refuses the rename.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FreeIn {
+    /// The indices in the request's `free_in` of the namespaces this
+    /// observer declares; strictly ascending.
+    pub declared: Vec<u64>,
+    /// The new name is declared in one of them, or a macro named like it
+    /// is defined in the unit. The places are notes in `reports`.
+    pub taken: bool,
 }
 
 impl Edits {
@@ -895,6 +912,10 @@ impl Edits {
         );
         self.groups = pure;
         self.insert_groups = mixed;
+
+        if let Some(f) = &mut self.free_in {
+            sort_unique(&mut f.declared);
+        }
 
         // Reports, declarations, rules.
         sort_unique(&mut self.reports);

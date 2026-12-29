@@ -43,12 +43,12 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   [--store <dir>] [--observer <id> | --only <substring>... [--limit <n>]]
        slip map   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   (--from <qualified name> --to <identifier> [--kind function|variable]
-                   [--dependent offer|refuse|leave] (default: offer)
+                   [--free-in <qualified namespace>]... [--dependent offer|refuse|leave] (default: offer)
                    | --transform <file.cpp> [--transform-arg <option>]... [--indivisible])
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
                   [the store, selection, memory, timeout and worker options of parse]
        slip rename --from <qualified name> --to <identifier> [--kind function|variable]
-                  [--dependent offer|refuse|leave] (default: offer)
+                  [--free-in <qualified namespace>]... [--dependent offer|refuse|leave] (default: offer)
                   (--plan <id or file> | --db [<name>=]<compile_commands.json>...)
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
                   [--write | --patch <file>] [--candidate-patch <file>] [--relative-to <dir>]
@@ -371,6 +371,8 @@ pub struct RenameTarget {
     pub to: OsString,
     /// `--kind function|variable`; `None`: any.
     pub kind: Option<slip_model::transform::TargetKind>,
+    /// Each `--free-in`, as given (`spec/edits.md` §9.5; WP-943).
+    pub free_in: Vec<OsString>,
 }
 
 /// `slip map` (§8.11, `spec/edits.md` §10.1).
@@ -1348,12 +1350,18 @@ fn target_kind(values: &Values) -> Result<Option<slip_model::transform::TargetKi
     }
 }
 
-/// `--from` and `--to`, both required by `command`, and `--kind`.
+/// `--from` and `--to`, both required by `command`, `--kind` and every
+/// `--free-in`.
 fn rename_target(values: &Values, command: &str) -> Result<RenameTarget, UsageError> {
     let from = values.one("--from").cloned();
     let to = values.one("--to").cloned();
     match (from, to) {
-        (Some(from), Some(to)) => Ok(RenameTarget { from, to, kind: target_kind(values)? }),
+        (Some(from), Some(to)) => Ok(RenameTarget {
+            from,
+            to,
+            kind: target_kind(values)?,
+            free_in: values.all("--free-in").cloned().collect(),
+        }),
         (None, _) => usage(format!("`{command}` needs `--from`")),
         (Some(_), None) => usage(format!("`{command}` needs `--to`")),
     }
@@ -1386,6 +1394,7 @@ fn parse_map(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--from",
         "--to",
         "--kind",
+        "--free-in",
         "--transform",
         "--transform-arg",
         "--indivisible",
@@ -1398,7 +1407,7 @@ fn parse_map(args: &[OsString]) -> Result<Invocation, UsageError> {
         args,
         &with_run_options(&own),
         TRANSFORM_FLAGS,
-        &["--db", "--only", "--owned", "--readonly", "--rebuilt", "--transform-arg"],
+        &["--db", "--free-in", "--only", "--owned", "--readonly", "--rebuilt", "--transform-arg"],
     )?;
     let source = plan_or_db(&values, "map")?;
     let rename = ["--from", "--to", "--kind"].into_iter().find(|o| values.one(o).is_some());
@@ -1418,6 +1427,9 @@ fn parse_map(args: &[OsString]) -> Result<Invocation, UsageError> {
         }
         (None, Some(_)) if values.one("--dependent").is_some() => {
             return usage("`--dependent` needs `--from` and `--to`, not `--transform`");
+        }
+        (None, Some(_)) if values.one("--free-in").is_some() => {
+            return usage("`--free-in` needs `--from` and `--to`, not `--transform`");
         }
         (None, Some(file)) => MapTransform::Script {
             file: PathBuf::from(file),
@@ -1439,6 +1451,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--from",
         "--to",
         "--kind",
+        "--free-in",
         "--dependent",
         "--plan",
         "--db",
@@ -1462,7 +1475,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         args,
         &with_run_options(&own),
         TRANSFORM_FLAGS,
-        &["--db", "--only", "--owned", "--readonly", "--rebuilt"],
+        &["--db", "--free-in", "--only", "--owned", "--readonly", "--rebuilt"],
     )?;
     let source = plan_or_db(&values, "rename")?;
     let target = rename_target(&values, "rename")?;

@@ -86,6 +86,7 @@ fn empty_edits() -> Edits {
             },
         ],
         insert_groups: vec![vec![GroupMember::Replace(0), GroupMember::Insert(0)]],
+        free_in: None,
     }
 }
 

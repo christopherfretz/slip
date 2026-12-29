@@ -697,6 +697,7 @@ impl MigrateClaimBuilder {
             instances: Vec::new(),
             insertions,
             insert_groups: Vec::new(),
+            free_in: None,
         };
         edits.normalise();
 

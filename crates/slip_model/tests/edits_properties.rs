@@ -83,6 +83,7 @@ fn empty() -> Edits {
         instances: Vec::new(),
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in: None,
     }
 }
 
@@ -557,6 +558,7 @@ fn corrupted_transform_requests() {
             kind: TargetKind::Function,
             new_name: b"g".to_vec(),
             dependent: slip_model::transform::Dependent::Offer,
+            free_in: Vec::new(),
         }),
         script: None,
     };

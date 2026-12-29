@@ -168,6 +168,11 @@ pub enum ReduceError {
     /// it has no `Declared` (`spec/edits.md` §6.2; WP-174 MF1). Reduce
     /// publishes nothing.
     DependentWithInsertions,
+    /// Namespaces of the rename's `free_in` that no observer declares
+    /// (`spec/edits.md` §9.5; WP-943): they name nothing, so that the new
+    /// name is free there says nothing. `not_ok` observers did not answer
+    /// (they did not parse, or their run failed).
+    Undeclared { namespaces: Vec<String>, not_ok: u64 },
 }
 
 impl std::fmt::Display for ReduceError {
@@ -183,6 +188,16 @@ impl std::fmt::Display for ReduceError {
                 "reduce: the edit set's declared changes: {}",
                 slip_model::landings::LayoutError::DependentWithInsertions
             ),
+            ReduceError::Undeclared { namespaces, not_ok } => {
+                write!(f, "free-in: no observer declares the namespace")?;
+                for (i, n) in namespaces.iter().enumerate() {
+                    write!(f, "{} `{n}`", if i == 0 { "" } else { ", nor" })?;
+                }
+                if *not_ok > 0 {
+                    write!(f, " ({not_ok} observer(s) did not answer)")?;
+                }
+                Ok(())
+            }
         }
     }
 }
@@ -594,6 +609,25 @@ fn second_pass_run(
     Ok(seen)
 }
 
+/// §9.5 (WP-943): an error when no observer declares a namespace of the
+/// request's `free_in`. With no answer at all nothing is said: the set is
+/// then refused for having no observer.
+fn undeclared(request: &Transform, joined: &Joined, observers: usize) -> Result<(), ReduceError> {
+    let Some(rename) = request.rename.as_ref().filter(|_| joined.free_in.answers > 0) else {
+        return Ok(());
+    };
+    let namespaces: Vec<String> = (0u64..)
+        .zip(&rename.free_in)
+        .filter(|(i, _)| !joined.free_in.declared.contains(i))
+        .map(|(_, name)| String::from_utf8_lossy(&name.join(&b"::"[..])).into_owned())
+        .collect();
+    if namespaces.is_empty() {
+        return Ok(());
+    }
+    let not_ok = (observers as u64).saturating_sub(joined.free_in.answers);
+    Err(ReduceError::Undeclared { namespaces, not_ok })
+}
+
 /// The basis of the set (§6) and its unparsed observers, from the basis
 /// file, in plan order.
 fn basis_of(scratch: &Scratch, n: usize, meter: &Meter) -> Result<(Digest, Vec<Digest>), String> {
@@ -888,7 +922,9 @@ fn run(
 
     // Selection.
     let rename = request.kind == TransformKind::Rename;
-    let selection = subjects::select(&joined.subjects, &joined.links, rename);
+    undeclared(request, &joined, n)?;
+    let selection =
+        subjects::select(&joined.subjects, &joined.links, rename, &joined.free_in.taken);
     let refused_subjects: BTreeSet<Digest> =
         selection.refusals.iter().filter_map(|r| r.subject).collect();
 

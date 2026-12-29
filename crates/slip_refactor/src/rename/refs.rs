@@ -311,6 +311,7 @@ namespace b { using a::f; int u() { return f(1) + c::f(2); } }
             kind: TargetKind::Function,
             new_name: b"g".to_vec(),
             dependent: Dependent::Leave,
+            free_in: Vec::new(),
         };
         let (_, r) = tree
             .parse(&obs, &opts, |u| {

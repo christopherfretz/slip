@@ -2336,6 +2336,7 @@ mod tests {
             instances: vec![],
             insertions: vec![],
             insert_groups: vec![],
+            free_in: None,
         };
         let (job, other) = (Digest([5; 32]), Digest([6; 32]));
         assert!(checked_edits(Some((section(job), vec![])), job).is_ok());
@@ -2495,6 +2496,7 @@ int use() { return hdr_a() + hdr_b(); }
                 kind: TargetKind::Any,
                 new_name: b"g".to_vec(),
                 dependent: slip_model::transform::Dependent::Offer,
+                free_in: Vec::new(),
             }),
             script: None,
         };

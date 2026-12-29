@@ -107,6 +107,7 @@ fn sample_shard() -> Shard {
         instances: Vec::new(),
         insertions: vec![insert_refuse_claim(0, 60, Side::Before, 0)],
         insert_groups: Vec::new(),
+        free_in: None,
     };
     let pins = vec![
         PinEntry {

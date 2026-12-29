@@ -114,6 +114,7 @@ pub fn encode(
         instances: Vec::new(),
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in: None,
     };
     let section = canonical(section)?;
     let mut counters = out.counters.clone();
@@ -182,6 +183,7 @@ pub fn encode_failure(
         instances: Vec::new(),
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in: None,
     };
     let section = canonical(section)?;
     let mut counters: Vec<Counter> = [

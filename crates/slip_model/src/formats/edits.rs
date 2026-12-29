@@ -943,6 +943,7 @@ pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(Edits, Offsets)> {
         instances,
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in: None,
     };
     Ok((edits, o))
 }
@@ -1313,5 +1314,6 @@ pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<Edits> {
         instances: read_list(instances, &at.key("instances"), read_instance)?,
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in: None,
     })
 }

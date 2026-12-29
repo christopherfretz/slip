@@ -16,7 +16,7 @@ use super::common::{
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, causes,
     cmdline_skipped, consulted, differing_rows, digests, edits, existing_use, facts, found,
-    insertions, made_by, names, negatives, one_sided_derived, open, owned_lists, ownership,
+    free_in, insertions, made_by, names, negatives, one_sided_derived, open, owned_lists, ownership,
     ownership_pending, pins, read_container, read_only_cuts, rebuilt_use, relaxed,
     render_container, seal, spellings, token_homes, token_use, verdict, watched,
 };
@@ -42,6 +42,7 @@ const TOKEN_USE: u64 = token_use::ID;
 const TOKEN_HOMES: u64 = token_homes::ID;
 const WATCHED_ROWS: u64 = watched::ID;
 const INSERTIONS: u64 = insertions::ID;
+const FREE_IN: u64 = free_in::ID;
 const FACTS: u64 = facts::ID;
 const CONSULTED: u64 = consulted::ID;
 const RELAXED: u64 = relaxed::ID;
@@ -95,6 +96,7 @@ enum Loc {
     TokenHomes(token_homes::Loc),
     WatchedRows(watched::Loc),
     Insertions(insertions::Loc),
+    FreeIn(free_in::Loc),
     Facts(facts::Loc),
     Consulted(consulted::Loc),
     Relaxed(relaxed::Loc),
@@ -141,6 +143,7 @@ impl Loc {
             Loc::TokenHomes(l) => l.path(),
             Loc::WatchedRows(l) => l.path(),
             Loc::Insertions(l) => l.path(),
+            Loc::FreeIn(l) => l.path(),
             Loc::Facts(l) => l.path(),
             Loc::Consulted(l) => l.path(),
             Loc::Relaxed(l) => l.path(),
@@ -311,6 +314,10 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
         && let Some((l, what)) = insertions::violation(e)
     {
         return Some((Loc::Insertions(l), what));
+    }
+    // `free_in`, id 59 (WP-943).
+    if let Some((l, what)) = s.edits.as_ref().and_then(free_in::violation) {
+        return Some((Loc::FreeIn(l), what));
     }
     // WP-175: sections 40 (`facts`) and 41 (`consulted`).
     if let Some(f) = &s.facts
@@ -528,6 +535,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
             }),
         ),
         (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
+        (FREE_IN, section(s.edits.as_ref().and_then(|e| e.free_in.as_ref()), free_in::encode)),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
@@ -550,6 +558,9 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
 /// shard predates the `names` section (WP-112), and one without it is
 /// not "a shard without notes"; a store written before is parsed again.
 const FIRST_READ: u32 = 2;
+
+/// Why a `free_in` section (59) without the section it completes is refused.
+const NO_EDITS_FREE_IN: &str = "a free_in section in a shard with no edits section";
 
 /// Why a shard older than [`FIRST_READ`] is refused.
 const OLDER: &str = "shard version older than this reader reads (it predates the names \
@@ -597,6 +608,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             DIFFERING_ROWS,
             SYMBOLS,
             RELAXED,
+            FREE_IN,
             READ_ONLY_CUTS,
             MADE_BY,
             CAUSES,
@@ -644,6 +656,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         differing_rows_sec,
         symbols_sec,
         relaxed,
+        free_in_sec,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -709,6 +722,18 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             };
             e.insertions = claims;
             e.insert_groups = groups;
+            Some(at)
+        }
+    };
+    let free_in_at = match free_in_sec {
+        None => None,
+        Some(mut d) => {
+            let (f, at) = free_in::decode(&mut d)?;
+            d.finish()?;
+            let Some(e) = edits.as_mut() else {
+                return Err(malformed(at.section, NO_EDITS_FREE_IN));
+            };
+            e.free_in = Some(f);
             Some(at)
         }
     };
@@ -1109,6 +1134,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an insertions violation without insertions"),
                 |o| o.of(l),
             ),
+            Loc::FreeIn(l) => free_in_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a free_in violation without free_in"), |o| o.of(l)),
             Loc::Facts(l) => facts_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a facts violation without facts"), |o| o.of(l)),
@@ -1175,7 +1203,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 40] = [
+const SECTION_NAMES: [SectionName; 41] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1210,6 +1238,7 @@ const SECTION_NAMES: [SectionName; 40] = [
     SectionName { id: DIFFERING_ROWS, name: "differing_rows", required: false },
     SectionName { id: SYMBOLS, name: "symbols", required: false },
     SectionName { id: RELAXED, name: "relaxed", required: false },
+    SectionName { id: FREE_IN, name: "free_in", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
@@ -1343,6 +1372,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.relaxed {
         sections.push(("relaxed", relaxed::render(x)));
     }
+    if let Some(x) = s.edits.as_ref().and_then(|e| e.free_in.as_ref()) {
+        sections.push(("free_in", free_in::render(x)));
+    }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
     }
@@ -1406,6 +1438,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         differing_rows_sec,
         symbols_sec,
         relaxed,
+        free_in_sec,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -1457,6 +1490,14 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         };
         e.insertions = claims;
         e.insert_groups = groups;
+    }
+    if let Some(v) = free_in_sec {
+        let at = sections.key("free_in");
+        let f = free_in::read(v, &at)?;
+        let Some(e) = edits.as_mut() else {
+            return Err(at.error(NO_EDITS_FREE_IN));
+        };
+        e.free_in = Some(f);
     }
     let digests = digests.map(|v| digests::read(v, &sections.key("digests"))).transpose()?;
     let verdict = verdict.map(|v| verdict::read(v, &sections.key("verdict"))).transpose()?;
