@@ -3,7 +3,7 @@
 use super::*;
 
 /// The body of a function of a real run, before and after a move, as g++ 13 wrote it
-/// for AArch64: two values changed places in `x24` and `x25`.
+/// for `AArch64`: two values changed places in `x24` and `x25`.
 pub(in super::super) const SOURCE: &str = include_str!("regswap/source.s");
 pub(in super::super) const IMAGE: &str = include_str!("regswap/image.s");
 
@@ -127,7 +127,7 @@ fn x86(middle: &[&str]) -> String {
     )
 }
 
-/// The same for AArch64, with `x19` to `x22`.
+/// The same for `AArch64`, with `x19` to `x22`.
 fn arm(middle: &[&str]) -> String {
     let middle = middle.join("\n");
     format!(
@@ -213,6 +213,8 @@ fn wp941_a_mapping_is_any_permutation_of_a_class() {
     let a = x86(&["movq\t%rax, %rbx", "movq\t%rdx, %r12"]);
     let b = x86(&["movq\t%rax, %r12", "movq\t%rdx, %r12"]);
     assert_eq!((found(&a, &b), found(&b, &a)), (None, None));
+    let b = x86(&["movq\t%rax, %r13", "movq\t%rdx, %r13"]);
+    assert_eq!((found(&a, &b), found(&b, &a)), (None, None));
     assert_eq!(found(&a, &a), None, "the same lines are no exchange");
 }
 
@@ -242,6 +244,13 @@ fn wp941_a_register_goes_only_with_its_class() {
     for line in uses {
         assert_eq!(found(&put(&a, "nop", line, 1), &put(&b, "nop", line, 1)), None, "{line}");
     }
+    // No machine has both: only the class refuses it.
+    let both = |one: &str, two: &str| {
+        x86(&["str\tx19, [sp, 8]", ".cfi_offset 19, -40", one, two, "ldr\tx19, [sp, 8]"])
+    };
+    let [a, b] = [("x19", "%rbx"), ("%rbx", "x19")]
+        .map(|(a, b)| both(&format!("mov\t{a}, x0"), &format!("mov\t{b}, x1")));
+    assert_eq!(found(&a, &b), None);
     // `%r12` and `%r13` do not care for `cpuid`.
     let a = x86(&["movq\t%rax, %r13", "movq\t%rdx, %r12", "cpuid"]);
     let b = x86(&["movq\t%rax, %r12", "movq\t%rdx, %r13", "cpuid"]);
@@ -423,6 +432,8 @@ fn wp941_only_a_compiler_of_the_table_can_exchange() {
     assert_eq!((one_gcc([&one, "\tnop\n"]), one_gcc(["\tnop\n", &one])), (None, None));
     assert_eq!(one_gcc(["\tnop\n", "\tnop\n"]), None, "nothing says it");
     // What `#ident` writes beside the stamp of the compiler.
-    let both = format!("{}{one}", text("clang version 19.1.7"));
-    assert_eq!(one_gcc([&both, &both]), None);
+    let clang = text("clang version 19.1.7");
+    for both in [format!("{clang}{one}"), format!("{one}{clang}"), format!("{one}{one}")] {
+        assert_eq!(one_gcc([&both, &both]), None, "{both}");
+    }
 }

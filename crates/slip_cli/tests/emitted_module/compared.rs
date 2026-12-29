@@ -510,7 +510,7 @@ fn with_registers_exchanged(text: &str) -> String {
 
 /// WP-941 §1 on a whole function of the compiler of this machine: the frame that it
 /// writes is the one that the rule knows, with every other line exchanged. The pair of
-/// the unit tests is what g++ wrote for AArch64.
+/// the unit tests is what g++ wrote for `AArch64`.
 #[cfg(target_arch = "x86_64")]
 #[test]
 fn wp941_a_function_of_this_compiler_can_be_exchanged() {
@@ -560,9 +560,11 @@ long f() { long x = h(1), y = h(2); return g(ARGUMENTS) + 1; }
         if target.contains("aarch64") {
             // Only the compiler refuses it.
             let by_gcc = texts.iter().map(|text| {
-                let line = |line: &str| match line.trim_start().starts_with(".ident") {
-                    true => "\t.ident\t\"GCC: (GNU) 14.2.0\"\n".to_owned(),
-                    false => format!("{line}\n"),
+                let line = |line: &str| {
+                    if line.trim_start().starts_with(".ident") {
+                        return "\t.ident\t\"GCC: (GNU) 14.2.0\"\n".to_owned();
+                    }
+                    format!("{line}\n")
                 };
                 text.lines().map(line).collect::<String>()
             });

@@ -1823,8 +1823,10 @@ fn wp941_a_body_with_an_asm_statement_has_no_exchange() {
         let found = said_by_gcc(&source, &text("_ZN4acme1fEv", &IN_R12, &marks), &map);
         assert_eq!((&found.verdict, found.exchanged.len()), (&Verdict::Equal, 1), "{marks:?}");
     }
-    // A function that such a text defines.
-    let whole = |f: &str, body: [&str; 2]| format!("#APP\n{}#NO_APP\n", keeps(f, &body));
+    // A function that such a text defines, before another one.
+    let whole = |f: &str, body: [&str; 2]| {
+        format!("#APP\n{}{}#NO_APP\n", keeps(f, &body), function("_ZN6legacy1gEv", &["ret"]))
+    };
     let found = said_by_gcc(&whole("_ZN6legacy1fEv", IN_RBX), &whole("_ZN4acme1fEv", IN_R12), &map);
     differs(&found, "_ZN4acme1fEv", "%rbx");
 }

@@ -62,7 +62,7 @@ fn stamps(text: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The major version of the GCC that wrote both texts, if it is one of [`COMPILERS`].
-pub(super) fn one_gcc<'a>([source, image]: [&'a str; 2]) -> Option<&'a str> {
+pub(super) fn one_gcc([source, image]: [&str; 2]) -> Option<&str> {
     gcc(source).filter(|_| stamps(source).eq(stamps(image)))
 }
 
