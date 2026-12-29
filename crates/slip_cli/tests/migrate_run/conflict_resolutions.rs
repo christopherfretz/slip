@@ -473,9 +473,9 @@ fn wp951_one_cxx20_reader_is_enough_for_rename_fresh_name() {
     let files = [("dep/neu.h", PICK), ("n.cpp", "#include \"dep/neu.h\"\n")];
     let later = |cdb: &Path| {
         let text = fs::read_to_string(cdb).unwrap();
-        let line = |line: &str| match line.contains("/n.cpp\"") {
-            true => line.replace("-std=c++17", "-std=c++20"),
-            false => line.to_owned(),
+        let line = |line: &str| {
+            let standard = if line.contains("/n.cpp\"") { "-std=c++20" } else { "-std=c++17" };
+            line.replace("-std=c++17", standard)
         };
         let lines: Vec<_> = text.lines().map(line).collect();
         assert_eq!(lines.iter().filter(|line| line.contains("-std=c++20")).count(), 1);

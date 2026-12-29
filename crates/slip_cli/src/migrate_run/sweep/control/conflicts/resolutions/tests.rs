@@ -278,8 +278,8 @@ fn wp951_the_rename_command_has_every_option_of_the_run() {
     assert_eq!((&files.owned, &files.readonly), (&a.owned, &a.readonly));
     assert_eq!((&files.rebuilt, a.rebuilt.len()), (&a.rebuilt, 2));
     // Two fields of a `migrate run` are no options.
-    let RunArgs { trial_friend_lines, symbols, .. } = a.run.clone();
-    assert_eq!(RunArgs { trial_friend_lines, symbols, ..rename.run }, a.run);
+    let RunArgs { symbols, trial_friend_lines, .. } = a.run.clone();
+    assert_eq!(RunArgs { symbols, trial_friend_lines, ..rename.run }, a.run);
 }
 
 #[test]
