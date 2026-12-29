@@ -890,16 +890,16 @@ impl Second {
                 || self.digests.cross_check && unread && !undecided;
             let mut digest = digests.remove(observer);
             let words = digest.as_ref().map(Digested::words).unwrap_or_default();
-            let of_check = match answer {
-                Some(Answer::Refused { why, first, movers, nameless, differs, failed }) => {
+            let of_check =
+                if let Some(Answer::Refused { why, first, movers, nameless, differs, failed }) =
+                    answer
+                {
                     let kind = DigestKind::of_check(*differs, *failed);
                     Some((kind, why, first, (movers, nameless)))
-                }
-                _ => {
+                } else {
                     let why = unconfirmed.get(observer);
                     why.map(|why| (DigestKind::Unanswered, why, &None, (&none.0, &none.1)))
-                }
-            };
+                };
             let of_check = of_check.filter(|_| checked_digest);
             let disagrees;
             let (why, first, (keys, nameless), differs) = match (of_check, answer, open) {

@@ -511,10 +511,11 @@ fn wp971_the_cross_check_accepts_nobody_that_the_digest_refuses() {
 fn wp971_the_summary_calls_a_reader_that_the_digest_refuses_refused() {
     let clang = |_: &Path| clang().path.display().to_string();
     let case = program("unnamed-now", UNNAMED);
-    for (tag, more) in [("now-cross", &[CROSS][..]), ("now-alone", &[])] {
+    let now = [("now-cross", &[CROSS][..]), ("now-alone", &[])].map(|(tag, more)| {
         let ended = run_by(tag, &case, clang, &[&ONLY[..], more].concat());
         assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{}", ended.out);
-        let [reader] = rows(&ended.ran.summary, "unconfirmed") else { panic!("{}", ended.out) };
-        assert_eq!(get_str(reader, "now"), Some("refused"), "{tag}: {reader:?}");
-    }
+        let readers = rows(&ended.ran.summary, "unconfirmed").iter();
+        readers.map(|of| get_str(of, "now").unwrap().to_owned()).collect::<Vec<_>>()
+    });
+    assert_eq!(now, [["refused"], ["refused"]]);
 }
