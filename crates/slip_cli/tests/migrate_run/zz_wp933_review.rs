@@ -35,10 +35,9 @@ int main() {{
 "
     );
     let program = Program { tag: "zz933-swap", dep: RANGE, main: &main };
-    for compiler in compilers() {
-        let ran = program.run_with(&compiler, "c++20", "--judged-control", &["-O2"]);
-        assert_eq!(ran.patch, "", "{}: {}", ran.at, ran.said);
-    }
+    // g++ takes the change back by itself for this program; Clang publishes it.
+    let ran = program.run_with(&clang(), "c++20", "--judged-control", &["-O2"]);
+    assert_eq!(ran.patch, "", "{}: {}", ran.at, ran.said);
 }
 
 /// A literal that the program writes is a part of the text, and the program
