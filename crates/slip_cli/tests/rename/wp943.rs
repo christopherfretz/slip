@@ -94,6 +94,20 @@ fn s9_5_free_in_ignores_another_namespace() {
     published(&t, &["--free-in", "neu"]);
 }
 
+// §9.5: the name given is matched from the global namespace: `other::neu`
+// is not `neu`, and where only it is declared `neu` names nothing.
+#[test]
+fn s9_5_free_in_ignores_a_namespace_of_that_name_elsewhere() {
+    let inner = "namespace other { namespace neu { int g(int); } }\n";
+    let t = tree("elsewhere", &format!("namespace neu {{ }}\n{inner}"));
+    refused(&t, &["--free-in", "other::neu"], "dep/neu.h:2:39");
+    published(&t, &["--free-in", "neu"]);
+    let t = tree("elsewhere-only", inner);
+    let out = to_g(&t, &["--free-in", "neu"]);
+    assert_eq!(out.code(), Some(3), "{out:?}");
+    assert!(out.stderr.contains("no observer declares the namespace `neu`"), "{out:?}");
+}
+
 // §9.5: neither do a nested namespace, a class member, a parameter or a
 // block of the namespace declare the name in it.
 #[test]
