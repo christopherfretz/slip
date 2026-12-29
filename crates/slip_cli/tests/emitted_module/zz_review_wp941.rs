@@ -138,3 +138,33 @@ fn zz_review_wp941_a_read_after_a_restore_that_follows_is_refused() {
     let found = compared(&after(&source, "%rbx"), &after(&image, "%r12"));
     assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
 }
+
+/// The image saves the two registers in the other order and loads them as the source
+/// does, so its caller gets each in the other's place. Only "the line of the save is
+/// the same in both" refuses it.
+#[test]
+fn zz_review_wp941_the_save_is_the_same_line() {
+    let source = x86("\tmovq\t%rdi, %rbx\n\tmovq\t%rsi, %r12\n");
+    let image = x86("\tmovq\t%rdi, %r12\n\tmovq\t%rsi, %rbx\n")
+        .replacen("pushq\t%r12", "pushq\t~", 1)
+        .replacen("pushq\t%rbx", "pushq\t%r12", 1)
+        .replacen("pushq\t~", "pushq\t%rbx", 1);
+    let found = compared(&source, &image);
+    assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
+}
+
+/// A first line that saves 32 bits of a register is no save of it.
+#[test]
+fn zz_review_wp941_the_save_has_the_whole_register() {
+    let text = |one: &str, two: &str| {
+        format!(
+            "\t.text\nf:\n\t.cfi_startproc\n\tsub\tsp, sp, #32\n\tstr\tw19, [sp, 8]\n\
+             \t.cfi_offset 19, -24\n\tstr\tw20, [sp, 16]\n\t.cfi_offset 20, -16\n\
+             \tmov\t{one}, x0\n\tmov\t{two}, x1\n\tbl\tg\n\tldr\tw19, [sp, 8]\n\
+             \tldr\tw20, [sp, 16]\n\tadd\tsp, sp, 32\n\tret\n\t.cfi_endproc\n\
+             \t.ident\t\"GCC: (GNU) 14.2.0\"\n"
+        )
+    };
+    let found = compared(&text("x19", "x20"), &text("x20", "x19"));
+    assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
+}
