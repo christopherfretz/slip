@@ -1,0 +1,4 @@
+stay clang::TargetOptions
+stay clang::isASCII(char)
+stay clang::isDigit
+stay clang::isHexDigit
