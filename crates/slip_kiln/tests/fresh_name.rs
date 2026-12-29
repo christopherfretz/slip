@@ -105,6 +105,18 @@ fn limit_wp957_an_operator_is_not_released_at_this_pin() {
     assert!(f.n3.is_held(), "{f:#?}");
 }
 
+/// The limit is of a rename TO the name of an operator. In a rename FROM one,
+/// what still has the old name is not the renamed entity.
+#[test]
+fn wp957_n3_the_operator_limit_is_of_the_new_name_only() {
+    let extra = Extra { args: &["-Wno-user-defined-literals"], ..Extra::default() };
+    let n3 = |text: &str| facts_with(text, "c++20", &extra).n3;
+    let to = n3("namespace n { int operator\"\" B$(unsigned long long); }\nint A();\n");
+    assert_eq!(to.state, FreshState::Unknown, "{to:?}");
+    let from = n3("namespace n { int operator\"\" A(unsigned long long); }\nint B$();\n");
+    assert_eq!(from, FreshCondition::holds());
+}
+
 #[test]
 fn wp948_n1_a_written_name_that_is_no_token_of_the_rename() {
     let f = of("namespace n { int B$(); }\nnamespace m { int B; }\n");

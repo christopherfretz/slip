@@ -269,3 +269,52 @@ fn wp961_the_steps_of_another_tree_publish_nothing() {
         }
     }
 }
+
+/// Known wrong, not wanted behaviour, `p18` of `docs/wp/WP-931.md`: from C++20 on a name
+/// before `<` may be a template that only an argument finds. So nothing reports the call of a
+/// template that stays, in a class template that no command instantiates, and the image can
+/// not be instantiated any more. No reader has a row for it, so no line of the run names it.
+#[test]
+fn known_wrong_wp961_a_call_in_a_template_that_nobody_instantiates_is_published() {
+    let member = "return conv<int, T>(x);";
+    let files = [
+        (
+            "ro/r.h",
+            "#pragma once\nnamespace legacy { template <class A, class B> A conv(B b) { return A(b); } }\n",
+        ),
+        (
+            "src/m.cpp",
+            "#include \"ro/r.h\"\nnamespace legacy { int f() { return 3; }\n\
+             template <class T> struct W { int g(T x) { return conv<int, T>(x); } }; }\n\
+             int main() { return legacy::f() + legacy::conv<int, long>(4); }\n",
+        ),
+    ];
+    for compiler in gccs("a template that nobody instantiates") {
+        let tag = format!("wp961-template-{}", compiler.name);
+        let tree = Tree::new(test_root(&tag), &compiler, &files);
+        let unit = tree.root.join("tree/src/m.cpp");
+        let instantiated = |namespace: &str| {
+            let text = fs::read_to_string(&unit).unwrap();
+            assert!(text.contains(member), "{text}");
+            let file = tree.root.join("instantiated.cpp");
+            fs::write(&file, format!("{text}template struct {namespace}::W<long>;\n")).unwrap();
+            let mut build = (compiler.build)();
+            build.arg(format!("-std={STANDARD}")).arg("-I").arg(tree.root.join("tree"));
+            let out = build.arg("-c").arg(&file).arg("-o").arg(tree.root.join("w.o")).output();
+            let out = out.unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stderr).into_owned())
+        };
+        let (compiles, said) = instantiated("legacy");
+        assert!(compiles, "{said}");
+        let (code, said) = tree.run(1, None);
+        assert_eq!(code, 0, "{said}");
+        assert!(said.contains("moved 2/2, declared stays 0, waived 0"), "{said}");
+        assert!(said.contains("judged control: published, 1 judgment(s)"), "{said}");
+        assert!(!said.contains("released") && !said.contains("conv"), "{said}");
+        let mut patch = proc::tool("patch");
+        patch.args(["-s", "-p0", "-d"]).arg(tree.root.join("tree"));
+        assert!(patch.arg("-i").arg(tree.root.join("1.patch")).status().unwrap().success());
+        let (compiles, said) = instantiated("acme");
+        assert!(!compiles && said.contains("conv"), "{said}");
+    }
+}

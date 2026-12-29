@@ -73,13 +73,18 @@ impl Run<'_> {
         End { t, out, report, before }
     }
 
-    /// Builds, links and runs what the tree holds: its exit status.
-    fn runs(&self, t: &Tree) -> Option<i32> {
+    /// Builds and links what the tree holds, as `m`.
+    fn links(&self, t: &Tree) -> Out {
         let mut c = oracle::oracle().link();
         c.env("TMPDIR", t.path("")).current_dir(t.path(""));
         c.arg(format!("-std={}", self.std)).args(self.flags.split_whitespace());
         c.args(["-w", "-o", "m", "src/a.cpp"]);
-        let out = run_bounded(c);
+        run_bounded(c)
+    }
+
+    /// Builds, links and runs what the tree holds: its exit status.
+    fn runs(&self, t: &Tree) -> Option<i32> {
+        let out = self.links(t);
         assert_eq!(out.code(), Some(0), "{}: {out:?}", self.name);
         run_bounded(proc::built(&t.path("m"))).code()
     }
@@ -378,4 +383,32 @@ fn wp957_a_call_that_the_new_name_would_capture() {
     assert!(end.out.stdout.contains("found H::f2(old::S)"), "{:?}", end.out);
     assert_eq!(end.condition("n1")[0], "fails");
     assert_eq!(end.keys(), 0);
+}
+
+/// Known wrong, not wanted behaviour: the asm label of another declaration has
+/// the mangled name of the function. The records have names and no symbols, so
+/// the reader is accepted, and what is written does not link. At C++17 no key
+/// is undecided, and the digests alone accept it.
+#[test]
+fn known_wrong_wp961_a_rename_of_a_function_that_a_label_names_does_not_link() {
+    let text = "namespace old { struct S {}; int f(S) { return 4; } }\n\
+         int other(old::S) __asm__(\"_ZN3old1fENS_1SE\");\n\
+         int main() { return f(old::S{}) + other(old::S{}); }\n";
+    for (std, more, decided) in [("c++17", "", false), ("c++23", COMPARE, true)] {
+        let text = format!("{more}{text}");
+        let name = format!("label-{std}");
+        let files = [("src/a.cpp", text.as_str())];
+        let run = Run { name: &name, std, files: &files, rename: F, ..Run::default() };
+        let before = Tree::new(&format!("wp961-{name}-before"));
+        before.write("src/a.cpp", &text);
+        assert_eq!(run.runs(&before), Some(8), "{std}");
+        let end = run.end();
+        let state = if decided { "state verified_by_outcome" } else { "state verified" };
+        assert!(end.out.has_line(state), "{std}: {:?}", end.out);
+        assert_eq!(decided && end.keys() > 0, decided, "{std}: {:?}", end.out);
+        end.written();
+        let out = run.links(&end.t);
+        assert_ne!(out.code(), Some(0), "{std}: {out:?}");
+        assert!(out.stderr.contains("old::f(old::S)"), "{std}: {out:?}");
+    }
 }
