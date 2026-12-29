@@ -374,11 +374,13 @@ static const char *which(void *) { return b<int *>; }
 /// `which` for `int *` and for `void *`, each with an `asm` statement that defines
 /// the text it returns, called like the name of a type. `first` begins the text of
 /// the statement. With `by_operand` an operand gives the end of the symbol, and no
-/// text has it whole.
+/// text has it whole. For `AArch64` g++ takes the address of a symbol as an `S` and
+/// not as an `i`, where the code does not depend on its place.
 fn by_statements(first: &str, by_operand: bool) -> String {
+    let symbolic = if cfg!(target_arch = "aarch64") { "S" } else { "i" };
     let which = |parameter: &str, name: &str| {
         let (symbol, operand) = if by_operand {
-            ("_ZT%c1".to_owned(), format!(" : \"i\"(&S{name})"))
+            ("_ZT%c1".to_owned(), format!(" : \"{symbolic}\"(&S{name})"))
         } else {
             (format!("_ZTS{name}"), String::new())
         };

@@ -292,14 +292,24 @@ fn written_text_that_is_for_no_mover_is_kept_as_written() {
 
 /// The `asm` has a `_Z`, so its text could name what moves (WP-921), and
 /// `r.cpp` is judged though no edit reaches it. Nothing that it reads can stay, and nothing is written there.
+/// A text that can name nothing of the kind does not count (WP-921): the reader is
+/// unchanged, and all is published.
 #[test]
 fn written_a_reader_no_edit_reaches_ends_the_run_and_says_so() {
     let _back_out = back_out::back_out();
     let a = format!("{DEFINES_F}int a() {{ return legacy::f(); }}\n");
-    let r = reader("asm(\".globl _Zunused\");\n", "1");
-    let files = [("a.h", A_H), ("b.h", B_H), ("b.cpp", B), ("a.cpp", &a), ("r.cpp", &r)];
+    let asm = |symbol: &str| reader(&format!("asm(\".globl {symbol}\");\n"), "1");
+    let [r, other] = [asm("_Zunused"), asm("unused_label")];
+    let files = |r| [("a.h", A_H), ("b.h", B_H), ("b.cpp", B), ("a.cpp", &*a), ("r.cpp", r)];
     for standard in STANDARDS {
-        let ran = run("unreached", standard, &files, &[], 8);
+        let ran = run("unreached-other", standard, &files(&other), &[], 8);
+        assert_eq!((ran.code, ran.stop()), (5, "refusal_free"), "{}", ran.text);
+        assert!(ran.stays().is_empty(), "{}", ran.text);
+        for name in ["f", "g"] {
+            let moved = format!("+namespace acme {{ int {name}(); }}");
+            assert!(ran.patch.contains(&moved), "{}", ran.patch);
+        }
+        let ran = run("unreached", standard, &files(&r), &[], 8);
         assert_eq!((ran.code, ran.stop()), (0, "rejected"), "{}", ran.text);
         assert_eq!(get_str(ran.control(), "forward_stop"), Some("nothing_to_propose"));
         assert!((ran.patch.is_empty(), ran.stays().is_empty()) == (true, true), "{}", ran.patch);

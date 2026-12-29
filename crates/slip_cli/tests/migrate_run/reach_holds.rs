@@ -1434,8 +1434,9 @@ int main() { return llvm::other(1) == 2 && hash_value(llvm::Loc(1)) == 1 ? 0 : 1
 
 /// LIMIT. `t + 1` depends on `T`, and the only instance, with `int`, picks no
 /// function. So `operator+` has only the row of a candidate here too, with its
-/// ordinary route (`h_dep`), and is not held although `Keep` stays. The judge
-/// refuses the image, and nothing is published, as with the switch off.
+/// ordinary route (`h_dep`), and is not held although `Keep` stays. It moves, with
+/// the switch on and off: only the set of `t + 1` differs in the row of `add`, and
+/// the compiled code, which is equal, decides about the reader (WP-875).
 #[test]
 fn wp857_limit_an_operator_on_dependent_operands_that_no_instance_picks_is_not_held() {
     let _back_out = back_out::back_out();
@@ -1455,10 +1456,10 @@ int main() { return llvm::other(1) == 2 && llvm::Keep().add(1) == 2 ? 0 : 1; }
         for on in [true, false] {
             let ran = run("no-pick", &files, STAY_LOC, on, standard);
             let end = ran.end();
-            assert_eq!((end.stop, end.movers), ("base_verified", 0), "{}", ran.out);
-            assert!(end.stayers.contains(&PLUS_NAME), "{}", ran.out);
+            assert_eq!((end.stop, end.movers), ("refusal_free", 2), "{}", ran.out);
+            let stayers = ["llvm::Keep", "llvm::Loc", "llvm::hash_value(const llvm::Loc &)"];
+            assert_eq!(end.stayers, stayers, "{}", ran.out);
             assert!(ran.reached().is_empty(), "{}", ran.out);
-            assert!(ran.patch().is_empty(), "{}", ran.patch());
         }
     }
 }

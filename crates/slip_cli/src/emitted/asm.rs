@@ -313,8 +313,20 @@ fn single_spaces(s: &str) -> String {
     out
 }
 
+/// Whether `line` says where the `asm` statement behind it is written, as g++ has it
+/// for `AArch64`: `// 8 "m.cpp" 1`. For x86-64 the line begins with `#`.
+fn is_line_mark(line: &str) -> bool {
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let parts = line.trim().strip_prefix("// ").and_then(|rest| rest.split_once(" \""));
+    let parts = parts.and_then(|(at, rest)| Some((at, rest.rsplit_once("\" ")?.1)));
+    parts.is_some_and(|(at, flag)| number(at) && number(flag))
+}
+
 /// The text without a comment at its end. A string constant is left alone.
 fn uncommented(line: &str) -> &str {
+    if is_line_mark(line) {
+        return "";
+    }
     if line.contains(".string") || line.contains(".asci") {
         return line;
     }
