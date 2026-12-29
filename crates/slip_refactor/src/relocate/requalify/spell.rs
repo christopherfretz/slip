@@ -488,7 +488,8 @@ pub(super) fn moved_nomination_spelling(
 
 /// Produce P0's candidate and the later rungs for one reader. A refused
 /// rung carries the existing reason. A `Post` candidate is geometry-checked
-/// and may be written only to the judge overlay.
+/// and may be written only to the judge overlay. The global namespace has no
+/// path without its `::`: that form is the bare name.
 pub(super) fn judge_spellings(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
@@ -497,7 +498,8 @@ pub(super) fn judge_spellings(
     expected: Option<ExpectedBinding>,
 ) -> Vec<(JudgeRung, Result<JudgeSpelling, Why>)> {
     debug_assert!(target.is_some() || p0 == Rung::Reroot);
-    let (side, view) = target.unwrap_or((Side::S, ask.unit.ast().tu));
+    let global = ask.unit.ast().tu;
+    let (side, view) = target.unwrap_or((Side::S, global));
     let mut build = |form: Form| match pieces_of(ask, keys, form, side, view, expected) {
         Ok(built) => (built.rung, checked(ask, built.candidate)),
         Err(reason) => (form.rung(), Err(reason)),
@@ -507,7 +509,8 @@ pub(super) fn judge_spellings(
     let mut out = vec![initial];
     for form in [Form::Written, Form::FullUnrooted, Form::FullRooted] {
         let rung = form.rung();
-        if target.is_some() && rung > start && (form != Form::FullUnrooted || expected.is_some()) {
+        let written = form != Form::FullUnrooted || (expected.is_some() && view != global);
+        if target.is_some() && rung > start && written {
             let candidate = build(form);
             if candidate.0 == rung {
                 out.push(candidate);
@@ -3009,6 +3012,25 @@ template <class T> struct D : n::Base<T> {{ {f} }};"
             assert_eq!(refs.get(ask.anchor).flags & INCOMPLETE_BINDING, 0);
             let offered = texts(ask, keys, view).unwrap();
             assert_eq!(offered, ["acme::Base", "acme::Base", "::acme::Base"]);
+        });
+    }
+
+    /// WP-964. The global namespace has one path, `::`. Without it the form is the text that
+    /// the name has already, and it is not offered beside that.
+    #[test]
+    fn wp964_a_global_name_is_offered_from_the_root_alone() {
+        let source = "int pick(); namespace old { int f() { return pick(); } }";
+        with_name(source, "return pick", "old", "neu", |ask, keys, view| {
+            assert_eq!(view, ask.unit.ast().tu);
+            let spellings = judge_spellings(ask, keys, Rung::Reroot, Some((Side::Out, view)));
+            let offered: Vec<_> = spellings
+                .into_iter()
+                .filter_map(|(rung, spelling)| match spelling.ok()?.spelling {
+                    Spelled::Replace(text) => Some((rung, text.bytes()?)),
+                    Spelled::KeepCertified(_) => panic!("a keep"),
+                })
+                .collect();
+            assert_eq!(offered, [(JudgeRung::Rooted, b"::pick".to_vec())]);
         });
     }
 
