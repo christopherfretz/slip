@@ -239,6 +239,7 @@ int main() {{ return touch(X{{}}, &{ns}::S::m); }}
 /// So also where the lookup before the move leaves no place out (no `ext::S`).
 #[test]
 fn a_place_that_the_move_itself_brings_holds_the_file() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace ext { template <class T> struct S {}; }
 namespace legacy { struct Log {}; }

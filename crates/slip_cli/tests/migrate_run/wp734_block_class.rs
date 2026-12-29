@@ -32,6 +32,7 @@ const FORMS: [(&str, &str); 10] = [
 /// Where the destination has no `E`, all three modes publish, 5.
 #[test]
 fn wp734_a_class_of_a_block_does_not_become_the_destinations() {
+    let _back_out = back_out::back_out();
     // GCC 13 if the host has it, else GCC 14, and Clang.
     let gcc = &both_gcc()[..1];
     let five = vec![5; 2];

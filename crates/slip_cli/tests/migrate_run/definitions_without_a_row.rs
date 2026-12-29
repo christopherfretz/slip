@@ -180,6 +180,7 @@ fn standards(p: &Program) -> &'static [&'static str] {
 /// 7 before and 50 after, with Clang 19. GCC does not link the program.
 #[test]
 fn a_friend_that_a_templated_body_names_is_refused_in_every_mode() {
+    let _back_out = back_out::back_out();
     for p in friends(false, false) {
         is_refused_in_every_mode(&p, false, standards(&p));
     }
@@ -188,6 +189,7 @@ fn a_friend_that_a_templated_body_names_is_refused_in_every_mode() {
 /// Only the image before the move has the friend: 50 before and 7 after.
 #[test]
 fn a_friend_that_goes_and_a_templated_body_names_is_refused_in_every_mode() {
+    let _back_out = back_out::back_out();
     for p in friends(true, false) {
         is_refused_in_every_mode(&p, true, standards(&p));
     }
@@ -197,6 +199,7 @@ fn a_friend_that_goes_and_a_templated_body_names_is_refused_in_every_mode() {
 /// file. This form links with GCC as well.
 #[test]
 fn a_friend_beside_a_definition_in_another_file_is_refused_in_every_mode() {
+    let _back_out = back_out::back_out();
     for p in friends(false, true) {
         is_refused_in_every_mode(&p, false, standards(&p));
     }
@@ -204,6 +207,7 @@ fn a_friend_beside_a_definition_in_another_file_is_refused_in_every_mode() {
 
 #[test]
 fn a_friend_that_goes_beside_a_definition_in_another_file_is_refused_in_every_mode() {
+    let _back_out = back_out::back_out();
     for p in friends(true, true) {
         is_refused_in_every_mode(&p, true, standards(&p));
     }
@@ -214,6 +218,7 @@ fn a_friend_that_goes_beside_a_definition_in_another_file_is_refused_in_every_mo
 /// did, 50 for 7.
 #[test]
 fn a_friend_that_a_plain_body_names_is_refused_in_every_mode() {
+    let _back_out = back_out::back_out();
     let entity = format!("int before() {{ {WEAK} }}\n{FRIEND}");
     let dep = CANDIDATE.replace("@ENTITY@", &entity).replace("@USE@", "(void)sizeof(Set<T>)");
     let main = format!("{CHOSEN}int main() {{ legacy::h(legacy::S()); return before(); }}\n");
@@ -232,6 +237,7 @@ fn a_friend_that_a_plain_body_names_is_refused_in_every_mode() {
 /// and named the reader as not verified.
 #[test]
 fn such_a_friend_that_is_not_recorded_is_refused_in_every_mode() {
+    let _back_out = back_out::back_out();
     let entity = format!(
         "template <class U> int ask() {{ {WEAK} }}\nint before() {{ return ask<int>(); }}\n\
          template <class T> struct Set {{ friend int hook(int) {{ {VLA} return 50; }} }};"
@@ -254,6 +260,7 @@ fn such_a_friend_that_is_not_recorded_is_refused_in_every_mode() {
 /// returns 7 before and 50 after with Clang 19.
 #[test]
 fn known_wrong_a_label_or_a_section_from_a_templated_body_is_published_by_the_ordinary_mode() {
+    let _back_out = back_out::back_out();
     let label = "extern \"C\" __attribute__((weak)) int hook;\n@MAIN@return &hook ? hook : 7; }";
     let constant = label.replace(") int hook", ") const int hook");
     let old = "extern \"C\" __attribute__((weak)) int old __asm__(\"_ZN4acme1kE\");\n\
@@ -307,6 +314,7 @@ fn taken_over(name: &str, declared: &str, defined: &str, main: &str) -> Program 
 /// published the image.
 #[test]
 fn a_label_from_a_templated_body_with_a_friend_between_is_refused_in_every_mode() {
+    let _back_out = back_out::back_out();
     let function = "extern \"C\" __attribute__((weak)) int hook();\n\
                     @MAIN@return hook ? hook() : 7; }";
     let declared = "extern int k() __asm__(\"hook\")";

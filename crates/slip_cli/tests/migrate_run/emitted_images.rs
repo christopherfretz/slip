@@ -184,6 +184,7 @@ impl Ran {
 /// second program is one that verify accepts strictly.
 #[test]
 fn wp713_an_image_that_changes_the_start_up_order_is_refused() {
+    let _back_out = back_out::back_out();
     let common = "
 template <class T, class U> struct second { using type = U; };
 template <class T> T &&value();
@@ -253,6 +254,7 @@ template <class T> concept C = !requires (T t) { M(t); };
 /// refused, with Clang it is published and keeps its value there.
 #[test]
 fn wp713_the_compiler_of_the_database_decides() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 inline int n = 7;
 template <class T> struct S { static int v; };
@@ -299,6 +301,7 @@ int main() { return n; }
 /// the rule for every compiler.
 #[test]
 fn wp713_another_order_in_a_section_with_a_name_is_refused() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 template <class T, class U> struct Second { using type = U; };
 template <class T> using Early = typename Second<T, long>::type;
@@ -398,6 +401,7 @@ fn depends_on_the_name(compiler: &Compiler, standard: &str, main: &str) -> bool 
 /// back; the option publishes it.
 #[test]
 fn wp713_known_loss_stack_slots_in_the_order_of_names() {
+    let _back_out = back_out::back_out();
     let main = "namespace legacy { int v0 = 7, v1, v2, v3, v4, v5, v6, v7, v8; }
 int sum = 0;
 __attribute__((noipa)) void use(int *at) { sum += *at; }
@@ -455,6 +459,7 @@ int main() { f(); return sum; }
 /// a compiler emits may ever accept such rows.
 #[test]
 fn wp713_undecided_rows_that_are_equal_are_accepted_nowhere() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 struct X { explicit constexpr X() {} };
 struct Y { };
@@ -634,6 +639,7 @@ int main() { struct legacy::S *p = nullptr; return which(p); }
 /// in the database the same image is right and is published.
 #[test]
 fn wp713_a_range_for_that_only_clang_reads_otherwise_is_refused() {
+    let _back_out = back_out::back_out();
     let main = format!("{SUMMED}int main() {{ return legacy::run(); }}\n");
     let program = Program { tag: "range-for", dep: RANGE, main: &main };
     let gccs = gccs("a range-based for in a lambda that stays");
@@ -659,6 +665,7 @@ fn wp713_a_range_for_that_only_clang_reads_otherwise_is_refused() {
 /// reason is that difference and not a name.
 #[test]
 fn wp713_a_constrained_constructor_is_placed_by_its_name() {
+    let _back_out = back_out::back_out();
     let pair = "#include <utility>
 namespace dep { struct Ref { const char *p = nullptr; unsigned long n = 0; }; }
 ";
@@ -797,6 +804,7 @@ fn wp713_a_call_of_a_template_that_prints_alike_is_published() {
 /// Either rule alone holds `k` only and publishes `h`.
 #[test]
 fn wp862_a_name_that_holds_a_lambda_is_published() {
+    let _back_out = back_out::back_out();
     let dep = "namespace acme { constexpr int g(int) { return 1; } }\n";
     let main = "constexpr int g(int) { return 7; }
 namespace legacy {
@@ -1067,6 +1075,7 @@ int main() { return legacy::call(legacy::E{0}); }
 /// file, not accepted by verify, or not compiled. The output says the same.
 #[test]
 fn wp713_the_readers_that_were_not_compared_are_counted() {
+    let _back_out = back_out::back_out();
     let clang = oracle::oracle().as_command_word().display().to_string();
     let allowed = format!("--allow-not-compiled={ABSENT}");
     // The class moves to where another function fits better.
@@ -1248,6 +1257,7 @@ fn price(left: &Left) -> (String, u64, u64, &str) {
 /// is compared again. What the difference does not name still moves.
 #[test]
 fn wp713_what_a_difference_names_stays_and_the_rest_moves() {
+    let _back_out = back_out::back_out();
     for standard in STANDARDS {
         let root = test_root(&format!("wp713-named-{standard}"));
         let left = judged(&root, &format!("{SPELLED}{SUM}"), standard, &[], &[], str::to_owned);
@@ -1265,6 +1275,7 @@ fn wp713_what_a_difference_names_stays_and_the_rest_moves() {
 /// back, and so does one whose reason names nothing. Both have their price.
 #[test]
 fn wp713_a_reader_that_stays_unconfirmed_has_its_price() {
+    let _back_out = back_out::back_out();
     use std::os::unix::fs::PermissionsExt;
     // The order at start-up changes too, and names no unit.
     let order = "
@@ -1314,6 +1325,7 @@ int main() { return n + legacy::spelled(); }
 /// and is not a second such stay: then all that the reader reads stays.
 #[test]
 fn wp713_what_a_second_difference_names_does_not_stay_alone() {
+    let _back_out = back_out::back_out();
     let both = "
 template <auto F> int letters() {
   int n = 0;
@@ -1440,6 +1452,7 @@ char (&which(void *))[50];
 /// comparison does not write is a character like any other.
 #[test]
 fn wp713_a_label_that_looks_like_a_string_constant_is_refused() {
+    let _back_out = back_out::back_out();
     let main = format!(
         "{WHICH}{}",
         r#"MOREasm(".data\n\"MARK.string \":\n.long 7, 50\n.set \"legacy::v1::S\", 0\n"

@@ -578,6 +578,7 @@ fn refused(standard: &str, programs: &[Program]) {
 
 #[test]
 fn wp584_a_class_split_from_its_functions_is_refused() {
+    let _back_out = back_out::back_out();
     let programs = all();
     assert_eq!(programs.len(), 80);
     refused("c++23", &programs);
@@ -592,6 +593,7 @@ fn wp584_a_class_split_from_its_functions_is_refused() {
 /// then stays with it, and that image is published if it is right.
 #[test]
 fn wp636_a_function_stays_with_the_class_that_it_uses() {
+    let _back_out = back_out::back_out();
     let mut programs = all();
     programs.retain(|p| p.name == "equal-none-optional" && p.keep.is_none());
     assert_eq!(programs.len(), 1);
@@ -663,6 +665,7 @@ pub(super) fn print_conversion() -> [String; 2] {
 /// world the comparison decides the reader (`closed_world_limits.rs`).
 #[test]
 fn wp584_limit_a_substitution_in_the_standard_library_is_undecided() {
+    let _back_out = back_out::back_out();
     let programs = prints();
     let run = |rounds: u64, mark: &str| {
         let tag = format!("substitution-{mark}");

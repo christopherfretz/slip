@@ -180,6 +180,7 @@ fn wp549_three_readers_agree_on_the_first_judgment_and_on_replay() {
 /// definition, so no value is checked.
 #[test]
 fn wp549_one_reader_rebinding_a_nested_call_refutes_the_body_write() {
+    let _back_out = back_out::back_out();
     // Only this reader sees a better match at the destination. Its other
     // expansion still calls the long overload.
     let both = "namespace acme { inline int choose(short) { return 9; } }
@@ -241,6 +242,7 @@ fn only_the_last_reader_is_refuted(root: &Path, summary: &Value) {
 /// Without the string the comparison names it itself, under the same key.
 #[test]
 fn wp549_a_refuted_site_names_what_it_selects_beside_an_unanswered_expansion() {
+    let _back_out = back_out::back_out();
     let short = "namespace acme { inline int choose(short) { return 9; } }\n";
     let string = "#define STR(x) #x\n#define TEXT(x) STR(x)\n\
                   const char *shown() { return TEXT(CALL(1)); }\n";

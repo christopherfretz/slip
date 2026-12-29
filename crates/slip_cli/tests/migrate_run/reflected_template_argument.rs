@@ -436,6 +436,7 @@ const TAKEN: [(&str, &str, &str, [&str; 2]); 6] = [
 /// too, by their own plan. The ordinary mode refuses all.
 #[test]
 fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
+    let _back_out = back_out::back_out();
     let refused = refused_for(NO_REFLECTION);
     for (name, dep, operand, [before, after]) in TAKEN {
         let main = format!(
@@ -467,6 +468,7 @@ fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
 /// that designates another type after the move.
 #[test]
 fn a_dependent_reflection_of_a_type_that_another_one_replaces_keeps_its_user() {
+    let _back_out = back_out::back_out();
     let refused = refused_for(NO_REFLECTION);
     let dep = "struct Dep {}; namespace acme { struct Dep {}; }\n";
     let main = "#include \"dep/d.h\"\nnamespace legacy { struct M {}; }\n\
@@ -570,6 +572,7 @@ fn a_reflected_namespace_that_does_not_move_keeps_its_name() {
 /// The engine and the ladders publish nothing.
 #[test]
 fn known_loss_a_reflection_of_the_global_namespace_holds_the_file() {
+    let _back_out = back_out::back_out();
     let dep = "template <auto R> constexpr int Q = 50;\ntemplate <> constexpr int Q<^^::> = 7;\n";
     let main = "#include \"dep/d.h\"\nnamespace legacy { struct M {}; }\nlegacy::M m;\n\
         int main() { return 7; }\n";
@@ -611,6 +614,7 @@ fn a_qualified_name_of_a_function_or_an_alias_moves() {
 /// target of an alias does (`namespace k = legacy::n;`), so nothing can move.
 #[test]
 fn known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file() {
+    let _back_out = back_out::back_out();
     let main = reflects_qualified("namespace n {}");
     for mode in EVERY_MODE {
         let ran = migrated("qualified-namespace", mode, "", &main);
@@ -625,6 +629,7 @@ fn known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file() {
 /// root, and the engine writes it (WP-896).
 #[test]
 fn a_reflected_declaration_that_another_one_replaces_keeps_its_user() {
+    let _back_out = back_out::back_out();
     let refused = refused_for(NO_REFLECTION);
     for (name, dep, operand) in [
         (
@@ -774,6 +779,7 @@ fn a_reflected_specialisation_that_stays_is_not_taken_for_the_destinations() {
 /// accept a reader that has one.
 #[test]
 fn a_constraint_that_names_a_member_of_a_reflected_type_is_refused() {
+    let _back_out = back_out::back_out();
     let dep = "template <class T> struct Dep { int nb; };\n\
                namespace acme { template <class T> struct Dep { int na; }; }\n";
     for (name, class, constraint, cause) in [
@@ -925,6 +931,7 @@ fn a_reflection_of_an_entity_with_c_linkage_is_undecided() {
 /// ladders publish nothing.
 #[test]
 fn known_loss_a_reader_of_a_reflected_c_function_holds_back_its_file() {
+    let _back_out = back_out::back_out();
     let dep = "extern \"C\" void cv();\n";
     let main = "#include \"dep/d.h\"\nnamespace legacy { struct M { int v = 3; };\n\
         int free() { return M{}.v; }\n\
@@ -1142,6 +1149,7 @@ const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 3]); 15] = [
 
 #[test]
 fn no_wrong_image_with_another_declaration_of_an_entity_with_c_linkage() {
+    let _back_out = back_out::back_out();
     for (name, dep, program, ends) in OTHER_DECLARATIONS {
         let main = format!("#include \"dep/d.h\"\n{program}int main() {{ return legacy::h(); }}\n");
         for (mode, end) in EVERY_MODE.into_iter().zip(ends) {

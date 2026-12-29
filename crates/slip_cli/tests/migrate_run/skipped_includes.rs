@@ -581,6 +581,7 @@ fn a_test_framework_without_run_time_types_stops_nothing() {
 
 #[test]
 fn a_skipped_include_of_string_in_a_release_build_stops_nothing() {
+    let _back_out = back_out::back_out();
     framework("ndebug");
 }
 
@@ -588,6 +589,7 @@ fn a_skipped_include_of_string_in_a_release_build_stops_nothing() {
 // `<string>` since C++20 is not the include.
 #[test]
 fn a_reader_of_string_ends_the_same_without_a_skipped_include() {
+    let _back_out = back_out::back_out();
     let main = format!("#include <string>\n{TWICE}");
     reads_string(&header_library("").with("code/m.cpp", &main), "string-alone");
 }
@@ -607,6 +609,7 @@ fn the_skipped_groups_of_the_c_librarys_stdio_h_stop_nothing() {
 // an owned command the change is refused, and the row names the include.
 #[test]
 fn a_skipped_include_of_an_owned_header_stops_the_change() {
+    let _back_out = back_out::back_out();
     let at = ("dep/dep.h", 3);
     for flags in [&[][..], &["-DDEP_USES_OWN=0"], &["-UDEP_USES_OWN"]] {
         let program = Program { flags: [flags; 2], ..library(NAMES_OWNED) };
@@ -640,6 +643,7 @@ const MACRO_OPERAND: &str =
 // command.
 #[test]
 fn a_skipped_include_of_a_macro_stops_the_change() {
+    let _back_out = back_out::back_out();
     for flags in [&[][..], &["-DDEP_USES_OWN=0"]] {
         let program = Program { flags: [flags; 2], ..library(MACRO_OPERAND) };
         program.full().refused("macro", ("dep/dep.h", 4), "DEP_OWN", "");
@@ -660,6 +664,7 @@ fn harmless_macro(flags: &'static [&'static str], listed: bool) -> Program<'stat
 // another build may set the macro. The way out is the closed world.
 #[test]
 fn known_cost_a_harmless_skipped_include_of_a_macro_stops_a_right_change() {
+    let _back_out = back_out::back_out();
     for flags in [&[][..], &["-DDEP_MORE=0"]] {
         harmless_macro(flags, false).refused("macro-harmless", ("dep/dep.h", 4), "DEP_STD", "");
     }
@@ -836,6 +841,7 @@ fn both_listed(skipped: &str) -> Program<'static> {
 // accept no such reader and withhold the change.
 #[test]
 fn a_right_change_is_published_for_both_configurations_in_the_run() {
+    let _back_out = back_out::back_out();
     let more = "#if DEP_USES_OWN\n#include \"more.h\"\n#endif\n";
     let closed: &[&str] = &["--closed-world"];
     let runs: [(&str, &[&str], u64); 4] = [
@@ -991,6 +997,7 @@ fn header_library(skipped: &str) -> Program<'static> {
 // second read-only header that every reader enters.
 #[test]
 fn an_owned_header_is_named_through_a_link_and_a_second_header() {
+    let _back_out = back_out::back_out();
     library("#if DEP_USES_OWN\n#include \"alias.h\"\n#endif\n")
         .with("dep/alias.h", "-> ../code/own/own.h")
         .refused("link", ("dep/dep.h", 3), "\"alias.h\"", "own.h");
@@ -1002,6 +1009,7 @@ fn an_owned_header_is_named_through_a_link_and_a_second_header() {
 // A header the build makes.
 #[test]
 fn a_rebuilt_header_counts_as_owned() {
+    let _back_out = back_out::back_out();
     let skipped = "#if DEP_USES_OWN\n#include \"gen/api.h\"\n#include \"own/own.h\"\n#endif\n";
     let gen_only = "#if DEP_USES_GEN\n#include \"gen/api.h\"\n#endif\n";
     let made = Program { rebuilt: &["gen/api.h"], ..header_library(gen_only) }
@@ -1047,6 +1055,7 @@ const EMBED_FORMS: [(&str, &str, &str, &[&str]); 3] = [
 // macro operand. Under the closed world it is published and listed as one.
 #[test]
 fn a_skipped_embed_of_an_owned_file_is_judged_as_an_include() {
+    let _back_out = back_out::back_out();
     for (name, operand, target, library) in EMBED_FORMS {
         let (at, called) = (("dep/dep.h", 5), format!("embed-{name}"));
         let full = name == "path";
@@ -1091,6 +1100,7 @@ fn hooked(header: &str) -> Program<'static> {
 // alone includes it.
 #[test]
 fn a_projects_config_hook_that_a_library_includes_is_judged() {
+    let _back_out = back_out::back_out();
     let (at, own) = (("own/hook.h", 3), "/code/own/own.h");
     let before = |header: &str| format!("#include \"own/{header}\"\n{MAIN}");
     hooked("hook.h").full().refused("hook", at, "\"own/own.h\"", own);
@@ -1122,6 +1132,7 @@ fn a_projects_config_hook_that_a_library_includes_is_judged() {
 // include of the hook itself is a row beside the one in it.
 #[test]
 fn a_made_hook_and_a_skipped_hook_are_judged() {
+    let _back_out = back_out::back_out();
     let made = Program { rebuilt: &["gen"], ..hooked("hook.h") }
         .with("dep/dep.h", "#pragma once\n#include \"gen/hook.h\"\nnamespace dep { int call(); }\n")
         .with("gen/hook.h", HOOK);
@@ -1159,6 +1170,7 @@ const NAMES_BY_NAME: &str = "#if DEP_USES_OWN\n#include \"own.h\"\n#endif\n";
 // the command line leads to.
 #[test]
 fn a_header_installed_in_a_system_directory_is_judged_by_the_name_it_asks_for() {
+    let _back_out = back_out::back_out();
     for header in ["sys/usr/include/dep.h", "sys/usr/local/include/dep.h"] {
         let name = header.replace('/', "-");
         let program = || installed(header, NAMES_BY_NAME);
@@ -1201,6 +1213,7 @@ fn in_the_cxx_library(skipped: &str) -> Program<'static> {
 // absolute path.
 #[test]
 fn a_header_in_the_cxx_librarys_directory_is_judged_by_what_it_reaches() {
+    let _back_out = back_out::back_out();
     let own = "/code/own/own.h";
     in_the_cxx_library(NAMES_OWNED).refused("cxx-found", (CXX_DEP, 3), "\"own/own.h\"", own);
     in_the_cxx_library(MACRO_OPERAND).refused("cxx-macro", (CXX_DEP, 4), "DEP_OWN", "");
@@ -1330,6 +1343,7 @@ fn a_dependency_that_keeps_the_root_and_skips_a_system_header_stops_nothing() {
 // reader does not read. In the engine that is a stay (WP-636).
 #[test]
 fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
+    let _back_out = back_out::back_out();
     let program = Program { old_gcc: true, ..under_flag(&TRIES_THE_ROOT, &["-DM=0"]) };
     program.every("two-causes", &[], |what, did| {
         assert!(named(&did.summary).is_empty(), "{what}: {}", did.text);
@@ -1395,6 +1409,7 @@ fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
 //   either: a skipped include refuses the run and not a file.
 #[test]
 fn a_change_that_a_skipped_include_withholds_is_published_in_no_mode() {
+    let _back_out = back_out::back_out();
     let kit = TRIES_THE_ROOT
         .map(|(file, text)| (file, text.replace("#include <typeinfo>", "#include \"own/own.h\"")));
     assert_ne!(kit[1].1, TRIES_THE_ROOT[1].1);
@@ -1632,6 +1647,7 @@ fn optional_part(t: &str) -> Program<'static> {
 // include, and leaves the other configuration with the other value.
 #[test]
 fn a_librarys_optional_part_is_judged_whatever_its_reader_moves() {
+    let _back_out = back_out::back_out();
     let own = "#include \"dep/dep.h\"\n\
                namespace legacy { static int q() { return lib(); } }\n\
                int t() { return legacy::q(); }\n";

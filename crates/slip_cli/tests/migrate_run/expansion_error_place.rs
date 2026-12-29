@@ -106,6 +106,7 @@ const IN_DEF: [(&str, u64); 2] = [("kinds.def", 0), ("kinds.def", 10)];
 /// The body of the macro is in the source, the invocations in a file of its own.
 #[test]
 fn wp898_an_enumeration_stays_for_the_names_that_an_invocation_pastes() {
+    let _back_out = back_out::back_out();
     let main = count(KIND, "", INCLUDE);
     let files = [("dep/lib.h", LIB), ("kinds.def", DEF), ("main.cpp", &main)];
     for standard in STANDARDS {
@@ -123,6 +124,7 @@ fn wp898_an_enumeration_stays_for_the_names_that_an_invocation_pastes() {
 /// again.
 #[test]
 fn wp898_the_body_of_the_macro_can_be_in_a_read_only_header() {
+    let _back_out = back_out::back_out();
     let (lib, main) = ([LIB, KIND].concat(), count("", "", INCLUDE));
     let files = [("dep/lib.h", lib.as_str()), ("kinds.def", DEF), ("main.cpp", &main)];
     for standard in STANDARDS {
@@ -151,6 +153,7 @@ fn ambiguous(ran: &Ran) -> Vec<u64> {
 /// place is named, though both name the same enumeration.
 #[test]
 fn wp898_the_place_is_the_outermost_invocation() {
+    let _back_out = back_out::back_out();
     for (tag, body, lines) in [
         ("outer-one", "X(one)", "ALL(KIND)\nKIND(two)\n"),
         ("outer-two", "X(one) X(two)", "ALL(KIND)\n"),
@@ -183,6 +186,7 @@ fn marks(ran: &Ran) -> Vec<Vec<&str>> {
 /// parentheses, and the error has no mark of such an invocation.
 #[test]
 fn wp898_known_limit_an_outermost_macro_without_parameters_holds_the_file() {
+    let _back_out = back_out::back_out();
     let kind = format!("{KIND}#define ALL KIND(one) KIND(two)\n");
     let main = count(&kind, "", "ALL\n");
     let files = [("dep/lib.h", LIB), ("main.cpp", &main)];
@@ -198,6 +202,7 @@ fn wp898_known_limit_an_outermost_macro_without_parameters_holds_the_file() {
 /// invocation in a file a name each.
 #[test]
 fn wp898_an_invocation_that_loses_both_of_its_names_holds_the_file() {
+    let _back_out = back_out::back_out();
     let more = "inline int zero_one() { return 0; }\ninline int zero_two() { return 0; }\n";
     let body = "#define KIND(Name) n += static_cast<int>(SCHED_##Name) + zero_##Name();\n";
     let twice = format!("{INCLUDE}#undef KIND\n#define KIND(Name) n += zero_##Name();\n{INCLUDE}");
@@ -218,6 +223,7 @@ fn wp898_an_invocation_that_loses_both_of_its_names_holds_the_file() {
 /// name: here one enumeration, and two functions.
 #[test]
 fn wp898_a_name_that_a_body_pastes_twice_is_one_name() {
+    let _back_out = back_out::back_out();
     let twice = "#define KIND(Name) n += static_cast<int>(SCHED_##Name) * \
                  static_cast<int>(SCHED_##Name);\n";
     let overloads = "#define KIND(Name) n += pick_##Name(0) + pick_##Name('a');\n";
@@ -282,6 +288,7 @@ int main() {{ return app::f(); }}
 /// place is named: the file stays, and what `h.h` has moves.
 #[test]
 fn wp898_an_invocation_with_two_refused_names_is_not_placed() {
+    let _back_out = back_out::back_out();
     let two = ["app::e_one()", "app::e_two()", "app::f()"];
     let five = ["app::e_one()", "app::f()"];
     for (tag, kinds, prefixes, stayers, movers) in [
@@ -307,6 +314,7 @@ fn wp898_an_invocation_with_two_refused_names_is_not_placed() {
 /// the body. No place is named, and the file stays.
 #[test]
 fn wp898_known_limit_a_qualifier_refused_in_the_body_of_a_macro_holds_the_file() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/lib.h\"
 namespace app {
 namespace diag { enum Common { NUM_COMMON = 1 }; enum Driver { NUM_DRIVER = 2 }; }
@@ -329,6 +337,7 @@ int main() { return app::other(); }
 /// Two sources read the header with the names. What each has beside it moves.
 #[test]
 fn wp898_what_the_readers_of_the_names_have_beside_them_moves() {
+    let _back_out = back_out::back_out();
     let own = format!(
         "#pragma once
 #include \"dep/lib.h\"
@@ -384,6 +393,7 @@ int main() {{ return app::f0() + app::far() + app::other(); }}
 /// judgment. Nothing else stays. Before the rule all of `main.cpp` stayed after two.
 #[test]
 fn wp898_a_chain_of_pasted_names_costs_a_plan_for_each_link() {
+    let _back_out = back_out::back_out();
     let (lib, main) = chain(3);
     let files = [("dep/lib.h", lib.as_str()), ("far.h", FAR), ("main.cpp", &main)];
     for standard in STANDARDS {
@@ -399,6 +409,7 @@ fn wp898_a_chain_of_pasted_names_costs_a_plan_for_each_link() {
 /// moved, for the first error held the whole of `main.cpp`.
 #[test]
 fn wp898_known_limit_a_chain_longer_than_the_budget_publishes_nothing() {
+    let _back_out = back_out::back_out();
     for (links, stop, movers, plans) in [(38, "refusal_free", 2, 39), (39, "base_verified", 0, 40)]
     {
         let (lib, main) = chain(links);

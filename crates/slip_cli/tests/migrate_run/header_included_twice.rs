@@ -1897,6 +1897,7 @@ fn a_header_included_twice_keeps_both_inclusions_distinct_when_published() {
 /// first, then site ladders).
 #[test]
 fn a_header_included_twice_right_program_not_published_by_engine() {
+    let _back_out = back_out::back_out();
     for case in ENGINE_REFUSED_CASES {
         for standard in STANDARDS {
             assert_frontend_has_two_differing_readings_at_one_offset(
@@ -1983,6 +1984,7 @@ fn a_header_included_twice_right_program_not_published_by_engine() {
 /// leaves the header alone.
 #[test]
 fn a_wrong_proposal_for_a_header_read_through_an_alias_and_without_it_is_refused() {
+    let _back_out = back_out::back_out();
     let header = "inline int g() { return legacy::v; }\n";
     let main = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }
 namespace other { namespace legacy = ::legacy::inner; }
@@ -2076,6 +2078,7 @@ fn assert_directive_run(
 /// cleanly in both the judged engine and site ladders.
 #[test]
 fn a_header_included_twice_using_directive_known_loss_of_write_directive_edits() {
+    let _back_out = back_out::back_out();
     // 1. Plain same-reading `using namespace legacy;` in `twice.inc`, compared
     //    with the control where the second directive is written out in `m.cpp`.
     let lib = "namespace legacy { inline int g() { return 3; } }\n";
@@ -2148,6 +2151,7 @@ fn a_header_included_twice_using_directive_known_loss_of_write_directive_edits()
 /// with findings naming only the second inclusion's entity.
 #[test]
 fn a_header_included_twice_rejects_every_second_inclusion_wrong_twin() {
+    let _back_out = back_out::back_out();
     for case in WRONG_TWIN_CASES {
         for standard in STANDARDS {
             assert_frontend_has_two_differing_readings_at_one_offset(
@@ -2392,6 +2396,7 @@ fn assert_same_scope_exits(
 /// ladders with its pinned stop reason and publish state while preserving `pre`.
 #[test]
 fn a_header_included_twice_rejects_same_scope_and_dependent_twins() {
+    let _back_out = back_out::back_out();
     for case in SAME_SCOPE_AND_DEP_SHAPES {
         for standard in STANDARDS {
             let main = format!("{SAME_SCOPE_LIB}{}", case.main.replace("LATER", SAME_SCOPE_LATER));

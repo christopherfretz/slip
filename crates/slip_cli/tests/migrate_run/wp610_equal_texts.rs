@@ -134,6 +134,7 @@ fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
 /// the judged control (WP-884) keep the overloads that the macro names.
 #[test]
 fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
+    let _back_out = back_out::back_out();
     let short = format!("{SHORT}int other() {{ return EXPECT_TAKE(short(1)); }}\n");
     let main = "int other();\nint main() { return EXPECT_TAKE(1) + other() - 6; }\n";
     let two = "int other() { return EXPECT_TAKE(short(1)) + EXPECT_TAKE(1L); }\n";
@@ -169,6 +170,7 @@ fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
 /// name denotes there.
 #[test]
 fn wp610_a_reader_with_the_text_in_a_string_only_is_not_overruled() {
+    let _back_out = back_out::back_out();
     let header = format!("{}{TAKE}", header(BOX));
     let units = [
         "int other(); int text();
@@ -193,6 +195,7 @@ int main() { legacy::Box<int> b{1}; return EXPECT_TAKE(b) + other() + text() - 6
 /// Here an `#if` declares entities of other kinds or in one header function.
 #[test]
 fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
+    let _back_out = back_out::back_out();
     let kinds = |other: &str, first: &str, last: &str| {
         header(&format!("#ifdef ALT\n{other}\n#else\n{first}\n#endif\n")) + last
     };
@@ -272,6 +275,7 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
 /// is known at the instantiation only.
 #[test]
 fn wp610_limit_a_dependent_call_beside_an_ordinary_one_stays() {
+    let _back_out = back_out::back_out();
     let header = format!("{}{TAKE}", header(BOX));
     let units = [
         "int other();

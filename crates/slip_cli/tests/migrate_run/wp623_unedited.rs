@@ -365,6 +365,7 @@ fn wp623_each_undecided_part_of_an_unedited_reader() {
 /// GCC refuses it too.
 #[test]
 fn wp623_a_reader_of_an_edited_header_is_judged() {
+    let _back_out = back_out::back_out();
     let order = format!(
         "{GONE}inline int n = 7;
 template <class T> struct St {{ static int v; }};
@@ -469,6 +470,7 @@ fn wp623_a_reader_that_embeds_an_unedited_file_is_unchanged() {
 /// each reader changes with it.
 #[test]
 fn wp623_a_reader_that_embeds_an_edited_file_is_judged() {
+    let _back_out = back_out::back_out();
     let [named, linked, searched] = [
         ("named", "#embed \"m.cpp\""),
         ("linked", "#embed \"link.h\""),
@@ -509,6 +511,7 @@ fn wp623_a_reader_that_embeds_an_edited_file_is_judged() {
 /// wrong twin is `wp623_a_reader_of_an_edited_header_is_judged`.
 #[test]
 fn wp623_the_same_header_in_an_edited_reader_is_judged() {
+    let _back_out = back_out::back_out();
     let uses = |name: &str| {
         format!("#include \"dep/dep.h\"\nint {name}() {{ Q q; return gone(&q) - 7; }}\n")
     };
@@ -575,6 +578,7 @@ fn wp623_what_an_unedited_reader_calls_stays() {
 /// the values are Clang's.
 #[test]
 fn wp623_a_reader_that_names_the_destination_is_judged() {
+    let _back_out = back_out::back_out();
     let body = "__attribute__((weak)) extern int moved(); return moved ? 1 : 0;";
     let programs = [
         (
@@ -770,6 +774,7 @@ const TEXTS: [(&str, &str); 8] = [
 /// be published.
 #[test]
 fn wp623_a_reader_with_text_for_the_assembler_or_the_linker_is_judged() {
+    let _back_out = back_out::back_out();
     let (main, units) = readers(UNDECIDED, &TEXTS);
     let mut files = vec![("m.cpp", &main[..]), ("h.h", MOVED_H)];
     files.extend(units.iter().map(|(n, text)| (&n[..], &text[..])));
@@ -791,6 +796,7 @@ fn wp623_a_reader_with_text_for_the_assembler_or_the_linker_is_judged() {
 /// Clang and does not link this program.
 #[test]
 fn wp623_a_reader_with_a_weak_alias_pragma_is_judged() {
+    let _back_out = back_out::back_out();
     let b = format!(
         "{UNDECIDED}extern \"C\" int target() {{ return 0; }}\n#pragma weak again = target\n\
          int again();\nint other() {{ return again(); }}\n"
@@ -1030,6 +1036,7 @@ fn known_wrong_wp623_one_linkage_name_for_two_kinds_is_not_seen() {
 /// rest is published.
 #[test]
 fn wp623_two_entities_with_one_linkage_name_are_refused_and_one_stays() {
+    let _back_out = back_out::back_out();
     let main = "#include \"h.h\"\nnamespace legacy { inline int one() { return 7; } }\n\
                 int other();\n\
                 int main() { return legacy::zero() + legacy::one() + other(); }\n";
@@ -1056,6 +1063,7 @@ fn wp623_two_entities_with_one_linkage_name_are_refused_and_one_stays() {
 /// `linked` names a link to it. No edit reaches `other.rsp`.
 #[test]
 fn wp623_a_reader_whose_response_file_is_edited_is_judged() {
+    let _back_out = back_out::back_out();
     let main = "namespace legacy { inline int f() { return 7; } }
 struct S { S &operator-(int) { return *this; } S &operator=(int) { return *this; } };
 int DLEG;
@@ -1117,6 +1125,7 @@ return f_direct() + f_nested() + f_below() + f_linked() + f_other(); }
 /// written out in both, no edit reaches the reader.
 #[test]
 fn wp623_a_reader_of_two_entries_has_the_response_files_of_both() {
+    let _back_out = back_out::back_out();
     let main = "namespace legacy { inline int f() { return 7; } }
 struct S { S &operator-(int) { return *this; } S &operator=(int) { return *this; } };
 int DLEG;
@@ -1176,6 +1185,7 @@ return other(); }
 /// nothing is published. A module is C++20.
 #[test]
 fn wp623_a_reader_of_a_module_whose_source_is_edited_stops_the_run() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once\nnamespace legacy { inline int g() { return 7; } }\n";
     let own = "export module M;\nnamespace legacy { inline int f() { return 7; } }\n\
                export inline int from() { return legacy::f(); }\n";

@@ -893,8 +893,10 @@ case "$cmd" in
     done
     mkdir -p "$store"
     cp -R "$STAGE/store/." "$store/"
-    [ -n "$patch" ] && cp "$STAGE/final.patch" "$patch"
-    [ -n "$vfs" ] && cp "$STAGE/vfs.json" "$vfs"
+    if [ ! -f "$STAGE/publish-nothing" ]; then
+      [ -n "$patch" ] && cp "$STAGE/final.patch" "$patch"
+      [ -n "$vfs" ] && cp "$STAGE/vfs.json" "$vfs"
+    fi
     [ -n "$decl" ] && cp "$STAGE/declared.decl" "$decl"
     [ -n "$summary" ] && cp "$STAGE/summary.json" "$summary"
     if [ -f "$STAGE/migrate-stderr" ]; then
@@ -9278,6 +9280,55 @@ fn wp584_harness_forwards_the_judged_control_and_its_budget() {
         let (result, passed) = run(target, &["--site-ladders"], 4);
         assert!(!passed && over(result));
     }
+}
+
+/// WP-942: a judged control that publishes nothing ends with status 1 and writes
+/// no patch. That is a result. With `--back-out`, which is passed on, the same
+/// status is a failure, and so it is if there is an overlay.
+#[test]
+fn wp942_a_run_that_publishes_nothing_is_a_result() {
+    let run = |target: bool, flags: &[&str], overlay: bool| {
+        let fx = target_fixture();
+        let path = fx.stage.join("summary.json");
+        let mut summary = read_json(&path);
+        *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
+        *edit_field(&mut summary, "judge_rounds") = Value::Int(3);
+        *edit_field(&mut summary, "stop_reason") = Value::Str("conflicts".into());
+        *edit_field(&mut summary, "plan_state") = Value::Str("conflicts".into());
+        if !overlay {
+            *edit_field(&mut summary, "overlay") = Value::Null;
+            *edit_field(&mut summary, "changed_files") = Value::Array(Vec::new());
+            let Value::Array(units) = edit_field(&mut summary, "units") else { unreachable!() };
+            for unit in units {
+                *edit_field(unit, "edited") = Value::Bool(false);
+            }
+            fs::write(fx.stage.join("publish-nothing"), "").unwrap();
+        }
+        write_json(&path, &summary);
+        fs::write(fx.stage.join("migrate-exit"), "1").unwrap();
+        let mut out = Vec::new();
+        let ran = if target {
+            let slip = fx.slip.display().to_string();
+            let args = strs(&["mini-all", "--no-tests", "--slip", &slip, "-j", "1"]);
+            let opts = targets::parse_run_args(&[args, strs(flags)].concat()).unwrap();
+            targets::run(&fx.repo, &opts, &fx.env(), &mut out).map_err(|e| format!("{e:?}"))
+        } else {
+            let args = [fixture_args(&fx, "1"), strs(flags)].concat();
+            migrate::run(&fx.repo, &args, &fx.env(), &mut out).map_err(|e| format!("{e:?}"))
+        };
+        let calls = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+        let call = calls.lines().find(|l| l.starts_with("migrate run ")).unwrap().to_owned();
+        (ran, call.contains(" --judged-control --back-out"))
+    };
+    let failed = |ran: Result<bool, String>| ran.unwrap_err().contains("`slip migrate run` failed");
+    for target in [true, false] {
+        assert_eq!(run(target, &["--judged-control"], false), (Ok(true), false));
+        let (ran, passed) = run(target, &["--judged-control", "--back-out"], false);
+        assert!(failed(ran) && passed);
+        assert!(failed(run(target, &["--judged-control"], true).0));
+    }
+    let alone = strs(&["mini-all", "--back-out"]);
+    assert!(targets::parse_run_args(&alone).unwrap_err().contains("requires --judged-control"));
 }
 
 /// Both corpus commands print how many units stay for how many rejected

@@ -86,6 +86,7 @@ fn offset(text: &str, of: &str) -> u64 {
 /// that the alias holds. `main` publishes 3 movers of the first program in every mode.
 #[test]
 fn a_header_alias_that_one_unit_cannot_follow_holds_what_it_reaches() {
+    let _back_out = back_out::back_out();
     let units =
         [("dep/d.h", PART), ("h.h", OWNED), ("al.h", ALIAS), ("b.cpp", "#include \"al.h\"\n")];
     let main = "#include \"h.h\"\n#include \"al.h\"\nint main() { return L::f(); }\n";
@@ -115,6 +116,7 @@ fn a_header_alias_that_one_unit_cannot_follow_holds_what_it_reaches() {
 /// Two aliases in one header, and only the first cannot follow.
 #[test]
 fn an_alias_beside_one_that_keeps_its_target_moves() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once\n#include \"dep/d.h\"\n#include \"k.h\"\n\
                   namespace L = legacy::in;\nnamespace K = legacy::kk;\n";
     let other = "#pragma once\nnamespace legacy::kk { inline int k() { return 3; } }\n";
@@ -139,6 +141,7 @@ fn an_alias_beside_one_that_keeps_its_target_moves() {
 /// another namespace, at no edited place. `main` publishes 3 movers in every mode.
 #[test]
 fn a_header_alias_that_one_unit_sees_with_an_empty_opening_holds_what_it_reaches() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once\nnamespace legacy::in { inline int st() { return 7; } }\n\
                   namespace legacy::in { }\nnamespace L = legacy::in;\n";
     let units =
@@ -159,6 +162,7 @@ fn a_header_alias_that_one_unit_sees_with_an_empty_opening_holds_what_it_reaches
 /// unit that the alias holds. `main` publishes 5 movers there, and so does the engine here.
 #[test]
 fn limit_the_ladders_keep_the_movers_of_a_unit_that_sees_only_an_empty_opening() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once\nnamespace legacy::in { inline int st() { return 7; } }\n\
                   namespace legacy::in { }\nnamespace L = legacy::in;\n";
     let own = "#include \"al.h\"\nnamespace legacy::bb { inline int p() { return 7; } \
@@ -185,6 +189,7 @@ fn limit_the_ladders_keep_the_movers_of_a_unit_that_sees_only_an_empty_opening()
 /// publishes 3 movers of each program in every mode.
 #[test]
 fn an_alias_target_past_an_inline_namespace_moves_or_holds_its_own_unit() {
+    let _back_out = back_out::back_out();
     let below = "#pragma once\nnamespace legacy::in { inline namespace v1 { namespace w { \
                  inline int f() { return 7; } } } }\n";
     let above = "#pragma once\nnamespace legacy { inline namespace in { namespace w { \
@@ -405,6 +410,7 @@ fn a_specialization_behind_a_directive_with_a_split_target_moves_by_the_inserted
 /// count as moved.
 #[test]
 fn a_specialization_whose_name_is_not_respelled_stays() {
+    let _back_out = back_out::back_out();
     let define = "#pragma once\n#define IN legacy::in\n";
     for (tag, member, text, value) in SPECIAL {
         let header = template(member);
@@ -549,6 +555,7 @@ fn what_the_text_of_a_specialization_declares_moves_with_it() {
 /// Where a mode keeps it there, the specialization stays with it, as on `main`.
 #[test]
 fn a_friend_that_an_opening_declares_too_stays_on_one_side_with_the_specialization() {
+    let _back_out = back_out::back_out();
     let later = |member: &str| format!("namespace legacy::in {{ {member} }}\n");
     let ends_of =
         |engine, ladders, ordinary| [engine, ladders, ordinary].map(|n| ("refusal_free", n));
@@ -649,6 +656,7 @@ fn limit_a_specialization_named_through_a_using_declaration_stays() {
 /// `f` stays.
 #[test]
 fn limit_an_alias_declared_again_in_another_file_holds_its_unit() {
+    let _back_out = back_out::back_out();
     let line = "#pragma once\nnamespace L = legacy::in;\n";
     let files = [("dep/d.h", PART), ("h.h", OWNED), ("r1.h", line), ("r2.h", line)];
     let main = "#include \"dep/d.h\"\n#include \"h.h\"\n#include \"r1.h\"\n#include \"r2.h\"\n\
@@ -661,6 +669,7 @@ fn limit_an_alias_declared_again_in_another_file_holds_its_unit() {
 /// rest. The same before aliases moved.
 #[test]
 fn limit_a_directive_through_an_alias_in_a_moved_opening_publishes_nothing() {
+    let _back_out = back_out::back_out();
     let main = "#include \"h.h\"\nnamespace legacy { namespace L = in; }\n\
                 int main() { using namespace legacy::L; return f(); }\n";
     let stopped = ("pass_abandoned", 0);
@@ -712,6 +721,7 @@ fn a_directive_through_a_chain_in_a_function_that_stays_writes_the_names() {
 /// mode and the site ladders keep back only the unit that the alias holds.
 #[test]
 fn a_refused_alias_target_holds_its_own_unit_only() {
+    let _back_out = back_out::back_out();
     let owned = "#pragma once\nnamespace legacy::in { inline int f() { return 7; } \
                  inline int g() { return 7; } }\n";
     let main = "#include \"dep/d.h\"\nnamespace L = legacy::in;\n#include \"h.h\"\n\

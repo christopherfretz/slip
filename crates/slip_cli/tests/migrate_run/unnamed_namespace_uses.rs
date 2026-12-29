@@ -275,6 +275,7 @@ fn wp858_a_name_that_a_nearer_namespace_hides_is_written_from_the_global_one() {
 /// is not given another name for it, and stays too.
 #[test]
 fn wp858_limit_a_class_stays_with_the_function_that_is_held() {
+    let _back_out = back_out::back_out();
     let files = program("", &[IN_MASK, &class("return in_mask(v, core);")].concat());
     let policy = format!("stay {FUNCTION}\n");
     for standard in STANDARDS {
@@ -336,6 +337,7 @@ fn stays_with_its_user(ran: &Ran, tag: &str, readers: &[&str]) {
 /// namespace. One reader that sees it is enough.
 #[test]
 fn wp858_a_function_with_a_namesake_in_the_destination_stays_with_its_user() {
+    let _back_out = back_out::back_out();
     let text = [IN_MASK, &class("return in_mask(v, core);")].concat();
     let include = "#include \"dep/namesake.h\"\n";
     let mut both = program(include, &text);
@@ -360,6 +362,7 @@ fn wp858_a_function_with_a_namesake_in_the_destination_stays_with_its_user() {
 /// hold, and is answered by a later one.
 #[test]
 fn wp858_the_hold_answers_only_the_readers_that_failed_at_the_name() {
+    let _back_out = back_out::back_out();
     let mut files = program("", &[IN_MASK, &class("return in_mask(v, core);")].concat());
     files[2].1.insert_str(0, "#include \"dep/namesake.h\"\n");
     let call = "#pragma once\nnamespace llvm {}\n#define CALL(F) llvm::F()\n";
@@ -415,6 +418,7 @@ fn wp858_the_hold_answers_only_the_readers_that_failed_at_the_name() {
 /// stayed in the second case.
 #[test]
 fn wp858_the_rest_of_the_namespace_block_moves_without_the_function() {
+    let _back_out = back_out::back_out();
     let q = "inline int q(int x) { return x; }\n";
     let user = class("return in_mask(v, core) && q(v) == v;");
     let include = "#include \"dep/namesake.h\"\n";
@@ -436,6 +440,7 @@ fn wp858_the_rest_of_the_namespace_block_moves_without_the_function() {
 /// namespace, so the function stays where the class does.
 #[test]
 fn wp858_a_function_that_a_macro_body_names_stays_with_its_user() {
+    let _back_out = back_out::back_out();
     let text = [IN_MASK, &class("return IN(v);")].concat();
     let files = program("#define IN(v) in_mask(v, core)\n", &text);
     for standard in STANDARDS {
@@ -474,6 +479,7 @@ fn wp858_a_call_of_the_namesake_is_refused() {
 /// `llvm`, and no name is refused for it.
 #[test]
 fn wp858_limit_a_dependent_call_holds_all_that_its_readers_read() {
+    let _back_out = back_out::back_out();
     let direct = IN_MASK.replace("namespace {\n", "").replace("}\n}\n", "}\n");
     let user = "class Options {\n  unsigned core = 2;\npublic:\n  template <class T> \
                 bool call(T v) const { return in_mask(v, core); }\n};\n";
@@ -498,6 +504,7 @@ fn wp858_limit_a_dependent_call_holds_all_that_its_readers_read() {
 /// argument offer, and the string changes with it.
 #[test]
 fn wp858_known_limit_a_call_in_a_macro_argument_holds_the_function() {
+    let _back_out = back_out::back_out();
     let head = "#define ID(x) (x)\n";
     let user = class("return ID(in_mask(v, core));");
     let files = program(head, &[IN_MASK, &user].concat());
@@ -515,6 +522,7 @@ fn wp858_known_limit_a_call_in_a_macro_argument_holds_the_function() {
 /// `llvm` it is found by its argument, and moves.
 #[test]
 fn wp858_known_limit_an_operator_holds_all_that_its_readers_read() {
+    let _back_out = back_out::back_out();
     const PLUS: &str = "llvm::(anonymous namespace)::operator+(llvm::V, int)";
     let class = class("return ((V{v} + 0) & core) != 0;");
     let plus = "inline int operator+(V a, int b) { return a.x + b; }\n";

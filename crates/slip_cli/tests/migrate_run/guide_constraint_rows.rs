@@ -265,6 +265,7 @@ fn every_form_of_a_synthesized_guides_constraint_moves() {
 /// published.
 #[test]
 fn a_synthesized_guides_wrong_twin_is_never_published() {
+    let _back_out = back_out::back_out();
     let twins = [
         ("fold", TUP.replace('@', "*"), USES_TUP, [Some(7), None]),
         ("three-classes", THREE.to_owned(), USES_THREE, [None, None]),
@@ -394,6 +395,7 @@ const ORDER: &str = "the initialisers run in another order";
 /// compiled code decides (WP-799), and the initialisers run in another order.
 #[test]
 fn an_earlier_instantiation_by_a_guides_constraint_is_not_published() {
+    let _back_out = back_out::back_out();
     for standard in STANDARDS {
         for (programs, ladders, starts) in
             [(START, "reader_not_accepted", true), (KEPT, "base_verified", false)]

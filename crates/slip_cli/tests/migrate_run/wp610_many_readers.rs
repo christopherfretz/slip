@@ -129,6 +129,7 @@ impl Program<'_> {
 /// declaration at the destination, another one.
 #[test]
 fn wp610_one_of_two_equal_calls_in_a_reader_gets_a_better_match() {
+    let _back_out = back_out::back_out();
     let b = format!(
         "int first() {{ return EXPECT_TAKE(short(1)); }}\n{SHORT}\
          int b() {{ return first() + EXPECT_TAKE(short(1)); }}\n"
@@ -145,6 +146,7 @@ fn wp610_one_of_two_equal_calls_in_a_reader_gets_a_better_match() {
 /// The better match is in an operand that is not evaluated.
 #[test]
 fn wp610_a_better_match_in_an_operand_of_sizeof_counts() {
+    let _back_out = back_out::back_out();
     let b = format!(
         "{SHORT}int b() {{ return sizeof(EXPECT_TAKE(short(1))) + \
          sizeof(legacy::detail::Take(short(1))); }}\n"
@@ -173,6 +175,7 @@ template <class T> inline int Take(T *) { return 4; }
 /// One reader selects an explicit specialization, one the other template.
 #[test]
 fn wp610_a_reader_with_an_explicit_specialization() {
+    let _back_out = back_out::back_out();
     let c = "namespace legacy { namespace detail {
 template <> inline int Take<char>(char) { return 7; }
 } }
@@ -224,6 +227,7 @@ fn wp610_an_expansion_through_another_macro() {
 /// `one-inner` the inner macro makes no string, and the names move.
 #[test]
 fn wp610_limit_an_expansion_in_a_stringised_argument_stays() {
+    let _back_out = back_out::back_out();
     let one = "namespace legacy { namespace detail { inline int Take(int) { return 3; } } }
 #define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))\n";
     let int = "int c() { return EXPECT_TAKE(2); }\n";
@@ -253,6 +257,7 @@ int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
 /// The same with a better match for the inner call of one reader.
 #[test]
 fn wp610_a_nested_call_with_a_better_match() {
+    let _back_out = back_out::back_out();
     let b = format!("{SHORT}int b() {{ return OUTER(SECOND(1)) + OUTER(SECOND(short(1))); }}\n");
     Program {
         name: "nested-better",
@@ -318,6 +323,7 @@ fn wp610_a_string_of_another_macro_without_the_call() {
 /// is right: the option publishes it for that file, and it returns the same.
 #[test]
 fn wp713_known_loss_one_text_that_becomes_two() {
+    let _back_out = back_out::back_out();
     let header = format!("{STR}{TWO}{SHOW}");
     let extra = [
         ("t.h", &*header),
@@ -366,6 +372,7 @@ fn wp713_known_loss_one_text_that_becomes_two() {
 /// a new text for the macro (`only-dependent`).
 #[test]
 fn wp610_a_dependent_call_with_a_better_match() {
+    let _back_out = back_out::back_out();
     let template = "template <class T> int d(T v) { return EXPECT_TAKE(v); }\n";
     let main =
         format!("int b(); int c();\n{template}int main() {{ return d(1) * 10 + b() + c(); }}\n");
@@ -385,6 +392,7 @@ fn wp610_a_dependent_call_with_a_better_match() {
 /// Each of two names in one text has overloads.
 #[test]
 fn wp610_two_names_in_one_text() {
+    let _back_out = back_out::back_out();
     let both = "#define BOTH(A, B) EXPECT(legacy::detail::Take(A) - legacy::detail::Take(B))\n";
     let main = "int b(); int c(); int main() { return BOTH(1L, 1) * 10 + b() + c(); }\n";
     let c = "int c() { return BOTH(1, 1) + BOTH(1L, 1L) + EXPECT_TAKE(1L); }\n";
@@ -434,6 +442,7 @@ int b() { return legacy::second(); }\n";
 /// No edit may touch the macro, and with the old text the image does not parse.
 #[test]
 fn wp610_a_macro_in_a_read_only_header_stays() {
+    let _back_out = back_out::back_out();
     let (overloads, own) = TWO.split_at(TWO.find("#define").unwrap());
     let header = format!("{STR}{overloads}");
     let unit = |rest: &str| format!("#include \"t.h\"\n#include \"dep/m.h\"\n{rest}");
@@ -463,6 +472,7 @@ fn wp610_a_macro_in_a_read_only_header_stays() {
 /// call has no place, and the macro stays. With an `e` there it moves.
 #[test]
 fn wp709_a_reader_that_was_decoded_again_has_no_place_for_its_call() {
+    let _back_out = back_out::back_out();
     let header = format!("{STR}{TWO}");
     let main = "#include \"t.h\"\nint b(); int main() { return EXPECT_TAKE(1) * 10 + b(); }\n";
     let b = "#include \"t.h\"\nint b() { return EXPECT_TAKE(1L); }\n";
@@ -499,6 +509,7 @@ fn wp709_a_reader_that_was_decoded_again_has_no_place_for_its_call() {
 /// include both headers.
 #[test]
 fn wp610_limit_each_reader_declares_its_own_overload() {
+    let _back_out = back_out::back_out();
     let header = format!("{STR}#define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))\n");
     let take = |ty, value| {
         format!(

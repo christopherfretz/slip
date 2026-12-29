@@ -262,8 +262,9 @@ echo "exit $?"
 `--closed-world` assumes the database covers every build in scope.
 Run this procedure only if that is appropriate. A database reduced
 after Part A covers only the retained commands. A two-judgment run can
-end with exit status 0, `budget_exhausted` and an empty patch. This tells
-you the search used both judgments. It gives no final migration count.
+end with exit status 1, `conflicts` and no patch. In the summary,
+`judged_control.stop` is then `budget_exhausted`: the search used both
+judgments. It gives no final migration count.
 
 - Own the code that uses `OLD`, including tests. A read-only user can keep a declaration in place (`S1:dependency`).
 - `--unobserved` allows files under the named directory that no retained command reads. Without it they can stop the run with `closure_gap`. It does not prove anything about those files.
@@ -387,7 +388,7 @@ checks this. Read the output before you send it all the same, and send no other 
 | `plan_1` | the first round of the summary AS THE JUDGE LEFT IT: entities that move and that stay, by rule; places that were not written, by reason. `movers 0` here does not say that the first plan moved nothing |
 | `first_plan sites` | the places of the plan that the judge began with: `proposed`, an edit was proposed there; `unedited`, none was |
 | `census` with `movers`, `stayers`, `by_rule`, `by_class` | the same as `plan_1` for the end of the run. A class `hold:<word>` is an entity that the judge kept back, with its reason; `hold:tie:<word>` one that stays with such an entity; `spell_rejected:<words>` a place whose new spelling was refused, with the codes of the refusal |
-| `by_rule -:abandoned` | what the run left where it is because its judgments were used up. With `--judge-rounds 2` this is normally every entity, with `movers 0` and `run_stop budget_exhausted`: no refusal, and nothing about how much can move |
+| `by_rule -:abandoned` | what the run left where it is because its judgments were used up. With `--judge-rounds 2` this is normally every entity, with `movers 0`, `run_stop conflicts` and `budget_exhausted` in the line `judged_control`: no refusal, and nothing about how much can move |
 | `judged_control` | why the judge stopped, its judgments, and what it kept back, by reason |
 | `phase` | time and memory of each part of the run |
 | `judgment_1`, `judgment_2` | verification outcomes before compiler comparison, by rule, cause and kind |

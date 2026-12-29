@@ -148,6 +148,7 @@ fn wp636_one_unit_stays_and_the_other_files_move() {
 /// text is written without the engine if a policy line keeps `f`.
 #[test]
 fn wp636_limit_a_name_in_a_cleanup_attribute_is_written_qualified() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace legacy { struct B { char c[4]; }; }
 namespace acme { struct B { char c[5]; }; }
