@@ -61,7 +61,7 @@ fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
         KilnUnit::Equal => UnitVerdict::Equal,
         KilnUnit::EqualInCore => UnitVerdict::EqualInCore,
         KilnUnit::Different => UnitVerdict::Different,
-        KilnUnit::Unknown(Some(why)) => return OutcomeDigest::unknown(&why.to_string()),
+        KilnUnit::Unknown(Some((_, why))) => return OutcomeDigest::unknown(&why.to_string()),
         KilnUnit::Unknown(None) => UnitVerdict::Unknown,
         other => {
             return OutcomeDigest::unknown(&format!(
@@ -130,7 +130,9 @@ fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
         KilnVerdict::Different => {
             "the unit starts its variables in another order, or other ones".to_owned()
         }
-        KilnVerdict::Unknown(why) => format!("the order in which the unit starts variables: {why}"),
+        KilnVerdict::Unknown(_, why) => {
+            format!("the order in which the unit starts variables: {why}")
+        }
         other => format!("the order in which the unit starts variables: {other:?}"),
     };
     let beside: Vec<_> = [beside, order].into_iter().filter(|why| !why.is_empty()).collect();
@@ -194,7 +196,7 @@ fn verdict(of: KilnVerdict) -> (RowVerdict, Components, String) {
             let components = Components { position, name_text, spelled_text };
             (RowVerdict::EqualInCore, components, String::new())
         }
-        KilnVerdict::Unknown(why) => open(&why.to_string()),
+        KilnVerdict::Unknown(_, why) => open(&why.to_string()),
         other => open(&format!("{other:?}")),
     }
 }

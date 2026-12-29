@@ -136,12 +136,24 @@ pub struct Table {
     /// Why something is not known: the live rows and the readers with it. A
     /// reader without rows has none.
     reasons: BTreeMap<String, [u64; 2]>,
+    dropped: BTreeMap<String, u64>,
+    refusals: BTreeMap<String, u64>,
     /// The first reader that the records accept and the digest calls
     /// different: its main file, and what differs.
     hole: Option<(String, String)>,
 }
 
 impl Table {
+    pub fn count_dropped(&mut self, counters: &[slip_model::Counter]) {
+        for counter in counters {
+            if let Some(kind) =
+                counter.name.strip_prefix("map_entries_dropped_not_at_namespace_scope.")
+            {
+                *self.dropped.entry(kind.to_owned()).or_default() += counter.value;
+            }
+        }
+    }
+
     pub fn add(
         &mut self,
         observer: &Observer,
@@ -157,6 +169,13 @@ impl Table {
             Ok(_) => None,
             Err(why) => Some(why),
         };
+        if let Some(reason) = whole.and_then(|why| {
+            why.strip_prefix("source: the front end refuses the move of the plan: ")
+        }) {
+            let kind = reason.strip_prefix("DestinationCollision ").unwrap_or(reason);
+            *self.refusals.entry(kind.split(':').next().unwrap_or(kind).to_owned()).or_default() +=
+                1;
+        }
         let rows = said.map_or(&[][..], |said| &said.reasons);
         let rows = rows.iter().map(|(why, n)| (why.as_str(), *n));
         for (why, n) in rows.chain(whole.map(|why| (why, 0))) {
@@ -173,6 +192,17 @@ impl Table {
     /// The readers that verify's records accept and the digest calls different.
     fn holes(&self) -> u64 {
         self.counts[Records::Accepted as usize][UnitVerdict::Different as usize]
+    }
+
+    fn summary_counts(counts: &BTreeMap<String, u64>) -> Value {
+        Value::Array(
+            counts
+                .iter()
+                .map(|(kind, count)| {
+                    json_obj(vec![("kind", Value::Str(kind.clone())), ("count", json_u64(*count))])
+                })
+                .collect(),
+        )
     }
 
     /// The fields of the summary.
@@ -199,6 +229,9 @@ impl Table {
         let holes = json_obj(vec![("readers", json_u64(self.holes())), ("first", first)]);
         vec![
             ("digest_table", json_obj(counts.collect())),
+            ("map_entries_dropped_not_at_namespace_scope", json_u64(self.dropped.values().sum())),
+            ("map_entries_dropped_by_owner", Self::summary_counts(&self.dropped)),
+            ("map_refusals", Self::summary_counts(&self.refusals)),
             ("digest_unknown_reasons", Value::Array(reasons.collect())),
             ("accepted_by_records_digest_different", holes),
         ]
