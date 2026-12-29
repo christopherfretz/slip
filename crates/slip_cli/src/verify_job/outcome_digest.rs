@@ -49,9 +49,11 @@ impl<'a> Sides<'a> {
     }
 
     /// The front end digests the pragmas in their order, which it records with
-    /// the declaration extents. So both parses need them, or neither.
+    /// the declaration extents. So both parses need them, or neither. The table of the
+    /// literals that builtin macros made tells a place from a stringized text (WP-982).
     pub fn recording(asked: Option<&Self>, options: &mut ParseOptions<'_>) {
         options.decl_extents_only |= asked.is_some();
+        options.builtin_literals |= asked.is_some();
     }
 
     /// The image's, from its last parse, with errors or without. It is the last
@@ -83,8 +85,9 @@ impl<'a> Sides<'a> {
     }
 
     /// What the front end says of the reader. It parses the source if no parse
-    /// of this job gave its outcome. The parse of the image is over by then.
-    pub fn record(self, store: &Store, job: &Job, image: &Shard) -> Option<OutcomeDigest> {
+    /// of this job gave its outcome. The parse of the image is over by then. With it is
+    /// whether its `spelled_text` has no place in it ([`ReaderOutcome::tells_places`]).
+    pub fn record(self, store: &Store, job: &Job, image: &Shard) -> Option<(OutcomeDigest, bool)> {
         if image.outcome.status == Status::Failed {
             return None;
         }
@@ -97,13 +100,13 @@ impl<'a> Sides<'a> {
         };
         let after = match after {
             Ok(outcome) if outcome.has_rows() => outcome,
-            Ok(outcome) => return Some(outcome.compare(&outcome)),
-            Err(why) => return Some(OutcomeDigest::unknown(&of_side("image", why))),
+            Ok(outcome) => return Some((outcome.compare(&outcome), false)),
+            Err(why) => return Some((OutcomeDigest::unknown(&of_side("image", why)), false)),
         };
         let before = take(&self.source).unwrap_or_else(|| self.parse_source(store, job));
         Some(match before {
-            Ok(before) => before.compare(&after),
-            Err(why) => OutcomeDigest::unknown(&of_side("source", why)),
+            Ok(before) => (before.compare(&after), before.tells_places(&after)),
+            Err(why) => (OutcomeDigest::unknown(&of_side("source", why)), false),
         })
     }
 

@@ -21,28 +21,42 @@ const VA_LIST: &str = "std::__va_list";
 /// What the front end's digest has of one unit. It is plain data, and outlives
 /// the parse.
 #[derive(Debug)]
-pub struct ReaderOutcome(UnitOutcome);
+pub struct ReaderOutcome {
+    of: UnitOutcome,
+    /// [`Unit::literal_table`]: its `spelled_text` has no place in it.
+    literal_table: bool,
+}
 
 impl ReaderOutcome {
     /// Of a unit as it is; `None` without a live front end.
     pub fn plain(unit: &Unit<'_>) -> Option<Self> {
-        unit.outcome(OutcomeMap::Identity).map(Self)
+        Self::under(unit, OutcomeMap::Identity)
     }
 
     /// Of a unit under the names that `map` gives it; `None` without a live
     /// front end.
     pub fn moved(unit: &Unit<'_>, map: &DeclIdentityMove<'_>) -> Option<Self> {
-        unit.outcome(OutcomeMap::Move(map)).map(Self)
+        Self::under(unit, OutcomeMap::Move(map))
+    }
+
+    fn under(unit: &Unit<'_>, map: OutcomeMap<'_>) -> Option<Self> {
+        let literal_table = unit.literal_table();
+        unit.outcome(map).map(|of| Self { of, literal_table })
     }
 
     /// Whether the unit was digested. One that has errors, say, was not.
     pub fn has_rows(&self) -> bool {
-        self.0.unknown.is_none()
+        self.of.unknown.is_none()
     }
 
     /// The front end's comparison of the source with the image `after`.
     pub fn compare(&self, after: &Self) -> OutcomeDigest {
-        compared(&self.0, &after.0)
+        compared(&self.of, &after.of)
+    }
+
+    /// Whether the `spelled_text` of a comparison with `after` has no place in it.
+    pub fn tells_places(&self, after: &Self) -> bool {
+        self.literal_table && after.literal_table
     }
 }
 
@@ -77,15 +91,14 @@ fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
     let (mut live, mut not_live) = (RowCounts::default(), RowCounts::default());
     let mut reasons = BTreeMap::<String, u64>::new();
     // The list has an end, and a difference says more than what is not known. Where
-    // nothing differs but strings made from names, each row is told (WP-963).
-    let name_text = unit == UnitVerdict::EqualInCore
+    // nothing differs but the texts of strings, each row is told (WP-963, WP-982).
+    let texts = unit == UnitVerdict::EqualInCore
         && said.rows.iter().filter(|pair| pair.live).all(|pair| {
-            matches!(
-                verdict(pair.verdict),
-                (RowVerdict::Equal, ..) | (RowVerdict::EqualInCore, Components::NAME_TEXT, _)
-            )
+            let (verdict, components, _) = verdict(pair.verdict);
+            verdict == RowVerdict::Equal
+                || verdict == RowVerdict::EqualInCore && components.is_text()
         });
-    let most = if name_text { usize::MAX } else { LISTED_MAX };
+    let most = if texts { usize::MAX } else { LISTED_MAX };
     let (mut rows, mut later) = (Vec::new(), Vec::new());
     for pair in &said.rows {
         let Some(kind) = kind(pair.kind) else {

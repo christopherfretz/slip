@@ -260,9 +260,9 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let before = observer_frontend_runs();
     let (mut shard, judged) =
         step_1(store, walk, job.round, detail, diagnostics, observation, placement)?;
-    if let Some(sides) = sides {
-        shard.outcome_digest = sides.record(store, job, &shard);
-    }
+    let digest = sides.and_then(|sides| sides.record(store, job, &shard));
+    let tells_places = digest.as_ref().is_some_and(|(_, tells)| *tells);
+    shard.outcome_digest = digest.map(|(said, _)| said);
     work.frontend_runs += observer_frontend_runs() - before;
     slip_exec::worker::set_verify_work(work);
     if shard.outcome.status != Status::Ok {
@@ -284,6 +284,10 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
             &post.skipped_includes,
         )?;
         post.ownership = Some(publish_ownership_lists(store, &made, &fixed, published)?);
+    }
+    if tells_places {
+        let name = slip_verify::run::LITERAL_TABLE_COUNTER.to_owned();
+        post.counters.push(Counter { name, value: 1 });
     }
     post.counters.append(&mut shard.counters);
     Ok(post.finish(&mut shard, verdict))

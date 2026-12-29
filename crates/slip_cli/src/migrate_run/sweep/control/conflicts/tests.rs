@@ -6,6 +6,7 @@ use crate::migrate_run::issues::tests::fold_with_movers;
 use crate::migrate_run::judge::tests::with_basis;
 use crate::migrate_run::judge_sites::tests::mismatching_reader;
 use crate::migrate_run::second;
+use crate::migrate_run::second::Over;
 use slip_model::Phase;
 use slip_model::designator::{Designator, DesignatorHow};
 use slip_model::keys::Name;
@@ -223,7 +224,7 @@ fn rows_of(m: &Measured, table: &Physical) -> Vec<Row> {
 fn first_item(m: &Measured) -> Value {
     of(m, &Physical::default(), |judged| {
         let (list, ..) = judged
-            .list(&judged.causes(&[], Overruled::default()).unwrap(), &BTreeSet::new())
+            .list(&judged.causes(&[], Default::default()).unwrap(), &BTreeSet::new())
             .unwrap();
         list.get("items").and_then(Value::as_array).unwrap()[0].clone()
     })
@@ -301,7 +302,7 @@ fn wp945_a_key_of_several_units_is_no_evidence_of_a_conflict() {
         let p = Projection { survey, ..Projection::default() };
         with(&m, &Physical::default(), &p, |judged| {
             let (list, ..) = judged
-                .list(&judged.causes(&[], Overruled::default()).unwrap(), &BTreeSet::new())
+                .list(&judged.causes(&[], Default::default()).unwrap(), &BTreeSet::new())
                 .unwrap();
             let item = &list.get("items").and_then(Value::as_array).unwrap()[0];
             let entities = item.get("entities").and_then(Value::as_array).unwrap();
@@ -325,7 +326,7 @@ fn wp945_an_entity_without_a_name_is_not_called_by_its_key() {
     let m = Measured { found: vec![nameless], ..nothing() };
     let (list, text) = of(&m, &Physical::default(), |judged| {
         let (list, ..) = judged
-            .list(&judged.causes(&[], Overruled::default()).unwrap(), &BTreeSet::new())
+            .list(&judged.causes(&[], Default::default()).unwrap(), &BTreeSet::new())
             .unwrap();
         let text = words(&list);
         (list, text)
@@ -753,7 +754,7 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
         // The first line about the reader adds its other rows to the list.
         let mut lines = Vec::new();
         for _ in 0..2 {
-            let causes = judged.causes(&lines, Overruled::default()).unwrap();
+            let causes = judged.causes(&lines, Default::default()).unwrap();
             let line = |item: &Item| WaiverStep {
                 line: 1,
                 differs: false,
@@ -826,7 +827,7 @@ fn overruled(change: impl FnOnce(&mut Refused)) -> std::result::Result<Vec<Strin
                 assert_eq!(waived.each().count(), 0);
                 (true, over)
             }
-            Applied::Refused(_, over) => (false, over),
+            Applied::Refused(_, over, _) => (false, over),
             Applied::Wrong(_, why) => panic!("{why}"),
         };
         assert_eq!((published, over.accepted.len()), (over.is(READER), usize::from(published)));
@@ -886,6 +887,77 @@ fn wp979_an_equal_digest_speaks_against_proof_rows_alone() {
     }
 }
 
+fn text_row(components: Components) -> Arc<OutcomeRow> {
+    Arc::new(OutcomeRow {
+        kind: RowKind::Function,
+        verdict: RowVerdict::EqualInCore,
+        components,
+        reason: String::new(),
+        name: "old::f()".into(),
+        file: b"/s/a.h".to_vec(),
+        offset: 10,
+        key: Some(1),
+    })
+}
+
+/// `spec/landed/migrate/WP-982.md` §1: a reader that verify refuses for rows of the class
+/// `proof`, and in which only spelled texts differ, is accepted without a line. Anything
+/// else that speaks against the reader or the image keeps it refused, and it is not named
+/// as accepted then.
+#[test]
+fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
+    let accepted = |components, change: &dyn Fn(&mut Refused)| {
+        let change = |of: &mut Refused| {
+            of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
+            let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
+            of.over = Some(Over { texts: [text_row(components)].into(), ..over });
+            change(of);
+        };
+        with_refused(change, |judged, stop| match judged.apply((&[], None), stop).unwrap() {
+            Applied::Accepted(waived, over) => {
+                assert!(over.accepted.is_empty() && waived.by_item() == 0);
+                assert_eq!(waived.readers(), BTreeSet::from([READER]));
+                true
+            }
+            Applied::Refused(_, over, by_rule) => {
+                assert!(over.accepted.is_empty() && by_rule.is_empty());
+                false
+            }
+            Applied::Wrong(_, why) => panic!("{why}"),
+        })
+    };
+    let spelled = Components::SPELLED_TEXT;
+    assert!(accepted(spelled, &|_| ()));
+    assert!(!accepted(Components::NAME_TEXT, &|_| ()), "a name's text");
+    assert!(!accepted(Components { name_text: true, ..spelled }, &|_| ()), "beside a name's");
+    let spelling: fn(&mut Measured) = |m| {
+        let place = Some(Place::At(b"/src/t.h".to_vec(), 7));
+        m.rows.add(READER, OTHER, "diagnostic", Value::Null);
+        m.rows.place(OTHER, RowId { reader: READER, kind: ("diagnostic", None), place });
+    };
+    let split: fn(&mut Measured) = |m| {
+        let (kind, place) = ((issues::SPLIT, None), Some(Place::Key(MOVER)));
+        m.rows.add(READER, OTHER, issues::SPLIT, Value::Null);
+        m.rows.place(OTHER, RowId { reader: READER, kind, place });
+    };
+    let unread: fn(&mut Measured) = |m| m.unread.extend([(READER, RecheckFailure::Unavailable)]);
+    let refused: [(&str, &dyn Fn(&mut Refused)); 9] = [
+        ("an item of another class", &|of| of.more_of = spelling),
+        ("a split unit", &|of| of.more_of = split),
+        ("more than rows", &|of| of.by_rows = false),
+        ("no verdict", &|of| of.lost = true),
+        ("a place that nothing decided", &|of| of.more_of = unread),
+        ("an image that is wrong", &|of| of.but_for = None),
+        ("another answer", &|of| of.stop = protocol::Stop::ReaderRetryDisagreed),
+        ("a regression", &|of| of.stop = protocol::Stop::RegressionWithoutDifference),
+        // The compiled comparison, an open world and `--hold-unseen-rows` leave no rows.
+        ("no rows", &|of| of.over.as_mut().unwrap().texts = Default::default()),
+    ];
+    for (what, change) in refused {
+        assert!(!accepted(spelled, change), "{what}");
+    }
+}
+
 /// WP-979: a reader in which a name finds another entity is not offered to the line
 /// `waive-class name-text`, though only a name's text differs in its digest.
 #[test]
@@ -900,27 +972,18 @@ fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
     };
     let mut table = Physical::default();
     table.names.extend([(MOVER, named("f")), (FOUND, named("f"))]);
-    let row = Arc::new(OutcomeRow {
-        kind: RowKind::Function,
-        verdict: RowVerdict::EqualInCore,
-        components: Components::NAME_TEXT,
-        reason: String::new(),
-        name: "old::f()".into(),
-        file: b"/s/a.h".to_vec(),
-        offset: 10,
-        key: Some(1),
-    });
+    let row = text_row(Components::NAME_TEXT);
     let offered = |found: Vec<Found>| {
         let rows = judged_rows(&[open_finding(FindingKind::Changed, 2, 3)]);
         let mut m = Measured { rows, found, ..nothing() };
         m.by_rows.insert(READER);
         let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
-        m.verdict.over.insert(READER, Over { name_text: [row.clone()].into(), ..over });
+        m.verdict.over.insert(READER, Over { texts: [row.clone()].into(), ..over });
         of(&m, &table, |judged| {
             let index = Index::new(judged.m, &judged.p.ladders, &[]);
             let rows = judged.own_rows(READER, &index, None);
             let collides = rows.iter().any(|row| row.class == Class::Binding);
-            (collides, judged.over_name_text(READER, &index).is_some())
+            (collides, judged.changed_texts(READER, &index).is_some())
         })
     };
     assert_eq!(offered(vec![]), (false, true));
