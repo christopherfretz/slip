@@ -50,9 +50,8 @@ use std::collections::HashSet;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::types::{ArgView, TemplateArg};
 use slip_kiln::kiln::ast::written_refs::{
-    DelegationRole, REF_REVERSED, REF_REWRITTEN, RefRole, RootSlot, RootTag, SPEC_BUILTIN,
-    SUBST_DEPENDENT, SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind,
-    SubstOutcome, Unrecorded,
+    REF_REVERSED, REF_REWRITTEN, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
+    SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
 };
 use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId, QualType};
 use slip_model::Digest;
@@ -705,7 +704,7 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
         s.indeterminate(attempt::DIVERGED);
     }
     s.section("edges");
-    write_edges(w, s, id, attempt, &mut evidence.edges);
+    write_edges(w, s, id, &mut evidence.edges);
     // The key's account (Kiln §18.14.11) is local to its own rows and slots.
     // A linked delegation may still have unaccounted bindings.
     evidence.account_disagree = account.own == Some(0) && evidence.edges[2].iter().any(|&n| n != 0);
@@ -834,21 +833,10 @@ fn write_slot(
 
 /// Write the sorted set of mapped target identities. The target's own unit
 /// writes its roots and rows, even when several keys delegate to it.
-///
-/// Of a key that holds, only what its own substitution produced is written
-/// (Kiln §18.14.12, [`DelegationRole`]): a candidate that was tried and dropped is
-/// no part of its outcome and has its own unit. What makes such an edge
-/// undecided still makes the key undecided.
-fn write_edges(
-    w: &mut Walk<'_>,
-    s: &mut Stream,
-    id: SubstKeyId,
-    attempt: bool,
-    counts: &mut Edges,
-) {
+fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Edges) {
     let refs = &w.ast.written_refs;
     let mut encoded = Vec::with_capacity(refs.subst_delegations(id).len());
-    for (edge, role) in refs.subst_delegations_with_roles(id) {
+    for &edge in refs.subst_delegations(id) {
         let target = refs.subst_delegation_key(edge);
         let tag = if target.is_some() {
             1
@@ -869,9 +857,7 @@ fn write_edges(
             one.indeterminate(DELEGATION_UNLINKED);
         }
         s.absorb_stream(&one);
-        if attempt || role == DelegationRole::Produced {
-            encoded.push((one.as_bytes().to_vec(), tag, edge.kind));
-        }
+        encoded.push((one.as_bytes().to_vec(), tag, edge.kind));
     }
     encoded.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     encoded.dedup_by(|a, b| a.0 == b.0);
