@@ -41,24 +41,30 @@ fn program(function: &str, main: &str, table_first: bool) -> Files {
     files
 }
 
-/// The engine and the ladders publish nothing. The ordinary mode keeps the type
-/// with `function` and publishes the rest: `kind.h`, and the caller `first`. The
-/// engine makes `first` stay, if there is one, for a diagnostic, and then all
-/// that `m.cpp` reads, `function` and the type with it.
-fn only_the_ordinary_mode_publishes(tag: &str, files: &Files, first: Option<&str>, function: &str) {
+/// The ladders publish nothing. The ordinary mode keeps the type with `function`
+/// and publishes the rest: `kind.h`, and the caller `first`. The engine makes
+/// `first` stay, if there is one, for a diagnostic, and then all that `m.cpp`
+/// reads, `function` and the type with it. Without `first` the file `m.cpp`
+/// names the type, which stays alone, and `kind.h` is published (WP-934).
+fn the_ladders_publish_nothing(tag: &str, files: &Files, first: Option<&str>, function: &str) {
     let gcc = both_gcc();
     for standard in STANDARDS {
         let ran = run(tag, files, standard, ENGINE, &gcc);
         let mut kept = stays(&ran.summary);
         if let Some(first) = first {
             assert_eq!(kept.remove(0), (vec![first], "diagnostic", vec!["m.cpp"]), "{standard}");
+            let [(units, "inputs", mains)] = &mut kept[..] else { panic!("{standard}: {kept:?}") };
+            units.sort_unstable();
+            assert_eq!(units[..], ["legacy::Frag", "legacy::Kind", function], "{tag} {standard}");
+            assert_eq!(mains[..], ["m.cpp"], "{tag} {standard}");
+            assert_eq!(ran.stop(), "base_verified", "{tag} {standard}");
+            assert_eq!(ran.published(files), [""; 0], "{tag} {standard}");
+        } else {
+            let named = (vec!["legacy::Frag"], "named", vec!["m.cpp"]);
+            assert_eq!(kept, [named], "{tag} {standard}");
+            assert_eq!(ran.stop(), "refusal_free", "{tag} {standard}");
+            assert_eq!(ran.published(files), ["kind.h"], "{tag} {standard}");
         }
-        let [(units, "inputs", mains)] = &mut kept[..] else { panic!("{standard}: {kept:?}") };
-        units.sort_unstable();
-        assert_eq!(units[..], ["legacy::Frag", "legacy::Kind", function], "{tag} {standard}");
-        assert_eq!(mains[..], ["m.cpp"], "{tag} {standard}");
-        assert_eq!(ran.stop(), "base_verified", "{tag} {standard}");
-        assert_eq!(ran.published(files), [""; 0], "{tag} {standard}");
         let ran = run(tag, files, standard, LADDERS, &gcc);
         assert_eq!(ran.published(files), [""; 0], "{tag} {standard}");
         let ran = run(tag, files, standard, ORDINARY, &gcc);
@@ -82,20 +88,19 @@ fn all_is_published(tag: &str, files: &Files) {
 const OPERATOR: &str = "legacy::operator==(const legacy::Frag &, const legacy::Frag &)";
 
 /// An `optional` compares two objects of `Frag`. With `Frag` moved it finds no
-/// `operator==`, and the image does not compile.
-/// WP-795 has to change this end: `Frag` stays, and `Kind` moves.
+/// `operator==`, and the image does not compile. `m.cpp` names `Frag`, which
+/// stays, and `Kind` moves (WP-934).
 #[test]
-fn known_loss_an_operator_that_a_library_finds_through_a_type_holds_back_the_file() {
-    only_the_ordinary_mode_publishes("reach-equal", &program(EQUAL, COMPARE, true), None, OPERATOR);
+fn an_operator_that_a_library_finds_through_a_type_holds_back_the_type() {
+    the_ladders_publish_nothing("reach-equal", &program(EQUAL, COMPARE, true), None, OPERATOR);
 }
 
 /// With `Frag` moved the call finds another function. The image compiles, and
-/// the comparison refutes it.
-/// WP-795 has to change this end: `Frag` stays, and `Kind` moves.
+/// the comparison refutes it. `Frag` stays, and `Kind` moves (WP-934).
 #[test]
-fn known_loss_a_function_that_another_would_replace_holds_back_the_file() {
+fn a_function_that_another_would_replace_holds_back_the_type() {
     let pick = "legacy::pick(const legacy::Frag &)";
-    only_the_ordinary_mode_publishes("reach-other", &program(PICK, ASK, true), None, pick);
+    the_ladders_publish_nothing("reach-other", &program(PICK, ASK, true), None, pick);
 }
 
 /// A class that moves makes the call. The error is in its member.
@@ -118,7 +123,7 @@ public:
 ";
     let main = "#include \"u.h\"\nint main() { return legacy::User().same() ? 3 : 1; }\n";
     files.extend([("u.h", user.into()), ("m.cpp", main.into())]);
-    only_the_ordinary_mode_publishes("reach-caller", &files, Some("legacy::User"), OPERATOR);
+    the_ladders_publish_nothing("reach-caller", &files, Some("legacy::User"), OPERATOR);
 }
 
 /// The table comes after the opening, which is cut. All of it moves.

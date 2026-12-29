@@ -110,8 +110,9 @@ fn limit_the_members_of_a_class_in_a_refused_opening_end_the_search_with_two_pas
 /// `Mask`, so `Mask` stays before the image is judged. The rule does not reach
 /// the operator: with `Mask` kept, the only opening of the operator is cut and
 /// written, so the operator moves. The dependency's template then finds no `==`
-/// for `Mask`. The error is in the template and names nothing that moves, so all
-/// that `m.cpp` reads stays.
+/// for `Mask`. The error is in the template and names nothing that moves. `m.cpp`
+/// names `size`, which stays first and cures nothing, and then all that `m.cpp`
+/// reads stays (WP-934).
 #[test]
 fn an_image_that_the_rule_does_not_reach_is_answered_by_the_engine() {
     let equal = "inline bool operator==(const Mask &a, const Mask &b) \
@@ -134,21 +135,22 @@ fn an_image_that_the_rule_does_not_reach_is_answered_by_the_engine() {
 
         let ran = run("engine-answer", &files, standard, ENGINE, &gcc);
         let kept = stays(&ran.summary);
-        let [(mask, "opening", _), (units, "inputs", mains)] = &kept[..] else {
-            panic!("{standard}: {kept:?}")
-        };
-        assert_eq!((&mask[..], &mains[..]), (&["legacy::Mask"][..], &["m.cpp"][..]), "{standard}");
-        let mut units = units.clone();
-        units.sort_unstable();
-        let read = [
-            "legacy::operator==(const legacy::Mask &, const legacy::Mask &)",
-            "legacy::size(const legacy::Mask &)",
+        let equal = "legacy::operator==(const legacy::Mask &, const legacy::Mask &)";
+        let want = [
+            (vec!["legacy::Mask"], "opening", vec![]),
+            (vec!["legacy::size(const legacy::Mask &)"], "named", vec!["m.cpp"]),
+            (vec![equal], "inputs", vec!["m.cpp"]),
         ];
-        assert_eq!(units, read, "{standard}");
+        assert_eq!(kept, want, "{standard}");
         assert_eq!((ran.stop(), &ran.published(&files)[..]), ("base_verified", &[][..]));
         // The first hold answers the opening whose `==` moves in plan 2 (WP-820).
-        let cleared = (3, "cleared");
-        let held = [(2, vec![(2, "not_cleared"), cleared]), (3, vec![cleared])];
+        // `size` alone cures nothing, so the operator stays in plan 4 (WP-934).
+        let (not, cleared) = ("not_cleared", (4, "cleared"));
+        let held = [
+            (2, vec![(2, not), (3, not), cleared]),
+            (3, vec![(3, not), cleared]),
+            (4, vec![cleared]),
+        ];
         assert_eq!(states(&ran.summary), held, "{standard}");
     }
 }

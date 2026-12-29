@@ -64,7 +64,8 @@ const LOST: &str = "use of undeclared identifier 'legacy'";
 /// `n.cpp` shares nothing with `m.cpp`, whose use of `h` nobody can respell:
 /// it is the text of a read-only macro. An invocation has a refused place, and
 /// `h` alone stays (WP-898). A macro without parameters has none. `h` is not in
-/// `m.cpp`, so all that `m.cpp` reads stays, after a mover of its own has been tried.
+/// `m.cpp`, whose text names it through the macro, so it stays as what `m.cpp`
+/// names (WP-934), after a mover of its own has been tried.
 #[test]
 fn wp636_a_rejected_reader_costs_what_it_reads_and_not_the_run() {
     let by_macro = format!("{CALLER}int n();\nint main() {{ return CALL() + n(); }}\n");
@@ -72,12 +73,13 @@ fn wp636_a_rejected_reader_costs_what_it_reads_and_not_the_run() {
         "{CALLER}namespace legacy {{ int mine() {{ return 0; }} }}\nint n();
 int main() {{ return CALL() + legacy::mine() + n(); }}\n"
     );
-    let all = |why: &str| format!("diagnostic: {why}: all that m.cpp reads: legacy::h()");
+    let named =
+        |why: &str| format!("diagnostic: {why}, named in m.cpp: what m.cpp names: legacy::h()");
     let mine = format!("diagnostic: {LOST}: all of m.cpp: legacy::mine()");
     for standard in ["c++17", "c++20", "c++23"] {
         for (name, main, then) in [
-            ("own", &own, vec![mine.clone(), all("no member named 'h' in namespace 'legacy'")]),
-            ("macro", &by_macro, vec![all(LOST)]),
+            ("own", &own, vec![mine.clone(), named("no member named 'h' in namespace 'legacy'")]),
+            ("macro", &by_macro, vec![named(LOST)]),
         ] {
             let main = &main.replace("CALL()", "CALL");
             let extra = [("h.h", OWN), ("dep/dep.h", BARE), ("n.cpp", ALONE)];
@@ -227,28 +229,38 @@ fn units_in(space: &str, count: usize) -> String {
 /// The printed text has the file that holds back most first, whichever file
 /// the run read first. Two that hold back the same are in the order of their
 /// paths. The macros have no parameters: of an invocation only the name would
-/// stay, and no file (WP-898).
+/// stay, and no file (WP-898). Each file names all functions of its header, so all
+/// of them stay as what it names (WP-934).
 #[test]
 fn wp636_the_file_that_holds_back_most_is_printed_first() {
     let dep = "#pragma once\n#define A legacy::a::u0()\n#define M legacy::m::u0()\n";
     let main = "#include \"m.h\"\n#include \"dep/dep.h\"\nint a();\nint n();
 int main() { return M + a() + n(); }\n";
     let other = "#include \"a.h\"\n#include \"dep/dep.h\"\nint a() { return A; }\n";
+    let naming = |text: &str, space: &str, count: usize| {
+        let calls: Vec<_> = (0..count).map(|i| format!("legacy::{space}::u{i}()")).collect();
+        format!("{text}int all_{space}() {{ return {}; }}\n", calls.join(" + "))
+    };
     for (a, m) in [(1, 2), (2, 1), (1, 1)] {
         let [of_a, of_m] = [units_in("a", a), units_in("m", m)];
+        let [main, other] = [naming(main, "m", m), naming(other, "a", a)];
         let extra = [
             ("m.h", &*of_m),
             ("a.h", &*of_a),
-            ("a.cpp", other),
+            ("a.cpp", &*other),
             ("n.cpp", ALONE),
             ("dep/dep.h", dep),
         ];
-        let run = run(&format!("order-{a}-{m}"), "c++23", main, &extra, 5);
+        let run = run(&format!("order-{a}-{m}"), "c++23", &main, &extra, 5);
         assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
         assert_eq!(rows(control(&run.summary), "stays").len(), 1, "{:?}", run.summary);
         let text = fs::read_to_string(run.root.join("stdout")).unwrap();
-        let at = |file: &str| text.find(&format!("/{file} reads: ")).unwrap();
+        let at = |file: &str| text.find(&format!("/{file} names: ")).unwrap();
         assert_eq!(at("a.cpp") < at("m.cpp"), a >= m, "{text}");
+        for (file, count) in [("a.cpp", a), ("m.cpp", m)] {
+            let held = format!("/{file} names: {count} mover(s) held back");
+            assert!(text.contains(&held), "{held}: {text}");
+        }
     }
 }
 
@@ -574,13 +586,13 @@ fn wp636_the_summary_names_the_rejection_that_a_stay_answers() {
             let [unit] = rows(stay, "units") else { panic!("{stay:?}") };
             assert_eq!(
                 ["name", "reason"].map(|key| get_str(unit, key).unwrap()),
-                ["legacy::h()", if bare { "inputs" } else { "refuted_name" }]
+                ["legacy::h()", if bare { "named" } else { "refuted_name" }]
             );
             if bare {
                 let [of] = rows(stay, "files") else { panic!("{stay:?}") };
                 assert_eq!(
                     ["main", "reason", "why"].map(|key| get_str(of, key).unwrap()),
-                    [file, "inputs", &lost]
+                    [file, "named", &format!("{lost}, named in {file}")]
                 );
                 assert_eq!(get_u64(of, "held"), Some(1));
             } else {
@@ -637,7 +649,7 @@ int main() { return legacy::f(); }\n";
                 &*file,
                 &extra[..2],
                 "judged control: nothing to publish, 1 judgment(s)
-first rejected /m.cpp: diagnostic: use of undeclared identifier 'legacy'",
+first rejected /m.cpp: diagnostic: use of undeclared identifier 'legacy', named in /m.cpp",
             ),
             (
                 "said-name",

@@ -1050,6 +1050,16 @@ fn wp934_two_readers_can_be_at_different_steps() {
     let readers = [(READER, "/src/a.cpp", "/src/h.h"), (SECOND, "/src/b.cpp", "/src/o.h")];
     let stays = stays_unnamed(&mut p, &Physical::default(), &readers, 0);
     assert_eq!(stays, [each(&[A], "named"), each(&[C, D], "inputs")].concat());
+
+    // What was tried for the first reader is not tried for the second one, which
+    // is rejected one plan later.
+    let survey = std::mem::take(&mut p.survey);
+    let mut p = naming(&[("/src/a.cpp", 10, &[A]), ("/src/b.cpp", 10, &[C])]);
+    p.survey = survey;
+    let table = Physical::default();
+    assert_eq!(stays_unnamed(&mut p, &table, &readers[..1], 0), each(&[A], "named"));
+    let stays = stays_unnamed(&mut p, &table, &readers, 0);
+    assert_eq!(stays, [each(&[B], "inputs"), each(&[C], "named")].concat());
 }
 
 /// WP-934. The report and the printed text say which step it was, and for which

@@ -152,7 +152,6 @@ fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
     let error = ("diagnostic", "call.h", at(BARE.1, "h()"));
     for standard in STANDARDS {
         let run = bare("nameless-bare", standard);
-        let all = ["legacy::Extra", "legacy::h()", "legacy::spare()"];
         let want = [
             Hold {
                 plan: 2,
@@ -163,13 +162,18 @@ fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
             Hold {
                 plan: 3,
                 states: vec![(3, "cleared")],
-                keys: all.map(|name| (name, "inputs")).to_vec(),
+                keys: vec![("legacy::h()", "named")],
                 origin: vec![error],
             },
         ];
         assert_eq!(holds(&run), want, "{standard}");
-        assert_eq!(run.side("movers").len(), 2, "{standard}");
-        let new = ["+namespace acme { int solo() ", " struct Alone { int v; }; }"];
+        assert_eq!(run.side("movers").len(), 4, "{standard}");
+        let new = [
+            "+namespace acme { int solo() ",
+            " struct Alone { int v; }; }",
+            "+namespace acme { inline int spare() ",
+            "+namespace acme { struct Extra ",
+        ];
         assert!(new.iter().all(|text| run.patch.contains(text)), "{}", run.patch);
     }
 }
@@ -193,17 +197,13 @@ fn wp820_the_census_says_which_hold_keeps_an_entity() {
             .map(|row| (text(row, "name"), text(row, "cause")))
             .collect();
         causes.sort_unstable();
-        let want = [
-            ("legacy::Extra", "hold:inputs"),
-            ("legacy::h()", "hold:inputs"),
-            ("legacy::mine()", "hold:file"),
-            ("legacy::spare()", "hold:inputs"),
-        ];
+        let want = [("legacy::h()", "hold:named"), ("legacy::mine()", "hold:file")];
         assert_eq!(causes, want, "{standard}");
         let classes = get_field(census, "pinned_by_class").unwrap();
         let count = |class| get_u64(classes, class);
-        assert_eq!([count("hold:file"), count("hold:inputs")], [Some(1), Some(3)]);
-        assert_eq!(run.side("movers").len(), 2, "{standard}");
+        assert_eq!([count("hold:file"), count("hold:named")], [Some(1), Some(1)]);
+        assert_eq!(count("hold:inputs"), None);
+        assert_eq!(run.side("movers").len(), 4, "{standard}");
     }
 }
 

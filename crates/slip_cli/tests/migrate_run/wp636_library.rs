@@ -191,7 +191,7 @@ fn wp636_a_skipped_include_of_an_owned_file_publishes_nothing() {
 fn wp636_a_skipped_include_beside_a_shared_header_publishes_nothing() {
     let stays = [
         "unverified: Indeterminate: all of t.cpp: legacy::q()",
-        "unverified: Indeterminate: all that t.cpp reads: legacy::f()",
+        "unverified: Indeterminate, named in t.cpp: what t.cpp names: legacy::f()",
     ];
     a_skipped_include_publishes_nothing(
         "owned-shared",
@@ -248,8 +248,9 @@ template <class T> int show(const T &v) {
 const INFO_H: &str = "#pragma once\nnamespace legacy {\nstruct Info {\n  int v;\n};\n}\n";
 
 /// What the printer tries first differs, and a deduction has no digest in
-/// either image. The file's own function stays, which cures neither. Then all
-/// that the file reads stays, and the file that is independent of it moves.
+/// either image. The file's own function stays, which cures neither. Then the
+/// class that the file names stays (WP-934), and the file that is independent of
+/// it moves.
 #[test]
 fn wp636_all_that_a_file_reads_stays_last_when_it_has_a_difference() {
     let main = "#include \"dep/d.h\"\n#include \"dep/kit.h\"\n#include \"a.h\"
@@ -264,7 +265,7 @@ int main() { return legacy::q(); }\n";
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
         let stays = [
             "finding: DerivedChanged: all of m.cpp: legacy::q()",
-            "finding: DerivedChanged: all that m.cpp reads: legacy::Info",
+            "finding: DerivedChanged, named in m.cpp: what m.cpp names: legacy::Info",
         ];
         assert_eq!(causes(&root, &summary), stays);
         let census = get_field(&summary, "stayer_census").unwrap();
@@ -274,8 +275,8 @@ int main() { return legacy::q(); }\n";
 }
 
 /// The same two causes in a file that has no moving declaration of its own.
-/// All that it reads stays at once, a class that has no part in it too. A
-/// class that only another file reads moves.
+/// All that it names stays at once (WP-934), a class that has no part in it too.
+/// A class that only another file reads moves.
 #[test]
 fn wp636_a_class_that_the_rejected_file_does_not_read_moves() {
     let main = "#include \"dep/d.h\"\n#include \"dep/kit.h\"\n#include \"a.h\"\n#include \"b.h\"
@@ -293,7 +294,7 @@ int main() { return kit::show(legacy::Info{3}) + legacy::Other{2}.w; }\n";
         let options = ["--judged-control"];
         let summary = run_with_standard(&root, "", main, "", &files, &options, standard);
         assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-        let cause = "finding: DerivedChanged: all that m.cpp reads: ";
+        let cause = "finding: DerivedChanged, named in m.cpp: what m.cpp names: ";
         let stays = causes(&root, &summary);
         assert_eq!(stays, [format!("{cause}legacy::Info; legacy::Other")]);
         let census = get_field(&summary, "stayer_census").unwrap();

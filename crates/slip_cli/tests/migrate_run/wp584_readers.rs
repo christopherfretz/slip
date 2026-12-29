@@ -213,8 +213,10 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     let lost = format!("{of_b}: {REST}");
     let row = format!("b.cpp: diagnostic: {OPERANDS}");
     let rest = REST.replace("legacy::swap(legacy::Arg &, legacy::Arg &); ", "");
-    let left = format!("{of_b}: {rest}");
-    let stays = [SWAP, "diagnostic: legacy::eq()", &left];
+    // `b.cpp` names `text`, which stays first and cures nothing (WP-934).
+    let named = format!("diagnostic: {OPERANDS}, named in b.cpp: what b.cpp names: legacy::text()");
+    let left = format!("{of_b}: {}", rest.replace("; legacy::text()", ""));
+    let stays = [SWAP, "diagnostic: legacy::eq()", &*named, &left];
     let both = run("blind-changed", swap, breaks, ("refusal_free", &stays[..]));
     assert_eq!(rejection(both.why()), [&*row, "m.cpp: finding: DerivedChanged"]);
     let rejected = both.stopped("budget_exhausted");

@@ -466,7 +466,8 @@ int main() { return a() == 108 && b() == 108 && hash_value(llvm::Vec(3)) == 3 ? 
         let off = run("twelve", &files, policy, false, standard);
         let end = off.end();
         assert_eq!((end.stop, end.movers, end.stayers.len()), ("base_verified", 0, 16));
-        assert_eq!((end.plans, end.judgments), (2, 2), "{}", off.out);
+        // `a.cpp` and `b.cpp` name `Free`, which stays one plan before the rest (WP-934).
+        assert_eq!((end.plans, end.judgments), (3, 3), "{}", off.out);
     }
 }
 
@@ -525,7 +526,8 @@ inline int other(const Free &f) { return f.n; }
 
 /// A function that stays takes no class with it. Where its call is qualified
 /// the class and the three operators move. Where only the class finds it, the
-/// judge refuses that image, and keeps what the reader reads.
+/// judge refuses that image, and keeps the class, which `m.cpp` names (WP-934).
+/// The operators are then not found, and stay as all that the reader reads.
 #[test]
 fn wp819_a_function_that_stays_does_not_hold_its_class() {
     let member = |i| format!("  int m{i}() const {{ return v + {i}; }}\n");
@@ -568,7 +570,7 @@ int main() {{
                     assert_eq!((end.stop, end.plans), ("refusal_free", 1));
                     assert_eq!(end.stayers, [pick]);
                 } else {
-                    assert_eq!((end.stop, end.plans), ("base_verified", 2));
+                    assert_eq!((end.stop, end.plans), ("base_verified", 3));
                     assert!(ran.out.contains("use of undeclared identifier 'pick'"));
                 }
             }
@@ -817,7 +819,10 @@ int main() {{
 /// With the switch the run publishes after one judgment. `Loc`, its friend,
 /// its operators and `held` stay, each of `held` for the unit after it,
 /// `kept` stays for a tie, and `movers` units move. Without it none moves, after
-/// two plans, or after three if an error is put on a refused invocation first.
+/// two plans. It takes one more if an error is put on a refused invocation first,
+/// and one more if what `m.cpp` names stays before all that it reads (WP-934).
+/// That step is left out where `a.cpp`, which names nothing that moves, is
+/// refused too: the header that both read stays with it at once.
 fn holds_with_loc(
     tag: &str,
     program: [&str; 3],
@@ -848,7 +853,12 @@ fn holds_with_loc(
         // there is put on it, and the operator stays. The errors at the comparisons
         // have no place and return, so all that the reader has stays one plan later
         // than before WP-898.
-        let plans = if matches!(tag, "name-macro" | "name-class") { 3 } else { 2 };
+        let plans = match tag {
+            "name-macro" | "name-class" => 4,
+            "equal" | "instance" | "m" | "name-two" | "no-instance" | "ordinary-name"
+            | "second" | "u" => 3,
+            _ => 2,
+        };
         assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, plans), "{tag}");
         assert!(off.reached().is_empty(), "{}", off.out);
         on
@@ -1037,7 +1047,8 @@ inline int other(int x) { return x + 1; }
 
         let off = run("assert", &files, "", false, standard);
         let stayers = vec![plus, OTHER];
-        let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+        // `m.cpp` names `other`, which stays one plan before the operator (WP-934).
+        let end = End { stop: "base_verified", stayers, movers: 0, plans: 3, judgments: 3 };
         assert_eq!(off.end(), end, "{}", off.out);
     }
 }
@@ -1203,7 +1214,8 @@ fn wp857_an_operator_in_a_read_only_file_holds_its_function() {
 
         let off = run_read_only("ro-op", "return dep::P{1} + 1;", 2, false, standard);
         let end = off.end();
-        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, 2), "{}", off.out);
+        // `m.cpp` names `other`, which stays one plan before the rest (WP-934).
+        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, 3), "{}", off.out);
     }
 }
 
@@ -1211,14 +1223,14 @@ fn wp857_an_operator_in_a_read_only_file_holds_its_function() {
 /// calls `five(1)` (`h_ro`), and the call holds nothing. Other calls by name in
 /// a read-only file can hold. The judge decides about the image with the
 /// function moved: it refuses it, and nothing is published, as with the switch
-/// off.
+/// off. `m.cpp` names `other`, which stays one plan before the rest (WP-934).
 #[test]
 fn wp857_limit_a_call_by_name_in_a_read_only_file_holds_nothing() {
     for standard in SINCE_17 {
         for on in [true, false] {
             let ran = run_read_only("ro-name", "return five(1);", 5, on, standard);
             let stayers = vec!["llvm::five(int)", PLUS_NAME, OTHER];
-            let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+            let end = End { stop: "base_verified", stayers, movers: 0, plans: 3, judgments: 3 };
             assert_eq!(ran.end(), end, "{}", ran.out);
             assert!(ran.reached().is_empty(), "{}", ran.out);
         }
