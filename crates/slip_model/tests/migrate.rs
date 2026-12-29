@@ -79,6 +79,7 @@ fn base_map_shard() -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
         base_image: None,
     }
 }

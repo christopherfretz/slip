@@ -95,6 +95,7 @@ fn map_shard(owned_lists: Option<OwnedLists>) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
         base_image: None,
     }
 }

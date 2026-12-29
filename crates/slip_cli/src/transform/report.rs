@@ -12,7 +12,7 @@ use slip_exec::store::Store;
 use slip_model::declared::Declared;
 use slip_model::editset::EditSet;
 use slip_model::json::Value;
-use slip_model::result::{Category, Residue, TransformResult};
+use slip_model::result::{Category, Residue, TransformResult, residue_reasons};
 use slip_model::{Digest, Overlay, Plan};
 use slip_verify::run::Report;
 
@@ -258,6 +258,54 @@ pub struct Details<'a> {
     pub report_file: Option<&'a Path>,
     /// A canonical directory (`--relative-to`).
     pub relative_to: Option<&'a [u8]>,
+    /// The run is over every build there is (`spec/edits.md` §8.4, WP-947):
+    /// the places no observer judged are listed first, in one list.
+    pub listed: bool,
+    /// The scan step ran.
+    pub scanned: bool,
+}
+
+/// What the run did and what it left (`spec/edits.md` §8.4, §10.5; WP-947):
+/// `renamed <n> places; <m> written unjudged; <k> left`, then a line for
+/// each place not judged. `n` is the judged edits, `k` every residue that is
+/// neither a label nor edited.
+fn listed(d: &Details<'_>, out: &mut dyn Write) {
+    let judged = d.set.edits.iter().filter(|e| !e.is_unjudged()).count();
+    let places: Vec<&Residue> = d.result.residue.iter().filter(|r| !r.is_label()).collect();
+    let is_written = |r: &Residue| {
+        r.category == Category::NotCompiled && r.reasons & residue_reasons::UNJUDGED != 0
+    };
+    let written = places.iter().filter(|r| is_written(r)).count();
+    let _ = writeln!(
+        out,
+        "renamed {judged} places; {written} written unjudged; {} left",
+        places.len() - written
+    );
+    let lines = places.iter().map(|r| {
+        let mut line = b"place ".to_vec();
+        line.extend_from_slice(shown_path(&r.file, d.relative_to));
+        let what = if is_written(r) { "not judged, compiled in no build" } else { "left" };
+        line.extend_from_slice(
+            format!(":{}:{}: {}, {what}", r.line, r.column, class_name(r)).as_bytes(),
+        );
+        line
+    });
+    write_capped("place", lines, d.result_record, out);
+}
+
+/// The class of a place in its line: its category, or what the readers'
+/// records say of a `not_compiled` one.
+fn class_name(r: &Residue) -> &'static str {
+    match r.category {
+        Category::NotCompiled if r.reasons & residue_reasons::MADE_OPERAND != 0 => "made_operand",
+        Category::NotCompiled if r.reasons & residue_reasons::DROPPED_ARGUMENT != 0 => {
+            "dropped_argument"
+        }
+        Category::NotCompiled if r.reasons & residue_reasons::RECEIVED != 0 => "received",
+        Category::NotCompiled if r.reasons & residue_reasons::OTHER != 0 => "other",
+        Category::NotCompiled => "not_classified",
+        c => c.name(),
+    }
 }
 
 /// The detail lines of §10.5 in its order: `refusal`, `report`, `failed
@@ -265,6 +313,12 @@ pub struct Details<'a> {
 /// `instances:` heading and `instance` lines (the edit set's), `residue`.
 pub fn details(d: &Details<'_>, out: &mut dyn Write) {
     let rel = d.relative_to;
+    // Without a scan (a refused set, a run cut short) nothing is known to
+    // be left: `state` says so.
+    let listed_first = d.listed && d.scanned;
+    if listed_first {
+        listed(d, out);
+    }
     edit_set_head_details(d.set, d.plan, rel, &DiskFiles, d.set_record, out);
     if let Some(r) = d.report {
         findings(r, rel, d.report_file, out);
@@ -335,7 +389,9 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         write_capped("spelling", spellings, d.result_record, out);
     }
     edit_set_exempt_details(d.set, d.plan, rel, &DiskFiles, d.set_record, out);
-    let residue = d.result.residue.iter().map(|r| {
+    let residue: Vec<&Residue> =
+        d.result.residue.iter().filter(|r| !listed_first || r.is_label()).collect();
+    let residue = residue.into_iter().map(|r| {
         let mut line = format!("residue {}: ", r.category.name()).into_bytes();
         line.extend_from_slice(shown_path(&r.file, rel));
         line.extend_from_slice(format!(":{}:{}", r.line, r.column).as_bytes());
@@ -656,6 +712,7 @@ mod tests {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            uncovered: None,
             base_image: None,
         }
     }

@@ -230,6 +230,12 @@ pub struct Shard {
     /// in `Verdict::only_pre` / `Verdict::only_post`, with side, display name,
     /// and first-mark position. Report-only: never affects a verdict.
     pub one_sided_derived: Option<crate::verdict::OneSidedDerivedSection>,
+    /// Section 70 (ignorable): the places that spell a rename's old name in
+    /// an owned file this observer read and that no claim of its `edits`
+    /// covers, with what the preprocessing record says of each
+    /// (`spec/edits.md` §8.4; WP-947); only for phase `Map` and status
+    /// `Ok`, and not empty.
+    pub uncovered: Option<Vec<crate::uncovered::Uncovered>>,
     /// Section 51 (critical): content id of the base image (`IMAG`) observed
     /// by a pass `k > 1` map job (`spec/edits.md` §8, M4; WP-464). Only for
     /// phase `Map`; absent for base `T(0)` map jobs and verify shards.

@@ -1633,8 +1633,8 @@ fn result_v3() -> TransformResult {
     x
 }
 
-// spec/edits.md §8.5 (WP-111, WP-154, WP-284, WP-290): `RSLT` reads versions 2
-// to 6; version 1 and version 7 are refused, from bytes (`UnsupportedVersion` at
+// spec/edits.md §8.5 (WP-111, WP-154, WP-284, WP-290, WP-947): `RSLT` reads versions
+// 2 to 7; version 1 and version 8 are refused, from bytes (`UnsupportedVersion` at
 // the version field) and from JSON (at `version`).
 #[test]
 fn result_version_1_is_refused() {
@@ -1642,7 +1642,7 @@ fn result_version_1_is_refused() {
     assert_eq!(&bytes[12..16], &[2, 0, 0, 0]);
     TransformResult::from_bytes(&bytes).unwrap();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
-    for v in [1u32, 7] {
+    for v in [1u32, 8] {
         let mut w = Writer::new(*b"RSLT", v);
         w.section(1, payload);
         let old = w.finish();
@@ -1652,7 +1652,7 @@ fn result_version_1_is_refused() {
             "{v}"
         );
     }
-    for v in [1i128, 7] {
+    for v in [1i128, 8] {
         let mut j = small_result().to_json();
         set(&mut j, &["version"], Value::Int(v));
         let e = TransformResult::from_json(&j).unwrap_err();
@@ -4621,4 +4621,54 @@ fn result_v3_tokens_and_residue_reasons_round_trip_and_invariants() {
         "sections.result.tokens.tokens[0]",
         "a verified result has a token that is not vouched or covered",
     );
+}
+
+// spec/edits.md §8.4, §8.5 (WP-947): version 7 has the class of each
+// `not_compiled` place; a result without one keeps its version and bytes.
+#[test]
+fn result_v7_classes_of_uncompiled_places_round_trip_and_invariants() {
+    use slip_model::result::residue_reasons::{
+        DROPPED_ARGUMENT, MADE_OPERAND, OTHER, RECEIVED, UNJUDGED,
+    };
+    for reasons in [MADE_OPERAND, DROPPED_ARGUMENT, OTHER, RECEIVED, DROPPED_ARGUMENT | UNJUDGED] {
+        let mut x = result();
+        x.residue[2].reasons = reasons;
+        x.validate().unwrap();
+        let bytes = x.to_bytes();
+        assert_eq!(&bytes[12..16], &7u32.to_le_bytes(), "{reasons}");
+        assert_eq!(TransformResult::from_bytes(&bytes).unwrap(), x);
+        let parsed = parse(&dump(&bytes).unwrap());
+        assert_eq!(TransformResult::from_json(&parsed).unwrap(), x);
+        assert_eq!(undump(&parsed).unwrap(), bytes);
+
+        // The same list under version 6, and version 7 without a class.
+        let mut old = x.to_json();
+        set(&mut old, &["version"], Value::Int(6));
+        let e = TransformResult::from_json(&old).unwrap_err();
+        assert_eq!(e.message, "a version below 7 result has a classed not_compiled residue");
+        let mut none = x.to_json();
+        set(&mut none, &["sections", "result", "residue", "2", "reasons"], Value::Int(0));
+        let e = TransformResult::from_json(&none).unwrap_err();
+        assert_eq!(e.message, "a version 7 result has no classed not_compiled residue");
+    }
+    for reasons in [
+        UNJUDGED,
+        MADE_OPERAND | UNJUDGED,
+        MADE_OPERAND | OTHER,
+        RECEIVED | OTHER,
+        RECEIVED | UNJUDGED,
+        DROPPED_ARGUMENT | 1,
+        OTHER | 128,
+    ] {
+        let mut x = result();
+        x.residue[2].reasons = reasons;
+        let e = x.validate().unwrap_err();
+        assert!(e.contains("residue[2].reasons") && e.contains("not one class"), "{reasons}: {e}");
+    }
+    // A dependent place, a mention and a file in no plan have no class.
+    for i in [0, 1, 3] {
+        let mut x = result();
+        x.residue[i].reasons = OTHER;
+        assert!(x.validate().unwrap_err().contains("a bit above 1 set"), "{i}");
+    }
 }

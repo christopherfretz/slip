@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::Path;
 
-use slip_model::container::{TRAILER_LEN, Writer};
+use slip_model::container::{Reader, TRAILER_LEN, Writer};
 use slip_model::edits::{
     Changed, Claim, Edits, Failure, FailureKind, HostRefusal, Instance, Link, MacroSite, Piece,
     Place, Reason, Report, Role, SCHEME, Severity, SourcePlace, Stance, Subject, subject_flags,
@@ -21,6 +21,7 @@ use slip_model::transform::{
     Ownership, Rename, Script, TargetKind, Transform, TransformKind, covers, is_canonical,
     is_file_path,
 };
+use slip_model::uncovered::{Uncovered, UncoveredClass};
 use slip_model::wire::{Encoder, Error, ErrorKind};
 use slip_model::{Counter, Digest, FileRef, Outcome, Phase, Shard, Status};
 
@@ -615,6 +616,7 @@ fn map_shard(edits: Edits) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
         base_image: None,
     }
 }
@@ -700,6 +702,7 @@ fn small() -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
         base_image: None,
     }
 }
@@ -2984,4 +2987,67 @@ fn free_in_section_of_a_map_shard() {
     s.edits.as_mut().unwrap().free_in = Some(FreeIn::default());
     let e = s.validate().unwrap_err();
     assert_eq!(e, "sections.free_in: a free_in section of a failed run");
+}
+
+// Section 70 (`uncovered`, ignorable; `spec/model.md` §8, `spec/edits.md`
+// §8.4, WP-947) of a map shard: round trips, and a reader that does not
+// know it reads the shard without it.
+
+fn uncovered_shard() -> Shard {
+    let at = |input, lo, class| Uncovered { input, lo, hi: lo + 1, class };
+    let mut s = map_shard(empty_edits());
+    s.uncovered = Some(vec![
+        at(0, 4, UncoveredClass::MadeOperand),
+        at(0, 9, UncoveredClass::DroppedArgument),
+        at(1, 0, UncoveredClass::Other),
+        at(1, 59, UncoveredClass::Received),
+    ]);
+    s
+}
+
+#[test]
+fn section_70_round_trips_and_is_ignorable() {
+    let s = uncovered_shard();
+    s.validate().unwrap();
+    let bytes = s.to_bytes();
+    assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
+    assert_eq!(Shard::from_json(&s.to_json()).unwrap(), s);
+    let text = dump(&bytes).unwrap();
+    for class in ["made_operand", "dropped_argument", "other", "received"] {
+        assert!(text.contains(&format!("\"class\": \"{class}\"")), "{text}");
+    }
+    assert_eq!(undump(&json::parse(text.as_bytes()).unwrap()).unwrap(), bytes);
+
+    let r = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
+    let ids: Vec<u64> = r.ids().collect();
+    assert!(ids.contains(&70), "{ids:?}");
+    let mut w = Writer::new(Shard::KIND, Shard::VERSION);
+    for id in ids.into_iter().filter(|&id| id != 70) {
+        w.section(id, r.section(id).unwrap());
+    }
+    assert_eq!(w.finish(), map_shard(empty_edits()).to_bytes());
+}
+
+#[test]
+fn section_70_invariants() {
+    type Change = fn(&mut Vec<Uncovered>);
+    let cases: [(Change, &str); 6] = [
+        (|l| l.clear(), "an uncovered section is empty"),
+        (|l| l.swap(0, 1), "not strictly ascending by (input, lo)"),
+        (|l| l[1].lo = l[0].lo, "not strictly ascending by (input, lo)"),
+        (|l| l[3].input = 2, "names no input"),
+        (|l| l[3].hi = 61, "empty or not within its input"),
+        (|l| l[0].hi = l[0].lo, "empty or not within its input"),
+    ];
+    for (mutate, want) in cases {
+        let mut s = uncovered_shard();
+        mutate(s.uncovered.as_mut().unwrap());
+        let err = s.validate().unwrap_err();
+        assert!(err.contains("sections.uncovered") && err.contains(want), "{want}: {err}");
+        let je = Shard::from_json(&s.to_json()).unwrap_err();
+        assert!(je.message.contains(want), "{want}: {je:?}");
+    }
+    let mut s = uncovered_shard();
+    s.edits = None;
+    assert!(s.validate().is_err());
 }

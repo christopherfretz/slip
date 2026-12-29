@@ -942,6 +942,7 @@ mod tests {
             blame: None,
             one_sided_derived: None,
             outcome_digest: None,
+            uncovered: None,
             base_image: None,
         };
         Loaded {
