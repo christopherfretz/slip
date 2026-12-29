@@ -242,26 +242,30 @@ fn wp571_a_reader_accepted_by_outcome_still_publishes() {
     let [("legacy::f()", Some(_))] = run.splits("direct")[..] else { panic!("{:?}", run.summary) };
 }
 
-/// What a run does today, not what it should do: one name verify has no
+/// What a run does today, not what it should do: one line verify has no
 /// verdict on holds back the whole image. `b.cpp` reads nothing that moves,
 /// and the image is right, as ordinary mode shows. Verify does not account
-/// for the qualifier of `p->Q::~Q()`
-/// (`unaccounted spelling/pseudo-destructor-qualifier`); WP-616 is to treat
-/// it. Without the qualifier the same program is published.
+/// for the call of a closure in a `static_assert`. Without that line the same
+/// program is published, also with the qualifier of `p->Q::~Q()`, which held it
+/// back until the front end kept it.
 #[test]
 fn wp571_a_reader_of_no_mover_can_hold_back_the_image() {
     let main = "namespace legacy { int moves() { return 5; } }\n\
                 int main() { return legacy::moves(); }\n";
     let other = "#include \"dep/q.h\"\nint other() { Q q; return gone(&q); }\n";
-    let header = |name: &str| {
+    let header = |name: &str, rest: &str| {
         format!(
             "#pragma once\nstruct Q {{ int v = 1; }};\n\
-             template <class T> int gone(T *p) {{ return (p->{name}(), 7); }}\n"
+             template <class T> int gone(T *p) {{ return (p->{name}(), 7); }}\n{rest}"
         )
     };
-    for (name, written, published) in [("qualified", "Q::~Q", false), ("unqualified", "~T", true)] {
+    for (name, written, rest, published) in [
+        ("undecided", "~T", "static_assert([] { return 4; }() == 4);\n", false),
+        ("qualified", "Q::~Q", "", true),
+        ("unqualified", "~T", "", true),
+    ] {
         let tag = format!("wp571-no-mover-{name}");
-        let header = header(written);
+        let header = header(written, rest);
         let extra = [("b.cpp", other), ("dep/q.h", header.as_str())];
         for (mode, options) in [("ladders", LADDERS), ("ordinary", &[])] {
             let tag = format!("{tag}-{mode}");

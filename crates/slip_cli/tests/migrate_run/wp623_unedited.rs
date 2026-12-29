@@ -254,9 +254,10 @@ const UNDECIDED: &str = "static_assert([] { return 4; }() == 4);\n";
 /// `legacy::moves` moves in `m.cpp`, and nothing else does.
 const MOVES: &str = "namespace legacy { int moves() { return 7; } }\nint other();\n\
                      int main() { return legacy::moves() + other(); }\n";
-/// A read-only template that no digest decides.
+/// A read-only header with a line that no digest decides, [`UNDECIDED`].
 const GONE: &str = "#pragma once\nstruct Q { int v = 1; };\n\
-                    template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }\n";
+                    template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }\n\
+                    static_assert([] { return 4; }() == 4);\n";
 
 /// The only undecided part is in `b.cpp`, which no edit reaches. In the
 /// `wp584_limit_*` tests, the same part in an edited file keeps the image back.
@@ -537,7 +538,7 @@ fn wp623_the_same_header_in_an_edited_reader_is_judged() {
         let run = Judged { root, summary, standard, program };
         assert_eq!(movers(&run.summary), Some(1), "{standard}");
         let stay = format!(
-            "unaccounted spelling/pseudo-destructor-qualifier; {NOT_CLOSED}: \
+            "unsupported local/closure-owner; {NOT_CLOSED}: \
              all that b.cpp reads: legacy::also()"
         );
         assert_eq!(causes(&run.root, &run.summary), [stay], "{standard}");
@@ -678,13 +679,13 @@ fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
     }
 }
 
-/// More rows than the report lists: it says how many it leaves out. A function
-/// has two.
+/// More rows than the report lists: it says how many it leaves out. Each line
+/// has one.
 #[test]
 fn wp623_the_rows_that_the_report_leaves_out_are_counted() {
-    let part = |i| format!("template <class T> int h{i}(T *p) {{ return (p->Q::~Q(), 7); }}\n");
-    let parts: String = (0..35).map(part).collect();
-    let b = format!("struct Q {{ int v; }};\n{parts}int other() {{ return 0; }}\n");
+    let part = |i| format!("static_assert([] {{ return {i}; }}() == {i});\n");
+    let parts: String = (0..70).map(part).collect();
+    let b = format!("{parts}int other() {{ return 0; }}\n");
     let files = [("m.cpp", MOVES), ("b.cpp", &b)];
     for standard in ALL {
         let run = judge("rows", standard, &files, &[]);

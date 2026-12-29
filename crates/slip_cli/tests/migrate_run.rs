@@ -3527,10 +3527,10 @@ mod wp636_proposals;
 #[path = "migrate_run/wp636_rejected_readers.rs"]
 mod wp636_rejected_readers;
 
-#[path = "migrate_run/wp636_stays.rs"]
-mod wp636_stays;
 #[path = "migrate_run/outcome_digest.rs"]
 mod outcome_digest;
+#[path = "migrate_run/wp636_stays.rs"]
+mod wp636_stays;
 #[path = "migrate_run/wp942_one_pass.rs"]
 mod wp942_one_pass;
 

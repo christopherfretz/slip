@@ -270,7 +270,8 @@ fn wp942_the_sources_are_never_written() {
 #[test]
 fn wp942_each_reader_counts_for_the_judge_that_accepted_it() {
     let equal = "#pragma once\nstruct Q { int v = 1; };\n\
-                 template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }\n";
+                 template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }\n\
+                 static_assert([] { return 4; }() == 4);\n";
     let uses_equal = "#include \"dep/equal.h\"\nnamespace legacy { int b() { return 0; } }\n\
                       int other() { Q q; return gone(&q) + legacy::b(); }\n";
     let os = "#pragma once\nnamespace acme { struct OS { int n = 0; \

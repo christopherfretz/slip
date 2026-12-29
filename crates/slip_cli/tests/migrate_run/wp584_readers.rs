@@ -319,19 +319,23 @@ int main() { return c(legacy::A{1}); }
 }
 
 /// A read-only header with a pseudo-destructor, and a file that reads it.
+/// The last line is what verify has no verdict on. It was the qualifier of the
+/// destructor until the front end kept it.
 pub(super) const DESTROYS: &str = "struct Q { int v = 1; };
 template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }
+static_assert([] { return 4; }() == 4);
 ";
 pub(super) const APART: &str = "namespace legacy { int unrelated() { return 0; } }
 int main() { return legacy::unrelated() + 7; }
 ";
 
-/// STATED LIMITS, not wanted behaviour. Verify has no reading for the
-/// qualifier of a pseudo-destructor and rejects an edited reader of one
+/// STATED LIMITS, not wanted behaviour. Verify has no reading for a closure
+/// that a `static_assert` calls and rejects an edited reader of one
 /// (`lost-read`; WP-623 has the reader that no edit reaches). The reason is
 /// that of WP-794: in the closed world the comparison decides such a reader
-/// (`closed_world_limits.rs`). The
-/// qualifier gets no new spelling either (WP-567), so a template
+/// (`closed_world_limits.rs`). The qualifier of a pseudo-destructor is read
+/// (`derived_rows::a_qualified_pseudo_destructor_is_verified_and_published`).
+/// It gets no new spelling (WP-567), so a template
 /// that moves with one does not build (`lost-qualified`, WP-616). An
 /// unqualified one in a moving template is a changed reading without a site
 /// (`lost-plain`, WP-624). All but `lost-qualified` are right images: the one
@@ -352,10 +356,10 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
     let plain = template("p->~B()");
     let reads = format!("#include \"dep/dep.h\"\n{APART}");
     let read = format!(
-        "unaccounted spelling/pseudo-destructor-qualifier; {NOT_CLOSED}: all that m.cpp reads: \
+        "unsupported local/closure-owner; {NOT_CLOSED}: all that m.cpp reads: \
          legacy::unrelated()"
     );
-    let undecided = &[("unverified", "DerivedIndeterminate"), ("unverified", "Indeterminate")][..];
+    let undecided = &[("unverified", "Indeterminate")][..];
     let changed =
         &[("finding", "Changed"), ("finding", "DerivedChanged"), ("finding", "DerivedChanged")][..];
     let broken = &[(

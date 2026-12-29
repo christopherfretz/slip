@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use slip_cli::args::{
     self, DEFAULT_FINDINGS, DEFAULT_LOCATE, DEFAULT_STORE, DEFAULT_WORKER_JOBS,
-    DEFAULT_WORKER_STACK, Db, DeclareArgs, DigestUse, ImageArgs, Invocation, ParseArgs, PlanArgs, PlanSource,
-    RunArgs, UnitsArgs, UsageError, VerifyArgs, WorkerArgs, parse_size,
+    DEFAULT_WORKER_STACK, Db, DeclareArgs, DigestUse, ImageArgs, Invocation, ParseArgs, PlanArgs,
+    PlanSource, RunArgs, UnitsArgs, UsageError, VerifyArgs, WorkerArgs, parse_size,
 };
 
 fn os(words: &[&str]) -> Vec<OsString> {
@@ -1311,6 +1311,10 @@ fn wp953_the_outcome_digest_is_for_the_judged_control() {
         let error = run(options).unwrap_err();
         assert!(error.contains(why), "{options}: {error}");
     }
+    // A rename never asks the digest.
+    let rename = "rename --db c.json --owned /s --from legacy --to acme --outcome-digest first";
+    let error = parse(&rename.split_whitespace().collect::<Vec<_>>()).map(|_| ()).unwrap_err();
+    assert!(error.to_string().contains("--outcome-digest"), "{error}");
 }
 
 /// WP-827: only a run with the judged control hands the trial switch to its workers.

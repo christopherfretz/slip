@@ -37,12 +37,13 @@ lost-directives 8 control_argument_23_m.cpp open_declaration_same_23_m.cpp
 lost-lookup 38 constraint_klass_23_m.cpp control_lost_lookup_records.cpp
 lost-recorded 44 control_call_23_m.cpp control_member_23_m.cpp control_operand_23_m.cpp control_tdefault_23_m.cpp
 lost-string 3 control_lost_string_constant.cpp
-not-recorded 14
+not-recorded 10
 one-image 58 control_one_image.cpp key_other_tmpl_k.cpp
 order 2
 other-callee 20 control_other_callee.cpp
 outside 16 control_outside_same_name.cpp
 places 7 same_body_ctl_23_m.cpp same_default_arg_23_m.cpp same_default_arg_tmpl_23_m.cpp same_default_member_23_m.cpp same_generic_lambda_23_m.cpp same_member_init_23_m.cpp same_var_tmpl_23_m.cpp
+qualified-destructors 0 dtor_class_23.cpp dtor_class_apart_23.cpp dtor_param_23.cpp dtor_param_apart_23.cpp
 recorded 22 control_recorded.cpp plain_block_function_23_m.cpp plain_cast_23_m.cpp plain_condition_23_m.cpp plain_elaborated_23_m.cpp plain_header_23_h.h plain_two_functions_23_m.cpp
 statement 22 control_plain_23.cpp
 strings 7 plain_alias_23_m.cpp plain_decltype_23_m.cpp plain_trailing_23_m.cpp plain_variable_23_m.cpp

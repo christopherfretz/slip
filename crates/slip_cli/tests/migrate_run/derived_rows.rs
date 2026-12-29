@@ -1288,6 +1288,20 @@ fn a_unit_not_recorded_in_either_image_does_not_reject() {
     }
 }
 
+/// These were programs of the fixture above until the front end kept the qualifier
+/// of `p->Q::~Q()`. Verify has no cause left against them, and all modes publish
+/// them.
+#[test]
+fn a_qualified_pseudo_destructor_is_verified_and_published() {
+    let _back_out = back_out::back_out();
+    let fixture = include_str!("derived_rows/qualified_destructors.txt");
+    check("qualified-destructors", fixture, moved);
+    let root = test_root("wp609-qualified-destructors-causes");
+    for p in &programs(fixture) {
+        assert_eq!(causes(&root, p), [] as [&str; 0], "{}", p.name);
+    }
+}
+
 #[test]
 fn an_order_unit_that_is_not_complete_does_not_reject() {
     let _back_out = back_out::back_out();

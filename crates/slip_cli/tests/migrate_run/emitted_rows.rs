@@ -70,7 +70,7 @@ namespace legacy { struct S { int v; }; inline int f(S s) { return s.v; } }
 
 /// A program in `root` that is `clang++-19` with `more` words if the file it
 /// compiles is an image.
-fn clang_for_images(root: &Path, more: &str) -> String {
+pub(super) fn clang_for_images(root: &Path, more: &str) -> String {
     use std::os::unix::fs::PermissionsExt;
     let program = root.join("clang++-19");
     let text = format!(
