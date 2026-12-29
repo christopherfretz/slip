@@ -4295,15 +4295,24 @@ defined. One is marked when any of these holds:
    (`DefinitionBits::TRIVIAL_DTOR`), or a chain of more than 256 such
    steps.
 5. It is a variable that is not **constant-initialised**. It is when one
-   of these holds: its evaluated state (`VarData::eval`, read in
-   definition mode over every declaration) is `Value`; no declaration has
+   of these holds: the program demands a constant, and the evaluated state
+   (`VarData::eval`, read in definition mode over every declaration) is
+   `Value`; no declaration has
    an initialiser and its type is not a class, or is a class, or an array
    of one, whose default constructor is trivial (`TRIVIAL_DEFAULT_CTOR`
    set and `NONTRIVIAL_DEFAULT_CTOR` clear); its initialiser is the call
    of a trivial constructor with no argument
    (`Ast::is_trivial_default_construction`: Kiln's form of `K k;`); or
    its type is arithmetic, enumeration, pointer or reference and its
-   initialiser is **plainly constant**.
+   initialiser is **plainly constant**. The program demands a constant of a
+   variable that is `constexpr` or `constinit` on any declaration, and of a
+   `const` static data member of integral or enumeration type that is
+   initialised in its class and not inline
+   (`start_up::demands_constant`). For any other variable a `Value` is what
+   the front end's own evaluation gives (Kiln WP-5584 records it for each
+   variable of static storage), and not what the compiler of the database
+   does: g++ gives up a loop of more than 262144 turns and runs the
+   initialiser at start-up (WP-903).
 6. It has an assembler label (`ASM_LABEL`; WP-609): a declaration of
    another name, here or in another unit, may have the same label, and so
    refer to it. A member function of a local class has no unit of its own:
@@ -4311,9 +4320,9 @@ defined. One is marked when any of these holds:
    three attributes do. A declaration at block scope with a label marks only
    where the front end has a definition of that function: else it names one
    that is elsewhere. With one of the attributes it marks without that. The
-   definition inherits the attribute, for the compiler also where a friend
-   declaration comes between the two or is the definition, and the front end
-   does not join these. That is a mark too many where no definition inherits
+   definition inherits the attribute, also where a friend declaration comes
+   between the two or is the definition: the front end joins the two since
+   Kiln WP-5751. That is a mark too many where no definition inherits
    it: the function is defined in another unit or nowhere, or by a friend
    declaration of a class template.
 7. It is a function defined by a friend declaration that instantiating a
@@ -4331,11 +4340,7 @@ defined. One is marked when any of these holds:
 
 A unit in a **collision** (§3.4) is marked whatever its entity is
 (WP-609). Several entities have its key, so which declarations are one
-entity is not known, and rule 7 cannot be decided: the front end does not
-join a friend with a declaration at block scope before it, and the friend
-has then no declaration outside its class. This needs a unit of the other
-declaration. An entity that only templated bodies declare has none, so there
-the friend is alone with its key and has no mark (below).
+entity is not known, and rule 7 cannot be decided.
 
 Thread-local variables follow the same rules as variables of static
 storage duration.
@@ -4400,24 +4405,25 @@ standard leaves open ([basic.start.dynamic]: their initialisation is
 unordered). Two more are known wrong, and `verify` accepts an image that
 changes what the program does:
 
-- a function that only a friend declaration defines, and that only
-  declarations at block scope in **templated** bodies name: there is no
-  collision (above), and rule 7 finds no declaration outside the class;
 - a variable that takes an assembler label, or a variable or a function that
   takes a section, from a declaration at block scope in a function that one
   image alone instantiates. The definition is in both images, and in one of
   them under another name or in another section. Rule 2 reads the local
-  functions only, and no rule reads a section. A function that takes a label
-  so is missed too where a friend declaration comes between the two: the
-  front end does not join them, and rule 6 finds no definition.
+  functions only, and no rule reads a section;
+- a `const` static data member of integral or enumeration type that is
+  initialised in its class by something that g++ computes at start-up. The
+  program must give a constant there ([class.static.data]), so rule 5 takes
+  the front end's value; g++ does not enforce that.
 
-`definitions_without_a_row.rs` of the tests of `migrate run` pins both. No
-rule is to be added here for them: WP-711 compares the definitions that both
-images make, by name, section and kind.
+`definitions_without_a_row.rs` of the tests of `migrate run` pins the first,
+`static_init_5584.rs` the second. No rule is to be added here for the first:
+WP-711 compares the definitions that both images make, by name, section and
+kind.
 
 A mark too many is a finding too many; a mark too few a wrong `verified`.
 The marks too many that remain are listed in `spec/landed/verify/WP-155.md`
-§1 (a class initialised by a constexpr constructor is the known one).
+§1 (a class initialised by a constexpr constructor is the known one: the
+front end finds its value, but the program does not demand a constant).
 
 - A declared unit belongs to the group of the file that holds the entity's
   first declaration in the translation unit that has a location (below). A derived unit belongs to the
