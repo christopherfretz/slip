@@ -368,3 +368,23 @@ fn zz_is_not_published(tag: &str, text: &str, compiler: &Compiler, options: &[&s
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     assert_eq!(patch, "", "{tag}: code {code}\n{said}");
 }
+
+/// Probe: a reader that the digest refuses is in an item of its kind, also
+/// where verify has rows of its own that it cannot decide.
+#[test]
+fn zz_wp953_a_reader_that_the_digest_refuses_has_a_digest_item() {
+    let source = "#include \"dep/x.h\"\n\
+        namespace legacy { template <class T> int h() { return sizeof(char[1u <= T(1) ? 1 : 2]); } }\n\
+        namespace legacy { template<class T> constexpr bool operator<=(unsigned, T) { return false; } }\n\
+        int main() { return legacy::h<acme::X>() - 1; }\n";
+    let header = "#pragma once\nnamespace acme { struct X { constexpr explicit X(unsigned) {} };\n\
+        constexpr bool operator<=(long, X) { return true; } }\n";
+    let root = test_root("wp953-zz-digest-item");
+    let options: &[&str] = &["--judged-control", "--closed-world", "--outcome-digest", "only"];
+    let (code, said) =
+        run_text(&root, "20", source, "stay legacy::h\n", &[("dep/x.h", header)], (options, "c++20"), |_| {});
+    assert_eq!(code, 1, "{said}");
+    assert!(said.contains("the outcome digest is different"), "{said}");
+    let summary = fs::read_to_string(root.join("summary.json")).unwrap();
+    assert!(summary.contains("\"kind\": \"digest_different\""), "{summary}");
+}
