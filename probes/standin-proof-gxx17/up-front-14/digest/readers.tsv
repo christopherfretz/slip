@@ -1,0 +1,105 @@
+reader	records	digest	position_rows	name_text_rows	spelled_text_rows	reason	compiled	comparison_class
+AArch64.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+AMDGPU.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+ARC.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+ARM.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+ASTSourceDescriptor.cpp	undecided	equal	0	0	0	-	equal	differing rows
+AVR.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+Attributes.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+BPF.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+Builtins.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+CLWarnings.cpp	accepted	equal	0	0	0	-	equal	equal rows
+CSKY.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+CharInfo.cpp	undecided	equal	0	0	0	-	equal	equal rows
+CharInfoTest.cpp	undecided	equal_in_core	0	0	16	-	strings	equal rows
+CodeGenOptions.cpp	undecided	equal	0	0	0	-	equal	differing rows
+Cuda.cpp	undecided	equal	0	0	0	-	equal	equal rows
+DarwinSDKInfo.cpp	undecided	unknown	0	0	0	NotCovered(type as written)	equal	equal rows
+DarwinSDKInfoTest.cpp	undecided	equal_in_core	0	0	7	-	strings	equal rows
+DependencyDirectivesScanner.cpp	undecided	different	0	0	0	-	equal	differing rows
+Diagnostic.cpp	undecided	unknown	0	0	0	RefersToUnkeyable(Unsupported)	equal	differing rows
+DiagnosticIDs.cpp	undecided	equal	0	0	0	-	equal	differing rows
+DiagnosticOptions.cpp	undecided	equal	0	0	0	-	equal	differing rows
+DiagnosticTest.cpp	undecided	equal_in_core	0	0	1	-	strings	differing rows
+DirectX.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+ExpressionTraits.cpp	accepted	equal	0	0	0	-	equal	equal rows
+FileEntry.cpp	undecided	equal	0	0	0	-	equal	differing rows
+FileEntryTest.cpp	undecided	equal	0	0	0	-	equal	differing rows
+FileManager.cpp	undecided	unknown	0	0	0	RefersToUnkeyable(Unsupported)	equal	differing rows
+FileManagerTest.cpp	undecided	equal	0	0	0	-	equal	differing rows
+FileSystemStatCache.cpp	undecided	equal	0	0	0	-	equal	equal rows
+HeaderMap.cpp	undecided	equal	0	0	0	-	equal	differing rows
+HeaderSearch.cpp	undecided	different	0	0	0	-	equal	differing rows
+Hexagon.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+IdentifierTable.cpp	undecided	different	0	0	0	-	equal	differing rows
+InitHeaderSearch.cpp	undecided	different	0	0	0	-	equal	differing rows
+Lanai.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+LangOptions.cpp	undecided	equal	0	0	0	-	equal	differing rows
+LangStandards.cpp	undecided	equal	0	0	0	-	equal	equal rows
+Le64.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+Lexer.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+LineOffsetMappingTest.cpp	undecided	equal	0	0	0	-	equal	differing rows
+LiteralSupport.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+LoongArch.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+M68k.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+MSP430.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+MacroArgs.cpp	undecided	different	0	0	0	-	equal	differing rows
+MacroInfo.cpp	undecided	different	0	0	0	RefersToUnkeyable(Unsupported)	equal	differing rows
+MakeSupport.cpp	undecided	equal	0	0	0	-	equal	equal rows
+Mips.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+Module.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+ModuleMap.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+NVPTX.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+NoSanitizeList.cpp	undecided	equal	0	0	0	-	equal	differing rows
+OSTargets.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+ObjCRuntime.cpp	undecided	unknown	0	0	0	NotCovered(type as written)	equal	differing rows
+OpenCLOptions.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+OpenMPKinds.cpp	undecided	equal	0	0	0	-	equal	differing rows
+OperatorPrecedence.cpp	accepted	equal	0	0	0	-	equal	equal rows
+PNaCl.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+PPC.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+PPCaching.cpp	undecided	different	0	0	0	-	equal	differing rows
+PPCallbacks.cpp	undecided	equal	0	0	0	-	equal	differing rows
+PPConditionalDirectiveRecord.cpp	undecided	equal	0	0	0	-	equal	differing rows
+PPDirectives.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+PPExpressions.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+PPLexerChange.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+PPMacroExpansion.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+ParsedAttrInfo.cpp	undecided	equal	0	0	0	-	equal	differing rows
+Pragma.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+PreprocessingRecord.cpp	undecided	unknown	0	0	0	RefersToUnkeyable(Unsupported)	equal	differing rows
+Preprocessor.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+PreprocessorLexer.cpp	undecided	different	0	0	0	RefersToUnkeyable(Unsupported)	equal	differing rows
+ProfileList.cpp	undecided	different	0	0	0	-	equal	differing rows
+RISCV.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+RISCVVIntrinsicUtils.cpp	undecided	equal	0	0	0	-	equal	equal rows
+SPIR.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+SanitizerSpecialCaseList.cpp	undecided	different	0	0	0	-	equal	equal rows
+Sanitizers.cpp	undecided	equal	0	0	0	-	equal	equal rows
+SanitizersTest.cpp	undecided	equal	0	0	0	-	equal	equal rows
+Sarif.cpp	undecided	unknown	0	0	0	RefersToUnkeyable(Unsupported)	equal	differing rows
+SarifTest.cpp	undecided	unknown	0	0	1	NotCovered(type as written)	equal	differing rows
+ScratchBuffer.cpp	undecided	unknown	0	0	0	RefersToUnkeyable(Unsupported)	equal	differing rows
+SourceLocation.cpp	undecided	unknown	0	0	0	RefersToUnkeyable(Unsupported)	equal	differing rows
+SourceManager.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationAmbiguous	equal	differing rows
+SourceManagerTest.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	differs	refused
+SourceMgrAdapter.cpp	undecided	unknown	0	0	0	RefersToUnkeyable(Unsupported)	equal	differing rows
+Sparc.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+Stack.cpp	undecided	equal	0	0	0	-	equal	equal rows
+SystemZ.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+TCE.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+TargetID.cpp	undecided	unknown	0	0	0	NotCovered(type as written) | RefersToUnkeyable(Unsupported)	equal	equal rows
+TargetInfo.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+Targets.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+TokenConcatenation.cpp	undecided	different	0	0	0	-	equal	differing rows
+TokenKinds.cpp	accepted	equal	0	0	0	-	equal	equal rows
+TokenLexer.cpp	undecided	different	0	0	0	RefersToUnkeyable(Unsupported)	equal	differing rows
+TypeTraits.cpp	accepted	equal	0	0	0	-	equal	equal rows
+VE.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+Version.cpp	undecided	equal	0	0	0	-	equal	equal rows
+Warnings.cpp	undecided	equal	0	0	0	-	equal	differing rows
+WebAssembly.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+X86.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+XCore.cpp	undecided	unknown	0	0	0	source: the front end refuses the move of the plan: DestinationCollision Redundant: `clang::operator~` and `llvm::operator~`	equal	differing rows
+XRayInstr.cpp	undecided	equal	0	0	0	-	equal	equal rows
+XRayLists.cpp	undecided	equal	0	0	0	-	equal	differing rows
