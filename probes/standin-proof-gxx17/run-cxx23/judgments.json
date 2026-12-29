@@ -103,8 +103,8 @@
    "next_plan": 2,
    "net_loss": 3,
    "new_stays": {
-    "diagnostic": 1,
     "emitted": 1,
+    "diagnostic": 1,
     "ownership_merge": 1
    },
    "examples": [
@@ -334,8 +334,8 @@
    "next_plan": 4,
    "net_loss": 2,
    "new_stays": {
-    "finding": 1,
-    "S7/primary_to_dependent": 1
+    "S7/primary_to_dependent": 1,
+    "finding": 1
    },
    "examples": [
     "clang::IdentifierTable",
@@ -906,7 +906,8 @@
    "next_plan": 9,
    "net_loss": 486,
    "new_stays": {
-    "S6/pin": 486
+    "inputs": 485,
+    "reach": 1
    },
    "examples": [
     "clang::IfStatementKind",
@@ -915,6 +916,50 @@
     "clang::toTargetAddressSpace(clang::LangAS)"
    ],
    "returned_to_move": 0
+  },
+  {
+   "judgment": 17,
+   "plan": 9,
+   "verify_round": 9223372036854775824,
+   "verify": {
+    "rejected": 69,
+    "not_parsed": 32,
+    "vbo": 3
+   },
+   "verify_accepted": 3,
+   "verify_refused": 101,
+   "refuted_readers": 32,
+   "ladder_reasons": {
+    "diagnostic": 32
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 24,
+     "example": "ARC.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 7,
+     "example": "M68k.cpp",
+     "message": "use of undeclared identifier 'TargetInfo'"
+    },
+    {
+     "readers": 1,
+     "example": "OpenMPKinds.cpp",
+     "message": "use of undeclared identifier 'OMPC_SCHEDULE_static'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 5,
+    "verify.relaxed.accepted": 4,
+    "verify.relaxed.strings": 3,
+    "verify.relaxed.patterns": 1
+   },
+   "proposed_owned": 328,
+   "elapsed_s": 5070.64,
+   "interval_s": 350.95,
+   "pool_used_bytes": 7666790400
   }
  ]
 }
