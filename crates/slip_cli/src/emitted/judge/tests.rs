@@ -82,6 +82,23 @@ fn wp713_a_difference_is_refused_and_named() {
     }
 }
 
+/// WP-968 §1: the symbol at `first at` is the first of the list, also if its name is
+/// not the smallest, and the others follow in their order. What is no symbol is not
+/// put there.
+#[test]
+fn wp968_the_list_begins_with_the_first_that_was_met() {
+    let all = ["_Za", "_Zb", "_Zc", "_Zd"].map(str::to_owned).into();
+    for (first, names) in [
+        ("_Zd", ["_Zd", "_Za", "_Zb"]),
+        ("_Zb", ["_Zb", "_Za", "_Zc"]),
+        ("(start-up order)", ["_Za", "_Zb", "_Zc"]),
+    ] {
+        let list = SymbolList::of(&all, first, true);
+        let first = names.map(str::to_owned).into();
+        assert_eq!(list, SymbolList { differ: true, count: 4, first });
+    }
+}
+
 /// WP-713 §4: changed texts whose pairs verify accepted, in this order, are open
 /// until the spaces are asked. The refusal names the first that it did not accept,
 /// with the function that has it.

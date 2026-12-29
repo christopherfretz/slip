@@ -699,8 +699,11 @@ fn wp862_a_pair_by_order_is_asked_of_every_reader() {
                         }
                     }
                     // WP-863 §4: a refusal has its symbols, for whatever reason.
-                    if let Answer::Refused { nameless, .. } = said {
+                    // WP-968 §2: whether they differ is not known, be it that two
+                    // commands do not agree or that nothing confirms the guess.
+                    if let Answer::Refused { nameless, symbols, .. } = said {
                         assert!(nameless.contains_key("_ZN3old1fEv"), "{at} {n}: {said:?}");
+                        assert!(!symbols.differ && symbols.count > 0, "{at} {n}: {said:?}");
                     }
                 }
                 let count = |why| expected.iter().filter(|e| **e == why).count() as u64;
