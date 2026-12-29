@@ -1445,6 +1445,118 @@
    "elapsed_s": 8545.44,
    "interval_s": 378.97,
    "pool_used_bytes": 10043170816
+  },
+  {
+   "judgment": 30,
+   "plan": 12,
+   "verify_round": 9223372036854775837,
+   "verify": {
+    "rejected": 92,
+    "not_parsed": 7,
+    "vbo": 3,
+    "verified": 2
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 7,
+   "ladder_reasons": {
+    "diagnostic": 7
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "no member named 'NUM_BUILTIN_DRIVER_DIAGNOSTICS' in namespace 'clang::diag'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticTest.cpp",
+     "message": "reference to 'diag' is ambiguous"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 33,
+    "verify.relaxed.strings": 20,
+    "verify.relaxed.attempts_accepted": 16,
+    "verify.relaxed.lost": 4,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 4,
+    "verify.relaxed.sets_only": 4,
+    "verify.relaxed.assertion_pairs": 1,
+    "verify.relaxed.gained": 1
+   },
+   "proposed_owned": 392,
+   "elapsed_s": 8762.85,
+   "interval_s": 217.41,
+   "pool_used_bytes": 10259070976
+  },
+  {
+   "judgment": 31,
+   "plan": 12,
+   "verify_round": 9223372036854775838,
+   "verify": {
+    "rejected": 92,
+    "not_parsed": 7,
+    "vbo": 3,
+    "verified": 2
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 7,
+   "ladder_reasons": {
+    "diagnostic": 7
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "no member named 'NUM_BUILTIN_DRIVER_DIAGNOSTICS' in namespace 'clang::diag'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticTest.cpp",
+     "message": "reference to 'diag' is ambiguous"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 33,
+    "verify.relaxed.strings": 20,
+    "verify.relaxed.attempts_accepted": 16,
+    "verify.relaxed.lost": 4,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 4,
+    "verify.relaxed.sets_only": 4,
+    "verify.relaxed.assertion_pairs": 1,
+    "verify.relaxed.gained": 1
+   },
+   "proposed_owned": 392,
+   "elapsed_s": 8980.04,
+   "interval_s": 217.19,
+   "pool_used_bytes": 10410999808,
+   "next_plan": 13,
+   "net_loss": 35,
+   "new_stays": {
+    "S6/pin": 35
+   },
+   "examples": [
+    "clang::diag::(anonymous enum)",
+    "clang::OpenMPBindClauseKind",
+    "clang::OpenMPDefaultmapClauseModifier",
+    "clang::OpenMPAtomicDefaultMemOrderClauseKind"
+   ],
+   "returned_to_move": 0
   }
  ]
 }
