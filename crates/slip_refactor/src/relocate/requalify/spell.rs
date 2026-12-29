@@ -3024,8 +3024,11 @@ template <class T> struct D : n::Base<T> {{ {f} }};"
     /// the name has already, and it is not offered beside that.
     #[test]
     fn wp964_a_global_name_is_offered_from_the_root_alone() {
-        let source = "int pick(); namespace old { int f() { return pick(); } }";
-        with_name(source, "return pick", "old", "neu", |ask, keys, view| {
+        // The call is the first place with the text of the name.
+        let source = "#define JOIN(a, b) a##b
+int JOIN(pi, ck)();
+namespace old { int f() { return pick(); } }";
+        with_name(source, "pick", "old", "neu", |ask, keys, view| {
             assert_eq!(view, ask.unit.ast().tu);
             let spellings = judge_spellings(ask, keys, Rung::Reroot, Some((Side::Out, view)));
             let offered: Vec<_> = spellings
