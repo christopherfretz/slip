@@ -2943,7 +2943,7 @@ fn free_in_section_of_a_map_shard() {
         s
     };
     let section = |bytes: &[u8], id: u64| {
-        let r = slip_model::wire::Reader::open(bytes, Shard::KIND, Shard::VERSION).unwrap();
+        let r = slip_model::container::Reader::open(bytes, Shard::KIND, Shard::VERSION).unwrap();
         r.section(id).map(<[u8]>::to_vec)
     };
     let none = with(None).to_bytes();

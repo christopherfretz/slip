@@ -265,8 +265,8 @@ fn s9_5_free_in_using_enum() {
     published(&t, &["--free-in", "neu"]);
 }
 
-// §9.5: the rarer ways a declaration puts the name in the namespace, one
-// written through a macro included: the place is then the invocation.
+// §9.5: the rarer ways a declaration puts the name in the namespace, two
+// written through a macro included: the place is then the argument.
 #[test]
 fn s9_5_free_in_rare_declarations() {
     let cases: [(&str, &str, &str); 13] = [
@@ -282,7 +282,7 @@ fn s9_5_free_in_rare_declarations() {
         ("local", "namespace neu { inline void h() { extern int g; } }", "1:46"),
         ("outside", "namespace neu { int g(int); } int neu::g(int);", "1:21"),
         ("argument", "#define D(n) int n(int);\nnamespace neu { D(g) }", "2:19"),
-        ("pasted", "#define D(a, b) int a##b(int);\nnamespace neu { D(,g) }", "2:17"),
+        ("pasted", "#define D(a, b) int a##b(int);\nnamespace neu { D(,g) }", "2:20"),
     ];
     for (name, header, at) in cases {
         let t = tree(name, &format!("{header}\n"));
