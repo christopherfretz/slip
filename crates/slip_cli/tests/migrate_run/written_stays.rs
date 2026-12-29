@@ -254,9 +254,8 @@ fn written_a_directive_rewritten_for_other_readers_is_kept_as_written() {
     }
 }
 
-/// Writes that are for no mover: an opening without a declaration, one with an
-/// assertion alone, and the target of a namespace alias, after what `r.cpp` reads
-/// has stayed. Each stays as written, and the rest is published.
+/// Writes that are for no mover: an opening without a declaration, and one with
+/// an assertion alone. Each stays as written, and the rest is published.
 #[test]
 fn written_text_that_is_for_no_mover_is_kept_as_written() {
     let r = reader("#include \"common.h\"\n", "1");
