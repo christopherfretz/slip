@@ -148,8 +148,8 @@ pub(crate) struct SubstPart {
     /// Whether this unit describes a failed substitution attempt.
     pub attempt: bool,
     /// The digest of what the substitution keeps ([`Kept`]); `None` for a
-    /// failed attempt and a sentinel.
-    pub kept: Option<Digest>,
+    /// failed attempt and a sentinel. Boxed, since every unit has the space.
+    pub kept: Option<Box<Digest>>,
     /// The kind of `D`'s key, which names the unit (`None` for a
     /// sentinel, or when `D` has no key).
     pub parent_kind: Option<KeyKind>,
@@ -157,7 +157,7 @@ pub(crate) struct SubstPart {
     /// key).
     pub root: bool,
     /// A sentinel's cause word and subject, for its name.
-    pub what: Option<String>,
+    pub what: Option<Box<str>>,
 }
 
 /// The counters of WP-153 §6.5 (`digest.substitution.*`).
@@ -275,8 +275,8 @@ pub(crate) fn kept_parts(written: &[Written]) -> Vec<KeptPart> {
     let mut out: Vec<KeptPart> = written
         .iter()
         .filter_map(|u| {
-            let kept = u.part.as_ref()?.substitution.as_ref()?.kept?;
-            Some(KeptPart { key: u.key, digest: u.digest, kept })
+            let kept = u.part.as_ref()?.substitution.as_ref()?.kept.as_deref()?;
+            Some(KeptPart { key: u.key, digest: u.digest, kept: *kept })
         })
         .collect();
     out.sort_unstable();
@@ -530,7 +530,7 @@ fn sentinel(
                 kept: None,
                 parent_kind: None,
                 root: true,
-                what: Some(what),
+                what: Some(what.into_boxed_str()),
             }),
             nominee: None,
         })),
@@ -610,7 +610,7 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
         for &cause in of_list.chain([key_cause, disc.cause].iter().flatten()) {
             kept.causes.add(cause);
         }
-        kept.finish(&s)
+        Box::new(kept.finish(&s))
     });
     let templated = w.unit.has_templated_stream;
     let (finished, mut causes) = s.finish_unit(UNIT_TAG);

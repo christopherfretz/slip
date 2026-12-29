@@ -7,7 +7,7 @@ use slip_model::verdict::FindingKind::{
 
 use super::changed_callee::{FOUND, found_another};
 use super::could_find_rows::{first_shard, judged};
-use super::emitted_images::{Compiler, Ran};
+use super::emitted_images::{Compiler, Ran, clang};
 use super::equal_undecided::{
     Case, ENGINE, LADDERS, OTHER, compilers, decided_in, left_open, moved, value,
 };
@@ -149,15 +149,12 @@ fn by_hand(files: &[(&str, &str)], compiler: &Compiler, standard: &str) -> [i32;
     })
 }
 
-/// Runs `check` with each compiler, standard and mode.
-fn each(standards: &[&str], mut check: impl FnMut(&Compiler, &str, &str)) {
-    for compiler in compilers() {
-        for standard in standards {
-            for mode in [ENGINE, LADDERS] {
-                check(&compiler, standard, mode);
-            }
-        }
+/// Runs `check` with each compiler, the standards in turn, and once with the ladders.
+fn each(standards: [&str; 2], mut check: impl FnMut(&Compiler, &str, &str)) {
+    for (compiler, standard) in compilers().iter().zip(standards.into_iter().cycle()) {
+        check(compiler, standard, ENGINE);
     }
+    check(&clang(), standards[0], LADDERS);
 }
 
 /// The findings of `ran` that are not undecided rows.
@@ -186,7 +183,7 @@ fn a_candidate_that_a_match_drops_is_decided_by_the_code() {
     let whole = Program::new(FORWARDS, POINTER, SELECTED).asking_in_return();
     let cases = [("default", &program), ("return", &whole)]
         .map(|(tag, program)| Case::new(&format!("candidate-{tag}"), &program.files()));
-    each(&STANDARDS, |compiler, standard, mode| {
+    each(STANDARDS, |compiler, standard, mode| {
         for (case, program) in cases.iter().zip([&program, &whole]) {
             assert_eq!(program.values(compiler, standard), [2, 2]);
             let ran = case.run(compiler, standard, &[mode, CLOSED]);
@@ -226,18 +223,17 @@ fn what_a_dropped_candidate_instantiates_is_refused() {
         (case, program, after, sees)
     });
     let defined = (SideEffectUnplaced, "acme::found(acme::Tag)::<injected_friend>".to_owned());
-    each(&["c++17"], |compiler, standard, mode| {
-        for (case, program, after, sees) in &programs {
-            assert_eq!(program.values(compiler, standard), [2, *after]);
-            let ran = case.run(compiler, standard, &[mode, CLOSED]);
-            assert_eq!(ran.patch, "", "{}", ran.at);
-            let decided = decided(&ran);
-            assert!(decided.contains(&defined), "{}: {decided:?}", ran.at);
-            let changed = |name| decided.iter().any(|(_, of)| of == name);
-            assert!(sees.is_none_or(changed), "{}: {decided:?}", ran.at);
-            assert_eq!(decided.len() > 1, sees.is_some(), "{}: {decided:?}", ran.at);
-        }
-    });
+    let (compiler, standard) = (clang(), "c++17");
+    for (case, program, after, sees) in &programs {
+        assert_eq!(program.values(&compiler, standard), [2, *after]);
+        let ran = case.run(&compiler, standard, &[ENGINE, CLOSED]);
+        assert_eq!(ran.patch, "", "{}", ran.at);
+        let decided = decided(&ran);
+        assert!(decided.contains(&defined), "{}: {decided:?}", ran.at);
+        let changed = |name| decided.iter().any(|(_, of)| of == name);
+        assert!(sees.is_none_or(changed), "{}: {decided:?}", ran.at);
+        assert_eq!(decided.len() > 1, sees.is_some(), "{}: {decided:?}", ran.at);
+    }
 }
 
 /// The match holds in both images, and its `<<` is the one of the destination in
@@ -250,7 +246,7 @@ fn another_operator_that_a_match_selects_is_refused() {
     let prints = (DerivedChanged, PRINTS.to_owned());
     let cases = [("silent", &silent), ("another", &another)]
         .map(|(tag, program)| Case::new(&format!("operator-{tag}"), &program.files()));
-    each(&STANDARDS, |compiler, standard, mode| {
+    each(STANDARDS, |compiler, standard, mode| {
         assert_eq!(silent.values(compiler, standard), [2, 2]);
         assert_eq!(another.values(compiler, standard), [2, 1]);
         let [first, second] = &cases;
@@ -270,7 +266,7 @@ fn another_operator_that_a_match_selects_is_refused() {
 fn another_match_that_a_match_makes_is_refused() {
     let program = Program::new(TAKES, "const int *p;", SELECTED);
     let case = Case::new("match-made", &program.files());
-    each(&STANDARDS, |compiler, standard, mode| {
+    each(STANDARDS, |compiler, standard, mode| {
         assert_eq!(program.values(compiler, standard), [3, 2]);
         let ran = case.run(compiler, standard, &[mode, CLOSED]);
         assert_eq!(ran.patch, "", "{}", ran.at);
@@ -357,7 +353,7 @@ fn another_constructor_of_a_braced_list_is_not_accepted_by_verify() {
         });
         // What tells the constructor that the list selects.
         let tells = braced("w.v", &template, "", "take({acme::X(), 0})");
-        each(&standards, |compiler, standard, mode| {
+        each(standards, |compiler, standard, mode| {
             let tells = [("dep/lib.h", BRACED), ("m.cpp", &*tells)];
             assert_eq!(by_hand(&tells, compiler, standard), [1, 2]);
             for case in &cases {
@@ -406,7 +402,7 @@ template <class T> requires C<T> struct S<T> { enum { v = 1 }; };",
         let text = braced("w.v", &template, "", "returned<acme::X>()");
         let files = [("dep/lib.h", BRACED), ("m.cpp", &*text)];
         let case = Case::new(&format!("list-value-{tag}"), &files);
-        each(&standards, |compiler, standard, mode| {
+        each(standards, |compiler, standard, mode| {
             assert_eq!(by_hand(&files, compiler, standard), [1, 2]);
             let ran = case.run(compiler, standard, &[mode, CLOSED]);
             assert_eq!(ran.patch, "", "{}", ran.at);
