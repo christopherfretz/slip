@@ -23,13 +23,17 @@ fn listed(rows: Vec<Row>) -> Vec<(String, usize, bool, Option<Digest>)> {
     items.into_iter().map(|i| (i.id, i.readers.len(), i.after.is_none(), i.witness)).collect()
 }
 
-/// A worker that was killed and a reader without an answer have no place, and are
-/// in the list all the same.
+/// A reader without an answer has no row and no place, and is in the list all the
+/// same.
 #[test]
 fn wp945_a_reader_without_a_verdict_has_an_item() {
-    let silent = |id| Row::new(Some(reader(id)), Class::Unattributed, "no_answer");
-    let items = group(vec![silent(1), error(2, 0, 7), silent(3)], &name);
-    let [lost, other] = &items[..] else { panic!("{items:?}") };
+    let mut rows = vec![error(2, 0, 7)];
+    let refused = [1, 2, 3, 4].map(reader).into();
+    add_silent(&mut rows, &refused, &|id| *id == reader(4));
+    let items = group(rows, &name);
+    let [lost, other, unread] = &items[..] else { panic!("{items:?}") };
+    let unread = (&unread.row.kind[..], &unread.readers);
+    assert_eq!(unread, ("definition_recheck", &BTreeSet::from([reader(4)])));
     assert_eq!(lost.readers, BTreeSet::from([reader(1), reader(3)]));
     assert_eq!((lost.row.class.name(), lost.row.class.label()), ("unattributed", "gap"));
     assert!(lost.after.is_none() && !lost.not_parsed);

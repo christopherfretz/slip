@@ -267,6 +267,15 @@ struct Item {
     evidence: BTreeSet<Vec<u8>>,
 }
 
+/// A row for each refused reader that has none. No refused reader is dropped.
+fn add_silent(rows: &mut Vec<Row>, refused: &BTreeSet<Digest>, unread: &dyn Fn(&Digest) -> bool) {
+    let told: BTreeSet<_> = rows.iter().filter_map(|row| row.reader).collect();
+    for reader in refused.difference(&told) {
+        let kind = if unread(reader) { "definition_recheck" } else { "no_answer" };
+        rows.push(Row::new(Some(*reader), Class::Unattributed, kind));
+    }
+}
+
 /// One item for each cause, in the order of the list. `name` orders the readers.
 /// Neither the order of the rows nor the reader they come from decides anything.
 fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
@@ -479,7 +488,7 @@ impl Judged<'_> {
         before != after && same && !(moves(&before) && moves(&after))
     }
 
-    /// The reasons against one reader, at least one.
+    /// The reasons that the judge recorded against one reader.
     fn rows(&self, reader: Digest, index: &Index<'_>) -> Vec<Row> {
         let m = self.m;
         let near = index.near.get(&reader).cloned().unwrap_or_default();
@@ -522,11 +531,6 @@ impl Judged<'_> {
             }
         }
         out.extend(bound.into_iter().map(|(_, _, row)| row));
-        if out.is_empty() {
-            let unread = m.unread.contains_key(&reader);
-            let kind = if unread { "definition_recheck" } else { "no_answer" };
-            out.push(Row::new(Some(reader), Class::Unattributed, kind));
-        }
         out
     }
 
@@ -808,6 +812,7 @@ impl Judged<'_> {
         refused.extend(verdict.unaccepted.iter().chain(self.m.unread.keys()));
         let index = Index::new(self.m, &self.p.ladders);
         let mut rows: Vec<_> = refused.iter().flat_map(|id| self.rows(*id, &index)).collect();
+        add_silent(&mut rows, &refused, &|id| self.m.unread.contains_key(id));
         let files = &self.basis.request.1.ownership;
         let here = rows.iter().filter_map(|row| match &row.at {
             Some(At::Offset(path, _) | At::Line(path, ..)) if files.is_owned(path) => row.here,
