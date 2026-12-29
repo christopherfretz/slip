@@ -68,7 +68,18 @@ impl About {
             let mut sites = d.sites.iter().filter(|s| marks.contains(&s.kind));
             sites.any(|s| s.file.path == *path && u64::from(s.lo) == *offset)
         };
-        let declared = declared.iter().filter(|_| names).filter(at_mark).cloned().collect();
+        let mut declared: Vec<_> =
+            declared.iter().filter(|_| names).filter(at_mark).cloned().collect();
+        // A macro writes the declarations of all its expansions at one place. Those
+        // that the error is of have the key of what its own expansion wrote.
+        let own = d.sites.iter().find(|s| s.kind == Mark::Expansion);
+        if let Some(own) = own {
+            let of = |row: &&Declared| {
+                own.file.path == row.expanded.0 && u64::from(own.lo) == row.expanded.1
+            };
+            let keys: BTreeSet<_> = declared.iter().filter(of).map(|row| row.key).collect();
+            declared.retain(|row| keys.is_empty() || keys.contains(&row.key));
+        }
         // The same choice as `Place::of_error`.
         let first = |kind| d.sites.iter().find(|s| s.kind == kind);
         let at = first(crate::verify_diagnostics::Kind::Subject)
@@ -252,6 +263,9 @@ struct Row {
     evidence: Vec<u8>,
     /// Its number among the errors of a reader that did not parse.
     error: Option<usize>,
+    /// The key that the rule gives a mover, and the one that it has in the image,
+    /// where they differ.
+    keys: Option<[Digest; 2]>,
 }
 
 impl Row {
@@ -270,6 +284,7 @@ impl Row {
             here: None,
             evidence: Vec::new(),
             error: None,
+            keys: None,
         }
     }
 
@@ -538,34 +553,49 @@ impl Judged<'_> {
         before != after && same && !(moves(&before) && moves(&after))
     }
 
-    /// The mover whose declaration is at a place of the image.
-    fn mover_at(&self, (path, offset): &(Vec<u8>, u64)) -> Option<Digest> {
-        self.enclosing(path, blame::before(self.image.0, path, *offset)).into_iter().next()
-    }
-
-    /// Whether an error names two declarations of one key, of which one moves.
-    /// The key of a declaration that does not move is the one that it had.
-    fn collision(&self, about: &About) -> Option<Collision> {
+    /// The pairs of declarations of one key that an error names, of which one
+    /// moves, and whether each of them is a collision. It is one if the rule gives
+    /// the mover the key that it has in the image, and the other one has its own
+    /// key there. Else a name of the declaration was written wrong, or no record
+    /// says that it was not.
+    fn collisions(&self, about: &About) -> (Vec<Collision>, bool) {
         let mut of = BTreeMap::<Digest, Vec<&Declared>>::new();
         for row in &about.declared {
             of.entry(row.key).or_default().push(row);
         }
-        of.into_iter().find_map(|(key, rows)| {
-            let (mut movers, mut met, mut first) = (BTreeSet::new(), BTreeMap::new(), None);
-            for row in rows {
-                if let Some(mover) = self.mover_at(&row.expanded) {
-                    movers.insert(mover);
-                    first.get_or_insert(&row.written);
-                } else {
-                    let (name, kind) = (row.name.clone(), Some(row.kind));
-                    met.insert(key, Met { name, kind });
-                }
+        of.retain(|_, rows| rows.len() > 1);
+        let count = of.len();
+        let two = of.into_iter().filter_map(|(key, rows)| self.collision(key, &rows));
+        let two: Vec<_> = two.collect();
+        let all = two.len() == count && count > 0;
+        (two, all)
+    }
+
+    fn collision(&self, key: Digest, rows: &[&Declared]) -> Option<Collision> {
+        let (mut movers, mut met, mut first) = (BTreeSet::new(), BTreeMap::new(), None);
+        for row in rows {
+            let source = row.source.filter(|source| source.key == key)?;
+            if self.image.1.contains(&source.unit) {
+                movers.insert(source.unit);
+                first.get_or_insert(&row.written);
+            } else {
+                let (name, kind) = (row.name.clone(), Some(row.kind));
+                met.insert(key, Met { name, kind });
             }
-            let (path, offset) = first.filter(|_| movers.len() + met.len() > 1)?;
-            let before = blame::before(self.image.0, path, *offset);
-            let at = At::Offset(path.clone(), before);
-            Some(Collision { movers, met, at, image: (path.clone(), *offset) })
-        })
+        }
+        let (path, offset) = first.filter(|_| movers.len() + met.len() > 1)?;
+        let before = blame::before(self.image.0, path, *offset);
+        let at = At::Offset(path.clone(), before);
+        Some(Collision { movers, met, at, image: (path.clone(), *offset) })
+    }
+
+    /// The first mover that an error names whose key in the image is not the one
+    /// that the rule gives it: the two keys.
+    fn other_key(&self, about: &About) -> Option<[Digest; 2]> {
+        let mut moving = about.declared.iter().filter_map(|row| Some((row, row.source?)));
+        let wrong = moving
+            .find(|(row, source)| self.image.1.contains(&source.unit) && source.key != row.key);
+        wrong.map(|(row, source)| [source.key, row.key])
     }
 
     /// The reasons that the judge recorded against one reader.
@@ -606,8 +636,21 @@ impl Judged<'_> {
                     told = true;
                 }
             }
-            if !told {
-                out.push(self.row(reader, reason, detail, (is, about), sites, &near));
+            if told {
+                continue;
+            }
+            let mut row = self.row(reader, reason, detail, (is, about), sites, &near);
+            let error = about.filter(|_| reason == "diagnostic");
+            let (two, all) = error.map_or((Vec::new(), false), |about| self.collisions(about));
+            row.keys = error.and_then(|about| self.other_key(about));
+            for two in two {
+                let mut row = Row { class: Class::Declaration, keys: None, ..row.clone() };
+                (row.subjects, row.met) = (two.movers, two.met);
+                (row.at, row.image) = (Some(two.at), Some(two.image));
+                out.push(row);
+            }
+            if !all {
+                out.push(row);
             }
         }
         out.extend(bound.into_iter().map(|(_, _, row)| row));
@@ -668,11 +711,7 @@ impl Judged<'_> {
         let refusal = self.m.verdict.emitted.get(&reader);
         if reason == "diagnostic" {
             row.error = about.map(|about| about.number);
-            if let Some(two) = about.and_then(|about| self.collision(about)) {
-                row.class = Class::Declaration;
-                (row.subjects, row.met) = (two.movers, two.met);
-                (row.at, row.image) = (Some(two.at), Some(two.image));
-            } else if !nothing {
+            if !nothing {
                 row.class = Class::Spelling;
             }
         } else if let Some(refusal) = refusal.filter(|_| reason == "unverified" && about.is_none())
@@ -887,6 +926,10 @@ impl Judged<'_> {
             ("evidence", Value::Str(evidence.to_string())),
             ("resolutions", Value::Array(Vec::new())),
         ]);
+        fields.extend(item.row.keys.map(|keys| {
+            let [rule, image] = keys.map(|key| Value::Str(key.to_string()));
+            ("keys", json_obj(vec![("rule", rule), ("image", image)]))
+        }));
         json_obj(fields)
     }
 

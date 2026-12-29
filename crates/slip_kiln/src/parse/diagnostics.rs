@@ -52,6 +52,18 @@ pub struct Declared {
     pub key: Digest,
     pub kind: KeyKind,
     pub name: String,
+    /// The same declaration before the edits. None if no parse of the source
+    /// was asked, or it does not say.
+    pub source: Option<Ruled>,
+}
+
+/// A declaration of the source under the rule of the move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Ruled {
+    /// Its unit there.
+    pub unit: Digest,
+    /// The key that the rule gives it. An entity that does not move keeps its own.
+    pub key: Digest,
 }
 
 /// One error, with the written sites that Kiln supplies in its record.

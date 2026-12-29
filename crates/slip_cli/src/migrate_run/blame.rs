@@ -236,7 +236,7 @@ impl Survey {
 
 /// The offset before the edits of one in the image. All of a written span is
 /// at its start.
-pub(super) fn before(image: &Overlay, path: &[u8], offset: u64) -> u64 {
+pub(crate) fn before(image: &Overlay, path: &[u8], offset: u64) -> u64 {
     let Some(i) = image.find(path) else { return offset };
     let spans = &image.files[i].spans;
     let i = spans.partition_point(|span| span.post_hi <= offset);

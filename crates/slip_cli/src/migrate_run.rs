@@ -70,6 +70,7 @@ use crate::transform::store::{DiskFiles, StoreBlobs, StoreShards};
 use census::{StayerCensus, Unpublished, check_mover_writes};
 
 mod blame;
+pub(crate) use blame::before;
 mod census;
 mod issues;
 mod judge;

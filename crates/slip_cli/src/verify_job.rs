@@ -19,6 +19,7 @@
 mod differing;
 mod expansions;
 mod pre_cache;
+mod source_keys;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
@@ -1325,6 +1326,7 @@ fn overlay_walk(
         if let Some(slip_kiln::diagnostics::Capture::Ladder(unit)) = &mut diagnostics {
             unit.openings = openings;
             unit.declared = slip_refactor::declared_twice::named(twice, unit);
+            source_keys::add(&mut unit.declared, walk.pre.as_ref(), observer, params, &loaded);
         }
         let Some((missing, walked)) = ran else {
             // A stopped parse gives input identities but never runs the

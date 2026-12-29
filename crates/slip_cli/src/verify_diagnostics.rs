@@ -70,6 +70,7 @@ pub fn read(
     Some(diagnostics)
 }
 
+use slip_kiln::diagnostics::{Declared, Ruled};
 pub(crate) use slip_kiln::diagnostics::{Diagnostic, Kind, Site, UnitEvidence};
 
 pub(crate) type Diagnostics = std::collections::BTreeMap<Digest, UnitEvidence>;
@@ -170,7 +171,10 @@ pub(crate) fn write_ladder(
         for n in written.into_iter().chain(expanded) {
             e.uv(n);
         }
-        e.digest(&row.key).uv(row.kind.code()).str(&row.name);
+        e.digest(&row.key).uv(row.kind.code()).str(&row.name).bool(row.source.is_some());
+        if let Some(source) = row.source {
+            e.digest(&source.unit).digest(&source.key);
+        }
     }
     let path = dir.join(format!("{id}.ladder"));
     let tmp = crate::verify_cmd::beside(&path);
@@ -232,13 +236,12 @@ pub(crate) fn read_ladder(
         };
         let (written, expanded) = (place()?, place()?);
         let (key, kind) = (d.digest().ok()?, KeyKind::decode(&mut d).ok()?);
-        declared.push(slip_kiln::diagnostics::Declared {
-            written,
-            expanded,
-            key,
-            kind,
-            name: d.str().ok()?.to_owned(),
-        });
+        let name = d.str().ok()?.to_owned();
+        let mut source = None;
+        if d.bool().ok()? {
+            source = Some(Ruled { unit: d.digest().ok()?, key: d.digest().ok()? });
+        }
+        declared.push(Declared { written, expanded, key, kind, name, source });
     }
     if cut_short && !declared.is_empty() {
         return None;

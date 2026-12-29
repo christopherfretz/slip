@@ -7,8 +7,20 @@ use super::*;
 use std::collections::BTreeSet;
 
 /// The exit code, the summary, the list and the output of a run.
-fn run(
+pub(super) fn run(
     root: &Path,
+    main: &str,
+    files: &[(&str, &str)],
+    standard: &str,
+    more: &[&str],
+) -> (i32, Value, Option<Value>, String) {
+    run_with(root, "", main, files, standard, more)
+}
+
+/// The same with a policy.
+pub(super) fn run_with(
+    root: &Path,
+    policy: &str,
     main: &str,
     files: &[(&str, &str)],
     standard: &str,
@@ -21,7 +33,8 @@ fn run(
     if !more.contains(&"-j") {
         options.extend(["-j", "1"]);
     }
-    let (code, _, summary) = run_to_end(root, "40", main, "", files, (&options, standard), |_| {});
+    let (code, _, summary) =
+        run_to_end(root, "40", main, policy, files, (&options, standard), |_| {});
     let list = fs::read(rounds.join("conflicts.json")).ok();
     let list = list.map(|bytes| json::parse(&bytes).unwrap());
     // Nothing is written of any image, and the tree is as it was.
@@ -37,7 +50,7 @@ fn run(
 }
 
 /// The same for a run that ends with a list.
-fn listed(
+pub(super) fn listed(
     root: &Path,
     main: &str,
     files: &[(&str, &str)],
@@ -66,17 +79,17 @@ fn listed(
 }
 
 /// The plans after the first, and what stayed in them.
-fn past(list: &Value) -> (u64, Vec<&str>) {
+pub(super) fn past(list: &Value) -> (u64, Vec<&str>) {
     let header = get_field(list, "look_past").unwrap();
     (get_u64(header, "plans").unwrap(), strings(header, "stays"))
 }
 
 /// Class, kind and state.
-fn of(item: &Value) -> [&str; 3] {
+pub(super) fn of(item: &Value) -> [&str; 3] {
     ["class", "kind", "state"].map(|key| get_str(item, key).unwrap())
 }
 
-fn seen_past(item: &Value) -> Vec<&str> {
+pub(super) fn seen_past(item: &Value) -> Vec<&str> {
     get_field(item, "seen_past").map_or_else(Vec::new, |_| strings(item, "seen_past"))
 }
 
@@ -84,8 +97,8 @@ fn owned(item: &Value) -> Vec<Value> {
     rows(item, "entities").iter().map(|e| get_field(e, "owned").unwrap().clone()).collect()
 }
 
-const CLASS: &str = "collision/declaration";
-const REDEFINED: [&str; 3] = [CLASS, "sema_redefinition", "looked_past"];
+pub(super) const CLASS: &str = "collision/declaration";
+pub(super) const REDEFINED: [&str; 3] = [CLASS, "sema_redefinition", "looked_past"];
 
 #[test]
 fn wp950_two_classes_of_one_reader_are_two_collisions() {
