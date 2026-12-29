@@ -912,7 +912,7 @@ fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
     });
     let offered = |found: Vec<Found>| {
         let rows = judged_rows(&[open_finding(FindingKind::Changed, 2, 3)]);
-        let mut m = Measured { found, rows, ..nothing() };
+        let mut m = Measured { rows, found, ..nothing() };
         m.by_rows.insert(READER);
         let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
         m.verdict.over.insert(READER, Over { name_text: [row.clone()].into(), ..over });
