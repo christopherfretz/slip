@@ -1712,6 +1712,96 @@
    "elapsed_s": 9940.62,
    "interval_s": 372.09,
    "pool_used_bytes": 10449911808
+  },
+  {
+   "judgment": 35,
+   "plan": 14,
+   "verify_round": 9223372036854775842,
+   "verify": {
+    "rejected": 94,
+    "not_parsed": 5,
+    "vbo": 3,
+    "verified": 2
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 5,
+   "ladder_reasons": {
+    "diagnostic": 5
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "no member named 'NUM_BUILTIN_INSTALLAPI_DIAGNOSTICS' in namespace 'clang::diag'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 33,
+    "verify.relaxed.strings": 20,
+    "verify.relaxed.attempts_accepted": 16,
+    "verify.relaxed.lost": 4,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 4,
+    "verify.relaxed.sets_only": 4,
+    "verify.relaxed.assertion_pairs": 1,
+    "verify.relaxed.gained": 1
+   },
+   "proposed_owned": 351,
+   "elapsed_s": 10157.87,
+   "interval_s": 217.25,
+   "pool_used_bytes": 10725449728,
+   "next_plan": 15,
+   "net_loss": 165,
+   "new_stays": {
+    "inputs": 165
+   },
+   "examples": [
+    "clang::targets::AArch64beTargetInfo",
+    "clang::targets::PSOSTargetInfo",
+    "clang::RISCVVector::(anonymous enum)",
+    "clang::MaxVersionForOffloadArch(clang::OffloadArch)"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 36,
+   "plan": 15,
+   "verify_round": 9223372036854775843,
+   "verify": {
+    "rejected": 98,
+    "vbo": 3,
+    "not_parsed": 3
+   },
+   "verify_accepted": 3,
+   "verify_refused": 101,
+   "refuted_readers": 3,
+   "ladder_reasons": {
+    "diagnostic": 3
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 3,
+     "example": "ExpressionTraits.cpp",
+     "message": "expected namespace name"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 20,
+    "verify.relaxed.strings": 20,
+    "verify.relaxed.attempts_accepted": 11
+   },
+   "proposed_owned": 186,
+   "elapsed_s": 10547.95,
+   "interval_s": 390.08,
+   "pool_used_bytes": 10769793024
   }
  ]
 }
