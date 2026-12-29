@@ -6,6 +6,7 @@ use crate::args::{self, MigrateRunArgs, PlanSource};
 use slip_model::designator::Designator;
 use slip_model::keys::{KeyKind, Name};
 use slip_model::migrate::{DestDeclKind, Policy};
+use slip_model::transform::Ownership;
 use std::ffi::{OsStr, OsString};
 
 /// `slip rename` does not yet verify a fresh name where a reader is compiled as
@@ -38,6 +39,8 @@ pub(super) struct Side {
     pub path: Option<Vec<String>>,
     pub kind: Option<KeyKind>,
     pub moves: bool,
+    /// One of the two that compete for the name. Only such an entity has a rename.
+    pub rival: bool,
     pub owned: bool,
 }
 
@@ -91,15 +94,22 @@ pub(super) struct Names {
     /// The destination's functions by key, and its other names as they are written.
     functions: BTreeMap<Digest, Vec<Vec<u8>>>,
     others: BTreeMap<String, Vec<Vec<u8>>>,
+    /// The functions, and apart from them the rest, that a file declares which is
+    /// not owned. A rename is of every one of the name.
+    foreign: BTreeSet<(bool, Vec<Vec<u8>>)>,
 }
 
 impl Names {
-    pub fn read(survey: &blame::Survey, store: &Store) -> Result<Self> {
+    pub fn read(survey: &blame::Survey, store: &Store, files: &Ownership) -> Result<Self> {
         let mut names = Self::default();
-        survey.declared_names(store, |decls, roots| {
-            for d in decls {
+        survey.declared_names(store, |found| {
+            let foreign = !files.is_owned(&found.file);
+            for d in found.destination {
                 names.taken.insert(d.ident.clone());
                 let path: Vec<_> = d.ns_path.iter().chain([&d.ident]).cloned().collect();
+                if foreign && d.kind != DestDeclKind::Namespace {
+                    names.foreign.insert((d.kind != DestDeclKind::Other, path.clone()));
+                }
                 match d.kind {
                     DestDeclKind::Function(key) | DestDeclKind::GreedyTemplate(key) => {
                         names.functions.insert(key, path);
@@ -111,11 +121,17 @@ impl Names {
                     }
                 }
             }
-            for e in roots {
+            for e in found.roots {
+                // Not a member of a class, which has the path of the class.
+                if foreign && (e.unit == e.key || e.is_hidden_friend) {
+                    let path = e.namespace_path.iter().chain([&e.ident]).cloned().collect();
+                    names.foreign.insert((kind_word(e.kind) == Some("function"), path));
+                }
                 // An unlisted namespace has its name in the path of its members.
                 names.taken.extend(e.namespace_path);
                 names.taken.insert(e.ident);
             }
+            names.taken.extend(found.namespaces.into_iter().flatten());
         })?;
         Ok(names)
     }
@@ -130,9 +146,17 @@ impl Names {
         plain(self.functions.get(key).or_else(|| self.others.get(name))?)
     }
 
-    /// `T_old`, else `T_old_2` to `T_old_9`: the first that neither side has.
+    /// Whether a file that is not owned declares one of what the path names.
+    fn is_foreign(&self, path: &[String], function: bool) -> bool {
+        let path = path.iter().map(|part| part.as_bytes().to_vec()).collect();
+        self.foreign.contains(&(function, path))
+    }
+
+    /// `T_old`, else `T_old_2` to `T_old_9`: the first that neither side has, as
+    /// far as the survey records names. No two underscores meet, since such a name
+    /// is reserved.
     fn free(&self, name: &str, root: &str) -> Option<String> {
-        let first = format!("{name}_{root}");
+        let first = format!("{}_{}", name.trim_end_matches('_'), root.trim_start_matches('_'));
         let more = (2..=9).map(|n| format!("{first}_{n}"));
         let mut all = std::iter::once(first.clone()).chain(more);
         all.find(|new| !self.taken.contains(new.as_bytes()))
@@ -219,6 +243,9 @@ pub(super) fn rename_command(
         ("--memory", run.memory),
         ("--observer-memory", run.observer_memory),
         ("--observer-timeout", run.observer_timeout),
+        ("--estimate-base", run.estimate_base),
+        ("--estimate-per-byte", run.estimate_per_byte),
+        ("--worker-jobs", Some(run.worker_jobs).filter(|n| *n != args::DEFAULT_WORKER_JOBS)),
         ("--worker-stack", Some(run.worker_stack).filter(|n| *n != args::DEFAULT_WORKER_STACK)),
     ] {
         if let Some(value) = value {
@@ -270,10 +297,14 @@ impl Rules<'_> {
         }
     }
 
-    /// None if no command can rename the entity, or if every proposed name is taken.
+    /// None if the entity does not compete for the name, if no command can rename
+    /// it, or if every proposed name is taken.
     fn rename(&self, side: &Side) -> Option<Resolution> {
-        let path = side.path.as_ref().filter(|_| side.owned)?;
+        let path = side.path.as_ref().filter(|_| side.owned && side.rival)?;
         let (from, kind) = (path.join("::"), kind_word(side.kind?)?);
+        if self.names.is_foreign(path, kind == "function") {
+            return None;
+        }
         let new = self.names.free(path.last()?, self.root)?;
         let (words, command) = rename_command(self.args, (&from, &new, kind))?;
         let needs = if args::parse(&words).is_err() {

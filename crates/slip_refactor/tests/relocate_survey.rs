@@ -1519,6 +1519,8 @@ namespace acme {
   template<class T> void greedy(T) {}
   void fn(int) {}
   inline namespace v1 { int iv; }
+  enum { loose };
+  enum class Scoped { held };
 }
 namespace acme2 { int a2; }
 namespace acme3 { int a3; }
@@ -1559,6 +1561,8 @@ namespace legacy { int z() { return x; } }
             .any(|d| d.ident == b"fn" && matches!(d.kind, DestDeclKind::Function(_)))
     );
     assert!(names.dest_decls.iter().any(|d| d.ident == b"d" && d.kind == DestDeclKind::Other));
+    let enumerators = |name: &[u8]| names.dest_decls.iter().filter(|d| d.ident == name).count();
+    assert_eq!([enumerators(b"loose"), enumerators(b"held")], [1, 0]);
 
     let acme = vec![b"acme".to_vec()];
     assert!(names.dest_closures.contains(&DestClosureEdge {

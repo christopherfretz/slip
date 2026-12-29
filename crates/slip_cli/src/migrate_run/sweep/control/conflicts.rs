@@ -15,6 +15,7 @@ use slip_reduce::ladder::Piece;
 use slip_verify::run::Report;
 use slip_verify::spelling::Outcome;
 use std::cmp::Reverse;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 mod resolutions;
@@ -219,6 +220,8 @@ struct Row {
     image: Option<(Vec<u8>, u64)>,
     message: String,
     subjects: BTreeSet<Digest>,
+    /// The two entities that compete for the name, where a record names both.
+    rivals: BTreeSet<Digest>,
     enclosing: BTreeSet<Digest>,
     near: BTreeSet<Digest>,
     /// The entity whose text is at the place.
@@ -240,6 +243,7 @@ impl Row {
             image: None,
             message: String::new(),
             subjects: BTreeSet::new(),
+            rivals: BTreeSet::new(),
             enclosing: BTreeSet::new(),
             near: BTreeSet::new(),
             here: None,
@@ -279,6 +283,7 @@ struct Item {
     /// The row of the witness.
     row: Row,
     subjects: BTreeSet<Digest>,
+    rivals: BTreeSet<Digest>,
     enclosing: BTreeSet<Digest>,
     near: BTreeSet<Digest>,
     evidence: BTreeSet<Vec<u8>>,
@@ -334,6 +339,7 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 witness: rows[0].reader,
                 row: rows[0].clone(),
                 subjects: BTreeSet::new(),
+                rivals: BTreeSet::new(),
                 enclosing: BTreeSet::new(),
                 near: BTreeSet::new(),
                 evidence: BTreeSet::new(),
@@ -342,6 +348,7 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
             };
             for row in rows {
                 item.subjects.extend(row.subjects);
+                item.rivals.extend(row.rivals);
                 item.enclosing.extend(row.enclosing);
                 item.near.extend(row.near);
                 item.evidence.insert(row.evidence);
@@ -595,6 +602,7 @@ impl Judged<'_> {
                 let before = label.map_or_else(|| f.before.to_string(), ToOwned::to_owned);
                 row.message = format!("the name of {before} is bound to {}", self.found_name(f));
                 row.subjects = BTreeSet::from([self.unit(f.before), f.after]);
+                row.rivals = BTreeSet::from([f.before, f.after]);
                 row.enclosing = self.enclosing(&f.path, lo);
                 row.near.clone_from(&near);
                 (f, site, row)
@@ -801,6 +809,7 @@ impl Judged<'_> {
                 path: own.unwrap_or_else(resident),
                 kind: self.kind(key),
                 moves: moves(&key),
+                rival: item.rivals.contains(key),
                 owned: self.is_owned(key, here),
                 label,
             }
@@ -990,7 +999,7 @@ impl Judged<'_> {
         }
         let mut texts =
             Texts { basis: self.basis, image: self.image.0, read: BTreeMap::new(), here };
-        let names = Names::read(&self.p.survey, self.basis.store)?;
+        let names = Names::read(&self.p.survey, self.basis.store, files)?;
         let args = self.basis.args;
         let from = args.from.to_string_lossy();
         let cxx20 =
@@ -1017,15 +1026,15 @@ impl Judged<'_> {
     /// Write the list, if the run keeps its rounds, and say where it is.
     pub fn write(&self) -> Result<Option<Value>> {
         let Some(dir) = &self.basis.args.rounds_dir else { return Ok(None) };
-        let given = self.basis.args.policy.as_ref().map(|path| {
-            std::fs::read_to_string(path)
-                .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))
-        });
-        let given = given.transpose()?.unwrap_or_default();
-        let (list, proposed) = self.list(&given)?;
-        let next = resolutions::next(&given, &proposed);
+        let given = self.basis.given;
+        let (list, proposed) = self.list(given)?;
+        let next = resolutions::next(given, &proposed);
+        let policy = self.basis.args.policy.as_deref();
         for (name, lines) in [(resolutions::PROPOSED, &proposed), (resolutions::NEXT, &next)] {
-            crate::migrate_run::write_file_atomic(&dir.join(name), lines.as_bytes())?;
+            let path = dir.join(name);
+            // The file that was given keeps its lines, whichever of the two it is.
+            let lines = if is_file(&path, policy) { &next } else { lines };
+            crate::migrate_run::write_file_atomic(&path, lines.as_bytes())?;
         }
         let path = dir.join(JSON);
         let json = slip_model::json::write_pretty(&list)
@@ -1179,10 +1188,24 @@ fn steps(item: &Value, room: usize) -> Vec<String> {
     lines
 }
 
-/// A list of an earlier run is not one of this run.
-pub(in super::super::super) fn clear(dir: &Path) -> Result<()> {
+/// Whether `path` is the policy file, by whatever name that was given.
+fn is_file(path: &Path, policy: Option<&Path>) -> bool {
+    let id = |path| std::fs::metadata(path).ok().map(|of| (of.dev(), of.ino()));
+    policy.and_then(id).is_some_and(|policy| id(path) == Some(policy))
+}
+
+/// A list of an earlier run is not one of this run. The file given as `--policy`
+/// is input: it stays, with the text `given` that the run read.
+pub(in super::super::super) fn clear(dir: &Path, policy: Option<&Path>, given: &str) -> Result<()> {
     for name in [JSON, TEXT, resolutions::PROPOSED, resolutions::NEXT] {
         let path = dir.join(name);
+        if is_file(&path, policy) {
+            // A list of this run's earlier plan can have added lines to it.
+            if std::fs::read(&path).is_ok_and(|text| text != given.as_bytes()) {
+                crate::migrate_run::write_file_atomic(&path, given.as_bytes())?;
+            }
+            continue;
+        }
         match std::fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
                 return Err(Failure::Input(format!("{}: {e}", path.display())));
