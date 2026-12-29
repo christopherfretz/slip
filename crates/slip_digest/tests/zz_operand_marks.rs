@@ -1,5 +1,6 @@
 //! A bar or a closing brace is the only thing beside the operand that joins it
-//! with the rest of a name, and `%|` prints a bar and is no operand.
+//! with the rest of a name. `%|` is no such case: Kiln refuses the escape, in a
+//! template too, so only a direct test of the private scan can hold its skip.
 use slip_digest::{Input, has_linker_text};
 use slip_kiln::snippet::{Snippet, parse};
 
@@ -26,7 +27,14 @@ fn zz_a_bar_or_a_closing_brace_alone_joins() {
 }
 
 #[test]
-fn zz_a_printed_bar_is_no_operand() {
-    let source = "void g() { asm(\"nop a%|\" :: \"i\"(1)); }\n";
-    assert!(!has_text(source), "{source}");
+fn zz_the_front_end_refuses_percent_bar() {
+    for source in [
+        "void g() { asm(\"nop a%|\" :: \"i\"(1)); }\n",
+        "template <int N> void g() { asm(\"nop a%|\" :: \"i\"(N)); }\n",
+    ] {
+        let files = [("main.cpp", source)];
+        let snippet = Snippet { files: &files, main: "main.cpp", include: &[], std: "c++17" };
+        let errors = parse(&snippet, |unit| unit.errors).unwrap();
+        assert_ne!(errors, 0, "{source}");
+    }
 }
