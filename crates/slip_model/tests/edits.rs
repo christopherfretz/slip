@@ -2926,10 +2926,12 @@ fn transform_v4_without_free_in_is_refused() {
     assert_eq!(e.path, "sections.transform.rename.free_in");
     assert_eq!(e.message, what);
     // A script request has no rename to hold one.
-    let mut j = script_request().to_json();
+    let mut script = script_request();
+    script.ownership = three(&[b"/s"], &[], &[b"/s/b"]);
+    let mut j = script.to_json();
     set(&mut j, &["version"], Value::Int(4));
-    set(&mut j, &["sections", "transform", "ownership", "rebuilt"], Value::Array(vec![]));
-    assert!(Transform::from_json(&j).is_err());
+    let e = Transform::from_json(&j).unwrap_err();
+    assert_eq!((e.path.as_str(), e.message.as_str()), ("sections.transform.rename", what));
 }
 
 // spec/model.md §8, spec/edits.md §9.5 (WP-943): section 59 of a map shard:
