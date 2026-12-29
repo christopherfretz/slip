@@ -263,7 +263,8 @@ fn wp713_a_text_or_a_number_of_another_function_is_refused_with_clang() {
 }
 
 /// One text is the one that verify accepted, and the other is another literal of
-/// the source.
+/// the source. The front end refuses the image that took it, so the literal keeps its
+/// text. The same with Clang, refused by the comparison, is `text-for` above.
 #[test]
 fn wp713_a_text_that_no_record_explains_is_refused() {
     let main = format!(
@@ -322,12 +323,15 @@ fn wp883_an_accepted_pair_does_not_explain_a_literal_that_reads_like_it() {
         .replace("\"legacy::one()\"", "\"legacy ::one()\"")
         .replace("\"acme::one()\"", "\"acme ::one()\"");
     wrong_text("literal-spaced-for", RANGE, &spaced, NO_PAIR);
-    // In the body of a macro the image writes `::acme::one()`.
+    // In the body of a macro the image writes `::acme::one()`. Clang makes no copy of
+    // `say` for the argument 0 then, which would be another difference in the code.
     let second = "#define PRINT(x) SAID(x)
 #define ONE legacy::one()
 __attribute__((noinline)) int two() { return PRINT(ONE) + SAID(0); }
 int main() {";
     let two = main.replace("int main() {", second).replace("50 * n", "50 * n * two()");
+    let two =
+        two.replace("((noinline)) static int say", "((noinline, noduplicate)) static int say");
     wrong_text("literal-two-ways-for", RANGE, &two, TWO_WAYS);
 }
 
@@ -341,15 +345,12 @@ fn wp883_a_printed_argument_does_not_explain_the_literal_it_stands_for() {
         "const char *volatile last;
 #define TEXT(x) text(#x, (x))
 constexpr const char *text(const char *t, int) {{ return t; }}
-{SUMMED}namespace other {{ using namespace legacy;
-const char *word() {{
-  constexpr const char *w = legacy::run() == 7 ? \"one()\" : TEXT(one());
-  return w;
-}}
-}}
-int main() {{
-  last = other::word();
-  return last[0] == 'o' ? 7 : 50;
+#define PRINT(x) TEXT(x)
+#define ONE legacy::one()
+{SUMMED}int main() {{
+  constexpr const char *w = legacy::run() == 7 ? \"legacy::one()\" : PRINT(ONE);
+  last = w;
+  return last[0] == 'l' ? 7 : 50;
 }}
 "
     );
@@ -376,7 +377,9 @@ int main() {{
 }
 
 /// 13 and 11 are by chance the lengths of `legacy::one()` and of `acme::one()`,
-/// which is a text that changes beside it. The image is refused for the text.
+/// which is a text that changes beside it. The front end refuses the image that took
+/// 11, so the number stays. The same with Clang, refused by the comparison, is
+/// `length-for` above.
 #[test]
 fn wp713_a_number_that_is_the_length_of_a_text_is_refused() {
     let main = format!(
