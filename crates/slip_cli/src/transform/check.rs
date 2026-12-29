@@ -366,6 +366,8 @@ fn verify(
     };
     let mut report = Report::new(header, declared.1);
     report.set_pattern_premise(input.plan.closed_world, false, false);
+    // WP-948: one rename request, with nothing exempted.
+    report.set_fresh_name_premise(one_rename(input.transform.kind, declared.1));
     crate::skipped_includes::tell_left_out(&mut report, input.plan);
     report.overlay(overlay.0, overlay.1);
     report.pre_round(input.round);
@@ -939,4 +941,58 @@ pub(crate) fn main(
         out,
     );
     Ok(status_of(&checked.result, &set, true))
+}
+
+/// The premise of the fresh-name rule (`spec/landed/verify/WP-948.md`): the
+/// run is one rename request, of an entity or an overload set, and exempts no
+/// key and no token.
+fn one_rename(kind: TransformKind, declared: &Declared) -> bool {
+    kind == TransformKind::Rename
+        && slip_model::fresh_name::one_new_name(declared.rules()).is_some()
+        && declared.changed().is_empty()
+        && declared.tokens().is_empty()
+}
+
+#[cfg(test)]
+mod fresh_name_tests {
+    use slip_model::keys::{KeyKind, Name, Parent, Rule};
+
+    use super::*;
+
+    /// A function of scope `scope`, from `was` to `now`; `disc` tells the
+    /// overloads apart.
+    fn rule(scope: Parent, was: &str, now: &str, disc: u8) -> Rule {
+        Rule {
+            parent: scope,
+            kind: KeyKind::Function,
+            name: Name::Identifier(now.into()),
+            disc: Some(Digest([disc; 32])),
+            to_parent: scope,
+            to_name: Name::Identifier(was.into()),
+        }
+    }
+
+    fn declared(rules: Vec<Rule>, changed: Vec<Digest>) -> Declared {
+        let rules = slip_model::keys::RuleTable::new(rules).unwrap().rules().to_vec();
+        Declared::new(rules, changed, Vec::new(), Vec::new()).unwrap()
+    }
+
+    #[test]
+    fn wp948_the_premise_is_one_rename_and_nothing_exempted() {
+        let (n, m) = (Parent::Unit(Digest([7; 32])), Parent::Unit(Digest([8; 32])));
+        let f = |disc| rule(n, "a", "b", disc);
+        let one = declared(vec![f(1)], Vec::new());
+        assert!(one_rename(TransformKind::Rename, &one));
+        // A script with the same row.
+        assert!(!one_rename(TransformKind::Script, &one));
+        assert!(!one_rename(TransformKind::Rename, &declared(vec![f(1)], vec![Digest([1; 32])])));
+        assert!(!one_rename(TransformKind::Rename, &declared(vec![], Vec::new())));
+        // An overload set is one request.
+        assert!(one_rename(TransformKind::Rename, &declared(vec![f(1), f(2), f(3)], Vec::new())));
+        // Another old name, another new name, another scope.
+        for other in [rule(n, "c", "b", 2), rule(n, "a", "c", 2), rule(m, "a", "b", 2)] {
+            let two = declared(vec![f(1), other], Vec::new());
+            assert!(!one_rename(TransformKind::Rename, &two));
+        }
+    }
 }

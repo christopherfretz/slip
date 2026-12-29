@@ -505,6 +505,18 @@ pub fn undecided<'a>(
     (!keys.is_empty() && whole && found(pre) && found(post)).then_some(out)
 }
 
+/// Whether every cause of `finding`'s key, in both images, is a substitution
+/// whose rows the front end does not account for (WP-948).
+pub fn substitution_alone(finding: &Finding, pre: &[KeyFacts], post: &[KeyFacts]) -> bool {
+    let alone = |keys: &[KeyFacts]| {
+        finding.key.and_then(|key| facts_of(keys, &key)).is_some_and(|k| {
+            !k.causes.is_empty()
+                && k.causes.iter().all(|c| c.starts_with("unaccounted substitution/"))
+        })
+    };
+    finding.kind.has_cause() && finding.pre == finding.post && alone(pre) && alone(post)
+}
+
 /// Whether both images leave `key` undecided in the same way.
 fn same_undecided(key: &Digest, pre: &Image<'_>, post: &Image<'_>) -> bool {
     let (Some(p), Some(q)) = (facts_of(pre.keys, key), facts_of(post.keys, key)) else {

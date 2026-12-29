@@ -1326,6 +1326,7 @@ pub(super) mod tests {
             blame: None,
             one_sided_derived: None,
             uncovered: None,
+            fresh_name: None,
             base_image: None,
         };
         shard.validate().unwrap();

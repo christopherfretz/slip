@@ -7664,6 +7664,7 @@ fn wp480_empty_shard(observer: Digest, phase: Phase, round: u64) -> slip_model::
         one_sided_derived: None,
         outcome_digest: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }

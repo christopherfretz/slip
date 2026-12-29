@@ -167,6 +167,7 @@ fn sample_shard() -> Shard {
         blame: None,
         one_sided_derived: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }

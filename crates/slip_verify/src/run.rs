@@ -1420,6 +1420,17 @@ struct ByOutcomeAt {
     observer: Digest,
     main: Vec<u8>,
     section: ByOutcome,
+    /// It has no section 49: the records of the front end decide it
+    /// (`spec/landed/verify/WP-948.md`), and `section` has only its count.
+    fresh_name: bool,
+}
+
+/// Section 71 of one observer.
+#[derive(Clone, Debug)]
+struct FreshNameAt {
+    observer: Digest,
+    main: Vec<u8>,
+    facts: slip_model::fresh_name::FreshName,
 }
 
 type OutcomeObservers<'a> = BTreeMap<u64, (Option<&'a ByOutcomeAt>, u64)>;
@@ -1447,6 +1458,7 @@ impl ChangedScope {
 
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "independent facts of one run")]
 pub struct Report {
     header: Header,
     /// The number of rules of `Declared.rules`.
@@ -1504,6 +1516,11 @@ pub struct Report {
     /// 5, §7.1; WP-342), by plan position: a tier counted apart from
     /// `verified`, never added to it.
     by_outcome: BTreeMap<u64, ByOutcomeAt>,
+    /// The run is one rename and nothing else ([`Report::set_fresh_name_premise`]).
+    fresh_name_premise: bool,
+    /// Section 71 of the `mismatch` observers that have one, by plan
+    /// position (WP-948).
+    fresh_names: BTreeMap<u64, FreshNameAt>,
     total: u64,
     listed: u64,
     /// By `(kind's number, key)`.
@@ -1710,6 +1727,8 @@ impl Report {
             compared: 0,
             indeterminate_only: 0,
             by_outcome: BTreeMap::new(),
+            fresh_name_premise: false,
+            fresh_names: BTreeMap::new(),
             total: 0,
             listed: 0,
             groups: BTreeMap::new(),
@@ -1776,6 +1795,18 @@ impl Report {
         assert!(self.selected == 0);
         assert!(!requested || (declared && !strict));
         self.pattern_premise = PatternPremise { declared, requested, strict };
+    }
+
+    /// Says that the run is one rename request, of an entity or an overload
+    /// set, with no key or token exempted. Only then do the records of the front end decide an
+    /// observer (`spec/landed/verify/WP-948.md`).
+    ///
+    /// # Panics
+    ///
+    /// If called after adding an observer.
+    pub fn set_fresh_name_premise(&mut self, one_rename: bool) {
+        assert!(self.selected == 0);
+        self.fresh_name_premise = one_rename;
     }
 
     fn closed_world_complete(&self) -> bool {
@@ -2869,6 +2900,10 @@ impl Report {
                 (definite, recorded) = (rejects.count, rejects.recorded);
                 kinds = counts;
                 tier_refused = ours.and_then(tier_refusal);
+                if let Some(facts) = ours.and_then(|s| s.fresh_name.clone()) {
+                    let at = FreshNameAt { observer: *observer, main: main.to_vec(), facts };
+                    self.fresh_names.insert(index, at);
+                }
                 equal_undecided =
                     ours.and_then(|s| counter(s, EQUAL_UNDECIDED_COUNTER)).unwrap_or(0);
                 differing_rows = ours.and_then(|s| s.differing_rows.clone()).unwrap_or_default();
@@ -4164,11 +4199,29 @@ impl Report {
         if let Some(v) = self.identical_json() {
             members.push(("identical", v));
         }
+        members.extend(self.records_json());
+        members.push(("run", bytes(&h.run)));
+        obj(members)
+    }
+
+    /// What the ignorable sections 68 and 71 tell, when there is any.
+    fn records_json(&self) -> Vec<(&'static str, Value)> {
+        let mut members = Vec::new();
         if self.has_one_sided_derived() {
             members.push(("one_sided_derived", self.one_sided_derived_json()));
         }
-        members.push(("run", bytes(&h.run)));
-        obj(members)
+        if !self.fresh_names.is_empty() {
+            members.push(("fresh_name", self.fresh_name_json()));
+        }
+        let (readers, keys) = Self::fresh_name_counts(&self.outcome_observers());
+        if readers > 0 {
+            let of = obj(vec![("readers", uv(readers)), ("keys", uv(keys))]);
+            members.push((
+                "decided_by_records",
+                obj(vec![("readers", uv(readers)), ("fresh_name", of)]),
+            ));
+        }
+        members
     }
 
     /// Rule U's fold (§5.5, §7.1): present when some observer given with
@@ -4416,8 +4469,55 @@ impl Report {
     fn tier(&mut self, index: u64, observer: &Digest, main: &[u8], shard: Option<&Shard>) {
         if let Some(b) = shard.and_then(|s| s.by_outcome.as_ref()) {
             let section = b.clone();
-            self.by_outcome
-                .insert(index, ByOutcomeAt { observer: *observer, main: main.to_vec(), section });
+            self.by_outcome.insert(
+                index,
+                ByOutcomeAt {
+                    observer: *observer,
+                    main: main.to_vec(),
+                    section,
+                    fresh_name: false,
+                },
+            );
+        } else if let Some(keys) = shard.and_then(|s| self.decided_by_records(s)) {
+            let section = ByOutcome {
+                keys,
+                waived: Vec::new(),
+                templates: Vec::new(),
+                templates_more: 0,
+                nominations: Vec::new(),
+            };
+            self.by_outcome.insert(
+                index,
+                ByOutcomeAt { observer: *observer, main: main.to_vec(), section, fresh_name: true },
+            );
+        }
+    }
+
+    /// The findings of a `mismatch` shard when its section 71 decides it:
+    /// under the premise, with every condition held, when each finding is an
+    /// equal key whose substitutions alone are not accounted for.
+    fn decided_by_records(&self, shard: &Shard) -> Option<u64> {
+        let facts = shard.fresh_name.as_ref().filter(|_| self.fresh_name_premise)?;
+        let findings = shard.verdict.as_ref()?.total;
+        (facts.is_held() && facts.keys > 0 && facts.keys == findings).then_some(findings)
+    }
+
+    /// How many observers and keys the records of the front end decide.
+    fn fresh_name_counts(outcome: &OutcomeObservers<'_>) -> (u64, u64) {
+        outcome
+            .values()
+            .filter_map(|(w, _)| w.filter(|w| w.fresh_name))
+            .fold((0, 0), |(n, keys), w| (n + 1, keys + w.section.keys))
+    }
+
+    /// `decided by records: ...`, when they decide an observer.
+    pub fn decided_by_records_text(&self, out: &mut String) {
+        let (readers, keys) = Self::fresh_name_counts(&self.outcome_observers());
+        if readers > 0 {
+            let _ = writeln!(
+                out,
+                "decided by records: {readers}, of which fresh_name: {readers} readers, {keys} keys"
+            );
         }
     }
 
@@ -4477,6 +4577,9 @@ impl Report {
                 if sites > 0 {
                     fields.push(("pattern_sites", uv(sites)));
                 }
+                if waiver.is_some_and(|w| w.fresh_name) {
+                    fields.push(("decided_by", Value::Str("fresh_name".to_owned())));
+                }
                 obj(fields)
             })
             .collect();
@@ -4509,6 +4612,9 @@ impl Report {
             );
             if sites > 0 {
                 let _ = writeln!(out, "  waived pattern_unwitnessed {sites}");
+            }
+            if waiver.is_some_and(|w| w.fresh_name) {
+                out.push_str("  decided by records: fresh_name\n");
             }
             if let Some(s) = section {
                 for w in &s.waived {
@@ -5140,6 +5246,7 @@ impl Report {
         let _ = writeln!(out, "mismatch indeterminate_only {}", self.indeterminate_only);
         let outcome = self.outcome_observers();
         let _ = writeln!(out, "mismatch verified_by_outcome {}", outcome.len());
+        self.decided_by_records_text(&mut out);
         if self.pattern_premise.declared || !self.entities_by_outcome.is_empty() {
             let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict());
         }
@@ -5200,6 +5307,7 @@ impl Report {
         self.rebuilt_text(&mut out);
         self.read_only_cuts_text(&mut out);
         self.one_sided_derived_text(&mut out);
+        self.fresh_name_text(&mut out);
         self.spellings_text(&mut out);
         self.patterns_text(&mut out);
         if self.unmarked_invalid_decls > 0 {
@@ -5920,6 +6028,80 @@ impl Report {
             ("only_post", uv(self.one_sided_post_total)),
             ("listed", Value::Array(listed)),
         ])
+    }
+
+    /// `spec/landed/verify/WP-948.md`: per refused reader, in plan order,
+    /// the conditions of the fresh-name rule, each with the first written
+    /// name that fails it. Only of a reader that the rule could decide: with
+    /// `keys` 0 something else refuses it, whatever the names are.
+    pub fn fresh_name_text(&self, out: &mut String) {
+        let decidable = || self.fresh_names.values().filter(|f| f.facts.keys > 0);
+        for f in decidable().take(TEXT_MAX) {
+            let _ = writeln!(
+                out,
+                "fresh_name {} {} to {} keys {}",
+                path(&f.main),
+                text(&f.facts.was),
+                text(&f.facts.now),
+                f.facts.keys
+            );
+            for (word, c) in f.facts.conditions() {
+                let _ = write!(out, "  {word} {}", c.state.name());
+                if !c.why.is_empty() {
+                    let _ = write!(out, ": {}", text(&c.why));
+                }
+                if !c.name.is_empty() {
+                    let _ = write!(out, ": {}", text(&c.name));
+                }
+                if !c.file.is_empty() {
+                    let _ = write!(out, " at {}:{}:{}", path(&c.file), c.line, c.column);
+                }
+                out.push('\n');
+            }
+            let _ = writeln!(
+                out,
+                "  not parsed: skipped group {}, unexpanded macro body {}, dropped argument {}",
+                f.facts.skipped_group, f.facts.unexpanded_body, f.facts.dropped_argument
+            );
+        }
+        let more = decidable().skip(TEXT_MAX).count();
+        if more > 0 {
+            let _ = writeln!(out, "fresh_name: {more} more");
+        }
+    }
+
+    /// The conditions for every refused reader, `keys` 0 included, for
+    /// `to_json`.
+    fn fresh_name_json(&self) -> Value {
+        let rows = self.fresh_names.values().map(|f| {
+            let mut fields = vec![
+                ("observer", digest(&f.observer)),
+                ("main", bytes(&f.main)),
+                ("keys", uv(f.facts.keys)),
+                ("was", Value::Str(f.facts.was.clone())),
+                ("now", Value::Str(f.facts.now.clone())),
+            ];
+            for (word, c) in f.facts.conditions() {
+                let mut row = vec![("state", Value::Str(c.state.name().to_owned()))];
+                if !c.why.is_empty() {
+                    row.push(("why", Value::Str(c.why.clone())));
+                }
+                if !c.name.is_empty() {
+                    row.push(("name", Value::Str(c.name.clone())));
+                }
+                if !c.file.is_empty() {
+                    row.push(("file", bytes(&c.file)));
+                    row.push(("line", uv(c.line)));
+                    row.push(("column", uv(c.column)));
+                }
+                fields.push((word, obj(row)));
+            }
+            fields.push(("skipped_group", uv(f.facts.skipped_group)));
+            fields.push(("unexpanded_body", uv(f.facts.unexpanded_body)));
+            fields.push(("dropped_argument", uv(f.facts.dropped_argument)));
+            obj(fields)
+        });
+        Value::Array(rows.collect())
     }
 
     /// Text lines for section 68 (`one_sided_derived`), naming each folded

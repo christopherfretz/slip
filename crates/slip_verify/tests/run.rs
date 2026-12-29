@@ -28,6 +28,8 @@ use slip_verify::run::{Header, MapShard, Report, RunVerdict, State, run_verdict,
 mod acceptance;
 #[path = "run/first_error.rs"]
 mod first_error;
+#[path = "run/fresh_name.rs"]
+mod fresh_name;
 #[path = "run/migration.rs"]
 mod migration;
 #[path = "run/nomination_sites.rs"]
@@ -150,6 +152,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; FindingKind::CO
         blame: None,
         one_sided_derived: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     };
     s.validate().expect("a valid shard");
@@ -204,6 +207,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         blame: None,
         one_sided_derived: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     };
     s.validate().expect("a valid shard");

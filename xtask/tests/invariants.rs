@@ -154,6 +154,7 @@ fn shard(observer: Digest, status: Status, digest: u8) -> Shard {
         one_sided_derived: None,
         outcome_digest: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }

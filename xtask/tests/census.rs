@@ -183,6 +183,7 @@ fn shard_with(observer: Digest, status: Status, counters: Vec<(&str, u64)>) -> S
         blame: None,
         one_sided_derived: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
         outcome_digest: None,
     }

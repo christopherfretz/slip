@@ -1,0 +1,187 @@
+//! Section 71 (`fresh_name`, ignorable) of a verify shard
+//! (`spec/landed/verify/WP-948.md`).
+//!
+//! ```text
+//! FreshName := keys: uv
+//!              was: str, now: str               two names, not empty, not equal
+//!              n1, n2, n3, records: Condition
+//!              skipped_group: uv, unexpanded_body: uv, dropped_argument: uv
+//! Condition := state: uv                        0 holds, 1 fails, 2 unknown
+//!              why: str, name: str              why empty exactly when it holds
+//!              file: bytes, line: uv, column: uv
+//!                                               line and column 0 exactly when file is empty
+//! ```
+//!
+//! Present only beside a `mismatch` verdict. A reader that predates it skips
+//! it and refuses the observer as before: the section can only release.
+
+use crate::fresh_name::{FreshCondition, FreshName, FreshState};
+use crate::json::Value;
+use crate::verdict::{Verdict, VerdictKind};
+use crate::wire::{Decoder, Encoder};
+use crate::{Phase, Status};
+
+use super::At;
+use super::common::{
+    JResult, Result, json_bytes, json_uv, malformed, object, read_bytes, read_record, read_str,
+    read_uv,
+};
+
+/// The ignorable section id (`spec/model.md` §8; `>= FIRST_IGNORABLE`).
+pub(super) const ID: u64 = 71;
+
+/// The path of the section.
+pub(super) const PATH: &str = "sections.fresh_name";
+
+/// What is wrong with the section, if anything is.
+pub(super) fn violation(
+    f: &FreshName,
+    phase: Phase,
+    status: Status,
+    verdict: Option<&Verdict>,
+) -> Option<&'static str> {
+    if phase != Phase::Verify {
+        return Some("a fresh_name section in a shard whose phase is not verify");
+    }
+    if status != Status::Ok {
+        return Some("a fresh_name section in a shard whose status is not ok");
+    }
+    if verdict.is_none_or(|v| v.kind != VerdictKind::Mismatch) {
+        return Some("a fresh_name section without a mismatch verdict");
+    }
+    f.fault()
+}
+
+// ---------------------------------------------------------------------------
+// Binary
+
+pub(super) fn encode(e: &mut Encoder, f: &FreshName) {
+    e.uv(f.keys);
+    e.str(&f.was);
+    e.str(&f.now);
+    for (_, c) in f.conditions() {
+        e.uv(c.state.code());
+        e.str(&c.why);
+        e.str(&c.name);
+        e.bytes(&c.file);
+        e.uv(c.line);
+        e.uv(c.column);
+    }
+    e.uv(f.skipped_group);
+    e.uv(f.unexpanded_body);
+    e.uv(f.dropped_argument);
+}
+
+/// The section and the offset it starts at.
+pub(super) fn decode(d: &mut Decoder<'_>) -> Result<(FreshName, usize)> {
+    let start = d.offset();
+    let keys = d.uv()?;
+    let was = d.str()?.to_owned();
+    let now = d.str()?.to_owned();
+    let mut condition = || -> Result<FreshCondition> {
+        let at = d.offset();
+        let code = d.uv()?;
+        let state = FreshState::ALL
+            .into_iter()
+            .find(|s| s.code() == code)
+            .ok_or_else(|| malformed(at, "unlisted state of a condition"))?;
+        Ok(FreshCondition {
+            state,
+            why: d.str()?.to_owned(),
+            name: d.str()?.to_owned(),
+            file: d.bytes()?.to_vec(),
+            line: d.uv()?,
+            column: d.uv()?,
+        })
+    };
+    let (n1, n2, n3, records) = (condition()?, condition()?, condition()?, condition()?);
+    let (skipped_group, unexpanded_body, dropped_argument) = (d.uv()?, d.uv()?, d.uv()?);
+    let f = FreshName {
+        keys,
+        was,
+        now,
+        n1,
+        n2,
+        n3,
+        records,
+        skipped_group,
+        unexpanded_body,
+        dropped_argument,
+    };
+    Ok((f, start))
+}
+
+// ---------------------------------------------------------------------------
+// JSON
+
+pub(super) fn render(f: &FreshName) -> Value {
+    let mut fields = vec![
+        ("keys", json_uv(f.keys)),
+        ("was", Value::Str(f.was.clone())),
+        ("now", Value::Str(f.now.clone())),
+    ];
+    for (word, c) in f.conditions() {
+        let condition = object(vec![
+            ("state", Value::Str(c.state.name().to_owned())),
+            ("why", Value::Str(c.why.clone())),
+            ("name", Value::Str(c.name.clone())),
+            ("file", json_bytes(&c.file)),
+            ("line", json_uv(c.line)),
+            ("column", json_uv(c.column)),
+        ]);
+        fields.push((word, condition));
+    }
+    fields.push(("skipped_group", json_uv(f.skipped_group)));
+    fields.push(("unexpanded_body", json_uv(f.unexpanded_body)));
+    fields.push(("dropped_argument", json_uv(f.dropped_argument)));
+    object(fields)
+}
+
+fn read_condition(v: &Value, at: &At<'_>) -> JResult<FreshCondition> {
+    let [state, why, name, file, line, column] =
+        read_record(v, at, ["state", "why", "name", "file", "line", "column"])?;
+    let word = read_str(state, &at.key("state"))?;
+    let state = FreshState::ALL
+        .into_iter()
+        .find(|s| s.name() == word)
+        .ok_or_else(|| at.key("state").error("expected holds, fails or unknown"))?;
+    Ok(FreshCondition {
+        state,
+        why: read_str(why, &at.key("why"))?.to_owned(),
+        name: read_str(name, &at.key("name"))?.to_owned(),
+        file: read_bytes(file, &at.key("file"))?,
+        line: read_uv(line, &at.key("line"))?,
+        column: read_uv(column, &at.key("column"))?,
+    })
+}
+
+pub(super) fn read(v: &Value, at: &At<'_>) -> JResult<FreshName> {
+    let [keys, was, now, n1, n2, n3, records, skipped, body, dropped] = read_record(
+        v,
+        at,
+        [
+            "keys",
+            "was",
+            "now",
+            "n1",
+            "n2",
+            "n3",
+            "records",
+            "skipped_group",
+            "unexpanded_body",
+            "dropped_argument",
+        ],
+    )?;
+    Ok(FreshName {
+        keys: read_uv(keys, &at.key("keys"))?,
+        was: read_str(was, &at.key("was"))?.to_owned(),
+        now: read_str(now, &at.key("now"))?.to_owned(),
+        n1: read_condition(n1, &at.key("n1"))?,
+        n2: read_condition(n2, &at.key("n2"))?,
+        n3: read_condition(n3, &at.key("n3"))?,
+        records: read_condition(records, &at.key("records"))?,
+        skipped_group: read_uv(skipped, &at.key("skipped_group"))?,
+        unexpanded_body: read_uv(body, &at.key("unexpanded_body"))?,
+        dropped_argument: read_uv(dropped, &at.key("dropped_argument"))?,
+    })
+}

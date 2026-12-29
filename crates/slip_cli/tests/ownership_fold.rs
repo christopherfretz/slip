@@ -934,6 +934,7 @@ fn synthetic_shard_with(
         blame: None,
         one_sided_derived: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     };
     if status == Status::Ok {

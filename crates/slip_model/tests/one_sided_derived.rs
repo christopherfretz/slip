@@ -100,6 +100,7 @@ fn verify_shard(
         blame: None,
         one_sided_derived,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }

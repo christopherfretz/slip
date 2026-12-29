@@ -529,6 +529,7 @@ fn map_shard() -> Shard {
         blame: None,
         one_sided_derived: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }
@@ -662,6 +663,7 @@ fn verify_shard() -> Shard {
         blame: None,
         one_sided_derived: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }
@@ -936,6 +938,7 @@ fn sample_map_shard(digests: Digests) -> Shard {
         blame: None,
         one_sided_derived: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }

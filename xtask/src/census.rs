@@ -943,6 +943,7 @@ mod tests {
             one_sided_derived: None,
             outcome_digest: None,
             uncovered: None,
+            fresh_name: None,
             base_image: None,
         };
         Loaded {

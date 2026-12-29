@@ -1608,6 +1608,7 @@ fn verify_shard_with_relaxed(
         blame: None,
         one_sided_derived: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     };
     shard.validate().expect("valid shard");

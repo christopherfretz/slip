@@ -617,6 +617,7 @@ fn map_shard(edits: Edits) -> Shard {
         blame: None,
         one_sided_derived: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }
@@ -703,6 +704,7 @@ fn small() -> Shard {
         blame: None,
         one_sided_derived: None,
         uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }

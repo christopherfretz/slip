@@ -46,6 +46,7 @@ use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::differing::DifferingRow;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
+use slip_model::fresh_name::{FreshCondition, FreshName, FreshState, one_new_name};
 use slip_model::hash::content_digest;
 use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::migrate::MigrateRule;
@@ -326,10 +327,61 @@ impl VerifyWalk<'_> {
         // Kiln runs this callback on its own thread. Count nested calls
         // here, separately from the worker thread's post loading loop.
         let before = observer_frontend_runs();
-        let (post, verdict) = compare_live(self, unit.inputs(), lookups, input, output, through)?;
+        let overlay = through.as_ref().map(|t| t.loaded.overlay());
+        let (mut post, verdict) =
+            compare_live(self, unit.inputs(), lookups, input, output, through)?;
         self.work.frontend_runs += observer_frontend_runs() - before;
+        // Asked only of an observer that the comparison refuses.
+        if verdict.kind == VerdictKind::Mismatch
+            && let Some(overlay) = overlay
+        {
+            post.fresh_name = fresh_name(unit, self.params.declared.rules(), overlay, &post);
+        }
         Ok(Judged { post, verdict, made, fixed, symbols, owners })
     }
+}
+
+/// Section 71 (`spec/landed/verify/WP-948.md`): in one rename request
+/// ([`one_new_name`]), what the front end's records
+/// of the image say of the two names. By itself it accepts nothing.
+fn fresh_name(
+    unit: &slip_kiln::Unit<'_>,
+    rules: &RuleTable,
+    overlay: &Overlay,
+    post: &Post,
+) -> Option<FreshName> {
+    let (was, now) = one_new_name(rules)?;
+    let wrote = |path: &[u8], lo: u64, hi: u64| {
+        overlay.find(path).is_some_and(|index| {
+            overlay
+                .obligations_of(index)
+                .any(|i| overlay.spellings.get(i).is_some_and(|o| (o.lo, o.hi) == (lo, hi)))
+                || overlay.files[index].spans.iter().any(|s| {
+                    // An edit may keep the bytes that the two names share.
+                    (s.post_lo < hi && lo < s.post_hi)
+                        || (s.post_lo == s.post_hi && lo <= s.post_lo && s.post_lo <= hi)
+                })
+        })
+    };
+    let rename = slip_kiln::fresh_name::Rename { was, now, wrote: &wrote };
+    let mut facts = slip_kiln::fresh_name::facts(unit, &rename);
+    facts.keys = post.substitutions;
+    let spellings = post.spellings.as_ref().map(|(s, _)| s);
+    facts.n1 = with_spelling_checks(facts.n1, spellings, now);
+    Some(facts)
+}
+
+/// N1 holds only when every spelling check of the reader passed too.
+fn with_spelling_checks(
+    n1: FreshCondition,
+    spellings: Option<&Spellings>,
+    now: &str,
+) -> FreshCondition {
+    if spellings.is_none_or(|s| s.failed.is_empty() && s.incomplete.is_empty()) || !n1.is_held() {
+        return n1;
+    }
+    let why = "a spelling check of the rename did not pass";
+    FreshCondition::bare(FreshState::Fails, why, now)
 }
 
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
@@ -595,6 +647,14 @@ fn compare_live(
             pairs,
             &comparison,
         );
+        if let Some(open) = &open {
+            post.substitutions = substitutions_alone(
+                &comparison.findings,
+                open,
+                &pre_image.keys,
+                &post.outcome_keys,
+            );
+        }
         if let Some(outcome::Undecided { equal, differing }) = open {
             if equal > 0 && (differing.is_empty() || walk.ladders) {
                 let name = slip_verify::run::EQUAL_UNDECIDED_COUNTER.to_owned();
@@ -873,7 +933,8 @@ pub(crate) fn overlay_walk_parse_options<'a>(
     let obligated = loaded.overlay().obligation_count() != 0;
     options.pp_record |= !declared.rules().is_empty() || obligated;
     options.resolve_skipped_includes |= !declared.rules().is_empty();
-    options.decl_extents_only |= obligated;
+    // Section 71 reads the names of the declarations too (WP-948).
+    options.decl_extents_only |= obligated || one_new_name(declared.rules()).is_some();
     options
 }
 
@@ -1929,6 +1990,10 @@ struct Post {
     /// Section 68 (`one_sided_derived`, ignorable): listed unmarked one-sided
     /// derived keys with side, display name, and first-mark position.
     one_sided_derived: Option<OneSidedDerivedSection>,
+    /// Section 71 (WP-948): set after the comparison, beside a `mismatch`.
+    fresh_name: Option<FreshName>,
+    /// `FreshName::keys`.
+    substitutions: u64,
     /// When the tier refused: what each rule did not waive (WP-279).
     not_waived: Vec<NotWaived>,
     /// The cause of each indeterminate finding's key (§4 step 5
@@ -2219,6 +2284,8 @@ impl Post {
             nominees,
             outcome: None,
             one_sided_derived: None,
+            fresh_name: None,
+            substitutions: 0,
             not_waived: Vec::new(),
             finding_causes: BTreeMap::new(),
             blame: None,
@@ -2242,6 +2309,7 @@ impl Post {
     /// The post shard of §5.4: step 1's outcome and inputs (already in
     /// `shard`), its counters and those of §7.2, sorted by name; step 1's
     /// `digests` without unit lists; `v`.
+    #[allow(clippy::too_many_lines, reason = "one line per field of the shard")]
     fn finish(self, shard: &mut Shard, v: Verdict) -> Shard {
         let Post {
             directives: _,
@@ -2285,6 +2353,8 @@ impl Post {
             nominees: _,
             outcome,
             one_sided_derived,
+            fresh_name,
+            substitutions: _,
             not_waived,
             finding_causes,
             blame,
@@ -2343,6 +2413,7 @@ impl Post {
         out.causes = causes;
         out.blame = blame;
         out.one_sided_derived = one_sided_derived;
+        out.fresh_name = fresh_name;
         out
     }
 }
@@ -2503,6 +2574,20 @@ fn causes_section(
         findings,
         not_waived,
     })
+}
+
+/// How many findings the observer has, when each is a key that both images
+/// leave undecided and equal for substitutions alone (WP-948); else 0.
+fn substitutions_alone(
+    findings: &[Finding],
+    open: &outcome::Undecided<'_>,
+    pre: &[outcome::KeyFacts],
+    post: &[outcome::KeyFacts],
+) -> u64 {
+    let all = open.differing.is_empty()
+        && open.equal == findings.len() as u64
+        && findings.iter().all(|f| outcome::substitution_alone(f, pre, post));
+    if all { open.equal } else { 0 }
 }
 
 /// The cause of the key of each indeterminate finding of `findings`
@@ -4267,6 +4352,67 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             assert!(pair(&[(d(1), Witness::Clear), (d(2), Witness::Witnessed(1))]).is_empty());
             let both = [(d(2), Witness::Clear), (d(3), Witness::Clear)];
             assert!(cleared_nominations(&findings, &pre, &post, &both).clear.is_empty());
+        }
+
+        /// Section 71's `keys`: the findings, when each is a key that is
+        /// undecided and equal for substitutions alone, else 0.
+        #[test]
+        fn wp948_keys_count_only_a_reader_that_substitutions_alone_refuse() {
+            use super::super::substitutions_alone;
+            let keys = |causes: &[Cause]| {
+                let (all, outcome_keys) = walk(3, causes);
+                key_facts_of(&all, &outcome_keys)
+            };
+            let (alone, mixed) = (keys(&[UNACC, OUTCOME]), keys(&[UNACC, Cause::UndeclaredLocal]));
+            let all = [finding(1), finding(2), finding(3)];
+            let open = |equal| outcome::Undecided { equal, differing: vec![] };
+            assert_eq!(substitutions_alone(&all, &open(3), &alone, &alone), 3);
+            // A finding of unequal digests beside the equal ones.
+            let differs = Finding { post: Some(d(201)), ..finding(3) };
+            let some = [finding(1), finding(2), differs.clone()];
+            let listed = outcome::Undecided { equal: 2, differing: vec![&differs] };
+            assert_eq!(substitutions_alone(&some, &listed, &alone, &alone), 0);
+            // Each guard by itself.
+            assert_eq!(substitutions_alone(&some, &open(3), &alone, &alone), 0, "the digests");
+            assert_eq!(substitutions_alone(&all, &open(2), &alone, &alone), 0, "the count");
+            let listed = outcome::Undecided { equal: 3, differing: vec![&differs] };
+            assert_eq!(substitutions_alone(&all, &listed, &alone, &alone), 0, "the list");
+            // Another cause, in either image or in both.
+            for (pre, post) in [(&mixed, &alone), (&alone, &mixed), (&mixed, &mixed)] {
+                assert_eq!(substitutions_alone(&all, &open(3), pre, post), 0, "the causes");
+            }
+            // A kind of finding that has no cause, a key without a record,
+            // and one without a cause.
+            let added = Finding { kind: FindingKind::Added, ..finding(3) };
+            let some = [finding(1), finding(2), added];
+            assert_eq!(substitutions_alone(&some, &open(3), &alone, &alone), 0, "the kind");
+            assert_eq!(substitutions_alone(&all, &open(3), &alone[..2], &alone), 0);
+            assert_eq!(substitutions_alone(&all, &open(3), &alone, &alone[..2]), 0);
+            assert_eq!(substitutions_alone(&all, &open(3), &keys(&[]), &keys(&[])), 0);
+        }
+
+        #[test]
+        fn wp948_n1_fails_on_a_failed_spelling_check() {
+            use super::super::with_spelling_checks;
+            use slip_model::fresh_name::{FreshCondition, FreshState};
+            use slip_model::spellings::{Failed, Spellings};
+            let of = |s: Option<&Spellings>| with_spelling_checks(FreshCondition::holds(), s, "B");
+            let passed = Spellings { seen: 2, held: vec![], failed: vec![], incomplete: vec![] };
+            assert!(of(None).is_held());
+            assert!(of(Some(&passed)).is_held());
+            let failed = Spellings {
+                failed: vec![Failed { index: 1, found: None, name: String::new() }],
+                ..passed.clone()
+            };
+            let incomplete = Spellings { incomplete: vec![1], ..passed };
+            for s in [failed, incomplete] {
+                let c = of(Some(&s));
+                assert_eq!(c.state, FreshState::Fails);
+                assert_eq!(c.why, "a spelling check of the rename did not pass");
+                // An earlier reason stays.
+                let first = FreshCondition::bare(FreshState::Fails, "first", "B");
+                assert_eq!(with_spelling_checks(first.clone(), Some(&s), "B"), first);
+            }
         }
 
         /// The walk's record of keys `1..=n`, each a substitution unit

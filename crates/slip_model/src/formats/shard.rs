@@ -16,10 +16,10 @@ use super::common::{
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, causes,
     cmdline_skipped, consulted, differing_rows, digests, edits, existing_use, facts, found,
-    free_in, insertions, made_by, names, negatives, one_sided_derived, open, outcome_digest,
-    owned_lists, ownership, ownership_pending, pins, read_container, read_only_cuts, rebuilt_use,
-    relaxed, render_container, seal, spellings, token_homes, token_use, uncovered, verdict,
-    watched,
+    free_in, fresh_name, insertions, made_by, names, negatives, one_sided_derived, open,
+    outcome_digest, owned_lists, ownership, ownership_pending, pins, read_container,
+    read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings, token_homes,
+    token_use, uncovered, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -58,6 +58,7 @@ const BLAME: u64 = blame::ID;
 const ONE_SIDED_DERIVED: u64 = one_sided_derived::ID;
 const ATTEMPT_BLAME: u64 = 69;
 const UNCOVERED: u64 = uncovered::ID;
+const FRESH_NAME: u64 = fresh_name::ID;
 const BY_OUTCOME: u64 = by_outcome::ID;
 const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 /// Section 51 (critical): content id of the base image (`IMAG`) observed by a
@@ -118,6 +119,7 @@ enum Loc {
     MadeBy(made_by::Loc),
     ByOutcome(by_outcome::Loc),
     Causes(causes::Loc),
+    FreshName,
     Blame(blame::Loc),
     OneSidedDerived(one_sided_derived::Loc),
     Uncovered(uncovered::Loc),
@@ -165,6 +167,7 @@ impl Loc {
             Loc::MadeBy(l) => l.path(),
             Loc::ByOutcome(l) => l.path(),
             Loc::Causes(l) => l.path(),
+            Loc::FreshName => fresh_name::PATH.to_owned(),
             Loc::Blame(l) => l.path(),
             Loc::OneSidedDerived(l) => l.path(),
             Loc::Uncovered(l) => l.path(),
@@ -430,6 +433,12 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     if let Some((l, what)) = causes::violation(s) {
         return Some((Loc::Causes(l), what));
     }
+    // `fresh_name`, id 71 (ignorable; WP-948).
+    if let Some(f) = &s.fresh_name
+        && let Some(what) = fresh_name::violation(f, phase, status, s.verdict.as_ref())
+    {
+        return Some((Loc::FreshName, what));
+    }
     // `blame`, id 67 (ignorable; WP-287).
     if let Some((l, what)) = blame::violation(s) {
         return Some((Loc::Blame(l), what));
@@ -564,6 +573,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
             section(s.blame.as_ref().filter(|b| !b.attempts.is_empty()), blame::encode_attempts),
         ),
         (UNCOVERED, section(s.uncovered.as_ref(), |e, x| uncovered::encode(e, x))),
+        (FRESH_NAME, section(s.fresh_name.as_ref(), fresh_name::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -636,6 +646,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             ONE_SIDED_DERIVED,
             ATTEMPT_BLAME,
             UNCOVERED,
+            FRESH_NAME,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -686,6 +697,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         one_sided_derived_sec,
         attempt_blame_sec,
         uncovered_sec,
+        fresh_name_sec,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -1008,6 +1020,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (fresh_name, fresh_name_at) = match fresh_name_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = fresh_name::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (causes, causes_at) = match causes_sec {
         None => (None, None),
         Some(mut d) => {
@@ -1102,6 +1122,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         blame,
         one_sided_derived,
         uncovered,
+        fresh_name,
         base_image,
     };
     if let Some((l, what)) = violation(&shard) {
@@ -1228,6 +1249,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("a by_outcome violation without by_outcome"),
                 |o| o.of(l),
             ),
+            Loc::FreshName => fresh_name_at
+                .unwrap_or_else(|| unreachable!("a fresh_name violation without fresh_name")),
             Loc::Causes(l) => causes_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a causes violation without causes"), |o| o.of(l)),
@@ -1252,7 +1275,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 43] = [
+const SECTION_NAMES: [SectionName; 44] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1296,6 +1319,7 @@ const SECTION_NAMES: [SectionName; 43] = [
     SectionName { id: ONE_SIDED_DERIVED, name: "one_sided_derived", required: false },
     SectionName { id: ATTEMPT_BLAME, name: "attempt_blame", required: false },
     SectionName { id: UNCOVERED, name: "uncovered", required: false },
+    SectionName { id: FRESH_NAME, name: "fresh_name", required: false },
 ];
 
 #[allow(
@@ -1450,6 +1474,9 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.uncovered {
         sections.push(("uncovered", uncovered::render(x)));
     }
+    if let Some(x) = &s.fresh_name {
+        sections.push(("fresh_name", fresh_name::render(x)));
+    }
     render_container(Shard::KIND, Shard::VERSION, &SECTION_NAMES, sections, extras)
 }
 
@@ -1504,6 +1531,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         one_sided_derived_sec,
         attempt_blame_sec,
         uncovered_sec,
+        fresh_name_sec,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -1624,6 +1652,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let made_by = made_by.map(|v| made_by::read(v, &sections.key("made_by"))).transpose()?;
     let by_outcome =
         by_outcome_sec.map(|v| by_outcome::read(v, &sections.key("by_outcome"))).transpose()?;
+    let fresh_name =
+        fresh_name_sec.map(|v| fresh_name::read(v, &sections.key("fresh_name"))).transpose()?;
     let causes = causes_sec.map(|v| causes::read(v, &sections.key("causes"))).transpose()?;
     let mut blame = blame_sec.map(|v| blame::read(v, &sections.key("blame"))).transpose()?;
     if let Some(v) = attempt_blame_sec {
@@ -1685,6 +1715,7 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         blame,
         one_sided_derived,
         uncovered,
+        fresh_name,
         base_image,
     };
     if let Some((l, what)) = violation(&shard) {

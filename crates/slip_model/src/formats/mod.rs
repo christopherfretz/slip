@@ -54,6 +54,7 @@ mod facts;
 mod flat;
 mod found;
 mod free_in;
+mod fresh_name;
 mod image;
 mod insertions;
 mod made_by;

@@ -39,6 +39,9 @@
 //! - the module [`unit_symbols`]: the symbols that a named compiler gives a
 //!   unit's declarations and types, from Kiln's list, whose types name
 //!   Kiln's declarations and types (WP-851);
+//! - the module [`fresh_name`]: what the records of a unit say of the two
+//!   names of a rename (`spec/landed/verify/WP-948.md`), whose types name no
+//!   Kiln type;
 //! - the module [`sites`]: where a name token is written and why it
 //!   cannot be edited (`spec/edits.md` §2.2, §2.3), over Kiln's spans and
 //!   buffer ids; the module [`scan`]: the lexical half of the residue scan
@@ -61,6 +64,7 @@
 mod case_scratch;
 
 mod check;
+pub mod fresh_name;
 pub mod inclusions;
 mod lookups;
 mod main_file;
