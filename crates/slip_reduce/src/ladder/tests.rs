@@ -392,7 +392,7 @@ fn wp468_join_only_complete_ranges_in_the_same_replacement_list() {
 fn wp513_joined_refusal_preserves_the_stringized_argument_record() {
     use crate::outcome::{Outcome, chosen_range};
     use crate::records::{ClaimVal, Sample};
-    use slip_model::edits::MacroSite;
+    use slip_model::edits::{MacroSite, OFFERED_NOTE};
 
     let at = site(10, 19);
     let mut proposals = Proposals::default();
@@ -425,7 +425,13 @@ fn wp513_joined_refusal_preserves_the_stringized_argument_record() {
     assert_eq!(val.tiers, tiers::T0 | tiers::T1);
     assert_eq!(val.macro_site, Some(invocation));
     assert_eq!(val.votes, 2);
-    assert!(choose(ClaimVal { tiers: tiers::T2, ..claim.clone() }).is_err());
+    // WP-885: so does an argument offered for its unanswered lookup, and no other.
+    let offered = ClaimVal { notes: vec![OFFERED_NOTE.to_vec()], ..claim.clone() };
+    let Outcome::Live { val, .. } = choose(offered.clone()).unwrap().outcome else { panic!() };
+    assert_eq!((val.tiers, val.reason), (tiers::T1, Reason::None));
+    for row in [claim.clone(), offered] {
+        assert!(choose(ClaimVal { tiers: tiers::T2, ..row }).is_err());
+    }
     assert!(choose(ClaimVal { notes: vec![], ..claim }).is_err());
 }
 

@@ -640,7 +640,7 @@ fn is_member_of(ast: &Ast, d: DeclId, namespace: DeclId) -> bool {
 fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
     let row = ask.unit.ast().written_refs.get(ask.anchor);
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
-    let dependent = terminal.flags & REF_DEPENDENT != 0;
+    let dependent = terminal.flags & REF_DEPENDENT != 0 && !resolved_qualifier(ask);
     if !dependent && row.flags & INCOMPLETE_BINDING != 0 {
         return None;
     }
@@ -654,6 +654,26 @@ fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> 
         }
         _ => None,
     })
+}
+
+/// Whether the edit ends at a resolved qualifier of a dependent name: `Base` in
+/// `Base<T>::f()`. The template that it names is known where it is written, and
+/// that is what the image has to find there. The edit leaves the dependent name
+/// as it is.
+fn resolved_qualifier(ask: &Ask<'_>) -> bool {
+    let refs = &ask.unit.ast().written_refs;
+    ask.anchor != ask.terminal
+        && refs.get(ask.terminal).flags & REF_DEPENDENT != 0
+        && refs.get(ask.anchor).flags & INCOMPLETE_BINDING == 0
+}
+
+/// Whether `view` has a path in the image and only the lookup of that path was
+/// refused, without an answer. Such a refusal says nothing about the text, so a
+/// judged image may have it. A refusal of the structure stays one.
+pub(super) fn lookup_unanswered(ask: &Ask<'_>, side: Side, view: DeclId, why: Why) -> bool {
+    why == Why::from(R::AdmitImageLookupFailed)
+        && image_path(ask, side, view)
+            .is_ok_and(|image| matches!(image.lookup, Err(ImageLookupError::Lookup(_))))
 }
 
 /// The rooted spelling of `view` for a name in a macro body whose image lookup
@@ -2445,6 +2465,18 @@ mod judge_tests {
         to: &str,
         test: impl FnOnce(&mut Ask<'_>, &mut Keys<'_>, DeclId) + Send,
     ) {
+        with_anchor(source, name, from, to, false, test);
+    }
+
+    /// [`with_name`], or with `name` as the last qualifier of a longer name.
+    fn with_anchor(
+        source: &str,
+        name: &str,
+        from: &str,
+        to: &str,
+        qualifier: bool,
+        test: impl FnOnce(&mut Ask<'_>, &mut Keys<'_>, DeclId) + Send,
+    ) {
         let scratch = Scratch::in_test_root_or_temp("judge-spell").unwrap();
         let tree = Tree::new(&scratch, "names", &[("t.cpp", source.as_bytes())]).unwrap();
         let observer = tree.observer("t.cpp", "c++20", &[]);
@@ -2464,15 +2496,21 @@ mod judge_tests {
                 let file = unit.main_file().unwrap();
                 let lo = u32::try_from(source.find(name).unwrap()).unwrap();
                 let hi = lo + u32::try_from(name.len()).unwrap();
-                let (terminal, _) = ast
+                let (anchor, _) = ast
                     .written_refs
                     .iter()
                     .find(|(_, r)| {
-                        r.role != RefRole::Nns
+                        (r.role == RefRole::Nns) == qualifier
                             && unit.sm().offset_of(r.range.hi) == Some((file, hi))
                     })
                     .unwrap();
-                let (chain, _) = chain(ast, terminal).unwrap();
+                let ends_in = |r: &WrittenRef| matches!(r.qualifier.link(), QualLink::Entry(q) if q == anchor);
+                let terminal = if qualifier {
+                    ast.written_refs.iter().find(|(_, r)| ends_in(r)).unwrap().0
+                } else {
+                    anchor
+                };
+                let (chain, _) = chain(ast, anchor).unwrap();
                 let qualifiers: Vec<Vec<DeclId>> = chain[..chain.len() - 1]
                     .iter()
                     .map(|&id| {
@@ -2501,7 +2539,7 @@ mod judge_tests {
                     keep_verdict: None,
                     split_reference: false,
                     refuse_wrapped_retained: false,
-                    anchor: terminal,
+                    anchor,
                     terminal,
                     site: (file, lo, hi),
                     tier: Tier::File,
@@ -2837,6 +2875,67 @@ namespace use_site { ENABLE() }
                 ));
             },
         );
+    }
+
+    /// WP-885. The qualifier of a dependent name has a binding of its own, and with it
+    /// the full path unrooted and rooted. Kiln calls the dependent name dependent and
+    /// not unresolved, and the qualifier neither.
+    #[test]
+    fn wp885_a_resolved_qualifier_of_a_dependent_name_is_offered_its_path() {
+        let source = |f: &str| {
+            format!(
+                "namespace n {{ template <class T> struct Base : T {{ int f() {{ return 0; }} }}; }}
+struct acme {{}};
+template <class T> struct D : n::Base<T> {{ {f} }};"
+            )
+        };
+        let texts = |ask: &Ask<'_>, keys: &mut Keys<'_>, view| {
+            let why = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
+            assert!(lookup_unanswered(ask, Side::M, view, why));
+            let target = Some((Side::M, view));
+            let offer = refused_spellings(ask, keys, target, PostReason::LookupRefused(why))?;
+            let role = Requirement::Role(RefRole::Nns);
+            assert!(offer.candidates.iter().all(|c| c.expected.requirement == role));
+            let texts = offer.candidates.into_iter().map(|c| match c.action {
+                JudgeAction::Replace(text) => String::from_utf8(text).unwrap(),
+                JudgeAction::Keep => panic!("a keep"),
+            });
+            Some(texts.collect::<Vec<_>>())
+        };
+        let call = source("int g() { return n::Base<T>::f() ; }");
+        // The head of the class has the same text first, and nothing qualified by it.
+        let call = call.replacen("struct D : n::Base<T>", "struct D : n:: Base<T>", 1);
+        with_anchor(&call, "n::Base", "n", "acme", true, |ask, keys, view| {
+            let refs = &ask.unit.ast().written_refs;
+            assert_eq!(refs.get(ask.terminal).flags & INCOMPLETE_BINDING, REF_DEPENDENT);
+            assert_eq!(refs.get(ask.anchor).flags & INCOMPLETE_BINDING, 0);
+            let offered = texts(ask, keys, view).unwrap();
+            assert_eq!(offered, ["acme::Base", "acme::Base", "::acme::Base"]);
+        });
+    }
+
+    /// WP-885. A name whose lookup is refused for the structure of the image has the
+    /// same reason as one whose lookup has no answer, and is no such name. Here a
+    /// macro in the text of the namespace is defined anew further on.
+    #[test]
+    fn wp885_a_refusal_of_the_structure_is_not_an_unanswered_lookup() {
+        for (end, unanswered) in
+            [("int line = __LINE__;", true), ("#undef FIRST\n#define FIRST c", false)]
+        {
+            let source = format!(
+                "#define FIRST a
+namespace legacy {{ namespace tok {{ enum Kind {{ FIRST, b }}; }} }}
+int f() {{ return sizeof(legacy::tok::Kind); }}
+{end}
+"
+            );
+            with_name(&source, "legacy::tok::Kind", "legacy", "acme", |ask, keys, view| {
+                let why = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
+                assert_eq!(why, Why::from(R::AdmitImageLookupFailed));
+                assert_eq!(lookup_unanswered(ask, Side::M, view, why), unanswered, "{end}");
+                assert!(!lookup_unanswered(ask, Side::M, view, R::MacroSplitKilnRefused.into()));
+            });
+        }
     }
 
     /// WP-567: a replacement is written only after Kiln admits a respelling of

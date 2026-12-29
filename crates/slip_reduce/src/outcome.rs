@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use slip_model::Digest;
-use slip_model::edits::{InsertStance, MacroSite, Reason, Stance, TokenRange, tiers};
+use slip_model::edits::{InsertStance, MacroSite, OFFERED_NOTE, Reason, Stance, TokenRange, tiers};
 use slip_model::editset::Cause;
 
 use crate::records::{
@@ -382,8 +382,9 @@ pub(crate) fn chosen_range(
     let crate::ladder::Rung::Write { pieces, token: None } = ladder.chosen() else {
         return Ok(out);
     };
-    // Sidecar spellings inherit the original record. A stringized
-    // argument keeps its T1 provenance and invocation in the overlay.
+    // Sidecar spellings inherit the original record. A refused argument,
+    // stringized or offered for its unanswered lookup (WP-885), keeps its
+    // T1 provenance and invocation in the overlay.
     let exact = claims.iter().position(|(s, p, _)| *s == Stance::Replace && p == pieces);
     let index = exact
         .or_else(|| claims.iter().position(|(_, _, v)| v.tiers == tiers::T0))
@@ -393,7 +394,7 @@ pub(crate) fn chosen_range(
             claims.iter().position(|(stance, _, v)| {
                 *stance == Stance::Refuse
                     && v.tiers & !tiers::T0 == tiers::T1
-                    && v.notes.iter().any(|n| n.starts_with(b"stringized "))
+                    && v.notes.iter().any(|n| n.starts_with(b"stringized ") || n == OFFERED_NOTE)
             })
         })
         .or_else(|| {

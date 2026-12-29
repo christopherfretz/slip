@@ -18,6 +18,10 @@ pub type KeyId = Digest;
 /// The scheme of the section this crate reads and writes (§4).
 pub const SCHEME: u64 = 1;
 
+/// The note of a refused claim with an offer beside it because its lookup had no
+/// answer (WP-885). The write chosen for a macro argument takes that claim's record.
+pub const OFFERED_NOTE: &[u8] = b"offered: lookup_unanswered";
+
 /// A range of one of the section's `files` (§4): `file` is an index into
 /// them; `lo <= hi <=` the file's size.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
