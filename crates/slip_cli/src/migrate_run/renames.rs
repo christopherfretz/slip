@@ -33,9 +33,11 @@ pub(super) struct Declared {
     linkage: BTreeSet<Path>,
     /// The readers of which there is a record.
     read: usize,
-    /// Whether an owned file has a unit that is indeterminate: a declaration in it can
-    /// have no key, and then no fact has its name.
-    unnamed: bool,
+    /// The files that declare what has the name, a namespace excepted.
+    places: BTreeSet<(Path, Vec<u8>)>,
+    /// The files with an indeterminate unit. A member of a class can have no key, and
+    /// then no fact has its name, but the unit of the class is indeterminate.
+    indeterminate: BTreeSet<Vec<u8>>,
 }
 
 impl Declared {
@@ -47,7 +49,8 @@ impl Declared {
         };
         self.read += 1;
         let groups = shard.digests.iter().flat_map(|digests| &digests.groups);
-        self.unnamed |= groups.into_iter().any(|g| g.indeterminate > 0 && files.is_owned(&g.file));
+        let groups = groups.filter(|group| group.indeterminate > 0);
+        self.indeterminate.extend(groups.map(|group| group.file.clone()));
         for &id in &facts.blobs {
             if !self.seen.insert(id) {
                 continue;
@@ -75,6 +78,7 @@ impl Declared {
                 if e.key == (Key { kind: e.kind, parent, name, disc: None }).id() {
                     self.linkage.insert(path.clone());
                 }
+                self.places.insert((path.clone(), blob.file.clone()));
                 self.names.insert((path, Some(e.kind)));
             }
         }
@@ -183,10 +187,11 @@ impl Declared {
             };
             return Err(format!("not applied: `{}` is still there; {todo}", step.from));
         }
-        if self.unnamed {
+        if self.lacks_members(scope) {
             return Err(format!(
-                "not checkable: an owned file has a declaration whose digest is indeterminate, \
-                 and a function or a class in it can be `{}` without a record",
+                "not checkable: a file that declares `{}` has a declaration whose digest is \
+                 indeterminate, and `{}` can be a member without a record",
+                scope.join("::"),
                 step.from
             ));
         }
@@ -200,6 +205,14 @@ impl Declared {
             None => format!("nothing is called `{}` that a command could rename", step.from),
         };
         Err(format!("not applied: there is no `{}`; {todo}", new.join("::")))
+    }
+
+    /// Whether `scope` is a class that can have a member that no fact has.
+    fn lacks_members(&self, scope: &[&str]) -> bool {
+        self.find(scope).any(|(path, kind)| {
+            let mut files = self.places.iter().filter(|(at, _)| at == path);
+            kind.is_none() || files.any(|(_, file)| self.indeterminate.contains(file))
+        })
     }
 
     fn has_data_members(&self, scope: &[&str]) -> bool {
