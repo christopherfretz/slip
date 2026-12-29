@@ -14,7 +14,7 @@ use crate::verify_diagnostics::{Diagnostic, Kind};
 use slip_kiln::diagnostics::Declared;
 use slip_model::hash::tagged_digest;
 use slip_model::keys::KeyKind;
-use slip_model::migrate::{PolicyKind, WaiverStep, local_unit_key};
+use slip_model::migrate::{ClassWaiver, PolicyKind, WaiverStep, local_unit_key};
 use slip_model::outcome_digest::{OutcomeRow, RowVerdict};
 use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
@@ -22,6 +22,8 @@ use slip_reduce::ladder::Piece;
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, Report};
 use slip_verify::spelling::Outcome;
 use std::cmp::Reverse;
+use std::ffi::OsStr;
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -38,6 +40,9 @@ const NAMED: usize = 5;
 const AROUND: usize = 12;
 /// What is said of an item whose readers can have several causes.
 const NOT_APART: &str = "not told apart";
+/// The class of the readers in which nothing differs but strings that the compiler
+/// makes from names (`spec/landed/migrate/WP-963.md`).
+const NAME_TEXT: &str = "change/name_text";
 /// How many lines an item has in the text at most.
 const LINES: usize = 12;
 
@@ -333,9 +338,12 @@ enum Class {
     Declaration,
     Binding,
     Proof,
+    NameText,
     Unattributed,
 }
 
+/// The classes that each list counts. One with an item of [`Class::NameText`] counts
+/// that too.
 const CLASSES: [Class; 5] =
     [Class::Spelling, Class::Declaration, Class::Binding, Class::Proof, Class::Unattributed];
 
@@ -346,13 +354,18 @@ impl Class {
             Self::Declaration => "collision/declaration",
             Self::Binding => "collision/binding",
             Self::Proof => "proof",
+            Self::NameText => NAME_TEXT,
             Self::Unattributed => "unattributed",
         }
     }
 
-    /// Only a record that names both entities shows a conflict.
+    /// Only a record that names both entities shows a conflict. A name's text is one
+    /// too: the program changes, and someone has to accept that.
     fn label(self) -> &'static str {
-        if matches!(self, Self::Declaration | Self::Binding) { "conflict" } else { "gap" }
+        match self {
+            Self::Declaration | Self::Binding | Self::NameText => "conflict",
+            Self::Spelling | Self::Proof | Self::Unattributed => "gap",
+        }
     }
 }
 
@@ -548,6 +561,8 @@ struct Item {
     said: BTreeMap<Digest, String>,
     /// Every row is only not certified.
     equal: bool,
+    /// How many rows each reader has in it.
+    rows: BTreeMap<Digest, u64>,
     records: BTreeSet<Option<waive::Row>>,
 }
 
@@ -564,6 +579,11 @@ impl Item {
         tagged_digest("slip.control.evidence.v1", evidence.as_bytes()).to_string()
     }
 
+    /// Whether the list offers a `waive` line for it.
+    fn only_uncertified(&self) -> bool {
+        resolutions::only_uncertified(self.row.class.name(), self.equal)
+    }
+
     /// Why no line of the steps file accepts it.
     fn never(&self) -> Option<&'static str> {
         match self.row.class {
@@ -572,10 +592,51 @@ impl Item {
             Class::Spelling => Some("the image does not parse at the place"),
             Class::Declaration => Some("two declarations have one name"),
             Class::Binding => Some("a name is bound to another entity"),
+            Class::NameText => Some("the line `waive-class name-text` is for the item"),
             Class::Unattributed => Some("the item has no place, or a reader without a verdict"),
             Class::Proof if self.row.at.is_none() => Some("the item has no place and no symbol"),
             Class::Proof => None,
         }
+    }
+}
+
+/// What the list of a closed world leaves out (WP-974): the items whose rows are equal
+/// on both sides and only not certified. The compiled comparison settles these rows once
+/// nothing else refuses their readers.
+#[derive(Debug, Default)]
+struct LeftOut {
+    items: BTreeSet<String>,
+    /// How many rows of each reader are in them.
+    rows: BTreeMap<Digest, u64>,
+}
+
+impl LeftOut {
+    /// An item stays, whole, if one of its readers is in no item of another kind: each
+    /// refused reader is in the list.
+    fn of(items: &[Item]) -> Self {
+        let others = items.iter().filter(|item| !item.only_uncertified());
+        let told: BTreeSet<_> = others.flat_map(|item| &item.readers).collect();
+        let mut out = Self::default();
+        for item in items.iter().filter(|item| item.only_uncertified()) {
+            if item.readers.iter().all(|reader| told.contains(reader)) {
+                out.items.insert(item.id.clone());
+                for (reader, n) in &item.rows {
+                    *out.rows.entry(*reader).or_default() += n;
+                }
+            }
+        }
+        out
+    }
+
+    fn lists(&self, item: &Item) -> bool {
+        !self.items.contains(&item.id)
+    }
+
+    fn json(&self) -> Value {
+        json_obj(vec![
+            ("rows", json_u64(self.rows.values().sum())),
+            ("readers", json_u64(self.rows.len() as u64)),
+        ])
     }
 }
 
@@ -635,10 +696,14 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 evidence: BTreeSet::new(),
                 said: BTreeMap::new(),
                 equal: rows.iter().all(|row| row.equal),
+                rows: BTreeMap::new(),
                 records: BTreeSet::new(),
                 id,
             };
             for row in rows {
+                if let Some(reader) = row.reader {
+                    *item.rows.entry(reader).or_default() += 1;
+                }
                 item.said.extend(row.reader.zip(row.said));
                 item.subjects.extend(row.subjects);
                 for (key, met) in row.met {
@@ -1007,6 +1072,9 @@ impl Judged<'_> {
     /// The reasons that the judge recorded against one reader.
     /// `all` has every finding of the reader if a waiver is about it.
     fn rows(&self, reader: Digest, index: &Index<'_>, all: Option<&All>) -> Vec<Row> {
+        if let Some(row) = self.name_text(reader, index) {
+            return vec![row];
+        }
         let m = self.m;
         let near = index.near.get(&reader).cloned().unwrap_or_default();
         // An error keeps the reader from all that it would say of its names.
@@ -1086,6 +1154,46 @@ impl Judged<'_> {
         }
         out.extend(bound.into_iter().map(|(_, _, row)| row));
         out
+    }
+
+    /// The one row of a reader against which nothing speaks but that strings which the
+    /// compiler makes from names differ (WP-963), whatever verify left undecided there.
+    fn name_text(&self, reader: Digest, index: &Index<'_>) -> Option<Row> {
+        let refusal = self.m.verdict.emitted.get(&reader)?;
+        let rows = &refusal.name_text;
+        let alone = self.m.rows.of(reader).all(|(_, reason, ..)| reason == "unverified")
+            && !index.found.contains_key(&reader);
+        let said = refusal.digest.as_ref().filter(|_| alone && !rows.is_empty())?;
+        let mut row = Row::new(Some(reader), Class::NameText, "name_text");
+        // The front end names a file as the command does, and commands differ in that.
+        let observer = self.basis.selected.iter().find(|o| o.id == reader)?;
+        let directory = Path::new(OsStr::from_bytes(&observer.command.directory));
+        let place = |of: &&OutcomeRow| {
+            let path = directory.join(OsStr::from_bytes(&of.file));
+            let path = slip_spelling::real_path(&path).ok().filter(|_| !of.file.is_empty())?;
+            Some((path.into_os_string().into_vec(), of.offset))
+        };
+        row.digest.clone_from(&said.rows);
+        for (path, lo) in said.rows.iter().filter_map(|of| place(&of)) {
+            row.subjects.extend(self.enclosing(&path, lo));
+        }
+        let first = rows.iter().find_map(|of| place(&&**of));
+        row.at = first.map(|(path, lo)| self.at(&path, lo));
+        row.near.extend(&refusal.movers);
+        let names: Vec<_> = rows.iter().take(3).map(|of| format!("`{}`", of.name)).collect();
+        let more = if rows.len() > names.len() { ", ..." } else { "" };
+        row.message = format!(
+            "{} row(s) of the reader differ by a name's text alone: {}{more}",
+            rows.len(),
+            names.join(", ")
+        );
+        let mut evidence = Encoder::new();
+        evidence.count(rows.len());
+        for of in rows.iter() {
+            evidence.str(&of.name).bytes(self.root.shown(&of.file)).uv(of.offset);
+        }
+        row.evidence = evidence.into_bytes();
+        Some(row)
     }
 
     fn row(
@@ -1316,7 +1424,7 @@ impl Judged<'_> {
     }
 
     /// What holds back the image and no reader's item has.
-    fn others(&self, items: &[Item], unparsed: bool) -> Vec<Row> {
+    fn others(&self, items: &[&Item], unparsed: bool) -> Vec<Row> {
         if self.accepted {
             return Vec::new();
         }
@@ -1325,7 +1433,7 @@ impl Judged<'_> {
         let has = |key: Digest, at: Option<&At>| {
             let unit = self.unit_of(None, key);
             let all = self.candidates(key);
-            let named = |i: &Item| {
+            let named = |i: &&Item| {
                 i.subjects.contains(&unit)
                     || i.enclosing.contains(&unit)
                     || at.is_some() && i.row.at.as_ref() == at && !all.is_disjoint(&i.subjects)
@@ -1351,7 +1459,7 @@ impl Judged<'_> {
             }
             // Two readers can see one declaration each, and both parse.
             if let Some(row) = self.merged(issue) {
-                let same = |i: &Item| {
+                let same = |i: &&Item| {
                     i.row.class == Class::Declaration && !i.subjects.is_disjoint(&row.subjects)
                 };
                 out.extend((!items.iter().any(same)).then_some(row));
@@ -1515,7 +1623,7 @@ impl Judged<'_> {
     /// The item, and what can be done about it.
     fn item(
         &self,
-        (item, waived): (&Item, bool),
+        (item, waived, left_out): (&Item, bool, &LeftOut),
         name: &dyn Fn(&Digest) -> String,
         told: &BTreeMap<Digest, Told>,
         texts: &mut Texts<'_>,
@@ -1587,8 +1695,10 @@ impl Judged<'_> {
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
             ("readers", json_obj(readers)),
-            ("place", at),
         ]);
+        let uncertified = item.witness.and_then(|id| left_out.rows.get(&id));
+        fields.extend(uncertified.map(|n| ("equal_uncertified_rows", json_u64(*n))));
+        fields.push(("place", at));
         fields.extend(declared.map(|at| ("declaration", at)));
         if !item.uses.is_empty() {
             let first = item.uses.iter().take(NAMED);
@@ -1693,6 +1803,7 @@ impl Judged<'_> {
         refused.extend(verdict.missing.iter().chain(&verdict.no_pre_image));
         refused.extend(verdict.unaccepted.iter().chain(self.m.unread.keys()));
         let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
+        let closed_world = self.basis.plan.closed_world;
         let group_all = |all: &BTreeMap<Digest, All>| {
             let rows = refused.iter().flat_map(|id| self.rows(*id, &index, all.get(id)));
             let mut rows: Vec<_> = rows.collect();
@@ -1701,27 +1812,46 @@ impl Judged<'_> {
             let told = all_told(&rows);
             let locals = |rows: &mut [Row]| rows.iter_mut().for_each(|row| self.name_locals(row));
             locals(&mut rows);
-            let mut items = group(rows.clone(), &name);
-            let mut others = self.others(&items, items.iter().any(|item| item.not_parsed));
-            locals(&mut others);
-            if !others.is_empty() {
+            let items = group(rows.clone(), &name);
+            // The items, with the reasons against the image that none of `seen` names.
+            let with_others = |seen: &[&Item]| {
+                let mut others = self.others(seen, seen.iter().any(|item| item.not_parsed));
+                locals(&mut others);
+                if others.is_empty() {
+                    return None;
+                }
+                let mut rows = rows.clone();
                 rows.extend(others);
-                items = group(rows, &name);
+                Some(group(rows, &name))
+            };
+            let left_out = if closed_world { LeftOut::of(&items) } else { LeftOut::default() };
+            // An item that is left out says nothing, so it hides no such reason.
+            let listed = (!left_out.items.is_empty()).then(|| {
+                let seen: Vec<_> = items.iter().filter(|item| left_out.lists(item)).collect();
+                with_others(&seen)
+            });
+            let all = with_others(&items.iter().collect::<Vec<_>>());
+            Causes {
+                refused: refused.clone(),
+                items: all.unwrap_or(items),
+                listed: listed.flatten(),
+                left_out,
+                told,
+                all: BTreeMap::new(),
             }
-            (items, told)
         };
         let mut all = BTreeMap::new();
-        let (mut items, mut told) = group_all(&all);
+        let mut causes = group_all(&all);
         // A waiver accepts readers, so all that speaks against these has to be there.
-        let named = items.iter().filter(|item| waivers.iter().any(|w| w.id == item.id));
+        let named = causes.items.iter().filter(|item| waivers.iter().any(|w| w.id == item.id));
         let named: BTreeSet<_> = named.flat_map(|item| &item.readers).copied().collect();
         if !named.is_empty() {
             for id in named {
                 all.insert(id, self.all(id)?);
             }
-            (items, told) = group_all(&all);
+            causes = group_all(&all);
         }
-        Ok(Causes { refused, items, told, all })
+        Ok(Causes { all, ..causes })
     }
 
     fn all(&self, id: Digest) -> Result<All> {
@@ -1755,6 +1885,12 @@ impl Judged<'_> {
                 by_rows: m.by_rows.contains(id),
                 listed: causes.all.get(id).is_some_and(|all| all.whole),
                 equal_by: (self.equal_by)(*id),
+                name_text: m
+                    .verdict
+                    .emitted
+                    .get(id)
+                    .map(|r| r.name_text.clone())
+                    .unwrap_or_default(),
             }
         };
         causes.refused.iter().map(|id| (*id, of(id))).collect()
@@ -1768,6 +1904,7 @@ impl Judged<'_> {
             evidence: item.evidence(),
             readers: item.readers.clone(),
             never: item.never(),
+            name_text: item.row.class == Class::NameText,
             rows: item.records.clone(),
             place: match place(item.row.at.as_ref(), None, &self.root, &mut texts) {
                 Value::Null => "no known place".into(),
@@ -1785,7 +1922,7 @@ impl Judged<'_> {
     /// The list of `causes`, of which the steps file waives the items `waived`.
     fn list(&self, causes: &Causes, waived: &BTreeSet<String>) -> Result<Listed> {
         let name = |id: &Digest| self.main(id);
-        let Causes { refused, items, told, .. } = causes;
+        let Causes { refused, items, left_out, told, .. } = causes;
         let collisions = items.iter().filter(|item| item.row.class == Class::Declaration);
         let collisions = collisions.map(|item| (item.id.clone(), item.subjects.clone())).collect();
         let mut texts = self.texts();
@@ -1801,11 +1938,15 @@ impl Judged<'_> {
             cxx20: self.basis.selected.iter().any(cxx20),
         };
         let mut fields = self.header(refused, items);
+        let closed_world = self.basis.plan.closed_world;
+        fields.extend(closed_world.then(|| ("equal_uncertified", left_out.json())));
+        let listed = causes.listed.as_ref().unwrap_or(items);
+        let listed = listed.iter().filter(|item| left_out.lists(item));
         let one = |item: &Item| {
-            let item = (item, waived.contains(&item.id));
+            let item = (item, waived.contains(&item.id), left_out);
             self.item(item, &name, told, &mut texts, &rules)
         };
-        let (items, found): (Vec<_>, Vec<_>) = items.iter().map(one).unzip();
+        let (items, found): (Vec<_>, Vec<_>) = listed.map(one).unzip();
         let ids = items.iter().map(|item| own_text(item, "id").to_owned());
         let steps = Steps { of: ids.zip(found).collect(), cxx20: rules.cxx20 };
         // `LookPast` fills these.
@@ -1815,12 +1956,16 @@ impl Judged<'_> {
         Ok((json_obj(fields), collisions, steps))
     }
 
-    /// What the lines `waivers` of the steps file accept. If a refused reader is
-    /// left, the answer has the list. A line that cannot be applied fails the run, and
-    /// the list is there for the one who corrects it.
-    pub fn apply(&self, waivers: &[WaiverStep], stop: protocol::Stop) -> Result<Applied> {
+    /// What the lines `waivers` of the steps file accept, and its line `class`. If a
+    /// refused reader is left, the answer has the list. A line that cannot be applied
+    /// fails the run, and the list is there for the one who corrects it.
+    pub fn apply(
+        &self,
+        (waivers, class): (&[WaiverStep], Option<&ClassWaiver>),
+        stop: protocol::Stop,
+    ) -> Result<Applied> {
         let causes = self.causes(waivers)?;
-        if waivers.is_empty() {
+        if waivers.is_empty() && class.is_none() {
             return Ok(Applied::Refused(self.list(&causes, &BTreeSet::new())?));
         }
         // With such an end two answers for one reader disagree.
@@ -1831,7 +1976,7 @@ impl Judged<'_> {
         let items = self.for_waivers(&causes);
         let but_for = self.m.but_for.as_ref().filter(|_| agree);
         let name = |id: &Digest| self.main(id);
-        Ok(match waive::decide(waivers, &items, &self.said(&causes), but_for, &name) {
+        Ok(match waive::decide((waivers, class), &items, &self.said(&causes), but_for, &name) {
             Ok(waive::Decision::All(accepted)) => Applied::Accepted(accepted),
             Ok(waive::Decision::Some(waived)) => Applied::Refused(self.list(&causes, &waived)?),
             Err(why) => Applied::Wrong(self.list(&causes, &BTreeSet::new())?, why),
@@ -1858,9 +2003,11 @@ pub(super) fn count(list: &mut Value, items: &[Value]) {
         let has = |i: &&Value| i.get(key).and_then(Value::as_str) == Some(is);
         json_u64(items.iter().filter(has).count() as u64)
     };
-    let classes = CLASSES.map(|c| (c.name(), number("class", c.name())));
+    let mut classes = CLASSES.map(|c| (c.name(), number("class", c.name()))).to_vec();
+    let name_text = (NAME_TEXT, number("class", NAME_TEXT));
+    classes.extend(Some(name_text).filter(|(_, n)| n.as_u64() != Some(0)));
     let numbers = [
-        ("classes", json_obj(classes.to_vec())),
+        ("classes", json_obj(classes)),
         ("conflict", number("label", "conflict")),
         ("gap", number("label", "gap")),
     ];
@@ -1953,7 +2100,12 @@ pub(super) fn write(dir: &Path, list: &Value, steps: &Steps, basis: &Basis<'_>) 
 /// What the list is made of.
 struct Causes {
     refused: BTreeSet<Digest>,
+    /// Every cause. The waivers are decided on these.
     items: Vec<Item>,
+    /// The same with the reasons against the image that only items of `left_out` name.
+    /// None if nothing is left out, or if there is no reason against the image.
+    listed: Option<Vec<Item>>,
+    left_out: LeftOut,
     /// What the rows say of each entity.
     told: BTreeMap<Digest, Told>,
     /// Of the readers that a waiver is about.
@@ -2086,6 +2238,15 @@ fn words(list: &Value) -> String {
         counts(&classes),
         counts(&decided),
     );
+    let left_out = of(list, "equal_uncertified");
+    if left_out.get("rows").and_then(Value::as_u64).is_some_and(|rows| rows > 0) {
+        let _ = writeln!(
+            out,
+            "{} row(s) of {} reader(s) are equal on both sides and only not certified: the compiled comparison settles them once the reader's other causes are gone",
+            word(&left_out, "rows"),
+            word(&left_out, "readers")
+        );
+    }
     let look_past = of(list, "look_past");
     let strings = |v: &Value, key: &str| {
         let all = v.get(key).and_then(Value::as_array).unwrap_or_default();

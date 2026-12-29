@@ -76,7 +76,16 @@ fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
     }
     let (mut live, mut not_live) = (RowCounts::default(), RowCounts::default());
     let mut reasons = BTreeMap::<String, u64>::new();
-    // The list has an end, and a difference says more than what is not known.
+    // The list has an end, and a difference says more than what is not known. Where
+    // nothing differs but strings made from names, each row is told (WP-963).
+    let name_text = unit == UnitVerdict::EqualInCore
+        && said.rows.iter().filter(|pair| pair.live).all(|pair| {
+            matches!(
+                verdict(pair.verdict),
+                (RowVerdict::Equal, ..) | (RowVerdict::EqualInCore, Components::NAME_TEXT, _)
+            )
+        });
+    let most = if name_text { usize::MAX } else { LISTED_MAX };
     let (mut rows, mut later) = (Vec::new(), Vec::new());
     for pair in &said.rows {
         let Some(kind) = kind(pair.kind) else {
@@ -107,12 +116,12 @@ fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
             RowVerdict::Unknown | RowVerdict::EqualInCore => &mut later,
             RowVerdict::Different | RowVerdict::Added | RowVerdict::Removed => &mut rows,
         };
-        if list.len() < LISTED_MAX {
+        if list.len() < most {
             list.push(row(pair, (kind, verdict, components, reason), before, after));
         }
     }
     rows.append(&mut later);
-    rows.truncate(LISTED_MAX);
+    rows.truncate(most);
     // The unit is judged by its rows and by what it has beside them.
     let beside = match (before.unit, after.unit) {
         (RowState::Digest(b), RowState::Digest(a)) if b == a => String::new(),

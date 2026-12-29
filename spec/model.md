@@ -1965,7 +1965,7 @@ OutcomeDigest := unit: UnitVerdict       equal = 0 | equal_in_core = 1 | differe
                  live: RowCounts         the pairs of rows with something that lives in the unit
                  not_live: RowCounts     the other ones, which decide nothing
                  reasons: list<(str, uv)>  why live rows are unknown, with the number of rows
-                 rows: list<OutcomeRow>  50 live pairs that are not equal, or all of fewer
+                 rows: list<OutcomeRow>  50 live pairs that are not equal, or all of fewer, or all (below)
 RowCounts     := equal, equal_in_core, different, unknown, added, removed: uv
 OutcomeRow    := kind: RowKind           function = 1 | variable = 2 | member_initializer = 3 | class = 4
                                          | enumeration = 5 | declared = 6
@@ -1993,7 +1993,8 @@ OutcomeRow    := kind: RowKind           function = 1 | variable = 2 | member_in
   `equal_in_core` has no other unequal live pair, and one `unknown` has none that is
   `different`, `added` or `removed`; `reasons` strictly ascending by text, none
   empty, each with a row, and together as many as `live.unknown`; `rows` has the
-  unequal live pairs, 50 at most; no listed row is `equal`; a component is set
+  unequal live pairs, 50 at most, or all of them if the unit is `equal_in_core` and each
+  has the component `name_text` alone (WP-963); no listed row is `equal`; a component is set
   exactly for `equal_in_core`, and `reason` is not empty exactly for `unknown`.
 - The section is part of no digest.
 - JSON form: the fields in this order. The counts are an object by verdict, an
