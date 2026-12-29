@@ -29,11 +29,15 @@ pub enum Failure {
 fn subject(error: DeclIdentityMoveError) -> Option<DeclId> {
     use DeclIdentityMoveError::{
         ConflictingSelection, DestinationAmbiguous, DestinationCollision, InvalidNamespacePath,
-        InvalidRetainedSpecialization, InvalidSelection, SpecializationWithoutTemplate, Unkeyable,
+        InvalidRetainedSpecialization, InvalidSelection, InvalidStay,
+        SpecializationWithoutTemplate, StayInUnnamedNamespace, StayIsSpecialization, Unkeyable,
     };
     match error {
         InvalidNamespacePath => None,
         InvalidSelection(d)
+        | InvalidStay(d)
+        | StayInUnnamedNamespace(d)
+        | StayIsSpecialization(d)
         | InvalidRetainedSpecialization(d)
         | ConflictingSelection(d)
         | SpecializationWithoutTemplate(d)
@@ -145,6 +149,9 @@ mod tests {
         let other = DeclId::new(2);
         for error in [
             Error::InvalidSelection(d),
+            Error::InvalidStay(d),
+            Error::StayInUnnamedNamespace(d),
+            Error::StayIsSpecialization(d),
             Error::InvalidRetainedSpecialization(d),
             Error::ConflictingSelection(d),
             Error::SpecializationWithoutTemplate(d),

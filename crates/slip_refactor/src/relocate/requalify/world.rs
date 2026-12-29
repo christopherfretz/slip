@@ -48,13 +48,18 @@ use super::super::{FileCache, NsCache, is_synthetic_or_invalid, namespace_scope_
 
 /// Namespace members that Kiln can select independently under a partial move.
 pub(super) fn identity_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> + '_ {
+    placed_declarations(ast).filter(|&decl| !ast.in_anonymous_namespace(decl))
+}
+
+/// The same with the members of unnamed namespaces, which have a place and
+/// which Kiln cannot select.
+pub(super) fn placed_declarations(ast: &Ast) -> impl Iterator<Item = DeclId> + '_ {
     ast.decls.ids().filter(|&decl| {
         !(is_synthetic_or_invalid(ast, decl)
             || ast.decl_extents.get(decl).is_none()
             || !ast
                 .semantic_parent(decl)
                 .is_some_and(|parent| ast.decls.get(parent).kind() == DeclKind::Namespace)
-            || ast.in_anonymous_namespace(decl)
             || matches!(
                 ast.decls.get(decl).kind(),
                 DeclKind::Namespace
