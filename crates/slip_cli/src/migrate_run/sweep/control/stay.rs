@@ -22,6 +22,12 @@ type Units = BTreeMap<Digest, &'static str>;
 const REFUTED_NAME: &str = "refuted_name";
 /// WP-884: why a unit stays in the files of a name that no reader answers for.
 const GATE_FILES: &str = "gate_files";
+/// WP-934: why a unit stays that the main files of several rejected readers name.
+const NAMED_SHARED: &str = "named_shared";
+/// WP-934: why a unit stays that the main file of a rejected reader names.
+const NAMED: &str = "named";
+/// Why a unit stays that is declared in a file that a rejected reader reads.
+const INPUTS: &str = "inputs";
 
 /// A reader for which every mover of a file stays, or of all it reads.
 struct Whole {
@@ -31,6 +37,47 @@ struct Whole {
     reason: &'static str,
     why: String,
     held: usize,
+}
+
+/// WP-934: the movers that the main files of rejected readers name, each with
+/// the readers whose files name it.
+#[derive(Default)]
+struct Naming(BTreeMap<Digest, BTreeSet<Digest>>);
+
+impl Naming {
+    fn of(&self, reader: Digest) -> impl Iterator<Item = (Digest, &BTreeSet<Digest>)> {
+        self.0.iter().filter(move |(_, by)| by.contains(&reader)).map(|(&unit, by)| (unit, by))
+    }
+
+    /// How many of the readers' files name one of `units`.
+    fn files(&self, units: &BTreeSet<Digest>) -> usize {
+        let by = units.iter().filter_map(|unit| self.0.get(unit)).flatten();
+        by.collect::<BTreeSet<_>>().len()
+    }
+
+    /// What stays for a rejected reader for which its own file keeps nothing
+    /// back, and the reason: what its file and that of another such reader name,
+    /// then all that its file names, then all that it `read`s. `tried` counts the
+    /// first two. Each is tried once, and one that holds nothing is passed over.
+    fn step(
+        &self,
+        tried: &mut u8,
+        reader: Digest,
+        read: impl FnOnce() -> BTreeSet<Digest>,
+    ) -> (BTreeSet<Digest>, &'static str) {
+        for (rung, reason, least) in [(0, NAMED_SHARED, 2), (1, NAMED, 1)] {
+            if *tried > rung {
+                continue;
+            }
+            *tried = rung + 1;
+            let units = self.of(reader).filter(|(_, by)| by.len() >= least);
+            let units: BTreeSet<_> = units.map(|(unit, _)| unit).collect();
+            if !units.is_empty() {
+                return (units, reason);
+            }
+        }
+        (read(), INPUTS)
+    }
 }
 
 /// WP-863: the stays for what the refusals of one reader's emitted code name.
@@ -135,7 +182,7 @@ impl Projection {
         // then what a refuted name was found to name, then whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
-            (units, files) = self.whole_files(m, &open, movers, basis.tracks, true);
+            (units, files) = self.whole_files(m, &open, movers, table, basis.tracks, true);
         }
         let mut answered: BTreeSet<_> = files.iter().map(|file| file.reader).collect();
         let mut doubts: Vec<(Digest, bool, BTreeSet<Digest>)> = Vec::new();
@@ -204,12 +251,12 @@ impl Projection {
             units.extend(live.iter().map(|&(_, key)| (key, "definition_recheck")));
         }
         if units.is_empty() {
-            (units, files) = self.whole_files(m, &open, movers, basis.tracks, false);
+            (units, files) = self.whole_files(m, &open, movers, table, basis.tracks, false);
             answered = files.iter().map(|file| file.reader).collect();
         }
         // Every reader accepts the image, and the gate refuses it all the same.
         if units.is_empty() && open.is_empty() && result.stop == protocol::Stop::GateRejected {
-            (units, files) = self.gate_files(m, movers, basis.tracks, last);
+            (units, files) = self.gate_files(m, movers, table, basis.tracks, last);
         }
         if units.is_empty() {
             return Ok(None);
@@ -346,9 +393,10 @@ impl Projection {
     /// step is taken only if the one before keeps nothing more back, and the
     /// widest at once if this is the `last` stay.
     fn gate_files(
-        &self,
+        &mut self,
         m: &Measured,
         movers: &BTreeSet<Digest>,
+        table: &Physical,
         tracks: &[UnitTrack],
         last: bool,
     ) -> (Units, Vec<Whole>) {
@@ -385,7 +433,7 @@ impl Projection {
         let named = |path: &[u8]| silent.contains(path) || own.is_empty() && failed(path);
         let readers = tracks.iter().filter(|t| t.inputs.iter().any(|path| named(path)));
         let readers = readers.map(|track| track.observer.0).collect();
-        let (mut units, mut files) = self.whole_files(m, &readers, movers, tracks, true);
+        let (mut units, mut files) = self.whole_files(m, &readers, movers, table, tracks, true);
         for file in &mut files {
             file.reason = GATE_FILES;
             file.why = "no reader answers for a name that was written".into();
@@ -412,14 +460,15 @@ impl Projection {
     /// that it reads stays at once. With a real difference beside that cause
     /// its own file goes first: less can cure the difference, and what
     /// accepts the reader then may not mind the cause. If all this keeps
-    /// nothing back, then every mover of all that the rejected readers read
-    /// stays, and at once if this is the `last` stay. Nothing wider is ever
-    /// asked for.
+    /// nothing back, then what the readers' own files name stays (WP-934), and
+    /// then every mover of all that they read, at once if this is the `last`
+    /// stay. Nothing wider is ever asked for.
     fn whole_files(
-        &self,
+        &mut self,
         m: &Measured,
         rejected: &protocol::Readers,
         movers: &BTreeSet<Digest>,
+        table: &Physical,
         tracks: &[UnitTrack],
         last: bool,
     ) -> (Units, Vec<Whole>) {
@@ -448,11 +497,33 @@ impl Projection {
         });
         let mut held: Vec<_> = if last { Vec::new() } else { first.collect() };
         if held.iter().all(|(.., units)| units.is_empty()) {
-            let all = rejected().map(|track| {
+            held.clear();
+            // Counted for all of them before any takes its step.
+            let naming = if last {
+                Naming::default()
+            } else {
+                self.naming(rejected().map(|track| (track, read(track))), movers, table)
+            };
+            for track in rejected() {
                 let id = track.observer;
-                (id, "inputs", cause(id), read(track))
-            });
-            held = all.collect();
+                let (units, reason) = if last {
+                    (read(track), INPUTS)
+                } else {
+                    let tried = self.trace.named.entry(id).or_default();
+                    naming.step(tried, id, || read(track))
+                };
+                let why = match reason {
+                    NAMED_SHARED => {
+                        format!("{}, named in {} rejected files", cause(id), naming.files(&units))
+                    }
+                    NAMED => {
+                        let main = String::from_utf8_lossy(&track.main_path);
+                        format!("{}, named in {main}", cause(id))
+                    }
+                    _ => cause(id),
+                };
+                held.push((id, reason, why, units));
+            }
         }
         held.retain(|(.., units)| !units.is_empty());
         let (mut units, mut files) = (Units::new(), Vec::new());
@@ -462,5 +533,36 @@ impl Projection {
             files.push(Whole { reader: id, main, reason, why, held: keys.len(), units: keys });
         }
         (units, files)
+    }
+
+    /// WP-934: the movers that a place in the main file of one of `readers` was
+    /// found to name, of those that the reader reads. A using-directive names a
+    /// namespace, and its subjects are all that is found through it: it names
+    /// nothing here, as in the step for a refuted name (WP-884).
+    fn naming<'a>(
+        &self,
+        readers: impl Iterator<Item = (&'a UnitTrack, BTreeSet<Digest>)>,
+        movers: &BTreeSet<Digest>,
+        table: &Physical,
+    ) -> Naming {
+        let mut mains = BTreeMap::<&[u8], Vec<_>>::new();
+        for (track, read) in readers {
+            mains.entry(&track.main_path).or_default().push((track.observer, read));
+        }
+        let mut naming = Naming::default();
+        for (at, ladder) in &self.ladders.sites {
+            let Some(readers) = mains.get(coordinates(at).0) else { continue };
+            if proposals::directive(table, at) {
+                continue;
+            }
+            for &unit in ladder.subjects.intersection(movers) {
+                for (reader, read) in readers {
+                    if read.contains(&unit) && !self.pins.contains(&unit) {
+                        naming.0.entry(unit).or_default().insert(*reader);
+                    }
+                }
+            }
+        }
+        naming
     }
 }

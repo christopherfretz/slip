@@ -85,17 +85,17 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
             .map(|file| {
                 let of = |key| get_str(file, key).unwrap();
                 let (main, why, held) = (of("main"), of("why"), get_u64(file, "held").unwrap());
-                let all = match of("reason") {
-                    "file" => ["of ", ""],
-                    "unverifiable" | "inputs" | "gate_files" => ["that ", " reads"],
+                let [before, after] = match of("reason") {
+                    "file" => ["all of ", ""],
+                    "unverifiable" | "inputs" | "gate_files" => ["all that ", " reads"],
+                    "named" => ["what ", " names"],
+                    "named_shared" => ["what ", " and another rejected file name"],
                     other => panic!("{other}"),
                 };
-                let [before, after] = all;
-                said(format!(
-                    "stays all {before}{main}{after}: {held} mover(s) held back, {why}\n"
-                ));
+                said(format!("stays {before}{main}{after}: {held} mover(s) held back, {why}\n"));
                 assert!(files.len() > 1 || held == names.len() as u64, "{stay:?}");
-                format!("{why}: all {before}{}{after}", main.rsplit_once('/').unwrap().1)
+                let file = main.rsplit_once('/').unwrap().1;
+                format!("{}: {before}{file}{after}", why.replace(main, file))
             })
             .collect();
         // The summary has them by the id of the reader, which has the path of

@@ -220,12 +220,15 @@ impl Survey {
         Self::with_members(&[(path, key)])
     }
 
-    /// One unit in each file.
+    /// One unit for each row, in the file that it names.
     #[cfg(test)]
     pub(super) fn with_members(files: &[(&[u8], Digest)]) -> Self {
-        let member = |key| BTreeSet::from([MemberUnit { lo: 0, hi: 1, key }]);
-        let members = files.iter().map(|(path, key)| (path.to_vec(), member(*key))).collect();
-        Self { members, ..Self::default() }
+        let mut survey = Self::default();
+        for &(path, key) in files {
+            let member = MemberUnit { lo: 0, hi: 1, key };
+            survey.members.entry(path.to_vec()).or_default().insert(member);
+        }
+        survey
     }
 
     pub fn unit(&self, key: Digest) -> Option<Digest> {

@@ -880,6 +880,209 @@ fn wp884_a_refuted_directive_holds_nothing_that_is_found_through_it() {
     }
 }
 
+const A: Digest = Digest([0xb1; 32]);
+const B: Digest = Digest([0xb2; 32]);
+const C: Digest = Digest([0xb3; 32]);
+const D: Digest = Digest([0xb4; 32]);
+/// A second reader, after [`READER`] in every walk.
+const SECOND: Digest = Digest([9; 32]);
+/// The readers of the WP-934 tests, each with its main file and the header that it
+/// reads. No main file declares a unit that moves.
+const ONE: &[(Digest, &str, &str)] = &[(READER, "/src/a.cpp", "/src/h.h")];
+const TWO: &[(Digest, &str, &str)] =
+    &[(READER, "/src/a.cpp", "/src/h.h"), (SECOND, "/src/b.cpp", "/src/h.h")];
+
+/// `A` to `D` are declared in `h.h`, and each of `places` is a name that was found
+/// to name its subjects.
+fn naming(places: &[(&str, u64, &[Digest])]) -> Projection {
+    let mut p = projection();
+    let ladder = p.ladders.sites.remove(&at(10)).unwrap();
+    for (path, lo, subjects) in places {
+        let mut ladder = ladder.clone();
+        ladder.subjects = subjects.iter().copied().collect();
+        p.ladders.sites.insert(site(path.as_bytes(), *lo, lo + 6), ladder);
+    }
+    p.survey = blame::Survey::with_members(&[A, B, C, D].map(|key| (&b"/src/h.h"[..], key)));
+    p
+}
+
+/// What more stays, and why, after an image that `readers` reject for a row that
+/// names no unit. The searches so far took `judges` of the 2 judgments.
+fn stays_unnamed(
+    p: &mut Projection,
+    table: &Physical,
+    readers: &[(Digest, &str, &str)],
+    judges: u64,
+) -> Vec<(Digest, String)> {
+    let mut m = measured(p, &[], &[]);
+    for (&(reader, ..), lo) in readers.iter().zip([10, 20]) {
+        m.rows.add(reader, ENTITY, "binding", Value::Null);
+        let place = Some(holds::Place::of_site(&at(lo)));
+        m.rows.place(ENTITY, holds::RowId { place, ..holds::RowId::bare(reader, "binding") });
+    }
+    let mut result = ended(m, protocol::Stop::Rejected, "nothing_to_propose");
+    let judgment = Rc::get_mut(&mut result.control.as_mut().unwrap().judgment).unwrap();
+    judgment.readers = readers.iter().map(|(id, ..)| (id.0, protocol::Reader::default())).collect();
+    let before = p.evidence.len();
+    let round = with_basis("wp934-stays", |basis| {
+        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let tracks: Vec<_> =
+            readers.iter().map(|(id, main, header)| track(*id, &[main, header])).collect();
+        assert_eq!(basis.args.judge_rounds, 2);
+        let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+        let movers = BTreeSet::from([A, B, C, D, FAR]);
+        p.stay(&result, &movers, table, &basis, &mut Driver::default(), judges).unwrap()
+    });
+    assert!(round.is_some());
+    let field = |row: &Value, key| row.get(key).and_then(Value::as_str).unwrap().to_owned();
+    let units = [A, B, C, D, FAR].map(|key| (key.to_string(), key));
+    let units = BTreeMap::from(units);
+    let new = p.evidence[before..].iter();
+    new.map(|row| (units[&field(row, "key")], field(row, "reason"))).collect()
+}
+
+fn each(units: &[Digest], reason: &str) -> Vec<(Digest, String)> {
+    units.iter().map(|&unit| (unit, reason.to_owned())).collect()
+}
+
+/// WP-934. No unit is named and the reader's own file declares none that moves:
+/// what a place in that file names stays, and the rest of the header moves.
+#[test]
+fn wp934_a_reader_holds_what_its_own_file_names() {
+    let mut p = naming(&[("/src/a.cpp", 10, &[A])]);
+    assert_eq!(stays_unnamed(&mut p, &Physical::default(), ONE, 0), each(&[A], "named"));
+    assert_eq!(p.pins, BTreeSet::from([A]));
+}
+
+/// WP-934. What the files of two rejected readers name goes first, then what each
+/// names, then all that they read. Every hold answers both readers.
+#[test]
+fn wp934_what_two_refused_files_name_goes_first() {
+    let mut p = naming(&[("/src/a.cpp", 10, &[A, B]), ("/src/b.cpp", 10, &[A, C])]);
+    let table = Physical::default();
+    assert_eq!(stays_unnamed(&mut p, &table, TWO, 0), each(&[A], "named_shared"));
+    assert_eq!(stays_unnamed(&mut p, &table, TWO, 0), each(&[B, C], "named"));
+    assert_eq!(stays_unnamed(&mut p, &table, TWO, 0), each(&[D], "inputs"));
+    let report: BTreeMap<_, _> = p.stayed().collect();
+    let files = report["stays"].as_array().unwrap()[0].get("files").unwrap().as_array().unwrap();
+    let whys: Vec<_> = files.iter().map(|f| f.get("why").unwrap().as_str().unwrap()).collect();
+    assert_eq!(whys, ["binding, named in 2 rejected files"; 2]);
+    let holds = report["holds"].as_array().unwrap();
+    assert_eq!(holds.len(), 3);
+    for hold in holds {
+        let rows = hold.get("origin").and_then(Value::as_array).unwrap().iter();
+        let offsets: Vec<_> = rows.map(|row| row.get("offset").unwrap().as_u64()).collect();
+        assert_eq!(offsets, [Some(10), Some(20)]);
+    }
+}
+
+/// WP-934. A using-directive names a namespace and not what is found through it.
+#[test]
+fn wp934_a_directive_names_nothing() {
+    let mut table = Physical::default();
+    let target = BTreeSet::from([(10, 16, ENTITY, false)]);
+    table.directives.insert(b"/src/a.cpp".to_vec(), BTreeMap::from([((0, 17), target)]));
+    let mut p = naming(&[("/src/a.cpp", 10, &[A, B, C])]);
+    assert_eq!(stays_unnamed(&mut p, &table, ONE, 0), each(&[A, B, C, D], "inputs"));
+}
+
+/// WP-934. Only the reader's own file counts, and not a header that it reads.
+#[test]
+fn wp934_a_place_in_another_file_does_not_count() {
+    let mut p = naming(&[("/src/h.h", 10, &[A])]);
+    let stays = stays_unnamed(&mut p, &Physical::default(), ONE, 0);
+    assert_eq!(stays, each(&[A, B, C, D], "inputs"));
+}
+
+/// WP-934. If nothing that moves is named, all that the reader reads stays at
+/// once: no plan is spent on an empty step.
+#[test]
+fn wp934_the_union_is_right_when_the_file_names_nothing() {
+    for places in [&[][..], &[("/src/a.cpp", 10, &[ENTITY][..])]] {
+        let mut p = naming(places);
+        let stays = stays_unnamed(&mut p, &Physical::default(), ONE, 0);
+        assert_eq!(stays, each(&[A, B, C, D], "inputs"));
+    }
+}
+
+/// WP-934. With one judgment left there is none for a wider step after it.
+#[test]
+fn wp934_the_last_step_is_the_union() {
+    let mut p = naming(&[("/src/a.cpp", 10, &[A])]);
+    let stays = stays_unnamed(&mut p, &Physical::default(), ONE, 1);
+    assert_eq!(stays, each(&[A, B, C, D], "inputs"));
+}
+
+/// WP-934. What the file names did not cure the reader, so all that it reads is
+/// next, also if the next plan has more names of movers in the file.
+#[test]
+fn wp934_a_rung_is_tried_once() {
+    let mut p = naming(&[("/src/a.cpp", 10, &[A])]);
+    let table = Physical::default();
+    assert_eq!(stays_unnamed(&mut p, &table, ONE, 0), each(&[A], "named"));
+    let places = naming(&[("/src/a.cpp", 10, &[A]), ("/src/a.cpp", 30, &[B])]);
+    p.ladders = places.ladders;
+    assert_eq!(stays_unnamed(&mut p, &table, ONE, 0), each(&[B, C, D], "inputs"));
+}
+
+/// WP-934. A step never holds what the step after it would not: a unit that the
+/// reader does not read is left out.
+#[test]
+fn wp934_a_unit_that_the_reader_does_not_read_is_not_held() {
+    let mut p = naming(&[("/src/a.cpp", 10, &[A, FAR])]);
+    assert_eq!(stays_unnamed(&mut p, &Physical::default(), ONE, 0), each(&[A], "named"));
+    let mut p = naming(&[("/src/a.cpp", 10, &[FAR])]);
+    let stays = stays_unnamed(&mut p, &Physical::default(), ONE, 0);
+    assert_eq!(stays, each(&[A, B, C, D], "inputs"));
+}
+
+/// WP-934. Each reader is at its own step: one holds what its file names, and one
+/// whose file names nothing holds all that it reads.
+#[test]
+fn wp934_two_readers_can_be_at_different_steps() {
+    let mut p = naming(&[("/src/a.cpp", 10, &[A])]);
+    p.survey = blame::Survey::with_members(&[
+        (b"/src/h.h", A),
+        (b"/src/h.h", B),
+        (b"/src/o.h", C),
+        (b"/src/o.h", D),
+    ]);
+    let readers = [(READER, "/src/a.cpp", "/src/h.h"), (SECOND, "/src/b.cpp", "/src/o.h")];
+    let stays = stays_unnamed(&mut p, &Physical::default(), &readers, 0);
+    assert_eq!(stays, [each(&[A], "named"), each(&[C, D], "inputs")].concat());
+}
+
+/// WP-934. The report and the printed text say which step it was, and for which
+/// file.
+#[test]
+fn wp934_the_report_names_the_rung() {
+    let shared = "stays what /src/a.cpp and another rejected file name: 1 mover(s) held back, \
+                  binding, named in 2 rejected files\n\
+                  stays what /src/b.cpp and another rejected file name: 1 mover(s) held back, \
+                  binding, named in 2 rejected files\n";
+    let named = "stays what /src/a.cpp names: 1 mover(s) held back, binding, named in /src/a.cpp\n";
+    let both: &[(&str, u64, &[Digest])] = &[("/src/a.cpp", 10, &[A]), ("/src/b.cpp", 10, &[A])];
+    for (places, readers, reason, printed) in
+        [(&both[..1], ONE, "named", named), (both, TWO, "named_shared", shared)]
+    {
+        let mut p = naming(places);
+        assert_eq!(stays_unnamed(&mut p, &Physical::default(), readers, 0), each(&[A], reason));
+        let stays = p.stayed().next().unwrap().1;
+        let files = stays.as_array().unwrap()[0].get("files").unwrap().as_array().unwrap();
+        assert_eq!(files.len(), readers.len());
+        assert!(files.iter().all(|f| f.get("reason").unwrap().as_str() == Some(reason)));
+        let control = vec![
+            ("stop", Value::Str("published".into())),
+            ("judgments", json_u64(1)),
+            ("stays", stays),
+        ];
+        let mut out = vec![];
+        text(&mut out, &json_obj(vec![("judged_control", json_obj(control))]), false);
+        let expected = format!("judged control: published, 1 judgment(s)\n{printed}");
+        assert_eq!(String::from_utf8(out).unwrap(), expected);
+    }
+}
+
 /// WP-858, for the origin of WP-820. The hold for a refused name answers the
 /// readers whose rows name its place. A reader that failed elsewhere is in no
 /// such origin.
