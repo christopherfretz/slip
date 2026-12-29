@@ -1,8 +1,8 @@
 //! `spec/landed/verify/WP-948.md`: a rename whose readers have keys that the
 //! front end does not account for, equal in both images (the constraints of
-//! the C++20 library). The front end does not yet say which names it looks up
-//! without a token (N3), so each program ends `not_verified`; the tests that
-//! need the answer are ignored, each beside a twin that pins today's end.
+//! the C++20 library). The rule's three conditions on the names, by the front
+//! end's records and its own table, decide each such reader. The whole runs
+//! whose images are built and run are in `wp957.rs`.
 
 use slip_model::json::{self, Value};
 
@@ -93,15 +93,18 @@ impl End {
         assert_eq!(self.condition(word), ["fails", why, name], "{:?}", self.out);
     }
 
-    /// Today's end of a rename that the rule is for: not released, N3 unknown
-    /// and every other condition held.
+    /// Not released because the front end has a fixed meaning for `name`, and
+    /// every other condition held.
     #[track_caller]
-    fn only_n3_is_missing(&self) {
+    fn only_n3_fails(&self, class: &str, name: &str) {
         self.refused();
         for word in ["n1", "n2", "records"] {
             assert_eq!(self.condition(word)[0], "holds", "{word} {:?}", self.out);
         }
-        assert_eq!(self.condition("n3")[0], "unknown", "{:?}", self.out);
+        let [state, why, of] = self.condition("n3");
+        assert_eq!((state.as_str(), of.as_str()), ("fails", name), "{:?}", self.out);
+        assert!(why.starts_with("the front end has a fixed meaning for it: "), "{why}");
+        assert!(why.contains(class), "{why}");
     }
 
     #[track_caller]
@@ -110,6 +113,10 @@ impl End {
         let line = "decided by records: 1, of which fresh_name: 1 readers, ";
         assert!(self.out.has_line(line), "{:?}", self.out);
         assert!(self.written);
+        assert!(self.count("keys") > 0, "{:?}", self.out);
+        for word in ["n1", "n2", "n3", "records"] {
+            assert_eq!(self.condition(word), ["holds", "", ""], "{word} {:?}", self.out);
+        }
     }
 }
 
@@ -125,12 +132,11 @@ fn plain(name: &str) -> End {
 }
 
 #[test]
-fn wp948_a_fresh_name_waits_for_the_front_ends_table() {
-    plain("plain").only_n3_is_missing();
+fn wp948_a_fresh_name_is_decided_by_the_front_ends_table() {
+    plain("plain").released();
 }
 
 #[test]
-#[ignore = "needs the front end's table"]
 fn wp948_a_fresh_name_is_released() {
     plain("plain-r").released();
 }
@@ -139,12 +145,11 @@ fn wp948_a_fresh_name_is_released() {
 const ANOTHER: &str = "namespace neu { int f(int); }\nint y = neu::f(1);\n";
 
 #[test]
-fn wp948_another_entity_of_the_old_name_waits_for_the_table() {
-    f_and("another", ANOTHER).only_n3_is_missing();
+fn wp948_another_entity_of_the_old_name_is_decided_by_the_table() {
+    f_and("another", ANOTHER).released();
 }
 
 #[test]
-#[ignore = "needs the front end's table"]
 fn wp948_another_entity_of_the_old_name_is_released() {
     f_and("another-r", ANOTHER).released();
 }
@@ -154,14 +159,13 @@ const OVERLOADS: &str = "namespace old { struct S {}; int f(S); int f(S, int); i
     int x = f(old::S{}) + old::f(old::S{}, 1) + f(old::S{}, 1L);\n";
 
 #[test]
-fn wp948_an_overload_set_waits_for_the_table() {
+fn wp948_an_overload_set_is_decided_by_the_table() {
     let end = renamed("overloads", OVERLOADS, "old::f", "f2");
     assert!(end.out.stdout.contains(": rules 3, exempt 0\n"), "{:?}", end.out);
-    end.only_n3_is_missing();
+    end.released();
 }
 
 #[test]
-#[ignore = "needs the front end's table"]
 fn wp948_an_overload_set_is_released() {
     renamed("overloads-r", OVERLOADS, "old::f", "f2").released();
 }
@@ -209,7 +213,7 @@ fn wp948_a_name_that_the_front_end_looks_up_without_a_token() {
         "old::first",
         "begin",
     );
-    end.only_n3_is_missing();
+    end.only_n3_fails("TokenLess(RangeBegin)", "begin");
 }
 
 #[test]
@@ -237,17 +241,14 @@ fn wp948_the_new_name_in_another_namespace() {
 const CLASS: &str = "namespace old { struct A { A(); ~A(); int v; }; }\n\
     struct C { operator old::A(); };\nstruct D : old::A { A *p; };\n";
 
-/// A class is not renamed yet: `crates/slip_kiln/tests/fresh_name.rs` has
-/// what the records say of these programs.
 #[test]
-fn wp948_a_class_is_no_subject_yet() {
+fn wp948_a_class_is_a_subject() {
     let end = renamed("class", CLASS, "old::A", "A2");
-    assert!(end.out.has_line("refused subject_unsupported 1"), "{:?}", end.out);
-    assert!(!end.written);
+    assert!(!end.out.has_line("refused "), "{:?}", end.out);
+    end.released();
 }
 
 #[test]
-#[ignore = "needs the rename of a class and the front end's table"]
 fn wp948_a_class_is_released() {
     renamed("class-r", CLASS, "old::A", "A2").released();
 }
@@ -300,7 +301,7 @@ fn wp948_a_quoted_header_name_that_has_the_letters_is_no_directive_name() {
     ] {
         let text = format!("#include {include}\n{F}");
         let end = renamed_with(name, &text, ("old::f", to), " -Isrc", &[header]);
-        end.only_n3_is_missing();
+        end.released();
     }
 }
 
@@ -335,7 +336,8 @@ fn wp948_a_parameter_of_a_library_macro_with_the_new_name() {
 /// The text names the conditions only of a reader that they could decide.
 #[test]
 fn wp948_the_text_is_silent_about_a_reader_that_something_else_refuses() {
-    assert!(plain("told").out.stdout.contains("fresh_name"));
+    let told = f_and("told", "namespace m { int f2; }\n");
+    assert!(told.out.stdout.contains("fresh_name"));
     let end = f_and(
         "silent",
         "template <class T> struct W { using X = decltype(f(T())); };\n\
@@ -347,24 +349,24 @@ fn wp948_the_text_is_silent_about_a_reader_that_something_else_refuses() {
 }
 
 // Test 10.
-const UNREAD: &str = "// f2\n#if 0\nint f2;\n#endif\n";
+const UNREAD: [(&str, &str, &str); 3] = [
+    ("group", "// f2\n#if 0\nint f2;\n#endif\n", "skipped_group"),
+    ("body", "#define NEVER f2\n", "unexpanded_body"),
+    ("dropped", "#define NONE(x)\nNONE(f2)\n", "dropped_argument"),
+];
 
+/// Counted, and no reason to refuse.
 #[test]
-fn wp948_a_name_that_no_parser_receives_waits_for_the_table() {
-    for (name, more, count) in [
-        ("group", UNREAD, "skipped_group"),
-        ("body", "#define NEVER f2\n", "unexpanded_body"),
-        ("dropped", "#define NONE(x)\nNONE(f2)\n", "dropped_argument"),
-    ] {
+fn wp948_a_name_that_no_parser_receives_is_counted() {
+    for (name, more, count) in UNREAD {
         let text = format!("{F}{more}").replace("f(", "a_name(").replace("f2", "b_name");
         let end = renamed(name, &text, "old::a_name", "b_name");
-        end.only_n3_is_missing();
+        end.released();
         assert_eq!(end.count(count), 1, "{name}");
     }
 }
 
 #[test]
-#[ignore = "needs the front end's table"]
 fn wp948_a_name_that_no_parser_receives_is_released() {
-    f_and("group-r", UNREAD).released();
+    f_and("group-r", UNREAD[0].1).released();
 }
