@@ -120,6 +120,8 @@ pub struct Options {
     pub site_ladders: bool,
     /// Forward `--judged-control`; sets `site_ladders` too.
     pub judged_control: bool,
+    /// Forward `--back-out`, for a comparison (WP-942).
+    pub back_out: bool,
     pub no_old_spelling_aliases: bool,
     /// Forwarded: `--compiler`, `--allow-not-compiled`, `--allow-not-asked` and
     /// `--publish-unconfirmed` with their values.
@@ -530,6 +532,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut residue_budget: Option<u64> = None;
     let mut site_ladders = false;
     let mut judged_control = false;
+    let mut back_out = false;
     let mut no_old_spelling_aliases = false;
     let mut compilers = Vec::new();
     let mut passes = None;
@@ -566,6 +569,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             }
             "--site-ladders" if !site_ladders => site_ladders = true,
             "--judged-control" if !judged_control => judged_control = true,
+            "--back-out" if !back_out => back_out = true,
             "--no-old-spelling-aliases" if !no_old_spelling_aliases => {
                 no_old_spelling_aliases = true;
             }
@@ -609,6 +613,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--assert-flatten-i4" if !assert_flatten_i4 => assert_flatten_i4 = true,
             "--site-ladders"
             | "--judged-control"
+            | "--back-out"
             | "--no-old-spelling-aliases"
             | "--passes"
             | "--judge-rounds"
@@ -630,6 +635,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     }
 
     site_ladders |= judged_control;
+    if back_out && !judged_control {
+        return Err("--back-out requires --judged-control".into());
+    }
     if no_old_spelling_aliases && !site_ladders {
         return Err("--no-old-spelling-aliases requires --site-ladders".into());
     }
@@ -656,6 +664,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             residue_budget,
             site_ladders,
             judged_control,
+            back_out,
             no_old_spelling_aliases,
             compilers,
             passes,
@@ -1303,6 +1312,9 @@ fn execute_run(
     if opts.judged_control {
         m_args.push("--judged-control".into());
     }
+    if opts.back_out {
+        m_args.push("--back-out".into());
+    }
     m_args.extend(opts.compilers.iter().map(Into::into));
     if let Some(n) = opts.passes {
         m_args.extend(["--passes".into(), n.to_string().into()]);
@@ -1405,7 +1417,12 @@ fn execute_run(
         }
     }
     let fold_failed = summary.stop_reason == "fold_error";
-    if !m_out.status.success() && !fold_failed && excepted.is_none() {
+    // Its judged control publishes an image or ends with status 1 (WP-942).
+    let nothing = opts.judged_control
+        && !opts.back_out
+        && m_out.status.code() == Some(1)
+        && summary.overlay_id.is_none();
+    if !m_out.status.success() && !fold_failed && excepted.is_none() && !nothing {
         return Err(
             format!("`slip migrate run` failed ({}): {}", m_out.status, stderr.trim()).into()
         );
@@ -1921,7 +1938,10 @@ fn execute_run(
     let mut clang_failed = 0u64;
     // A residue observer is unverified before either judge's grade is used.
     // The ordinary sound-plan checks still apply to all other observers.
-    let sound_plan = matches!(summary.plan_state.as_str(), "complete" | "partial" | "residue");
+    let sound_plan = matches!(
+        summary.plan_state.as_str(),
+        "complete" | "declared_partial" | "partial" | "residue"
+    );
     let summary_residue = VerifyVerdict::UnverifiedResidue { independent: None };
     for u in &summary.units {
         let verify = verify_verdicts.get(&u.observer).or_else(|| {
@@ -4023,7 +4043,16 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
     let rounds_run = summary_number(v, "rounds_run")?;
     let stop_reason = summary_string(v, "stop_reason")?.to_owned();
     let plan_state = summary_string(v, "plan_state")?;
-    if !matches!(plan_state, "refused" | "incomplete" | "partial" | "complete" | "residue") {
+    if !matches!(
+        plan_state,
+        "refused"
+            | "conflicts"
+            | "incomplete"
+            | "partial"
+            | "declared_partial"
+            | "complete"
+            | "residue"
+    ) {
         return Err(format!("unknown migration summary plan_state {plan_state:?}"));
     }
     let ft1_unbound_pattern_fallback = get_field(v, "ft1_unbound_pattern_fallback")

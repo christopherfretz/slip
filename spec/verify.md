@@ -2126,7 +2126,8 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    every reader (`wp631_what_a_refused_reader_leaves_is_judged_again`). With
    `--judged-control` nothing is held back file by file. The search can try
    another spelling at a site, which can remove a friend that only the
-   image after the move has. If a reader is still refused, what moves in
+   image after the move has. If a reader is still refused, nothing is
+   published (WP-942). With `--back-out` what moves in
    its own file stays (WP-636), and the other edits can still be published
    (`wp631_the_engine_and_a_reader_with_a_friend`). A rename
    moves nothing, but a new name can make another function a candidate of a

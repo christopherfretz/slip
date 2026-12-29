@@ -2086,7 +2086,9 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   `site_ladders.aliases` lists its insertions and their requesting sites.
 
   **Stays after a rejection ([WP-636](landed/migrate/WP-636.md)).** With
-  `--judged-control` the harness line has `stay_after_reject=<units>/<readers>`:
+  `--judged-control` the harness line has `stay_after_reject=<units>/<readers>`.
+  Only a run with `--back-out` too can have any
+  ([WP-942](landed/migrate/WP-942.md)):
   the units that stay because a judgment rejected an image, and the readers
   that rejected it. Each counts once in a run. It is `0/0` if nothing was
   rejected, or if nothing stays for it. `movers` does not show the difference,
@@ -2377,7 +2379,8 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   - `broken`: an unmapped TU has an image that `clang` rejects (cause
     `clang:<detail>`) or that `verify` rejects (cause `verify:<cause>`).
     Printed second on every run. A nonzero count fails the command with
-    exit 1 when `plan_state` is `complete`, `partial` or `residue`.
+    exit 1 when `plan_state` is `complete`, `declared_partial`, `partial`
+    or `residue`.
   - `frozen`: a TU in the final frozen set reads no changed file and
     needs no judges, or both judges accept. Its cause is its map failure.
   - `verified`: both judges accept and the final map completed without
@@ -2436,6 +2439,10 @@ the run, and appends a convergence point to an append-only history (`WP-272`).
   The plan is `incomplete` for a stop other than `refusal_free`,
   `base_verified` or `residue`, a failed round-zero survey, or a failed final map of an
   unfrozen observer. An incomplete plan's overlay and patch are diagnostic.
+  With `--judged-control` and without `--back-out` two more states exist
+  ([WP-942](landed/migrate/WP-942.md)): `conflicts`, which publishes nothing
+  and ends with exit status 1, and `declared_partial`, which is judged like
+  `partial`.
   A `refusal_free` run without those failures is `partial` with frozen
   observers and `complete` with an empty frozen set. A `residue` stop
   without those failures has `plan_state: residue` and lists its admitted

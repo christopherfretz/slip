@@ -555,6 +555,10 @@ pub struct MigrateRunArgs {
     pub judge_rounds: u64,
     pub site_ladders: bool,
     pub judged_control: bool,
+    /// `--back-out`: after a rejected search units stay and the run plans again.
+    /// Without it one plan is searched and a rejection ends the run (WP-942).
+    /// For comparisons, so no usage text names it.
+    pub back_out: bool,
     /// `--compiler`, `--allow-not-compiled` and `--allow-not-asked` (WP-713).
     pub(crate) compilers: Compilers,
     /// `--records-only`: what is emitted is not compared (WP-794).
@@ -715,6 +719,7 @@ const FLAGS: &[&str] = &[
     "--assert-flatten-i4",
     "--site-ladders",
     "--judged-control",
+    "--back-out",
     "--records-only",
     "--hold-unseen-rows",
     "--members-only",
@@ -1671,6 +1676,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--judge-rounds",
         "--site-ladders",
         "--judged-control",
+        "--back-out",
         "--compiler",
         "--allow-not-compiled",
         "--allow-not-asked",
@@ -1729,6 +1735,10 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let residue_budget = values.number("--residue-budget", 0)?;
     let judged_control = values.flag("--judged-control");
     let site_ladders = judged_control || values.flag("--site-ladders");
+    let back_out = values.flag("--back-out");
+    if back_out && !judged_control {
+        return usage("`--back-out` requires `--judged-control`");
+    }
     let no_old_spelling_aliases = values.flag("--no-old-spelling-aliases");
     if no_old_spelling_aliases && !site_ladders {
         return usage("`--no-old-spelling-aliases` requires `--site-ladders`");
@@ -1808,6 +1818,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         judge_rounds,
         site_ladders,
         judged_control,
+        back_out,
         records_only,
         hold_unseen_rows,
         compilers,

@@ -75,6 +75,7 @@ mod issues;
 mod judge;
 mod judge_pairs;
 pub(crate) mod judge_sites;
+mod one_pass;
 mod passes;
 pub(crate) mod pending;
 pub(crate) mod placement;
@@ -2298,6 +2299,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             }
         }
     }
+    let one_pass = a.judged_control && !a.back_out;
+    if one_pass && final_edit_set.is_none() && one_pass::is_conflict(&final_stop_reason) {
+        one_pass::CONFLICTS.clone_into(&mut final_stop_reason);
+        if let Some(last) = rounds.last_mut() {
+            last.stop_reason.clone_from(&final_stop_reason);
+        }
+    }
     let plan_metrics = PhaseMetrics { wall_ns: elapsed_ns(plan_start), peaks: plan_peaks };
 
     // ----- Phase 3: final overlay, patch, VFS overlay, DECL, summary ---------
@@ -2438,6 +2446,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 t.mark_withheld_edits(&fallback_cause);
             }
         }
+    } else if one_pass {
+        // An empty patch would look like a run without anything to do.
+        for file in [&a.patch, &a.vfs].into_iter().flatten() {
+            one_pass::remove_stale(file)?;
+        }
     } else {
         if let Some(patch_path) = &a.patch {
             write_file_atomic(patch_path, b"")?;
@@ -2490,6 +2503,10 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         !frozen.is_empty(),
         a.site_ladders,
     );
+    let share_moved = final_fold.as_ref().map(one_pass::Share::of).unwrap_or_default();
+    let plan_state =
+        if one_pass { share_moved.plan_state(&final_stop_reason, plan_state) } else { plan_state };
+    let decided = judge_driver.images.decided(judged, selected.len());
     let alias_count = published_alias_count(overlay_id, &aliases);
     let unwritten = census::unwritten_names(final_fold.as_ref(), &unwritten_names);
     if let Some(summary_path) = &a.summary {
@@ -2561,6 +2578,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                 fields.push((name.into(), Value::Array(lines)));
             }
         }
+        if a.judged_control
+            && let Value::Object(fields) = &mut doc
+        {
+            let counts = decided.counts();
+            fields.extend(counts.map(|(name, n)| (name.to_owned(), json_u64(n as u64))));
+        }
         if a.passes > 1 {
             if overlay_id.is_some()
                 && let Some(frame) = frames.last()
@@ -2574,6 +2597,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         write_file_atomic(summary_path, text.as_bytes())?;
     }
 
+    if one_pass && overlay_id.is_some() {
+        let _ = writeln!(out, "{}", share_moved.line());
+    }
     let mut share = String::new();
     if a.site_ladders
         && let Some(fold) = &final_fold
@@ -2623,6 +2649,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     for line in lines.chain(&exceptions) {
         let _ = writeln!(out, "{line}");
     }
+    if one_pass {
+        let _ = writeln!(out, "{}", decided.line());
+    }
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         let mut lines = String::new();
         gate.skipped_includes.text(&mut lines);
@@ -2664,7 +2693,11 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     } else if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         write_not_verified(gate, out);
     }
-    Ok(if final_stop_reason == "fold_error" {
+    if final_stop_reason == one_pass::CONFLICTS {
+        let line = one_pass::causes_line(&rounds, a.summary.as_deref());
+        let _ = writeln!(out, "{line}");
+    }
+    Ok(if final_stop_reason == "fold_error" || one_pass && overlay_id.is_none() {
         status::FINDINGS
     } else if !not_confirmed.is_empty() {
         status::UNCONFIRMED
