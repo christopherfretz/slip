@@ -326,14 +326,14 @@ impl Program<'_> {
             did.publishes_nothing(what);
             let row = did.only(what, (file, line), written, target);
             assert_eq!(get_str(row, "answer"), Some("refused"), "{what}");
-            // The engine judges the reader and finds no edit to blame. All that
-            // the reader reads stays (WP-636), and the gate refuses the include
-            // all the same.
+            // The engine judges the reader and finds no edit to blame. What the
+            // reader's file names stays (WP-934), which is all that it reads, and
+            // the gate refuses the include all the same.
             let engine = what.contains(ENGINE[0]);
             let stop = if engine { "gate_rejected" } else { "unattributed_ownership" };
             if engine {
                 let kept = stays(&did.summary);
-                let [(units, "inputs", _)] = &kept[..] else { panic!("{what}: {kept:?}") };
+                let [(units, "named", _)] = &kept[..] else { panic!("{what}: {kept:?}") };
                 assert_eq!(units, &["legacy::size(int)"], "{what}");
             }
             assert_eq!(get_str(&did.summary, "stop_reason"), Some(stop), "{what}: {}", did.text);
@@ -851,9 +851,10 @@ fn a_right_change_is_published_for_both_configurations_in_the_run() {
                 assert!(did.before.iter().all(|&v| v == 3), "{what}: {:?}", did.before);
                 assert!(did.other_before.iter().all(|&v| v == 4), "{what}");
                 if what.contains(ENGINE[0]) {
-                    // All that the reader reads stays, so the image is the source.
+                    // The one mover that the reader's file names stays (WP-934), so
+                    // the image is the source.
                     let kept = stays(&did.summary);
-                    let [(units, "inputs", _)] = &kept[..] else { panic!("{what}: {kept:?}") };
+                    let [(units, "named", _)] = &kept[..] else { panic!("{what}: {kept:?}") };
                     assert_eq!(units, &["legacy::size(int)"], "{what}");
                 }
                 return;
@@ -1353,8 +1354,8 @@ fn a_skipped_include_that_stops_nothing_leaves_the_readers_other_cause() {
         did.is_published(what, (40, 40));
         let kept = stays(&did.summary);
         // The rows are in the dependency's headers and `m.cpp` has no mover, so
-        // what stays is all that `m.cpp` reads.
-        let [(units, "inputs", _)] = &kept[..] else { panic!("{what}: {kept:?}") };
+        // what stays is what `m.cpp` names (WP-934).
+        let [(units, "named", _)] = &kept[..] else { panic!("{what}: {kept:?}") };
         assert_eq!(units, &["legacy::Info"], "{what}");
         assert!(!did.patch.contains("code/a.h"), "{what}: {}", did.patch);
         // The rows of the reader in the judgment that the stay answers.
@@ -1647,14 +1648,14 @@ fn a_librarys_optional_part_is_judged_whatever_its_reader_moves() {
             let row = did.only(what, at, "\"../code/b.h\"", "/code/b.h");
             assert_eq!(get_str(row, "answer"), Some("refused"), "{what}");
             // The gate refuses it, after a stay of each mover that the reader
-            // holds or reads. The judge has no reader to blame without one.
+            // holds or its file names (WP-934). The judge has no reader to blame without one.
             let engine = what.contains(ENGINE[0]);
             let stop = if engine { "gate_rejected" } else { "unattributed_ownership" };
             if engine {
                 let kept = stays(&did.summary);
                 let kept: Vec<_> = kept.iter().map(|(units, why, _)| (&units[..], *why)).collect();
                 let of_file = (&["legacy::q()"][..], "file");
-                let of_header = (&["legacy::f()"][..], "inputs");
+                let of_header = (&["legacy::f()"][..], "named");
                 let all = [of_file, of_header];
                 let expected = if t == none {
                     &[]

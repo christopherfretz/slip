@@ -5,6 +5,7 @@ use super::wp571_split::{OPEN, Run, USER as SPLIT_USER, migrate_limited};
 use super::wp636_rejected_readers::{ALONE, chain};
 use super::wp636_stays::{control, kept_by_the_ledger, same_value};
 use super::*;
+use std::collections::BTreeMap;
 
 const JUDGED: &[&str] = &["--judged-control", "--closed-world"];
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -131,10 +132,10 @@ fn at(text: &str, what: &str) -> u64 {
     text.find(what).unwrap() as u64
 }
 
-/// Rules 1 to 3. The first hold answers a row and does not cure it. The second
-/// answers the same row, and what it asks for does. The published image clears
-/// the first one too. If the error is at an invocation, the first hold is for the
-/// name there and cures it (WP-898).
+/// Rules 1 to 3. The first hold is for the name at the error, in the text of a macro
+/// with and without parameters, and cures it (WP-938). Before, the error in the second
+/// one held `mine` first, which cured nothing. A first hold that is not cleared by its
+/// own plan is in `an_image_that_the_rule_does_not_reach_is_answered_by_the_engine`.
 #[test]
 fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
     let error = ("diagnostic", "m.cpp", at(NAMELESS, "h) +"));
@@ -143,7 +144,7 @@ fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
         let want = [Hold {
             plan: 2,
             states: vec![(2, "cleared")],
-            keys: vec![("legacy::h()", "refuted_name")],
+            keys: vec![("legacy::h()", "diagnosed_name")],
             origin: vec![error],
         }];
         assert_eq!(holds(&run), want, "{standard}");
@@ -152,24 +153,20 @@ fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
     let error = ("diagnostic", "call.h", at(BARE.1, "h()"));
     for standard in STANDARDS {
         let run = bare("nameless-bare", standard);
-        let all = ["legacy::Extra", "legacy::h()", "legacy::spare()"];
-        let want = [
-            Hold {
-                plan: 2,
-                states: vec![(2, "not_cleared"), (3, "cleared")],
-                keys: vec![("legacy::mine()", "file")],
-                origin: vec![error],
-            },
-            Hold {
-                plan: 3,
-                states: vec![(3, "cleared")],
-                keys: all.map(|name| (name, "inputs")).to_vec(),
-                origin: vec![error],
-            },
-        ];
+        let want = [Hold {
+            plan: 2,
+            states: vec![(2, "cleared")],
+            keys: vec![("legacy::h()", "diagnosed_name")],
+            origin: vec![error],
+        }];
         assert_eq!(holds(&run), want, "{standard}");
-        assert_eq!(run.side("movers").len(), 2, "{standard}");
-        let new = ["+namespace acme { int solo() ", " struct Alone { int v; }; }"];
+        assert_eq!(run.side("movers").len(), 5, "{standard}");
+        let new = [
+            "+namespace acme { int solo() ",
+            " struct Alone { int v; }; }",
+            "+namespace acme { inline int spare() ",
+            "+namespace acme { struct Extra ",
+        ];
         assert!(new.iter().all(|text| run.patch.contains(text)), "{}", run.patch);
     }
 }
@@ -183,7 +180,7 @@ fn wp820_the_census_says_which_hold_keeps_an_entity() {
         kept_by_the_ledger(&run.summary, &[]);
         let census = get_field(&run.summary, "stayer_census").unwrap();
         let [row] = rows(census, "rows") else { panic!("{census:?}") };
-        assert_eq!([text(row, "name"), text(row, "cause")], ["legacy::h()", "hold:refuted_name"]);
+        assert_eq!([text(row, "name"), text(row, "cause")], ["legacy::h()", "hold:diagnosed_name"]);
 
         let run = bare("census-bare", standard);
         kept_by_the_ledger(&run.summary, &[]);
@@ -193,17 +190,12 @@ fn wp820_the_census_says_which_hold_keeps_an_entity() {
             .map(|row| (text(row, "name"), text(row, "cause")))
             .collect();
         causes.sort_unstable();
-        let want = [
-            ("legacy::Extra", "hold:inputs"),
-            ("legacy::h()", "hold:inputs"),
-            ("legacy::mine()", "hold:file"),
-            ("legacy::spare()", "hold:inputs"),
-        ];
+        let want = [("legacy::h()", "hold:diagnosed_name")];
         assert_eq!(causes, want, "{standard}");
         let classes = get_field(census, "pinned_by_class").unwrap();
         let count = |class| get_u64(classes, class);
-        assert_eq!([count("hold:file"), count("hold:inputs")], [Some(1), Some(3)]);
-        assert_eq!(run.side("movers").len(), 2, "{standard}");
+        assert_eq!([count("hold:diagnosed_name"), count("hold:file")], [Some(1), None]);
+        assert_eq!(run.side("movers").len(), 5, "{standard}");
     }
 }
 
@@ -336,13 +328,13 @@ int main() { return CALL(ah) + legacy::mine() + n() + p(); }
     holds.iter().flat_map(|hold| rows(hold, "tied")).map(words).collect()
 }
 
-/// Rules 2 and 5. The functions of `h.h` are asked for, and those of `n.cpp`
-/// are written by the same macro text. The names in `n.cpp` and `p.cpp` get
+/// Rules 2 and 5. The function `ah` of `h.h` is asked for (WP-938), and `aspare` and
+/// those of `n.cpp` are written by the same macro text. The names in `n.cpp` and `p.cpp` get
 /// their paths (WP-896), so only `m.cpp` is left to answer. All are local to a file, so their keys
 /// have the directory in them, and each directory puts them in another order.
 #[test]
 fn wp820_the_ties_of_a_hold_do_not_depend_on_the_directory() {
-    let want = ["legacy::bh()", "legacy::bspare()"]
+    let want = ["legacy::aspare()", "legacy::bh()", "legacy::bspare()"]
         .map(|name| [name, "legacy::ah()", "shared_text"].map(str::to_owned));
     for n in 0..8 {
         let standard = STANDARDS[n % 3];
@@ -350,8 +342,8 @@ fn wp820_the_ties_of_a_hold_do_not_depend_on_the_directory() {
     }
 }
 
-/// `q.cpp` uses `h` by the text of a read-only macro. Its error names no unit,
-/// and only the last hold answers it.
+/// `q.cpp` uses `h` by the text of a read-only macro. Its error names no unit, and
+/// the source's name at its place does (WP-938).
 const OTHER: [(&str, &str); 3] = [
     CALL,
     ("h.h", "#pragma once\nnamespace legacy { inline int h() { return 2; } }\n"),
@@ -434,13 +426,17 @@ int main() { return legacy::h(3) + q(); }
             let flags = [&*format!("-std={standard}")];
             let run = migrate_limited("40", &flags, &tag, main, &extra, "", JUDGED);
             same_value(standard, &run.root, &run.summary, value);
-            let all = rows(control(&run.summary), "holds");
-            let keys: Vec<_> =
-                rows(&all[0], "keys").iter().map(|k| (text(k, "name"), text(k, "why"))).collect();
-            assert_eq!(keys, [asked], "{tag}");
-            assert_eq!(origin(&all[0]), origin_rows, "{tag}");
-            let last = all.last().unwrap();
-            assert_eq!(origin(last), [("q.cpp", "diagnostic", None)], "{tag}");
+            let holds = rows(control(&run.summary), "holds").iter();
+            let found: BTreeMap<_, _> = holds
+                .map(|hold| {
+                    let keys = rows(hold, "keys").iter().map(|k| (text(k, "name"), text(k, "why")));
+                    (keys.collect::<Vec<_>>(), origin(hold))
+                })
+                .collect();
+            let h = ("legacy::h()", "diagnosed_name");
+            let other = vec![("q.cpp", "diagnostic", None)];
+            assert_eq!(found.get(&vec![asked]), Some(&origin_rows), "{tag}: {found:?}");
+            assert_eq!(found.get(&vec![h]), Some(&other), "{tag}: {found:?}");
         }
     }
 }

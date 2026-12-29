@@ -114,6 +114,7 @@ const PUBLISHED: &[(&str, &[&str], &[&str])] = &[
         &["llvm::run()", "llvm::top", "llvm::yaml::K0", "llvm::yaml::pick(long)"],
         &HEADERS,
     ),
+    ("limits-kept-constant", &["llvm::Intrinsic::ID"], &["llvm::spare"]),
     ("limits-one-bad-unit-of-two", &["llvm::pick"], &["llvm::free_one(int)"]),
     ("argument-taken-variable", &["llvm::is_contained"], &["llvm::V"]),
     ("keeps-entity-function", &["llvm::detail::Take(long)"], &["llvm::detail::Q"]),
@@ -184,7 +185,6 @@ const HEADERS: [&str; 23] = [
 /// policy line keeps that entity (the first name), the other unit moves and the
 /// image is right.
 const CURED: &[(&str, &str, &str)] = &[
-    ("limits-kept-constant", "llvm::Intrinsic::ID", "llvm::spare"),
     ("argument-taken-better-overload", "llvm::is_contained", "llvm::V"),
     ("argument-taken-better-overload-uninstantiated", "llvm::is_contained", "llvm::V"),
     ("argument-taken-function", "llvm::is_contained", "llvm::V"),
@@ -440,7 +440,7 @@ const ENDS: &[(&str, Then)] = &[
     ),
     (
         "writes-import-body-names-a-base-class",
-        Then { stop: "refusal_free", stays: &["refuted_name: llvm::detail::H"], value: 3 },
+        Then { stop: "refusal_free", stays: &["diagnosed_name: llvm::detail::H"], value: 3 },
     ),
     (
         "writes-import-body-token-would-join-a-colon",
@@ -532,14 +532,7 @@ const ENDS: &[(&str, Then)] = &[
     ),
     (
         "limits-kept-constant",
-        Then {
-            stop: "base_verified",
-            stays: &[
-                "diagnostic: no member named 'first' in namespace 'llvm::Intrinsic': all of m.cpp: llvm::spare",
-                "diagnostic: no member named 'first' in namespace 'llvm::Intrinsic': all that m.cpp reads: llvm::Intrinsic::ID",
-            ],
-            value: 0,
-        },
+        Then { stop: "refusal_free", stays: &["diagnosed_name: llvm::Intrinsic::ID"], value: 0 },
     ),
     (
         "limits-body-writes-a-using-declaration",

@@ -15,6 +15,7 @@ use super::changed_callee::{FOUND, found_another};
 use super::emitted_images::{Compiler, Ran, clang};
 use super::equal_undecided::{Case, compilers, left_out, moved, value};
 use super::wp463_ladders::rows;
+use super::wp636_stays::{control, first_rejection};
 use super::*;
 
 const ENGINE: &str = "--judged-control";
@@ -416,9 +417,15 @@ int main() { return legacy::opt(legacy::Pin(), 1); }";
         assert_eq!(ran.patch, "", "{}", ran.at);
         assert_eq!(judged(&ran, "/b.cpp").0.get("sets_only"), Some(&1), "{}", ran.at);
         let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
-        let why = "first rejected {}/src/m.cpp: diagnostic: use of undeclared identifier 'opt'";
-        let why = why.replace("{}", ran.root.to_str().unwrap());
+        let why = format!("first rejected {}/src/m.cpp: diagnostic\n", ran.root.display());
         assert!(stdout.contains(&why), "{}: {stdout}", ran.at);
+        // The function stays for the error at the call that found it (WP-938).
+        let [stay] = rows(control(&ran.summary), "stays") else { panic!("{stdout}") };
+        let [error] = rows(stay, "errors") else { panic!("{stay:?}") };
+        let message = get_str(error, "message").unwrap();
+        assert!(message.contains("use of undeclared identifier 'opt'"), "{message}");
+        let [unit] = rows(stay, "units") else { panic!("{stay:?}") };
+        assert_eq!(get_str(unit, "reason"), Some("diagnosed_name"), "{unit:?}");
         assert_eq!(value(&compiler, "c++17", &ran.root.join("src"), "-O0"), 6, "{}", ran.at);
 
         let ran = Text { main: named, ..EMPTY }.run("empty-named", &compiler, "c++17", &[]);
@@ -759,7 +766,9 @@ macro_rules! with_match_lost {
 
 /// Another specialization is used after the move: in the function itself, in a
 /// constant, and in a branch that the optimizer takes. The code differs, and so do
-/// the records of the match and of the class (WP-908).
+/// the records of the match and of the class (WP-908). The function stays then, as
+/// `m.cpp` names it, and the class beside it moves (WP-934). In `lost` nothing else
+/// can move.
 #[test]
 fn wp908_another_match_in_compiled_code_is_refused() {
     // How an assembler writes the four bytes: on x86-64, and on AArch64.
@@ -800,9 +809,18 @@ template <class T> struct P<T, decltype(void(emit(T(), 0)))> { char c[4]; };",
         for (tag, text, main, why) in programs {
             let ran = Text { main, ..text }.run(&format!("match-{tag}"), &compiler, "c++17", &[]);
             assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
-            left_out(&ran, "the compiler emits something else: ");
-            found_another(&ran, "/m.cpp", why);
             let before = if why.contains("4 became 3") { 4 } else { 3 };
+            let other = "the compiler emits something else: ";
+            if tag == "lost" {
+                left_out(&ran, other);
+            } else {
+                let last = if tag == "fails" { "char" } else { "int" };
+                let stays = format!("int emit(acme::OS, {last});");
+                only_the_class_moves(&ran, &compiler, "c++17", &stays, before);
+                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
+                assert!(get_str(reader, "reason").unwrap().contains(other), "{}", ran.at);
+            }
+            found_another(&ran, "/m.cpp", why);
             let src = ran.root.join("src");
             assert_eq!(value(&compiler, "c++17", &src, "-O0"), before, "{}", ran.at);
         }
@@ -971,10 +989,19 @@ inline int f(...) { return 5; }",
     )
 ];
 
+/// The operator or function `stays`, which `m.cpp` names, and the class beside it
+/// moves (WP-934). The image has the value of the source.
+fn only_the_class_moves(ran: &Ran, compiler: &Compiler, standard: &str, stays: &str, value: i32) {
+    moved(ran, compiler, standard, [value, value]);
+    assert!(ran.patch.contains("+namespace acme {\n struct K { };"), "{}: {}", ran.at, ran.patch);
+    let stays = format!("+}} namespace legacy {{ {stays} }} namespace acme {{");
+    assert!(ran.patch.contains(&stays), "{}: {}", ran.at, ran.patch);
+}
+
 /// `t % 1` fails for an `OS`, and succeeds when the operator has moved in. In
 /// each other place than the head of a partial specialization the selection is
 /// recorded, and verify refuses, although only `never` uses it, which no command
-/// compiles.
+/// compiles. The operator stays then.
 #[test]
 fn lookup_that_starts_to_succeed_refuses() {
     let compiler = clang();
@@ -982,7 +1009,7 @@ fn lookup_that_starts_to_succeed_refuses() {
         let own = "struct K { };\nint operator%(acme::OS, int);";
         let text = Text { w: "struct OS { };", t, own, main, policy: "" };
         let ran = text.run(&format!("starts-{tag}"), &compiler, "gnu++20", &[]);
-        assert_eq!(ran.patch, "", "{}", ran.at);
+        only_the_class_moves(&ran, &compiler, "gnu++20", "int operator%(acme::OS, int);", 3);
         assert_eq!(counter(&ran, "sets_only"), 0, "{}", ran.at);
         let (_, findings) = judged(&ran, "/m.cpp");
         assert!(findings.iter().any(|(kind, _)| *kind == FindingKind::Changed), "{}", ran.at);
@@ -991,19 +1018,19 @@ fn lookup_that_starts_to_succeed_refuses() {
     }
 }
 
-/// An assertion about the value does not hold in the image: it does not
-/// compile, and no compiler is asked about its code.
+/// An assertion about the value does not hold in the image with the function
+/// moved: it does not compile, and no compiler is asked about its code. The
+/// function stays then.
 #[test]
 fn another_match_that_an_assertion_sees_refuses() {
     let main = with_match!("static_assert(acme::P<acme::OS>::v() == 3);\nint main() { return 3; }");
     for compiler in compilers() {
         let ran = Text { main, ..MATCH }.run("match-assert", &compiler, "c++17", &[]);
-        assert_eq!(ran.patch, "", "{}", ran.at);
+        only_the_class_moves(&ran, &compiler, "c++17", "int emit(acme::OS, int);", 3);
         assert!(rows(&ran.summary, "unconfirmed").is_empty(), "{}: {}", ran.at, ran.said);
-        let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
-        let why = "src/m.cpp: diagnostic: static assertion failed";
-        let first = stdout.lines().find(|line| line.starts_with("first rejected ")).unwrap();
-        assert!(first.contains(why), "{first}");
+        let first = first_rejection(&ran.summary);
+        let why = "m.cpp: diagnostic: static assertion failed";
+        assert!(first.iter().any(|row| row.contains(why)), "{first:?}");
     }
 }
 

@@ -104,6 +104,15 @@ impl Sweep {
         self.survey.add_refused_names(raw)
     }
 
+    /// Keep what the source of this reader was found to name for the judgments of
+    /// this plan. The directory of the round goes before them (WP-938).
+    pub fn keep_found(&self, round: &std::path::Path, reader: Digest) -> Result<()> {
+        let Some(dir) = &self.survey.found else { return Ok(()) };
+        let (from, to) =
+            (blame::diagnosed::path(round, reader), blame::diagnosed::path(dir, reader));
+        std::fs::rename(&from, &to).map_err(|e| Failure::Input(format!("{}: {e}", from.display())))
+    }
+
     pub fn observe(&mut self, shard: &Shard, sites: &[SiteProposal]) -> Result<()> {
         for file in shard.inputs.iter().flatten() {
             self.readers.entry(file.path.clone()).or_insert(shard.observer);
@@ -396,6 +405,12 @@ pub(super) struct Trace {
     /// The readers that were refused for what is emitted, and what stayed for
     /// what the refusals name.
     unconfirmed: BTreeMap<Digest, control::Narrow>,
+    /// WP-938: the errors for which a unit stayed that the source was found to name
+    /// there. One that is there again was not cured by it.
+    diagnosed: BTreeSet<blame::diagnosed::Error>,
+    /// WP-934: how many of the steps before all that it reads were tried for a
+    /// reader: what its file and another name, and what its file names.
+    named: BTreeMap<Digest, u8>,
     /// The spellings of kept names that failed in the judged control.
     late: control::Failed,
     /// The units that were to stay, had the fold not refused that plan.

@@ -3,8 +3,9 @@
 use super::conflicts::{About, Found, found};
 use super::holds::{Place, RowId};
 use super::*;
+use crate::migrate_run::blame::diagnosed::Diagnosed;
 use crate::migrate_run::{UnitTrack, issues};
-use crate::verify_diagnostics::Evidence;
+use crate::verify_diagnostics::{Diagnostics, Evidence};
 use slip_model::Phase;
 use slip_model::verdict::{Finding, FindingKind};
 use slip_verify::run::migration::{CandidateReading, MigrationVerdict};
@@ -27,6 +28,9 @@ pub(super) struct Measured {
     /// Those around what a rejection names, and why. See [`blame::Round`].
     pub around: BTreeMap<Digest, &'static str>,
     pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// WP-938: the errors at a place without an edit, each with the movers that the
+    /// source was found to name there.
+    pub diagnosed: Vec<Diagnosed>,
     /// The readers that no edit can cure.
     pub unverifiable: BTreeMap<Digest, Unverifiable>,
     /// The readers without a key at a place that nothing decided, and why each
@@ -288,6 +292,23 @@ impl Measured {
 }
 
 impl Engine<'_, '_> {
+    /// What the source was found to name at the errors of the rejected readers.
+    fn diagnosed(
+        &self,
+        image: &Prepared,
+        judged: &gate::Judged,
+        evidence: &Diagnostics,
+    ) -> Result<Vec<Diagnosed>> {
+        blame::diagnosed::collect(
+            &self.p.survey,
+            &image.overlay,
+            &self.p.ladders,
+            &self.movers,
+            judged.verdict.rejected.keys().copied(),
+            evidence,
+        )
+    }
+
     /// Judge the image with every reader, or with the one that is retried.
     pub(super) fn evaluate(
         &mut self,
@@ -371,6 +392,7 @@ impl Engine<'_, '_> {
         let unverified = unverified
             .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
             .collect();
+        let diagnosed = self.diagnosed(image, &judged, &evidence.diagnosed)?;
         let evidence = Measured {
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
@@ -378,6 +400,7 @@ impl Engine<'_, '_> {
             units: judged.blame.units,
             around: judged.blame.around,
             errors: judged.blame.errors,
+            diagnosed,
             unverifiable,
             unread: judge_sites::unread(&image.unkeyed, &image.choices, &checked.sites),
             requests,

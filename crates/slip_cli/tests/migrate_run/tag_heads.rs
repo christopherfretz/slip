@@ -308,7 +308,9 @@ namespace legacy { using z::acme; }"
                     });
                     assert_eq!(old.strip_prefix('-'), acme, "{tag}");
                     assert_eq!(new[1..], old[1..].replace("legacy", "acme"), "{tag}");
-                    assert_eq!(causes(&run.root, &run.summary), ["diagnostic: legacy::d::X"]);
+                    let why = if *tag == "empty" { "diagnostic" } else { "diagnosed_name" };
+                    let stays = [format!("{why}: legacy::d::X")];
+                    assert_eq!(causes(&run.root, &run.summary), stays, "{tag}");
                 }
             }
             let run = migrate(standard, tag, dep, main, LADDERS, Gcc::Both);

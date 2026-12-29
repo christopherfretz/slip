@@ -3831,6 +3831,8 @@ mod wp827_friend_lines;
 
 #[path = "migrate_run/conflict_list.rs"]
 mod conflict_list;
+#[path = "migrate_run/diagnosed_name_holds.rs"]
+mod diagnosed_name_holds;
 #[path = "migrate_run/expansion_error_place.rs"]
 mod expansion_error_place;
 #[path = "migrate_run/friend_block_5751.rs"]

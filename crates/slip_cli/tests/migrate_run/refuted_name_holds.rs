@@ -241,7 +241,7 @@ fn wp884_a_base_that_qualifies_a_dependent_call_stays_with_the_derived_class() {
         for standard in STANDARDS {
             let ran = at(&files, &format!("dependent-{tag}"), &policy, standard);
             let stayers = with_unsplit(&["app::targets::Base", "app::targets::Darwin"]);
-            holds(&ran, standard, &stayers, &[["app::targets::Base", "refuted_name"]]);
+            holds(&ran, standard, &stayers, &[["app::targets::Base", "diagnosed_name"]]);
             assert_eq!(refused(&ran), Some(2), "{}", ran.out);
         }
     }
@@ -640,8 +640,8 @@ fn wp885_a_chain_of_names_costs_one_plan() {
 /// that moves without a qualifier, and an argument that depends on the parameter.
 /// Where the class of the argument moves too, each instantiation finds the function
 /// through it, and the call is left as written. For `int` nothing finds it. The
-/// planner has no claim at the call, so no name says what to hold, and the whole
-/// file stays.
+/// planner has no claim at the call. The error there does say what to hold (WP-938), so
+/// the function stays and the rest of the file moves.
 #[test]
 fn wp885_known_limit_an_unqualified_dependent_call_has_no_claim() {
     let text = |functions: &str| {
@@ -674,7 +674,7 @@ template <class T> struct Darwin {{ int d() const {{ return defines(T()); }} }};
         let files = program("", true, &text(template), with_int);
         let ran = at(&files, "defines-int", &policy, standard);
         let end = ran.end();
-        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, 2), "{}", ran.out);
+        assert_eq!((end.stop, end.movers, end.plans), ("refusal_free", 3, 2), "{}", ran.out);
     }
 }
 

@@ -439,6 +439,8 @@ pub(in super::super) fn text(out: &mut dyn Write, ladders: &Value, unchanged: bo
     };
     let whole = |file: &Value| match &*field(file, "reason") {
         "file" => format!("all of {}", field(file, "main")),
+        "named" => format!("what {} names", field(file, "main")),
+        "named_shared" => format!("what {} and another rejected file name", field(file, "main")),
         _ => format!("all that {} reads", field(file, "main")),
     };
     let mut files = Vec::new();
