@@ -2604,7 +2604,7 @@ Over every time the file was entered, the first that holds:
 
 | Class | The record says |
 |---|---|
-| `received` | the parser received the token, or the old name joined from it with nothing (`##`), and nothing was claimed there |
+| `received` | the parser received the token (also through a macro, or joined with nothing by `##`), and nothing was claimed there |
 | none | nothing exact: the file has bytes that are not UTF-8, which Kiln replaces on loading (a byte-order mark is none); the walk is not closed (`Unrecorded`); or a directive that is not the preprocessor's own took the token or one made from it: what a `#pragma` or `_Pragma` names, no record says |
 | `made_operand` | a token made by `#` or `##` was made from it |
 | `dropped_argument` | each time, it is a token of an argument as written in the file, of an expansion that uses that argument nowhere. No macro of the unit has the old name |

@@ -33,7 +33,7 @@ pub fn uncovered(
     let sm = unit.sm();
     let mut out = Vec::new();
     // Made when the first place is found: most units have none.
-    let mut entered: Option<Entered<'_>> = None;
+    let mut entered: Option<Entered> = None;
     for file in sm.file_ids() {
         if sm.file_origin(file) == FileOrigin::Virtual || !sm.load_report(file).is_clean() {
             continue;
@@ -82,17 +82,15 @@ fn contains(text: &[u8], name: &[u8]) -> bool {
 }
 
 /// The ranges each file was entered in.
-struct Entered<'n> {
-    /// The old name.
-    name: &'n [u8],
+struct Entered {
     ranges: BTreeMap<FileId, Vec<Loc>>,
     /// The unit defines a macro of the name: a dropped token of that
     /// spelling need not be a declared name's.
     macro_name: bool,
 }
 
-impl<'n> Entered<'n> {
-    fn of(unit: &Unit<'_>, name: &'n [u8]) -> Entered<'n> {
+impl Entered {
+    fn of(unit: &Unit<'_>, name: &[u8]) -> Entered {
         let mut ranges: BTreeMap<FileId, Vec<Loc>> = BTreeMap::new();
         if let Some(main) = unit.main_file() {
             ranges.entry(main).or_default().push(unit.sm().loc(main, 0));
@@ -111,7 +109,7 @@ impl<'n> Entered<'n> {
             list.sort_unstable();
             list.dedup();
         }
-        Entered { name, ranges, macro_name }
+        Entered { ranges, macro_name }
     }
 
     /// The class of the token at byte `lo` of `file` over every range the
@@ -144,11 +142,7 @@ impl<'n> Entered<'n> {
                     }
                     Fate::Stringized { made: token } | Fate::Pasted { made: token } => {
                         made = true;
-                        match self.made(unit, pp, token) {
-                            Some(true) => received = true,
-                            Some(false) => {}
-                            None => exact = false,
-                        }
+                        exact &= made_is_followed(unit, pp, token);
                     }
                     Fate::Delivered { .. } => received = true,
                     Fate::Directive { exp } => {
@@ -173,34 +167,32 @@ impl<'n> Entered<'n> {
             Some(UncoveredClass::Other)
         }
     }
+}
 
-    /// Whether the parser received the old name itself through the token
-    /// made at `made` (`f` joined with nothing), or through one made from
-    /// it; `None` when the record does not say, or a `_Pragma` or another
-    /// directive the compiler reads took it.
-    fn made(&self, unit: &Unit<'_>, pp: &PpRecord, made: Loc) -> Option<bool> {
-        let mut open = vec![made];
-        let mut seen = BTreeSet::new();
-        let mut received = false;
-        while let Some(token) = open.pop() {
-            if !seen.insert(token) {
-                continue;
-            }
-            for fate in pp.fates_of_made(unit.sm(), token) {
-                match fate {
-                    Fate::Stringized { made } | Fate::Pasted { made } => open.push(made),
-                    Fate::Delivered { .. } => {
-                        let text = pp.made_text(unit.sm(), token)?;
-                        received |= text.as_bytes() == self.name;
-                    }
-                    Fate::Directive { exp } if !preprocessing_only(pp, token, exp) => return None,
-                    Fate::Unrecorded => return None,
-                    Fate::Directive { .. } | Fate::Dropped { .. } | Fate::Invoked { .. } => {}
-                }
+/// Whether the record says all that became of the token made at `made`, and
+/// of those made from it, and no `_Pragma` or other directive the compiler
+/// reads took one. (A name that `##` joins with nothing is no made token: it
+/// is copied, and its own fates say so.)
+fn made_is_followed(unit: &Unit<'_>, pp: &PpRecord, made: Loc) -> bool {
+    let mut open = vec![made];
+    let mut seen = BTreeSet::new();
+    while let Some(token) = open.pop() {
+        if !seen.insert(token) {
+            continue;
+        }
+        for fate in pp.fates_of_made(unit.sm(), token) {
+            match fate {
+                Fate::Stringized { made } | Fate::Pasted { made } => open.push(made),
+                Fate::Directive { exp } if !preprocessing_only(pp, token, exp) => return false,
+                Fate::Unrecorded => return false,
+                Fate::Delivered { .. }
+                | Fate::Directive { .. }
+                | Fate::Dropped { .. }
+                | Fate::Invoked { .. } => {}
             }
         }
-        Some(received)
     }
+    true
 }
 
 /// Whether the directive that took the token at `at` (carried there by the

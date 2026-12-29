@@ -76,12 +76,13 @@ fn renamed(text: &str) -> String {
     text.replace("f(", "f2(").replace("if2(", "if(")
 }
 
-/// The run refused: exit 1 with `lines`, and each file of `files` (of the
+/// The residue alone refused the write: exit 1 with `lines`, and each file of `files` (of the
 /// tree, under `src/`) as it was.
 #[track_caller]
 fn refused(t: &Tree, out: &Out, files: &[(&str, &str)], lines: &[&str]) {
     assert_eq!(places(t, out), lines, "{out:?}");
     assert_eq!(out.code(), Some(1), "{out:?}");
+    assert_eq!(super::last_state(out), Some("verified_with_residue"), "{out:?}");
     assert!(out.stderr.contains(") does not permit `--write`"), "{out:?}");
     for (file, text) in files {
         assert_eq!(&t.read(file), text, "{out:?}");
@@ -215,10 +216,10 @@ fn wp947_a_name_received_through_a_macro_keeps_todays_gate() {
 // written on the line, or in the operand of `_Pragma`.
 #[test]
 fn wp947_a_name_in_a_pragma_keeps_todays_gate() {
-    let head = "extern \"C\" void h();\nvoid f() {}\n";
+    let head = "void f() {}\n";
     for (name, tail, at) in [
-        ("wp947-pragma", "#pragma weak f\n", "3:14"),
-        ("wp947-pragma-op", "#define P(x) _Pragma(#x)\nP(weak f)\n", "4:8"),
+        ("wp947-pragma", "#pragma redefine_extname f q\n", "2:26"),
+        ("wp947-pragma-op", "#define P(x) _Pragma(#x)\nP(redefine_extname f q)\n", "3:20"),
     ] {
         let text = format!("{head}{tail}");
         let t = tree(name, &text, &[""]);
