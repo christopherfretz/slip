@@ -22,8 +22,9 @@ pub struct OutcomeDigest {
     /// Why live rows are unknown, each with its number of rows: strictly
     /// ascending by the words, at most 4096 bytes each.
     pub reasons: Vec<(String, u64)>,
-    /// The first live pairs that are not equal, in the front end's order, at
-    /// most [`LISTED_MAX`]. `live` says how many there are.
+    /// Live pairs that are not equal, at most [`LISTED_MAX`]: first those with a
+    /// known difference, then the others, both in the front end's order. `live`
+    /// says how many there are.
     pub rows: Vec<OutcomeRow>,
 }
 

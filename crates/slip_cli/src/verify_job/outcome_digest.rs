@@ -11,8 +11,8 @@ use slip_digest::{ReadOnly, ReadOnlyFiles, map::with_input};
 use slip_exec::store::Store;
 use slip_exec::worker::Job;
 use slip_kiln::kiln::outcome::{
-    OutcomeMap, RowKind as KilnKind, RowPair, RowState, RowVerdict as KilnVerdict, UnitOutcome,
-    UnitVerdict as KilnUnit, compare,
+    Components as KilnComponents, OutcomeMap, RowKind as KilnKind, RowPair, RowState,
+    RowVerdict as KilnVerdict, UnitOutcome, UnitVerdict as KilnUnit, compare,
 };
 use slip_kiln::{ParseOptions, Unit};
 use slip_model::formats::clip_message;
@@ -178,7 +178,14 @@ fn unknown(why: &str) -> OutcomeDigest {
     }
 }
 
-/// The front end's comparison of two outcomes, as the shard keeps it.
+/// The front end's comparison of two outcomes, as the shard keeps it. The front
+/// end gets more verdicts, kinds and components: what this version does not know
+/// is `unknown`, in the front end's own words, and never equal.
+#[allow(
+    unreachable_patterns,
+    clippy::match_wildcard_for_single_variants,
+    reason = "a later front end has more variants"
+)]
 pub(crate) fn told(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
     let said = compare(before, after);
     let unit = match said.unit {
@@ -187,14 +194,19 @@ pub(crate) fn told(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
         KilnUnit::Different => UnitVerdict::Different,
         KilnUnit::Unknown(Some(why)) => return unknown(&why.to_string()),
         KilnUnit::Unknown(None) => UnitVerdict::Unknown,
+        other => return unknown(&format!("the front end's verdict on the unit is {other:?}")),
     };
     if before.scheme != after.scheme || before.config != after.config {
         return unknown("the front end ran with other settings for the source than for the image");
     }
     let (mut live, mut not_live) = (RowCounts::default(), RowCounts::default());
     let mut reasons = BTreeMap::<String, u64>::new();
-    let mut rows = Vec::new();
+    // The list has an end, and a difference says more than what is not known.
+    let (mut rows, mut later) = (Vec::new(), Vec::new());
     for pair in &said.rows {
+        let Some(kind) = kind(pair.kind) else {
+            return unknown(&format!("the front end has a row of the kind {:?}", pair.kind));
+        };
         let (verdict, components, reason) = verdict(pair.verdict);
         if !pair.live {
             not_live.add(verdict);
@@ -212,10 +224,17 @@ pub(crate) fn told(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
             };
             *reasons.entry(clip_message(&apart).to_owned()).or_default() += 1;
         }
-        if verdict != RowVerdict::Equal && rows.len() < LISTED_MAX {
-            rows.push(row(pair, (verdict, components, reason), before, after));
+        let list = match verdict {
+            RowVerdict::Equal => continue,
+            RowVerdict::Unknown | RowVerdict::EqualInCore => &mut later,
+            RowVerdict::Different | RowVerdict::Added | RowVerdict::Removed => &mut rows,
+        };
+        if list.len() < LISTED_MAX {
+            list.push(row(pair, (kind, verdict, components, reason), before, after));
         }
     }
+    rows.append(&mut later);
+    rows.truncate(LISTED_MAX);
     // The unit is judged by its rows and by what it has beside them.
     let beside = match (before.unit, after.unit) {
         (RowState::Digest(b), RowState::Digest(a)) if b == a => String::new(),
@@ -225,7 +244,9 @@ pub(crate) fn told(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
         (RowState::Unknown(why), _) | (_, RowState::Unknown(why)) => {
             format!("the items of the unit that no row has: {why}")
         }
+        states => format!("the items of the unit that no row has: {states:?}"),
     };
+    let unit = no_nearer(unit, live, !beside.is_empty());
     OutcomeDigest {
         unit,
         reason: clip_message(&beside).to_owned(),
@@ -236,30 +257,62 @@ pub(crate) fn told(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
     }
 }
 
+/// The verdict on a unit, but not one that is nearer to equal than what is
+/// against it. The front end gives none; a row that this version does not know is
+/// `unknown` here and need not be there.
+fn no_nearer(said: UnitVerdict, live: RowCounts, beside: bool) -> UnitVerdict {
+    if live.different + live.added + live.removed > 0 {
+        return UnitVerdict::Different;
+    }
+    match said {
+        UnitVerdict::Equal | UnitVerdict::EqualInCore if live.unknown > 0 => UnitVerdict::Unknown,
+        UnitVerdict::Equal if beside => UnitVerdict::Unknown,
+        UnitVerdict::Equal if live.equal_in_core > 0 => UnitVerdict::EqualInCore,
+        said => said,
+    }
+}
+
+#[allow(unreachable_patterns, reason = "a later front end has more kinds")]
+fn kind(of: KilnKind) -> Option<RowKind> {
+    Some(match of {
+        KilnKind::Function => RowKind::Function,
+        KilnKind::Variable => RowKind::Variable,
+        KilnKind::MemberInit => RowKind::MemberInitializer,
+        KilnKind::Class => RowKind::Class,
+        KilnKind::Enumeration => RowKind::Enumeration,
+        KilnKind::Declared => RowKind::Declared,
+        _ => return None,
+    })
+}
+
+#[allow(
+    unreachable_patterns,
+    clippy::match_wildcard_for_single_variants,
+    reason = "a later front end has more verdicts"
+)]
 fn verdict(of: KilnVerdict) -> (RowVerdict, Components, String) {
     let plain = |verdict| (verdict, Components::default(), String::new());
+    let open =
+        |why: &str| (RowVerdict::Unknown, Components::default(), clip_message(why).to_owned());
     match of {
         KilnVerdict::Equal => plain(RowVerdict::Equal),
         KilnVerdict::Different => plain(RowVerdict::Different),
         KilnVerdict::Added => plain(RowVerdict::Added),
         KilnVerdict::Removed => plain(RowVerdict::Removed),
-        KilnVerdict::Unknown(why) => {
-            (RowVerdict::Unknown, Components::default(), clip_message(&why.to_string()).to_owned())
+        KilnVerdict::EqualInCore(KilnComponents { position, name_text, spelled_text, .. })
+            if position || name_text || spelled_text =>
+        {
+            let components = Components { position, name_text, spelled_text };
+            (RowVerdict::EqualInCore, components, String::new())
         }
-        KilnVerdict::EqualInCore(c) => {
-            let slip_kiln::kiln::outcome::Components { position, name_text, spelled_text } = c;
-            (
-                RowVerdict::EqualInCore,
-                Components { position, name_text, spelled_text },
-                String::new(),
-            )
-        }
+        KilnVerdict::Unknown(why) => open(&why.to_string()),
+        other => open(&format!("{other:?}")),
     }
 }
 
 fn row(
     pair: &RowPair,
-    (verdict, components, reason): (RowVerdict, Components, String),
+    (kind, verdict, components, reason): (RowKind, RowVerdict, Components, String),
     before: &UnitOutcome,
     after: &UnitOutcome,
 ) -> OutcomeRow {
@@ -267,14 +320,7 @@ fn row(
     let entity = source().or_else(|| after.entity(pair.after?));
     let place = entity.and_then(|entity| entity.place.as_ref());
     OutcomeRow {
-        kind: match pair.kind {
-            KilnKind::Function => RowKind::Function,
-            KilnKind::Variable => RowKind::Variable,
-            KilnKind::MemberInit => RowKind::MemberInitializer,
-            KilnKind::Class => RowKind::Class,
-            KilnKind::Enumeration => RowKind::Enumeration,
-            KilnKind::Declared => RowKind::Declared,
-        },
+        kind,
         verdict,
         components,
         reason,

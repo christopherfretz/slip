@@ -308,8 +308,8 @@ impl Covered {
         (closed_world, hold): (bool, bool),
     ) -> Option<Self> {
         let equal = said.unit == UnitVerdict::Equal;
-        let held = hold && rows::held(rows, hold).is_some();
-        (equal && closed_world && !held).then_some(Self(reader))
+        let unseen = hold && rows::held(rows, hold).is_some();
+        (equal && closed_world && !unseen).then_some(Self(reader))
     }
 
     pub fn reader(&self) -> Digest {
@@ -717,6 +717,7 @@ impl Second {
     /// answer is compared too. A pass that edits the image of an earlier one is not
     /// asked about: the last gate compares the flat image with the original
     /// source.
+    #[allow(clippy::too_many_lines, reason = "one image, from its files to its refusals")]
     pub fn compare(
         &self,
         images: &mut Images,

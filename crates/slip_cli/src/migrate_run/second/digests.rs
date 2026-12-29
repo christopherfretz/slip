@@ -6,6 +6,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 
 use slip_model::outcome_digest::{OutcomeDigest, OutcomeRow, RowKind, RowVerdict, UnitVerdict};
 use slip_model::{Digest, Observer};
@@ -85,13 +86,13 @@ impl Digested {
     pub fn words(&self) -> String {
         let mut out = format!("the outcome digest is {}", self.unit.name().replace('_', " "));
         if self.unequal > 0 {
-            out += &format!(": {} live row(s) are not equal", self.unequal);
+            let _ = write!(out, ": {} live row(s) are not equal", self.unequal);
         }
         if let Some(first) = self.rows.first() {
-            out += &format!(", first {}", row_words(first));
+            let _ = write!(out, ", first {}", row_words(first));
         }
         if !self.reason.is_empty() {
-            out += &format!(": {}", self.reason);
+            let _ = write!(out, ": {}", self.reason);
         }
         out
     }

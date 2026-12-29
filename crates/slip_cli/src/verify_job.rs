@@ -1602,7 +1602,7 @@ fn spellings_section(
     reason = "step 4 pre-image parse, step 1a/2r compare, and R1/G2/R2 guards"
 )]
 fn pre_image(
-    sides: Option<&outcome_digest::Sides<'_>>,
+    asked: Option<&outcome_digest::Sides<'_>>,
     store: &Store,
     work: &mut slip_model::VerifyWork,
     observer: &Observer,
@@ -1653,13 +1653,13 @@ fn pre_image(
     // records of the original too (WP-549).
     parse_opts.decl_extents_only |= body.is_some_and(|(checks, _)| checks.any());
     directive_recording(&mut parse_opts, ladder, Side::Pre)?;
-    outcome_digest::Sides::recording(sides, &mut parse_opts);
+    outcome_digest::Sides::recording(asked, &mut parse_opts);
     let parsed = pre_cache::run(
         store,
         observer,
         params,
         pre,
-        pre_cache::Request { options: parse_opts, ladder, sides },
+        pre_cache::Request { options: parse_opts, ladder, sides: asked },
         work,
         |unit, subject| {
             (unit.errors() == 0).then(|| {

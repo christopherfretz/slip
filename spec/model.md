@@ -1953,7 +1953,7 @@ OutcomeDigest := unit: UnitVerdict       equal = 0 | equal_in_core = 1 | differe
                  live: RowCounts         the pairs of rows with something that lives in the unit
                  not_live: RowCounts     the other ones, which decide nothing
                  reasons: list<(str, uv)>  why live rows are unknown, with the number of rows
-                 rows: list<OutcomeRow>  the first 50 live pairs that are not equal
+                 rows: list<OutcomeRow>  50 live pairs that are not equal, or all of fewer
 RowCounts     := equal, equal_in_core, different, unknown, added, removed: uv
 OutcomeRow    := kind: RowKind           function = 1 | variable = 2 | member_initializer = 3 | class = 4
                                          | enumeration = 5 | declared = 6
@@ -1968,7 +1968,7 @@ OutcomeRow    := kind: RowKind           function = 1 | variable = 2 | member_in
   alone. `name` is the entity's qualified name, and `file` and `offset` are where it
   is first declared: in the source, or in the image for an `added` row. `file` is
   empty for an entity that no file declares. `key` is absent for one that the front
-  end cannot key. `rows` has the front end's order.
+  end cannot key. `rows` has first the pairs with a known difference (`different`, `added`, `removed`), and in both parts the front end's order.
 - **The class of the target.** On some targets each unit has the front end's own
   class `std::__va_list`. The reason of such a row has the words
   ``, `std::__va_list` of the target`` at its end in `reasons`, so that it is not

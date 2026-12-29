@@ -1,9 +1,11 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use slip_digest::DeclId;
-use slip_kiln::kiln::outcome::{Digest, EntityInfo, Place, Row, UnknownReason};
+use slip_kiln::kiln::outcome::{Digest, Row, UnknownReason};
+use slip_kiln::tree::Tree;
 
 use super::*;
+use crate::case_scratch::Scratch;
 
 /// Made outcomes, for the tests of every reader of them.
 pub(crate) mod made {
@@ -13,26 +15,48 @@ pub(crate) mod made {
         RowState::Digest(Digest { core, position, ..Digest::default() })
     }
 
+    /// The front end's own outcome of a unit with one function. The made ones are
+    /// changed copies, so that a new field has the front end's value.
+    fn one_function() -> &'static UnitOutcome {
+        static ONE: LazyLock<UnitOutcome> = LazyLock::new(|| {
+            let scratch = Scratch::in_test_root_or_temp("wp953-made").unwrap();
+            let files = [("m.cpp", &b"int f() { return 0; }\n"[..])];
+            let tree = Tree::new(&scratch, "case", &files).unwrap();
+            let observer = tree.observer("m.cpp", "c++20", &[]);
+            let mut options = ParseOptions::default();
+            options.decl_extents_only = true;
+            let outcome = |unit: &Unit<'_>| unit.outcome(OutcomeMap::Identity).unwrap();
+            let (_, outcome) = tree.parse(&observer, &options, outcome).unwrap();
+            outcome.unwrap()
+        });
+        &ONE
+    }
+
     /// A unit of functions with the keys `1..`. Each has a state, and is live or
     /// not.
     pub(crate) fn unit(rows: &[(RowState, bool)]) -> UnitOutcome {
         let decl = |n: usize| DeclId::new(u32::try_from(n).unwrap() + 1);
+        let mut out = one_function().clone();
+        let of_function = |row: &&Row| row.kind == KilnKind::Function;
+        let made = *out.rows.values().find(of_function).unwrap();
+        let entity = out.entities.get(&made.decl).unwrap().clone();
         let row = |(n, &(state, live))| {
-            (n as u128 + 1, Row { kind: KilnKind::Function, decl: decl(n), live, state })
+            let mut row = made;
+            (row.decl, row.live, row.state) = (decl(n), live, state);
+            (n as u128 + 1, row)
         };
         let entity = |n| {
-            let place = Some(Place { file: Arc::from("/s/a.h"), offset: 10 });
-            (decl(n), EntityInfo { name: format!("old::f{n}()"), place })
+            let mut entity = entity.clone();
+            entity.name = format!("old::f{n}()");
+            let place = entity.place.as_mut().unwrap();
+            (place.file, place.offset) = (Arc::from("/s/a.h"), 10);
+            (decl(n), entity)
         };
-        UnitOutcome {
-            scheme: "made",
-            config: 1,
-            unknown: None,
-            unit: digest(0, 0),
-            rows: rows.iter().enumerate().map(row).collect(),
-            unkeyed: Vec::new(),
-            entities: (0..rows.len()).map(entity).collect(),
-        }
+        out.unit = digest(0, 0);
+        out.rows = rows.iter().enumerate().map(row).collect();
+        out.unkeyed.clear();
+        out.entities = (0..rows.len()).map(entity).collect();
+        out
     }
 
     /// A unit that has no rows.
@@ -116,6 +140,36 @@ fn wp953_a_unit_without_a_verdict_names_its_reason() {
     assert!(said.reason.contains("that no row has"), "{}", said.reason);
 }
 
+/// The front end's verdict can be nearer to equal than a row that this version
+/// does not know. The unit's is not.
+#[test]
+fn wp953_a_unit_is_no_nearer_to_equal_than_its_rows() {
+    use UnitVerdict::{Different, Equal, EqualInCore, Unknown};
+    let of = |verdict: Option<RowVerdict>| {
+        let mut live = RowCounts::default();
+        live.add(RowVerdict::Equal);
+        if let Some(verdict) = verdict {
+            live.add(verdict);
+        }
+        live
+    };
+    for said in [Equal, EqualInCore, Unknown, Different] {
+        assert_eq!(no_nearer(said, of(None), false), said);
+        for differs in [RowVerdict::Different, RowVerdict::Added, RowVerdict::Removed] {
+            assert_eq!(no_nearer(said, of(Some(differs)), false), Different);
+        }
+    }
+    for said in [Equal, EqualInCore] {
+        assert_eq!(no_nearer(said, of(Some(RowVerdict::Unknown)), false), Unknown);
+        assert_eq!(no_nearer(said, of(Some(RowVerdict::EqualInCore)), false), EqualInCore);
+    }
+    assert_eq!(no_nearer(Equal, of(None), true), Unknown);
+    let none = KilnComponents::default();
+    let (row, _, reason) = verdict(KilnVerdict::EqualInCore(none));
+    assert_eq!(row, RowVerdict::Unknown);
+    assert!(reason.starts_with("EqualInCore"), "{reason}");
+}
+
 /// The counts have all rows, and the list has the first.
 #[test]
 fn wp953_the_list_has_an_end() {
@@ -123,6 +177,23 @@ fn wp953_the_list_has_an_end() {
     let said = told(&of(1), &of(2));
     assert_eq!(said.live.different, LISTED_MAX as u64 + 3);
     assert_eq!(said.rows.len(), LISTED_MAX);
+}
+
+/// A known difference is listed before what is not known, however late it is.
+#[test]
+fn wp953_a_known_difference_is_listed_first() {
+    let unknown = RowState::Unknown(UnknownReason::Reflection);
+    let of = |core| {
+        let mut rows = vec![(unknown, LIVE); LISTED_MAX];
+        rows.push((digest(core, 0), LIVE));
+        unit(&rows)
+    };
+    let said = told(&of(1), &of(2));
+    assert_eq!((said.live.unknown, said.live.different), (LISTED_MAX as u64, 1));
+    assert_eq!(said.rows.len(), LISTED_MAX);
+    let last = LISTED_MAX as u128 + 1;
+    assert_eq!((said.rows[0].verdict, said.rows[0].key), (RowVerdict::Different, Some(last)));
+    assert_eq!((said.rows[1].verdict, said.rows[1].key), (RowVerdict::Unknown, Some(1)));
 }
 
 /// The class that some targets have in each unit is no demand of a program.
