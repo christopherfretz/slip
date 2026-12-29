@@ -5,7 +5,7 @@ use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{
-    LADDERS, OPEN, Run, USER, migrate_at, migrate_limited, migrate_within, programs,
+    LADDERS, OPEN, Run, USER, listed_first, migrate_at, migrate_limited, migrate_within, programs,
 };
 use super::wp584_compilers::code_at;
 use super::wp584_operators::judged_image;
@@ -345,11 +345,12 @@ fn wp726_a_function_in_two_files_stays_before_a_judgment() {
         );
         for standard in ["c++17", "c++20", "c++23"] {
             let tag = format!("wp726-{name}-{standard}");
-            let run = migrate_at(standard, &tag, &main, &[("b.cpp", USER)], "", JUDGED, None);
-            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
-            assert_eq!(wp636_stays::causes(&run.root, &run.summary), ["opening: legacy::f()"]);
-            wp636_stays::kept_by_the_ledger(&run.summary, &[]);
-            let census = rows(get_field(&run.summary, "stayer_census").unwrap(), "rows");
+            let extra = [("b.cpp", USER)];
+            let (first, lines) =
+                listed_first(standard, &tag, &main, &extra, "", JUDGED, &["legacy::f()"]);
+            assert_eq!(stays(&first), [(vec!["legacy::f()"], "opening", vec![])]);
+            wp636_stays::kept_by_the_ledger(&first, &[]);
+            let census = rows(get_field(&first, "stayer_census").unwrap(), "rows");
             let row = |name| census.iter().find(|row| get_str(row, "name") == Some(name));
             let f = row("legacy::f()").unwrap();
             assert_eq!(get_str(f, "cause"), Some("hold:unwritten_opening:include_split"), "{tag}");
@@ -358,6 +359,9 @@ fn wp726_a_function_in_two_files_stays_before_a_judgment() {
                 assert_eq!(get_str(friend, "cause"), Some("hold:tie:other"), "{tag}");
                 assert_eq!(get_str(friend, "follows"), get_str(f, "key"), "{tag}");
             }
+            // With the line that the list proposes (WP-980).
+            let run = migrate_at(standard, &tag, &main, &extra, &lines, JUDGED, None);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
             let written: Vec<_> =
                 run.patch.lines().filter(|l| l.starts_with('+')).skip(1).collect();
             assert_eq!(written, ["+#define OPEN namespace acme"], "{tag}");
