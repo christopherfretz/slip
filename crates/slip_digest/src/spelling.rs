@@ -38,7 +38,7 @@
 //! - **A key that is not one entity's is no key**: a key that collides
 //!   in the unit is treated as an indeterminate key, and fails.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::DeclId;
@@ -95,10 +95,35 @@ impl Requirement {
     }
 }
 
+/// What Kiln recorded for a name at its definition. Two are equal when every
+/// candidate is, with the declaration that lookup found for it.
 #[derive(PartialEq, Eq)]
-enum DefinitionKey {
-    Closed(Digest),
+enum DefinitionEvidence {
+    Closed(ClosedSet),
     Resolved,
+}
+
+/// The lookup mode, the key of the declaration denoted and the key of the
+/// declaration found.
+type Candidate = (u8, Box<[u8]>, Box<[u8]>);
+
+/// The candidates of a closed set, sorted and each once.
+#[derive(PartialEq, Eq)]
+struct ClosedSet(Vec<Candidate>);
+
+impl ClosedSet {
+    /// The key by which the two images are compared (WP-967): the size of the
+    /// set, the lookup modes and the declarations denoted. A function and a
+    /// using-shadow of it are one choice, so the declaration found is no part.
+    fn key(&self) -> Digest {
+        let denoted: BTreeSet<_> = self.0.iter().map(|(how, decl, _)| (*how, decl)).collect();
+        let mut encoded = Encoder::new();
+        encoded.count(self.0.len()).count(denoted.len());
+        for (how, decl) in denoted {
+            encoded.u8(how).bytes(decl);
+        }
+        tagged_digest("definition-candidates-v2", &encoded.into_bytes())
+    }
 }
 
 /// Expected closed-set key for an original parse. The caller establishes
@@ -108,23 +133,24 @@ pub fn definition_set_key(
     id: WrittenRefId,
     rename: NamespaceRename<'_>,
 ) -> Option<Digest> {
-    match definition_key(unit, id, Some(rename))? {
-        DefinitionKey::Closed(key) => Some(key),
-        DefinitionKey::Resolved => None,
-    }
+    closed_key(definition_evidence(unit, id, Some(rename))?)
 }
 
 /// Expected closed-set key when no candidate depends on where the rule puts a
 /// declaration: its identity is the same with the whole namespace renamed and
 /// with nothing renamed, so it is the same for every selection between them.
-/// A reader needs no movement for it.
+/// The declaration found counts here too: where a using-declaration moves, only
+/// a movement says what the name finds. A reader needs no movement for the key.
 pub fn unmoved_definition_set_key(
     unit: &Unit<'_>,
     id: WrittenRefId,
     rename: NamespaceRename<'_>,
 ) -> Option<Digest> {
-    let key = definition_set_key(unit, id, rename)?;
-    (definition_key(unit, id, None)? == DefinitionKey::Closed(key)).then_some(key)
+    let renamed = definition_evidence(unit, id, Some(rename))?;
+    if definition_evidence(unit, id, None)? != renamed {
+        return None;
+    }
+    closed_key(renamed)
 }
 
 /// Expected closed-set key when only selected declarations move.
@@ -137,41 +163,41 @@ pub fn definition_set_key_after_move(
     if definition_candidate_row(ast, range).ok()?? != id {
         return None;
     }
-    match encode_definition_candidates(definition_candidates_after_move(movement, id).ok()?)? {
-        DefinitionKey::Closed(key) => Some(key),
-        DefinitionKey::Resolved => None,
+    closed_key(evidence_of(definition_candidates_after_move(movement, id).ok()?)?)
+}
+
+fn closed_key(evidence: DefinitionEvidence) -> Option<Digest> {
+    match evidence {
+        DefinitionEvidence::Closed(set) => Some(set.key()),
+        DefinitionEvidence::Resolved => None,
     }
 }
 
-fn definition_key(
+fn definition_evidence(
     unit: &Unit<'_>,
     id: WrittenRefId,
     rename: Option<NamespaceRename<'_>>,
-) -> Option<DefinitionKey> {
+) -> Option<DefinitionEvidence> {
     let ast = unit.ast();
     let range = ast.written_refs.get(id).range;
     if definition_candidate_row(ast, range).ok()?? != id {
         return None;
     }
-    encode_definition_candidates(definition_candidates(ast, unit.sm(), id, rename).ok()?)
+    evidence_of(definition_candidates(ast, unit.sm(), id, rename).ok()?)
 }
 
-fn encode_definition_candidates(evidence: DefinitionCandidates) -> Option<DefinitionKey> {
-    let candidates = match evidence {
+/// `None` for a set that is open or empty: it has no key.
+fn evidence_of(candidates: DefinitionCandidates) -> Option<DefinitionEvidence> {
+    let candidates = match candidates {
         DefinitionCandidates::Closed(candidates) if !candidates.is_empty() => candidates,
-        DefinitionCandidates::Resolved(_) => return Some(DefinitionKey::Resolved),
+        DefinitionCandidates::Resolved(_) => return Some(DefinitionEvidence::Resolved),
         _ => return None,
     };
     let mut tuples: Vec<_> =
         candidates.into_iter().map(|c| (c.how as u8, c.decl_key, c.found_key)).collect();
     tuples.sort_unstable();
     tuples.dedup();
-    let mut encoded = Encoder::new();
-    encoded.count(tuples.len());
-    for (how, decl, found) in tuples {
-        encoded.u8(how).bytes(&decl).bytes(&found);
-    }
-    Some(DefinitionKey::Closed(tagged_digest("definition-candidates-v1", &encoded.into_bytes())))
+    Some(DefinitionEvidence::Closed(ClosedSet(tuples)))
 }
 
 /// One obligation of `spec/verify.md` §10.1 as the check takes it: the
@@ -366,13 +392,18 @@ fn check_definition(unit: &Unit<'_>, input: &Input<'_>, ob: &Obligation) -> Spel
     if rows.next().is_some() {
         return Spelling::NotSeen;
     }
-    match definition_key(unit, id, None) {
-        Some(DefinitionKey::Closed(key)) if key == ob.key => Spelling::Holds,
-        Some(DefinitionKey::Closed(key)) => Spelling::Fails {
-            found: Some(key),
-            found_name: "<different definition-time candidate set>".into(),
-        },
-        Some(DefinitionKey::Resolved) => {
+    match definition_evidence(unit, id, None) {
+        Some(DefinitionEvidence::Closed(set)) => {
+            let key = set.key();
+            if key == ob.key {
+                return Spelling::Holds;
+            }
+            Spelling::Fails {
+                found: Some(key),
+                found_name: "<different definition-time candidate set>".into(),
+            }
+        }
+        Some(DefinitionEvidence::Resolved) => {
             Spelling::Fails { found: None, found_name: "<resolved definition-time binding>".into() }
         }
         None => Spelling::NotSeen,
@@ -1714,6 +1745,9 @@ fn collisions(
 
 #[cfg(test)]
 mod tests {
+    use slip_kiln::kiln::ast::written_refs::RefLookup;
+    use slip_kiln::kiln::definition_lookup::{DeclIdentityMoveError, DefinitionCandidate};
+
     use super::*;
 
     #[test]
@@ -1841,8 +1875,11 @@ template<class T> int call(T t) { return legacy::pick(t); }";
 template<class T> int call",
             )
             .replace("return ::acme", "return ::via");
+        // The same functions, found through using-shadows of them (WP-967).
+        assert_eq!(check(&using, "::via::pick"), [Spelling::Holds, Spelling::NotSeen]);
+        let fewer = using.replace("int pick(int);", "");
         assert!(matches!(
-            check(&using, "::via::pick").as_slice(),
+            check(&fewer, "::via::pick").as_slice(),
             [Spelling::Fails { found: Some(_), .. }, Spelling::NotSeen]
         ));
         let resolved = moved.replace("template<class T> int pick(T); ", "");
@@ -1858,6 +1895,224 @@ template<class T> int call",
             )
             .replace("return ::acme::", "return ");
         assert_eq!(check(&adl, "pick")[0], Spelling::NotSeen);
+    }
+
+    /// Parses `source` as C++20 without an error.
+    fn parse_wp967<T: Send>(
+        source: &str,
+        check: impl FnOnce(&Unit<'_>, &Input<'_>) -> T + Send,
+    ) -> T {
+        let snippet = slip_kiln::snippet::Snippet {
+            files: &[("main.cpp", source)],
+            main: "main.cpp",
+            include: &[],
+            std: "c++20",
+        };
+        slip_kiln::snippet::parse_with_tables(
+            &snippet,
+            &slip_kiln::snippet::Extra::default(),
+            |p| {
+                assert_eq!(p.errors, 0, "{}", p.diagnostics);
+                let input = Input {
+                    ast: p.ast,
+                    sm: p.sm,
+                    subject_path: &|id| p.path(id).unwrap_or("").as_bytes().to_vec(),
+                    inclusions: Some(p.inclusions()),
+                };
+                check(p.unit(), &input)
+            },
+        )
+        .unwrap()
+    }
+
+    /// The key of the last dependent call once all that `legacy` declares is in
+    /// `acme`: by Kiln's movement, or, where Kiln refuses it for what `acme`
+    /// reaches already, as a reader without a movement states it. `None` where
+    /// the set has no key.
+    fn key_after_move(source: &str) -> Option<Digest> {
+        parse_wp967(source, |unit, _| {
+            let ast = unit.ast();
+            let moved: Vec<_> = ast
+                .decls
+                .ids()
+                .filter(|&d| ast.entity_key(d) == d && ast.described_template(d).is_none())
+                .filter(|&d| {
+                    matches!(
+                        ast.decls.get(d).kind(),
+                        DeclKind::Using | DeclKind::FunctionTemplate | DeclKind::CXXRecord
+                    ) && ast
+                        .semantic_parent(d)
+                        .is_some_and(|parent| crate::display_name(ast, parent) == "legacy")
+                })
+                .collect();
+            assert!(!moved.is_empty());
+            let rename = NamespaceRename { from: &["legacy"], to: &["acme"] };
+            let (id, _) = ast
+                .written_refs
+                .iter()
+                .filter(|(_, row)| {
+                    row.role == Role::Expr
+                        && row.flags & slip_kiln::kiln::ast::written_refs::REF_DEPENDENT != 0
+                })
+                .last()
+                .unwrap();
+            match DeclIdentityMove::new(ast, unit.sm(), rename, &moved, &[]) {
+                Ok(movement) => definition_set_key_after_move(&movement, id),
+                Err(DeclIdentityMoveError::DestinationAmbiguous { .. }) => {
+                    unmoved_definition_set_key(unit, id, rename)
+                }
+                Err(error) => panic!("{error:?}"),
+            }
+        })
+    }
+
+    /// What the reader of `image` says of the last `call` in it.
+    fn answer_in_image(image: &str, call: &str, key: Digest) -> Spelling {
+        parse_wp967(image, |unit, input| {
+            let lo = u32::try_from(image.rfind(call).unwrap()).unwrap();
+            let hi = lo + u32::try_from(call.len()).unwrap();
+            let walk = WalkInputs {
+                rules: &RuleTable::empty(),
+                read_only: ReadOnly::EVERY_FILE,
+                existing: &[],
+                existing_local: &[],
+                existing_openings: &[],
+            };
+            let (mut answers, _) = check_spellings_and_heads_with_requirements(
+                unit,
+                input,
+                &walk,
+                &[Obligation { file: b"main.cpp".to_vec(), lo, hi, key }],
+                &[],
+                &[Some(Requirement::DefinitionCandidates)],
+            );
+            answers.pop().unwrap()
+        })
+    }
+
+    const ISA: &str = "template <class To, class From> bool isa(const From &);";
+    const GO: &str = "struct Token {}; \
+        template <class T> bool go(const T &v) { return acme::isa<Token>(v); }";
+
+    /// `acme` reaches what `reached` declares through using-directives, and
+    /// `own` stands in `legacy` before the caller. The answer of the reader of
+    /// the image in which all of `legacy` is in `acme`.
+    fn answer_after_move(reached: &str, own: &str) -> Spelling {
+        let source = format!("{reached}\nnamespace legacy {{ {own} {GO} }}\n");
+        let key = key_after_move(&source).unwrap();
+        answer_in_image(&source.replace("legacy", "acme"), "acme::isa", key)
+    }
+
+    fn is_another_set(answer: &Spelling) -> bool {
+        matches!(answer, Spelling::Fails { found: Some(_), found_name }
+            if found_name == "<different definition-time candidate set>")
+    }
+
+    /// `spec/landed/verify/WP-967.md`, "The rule". The source finds `third::isa`
+    /// through the using-directive and the image through the using-declaration
+    /// that moved. Both denote `third::isa`.
+    #[test]
+    fn wp967_a_function_and_a_using_shadow_of_it_are_one_choice() {
+        let reached =
+            format!("namespace third {{ {ISA} }}\nnamespace acme {{ using namespace third; }}");
+        for own in ["using acme::isa;", "using third::isa;"] {
+            assert_eq!(answer_after_move(&reached, own), Spelling::Holds, "{own}");
+        }
+        // Nothing moves in front of the function: found directly on both sides.
+        assert_eq!(answer_after_move(&reached, ""), Spelling::Holds);
+    }
+
+    /// `spec/landed/verify/WP-967.md`, "What is still another set". The
+    /// using-directives reach two overloads. The using-declaration that moves
+    /// names one of them and hides the other.
+    #[test]
+    fn wp967_a_moved_using_declaration_that_hides_an_overload_is_another_set() {
+        let reached = format!(
+            "namespace third {{ {ISA} }}\n\
+             namespace fourth {{ template <class To, class From> bool isa(const From *); }}\n\
+             namespace acme {{ using namespace third; using namespace fourth; }}"
+        );
+        for own in ["using third::isa;", "using fourth::isa;"] {
+            let answer = answer_after_move(&reached, own);
+            assert!(is_another_set(&answer), "{own}: {answer:?}");
+        }
+        // It names both: nothing is hidden.
+        assert_eq!(answer_after_move(&reached, "using acme::isa;"), Spelling::Holds);
+    }
+
+    /// `spec/landed/verify/WP-967.md`, "What is still another set". One
+    /// candidate on each side, and the shadow's target is another function.
+    #[test]
+    fn wp967_a_shadow_of_another_function_is_another_set() {
+        let reached = format!(
+            "namespace third {{ {ISA} }}\nnamespace fourth {{ {ISA} }}\n\
+             namespace acme {{ using namespace third; }}"
+        );
+        let answer = answer_after_move(&reached, "using fourth::isa;");
+        assert!(is_another_set(&answer), "{answer:?}");
+    }
+
+    /// `spec/landed/verify/WP-967.md`, "The declaration denoted". The
+    /// using-declaration names the shadow of another one. Kiln gives the
+    /// function at the end of the chain, not the shadow in between.
+    #[test]
+    fn wp967_a_chain_of_using_declarations_denotes_the_last_declaration() {
+        let reached = format!(
+            "namespace third {{ {ISA} }}\nnamespace mid {{ using third::isa; }}\n\
+             namespace outer {{ using mid::isa; }}\nnamespace acme {{ using namespace third; }}"
+        );
+        for own in ["using mid::isa;", "using outer::isa;"] {
+            assert_eq!(answer_after_move(&reached, own), Spelling::Holds, "{own}");
+        }
+        // The chain ends at another function.
+        let other = reached.replace("mid { using third", "mid { using fourth");
+        let other = format!("namespace fourth {{ {ISA} }}\n{other}");
+        let answer = answer_after_move(&other, "using outer::isa;");
+        assert!(is_another_set(&answer), "{answer:?}");
+    }
+
+    /// `spec/landed/verify/WP-967.md`, "Sets without a key". The same change of
+    /// the way to the function, in a set that argument-dependent lookup can add
+    /// to. No side has a key, and the image is not confirmed.
+    #[test]
+    fn wp967_an_open_set_has_no_key_by_the_function_either() {
+        let source = "namespace third { template <class From> bool isa(const From &); }\n\
+             namespace acme { using namespace third; }\n\
+             namespace legacy { using third::isa; }\n\
+             namespace acme { template <class T> bool go(const T &v) { return isa(v); } }\n";
+        assert_eq!(key_after_move(source), None);
+        let image = source.replace("legacy", "acme");
+        let closed = image.replace("return isa(v)", "return acme::isa(v)");
+        // The key that the set would have if nothing could be added to it.
+        let key = key_after_move(&source.replace("return isa(v)", "return acme::isa(v)")).unwrap();
+        assert_eq!(answer_in_image(&closed, "acme::isa", key), Spelling::Holds);
+        assert_eq!(answer_in_image(&image, "isa", key), Spelling::NotSeen);
+    }
+
+    /// `spec/landed/verify/WP-967.md`, "The rule". Sets of different size are
+    /// different, also where they denote the same functions.
+    #[test]
+    fn wp967_the_size_of_the_set_and_the_lookup_mode_are_compared() {
+        let candidate = |decl: &[u8], found: &[u8], how| DefinitionCandidate {
+            decl: DeclId::new(1),
+            found: DeclId::new(1),
+            how,
+            decl_key: decl.into(),
+            found_key: found.into(),
+        };
+        let key = |set: Vec<DefinitionCandidate>| {
+            closed_key(evidence_of(DefinitionCandidates::Closed(set)).unwrap()).unwrap()
+        };
+        let direct = || candidate(b"f", b"f", RefLookup::Qualified);
+        let shadow = || candidate(b"f", b"shadow of f", RefLookup::Qualified);
+        let other = || candidate(b"g", b"g", RefLookup::Qualified);
+        assert_eq!(key(vec![direct()]), key(vec![shadow()]));
+        assert_eq!(key(vec![direct(), other()]), key(vec![other(), shadow()]));
+        // Kiln has the same candidate twice: one candidate, as before.
+        assert_eq!(key(vec![direct(), direct()]), key(vec![direct()]));
+        assert_ne!(key(vec![direct(), shadow()]), key(vec![direct()]));
+        assert_ne!(key(vec![direct()]), key(vec![other()]));
+        assert_ne!(key(vec![direct()]), key(vec![candidate(b"f", b"f", RefLookup::Unqualified)]));
     }
 
     /// The whole written range of every resolved reference to the

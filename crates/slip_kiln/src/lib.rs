@@ -95,7 +95,7 @@ pub mod kiln {
 
     pub mod definition_lookup {
         pub use kiln_driver::{
-            DeclIdentityMove, DeclIdentityMoveError, DefinitionCandidates,
+            DeclIdentityMove, DeclIdentityMoveError, DefinitionCandidate, DefinitionCandidates,
             DestinationCollisionKind, NamespaceRename, definition_candidate_row,
             definition_candidates, definition_candidates_after_move,
         };

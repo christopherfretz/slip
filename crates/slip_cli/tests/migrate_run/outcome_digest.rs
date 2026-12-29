@@ -525,3 +525,6 @@ int main() { return legacy::g() - 7; }\n";
 
 #[path = "outcome_digest/wp958.rs"]
 mod wp958;
+
+#[path = "outcome_digest/wp967.rs"]
+mod wp967;
