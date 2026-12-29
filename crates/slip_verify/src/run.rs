@@ -29,9 +29,11 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use slip_model::agreement::{How, RuleUse};
 use slip_model::declared::{Declared, ExistingLocal};
+use slip_model::differing::DifferingRow;
 use slip_model::json::Value;
 use slip_model::names::NameNote;
 use slip_model::overlay::ObligationAt;
@@ -923,6 +925,11 @@ struct NotVerified {
     /// The rule of the tier that refused the observer: the `<rule>` of its
     /// counter `verify.outcome.refused.<rule>` (§7.2), if it has one.
     tier_refused: Option<String>,
+    /// Its undecided rows that are equal in both images, if the tier refused it
+    /// for these and `differing_rows` alone ([`EQUAL_UNDECIDED_COUNTER`]); else 0.
+    equal_undecided: u64,
+    /// Its shard's section 56 (WP-799).
+    differing_rows: Vec<DifferingRow>,
     /// Of a `mismatch`'s `derived_changed` findings, the expected
     /// consequences of declared changes ([`CONSEQUENCE_COUNTER`], §7.4).
     consequence: u64,
@@ -1103,8 +1110,9 @@ pub const SITES_ACCEPTED_COUNTER: &str = "verify.sites.accepted";
 
 /// Verify shard counter of a job over an overlay: 1 if the front end recorded
 /// text for the assembler or a linkage name written as a string outside a
-/// system header (§5.5): an asm label, a `weakref`, `alias` or `ifunc`
-/// attribute, an `asm` declaration or statement. Written only when not 0.
+/// system header (§5.5) that could name what a move renames: an asm label, a
+/// `weakref`, `alias` or `ifunc` attribute, an `asm` declaration or statement
+/// (`slip_digest::has_linker_text`). Written only when not 0.
 pub const LINKER_TEXT_COUNTER: &str = "verify.linker_text";
 
 /// §7.2 (WP-291): the prefix of the counters of the specialisations that
@@ -1118,6 +1126,20 @@ pub const SITES_REFUSED_PREFIX: &str = "verify.sites.refused.";
 /// ([`crate::compare::Comparison::recorded_part_differs`]), listed or not;
 /// written only when not 0.
 pub const RECORDED_PART_COUNTER: &str = "verify.findings.recorded_part_differs";
+
+/// §7.2 (WP-794): of an observer that the tier refused, its undecided rows that
+/// are equal in both images, if nothing speaks against it but these and the
+/// rows of section 56 (WP-799, [`crate::outcome::undecided`]); written only
+/// then and when not 0. No verdict and no tier reads it.
+pub const EQUAL_UNDECIDED_COUNTER: &str = "verify.outcome.equal_undecided";
+
+/// §7.2 (WP-908): the derived rows, and the members of class instances keyed by
+/// their content, of which something that was found may differ
+/// ([`crate::compare::Comparison::found_differs`]). Written when not 0, and as 0
+/// for an observer with [`EQUAL_UNDECIDED_COUNTER`] or section 56, so that a shard
+/// without it is told from one that says 0. No verdict and no tier reads it; no
+/// comparison of compiled code accepts an observer without a 0.
+pub const FOUND_DIFFERS_COUNTER: &str = "verify.relaxed.found_differs";
 
 /// §7.2 (WP-255): of the nominations, the findings of dropped nominations
 /// (`outcome::dropped_directives`) whose post-image directives Kiln answers
@@ -1248,7 +1270,139 @@ struct Identities {
     unknown: Option<Vec<u8>>,
 }
 
-/// Fold check configuration for section 45 (`relaxed`, `spec/verify.md` §9.3,
+/// [`Report::command_files`], by observer.
+type CommandFiles = BTreeMap<Digest, Result<Vec<Vec<u8>>, String>>;
+
+/// Which edits reach a reader, for one overlay: what `Report::edit_reaches`
+/// answers from. It can be asked after the report is gone.
+#[derive(Clone, Debug, Default)]
+pub struct EditReach {
+    /// The round of the map shards that it is asked with.
+    pre: u64,
+    /// [`Report::migration_edits`]: only a file whose bytes change is an edit.
+    migration: bool,
+    identities: Option<Arc<Identities>>,
+    command_files: Arc<CommandFiles>,
+}
+
+impl EditReach {
+    /// Why an edit of `overlay` may reach `observer`, or `None`: the answer of
+    /// `Report::edit_reaches`.
+    pub fn why(&self, overlay: &Overlay, observer: &Digest, map: &Shard) -> Option<String> {
+        self.walk(overlay, observer, map, None)
+    }
+
+    /// The same answer, with every file that `overlay` changes and the
+    /// observer read, as the overlay spells it. No file is given for a reason
+    /// that names none.
+    pub fn files(
+        &self,
+        overlay: &Overlay,
+        observer: &Digest,
+        map: &Shard,
+    ) -> (Option<String>, BTreeSet<Vec<u8>>) {
+        let mut files = BTreeSet::new();
+        let why = self.walk(overlay, observer, map, Some(&mut files));
+        (why, files)
+    }
+
+    /// The first reason. Without `files` the walk ends there.
+    fn walk(
+        &self,
+        overlay: &Overlay,
+        observer: &Digest,
+        map: &Shard,
+        mut files: Option<&mut BTreeSet<Vec<u8>>>,
+    ) -> Option<String> {
+        if map.observer != *observer || map.phase != Phase::Map || map.round != self.pre {
+            return Some(format!(
+                "its map shard is not its shard of phase map, round {}",
+                self.pre
+            ));
+        }
+        if map.outcome.status != Status::Ok {
+            return Some("its map shard is not ok".to_owned());
+        }
+        let Some(inputs) = &map.inputs else {
+            return Some("its map shard has no inputs".to_owned());
+        };
+        let command_files = match self.command_files.get(observer) {
+            None => &[][..],
+            Some(Ok(files)) => files,
+            Some(Err(why)) => {
+                return Some(format!("the files of its command are not known: {why}"));
+            }
+        };
+        // An input that had other bytes than the entry's `pre` is not known
+        // to be identical.
+        let edited = |path: &[u8], read: Option<&slip_model::FileRef>| {
+            overlay.find(path).map(|at| &overlay.files[at]).filter(|f| {
+                !self.migration
+                    || f.pre != f.post
+                    || read.is_some_and(|i| (i.size, i.content) != (f.pre.size, f.pre.content))
+            })
+        };
+        let inputs = || {
+            let read = inputs.iter().map(|i| (&i.path, Some(i)));
+            read.chain(command_files.iter().map(|path| (path, None)))
+        };
+        let mut first = None;
+        for (read, i) in inputs() {
+            let Some(file) = edited(read, i) else { continue };
+            first.get_or_insert_with(|| {
+                format!("its map shard read the overlay's {}", String::from_utf8_lossy(read))
+            });
+            let Some(files) = &mut files else { return first };
+            if file.pre != file.post {
+                files.insert(file.path.clone());
+            }
+        }
+        // By identity (`spec/edits.md` §8.2): a file of the overlay may be
+        // read under another spelling (a hard link, a case-insensitive
+        // volume).
+        let Some(ids) = &self.identities else {
+            return first.or_else(|| Some("the run gave no file identities".to_owned()));
+        };
+        // An overlay replaces existing files and creates none
+        // (`spec/edits.md` §7.1): an entry with no identity is a path that
+        // finds nothing, as a created file would be, which a lookup that
+        // failed in the pre-image could find now (§5.5 (b)).
+        if let Some(path) = &ids.unknown {
+            first.get_or_insert_with(|| {
+                format!("the overlay's {} has no identity", String::from_utf8_lossy(path))
+            });
+            if files.is_none() {
+                return first;
+            }
+        }
+        let edited = if self.migration { &ids.edited } else { &ids.overlaid };
+        for (path, _) in inputs() {
+            let why = match ids.ids.get(path) {
+                None => format!("its input {} has no identity", String::from_utf8_lossy(path)),
+                Some(id) if edited.contains(id) => {
+                    if let Some(files) = &mut files {
+                        let same = overlay.files.iter().filter(|f| {
+                            f.pre != f.post && ids.ids.get(&f.path).is_some_and(|other| other == id)
+                        });
+                        files.extend(same.map(|f| f.path.clone()));
+                    }
+                    format!(
+                        "its map shard read an overlay file as {}",
+                        String::from_utf8_lossy(path)
+                    )
+                }
+                Some(_) => continue,
+            };
+            first.get_or_insert(why);
+            if files.is_none() {
+                return first;
+            }
+        }
+        first
+    }
+}
+
+/// Fold check configuration for section 58 (`relaxed`, `spec/verify.md` §9.3,
 /// `m4-trusted-base-gaps.md` §5.1; work package WP-187).
 #[derive(Clone, Debug)]
 struct RelaxedFold {
@@ -1316,7 +1470,7 @@ pub struct AcceptedPatternNote {
     pub sites: u64,
 }
 
-/// Cross-observer fold of section 45 accepted pattern differences (`WP-189`).
+/// Cross-observer fold of section 58 accepted pattern differences (`WP-189`).
 #[derive(Clone, Debug, Default)]
 struct PatternsFold {
     accepted_keys: BTreeMap<Digest, PatternKeyEntry>,
@@ -1400,6 +1554,17 @@ struct ByOutcomeAt {
     observer: Digest,
     main: Vec<u8>,
     section: ByOutcome,
+    /// It has no section 49: the records of the front end decide it
+    /// (`spec/landed/verify/WP-948.md`), and `section` has only its count.
+    fresh_name: bool,
+}
+
+/// Section 71 of one observer.
+#[derive(Clone, Debug)]
+struct FreshNameAt {
+    observer: Digest,
+    main: Vec<u8>,
+    facts: slip_model::fresh_name::FreshName,
 }
 
 type OutcomeObservers<'a> = BTreeMap<u64, (Option<&'a ByOutcomeAt>, u64)>;
@@ -1427,6 +1592,7 @@ impl ChangedScope {
 
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "independent facts of one run")]
 pub struct Report {
     header: Header,
     /// The number of rules of `Declared.rules`.
@@ -1484,6 +1650,11 @@ pub struct Report {
     /// 5, §7.1; WP-342), by plan position: a tier counted apart from
     /// `verified`, never added to it.
     by_outcome: BTreeMap<u64, ByOutcomeAt>,
+    /// The run is one rename and nothing else ([`Report::set_fresh_name_premise`]).
+    fresh_name_premise: bool,
+    /// Section 71 of the `mismatch` observers that have one, by plan
+    /// position (WP-948).
+    fresh_names: BTreeMap<u64, FreshNameAt>,
     total: u64,
     listed: u64,
     /// By `(kind's number, key)`.
@@ -1519,11 +1690,11 @@ pub struct Report {
     pattern_residue: OnceCell<BTreeMap<u64, PatternResidue>>,
     /// The file identities the caller found ([`Report::identities`]), and
     /// the overlay's files' among them; `None` until given.
-    identities: Option<Identities>,
+    identities: Option<Arc<Identities>>,
     /// [`Report::migration_edits`]: whether Rule U replaces a verdict.
     migration_edits: Option<bool>,
     /// [`Report::command_files`], by observer.
-    command_files: BTreeMap<Digest, Result<Vec<Vec<u8>>, String>>,
+    command_files: Arc<CommandFiles>,
     /// The notes `names_changed` of the `verified` and `mismatch` shards,
     /// by key.
     names: BTreeMap<Digest, NameGroup>,
@@ -1581,7 +1752,7 @@ pub struct Report {
     /// Cross-observer ownership fold result (`spec/verify.md` §9.6, WP-150
     /// stage 3), attached by the caller after folding section 35 blobs.
     ownership: Option<OwnershipFoldResult>,
-    /// Cross-observer G-pat witness fold of section 45 (`spec/verify.md` §9.3,
+    /// Cross-observer G-pat witness fold of section 58 (`spec/verify.md` §9.3,
     /// `m4-trusted-base-gaps.md` §3.3; WP-189).
     patterns: PatternsFold,
     /// Section 44 of every accepted `ok` shard that has one, whatever its
@@ -1690,6 +1861,8 @@ impl Report {
             compared: 0,
             indeterminate_only: 0,
             by_outcome: BTreeMap::new(),
+            fresh_name_premise: false,
+            fresh_names: BTreeMap::new(),
             total: 0,
             listed: 0,
             groups: BTreeMap::new(),
@@ -1714,7 +1887,7 @@ impl Report {
             string_qualified: BTreeMap::new(),
             identities: None,
             migration_edits: None,
-            command_files: BTreeMap::new(),
+            command_files: Arc::default(),
             rebuilt,
             surplus: BTreeMap::new(),
             existing: declared.existing().to_vec(),
@@ -1756,6 +1929,18 @@ impl Report {
         assert!(self.selected == 0);
         assert!(!requested || (declared && !strict));
         self.pattern_premise = PatternPremise { declared, requested, strict };
+    }
+
+    /// Says that the run is one rename request, of an entity or an overload
+    /// set, with no key or token exempted. Only then do the records of the front end decide an
+    /// observer (`spec/landed/verify/WP-948.md`).
+    ///
+    /// # Panics
+    ///
+    /// If called after adding an observer.
+    pub fn set_fresh_name_premise(&mut self, one_rename: bool) {
+        assert!(self.selected == 0);
+        self.fresh_name_premise = one_rename;
     }
 
     fn closed_world_complete(&self) -> bool {
@@ -1989,7 +2174,7 @@ impl Report {
                 }
             }
         }
-        self.identities = Some(Identities { ids, overlaid, edited, unknown });
+        self.identities = Some(Arc::new(Identities { ids, overlaid, edited, unknown }));
     }
 
     /// Adds the identities of more files, such as the inputs of the
@@ -2000,7 +2185,7 @@ impl Report {
     /// If [`Report::identities`] was not called.
     pub fn more_identities(&mut self, ids: impl IntoIterator<Item = (Vec<u8>, FileId)>) {
         let known = self.identities.as_mut().expect("Report::identities was called");
-        known.ids.extend(ids);
+        Arc::make_mut(known).ids.extend(ids);
     }
 
     /// Before the first `add`: the run is a migration, and a pre shard given
@@ -2018,7 +2203,7 @@ impl Report {
     /// count as its inputs in §5.5's check. Their identities are given with
     /// the others.
     pub fn command_files(&mut self, observer: Digest, files: Result<Vec<Vec<u8>>, String>) {
-        self.command_files.insert(observer, files);
+        Arc::make_mut(&mut self.command_files).insert(observer, files);
     }
 
     /// Whether the run has rules (`Declared.rules` not empty).
@@ -2119,6 +2304,8 @@ impl Report {
                 kinds: [0; FindingKind::COUNT],
                 notes: 0,
                 tier_refused: None,
+                equal_undecided: 0,
+                differing_rows: Vec::new(),
             },
             None,
             false,
@@ -2510,7 +2697,7 @@ impl Report {
                 _ => {}
             }
             // WP-187 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §1.3, §5.1):
-            // section 45 (`relaxed`) fold checks.
+            // section 58 (`relaxed`) fold checks.
             if let Some(relaxed) = &s.relaxed {
                 self.check_relaxed(s, relaxed)?;
             }
@@ -2821,6 +3008,7 @@ impl Report {
         let mut by_cause = BTreeMap::<String, u64>::new();
         let (mut nominations, mut nominations_clear) = (0, 0);
         let (mut kinds, mut tier_refused) = ([0; FindingKind::COUNT], None);
+        let (mut equal_undecided, mut differing_rows) = (0, Vec::new());
         let (mut consequence, mut consequence_only) = (0, false);
         let mut not_waived = Vec::new();
         let mut classes = Vec::new();
@@ -2846,6 +3034,13 @@ impl Report {
                 (definite, recorded) = (rejects.count, rejects.recorded);
                 kinds = counts;
                 tier_refused = ours.and_then(tier_refusal);
+                if let Some(facts) = ours.and_then(|s| s.fresh_name.clone()) {
+                    let at = FreshNameAt { observer: *observer, main: main.to_vec(), facts };
+                    self.fresh_names.insert(index, at);
+                }
+                equal_undecided =
+                    ours.and_then(|s| counter(s, EQUAL_UNDECIDED_COUNTER)).unwrap_or(0);
+                differing_rows = ours.and_then(|s| s.differing_rows.clone()).unwrap_or_default();
                 nominations = ours.and_then(|s| counter(s, NOMINATIONS_COUNTER)).unwrap_or(0);
                 nominations_clear =
                     ours.and_then(|s| counter(s, NOMINATIONS_CLEAR_COUNTER)).unwrap_or(0);
@@ -2958,6 +3153,8 @@ impl Report {
                 kinds,
                 notes: strict,
                 tier_refused,
+                equal_undecided,
+                differing_rows,
                 consequence,
                 consequence_only,
             },
@@ -3034,6 +3231,8 @@ impl Report {
                 kinds: [0; FindingKind::COUNT],
                 notes: 0,
                 tier_refused: None,
+                equal_undecided: 0,
+                differing_rows: Vec::new(),
             },
             None,
             state == State::Unchanged,
@@ -3126,81 +3325,17 @@ impl Report {
         let Some(o) = &self.overlay else {
             return Some("the run has no overlay".to_owned());
         };
-        if map.observer != *observer || map.phase != Phase::Map || map.round != self.pre {
-            return Some(format!(
-                "its map shard is not its shard of phase map, round {}",
-                self.pre
-            ));
+        self.edit_reach().why(&o.overlay, observer, map)
+    }
+
+    /// What `Report::edit_reaches` answers from, but for the overlay.
+    pub fn edit_reach(&self) -> EditReach {
+        EditReach {
+            pre: self.pre,
+            migration: self.migration_edits.is_some(),
+            identities: self.identities.clone(),
+            command_files: Arc::clone(&self.command_files),
         }
-        if map.outcome.status != Status::Ok {
-            return Some("its map shard is not ok".to_owned());
-        }
-        let Some(inputs) = &map.inputs else {
-            return Some("its map shard has no inputs".to_owned());
-        };
-        let command_files = match self.command_files.get(observer) {
-            None => &[][..],
-            Some(Ok(files)) => files,
-            Some(Err(why)) => {
-                return Some(format!("the files of its command are not known: {why}"));
-            }
-        };
-        let migration = self.migration_edits.is_some();
-        // An input that had other bytes than the entry's `pre` is not known
-        // to be identical.
-        let edited = |path: &[u8], read: Option<&slip_model::FileRef>| {
-            o.overlay.find(path).is_some_and(|at| {
-                let f = &o.overlay.files[at];
-                !migration
-                    || f.pre != f.post
-                    || read.is_some_and(|i| (i.size, i.content) != (f.pre.size, f.pre.content))
-            })
-        };
-        let inputs = || {
-            let read = inputs.iter().map(|i| (&i.path, Some(i)));
-            read.chain(command_files.iter().map(|path| (path, None)))
-        };
-        if let Some((read, _)) = inputs().find(|(path, i)| edited(path, *i)) {
-            return Some(format!(
-                "its map shard read the overlay's {}",
-                String::from_utf8_lossy(read)
-            ));
-        }
-        // By identity (`spec/edits.md` §8.2): a file of the overlay may be
-        // read under another spelling (a hard link, a case-insensitive
-        // volume).
-        let Some(ids) = &self.identities else {
-            return Some("the run gave no file identities".to_owned());
-        };
-        // An overlay replaces existing files and creates none
-        // (`spec/edits.md` §7.1): an entry with no identity is a path that
-        // finds nothing, as a created file would be, which a lookup that
-        // failed in the pre-image could find now (§5.5 (b)).
-        if let Some(path) = &ids.unknown {
-            return Some(format!(
-                "the overlay's {} has no identity",
-                String::from_utf8_lossy(path)
-            ));
-        }
-        let edited = if migration { &ids.edited } else { &ids.overlaid };
-        for (path, _) in inputs() {
-            match ids.ids.get(path) {
-                None => {
-                    return Some(format!(
-                        "its input {} has no identity",
-                        String::from_utf8_lossy(path)
-                    ));
-                }
-                Some(id) if edited.contains(id) => {
-                    return Some(format!(
-                        "its map shard read an overlay file as {}",
-                        String::from_utf8_lossy(path)
-                    ));
-                }
-                Some(_) => {}
-            }
-        }
-        None
     }
 
     /// Rule U (§5.5) for an observer that no edit reaches
@@ -3453,7 +3588,7 @@ impl Report {
             }
         }
         // WP-189 (`spec/verify.md` §9.3, `m4-trusted-base-gaps.md` §3.3):
-        // fold section 45 (`relaxed`) over verified and mismatch shards,
+        // fold section 58 (`relaxed`) over verified and mismatch shards,
         // grouping changed set sites by `(Accepted.pattern, ChangedSite.index)`.
         if let (true, Some(relaxed)) = (fold, &s.relaxed) {
             self.fold_relaxed_patterns(index, observer, main, relaxed);
@@ -4134,11 +4269,29 @@ impl Report {
         if let Some(v) = self.identical_json() {
             members.push(("identical", v));
         }
+        members.extend(self.records_json());
+        members.push(("run", bytes(&h.run)));
+        obj(members)
+    }
+
+    /// What the ignorable sections 68 and 71 tell, when there is any.
+    fn records_json(&self) -> Vec<(&'static str, Value)> {
+        let mut members = Vec::new();
         if self.has_one_sided_derived() {
             members.push(("one_sided_derived", self.one_sided_derived_json()));
         }
-        members.push(("run", bytes(&h.run)));
-        obj(members)
+        if !self.fresh_names.is_empty() {
+            members.push(("fresh_name", self.fresh_name_json()));
+        }
+        let (readers, keys) = Self::fresh_name_counts(&self.outcome_observers());
+        if readers > 0 {
+            let of = obj(vec![("readers", uv(readers)), ("keys", uv(keys))]);
+            members.push((
+                "decided_by_records",
+                obj(vec![("readers", uv(readers)), ("fresh_name", of)]),
+            ));
+        }
+        members
     }
 
     /// Rule U's fold (§5.5, §7.1): present when some observer given with
@@ -4386,8 +4539,55 @@ impl Report {
     fn tier(&mut self, index: u64, observer: &Digest, main: &[u8], shard: Option<&Shard>) {
         if let Some(b) = shard.and_then(|s| s.by_outcome.as_ref()) {
             let section = b.clone();
-            self.by_outcome
-                .insert(index, ByOutcomeAt { observer: *observer, main: main.to_vec(), section });
+            self.by_outcome.insert(
+                index,
+                ByOutcomeAt {
+                    observer: *observer,
+                    main: main.to_vec(),
+                    section,
+                    fresh_name: false,
+                },
+            );
+        } else if let Some(keys) = shard.and_then(|s| self.decided_by_records(s)) {
+            let section = ByOutcome {
+                keys,
+                waived: Vec::new(),
+                templates: Vec::new(),
+                templates_more: 0,
+                nominations: Vec::new(),
+            };
+            self.by_outcome.insert(
+                index,
+                ByOutcomeAt { observer: *observer, main: main.to_vec(), section, fresh_name: true },
+            );
+        }
+    }
+
+    /// The findings of a `mismatch` shard when its section 71 decides it:
+    /// under the premise, with every condition held, when each finding is an
+    /// equal key whose substitutions alone are not accounted for.
+    fn decided_by_records(&self, shard: &Shard) -> Option<u64> {
+        let facts = shard.fresh_name.as_ref().filter(|_| self.fresh_name_premise)?;
+        let findings = shard.verdict.as_ref()?.total;
+        (facts.is_held() && facts.keys > 0 && facts.keys == findings).then_some(findings)
+    }
+
+    /// How many observers and keys the records of the front end decide.
+    fn fresh_name_counts(outcome: &OutcomeObservers<'_>) -> (u64, u64) {
+        outcome
+            .values()
+            .filter_map(|(w, _)| w.filter(|w| w.fresh_name))
+            .fold((0, 0), |(n, keys), w| (n + 1, keys + w.section.keys))
+    }
+
+    /// `decided by records: ...`, when they decide an observer.
+    pub fn decided_by_records_text(&self, out: &mut String) {
+        let (readers, keys) = Self::fresh_name_counts(&self.outcome_observers());
+        if readers > 0 {
+            let _ = writeln!(
+                out,
+                "decided by records: {readers}, of which fresh_name: {readers} readers, {keys} keys"
+            );
         }
     }
 
@@ -4447,6 +4647,9 @@ impl Report {
                 if sites > 0 {
                     fields.push(("pattern_sites", uv(sites)));
                 }
+                if waiver.is_some_and(|w| w.fresh_name) {
+                    fields.push(("decided_by", Value::Str("fresh_name".to_owned())));
+                }
                 obj(fields)
             })
             .collect();
@@ -4479,6 +4682,9 @@ impl Report {
             );
             if sites > 0 {
                 let _ = writeln!(out, "  waived pattern_unwitnessed {sites}");
+            }
+            if waiver.is_some_and(|w| w.fresh_name) {
+                out.push_str("  decided by records: fresh_name\n");
             }
             if let Some(s) = section {
                 for w in &s.waived {
@@ -5110,6 +5316,7 @@ impl Report {
         let _ = writeln!(out, "mismatch indeterminate_only {}", self.indeterminate_only);
         let outcome = self.outcome_observers();
         let _ = writeln!(out, "mismatch verified_by_outcome {}", outcome.len());
+        self.decided_by_records_text(&mut out);
         if self.pattern_premise.declared || !self.entities_by_outcome.is_empty() {
             let _ = writeln!(out, "outcome_verdict {}", self.outcome_verdict());
         }
@@ -5170,6 +5377,7 @@ impl Report {
         self.rebuilt_text(&mut out);
         self.read_only_cuts_text(&mut out);
         self.one_sided_derived_text(&mut out);
+        self.fresh_name_text(&mut out);
         self.spellings_text(&mut out);
         self.patterns_text(&mut out);
         if self.unmarked_invalid_decls > 0 {
@@ -5890,6 +6098,89 @@ impl Report {
             ("only_post", uv(self.one_sided_post_total)),
             ("listed", Value::Array(listed)),
         ])
+    }
+
+    /// `spec/landed/verify/WP-948.md`: per refused reader, in plan order,
+    /// the conditions of the fresh-name rule, each with the first written
+    /// name that fails it. Only of a reader that the rule could decide: with
+    /// `keys` 0 something else refuses it, whatever the names are.
+    pub fn fresh_name_text(&self, out: &mut String) {
+        let decidable = || self.fresh_names.values().filter(|f| f.facts.keys > 0);
+        for f in decidable().take(TEXT_MAX) {
+            let _ = writeln!(
+                out,
+                "fresh_name {} {} to {} keys {}",
+                path(&f.main),
+                text(&f.facts.was),
+                text(&f.facts.now),
+                f.facts.keys
+            );
+            for (word, c) in f.facts.conditions() {
+                let _ = write!(out, "  {word} {}", c.state.name());
+                if !c.why.is_empty() {
+                    let _ = write!(out, ": {}", text(&c.why));
+                }
+                if !c.name.is_empty() {
+                    let _ = write!(out, ": {}", text(&c.name));
+                }
+                if !c.file.is_empty() {
+                    let _ = write!(out, " at {}:{}:{}", path(&c.file), c.line, c.column);
+                }
+                out.push('\n');
+            }
+            let _ = writeln!(
+                out,
+                "  not parsed: skipped group {}, unexpanded macro body {}, dropped argument {}",
+                f.facts.skipped_group, f.facts.unexpanded_body, f.facts.dropped_argument
+            );
+            if f.facts.stringized + f.facts.pasted > 0 {
+                let _ = writeln!(
+                    out,
+                    "  only in a made token: stringized {}, pasted {}",
+                    f.facts.stringized, f.facts.pasted
+                );
+            }
+        }
+        let more = decidable().skip(TEXT_MAX).count();
+        if more > 0 {
+            let _ = writeln!(out, "fresh_name: {more} more");
+        }
+    }
+
+    /// The conditions for every refused reader, `keys` 0 included, for
+    /// `to_json`.
+    fn fresh_name_json(&self) -> Value {
+        let rows = self.fresh_names.values().map(|f| {
+            let mut fields = vec![
+                ("observer", digest(&f.observer)),
+                ("main", bytes(&f.main)),
+                ("keys", uv(f.facts.keys)),
+                ("was", Value::Str(f.facts.was.clone())),
+                ("now", Value::Str(f.facts.now.clone())),
+            ];
+            for (word, c) in f.facts.conditions() {
+                let mut row = vec![("state", Value::Str(c.state.name().to_owned()))];
+                if !c.why.is_empty() {
+                    row.push(("why", Value::Str(c.why.clone())));
+                }
+                if !c.name.is_empty() {
+                    row.push(("name", Value::Str(c.name.clone())));
+                }
+                if !c.file.is_empty() {
+                    row.push(("file", bytes(&c.file)));
+                    row.push(("line", uv(c.line)));
+                    row.push(("column", uv(c.column)));
+                }
+                fields.push((word, obj(row)));
+            }
+            fields.push(("skipped_group", uv(f.facts.skipped_group)));
+            fields.push(("unexpanded_body", uv(f.facts.unexpanded_body)));
+            fields.push(("dropped_argument", uv(f.facts.dropped_argument)));
+            fields.push(("stringized", uv(f.facts.stringized)));
+            fields.push(("pasted", uv(f.facts.pasted)));
+            obj(fields)
+        });
+        Value::Array(rows.collect())
     }
 
     /// Text lines for section 68 (`one_sided_derived`), naming each folded

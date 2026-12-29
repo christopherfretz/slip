@@ -107,6 +107,7 @@ fn sample_shard() -> Shard {
         instances: Vec::new(),
         insertions: vec![insert_refuse_claim(0, 60, Side::Before, 0)],
         insert_groups: Vec::new(),
+        free_in: None,
     };
     let pins = vec![
         PinEntry {
@@ -153,6 +154,9 @@ fn sample_shard() -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        outcome_digest: None,
+        symbols: None,
         pins: Some(pins),
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -162,6 +166,8 @@ fn sample_shard() -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }

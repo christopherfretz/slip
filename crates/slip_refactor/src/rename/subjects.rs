@@ -8,11 +8,12 @@ use slip_digest::query::Keys;
 use slip_kiln::kiln::ast::decl::{DeclKind, DefinitionBits, NamespaceData};
 use slip_kiln::kiln::ast::templates::SpecKind;
 use slip_kiln::kiln::ast::{Ast, DeclId};
+use slip_kiln::kiln::source::Span;
 use slip_kiln::written::{self, DeclNameKind, Role as RefRole, WrittenRef};
 use slip_model::edits::{KeyId, Link, Role, Subject, subject_flags};
 use slip_model::keys::Rule;
 
-use super::{CTX_LIMIT, Ctx};
+use super::{CTX_LIMIT, Ctx, decls};
 
 /// One subject.
 #[derive(Debug)]
@@ -195,6 +196,41 @@ pub(crate) fn flag_unreachable(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
     }
 }
 
+/// `unreachable` for a class (WP-944): a declaration of it, or of a
+/// constructor or a destructor of it, that is written (it has an extent
+/// row) and whose name `decl_names` does not give. Such a name spells the
+/// class, and nothing else would claim it.
+pub(crate) fn flag_unnamed_class_places(ctx: &mut Ctx<'_, '_, '_>) {
+    let unit = ctx.unit;
+    let ast = unit.ast();
+    let classes: Vec<(KeyId, DeclId)> = ctx
+        .subjects
+        .entities()
+        .into_iter()
+        .filter(|&(_, e)| ast.decls.get(e).kind() == DeclKind::CXXRecord)
+        .collect();
+    if !ctx.asks_for_classes() || classes.is_empty() {
+        return;
+    }
+    let by_entity: HashMap<DeclId, KeyId> = classes.iter().map(|&(id, e)| (e, id)).collect();
+    let named: HashSet<DeclId> = ctx.named.old.iter().map(|d| d.decl).collect();
+    for d in ast.decls.ids() {
+        let id = if ast.decls.get(d).kind() == DeclKind::CXXRecord {
+            by_entity.get(&ctx.keys.entity(d)).copied()
+        } else if let Some(class) = decls::special_member_class(ast, d) {
+            ctx.subjects.of_decl(ctx.keys, written::origin(unit, class))
+        } else {
+            continue;
+        };
+        let Some(id) = id else { continue };
+        let given =
+            named.contains(&d) || ast.described_template(d).is_some_and(|t| named.contains(&t));
+        if !given && written::row(unit, d).is_some() {
+            ctx.subjects.flag(id, subject_flags::UNREACHABLE);
+        }
+    }
+}
+
 /// `name_taken` (§9.5): the scope a subject's name enters declares an
 /// entity named like the new name, or a macro of that name is defined in
 /// the unit. Decided from what this observer shows:
@@ -254,14 +290,21 @@ pub(crate) fn flag_name_taken(ctx: &mut Ctx<'_, '_, '_>) {
 /// refuses a unit without the record, so it is there; were it not, every
 /// subject would be taken (the safe answer).
 fn macro_named(unit: &slip_kiln::Unit<'_>, name: &[u8]) -> bool {
-    let Some(record) = unit.pp_record() else { return true };
+    unit.pp_record().is_none() || !macros_named(unit, name).is_empty()
+}
+
+/// The name token of every definition of a macro named `name` in the
+/// preprocessing record of `unit`, in its order (invalid for a builtin).
+pub(crate) fn macros_named(unit: &slip_kiln::Unit<'_>, name: &[u8]) -> Vec<Span> {
     let symbols = unit.ast().symbols();
-    record.defs().iter().any(|d| symbols.as_str(d.def.name()).as_bytes() == name)
+    let defs = unit.pp_record().map_or(&[][..], |r| r.defs());
+    let named = defs.iter().filter(|d| symbols.as_str(d.def.name()).as_bytes() == name);
+    named.map(|d| d.def.span()).collect()
 }
 
 /// The scopes the name of declaration `d` enters, each as its entity
 /// (`Keys::entity`), innermost first.
-fn entered(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Vec<DeclId> {
+pub(crate) fn entered(ast: &Ast, keys: &Keys<'_>, d: DeclId) -> Vec<DeclId> {
     let node = ast.decls.get(d);
     if matches!(
         node.kind(),

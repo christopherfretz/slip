@@ -1,9 +1,10 @@
 //! WP-610. More programs with one macro text for several readers. Each of
 //! them runs at C++17, C++20 and C++23, and returns the same value before and
 //! after ([`migrate_at`]).
-use super::wp438_judge::run_configured;
+use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{Run, migrate_at, steps_change_files};
+use super::wp571_split::{Run, migrate_at, migrate_flags, steps_change_files};
+use super::wp584_compilers::code_at;
 use super::wp636_stays::{answered, control};
 use super::wp820_holds::{origin, states};
 use super::*;
@@ -62,8 +63,8 @@ const NOT_WRITTEN: &[&str] = &["diagnostic"];
 /// The second reader selects another overload in the image.
 const CHANGED: &[&str] = &["b.cpp: finding: Changed"];
 const TAKE_STAYS: Outcome<'_> = Stays(COMPARED, CHANGED, BOTH_STAY);
-const BOTH_STAY: &str = "finding: Changed: all that b.cpp reads: \
-legacy::detail::Take(int); legacy::detail::Take(long)";
+const BOTH_STAY: &str =
+    "refuted_name: legacy::detail::Take(int); refuted_name: legacy::detail::Take(long)";
 /// No reader finds the old namespace.
 const NO_LEGACY: &[&str] = &[
     "b.cpp: diagnostic: use of undeclared identifier 'legacy'",
@@ -128,6 +129,7 @@ impl Program<'_> {
 /// declaration at the destination, another one.
 #[test]
 fn wp610_one_of_two_equal_calls_in_a_reader_gets_a_better_match() {
+    let _back_out = back_out::back_out();
     let b = format!(
         "int first() {{ return EXPECT_TAKE(short(1)); }}\n{SHORT}\
          int b() {{ return first() + EXPECT_TAKE(short(1)); }}\n"
@@ -144,6 +146,7 @@ fn wp610_one_of_two_equal_calls_in_a_reader_gets_a_better_match() {
 /// The better match is in an operand that is not evaluated.
 #[test]
 fn wp610_a_better_match_in_an_operand_of_sizeof_counts() {
+    let _back_out = back_out::back_out();
     let b = format!(
         "{SHORT}int b() {{ return sizeof(EXPECT_TAKE(short(1))) + \
          sizeof(legacy::detail::Take(short(1))); }}\n"
@@ -172,6 +175,7 @@ template <class T> inline int Take(T *) { return 4; }
 /// One reader selects an explicit specialization, one the other template.
 #[test]
 fn wp610_a_reader_with_an_explicit_specialization() {
+    let _back_out = back_out::back_out();
     let c = "namespace legacy { namespace detail {
 template <> inline int Take<char>(char) { return 7; }
 } }
@@ -180,8 +184,7 @@ int c() { return EXPECT_TAKE('a'); }\n";
 template <class T> inline int Take(const T *) { return 9; }
 } }\n";
     let b = "int b() { const int v = 1; return EXPECT_TAKE(&v); }\n";
-    let stays = "finding: Changed: all that b.cpp reads: \
-                 legacy::detail::Take; legacy::detail::Take";
+    let stays = "refuted_name: legacy::detail::Take; refuted_name: legacy::detail::Take";
     let stays = Stays(COMPARED, CHANGED, stays);
     for (name, b, outcome) in
         [("specialization", b, TAKE_MOVES), ("better-template", &format!("{better}{b}"), stays)]
@@ -224,6 +227,7 @@ fn wp610_an_expansion_through_another_macro() {
 /// `one-inner` the inner macro makes no string, and the names move.
 #[test]
 fn wp610_limit_an_expansion_in_a_stringised_argument_stays() {
+    let _back_out = back_out::back_out();
     let one = "namespace legacy { namespace detail { inline int Take(int) { return 3; } } }
 #define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))\n";
     let int = "int c() { return EXPECT_TAKE(2); }\n";
@@ -231,11 +235,6 @@ fn wp610_limit_an_expansion_in_a_stringised_argument_stays() {
 int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
     let stays = "finding: Changed: all that b.cpp reads: legacy::detail::Take(int)";
     let stays = Stays(DIGEST, CHANGED, stays);
-    let undeclared = "diagnostic: use of undeclared identifier 'legacy': all that";
-    let all = format!(
-        "{undeclared} b.cpp reads; {undeclared} c.cpp reads; {undeclared} m.cpp reads: \
-         legacy::detail::Take(int); legacy::detail::Take(long)"
-    );
     for (name, declared, units, outcome) in [
         ("one-outer", one, [MAIN, "int b() { return OUTER(EXPECT_TAKE(1)); }\n", int], stays),
         ("one-inner", one, [MAIN, INNER, int], Moves(&["INNER", "EXPECT_TAKE"])),
@@ -248,7 +247,7 @@ int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
                 "int b() { return OUTER(EXPECT_TAKE(1L)) + OUTER(SECOND(1)); }\n",
                 "int c() { return SECOND(OUTER(SECOND(1L))); }\n",
             ],
-            Stays(NOT_WRITTEN, NO_LEGACY, &all),
+            Stays(NOT_WRITTEN, NO_LEGACY, BOTH_STAY),
         ),
     ] {
         Program { name, header: &format!("{STR}{declared}{WRAPPERS}"), units, outcome }.check();
@@ -258,6 +257,7 @@ int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
 /// The same with a better match for the inner call of one reader.
 #[test]
 fn wp610_a_nested_call_with_a_better_match() {
+    let _back_out = back_out::back_out();
     let b = format!("{SHORT}int b() {{ return OUTER(SECOND(1)) + OUTER(SECOND(short(1))); }}\n");
     Program {
         name: "nested-better",
@@ -298,15 +298,17 @@ int c() {{ return legacy::q::in(); }}\n",
 }
 
 /// `SHOW` puts the text in a string and calls nothing.
+const SHOW: &str = "#define TEXT(E) check(#E, 2)\n#define SHOW(E) TEXT(legacy::detail::Take(E))\n";
+
+/// The two texts are in two functions, see the test after this one.
 #[test]
 fn wp610_a_string_of_another_macro_without_the_call() {
-    let show = "#define TEXT(E) check(#E, 2)\n#define SHOW(E) TEXT(legacy::detail::Take(E))\n";
     Program {
         name: "show",
-        header: &format!("{STR}{TWO}{show}"),
+        header: &format!("{STR}{TWO}{SHOW}"),
         units: [
             MAIN,
-            "int b() { return SHOW(1L) + EXPECT_TAKE(1L); }\n",
+            "int d() { return SHOW(1L); }\nint b() { return d() + EXPECT_TAKE(1L); }\n",
             "int c() { return EXPECT_TAKE(1L); }\n",
         ],
         outcome: TAKE_MOVES,
@@ -314,27 +316,74 @@ fn wp610_a_string_of_another_macro_without_the_call() {
     .check();
 }
 
+/// WP-713 §3, a limit: the program above with both texts in one function. Only
+/// `EXPECT_TAKE` calls the function and gets the new name. In the source the
+/// texts are one constant, whose address the compiler loads once, and in the
+/// image they are two. So the image has other instructions, and is refused. It
+/// is right: the option publishes it for that file, and it returns the same.
+#[test]
+fn wp713_known_loss_one_text_that_becomes_two() {
+    let _back_out = back_out::back_out();
+    let header = format!("{STR}{TWO}{SHOW}");
+    let extra = [
+        ("t.h", &*header),
+        ("lib.cpp", LIB),
+        ("b.cpp", "#include \"t.h\"\nint b() { return SHOW(1L) + EXPECT_TAKE(1L); }\n"),
+        ("c.cpp", "#include \"t.h\"\nint c() { return EXPECT_TAKE(1L); }\n"),
+    ];
+    let main = format!("#include \"t.h\"\n{MAIN}");
+    for standard in STANDARDS {
+        let flags = [&*format!("-std={standard}"), "-O2"];
+        for (mode, stop) in
+            [("--judged-control", "base_verified"), ("--site-ladders", "reader_not_accepted")]
+        {
+            let tag = format!("wp713-one-text-{standard}{mode}");
+            let run = migrate_flags(&flags, &tag, &main, &extra, "", &[mode]);
+            assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+            assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
+            // In the other files only the text of a printed argument changes (WP-713 §4).
+            let [reader] = rows(&run.summary, "unconfirmed") else { panic!("{:?}", run.summary) };
+            assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{tag}: {reader:?}");
+            assert_eq!(get_str(reader, "verify"), Some("verified"), "{tag}: {reader:?}");
+            let why = get_str(reader, "reason").unwrap();
+            assert!(why.starts_with("the compiler emits something else: "), "{tag}: {why}");
+        }
+        let root = test_root(&format!("wp713-one-text-released-{standard}"));
+        let src = root.join("src");
+        let release = format!("--publish-unconfirmed={}", src.join("b.cpp").display());
+        let options = ["--judged-control", &release];
+        let (code, said) = run_text(&root, "5", &main, "", &extra, (&options, standard), |db| {
+            let raw = fs::read_to_string(db).unwrap();
+            fs::write(db, raw.replace("\"-c\"", "\"-O2\", \"-c\"")).unwrap();
+        });
+        assert_eq!(code, 5, "{said}");
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap();
+        assert!(patch.contains("+#define EXPECT_TAKE(") && !patch.contains("+#define SHOW("));
+        for image in [&[][..], &["-ivfsoverlay".into(), root.join("vfs.json").into_os_string()]] {
+            let mut clang = oracle::oracle().link();
+            clang.args(flags).args(image).args(["lib.cpp", "b.cpp", "c.cpp"].map(|f| src.join(f)));
+            assert_eq!(code_at(standard, &root, clang, &src.join("m.cpp")), Some(40), "{patch}");
+        }
+    }
+}
+
 /// The call is in a template and its overload is known at the instantiation,
 /// where one reader has a better match. If all calls are so, no reader proposes
 /// a new text for the macro (`only-dependent`).
 #[test]
 fn wp610_a_dependent_call_with_a_better_match() {
+    let _back_out = back_out::back_out();
     let template = "template <class T> int d(T v) { return EXPECT_TAKE(v); }\n";
     let main =
         format!("int b(); int c();\n{template}int main() {{ return d(1) * 10 + b() + c(); }}\n");
     let b = format!("{SHORT}{template}int b() {{ return d(short(1)) + d(1L); }}\n");
     let c = format!("{template}int c() {{ return d(1L); }}\n");
-    let undeclared = "diagnostic: use of undeclared identifier 'legacy': all that";
-    let all = format!(
-        "{undeclared} b.cpp reads; {undeclared} c.cpp reads; {undeclared} m.cpp reads: \
-         legacy::detail::Take(int); legacy::detail::Take(long)"
-    );
     // The conversions of the call in the template are rows of their own.
     let changed = ["b.cpp: finding: Changed", "b.cpp: finding: DerivedChanged x2"];
     let dependent = Stays(COMPARED, &changed, BOTH_STAY);
     for (name, units, outcome) in [
         ("dependent", [MAIN, &*b, "int c() { return EXPECT_TAKE(1L); }\n"], dependent),
-        ("only-dependent", [&main, &b, &c], Stays(NOT_WRITTEN, NO_LEGACY, &all)),
+        ("only-dependent", [&main, &b, &c], Stays(NOT_WRITTEN, NO_LEGACY, BOTH_STAY)),
     ] {
         Program { name, header: &format!("{STR}{TWO}"), units, outcome }.check();
     }
@@ -343,6 +392,7 @@ fn wp610_a_dependent_call_with_a_better_match() {
 /// Each of two names in one text has overloads.
 #[test]
 fn wp610_two_names_in_one_text() {
+    let _back_out = back_out::back_out();
     let both = "#define BOTH(A, B) EXPECT(legacy::detail::Take(A) - legacy::detail::Take(B))\n";
     let main = "int b(); int c(); int main() { return BOTH(1L, 1) * 10 + b() + c(); }\n";
     let c = "int c() { return BOTH(1, 1) + BOTH(1L, 1L) + EXPECT_TAKE(1L); }\n";
@@ -392,6 +442,7 @@ int b() { return legacy::second(); }\n";
 /// No edit may touch the macro, and with the old text the image does not parse.
 #[test]
 fn wp610_a_macro_in_a_read_only_header_stays() {
+    let _back_out = back_out::back_out();
     let (overloads, own) = TWO.split_at(TWO.find("#define").unwrap());
     let header = format!("{STR}{overloads}");
     let unit = |rest: &str| format!("#include \"t.h\"\n#include \"dep/m.h\"\n{rest}");
@@ -406,13 +457,11 @@ fn wp610_a_macro_in_a_read_only_header_stays() {
             assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
             assert_eq!(reasons(&run, &header), BTreeSet::from(["diagnostic"]), "{tag}");
             if mode == "--judged-control" {
-                let undeclared = "diagnostic: use of undeclared identifier 'legacy'";
-                let stays = format!(
-                    "{undeclared}: all that b.cpp reads; {undeclared}: all that m.cpp reads: \
-                     legacy::detail::Take(int); legacy::detail::Take(long)"
-                );
+                // What the refused invocations name stays, no file (WP-898).
+                let stays = "refuted_name: legacy::detail::Take(int); \
+                             refuted_name: legacy::detail::Take(long)";
                 let first = [NO_LEGACY[0], NO_LEGACY[2]];
-                answered(&run.root, &run.summary, &first, "base_verified", &[&stays]);
+                answered(&run.root, &run.summary, &first, "base_verified", &[stays]);
             }
         }
     }
@@ -423,6 +472,7 @@ fn wp610_a_macro_in_a_read_only_header_stays() {
 /// call has no place, and the macro stays. With an `e` there it moves.
 #[test]
 fn wp709_a_reader_that_was_decoded_again_has_no_place_for_its_call() {
+    let _back_out = back_out::back_out();
     let header = format!("{STR}{TWO}");
     let main = "#include \"t.h\"\nint b(); int main() { return EXPECT_TAKE(1) * 10 + b(); }\n";
     let b = "#include \"t.h\"\nint b() { return EXPECT_TAKE(1L); }\n";
@@ -459,6 +509,7 @@ fn wp709_a_reader_that_was_decoded_again_has_no_place_for_its_call() {
 /// include both headers.
 #[test]
 fn wp610_limit_each_reader_declares_its_own_overload() {
+    let _back_out = back_out::back_out();
     let header = format!("{STR}#define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))\n");
     let take = |ty, value| {
         format!(
@@ -480,7 +531,7 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
             [("t.h", &*header), ("a.h", &a), ("b.h", &b), ("lib.cpp", LIB), ("b.cpp", &second)];
         for standard in STANDARDS {
             for (mode, stop) in
-                [("--judged-control", "rejected"), ("--site-ladders", "base_verified")]
+                [("--judged-control", "base_verified"), ("--site-ladders", "base_verified")]
             {
                 let tag = format!("wp610-{name}-{standard}{mode}");
                 let run = migrate_at(standard, &tag, &main, &extra, "", &[mode], None);
@@ -492,11 +543,10 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
                 assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
                 assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
                 if mode == "--judged-control" {
-                    let stays =
-                        "finding: Changed: all that b.cpp reads: legacy::detail::Take(long)";
+                    let stays = "refuted_name: legacy::detail::Take(int); \
+                                 refuted_name: legacy::detail::Take(long)";
                     answered(&run.root, &run.summary, CHANGED, stop, &[stays]);
-                    // WP-820 §4: `b.cpp` has an error in the next plan, so its
-                    // finding is not there and reads as gone.
+                    // Nothing moves in the next plan, which clears the finding.
                     let holds = rows(control(&run.summary), "holds");
                     assert_eq!(origin(&holds[0]), [("b.cpp", "finding", Some("Changed"))]);
                     assert_eq!(states(&run.summary), [(2, vec![(2, "cleared")])], "{tag}");

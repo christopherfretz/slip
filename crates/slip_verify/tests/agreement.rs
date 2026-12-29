@@ -1292,6 +1292,9 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        outcome_digest: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -1301,6 +1304,8 @@ fn map_shard(obs: u8, read: &[&str]) -> slip_model::Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }
@@ -2073,20 +2078,24 @@ fn rule_u_the_files_of_a_command_are_inputs() {
 }
 
 // §5.5 (WP-623): in a migration, a reader with text for the assembler or the
-// linker is compared. `slip check` and `slip rename` do not ask.
+// linker that could name what moves is compared. `slip check` and `slip rename`
+// do not ask. A shard without the counter, as that of a reader whose only text
+// is `asm("pause")` (WP-921), leaves the reader `unchanged`.
 #[test]
 fn rule_u_a_migration_compares_a_reader_with_linker_text() {
     let run = rule_u_run();
-    let mut post = common::with_named(&run.mismatch(0x10));
+    let without = common::with_named(&run.mismatch(0x10));
+    let mut with = without.clone();
     let name = slip_verify::run::LINKER_TEXT_COUNTER.to_owned();
-    post.counters.push(slip_model::Counter { name, value: 1 });
-    post.counters.sort();
+    with.counters.push(slip_model::Counter { name, value: 1 });
+    with.counters.sort();
     let pre = pre_shard(0x10, &[]);
-    for (mut r, state) in [
-        (migration_report(&run, true, &[]), State::Mismatch),
-        (report_with(&run, Some(ids(&[]))), State::Unchanged),
+    for (mut r, post, state) in [
+        (migration_report(&run, true, &[]), &with, State::Mismatch),
+        (migration_report(&run, true, &[]), &without, State::Unchanged),
+        (report_with(&run, Some(ids(&[]))), &with, State::Unchanged),
     ] {
-        r.add_unchanged_with_job_at(0, &d(0x10), b"/m/a.cc", Some(&post), common::MAP_OK, &pre);
+        r.add_unchanged_with_job_at(0, &d(0x10), b"/m/a.cc", Some(post), common::MAP_OK, &pre);
         assert_eq!(count(&r, state), 1);
     }
 }
@@ -2181,6 +2190,9 @@ fn rule_u_strict_strings_note_is_information_only() {
         pattern: pattern_digest(GroupClass::Declared, &d(0x90), &frame, &[]),
         changed: vec![],
         strings: 1,
+        texts: Vec::new(),
+        gaps: Vec::new(),
+        entity: None,
         file: b"/s/x.cpp".to_vec(),
         name: "n::g()".to_owned(),
     }]);

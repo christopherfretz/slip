@@ -27,7 +27,7 @@ use slip_reduce::fold::FrozenMapFailure;
 use slip_verify::run::Report;
 use slip_verify::run::acceptance::Tier;
 use slip_verify::run::migration::{
-    JudgeInput, MigrationReport, MigrationTier, ReaderFindings, Unplaced,
+    JudgeInput, MigrationReport, MigrationTier, ReaderFindings, Undecided, Unplaced,
 };
 use slip_verify::run::skipped_includes::Fold;
 
@@ -126,10 +126,18 @@ pub(super) struct Verdict {
     /// may be unable to decide a reader whose files no edit reached.
     /// Whoever asks for the acceptance of every reader reads this set.
     pub unaccepted: BTreeSet<Digest>,
+    /// The readers of `unaccepted` against which only rows speak that say what
+    /// a template could find, and these rows (WP-794, WP-799). They stay in
+    /// `unaccepted`, and in `rejected` for a row that differs, until
+    /// [`Verdict::accept`]; an ordinary run has nothing that calls it.
+    pub undecided: BTreeMap<Digest, Undecided>,
     /// The same readers, for the report of a run they hold back.
     pub held_back_by: super::unaccepted::Unaccepted,
     /// Why each rejected or unverified reader is not verified.
     pub why: BTreeMap<Digest, Why>,
+    /// The readers of `unaccepted` that the comparison of what is emitted
+    /// refuses, and verify does not, or cannot decide (WP-713, WP-794).
+    pub emitted: BTreeMap<Digest, super::second::Refusal>,
 }
 
 /// What verify says of a reader it did not accept (WP-609).
@@ -179,10 +187,34 @@ impl Verdict {
     /// Nothing is certainly wrong. `unaccepted` is not asked: the ordinary
     /// gate reports readers that verify cannot decide, and publishes.
     pub fn accepts(&self) -> bool {
-        self.checked
-            && self.missing.is_empty()
-            && self.rejected.is_empty()
-            && self.issues.is_empty()
+        self.whole() && self.rejected.is_empty()
+    }
+
+    /// Every reader has a verdict, and nothing speaks against the image itself.
+    pub fn whole(&self) -> bool {
+        self.checked && self.missing.is_empty() && self.issues.is_empty()
+    }
+
+    /// Accepts a reader that verify cannot decide, by what its compiler emits
+    /// (`spec/landed/migrate/WP-794.md`).
+    pub fn accept(&mut self, covered: &super::second::Covered) {
+        self.take_out(covered.reader());
+    }
+
+    /// Accepts a reader whose compiled code is equal, because a line of the steps
+    /// file accepts each of its rows (`spec/landed/migrate/WP-952.md`).
+    pub fn waive(&mut self, waived: &super::waive::Waived) {
+        self.take_out(waived.reader());
+    }
+
+    /// The one way out of `unaccepted`.
+    fn take_out(&mut self, reader: Digest) {
+        self.unaccepted.remove(&reader);
+        // Verify has nothing else against a reader of `undecided`.
+        self.rejected.remove(&reader);
+        self.unverified.remove(&reader);
+        self.nomination_only.remove(&reader);
+        self.held_back_by.remove(reader);
     }
 
     pub fn attribute(&mut self, fold: &super::FoldOutput, image: &Overlay, set: &EditSet) {
@@ -253,6 +285,7 @@ impl Basis<'_> {
             harness_selection: None,
             run: self.args.run.clone(),
         };
+        let mut evidence = driver.second.is_some().then(super::judge::evidence_with_inputs);
         let (_, report) = crate::verify_cmd::verify_pass(
             &args,
             self.store,
@@ -264,11 +297,11 @@ impl Basis<'_> {
             // The rule of the unedited reader is off here. A judged run does not
             // come here: its own control decides.
             Some(self.reach(false)),
-            None,
+            evidence.as_mut(),
             None,
             err,
         )?;
-        let (_, verdict) = super::pending::judge(
+        let (checked, mut verdict) = super::pending::judge(
             self.store,
             super::pending::survey(self.tracks),
             &report,
@@ -284,6 +317,11 @@ impl Basis<'_> {
             (self.fold, self.tracks),
         )?;
         driver.observe(&verdict);
+        if let Some(evidence) = &evidence {
+            let movers = self.fold.mover_units.iter().copied().collect();
+            let image = (overlay_id, &*image.1, &movers);
+            driver.compare(self, image, evidence, round, (&report, &checked), &mut verdict)?;
+        }
         driver.record(overlay_id, verdict.unaccepted.is_empty(), &verdict.held_back_by);
         Ok(Publication { image, verdict })
     }
@@ -343,9 +381,13 @@ pub(super) fn verdict_of(
             (row.observer, Why { reasons, findings })
         })
         .collect();
+    let mut undecided = report.migration_undecided();
+    undecided.retain(|id, _| !no_pre_image.contains(id));
     let (missing, complete) = report.migration_coverage();
     let acceptance = report.acceptance();
-    issues.extend(super::issues::collect(report, checked, image, !rejected.is_empty()));
+    // A reader that the comparison may still accept repairs nothing.
+    let repairing = rejected.keys().any(|id| !undecided.contains_key(id));
+    issues.extend(super::issues::collect(report, checked, image, repairing));
     Verdict {
         checked: complete,
         missing,
@@ -363,8 +405,10 @@ pub(super) fn verdict_of(
             .filter(|o| o.tier == Tier::NotAccepted)
             .map(|o| o.observer)
             .collect(),
+        undecided,
         held_back_by: super::unaccepted::Unaccepted::of(acceptance),
         why,
+        emitted: BTreeMap::new(),
     }
 }
 

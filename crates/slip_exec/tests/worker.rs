@@ -19,7 +19,8 @@ use std::time::Duration;
 use slip_exec::store::{Access, Store};
 use slip_exec::worker::{
     FRAME_MAX, ImageIdentity, Job, PROTOCOL, Post, PostImage, ServeOptions, Task, ToCoordinator,
-    ToWorker, cpu_ns_from_stat, read_frame, serve, write_frame,
+    ToWorker, children_cpu_ns, children_cpu_ns_from_stat, cpu_ns_from_stat, read_frame, serve,
+    write_frame,
 };
 use slip_model::wire::ErrorKind;
 use slip_model::{
@@ -514,12 +515,26 @@ fn s5_2_frames() {
 
 #[test]
 fn s5_2_cpu_from_proc_stat() {
-    // pid (comm with ") (" in it) state ppid … utime=fields 14, stime=15.
-    let line = "42 (a) (b) S 1 42 42 0 -1 4194560 100 0 0 0 250 50 0 0 20 0 1 0 1 1 1";
+    // pid (comm with ") (" in it) state ppid … utime=fields 14, stime=15,
+    // cutime=16, cstime=17.
+    let line = "42 (a) (b) S 1 42 42 0 -1 4194560 100 0 0 0 250 50 7 4 20 0 1 0 1 1 1";
     assert_eq!(cpu_ns_from_stat(line), Some(300 * 10_000_000));
+    assert_eq!(children_cpu_ns_from_stat(line), Some(11 * 10_000_000));
     assert_eq!(cpu_ns_from_stat("42 (a) S 1"), None);
+    assert_eq!(children_cpu_ns_from_stat("42 (a) S 1"), None);
     let own = fs::read_to_string("/proc/self/stat").unwrap();
     assert!(cpu_ns_from_stat(&own).is_some());
+}
+
+/// A child counts once it was waited for, and so does what it waited for.
+#[test]
+fn s5_2_cpu_of_the_children() {
+    let before = children_cpu_ns().unwrap();
+    let count = "i=0; while [ $i -lt 200000 ]; do i=$((i + 1)); done";
+    let mut shell = proc::tool("sh");
+    let status = shell.args(["-c", &format!("({count}); true")]).status().unwrap();
+    assert!(status.success());
+    assert!(children_cpu_ns().unwrap() > before);
 }
 
 // ---------------------------------------------------------------------------
@@ -563,6 +578,9 @@ fn ok_shard(job: &Job) -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        outcome_digest: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -572,6 +590,8 @@ fn ok_shard(job: &Job) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }

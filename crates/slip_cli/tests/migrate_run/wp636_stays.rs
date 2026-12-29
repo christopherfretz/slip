@@ -2,7 +2,7 @@
 //! the unit stays, and the image of the new plan is judged like any other.
 //! `migrate_at` runs the program before the run and from the published image,
 //! and both must return the same value.
-use super::built::{gcc, with_linker};
+use super::built::{gcc, gcc_13, with_linker};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, migrate_limited, migrate_within};
 use super::wp584_compilers::{code_at, published};
@@ -87,7 +87,7 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
                 let (main, why, held) = (of("main"), of("why"), get_u64(file, "held").unwrap());
                 let all = match of("reason") {
                     "file" => ["of ", ""],
-                    "unverifiable" | "inputs" => ["that ", " reads"],
+                    "unverifiable" | "inputs" | "gate_files" => ["that ", " reads"],
                     other => panic!("{other}"),
                 };
                 let [before, after] = all;
@@ -279,13 +279,21 @@ pub(super) fn first_answer_of<R>(
     bounded
 }
 
-/// The run `all` again, with the budget that its first search had.
+/// The run `all` again, with the budget that its first search had. A search that
+/// wrote the paths of kept names (WP-896) had some of its judgments for them. A
+/// smaller budget has fewer of those steps, so the run is the largest that ends
+/// in the search.
 pub(super) fn bounded<R>(
     all: &Value,
     parts: fn(&R) -> (&Path, &Value),
     run: impl Fn(u64, &str) -> R,
 ) -> R {
-    let bounded = run(first_search(all), "first");
+    let exhausted = |rounds| {
+        let bounded = run(rounds, "first");
+        let stop = get_str(parts(&bounded).1, "stop_reason") == Some("budget_exhausted");
+        stop.then_some(bounded)
+    };
+    let bounded = (1..=first_search(all)).rev().find_map(exhausted).unwrap();
     let (_, last) = parts(&bounded);
     assert_eq!(get_str(last, "stop_reason"), Some("budget_exhausted"));
     let rejected = rejection(control(last).get("unpublished").unwrap());
@@ -373,8 +381,8 @@ pub(super) fn refused_by_gcc(standard: &str, root: &Path) {
 
 /// GCC 14, and GCC 13 where it is installed.
 pub(super) fn gccs() -> impl Iterator<Item = Command> {
-    let gcc = [gcc("the value of a run in which a unit stays"), oracle::find_subject(&["g++-13"])];
-    gcc.into_iter().flatten().map(|gcc| with_linker(&gcc))
+    let what = "the value of a run in which a unit stays";
+    [gcc(what), gcc_13(what)].into_iter().flatten().map(|gcc| with_linker(&gcc))
 }
 
 /// What the search before the first stay spent. A run with this budget ends
@@ -440,6 +448,7 @@ const B: (&str, &str) = ("b.cpp", "namespace legacy { int elsewhere() { return 0
 /// also if both have one size: the finding is that another class is named.
 #[test]
 fn wp636_the_user_of_a_read_only_macro_stays() {
+    let _back_out = back_out::back_out();
     let one = "namespace legacy { int f() { return SIZE(); } int unrelated() { return 7; } }";
     let apart = "namespace legacy { int f() { return SIZE(); } }
 namespace legacy { int unrelated() { return 7; } }";
@@ -468,10 +477,12 @@ namespace legacy { int unrelated() { return 7; } }";
 
 /// The staying unit no longer sees its moved neighbours, and nothing can
 /// respell what the macro writes. With `f` staying, its call takes another
-/// function or none: that image is refused, and then the whole file stays. The
+/// function or none: that image is refused. In the first two what the name was
+/// found to name stays next (WP-884), and in the last the whole file. The
 /// program returns 5, and the wrong image of the first two returns 9.
 #[test]
 fn wp636_a_stay_that_changes_what_a_macro_names_is_refused() {
+    let _back_out = back_out::back_out();
     let use_f = "namespace legacy { int f() { return SIZE(); } }
 int main() { return legacy::f(); }
 ";
@@ -508,7 +519,14 @@ namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
         for standard in STANDARDS {
             let run = run(&format!("twin-{name}"), standard, &main, &[("dep/dep.h", &dep)], "");
             assert_eq!(run.code, 5, "{name}");
-            is_refused(&run, name, &[&["legacy::f()"]], reason, file);
+            if name == "adl" {
+                is_refused(&run, name, &[&["legacy::f()"]], reason, file);
+            } else {
+                let held = [(&["legacy::f()"][..], reason), (file, "refuted_name")];
+                let held = held.map(|(units, why)| (units.to_vec(), why, vec!["m.cpp"]));
+                assert_eq!(stays(&run.summary), held, "{name}");
+                assert_eq!(run.stop(), "base_verified", "{name}");
+            }
             assert!(run.patch.is_empty(), "{name}: {}", run.patch);
         }
     }
@@ -518,6 +536,7 @@ namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
 /// the moved name that an outer one hides, and a call by argument.
 #[test]
 fn wp636_a_staying_unit_names_its_moved_neighbours() {
+    let _back_out = back_out::back_out();
     for (name, dep, before, body, expected) in [
         (
             "overload",
@@ -563,6 +582,7 @@ template <class T> int h(T) { return 9; }",
 /// internal error on this program.
 #[test]
 fn wp636_a_class_that_the_destination_has_already_stays() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once\nnamespace acme { struct Q { int n = 0; }; }\n";
     let main = "#include \"dep/dep.h\"
 namespace legacy { struct M; struct N; struct Q { int n = 5; }; }
@@ -589,6 +609,7 @@ int main() { return legacy::Q{}.n; }
 /// `--judge-rounds` bounds the judgments of the whole run, whatever stays.
 #[test]
 fn wp636_a_stay_takes_its_judgment_from_the_same_budget() {
+    let _back_out = back_out::back_out();
     let dep = header("", "sizeof(B)", 5);
     let main = "#include \"dep/dep.h\"
 namespace legacy { int f() { return SIZE(); } }
@@ -615,6 +636,7 @@ fn gcc_agrees(standard: &str, run: &Run) {
 /// and the template that takes its address still selects it.
 #[test]
 fn wp636_a_split_function_stays_whole() {
+    let _back_out = back_out::back_out();
     let main = "#define OPEN namespace legacy
 namespace legacy { struct N { int n; }; template<class T> int hv(T) { return 9; } \
 template<class T> int look(T t) { int (*p)(T) = &hv; return p(t); } }
@@ -667,6 +689,7 @@ namespace legacy {{ int unrelated() {{ return 0; }} }}
 /// an opening without a declaration. The summary counts no mover.
 #[test]
 fn wp636_an_empty_opening_is_written_though_every_mover_stays() {
+    let _back_out = back_out::back_out();
     let main = "#define OPEN namespace legacy
 #define BOTH(N) OPEN { } namespace N { void f() {} }
 BOTH(legacy)
@@ -697,6 +720,7 @@ BOTH(legacy)
 /// is nothing to do. It did so before any unit could stay after a judgment.
 #[test]
 fn wp636_limit_a_second_run_on_an_empty_opening_is_rejected() {
+    let _back_out = back_out::back_out();
     let main = "#define OPEN namespace acme
 #define BOTH(N) OPEN { } namespace N { void f() {} }
 BOTH(legacy)
@@ -716,13 +740,17 @@ namespace acme { namespace ext { inline int z() { return 9; } } }
 ";
 const PICK: &str = "namespace legacy { inline int pick(int) { return 5; } }";
 
-/// The rejection names no moving unit, only a place in one. That unit stays,
-/// and what is beside it moves. The next program is the same one, with a macro
+/// The rejection names no moving unit, only a place in one. In the first two
+/// programs that is a name, and the engine writes its path (WP-896). Before, and
+/// in the others now, the unit stays, and what is beside it moves. The next program is the same one, with a macro
 /// of the read-only header in that unit. It calls the overload that moves,
-/// and with the unit staying it would call the other one: 5 instead of 9. In
-/// the last two programs `g` moves with that overload, and the value stays 9.
+/// and with the unit staying it would call the other one: 5 instead of 9. So
+/// that overload stays too (WP-884); in `opening`, where a macro body has the
+/// call, all of the file stays. In the last two programs `g` moves with that
+/// overload. The value stays 9 in all.
 #[test]
 fn wp636_the_unit_around_the_place_of_an_error_stays() {
+    let _back_out = back_out::back_out();
     let enums = ["enum E { a = 4 };", "enum class E { a = 4 }; using enum E;"];
     let mut programs: Vec<_> = enums
         .iter()
@@ -733,7 +761,7 @@ fn wp636_the_unit_around_the_place_of_an_error_stays() {
 namespace legacy {{ int u() {{ return static_cast<int>(ext::a) + MORE; }} }}
 int main() {{ return legacy::u(); }}\n"
             );
-            (name, text, "", 4, vec![vec!["legacy::u()"]], 2)
+            (name, text, "", 4, vec![], 3)
         })
         .collect();
     // The opening of `f` is written and that of its declaration is not, so `f`
@@ -778,10 +806,7 @@ int main() { return legacy::g(); }\n";
             let mut kept = Vec::new();
             for (mut units, reason, mains) in stays(&right.summary) {
                 units.sort_unstable();
-                let judged = name == "plain" || name == "using-enum";
-                let why =
-                    if judged { ("diagnostic", &["m.cpp"][..]) } else { ("opening", &[][..]) };
-                assert_eq!((reason, &mains[..]), why, "{name}");
+                assert_eq!((reason, &mains[..]), ("opening", &[][..]), "{name}");
                 kept.push(units);
             }
             assert_eq!(kept, steps, "{name}");
@@ -806,16 +831,25 @@ int main() { return legacy::g(); }\n";
             gcc_agrees(standard, &right);
             let wrong = run_of("PICK()", "around-twin");
             assert_eq!(wrong.code, value + 5, "{name}");
-            if name.starts_with("kept-") {
+            if name.starts_with("kept-") || steps.is_empty() {
                 assert_eq!(wrong.stop(), "refusal_free", "{name}: {:?}", wrong.summary);
                 assert_eq!(stays(&wrong.summary), stays(&right.summary), "{name}");
                 gcc_agrees(standard, &wrong);
                 continue;
             }
-            let file = ["legacy::pick(int)", "legacy::unrelated()"];
-            let steps: Vec<_> = stays(&right.summary).into_iter().map(|stay| stay.0).collect();
-            let steps: Vec<_> = steps.iter().map(|units| &units[..]).collect();
-            is_refused(&wrong, name, &steps, "finding", &file);
+            if name == "opening" {
+                let file = ["legacy::pick(int)", "legacy::unrelated()"];
+                is_refused(&wrong, name, &[&["legacy::f()"]], "finding", &file);
+                continue;
+            }
+            // The call in the unit that stayed has a name, and what it names stays
+            // for it (WP-884). What is beside them moves.
+            assert_eq!(wrong.stop(), "refusal_free", "{name}: {:?}", wrong.summary);
+            let mut steps = stays(&right.summary);
+            steps.push((vec!["legacy::pick(int)"], "refuted_name", vec!["m.cpp"]));
+            assert_eq!(stays(&wrong.summary), steps, "{name}");
+            assert_eq!(wrong.side("movers").len(), 1, "{name}");
+            gcc_agrees(standard, &wrong);
         }
     }
 }
@@ -825,6 +859,7 @@ int main() { return legacy::g(); }\n";
 /// an overload that moves, by a macro, and would then call the other one.
 #[test]
 fn wp636_one_unit_stays_after_the_other() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/dep.h\"
 #define OPEN namespace legacy
 #define BOTH(N) OPEN { namespace { int f(); } } namespace N { namespace { int f() { return 3; } } }
@@ -852,8 +887,15 @@ int g() { return legacy::f(); }
         assert_eq!(judgments.collect::<Vec<_>>(), [Some(1), Some(1)]);
         assert_eq!(get_u64(control(&right.summary), "judgments"), Some(1));
         let wrong = run("two-twin", standard, &main.replace("MORE", "PICK()"), &extra, "");
-        assert_eq!(wrong.code, 7);
-        is_refused(&wrong, "two", &[&[f], &[go]], "finding", &["legacy::pick(int)"]);
+        assert_eq!((wrong.stop(), wrong.code), ("refusal_free", 7), "{:?}", wrong.summary);
+        // The rest moves, `pick` as the third that stays.
+        let kept = [
+            (vec![f], "split", vec!["m.cpp"]),
+            (vec![go], "diagnostic", vec!["m.cpp"]),
+            (vec!["legacy::pick(int)"], "refuted_name", vec!["m.cpp"]),
+        ];
+        assert_eq!(stays(&wrong.summary), kept);
+        same_value(standard, &wrong.root, &wrong.summary, 7);
     }
 }
 
@@ -864,6 +906,7 @@ int g() { return legacy::f(); }
 /// the image builds only if the friend line still names `::Gl`.
 #[test]
 fn wp636_a_class_with_a_friend_of_the_global_namespace_stays() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace legacy { struct B { static constexpr int k() { return 4; } }; }
 namespace acme { struct Gl {}; }
@@ -900,6 +943,7 @@ int main() { return Gl::read(legacy::F{}); }
 /// Then all that the reader reads stays, `Bits` too, and nothing is written.
 #[test]
 fn wp636_known_loss_a_stay_behind_a_planned_directive_pair_holds_back_the_reader() {
+    let _back_out = back_out::back_out();
     let headers = [
         ("h.h", "#pragma once\nnamespace legacy { struct Bits { int v = 3; }; }\n"),
         (
@@ -956,6 +1000,7 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
 /// of a `static_assert` in a header. Both name what a read-only macro writes.
 #[test]
 fn wp636_limit_an_opening_without_a_unit_moves_and_is_rejected() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace legacy { struct B { static constexpr int k() { return 4; } }; }
 #define DEPK() B::k()\n";

@@ -4,10 +4,12 @@
 //! reads it through a second variable template `D`.
 //!
 //! Every program returns another value once all its names are moved, with GCC 13, GCC 14
-//! and Clang. The judged engine and the site ladders publish nothing for any of them but
-//! one, and `slip verify` refuses the image that a person would write. The one that is
-//! published is `wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up`.
+//! and Clang. The judged engine and the site ladders publish nothing for any of them, and
+//! `slip verify` refuses the image that a person would write, but for one. That one the
+//! comparison of the emitted code refuses (WP-713):
+//! `wp630_a_lost_attempt_that_changes_the_order_of_start_up_is_refused`.
 use super::built::with_linker;
+use super::emitted_ends::{ORDER, refused};
 use super::wp463_ladders::rows;
 use super::wp584_compilers::code_at;
 use super::wp630_kiln_pin::{ENGINE, LADDERS};
@@ -24,10 +26,47 @@ pub(super) fn hand_image(
     source: &str,
     dependency: &str,
 ) -> (String, Vec<String>, Vec<i32>) {
+    let (report, values) = hand_report(others, tag, standard, source, dependency);
+    (get_str(&report, "verdict").unwrap().to_owned(), findings_of(&report), values)
+}
+
+/// The findings of a report as `kind name`, an undecided row's with its cause.
+pub(super) fn findings_of(report: &Value) -> Vec<String> {
+    let groups = get_field(report, "findings").and_then(|found| get_field(found, "groups"));
+    let findings = groups.and_then(Value::as_array).unwrap().iter();
+    let findings = findings.map(|row| {
+        let (kind, name) = (get_str(row, "kind").unwrap(), get_str(row, "name").unwrap());
+        // Why a row is undecided is part of the finding.
+        match get_str(row, "cause").filter(|_| kind == "derived_indeterminate") {
+            Some(cause) => format!("{kind} {name}: {cause}"),
+            None => format!("{kind} {name}"),
+        }
+    });
+    findings.collect()
+}
+
+/// What [`hand_image`] says, with the whole report.
+pub(super) fn hand_report(
+    others: &[oracle::Subject],
+    tag: &str,
+    standard: &str,
+    source: &str,
+    dependency: &str,
+) -> (Value, Vec<i32>) {
+    image_report(others, tag, standard, [source, &source.replace("legacy", "acme")], dependency)
+}
+
+/// The same for an image that is given.
+pub(super) fn image_report(
+    others: &[oracle::Subject],
+    tag: &str,
+    standard: &str,
+    [source, image]: [&str; 2],
+    dependency: &str,
+) -> (Value, Vec<i32>) {
     let root = test_root(&format!("wp630-{tag}-hand"));
     let (src, post, store) = (root.join("src"), root.join("post"), root.join("store"));
-    let image = source.replace("legacy", "acme");
-    for (dir, text) in [(&src, source), (&post, image.as_str())] {
+    for (dir, text) in [(&src, source), (&post, image)] {
         fs::create_dir_all(dir.join("dep")).unwrap();
         fs::write(dir.join("dep/dep.h"), dependency).unwrap();
         fs::write(dir.join("a.cpp"), text).unwrap();
@@ -72,18 +111,7 @@ pub(super) fn hand_image(
     let (code, out, err) = slip(&["verify", "-j", "1", "--plan", plan], &paths);
     assert!(matches!(code, 0 | 1), "{tag}: verify: {out}\n{err}");
 
-    let report = json::parse(&fs::read(&report).unwrap()).unwrap();
-    let groups = get_field(&report, "findings").and_then(|found| get_field(found, "groups"));
-    let findings = groups.and_then(Value::as_array).unwrap().iter();
-    let findings = findings.map(|row| {
-        let (kind, name) = (get_str(row, "kind").unwrap(), get_str(row, "name").unwrap());
-        // Why a row is undecided is part of the finding.
-        match get_str(row, "cause").filter(|_| kind == "derived_indeterminate") {
-            Some(cause) => format!("{kind} {name}: {cause}"),
-            None => format!("{kind} {name}"),
-        }
-    });
-    (get_str(&report, "verdict").unwrap().to_owned(), findings.collect(), values)
+    (json::parse(&fs::read(&report).unwrap()).unwrap(), values)
 }
 
 /// A name, the program after the declaration of the type, how the site ladders stop, and
@@ -146,6 +174,7 @@ const MASKED: &str = "template <class T> concept C = D<T> || true;\n";
 /// also where the concept hides the change.
 #[test]
 fn wp630_a_candidate_in_the_destination_that_flips_a_value_is_not_published() {
+    let _back_out = back_out::back_out();
     let dependency = "namespace dep { struct Base {}; }\nchar hit(...);\n\
                       namespace acme { char (&hit(const dep::Base &))[2]; }\n";
     let program = |uses: &str| {
@@ -218,6 +247,7 @@ fn wp630_a_candidate_in_the_destination_that_flips_a_value_is_not_published() {
 /// another. No finding names the value of `P`.
 #[test]
 fn wp630_a_specialization_for_the_destination_that_flips_a_value_is_not_published() {
+    let _back_out = back_out::back_out();
     let dependency = "template <class T> constexpr bool P = true;\n\
                       namespace acme { struct Arg; }\n\
                       template <> constexpr bool P<acme::Arg> = false;\n";
@@ -247,15 +277,32 @@ fn wp630_a_specialization_for_the_destination_that_flips_a_value_is_not_publishe
     nothing_is_published("specialization", CONCEPTS, [1, 2], dependency, &programs);
 }
 
-const NOEXCEPT_DEP: &str = "void hit(int);\nnamespace acme { void hit(int) noexcept; }\n\
+const NOEXCEPT_DEP: &str = "#define NAME(X) X\n\
+                            void hit(int);\nnamespace acme { void hit(int) noexcept; }\n\
                             template <int N> struct I { static constexpr int n = N; };\n";
 
+/// The callee is in the argument of a macro, where it is offered in no other spelling.
 fn noexcept_program(uses: &str) -> String {
     format!(
         "#include \"dep/dep.h\"\n\
-         namespace legacy {{ struct X {{ X() noexcept(noexcept(hit(0))) {{}} }}; }}\n\
+         namespace legacy {{ struct X {{ X() noexcept(noexcept(NAME(hit)(0))) {{}} }}; }}\n\
          {uses}int main() {{ return sizeof(a) / sizeof(int); }}\n"
     )
+}
+
+/// The same program with the plain name: the engine writes `::hit`, which is the function
+/// of the source, and nothing flips (WP-964).
+fn the_path_is_published(name: &str, source: &str, value: i32) {
+    let source = source.replace("NAME(hit)", "hit");
+    let gcc = both_gcc();
+    for standard in CONCEPTS {
+        let tag = format!("flip-noexcept-{name}-path-{standard}");
+        let (patch, _, summary, values) =
+            migrated_with(&gcc, &tag, standard, ENGINE, &source, NOEXCEPT_DEP);
+        assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+        assert!(patch.contains("noexcept(::hit(0))"), "{tag}: {patch}");
+        assert_eq!(values, vec![vec![value; gcc.len() + 1]; 2], "{tag}");
+    }
 }
 
 /// The constructor of the moved class is `noexcept` only in `acme`, where `hit` is
@@ -263,6 +310,7 @@ fn noexcept_program(uses: &str) -> String {
 /// specialization fits.
 #[test]
 fn wp630_a_flipped_noexcept_in_a_constraint_is_not_published() {
+    let _back_out = back_out::back_out();
     let source = noexcept_program(
         "template <class T> struct Z { static constexpr int n = 1; };\n\
          template <class T> requires (noexcept(T())) struct Z<T *> {\n\
@@ -272,6 +320,7 @@ fn wp630_a_flipped_noexcept_in_a_constraint_is_not_published() {
         "derived_changed Z<legacy::X *>::n::<value>",
         "derived_changed legacy::X::X()::<operands>",
     ];
+    the_path_is_published("constraint", &source, 1);
     let programs = [("constraint", source, "base_verified", &findings[..])];
     nothing_is_published("noexcept", CONCEPTS, [1, 2], NOEXCEPT_DEP, &programs);
 }
@@ -283,6 +332,7 @@ fn wp630_a_flipped_noexcept_in_a_constraint_is_not_published() {
 /// not the later WP-6366 (`docs/wp/WP-802.md`; reported to the front end).
 #[test]
 fn wp630_a_flipped_noexcept_behind_an_alias_is_not_published() {
+    let _back_out = back_out::back_out();
     let source = noexcept_program(
         "constexpr int fx() { return noexcept(legacy::X()) ? 1 : 2; }\n\
          template <class T> constexpr T v = fx();\n\
@@ -292,6 +342,7 @@ fn wp630_a_flipped_noexcept_behind_an_alias_is_not_published() {
         "derived_changed v<int>::<value>",
         "derived_indeterminate bindings in alias R<int>: unaccounted substitution/unaccounted",
     ];
+    the_path_is_published("alias", &source, 2);
     let programs = [("alias", source, "base_verified", &findings[..])];
     nothing_is_published("noexcept", CONCEPTS, [2, 1], NOEXCEPT_DEP, &programs);
 }
@@ -319,26 +370,25 @@ fn failing_deduction(class: &str) -> String {
     )
 }
 
-/// Known wrong, at Kiln `93c1f65b6` as well. The attempt instantiates `K<int>`, and with
-/// it the static member `St<int>::v`, whose initializer writes `n`. Without the attempt
-/// `St<long>::v` is instantiated first, so the two are initialized in the other order.
-/// The program returns 50 and the published image 7, with GCC 13, GCC 14 and Clang.
+/// The attempt instantiates `K<int>`, and with it the static member `St<int>::v`, whose
+/// initializer writes `n`. Without the attempt `St<long>::v` is instantiated first, so the
+/// two are initialized in the other order. The program returns 50 and the image would
+/// return 7, with GCC 13, GCC 14 and Clang.
 ///
 /// `slip verify` does not compare the order of start-up. Of the template it misses the
 /// failed deduction, one row that the run accepts by its outcome, because the call is the
-/// same. Of the function there is no record, and the image is `verified`.
-///
-/// Owner: the start-up order comparison (WP-631, second part). It is to refuse both
-/// images, and this test turns with it. A later front-end record of the candidates that
-/// a call's lookup found will show the lost candidate (WP-695), but not what the trial
-/// instantiated.
+/// same. Of the function there is no record, and it calls the image `verified`. The
+/// comparison of the emitted code sees the order (WP-713), and nothing is published. A
+/// later front-end record of the candidates that a call's lookup found will show the lost
+/// candidate (WP-695), but not what the trial instantiated.
 #[test]
-fn wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up() {
+fn wp630_a_lost_attempt_that_changes_the_order_of_start_up_is_refused() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let row = |value| vec![value; gcc.len() + 1];
-    for (candidate, declaration, verdict, findings) in [
-        ("template", failing_deduction("K"), "verified_by_outcome", 1),
-        ("function", "int touch(const K<int> &);".to_owned(), "verified", 0),
+    for (candidate, declaration) in [
+        ("template", failing_deduction("K")),
+        ("function", "int touch(const K<int> &);".to_owned()),
     ] {
         let (source, dependency) = lost_attempt(
             "inline int n = 7;\ntemplate <class T> struct St { static int v; };\n\
@@ -351,19 +401,10 @@ fn wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up() {
         for standard in ["c++17", "c++20", "c++23"] {
             for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
                 let tag = format!("start-up-{candidate}-{mode}-{standard}");
-                let (patch, report, summary, values) =
+                let (patch, _, summary, values) =
                     migrated_with(&gcc, &tag, standard, options, &source, &dependency);
-                assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
-                for line in ["namespace acme {", "static_assert(sizeof(touch(acme::Info{})) == 4"] {
-                    assert!(patch.contains(&format!("+{line}")), "{tag}: {line}: {patch}");
-                }
-                assert_eq!(values, [row(50), row(7)], "{tag}");
-                let units = get_field(&report, "migration_verdicts").and_then(Value::as_array);
-                let units: Vec<_> =
-                    units.unwrap().iter().map(|unit| get_str(unit, "verdict").unwrap()).collect();
-                assert_eq!(units, [verdict], "{tag}: {report:?}");
-                let found = get_field(&report, "findings").unwrap();
-                assert_eq!(get_u64(found, "total"), Some(findings), "{tag}: {report:?}");
+                refused(&tag, &summary, &patch, options, ORDER);
+                assert_eq!(values, [row(50), row(50)], "{tag}");
             }
         }
     }
@@ -383,6 +424,7 @@ fn wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up() {
 /// second one until Kiln WP-5745: its failure has no account now, so its row is undecided.
 #[test]
 fn wp630_a_lost_attempt_that_defines_a_friend_is_not_published() {
+    let _back_out = back_out::back_out();
     let (source, dependency) = lost_attempt(
         "template <class T> struct Tag { friend constexpr auto flag(Tag<T>); };\n\
          template <class T> struct Def {\n\

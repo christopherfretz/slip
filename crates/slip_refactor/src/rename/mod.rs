@@ -1,5 +1,6 @@
-//! `spec/edits.md` §9: the native rename of functions and variables
-//! (`docs/wp/WP-071.md`, `spec/landed/edits/WP-071.md`).
+//! `spec/edits.md` §9: the native rename of functions, variables and
+//! classes (`docs/wp/WP-071.md`, `spec/landed/edits/WP-071.md`; classes:
+//! `docs/wp/WP-944.md`).
 //!
 //! One run, in this order:
 //!
@@ -16,7 +17,9 @@
 //! 4. The claims: every declaration named like the old name
 //!    ([`decls::claim`]), every written reference whose referent is
 //!    ([`refs::claim`]), and every dependent name ([`dependent::claim_all`]).
-//! 5. The section: derivations joined into claims (§4.3), files indexed,
+//! 5. The answer to the request's `free_in`, when it has one
+//!    ([`free_in::answer`]), with or without a subject.
+//! 6. The section: derivations joined into claims (§4.3), files indexed,
 //!    `Edits::normalise`.
 
 mod claims;
@@ -24,6 +27,7 @@ mod decls;
 mod dependent;
 mod families;
 mod followers;
+mod free_in;
 mod refs;
 mod spec_members;
 mod subjects;
@@ -38,8 +42,8 @@ use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::sites::Sites;
 use slip_kiln::written::{self, DeclName};
-use slip_model::edits::{Changed, Edits, SCHEME};
-use slip_model::transform::{Rename, TransformKind};
+use slip_model::edits::{Changed, Edits, KeyId, Place, Report, SCHEME, Severity};
+use slip_model::transform::{Rename, TargetKind, TransformKind};
 use slip_model::{Digest, FileRef, Transform};
 
 pub(crate) use claims::{Claims, Written};
@@ -65,6 +69,16 @@ pub(crate) struct Ctx<'a, 'k, 'r> {
     /// Declarations a hook has dealt with: [`decls::claim`] claims
     /// nothing for them.
     pub settled: HashSet<DeclId>,
+}
+
+impl Ctx<'_, '_, '_> {
+    /// The request's kind allows a class (WP-944). A request of an older
+    /// kind claims what it always did: a class of the target's name is a
+    /// seed with `unsupported` (§9.1), a reference to it is
+    /// `refuse(unsupported_role)`, its constructors' names are kept.
+    pub fn asks_for_classes(&self) -> bool {
+        matches!(self.request.kind, TargetKind::Class | TargetKind::AnyWithClass)
+    }
 }
 
 /// The declaration names of the unit that matter to the rename.
@@ -128,14 +142,29 @@ pub(crate) fn run(
     followers::collect(&mut ctx);
     spec_members::collect(&mut ctx, &hits);
     subjects::flag_unreachable(&mut ctx, &hits);
+    subjects::flag_unnamed_class_places(&mut ctx);
     subjects::flag_name_taken(&mut ctx);
 
     decls::claim(&mut ctx);
     refs::claim(&mut ctx, &hits);
     dependent::claim_all(&mut ctx);
 
+    let free_in = free_in::answer(&ctx);
     let Ctx { subjects, claims, changed, .. } = ctx;
-    let (files, claims, instances, reports) = claims.finish(files, main)?;
+    let file_ref = files;
+    let (mut files, claims, instances, mut reports) = claims.finish(file_ref, main)?;
+    let free_in = free_in.map(|(answer, found)| {
+        for f in found {
+            // `Edits::normalise` joins a file listed twice.
+            let place = f.at.and_then(|(file, lo, hi)| {
+                files.push(file_ref(file)?);
+                Some(Place { file: (files.len() - 1) as u64, lo, hi })
+            });
+            let severity = Severity::Note;
+            reports.push(Report { place, severity, message: f.message, attached: false });
+        }
+        answer
+    });
     let (subjects, links) = subjects.finish(unit.ast());
     let mut edits = Edits {
         scheme: SCHEME,
@@ -152,9 +181,31 @@ pub(crate) fn run(
         instances,
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in,
     };
     edits.normalise();
     Ok((edits, looked))
+}
+
+/// The subject the name of `d` names, and how a replacement of the name is
+/// written: `d`'s origin when it is a subject (`spelled`, §9.3), or, for a
+/// constructor or a destructor, its class when that is one (WP-944: the
+/// name of either is the class's, [`decls::name_of`]). The second is a
+/// literal: the front end's entity at the name is the member, whose key is
+/// not the class's, so an obligation with the class's key would fail there
+/// (`spec/verify.md` §10.2 rule 4). What checks it is the member's key,
+/// whose parent is the class.
+pub(crate) fn subject_named(ctx: &mut Ctx<'_, '_, '_>, d: DeclId) -> Option<(KeyId, Written)> {
+    let o = origin_of(ctx, d);
+    if let Some(id) = ctx.subjects.of_decl(ctx.keys, o) {
+        return Some((id, Written::Spelled(id)));
+    }
+    if !ctx.asks_for_classes() {
+        return None;
+    }
+    let class = decls::special_member_class(ctx.unit.ast(), o)?;
+    let class = written::origin(ctx.unit, class);
+    ctx.subjects.of_decl(ctx.keys, class).map(|id| (id, Written::Literal))
 }
 
 /// The scope the AST says `d` is declared in: its semantic context, a

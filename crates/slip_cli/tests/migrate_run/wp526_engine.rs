@@ -31,7 +31,7 @@ fn keeps_the_string(name: &str, prelude: &str, value: i32) {
     let engine = migrate(&format!("wp526-engine-{name}-engine"), &source, &[], "", JUDGED, None);
     assert!(engine.patch.is_empty(), "{name}: {}", engine.patch);
     assert_eq!(engine.stop(), "base_verified", "{name}: {:?}", engine.summary);
-    let stay = "finding: Changed: all of m.cpp: legacy::S";
+    let stay = "refuted_name: legacy::S";
     assert_eq!(causes(&engine.root, &engine.summary), [stay], "{name}");
     assert_eq!(engine.code, value, "{name}");
     let ladders = migrate(&format!("wp526-engine-{name}-ladders"), &source, &[], "", LADDERS, None);
@@ -44,6 +44,7 @@ fn keeps_the_string(name: &str, prelude: &str, value: i32) {
 /// A changed string would change the value from 24 to 22.
 #[test]
 fn wp526_engine_refuses_a_string_whose_bound_is_read() {
+    let _back_out = back_out::back_out();
     let array = "template <unsigned long N> int rep(const char (&)[N], int) { return N; }
 #define ONE(x) rep(#x, x)";
     keeps_the_string("array", array, 24);
@@ -53,6 +54,7 @@ fn wp526_engine_refuses_a_string_whose_bound_is_read() {
 /// Right images that the engine rejects: the value is 49 with either text.
 #[test]
 fn wp526_engine_limit_more_forms_than_the_conditional_are_rejected() {
+    let _back_out = back_out::back_out();
     for (name, prelude) in [
         (
             "function-template",
@@ -111,6 +113,7 @@ fn prints(root: &Path, mut compiler: Command, main: &Path, standard: &str) -> St
 /// WP-609.
 #[test]
 fn wp526_engine_refuses_a_string_that_a_constant_counts() {
+    let _back_out = back_out::back_out();
     let gcc = gcc("a string that a constant counts");
     for standard in ["c++17", "c++20", "c++23"] {
         for mode in [JUDGED, LADDERS, &[]] {

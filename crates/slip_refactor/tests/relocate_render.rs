@@ -18493,15 +18493,28 @@ fn wp398_paired_nominee_pins_every_mover() {
 /// in `legacy::support`, is declared in `main.cpp` only, so it keeps the pair in
 /// `r.cpp` once every member `r.cpp` holds stays. The refusal then pins the
 /// pair's subjects as U1 keys them (the nominee's movers corpus-wide), not
-/// nothing; with `far` staying too the call is kept.
+/// nothing; with `far` staying too the call is kept. The directive in `endian` keeps
+/// an `acme::support::endian` in the image of `e.h`. Without it the namespace is not
+/// opened there (WP-932), and the call is kept as it is written.
 #[test]
 fn wp398_paired_nominee_mover_elsewhere_pinned() {
     let m = format!(
         "{WP398_M}namespace legacy {{ namespace support {{ int far() {{ return 0; }} }} }}\n"
     );
-    let files = [("e.h", WP398_E), ("r.h", WP398_R), ("r.cpp", WP398_C), ("main.cpp", m.as_str())];
     let obs: Vec<(&str, &[&str])> = vec![("main.cpp", &[][..]), ("r.cpp", &[][..])];
     let stay = "stay legacy::support::endian::read\nstay legacy::msgpack::Reader\nstay legacy::support::endian::other";
+    let files = [("e.h", WP398_E), ("r.h", WP398_R), ("r.cpp", WP398_C), ("main.cpp", m.as_str())];
+    let done = converge("wp398_far_unsplit", &files, &obs, stay);
+    let run = engine(&done);
+    assert!(run.accepted && run.clang_ok, "{:?}\n{}", run.refusals, done.summary());
+    let text = engine_text(&done, "r.cpp");
+    assert!(text.contains("(int)endian::read<T, ::acme::msgpack::Endianness>(Current)"), "{text}");
+    assert_eq!(case_exits(&done, &["main.cpp", "r.cpp"]), (Some(0), Some(0)));
+    if verify_target() {
+        assert_eq!(run.verified, Some(true), "{}", done.summary());
+    }
+    let e = WP398_E.replace("namespace endian {\n", "namespace endian {\n#define WP398_ENDIAN 1\n");
+    let files = [("e.h", e.as_str()), ("r.h", WP398_R), ("r.cpp", WP398_C), ("main.cpp", &m)];
     let done = converge("wp398_far", &files, &obs, stay);
     let run = engine(&done);
     let lo = WP398_C.find("endian::read<T").unwrap();

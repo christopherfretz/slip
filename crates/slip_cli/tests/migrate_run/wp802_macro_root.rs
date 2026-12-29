@@ -37,16 +37,18 @@ fn wp802_a_root_of_a_macro_moves_into_a_populated_destination() {
 /// Wrong twins: a call in the root, or an unqualified call that depends on a type of the
 /// root, finds the function of the destination once the root is there. The program
 /// returns 7, and the image written by hand returns 5, with every compiler. `slip verify`
-/// refuses that image and nothing is published.
+/// refuses that image and nothing is published. The callee of the first is in the argument
+/// of a macro: for a plain `h` the engine writes `::h`, which is right (WP-964).
 #[test]
 fn wp802_a_function_of_the_destination_that_a_moved_root_finds_is_not_published() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let row = |value| vec![value; gcc.len() + 1];
     for (name, before, body, after) in [
         (
             "overload",
-            "namespace acme { int h(int) { return 5; } }\nint h(long) { return 7; }\n",
-            "int moves() { return h(1); }\n",
+            "#define NAME(X) X\nnamespace acme { int h(int) { return 5; } }\nint h(long) { return 7; }\n",
+            "int moves() { return NAME(h)(1); }\n",
             "int main() { return legacy::moves(); }\n",
         ),
         (
@@ -67,6 +69,15 @@ fn wp802_a_function_of_the_destination_that_a_moved_root_finds_is_not_published(
     ] {
         let source = format!("{before}{OPEN}{body}}}\n{after}");
         for standard in STANDARDS {
+            if name == "overload" {
+                let tag = format!("macro-root-{name}-path-{standard}");
+                let plain = source.replace("NAME(h)", "h");
+                let (patch, _, summary, values) =
+                    migrated_with(&gcc, &tag, standard, ENGINE, &plain, "");
+                assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+                assert!(patch.contains("return ::h(1);"), "{tag}: {patch}");
+                assert_eq!(values, [row(7), row(7)], "{tag}");
+            }
             for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
                 let tag = format!("macro-root-{name}-{mode}-{standard}");
                 let (patch, _, summary, values) =

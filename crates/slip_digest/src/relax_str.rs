@@ -38,6 +38,7 @@ use slip_kiln::kiln::requal::{RequalSession, StringizedKind, stringized_literal_
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager};
 use slip_model::Digest;
 use slip_model::overlay::Overlay;
+use slip_model::relaxed::Gap;
 use slip_model::wire::Encoder;
 
 use crate::relax::{MarkedPart, SiteDecision, SiteKind, StringSiteData};
@@ -472,10 +473,22 @@ pub(crate) fn eval_string_site(
     // covered by a markable edit in a clean, non-scratch file.
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
     let mut aligned: Vec<AlignedTok<'_>> = Vec::with_capacity(literal.argument.len());
+    let mut gap = None;
+    // Where the token before ends, if a real file has it.
+    let mut before = None;
     for tok in literal.argument {
         let mut edited_by: Option<usize> = None;
+        let mut end = None;
         if !sm.is_written_in_scratch_space(tok.sp_loc) && sm.load_report(tok.file).is_clean() {
             let path = paths.entry(tok.file).or_insert_with(|| subject_path(tok.file));
+            // A buffer that is no file, as the macros of the command line, has a
+            // name in angle brackets for a path (`map::with_input`).
+            if !path.is_empty() && !path.starts_with(b"<") {
+                if gap.is_none() && !tok.sep_before && before == Some((tok.file, tok.tok_lo)) {
+                    gap = Some(Gap { path: path.clone(), offset: u64::from(tok.tok_lo) });
+                }
+                end = Some((tok.file, tok.tok_hi));
+            }
             if !path.is_empty() {
                 let tok_lo_u64 = u64::from(tok.tok_lo);
                 let tok_hi_u64 = u64::from(tok.tok_hi);
@@ -496,6 +509,7 @@ pub(crate) fn eval_string_site(
                 }
             }
         }
+        before = end;
         aligned.push(AlignedTok {
             sp_bytes: tok.sp_bytes,
             tok_lo: tok.tok_lo,
@@ -513,6 +527,10 @@ pub(crate) fn eval_string_site(
     // spans is ever dropped (WA1/MF1).
     let mut parts: Vec<MarkedPart> = Vec::new();
     let mut marks: Vec<u64> = Vec::new();
+    // The separators inside the marked runs, which the marker stands for. Step 2r
+    // compares them (WP-929). They are counted from the end of a run: an edit can
+    // change how many components stand before the name's last one.
+    let mut spaces: Vec<(u64, u64)> = Vec::new();
     let mut unmarked = literal.prefix;
     let mut i = 0usize;
     while i < aligned.len() {
@@ -543,6 +561,9 @@ pub(crate) fn eval_string_site(
             {
                 return SiteDecision::NotAdmitted;
             }
+            let run = marks.len() as u64;
+            let inside = (start + 1..i).filter(|&at| aligned[at].sep_before);
+            spaces.extend(inside.map(|at| (run, (i - 1 - at) as u64)));
             parts.push(MarkedPart::Marked(m.payload()));
             marks.push(m.claim_id);
         } else {
@@ -566,7 +587,15 @@ pub(crate) fn eval_string_site(
     }
 
     let kind_tag = u64::from(string_kind::row(&StringKind::Ordinary).tag);
-    SiteDecision::String(StringSiteData { kind, kind_tag, elem_type_digest, parts, marks })
+    SiteDecision::String(StringSiteData {
+        kind,
+        kind_tag,
+        elem_type_digest,
+        parts,
+        marks,
+        spaces,
+        gap,
+    })
 }
 
 /// Diagnostic counts from evaluating §4.2 conditions 2, 3 (KG1), and 4 (KG5)

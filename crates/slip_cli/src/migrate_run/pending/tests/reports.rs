@@ -115,6 +115,9 @@ fn shard(r: &Reader, rules: Digest) -> Shard {
             column: 1,
         }),
         pending_sites: r.sites,
+        differing_rows: None,
+        outcome_digest: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -124,6 +127,8 @@ fn shard(r: &Reader, rules: Digest) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     };
     shard.validate().unwrap();

@@ -191,6 +191,7 @@ fn map_shard(
         instances: vec![],
         insertions,
         insert_groups: vec![],
+        free_in: None,
     };
     edits.normalise();
     let shard = Shard {
@@ -221,6 +222,9 @@ fn map_shard(
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        outcome_digest: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -230,6 +234,8 @@ fn map_shard(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     };
     shard.validate().unwrap();
@@ -472,6 +478,7 @@ fn insert_spelled_obligation_unseen_fails() {
         instances: vec![],
         insertions: vec![ins],
         insert_groups: vec![],
+        free_in: None,
     };
     edits.normalise();
     let mut map_round1 = base_shard;

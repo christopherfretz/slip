@@ -15,10 +15,11 @@ use super::common::{
 };
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, causes,
-    cmdline_skipped, consulted, digests, edits, existing_use, facts, found, insertions, made_by,
-    names, negatives, one_sided_derived, open, owned_lists, ownership, ownership_pending, pins,
-    read_container, read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings,
-    token_homes, token_use, verdict, watched,
+    cmdline_skipped, consulted, differing_rows, digests, edits, existing_use, facts, found,
+    free_in, fresh_name, insertions, made_by, names, negatives, one_sided_derived, open,
+    outcome_digest, owned_lists, ownership, ownership_pending, pins, read_container,
+    read_only_cuts, rebuilt_use, relaxed, render_container, seal, spellings, token_homes,
+    token_use, uncovered, verdict, watched,
 };
 
 const HEADER: u64 = 1;
@@ -42,6 +43,7 @@ const TOKEN_USE: u64 = token_use::ID;
 const TOKEN_HOMES: u64 = token_homes::ID;
 const WATCHED_ROWS: u64 = watched::ID;
 const INSERTIONS: u64 = insertions::ID;
+const FREE_IN: u64 = free_in::ID;
 const FACTS: u64 = facts::ID;
 const CONSULTED: u64 = consulted::ID;
 const RELAXED: u64 = relaxed::ID;
@@ -55,6 +57,8 @@ const CAUSES: u64 = causes::ID;
 const BLAME: u64 = blame::ID;
 const ONE_SIDED_DERIVED: u64 = one_sided_derived::ID;
 const ATTEMPT_BLAME: u64 = 69;
+const UNCOVERED: u64 = uncovered::ID;
+const FRESH_NAME: u64 = fresh_name::ID;
 const BY_OUTCOME: u64 = by_outcome::ID;
 const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 /// Section 51 (critical): content id of the base image (`IMAG`) observed by a
@@ -62,6 +66,10 @@ const INCOMPLETE: u64 = spellings::INCOMPLETE_ID;
 const BASE_IMAGE: u64 = 51;
 /// Content id of the observer's pending ownership evidence (WP-477).
 const PENDING_SITES: u64 = 52;
+const DIFFERING_ROWS: u64 = differing_rows::ID;
+/// Content id of the front end's symbols of the parsed image (WP-713).
+const SYMBOLS: u64 = 57;
+const OUTCOME_DIGEST: u64 = outcome_digest::ID;
 
 use super::MESSAGE_MAX;
 
@@ -92,11 +100,15 @@ enum Loc {
     TokenHomes(token_homes::Loc),
     WatchedRows(watched::Loc),
     Insertions(insertions::Loc),
+    FreeIn(free_in::Loc),
     Facts(facts::Loc),
     Consulted(consulted::Loc),
     Relaxed(relaxed::Loc),
     OwnedLists(owned_lists::Loc),
     PendingSites,
+    DifferingRows(differing_rows::Loc),
+    Symbols,
+    OutcomeDigest(outcome_digest::Loc),
     OwnershipPending(ownership_pending::Loc),
     Pins(pins::Loc),
     /// A migration shard (`consulted` present) with a `refuse` claim in `edits`
@@ -107,8 +119,10 @@ enum Loc {
     MadeBy(made_by::Loc),
     ByOutcome(by_outcome::Loc),
     Causes(causes::Loc),
+    FreshName,
     Blame(blame::Loc),
     OneSidedDerived(one_sided_derived::Loc),
+    Uncovered(uncovered::Loc),
     BaseImage,
 }
 
@@ -136,11 +150,15 @@ impl Loc {
             Loc::TokenHomes(l) => l.path(),
             Loc::WatchedRows(l) => l.path(),
             Loc::Insertions(l) => l.path(),
+            Loc::FreeIn(l) => l.path(),
             Loc::Facts(l) => l.path(),
             Loc::Consulted(l) => l.path(),
             Loc::Relaxed(l) => l.path(),
             Loc::OwnedLists(l) => l.path(),
             Loc::PendingSites => "sections.pending_sites".to_owned(),
+            Loc::DifferingRows(l) => l.path(),
+            Loc::Symbols => "sections.symbols".to_owned(),
+            Loc::OutcomeDigest(l) => l.path(),
             Loc::OwnershipPending(l) => l.path(),
             Loc::Pins(l) => l.path(),
             Loc::NoPins => "sections.pins".to_owned(),
@@ -149,8 +167,10 @@ impl Loc {
             Loc::MadeBy(l) => l.path(),
             Loc::ByOutcome(l) => l.path(),
             Loc::Causes(l) => l.path(),
+            Loc::FreshName => fresh_name::PATH.to_owned(),
             Loc::Blame(l) => l.path(),
             Loc::OneSidedDerived(l) => l.path(),
+            Loc::Uncovered(l) => l.path(),
             Loc::BaseImage => "sections.base_image".to_owned(),
         }
     }
@@ -305,6 +325,10 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Insertions(l), what));
     }
+    // `free_in`, id 60 (WP-943).
+    if let Some((l, what)) = s.edits.as_ref().and_then(free_in::violation) {
+        return Some((Loc::FreeIn(l), what));
+    }
     // WP-175: sections 40 (`facts`) and 41 (`consulted`).
     if let Some(f) = &s.facts
         && let Some((l, what)) = facts::violation(f, phase, status)
@@ -316,7 +340,7 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Consulted(l), what));
     }
-    // `relaxed`, id 45 (WP-187; 42 retired by WP-189 FR2).
+    // `relaxed`, id 58 (WP-187; 42, 45 and 54 are retired).
     if let Some(r) = &s.relaxed {
         let cx =
             relaxed::Context { phase, status, verdict_kind: s.verdict.as_ref().map(|v| v.kind) };
@@ -379,6 +403,22 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
             "a pending_sites section in a shard whose status is not ok",
         ));
     }
+    // `differing_rows`, id 56 (critical; WP-799).
+    if let Some(rows) = &s.differing_rows
+        && let Some((l, what)) =
+            differing_rows::violation(rows, phase, status, s.verdict.as_ref().map(|v| v.kind))
+    {
+        return Some((Loc::DifferingRows(l), what));
+    }
+    if s.symbols.is_some() && status != Status::Ok {
+        return Some((Loc::Symbols, "a symbols section in a shard whose status is not ok"));
+    }
+    // `outcome_digest`, id 59 (critical; WP-953).
+    if let Some(x) = &s.outcome_digest
+        && let Some((l, what)) = outcome_digest::violation(x, phase, status)
+    {
+        return Some((Loc::OutcomeDigest(l), what));
+    }
     // `read_only_cuts`, id 64 (ignorable): last.
     if let Some(c) = &s.read_only_cuts
         && let Some((l, what)) = read_only_cuts::violation(c, phase, status)
@@ -393,6 +433,12 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     if let Some((l, what)) = causes::violation(s) {
         return Some((Loc::Causes(l), what));
     }
+    // `fresh_name`, id 71 (ignorable; WP-948).
+    if let Some(f) = &s.fresh_name
+        && let Some(what) = fresh_name::violation(f, phase, status, s.verdict.as_ref())
+    {
+        return Some((Loc::FreshName, what));
+    }
     // `blame`, id 67 (ignorable; WP-287).
     if let Some((l, what)) = blame::violation(s) {
         return Some((Loc::Blame(l), what));
@@ -402,6 +448,10 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
         && let Some((l, what)) = one_sided_derived::violation(o, phase, status, s.verdict.as_ref())
     {
         return Some((Loc::OneSidedDerived(l), what));
+    }
+    // `uncovered`, id 70 (ignorable; WP-947).
+    if let Some((l, what)) = uncovered::violation(s) {
+        return Some((Loc::Uncovered(l), what));
     }
     None
 }
@@ -473,8 +523,6 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
         (CONSULTED, section(s.consulted.as_ref(), consulted::encode)),
         (OWNED_LISTS, section(s.owned_lists.as_ref(), owned_lists::encode)),
         (OWNERSHIP_PENDING, section(s.ownership_pending.as_ref(), ownership_pending::encode)),
-        // `relaxed` is id 45 since WP-189 FR2 (42 retired), after `ownership_pending`.
-        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (PINS, section(s.pins.as_ref(), |e, x| pins::encode(e, x))),
         (
             CMDLINE_SKIPPED,
@@ -505,6 +553,16 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
                 e.digest(d);
             }),
         ),
+        (DIFFERING_ROWS, section(s.differing_rows.as_ref(), differing_rows::encode)),
+        (
+            SYMBOLS,
+            section(s.symbols.as_ref(), |e, d| {
+                e.digest(d);
+            }),
+        ),
+        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
+        (OUTCOME_DIGEST, section(s.outcome_digest.as_ref(), outcome_digest::encode)),
+        (FREE_IN, section(s.edits.as_ref().and_then(|e| e.free_in.as_ref()), free_in::encode)),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
@@ -514,6 +572,8 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
             ATTEMPT_BLAME,
             section(s.blame.as_ref().filter(|b| !b.attempts.is_empty()), blame::encode_attempts),
         ),
+        (UNCOVERED, section(s.uncovered.as_ref(), |e, x| uncovered::encode(e, x))),
+        (FRESH_NAME, section(s.fresh_name.as_ref(), fresh_name::encode)),
     ];
     for (id, bytes) in &optional {
         if let Some(bytes) = bytes {
@@ -527,6 +587,9 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
 /// shard predates the `names` section (WP-112), and one without it is
 /// not "a shard without notes"; a store written before is parsed again.
 const FIRST_READ: u32 = 2;
+
+/// Why a `free_in` section (60) without the section it completes is refused.
+const NO_EDITS_FREE_IN: &str = "a free_in section in a shard with no edits section";
 
 /// Why a shard older than [`FIRST_READ`] is refused.
 const OLDER: &str = "shard version older than this reader reads (it predates the names \
@@ -564,7 +627,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             CONSULTED,
             OWNED_LISTS,
             OWNERSHIP_PENDING,
-            RELAXED,
             PINS,
             CMDLINE_SKIPPED,
             RULE_USE,
@@ -572,12 +634,19 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             INCOMPLETE,
             BASE_IMAGE,
             PENDING_SITES,
+            DIFFERING_ROWS,
+            SYMBOLS,
+            RELAXED,
+            OUTCOME_DIGEST,
+            FREE_IN,
             READ_ONLY_CUTS,
             MADE_BY,
             CAUSES,
             BLAME,
             ONE_SIDED_DERIVED,
             ATTEMPT_BLAME,
+            UNCOVERED,
+            FRESH_NAME,
         ],
     )?;
     if opened.version < FIRST_READ {
@@ -609,7 +678,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         consulted,
         owned_lists,
         ownership_pending,
-        relaxed,
         pins_sec,
         cmdline_skipped,
         rule_use,
@@ -617,12 +685,19 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         incomplete_sec,
         base_image_sec,
         pending_sites_sec,
+        differing_rows_sec,
+        symbols_sec,
+        relaxed,
+        outcome_digest_sec,
+        free_in_sec,
         read_only_cuts,
         made_by,
         causes_sec,
         blame_sec,
         one_sided_derived_sec,
         attempt_blame_sec,
+        uncovered_sec,
+        fresh_name_sec,
     ] = opened.sections;
 
     let mut d = super::required(header, end, "shard has no header section")?;
@@ -682,6 +757,18 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             };
             e.insertions = claims;
             e.insert_groups = groups;
+            Some(at)
+        }
+    };
+    let free_in_at = match free_in_sec {
+        None => None,
+        Some(mut d) => {
+            let (f, at) = free_in::decode(&mut d)?;
+            d.finish()?;
+            let Some(e) = edits.as_mut() else {
+                return Err(malformed(at.section, NO_EDITS_FREE_IN));
+            };
+            e.free_in = Some(f);
             Some(at)
         }
     };
@@ -860,6 +947,31 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(id), at)
         }
     };
+    let (symbols, symbols_at) = match symbols_sec {
+        None => (None, 0),
+        Some(mut d) => {
+            let at = d.offset();
+            let id = d.digest()?;
+            d.finish()?;
+            (Some(id), at)
+        }
+    };
+    let (outcome_digest, outcome_digest_at) = match outcome_digest_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = outcome_digest::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
+    let (differing_rows, differing_rows_at) = match differing_rows_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = differing_rows::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (ownership_pending, ownership_pending_at) = match ownership_pending {
         None => (None, None),
         Some(mut d) => {
@@ -908,6 +1020,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (fresh_name, fresh_name_at) = match fresh_name_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = fresh_name::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
     let (causes, causes_at) = match causes_sec {
         None => (None, None),
         Some(mut d) => {
@@ -952,6 +1072,14 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             (Some(v), Some(at))
         }
     };
+    let (uncovered, uncovered_at) = match uncovered_sec {
+        None => (None, None),
+        Some(mut d) => {
+            let (v, at) = uncovered::decode(&mut d)?;
+            d.finish()?;
+            (Some(v), Some(at))
+        }
+    };
 
     let shard = Shard {
         observer,
@@ -982,6 +1110,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         owned_lists,
         ownership_pending,
         pending_sites,
+        differing_rows,
+        symbols,
+        outcome_digest,
         pins,
         cmdline_skipped,
         read_only_cuts,
@@ -990,6 +1121,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         causes,
         blame,
         one_sided_derived,
+        uncovered,
+        fresh_name,
         base_image,
     };
     if let Some((l, what)) = violation(&shard) {
@@ -1063,6 +1196,9 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("an insertions violation without insertions"),
                 |o| o.of(l),
             ),
+            Loc::FreeIn(l) => free_in_at
+                .as_ref()
+                .map_or_else(|| unreachable!("a free_in violation without free_in"), |o| o.of(l)),
             Loc::Facts(l) => facts_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a facts violation without facts"), |o| o.of(l)),
@@ -1078,6 +1214,15 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 |o| o.of(l),
             ),
             Loc::PendingSites => pending_sites_at,
+            Loc::DifferingRows(l) => differing_rows_at.as_ref().map_or_else(
+                || unreachable!("a differing_rows violation without differing_rows"),
+                |o| o.of(l),
+            ),
+            Loc::Symbols => symbols_at,
+            Loc::OutcomeDigest(l) => outcome_digest_at.as_ref().map_or_else(
+                || unreachable!("an outcome_digest violation without outcome_digest"),
+                |o| o.of(l),
+            ),
             Loc::OwnershipPending(l) => ownership_pending_at.as_ref().map_or_else(
                 || unreachable!("an ownership_pending violation without ownership_pending"),
                 |o| o.of(l),
@@ -1104,6 +1249,8 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 || unreachable!("a by_outcome violation without by_outcome"),
                 |o| o.of(l),
             ),
+            Loc::FreshName => fresh_name_at
+                .unwrap_or_else(|| unreachable!("a fresh_name violation without fresh_name")),
             Loc::Causes(l) => causes_at
                 .as_ref()
                 .map_or_else(|| unreachable!("a causes violation without causes"), |o| o.of(l)),
@@ -1112,6 +1259,10 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
                 .map_or_else(|| unreachable!("a blame violation without blame"), |o| o.of(l)),
             Loc::OneSidedDerived(l) => one_sided_derived_at.as_ref().map_or_else(
                 || unreachable!("a one_sided_derived violation without one_sided_derived"),
+                |o| o.of(l),
+            ),
+            Loc::Uncovered(l) => uncovered_at.as_ref().map_or_else(
+                || unreachable!("an uncovered violation without uncovered"),
                 |o| o.of(l),
             ),
             Loc::BaseImage => base_image_at,
@@ -1124,7 +1275,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
 // ---------------------------------------------------------------------------
 // JSON
 
-const SECTION_NAMES: [SectionName; 38] = [
+const SECTION_NAMES: [SectionName; 44] = [
     SectionName { id: HEADER, name: "header", required: true },
     SectionName { id: OUTCOME, name: "outcome", required: true },
     SectionName { id: INPUTS, name: "inputs", required: false },
@@ -1149,7 +1300,6 @@ const SECTION_NAMES: [SectionName; 38] = [
     SectionName { id: CONSULTED, name: "consulted", required: false },
     SectionName { id: OWNED_LISTS, name: "owned_lists", required: false },
     SectionName { id: OWNERSHIP_PENDING, name: "ownership_pending", required: false },
-    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: PINS, name: "pins", required: false },
     SectionName { id: CMDLINE_SKIPPED, name: "cmdline_skipped", required: false },
     SectionName { id: RULE_USE, name: "rule_use", required: false },
@@ -1157,12 +1307,19 @@ const SECTION_NAMES: [SectionName; 38] = [
     SectionName { id: INCOMPLETE, name: "incomplete", required: false },
     SectionName { id: BASE_IMAGE, name: "base_image", required: false },
     SectionName { id: PENDING_SITES, name: "pending_sites", required: false },
+    SectionName { id: DIFFERING_ROWS, name: "differing_rows", required: false },
+    SectionName { id: SYMBOLS, name: "symbols", required: false },
+    SectionName { id: RELAXED, name: "relaxed", required: false },
+    SectionName { id: OUTCOME_DIGEST, name: "outcome_digest", required: false },
+    SectionName { id: FREE_IN, name: "free_in", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
     SectionName { id: BLAME, name: "blame", required: false },
     SectionName { id: ONE_SIDED_DERIVED, name: "one_sided_derived", required: false },
     SectionName { id: ATTEMPT_BLAME, name: "attempt_blame", required: false },
+    SectionName { id: UNCOVERED, name: "uncovered", required: false },
+    SectionName { id: FRESH_NAME, name: "fresh_name", required: false },
 ];
 
 #[allow(
@@ -1260,9 +1417,6 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(x) = &s.ownership_pending {
         sections.push(("ownership_pending", ownership_pending::render(x)));
     }
-    if let Some(x) = &s.relaxed {
-        sections.push(("relaxed", relaxed::render(x)));
-    }
     if let Some(x) = &s.pins {
         sections.push(("pins", pins::render(x)));
     }
@@ -1284,6 +1438,21 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(id) = &s.pending_sites {
         sections.push(("pending_sites", json_digest(id)));
     }
+    if let Some(rows) = &s.differing_rows {
+        sections.push(("differing_rows", differing_rows::render(rows)));
+    }
+    if let Some(id) = &s.symbols {
+        sections.push(("symbols", json_digest(id)));
+    }
+    if let Some(x) = &s.relaxed {
+        sections.push(("relaxed", relaxed::render(x)));
+    }
+    if let Some(x) = &s.outcome_digest {
+        sections.push(("outcome_digest", outcome_digest::render(x)));
+    }
+    if let Some(x) = s.edits.as_ref().and_then(|e| e.free_in.as_ref()) {
+        sections.push(("free_in", free_in::render(x)));
+    }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
     }
@@ -1301,6 +1470,12 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     }
     if let Some(b) = s.blame.as_ref().filter(|b| !b.attempts.is_empty()) {
         sections.push(("attempt_blame", blame::render_attempts(b)));
+    }
+    if let Some(x) = &s.uncovered {
+        sections.push(("uncovered", uncovered::render(x)));
+    }
+    if let Some(x) = &s.fresh_name {
+        sections.push(("fresh_name", fresh_name::render(x)));
     }
     render_container(Shard::KIND, Shard::VERSION, &SECTION_NAMES, sections, extras)
 }
@@ -1337,7 +1512,6 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         consulted,
         owned_lists,
         ownership_pending,
-        relaxed,
         pins_sec,
         cmdline_skipped,
         rule_use,
@@ -1345,12 +1519,19 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         incomplete_sec,
         base_image_sec,
         pending_sites_sec,
+        differing_rows_sec,
+        symbols_sec,
+        relaxed,
+        outcome_digest_sec,
+        free_in_sec,
         read_only_cuts,
         made_by,
         causes_sec,
         blame_sec,
         one_sided_derived_sec,
         attempt_blame_sec,
+        uncovered_sec,
+        fresh_name_sec,
     ] = s.known
     else {
         unreachable!("read_container returns every required section")
@@ -1396,6 +1577,14 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         };
         e.insertions = claims;
         e.insert_groups = groups;
+    }
+    if let Some(v) = free_in_sec {
+        let at = sections.key("free_in");
+        let f = free_in::read(v, &at)?;
+        let Some(e) = edits.as_mut() else {
+            return Err(at.error(NO_EDITS_FREE_IN));
+        };
+        e.free_in = Some(f);
     }
     let digests = digests.map(|v| digests::read(v, &sections.key("digests"))).transpose()?;
     let verdict = verdict.map(|v| verdict::read(v, &sections.key("verdict"))).transpose()?;
@@ -1443,6 +1632,13 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         owned_lists.map(|v| owned_lists::read(v, &sections.key("owned_lists"))).transpose()?;
     let pending_sites =
         pending_sites_sec.map(|v| read_digest(v, &sections.key("pending_sites"))).transpose()?;
+    let differing_rows = differing_rows_sec
+        .map(|v| differing_rows::read(v, &sections.key("differing_rows")))
+        .transpose()?;
+    let symbols = symbols_sec.map(|v| read_digest(v, &sections.key("symbols"))).transpose()?;
+    let outcome_digest = outcome_digest_sec
+        .map(|v| outcome_digest::read(v, &sections.key("outcome_digest")))
+        .transpose()?;
     let ownership_pending = ownership_pending
         .map(|v| ownership_pending::read(v, &sections.key("ownership_pending")))
         .transpose()?;
@@ -1456,6 +1652,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let made_by = made_by.map(|v| made_by::read(v, &sections.key("made_by"))).transpose()?;
     let by_outcome =
         by_outcome_sec.map(|v| by_outcome::read(v, &sections.key("by_outcome"))).transpose()?;
+    let fresh_name =
+        fresh_name_sec.map(|v| fresh_name::read(v, &sections.key("fresh_name"))).transpose()?;
     let causes = causes_sec.map(|v| causes::read(v, &sections.key("causes"))).transpose()?;
     let mut blame = blame_sec.map(|v| blame::read(v, &sections.key("blame"))).transpose()?;
     if let Some(v) = attempt_blame_sec {
@@ -1473,6 +1671,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
     let one_sided_derived = one_sided_derived_sec
         .map(|v| one_sided_derived::read(v, &sections.key("one_sided_derived")))
         .transpose()?;
+    let uncovered =
+        uncovered_sec.map(|v| uncovered::read(v, &sections.key("uncovered"))).transpose()?;
 
     let shard = Shard {
         observer,
@@ -1503,6 +1703,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         owned_lists,
         ownership_pending,
         pending_sites,
+        differing_rows,
+        symbols,
+        outcome_digest,
         pins,
         cmdline_skipped,
         read_only_cuts,
@@ -1511,6 +1714,8 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         causes,
         blame,
         one_sided_derived,
+        uncovered,
+        fresh_name,
         base_image,
     };
     if let Some((l, what)) = violation(&shard) {

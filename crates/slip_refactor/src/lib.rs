@@ -26,6 +26,7 @@
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 
+pub mod declared_twice;
 pub mod relocate;
 mod rename;
 
@@ -52,8 +53,8 @@ use slip_model::{Counter, Digest, FileRef, Transform};
 /// `files` does not know, a unit without a main file. Everything about
 /// the subject is in the `Edits`, which has passed `Edits::normalise`,
 /// satisfies §4.7, and has `failure`, `groups` and `renamed` empty (§9.6;
-/// `reports` holds only `Severity::Note` entries for `captured_at_instance`
-/// refusals, §9.4).
+/// `reports` holds only `Severity::Note` entries, for `captured_at_instance`
+/// refusals, §9.4, and for a new name taken where `free_in` asks, §9.5).
 ///
 /// `run` is a function of the unit: two parses of the same inputs give
 /// equal `Edits`.

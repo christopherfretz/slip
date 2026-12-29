@@ -131,6 +131,10 @@ pub(super) fn refusals_at(side: &str, summary: &Value) -> Vec<(String, String)> 
         .flat_map(|reader| rows(reader, "rows"))
         .map(|row| {
             let evidence = get_field(row, "evidence").unwrap();
+            // The comparison refuses a reader with a text and no finding.
+            if let Some(text) = evidence.as_str() {
+                return (text.to_owned(), String::new());
+            }
             let what = get_field(evidence, side).and_then(|at| get_str(at, "what"));
             (get_str(evidence, "kind").unwrap().to_owned(), what.unwrap_or_default().to_owned())
         })
@@ -261,6 +265,7 @@ fn every_form_of_a_synthesized_guides_constraint_moves() {
 /// published.
 #[test]
 fn a_synthesized_guides_wrong_twin_is_never_published() {
+    let _back_out = back_out::back_out();
     let twins = [
         ("fold", TUP.replace('@', "*"), USES_TUP, [Some(7), None]),
         ("three-classes", THREE.to_owned(), USES_THREE, [None, None]),
@@ -383,13 +388,14 @@ fn earlier(shape: &str, uses: &str) -> (String, String) {
 
 /// 7 as written and 50 when everything moves, with either compiler.
 const BOTH: [Option<i32>; 2] = [Some(7), Some(50)];
+const ORDER: &str = "the initialisers run in another order";
 
 /// The judged engine and the site ladders publish none of the six. With
-/// `START` the engine has nothing but undecided rows to refuse them for.
-/// A rule that accepts an undecided reader because its rows are equal must
-/// therefore not be used without a comparison of the compiled code.
+/// `START` verify has nothing but undecided rows, so the comparison of the
+/// compiled code decides (WP-799), and the initialisers run in another order.
 #[test]
 fn an_earlier_instantiation_by_a_guides_constraint_is_not_published() {
+    let _back_out = back_out::back_out();
     for standard in STANDARDS {
         for (programs, ladders, starts) in
             [(START, "reader_not_accepted", true), (KEPT, "base_verified", false)]
@@ -407,9 +413,9 @@ fn an_earlier_instantiation_by_a_guides_constraint_is_not_published() {
                     if mode == "engine" {
                         assert_changes(&tag, standard, &root, (&header, &owned), BOTH);
                         let refused = refusals(&summary);
-                        let account = |(_, cause): &(String, String)| cause == ACCOUNT;
+                        let order = |(why, _): &(String, String)| why.contains(ORDER);
                         let changed = |(kind, _): &(String, String)| kind.ends_with("Changed");
-                        assert!(!starts || refused.iter().any(account), "{tag}: {refused:?}");
+                        assert_eq!(refused.iter().any(order), starts, "{tag}: {refused:?}");
                         assert_eq!(refused.iter().any(changed), !starts, "{tag}: {refused:?}");
                     }
                 }

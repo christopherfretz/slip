@@ -87,6 +87,9 @@ fn verify_shard(
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        outcome_digest: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -96,6 +99,8 @@ fn verify_shard(
         causes: None,
         blame: None,
         one_sided_derived,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }

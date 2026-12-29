@@ -384,7 +384,9 @@ fn range_for(w: &mut Walk<'_>, s: &mut Stream, st: StmtId) -> StmtId {
         .map(|id| w.ast.templates.oper_lookups.candidates(id).iter().map(|c| c.decl).collect());
     s.opt(oper_decls.is_some());
     if let Some(decls) = oper_decls {
+        let start = s.as_bytes().len();
         w.write_refs_sorted(s, &decls);
+        w.relax_stmt_candidate(s, st, decls, start);
     }
     body
 }
@@ -832,6 +834,7 @@ mod tests {
                 reach_net: false,
                 tokens: &[],
                 owned_lists: false,
+                symbols: None,
             };
             RESCAN_STMTS.with(|c| c.set(rescan));
             let _guard = Reset;

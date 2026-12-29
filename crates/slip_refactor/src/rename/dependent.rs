@@ -168,7 +168,22 @@ pub(crate) fn claim_all(ctx: &mut Ctx<'_, '_, '_>) {
         return;
     }
     let rows = written::instances(ctx.unit);
+    // `friend T::T();`: the table's entry has no referent, the friend's form
+    // names the member (WP-944).
+    let befriended = if ctx.asks_for_classes() {
+        written::befriended_special_members(ctx.unit)
+    } else {
+        HashMap::new()
+    };
     for name in &names {
+        let at = ctx.unit.ast().written_refs.tilde(name.entry).unwrap_or(name.name.lo);
+        if let Some(&member) = befriended.get(&at.to_raw()) {
+            match super::subject_named(ctx, member) {
+                Some((id, w)) => ctx.claims.replace(&ctx.sites, name.name, &[id], w),
+                None => ctx.claims.keep(&ctx.sites, name.name),
+            }
+            continue;
+        }
         claim(ctx, name, rows.get(&name.name).map_or(&[][..], Vec::as_slice));
     }
 }
@@ -324,12 +339,7 @@ fn claim_row1(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName) {
     for raw in decls {
         let e = ctx.unit.ast().strip_shadow(raw);
         let named = decls::name_of(ctx.unit.ast(), e) == Some(ctx.old);
-        let subject = if named {
-            let o = super::origin_of(ctx, e);
-            ctx.subjects.of_decl(ctx.keys, o)
-        } else {
-            None
-        };
+        let subject = if named { super::subject_named(ctx, e).map(|(id, _)| id) } else { None };
         if let Some(k) = subject {
             subjects.insert(k);
         } else {
@@ -393,12 +403,7 @@ fn bound(ctx: &mut Ctx<'_, '_, '_>, row: Row) -> Option<Bound> {
     let ast = ctx.unit.ast();
     let e = ast.strip_shadow(row.entity?);
     let named = decls::name_of(ast, e) == Some(ctx.old);
-    let subject = if named {
-        let o = super::origin_of(ctx, e);
-        ctx.subjects.of_decl(ctx.keys, o)
-    } else {
-        None
-    };
+    let subject = if named { super::subject_named(ctx, e).map(|(id, _)| id) } else { None };
     Some(Bound { row, subject, named })
 }
 
@@ -1472,6 +1477,7 @@ mod tests {
             kind: TargetKind::Function,
             new_name: new_name.as_bytes().to_vec(),
             dependent: Dependent::Offer,
+            free_in: Vec::new(),
         };
         let obs = tree.observer("main.cpp", "c++20", &[]);
         let mut o = ParseOptions::default();

@@ -2,6 +2,7 @@
 //! programs have no standard header. They give the same result as C++17, C++20
 //! and C++23, and run as C++23.
 use super::built::{gcc, with_linker};
+use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp584_compilers::{code_at, published};
@@ -65,6 +66,8 @@ fn judge_within(
 const REST: &str = "legacy::helper(); \
 legacy::operator==(const legacy::Arg &, const legacy::Arg &); \
 legacy::swap(legacy::Arg &, legacy::Arg &); legacy::swaps; legacy::text()";
+/// The one stay for the `swap` that the library would replace.
+const SWAP: &str = "emitted: legacy::swap(legacy::Arg &, legacy::Arg &)";
 /// The row and the stay of a file whose comparison of two `Arg` is lost.
 const OPERANDS: &str = "invalid operands to binary expression ('legacy::Arg' and 'legacy::Arg')";
 
@@ -164,6 +167,7 @@ const SHOW: &str = "void show(const Arg &a) { if (false) a.print(); }\n";
 /// No other rule sees it.
 #[test]
 fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
+    let _back_out = back_out::back_out();
     let main = format!(
         "#include \"r.h\"\nnamespace legacy {{\n{SHOW}\
          bool right() {{ Arg a, b; oth::iter_swap(&a, &b); return swaps == 1; }}\n}}\n\
@@ -171,12 +175,9 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
     );
     let moves = main.replace(SHOW, "");
     let library = LIBRARY.replace(PRINT, "");
-    let stays = [
-        "finding: DerivedChanged: \
-         all of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)",
-        &format!("finding: DerivedChanged: all that m.cpp reads: {REST}"),
-    ];
-    let then = ("base_verified", &stays[..]);
+    // The comparison names the `swap`, which stays with its class (WP-799).
+    let stays = [SWAP];
+    let then = ("refusal_free", &stays[..]);
     let split = first("swap-split", &main, &[("r.h", LIBRARY)], "", then);
     assert_eq!(rejection(split.why()), ["m.cpp: finding: DerivedChanged"]);
     let wanted = BTreeMap::from([("m.cpp", vec![("finding", "DerivedChanged")])]);
@@ -191,6 +192,7 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
 /// does not reject `m.cpp`. A changed answer in the same reader still does.
 #[test]
 fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
+    let _back_out = back_out::back_out();
     let programs = |swap: &str, equal: &str| {
         let main = format!(
             "#include \"r.h\"\nnamespace legacy {{\n{SHOW}bool eq();\n\
@@ -209,14 +211,13 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         let (main, other) = programs(swap, equal);
         first(tag, &main, &[("b.cpp", &other), ("r.h", LIBRARY)], "", then)
     };
-    let changed = "finding: DerivedChanged: all";
     let of_b = format!("diagnostic: {OPERANDS}: all that b.cpp reads");
     let lost = format!("{of_b}: {REST}");
     let row = format!("b.cpp: diagnostic: {OPERANDS}");
-    let own = format!("{changed} of m.cpp: legacy::right(); legacy::show(const legacy::Arg &)");
-    let all = format!("{of_b}; {changed} that m.cpp reads: {REST}");
-    let stays = ["diagnostic: legacy::eq()", &own, &all];
-    let both = run("blind-changed", swap, breaks, ("base_verified", &stays[..]));
+    let rest = REST.replace("legacy::swap(legacy::Arg &, legacy::Arg &); ", "");
+    let left = format!("{of_b}: {rest}");
+    let stays = [SWAP, "diagnostic: legacy::eq()", &left];
+    let both = run("blind-changed", swap, breaks, ("refusal_free", &stays[..]));
     assert_eq!(rejection(both.why()), [&*row, "m.cpp: finding: DerivedChanged"]);
     let rejected = both.stopped("budget_exhausted");
     assert_eq!(rejected.keys().collect::<Vec<_>>(), [&"b.cpp", &"m.cpp"]);
@@ -232,13 +233,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     assert!(matches!(rejected["b.cpp"][..], [("diagnostic", _)]), "{rejected:?}");
     assert_eq!(blind.unverified(), ("site_blinded", true));
 
-    let own = format!(
-        "{changed} of m.cpp: legacy::eq(); legacy::right(); legacy::show(const legacy::Arg &)"
-    );
-    let all =
-        format!("{}; {changed} that m.cpp reads: {REST}", of_b.replace("legacy::Arg'", "Arg'"));
-    let stays = [&*own, &*all];
-    let alone = run("changed-only", swap, "a == b", ("base_verified", &stays[..]));
+    let alone = run("changed-only", swap, "a == b", ("refusal_free", &[SWAP][..]));
     assert_eq!(rejection(alone.why()), ["m.cpp: finding: DerivedChanged"]);
     assert_eq!(alone.stopped("budget_exhausted").keys().collect::<Vec<_>>(), [&"m.cpp"]);
     assert_eq!(alone.unverified(), ("mismatch", false));
@@ -274,6 +269,7 @@ fn wp584_an_alias_of_the_moving_namespace_moves_with_it() {
 /// finds `h(A)`. The image builds and returns 50, and nothing is published.
 #[test]
 fn wp584_a_moved_type_that_loses_its_kept_overload_is_not_published() {
+    let _back_out = back_out::back_out();
     let start = "#define WRAP(...) __VA_ARGS__ extern const char *const s = #__VA_ARGS__;
 namespace legacy { struct A { int x; }; }
 namespace legacy { template <class T> int h(T) { return 50; } }
@@ -299,14 +295,19 @@ int main() { return c(legacy::A{1}); }
             &main,
             &[],
             policy,
-            ("base_verified", &["finding: DerivedChanged: all of m.cpp: legacy::A; legacy::h"]),
+            (
+                "base_verified",
+                &[
+                    // The compiled code names `h` (WP-863), and `A` alone does not build.
+                    "emitted: legacy::h",
+                    "diagnostic: use of undeclared identifier 'h': all of m.cpp: legacy::A",
+                ],
+            ),
         );
         let row = ("finding", "DerivedChanged");
-        assert_eq!(
-            run.stopped("budget_exhausted"),
-            BTreeMap::from([("m.cpp", vec![row])]),
-            "{name}"
-        );
+        // The value of `s` holds the changed text too (Kiln WP-5584).
+        let rows = vec![row; if name == "overload-string" { 2 } else { 1 }];
+        assert_eq!(run.stopped("budget_exhausted"), BTreeMap::from([("m.cpp", rows)]), "{name}");
         let image = judged_image(&run.root, &run.summary);
         let mut clang = oracle::oracle().link();
         clang.arg(format!("-std={STANDARD}")).arg("-w").arg(image.join("m.cpp"));
@@ -317,9 +318,25 @@ int main() { return c(legacy::A{1}); }
     }
 }
 
-/// STATED LIMITS, not wanted behaviour. Verify has no reading for the
-/// qualifier of a pseudo-destructor and rejects an edited reader of one
-/// (`lost-read`, WP-616; WP-623 has the reader that no edit reaches). The
+/// A read-only header with a destructor call, and a file that reads it.
+const DESTROYS: &str = "struct Q { int v = 1; };
+template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }
+";
+/// The same with the qualified destructor name of a scalar, which the front end does not keep.
+pub(super) const DESTROYS_INT: &str = "struct Q { int v = 1; };
+typedef int I;
+template <class T> int gone(T *) { int i = 0; return (i.I::~I(), 7); }
+";
+pub(super) const APART: &str = "namespace legacy { int unrelated() { return 0; } }
+int main() { return legacy::unrelated() + 7; }
+";
+
+/// STATED LIMITS, not wanted behaviour. The front end does not keep the
+/// qualifier of the pseudo-destructor of a scalar, so verify rejects an edited
+/// reader of one (`lost-read`; WP-623 has the reader that no edit reaches). The
+/// reason is that of WP-794: in the closed world the comparison decides such a
+/// reader (`closed_world_limits.rs`). It keeps the one of `p->Q::~Q()` since
+/// WP-923, and `read` is published. The
 /// qualifier gets no new spelling either (WP-567), so a template
 /// that moves with one does not build (`lost-qualified`, WP-616). An
 /// unqualified one in a moving template is a changed reading without a site
@@ -327,10 +344,9 @@ int main() { return c(legacy::A{1}); }
 /// that the engine rejects returns 7 as the sources do.
 #[test]
 fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
-    let library = "#pragma once\nnamespace legacy { struct B { int d = 9; }; }\n\
-                   struct Q { int v = 1; };\n\
-                   template <class T> int gone(T *p) { return (p->Q::~Q(), 7); }\n";
+    let _back_out = back_out::back_out();
     let used = "#pragma once\nnamespace legacy { struct B { int d = 9; }; }\n";
+    let library = &format!("{used}{DESTROYS_INT}");
     let template = |call: &str| {
         format!(
             "#include \"dep/dep.h\"\n\
@@ -338,11 +354,13 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
              int main() {{ legacy::B s; return legacy::f(&s); }}\n"
         )
     };
-    let apart = "namespace legacy { int unrelated() { return 0; } }\n\
-                 int main() { return legacy::unrelated() + 7; }\n";
     let qualified = template("p->B::~B()");
     let plain = template("p->~B()");
-    let reads = format!("#include \"dep/dep.h\"\n{apart}");
+    let reads = format!("#include \"dep/dep.h\"\n{APART}");
+    let read = format!(
+        "unaccounted spelling/pseudo-destructor-qualifier; {NOT_CLOSED}: all that m.cpp reads: \
+         legacy::unrelated()"
+    );
     let undecided = &[("unverified", "DerivedIndeterminate"), ("unverified", "Indeterminate")][..];
     let changed =
         &[("finding", "Changed"), ("finding", "DerivedChanged"), ("finding", "DerivedChanged")][..];
@@ -359,17 +377,7 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
             broken,
             ("base_verified", &["diagnostic: legacy::f"]),
         ),
-        (
-            "lost-read",
-            &reads,
-            library,
-            undecided,
-            (
-                "base_verified",
-                &["unaccounted spelling/pseudo-destructor-qualifier: all that m.cpp reads: \
-                     legacy::unrelated()"],
-            ),
-        ),
+        ("lost-read", &reads, library, undecided, ("base_verified", &[&read])),
         ("lost-plain", &plain, used, changed, ("base_verified", &["finding: legacy::f"])),
     ];
     for (name, main, dep, wanted, then) in programs {
@@ -391,6 +399,10 @@ fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
         let code = proc::program(run.root.join("prog")).status().unwrap().code();
         assert_eq!(code, Some(7), "{name}");
     }
+
+    let run = judge("read", &reads, &[("dep/dep.h", &format!("{used}{DESTROYS}"))]);
+    run.published();
+    assert!(run.patch.contains("+namespace acme { int unrelated()"), "{}", run.patch);
 }
 
 /// A use that reaches an enumerator through a using-declaration or a `using
@@ -429,40 +441,50 @@ fn wp584_an_enumerator_by_a_using_declaration_is_published() {
     }
 }
 
+/// `m.cpp`, and what the other file does with it.
+pub(super) const MOVES: &str = "namespace legacy { int moves() { return 7; } }
+int other();
+int main() { return legacy::moves() + other(); }
+";
+pub(super) const USES: &str = "namespace legacy { int moves(); }
+int other() { return legacy::moves() - 7; }
+";
+pub(super) const LAMBDA_ASSERT: &str = "static_assert([] { return 4; }() == 4);\n";
+pub(super) const LAMBDA_ENUM: &str = "enum E : decltype([] { return 4; }()) { e };\n";
+pub(super) const LAMBDA_INSTANTIATION: &str = "template <int N> int f() { return N; }
+template int f<[] { return 4; }()>();
+";
+
 /// STATED LIMIT, not wanted behaviour. Verify has no reading for a lambda in
 /// a `static_assert` at namespace scope, in the underlying type of an
 /// enumeration or in an explicit instantiation, and rejects an edited reader
 /// of one. One such line in a file that names what moves refuses the image,
 /// although that image is right. All that the file reads stays then (WP-636),
-/// which here is all that could move. WP-643 is to let verify
-/// read them, and WP-616 to keep a row that is equal before and after from
-/// rejecting a reader. In an initializer the same lambda is read. WP-623 has
+/// which here is all that could move. The reason is that of WP-794: in the
+/// closed world the comparison decides the row (`closed_world_limits.rs`).
+/// WP-643 is to let verify read them. In an initializer the same lambda is read. WP-623 has
 /// the same lines in a file that no edit reaches.
 #[test]
 fn wp584_limit_a_lambda_in_an_edited_file_withholds_the_run() {
-    let main = "namespace legacy { int moves() { return 7; } }\nint other();\n\
-                int main() { return legacy::moves() + other(); }\n";
-    let uses = "namespace legacy { int moves(); }\n\
-                int other() { return legacy::moves() - 7; }\n";
+    let _back_out = back_out::back_out();
     let programs = [
-        ("lambda-assert", "static_assert([] { return 4; }() == 4);\n", "Indeterminate"),
-        ("lambda-enum", "enum E : decltype([] { return 4; }()) { e };\n", "DerivedIndeterminate"),
-        (
-            "lambda-instantiation",
-            "template <int N> int f() { return N; }\ntemplate int f<[] { return 4; }()>();\n",
-            "DerivedIndeterminate",
-        ),
+        ("lambda-assert", LAMBDA_ASSERT, "Indeterminate"),
+        ("lambda-enum", LAMBDA_ENUM, "DerivedIndeterminate"),
+        ("lambda-instantiation", LAMBDA_INSTANTIATION, "DerivedIndeterminate"),
         ("lambda-variable", "int v = [] { return 4; }();\n", ""),
     ];
     for (name, other, kind) in programs {
-        let b = format!("{other}{uses}");
+        let b = format!("{other}{USES}");
         let extra = [("b.cpp", &*b)];
         if kind.is_empty() {
-            judge(name, main, &extra).published();
+            judge(name, MOVES, &extra).published();
             continue;
         }
-        let stays = ["unsupported local/closure-owner: all that b.cpp reads: legacy::moves()"];
-        let run = first(name, main, &extra, "", ("base_verified", &stays));
+        let stay = format!(
+            "unsupported local/closure-owner; {NOT_CLOSED}: all that b.cpp reads: legacy::moves()"
+        );
+        let stays = [stay.as_str()];
+        let run = first(name, MOVES, &extra, "", ("base_verified", &stays));
         let wanted = BTreeMap::from([("b.cpp", vec![("unverified", kind)])]);
         assert_eq!(run.stopped("budget_exhausted"), wanted, "{name}");
         let readers = rows(run.why(), "readers");
@@ -577,6 +599,7 @@ fn rejected_first(name: &str, main: &str, policy: &str, why: &str, then: (&str, 
 /// instantiation is not edited, but its lambda has no verdict of its own.
 #[test]
 fn wp584_limit_a_read_only_macro_outside_a_unit_is_not_published() {
+    let _back_out = back_out::back_out();
     let instantiation = "#include \"dep/dep.h\"\n\
                          namespace legacy { template <int N> int f() { return N; } }\n\
                          namespace legacy { template int f<[] { return DEPK(); }()>(); }\n\

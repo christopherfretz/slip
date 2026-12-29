@@ -485,6 +485,10 @@ read_elsewhere sema_resolved_lookup differ/_/dependent-member-found-other-using 
 read_elsewhere sema_resolved_lookup differ/_/dependent-member-found-other-using (B) main.cpp:25:30 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/dependent-member-found-two-usings-inst (A) main.cpp:22:32 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/dependent-member-found-using-and-member (A) main.cpp:21:32 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/destructor-qualifier-instance (A) main.cpp:12:16 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/destructor-qualifier-instance (B) main.cpp:12:16 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/destructor-qualifier-resolved-in-instance (A) main.cpp:11:16 UnresolvedLookupExpr
+read_elsewhere sema_resolved_lookup differ/_/destructor-qualifier-resolved-in-instance (B) main.cpp:11:16 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/expansion-expansions-selection (A) main.cpp:9:47 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/expansion-expansions-selection (A) main.cpp:9:47 UnresolvedLookupExpr
 read_elsewhere sema_resolved_lookup differ/_/expansion-expansions-selection (B) main.cpp:6:47 UnresolvedLookupExpr

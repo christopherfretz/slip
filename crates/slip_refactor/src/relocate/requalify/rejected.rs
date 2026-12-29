@@ -148,7 +148,7 @@ codes! {
     /// file's text, or the `operator` keyword of a using-declarator is not located
     /// at the site's tier.
     OperatorRangeMismatch = "operator_range_mismatch",
-    // only_tokens()
+    // gap_space()
     /// A qualifier component's token has no range.
     QualifierTokenUnlocated = "qualifier_token_unlocated",
     /// A qualifier component's token is outside the site or at another tier.

@@ -137,6 +137,7 @@ fn digest_cpp(
             reach_net: false,
             tokens: &[],
             owned_lists: false,
+            symbols: None,
         };
         out = Some(digest(&input, &opts));
     })
@@ -1643,6 +1644,7 @@ fn key_facts(out: &Output) -> Vec<slip_verify::outcome::KeyFacts> {
             causes: causes.iter().map(ToString::to_string).collect(),
             subst_kind: o.subst_kind.to_owned(),
             template: o.template.clone(),
+            choices: o.choices.clone(),
         })
         .collect()
 }

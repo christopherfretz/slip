@@ -2,7 +2,7 @@ use super::super::publication_tests;
 use super::*;
 use crate::migrate_run::issues::tests::{fold_with_movers, track};
 use crate::migrate_run::judge::tests::with_basis;
-use crate::migrate_run::judge_sites::tests::stale_reader;
+use crate::migrate_run::judge_sites::tests::{mismatching_reader, stale_reader};
 use crate::migrate_run::{UnitRound, UnitTrack, issues};
 use crate::verify_diagnostics::Evidence;
 use slip_model::FileRef;
@@ -164,6 +164,8 @@ pub(super) fn with_engine_over<R>(
         unavailable: BTreeMap::new(),
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
+        late: late::Late::default(),
+        tried: conflicts::Tried::new(),
     })
 }
 
@@ -446,12 +448,16 @@ fn wp636_a_reader_is_past_cure_for_the_same_cause_in_both_images() {
 pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     let rows = BTreeMap::from([(READER.0, protocol::Readers::from([ENTITY.0]))]);
     Measured {
+        but_for: None,
+        by_rows: BTreeSet::new(),
         frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
+        misnamed: failures.iter().cloned().collect(),
         units: BTreeMap::new(),
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
         unverifiable: BTreeMap::new(),
+        refused: protocol::Readers::new(),
         unread: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
         rows: compare::Rows::default(),
@@ -461,6 +467,16 @@ pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> 
         publishes: false,
         unverified: vec![],
         unchanged: IdenticalFold::default(),
+        found: vec![],
+        image: Arc::new(Overlay {
+            edits: ENTITY,
+            files: vec![],
+            spellings: vec![],
+            heads: vec![],
+            spelling_roles: vec![],
+            residue: vec![],
+        }),
+        reach: slip_verify::run::EditReach::default(),
     }
 }
 
@@ -514,8 +530,8 @@ fn next_plan(
             Ok(crate::migrate_run::census::Follows::new())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
-        let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).unwrap().is_some()
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        p.stay(result, &BTreeSet::from([UNIT]), &table, &basis, &mut driver, 1).unwrap().is_some()
     });
     (again, asked.into_inner())
 }
@@ -565,8 +581,8 @@ fn wp793_a_reader_without_an_answer_makes_something_stay() {
             let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
             let tracks = [track(READER, &["/src/m.cpp"])];
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
-            let (table, driver) = (Physical::default(), Driver::default());
-            p.stay(&result, &BTreeSet::from(movers), &table, &basis, &driver, judges).unwrap()
+            let (table, mut driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &BTreeSet::from(movers), &table, &basis, &mut driver, judges).unwrap()
         });
         assert!(round.is_some(), "{why:?}");
         assert_eq!(p.pins, BTreeSet::from([stays]), "{why:?}");
@@ -593,46 +609,288 @@ fn wp793_a_named_unit_that_stays_already_leaves_the_file_to_stay() {
         let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
         let tracks = [track(READER, &["/src/m.cpp"])];
         let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
-        let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(&result, &BTreeSet::from([UNIT, own]), &table, &basis, &driver, 0).unwrap()
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        p.stay(&result, &BTreeSet::from([UNIT, own]), &table, &basis, &mut driver, 0).unwrap()
     });
     assert!(round.is_some());
     assert_eq!(p.pins, BTreeSet::from([UNIT, own]));
 }
 
-/// WP-858. Of a failed place the refusal of a name in an unnamed namespace alone
-/// says what stays: no other refusal does, nor that one at a place that did
-/// not fail, nor for a unit that does not move. What is around a place goes
-/// first.
+/// WP-897 §5. The gate has a name in `file` that verify holds as an obligation, and
+/// no reader answers for it. `m.cpp` reads `h.h` and `o.h`, and `far.cpp` reads
+/// itself; `MAIN`, `HEADER`, `OTHER` and `FAR` move there. What stays, with the `why` of each file
+/// row, if `pinned` stays already, `silent` has a slot without an answer, and the
+/// searches so far took `judges` of the 2 judgments.
+fn stays_for_obligation(
+    source: issues::Source,
+    file: &str,
+    pinned: &[Digest],
+    silent: Option<&[u8]>,
+    judges: u64,
+) -> (Vec<Digest>, Vec<String>) {
+    let mut p = projection();
+    p.checked_slots.insert(at(10), SiteAnswer::Confirmed);
+    p.checked_slots.extend(silent.map(|path| (site(path, 1, 2), SiteAnswer::Unobserved)));
+    p.pins.extend(pinned);
+    p.survey = blame::Survey::with_members(&[
+        (b"/src/m.cpp", MAIN),
+        (b"/src/h.h", HEADER),
+        (b"/src/o.h", OTHER),
+        (b"/src/far.cpp", FAR),
+    ]);
+    let mut m = measured(&p, &[], &[]);
+    let fields = vec![("file", Value::Str(file.into()))];
+    m.verdict.issues = vec![issues::Issue::new("spelling", source, fields)];
+    let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+    let round = with_basis("wp897-obligation", |basis| {
+        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let far = track(Digest([9; 32]), &["/src/far.cpp"]);
+        let tracks = [track(READER, &["/src/m.cpp", "/src/h.h", "/src/o.h"]), far];
+        assert_eq!(basis.args.judge_rounds, 2);
+        let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        let movers = BTreeSet::from([MAIN, HEADER, OTHER, FAR]);
+        p.stay(&result, &movers, &table, &basis, &mut driver, judges).unwrap()
+    });
+    let stays = p.pins.iter().copied().filter(|key| !pinned.contains(key)).collect();
+    let Value::Array(rows) = p.stayed().next().unwrap().1 else { panic!("{file}") };
+    assert_eq!((round.is_some(), rows.len()), (!rows.is_empty(), usize::from(round.is_some())));
+    let mut whys = Vec::new();
+    for row in &rows {
+        let list = |key| row.get(key).and_then(Value::as_array).unwrap();
+        let text = |v: &Value, key| v.get(key).and_then(Value::as_str).unwrap().to_owned();
+        assert!(list("units").iter().all(|unit| text(unit, "reason") == "gate_files"));
+        whys.extend(
+            list("files").iter().map(|f| format!("{}: {}", text(f, "main"), text(f, "why"))),
+        );
+    }
+    (stays, whys)
+}
+const MAIN: Digest = Digest([0xa1; 32]);
+const HEADER: Digest = Digest([0xa2; 32]);
+const OTHER: Digest = Digest([0xa3; 32]);
+const FAR: Digest = Digest([0xa4; 32]);
+const OBLIGATION: issues::Source = issues::Source::Spelling { file: 0, lo: 4, hi: 5, key: ENTITY };
+
+/// WP-897 §5, the first step: what moves in the own file of a reader stays, for a
+/// name in that file and for one in a header of it.
 #[test]
-fn wp858_only_a_refused_name_in_an_unnamed_namespace_holds_what_it_found() {
-    let (own, near) = (Digest([7; 32]), Digest([8; 32]));
-    for (reason, subject, failed, around, stays) in [
-        (Reason::UnnamedView, UNIT, 10, None, UNIT),
-        (Reason::SpellRejected, UNIT, 10, None, own),
-        (Reason::UnnamedView, UNIT, 30, None, own),
-        (Reason::UnnamedView, ENTITY, 10, None, own),
-        (Reason::UnnamedView, UNIT, 10, Some(near), near),
+fn wp897_a_failed_obligation_holds_the_own_files_of_its_readers() {
+    for file in ["/src/m.cpp", "/src/h.h"] {
+        let (stays, why) = stays_for_obligation(OBLIGATION, file, &[], None, 0);
+        assert_eq!(stays, [MAIN], "{file}");
+        assert_eq!(why, ["/src/m.cpp: no reader answers for a name in a file that it reads"]);
+    }
+    // An issue without such a name, or in a file that nobody reads, holds nothing.
+    for (source, file) in [(issues::Source::Missing, "/src/h.h"), (OBLIGATION, "/src/none.h")] {
+        assert_eq!(stays_for_obligation(source, file, &[], None, 0), (vec![], vec![]), "{file}");
+    }
+}
+
+/// The second step: the first names nothing new, so what moves in the file of the
+/// name stays, and what moves in another header does not.
+#[test]
+fn wp897_a_reader_with_nothing_more_to_hold_holds_the_file_of_the_name() {
+    let (stays, why) = stays_for_obligation(OBLIGATION, "/src/h.h", &[MAIN], None, 0);
+    assert_eq!(stays, [HEADER]);
+    assert_eq!(why, ["/src/h.h: no reader answers for a name that was written in it"]);
+}
+
+/// The third step: the first two name nothing new, so all that the readers of the
+/// file read stays, and what another reader reads does not.
+#[test]
+fn wp897_a_file_with_nothing_more_to_hold_holds_what_its_readers_read() {
+    let (stays, why) = stays_for_obligation(OBLIGATION, "/src/h.h", &[MAIN, HEADER], None, 0);
+    assert_eq!(stays, [OTHER]);
+    assert_eq!(why, ["/src/m.cpp: no reader answers for a name that was written"]);
+}
+
+/// With one judgment left there is none for a wider step after a narrow one, so
+/// all that the readers read stays at once.
+#[test]
+fn wp897_the_last_stay_for_an_obligation_holds_all_that_is_read() {
+    let (stays, _) = stays_for_obligation(OBLIGATION, "/src/h.h", &[], None, 1);
+    assert_eq!(stays, [MAIN, HEADER, OTHER]);
+}
+
+/// WP-884's step for a slot without an answer is as it was, alone and beside the
+/// first step of WP-897.
+#[test]
+fn wp897_a_silent_slot_holds_what_its_readers_read_beside_an_obligation() {
+    let far: Option<&[u8]> = Some(b"/src/far.cpp");
+    let (stays, _) = stays_for_obligation(issues::Source::Missing, "/src/h.h", &[], far, 0);
+    assert_eq!(stays, [FAR]);
+    let (stays, _) = stays_for_obligation(OBLIGATION, "/src/h.h", &[], far, 0);
+    assert_eq!(stays, [MAIN, FAR]);
+}
+
+/// WP-863 §4. What stays after each refusal of one reader, whose own file has
+/// `OWN` and whose header has `READ`. The refusals name `0x10`, `0x11` and so on
+/// for their symbols; one without a symbol says that the code differs.
+fn stays_after(refusals: &[&[&str]]) -> Vec<Digest> {
+    const OWN: Digest = Digest([7; 32]);
+    const READ: Digest = Digest([8; 32]);
+    let mut p = projection();
+    p.survey = blame::Survey::with_members(&[(b"/src/m.cpp", OWN), (b"/src/h.h", READ)]);
+    let units: Vec<_> = (0x10..).take(refusals.len()).map(|n| Digest([n; 32])).collect();
+    let mut stayed = Vec::new();
+    for (symbols, unit) in refusals.iter().zip(&units) {
+        let mut refusal = crate::migrate_run::second::Refusal::default();
+        refusal.movers.insert(*unit);
+        refusal.nameless = symbols.iter().map(|s| (*s).to_owned()).collect();
+        let unread = BTreeMap::from([(READER, RecheckFailure::Unavailable)]);
+        let mut m = Measured { unread, ..measured(&p, &[], &[]) };
+        m.verdict.emitted.insert(READER, refusal);
+        let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+        let movers = units.iter().copied().chain([OWN, READ]);
+        let movers = movers.filter(|unit| !p.pins.contains(unit)).collect();
+        let before = p.pins.clone();
+        let round = with_basis("wp863-stays", |basis| {
+            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+            let tracks = [track(READER, &["/src/m.cpp", "/src/h.h"])];
+            let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+            let (table, mut driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &movers, &table, &basis, &mut driver, 0).unwrap()
+        });
+        assert!(round.is_some());
+        let new: Vec<_> = p.pins.difference(&before).copied().collect();
+        let [new] = new[..] else { panic!("{new:?}") };
+        stayed.push(new);
+    }
+    stayed
+}
+
+/// WP-863 §4. A symbol without a name that is refused again was not cured by
+/// what stayed for it: then its file stays, and then all that it reads. While
+/// all symbols are new the units that they name stay, three times. Code that
+/// differs has one such stay, and none after another.
+#[test]
+fn wp863_what_a_refusal_names_stays_while_its_symbols_are_new() {
+    let stays = |refusals: &[&[&str]]| -> Vec<u8> {
+        stays_after(refusals).into_iter().map(|unit| unit.0[0]).collect()
+    };
+    assert_eq!(stays(&[&["a"], &["a"], &["a"]]), [0x10, 7, 8]);
+    assert_eq!(stays(&[&["a"], &["b"], &["a", "c"], &["d"]]), [0x10, 0x11, 7, 8]);
+    assert_eq!(stays(&[&["a"], &["b"], &["c"], &["d"], &["e"]]), [0x10, 0x11, 0x12, 7, 8]);
+    assert_eq!(stays(&[&[], &[], &["a"]]), [0x10, 7, 8]);
+    assert_eq!(stays(&[&["a"], &[]]), [0x10, 7]);
+    assert_eq!(stays(&[&[], &["a"], &["a"]]), [0x10, 0x11, 7]);
+}
+
+/// Pin what stays after the image that `p` rejected at `failed`, with `around`
+/// for what is around its error, and give each unit with its reason. `UNIT`,
+/// `OWN` and `NEAR` move; the file of the reader has `OWN`.
+fn stays_at(p: &mut Projection, failed: &[Site], around: Option<Digest>) -> Vec<(Digest, String)> {
+    stays_in(p, &Physical::default(), failed, around)
+}
+
+/// [`stays_at`], in the sources that `table` describes.
+fn stays_in(
+    p: &mut Projection,
+    table: &Physical,
+    failed: &[Site],
+    around: Option<Digest>,
+) -> Vec<(Digest, String)> {
+    p.survey = blame::Survey::with_member(b"/src/m.cpp", OWN);
+    let around = around.map(|key| (key, "diagnostic")).into_iter().collect();
+    // The reader without an answer names no unit: its own file is next.
+    let unread = BTreeMap::from([(READER, RecheckFailure::Unavailable)]);
+    let m = Measured { around, unread, ..measured(p, failed, &[]) };
+    let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+    let round = with_basis("wp884-refuted-name", |basis| {
+        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let tracks = [track(READER, &["/src/m.cpp"])];
+        let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+        let movers = BTreeSet::from([UNIT, OWN, NEAR]);
+        p.stay(&result, &movers, table, &basis, &mut Driver::default(), 0).unwrap()
+    });
+    assert!(round.is_some());
+    let reasons = p.evidence.iter().map(|row| row.get("reason").and_then(Value::as_str).unwrap());
+    let stays: Vec<_> = p.pins.iter().copied().zip(reasons.map(str::to_owned)).collect();
+    assert_eq!(stays.len(), p.pins.len());
+    stays
+}
+const OWN: Digest = Digest([0xa7; 32]);
+const NEAR: Digest = Digest([0xa8; 32]);
+
+/// WP-884. Whatever the reason of the refusal, a failed place holds what its
+/// name was found to name, all of it that moves. A place that did not fail
+/// holds nothing, nor does one whose name names nothing that moves: then the
+/// file stays. What is around a place goes first. The report tells a name in an
+/// unnamed namespace (WP-858) from the others.
+#[test]
+fn wp884_a_refuted_place_holds_what_its_name_was_found_to_name() {
+    let (unnamed, other) = (Reason::UnnamedView, Reason::SpellRejected);
+    for (reasons, subjects, failed, around, stays) in [
+        (&[unnamed][..], &[UNIT][..], 10, None, &[(UNIT, "unnamed_view")][..]),
+        (&[other], &[UNIT], 10, None, &[(UNIT, "refuted_name")]),
+        (&[], &[UNIT], 10, None, &[(UNIT, "refuted_name")]),
+        (&[other, unnamed], &[UNIT], 10, None, &[(UNIT, "unnamed_view")]),
+        (
+            &[other],
+            &[UNIT, ENTITY, NEAR],
+            10,
+            None,
+            &[(UNIT, "refuted_name"), (NEAR, "refuted_name")],
+        ),
+        (&[unnamed], &[UNIT], 30, None, &[(OWN, "file")]),
+        (&[other], &[UNIT], 30, None, &[(OWN, "file")]),
+        (&[unnamed], &[ENTITY], 10, None, &[(OWN, "file")]),
+        (&[other], &[ENTITY], 10, None, &[(OWN, "file")]),
+        (&[unnamed], &[UNIT], 10, Some(NEAR), &[(NEAR, "diagnostic")]),
+        (&[other], &[UNIT], 10, Some(NEAR), &[(NEAR, "diagnostic")]),
     ] {
         let mut p = projection();
-        p.survey = blame::Survey::with_member(b"/src/m.cpp", own);
         let ladder = p.ladders.sites.get_mut(&at(10)).unwrap();
-        ladder.subjects = BTreeSet::from([subject]);
-        ladder.reasons = BTreeSet::from([reason]);
-        let around = around.map(|key| (key, "diagnostic")).into_iter().collect();
-        // The reader without an answer names no unit: its own file is next.
-        let unread = BTreeMap::from([(READER, RecheckFailure::Unavailable)]);
-        let m = Measured { around, unread, ..measured(&p, &[at(failed)], &[]) };
-        let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
-        let round = with_basis("wp858-refused-name", |basis| {
-            let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
-            let tracks = [track(READER, &["/src/m.cpp"])];
-            let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
-            let (table, driver) = (Physical::default(), Driver::default());
-            p.stay(&result, &BTreeSet::from([UNIT, own, near]), &table, &basis, &driver, 0).unwrap()
-        });
-        assert!(round.is_some(), "{reason:?} {failed}");
-        assert_eq!(p.pins, BTreeSet::from([stays]), "{reason:?} {failed}");
+        ladder.subjects = subjects.iter().copied().collect();
+        ladder.reasons = reasons.iter().copied().collect();
+        let stays: Vec<_> = stays.iter().map(|&(key, why)| (key, why.to_owned())).collect();
+        assert_eq!(stays_at(&mut p, &[at(failed)], around), stays, "{reasons:?} {failed}");
+    }
+}
+
+/// WP-884. Two places failed and name the same unit. The reason of the one in an
+/// unnamed namespace is reported, in either order of the places.
+#[test]
+fn wp884_the_reason_of_an_unnamed_namespace_wins() {
+    let (unnamed, other) = (Reason::UnnamedView, Reason::SpellRejected);
+    for reasons in [[unnamed, other], [other, unnamed]] {
+        let mut p = projection();
+        let ladder = p.ladders.sites[&at(10)].clone();
+        for (lo, reason) in [10, 20].into_iter().zip(reasons) {
+            let mut ladder = ladder.clone();
+            ladder.subjects = BTreeSet::from([UNIT]);
+            ladder.reasons = BTreeSet::from([reason]);
+            p.ladders.sites.insert(at(lo), ladder);
+        }
+        let stays = stays_at(&mut p, &[at(10), at(20)], None);
+        assert_eq!(stays, [(UNIT, "unnamed_view".to_owned())], "{reasons:?}");
+    }
+}
+
+/// WP-884. The target of a using-directive names a namespace, and its subjects
+/// are what is found through it. Refuted, it holds none of them, and the file
+/// stays as if the search had nothing for it. A name beside it holds its own.
+#[test]
+fn wp884_a_refuted_directive_holds_nothing_that_is_found_through_it() {
+    let mut table = Physical::default();
+    let target = BTreeSet::from([(10, 16, ENTITY, false)]);
+    table.directives.insert(b"/src/n.cpp".to_vec(), BTreeMap::from([((0, 17), target)]));
+    for (failed, kept) in [
+        (&[10][..], (OWN, "file")),
+        (&[20], (NEAR, "refuted_name")),
+        (&[10, 20], (NEAR, "refuted_name")),
+    ] {
+        let mut p = projection();
+        let ladder = p.ladders.sites[&at(10)].clone();
+        for (lo, subject) in [(10, UNIT), (20, NEAR)] {
+            let mut ladder = ladder.clone();
+            ladder.subjects = BTreeSet::from([subject]);
+            p.ladders.sites.insert(at(lo), ladder);
+        }
+        let failed: Vec<_> = failed.iter().map(|&lo| at(lo)).collect();
+        let stays = stays_in(&mut p, &table, &failed, None);
+        assert_eq!(stays, [(kept.0, kept.1.to_owned())], "{failed:?}");
     }
 }
 
@@ -908,8 +1166,8 @@ fn wp820_the_origin_leaves_out_the_readers_that_a_step_does_not_answer() {
             let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
             let tracks: Vec<_> = readers.iter().map(|(id, main, _)| track(*id, &[main])).collect();
             let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
-            let (table, driver) = (Physical::default(), Driver::default());
-            p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, judges).unwrap()
+            let (table, mut driver) = (Physical::default(), Driver::default());
+            p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &mut driver, judges).unwrap()
         });
         assert!(round.is_some());
         let report: BTreeMap<_, _> = p.stayed().collect();
@@ -958,8 +1216,8 @@ fn wp636_a_stay_that_the_fold_refuses_ends_the_run() {
             Err(words.to_owned())
         };
         let basis = Basis { refold: Some(&refold), ..*basis };
-        let (table, driver) = (Physical::default(), Driver::default());
-        p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &driver, 1).unwrap()
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        p.stay(&result, &BTreeSet::from([UNIT]), &table, &basis, &mut driver, 1).unwrap()
     });
     assert_eq!(round, None);
     assert_eq!(asked.into_inner(), [BTreeSet::from([UNIT])]);
@@ -1025,6 +1283,133 @@ fn wp584_a_refuted_site_is_offered_the_spellings_that_are_left() {
             assert_eq!(offered(engine, &by_reader, &ledger), [&left[1..]]);
         });
     }
+}
+
+/// The kept names at 10, 30 and 50, each with the spellings `a::f` and `::a::f`, and
+/// a name at 20 that is written. The first two are one group.
+fn kept_names() -> Projection {
+    let mut pass = Sweep::default();
+    let rungs = vec![(0, write(b"acme"))];
+    let subjects = vec![ENTITY];
+    pass.proposals.add(Proposal { site: at(20), rungs, subjects, unit: vec![] });
+    for kept in [at(10), at(30), at(50)] {
+        pass.proposals.observe(kept.clone(), &[], slip_model::edits::Reason::None);
+        pass.proposals.add_late(kept, [(3, write(b"a::f")), (4, write(b"::a::f"))]);
+    }
+    pass.finish(&Offers::default(), &ContestTally::default())
+}
+
+fn with_groups<R>(p: Projection, test: impl FnOnce(&mut Engine<'_, '_>) -> R) -> R {
+    with_engine(&[], &[], p, |engine| {
+        for (lo, text) in [(10, b"f"), (30, b"f"), (50, b"g")] {
+            engine.late.groups.insert(at(lo), Some((text.to_vec(), ENTITY)));
+        }
+        test(engine)
+    })
+}
+
+/// The next choice of each group: its places and the text.
+fn chosen(engine: &mut Engine<'_, '_>, m: &Measured) -> Vec<Vec<(Site, Rung)>> {
+    let first = |c: VecDeque<late::Choice>| {
+        c.into_iter().next().map(|c| c.steps.into_iter().map(|(_, at, rung)| (at, rung)).collect())
+    };
+    engine.choices(m).unwrap().into_iter().filter_map(first).collect()
+}
+
+/// A kept name has no step among those of the other sites. A name that nothing
+/// refuted has none at all.
+#[test]
+fn wp896_a_kept_name_steps_after_the_other_sites() {
+    let p = kept_names();
+    let m = measured(&p, &[at(10), at(20)], &[]);
+    with_groups(p, |engine| {
+        let wanted = engine.wanted(&m, &protocol::Ledger::default());
+        let others: Vec<_> = wanted.into_iter().flatten().map(|(_, at, rung)| (at, rung)).collect();
+        assert_eq!(others, [(at(20), Rung::Base)]);
+        assert_eq!(chosen(engine, &m), [[(at(10), write(b"a::f"))]]);
+    });
+}
+
+/// The refused names of a group take one step. In a failed trial of two groups, the one
+/// that the failures name goes on to its next spelling and the other keeps this one.
+#[test]
+fn wp896_the_names_of_a_group_step_together() {
+    let p = kept_names();
+    let all = [at(10), at(30), at(50)];
+    let m = measured(&p, &all, &[]);
+    let both = |text: &[u8]| vec![(at(10), write(text)), (at(30), write(text))];
+    // What the image failed at, and the next choices: of `f` and of `g`.
+    let (first, second): (&[u8], &[u8]) = (b"a::f", b"::a::f");
+    for (failures, f, g) in [
+        (vec![at(30)], second, first),
+        (vec![at(50)], first, second),
+        (all.to_vec(), second, second),
+        // No name of the two is among them, so each can be the cause.
+        (vec![at(20)], second, second),
+    ] {
+        with_groups(kept_names(), |engine| {
+            assert_eq!(chosen(engine, &m), [both(first), vec![(at(50), write(first))]]);
+            let trial = engine.choices(&m).unwrap();
+            engine.late.trial = trial.into_iter().map(|mut c| c.pop_front().unwrap()).collect();
+            let id = protocol::ImageId { plan: ENTITY.0, overlay: ENTITY.0, declared: ENTITY.0 };
+            engine.late.image = Some(id);
+            let failures: BTreeSet<_> = failures.into_iter().collect();
+            engine.late.judged.insert(id, [failures.clone(), failures]);
+            engine.read_trial();
+            assert_eq!(chosen(engine, &m), [both(f), vec![(at(50), write(g))]]);
+        });
+    }
+}
+
+/// A judgment refuses another name of a group while a spelling of the group stands. From
+/// then on all names of the group step, also one that nothing refused.
+#[test]
+fn wp896_a_name_refused_later_brings_the_whole_group() {
+    let mut p = kept_names();
+    let first = write(b"a::f");
+    assert!(p.ladders.retry(&at(10), &first));
+    // Without a later failure the name that stands goes on alone.
+    let alone = measured(&p, &[at(10)], &[]);
+    let later = measured(&p, &[at(50)], &[]);
+    with_groups(p, |engine| {
+        let file = |lo| (at(lo), (b"/src/n.cpp".to_vec(), ENTITY));
+        engine.late.names = Some([10, 30, 50].map(file).into());
+        engine.late.groups.insert(at(50), engine.late.groups[&at(10)].clone());
+        let all = |text: &[u8], places: &[u64]| {
+            places.iter().map(|&lo| (at(lo), write(text))).collect::<Vec<_>>()
+        };
+        assert_eq!(chosen(engine, &later), [all(b"a::f", &[30, 50])]);
+        assert_eq!(chosen(engine, &alone), [all(b"::a::f", &[10, 30, 50])]);
+    });
+    let mut p = kept_names();
+    assert!(p.ladders.retry(&at(10), &first));
+    with_groups(p, |engine| {
+        assert_eq!(chosen(engine, &alone), [[(at(10), write(b"::a::f"))]]);
+    });
+}
+
+/// From half of the judgments on, the steps of other sites are given up if a late
+/// spelling stands in the control. The steps of the kept names are not.
+#[test]
+fn wp896_what_a_late_spelling_brought_up_has_half_of_the_judgments() {
+    with_groups(kept_names(), |engine| {
+        let m = measured(engine.p, &[at(10)], &[]);
+        let choice = engine.choices(&m).unwrap().remove(0).pop_front().unwrap();
+        let (kept, ..) = choice.steps[0].clone();
+        assert!(engine.apply(&m.frame, [&kept].into_iter()));
+        let with = measured(engine.p, &[at(20)], &[]);
+        let ledger = protocol::Ledger::default();
+        let (other, ..) = engine.wanted(&with, &ledger)[0][0].clone();
+        let half = engine.basis.args.judge_rounds.div_ceil(2);
+        let of = |delta: &Delta| [Unit::one(delta.clone())];
+        for (judges, over) in [(half - 1, false), (half, true)] {
+            engine.judges = judges;
+            assert_eq!(engine.gives_up_late(&with, &of(&other)), over);
+            assert!(!engine.gives_up_late(&with, &of(&kept)));
+            assert!(!engine.gives_up_late(&m, &of(&other)));
+        }
+        assert!(engine.next_late(&m).unwrap().is_none());
+    });
 }
 
 /// STATED LIMIT: a refuted site of an atomic group is offered nothing, nor
@@ -1119,4 +1504,206 @@ fn wp636_the_text_has_the_rejected_readers_by_path() {
     let nothing = "judged control: nothing to publish, 1 judgment(s)\nfirst rejected a.cpp: of a\n";
     assert_eq!(printed(true), format!("{nothing}{stays}"));
     assert_eq!(printed(false), format!("judged control: published, 1 judgment(s)\n{stays}"));
+}
+
+/// WP-952: the readers but for which an image could be published. Something that is
+/// wrong with the image itself is not of its readers, so no line about these helps.
+#[test]
+fn wp952_what_holds_an_image_back_is_not_all_of_its_readers() {
+    use slip_verify::run::migration::MigrationReason;
+    use slip_verify::run::migration::MigrationReport;
+    type Change<'a> = &'a dyn Fn(&mut MigrationReport, &mut publication::Verdict);
+    let row = slip_model::verdict::Finding {
+        kind: slip_model::verdict::FindingKind::Indeterminate,
+        key: Some(ENTITY),
+        file: b"/src/m.cpp".to_vec(),
+        pre: None,
+        post: None,
+        name: "f".into(),
+        location: None,
+    };
+    let (report, _) = mismatching_reader(READER, vec![row]);
+    let overlay = stale_reader(READER, ENTITY).2;
+    let judge = |change: Change<'_>| {
+        let mut checked = publication_tests::checked();
+        checked.sites.clear();
+        let mut verdict = publication::Verdict { checked: true, ..Default::default() };
+        verdict.unaccepted.insert(READER);
+        change(&mut checked, &mut verdict);
+        with_basis("wp952-gate", |basis| {
+            let mut plan = basis.plan.clone();
+            plan.observers.truncate(1);
+            let basis = Basis { plan: &plan, ..*basis };
+            let context = Context {
+                table: &Physical::default(),
+                rule: &MigrateRule::parse("legacy", "acme").unwrap(),
+            };
+            let image = gate::Compared {
+                round: 1,
+                overlay: &overlay,
+                report: &report,
+                checked: &checked,
+                evidence: &Evidence::new(),
+                slots: &[],
+                sites: &[],
+            };
+            let mut p = projection();
+            p.judge(&basis, context, &BTreeSet::new(), &image, verdict).but_for().cloned()
+        })
+    };
+    assert_eq!(judge(&|_, _| ()), Some(BTreeSet::from([READER])));
+    let reason = |reason: MigrationReason| {
+        move |c: &mut MigrationReport, _: &mut publication::Verdict| {
+            c.observers[0].reasons.insert(reason);
+        }
+    };
+    let cases: [(&str, Change<'_>); 6] = [
+        ("a reader does not cover the image", &reason(MigrationReason::Coverage)),
+        ("a spelling", &reason(MigrationReason::Spelling)),
+        ("an owner that is not settled", &reason(MigrationReason::Ownership)),
+        ("a reader without an answer", &|c, _| c.observers.clear()),
+        ("a name without an answer", &|c, _| c.sites.push(SiteAnswer::Confirmed)),
+        ("nothing was checked", &|_, v| v.checked = false),
+    ];
+    for (what, change) in cases {
+        assert_eq!(judge(change), None, "{what}");
+    }
+}
+
+/// The stay after a refusal of `READER`, whose own file has no unit. The
+/// changed files are given as those that only its compiler reads. Whether there
+/// is one, and why the run ends if there is none.
+fn written_after(
+    p: &mut Projection,
+    movers: &[Digest],
+    survey: blame::Survey,
+    alone: bool,
+) -> (bool, Vec<String>) {
+    p.survey = survey;
+    let mut m = Measured {
+        unread: BTreeMap::from([(READER, RecheckFailure::Unavailable)]),
+        refused: if alone { protocol::Readers::from([READER.0]) } else { BTreeSet::new() },
+        ..measured(p, &[], &[])
+    };
+    let mut refusal = crate::migrate_run::second::Refusal::default();
+    refusal.unlisted.insert(b"/src/n.cpp".to_vec());
+    m.verdict.emitted.insert(READER, refusal);
+    let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+    with_basis("wp919-written", |basis| {
+        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let tracks = [track(READER, &["/src/m.cpp", "/src/h.h"])];
+        let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+        let (table, mut driver) = (Physical::default(), Driver::default());
+        let movers = movers.iter().copied().collect();
+        let round = p.stay(&result, &movers, &table, &basis, &mut driver, 0).unwrap();
+        (round.is_some(), driver.ended)
+    })
+}
+
+/// The reasons of the files and the offsets of the sites of the latest stay.
+fn latest(p: &Projection) -> (Vec<&str>, Vec<u64>) {
+    let stay = p.trace.stays.last().unwrap();
+    let all = |key| stay.get(key).and_then(Value::as_array).unwrap_or_default();
+    let reasons = all("files").iter().map(|f| f.get("reason").unwrap().as_str().unwrap());
+    let sites = all("sites").iter().map(|s| s.get("offset").unwrap().as_u64().unwrap());
+    (reasons.collect(), sites.collect())
+}
+
+/// WP-919. What a changed file is written for stays only when nothing that the
+/// reader reads declares a mover.
+#[test]
+fn written_is_not_tried_while_an_earlier_tier_holds() {
+    let (own, read) = (Digest([7; 32]), Digest([8; 32]));
+    for (files, stays, reason) in [
+        (&[(&b"/src/m.cpp"[..], own), (b"/src/h.h", read)][..], own, "file"),
+        (&[(b"/src/h.h", read)], read, "inputs"),
+        (&[(b"/src/n.cpp", own)], own, "inputs"),
+        (&[(b"/src/other.h", own)], ENTITY, "written"),
+    ] {
+        let mut p = projection();
+        assert_eq!(p.ladders.sites[&at(10)].number(), 1);
+        let survey = blame::Survey::with_members(files);
+        assert_eq!(written_after(&mut p, &[ENTITY, own, read], survey, true), (true, vec![]));
+        assert_eq!(p.pins, BTreeSet::from([stays]), "{reason}");
+        assert_eq!(latest(&p), (vec![reason], vec![]));
+        assert!(p.trace.kept_written.is_empty());
+    }
+    // A reader with rows of its own, which say what is wrong, is not answered.
+    let mut p = projection();
+    let (stays, ended) = written_after(&mut p, &[ENTITY], blame::Survey::default(), false);
+    assert_eq!((stays, ended.len()), (false, 1), "{ended:?}");
+    assert!(p.pins.is_empty() && p.trace.kept_written.is_empty());
+    // A unit outside an opening is asked for after those of the openings.
+    for (files, stays) in [(&[][..], own), (&[(&b"/src/h.h"[..], read)], read)] {
+        let mut p = projection();
+        let survey = blame::Survey::with_members(files).and_outside(b"/src/m.cpp", own);
+        assert_eq!(written_after(&mut p, &[ENTITY, own, read], survey, true), (true, vec![]));
+        assert_eq!(p.pins, BTreeSet::from([stays]));
+    }
+}
+
+/// WP-919. A write that is for no mover is taken back once, with all of its
+/// group. A group with a site whose text before is no answer is for its mover.
+#[test]
+fn written_takes_back_a_write_that_is_for_no_mover_once() {
+    let group = || {
+        let mut p = projection_in(vec![at(10), at(30)]);
+        let mut pass = Sweep::default();
+        for lo in [10, 30] {
+            pass.proposals.add(Proposal {
+                site: at(lo),
+                rungs: vec![(0, write(b"acme"))],
+                subjects: if lo == 30 { vec![ENTITY] } else { vec![] },
+                unit: vec![at(10), at(30)],
+            });
+        }
+        p.ladders = pass.finish(&Offers::default(), &ContestTally::default()).ladders;
+        assert!(p.ladders.sites[&at(10)].unit.is_some());
+        p
+    };
+    for (name, start, movers, pins, taken) in [
+        ("alone", projection(), &[][..], None, vec![10]),
+        ("group", group(), &[], None, vec![10, 30]),
+        ("group of a mover", group(), &[ENTITY], Some(ENTITY), vec![]),
+    ] {
+        let mut p = start;
+        for at in p.ladders.sites.keys().cloned().collect::<Vec<_>>() {
+            if p.ladders.sites[&at].number() == 0 {
+                assert!(p.ladders.advance(&at), "{name}");
+            }
+        }
+        let next = p.ladders.clone();
+        let survey = blame::Survey::default;
+        assert_eq!(written_after(&mut p, movers, survey(), true), (true, vec![]), "{name}");
+        assert_eq!(p.pins, pins.into_iter().collect(), "{name}");
+        assert_eq!(latest(&p).1, taken, "{name}");
+        if taken.is_empty() {
+            continue;
+        }
+        // The plan after it has the same writes. They are not made, and they
+        // are not taken back twice.
+        let kept = p.trace.kept_written.clone();
+        assert_eq!(kept.len(), 1, "{name}");
+        p.ladders = next.clone();
+        let trace = std::mem::take(&mut p.trace);
+        p.resume(trace);
+        assert!(p.ladders.sites.values().all(|l| l.number() == 0), "{name}");
+        p.ladders = next.clone();
+        let (again, ended) = written_after(&mut p, movers, survey(), true);
+        assert!(!again, "{name}");
+        let [line] = &ended[..] else { panic!("{ended:?}") };
+        assert!(line.ends_with(": an edit reaches it in /src/n.cpp"), "{line}");
+        assert_eq!(p.trace.kept_written, kept, "{name}");
+        // Another text at a site is another write.
+        let trace = std::mem::take(&mut p.trace);
+        p.ladders = next;
+        if name == "alone" {
+            assert!(p.ladders.advance(&at(10)));
+            p.resume(trace);
+            assert_eq!(p.ladders.sites[&at(10)].number(), 2);
+            // The ledger has the sites, so this is another step for the same row.
+            assert_eq!(written_after(&mut p, movers, survey(), true), (true, vec![]));
+            assert_eq!(p.trace.kept_written.len(), 2);
+        }
+    }
 }

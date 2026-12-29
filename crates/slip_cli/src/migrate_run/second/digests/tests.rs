@@ -1,0 +1,364 @@
+use slip_model::outcome_digest::{Components, OutcomeRow};
+use slip_model::verdict::FindingKind;
+use slip_verify::run::migration::{JudgedRow, RowClass};
+
+use super::super::tests::observer as made_observer;
+use super::super::{NOT_CLOSED, OpenRows, Reader, Verdict, settle_by_digest};
+use super::*;
+
+fn observer(main: &str) -> Observer {
+    let mut observer = made_observer();
+    observer.main.path = main.into();
+    observer
+}
+
+/// What a made row or unit that is not known says.
+const OPEN: &str = "a made reason";
+
+/// What the front end says of a unit of functions, one live row for each of `rows`.
+fn made(unit: UnitVerdict, rows: &[RowVerdict]) -> OutcomeDigest {
+    let mut said = OutcomeDigest { unit, ..OutcomeDigest::unknown("") };
+    for (n, &verdict) in rows.iter().enumerate() {
+        said.live.add(verdict);
+        if verdict == RowVerdict::Equal {
+            continue;
+        }
+        let open = verdict == RowVerdict::Unknown;
+        said.rows.push(OutcomeRow {
+            kind: RowKind::Function,
+            verdict,
+            components: Components {
+                position: verdict == RowVerdict::EqualInCore,
+                ..Components::default()
+            },
+            reason: if open { OPEN.to_owned() } else { String::new() },
+            name: format!("old::f{n}()"),
+            file: b"/s/a.h".to_vec(),
+            offset: 10,
+            key: Some(n as u128 + 1),
+        });
+    }
+    if said.live.unknown > 0 {
+        said.reasons = vec![(OPEN.to_owned(), said.live.unknown)];
+    }
+    said
+}
+
+fn equal() -> OutcomeDigest {
+    made(UnitVerdict::Equal, &[RowVerdict::Equal])
+}
+
+const ALL: [DigestUse; 2] = [DigestUse::First, DigestUse::Only];
+
+/// What becomes of one reader.
+#[derive(Debug, PartialEq, Eq)]
+enum End {
+    Accepted,
+    /// The compiled comparison is asked.
+    Compiled,
+    Refused(Kind),
+    /// Refused for this, though the digest is equal.
+    Barred(String),
+}
+
+struct Asked {
+    end: End,
+    /// Whether verify's list has the reader still.
+    unaccepted: bool,
+    words: String,
+}
+
+/// `marked`: verify cannot decide the reader. `changes`: it reads a file that
+/// the image changes.
+fn ask(
+    said: &OutcomeDigest,
+    how: (DigestUse, bool, bool),
+    (marked, changes): (bool, bool),
+) -> Asked {
+    let rows = OpenRows { equal: 1, differing: Vec::new() };
+    ask_of(said, how, marked.then_some(rows), changes)
+}
+
+/// `open`: the rows that verify cannot decide, if there are any.
+fn ask_of(
+    said: &OutcomeDigest,
+    (uses, closed_world, hold): (DigestUse, bool, bool),
+    open: Option<OpenRows>,
+    changes: bool,
+) -> Asked {
+    let observer = observer("/s/a.cpp");
+    let id = observer.id;
+    let mut digests = BTreeMap::from([(id, Digested::of(said))]);
+    let mut verdict = Verdict::default();
+    if let Some(rows) = open {
+        verdict.undecided.insert(id, rows);
+        verdict.unaccepted.insert(id);
+    }
+    let edits = BTreeMap::from([("/s/a.h".into(), Vec::new())]);
+    let file = if changes { "/s/a.h" } else { "/s/b.h" };
+    let readers = [Reader { observer: &observer, inputs: Some([file.into()].into()) }];
+    let how = (uses, closed_world, hold);
+    let settled = settle_by_digest(how, &mut digests, (&readers, &edits), &mut verdict);
+    assert_eq!(settled.unread.contains(&id), !changes);
+    let end = if settled.accepted.contains(&id) {
+        End::Accepted
+    } else if settled.refused.contains(&id) {
+        End::Refused(digests[&id].kind.unwrap())
+    } else if let Some(why) = settled.barred.get(&id) {
+        assert_eq!(digests[&id].kind, None);
+        End::Barred(why.clone())
+    } else {
+        End::Compiled
+    };
+    Asked { end, unaccepted: verdict.unaccepted.contains(&id), words: digests[&id].words() }
+}
+
+/// Only `equal` accepts a reader, whether verify can decide it or not. Any
+/// other verdict leaves it to the compiler with `first`, and refuses it with
+/// `only`.
+#[test]
+fn wp953_only_an_equal_digest_accepts() {
+    use RowVerdict::{Added, Different, Equal, EqualInCore, Removed, Unknown};
+    let mut not_live = equal();
+    not_live.not_live.add(Different);
+    let cases = [
+        (equal(), None),
+        (not_live, None),
+        (made(UnitVerdict::EqualInCore, &[EqualInCore]), Some(Kind::Different)),
+        (made(UnitVerdict::Different, &[Different]), Some(Kind::Different)),
+        (made(UnitVerdict::Different, &[Equal, Added]), Some(Kind::Different)),
+        (made(UnitVerdict::Different, &[Equal, Removed]), Some(Kind::Different)),
+        (made(UnitVerdict::Unknown, &[Equal, Unknown]), Some(Kind::Unknown)),
+        (OutcomeDigest::unknown(OPEN), Some(Kind::Unknown)),
+    ];
+    for (n, (said, refused)) in cases.into_iter().enumerate() {
+        for uses in ALL {
+            for marked in [false, true] {
+                let asked = ask(&said, (uses, true, false), (marked, true));
+                let end = match refused {
+                    None => End::Accepted,
+                    Some(_) if uses == DigestUse::First => End::Compiled,
+                    Some(kind) => End::Refused(kind),
+                };
+                let at = format!("{n} {uses:?} {marked} {}", asked.words);
+                assert_eq!(asked.end, end, "{at}");
+                assert_eq!(asked.unaccepted, marked && refused.is_some(), "{at}");
+            }
+        }
+    }
+}
+
+/// Who is asked: each of the readers without a digest, those that it does not
+/// accept with `first`, none with `only`, and each again for the cross-check.
+#[test]
+fn wp953_the_cross_check_asks_about_every_reader() {
+    use DigestUse::{First, Off, Only};
+    let asks = |digest, cross_check| {
+        let how = Use { digest, cross_check };
+        [true, false].map(|accepted| how.asks_compiler(accepted))
+    };
+    assert_eq!(
+        [Off, First, Only].map(|uses| asks(uses, false)),
+        [[true, true], [false, true], [false, false]]
+    );
+    for uses in ALL {
+        assert_eq!(asks(uses, true), [true, true], "{uses:?}");
+    }
+}
+
+/// A reader that verify cannot decide needs the closed world here too. The reason
+/// is that, and not what an equal digest does not say.
+#[test]
+fn wp953_an_undecided_reader_needs_the_closed_world() {
+    let end = |uses, marked| ask(&equal(), (uses, false, false), (marked, true)).end;
+    assert_eq!(end(DigestUse::First, true), End::Compiled);
+    assert_eq!(end(DigestUse::Only, true), End::Barred(NOT_CLOSED.to_owned()));
+    for uses in ALL {
+        assert_eq!(end(uses, false), End::Accepted);
+    }
+    // One that is not equal is refused for that.
+    let different = made(UnitVerdict::Different, &[RowVerdict::Different]);
+    let end = ask(&different, (DigestUse::Only, false, false), (true, true)).end;
+    assert_eq!(end, End::Refused(Kind::Different));
+}
+
+/// `--hold-unseen-rows` holds a reader that the digest would accept, for a row that
+/// its own code may not show.
+#[test]
+fn wp953_an_unseen_row_holds_an_equal_digest() {
+    let row = |class| JudgedRow {
+        key: Digest([3; 32]),
+        kind: FindingKind::DerivedChanged,
+        assertion: false,
+        name: "f<int>".into(),
+        class,
+        file: b"/s/a.h".to_vec(),
+        line: 7,
+        why: String::new(),
+        further: false,
+    };
+    for uses in ALL {
+        let end = |class, hold| {
+            let rows = OpenRows { equal: 0, differing: vec![row(class)] };
+            ask_of(&equal(), (uses, true, hold), Some(rows), true)
+        };
+        for (class, hold) in [(RowClass::Class, false), (RowClass::Compiled, true)] {
+            assert_eq!(end(class, hold).end, End::Accepted, "{uses:?} {class:?}");
+        }
+        let held = end(RowClass::Class, true);
+        assert!(held.unaccepted, "{uses:?}");
+        match held.end {
+            End::Compiled if uses == DigestUse::First => {}
+            End::Barred(why) if uses == DigestUse::Only => {
+                assert!(why.starts_with("--hold-unseen-rows: 1 row(s)"), "{why}");
+            }
+            end => panic!("{uses:?}: {end:?}"),
+        }
+    }
+}
+
+/// The three ends of a cross-check that refuses, each with its kind and words.
+#[test]
+fn wp953_a_cross_check_has_three_ends() {
+    let end = |differs, failed| {
+        let kind = Kind::of_check(differs, failed);
+        assert!(kind.is_of_check());
+        (kind.name(), kind.check_words("G", "W"))
+    };
+    let of = |kind, words: &str| (kind, words.to_owned());
+    assert_eq!(end(true, false), of("digest_disagrees", "G, compiled code differs: W"));
+    assert_eq!(
+        end(false, true),
+        of("cross_check_failed", "G, and the compiler of the cross-check failed: W")
+    );
+    assert_eq!(
+        end(false, false),
+        of("cross_check_unanswered", "G, and the cross-check has no answer: W")
+    );
+    assert!(![Kind::Different, Kind::Unknown].iter().any(|kind| kind.is_of_check()));
+}
+
+/// What the digest has against a reader is evidence beside the reasons of others,
+/// and an equal one is none.
+#[test]
+fn wp953_an_equal_digest_is_nothing_against_a_reader() {
+    let beside = |said: &OutcomeDigest| Digested::of(said).beside().map(|said| said.kind.unwrap());
+    assert_eq!(beside(&equal()), None);
+    assert_eq!(beside(&OutcomeDigest::unknown(OPEN)), Some(Kind::Unknown));
+    let core = made(UnitVerdict::EqualInCore, &[RowVerdict::EqualInCore]);
+    assert_eq!(beside(&core), Some(Kind::Different));
+    let checked = Digested { kind: Some(Kind::CheckFailed), ..Digested::of(&equal()) };
+    assert_eq!(checked.beside(), Some(checked));
+}
+
+/// No compiler is asked about a reader of nothing that the image changes, and
+/// neither is the digest: it does not refuse it, and its word does not count.
+#[test]
+fn wp953_a_reader_without_a_changed_file_is_not_asked_about() {
+    for said in [equal(), OutcomeDigest::unknown(OPEN)] {
+        for uses in ALL {
+            for marked in [false, true] {
+                let asked = ask(&said, (uses, true, false), (marked, false));
+                assert_eq!((asked.end, asked.unaccepted), (End::Compiled, marked), "{uses:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn wp953_the_words_name_the_row_and_the_reason() {
+    let words = |said: &OutcomeDigest| Digested::of(said).words();
+    assert_eq!(
+        words(&made(UnitVerdict::Different, &[RowVerdict::Different])),
+        "the outcome digest is different: 1 live row(s) are not equal, first function \
+         `old::f0()` different"
+    );
+    assert_eq!(
+        words(&made(UnitVerdict::EqualInCore, &[RowVerdict::EqualInCore])),
+        "the outcome digest is equal in core: 1 live row(s) are not equal, first function \
+         `old::f0()` equal in core but for position"
+    );
+    let said = OutcomeDigest::unknown(OPEN);
+    assert_eq!(words(&said), format!("the outcome digest is unknown: {OPEN}"));
+}
+
+/// Every reader is in one field, and the first one that the records accept and
+/// the digest does not is named.
+#[test]
+fn wp953_the_table_has_every_reader() {
+    let equal = equal();
+    let different = made(UnitVerdict::Different, &[RowVerdict::Different]);
+    let open = made(UnitVerdict::Unknown, &[RowVerdict::Unknown; 2]);
+    let mut table = Table::default();
+    let reader = |main| observer(main);
+    table.add(&reader("/s/a.cpp"), Records::Accepted, Ok(&equal));
+    table.add(&reader("/s/b.cpp"), Records::Undecided, Ok(&different));
+    table.add(&reader("/s/c.cpp"), Records::Accepted, Ok(&different));
+    table.add(&reader("/s/d.cpp"), Records::Accepted, Ok(&different));
+    table.add(&reader("/s/e.cpp"), Records::Refused, Ok(&open));
+    table.add(&reader("/s/f.cpp"), Records::Accepted, Err("no digest"));
+    assert_eq!(table.counts, [[1, 0, 2, 1], [0, 0, 1, 0], [0, 0, 0, 1]]);
+    let [parts, hole] = &table.lines()[..] else { panic!() };
+    assert_eq!(
+        parts,
+        "outcome digest by the word of the records: accepted 1 equal, 0 equal in core, 2 \
+         different, 1 unknown; undecided 0 equal, 0 equal in core, 1 different, 0 unknown; \
+         refused 0 equal, 0 equal in core, 0 different, 1 unknown"
+    );
+    assert_eq!(
+        hole,
+        "accepted by records, digest different: 2 reader(s), first /s/c.cpp: the outcome digest \
+         is different: 1 live row(s) are not equal, first function `old::f0()` different"
+    );
+    let reasons = table.json().into_iter().find(|(name, _)| *name == "digest_unknown_reasons");
+    let of = |v: &Value, key: &str| v.get(key).cloned().unwrap();
+    let reasons = reasons.unwrap().1;
+    let [first, second] = reasons.as_array().unwrap() else { panic!("{reasons:?}") };
+    assert_eq!(
+        (of(first, "reason").as_str(), of(first, "rows").as_u64()),
+        (Some("no digest"), Some(0))
+    );
+    assert_eq!(of(second, "reason").as_str(), Some(OPEN));
+    assert_eq!((of(second, "rows").as_u64(), of(second, "readers").as_u64()), (Some(2), Some(1)));
+}
+
+/// More reasons of rows than the summary lists hide no reason of a unit, and each
+/// panic is there with its reader, whatever the records say of it.
+#[test]
+fn wp953_the_reason_of_a_unit_is_never_cut() {
+    let mut table = Table::default();
+    let mut rows = made(UnitVerdict::Unknown, &[RowVerdict::Unknown]);
+    rows.reasons = (0..REASONS + 5).map(|n| (format!("row {n:02}"), 9)).collect();
+    table.add(&observer("/s/rows.cpp"), Records::Accepted, Ok(&rows));
+    assert!(!table.json().iter().any(|(name, _)| *name == "digest_panics"));
+    let unit = |main: &str, records, why: &str| {
+        table.add(&observer(main), records, Ok(&OutcomeDigest::unknown(why)));
+    };
+    let mut unit = unit;
+    unit("/s/a.cpp", Records::Accepted, "panicked: one");
+    unit("/s/b.cpp", Records::Refused, "panicked: two");
+    for main in ["/s/c.cpp", "/s/d.cpp"] {
+        unit(main, Records::Undecided, "image: UnitHasErrors");
+    }
+    let field = |name| table.json().into_iter().find(|(key, _)| *key == name).unwrap().1;
+    let words = |of: &Value, key| of.get(key).and_then(Value::as_str).unwrap().to_owned();
+    let reasons = field("digest_unknown_reasons");
+    let reasons = reasons.as_array().unwrap();
+    assert_eq!(reasons.len(), 3 + REASONS);
+    let first = reasons[..4].iter().map(|of| {
+        let count = |key| of.get(key).and_then(Value::as_u64).unwrap();
+        (words(of, "reason"), count("rows"), count("readers"))
+    });
+    let want = [
+        ("image: UnitHasErrors", 0, 2),
+        ("panicked: one", 0, 1),
+        ("panicked: two", 0, 1),
+        ("row 00", 9, 1),
+    ];
+    assert_eq!(first.collect::<Vec<_>>(), want.map(|(why, a, b)| (why.to_owned(), a, b)));
+    let panics = field("digest_panics");
+    let panics =
+        panics.as_array().unwrap().iter().map(|of| [words(of, "main"), words(of, "message")]);
+    let want = [["/s/a.cpp", "one"], ["/s/b.cpp", "two"]];
+    assert_eq!(panics.collect::<Vec<_>>(), want.map(|of| of.map(str::to_owned)));
+}

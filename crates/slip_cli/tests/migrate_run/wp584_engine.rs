@@ -138,6 +138,7 @@ fn wp584_one_macro_site_that_selects_two_overloads_is_published() {
 /// it, and the engine rejects that reader.
 #[test]
 fn wp584_one_macro_site_where_a_reader_gets_another_overload_is_not_published() {
+    let _back_out = back_out::back_out();
     let dep = "namespace acme { inline int pick(float) { return 9; } }\n";
     let other = "#include \"dep/d.h\"\n#include \"h.h\"\nint g() { return CALL(1.0f); }\n";
     let extra = [("h.h", TWO_OVERLOADS), ("dep/d.h", dep), ("b.cpp", other)];
@@ -152,8 +153,7 @@ fn wp584_one_macro_site_where_a_reader_gets_another_overload_is_not_published() 
             }
             let then = Then {
                 stop: "base_verified",
-                stays: &["finding: Changed: all that b.cpp reads: \
-                     legacy::pick(double); legacy::pick(int)"],
+                stays: &["refuted_name: legacy::pick(double); refuted_name: legacy::pick(int)"],
                 value: 12,
             };
             let first = ["b.cpp: finding: Changed"];
@@ -179,6 +179,7 @@ fn wp584_one_macro_site_where_a_reader_gets_another_overload_is_not_published() 
 /// gate, and publishes nothing.
 #[test]
 fn wp584_limit_one_macro_site_that_names_two_kinds_of_entity_is_not_published() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once
 namespace legacy {
 #ifdef ALT
@@ -193,7 +194,7 @@ struct Kind { int v; };
     let other = "#define ALT\n#include \"h.h\"\nint g() { return SIZE; }\n";
     let extra = [("h.h", header), ("b.cpp", other)];
     let run = |tag, mode| migrate(tag, main, &extra, "", mode);
-    let judged = run("wp584-kinds", JUDGED);
+    let judged = migrate_within(1, "wp584-kinds", main, &extra, "", JUDGED, None);
     assert_eq!(judged.code, 48);
     let c = control(&judged.summary);
     assert_eq!((judged.stop(), get_str(c, "stop")), ("gate_rejected", Some("gate_rejected")));
@@ -209,6 +210,12 @@ struct Kind { int v; };
     assert!(text.contains("judged control: gate_rejected, 1 judgment(s)\n"), "{text}");
     assert!(text.contains("blocked by spelling denotes_other\n"), "{text}");
 
+    // With more judgments both stay (WP-884), and nothing is left to write.
+    let all = run("wp584-kinds-stay", JUDGED);
+    assert_eq!((all.stop(), &*all.patch), ("base_verified", ""), "{:?}", all.summary);
+    let kept = "refuted_name: legacy::Kind; refuted_name: legacy::Kind";
+    assert_eq!(causes(&all.root, &all.summary), [kept]);
+
     let ladder = run("wp584-kinds-ladders", LADDERS);
     assert!(ladder.patch.is_empty(), "{}", ladder.patch);
 }
@@ -217,6 +224,7 @@ struct Kind { int v; };
 /// in the new namespace. Every reader accepts the image.
 #[test]
 fn wp584_a_merge_with_a_function_that_stays_is_held_back_by_the_gate() {
+    let _back_out = back_out::back_out();
     let main = "namespace legacy { int hook(int x) { return x; } }\n";
     let other = "#include \"dep/d.h\"\nint main() { return 0; }\n";
     let extra = [("dep/d.h", "namespace acme { int hook(int); }\n"), ("b.cpp", other)];
@@ -247,6 +255,7 @@ fn wp584_a_merge_with_a_function_that_stays_is_held_back_by_the_gate() {
 /// The search does not start.
 #[test]
 fn wp584_a_run_without_every_reader_judges_nothing() {
+    let _back_out = back_out::back_out();
     let root = test_root("wp584-only");
     let main = "namespace legacy { int k() { return 7; } }\nint main() { return legacy::k(); }\n";
     let options = ["--judged-control", "--only", "m.cpp"];
@@ -320,6 +329,7 @@ int main() { return a() * 10 + z(); }
 /// of a text that was judged before.
 #[test]
 fn wp584_a_step_that_cures_two_readers_and_harms_a_third_is_undone() {
+    let _back_out = back_out::back_out();
     let types = "#pragma once
 namespace legacy { struct S { int v; }; inline int f() { return 1; } }
 struct C { int x; };
@@ -350,9 +360,7 @@ int main() {{ return legacy::f() * 10 + a() + b() + c(); }}
     let extra = [("s.h", types), ("u.h", shared), ("a.cpp", &*a), ("b.cpp", &*b), ("c.cpp", &*c)];
     let first = ["a.cpp", "b.cpp"]
         .map(|main| format!("{main}: diagnostic: reference to 'acme' is ambiguous"));
-    let ambiguous = "diagnostic: reference to 'acme' is ambiguous: all that";
-    let stays = format!("{ambiguous} a.cpp reads; {ambiguous} b.cpp reads: legacy::S; legacy::f()");
-    let then = Then { stop: "base_verified", stays: &[&stays], value: 19 };
+    let then = Then { stop: "refusal_free", stays: &["refuted_name: legacy::S"], value: 19 };
     let first = [&*first[0], &*first[1]];
     let run = first_answer_of("c++23", &first, &then, parts, |rounds, mark| {
         let tag = format!("wp584-cures-two-{mark}");
@@ -382,14 +390,67 @@ fn ends_without_a_step(
     kept: &str,
 ) -> Rejected {
     let (root, summary) = no_image("40", tag, main, extra, policy);
-    answered(&root, &summary, first, "base_verified", &[kept]);
-    let pins = stays(&summary).iter().map(|stay| stay.0.len() as u64).sum();
-    assert_eq!(get_u64(&summary, "pins_added"), Some(pins), "{tag}");
-    rejected_by(rows(control(&summary), "stays")[0].get("unpublished").unwrap())
+    ends_as("base_verified", tag, &root, &summary, first, kept)
+}
+
+/// A run that has no step left when it rejects the first image, for the rows
+/// `first`. Then `kept` stays, and it ends as `stop`. The rejected readers.
+fn ends_as(
+    stop: &str,
+    tag: &str,
+    root: &Path,
+    summary: &Value,
+    first: &[&str],
+    kept: &str,
+) -> Rejected {
+    answered(root, summary, first, stop, &[kept]);
+    let pins = stays(summary).iter().map(|stay| stay.0.len() as u64).sum();
+    assert_eq!(get_u64(summary, "pins_added"), Some(pins), "{tag}");
+    rejected_by(rows(control(summary), "stays")[0].get("unpublished").unwrap())
+}
+
+/// Each unit of the sources and of the image compiles, with Clang and with GCC.
+fn compiles(root: &Path, overlay: &str) {
+    let src = root.join("src");
+    let image = write_image(root, overlay);
+    let gcc = gcc("the units of an image");
+    for unit in fs::read_dir(&src).unwrap().map(|entry| entry.unwrap().file_name()) {
+        if Path::new(&unit).extension().is_none_or(|end| end != "cpp") {
+            continue;
+        }
+        let changed = image.join(&unit);
+        if !changed.exists() {
+            fs::copy(src.join(&unit), &changed).unwrap();
+        }
+        for file in [src.join(&unit), changed] {
+            for mut compiler in
+                [oracle::oracle().link()].into_iter().chain(gcc.as_ref().map(with_linker))
+            {
+                compiler.args(["-std=c++23", "-w", "-fsyntax-only", "-I"]).arg(&src).arg(&file);
+                let out = compiler.output().unwrap();
+                let said = String::from_utf8_lossy(&out.stderr);
+                assert!(out.status.success(), "{compiler:?}: {said}");
+            }
+        }
+    }
 }
 
 /// Runs the control, which publishes nothing.
 fn no_image(
+    rounds: &str,
+    tag: &str,
+    main: &str,
+    extra: &[(&str, &str)],
+    policy: &str,
+) -> (case_scratch::Scratch, Value) {
+    let (root, summary) = generated_image(rounds, tag, main, extra, policy);
+    assert!(rows(&summary, "changed_files").is_empty(), "{tag}");
+    assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "", "{tag}");
+    (root, summary)
+}
+
+/// Runs the control. `gen.inc`, if there is one, is made anew by the build.
+fn generated_image(
     rounds: &str,
     tag: &str,
     main: &str,
@@ -402,17 +463,17 @@ fn no_image(
     let has = extra.iter().any(|(path, _)| *path == "gen.inc");
     let options = if has { &rebuilt[..] } else { JUDGED };
     let summary = run_with_standard(&root, rounds, main, policy, extra, options, "c++23");
-    assert!(rows(&summary, "changed_files").is_empty(), "{tag}");
-    assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "", "{tag}");
     (root, summary)
 }
 
 /// The macro's parameter is the new namespace's name, so its body cannot
 /// name it. Only an import of the old spelling helps, which the control
-/// does not have. With 26 such headers one reader has a row for each. All that
-/// the readers read stays.
+/// does not have. With 26 such headers one reader has a row for each. In one
+/// step each function that such a name says stays, and the rest moves (WP-884).
+/// The units are no whole program, so no value is checked: they are compiled.
 #[test]
 fn wp584_a_name_that_needs_an_import_stays() {
+    let _back_out = back_out::back_out();
     let header = |i: usize| {
         format!(
             "namespace acme {{ int Name{i}(double); }}
@@ -439,12 +500,9 @@ int Name0(double); using namespace legacy; int result=Name0(0.4);
             let mut expected = vec![("m.cpp".to_owned(), vec![at(0)])];
             let lost = "no member named 'Name0' in namespace 'legacy'";
             let mut first = vec![format!("m.cpp: diagnostic: {lost}")];
-            let of_main = format!("diagnostic: {lost}: all that m.cpp reads");
-            let mut kept = format!("{of_main}: ");
             if n > 1 {
                 let lost = "use of undeclared identifier 'legacy'";
                 first.push(format!("others.cpp: diagnostic: {lost} x{}", n - 1));
-                kept = format!("{of_main}; diagnostic: {lost}: all that others.cpp reads: ");
                 files.push(("others.cpp".into(), (1..n).map(user).collect()));
                 let mut every: Vec<_> = (1..n).map(at).collect();
                 every.sort_unstable();
@@ -452,19 +510,18 @@ int Name0(double); using namespace legacy; int result=Name0(0.4);
             }
             let files: Vec<_> = files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
             let tag = format!("wp584-imports-{n}-{name}");
-            let mut names: Vec<_> = (0..n)
-                .flat_map(|i| {
-                    [format!("Name{i}(int)"), format!("extra{i}()"), format!("other{i}()")]
-                })
-                .filter(|name| name != "other0()")
-                .map(|name| format!("legacy::{name}"))
-                .collect();
+            let mut names: Vec<_> =
+                (0..n).map(|i| format!("refuted_name: legacy::Name{i}(int)")).collect();
             names.sort_unstable();
-            kept.push_str(&names.join("; "));
+            let kept = names.join("; ");
             let first: Vec<_> = first.iter().map(String::as_str).collect();
             let policy = "stay legacy::other0\n";
-            let left = ends_without_a_step(&tag, &user(0), &files, policy, &first, &kept);
+            let (root, summary) = generated_image("40", &tag, &user(0), &files, policy);
+            let left = ends_as("refusal_free", &tag, &root, &summary, &first, &kept);
             assert_eq!(left, expected, "{tag}");
+            let census = get_field(&summary, "stayer_census").unwrap();
+            assert_eq!(get_u64(census, "movers"), Some(2 * n as u64 - 1), "{tag}: {census:?}");
+            compiles(&root, get_str(&summary, "overlay").unwrap());
         }
     }
 }
@@ -478,6 +535,7 @@ B sub::f(C &c) { A a; return B(); }
 /// stays.
 #[test]
 fn wp584_what_a_generated_file_with_two_directives_names_stays() {
+    let _back_out = back_out::back_out();
     let first = [
         "m.cpp: diagnostic: unknown type name 'A'",
         "m.cpp: diagnostic: unknown type name 'B'",
@@ -485,8 +543,8 @@ fn wp584_what_a_generated_file_with_two_directives_names_stays() {
         "m.cpp: diagnostic: use of undeclared identifier 'A'",
         "m.cpp: diagnostic: use of undeclared identifier 'sub'",
     ];
-    let kept = "diagnostic: unknown type name 'A': all that m.cpp reads: \
-                legacy::A; legacy::B; legacy::C; legacy::sub::f(legacy::C &)";
+    let kept = "refuted_name: legacy::A; refuted_name: legacy::B; refuted_name: legacy::C; \
+                refuted_name: legacy::sub::f(legacy::C &)";
     let policy = "stay legacy::spare\n";
     let header = "namespace acme { int x; }
 namespace legacy { int spare(){return 2;} }
@@ -529,6 +587,7 @@ using namespace acme;
 /// is split. In the second one everything stays.
 #[test]
 fn wp584_what_needs_a_repair_stays() {
+    let _back_out = back_out::back_out();
     // The struct cannot take the name of the alias, and the function beside
     // it in the same opening could move.
     let wrap = "namespace acme { using S = int; }
@@ -627,6 +686,7 @@ namespace legacy {{ inline int g() {{ return a; }} }}
 /// refuted too. No pin and no withdrawal takes part.
 #[test]
 fn wp584_a_call_of_a_definition_that_stays_is_read_again() {
+    let _back_out = back_out::back_out();
     let tied = "namespace ext { struct E {}; }
 namespace legacy { using namespace ::ext; struct F { friend auto make(int); E e; }; }
 namespace legacy { using namespace ::ext; struct T { E e; }; }
@@ -657,6 +717,7 @@ namespace legacy { using namespace ::ext; struct T { E e; }; }
 /// no tie (WP-791).
 #[test]
 fn wp726_a_call_of_a_definition_that_stays_before_a_judgment_keeps_its_file() {
+    let _back_out = back_out::back_out();
     let tied = "struct Gl {};
 namespace legacy { struct F { friend Gl; friend auto make(int); }; }
 ";
@@ -664,10 +725,7 @@ namespace legacy { struct F { friend Gl; friend auto make(int); }; }
         for standard in ["c++17", "c++20", "c++23"] {
             let (_, run) = read_again(tag, standard, tied);
             assert_eq!(run.stop(), "base_verified", "{tag} {standard}: {:?}", run.summary);
-            let stays = [
-                "opening: legacy::make(int)",
-                "finding: Changed: all of m.cpp: legacy::make(const char *)",
-            ];
+            let stays = ["opening: legacy::make(int)", "refuted_name: legacy::make(const char *)"];
             assert_eq!(causes(&run.root, &run.summary), stays, "{tag} {standard}");
         }
     }

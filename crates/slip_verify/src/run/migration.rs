@@ -2,10 +2,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+mod differing;
+
 use slip_model::json::Value;
 use slip_model::overlay::Overlay;
 use slip_model::spellings::Spellings;
 use slip_model::{DiagnosticPoint, Digest, FileRef, MigrationDiagnostic, Shard, Status};
+
+use differing::CompiledHere;
+pub use differing::{JudgedRow, RowClass, Undecided};
 
 use super::acceptance::{ObserverAcceptance, Reason, Tier};
 use super::{OverlayRun, Report, RunVerdict, State, bytes, digest, kind_index, kind_name, obj, uv};
@@ -512,6 +517,87 @@ impl Report {
             .collect()
     }
 
+    /// The readers that verify does not accept only for rows that say what a
+    /// template could find, each with these rows (WP-794, WP-799): undecided
+    /// ones that are equal in both images, and, in a shard with section 56,
+    /// ones that differ, with their class.
+    ///
+    /// They are NOT accepted: here, and in [`Report::acceptance`], which every
+    /// other consumer reads. Only a comparison of what the compiler emits for
+    /// the reader may accept one. A reason that bars the run and not the
+    /// reader (stale, spelling, ownership) is left to the gates, as it is for
+    /// an accepted reader.
+    pub fn migration_undecided(&self) -> BTreeMap<Digest, Undecided> {
+        if self.pattern_premise.requested && !self.closed_world_complete() {
+            return BTreeMap::new();
+        }
+        let acceptance = self.acceptance();
+        let refused = acceptance.observers.iter().filter(|o| o.tier == Tier::NotAccepted);
+        let compiled = CompiledHere::of(self.not_verified.values().map(|e| &e.differing_rows[..]));
+        let rows = refused.filter_map(|o| {
+            let entry = self.not_verified.get(&o.position)?;
+            let alone = o.reasons.iter().all(|reason| {
+                matches!(
+                    reason,
+                    Reason::Finding { .. }
+                        | Reason::TierRule { .. }
+                        | Reason::StringsChanged { .. }
+                        | Reason::Stale { .. }
+                        | Reason::Spelling { .. }
+                        | Reason::OwnershipPending
+                )
+            });
+            let mismatch = entry.state == State::Mismatch && entry.independent.is_none();
+            // A recorded part that differs belongs to a row that differs.
+            let equal = entry.recorded == 0 && entry.equal_undecided > 0;
+            let differing = &entry.differing_rows;
+            (mismatch && alone && (equal || !differing.is_empty())).then(|| {
+                let differing = differing.iter().map(|row| compiled.judge(row)).collect();
+                (o.observer, Undecided { equal: entry.equal_undecided, differing })
+            })
+        });
+        rows.collect()
+    }
+
+    /// The readers that verify refuses for the findings of their shards alone, so
+    /// that who looks at each of these looks at all that speaks against them
+    /// (WP-952). Not one of which a row may not show (rules `r5` and `inputs`),
+    /// nor one with a changed string or a pattern that no finding has. As for
+    /// [`Report::migration_undecided`], what bars the run is left to the gates.
+    pub fn migration_refused_by_rows(&self) -> BTreeSet<Digest> {
+        if self.pattern_premise.requested && !self.closed_world_complete() {
+            return BTreeSet::new();
+        }
+        let shown = |reason: &Reason| match reason {
+            Reason::TierRule { rule } => !matches!(rule.as_str(), "r5" | "inputs"),
+            Reason::Finding { .. }
+            | Reason::Consequence { .. }
+            | Reason::Stale { .. }
+            | Reason::Spelling { .. }
+            | Reason::OwnershipPending => true,
+            _ => false,
+        };
+        let acceptance = self.acceptance();
+        let refused = acceptance.observers.iter().filter(|o| {
+            let entry = self.not_verified.get(&o.position);
+            o.tier == Tier::NotAccepted
+                && o.reasons.iter().all(shown)
+                && entry.is_some_and(|e| e.state == State::Mismatch && e.independent.is_none())
+        });
+        refused.map(|o| o.observer).collect()
+    }
+
+    /// The readers that an edit reaches and in which a row is undecided,
+    /// accepted by outcome or not.
+    pub fn migration_with_undecided_rows(&self) -> BTreeSet<Digest> {
+        let base = self.migration_base_readers();
+        let kinds = [super::FindingKind::Indeterminate, super::FindingKind::DerivedIndeterminate];
+        let open = self.not_verified.values().filter(|entry| {
+            entry.state == State::Mismatch && kinds.iter().any(|&k| entry.kinds[kind_index(k)] > 0)
+        });
+        open.map(|entry| entry.observer).filter(|reader| !base.contains(reader)).collect()
+    }
+
     /// Definite rejections, outside the outcome tier (WP-250).
     pub fn migration_definite_rejections(&self) -> DefiniteRejections {
         let outcome = self.outcome_observers();
@@ -648,6 +734,13 @@ impl Report {
     /// still apply the ordinary by-outcome and publication rules.
     pub fn ladder_findings(&self, reader: &Digest) -> &[slip_model::verdict::Finding] {
         self.ladder_findings.as_ref().and_then(|m| m.get(reader)).map_or(&[], Vec::as_slice)
+    }
+
+    /// The reason of the verdict of a reader that is `unverifiable` by its own job.
+    pub fn unverifiable_reason(&self, reader: &Digest) -> Option<&str> {
+        let entry = self.not_verified.values().find(|entry| entry.observer == *reader)?;
+        let own = entry.state == State::Unverifiable && entry.independent.is_none();
+        (own && !entry.message.is_empty()).then_some(entry.message.as_str())
     }
 
     /// Add primary diagnostic points from the completed verify parse. The caller

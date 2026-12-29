@@ -60,13 +60,13 @@ fn tracked(w: &Walk<'_>) -> bool {
 
 /// `record UnitInfo` of unit `u`, written for an `Owner` or for
 /// `explicit_defs`: `kind`, `module` and `partition`; no imports (§10.7,
-/// rule under the table). `key` and `merged` are `out`.
+/// rule under the table). `key`, `merged` and `private_from` are `out`.
 fn unit_info(w: &Walk<'_>, s: &mut Stream, u: u16) {
     let Some(info) = w.ast.modules.units.get(usize::from(u)) else {
         s.uv(0).indeterminate(UNIT_MISSING);
         return;
     };
-    let UnitInfo { key: _, kind, module, partition, imports: _, merged: _ } = info;
+    let UnitInfo { key: _, kind, module, partition, imports: _, merged: _, private_from: _ } = info;
     s.tag(unit_kind::row(kind));
     bytes_opt(s, module.as_deref());
     bytes_opt(s, partition.as_deref());

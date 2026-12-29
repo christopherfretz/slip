@@ -3,7 +3,7 @@
 //! selected itself.
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at};
-use super::wp636_stays::answered;
+use super::wp636_stays::{answered, causes, same_value};
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -65,15 +65,18 @@ pub(super) fn pinned(run: &Run) -> Vec<&str> {
     pins.map(|row| get_str(row, "name").unwrap()).collect()
 }
 
-/// The judged control publishes nothing. It rejected an image in which `main`
-/// selects another entity, and then `stays` stays.
-fn rejected(main: &str, stays: &str, run: &Run) {
+/// The judged control rejected an image in which `main` selects another entity.
+/// Then the entities `stays` that the text names stay, and nothing else. What it
+/// publishes leaves the text as it was and returns 0.
+fn rejected(standard: &str, main: &str, stays: &[&str], run: &Run) {
     let first = format!("{main}: finding: Changed");
-    let stays = format!("finding: Changed: all that {main} reads: {stays}");
-    answered(&run.root, &run.summary, &[&first], "base_verified", &[&stays]);
+    let stays: Vec<_> = stays.iter().map(|name| format!("refuted_name: {name}")).collect();
+    answered(&run.root, &run.summary, &[&first], "refusal_free", &[&stays.join("; ")]);
+    assert!(!run.patch.contains("+#define"), "{}", run.patch);
+    same_value(standard, &run.root, &run.summary, 0);
 }
 
-const BOX_AND_TAKE: &str = "legacy::Box; legacy::detail::Take(int); legacy::detail::Take(long)";
+const TAKES: [&str; 2] = ["legacy::detail::Take(int)", "legacy::detail::Take(long)"];
 
 #[test]
 fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
@@ -127,11 +130,11 @@ fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
     }
 }
 
-/// The new text gives one reader another overload, or none. The ladder loop
-/// keeps the overloads that the macro names, the judged control publishes
-/// nothing.
+/// The new text gives one reader another overload, or none. The ladder loop and
+/// the judged control (WP-884) keep the overloads that the macro names.
 #[test]
 fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
+    let _back_out = back_out::back_out();
     let short = format!("{SHORT}int other() {{ return EXPECT_TAKE(short(1)); }}\n");
     let main = "int other();\nint main() { return EXPECT_TAKE(1) + other() - 6; }\n";
     let two = "int other() { return EXPECT_TAKE(short(1)) + EXPECT_TAKE(1L); }\n";
@@ -154,12 +157,11 @@ fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
     ] {
         for standard in STANDARDS {
             let reader = if name == "third" { "c.cpp" } else { "b.cpp" };
-            rejected(reader, BOX_AND_TAKE, &run(name, standard, &header, units, true));
+            rejected(standard, reader, &TAKES, &run(name, standard, &header, units, true));
             let run = run(name, standard, &header, units, false);
             assert_eq!(run.stop(), "refusal_free", "{name} {standard}: {:?}", run.summary);
             assert!(!run.patch.contains("+#define"), "{name} {standard}: {}", run.patch);
-            let overloads = ["legacy::detail::Take(int)", "legacy::detail::Take(long)"];
-            assert_eq!(pinned(&run), overloads, "{name} {standard}: {}", run.patch);
+            assert_eq!(pinned(&run), TAKES, "{name} {standard}: {}", run.patch);
         }
     }
 }
@@ -168,6 +170,7 @@ fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
 /// name denotes there.
 #[test]
 fn wp610_a_reader_with_the_text_in_a_string_only_is_not_overruled() {
+    let _back_out = back_out::back_out();
     let header = format!("{}{TAKE}", header(BOX));
     let units = [
         "int other(); int text();
@@ -176,8 +179,11 @@ int main() { legacy::Box<int> b{1}; return EXPECT_TAKE(b) + other() + text() - 6
         "#define TEXT\n//t.h\nint text() { return EXPECT_TAKE(1); }\n",
     ];
     for standard in STANDARDS {
-        let stays = "legacy::Box; legacy::detail::Take; legacy::detail::Take";
-        rejected("c.cpp", stays, &run("text", standard, &header, units, true));
+        let stays = "finding: Changed: all that c.cpp reads: \
+                     legacy::Box; legacy::detail::Take; legacy::detail::Take";
+        let engine = run("text", standard, &header, units, true);
+        let first = ["c.cpp: finding: Changed"];
+        answered(&engine.root, &engine.summary, &first, "base_verified", &[stays]);
         let run = run("text", standard, &header, units, false);
         assert_eq!(run.stop(), "base_verified", "{standard}: {:?}", run.summary);
         assert!(run.patch.is_empty(), "{standard}: {}", run.patch);
@@ -189,6 +195,7 @@ int main() { legacy::Box<int> b{1}; return EXPECT_TAKE(b) + other() + text() - 6
 /// Here an `#if` declares entities of other kinds or in one header function.
 #[test]
 fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
+    let _back_out = back_out::back_out();
     let kinds = |other: &str, first: &str, last: &str| {
         header(&format!("#ifdef ALT\n{other}\n#else\n{first}\n#endif\n")) + last
     };
@@ -204,7 +211,7 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
             "SIZE()",
             12,
             ["Kind", "Kind"],
-            ("b.cpp", "legacy::Box; legacy::detail::Kind; legacy::detail::Kind"),
+            ("b.cpp", &["legacy::detail::Kind", "legacy::detail::Kind"][..]),
         ),
         (
             "variable",
@@ -212,7 +219,7 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
             "VALUE()",
             9,
             ["(anonymous enum)", "Value"],
-            ("m.cpp", "legacy::Box; legacy::detail::(anonymous enum); legacy::detail::Value"),
+            ("m.cpp", &["legacy::detail::(anonymous enum)", "legacy::detail::Value"]),
         ),
         (
             "function-object",
@@ -224,10 +231,7 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
             "VALUE()",
             9,
             ["Value()", "Value"],
-            (
-                "m.cpp",
-                "legacy::Box; legacy::detail::F; legacy::detail::Value; legacy::detail::Value()",
-            ),
+            ("m.cpp", &["legacy::detail::Value", "legacy::detail::Value()"]),
         ),
         (
             "header",
@@ -239,14 +243,23 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
             "shared()",
             7,
             ["Take(int)", "Take(long)"],
-            ("b.cpp", BOX_AND_TAKE),
+            ("b.cpp", &TAKES),
         ),
     ] {
         let main = format!("int other();\nint main() {{ return {call} + other() - {sum}; }}\n");
         let other = format!("#define ALT\n//t.h\nint other() {{ return {call}; }}\n");
         for standard in STANDARDS {
             let (reader, stays) = judged;
-            rejected(reader, stays, &run(name, standard, &header, [&main, &other, ""], true));
+            let engine = run(name, standard, &header, [&main, &other, ""], true);
+            if name == "function-object" {
+                // Nothing else moves.
+                let kept = stays.iter().map(|name| format!("refuted_name: {name}"));
+                let kept = kept.collect::<Vec<_>>().join("; ");
+                assert_eq!(causes(&engine.root, &engine.summary), [kept], "{standard}");
+                assert_eq!((engine.stop(), &*engine.patch), ("base_verified", ""), "{standard}");
+            } else {
+                rejected(standard, reader, stays, &engine);
+            }
             let run = run(name, standard, &header, [&main, &other, ""], false);
             // This one ends with the original image.
             let stop = if name == "function-object" { "base_verified" } else { "refusal_free" };
@@ -262,6 +275,7 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
 /// is known at the instantiation only.
 #[test]
 fn wp610_limit_a_dependent_call_beside_an_ordinary_one_stays() {
+    let _back_out = back_out::back_out();
     let header = format!("{}{TAKE}", header(BOX));
     let units = [
         "int other();
@@ -273,10 +287,10 @@ int other() { return g<legacy::Box<int>>(); }\n",
     for standard in STANDARDS {
         // The conversions of the call in the template are a row of their own.
         let first = ["b.cpp: finding: Changed", "b.cpp: finding: DerivedChanged"];
-        let stays = "finding: Changed: all that b.cpp reads: \
-                     legacy::Box; legacy::detail::Take; legacy::detail::Take";
+        let stays = "refuted_name: legacy::detail::Take; refuted_name: legacy::detail::Take";
         let engine = run("dependent", standard, &header, units, true);
-        answered(&engine.root, &engine.summary, &first, "base_verified", &[stays]);
+        answered(&engine.root, &engine.summary, &first, "refusal_free", &[stays]);
+        same_value(standard, &engine.root, &engine.summary, 0);
         let run = run("dependent", standard, &header, units, false);
         assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);
         assert!(!run.patch.contains("+#define"), "{standard}: {}", run.patch);

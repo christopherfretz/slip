@@ -2,6 +2,7 @@
 //! read-only header has the macro and its body is using-declarations: LLVM's
 //! `LLVM_ENABLE_BITMASK_ENUMS_IN_NAMESPACE()`. After the move the verify stage
 //! took the using-declarations for the dependency's and refused each reader.
+use super::back_out;
 use super::wp571_split::{Run, migrate_limited};
 use super::wp636_stays::same_value;
 
@@ -85,6 +86,7 @@ fn wp783_the_same_in_a_nested_namespace() {
 /// where the other opening is in the same file, that file stays as it is.
 #[test]
 fn wp783_an_owned_file_that_opens_the_destination_with_the_same_macro() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace lib { inline int f(long) { return 1; } }\n#define ENABLE() using ::lib::f\n";
     let old = "#pragma once\n#include \"dep/d.h\"\nnamespace acme { ENABLE(); }\n";
@@ -105,6 +107,7 @@ namespace lib { inline int f(long) { return 1; } }\n#define ENABLE() using ::lib
 /// STAYS REFUSED: the destination has a function that the call selects.
 #[test]
 fn wp783_a_better_overload_in_the_destination_is_not_published() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace acme { namespace bits { inline int f(long) { return 1; } } }
 #define ENABLE() using ::acme::bits::f\n";
@@ -139,10 +142,11 @@ fn refused(tag: &str, main: &str, extra: &[(&str, &str)], value: i32) {
 }
 
 /// The macro's body says `bits::f`, and in `acme` that is another function. The
-/// using-declaration cannot move. Once a kept name can be written in full (WP-777),
-/// the engine moves `go` alone with the call `::legacy::f(1)`, which returns 1 too.
+/// using-declaration cannot move. The engine tries the call as `::legacy::f(1)`
+/// (WP-896), but in that image `legacy` has no `f`, so `go` stays with it.
 #[test]
 fn wp783_a_name_relative_to_where_the_macro_stands_is_not_published() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace acme { namespace bits { inline int f(int) { return 2; } } }
 namespace bits { inline int f(int) { return 1; } }\n#define ENABLE() using bits::f\n";
@@ -151,17 +155,27 @@ namespace bits { inline int f(int) { return 1; } }\n#define ENABLE() using bits:
 
 /// No macro here. `using namespace legacy;` is rewritten to `acme`, where a better
 /// `z` waits: that image returns 10 for 3. The right image has the call as `::z(1)`.
-/// The engine publishes it once a kept name can be written in full (WP-777), and the
-/// program still returns 3. The ladders and an ordinary run then still publish
-/// nothing.
+/// The engine writes that (WP-964). In the argument of a macro the planner offers no other
+/// spelling of `z`, so the engine has none to write (WP-896).
 #[test]
 fn wp783_a_rewritten_directive_that_changes_a_call_is_not_published() {
-    let dep = "#pragma once
+    let _back_out = back_out::back_out();
+    let dep = "#pragma once\n#define NAME(X) X
 namespace acme { inline int z(int) { return 9; } }\ninline int z(long) { return 2; }\n";
     let header =
         "#pragma once\n#include \"dep/d.h\"\nnamespace legacy { inline int s() { return 1; } }\n";
-    let main = "#include \"l.h\"\nusing namespace legacy;\nint main() { return z(1) + s(); }\n";
-    refused("directive", main, &[("dep/d.h", dep), ("l.h", header)], 3);
+    let main =
+        "#include \"l.h\"\nusing namespace legacy;\nint main() { return NAME(z)(1) + s(); }\n";
+    let files = [("dep/d.h", dep), ("l.h", header)];
+    refused("directive", main, &files, 3);
+    let main = main.replace("NAME(z)", "z");
+    for standard in ["c++17", "c++23"] {
+        // The mode of the judged engine.
+        let run = migrate("directive-path", 0, standard, &main, &files);
+        assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);
+        assert!(run.patch.contains("return ::z(1) + s();"), "{standard}: {}", run.patch);
+        same_value(standard, &run.root, &run.summary, 3);
+    }
 }
 
 const KEPT: &str =
@@ -171,7 +185,8 @@ const KEPT_HEADER: &str = "#pragma once\n#include \"dep/d.h\"\n\
 
 /// The dependency has a part of `legacy`, so `using namespace legacy;` is kept and one
 /// for `acme` is written beside it. The names found through them are the same entities
-/// after the move, and the image is published (WP-492).
+/// after the move, so verify has no row, and the image is published. The kept directive
+/// alone, whose pair of rows WP-492 clears, is in `wp492_directives.rs`.
 #[test]
 fn wp783_a_kept_directive_is_published() {
     let dep = "#pragma once
@@ -191,6 +206,7 @@ namespace legacy { inline int old() { return 4; } }\nnamespace acme { struct Z {
 /// That keeps the file with `using namespace legacy;` from moving.
 #[test]
 fn wp783_limit_an_empty_opening_of_the_dependency_stops_a_directive() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once\nnamespace legacy {}\nnamespace acme { struct Z {}; }\n";
     let main = KEPT.replace("old() + ", "");
     for standard in ["c++17", "c++23"] {

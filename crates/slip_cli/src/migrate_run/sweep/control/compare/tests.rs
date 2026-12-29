@@ -8,7 +8,7 @@ use crate::migrate_run::judge_sites::tests::mismatching_reader;
 
 /// The rows of a reader with these findings, by what the ledger knows them. One
 /// that is not definite rejects no reader, and only verify does not accept it.
-fn rows_of(findings: &[Finding]) -> Rows {
+pub(in super::super) fn rows_of(findings: &[Finding]) -> Rows {
     let (report, shard) = mismatching_reader(READER, findings.to_vec());
     let mut judged = gate::Judged::default();
     judged.verdict.checked = true;

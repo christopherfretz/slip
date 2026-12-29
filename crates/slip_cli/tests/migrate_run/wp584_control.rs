@@ -1,6 +1,7 @@
 //! WP-584. The judged control publishes an image that one comparison
 //! accepted whole, or none. It never pins.
 use super::built::{gcc, with_linker};
+use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{
@@ -135,9 +136,11 @@ int main() { return q(); }
     }
 }
 
-/// One reader that no step can help holds back the image of all.
+/// One reader that no step can help holds back the image of all. The run that
+/// goes on keeps the function which that reader's name says (WP-884).
 #[test]
 fn wp584_a_rejected_reader_stops_the_run_without_an_image() {
+    let _back_out = back_out::back_out();
     let source = "namespace acme { int f(int x){return x;} }
 namespace legacy { int f(long x){return x;} }
 #define FUN ::legacy::f
@@ -150,12 +153,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
     };
     let run = first_answer(
         "c++23",
-        &Then {
-            stop: "refusal_free",
-            stays: &["finding: Changed: \
-                      all of m.cpp: legacy::S; legacy::f(long); legacy::other(legacy::S)"],
-            value: 0,
-        },
+        &Then { stop: "refusal_free", stays: &["refuted_name: legacy::f(long)"], value: 0 },
         parts,
         run,
     );
@@ -164,9 +162,11 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
 }
 
 /// The only candidate is the original spelling, and the reader rejects it.
-/// The ladder loop pins here. The control has no step left and stops.
+/// The ladder loop pins here. The control has no step left. With the budget of
+/// that search it stops, and with more what the name says stays (WP-884).
 #[test]
 fn wp584_no_rung_left_is_a_stop_and_not_a_pin() {
+    let _back_out = back_out::back_out();
     let source = "namespace legacy { int f() { return 0; } }
 #define DISCARD_PASTE(...)
 #define XX(x) (#x, DISCARD_PASTE(prefix_ ## x) x)
@@ -178,12 +178,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
     };
     let run = first_answer(
         "c++23",
-        &Then {
-            stop: "base_verified",
-            stays: &["diagnostic: use of undeclared identifier 'legacy': \
-                      all of m.cpp: legacy::S; legacy::f(); legacy::other(legacy::S)"],
-            value: 0,
-        },
+        &Then { stop: "refusal_free", stays: &["refuted_name: legacy::f()"], value: 0 },
         parts,
         run,
     );
@@ -197,6 +192,7 @@ namespace legacy { struct S {}; int other(S) { return 1; } }
 /// That parses, and the reader's next rejection is another one.
 #[test]
 fn wp584_the_original_spelling_is_a_step_without_a_moving_subject() {
+    let _back_out = back_out::back_out();
     let source = "#include \"x.h\"
 using namespace legacy;
 using namespace sub;
@@ -234,6 +230,7 @@ namespace legacy { namespace sub { int f(){return 4;} } int g(){return 1;} }
 /// search goes on, and `migrate` links whatever is published.
 #[test]
 fn wp584_a_split_entity_rejects_its_reader() {
+    let _back_out = back_out::back_out();
     programs(|name, main, extra, define, planned| {
         let run: Run = migrate(&format!("wp584-{name}"), main, extra, "", JUDGED, define);
         run.sides_agree();
@@ -269,6 +266,7 @@ fn wp584_a_split_entity_rejects_its_reader() {
 /// `f` can stay neither before the judgment (WP-726) nor after it.
 #[test]
 fn wp584_a_split_between_two_readers_is_not_published() {
+    let _back_out = back_out::back_out();
     let both = "#define BOTH(N) OPEN { } namespace N { void f() {} }\nBOTH(legacy)\n";
     let tied = "namespace ext { struct E {}; }\n\
                 namespace legacy { using namespace ::ext; struct F { friend void f(); E e; }; }\n\
@@ -374,6 +372,7 @@ fn wp726_a_function_in_two_files_stays_before_a_judgment() {
 /// reader reads stays, and the rest is published.
 #[test]
 fn wp584_a_reader_without_a_plan_is_rejected_and_the_others_go_on() {
+    let _back_out = back_out::back_out();
     let directives = "using namespace legacy;\nusing namespace sys;\n";
     let header = "namespace legacy { namespace sys { int f(); } }\n";
     let definition = "#include \"a.h\"
@@ -440,8 +439,8 @@ namespace legacy { namespace sys { int moved() { return 2; } } }
 
 /// `g` calls an operator through a directive, in the bound of a
 /// variable-length array. The digest does not support that type, so verify
-/// cannot decide `g`.
-fn bound(rounds: u64, name: &str, hidden: &str, mode: &str) -> Run {
+/// cannot decide `g`. The result is `a.h` and `m.cpp`.
+pub(super) fn bound_by_operator(hidden: &str) -> (&'static str, String) {
     let header = "enum U { u0, u1 };
 namespace legacy { namespace sys {
 inline int operator+(U, U) { return 7; }
@@ -456,7 +455,14 @@ int g() {{ using namespace sys; return sizeof(char[u0 + u0 + 1]) == 8 ? 7 : 50; 
 int main() {{ return legacy::w::g(); }}
 "
     );
-    let options = [mode, "--from", "legacy::sys", "--to", "legacy::msys"];
+    (header, main)
+}
+
+pub(super) const SYS: [&str; 4] = ["--from", "legacy::sys", "--to", "legacy::msys"];
+
+fn bound(rounds: u64, name: &str, hidden: &str, mode: &str) -> Run {
+    let (header, main) = bound_by_operator(hidden);
+    let options = [&[mode], &SYS[..]].concat();
     let tag = format!("wp584-bound-{name}");
     migrate_within(rounds, &tag, &main, &[("a.h", header)], "", &options, None)
 }
@@ -485,6 +491,7 @@ fn undecided(run: &Run, name: &str, ends: [&str; 2]) {
 /// the answer that verify cannot give no longer counts (WP-623).
 #[test]
 fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
+    let _back_out = back_out::back_out();
     let run = |rounds, mark: &str| {
         bound(rounds, &format!("wrong-{mark}"), "namespace msys { }", JUDGED[0])
     };
@@ -504,18 +511,25 @@ fn wp584_a_changed_answer_that_verify_cannot_decide_is_not_published() {
 /// (`an_operator_rebound_beside_an_array_of_variable_bound_is_indeterminate_only`).
 /// The ladder loop has the same gate, and finds nothing else to repair. No
 /// edit is the cause, so all that the reader reads stays, and nothing is left to
-/// publish.
+/// publish. The reason is that of WP-794: in the closed world the comparison
+/// decides `g` (`closed_world_limits.rs`).
 #[test]
 fn wp584_limit_a_right_image_that_verify_cannot_decide_is_not_published() {
+    let _back_out = back_out::back_out();
     let run = |rounds, mark: &str| bound(rounds, &format!("right-{mark}"), "", JUDGED[0]);
-    let then = Then {
-        stop: "base_verified",
-        stays: &["unsupported TypeView/VariableArray: all that m.cpp reads: \
-             legacy::sys::f(); legacy::sys::operator+(U, U)"],
-        value: 7,
-    };
+    let stay = format!(
+        "unsupported TypeView/VariableArray; {NOT_CLOSED}: all that m.cpp reads: \
+         legacy::sys::f(); legacy::sys::operator+(U, U)"
+    );
+    let then = Then { stop: "base_verified", stays: &[&stay], value: 7 };
     undecided(&first_answer("c++23", &then, parts, run), "right", SPENT);
-    bound(5, "right-ladders", "", LADDERS[0]).withheld("right-ladders");
+    let ladders = bound(5, "right-ladders", "", LADDERS[0]);
+    ladders.withheld("right-ladders");
+    let refused = get_field(&ladders.summary, "not_accepted").unwrap();
+    let [reader] = rows(refused, "readers") else { panic!("{refused:?}") };
+    let reason = get_field(reader, "reason").unwrap();
+    let reason = ["reason", "detail"].map(|key| get_str(reason, key));
+    assert_eq!(reason, [Some("undecided"), Some(NOT_CLOSED)]);
 }
 
 const UNRELATED: &str = "namespace legacy { int unrelated() { return 0; } }\n";
@@ -602,6 +616,7 @@ fn stopped_by_the_judge(run: &Run, name: &str) {
 /// the template, and the judge refuses it (WP-609).
 #[test]
 fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
+    let _back_out = back_out::back_out();
     for standard in ["c++20", "c++23"] {
         let run = c_linkage("wrong", standard, 3);
         stopped_by_the_judge(&run, "c linkage");
@@ -612,6 +627,7 @@ fn wp584_a_changed_requires_answer_of_a_c_function_is_not_published() {
 /// The same without C linkage: 4 for 9.
 #[test]
 fn wp584_a_changed_requires_answer_is_not_published() {
+    let _back_out = back_out::back_out();
     for standard in ["c++20", "c++23"] {
         let run = requires("wrong", standard, 4);
         stopped_by_the_judge(&run, "requires");
@@ -624,6 +640,7 @@ fn wp584_a_changed_requires_answer_is_not_published() {
 /// and does not see that nothing depends on it.
 #[test]
 fn wp584_limit_a_right_image_that_joins_a_c_function_is_not_published() {
+    let _back_out = back_out::back_out();
     for standard in ["c++20", "c++23"] {
         let run = c_linkage("right", standard, 4);
         stopped_by_the_judge(&run, "equal answers");
@@ -636,6 +653,7 @@ fn wp584_limit_a_right_image_that_joins_a_c_function_is_not_published() {
 /// and does not see that nothing depends on it.
 #[test]
 fn wp584_limit_a_right_image_that_verify_does_not_accept_is_not_published() {
+    let _back_out = back_out::back_out();
     for standard in ["c++20", "c++23"] {
         let run = requires("right", standard, 9);
         stopped_by_the_judge(&run, "equal answers");
@@ -647,6 +665,7 @@ fn wp584_limit_a_right_image_that_verify_does_not_accept_is_not_published() {
 /// move away from it. The gate that all modes share refuses this one.
 #[test]
 fn wp584_a_set_of_which_a_part_stays_is_not_published() {
+    let _back_out = back_out::back_out();
     let dep = "namespace legacy { inline long h(long) { return 7; } }\n";
     let main = format!(
         "#include \"dep/dep.h\"
@@ -714,14 +733,10 @@ fn lost_lookup(name: &str, text: &[&str], dep: &str, policy: &str, stays: &str) 
 /// With the overload moved it calls the generic one: 9 before, 4 after.
 #[test]
 fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
+    let _back_out = back_out::back_out();
     // The generic one is read-only, so the first image parses.
-    let run = lost_lookup(
-        "read-only",
-        &[CALL, LATER],
-        GENERIC,
-        STAY,
-        "finding: DerivedChanged: all of m.cpp: legacy::f(legacy::A)",
-    );
+    let run =
+        lost_lookup("read-only", &[CALL, LATER], GENERIC, STAY, "emitted: legacy::f(legacy::A)");
     stopped_by_the_judge(&run, "later overload");
 
     // With the generic one moved as well, the kept call names nothing.
@@ -743,6 +758,7 @@ fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
 /// The control only chooses among the steps of the sites, and has none here.
 #[test]
 fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
+    let _back_out = back_out::back_out();
     let run = lost_lookup(
         "type-moves",
         &[GENERIC, CALL, LATER],
@@ -841,9 +857,11 @@ int main() {{ return P<int>().run(); }}
 /// image renames the first opening alone. The ladder loop pins an entity
 /// there and publishes a right image, but the kept directive is not in the
 /// agreement of the run, so a separate verify refuses it. The control cannot
-/// pin and publishes nothing.
+/// pin and publishes nothing. Both errors have a place, the second one since
+/// WP-898: the refused place at the invocation.
 #[test]
 fn wp584_limit_a_directive_in_a_macro_that_opens_the_source_namespace() {
+    let _back_out = back_out::back_out();
     let source =
         "#define B(N1) namespace legacy { namespace q2 { inline int dr() { return 5; } } } \
 namespace N1 { using namespace q2; inline int gr() { return dr(); } }
@@ -865,7 +883,7 @@ int main() { return legacy::gr() - legacy::w(); }
         let run = first_answer(standard, &then, parts, run);
         let mut left = first_rows(&run);
         left.sort_unstable();
-        assert_eq!(left, [("diagnostic", false), ("diagnostic", true)], "{standard}");
+        assert_eq!(left, [("diagnostic", true), ("diagnostic", true)], "{standard}");
 
         let tag = format!("wp584-directive-pin-{standard}");
         let run = migrate_at(standard, &tag, source, &[], "", &["--site-ladders"], None);

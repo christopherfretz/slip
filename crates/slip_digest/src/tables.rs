@@ -1707,6 +1707,9 @@ pub(crate) mod var_spec {
         ("0-placeholder", Decision::Out),
         ("0-retired", Decision::Out),
         ("0-static-init-fact", Decision::Out),
+        ("0-init-final", Decision::Out),
+        ("0-dtor-final", Decision::Out),
+        ("0-init-noted", Decision::Out),
     ];
 }
 
@@ -5390,6 +5393,17 @@ pub(crate) mod attr_arena {
         ("nodes", Decision::Out),
         ("kinds", Decision::Out),
         ("decl_attrs", Decision::In),
+        ("dropped", Decision::Out),
+        ("unit_effects", Decision::Out),
+    ];
+}
+
+/// `kiln_ast::attr::UnitEffects`.
+pub(crate) mod unit_effects {
+    use super::Decision;
+
+    pub(crate) const ROWS: &[(&str, Decision)] = &[
+        ("0", Decision::Out),
     ];
 }
 
@@ -5905,6 +5919,7 @@ pub(crate) mod unit_info {
         ("partition", Decision::In),
         ("imports", Decision::In),
         ("merged", Decision::Out),
+        ("private_from", Decision::Out),
     ];
 }
 
@@ -6843,7 +6858,8 @@ pin!(kiln::ast::attr::LoopHintOption, 0x1464_10c4_2fd2_c258);
 pin!(kiln::ast::attr::LoopHintState, 0xe41c_1f23_cbae_4358);
 pin!(kiln::ast::attr::LoopHintSpelling, 0x224b_7b83_f5cb_62ae);
 pin!(kiln::ast::sanitize::SanitizerSet, 0xe76c_d9eb_57db_9714);
-pin!(kiln::ast::attr::AttrArena, 0xa86f_08ff_fd67_440e);
+pin!(kiln::ast::attr::AttrArena, 0x1468_6982_5fbc_ab38);
+pin!(kiln::ast::attr::UnitEffects, 0xc42e_152b_301d_b4af);
 pin!(kiln::ast::names::DeclNameKind, 0x3d5d_31e4_24ea_3060);
 pin!(kiln::ast::names::DeclName, 0x31a5_5541_f2d9_8946);
 pin!(kiln::ast::names::OverloadedOperator, 0xe442_8507_fe36_9bbf);
@@ -6872,14 +6888,14 @@ pin!(kiln::ast::class::CmpCategories, 0x31b5_fdac_7d34_43c0);
 pin!(kiln::ast::class::CmpCategoryInfo, 0x5584_e117_13ad_cb4e);
 pin!(kiln::ast::class::CmpCategory, 0xc2e0_2fe0_c96f_6453);
 pin!(kiln::ast::class::CmpResult, 0xe65c_162b_88c9_b17c);
-pin!(kiln::ast::modules::ModuleTable, 0x861e_0143_cd7e_06a6);
+pin!(kiln::ast::modules::ModuleTable, 0x40cc_ed75_d53f_04ae);
 pin!(kiln::ast::modules::Owner, 0x960f_04da_c19f_d2a9);
-pin!(kiln::ast::modules::UnitInfo, 0x1d3a_f4e1_54d2_9d78);
+pin!(kiln::ast::modules::UnitInfo, 0x78fc_3cbb_8883_b579);
 pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0xb478_6c26_561b_4327);
+pin!(kiln::ast::ast::Ast, 0x7fb2_b5ac_37ed_c78b);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x5346_35a3_b065_1ce4);
 pin!(kiln::ast::decl_extents::DeclExtent, 0x72ed_c3f6_61f2_3a3d);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);

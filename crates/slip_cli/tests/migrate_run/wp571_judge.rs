@@ -244,24 +244,31 @@ fn wp571_a_reader_accepted_by_outcome_still_publishes() {
 
 /// What a run does today, not what it should do: one name verify has no
 /// verdict on holds back the whole image. `b.cpp` reads nothing that moves,
-/// and the image is right, as ordinary mode shows. Verify does not account
-/// for the qualifier of `p->Q::~Q()`
-/// (`unaccounted spelling/pseudo-destructor-qualifier`); WP-616 is to treat
-/// it. Without the qualifier the same program is published.
+/// and the image is right, as ordinary mode shows. The front end does not keep
+/// the qualifier of `i.I::~I()` for an `int`
+/// (`unaccounted spelling/pseudo-destructor-qualifier`). Without the qualifier
+/// the same program is published, and so it is with `p->Q::~Q()`, whose
+/// qualifier verify reads since WP-923. Nor does verify account for the call of a
+/// closure in a `static_assert`.
 #[test]
 fn wp571_a_reader_of_no_mover_can_hold_back_the_image() {
     let main = "namespace legacy { int moves() { return 5; } }\n\
                 int main() { return legacy::moves(); }\n";
     let other = "#include \"dep/q.h\"\nint other() { Q q; return gone(&q); }\n";
-    let header = |name: &str| {
+    let header = |call: &str, rest: &str| {
         format!(
-            "#pragma once\nstruct Q {{ int v = 1; }};\n\
-             template <class T> int gone(T *p) {{ return (p->{name}(), 7); }}\n"
+            "#pragma once\nstruct Q {{ int v = 1; }};\ntypedef int I;\n\
+             template <class T> int gone(T *p) {{ int i = 0; return ({call}, (void)p, i + 7); }}\n{rest}"
         )
     };
-    for (name, written, published) in [("qualified", "Q::~Q", false), ("unqualified", "~T", true)] {
+    for (name, written, rest, published) in [
+        ("undecided", "p->~T()", "static_assert([] { return 4; }() == 4);\n", false),
+        ("scalar", "i.I::~I()", "", false),
+        ("qualified", "p->Q::~Q()", "", true),
+        ("unqualified", "p->~T()", "", true),
+    ] {
         let tag = format!("wp571-no-mover-{name}");
-        let header = header(written);
+        let header = header(written, rest);
         let extra = [("b.cpp", other), ("dep/q.h", header.as_str())];
         for (mode, options) in [("ladders", LADDERS), ("ordinary", &[])] {
             let tag = format!("{tag}-{mode}");
@@ -376,8 +383,11 @@ fn wp571_a_withheld_run_names_its_readers() {
     for reader in rows(get_field(&run.summary, "not_accepted").unwrap(), "readers") {
         assert_eq!(get_str(reader, "state"), Some("mismatch"), "{reader:?}");
         let reason = get_field(reader, "reason").unwrap();
-        assert_eq!(get_str(reason, "reason"), Some("finding"), "{reader:?}");
-        assert_eq!(get_str(reason, "kind"), Some("indeterminate"), "{reader:?}");
+        // Their undecided rows are equal, so the comparison is asked, and it
+        // has nothing to compare.
+        assert_eq!(get_str(reason, "reason"), Some("undecided"), "{reader:?}");
+        let detail = "it reads no file that the image changes";
+        assert_eq!(get_str(reason, "detail"), Some(detail), "{reader:?}");
     }
 }
 

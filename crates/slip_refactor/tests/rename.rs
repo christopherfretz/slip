@@ -106,7 +106,9 @@ fn read_case(dir: &Path) -> Case {
                 kind = Some(match v {
                     "function" => TargetKind::Function,
                     "variable" => TargetKind::Variable,
+                    "class" => TargetKind::Class,
                     "any" => TargetKind::Any,
+                    "any_with_class" => TargetKind::AnyWithClass,
                     _ => panic!("{name}: kind {v:?}"),
                 });
             }
@@ -187,6 +189,7 @@ fn transform(case: &Case, root: &str) -> Transform {
             kind: case.kind,
             new_name: case.new_name.clone(),
             dependent: case.dependent,
+            free_in: Vec::new(),
         }),
         script: None,
     }
@@ -1615,6 +1618,7 @@ fn digest_units(
                         reach_net: false,
                         tokens,
                         owned_lists: false,
+                        symbols: None,
                     },
                 );
                 let names: std::collections::BTreeMap<Digest, String> =
@@ -4373,6 +4377,7 @@ fn rename_of_a_dependency(
                 kind: TargetKind::Function,
                 new_name: b"h".to_vec(),
                 dependent: Dependent::default(),
+                free_in: Vec::new(),
             }),
             script: None,
         }
@@ -4450,6 +4455,7 @@ fn s5_1_one_header_under_two_spellings_is_one_file_of_the_edit_set() {
             kind: TargetKind::Function,
             new_name: b"h".to_vec(),
             dependent: Dependent::default(),
+            free_in: Vec::new(),
         }),
         script: None,
     };
@@ -4936,6 +4942,7 @@ fn assert_no_friend_name_indeterminate_causes(name: &str, files: &[(&str, &[u8])
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
+                        symbols: None,
                     },
                 );
                 out.causes

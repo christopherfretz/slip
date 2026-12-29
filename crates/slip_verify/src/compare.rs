@@ -18,8 +18,9 @@ use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
     Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
-    ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
-    SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
+    ChangedSite, KeptPart, MemberContent, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING,
+    SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest,
+    set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
 use slip_model::verdict::{
@@ -311,8 +312,44 @@ pub struct RelaxedStats {
     /// Of those, how many had no concrete holder in this command.
     pub unwitnessed_strings: u64,
     /// `verify.relaxed.refused`: pairs where both units had a `RelaxedUnit` yet
-    /// step 2r did not accept them.
+    /// step 2r did not accept them. The sum of `sets_only`, `refused_digest`,
+    /// `refused_keep` and `refused_site`.
     pub refused: u64,
+    /// `verify.relaxed.sets_only`: `changed` rows that only the classes of the
+    /// elements refuse ([`Comparison::sets_only`]; WP-875).
+    pub sets_only: u64,
+    /// `verify.relaxed.gained`: of those, the ones where a set that only the
+    /// classes refuse has an element that the pre-image's has not.
+    pub gained: u64,
+    /// `verify.relaxed.lost`: the ones where such a set lacks one.
+    pub lost: u64,
+    /// `verify.relaxed.assertion_pairs`: assertions under two keys that are one
+    /// row ([`Comparison::assertion_pairs`]; WP-877).
+    pub assertion_pairs: u64,
+    /// `verify.relaxed.assertion_pairs_refused.alike`: classes of which a
+    /// differing member site has a relaxed digest that another member site has.
+    pub pairs_refused_alike: u64,
+    /// `verify.relaxed.assertion_pairs_refused.units`: those of which the two
+    /// assertions are not one unit each, each in its own image only.
+    pub pairs_refused_units: u64,
+    /// `verify.relaxed.assertion_pairs_refused.operands`: those of which the
+    /// operand units of the two differ.
+    pub pairs_refused_operands: u64,
+    /// `verify.relaxed.assertion_pairs_refused.step`: those of which the two
+    /// differ in more than what their unresolved lookups could find.
+    pub pairs_refused_step: u64,
+    /// `verify.relaxed.refused.no_unit`: pairs of one unit each where an image
+    /// has no `RelaxedUnit` for the pair, if one of them has any. Not in `refused`.
+    pub refused_no_unit: u64,
+    /// `verify.relaxed.refused.digest`: pairs with unequal relaxed digests or
+    /// numbers of sites.
+    pub refused_digest: u64,
+    /// `verify.relaxed.refused.keep`: pairs whose first refused site is a set
+    /// that has to stay as it is.
+    pub refused_keep: u64,
+    /// `verify.relaxed.refused.site`: pairs whose first refused site is another
+    /// one, and derived pairs that only the classes refuse.
+    pub refused_site: u64,
     /// `verify.relaxed.attempts_accepted`: keys of failed substitution
     /// attempts that differ and whose selection places' units are equal
     /// in both images or accepted pairs (§4 step 3; WP-345).
@@ -321,6 +358,9 @@ pub struct RelaxedStats {
     /// attempts that differ and that step 3 keeps as a finding because
     /// their places prove nothing or a unit of them differs (WP-345).
     pub attempts_unproven: u64,
+    /// `verify.relaxed.found_differs`: derived rows of which something
+    /// that was found may differ ([`Comparison::found_differs`]; WP-908).
+    pub found_differs: u64,
 }
 
 /// Inputs to step 2r (`spec/verify.md` §4 step 2r; `m4-trusted-base-gaps.md` §1.2).
@@ -361,6 +401,18 @@ impl fmt::Debug for RelaxedContext<'_> {
     }
 }
 
+/// A `static_assert` whose key is another one in the post-image, because of the
+/// sets in its condition alone (`spec/verify.md` §4 step 2r; WP-877).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AssertionPair {
+    /// The key of the `removed` finding.
+    pub gone: Digest,
+    /// The key of the `added` finding.
+    pub new: Digest,
+    /// The class that lists it, whose key is one of [`Comparison::sets_only`].
+    pub class: Digest,
+}
+
 /// The outcome of §4 over the groups given.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Comparison {
@@ -389,6 +441,24 @@ pub struct Comparison {
     /// strictly ascending by `(class, key)`. Not findings: [`verdict`] does
     /// not read them.
     pub accepted: Vec<Accepted>,
+    /// The keys of the `changed` findings whose units differ only in what their
+    /// unresolved lookups could find (§4 step 2r; WP-875), ascending: step 2r
+    /// holds but for the classes of the elements. Each keeps its finding; only
+    /// [`crate::outcome::undecided`] reads it, and [`verdict`] does not.
+    pub sets_only: Vec<Digest>,
+    /// The assertions that a class of `sets_only` lists under two keys (WP-877),
+    /// ascending. The findings of all three keys stay.
+    pub assertion_pairs: Vec<AssertionPair>,
+    /// The keys of the `derived_changed` findings that no record shows to differ
+    /// only in what could be found (WP-908), ascending: every one but that of which
+    /// only failed substitution attempts differ and that of a pair whose units differ
+    /// only in the sets of step 2r, and that of a successful substitution that keeps
+    /// the same and tried another candidate ([`KeptPart`], WP-937). And those of the
+    /// `derived_indeterminate` findings whose units differ, but in neither of these
+    /// two ways alone, and what [`Comparison::found`] adds. Neither [`verdict`] nor [`crate::outcome::undecided`]
+    /// reads it: its number is the counter `verify.relaxed.found_differs`, without a
+    /// 0 of which no comparison of compiled code accepts the reader.
+    pub found_differs: Vec<Digest>,
     /// Counters of step 2r (`spec/verify.md` §7.2).
     pub relaxed_stats: RelaxedStats,
     /// Each differing failed attempt's key that step 3 keeps as a
@@ -409,6 +479,17 @@ pub struct Comparison {
     /// image alone has a unit emitted unreferenced. The publication gate
     /// reads it; [`verdict`] does not.
     pub recorded_part_differs: u64,
+}
+
+impl Comparison {
+    /// Adds `keys` to [`Comparison::found_differs`] and its counter: a difference
+    /// for which there is no finding ([`contents_differ`]).
+    pub fn found(&mut self, keys: Vec<Digest>) {
+        self.found_differs.extend(keys);
+        self.found_differs.sort_unstable();
+        self.found_differs.dedup();
+        self.relaxed_stats.found_differs = self.found_differs.len() as u64;
+    }
 }
 
 /// First failed check of an attempt, read only after the decision.
@@ -879,6 +960,37 @@ fn differences(p: &[Occ<'_>], q: &[Occ<'_>]) -> (Vec<Digest>, Vec<Digest>) {
     (only_p, only_q)
 }
 
+/// Whether each unit that only one of `p` and `q` has is a failed substitution
+/// attempt.
+fn dropped_only(p: &[Occ<'_>], q: &[Occ<'_>]) -> bool {
+    let (only_p, only_q) = differences(p, q);
+    let dropped = |run: &[Occ<'_>], only: &[Digest]| {
+        run.iter().all(|o| o.substitution_attempt || !only.contains(&o.digest))
+    };
+    dropped(p, &only_p) && dropped(q, &only_q)
+}
+
+/// Whether the units that only one of `p` and `q` has are successful substitutions
+/// that keep the same (WP-937): `kept` has the rows of each image. A unit without
+/// one row is another difference.
+fn tried_only(p: &[Occ<'_>], q: &[Occ<'_>], kept: [&[KeptPart]; 2]) -> bool {
+    let parts = |run: &[Occ<'_>], only: &[Digest], rows: &[KeptPart]| -> Option<Vec<Digest>> {
+        let key = run.first()?.key;
+        let mut parts = Vec::with_capacity(only.len());
+        for &digest in only {
+            let at = rows.partition_point(|r| (r.key, r.digest) < (key, digest));
+            let mut of = rows[at..].iter().take_while(|r| (r.key, r.digest) == (key, digest));
+            let (Some(row), None) = (of.next(), of.next()) else { return None };
+            parts.push(row.kept);
+        }
+        parts.sort_unstable();
+        Some(parts)
+    };
+    let (only_p, only_q) = differences(p, q);
+    let p = parts(p, &only_p, kept[0]);
+    p.is_some() && p == parts(q, &only_q, kept[1])
+}
+
 /// The one element of `v`, counting multiplicity; else absent.
 fn only<T: Copy>(v: &[T]) -> Option<T> {
     match v {
@@ -1116,46 +1228,67 @@ enum SitePass {
     Equal,
     /// The payloads differ and pass, with the `ChangedSite::flags`.
     Changed(u64),
+    /// The sets differ, and only the class of an element refuses
+    /// ([`differing_elems_pass`]), or that a statement's elements have none.
+    SetsOnly { gained: bool, lost: bool },
+}
+
+/// A pair of sites that does not pass step 2r, whatever its elements are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SiteRefusal {
+    /// A set that has to stay as it is (`RelaxedSite::keep`).
+    Keep,
+    /// Anything else.
+    Other,
 }
 
 /// Evaluates whether one pair of sites `(pre_s, post_s)` passes step 2r
 /// (`spec/verify.md` §4 step 2r; `m4-trusted-base-gaps.md` §1.2, §3.3, §4.3).
-/// Returns `None` if refused; `Some(SitePass::Changed(flags))` if payloads
-/// differed and passed (`ChangedSite::flags`); `Some(SitePass::Equal)` if
-/// payloads were equal.
+/// [`SitePass::SetsOnly`] is no pass: the row stays `changed`.
 fn site_passes(
     pre_s: &RelaxedSite,
     post_s: &RelaxedSite,
     cx: &RelaxedContext<'_>,
     exemptions: &Exemptions,
     owned: bool,
-) -> Option<SitePass> {
+) -> Result<SitePass, SiteRefusal> {
     if pre_s.kind != post_s.kind {
-        return None;
+        return Err(SiteRefusal::Other);
     }
     if pre_s.payload == post_s.payload {
-        return Some(SitePass::Equal);
+        return Ok(SitePass::Equal);
     }
     match pre_s.kind {
-        SiteKind::Set => {
+        SiteKind::Set | SiteKind::Statement => {
             if pre_s.keep || post_s.keep {
-                return None;
+                return Err(SiteRefusal::Keep);
             }
             if !cx.has_namespace_rule || !cx.namespace_rule_used {
-                return None;
+                return Err(SiteRefusal::Other);
             }
             // Bind each side's `elems` to its strict `payload` digest (SF1).
             if set_payload_digest_checked(&pre_s.elems) != Some(pre_s.payload)
                 || set_payload_digest_checked(&post_s.elems) != Some(post_s.payload)
             {
-                return None;
+                return Err(SiteRefusal::Other);
+            }
+            let sets_only = SitePass::SetsOnly {
+                gained: has_more(post_s, pre_s),
+                lost: has_more(pre_s, post_s),
+            };
+            // No class says what an instantiation elsewhere would select with
+            // the operators of a range-for, so nothing passes by one (WP-876).
+            if pre_s.kind == SiteKind::Statement {
+                return Ok(sets_only);
             }
             // Lost elements (pre-only) of classes 2 and 3, and gained movers
             // (post-only class 2), require the main-file or closed-world exemption.
-            let lost_by_main =
-                differing_elems_pass(pre_s, post_s, true, owned, exemptions.created())?;
-            let gained_by_main =
-                differing_elems_pass(post_s, pre_s, false, owned, exemptions.created())?;
+            let created = exemptions.created();
+            let lost = differing_elems_pass(pre_s, post_s, true, owned, created);
+            let gained = differing_elems_pass(post_s, pre_s, false, owned, created);
+            let (Some(lost_by_main), Some(gained_by_main)) = (lost, gained) else {
+                return Ok(sets_only);
+            };
             let by_main = lost_by_main || gained_by_main;
             // N-d: every changed set site can select a user-defined
             // function (WP-189's unexposed interims were retired at Kiln pin
@@ -1167,31 +1300,195 @@ fn site_passes(
             if owned {
                 flags |= CHANGED_OWNED;
             }
-            Some(SitePass::Changed(flags))
+            Ok(SitePass::Changed(flags))
         }
+        // `try_step_2r` decides it, from the units of the two assertions.
+        SiteKind::Member => Err(SiteRefusal::Other),
         // G-str holds for any edit with a claim on the edited name, with or
         // without a namespace rule (`m4-trusted-base-gaps.md` §4.2, §5.1;
         // WP-285): no step of its argument reads a rule.
         SiteKind::String | SiteKind::DeferredString | SiteKind::UnwitnessedString => {
             if pre_s.marks.is_empty() || pre_s.marks != post_s.marks {
-                return None;
+                return Err(SiteRefusal::Other);
             }
             if !pre_s.marks.iter().all(|&c| (cx.claim_holds)(c)) {
-                return None;
+                return Err(SiteRefusal::Other);
+            }
+            // Beside the name nothing of the text may change. The marked content
+            // has all of it but the white space inside the name (WP-929).
+            if pre_s.spaces != post_s.spaces {
+                return Err(SiteRefusal::Other);
             }
             if pre_s.kind == SiteKind::String {
-                return Some(SitePass::Changed(0));
+                return Ok(SitePass::Changed(0));
             }
-            Some(SitePass::Changed(CHANGED_STRING | if owned { CHANGED_OWNED } else { 0 }))
+            Ok(SitePass::Changed(CHANGED_STRING | if owned { CHANGED_OWNED } else { 0 }))
         }
     }
 }
 
+/// Whether the set of `has` has an element that the one of `lacks` has not.
+fn has_more(has: &RelaxedSite, lacks: &RelaxedSite) -> bool {
+    has.elems.iter().any(|e| lacks.elems.iter().all(|o| o.ref_bytes != e.ref_bytes))
+}
+
+impl RelaxedStats {
+    fn refuse_pair(&mut self, why: PairRefusal) {
+        self.refuse_site(SiteRefusal::Other);
+        match why {
+            PairRefusal::Alike => self.pairs_refused_alike += 1,
+            PairRefusal::Units => self.pairs_refused_units += 1,
+            PairRefusal::Operands => self.pairs_refused_operands += 1,
+            PairRefusal::Step => self.pairs_refused_step += 1,
+        }
+    }
+
+    fn refuse_site(&mut self, why: SiteRefusal) {
+        self.refused += 1;
+        match why {
+            SiteRefusal::Keep => self.refused_keep += 1,
+            SiteRefusal::Other => self.refused_site += 1,
+        }
+    }
+}
+
+/// What step 2r says of a pair ([`try_step_2r`]).
+#[derive(Debug)]
+enum Step2r {
+    Accepted(Box<Accepted>),
+    /// Everything holds but the classes of the elements that a set gained or
+    /// lost. The row stays a finding.
+    SetsOnly {
+        gained: bool,
+        lost: bool,
+        /// The assertions that the class `key` lists under two keys.
+        pairs: Vec<AssertionPair>,
+    },
+    Refused,
+}
+
+/// Why an assertion that a class lists under another key is no pair
+/// ([`assertion_pair`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PairRefusal {
+    Alike,
+    Units,
+    Operands,
+    Step,
+}
+
+/// All units of both images by key, for the pairs of [`assertion_pair`].
+struct Images<'i, 'a> {
+    before: &'i Multisets<'a>,
+    after: &'i Multisets<'a>,
+}
+
+/// The units of `key` in `sorted`, which is ascending by key.
+fn of_key<'i, 'a>(sorted: &'i [Occ<'a>], key: Digest) -> &'i [Occ<'a>] {
+    let start = sorted.partition_point(|o| o.key < key);
+    let len = sorted[start..].partition_point(|o| o.key == key);
+    &sorted[start..start + len]
+}
+
+/// Whether the assertion that a class lists as `gone` in the pre-image and as
+/// `new` in the post-image, at a member site with one relaxed digest, is one
+/// declaration of which only the sets that its lookups could find differ
+/// (`spec/verify.md` §4 step 2r; WP-877). `sites`: those of the class in each
+/// image. The answer has whether a set gained and whether one lost an element.
+fn assertion_pair(
+    AssertionPair { gone, new, .. }: AssertionPair,
+    sites: (&[RelaxedSite], &[RelaxedSite]),
+    images: &Images<'_, '_>,
+    alt_keys: &[Digest],
+    cx: &RelaxedContext<'_>,
+    exemptions: &Exemptions,
+) -> Result<(bool, bool), PairRefusal> {
+    let Images { before, after } = images;
+    let absent = |m: &Multisets<'_>, key| {
+        of_key(&m.declared, key).is_empty() && of_key(&m.derived, key).is_empty()
+    };
+    let listed = |key: Digest| {
+        [FindingKind::Changed, FindingKind::Removed, FindingKind::Added]
+            .into_iter()
+            .filter_map(|kind| exemptions.list_for(kind))
+            .chain([exemptions.sites.as_slice()])
+            .any(|l| l.binary_search(&key).is_ok())
+    };
+    let ([p], [q]) = (of_key(&before.declared, gone), of_key(&after.declared, new)) else {
+        return Err(PairRefusal::Units);
+    };
+    if !of_key(&before.derived, gone).is_empty()
+        || !of_key(&after.derived, new).is_empty()
+        || !absent(after, gone)
+        || !absent(before, new)
+        || [p, q].iter().any(|o| o.indeterminate || o.injected_friend)
+        || p.class != q.class
+        || listed(gone)
+        || listed(new)
+    {
+        return Err(PairRefusal::Units);
+    }
+    let (Some(pre_u), Some(post_u)) = (
+        find_relaxed(cx.pre, p.class, gone, p.digest),
+        find_relaxed(cx.post, q.class, new, q.digest),
+    ) else {
+        return Err(PairRefusal::Units);
+    };
+    // The front end's list leaves two alike without a site. Asked again here:
+    // of two, nothing says which is which.
+    let alike = |units: &[RelaxedUnit], sites: &[RelaxedSite], relaxed: Digest| {
+        let same = |s: &&RelaxedSite| {
+            s.kind == SiteKind::Member
+                && units.iter().any(|u| u.key == s.payload && u.relaxed == relaxed)
+        };
+        sites.iter().filter(same).count() != 1
+    };
+    if alike(cx.pre, sites.0, pre_u.relaxed) || alike(cx.post, sites.1, post_u.relaxed) {
+        return Err(PairRefusal::Alike);
+    }
+    let operands = |m: &Multisets<'_>, key: Digest| -> Option<Vec<Digest>> {
+        let units = of_key(&m.derived, Key::operands_of(key).id()).iter();
+        units.map(|o| (!o.indeterminate).then_some(o.digest)).collect()
+    };
+    let (Some(of_gone), Some(of_new)) = (operands(before, gone), operands(after, new)) else {
+        return Err(PairRefusal::Operands);
+    };
+    if of_gone != of_new {
+        return Err(PairRefusal::Operands);
+    }
+    // Step 2r on the pair. What it accepts for one key is not accepted here:
+    // the pair goes to the comparison of the compiled code all the same.
+    if [gone, new].iter().any(|k| alt_keys.binary_search(k).is_ok())
+        || pre_u.relaxed != post_u.relaxed
+        || pre_u.sites.len() != post_u.sites.len()
+    {
+        return Err(PairRefusal::Step);
+    }
+    let owned =
+        cx.closed_world.is_some_and(|files| files.is_owned(p.file) && files.is_owned(q.file));
+    let (mut differs, mut gained, mut lost) = (false, false, false);
+    for (pre_s, post_s) in pre_u.sites.iter().zip(&post_u.sites) {
+        match site_passes(pre_s, post_s, cx, exemptions, owned) {
+            Ok(SitePass::Equal) => {}
+            Ok(SitePass::Changed(_)) => differs = true,
+            Ok(SitePass::SetsOnly { gained: g, lost: l }) => {
+                (differs, gained, lost) = (true, gained || g, lost || l);
+            }
+            Err(_) => return Err(PairRefusal::Step),
+        }
+    }
+    // Two keys for one stream: what differs is not in the record.
+    if differs { Ok((gained, lost)) } else { Err(PairRefusal::Step) }
+}
+
 /// Step 2r (`spec/verify.md` §4 step 2r) for one non-indeterminate key `key`
-/// with differing strict digests in `pk` and `qk`.
-#[allow(clippy::too_many_arguments)]
+/// with differing strict digests in `pk` and `qk`. `images`: where the
+/// assertions of a declared class are looked up; without it a differing member
+/// site refuses.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines, reason = "one pair, site by site")]
 fn try_step_2r(
     key: Digest,
+    images: Option<&Images<'_, '_>>,
     pk: &[Occ<'_>],
     qk: &[Occ<'_>],
     diffs: (&[Digest], &[Digest]),
@@ -1199,51 +1496,88 @@ fn try_step_2r(
     cx: &RelaxedContext<'_>,
     exemptions: &Exemptions,
     stats: &mut RelaxedStats,
-) -> Result<Option<Accepted>, CompareError> {
+) -> Result<Step2r, CompareError> {
     let (r, a) = diffs;
     // Exactly one unit per side (multiplicity 1 in both images, and in R(k) / A(k)).
     if pk.len() != 1 || qk.len() != 1 || r.len() != 1 || a.len() != 1 {
-        return Ok(None);
+        return Ok(Step2r::Refused);
     }
     if pk[0].class != qk[0].class {
-        return Ok(None);
+        return Ok(Step2r::Refused);
     }
     // Neither image may have an alternate for `k` (`spec/verify.md` §4 step 2r).
     if alt_keys.binary_search(&key).is_ok() {
-        return Ok(None);
+        return Ok(Step2r::Refused);
     }
     let class = pk[0].class;
-    let Some(pre_u) = find_relaxed(cx.pre, class, key, pk[0].digest) else {
-        return Ok(None);
-    };
-    let Some(post_u) = find_relaxed(cx.post, class, key, qk[0].digest) else {
-        return Ok(None);
+    let pre_u = find_relaxed(cx.pre, class, key, pk[0].digest);
+    let post_u = find_relaxed(cx.post, class, key, qk[0].digest);
+    let (Some(pre_u), Some(post_u)) = (pre_u, post_u) else {
+        // Without any unit in either image, no walk was asked for them.
+        stats.refused_no_unit += u64::from(!cx.pre.is_empty() || !cx.post.is_empty());
+        return Ok(Step2r::Refused);
     };
     // Both units have a RelaxedUnit; from here, a refusal counts in `verify.relaxed.refused`.
     if pre_u.relaxed != post_u.relaxed || pre_u.sites.len() != post_u.sites.len() {
         stats.refused += 1;
-        return Ok(None);
+        stats.refused_digest += 1;
+        return Ok(Step2r::Refused);
     }
     let mut changed: Vec<ChangedSite> = Vec::new();
     let mut strings: u64 = 0;
+    let mut texts = Vec::new();
+    let mut gaps = Vec::new();
     let mut deferred = 0;
     let mut unwitnessed = 0;
     let mut set_payloads: Vec<(Digest, Digest)> = Vec::new();
+    // Whether a set that only the classes refuse gained and lost an element.
+    let mut sets_only: Option<(bool, bool)> = None;
+    let mut pairs = Vec::new();
     let owned = cx
         .closed_world
         .is_some_and(|files| files.is_owned(pk[0].file) && files.is_owned(qk[0].file));
     for (idx, (pre_s, post_s)) in pre_u.sites.iter().zip(&post_u.sites).enumerate() {
-        let Some(differs) = site_passes(pre_s, post_s, cx, exemptions, owned) else {
-            stats.refused += 1;
-            return Ok(None);
+        if let Some(images) = images
+            && pre_s.kind == SiteKind::Member
+            && post_s.kind == SiteKind::Member
+            && pre_s.payload != post_s.payload
+        {
+            let pair = AssertionPair { gone: pre_s.payload, new: post_s.payload, class: key };
+            let sites = (pre_u.sites.as_slice(), post_u.sites.as_slice());
+            match assertion_pair(pair, sites, images, alt_keys, cx, exemptions) {
+                Ok((gained, lost)) => {
+                    let (g, l) = sets_only.unwrap_or_default();
+                    sets_only = Some((g || gained, l || lost));
+                    pairs.push(pair);
+                }
+                Err(why) => {
+                    stats.refuse_pair(why);
+                    return Ok(Step2r::Refused);
+                }
+            }
+            continue;
+        }
+        let differs = match site_passes(pre_s, post_s, cx, exemptions, owned) {
+            Ok(pass) => pass,
+            Err(why) => {
+                stats.refuse_site(why);
+                return Ok(Step2r::Refused);
+            }
         };
-        if pre_s.kind == SiteKind::Set {
+        if let SitePass::SetsOnly { gained, lost } = differs {
+            let (g, l) = sets_only.unwrap_or_default();
+            sets_only = Some((g || gained, l || lost));
+            continue;
+        }
+        if matches!(pre_s.kind, SiteKind::Set | SiteKind::Statement) {
             set_payloads.push((pre_s.payload, post_s.payload));
             if let SitePass::Changed(flags) = differs {
                 changed.push(ChangedSite { index: idx as u64, rows: post_s.rows, flags });
             }
         } else if let SitePass::Changed(flags) = differs {
             strings += 1;
+            texts.extend(pre_s.text.zip(post_s.text));
+            gaps.extend(pre_s.gap.clone().zip(post_s.gap.clone()));
             // A literal its own stream decays needs no instantiation. One a
             // pattern defers does: it is residue until some observer of the
             // run shows a decay (§9.3).
@@ -1255,6 +1589,10 @@ fn try_step_2r(
             }
         }
     }
+    if let Some((gained, lost)) = sets_only {
+        stats.refused += 1;
+        return Ok(Step2r::SetsOnly { gained, lost, pairs });
+    }
     let file = first_file(pk, |o| o.differs)
         .or_else(|| first_file(qk, |o| o.differs))
         .unwrap_or_default()
@@ -1262,6 +1600,8 @@ fn try_step_2r(
     if changed.is_empty() && strings == 0 {
         return Err(CompareError::RelaxedNoSiteDiff { class, key, file });
     }
+    texts.sort_unstable();
+    gaps.sort_unstable();
     let pattern = pattern_digest(class, &key, &post_u.frame, &set_payloads);
     let raw_name = if pre_u.name.is_empty() { &post_u.name } else { &pre_u.name };
     let name = clip_name(raw_name);
@@ -1275,16 +1615,42 @@ fn try_step_2r(
         stats.deferred_strings += deferred;
         stats.unwitnessed_strings += unwitnessed;
     }
-    Ok(Some(Accepted {
+    Ok(Step2r::Accepted(Box::new(Accepted {
         class,
         key,
         relaxed: post_u.relaxed,
         pattern,
         changed,
         strings,
+        texts,
+        gaps,
+        entity: post_u.entity.filter(|_| pre_u.entity == post_u.entity),
         file,
         name,
-    }))
+    })))
+}
+
+/// Step 2r for a derived pair. One that only the classes refuse is counted as
+/// refused by a site: its row stays `derived_changed`, and what tells it from the
+/// others is that its key is not in [`Comparison::found_differs`]. Without `cx`
+/// nothing is compared, which refuses.
+#[allow(clippy::too_many_arguments)]
+fn derived_2r(
+    key: Digest,
+    pk: &[Occ<'_>],
+    qk: &[Occ<'_>],
+    diffs: (&[Digest], &[Digest]),
+    alt_keys: &[Digest],
+    cx: Option<&RelaxedContext<'_>>,
+    exemptions: &Exemptions,
+    stats: &mut RelaxedStats,
+) -> Result<Step2r, CompareError> {
+    let Some(cx) = cx else { return Ok(Step2r::Refused) };
+    let answer = try_step_2r(key, None, pk, qk, diffs, alt_keys, cx, exemptions, stats)?;
+    if matches!(answer, Step2r::SetsOnly { .. }) {
+        stats.refused_site += 1;
+    }
+    Ok(answer)
 }
 
 /// Sorted, deduplicated keys named by any alternate (`written_key` or `alt_key`)
@@ -1304,13 +1670,27 @@ fn alternate_keys(post_alternates: &[Alternate], pre_alternates: &[Alternate]) -
 
 /// [`compare_groups`] with both step 1a alternates (WP-143) and optional
 /// step 2r relaxed-pair comparison (`spec/verify.md` §4; WP-187).
-#[allow(clippy::too_many_lines, reason = "§4 steps 1, 2, 2r, 3, and 4 over D and V")]
 pub fn compare_groups_full(
     pre: &[&Group],
     post: &[&Group],
     alternates: &[Alternate],
     exemptions: &Exemptions,
     relaxed: Option<&RelaxedContext<'_>>,
+) -> Result<Comparison, CompareError> {
+    compare_groups_kept(pre, post, alternates, exemptions, relaxed, [&[], &[]])
+}
+
+/// [`compare_groups_full`] with what the successful substitutions of each image keep
+/// (`slip_digest::Output::kept_parts`), sorted: they take keys from
+/// [`Comparison::found_differs`] and change nothing else (WP-937).
+#[allow(clippy::too_many_lines, reason = "§4 steps 1, 2, 2r, 3, and 4 over D and V")]
+pub fn compare_groups_kept(
+    pre: &[&Group],
+    post: &[&Group],
+    alternates: &[Alternate],
+    exemptions: &Exemptions,
+    relaxed: Option<&RelaxedContext<'_>>,
+    kept: [&[KeptPart]; 2],
 ) -> Result<Comparison, CompareError> {
     check_groups(pre, false)?;
     check_groups(post, true)?;
@@ -1320,6 +1700,9 @@ pub fn compare_groups_full(
     let mut findings = Vec::new();
     let mut used = Vec::new();
     let mut accepted = Vec::new();
+    let mut sets_only = Vec::new();
+    let mut assertion_pairs = Vec::new();
+    let images = Images { before: &before, after: &after };
     let mut relaxed_stats = RelaxedStats::default();
     let mut step2r_err: Option<CompareError> = None;
 
@@ -1407,6 +1790,7 @@ pub fn compare_groups_full(
             {
                 match try_step_2r(
                     key,
+                    Some(&images),
                     pk,
                     qk,
                     (&r, &a),
@@ -1415,11 +1799,19 @@ pub fn compare_groups_full(
                     exemptions,
                     &mut relaxed_stats,
                 ) {
-                    Ok(Some(acc)) => {
-                        accepted.push(acc);
+                    Ok(Step2r::Accepted(acc)) => {
+                        accepted.push(*acc);
                         return;
                     }
-                    Ok(None) => {}
+                    Ok(Step2r::SetsOnly { gained, lost, pairs }) => {
+                        relaxed_stats.sets_only += 1;
+                        relaxed_stats.assertion_pairs += pairs.len() as u64;
+                        assertion_pairs.extend(pairs);
+                        relaxed_stats.gained += u64::from(gained);
+                        relaxed_stats.lost += u64::from(lost);
+                        sets_only.push(key);
+                    }
+                    Ok(Step2r::Refused) => {}
                     Err(e) => {
                         step2r_err = Some(e);
                         return;
@@ -1450,6 +1842,7 @@ pub fn compare_groups_full(
     // WP-299: one-sided keys of indeterminate failed attempts.
     let mut lost = Vec::new();
     let mut indeterminate_attempts = Vec::new();
+    let mut found_differs = Vec::new();
     let (only_pre, only_post, operands_one_sided) = compare_derived(
         &derived,
         &step4,
@@ -1464,8 +1857,23 @@ pub fn compare_groups_full(
         &mut one_sided_derived,
         &mut unproven,
         &mut lost,
+        &mut found_differs,
         &mut recorded_part_differs,
     )?;
+    // What is an attempt in one image only was found in the other. And what the walk
+    // did record of an undecided row is decided (WP-908).
+    let tried = attempts.iter().copied().chain(unproven.iter().map(|&(key, _)| key));
+    let undecided = findings.iter().filter(|f| f.kind == FindingKind::DerivedIndeterminate);
+    found_differs.extend(tried.chain(undecided.filter_map(|f| f.key)).filter(|&key| {
+        let (pk, qk) = derived_runs(key);
+        !dropped_only(pk, qk)
+    }));
+    found_differs.retain(|&key| {
+        let (pk, qk) = derived_runs(key);
+        !tried_only(pk, qk, kept)
+    });
+    found_differs.sort_unstable();
+    relaxed_stats.found_differs = found_differs.len() as u64;
     if let Some(cx) = relaxed
         && !(attempts.is_empty() && lost.is_empty())
     {
@@ -1564,6 +1972,8 @@ pub fn compare_groups_full(
     findings.sort_by(|a, b| (a.kind.rank(), &a.file, a.key).cmp(&(b.kind.rank(), &b.file, b.key)));
     one_sided_derived.sort_by(|a, b| (a.side, &a.file, a.key).cmp(&(b.side, &b.file, b.key)));
     accepted.sort_by_key(|a| (a.class, a.key));
+    debug_assert!(sets_only.is_sorted(), "D is walked by key");
+    assertion_pairs.sort_unstable();
     // Each key is visited once in D, so `used` has no two equal; it is in
     // key order already, sorted again to make that independent of `runs`.
     used.sort_unstable();
@@ -1577,6 +1987,9 @@ pub fn compare_groups_full(
         operands_one_sided,
         notes: Vec::new(),
         accepted,
+        sets_only,
+        assertion_pairs,
+        found_differs,
         relaxed_stats,
         unproven,
         indeterminate_attempts,
@@ -1651,6 +2064,7 @@ fn compare_derived(
     one_sided_derived: &mut Vec<OneSidedDerived>,
     unproven: &mut Vec<(Digest, Unproven)>,
     lost: &mut Vec<Digest>,
+    found_differs: &mut Vec<Digest>,
     recorded_part_differs: &mut u64,
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
@@ -1679,23 +2093,26 @@ fn compare_derived(
         match (r.is_empty(), a.is_empty()) {
             (true, true) => {}
             (false, false) => {
-                if let Some(cx) = relaxed
-                    && !pk.iter().chain(qk).any(|o| o.substitution_attempt)
-                    && let Some(acc) =
-                        try_step_2r(key, pk, qk, (&r, &a), alt_keys, cx, exemptions, relaxed_stats)?
-                {
-                    accepted.push(acc);
+                let attempt = pk.iter().chain(qk).any(|o| o.substitution_attempt);
+                let cx = relaxed.filter(|_| !attempt);
+                let d = (&r[..], &a[..]);
+                let step = derived_2r(key, pk, qk, d, alt_keys, cx, exemptions, relaxed_stats)?;
+                // Whether the records show that only what could be found differs.
+                let sets_only = matches!(step, Step2r::SetsOnly { .. });
+                if let Step2r::Accepted(acc) = step {
+                    accepted.push(*acc);
                     continue;
                 }
                 // A failed attempt that differs: decided once every key
                 // is compared, through the selection it fed (WP-345).
-                let attempt = pk.iter().chain(qk).any(|o| o.substitution_attempt);
                 if discharge && attempt {
                     attempts.push(key);
                     continue;
                 }
                 if attempt {
                     unproven.push((key, Unproven::new(ATTEMPT_NO_CONTEXT)));
+                } else if !sets_only {
+                    found_differs.push(key);
                 }
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
             }
@@ -1720,6 +2137,7 @@ fn compare_derived(
                     && !removed_with_parent(parents, key, !r_empty) =>
             {
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
+                found_differs.push(key);
                 operands_one_sided += 1;
             }
             // Emitted unreferenced (WP-155): a finding, once per key.
@@ -1931,6 +2349,22 @@ fn removed_with_parent(
     }
 }
 
+/// The keys of the members of class instances that differ, ascending (WP-908): of a
+/// class with such members in both images, each that only one image has. A class that
+/// one image alone has is left out: a candidate tried there may have made it.
+pub fn contents_differ(pre: &[MemberContent], post: &[MemberContent]) -> Vec<Digest> {
+    let classes = |rows: &[MemberContent]| rows.iter().map(|m| m.class).collect::<BTreeSet<_>>();
+    let both: BTreeSet<Digest> = classes(pre).intersection(&classes(post)).copied().collect();
+    let only = |a: &[MemberContent], b: &[MemberContent]| -> Vec<Digest> {
+        a.iter()
+            .filter(|m| both.contains(&m.class) && b.binary_search(m).is_err())
+            .map(|m| m.key)
+            .collect()
+    };
+    let differ: BTreeSet<Digest> = only(pre, post).into_iter().chain(only(post, pre)).collect();
+    differ.into_iter().collect()
+}
+
 /// §4.4 (WP-112): the keys that have a names digest in both images and
 /// whose names digests differ, ascending. A key with a names digest in one
 /// image only gives nothing. `pre` and `post` are a `names` section's
@@ -1971,6 +2405,9 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         operands_one_sided: _,
         notes: _,
         accepted: _,
+        sets_only: _,
+        assertion_pairs: _,
+        found_differs: _,
         relaxed_stats: _,
         unproven: _,
         indeterminate_attempts: _,

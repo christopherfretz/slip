@@ -548,6 +548,7 @@ fn carry_obligations(
 pub fn gate(
     basis: &super::judge::Basis<'_>,
     overlay: &Arc<Overlay>,
+    movers: &BTreeSet<Digest>,
     declared: &Declared,
     driver: &mut super::judge::Driver,
     err: &mut dyn io::Write,
@@ -562,7 +563,7 @@ pub fn gate(
     // This image is flat. Its pre-image is T(0), including on replay.
     let (report, checked, verdict, _) = basis.compare(
         (&mut *driver, round),
-        (id, &crate::image::Image::overlay(id, Arc::clone(overlay))),
+        (id, &crate::image::Image::overlay(id, Arc::clone(overlay)), movers),
         (declared, decl),
         (&sites, super::pending::survey(basis.tracks)),
         Some(&mut placement),
@@ -1052,7 +1053,8 @@ pub(super) fn replay(
         for f in frames.iter().take(pass as usize - 1) {
             candidate.movers.extend(f.movers.iter().map(|&k| f.first(k)));
         }
-        *checked = gate(basis, &candidate.image, &candidate.declared, driver, err)?;
+        *checked =
+            gate(basis, &candidate.image, &candidate.movers, &candidate.declared, driver, err)?;
         log.sweeps += 1;
         if checked.clean {
             basis.publish(&candidate.set, candidate.image.edits)?;

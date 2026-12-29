@@ -1,4 +1,5 @@
 //! The programs of a migration run, built with Clang and with GCC.
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{fs, io::Write as _, path::Path, path::PathBuf, process::Command};
 
 use slip_exec::store::{Access, Object, Store};
@@ -17,6 +18,23 @@ pub fn gcc(what: &str) -> Option<oracle::Subject> {
         let gate = std::env::var_os("SLIP_REQUIRE_ALL").is_some_and(|v| v == "1");
         assert!(!gate, "no g++ 14 on PATH (SLIP_REQUIRE_ALL=1)");
         let said = format!("\n*** SKIPPED: {what}, the GCC half. No g++ 14 on PATH. ***\n");
+        std::io::stderr().write_all(said.as_bytes()).unwrap();
+    }
+    found
+}
+
+/// GCC 13 where it is installed, else `None` with a message that the test
+/// harness does not capture. The gate does not have it. The number is that of
+/// the halves which this process skipped so far.
+#[allow(dead_code, reason = "not every binary has such a half")]
+pub fn gcc_13(what: &str) -> Option<oracle::Subject> {
+    static SKIPPED: AtomicUsize = AtomicUsize::new(0);
+    let found = oracle::find_subject(&["g++-13"]);
+    if found.is_none() {
+        let n = SKIPPED.fetch_add(1, Ordering::Relaxed) + 1;
+        let said = format!(
+            "\n*** SKIPPED: {what}, the GCC 13 half ({n} so far). No g++-13 on PATH. ***\n"
+        );
         std::io::stderr().write_all(said.as_bytes()).unwrap();
     }
     found

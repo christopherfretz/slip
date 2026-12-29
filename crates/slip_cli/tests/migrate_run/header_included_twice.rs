@@ -252,49 +252,60 @@ int main() { return ns1::call() + ns2::call(); }
     },
 ];
 
-/// The programs with which the judged engine goes on after its first refusal
-/// until nothing is left that could move: it ends `base_verified` and publishes
-/// nothing. The rows of that refusal, why the units of `m.cpp` stay, and which.
+/// The programs with which the judged engine goes on after its first refusal,
+/// with the rows of that refusal, how the run ends and what stays. It ends
+/// `base_verified` and publishes nothing if nothing is left that could move.
 /// A name has the list of the program before it: `rnp` is [`ENGINE_REFUSED_CASES`].
 const ENGINE_GOES_ON: &[(&str, &[&str], &str, &str)] = &[
-    ("rnp-qualified-rebound", CHANGED, "finding: Changed", "legacy::T"),
-    ("rnp-default-argument", CHANGED, "finding: Changed", "legacy::def_val()"),
-    ("wrong-qualified-rebound", CHANGED, "finding: Changed", "legacy::T"),
+    (
+        "rnp-qualified-rebound",
+        CHANGED,
+        "base_verified",
+        "finding: Changed: all of m.cpp: legacy::T",
+    ),
+    ("rnp-default-argument", CHANGED, "base_verified", "refuted_name: legacy::def_val()"),
+    ("wrong-qualified-rebound", CHANGED, "base_verified", "refuted_name: legacy::T"),
     (
         "wrong-dependent-call-in-template-arg-list",
         &["m.cpp: finding: Changed", "m.cpp: finding: DerivedChanged x4"],
-        "finding: Changed",
-        "legacy::A; legacy::f(legacy::A)",
+        "refusal_free",
+        "refuted_name: legacy::f(legacy::A)",
     ),
     (
         "shape-using-declaration-one-scope",
         &["m.cpp: diagnostic: use of undeclared identifier 'legacy'"],
-        "diagnostic: use of undeclared identifier 'legacy'",
-        ALL_WITH_G_OF_A,
+        "refusal_free",
+        "refuted_name: legacy::g(legacy::A)",
     ),
-    ("shape-using-directive-one-scope", NO_NAMESPACE, NO_NAMESPACE_WHY, ALL_WITH_G_OF_A),
+    ("shape-using-directive-one-scope", NO_NAMESPACE, "base_verified", ALL_WITH_G_OF_A),
     (
         "shape-adjacent-directives-second-hidden",
         NO_NAMESPACE,
-        NO_NAMESPACE_WHY,
-        "legacy::A; legacy::Base; legacy::Base<legacy::A>; legacy::a(); legacy::b(); legacy::c(); \
+        "base_verified",
+        "diagnostic: expected namespace name: all of m.cpp: legacy::A; legacy::Base; legacy::Base<legacy::A>; legacy::a(); legacy::b(); legacy::c(); \
          legacy::f(legacy::A); legacy::f(long); legacy::g(long)",
     ),
 ];
 const CHANGED: &[&str] = &["m.cpp: finding: Changed"];
 const NO_NAMESPACE: &[&str] = &["m.cpp: diagnostic: expected namespace name"];
-const NO_NAMESPACE_WHY: &str = "diagnostic: expected namespace name";
-const ALL_WITH_G_OF_A: &str = "legacy::A; legacy::Base; legacy::Base<legacy::A>; legacy::a(); \
+const ALL_WITH_G_OF_A: &str = "diagnostic: expected namespace name: all of m.cpp: legacy::A; legacy::Base; legacy::Base<legacy::A>; legacy::a(); \
      legacy::b(); legacy::c(); legacy::f(legacy::A); legacy::f(long); legacy::g(legacy::A)";
 
-/// Whether `program` is one of [`ENGINE_GOES_ON`]. If so, its run is as there.
-fn engine_goes_on(program: &str, run: &Run) -> bool {
+/// How the run of `program` ends if it is one of [`ENGINE_GOES_ON`]. It is as
+/// there.
+fn engine_goes_on(program: &str, run: &Run) -> Option<&'static str> {
     let found = ENGINE_GOES_ON.iter().find(|(name, ..)| *name == program);
-    if let Some((_, first, why, units)) = found {
-        let stays = format!("{why}: all of m.cpp: {units}");
-        answered(&run.root, &run.summary, first, "base_verified", &[&stays]);
+    let (_, first, stop, stays) = found?;
+    answered(&run.root, &run.summary, first, stop, &[stays]);
+    Some(stop)
+}
+
+/// Only the programs of [`ENGINE_GOES_ON`] end with everything as it is.
+fn assert_goes_on(tag: &str, program: &str, run: &Run, stop: &str) {
+    match engine_goes_on(program, run) {
+        Some(end) => assert_eq!(end, stop, "{tag}"),
+        None => assert_ne!(stop, "base_verified", "{tag}"),
     }
-    found.is_some()
 }
 
 /// Right programs that the judged engine does not publish (pinned with exact
@@ -322,7 +333,7 @@ using Arg = legacy::Tag;
 int main() { return ns1::call(0) + ns2::call(legacy::Tag{}); }
 ",
         engine_unverified_reason: "site_refuted",
-        engine_unit_reasons: &[],
+        engine_unit_reasons: &["found_split", "route_unseen"],
         ladders_stop: "refusal_free",
         ladders_publishes: true,
         ladders_unit_reasons: &["found_split", "route_unseen"],
@@ -709,8 +720,8 @@ namespace acme = trap;
 }
 int main() { return ns1::Box<acme::A>::val + ns2::Box<long>::val; }
 ",
-        engine_stop: "base_verified",
-        engine_publishes: false,
+        engine_stop: "refusal_free",
+        engine_publishes: true,
         ladders_stop: "refusal_free",
         ladders_publishes: true,
         second_finding: "ns2::Box<long>::val::<value>",
@@ -1201,8 +1212,8 @@ const SAME_SCOPE_AND_DEP_SHAPES: &[SameScopeShape] = &[
         post: 37,
         gcc: GccSupport::Both,
         expected_finding: ("added", "user::<using trap::g>"),
-        engine_stop: "base_verified",
-        engine_publishes: false,
+        engine_stop: "refusal_free",
+        engine_publishes: true,
         ladders_stop: "refusal_free",
         ladders_publishes: true,
     },
@@ -1886,6 +1897,7 @@ fn a_header_included_twice_keeps_both_inclusions_distinct_when_published() {
 /// first, then site ladders).
 #[test]
 fn a_header_included_twice_right_program_not_published_by_engine() {
+    let _back_out = back_out::back_out();
     for case in ENGINE_REFUSED_CASES {
         for standard in STANDARDS {
             assert_frontend_has_two_differing_readings_at_one_offset(
@@ -1900,7 +1912,7 @@ fn a_header_included_twice_right_program_not_published_by_engine() {
             let extra = [("twice.inc", case.header)];
             let mut eng = migrate_at_forty(standard, &eng_tag, case.main, &extra, ENGINE);
             let (mut stop, mut forward) = ("rejected", "nothing_to_propose");
-            if engine_goes_on(&format!("rnp-{}", case.name), &eng) {
+            if engine_goes_on(&format!("rnp-{}", case.name), &eng).is_some() {
                 // The first refusal is the answer with the budget of its search.
                 let budget = first_search(&eng.summary).to_string();
                 let tag = format!("{eng_tag}-first");
@@ -1972,6 +1984,7 @@ fn a_header_included_twice_right_program_not_published_by_engine() {
 /// leaves the header alone.
 #[test]
 fn a_wrong_proposal_for_a_header_read_through_an_alias_and_without_it_is_refused() {
+    let _back_out = back_out::back_out();
     let header = "inline int g() { return legacy::v; }\n";
     let main = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }
 namespace other { namespace legacy = ::legacy::inner; }
@@ -2065,6 +2078,7 @@ fn assert_directive_run(
 /// cleanly in both the judged engine and site ladders.
 #[test]
 fn a_header_included_twice_using_directive_known_loss_of_write_directive_edits() {
+    let _back_out = back_out::back_out();
     // 1. Plain same-reading `using namespace legacy;` in `twice.inc`, compared
     //    with the control where the second directive is written out in `m.cpp`.
     let lib = "namespace legacy { inline int g() { return 3; } }\n";
@@ -2137,6 +2151,7 @@ fn a_header_included_twice_using_directive_known_loss_of_write_directive_edits()
 /// with findings naming only the second inclusion's entity.
 #[test]
 fn a_header_included_twice_rejects_every_second_inclusion_wrong_twin() {
+    let _back_out = back_out::back_out();
     for case in WRONG_TWIN_CASES {
         for standard in STANDARDS {
             assert_frontend_has_two_differing_readings_at_one_offset(
@@ -2163,8 +2178,7 @@ fn a_header_included_twice_rejects_every_second_inclusion_wrong_twin() {
                 assert_eq!(run.code, 7, "{tag}: pre-image exit");
                 assert_eq!(run.stop(), expected_stop, "{tag}: {:?}", run.summary);
                 if mode_name == "engine" {
-                    let goes_on = engine_goes_on(&format!("wrong-{}", case.name), &run);
-                    assert_eq!(goes_on, expected_stop == "base_verified", "{tag}");
+                    assert_goes_on(&tag, &format!("wrong-{}", case.name), &run, expected_stop);
                 }
                 assert_eq!(
                     !run.patch.is_empty(),
@@ -2382,6 +2396,7 @@ fn assert_same_scope_exits(
 /// ladders with its pinned stop reason and publish state while preserving `pre`.
 #[test]
 fn a_header_included_twice_rejects_same_scope_and_dependent_twins() {
+    let _back_out = back_out::back_out();
     for case in SAME_SCOPE_AND_DEP_SHAPES {
         for standard in STANDARDS {
             let main = format!("{SAME_SCOPE_LIB}{}", case.main.replace("LATER", SAME_SCOPE_LATER));
@@ -2450,8 +2465,7 @@ fn a_header_included_twice_rejects_same_scope_and_dependent_twins() {
                 assert_eq!(run.code, case.pre, "{mtag}");
                 assert_eq!(run.stop(), want_stop, "{mtag}: {:?}", run.summary);
                 if mode == "engine" {
-                    let goes_on = engine_goes_on(&format!("shape-{}", case.name), &run);
-                    assert_eq!(goes_on, want_stop == "base_verified", "{mtag}");
+                    assert_goes_on(&mtag, &format!("shape-{}", case.name), &run, want_stop);
                 }
                 assert_eq!(!run.patch.is_empty(), want_pub, "{mtag}: patch={}", run.patch);
                 if !case.gcc.rejects_pre() {
@@ -2494,6 +2508,7 @@ fn digest_subst_summary(case: &TwoDeclCase, standard: &str) -> ((u64, usize), u3
                         rule_use: false,
                         reach_net: false,
                         owned_lists: false,
+                        symbols: None,
                         tokens: &[],
                     };
                     slip_digest::digest(&input, &opts)

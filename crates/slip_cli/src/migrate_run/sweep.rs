@@ -18,7 +18,7 @@ use slip_model::overlay::{Content, Obligation, Overlay, OverlayFile};
 use slip_model::transform::Transform;
 use slip_model::{Digest, Plan, Shard, Status};
 use slip_reduce::fold::{FoldOutput, Physical};
-use slip_reduce::ladder::{Base, Ladders, Proposals, Range, Rung, Site};
+use slip_reduce::ladder::{Base, Ladder, Ladders, Proposals, Range, Rung, Site};
 use slip_refactor::relocate::harness::STRINGIZED_SPLIT_NOTE;
 use slip_refactor::relocate::requalify::recheck::Failure as RecheckFailure;
 use slip_refactor::relocate::requalify::{ContestTally, SiteProposal};
@@ -75,6 +75,7 @@ pub(super) fn site(path: &[u8], lo: u64, hi: u64) -> Site {
 impl Sweep {
     pub fn new(mut survey: blame::Survey) -> Self {
         survey.stringized.clear();
+        survey.refused_names.clear();
         Self { survey, ..Self::default() }
     }
 
@@ -93,6 +94,14 @@ impl Sweep {
         } else {
             table.old_names.clear();
         }
+    }
+
+    /// The names that one reader's plan refused, by place (WP-898).
+    pub fn refused_names(
+        &mut self,
+        raw: &[u8],
+    ) -> std::result::Result<(), slip_model::wire::Error> {
+        self.survey.add_refused_names(raw)
     }
 
     pub fn observe(&mut self, shard: &Shard, sites: &[SiteProposal]) -> Result<()> {
@@ -342,7 +351,13 @@ pub(super) fn project(
 pub(super) enum Outcome {
     Replan(Box<Replan>),
     Done(Box<ResultOfPass>),
+    /// WP-950: the last plan that only looked past a collision. The report of the
+    /// run is that of the plan before them.
+    LookedPast(Box<control::LookPast>),
 }
+
+/// What is written together or not at all, with the text of each site.
+type Written = BTreeMap<Site, Rung>;
 
 /// What a new plan keeps back.
 pub(super) enum Pins {
@@ -366,9 +381,11 @@ pub(super) struct Replan {
     pub survey: blame::Survey,
     pub pins: Pins,
     pub trace: Trace,
+    /// WP-950: the end of this plan, if what is planned next only looks past it.
+    pub end: Option<Box<ResultOfPass>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Trace {
     pub ledger: ledger::Ledger,
     judges: u64,
@@ -377,13 +394,23 @@ pub(super) struct Trace {
     replans: Vec<Value>,
     repairs: Vec<Value>,
     terminal_resets: BTreeMap<Site, Rung>,
+    /// WP-919: the writes that the judged control took back, each a site alone
+    /// or an atomic group with all its sites.
+    kept_written: BTreeSet<Written>,
     /// Each hold of the judged control with its origin. What that keeps back is
     /// what these say.
     run: holds::RunLedger,
+    /// WP-950: what stays only to see what a collision hides, and the list.
+    past: control::LookPast,
     /// The units that the judged control kept back, for its report.
     stays: Vec<Value>,
     /// The readers for whose first error a unit stayed.
     erred: BTreeSet<Digest>,
+    /// The readers that were refused for what is emitted, and what stayed for
+    /// what the refusals name.
+    unconfirmed: BTreeMap<Digest, control::Narrow>,
+    /// The spellings of kept names that failed in the judged control.
+    late: control::Failed,
     /// The units that were to stay, had the fold not refused that plan.
     refused_stay: Option<Value>,
     /// The movers that stay since their opening was not written, for each plan.
@@ -435,10 +462,20 @@ pub(super) fn publishable(
     slots: usize,
     observers: usize,
 ) -> bool {
+    verdict.accepts() && whole(checked, verdict, slots, observers)
+}
+
+/// The same but for what verify finds against single readers.
+fn whole(
+    checked: &MigrationReport,
+    verdict: &publication::Verdict,
+    slots: usize,
+    observers: usize,
+) -> bool {
     use slip_verify::run::migration::MigrationReason;
     checked.sites.len() == slots
         && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
-        && verdict.accepts()
+        && verdict.whole()
         && checked.observers.len() == observers
         && checked.observers.iter().all(|o| {
             !o.reasons.contains(&MigrationReason::Coverage)
@@ -582,6 +619,12 @@ impl PinCause<'_> {
         ]);
         (record, line)
     }
+}
+
+/// Nothing is proposed beside the original text, and that is what stands there. A
+/// kept name with late rungs is such a place until a judgment leads to one.
+fn unedited(l: &Ladder) -> bool {
+    l.rungs().len() == 1 && l.number() == 0
 }
 
 impl Projection {
@@ -887,7 +930,7 @@ impl Projection {
             classes.push("unwritable");
         }
         if classes.is_empty() {
-            classes.push(if l.rungs().len() == 1 { "unedited" } else { "proposed" });
+            classes.push(if unedited(l) { "unedited" } else { "proposed" });
         }
         classes
     }
@@ -966,6 +1009,24 @@ impl Projection {
                 self.ladders.undo(at);
             }
         }
+        let kept = self.trace.kept_written.iter().filter(|write| self.writes(write));
+        for at in kept.filter_map(|write| write.keys().next()).cloned().collect::<Vec<_>>() {
+            self.ladders.undo(&at);
+        }
+    }
+
+    /// What is written together with `at`, or its text alone.
+    fn write_of(&self, at: &Site) -> Written {
+        let group = self.ladders.sites.get(at).and_then(|l| self.ladders.units.get(&l.unit?));
+        let sites = group.map_or(std::slice::from_ref(at), Vec::as_slice);
+        let text = |at: &Site| Some((at.clone(), self.ladders.sites.get(at)?.chosen().clone()));
+        sites.iter().filter_map(text).collect()
+    }
+
+    /// Whether this plan has the same write: the same sites, of a group no more
+    /// and no fewer, and the same texts.
+    fn writes(&self, write: &Written) -> bool {
+        write.keys().next().is_some_and(|at| self.write_of(at) == *write)
     }
 
     fn pin_related(&mut self, units: &BTreeMap<Digest, &'static str>, round: u64) -> bool {
@@ -1024,7 +1085,8 @@ impl Projection {
         self.trace.evidence = self.evidence;
         self.trace.history = self.history;
         self.trace.repairs = self.trials.records;
-        Outcome::Replan(Box::new(Replan { survey: self.survey, pins, trace: self.trace }))
+        let (survey, trace) = (self.survey, self.trace);
+        Outcome::Replan(Box::new(Replan { survey, pins, trace, end: None }))
     }
 
     fn undo_pinned<'a>(
@@ -1239,7 +1301,7 @@ impl Projection {
                     SiteAnswer::Unobserved => "unobserved",
                 });
                 let classes = self.classes(at);
-                if l.rungs().len() == 1 {
+                if unedited(l) {
                     for &class in &classes {
                         *no_candidate.entry(class.to_owned()).or_default() += 1;
                         if self.trials.hard.contains(at) {
@@ -1475,7 +1537,7 @@ impl Projection {
             // already include any shifts made by the preceding passes.
             let (report, checked, verdict, cpu) = basis.compare(
                 (&mut *driver, round),
-                (overlay_id, &image),
+                (overlay_id, &image, &movers.difference(applied).copied().collect()),
                 (&declared, declared_id),
                 (&sites, |id| self.survey.pending(id)),
                 Some(&mut evidence),
@@ -3231,8 +3293,10 @@ mod physical_tests {
                 READER,
                 UnitEvidence {
                     openings: BTreeMap::new(),
+                    declared: Vec::new(),
                     cut_short: false,
                     diagnostics: vec![Diagnostic {
+                        id: String::new(),
                         message: "tag collision".into(),
                         sites: vec![DiagSite {
                             file: FileRef { path: FILE.to_vec(), size, content: digest },

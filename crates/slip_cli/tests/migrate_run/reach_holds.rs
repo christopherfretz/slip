@@ -11,9 +11,11 @@ use super::*;
 
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
 const SWITCH: &str = "SLIP_TRIAL_REACH_HOLDS";
+/// The namespace that moves here, and where it goes.
+const LLVM: [&str; 2] = ["llvm", "mason"];
 
 pub(super) struct Ran {
-    root: case_scratch::Scratch,
+    pub(super) root: case_scratch::Scratch,
     pub(super) summary: Value,
     pub(super) out: String,
 }
@@ -104,34 +106,62 @@ pub(super) fn run(
     on: bool,
     standard: &str,
 ) -> Ran {
-    run_with(tag, files, policy, on.then_some("1"), true, standard)
+    run_with(LLVM, tag, files, policy, on.then_some("1"), &JUDGED, standard)
 }
 
-/// A run with the variable at `switch`, by the judged engine if `judged`.
-fn run_with(
+/// The same between two other namespaces, `names`, with the switch off.
+pub(super) fn run_between(
+    names: [&str; 2],
+    tag: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    standard: &str,
+) -> Ran {
+    run_with(names, tag, files, policy, None, &JUDGED, standard)
+}
+
+/// The options of the judged engine.
+pub(super) const JUDGED: [&str; 3] = ["--judged-control", "--judge-rounds", "40"];
+
+/// A run with the variable at `switch`, with the options `mode`.
+pub(super) fn run_with(
+    names: [&str; 2],
     tag: &str,
     files: &[(&str, &str)],
     policy: &str,
     switch: Option<&str>,
-    judged: bool,
+    mode: &[&str],
+    standard: &str,
+) -> Ran {
+    let compiler = oracle::oracle().as_command_word();
+    run_as(compiler, names, tag, files, policy, switch, mode, standard)
+}
+
+/// The same with `compiler` as the first word of each command.
+#[allow(clippy::too_many_arguments, reason = "the inputs of `run_with` and the compiler")]
+pub(super) fn run_as(
+    compiler: &Path,
+    [from, to]: [&str; 2],
+    tag: &str,
+    files: &[(&str, &str)],
+    policy: &str,
+    switch: Option<&str>,
+    mode: &[&str],
     standard: &str,
 ) -> Ran {
     let value = switch.unwrap_or("unset");
-    let root = test_root(&format!("reach-holds-{tag}-{standard}-{value}-{judged}"));
+    let root = test_root(&format!("reach-holds-{tag}-{standard}-{value}{}", mode.concat()));
     let src = root.join("src");
     fs::create_dir_all(src.join("dep")).unwrap();
     for (path, text) in files {
         fs::write(src.join(path), text).unwrap();
     }
     let units = units(files);
-    let cdb = write_cdb_standard(&src, oracle::oracle().as_command_word(), &units, standard);
+    let cdb = write_cdb_standard(&src, compiler, &units, standard);
     fs::write(root.join("policy"), policy).unwrap();
     let mut command = proc::program(slip_bin());
-    command.args(["migrate", "run", "--from", "llvm", "--to", "mason", "-j", "1"]);
-    command.arg("--closed-world");
-    if judged {
-        command.args(["--judged-control", "--judge-rounds", "40"]);
-    }
+    command.args(["migrate", "run", "--from", from, "--to", to, "-j", "1"]);
+    command.arg("--closed-world").args(mode);
     for (flag, path) in [
         ("--db", cdb),
         ("--owned", src.clone()),
@@ -144,6 +174,7 @@ fn run_with(
     ] {
         command.arg(flag).arg(path);
     }
+    back_out::add_to(&mut command);
     command.env("SLIP_HARNESS", "1").env_remove("SLIP_REQUAL_CENSUS").env_remove(SWITCH);
     if let Some(value) = switch {
         command.env(SWITCH, value);
@@ -233,6 +264,7 @@ fn silent() -> String {
 /// has no operator, and after the judge's stay no unit of the run moves.
 #[test]
 fn wp819_the_operator_of_a_class_that_stays_stays_with_it() {
+    let _back_out = back_out::back_out();
     for (tag, num) in [("num", NUM.to_owned()), ("silent", silent())] {
         let files = [("num.h", &*num), ("a.cpp", NUM_A), ("b.cpp", NUM_B), ("c.cpp", NUM_C)];
         for standard in STANDARDS {
@@ -289,6 +321,7 @@ fn wp819_the_operator_moved_alone_gives_another_value() {
 /// nothing moves.
 #[test]
 fn wp819_what_the_ties_of_a_judged_stay_add_holds_its_functions_in_the_same_plan() {
+    let _back_out = back_out::back_out();
     for (tag, num) in [("judged", NUM.to_owned()), ("judged-silent", silent())] {
         let files = [
             ("dep/size.h", SIZE),
@@ -325,6 +358,7 @@ fn wp819_what_the_ties_of_a_judged_stay_add_holds_its_functions_in_the_same_plan
 /// same plan: the first one, or the one after a judged stay.
 #[test]
 fn wp819_the_ties_of_a_held_function_are_followed_until_nothing_joins() {
+    let _back_out = back_out::back_out();
     let minus = "inline Num operator-(Num n) { n.flip(); return n; }\n";
     let log = "class Log {
   int n = 0;
@@ -372,6 +406,7 @@ int b() {
 /// keeps. On main none of the 16 units moves.
 #[test]
 fn wp819_twelve_operators_stay_with_their_class() {
+    let _back_out = back_out::back_out();
     let mut vec = "#pragma once
 struct Out { int sum = 0; };
 namespace llvm {
@@ -456,6 +491,7 @@ int main() { return printer::print(llvm::Holder{}) * 10 + other(llvm::Free{}) ==
 /// policy keeps. Without it the header's fallback prints.
 #[test]
 fn wp819_a_function_that_a_read_only_template_finds_stays_with_its_class() {
+    let _back_out = back_out::back_out();
     let h = "#pragma once
 namespace llvm {
 struct Holder { int n = 5; };
@@ -473,12 +509,13 @@ inline int other(const Free &f) { return f.n; }
         assert_eq!(on.end(), end, "{}", on.out);
         assert_eq!(on.reached(), [format!("1: {print} < llvm::Holder")]);
 
-        // The judge refuses the image below, and then nothing moves.
+        // The comparison refuses the image below and names the function, which
+        // stays in a second plan (WP-799).
         let off = run("print", &files, "stay llvm::Holder\n", false, standard);
-        let stayers = vec!["llvm::Free", "llvm::Holder", print, "llvm::other(const llvm::Free &)"];
-        let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+        let stayers = vec!["llvm::Holder", print];
+        let end = End { stop: "refusal_free", stayers, movers: 2, plans: 2, judgments: 2 };
         assert_eq!(off.end(), end, "{}", off.out);
-        assert!(off.out.contains("finding: DerivedChanged"), "{}", off.out);
+        assert!(off.out.contains("not confirmed"), "{}", off.out);
     }
     let moved = "#pragma once
 namespace llvm { struct Holder { int n = 5; }; }
@@ -497,6 +534,7 @@ inline int other(const Free &f) { return f.n; }
 /// judge refuses that image, and keeps what the reader reads.
 #[test]
 fn wp819_a_function_that_stays_does_not_hold_its_class() {
+    let _back_out = back_out::back_out();
     let member = |i| format!("  int m{i}() const {{ return v + {i}; }}\n");
     let members: String = (0..9).map(member).collect();
     let big = format!(
@@ -579,6 +617,7 @@ int main() {
 /// lose `-(*this)` and nothing is published.
 #[test]
 fn wp819_what_is_held_before_the_first_plan_stays_in_the_next_plan() {
+    let _back_out = back_out::back_out();
     let b = "#include \"num.h\"
 #include \"dep/size.h\"
 namespace llvm { int sz(int x) { return x + SIZE() - 4; } }
@@ -612,6 +651,7 @@ fn wp819_the_census_has_the_cause_of_a_hold_before_the_first_plan() {
 /// the first image is rejected.
 #[test]
 fn wp819_the_census_has_the_cause_of_a_hold_of_a_judged_stay() {
+    let _back_out = back_out::back_out();
     let h = "#pragma once
 namespace mason { struct Num { int w; }; }
 namespace llvm {
@@ -636,6 +676,7 @@ int main() { llvm::Num n; return twice(n) == 8 && llvm::other(1) == 2 ? 0 : 1; }
 /// was rejected for it. The text names the first rejection all the same.
 #[test]
 fn wp819_the_text_names_the_first_rejection_after_the_entry_of_the_first_plan() {
+    let _back_out = back_out::back_out();
     let h = "#pragma once
 namespace llvm {
 class Big { public: int v; };
@@ -663,7 +704,7 @@ fn wp819_without_the_judged_engine_the_switch_does_nothing() {
     let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", NUM_B), ("c.cpp", NUM_C)];
     for standard in STANDARDS {
         let [on, off] = [Some("1"), None]
-            .map(|switch| run_with("plain", &files, STAY_HASH, switch, false, standard));
+            .map(|switch| run_with(LLVM, "plain", &files, STAY_HASH, switch, &[], standard));
         let end = |ran: &Ran| {
             let census = get_field(&ran.summary, "stayer_census").unwrap();
             let stop = get_str(&ran.summary, "stop_reason").unwrap().to_owned();
@@ -678,15 +719,35 @@ fn wp819_without_the_judged_engine_the_switch_does_nothing() {
 /// Only `1` turns the trial on.
 #[test]
 fn wp819_another_value_of_the_variable_is_off() {
+    let _back_out = back_out::back_out();
     let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", NUM_B), ("c.cpp", NUM_C)];
     for standard in STANDARDS {
         for value in ["false", "0", ""] {
-            let ran = run_with("value", &files, STAY_HASH, Some(value), true, standard);
+            let ran = run_with(LLVM, "value", &files, STAY_HASH, Some(value), &JUDGED, standard);
             let stayers = vec!["llvm::Num", HASH, MINUS, OTHER];
             let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
             assert_eq!(ran.end(), end, "{value:?}: {}", ran.out);
             assert!(!ran.out.contains("found only through"), "{}", ran.out);
         }
+    }
+}
+
+/// `spec/landed/migrate/WP-863.md` §5: the spread of one stay. A policy keeps the
+/// friend of a class. The class stays with it, then its operator, which is found
+/// only through the class, and no more: `other` moves in the first plan. The use
+/// is an operator expression in a second file and in a member.
+#[test]
+fn wp863_a_friend_that_stays_keeps_its_class_and_no_more() {
+    let b = NUM_B.replace("llvm::Num(-llvm::Num(3)).get()", "(-llvm::Num(3)).get()");
+    assert_ne!(b, NUM_B);
+    let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", &*b), ("c.cpp", NUM_C)];
+    for standard in STANDARDS {
+        let ran = run("friend", &files, STAY_HASH, true, standard);
+        let stayers = vec!["llvm::Num", HASH, MINUS];
+        let end = End { stop: "refusal_free", stayers, movers: 1, plans: 1, judgments: 1 };
+        assert_eq!(ran.end(), end, "{}", ran.out);
+        let line = "+int b() { return (-llvm::Num(3)).get() + mason::other(1); }";
+        assert!(ran.patch().contains(line), "{}", ran.patch());
     }
 }
 
@@ -766,7 +827,8 @@ int main() {{
 
 /// With the switch the run publishes after one judgment. `Loc`, its friend,
 /// its operators and `held` stay, each of `held` for the unit after it,
-/// `kept` stays for a tie, and `movers` units move. Without it none moves.
+/// `kept` stays for a tie, and `movers` units move. Without it none moves, after
+/// two plans, or after three if an error is put on a refused invocation first.
 fn holds_with_loc(
     tag: &str,
     program: [&str; 3],
@@ -793,7 +855,12 @@ fn holds_with_loc(
 
         let off = run_loc(tag, program, STAY_LOC, false, standard);
         let end = off.end();
-        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, 2), "{tag}");
+        // In these two an operator is called by its name in an invocation. The error
+        // there is put on it, and the operator stays. The errors at the comparisons
+        // have no place and return, so all that the reader has stays one plan later
+        // than before WP-898.
+        let plans = if matches!(tag, "name-macro" | "name-class") { 3 } else { 2 };
+        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, plans), "{tag}");
         assert!(off.reached().is_empty(), "{}", off.out);
         on
     })
@@ -806,6 +873,7 @@ fn holds_with_loc(
 /// and the body of `!=` lost `==`.
 #[test]
 fn wp857_an_operator_that_the_header_of_its_class_uses_stays_with_the_others() {
+    let _back_out = back_out::back_out();
     let full = "struct Full : Loc {
   int file = 0;
   explicit Full(int x) : Loc(x) {}
@@ -829,6 +897,7 @@ inline bool same(Full a, Loc b) { return a <= b && static_cast<Loc>(a) == b; }
 /// and a function that a using-declaration brings to the class.
 #[test]
 fn wp857_a_use_beside_the_class_that_cannot_be_qualified_holds_its_function() {
+    let _back_out = back_out::back_out();
     let equal = "namespace user { inline bool eq(llvm::Loc a, llvm::Loc b) { return a == b; } }\n";
     holds_with_loc("third", ["", equal, "user::eq(x, x)"], &[], &[], 1);
 
@@ -861,6 +930,7 @@ namespace user { inline int f(llvm::Loc l) { return TWICE(l); } }
 /// stays. It makes no difference which file has the call.
 #[test]
 fn wp857_a_call_by_name_that_only_the_class_finds_holds_its_function() {
+    let _back_out = back_out::back_out();
     let twice = "inline int twice(const Loc &l) { return l.raw() * 2; }\n";
     let call = "namespace user { inline int f(llvm::Loc l) { return twice(l); } }\n";
     let held = [("llvm::twice(const llvm::Loc &)", "llvm::Loc")];
@@ -872,6 +942,7 @@ fn wp857_a_call_by_name_that_only_the_class_finds_holds_its_function() {
 /// too. They hold nothing: both functions move, and the calls are respelled.
 #[test]
 fn wp857_a_call_by_name_that_ordinary_lookup_finds_holds_nothing() {
+    let _back_out = back_out::back_out();
     let inside = "struct Free { int n = 3; };
 inline int pick(int x) { return x * 5; }
 inline int both(const Loc &a, const Free &b) { return a.raw() + b.n; }
@@ -891,6 +962,7 @@ public:
 /// them by ordinary lookup alone, and cannot name them.
 #[test]
 fn wp857_an_operator_that_only_the_inside_of_what_stays_finds_stays() {
+    let _back_out = back_out::back_out();
     let inside = "inline int operator+(const dep::P &p, int x) { return p.n + x; }
 inline int operator\"\"_five(unsigned long long x) { return int(x) * 5; }
 class Keep {
@@ -911,6 +983,7 @@ public:
 /// operator: the use still finds it there.
 #[test]
 fn wp857_an_operator_that_a_moving_class_brings_too_moves() {
+    let _back_out = back_out::back_out();
     let inside = "struct Free { int n = 3; };
 inline int operator+(const Loc &a, const Free &b) { return a.raw() + b.n; }
 ";
@@ -959,6 +1032,7 @@ int main() {
 /// finds by ordinary lookup stays with it, and the rest moves.
 #[test]
 fn wp857_an_operator_that_an_assertion_finds_stays_with_it() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once
 #include \"dep/p.h\"
 namespace llvm {
@@ -991,6 +1065,7 @@ inline int other(int x) { return x + 1; }
 /// the plan can qualify the call.
 #[test]
 fn wp857_a_call_in_a_macro_body_holds_nothing() {
+    let _back_out = back_out::back_out();
     let inside = "inline int five(int l) { return l * 5; }
 #define FIVE(l) five(l)
 class Keep {
@@ -1009,6 +1084,7 @@ public:
 /// the declaration moves.
 #[test]
 fn wp857_a_call_through_a_using_declaration_holds_nothing() {
+    let _back_out = back_out::back_out();
     let inside = "using dep::shown;
 class Keep {
 public:
@@ -1048,6 +1124,7 @@ public:
 /// macro as well, both uses have one row.
 #[test]
 fn wp857_an_operator_in_a_macro_body_holds_its_function() {
+    let _back_out = back_out::back_out();
     let plus = format!("{PLUS}#define ADD(p) ((p) + 1)\n");
     for (tag, body, value) in [
         ("op-macro", "return ADD(dep::P{1});", 2),
@@ -1065,6 +1142,7 @@ fn wp857_an_operator_in_a_macro_body_holds_its_function() {
 /// operator's (`LookupHoldsFact::from_rows`).
 #[test]
 fn wp857_a_call_by_name_does_not_hide_the_operator_notation_beside_it() {
+    let _back_out = back_out::back_out();
     let plus = format!("{PLUS}#define ADD(p) operator+(p, 1)\n");
     let inside = keep(&plus, "dep::P p{1}; return ADD(p) + (p + 2);");
     let held = [(PLUS_NAME, "llvm::Keep")];
@@ -1090,6 +1168,7 @@ inline bool eq(llvm::Loc a, llvm::Loc b) { return a == b && EQ(b, a); }
 /// can qualify them. Ordinary lookup from inside `Keep` finds them (`h_imp`).
 #[test]
 fn wp857_the_operators_of_a_range_for_stay_with_the_class_that_has_it() {
+    let _back_out = back_out::back_out();
     let it = "}
 namespace dep {
 struct It { int n; };
@@ -1138,6 +1217,7 @@ int main() {{ return llvm::Fixed().go() == {value} && llvm::other(1) == 2 ? 0 : 
 /// function.
 #[test]
 fn wp857_an_operator_in_a_read_only_file_holds_its_function() {
+    let _back_out = back_out::back_out();
     for standard in SINCE_17 {
         let on = run_read_only("ro-op", "return dep::P{1} + 1;", 2, true, standard);
         let stayers = vec![PLUS_NAME];
@@ -1158,6 +1238,7 @@ fn wp857_an_operator_in_a_read_only_file_holds_its_function() {
 /// off.
 #[test]
 fn wp857_limit_a_call_by_name_in_a_read_only_file_holds_nothing() {
+    let _back_out = back_out::back_out();
     for standard in SINCE_17 {
         for on in [true, false] {
             let ran = run_read_only("ro-name", "return five(1);", 5, on, standard);
@@ -1170,13 +1251,17 @@ fn wp857_limit_a_call_by_name_in_a_read_only_file_holds_nothing() {
 }
 
 /// With `Keep` staying, `function` is not held although no spelling of the plan
-/// makes the image right: the judge refuses it, and nothing is published.
-fn is_not_held(tag: &str, program: [&str; 3], function: &str) {
+/// makes the image right: the judge refuses it. If the place names `function`,
+/// it stays then and the rest is published (WP-884). If not, all stays.
+fn is_not_held(tag: &str, program: [&str; 3], function: &str, named: bool) {
+    let (stop, movers) = if named { ("refusal_free", 1) } else { ("base_verified", 0) };
     for standard in SINCE_17 {
         let ran = run_loc(tag, program, STAY_LOC, true, standard);
         let end = ran.end();
-        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, 2), "{}", ran.out);
+        assert_eq!((end.stop, end.movers, end.plans), (stop, movers, 2), "{}", ran.out);
         assert!(end.stayers.contains(&function), "{}", ran.out);
+        let said = format!("stays {function}: refuted_name\n");
+        assert_eq!(ran.out.contains(&said), named, "{}", ran.out);
         assert_eq!(ran.reached().len(), comparisons().len(), "{:?}", ran.reached());
         assert!(ran.reached().iter().all(|unit| !unit.contains(function)), "{}", ran.out);
     }
@@ -1188,22 +1273,26 @@ fn is_not_held(tag: &str, program: [&str; 3], function: &str) {
 /// its name can hold it.
 #[test]
 fn wp857_limit_an_operator_called_by_its_name_is_not_held() {
+    let _back_out = back_out::back_out();
     let test = "llvm::Keep().go() == 2";
     let inside = keep(PLUS, "return operator+(dep::P{1}, 1);");
-    is_not_held("name-plain", [&inside, "", test], PLUS_NAME);
+    is_not_held("name-plain", [&inside, "", test], PLUS_NAME, true);
     let plus = format!("{PLUS}#define ADD(p) operator+(p, 1)\n");
     let inside = keep(&plus, "return ADD(dep::P{1});");
-    is_not_held("name-macro-alone", [&inside, "", test], PLUS_NAME);
+    // Its error is at the invocation, whose place was refused (WP-898).
+    is_not_held("name-macro-alone", [&inside, "", test], PLUS_NAME, true);
     let inside = keep(OPS, "return operator-(dep::P{3}, 1);");
-    is_not_held("name-using-alone", [&inside, "", test], "llvm::operator-");
+    is_not_held("name-using-alone", [&inside, "", test], "llvm::operator-", false);
 }
 
 /// LIMIT. In a template that nothing instantiates, `t + 1` has only the row of
 /// a candidate (`h_dep`, `spec/migrate.md` §2.2, kind 35), which does not say
-/// whether an operator or a name found it. An instance that picks the operator
-/// has a use of its own.
+/// whether an operator or a name found it. The operator is not held, and moves:
+/// the code is equal, also in the reader that holds no moved name (WP-907). An
+/// instance that picks the operator has a use of its own.
 #[test]
 fn wp857_limit_an_operator_in_a_template_holds_only_from_an_instance() {
+    let _back_out = back_out::back_out();
     let inside = format!(
         "{PLUS}class Keep {{
 public:
@@ -1212,7 +1301,8 @@ public:
 }};
 "
     );
-    is_not_held("no-instance", [&inside, "", "sizeof(llvm::Keep) == 1"], PLUS_NAME);
+    let program = [&*inside, "", "sizeof(llvm::Keep) == 1"];
+    holds_with_loc("no-instance", program, &[], &["llvm::Keep"], 2);
     let held = [(PLUS_NAME, "llvm::Keep")];
     let program = [&*inside, "", "llvm::Keep().add(dep::P{1}) == 2"];
     holds_with_loc("instance", program, &held, &["llvm::Keep"], 1);
@@ -1247,11 +1337,13 @@ namespace llvm {
 /// finds `gen` through `using namespace detail;`, and so does the class `Tag`,
 /// which stays. The row then leaves the ordinary route out (`spec/migrate.md`
 /// §2.2, kind 7, "Units"), reads as a call that only the class finds, and holds
-/// `gen`. The cost: nothing is published, where without the rule three units
-/// move. A row that kept its ordinary route beside the route through the class
+/// `gen`. The cost: two units move, where without the rule three do. Nothing did
+/// while the image kept an empty `mason::detail` (WP-932), which the directive
+/// then named. A row that kept its ordinary route beside the route through the class
 /// would cure it.
 #[test]
 fn wp857_limit_a_macro_call_found_through_a_using_directive_holds_its_function() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once
 namespace llvm {
 namespace detail {
@@ -1274,9 +1366,9 @@ int main() { return llvm::other(1) == 2 && llvm::Keep().go() == 5 ? 0 : 1; }
     for standard in SINCE_17 {
         let on = run("directive", &files, policy, true, standard);
         let end = on.end();
-        assert_eq!((end.stop, end.movers), ("base_verified", 0), "{}", on.out);
+        assert_eq!((end.stop, end.movers), ("refusal_free", 2), "{}", on.out);
         assert_eq!(on.reached(), ["1: llvm::detail::gen < llvm::detail::Tag"], "{}", on.out);
-        assert!(on.patch().is_empty(), "{}", on.patch());
+        assert!(on.patch().contains("+#define GEN(x) ::llvm::detail::gen(x)"), "{}", on.patch());
 
         let off = run("directive", &files, policy, false, standard);
         let stayers = vec!["llvm::detail::Tag", "llvm::detail::th(const llvm::detail::Tag &)"];
@@ -1293,6 +1385,7 @@ int main() { return llvm::other(1) == 2 && llvm::Keep().go() == 5 ? 0 : 1; }
 /// with the switch off.
 #[test]
 fn wp857_limit_a_call_in_a_read_only_static_assert_holds_its_function() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace mason {}
 namespace dep { struct Any { template <class T> constexpr Any(const T &) {} }; }
@@ -1342,10 +1435,12 @@ int main() { return llvm::other(1) == 2 && hash_value(llvm::Loc(1)) == 1 ? 0 : 1
 
 /// LIMIT. `t + 1` depends on `T`, and the only instance, with `int`, picks no
 /// function. So `operator+` has only the row of a candidate here too, with its
-/// ordinary route (`h_dep`), and is not held although `Keep` stays. The judge
-/// refuses the image, and nothing is published, as with the switch off.
+/// ordinary route (`h_dep`), and is not held although `Keep` stays. It moves, with
+/// the switch on and off: only the set of `t + 1` differs in the row of `add`, and
+/// the compiled code, which is equal, decides about the reader (WP-875).
 #[test]
 fn wp857_limit_an_operator_on_dependent_operands_that_no_instance_picks_is_not_held() {
+    let _back_out = back_out::back_out();
     let header = "namespace dep { struct P { int n; }; }
 namespace llvm { inline int operator+(const dep::P &p, int x) { return p.n + x; }
 class Loc { public: friend int hash_value(const Loc &); };
@@ -1362,10 +1457,10 @@ int main() { return llvm::other(1) == 2 && llvm::Keep().add(1) == 2 ? 0 : 1; }
         for on in [true, false] {
             let ran = run("no-pick", &files, STAY_LOC, on, standard);
             let end = ran.end();
-            assert_eq!((end.stop, end.movers), ("base_verified", 0), "{}", ran.out);
-            assert!(end.stayers.contains(&PLUS_NAME), "{}", ran.out);
+            assert_eq!((end.stop, end.movers), ("refusal_free", 2), "{}", ran.out);
+            let stayers = ["llvm::Keep", "llvm::Loc", "llvm::hash_value(const llvm::Loc &)"];
+            assert_eq!(end.stayers, stayers, "{}", ran.out);
             assert!(ran.reached().is_empty(), "{}", ran.out);
-            assert!(ran.patch().is_empty(), "{}", ran.patch());
         }
     }
 }

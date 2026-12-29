@@ -363,7 +363,7 @@ offset.
 
 ## 3. The transform request
 
-Kind `TRFM`, version 2 or 3, deterministic. One required section
+Kind `TRFM`, version 2, 3 or 4, deterministic. One required section
 `transform` (id 1):
 
 ```
@@ -379,8 +379,9 @@ Rename := target:   list<bytes>     §9.1: the qualified name, outermost compone
           kind:     TargetKind
           new_name: bytes           an identifier
           dependent: Dependent      §9.4: what row 2 does with a name every instantiation binds to a subject
+          free_in:  list<list<bytes>>   version 4 only; §9.5: the namespaces `new_name` must be free in too
 
-TargetKind := any = 0 | function = 1 | variable = 2
+TargetKind := any = 0 | function = 1 | variable = 2 | class = 3 | any_with_class = 4
 
 Dependent := offer = 0 | refuse = 1 | leave = 2
 ```
@@ -390,6 +391,11 @@ default) proposes dependent sites where the planner has evidence (§9.4
 rows 1 and 2); `refuse` refuses dependent names bound to subjects in
 instantiations (`refuse(instantiated)`, §9.4); `leave` leaves dependent
 names `unresolved`, residue `dependent` (§8.4).
+`kind`: `class` and `any_with_class` since WP-944. `any` keeps the meaning a
+stored request of it always had (no class), so a request of an older kind
+has the bytes, the id and the claims it had. A reader older than WP-944
+refuses the two new values (`Malformed`, an unlisted value); the version is
+the same.
 A version-1 request is refused (`model.md` §2, `UnsupportedVersion`):
 it has no `dependent`, and reading it as `offer` would change what a
 request written before the offering form asked for.
@@ -410,6 +416,17 @@ is not empty; a reader reads version 2 as `rebuilt` empty and refuses
 a version 3 request with no rebuilt entry (`a version 3 container has
 no rebuilt entry`), so a request has one encoding and a run that
 declares nothing rebuilt has the request id it had.
+
+Version 4 (WP-943) is version 3, its `rebuilt` empty or not, with
+`free_in` after the rename's `dependent`: qualified names, outermost
+component first, strictly ascending. A writer writes version 4 exactly
+when `free_in` is not empty; a reader reads versions 2 and 3 as `free_in`
+empty and refuses a version 4 request with no entry (`a version 4
+container has no free_in entry`), so a request without the option keeps
+its bytes and its id. After the rows of `new_name`: an entry without a
+component (`the namespace has no component`), or with one that is no name
+(the messages of `target`), at `sections.transform.rename.free_in[i]`,
+then `free_in is not strictly ascending`.
 
 Every entry of `ownership` is a canonical absolute path (§2.1); an
 entry that is not is `Malformed` at that entry, path
@@ -632,9 +649,10 @@ spelling is not admitted, §11.5), `inline_view` and `unnamed_view` (R4: the
 target's path holds an inline namespace the name did not write, or an
 unnamed one) and `shadow_declined` (a name trusted through a
 using-declaration whose own claim the plan declines). 48, `comment_in_name`
-(WP-249 fix round 1; length rule fix round 2), refuses a name whose
-recorded tokens are not separated by exactly two bytes each (a comment, a
-blank or a line break would be dropped by the respelling).
+(WP-249; WP-904), refuses a name that holds more than a `::` and white space
+between its recorded tokens (the respelling would drop a comment). White
+space alone is no refusal: the replacement keeps it at its `::`, so
+the tokens from the last name on keep their lines (`migrate.md` §11.5).
 32 to 39 are left to WP-194's wraps. Added without a change of shard format
 version. Code 49, `directive_visibility_unknown`, is WP-319's refusal
 at a using-directive whose observer facts do not establish the prior openings
@@ -1185,6 +1203,9 @@ an observer is its position in the plan.
   failure (§6) and takes nothing else from the shard.
 - If no shard is `ok` and without a failure, the edit set is refused with
   `no_observer`.
+- An `ok` shard without a failure has the section `free_in` (60) exactly
+  when the request has a `free_in` (§3), and names only indices of it;
+  anything else is an `Input` error of that shard (WP-943).
 
 ### 5.2 Subjects
 
@@ -1205,7 +1226,7 @@ an observer is its position in the plan.
 | `subject_read_only` | a selected subject or follower has `read_only` |
 | `subject_unsupported` | a selected subject or follower has `unsupported` |
 | `subject_unreachable` | a selected subject or follower has `unreachable` |
-| `name_taken` | a selected subject or follower has `name_taken` |
+| `name_taken` | a selected subject or follower has `name_taken`; or the subject is a seed and some observer's `free_in` section says `taken` (§9.5), whether that observer has the subject or not |
 | `mixed_follower` | a follower has some of its `of` selected and some not |
 
 A candidate that is not selected is not a subject. A `replace` claim
@@ -2588,6 +2609,58 @@ and the report shows it as `residue dependent: <file>:<line>:<column>
 (§8.5 row 5) and is otherwise a **label**, as a mention is: it does not
 need `--allow-residue`, and alone it leaves the exit status 0.
 
+**Places no build compiles, in a closed world** (WP-947). When the plan
+is declared a closed world (`--closed-world`, `verify.md` §9.3), all of it
+is selected, and `--strict-residue` is not given, the readers of the run
+are every build there is. A place that none of them received, and that
+every reader of its file classed (below), is compiled in no build: it does
+not stop `rename`'s `--write` or `--patch`; it is left as written, and
+listed. `rename` edits and judges what the given commands compile: a
+database of the build that compiles the place judges it as any other. A
+place that one reader received, or that one did not class, stops them as
+everywhere.
+
+Each rename map job of an owned file classes every identifier token that
+spells the old name and that no claim of the shard covers, from the
+preprocessing record alone (`slip_kiln::uncovered`; section 70 of the shard, `model.md` §8).
+Over every time the file was entered, the first that holds:
+
+| Class | The record says |
+|---|---|
+| `received` | the parser received the token (also through a macro, or joined with nothing by `##`), and nothing was claimed there |
+| none | nothing exact: the file has bytes that are not UTF-8, which Kiln replaces on loading (a byte-order mark is none); the walk is not closed (`Unrecorded`); or a directive that is not the preprocessor's own took the token or one made from it: what a `#pragma` or `_Pragma` names, no record says |
+| `made_operand` | a token made by `#` or `##` was made from it |
+| `dropped_argument` | each time, it is a token of an argument as written in the file, of an expansion that uses that argument nowhere. No macro of the unit has the old name |
+| `other` | anything else: a group not entered, a condition, `#define`, `#undef`, `#include` or `#line`, a macro nobody expands, an argument handed on to another macro |
+
+`rename` joins them after reduce (§5), over every reader of the file under
+any of its names: a place is `received` when one reader says so; else not
+classified when one reader has no class for it, or two saw different bytes;
+else `made_operand` when one says so, `dropped_argument` when all do, and
+`other`.
+
+Every such place is left. With `--write-unjudged` (WP-962), and only
+then, a `dropped_argument` place gets an edit of its own, the new name,
+with the note `unjudged: compiled in no build` and no subject, when no
+record of the file gives the old spelling to anything else: the set has no
+`kept`, `unresolved` or refused range in the file, no reader has a
+`received` place there, every reader read the same bytes, every selected
+observer has an `ok` shard, and the file has one link. (In a file where
+the old name is recorded nowhere, that holds.) Any other place is left
+with the option too. The set with these edits is the run's edit set:
+published, applied and verified whole like every other (§8.2). If the readers' records were wrong about such a place, the image
+shows it, and the run is refused as for any edit.
+
+A place left, and one edited so, is residue `not_compiled`: no observer
+accounted for it. The write is permitted without `--allow-residue` when
+every residue that is not a label is `not_planned` (a file no reader read) or a
+`not_compiled` place of class `made_operand`, `dropped_argument` or
+`other`, the set has no refusal, no pattern is unwitnessed and `unparsed` is 0; the state
+stays `verified_with_residue` and the exit status is 0. A `dependent`,
+`received` or not classified place, or any other reason, asks for its option as everywhere, for the
+whole write. `apply` reads a stored result and has no such rule: it asks for
+`--allow-residue`.
+
 **What the scan does not find.** The scan lexes every file as C++26 (the
 latest standard Kiln has) and decodes no literal or comment. So these
 are never residue, and the result's report says so beside the residue
@@ -2612,15 +2685,19 @@ there):
 
 ```
 Residue := category: Category, file: path, lo: uv, hi: uv, line: uv, column: uv
-           reasons: uv      version 3 (WP-154): bit 0 `not_instantiated` (1), bit 1 `outcome_only` (2); 0 unless `dependent`
+           reasons: uv      version 3 (WP-154): bit 0 `not_instantiated` (1), bit 1 `outcome_only` (2), of `dependent`;
+                            version 7 (WP-947): `made_operand` (4), `dropped_argument` (8), `other` (16), `unjudged` (32),
+                            `received` (64), of `not_compiled`; else 0
 Category := dependent = 0 | not_compiled = 1 | not_planned = 2 | mention = 3
 ```
 
 sorted by `(file, lo)`, no two equal in that key; `file` a canonical
 real path (`transform::is_canonical`, not `/`); line and column are 1-based, the
 column in bytes. In version 2 of `RSLT`, `reasons` is absent and read as
-0; in version 3 it has no bit above bit 1 set and is 0 unless `category`
-is `dependent`.
+0; in versions 3 to 6 it has no bit above bit 1 set and is 0 unless
+`category` is `dependent`. In version 7 a `not_compiled` entry has none,
+or exactly one of the bits 4, 8, 16 and 64, and 32 only beside 8: the place
+was edited (`--write-unjudged`), and no build judged it.
 
 The scan is made for a request of kind `rename`. A script has no old
 name to scan for: its result has no residue, and what its run did not
@@ -2629,7 +2706,7 @@ rule 6), which the edit set sums (§6.3).
 
 ### 8.5 The result
 
-Kind `RSLT`, version 2, 3, 4, 5 or 6, deterministic. One required section `result`
+Kind `RSLT`, version 2 to 7, deterministic. One required section `result`
 (id 1). The **result id** is the content id. Version 2 (WP-111) added
 `kept_via` to a stale pair and dropped `unchecked`; version 1 is refused,
 `UnsupportedVersion` at offset 12 (JSON: `version`), as a version newer
@@ -2661,6 +2738,12 @@ holds everything version 5 can (its state may be `verified_by_outcome`
 or any other). A reader reads versions 2 to 5 as `limits` empty and
 refuses a version-6 container with empty `limits`. A limit is no
 reason: `permits` does not read it, and `apply` prints it (§10.5).
+Version 7 (WP-947) adds the reasons of a `not_compiled` residue (§8.4); a
+writer writes version 7 iff some `not_compiled` entry has `reasons != 0`,
+so every other result keeps its bytes and content id. A version-7
+container holds everything version 6 can, with `limits` empty or not. A
+reader refuses a version-7 container without such an entry, and one of a
+lower version with it.
 
 ```
 Result := scheme:    uv               1
@@ -2747,8 +2830,8 @@ for each failed spelling, `observers` is 0 and `first` and `found` are
 absent if it is `unseen`, and `observers` is not 0 and `first` is
 present if it is `denotes_other`; every `residue` file canonical, then
 `residue` strictly ascending by `(file, lo)`, then each entry's `lo <
-hi`, `line` and `column` at least 1, `reasons` has no bit above 1 set and
-is 0 unless `category` is `dependent`; `overlay`, then `declared`, absent
+hi`, `line` and `column` at least 1, `reasons` as §8.4 says for its
+`category`; `overlay`, then `declared`, absent
 iff `state` is `refused`, and a `refused` result has no `verdict` and a
 tally of 0 in every field but `selected`, `unparsed`, `failed_runs` and
 `error_reports`; `unparsed` at most `selected`; with a `verdict`, the
@@ -2834,7 +2917,8 @@ row 3, no verdict, no state counted, every obligation `unseen`
 `--allow-residue` permits residue (other than a token
 `not_instantiated` alone, a label: §8.4) and refusals, `--allow-errors` permits
 failed runs and `error` reports (`api.md` §2.8 rule 4, §7.4 rule 2).
-Neither is implied by the other or by anything else: by default a run
+Neither is implied by the other, and `--allow-residue` only by a
+closed world, for text no build compiles (§8.4, WP-947): by default a run
 with a failed run or an `error` report writes nothing, however good its
 verification. They act on `verified_by_outcome` (WP-284) as on
 `verified_with_residue`, with or without a reason. They
@@ -3281,7 +3365,8 @@ Mixing shards from different base images is an **internal consistency error**
 `slip::refactor::rename` at Level A
 ([01](../docs/design/01-transform-api.md) §6): implemented in Rust in
 `slip_refactor`, configured by `Rename` (§3), run in the map phase after
-the digest walk. It renames **functions and variables**. Its request is
+the digest walk. It renames **functions, variables and classes** (a class,
+struct or union that is no template, WP-944). Its request is
 `indivisible`: the rename is applied everywhere or nowhere.
 
 ### 9.1 The target
@@ -3297,6 +3382,13 @@ to `root` is, innermost first, entities named `b` then `a` of kind
 | `function` | `function`, `function_template` |
 | `variable` | `variable`, `variable_template` |
 | `any` | all four |
+| `class` | `class` |
+| `any_with_class` | all five |
+
+The command line asks for `any_with_class` when `--kind` is not given
+(before WP-944 for `any`): a class of the target's name, until then a refusal,
+is renamed, and with it the functions of that name in its scope. A target
+without a class ends as before; its request has another id.
 
 Every match is a **seed**: all overloads of the name in that scope are
 renamed together. Members of unnamed namespaces and of inline namespaces
@@ -3304,7 +3396,7 @@ match only when the request names the namespace, which for an unnamed one
 it cannot ("Open questions").
 
 An entity that has the target's name and scope and another key kind (a
-kind `--kind` excludes, or a class, a field, an enumerator, an alias, a
+kind `--kind` excludes, or a class template, an enumeration, a field, an enumerator, an alias, a
 namespace, a concept) is a seed with the flag `unsupported`. So is an
 entity with C language linkage
 that is declared with the target's name in the target's scope: its key
@@ -3546,6 +3638,11 @@ replacement is:
 | An out-of-line qualified redeclaration or definition (`void N::f() {}`, `void S::f() {}`, `int S::v = 0;`) | role `redecl` (and declaration extents) | spelled (joins to literal when also in declaration extents) |
 | An overriding function. It is a subject by a link (§9.2) | as the first row | literal |
 | A non-dependent name in a template pattern, resolved at the definition | the table | spelled |
+| A class, wherever it is named as a type: a type specifier (`T x;`, `new T`, `sizeof(T)`, `V<T>`, `operator T()`, `catch (T&)`), a qualifier (`T::m`), a base specifier, a member initializer that names the base or the class itself, an elaborated type (`struct T`), a friend class, the injected class name (WP-944) | roles `type`, `nns`, `base`, `mem-init`, `elaborated`, `redecl`, `spec-target`, `expr` | spelled |
+| The name of a constructor or a destructor of a class that is a subject: in the class, out of line, of a constructor template | declaration extents | literal, with the class as its subject |
+| The same name in a reference: `p->~T()`, `using T::T;` (no follower: it names a class and no overload set) | roles `member`, `using-decl` | literal, with the class as its subject (of a destructor call the entry of role `type` at the same token names the class) |
+| The same name in a friend declaration, `friend T::T();`, `friend T::~T();`, which declares nothing and whose entry has no referent | Kiln's written form of the friend (`kiln/spec/ast.md` §23) | literal, with the class as its subject |
+| A constructor or a destructor named by a typedef or an alias of the class: `using Alias::Alias;`, `p->~Alias()` | the using-declaration's qualifier; the entry of role `type` at the token | none: the alias keeps its name (`keep` when it is spelled like the old one) |
 | A dependent name in a template pattern | §9.4 | literal |
 | A name in a macro argument (tier 1). Each substitution votes | as its row | as its row |
 | A name in a macro body, pasted, or crossing (tiers 2, 3, X) | `slip_kiln::sites` | none: `refuse` |
@@ -3561,19 +3658,30 @@ decides the action by `(role, key kind)` with no wildcard and no silent
 skip (`spec/landed/edits/WP-149.md` gives source examples and "For Kiln"
 notes for widening):
 
+A **class** that the request's kind allows (WP-944; under an older kind every
+role refuses, as in the last column) is served in `type`, `nns`, `base`,
+`mem-init`, `elaborated`, `redecl`, `spec-target`, `expr` and `member`: edit
+(`spelled`, joined to `literal` with a declaration's own name). `using-decl`
+is edited when it names the class (`using T::T;`) or served by the
+follower's row of §9.2 (`using n::T;`). It is refused (`unsupported_role`) in
+`template`, which Kiln never records for a class that is no template, and in
+`using-directive`, `ns-alias`, `concept`, `designator`, `operator`,
+`ud-suffix` and `label`, none of which names a class
+(`refs.rs::wp944_role_table_of_a_class`). The other kinds:
+
 | `RefRole` | `Function` / `FunctionTemplate` | `Variable` / `VariableTemplate` | Kinds §9.1 does not allow yet (`unsupported` seed) |
 |---|---|---|---|
 | `expr` | edit (`spelled`) | edit (`spelled`) | refuse (`unsupported_role`); future: edit for `Field` (in member body), `Enumerator` |
-| `member` | edit (`spelled`) | edit (`spelled`, static data member) | refuse (`unsupported_role`); future: edit for `Field`, `Class` destructor `p->~X()` |
+| `member` | edit (`spelled`) | edit (`spelled`, static data member) | refuse (`unsupported_role`); future: edit for `Field` |
 | `template` | edit (`spelled`, `FunctionTemplate` only; non-template `Function`: refuse `unsupported_role` — unreachable: Kiln never records `template` for a non-template) | edit (`spelled`, `VariableTemplate` only; non-template `Variable`: refuse `unsupported_role` — unreachable: Kiln never records `template` for a non-template) | refuse (`unsupported_role`); future: edit for `ClassTemplate`, `AliasTemplate` |
 | `using-decl` | served by §9.2 `UsingDeclaration` follower row (refuse `unsupported_role` if no row) | served by §9.2 `UsingDeclaration` follower row | served by §9.2 `UsingDeclaration` row (target seed is `unsupported`) |
-| `elaborated` | edit (`spelled`, joins to `literal` with `decl_names`; **verifies only outside a class template**) | refuse (`unsupported_role` — unreachable: Kiln never records `elaborated` for a variable) | refuse (`unsupported_role`); future: edit for `Class`, `Enumeration` (`struct S;`, `friend class Y;`) |
+| `elaborated` | edit (`spelled`, joins to `literal` with `decl_names`; **verifies only outside a class template**) | refuse (`unsupported_role` — unreachable: Kiln never records `elaborated` for a variable) | refuse (`unsupported_role`); future: edit for `Enumeration` |
 | `spec-target` | edit (`spelled`, joins to `literal` with `decl_names`) | edit (`spelled`, joins to `literal` with `decl_names`) | refuse (`unsupported_role`); future: edit for `ClassTemplate` |
-| `redecl` | edit (`spelled`, joins to `literal` with `decl_names`) | edit (`spelled`, joins to `literal` with `decl_names`) | refuse (`unsupported_role`); future: edit for `Class`, `Enumeration` (`struct C::In {};`) |
-| `type` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Class`, `Enumeration`, `Alias` |
-| `nns` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Namespace`, `NamespaceAlias`, `Class`, `ClassTemplate`, `Enumeration`, `Alias` |
-| `base` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Class`, `ClassTemplate`, `Alias` |
-| `mem-init` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Field`, `Class` |
+| `redecl` | edit (`spelled`, joins to `literal` with `decl_names`) | edit (`spelled`, joins to `literal` with `decl_names`) | refuse (`unsupported_role`); future: edit for `Enumeration` |
+| `type` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Enumeration`, `Alias` |
+| `nns` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Namespace`, `NamespaceAlias`, `ClassTemplate`, `Enumeration`, `Alias` |
+| `base` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `ClassTemplate`, `Alias` |
+| `mem-init` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Field` |
 | `using-directive` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Namespace`, `NamespaceAlias` |
 | `ns-alias` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Namespace`, `NamespaceAlias` |
 | `concept` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Concept` |
@@ -3602,6 +3710,10 @@ name: although Kiln records `using-decl` with the first declaration
 introduced, a using-declarator names an overload set (and may have hidden
 shadows), so the rename claims it through its `UsingDeclaration` follower
 row (§9.2) with a literal piece checked by the follower's rule.
+
+The name of a constructor or a destructor is a literal for the same reason:
+the front end's entity there is the member, whose key is not the class's, and
+the member's key, whose parent is the class, is what checks it (WP-944).
 
 A name token spelled like the old name that denotes an entity that is not
 a subject of the observer is claimed `keep` (§4.2).
@@ -3876,7 +3988,28 @@ Rename sets a subject's flags (§4.1), which refuse the run (§5.2):
 | `read_only` | a declaration of the entity is in a read-only file. A function that overrides one of a library is refused this way, through its link |
 | `unsupported` | another kind (§9.1); a constructor, destructor, operator, conversion function, literal operator or deduction guide reached through a link; an entity with C language linkage; `main`; a function of a virtual family linked to one that has no key (§9.2); a subject whose type is an unnamed class whose key cannot be computed (§9.2); a follower whose rule cannot be made (§9.2); a party of a follower that has no key (§9.2). A subject whose key follows a pattern member (a member of an instantiated specialisation of a class template, a follower of §9.2; a function defined as a friend in an instantiated class template; `digest.md` §3.4) keeps its rule (§4.1) and is **not** flagged: the digest accepts a rule on an instantiated member's key that gives exactly the key following gives (`docs/wp/WP-119.md` item 1), which the rename's rule does when the pattern member is renamed with it, and makes any other indeterminate (`key/rule-on-instantiated-member`), which verification reports; every subject in a class pattern (§9.2, `families::in_class_pattern`; a candidate and a using-declaration follower included), when the unit has a member named like the old name in an instantiated specialisation of any class template (not an explicit specialisation of the class) that the front end declares and links to no pattern (a member template explicitly specialised as a template, `template <> template <class U> void S<int>::g() {}`: which member it specialises is not recorded at this pin, so neither is its class). Otherwise a subject in a class pattern, a virtual seed or candidate included (`docs/wp/WP-120.md` item 2), is not flagged: in an observer that does not instantiate the class it has no follower and nothing is refused, provided every place the observer shows naming it is claimed or flags it (§9.2) |
 | `name_taken` | a scope the entity's name enters declares an entity named `new_name`, or a macro named `new_name` is defined in the unit (the rename reads the unit's preprocessing record, and `run` refuses a unit parsed without it, §9.7). The scopes a name enters are its semantic scope and, outwards from it, every transparent one: an unscoped enumeration, an anonymous union or struct, a linkage specification, `export`, an inline namespace (in both directions: a name in an inline namespace enters the enclosing one, and an entity declared there is taken for one in the inline namespace). A block-scope `extern` declaration enters its innermost enclosing namespace. For a namespace, every part of it the observer sees; for a class, the class and its bases at any depth, read from each class's definition; and a class derived from the entity's class that declares `new_name` (it hides the renamed member). A template parameter enters no scope: one named `new_name` takes nothing. `name_taken` is what one observer sees; it is set only where the unit sees both. A declaration of `new_name` of the same kind and signature in a unit that does not see the target is caught by verification, not by the rename: the run's rules apply in every observer (`verify.md` §2.1), so there it takes the target's key and the digest shows it removed and added (`crates/slip_digest/tests/rules/verify/name-taken-in-another-unit`). One of another signature, kind or class there is no clash (an overload, or a name no unit sees with the target) and verifies equal (`name-taken-in-another-unit-overload`) |
-| `unreachable` | the subject is referenced where the front end records no name token. For attribute arguments at this Kiln pin (`crates/slip_kiln/tests/written.rs` `wp160_attribute_arguments_probe`, `docs/wp/WP-160.md`): expression arguments of known GNU/Clang/standard attributes (`cleanup` / `gnu::cleanup`, `enable_if`, `diagnose_if`, `alignas`, `aligned` / `gnu::aligned`, `annotate`, `assume_aligned`, `[[assume(...)]]`), type arguments of known type-argument attributes (`clang::preferred_name`, `gsl::Owner`, `gsl::Pointer`), GNU-spelled thread-safety capability expressions (`__attribute__((guarded_by(...)))`, `pt_guarded_by`, `requires_capability`, Kiln WP-2170), and the second and later expression arguments of an unknown GNU attribute **are** recorded as written references, edited and verified (`hazard-attribute-argument`); **not** recorded at this pin (so not edited, and not detected as `unreachable` — left to verification or residue if they spell the old name): C++11-spelled thread-safety attributes (`[[clang::guarded_by(...)]]`, skipped unparsed as unknown), unknown C++11 attributes (`[[unknown(...)]]`), a lone identifier as the first argument of an unknown GNU attribute (`__attribute__((unknown(N)))`), identifier-argument attributes (`callback`), and string-literal linker-name attributes (`alias`, `ifunc`, `weakref`: strings, not name tokens). Field designators (`.x`) and `offsetof(S, x)` are recorded as `Role::Designator` in Kiln; rename targets functions and variables only (§9.1 does not allow `Field` yet), so a non-subject designator is `keep` and a designator naming a `Field` subject is refused `unsupported_role` (§9.3). A dependent friend specialisation in a class template (`friend void f<>(T);`), whose entry is `Role::Elaborated` `REF_DEPENDENT` (Kiln WP-3008), stays `unresolved` under `dependent: leave` (row 1 of §9.4 is still pending). Explicit instantiations of function templates, variable templates, and members of class template specialisations (`template void S<long>::f();`, `extern template void S<char>::f();`, and `template void S<int>::f();` after an explicit specialisation, WP-066 F4) are now reached by `Role::SpecTarget` and declaration rows (WP-149): their followers carry no `unreachable` flag and are edited and verified end to end (a hypothetical member explicit instantiation recorded in neither table stays `unreachable`). A friend naming a member of every specialisation of a class template (`template <class T> friend void n::S<T>::f();`) is now resolved by Kiln WP-3008 to a `Role::Elaborated` reference to the pattern member and edited (or refused `macro_body` if macro-spelled; verifies only outside a class template until `slip_digest` reads `ColdDeclData::friend_form`); only one whose qualifier names no single pattern (`template <class T> friend void n::S2<T, int>::f();`) stays `DEPENDENT` with no entity, is claimed `unresolved`, and flags every subject in a class pattern `unreachable` |
+| `unreachable` | the subject is referenced where the front end records no name token. A class (WP-944): it, or a constructor or a destructor of it, has a written declaration whose name `slip_kiln::written::decl_names` does not give (`compl T();`: the token before the name is not `~`). For attribute arguments at this Kiln pin (`crates/slip_kiln/tests/written.rs` `wp160_attribute_arguments_probe`, `docs/wp/WP-160.md`): expression arguments of known GNU/Clang/standard attributes (`cleanup` / `gnu::cleanup`, `enable_if`, `diagnose_if`, `alignas`, `aligned` / `gnu::aligned`, `annotate`, `assume_aligned`, `[[assume(...)]]`), type arguments of known type-argument attributes (`clang::preferred_name`, `gsl::Owner`, `gsl::Pointer`), GNU-spelled thread-safety capability expressions (`__attribute__((guarded_by(...)))`, `pt_guarded_by`, `requires_capability`, Kiln WP-2170), and the second and later expression arguments of an unknown GNU attribute **are** recorded as written references, edited and verified (`hazard-attribute-argument`); **not** recorded at this pin (so not edited, and not detected as `unreachable` — left to verification or residue if they spell the old name): C++11-spelled thread-safety attributes (`[[clang::guarded_by(...)]]`, skipped unparsed as unknown), unknown C++11 attributes (`[[unknown(...)]]`), a lone identifier as the first argument of an unknown GNU attribute (`__attribute__((unknown(N)))`), identifier-argument attributes (`callback`), and string-literal linker-name attributes (`alias`, `ifunc`, `weakref`: strings, not name tokens). Field designators (`.x`) and `offsetof(S, x)` are recorded as `Role::Designator` in Kiln; rename targets functions and variables only (§9.1 does not allow `Field` yet), so a non-subject designator is `keep` and a designator naming a `Field` subject is refused `unsupported_role` (§9.3). A dependent friend specialisation in a class template (`friend void f<>(T);`), whose entry is `Role::Elaborated` `REF_DEPENDENT` (Kiln WP-3008), stays `unresolved` under `dependent: leave` (row 1 of §9.4 is still pending). Explicit instantiations of function templates, variable templates, and members of class template specialisations (`template void S<long>::f();`, `extern template void S<char>::f();`, and `template void S<int>::f();` after an explicit specialisation, WP-066 F4) are now reached by `Role::SpecTarget` and declaration rows (WP-149): their followers carry no `unreachable` flag and are edited and verified end to end (a hypothetical member explicit instantiation recorded in neither table stays `unreachable`). A friend naming a member of every specialisation of a class template (`template <class T> friend void n::S<T>::f();`) is now resolved by Kiln WP-3008 to a `Role::Elaborated` reference to the pattern member and edited (or refused `macro_body` if macro-spelled; verifies only outside a class template until `slip_digest` reads `ColdDeclData::friend_form`); only one whose qualifier names no single pattern (`template <class T> friend void n::S2<T, int>::f();`) stays `DEPENDENT` with no entity, is claimed `unresolved`, and flags every subject in a class pattern `unreachable` |
+
+**A name free elsewhere** (`free_in`, WP-943). With `--free-in <qualified
+namespace>` (§10.1) the new name must be free in that namespace too: a
+move that follows the rename would collide there. Every observer, with a
+subject or without one, looks at the declarations `name_taken` is decided
+from (every row of `written::decl_names` named `new_name`, a
+using-declaration included, and each name a `using enum` introduces) and
+the scopes each enters, as above; one that enters
+the namespace, through any of its openings, in any file, makes the name
+taken. So does a macro named `new_name` defined anywhere in the unit. The
+name given is matched from the global namespace, an inline namespace on
+the way named or left out; an unnamed namespace is not left out, and an
+alias or a class is no namespace. The observer writes the section
+`free_in` (60, `model.md` §8): the namespaces it declares, and whether the
+name is taken; and one `note` report for each namespace, at the first
+declaration found, and one for the macro. Reduce refuses every seed
+`name_taken` (§5.2) with the observers that found it. A namespace that no
+observer declares names nothing: `reduce` and `rename` stop with an input
+error (`free-in: no observer declares the namespace …`) and make no edit
+set, unless no observer answered (`no_observer`, §5.1). Without the option
+nothing here is asked.
 
 and claims `refuse` (§4.2) at a reference it found and cannot edit (§2.3),
 at a written reference to a subject in a role not served by §9.3's table
@@ -3939,7 +4072,7 @@ empty (every rule of a rename is a subject's, in force only if the
 subject is selected); nothing is `created` or `removed`; there is no
 group, and `reports` holds only `note` reports attached to
 `captured_at_instance` (§9.4) and `unsupported_role` (§9.3, §9.5)
-refusals.
+refusals, and those of `free_in` (§9.5).
 
 The claim verified is that of `verify.md` §1: in every selected observer
 the post-image is the same program as the pre-image except that the
@@ -4003,6 +4136,17 @@ exactly one file of its kind in the store, as for `--plan` (`exec.md`
      request's `dependent` (§3, §9.4). `map` and `rename` accept it; with
      `--transform` it is a usage error, and `reduce`, `check` and `apply`
      refuse it as an option not theirs.
+   - `--free-in <qualified namespace>`, repeatable (a rename): sets the
+     request's `free_in` (§3, §9.5), split like `--from`, sorted, one given
+     twice kept once. `map` and `rename` accept it; with `--transform`, or
+     with a value that is no qualified name, it is a usage error.
+   - `--strict-residue` (`rename`; not with `--allow-residue`, a usage
+     error): in a closed world too, residue needs `--allow-residue`
+     (§8.4, WP-947).
+   - `--write-unjudged` (`rename`; not with `--strict-residue`, a usage
+     error): in a closed world, a macro argument that every reader dropped
+     is edited too, unjudged (§8.4, WP-962). Without it such a place is
+     left and listed. In an open world it changes nothing.
    - `--owned`, `--readonly` and `--rebuilt` are made real paths. A path
      given in two of them, once resolved, is an `Input` error (`<path>:
      given as --owned and as --rebuilt`); `--rebuilt` without `--owned`
@@ -4163,6 +4307,8 @@ omitted. Then the details, each list in the order of its record, paths
 relative to `--relative-to` when given:
 
 ```
+renamed <n> places; <m> written unjudged; <k> left    these two only for a `rename` in a closed world without `--strict-residue` whose tree was scanned (§8.4, WP-947)
+place <path>:<line>:<column>: <class>, <not judged, compiled in no build | left>
 refusal <cause>[ <reason>][ (the front end records no declaration holding the name)]: <path>:<line>:<column>: <display of the subject>[ in macro <name>] (<n> observer(s), first <main file>)
 refusal <cause>: <display of the subject> (<n> observer(s), first <main file>)
 report <severity>: [<path>:<line>:<column>: ]<message> (<n> observer(s), first <main file>)
@@ -4219,6 +4365,14 @@ unchecked: the holder is compared with the name mapped (§9.4). Making it residu
 member a template calls into `verified_with_residue`, a state that then
 says nothing.
 
+The `renamed` line counts the edits some observer claimed, the edits none
+judged (0 without `--write-unjudged`), and the residue that is neither a
+label nor edited. It counts the edit set's, as the `edit` line does: whether the tree was written is said
+by `written`. A `place` line follows for each of the last two, in the residue's order. `<class>` is
+`made_operand`, `dropped_argument`, `other`, `received` or `not_classified` for a
+`not_compiled` place, and `dependent` or `not_planned` for those. The
+`residue` lines are then of labels only.
+
 `finding` lines are the run report of `verify.md` §7, at most 64 groups.
 On a `refusal` line, `<display of the subject>` is `Refusal.display` when
 present, else the subject's `display` in `EditSet.subjects`, else the
@@ -4238,7 +4392,7 @@ Exit status (`exec.md` §8.5):
 
 | Status | `rename`, `check` | `map` | `reduce` | `apply` |
 |---|---|---|---|---|
-| 0 | state `verified`, or `verified_by_outcome` or `verified_with_residue` with no reasons other than labels (tokens `not_instantiated`, §8.4), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
+| 0 | state `verified`, or `verified_by_outcome` or `verified_with_residue` with no reasons other than labels (tokens `not_instantiated`, §8.4) and, for `rename` in a closed world, places no build compiles (§8.4, WP-947), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
 | 1 | `not_verified`, `verified_with_residue` or `verified_by_outcome` with a reason other than a label, or `refused`; or a state that does not permit the write that was asked | a shard is not `ok`, or a run failed | `refused` | refused, nothing written: the result does not permit it, or the write or the patch was refused (§7.2, §7.3 step 1 or 4; a stale file included) |
 | 2 | usage | usage | usage | usage |
 | 3 | input error: as `parse`; a shard without the request; a stale file; a store with a journal; a transform that does not compile | the same | the same | an error: as `parse`; a store with a journal; a failed operation; `--recover` with a file it had to report, or a journal it refuses |

@@ -193,7 +193,12 @@ fn refused(programs: &[Program]) {
             let row = format!("finding side_effect_unplaced {}::<injected_friend>: 1 ", p.friend);
             let text = format!("{}{}", out.stdout, out.stderr);
             assert_eq!(text.matches(&row).count(), 1, "{name} {std}: {text}");
-            assert_eq!(text.matches("finding ").count(), 1, "{name} {std}: {text}");
+            // Kiln finds `late` constant after the rename alone (Kiln WP-5584).
+            let late = ["candidate", "via", "friend"].contains(&name);
+            let row = "finding derived_changed late::<value>: 1 ";
+            assert_eq!(text.matches(row).count(), usize::from(late), "{name} {std}: {text}");
+            let all = 1 + usize::from(late);
+            assert_eq!(text.matches("finding ").count(), all, "{name} {std}: {text}");
             for (path, before) in &p.files {
                 assert_eq!(&tree.read(path), before, "{name} {std} {path}");
             }

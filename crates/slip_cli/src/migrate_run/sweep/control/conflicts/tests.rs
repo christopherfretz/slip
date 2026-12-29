@@ -1,0 +1,838 @@
+//! `spec/landed/migrate/WP-945.md`, "An item is a cause", on rows alone.
+use super::super::compare::tests::rows_of as judged_rows;
+use super::super::tests::{READER, measured, projection};
+use super::*;
+use crate::migrate_run::issues::tests::fold_with_movers;
+use crate::migrate_run::judge::tests::with_basis;
+use crate::migrate_run::judge_sites::tests::mismatching_reader;
+use crate::migrate_run::second;
+use slip_model::Phase;
+use slip_model::designator::{Designator, DesignatorHow};
+use slip_model::keys::Name;
+use slip_model::verdict::{Site as Mark, Where};
+use slip_verify::run::migration::Undecided as OpenRows;
+
+fn reader(n: u8) -> Digest {
+    Digest([n; 32])
+}
+
+fn error(id: u8, number: usize, lo: u64) -> Row {
+    let mut row = Row::new(Some(reader(id)), Class::Spelling, "sema_redefinition");
+    row.at = Some(At::Offset(b"/src/t.h".to_vec(), lo));
+    row.error = Some(number);
+    row.evidence = lo.to_le_bytes().to_vec();
+    row
+}
+
+fn name(id: &Digest) -> String {
+    format!("/src/{:03}.cpp", id.0[0])
+}
+
+/// The id, the reader count, whether it is a root, and the witness.
+fn listed(rows: Vec<Row>) -> Vec<(String, usize, bool, Option<Digest>)> {
+    let items = group(rows, &name);
+    items.into_iter().map(|i| (i.id, i.readers.len(), i.after.is_none(), i.witness)).collect()
+}
+
+/// A reader without an answer has no row and no place, and is in the list all the
+/// same.
+#[test]
+fn wp945_a_reader_without_a_verdict_has_an_item() {
+    let mut rows = vec![error(2, 0, 7)];
+    let refused = [1, 2, 3, 4].map(reader).into();
+    add_silent(&mut rows, &refused, &|id| *id == reader(4));
+    let items = group(rows, &name);
+    let [lost, other, unread] = &items[..] else { panic!("{items:?}") };
+    let unread = (&unread.row.kind[..], &unread.readers);
+    assert_eq!(unread, ("definition_recheck", &BTreeSet::from([reader(4)])));
+    assert_eq!(lost.readers, BTreeSet::from([reader(1), reader(3)]));
+    assert_eq!((lost.row.class.name(), lost.row.class.label()), ("unattributed", "gap"));
+    assert!(lost.after.is_none() && !lost.not_parsed);
+    assert_eq!((other.readers.len(), other.not_parsed), (1, true));
+}
+
+#[test]
+fn wp945_two_hundred_readers_of_one_cause_are_one_item() {
+    let rows: Vec<_> = (0..200).map(|n| error(n, 0, 7)).collect();
+    let items = group(rows, &name);
+    let [item] = &items[..] else { panic!("{} items", items.len()) };
+    assert_eq!((item.readers.len(), item.evidence.len()), (200, 1));
+    assert_eq!(item.witness, Some(reader(0)));
+}
+
+/// The witness is the reader with the fewest rows. A cause that is the first
+/// error of any reader is a root, and nothing depends on the order of the rows.
+#[test]
+fn wp945_neither_the_order_of_the_rows_nor_a_reader_decides_an_item() {
+    let rows = vec![
+        error(1, 0, 7),
+        error(1, 1, 9),
+        error(1, 2, 11),
+        error(2, 0, 9),
+        error(3, 0, 7),
+        error(3, 1, 11),
+    ];
+    let list = listed(rows.clone());
+    let [seven, nine, end] = &list[..] else { panic!("{list:?}") };
+    assert_eq!([seven.1, nine.1, end.1], [2, 2, 2]);
+    assert_eq!([seven.2, nine.2, end.2], [true, true, false]);
+    assert_eq!([seven.3, nine.3, end.3], [3, 2, 3].map(|n| Some(reader(n))));
+    let after = group(rows.clone(), &name).pop().unwrap().after;
+    assert_eq!(after.as_ref(), Some(&seven.0));
+    for turn in 1..rows.len() {
+        let mut turned = rows.clone();
+        turned.rotate_left(turn);
+        assert_eq!(listed(turned), list, "{turn}");
+    }
+}
+
+/// The id has the class, the kind, the place and the subjects in it, and neither
+/// the reader, the message, the evidence nor the place in the image.
+#[test]
+fn wp945_an_id_has_only_what_the_cause_is() {
+    let row = error(1, 0, 7);
+    let same = Row {
+        message: "other words".into(),
+        image: Some((b"/src/t.h".to_vec(), 70)),
+        evidence: vec![1],
+        near: BTreeSet::from([reader(8)]),
+        error: Some(4),
+        ..error(2, 1, 7)
+    };
+    assert_eq!(row.id(), same.id());
+    assert!(row.id().len() == 16 && row.id().bytes().all(|b| b.is_ascii_hexdigit()));
+    let others = [
+        error(1, 0, 8),
+        Row { kind: "err_other".into(), ..row.clone() },
+        Row { class: Class::Proof, ..row.clone() },
+        Row { subjects: BTreeSet::from([reader(8)]), ..row.clone() },
+        Row { at: None, ..row.clone() },
+    ];
+    let ids: BTreeSet<_> = others.iter().chain([&row]).map(Row::id).collect();
+    assert_eq!(ids.len(), 6);
+}
+
+/// An item with many entities has at most twelve lines, and says how many of them it
+/// does not show.
+#[test]
+fn wp945_the_text_of_an_item_has_at_most_twelve_lines() {
+    let text = |text: &str| Value::Str(text.into());
+    let entity = |n: u64| {
+        json_obj(vec![
+            ("name", text(&format!("old::f{n}"))),
+            ("role", text("near")),
+            ("side", text("moves")),
+        ])
+    };
+    let said =
+        |n: u64| json_obj(vec![("reader", text(&format!("{n}.cpp"))), ("first_error", text("no"))]);
+    let bucket = ("named", Value::Array((0..6).map(said).collect()));
+    let place =
+        json_obj(vec![("file", text("t.h")), ("line", json_u64(1)), ("column", json_u64(2))]);
+    for (count, omitted) in [(0, 0), (0, 4), (3, 0), (3, 1), (7, 0), (8, 0), (9, 0), (12, 30)] {
+        let entities = ("entities", Value::Array((0..count).map(entity).collect()));
+        let common = [
+            ("id", text("0123456789abcdef")),
+            ("after", text("fedcba9876543210")),
+            ("entities_omitted", json_u64(omitted)),
+            entities,
+        ];
+        let whole = [
+            ("message", text("two\nlines")),
+            ("place", place.clone()),
+            ("declaration", place.clone()),
+            ("uses", json_u64(9)),
+            ("used_at", Value::Array(vec![place.clone(); 5])),
+            ("symbol", text("_Z1fv")),
+        ];
+        let apart = [("causes", text(NOT_APART)), ("readers", json_obj(vec![bucket.clone()]))];
+        for (more, line) in
+            [(whole.to_vec(), "\n  two lines\n"), (apart.to_vec(), "\n  causes not told apart\n")]
+        {
+            let item = json_obj([common.to_vec(), more].concat());
+            let text = words(&json_obj(vec![("items", Value::Array(vec![item]))]));
+            let (_, item) = text.rsplit_once("\n\n").unwrap();
+            let item = format!("{}\n", item.trim_end());
+            assert!(item.lines().count() <= LINES, "{count}: {item}");
+            assert!(item.contains(line), "{item}");
+            let hidden = item.lines().last().unwrap().trim().strip_prefix("and ");
+            let hidden =
+                hidden.map_or(0, |more| more.strip_suffix(" more").unwrap().parse().unwrap());
+            let shown = item.matches("near old::f").count() as u64;
+            assert_eq!(shown + hidden, count + omitted, "{item}");
+        }
+    }
+}
+
+const MOVER: Digest = Digest([0x10; 32]);
+const OTHER: Digest = Digest([0x11; 32]);
+const FOUND: Digest = Digest([0x12; 32]);
+
+fn no_edits() -> Overlay {
+    Overlay {
+        edits: Digest([0; 32]),
+        files: vec![],
+        spellings: vec![],
+        heads: vec![],
+        residue: vec![],
+        spelling_roles: vec![],
+    }
+}
+
+/// What `test` says of an image that moves [`MOVER`] and [`OTHER`] and that the
+/// reader 1 did not accept.
+fn of<R>(m: &Measured, table: &Physical, test: impl FnOnce(&Judged<'_>) -> R) -> R {
+    with(m, table, &Projection::default(), test)
+}
+
+fn with<R>(
+    m: &Measured,
+    table: &Physical,
+    p: &Projection,
+    test: impl FnOnce(&Judged<'_>) -> R,
+) -> R {
+    let (image, movers) = (no_edits(), BTreeSet::from([MOVER, OTHER]));
+    with_basis("wp945-judged", |basis| {
+        test(&Judged {
+            m,
+            refused: BTreeSet::from([reader(1)]),
+            image: (&image, &movers),
+            proposed: &movers,
+            plan: basis.fold,
+            owned: &movers,
+            decided: Decided::default(),
+            table,
+            p,
+            basis,
+            root: Root::default(),
+            accepted: false,
+            equal_by: &|_| None,
+            tried: &Tried::new(),
+        })
+    })
+}
+
+fn rows_of(m: &Measured, table: &Physical) -> Vec<Row> {
+    of(m, table, |judged| {
+        let index = Index::new(judged.m, &judged.p.ladders, &[]);
+        judged.rows(reader(1), &index, None)
+    })
+}
+
+fn first_item(m: &Measured) -> Value {
+    of(m, &Physical::default(), |judged| {
+        let (list, ..) = judged.list(&judged.causes(&[]).unwrap(), &BTreeSet::new()).unwrap();
+        list.get("items").and_then(Value::as_array).unwrap()[0].clone()
+    })
+}
+
+fn nothing() -> Measured {
+    measured(&Projection::default(), &[], &[])
+}
+
+fn found(after: Digest) -> Found {
+    let name = "neu::f".to_owned();
+    Found { reader: reader(1), path: b"/s/a".to_vec(), at: 7, image: 7, before: MOVER, after, name }
+}
+
+/// A row of the reader 1 at the place 7, with what it says of itself.
+fn row_at(m: &mut Measured, n: u8, reason: &'static str, about: Option<About>) {
+    let place = Some(Place::At(b"/s/a".to_vec(), 7));
+    m.rows.add(reader(1), reader(n), reason, Value::Null);
+    m.rows.place(reader(n), RowId { reader: reader(1), kind: (reason, None), place });
+    if let Some(about) = about {
+        m.rows.describe(reader(1), reader(n), about);
+    }
+}
+
+fn finding(post: Digest, file: &[u8]) -> Finding {
+    let mark = Mark { file: file.to_vec(), line: 1, column: 1, ..Mark::default() };
+    Finding {
+        kind: FindingKind::Changed,
+        key: Some(FOUND),
+        file: file.to_vec(),
+        pre: Some(Digest([1; 32])),
+        post: Some(post),
+        name: "f()".into(),
+        location: Some(Where { pre: mark.clone(), post: mark }),
+    }
+}
+
+/// An alias and its type have two names. That is no name which finds another
+/// entity, and neither is one that goes from a mover to a mover.
+#[test]
+fn wp945_two_names_are_no_collision() {
+    let named = |name: &str| {
+        let name = name.as_bytes().to_vec();
+        let how = DesignatorHow::Declared;
+        let of = Name::Identifier(name.clone());
+        (vec![], Designator { scope: vec![], name: of, spelling: name, how })
+    };
+    for (names, after, class) in [
+        ([Some("f"), Some("f")], FOUND, Class::Binding),
+        ([Some("f"), None], FOUND, Class::Binding),
+        ([Some("f"), Some("g")], FOUND, Class::Proof),
+        ([Some("f"), Some("f")], OTHER, Class::Proof),
+        ([None, None], MOVER, Class::Proof),
+    ] {
+        let mut table = Physical::default();
+        for (key, name) in [MOVER, after].into_iter().zip(names) {
+            table.names.extend(name.map(|name| (key, named(name))));
+        }
+        let m = Measured { found: vec![found(after)], ..nothing() };
+        let rows = rows_of(&m, &table);
+        let [row] = &rows[..] else { panic!("{rows:?}") };
+        assert_eq!(row.class, class, "{names:?} {after:?}");
+        assert_eq!(row.subjects, BTreeSet::from([MOVER, after]));
+    }
+}
+
+/// The records have two units for the key that a name finds. That one of them does not
+/// move is not shown then, and what verify calls it says nothing of its side.
+#[test]
+fn wp945_a_key_of_several_units_is_no_evidence_of_a_conflict() {
+    let m = Measured { found: vec![found(FOUND)], ..nothing() };
+    let [one, two] = [0x20, 0x21].map(reader);
+    let listed = |units: &[(Digest, Digest)]| {
+        let survey = blame::Survey::with_units(units);
+        let p = Projection { survey, ..Projection::default() };
+        with(&m, &Physical::default(), &p, |judged| {
+            let (list, ..) = judged.list(&judged.causes(&[]).unwrap(), &BTreeSet::new()).unwrap();
+            let item = &list.get("items").and_then(Value::as_array).unwrap()[0];
+            let entities = item.get("entities").and_then(Value::as_array).unwrap();
+            let mut named =
+                entities.iter().filter(|e| e.get("name").and_then(Value::as_str) == Some("neu::f"));
+            let found = named.next();
+            (get(item, "label"), found.map(|e| get(e, "side")))
+        })
+    };
+    let side = |side: &str| Some(side.to_owned());
+    assert_eq!(listed(&[]), ("conflict".into(), side("read_only")));
+    assert_eq!(listed(&[(FOUND, one), (FOUND, two)]), ("gap".into(), side("unknown")));
+    assert_eq!(listed(&[(FOUND, OTHER)]), ("gap".into(), side("moves")));
+}
+
+/// No message and no line of the text has a key in it, where no record has a name too. Only
+/// the step has one (WP-951): it is a line of the policy, and `@` is how that says a key.
+#[test]
+fn wp945_an_entity_without_a_name_is_not_called_by_its_key() {
+    let nameless = Found { name: String::new(), ..found(FOUND) };
+    let m = Measured { found: vec![nameless], ..nothing() };
+    let (list, text) = of(&m, &Physical::default(), |judged| {
+        let (list, ..) = judged.list(&judged.causes(&[]).unwrap(), &BTreeSet::new()).unwrap();
+        let text = words(&list);
+        (list, text)
+    });
+    let item = &list.get("items").and_then(Value::as_array).unwrap()[0];
+    assert_eq!(get(item, "label"), "gap", "no record names it");
+    let message = "the name of an entity without a name is bound to an entity without a name";
+    assert_eq!(get(item, "message"), message);
+    assert!(text.contains(message) && text.contains("subject an entity without a name: "));
+    let (steps, said): (Vec<_>, Vec<_>) =
+        text.lines().partition(|line| line.trim_start().starts_with("> "));
+    let keys = [MOVER, FOUND].map(|key| key.to_string());
+    assert!(said.iter().all(|line| keys.iter().all(|key| !line.contains(key))), "{text}");
+    assert_eq!(steps, [format!("  > stay @{MOVER} (workaround)")], "{text}");
+    let words = [(true, None), (true, Some("f")), (false, Some("f"))];
+    let words = words.map(|(local, name)| in_words(local, name));
+    assert_eq!(words, ["a file-local entity", "a file-local entity f", "f"]);
+}
+
+/// The row of the site of a name says nothing more than what the name finds.
+#[test]
+fn wp945_a_row_at_the_place_of_a_found_name_is_its_evidence() {
+    let about = About { evidence: vec![(vec![], vec![5])], ..About::default() };
+    let mut m = Measured { found: vec![found(FOUND)], ..nothing() };
+    row_at(&mut m, 9, "binding", Some(about));
+    let rows = rows_of(&m, &Physical::default());
+    let [row] = &rows[..] else { panic!("{rows:?}") };
+    assert_eq!((&row.kind[..], row.evidence.is_empty()), ("denotes_other", false));
+    // Beside an error the name says nothing.
+    row_at(&mut m, 10, "diagnostic", None);
+    let rows = rows_of(&m, &Physical::default());
+    assert!(rows.iter().all(|row| row.class != Class::Binding), "{rows:?}");
+}
+
+/// What the plan does not list is read-only in a file that the run does not own.
+#[test]
+fn wp945_an_entity_of_a_read_only_file_is_not_said_to_be_owned() {
+    for (file, side) in [(&b"/dep/x.h"[..], "read_only"), (b"/s/a", "unknown")] {
+        let mut m = nothing();
+        let about = About::finding(0, &finding(Digest([2; 32]), file), &no_edits());
+        row_at(&mut m, 9, "finding", Some(about));
+        m.rows.place(
+            reader(9),
+            RowId { reader: reader(1), kind: ("finding", None), place: Some(Place::Key(FOUND)) },
+        );
+        let item = first_item(&m);
+        let entity = &item.get("entities").and_then(Value::as_array).unwrap()[0];
+        assert_eq!(entity.get("name").and_then(Value::as_str), Some("f()"));
+        assert_eq!(entity.get("side").and_then(Value::as_str), Some(side));
+        assert_eq!(entity.get("owned"), Some(&Value::Null));
+    }
+}
+
+/// No list has a key and no reason tells of it: nothing is said of its side.
+#[test]
+fn wp945_a_key_that_nothing_tells_of_has_no_side() {
+    of(&nothing(), &Physical::default(), |judged| {
+        let side = |key: &Digest| judged.side(key, None, None);
+        assert_eq!((side(&FOUND), side(&MOVER)), (("unknown", false), ("moves", true)));
+    });
+}
+
+/// The evidence of an item changes with what its rows record.
+#[test]
+fn wp945_two_rows_that_differ_are_two_evidences() {
+    let evidence = |post: u8, file: &[u8]| {
+        let mut m = nothing();
+        let about = About::finding(0, &finding(Digest([post; 32]), file), &no_edits());
+        row_at(&mut m, 9, "finding", Some(about));
+        let item = first_item(&m);
+        ["id", "evidence"].map(|key| item.get(key).and_then(Value::as_str).unwrap().to_owned())
+    };
+    let [one, again, two] = [2, 2, 3].map(|post| evidence(post, b"/s/a"));
+    assert_eq!(one, again);
+    assert_eq!(one[0], two[0], "one cause");
+    assert_ne!(one[1], two[1]);
+}
+
+/// A reason against the image that no reader has.
+#[test]
+fn wp945_a_reason_without_a_reader_is_an_item() {
+    let mut m = nothing();
+    m.verdict.issues.push(Issue {
+        cause: "ownership",
+        source: Source::Missing,
+        evidence: Value::Null,
+        entity: Some(MOVER),
+    });
+    of(&m, &Physical::default(), |judged| {
+        let rows = judged.others(&[], false);
+        let [item] = &group(rows, &name)[..] else { panic!("one item") };
+        assert_eq!((&item.row.kind[..], item.readers.len()), ("ownership", 0));
+        assert_eq!(item.subjects, BTreeSet::from([MOVER]));
+        // What an item of a reader names already is not said again.
+        assert!(judged.others(std::slice::from_ref(item), false).is_empty());
+    });
+}
+
+/// A split is about the unit that it splits.
+#[test]
+fn wp945_a_split_unit_is_the_subject() {
+    let mut m = nothing();
+    row_at(&mut m, 9, issues::SPLIT, None);
+    let place = Some(Place::Key(MOVER));
+    m.rows.place(reader(9), RowId { reader: reader(1), kind: (issues::SPLIT, None), place });
+    let rows = rows_of(&m, &Physical::default());
+    let [row] = &rows[..] else { panic!("{rows:?}") };
+    assert_eq!(row.subjects, BTreeSet::from([MOVER]));
+    assert!(row.enclosing.is_empty());
+}
+
+/// The records have what is around the errors of a reader, and not of each error.
+#[test]
+fn wp945_only_the_first_error_has_what_is_near() {
+    let mut m = nothing();
+    m.rows.near.insert(OTHER, BTreeSet::from([reader(1)]));
+    for number in [0, 1] {
+        let about = About { number, ..About::default() };
+        row_at(&mut m, 9 + u8::try_from(number).unwrap(), "diagnostic", Some(about));
+    }
+    let rows = rows_of(&m, &Physical::default());
+    let near: Vec<_> = rows.iter().map(|row| (row.error, row.near.contains(&OTHER))).collect();
+    assert_eq!(near, [(Some(0), true), (Some(1), false)]);
+}
+
+fn refusal(why: &str, rejected: Option<&str>) -> Refusal {
+    let mut refusal = Refusal::default();
+    refusal.why = why.into();
+    refusal.rejected = rejected.map(Into::into);
+    refusal
+}
+
+/// Readers that a compiler rejects are in one bucket. Its evidence is of them alone:
+/// neither the line of the compiler nor the directory of the tree is in it.
+#[test]
+fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
+    let row = |n: u8, root: &str, main: &str, said: &str| {
+        let refusal = refusal("", Some(said));
+        let mut row = Row::new(Some(reader(n)), Class::Proof, "unverified");
+        // What a reason had before says nothing of a rejection.
+        row.subjects.insert(MOVER);
+        of(&nothing(), &Physical::default(), |judged| {
+            let main = format!("{root}/{main}");
+            let root = Root(Some(root.as_bytes().to_vec()));
+            let judged = Judged { root, refused: BTreeSet::new(), ..*judged };
+            judged.compiled(&mut row, &refusal, Some(main.as_bytes()));
+        });
+        row
+    };
+    let evidence = |rows: Vec<Row>| {
+        let items = group(rows, &name);
+        let [item] = &items[..] else { panic!("{} items", items.len()) };
+        assert_eq!(item.row.kind, "compiled/image_rejected");
+        assert!(item.subjects.is_empty());
+        let list = of(&nothing(), &Physical::default(), |judged| {
+            let mut texts =
+                Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
+            let names = Names::default();
+            let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+            judged.item((item, false), &name, &BTreeMap::new(), &mut texts, &rules).0
+        });
+        get(&list, "evidence")
+    };
+    let line = "t.h:3: error: one";
+    let [a, b] = [(1, "a.cpp"), (2, "b.cpp")].map(|(n, main)| row(n, "/r", main, line));
+    assert_eq!(a.said.as_deref(), Some(line));
+    let both = evidence(vec![a.clone(), b.clone()]);
+    assert_ne!(both, evidence(vec![a.clone()]), "one line, another reader");
+    assert_eq!(both, evidence(vec![b.clone(), a.clone()]), "the order of the rows");
+    let other = row(1, "/r", "a.cpp", "t.h:3: error: two");
+    assert_eq!(both, evidence(vec![other, b.clone()]), "another line of the same reader");
+    let [c, d] = [(1, "a.cpp"), (2, "b.cpp")].map(|(n, main)| row(n, "/s", main, line));
+    assert_eq!(both, evidence(vec![c, d]), "another directory");
+    // Two commands of one main file.
+    let twin = row(3, "/r", "a.cpp", line);
+    assert_ne!(evidence(vec![a.clone(), twin]), evidence(vec![a]));
+    // A refusal without a symbol and without such a line is another bucket.
+    let mut row = Row::new(Some(reader(1)), Class::Proof, "unverified");
+    let refusal = refusal("library mismatch", None);
+    of(&nothing(), &Physical::default(), |judged| judged.compiled(&mut row, &refusal, None));
+    assert_eq!(&row.kind[..], "compiled/not_compared");
+    assert_eq!(row.said.as_deref(), Some("library mismatch"));
+}
+
+/// The item of a reader that the comparison refuses for these symbols, and its fields.
+fn of_symbols(symbols: SymbolList, digest: Option<Digested>) -> (Item, Value) {
+    let mut refusal = refusal("the compiler emits something else: `a` became `b`", None);
+    refusal.first = Some("_Z1fv".into());
+    // Units that are held back are no symbols, and `near` has them.
+    refusal.movers = [MOVER, OTHER].into();
+    refusal.symbols = symbols;
+    refusal.digest = digest;
+    let mut m = nothing();
+    m.rows.add(
+        reader(1),
+        rows::named("compiled", Digest([0; 32])),
+        "unverified",
+        Value::Str(refusal.text()),
+    );
+    m.verdict.emitted.insert(reader(1), refusal);
+    let mut items = group(rows_of(&m, &Physical::default()), &name);
+    assert_eq!(items.len(), 1, "{items:?}");
+    let item = items.remove(0);
+    let fields = of(&nothing(), &Physical::default(), |judged| {
+        let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
+        let names = Names::default();
+        let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+        judged.item((&item, false), &name, &BTreeMap::new(), &mut texts, &rules).0
+    });
+    (item, fields)
+}
+
+const EMITTED: &str = "the compiler emits something else: `a` became `b`, first at `_Z1fv`";
+
+/// `_Z1fv` and other symbols, `n` in all.
+fn symbols(n: usize, differ: bool) -> SymbolList {
+    let first = (1..n).map(|n| format!("_Z2s{n}v")).take(2);
+    let first = ["_Z1fv".to_owned()].into_iter().chain(first).take(n).collect();
+    SymbolList { differ, count: n as u64, first }
+}
+
+/// The comparison refuses a reader once, however many of its symbols differ. The one item
+/// has the first three of them and how many there are (`spec/landed/migrate/WP-968.md`).
+#[test]
+fn wp961_a_refused_reader_is_one_item_with_its_symbols() {
+    for (n, list) in [
+        // Only what has no symbol differs.
+        (0, ""),
+        (1, ""),
+        (2, "; 2 symbols differ: `_Z1fv`, `_Z2s1v`"),
+        (3, "; 3 symbols differ: `_Z1fv`, `_Z2s1v`, `_Z2s2v`"),
+        (4, "; 4 symbols differ: `_Z1fv`, `_Z2s1v`, `_Z2s2v`, ..."),
+        (9, "; 9 symbols differ: `_Z1fv`, `_Z2s1v`, `_Z2s2v`, ..."),
+    ] {
+        let (item, fields) = of_symbols(symbols(n, true), None);
+        assert_eq!((item.row.class.name(), &item.row.kind[..]), ("proof", "compiled"));
+        assert_eq!(get(&fields, "message"), format!("{EMITTED}{list}"));
+        assert_eq!(fields.get("symbols_differing").and_then(Value::as_u64), Some(n as u64));
+        assert!(item.near.is_superset(&[MOVER, OTHER].into()), "{item:?}");
+    }
+}
+
+/// Of a symbol for which the comparison has no answer nobody knows whether it differs, and
+/// an item of another kind has no such number.
+#[test]
+fn wp968_only_what_is_known_to_differ_is_counted() {
+    let (item, fields) = of_symbols(symbols(4, false), None);
+    assert_eq!(&item.row.kind[..], "compiled");
+    let list = "; 4 symbols named: `_Z1fv`, `_Z2s1v`, `_Z2s2v`, ...";
+    assert_eq!(get(&fields, "message"), format!("{EMITTED}{list}"));
+    assert_eq!(fields.get("symbols_differing"), None);
+    let (item, fields) = of_symbols(symbols(4, true), Digested::unknown("").beside());
+    assert_eq!(&item.row.kind[..], "digest_unknown");
+    assert!(!get(&fields, "message").contains("symbols differ"), "{fields:?}");
+    assert_eq!(fields.get("symbols_differing"), None);
+}
+
+/// The symbols are in neither the id nor the evidence of an item.
+#[test]
+fn wp968_the_symbols_change_no_id() {
+    let of = |n| {
+        let (_, fields) = of_symbols(symbols(n, true), None);
+        [get(&fields, "id"), get(&fields, "evidence")]
+    };
+    assert_eq!(of(1), of(6));
+}
+
+fn get(item: &Value, key: &str) -> String {
+    item.get(key).and_then(Value::as_str).unwrap_or_else(|| panic!("{key}: {item:?}")).to_owned()
+}
+
+/// The witness of a bucket has its line, also where it is not one of the first five.
+#[test]
+fn wp945_a_bucket_names_its_witness() {
+    let rejected = |n: u8| {
+        let mut row = Row::new(Some(reader(n)), Class::Proof, "compiled/image_rejected");
+        row.said = Some(format!("line {n}"));
+        row
+    };
+    // The reader with the fewest rows is the witness: all the others have one more.
+    let mut rows: Vec<_> = (1..=7).map(rejected).collect();
+    rows.extend((1..=6).map(|n| Row::new(Some(reader(n)), Class::Proof, "other")));
+    let items = group(rows, &name);
+    let item = items.iter().find(|item| !item.said.is_empty()).unwrap();
+    let list = of(&nothing(), &Physical::default(), |judged| {
+        let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
+        let names = Names::default();
+        let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
+        judged.item((item, false), &name, &BTreeMap::new(), &mut texts, &rules).0
+    });
+    let readers = list.get("readers").unwrap();
+    let named = readers.get("named").and_then(Value::as_array).unwrap();
+    assert_eq!(named.len(), 6);
+    assert_eq!(named[5].get("reader"), readers.get("witness"));
+    assert_eq!(named[5].get("first_error").and_then(Value::as_str), Some("line 7"));
+}
+
+/// Where the tree is says nothing.
+#[test]
+fn wp945_a_path_in_the_root_is_kept_without_it() {
+    let root = Root(Some(b"/r/src".to_vec()));
+    assert_eq!(root.shown(b"/r/src/a/t.h"), b"a/t.h");
+    assert_eq!(root.whole(b"a/t.h"), b"/r/src/a/t.h");
+    for outside in [&b"/r/srcs/t.h"[..], b"/usr/x.h"] {
+        assert_eq!(root.shown(outside), outside);
+        assert_eq!(root.whole(outside), outside);
+    }
+    assert_eq!(root.without("/r/src/t.h:3: error: /usr/x.h"), "t.h:3: error: /usr/x.h");
+}
+
+/// The steps of an item come before what is only near, and within its lines.
+#[test]
+fn wp951_the_text_has_the_steps_before_what_is_near() {
+    let entity = |role: &str, n: u64| {
+        json_obj(vec![
+            ("name", Value::Str(format!("old::f{n}"))),
+            ("role", Value::Str(role.into())),
+            ("side", Value::Str("moves".into())),
+        ])
+    };
+    let step = |n: u64| {
+        let line = Value::Str(format!("stay old::f{n}"));
+        json_obj(vec![("line", line), ("workaround", Value::Bool(true))])
+    };
+    for (subjects, near, steps) in
+        [(1, 0, 1), (0, 9, 2), (2, 9, 3), (0, 0, 3), (2, 0, 3), (9, 9, 9), (3, 1, 0), (1, 2, 30)]
+    {
+        let entities = (0..subjects).map(|n| entity("subject", n));
+        let entities = entities.chain((0..near).map(|n| entity("near", n)));
+        let item = json_obj(vec![
+            ("after", Value::Str("fedcba9876543210".into())),
+            ("entities", Value::Array(entities.collect())),
+            ("resolutions", Value::Array((0..steps).map(step).collect())),
+        ]);
+        let text = words(&json_obj(vec![("items", Value::Array(vec![item]))]));
+        let (_, item) = text.split_once("\n\n").unwrap();
+        // Without counts the header has an empty line more.
+        let lines: Vec<_> = item.trim_start().lines().map(str::trim).collect();
+        assert!(lines.len() <= LINES, "{item}");
+        let at = |what: &str| lines.iter().position(|line| line.starts_with(what));
+        let last = |what: &str| lines.iter().rposition(|line| line.starts_with(what));
+        assert_eq!(at("> stay old::f0 (workaround)").is_some(), steps > 0, "{item}");
+        assert!(at("near").is_none() || last(">") < at("near"), "{item}");
+        assert!(at(">").is_none() || last("subject") < at(">"), "{item}");
+        let left = |head: &str| {
+            let line = lines.iter().find_map(|line| line.strip_prefix(head)?.strip_suffix(" more"));
+            line.map_or(0, |n| n.parse::<u64>().unwrap())
+        };
+        let count = |head: &str| lines.iter().filter(|line| line.starts_with(head)).count() as u64;
+        assert_eq!(count("> stay") + left("> and "), steps, "{item}");
+        assert_eq!(count("near") + count("subject") + left("and "), subjects + near, "{item}");
+    }
+}
+
+/// An item is equal only if each of its rows is.
+#[test]
+fn wp951_one_row_that_differs_makes_an_item_differ() {
+    let row = |id: u8, equal| Row {
+        error: None,
+        equal,
+        ..Row { class: Class::Proof, ..error(id, 0, 7) }
+    };
+    for (rows, equal) in [
+        (vec![row(1, true), row(2, true)], true),
+        (vec![row(1, true), row(2, false)], false),
+        (vec![row(1, false), row(2, true)], false),
+    ] {
+        let items = group(rows, &name);
+        let [item] = &items[..] else { panic!("{items:?}") };
+        assert_eq!(item.equal, equal);
+    }
+}
+
+/// A reader that verify does not accept for one row that is equal in both images, and
+/// what is said of it.
+struct Refused {
+    findings: Vec<Finding>,
+    /// The rows that a template finds different, as the shard says.
+    found: Option<u64>,
+    open: OpenRows,
+    by_rows: bool,
+    /// Verify counted more findings than it wrote.
+    more: u64,
+    lost: bool,
+    equal_by: Option<&'static str>,
+    but_for: Option<BTreeSet<Digest>>,
+    stop: protocol::Stop,
+}
+
+const JUDGE: &str = "a judge";
+
+fn open_finding(kind: FindingKind, key: u8, line: u64) -> Finding {
+    let pre = Mark { file: b"/src/m.cpp".to_vec(), line, column: 1, ..Mark::default() };
+    Finding {
+        kind,
+        key: Some(Digest([key; 32])),
+        file: b"/src/m.cpp".to_vec(),
+        pre: Some(Digest([4; 32])),
+        post: Some(Digest([4; 32])),
+        name: "f".into(),
+        location: Some(Where { pre, ..Where::default() }),
+    }
+}
+
+/// What a `waive` line for each cause of the reader comes to: `Ok` if it is accepted.
+fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> {
+    let mut of = Refused {
+        findings: vec![open_finding(FindingKind::Indeterminate, 2, 3)],
+        found: Some(0),
+        open: OpenRows { equal: 1, differing: vec![] },
+        by_rows: true,
+        more: 0,
+        lost: false,
+        equal_by: Some(JUDGE),
+        but_for: Some(BTreeSet::from([READER])),
+        stop: protocol::Stop::Rejected,
+    };
+    change(&mut of);
+    let rows = judged_rows(&of.findings);
+    let (_, mut shard) = mismatching_reader(READER, of.findings);
+    if let Some(value) = of.found {
+        shard.counters.push(slip_model::Counter { name: FOUND_DIFFERS_COUNTER.into(), value });
+        shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+    }
+    shard.verdict.as_mut().unwrap().total += of.more;
+    let p = projection();
+    let mut m = Measured { rows, but_for: of.but_for, ..measured(&p, &[], &[]) };
+    m.by_rows.extend(of.by_rows.then_some(READER));
+    m.verdict.verify_round = 1;
+    m.verdict.unaccepted.insert(READER);
+    m.verdict.missing.extend(of.lost.then_some(READER));
+    m.verdict.undecided.insert(READER, of.open);
+    let overlay = Overlay {
+        edits: Digest([1; 32]),
+        files: vec![],
+        spellings: vec![],
+        heads: vec![],
+        spelling_roles: vec![],
+        residue: vec![],
+    };
+    let none = BTreeSet::new();
+    with_basis("wp952-waived", |basis| {
+        let (plan, bytes) = (&basis.plan_id, shard.to_bytes());
+        basis.store.publish_shard(plan, Phase::Verify, 1, &READER, &bytes).unwrap();
+        let judged = Judged {
+            m: &m,
+            refused: BTreeSet::from([READER]),
+            image: (&overlay, &none),
+            proposed: &none,
+            plan: &fold_with_movers(&[]),
+            owned: &none,
+            decided: Decided::default(),
+            equal_by: &|id| of.equal_by.filter(|_| id == READER),
+            table: &Physical::default(),
+            p: &p,
+            basis,
+            root: Root::default(),
+            tried: &Tried::new(),
+            accepted: false,
+        };
+        // The first line about the reader adds its other rows to the list.
+        let mut lines = Vec::new();
+        for _ in 0..2 {
+            let causes = judged.causes(&lines).unwrap();
+            let line = |item: &Item| WaiverStep {
+                line: 1,
+                differs: false,
+                id: item.id.clone(),
+                evidence: item.evidence(),
+                reason: "looked at".into(),
+            };
+            lines = causes.items.iter().map(line).collect();
+        }
+        match judged.apply(&lines, of.stop) {
+            Ok(Applied::Accepted(accepted)) => {
+                let readers: Vec<_> = accepted.each().iter().map(waive::Waived::reader).collect();
+                assert_eq!(readers, [READER]);
+                Ok(())
+            }
+            Ok(Applied::Refused(_)) => Err("a cause has no line".into()),
+            Ok(Applied::Wrong(_, why)) => Err(why),
+            Err(other) => panic!("another failure: {other:?}"),
+        }
+    })
+}
+
+/// WP-952: each thing without which a line accepts nothing, taken away alone.
+#[test]
+fn wp952_a_line_accepts_a_reader_only_with_all_that_is_asked() {
+    const ROW: &str = "a row of the item differs, or is not shown to be equal";
+    const IMAGE: &str = "the image is refused for more than its readers";
+    assert_eq!(waived(|_| ()), Ok(()));
+    let refused = |what: &str, change: &dyn Fn(&mut Refused), part: &str| {
+        let why = waived(|of| change(of)).expect_err(what);
+        assert!(why.contains(part), "{what}: {why}");
+    };
+    refused("no judge found it equal", &|of| of.equal_by = None, "not compared: ");
+    refused("a template found another thing", &|of| of.found = Some(1), ROW);
+    refused("verify does not say what was found", &|of| of.found = None, ROW);
+    refused("one equal row of two", &|of| of.open.equal = 2, ROW);
+    let known = |of: &mut Refused| {
+        let row = second::tests::differing_row(Digest([2; 32]));
+        of.open = OpenRows { equal: 0, differing: vec![row] };
+    };
+    refused("a row that verify says differs", &known, ROW);
+    let changed =
+        |of: &mut Refused| of.findings.insert(0, open_finding(FindingKind::Changed, 9, 5));
+    refused("a changed row beside it", &changed, ROW);
+    refused("verify has more against it", &|of| of.by_rows = false, "more against it than rows");
+    refused("a finding that is not written", &|of| of.more = 1, "not every row of it");
+    refused("no verdict", &|of| of.lost = true, "not waivable");
+    refused("something wrong with the image", &|of| of.but_for = None, IMAGE);
+    for stop in [protocol::Stop::ReaderRetryDisagreed, protocol::Stop::RegressionWithoutDifference]
+    {
+        refused("two answers that disagree", &|of| of.stop = stop, IMAGE);
+    }
+}

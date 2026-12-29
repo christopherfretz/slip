@@ -3659,5 +3659,23 @@ fn wp294_uninstantiated_token_beside_a_by_outcome_rename() {
 #[path = "rename/wp540.rs"]
 mod wp540;
 
+#[path = "rename/fresh_name.rs"]
+mod fresh_name;
+
 #[path = "rename/wp631.rs"]
 mod wp631;
+
+#[path = "rename/wp943.rs"]
+mod wp943;
+
+#[path = "rename/wp944.rs"]
+mod wp944;
+
+#[path = "rename/wp947.rs"]
+mod wp947;
+
+#[path = "rename/wp957.rs"]
+mod wp957;
+
+#[path = "rename/wp970.rs"]
+mod wp970;

@@ -116,6 +116,7 @@ dependencies = [
  "kiln_ast",
  "kiln_diag",
  "kiln_lex",
+ "kiln_oven",
  "kiln_pp",
  "kiln_sema",
  "kiln_snap",

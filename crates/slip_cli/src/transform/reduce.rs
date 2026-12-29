@@ -135,7 +135,8 @@ pub(crate) fn reduce_round_with_claims(
         }
         e @ (ReduceError::Io(_)
         | ReduceError::Options(_)
-        | ReduceError::DependentWithInsertions) => CommandError::Input(e.to_string()),
+        | ReduceError::DependentWithInsertions
+        | ReduceError::Undeclared { .. }) => CommandError::Input(e.to_string()),
     })?;
     // An overlay names a file once (`spec/edits.md` §7.1; WP-151 item 3):
     // two files of the set that are one file (two hard links) are refused

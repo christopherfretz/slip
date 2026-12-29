@@ -8,7 +8,7 @@
 //! says, nothing more.
 
 use std::collections::{BTreeSet, HashMap};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -164,6 +164,8 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         command_files: &command_files,
         accept: false,
         verdicts: migration,
+        moved: None,
+        outcome_digest: false,
     });
     let (summary, report) = verify_pass(
         a,
@@ -259,6 +261,12 @@ pub(crate) struct Migration<'a> {
     pub accept: bool,
     /// The caller asks for the verdict of each reader (§10.5).
     pub verdicts: bool,
+    /// `--from` and `--to`: the readers' images are asked whether every lookup is
+    /// whole for the move (§5.2 step 2). `None` for an image checked by itself.
+    pub moved: Option<(&'a OsStr, &'a OsStr)>,
+    /// Each reader's shard gets the front end's outcome digest (WP-953). It needs
+    /// `moved`.
+    pub outcome_digest: bool,
 }
 
 /// Runs the verifier on an already-bound plan and image. The caller owns the
@@ -302,6 +310,12 @@ pub(crate) fn verify_pass(
         worker.args.push("--verify-ladders".into());
     }
     observation_args(&mut worker.args, store, a.round, observe)?;
+    if let (None, Some((from, to))) = (observe, migration.and_then(|m| m.moved)) {
+        worker.args.extend(["--survey-from".into(), from.into(), "--survey-to".into(), to.into()]);
+    }
+    if migration.is_some_and(|m| m.outcome_digest) {
+        worker.args.push("--verify-outcome-digest".into());
+    }
     let diagnostics = diagnostic_dir(store, &mut worker.args, verdicts || evidence.is_some());
     let extra = JobExtra {
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),
@@ -819,6 +833,9 @@ mod tests {
             owned_lists: None,
             ownership_pending: None,
             pending_sites: None,
+            differing_rows: None,
+            outcome_digest: None,
+            symbols: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -828,6 +845,8 @@ mod tests {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            uncovered: None,
+            fresh_name: None,
             base_image: None,
         }
         .to_bytes()
@@ -1025,6 +1044,7 @@ mod tests {
         use crate::verify_diagnostics::{
             Diagnostic, Evidence, Kind, Site, UnitEvidence, write_ladder,
         };
+        use slip_kiln::diagnostics::{Declared, Ruled};
         use slip_model::{Binding, FileRef};
 
         let dir = case_scratch::Scratch::in_temp("slip-ladder-sidecar").unwrap();
@@ -1040,14 +1060,19 @@ mod tests {
         let id = content_id(&diagnosed.to_bytes()).unwrap();
         let first = Site { kind: Kind::Frame, file, lo: 4, hi: 8 };
         let mut unit = UnitEvidence {
+            declared: Vec::new(),
             openings: std::collections::BTreeMap::from([(
                 "legacy".into(),
                 (b"/s/a.cpp".to_vec(), 2),
             )]),
             cut_short: false,
             diagnostics: vec![
-                Diagnostic { message: "first error".into(), sites: vec![first] },
-                Diagnostic { message: "locationless".into(), sites: vec![] },
+                Diagnostic {
+                    id: "err_first".into(),
+                    message: "first error".into(),
+                    sites: vec![first],
+                },
+                Diagnostic { id: String::new(), message: "locationless".into(), sites: vec![] },
             ],
         };
         let read = |jobs, expected| {
@@ -1085,6 +1110,25 @@ mod tests {
         unit.openings.clear();
         write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
         assert_eq!(read(good(), binding), unit);
+        // The same holds for what is declared twice.
+        let ruled = Ruled { unit: Digest([4; 32]), key: Digest([5; 32]) };
+        let place = || (b"/s/a.cpp".to_vec(), 4);
+        let row = |source| Declared {
+            written: place(),
+            expanded: place(),
+            key: ruled.key,
+            kind: slip_model::keys::KeyKind::Class,
+            name: "neu::T".into(),
+            source,
+        };
+        unit.declared = vec![row(None), row(Some(ruled))];
+        write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
+        lost(read(good(), binding));
+        unit.cut_short = false;
+        write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
+        assert_eq!(read(good(), binding), unit);
+        unit.cut_short = true;
+        unit.declared.clear();
         unit.diagnostics[0].sites[0].hi = 9;
         write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
         lost(read(good(), binding));

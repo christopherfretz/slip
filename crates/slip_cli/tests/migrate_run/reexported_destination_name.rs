@@ -210,6 +210,7 @@ fn wp793_an_unused_using_declaration_does_not_end_the_pass() {
 /// and nothing else, also when no reader can say what moves.
 #[test]
 fn wp793_a_real_collision_holds_one_declaration() {
+    let _back_out = back_out::back_out();
     let members = "inline int same(int v) { return v + 50; }\n\
                    template <class T> int pick(const T &v) { return v + 50; }";
     let body = format!("inline int same(int v) {{ return v + 7; }}\n{}", go(" + same(1)"));
@@ -232,6 +233,7 @@ fn another_look() -> [Program; 2] {
 
 #[test]
 fn wp793_the_engine_holds_only_a_using_declaration_of_another_entity() {
+    let _back_out = back_out::back_out();
     for program in another_look() {
         for std in STANDARDS {
             let stays = ["legacy::Late", "legacy::look"].map(str::to_owned);
@@ -344,6 +346,7 @@ fn compared(summary: &Value) -> Vec<(String, String)> {
 /// another one added. The ordinary mode does the same with nothing that stays.
 #[test]
 fn wp793_known_loss_a_using_declaration_of_an_enumerator() {
+    let _back_out = back_out::back_out();
     let [unused, used] = kind(("enumerator", "enum E { red = 2 };", "red", "red"));
     let engine = "S6:pin";
     let ladders = "S8:verify_rejected";
@@ -471,6 +474,7 @@ fn called_by_the_old_name() -> [Program; 3] {
 fn wp793_known_loss_a_call_by_the_old_name_through_a_using_declaration() {
     const PIN: &str = "S6:pin";
     const REJECTED: &str = "S8:verify_rejected";
+    let _back_out = back_out::back_out();
     let [isa, both, own_stays] = called_by_the_old_name();
     let opt = ("legacy::Opt", "S3:policy");
     let go = ("legacy::go", PIN);
@@ -511,6 +515,7 @@ fn both_import(name: &str, target: &str, more: &str) -> Program {
 /// which has nothing to do with it.
 #[test]
 fn wp793_an_import_that_both_namespaces_hold_is_held_alone() {
+    let _back_out = back_out::back_out();
     let swapped = " + [] { int a = 1, b = 5; swap(a, b); return a; }()";
     for (name, target, more, import) in [
         ("swap", "std::swap", "", "legacy::swap"),
@@ -527,6 +532,7 @@ fn wp793_an_import_that_both_namespaces_hold_is_held_alone() {
 /// before and after.
 #[test]
 fn wp793_an_import_beside_another_import_and_an_overload_is_held_alone() {
+    let _back_out = back_out::back_out();
     let members = "using third::look;\ninline int look(long v) { return int(v) + 40; }";
     let body = format!("using third::look;\n{}", go(" + look(1)"));
     let stays = ["legacy::Late", "legacy::look"];
@@ -538,6 +544,7 @@ fn wp793_an_import_beside_another_import_and_an_overload_is_held_alone() {
 /// place without it.
 #[test]
 fn wp793_an_import_is_held_alone_where_another_reader_has_a_key() {
+    let _back_out = back_out::back_out();
     let using = "using third::look;\n";
     let mut program = stays_in_the_image("import-shared", using, using);
     program.files.push(("go.h", format!("#pragma once\nnamespace legacy {{\n{}}}\n", go(""))));
@@ -562,6 +569,7 @@ fn wp793_a_member_of_an_inline_namespace_is_a_member_of_the_destination() {
 /// or with what stays, and its class is published.
 #[test]
 fn wp793_an_import_that_both_namespaces_hold_loses_no_unrelated_unit() {
+    let _back_out = back_out::back_out();
     let mut program = both_import("swap-class", "std::swap", "");
     let four = program.files.iter_mut().find(|(path, _)| *path == "four.cpp").unwrap();
     four.1 = "namespace legacy { struct Far { int n; }; }\n\
@@ -592,6 +600,7 @@ fn imports(name: &str, using: &str, more: &str) -> Program {
 
 #[test]
 fn wp793_an_import_of_any_kind_is_held_alone() {
+    let _back_out = back_out::back_out();
     for (name, using, more, import) in [
         ("class", "using third::Cls;\n", " + Cls{1}.n", "legacy::Cls"),
         ("variable", "using third::var;\n", " + var", "legacy::var"),
@@ -605,21 +614,23 @@ fn wp793_an_import_of_any_kind_is_held_alone() {
 
 /// The front end names one collision at a time. After `look` stays, the plan has
 /// still no movement for `m.cpp`, because of `other`, and does not write the call of
-/// `zip`. `go`, `zip` and both imports stay in both modes; only the engine keeps
-/// `Token` too. `four.cpp` moves.
+/// `zip`. `go`, `zip` and `look` stay in both modes, and only the ladders keep the
+/// other import too. `Token` and `four.cpp` move.
 #[test]
 fn wp793_known_loss_two_imports_keep_their_file() {
+    let _back_out = back_out::back_out();
     let using = "using third::look;\nusing third::other;\n";
     let program = imports("two-imports", using, " + look(1) + other(1)");
     let ladders = ["legacy::Late", "legacy::go", "legacy::look", "legacy::other", "legacy::zip"];
-    let engine: Vec<_> = ladders.into_iter().chain(["legacy::Token"]).collect();
+    let engine: Vec<_> = ladders.into_iter().filter(|name| *name != "legacy::other").collect();
     holds(&program, &engine, &ladders);
 }
 
-/// The two imports are in a header that every unit reads. The engine publishes
-/// nothing, not even the class of `four.cpp`. The ladders publish three files.
+/// The two imports are in a header that every unit reads. Both modes publish three
+/// files, and one import stays with `go` and `zip`.
 #[test]
 fn wp793_known_loss_two_imports_in_a_shared_header() {
+    let _back_out = back_out::back_out();
     let opt = format!(
         "#include \"dep/dep.h\"\nnamespace legacy {{\nusing std::swap;\nusing std::move;\n{}\
          struct Own {{ int n; }};\n}}\n\
@@ -643,11 +654,9 @@ fn wp793_known_loss_two_imports_in_a_shared_header() {
             _ => text.replace("return o.n;", "return o.n + legacy::go(1);"),
         };
     }
-    let some = ["Late", "go", "swap", "zip"];
-    let all = ["Far", "Late", "Own", "Token", "go", "move", "swap", "zip"];
-    let ends = [(&[][..], &all[..]), (&["four.cpp", "m.cpp", "opt.h"], &some)];
+    let (files, names) = (["four.cpp", "m.cpp", "opt.h"], ["Late", "go", "swap", "zip"]);
     for std in STANDARDS {
-        for (mode, (files, names)) in MODES.into_iter().zip(ends) {
+        for mode in MODES {
             let (root, summary, published) = judge(&program, mode, std);
             let tag = format!("{} {std}", mode.0);
             let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -667,6 +676,7 @@ fn wp793_known_loss_two_imports_in_a_shared_header() {
 #[test]
 fn wp793_known_loss_an_import_written_by_a_macro_in_both_namespaces() {
     const FILE: &str = "-:stay_not_honoured";
+    let _back_out = back_out::back_out();
     let members = "#define IMPORT(x) using third::x;\nIMPORT(look)";
     let body = format!("IMPORT(look)\n{}", go(" + look(1)"));
     let program = stays_in_the_image("macro-import", members, &body);
@@ -686,6 +696,7 @@ fn wp793_known_loss_an_import_written_by_a_macro_in_both_namespaces() {
 /// engine keeps its file (see the known loss above), the ladders hold the import.
 #[test]
 fn wp793_known_loss_a_call_by_the_old_name_through_an_import_that_is_held() {
+    let _back_out = back_out::back_out();
     let program = imports("both-old-name", "using third::tpl;\n", " + legacy::tpl(v)");
     let file = ["legacy::Late", "legacy::Token", "legacy::go", "legacy::tpl", "legacy::zip"];
     holds(&program, &file, &["legacy::Late", "legacy::tpl"]);

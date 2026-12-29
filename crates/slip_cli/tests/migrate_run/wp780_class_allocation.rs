@@ -494,6 +494,10 @@ fn a_class_that_is_only_placed_stays_when_a_compile_is_missing() {
             let one = || vec![program("constructor", CTOR, "private", "", PLACE)];
             let ran = migrate("beside", standard, one(), &options, beside);
             assert_eq!(ran.stay(), [""; 0], "{standard} {mode:?}: {:?}", ran.summary);
+            // A run that compares has to be told that this compiler is not there.
+            let allow: &[&str] =
+                if mode.is_empty() { &[] } else { &["--allow-not-compiled=clang-cl"] };
+            let options = [&options[..], allow].concat();
             let ran = migrate("left-out", standard, one(), &options, left_out);
             assert_eq!(ran.stay(), ["constructor"], "{standard} {mode:?}: {}", ran.patch);
         }
@@ -514,6 +518,7 @@ fn a_class_that_is_only_placed_stays_when_a_compile_is_missing() {
 fn a_whole_run_and_a_partial_one_on_the_same_store_give_their_own_answers() {
     const WHOLE: &[&str] = &[];
     const PART: &[&str] = &["--only", "/src/"];
+    let _back_out = back_out::back_out();
     for mode in MODES {
         for order in [[WHOLE, PART, WHOLE], [PART, WHOLE, PART]] {
             let tag = if order[0].is_empty() { "whole-first" } else { "part-first" };

@@ -1,0 +1,132 @@
+use std::fs;
+
+use slip_exec::store::Access;
+use slip_exec::worker::Task;
+use slip_model::declared::Declared;
+use slip_model::formats::content_id;
+use slip_model::hash::content_digest;
+use slip_model::outcome_digest::UnitVerdict;
+use slip_model::{Command, Digest, FileRef, Language, Observer, Origin};
+
+use super::*;
+use crate::case_scratch::Scratch;
+use crate::verify_job::Image;
+use crate::worker::MapTask;
+
+/// A panic of the front end is no verdict, and no end of the run either.
+#[test]
+fn wp953_a_panic_is_a_reason() {
+    let text = "a made panic".to_owned();
+    let of = |ask: fn(String) -> u32| caught(|| ask(text.clone())).unwrap_err();
+    assert_eq!(of(|text| panic!("{text}")), "panicked: a made panic");
+    assert_eq!(of(|_| panic!("a literal")), "panicked: a literal");
+    assert_eq!(caught(|| 7), Ok(7));
+    let why = of_side("source", of(|_| panic!("a literal")));
+    let said = OutcomeDigest::unknown(&why);
+    assert_eq!((said.unit, &*said.reason), (UnitVerdict::Unknown, "panicked: a literal"));
+    assert_eq!(of_side("source", "no map shard".to_owned()), "source: no map shard");
+}
+
+/// One reader of `a.h` after its map phase, and its verify job, for the image that
+/// is the source.
+struct Mapped {
+    store: Store,
+    job: Job,
+    params: Params,
+    map: Shard,
+    root: Scratch,
+}
+
+impl Mapped {
+    fn new(tag: &str) -> Self {
+        let root = Scratch::in_test_root_or_temp(tag).unwrap().canonicalized().unwrap();
+        let store = Store::open(&root.join("store"), Access::Exclusive).unwrap();
+        let bytes = |path: &std::path::Path| path.as_os_str().as_encoded_bytes().to_vec();
+        let source = b"#include \"a.h\"\nint g() { return a(); }\n";
+        fs::write(root.join("a.cpp"), source).unwrap();
+        fs::write(root.join("a.h"), "inline int a() { return 7; }\n").unwrap();
+        let path = bytes(&root.join("a.cpp"));
+        let command = Command {
+            directory: bytes(&root),
+            argv: vec![b"c++".to_vec(), b"-std=c++20".to_vec(), path.clone()],
+            env: Vec::new(),
+        };
+        let observer = Observer {
+            id: command.observer_id(),
+            command,
+            main: FileRef { path, size: source.len() as u64, content: content_digest(source) },
+            language: Language::Cxx,
+            cost_hint: 1,
+            origins: vec![Origin { configuration: 0, entry: 0 }],
+        };
+        let job = Job {
+            store: bytes(store.root()),
+            plan: Digest([1; 32]),
+            phase: Phase::Map,
+            round: 0,
+            observer,
+            transform: None,
+            post: None,
+            files: None,
+            base_image: None,
+        };
+        let map = MapTask::new().run(&job).unwrap();
+        assert_eq!(map.outcome.status, Status::Ok);
+        store.publish_shard(&job.plan, Phase::Map, 0, &map.observer, &map.to_bytes()).unwrap();
+        let declared = Declared::none();
+        let rule = MigrateRule { from: vec![b"old".to_vec()], to: vec![b"new".to_vec()] };
+        let params = Params {
+            closed_world: false,
+            skipped_includes: crate::skipped_includes::SkippedIncludes::default(),
+            pre: 0,
+            declared_id: content_id(&declared.to_bytes()).unwrap(),
+            declared,
+            image: Image::identity(),
+            moved: Some(rule),
+            outcome_digest: true,
+            symbols: None,
+            limit: 64,
+            locate: 16,
+        };
+        Self { store, job, params, map, root }
+    }
+
+    /// The digest of an image that is the source as it is now, whose verify result
+    /// has `status`.
+    fn digest(&self, status: Status) -> OutcomeDigest {
+        let sides = Sides::asked(&self.params).unwrap();
+        let mut options = ParseOptions::default();
+        Sides::recording(Some(&sides), &mut options);
+        let take = |unit: &Unit<'_>, _: &dyn Fn(&[u8]) -> Vec<u8>| {
+            Sides::take_image(Some(&sides), unit);
+        };
+        let (observer, image) = (&self.job.observer, &self.params.image);
+        image.parse_unit(observer, Side::Post, Phase::Verify, 0, options, None, take).unwrap();
+        let mut shard = self.map.clone();
+        shard.outcome.status = status;
+        sides.record(&self.store, &self.job, &shard).unwrap()
+    }
+}
+
+/// A file of the source that is not what the map phase read makes the side unknown,
+/// though both sides are digested from the same text now.
+#[test]
+fn wp953_a_source_that_changed_since_the_map_phase_is_unknown() {
+    let mapped = Mapped::new("wp953-changed");
+    let said = mapped.digest(Status::Ok);
+    assert_eq!((said.unit, &*said.reason), (UnitVerdict::Equal, ""));
+    fs::write(mapped.root.join("a.h"), "inline int a() { return 8; }\n").unwrap();
+    let said = mapped.digest(Status::Ok);
+    assert_eq!(said.unit, UnitVerdict::Unknown);
+    let what = "a.h changed since the map phase";
+    assert!(said.reason.starts_with("source: ") && said.reason.ends_with(what), "{}", said.reason);
+}
+
+/// An outcome with rows of an image that verify does not use is not used here either.
+#[test]
+fn wp953_an_image_that_is_not_ok_has_no_digest() {
+    let mapped = Mapped::new("wp953-not-ok");
+    let said = mapped.digest(Status::Diagnosed);
+    let why = "image: the image is diagnosed and gave no unit";
+    assert_eq!((said.unit, &*said.reason), (UnitVerdict::Unknown, why));
+}

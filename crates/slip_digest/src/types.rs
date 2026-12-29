@@ -95,7 +95,7 @@ impl Walk<'_> {
     /// The alias template specialisations met in written type `q`: through
     /// pointers, references, qualifiers (a type or dependent qualifier's
     /// types and prefix), typedef and using types (their underlying type),
-    /// and the arguments of a class template's specialisation or a
+    /// a substituted parameter (its replacement), and the arguments of a class template's specialisation or a
     /// dependent one. Each is written `opt(true)`, its template name and its
     /// arguments ([`Walk::write_conversion_alias_args`]); the walk does not
     /// enter an alias's result. A level the walk cannot enter carries
@@ -130,6 +130,10 @@ impl Walk<'_> {
             }
             TypeView::Typedef { underlying, .. } | TypeView::Using { underlying, .. } => {
                 self.write_conversion_aliases(s, underlying);
+            }
+            // A parameter that an instantiation replaced is the type it has.
+            TypeView::SubstTemplateTypeParm { replacement, .. } => {
+                self.write_conversion_aliases(s, replacement);
             }
             TypeView::Builtin(_)
             | TypeView::Record(_)
@@ -1469,6 +1473,7 @@ mod tests {
                             existing_local: &[],
                             existing_openings: &[],
                             owned_lists: false,
+                            symbols: None,
                             reach_net: false,
                             tokens: &[],
                         };

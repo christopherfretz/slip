@@ -14,7 +14,7 @@ use slip_digest::{
 };
 use slip_kiln::snippet::{Extra, Snippet, parse, parse_with_tables};
 use slip_model::Digest;
-use slip_model::keys::RuleTable;
+use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::relaxed::{frame_digest, relaxed_digest, set_payload_digest_checked};
 use slip_model::wire::Encoder;
 
@@ -35,6 +35,7 @@ fn default_opts<'a>(rules: &'a RuleTable, detail: Detail<'a>) -> Options<'a> {
         reach_net: false,
         tokens: &[],
         owned_lists: false,
+        symbols: None,
     }
 }
 
@@ -329,6 +330,8 @@ fn string_literal_candidate_replaces_type_and_bytes_and_tracks_decay() {
                             elem_type_digest: elem_ty,
                             parts: vec![MarkedPart::Marked(b"claim-1".to_vec())],
                             marks: vec![1],
+                            spaces: Vec::new(),
+                            gap: None,
                         })
                     } else {
                         SiteDecision::NotSite
@@ -447,6 +450,49 @@ fn site_byte_is_present_at_every_candidate_and_prevents_ambiguity() {
     );
 }
 
+/// WP-876: the operator list of a dependent range-for is one byte `4` in
+/// `stream'`, under a used namespace rule; without a rule there is no relaxed
+/// unit.
+#[test]
+fn statement_site_is_the_byte_4() {
+    let src = "namespace acme {
+struct K {};
+bool operator!=(K, K);
+template <class C> void loop(C &c) { for (auto x : c) (void)x; }
+}
+void g(int (&a)[2]) { acme::loop(a); }";
+    let name = |text: &str| Name::Identifier(text.as_bytes().to_vec());
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: name("acme"),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: name("legacy"),
+    };
+    let (none, rules) = (RuleTable::empty(), RuleTable::new(vec![rule]).unwrap());
+    with_snippet_parsed(src, true, |input, _| {
+        let relaxed = |rules| {
+            let opts = Options { rule_use: true, ..default_opts(rules, Detail::All) };
+            let out = digest_relaxed(input, &opts, &[], Relax::production(full_tables()));
+            assert_strict_identical(&digest(input, &opts), &out);
+            out.relaxed
+        };
+        assert_eq!(relaxed(&none), []);
+        let [unit] = &relaxed(&rules)[..] else { panic!("one unit has a site") };
+        let [site] = &unit.sites[..] else { panic!("{:?}", unit.sites) };
+        assert_eq!((site.kind, site.rows, site.elems.len()), (SiteKind::Statement, 5, 1));
+
+        let traced =
+            slip_digest::trace::trace(input, &default_opts(&rules, Detail::All), &[unit.key]);
+        let strict = &traced.traces.iter().find(|t| t.digest == unit.digest).unwrap().stream;
+        let list = [&[1], &site.elems[0].ref_bytes[..]].concat();
+        let at = strict.windows(list.len()).position(|w| w == list).unwrap();
+        let stream = [&strict[..at], &[4], &strict[at + list.len()..]].concat();
+        assert_eq!(unit.frame, frame_digest(&stream, &[]));
+    });
+}
+
 fn counter_val(out: &Output, name: &str) -> u64 {
     out.counters.iter().find(|c| c.name == name).map_or(0, |c| c.value)
 }
@@ -478,6 +524,8 @@ fn each_absent_recording_input_fails_closed_with_named_cause() {
                 elem_type_digest: elem_ty,
                 parts: vec![MarkedPart::Marked(b"c".to_vec())],
                 marks: vec![1],
+                spaces: Vec::new(),
+                gap: None,
             })
         }
     };
@@ -874,6 +922,8 @@ fn m4_marked_content_unmarked_stretch_is_length_prefixed() {
                                 elem_type_digest: elem_ty,
                                 parts: parts.clone(),
                                 marks: vec![1],
+                                spaces: Vec::new(),
+                                gap: None,
                             })
                         } else {
                             SiteDecision::NotSite
@@ -1068,6 +1118,8 @@ fn s1_marked_and_unmarked_parts_are_distinct() {
                                 elem_type_digest: elem_ty,
                                 parts: parts.clone(),
                                 marks: vec![1],
+                                spaces: Vec::new(),
+                                gap: None,
                             })
                         } else {
                             SiteDecision::NotSite

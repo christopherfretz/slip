@@ -306,6 +306,7 @@ fn case_image(demo_dir: &Path, d: &Demo, case_dir: &Path, src: &Path, tree: &Pat
 
 /// One case of a demo directory over the corpus at `corpus` (`src/` and
 /// `build/compile_commands.json`), with its work in `work` (removed first).
+#[allow(clippy::too_many_lines)] // one case, step by step
 fn measure(demo_dir: &Path, case: &str, corpus: &Path, work: &Path) -> Counts {
     let d = demo(&std::fs::read_to_string(demo_dir.join("demo.toml")).unwrap());
     let src = corpus.join("src");
@@ -381,6 +382,9 @@ fn measure(demo_dir: &Path, case: &str, corpus: &Path, work: &Path) -> Counts {
         declared,
         declared_id,
         image,
+        moved: None,
+        outcome_digest: false,
+        symbols: None,
         limit: 100_000,
         locate: 64,
     };
@@ -411,9 +415,8 @@ fn measure(demo_dir: &Path, case: &str, corpus: &Path, work: &Path) -> Counts {
     c.findings.sort();
     c.findings.dedup();
     c.noted_keys = noted.len();
-    let mut names: Vec<String> = noted.into_values().collect();
-    names.sort();
-    c.names = names;
+    c.names = noted.into_values().collect();
+    c.names.sort();
     c
 }
 

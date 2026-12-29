@@ -1,0 +1,2 @@
+indeterminate template <class> void f(N::Y<type-parameter-0-0> *)
+indeterminate template <class> void f(N::Y<type-parameter-0-0> *)::<operands>

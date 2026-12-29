@@ -67,12 +67,23 @@ fn write_cdb_standard(dir: &Path, compiler: &Path, files: &[&str], standard: &st
     db
 }
 
+/// Runs `slip`. A test whose image the comparison of the compiled programs
+/// refuses says so before, see `migrate_run/refused.rs`.
 fn run_slip_env(args: &[OsString], harness: Option<&str>) -> (i32, String, String) {
     run_slip_switched(args, harness, None)
 }
 
 /// The same with the trial switch of WP-827 set to `friend_lines`.
 fn run_slip_switched(
+    args: &[OsString],
+    harness: Option<&str>,
+    friend_lines: Option<&str>,
+) -> (i32, String, String) {
+    let args = &back_out::given(args);
+    refused::run(args, |args| run_slip_once(args, harness, friend_lines))
+}
+
+fn run_slip_once(
     args: &[OsString],
     harness: Option<&str>,
     friend_lines: Option<&str>,
@@ -3516,8 +3527,14 @@ mod wp636_proposals;
 #[path = "migrate_run/wp636_rejected_readers.rs"]
 mod wp636_rejected_readers;
 
+#[path = "migrate_run/one_loop.rs"]
+mod one_loop;
+#[path = "migrate_run/outcome_digest.rs"]
+mod outcome_digest;
 #[path = "migrate_run/wp636_stays.rs"]
 mod wp636_stays;
+#[path = "migrate_run/wp942_one_pass.rs"]
+mod wp942_one_pass;
 
 #[path = "migrate_run/derived_rows.rs"]
 mod derived_rows;
@@ -3536,11 +3553,47 @@ mod wp623_unedited;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/back_out.rs"]
+mod back_out;
+#[path = "migrate_run/changed_callee.rs"]
+mod changed_callee;
+#[path = "migrate_run/closed_world_limits.rs"]
+mod closed_world_limits;
+#[path = "migrate_run/could_find_rows.rs"]
+mod could_find_rows;
+#[path = "migrate_run/differing_rows.rs"]
+mod differing_rows;
+#[path = "migrate_run/emitted_ends.rs"]
+mod emitted_ends;
+#[path = "migrate_run/emitted_images.rs"]
+mod emitted_images;
+#[path = "migrate_run/emitted_outside.rs"]
+mod emitted_outside;
+#[path = "migrate_run/emitted_owners.rs"]
+mod emitted_owners;
+#[path = "migrate_run/emitted_proposals.rs"]
+mod emitted_proposals;
+#[path = "migrate_run/emitted_rows.rs"]
+mod emitted_rows;
+#[path = "migrate_run/emitted_texts.rs"]
+mod emitted_texts;
+#[path = "migrate_run/emitted_unlisted.rs"]
+mod emitted_unlisted;
+#[path = "migrate_run/equal_undecided.rs"]
+mod equal_undecided;
 #[path = "migrate_run/kept_callee.rs"]
 mod kept_callee;
+#[path = "migrate_run/kept_name_paths.rs"]
+mod kept_name_paths;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
+#[path = "migrate_run/no_moved_name.rs"]
+mod no_moved_name;
+#[path = "migrate_run/refused.rs"]
+mod refused;
 
+#[path = "migrate_run/computed_include.rs"]
+mod computed_include;
 #[path = "migrate_run/header_included_twice.rs"]
 mod header_included_twice;
 #[path = "migrate_run/tag_heads.rs"]
@@ -3754,6 +3807,8 @@ fn wp496_patch_failure_preserves_the_last_round() {
     assert_eq!(get_u64(&last, "movers"), Some(1));
 }
 
+#[path = "migrate_run/body_prefix_offered.rs"]
+mod body_prefix_offered;
 #[path = "migrate_run/guide_constraint_rows.rs"]
 mod guide_constraint_rows;
 #[path = "migrate_run/qualified_operators.rs"]
@@ -3781,5 +3836,48 @@ mod wp820_holds;
 #[path = "migrate_run/wp827_friend_lines.rs"]
 mod wp827_friend_lines;
 
+#[path = "migrate_run/conflict_list.rs"]
+mod conflict_list;
+#[path = "migrate_run/conflict_resolutions.rs"]
+mod conflict_resolutions;
+#[path = "migrate_run/destructor_qualifier.rs"]
+mod destructor_qualifier;
+#[path = "migrate_run/empty_parts.rs"]
+mod empty_parts;
+#[path = "migrate_run/expansion_error_place.rs"]
+mod expansion_error_place;
+#[path = "migrate_run/friend_block_5751.rs"]
+mod friend_block_5751;
+#[path = "migrate_run/front_end_fix_6863.rs"]
+mod front_end_fix_6863;
+#[path = "migrate_run/global_name_paths.rs"]
+mod global_name_paths;
+#[path = "migrate_run/item_symbols.rs"]
+mod item_symbols;
+#[path = "migrate_run/look_past.rs"]
+mod look_past;
+#[path = "migrate_run/look_past_keys.rs"]
+mod look_past_keys;
+#[path = "migrate_run/name_gaps.rs"]
+mod name_gaps;
+#[path = "migrate_run/printed_name_spaces.rs"]
+mod printed_name_spaces;
+#[path = "migrate_run/refuted_name_holds.rs"]
+mod refuted_name_holds;
+#[path = "migrate_run/static_init_5584.rs"]
+mod static_init_5584;
+#[path = "migrate_run/static_texts_5584.rs"]
+mod static_texts_5584;
+#[path = "migrate_run/steps_file.rs"]
+mod steps_file;
+#[path = "migrate_run/tried_candidates.rs"]
+mod tried_candidates;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]
 mod unnamed_namespace_uses;
+#[path = "migrate_run/unreached_asm.rs"]
+mod unreached_asm;
+#[path = "migrate_run/unsearched_places.rs"]
+mod unsearched_places;
+
+#[path = "migrate_run/written_stays.rs"]
+mod written_stays;

@@ -11,7 +11,7 @@ mod executable;
 use common::proc;
 
 use slip_exec::process::{
-    self, Child, Io, Killed, Limits, ProcSampler, SAMPLE_INTERVAL, Sample, Sampler,
+    self, Child, GroupSampler, Io, Killed, Limits, ProcSampler, SAMPLE_INTERVAL, Sample, Sampler,
 };
 use std::io::Read as _;
 use std::os::unix::process::ExitStatusExt as _;
@@ -216,6 +216,24 @@ fn s4_proc_sampler_reads_the_child() {
     let parsed = Sample::from_proc_status("Name:\tx\nVmHWM:\t  2048 kB\nVmRSS:\t  1024 kB\n");
     assert_eq!(parsed, Sample { rss: 1 << 20, hwm: 2 << 20 });
     assert_eq!(Sample::from_proc_status("VmRSS: lots\n"), Sample::default());
+}
+
+/// §4 "Sampling": what a child started counts for it; a compiler driver is
+/// small and waits for a compiler that is not.
+#[test]
+fn wp713_a_group_is_measured_with_what_the_child_started() {
+    let script = "sleep 30 & sleep 30 & printf w; wait";
+    let mut c = Child::spawn(&sh(script), stdout_only(), &Limits::default()).unwrap();
+    let mut ready = [0u8; 1];
+    c.take_stdout().unwrap().read_exact(&mut ready).unwrap();
+    // A list from before the two were started is replaced after an interval.
+    eventually("more than the child itself", || {
+        let one = ProcSampler.sample(c.id()).rss;
+        one > 0 && GroupSampler.sample(c.id()).rss > one
+    });
+    c.kill(Killed::Time);
+    c.wait().unwrap();
+    assert_eq!(GroupSampler.sample(u32::MAX), Sample::default());
 }
 
 /// §4 "Address-space cap": the wrapper applies the cap in KiB, turns core

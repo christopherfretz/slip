@@ -292,9 +292,10 @@ impl Offers {
             let mut claims =
                 edits.claims[at..].iter().take_while(|c| (c.file, c.lo, c.hi) == range);
             let Some(claim) = claims.next() else { continue };
-            // The mapper emits a T1 offer only for a refused stringized
-            // argument after checking every landing. Still match the
-            // original stance and unique range against this shard.
+            // The mapper emits a T1 offer only for a refused argument, one that
+            // is stringized or whose lookup had no answer, after checking every
+            // landing. Still match the original stance and unique range against
+            // this shard.
             let argument = claim.tiers == tiers::T1;
             if claim.stance != offer.original
                 || (claim.tiers != tiers::T0 && !argument)
@@ -668,6 +669,11 @@ impl Offers {
                 .pasted
                 .get(&site.file.path)
                 .is_some_and(|offsets| offsets.range(site.lo..site.hi).next().is_some());
+            // A path names one entity, so it is no cure where two readers bound two.
+            let mut keys =
+                readers.values().filter_map(|o| Some(o.candidates.first()?.expected.key));
+            let first = keys.next();
+            let agreed = keys.all(|key| Some(key) == first);
             for (&reader, offer) in readers {
                 // Exclude only the additional T1 offer. An existing mapped
                 // write or a file spelling still goes to the full judge.
@@ -675,30 +681,43 @@ impl Offers {
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::Pasted);
                     continue;
                 }
+                let texts = offer.candidates.iter().filter_map(|c| match &c.action {
+                    JudgeAction::Replace(bytes) => Some((1 + c.rung as u32, bytes)),
+                    JudgeAction::Keep => None,
+                });
+                let rung = |(rank, bytes): (u32, &Vec<u8>)| {
+                    (rank, Rung::replace(vec![Part::Literal(bytes.clone())]))
+                };
                 if offer.original == Stance::Keep && !proposals.refused(&site.physical()) {
                     // Uncontested keeps are comparison points. A refused
-                    // site may also use another reader's alternatives.
+                    // site may also use another reader's alternatives, and
+                    // a judgment can refuse the kept text itself.
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::None);
+                    if agreed {
+                        proposals.add_late(site.physical(), texts.map(rung));
+                    }
                     continue;
                 }
-                let rungs = offer
-                    .candidates
-                    .iter()
-                    .filter_map(|c| {
-                        let JudgeAction::Replace(bytes) = &c.action else { return None };
-                        Some((1 + c.rung as u32, Rung::replace(vec![Part::Literal(bytes.clone())])))
-                    })
-                    .collect();
                 // Entity keys of written roles are not necessarily unit
                 // keys. Only the shard supplies the latter.
                 proposals.add(Proposal {
                     site: site.physical(),
-                    rungs,
+                    rungs: texts.map(rung).collect(),
                     subjects: Vec::new(),
                     unit: Vec::new(),
                 });
             }
         }
+    }
+
+    /// The place of each offer, with its file and the key of what a reader bound.
+    pub(super) fn names(
+        &self,
+    ) -> impl Iterator<Item = (slip_reduce::ladder::Site, (Vec<u8>, Digest))> {
+        self.by_site.iter().filter_map(|(site, offers)| {
+            let key = offers.values().find_map(|o| Some(o.candidates.first()?.expected.key))?;
+            Some((site.physical(), (site.file.path.clone(), key)))
+        })
     }
 
     /// Role obligations always name entities in the pre-image key space.
@@ -903,15 +922,38 @@ pub(super) mod tests {
             ],
         };
         let mut offers = Offers::default();
-        offers.by_site.insert(site.clone(), BTreeMap::from([(Digest([3; 32]), keep)]));
+        offers.by_site.insert(site.clone(), BTreeMap::from([(Digest([3; 32]), keep.clone())]));
         // The second reader supplies only a refusal. Its shard has no replacement bytes.
-        for (reason, action) in [(Reason::None, JudgeAction::Keep), (Reason::SpellRejected, write)]
-        {
+        // WP-896: without one the text is written after a failure, not before.
+        for (reason, action, late) in [
+            (Reason::None, JudgeAction::Keep, Some(write.clone())),
+            (Reason::SpellRejected, write, None),
+        ] {
             let mut proposals = Proposals::default();
             proposals.observe(site.physical(), &[expected.key], reason);
             offers.propose(&mut proposals);
-            let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+            let mut ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
             assert_eq!(offers.sweep_actions(&ladders)[&site], action, "{reason:?}");
+            let at = site.physical();
+            let rungs: Vec<_> = ladders.sites[&at].late().iter().map(|(_, r)| r.clone()).collect();
+            assert_eq!(rungs.len(), usize::from(late.is_some()), "{reason:?}");
+            for (rung, action) in rungs.iter().zip(late) {
+                assert!(ladders.retry(&at, rung));
+                assert_eq!(offers.sweep_actions(&ladders)[&site], action);
+            }
+        }
+        // WP-896: a path names one entity. It is offered where all readers bound the same.
+        for (key, late) in [(expected.key, 1), (Digest([4; 32]), 0)] {
+            let mut other = keep.clone();
+            for candidate in &mut other.candidates {
+                candidate.expected.key = key;
+            }
+            let readers = [(Digest([3; 32]), keep.clone()), (Digest([5; 32]), other)];
+            offers.by_site.insert(site.clone(), BTreeMap::from(readers));
+            let mut proposals = Proposals::default();
+            offers.propose(&mut proposals);
+            let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+            assert_eq!(ladders.sites[&site.physical()].late().len(), late);
         }
     }
 
@@ -1271,6 +1313,9 @@ pub(super) mod tests {
             owned_lists: None,
             ownership_pending: None,
             pending_sites: None,
+            differing_rows: None,
+            outcome_digest: None,
+            symbols: None,
             pins: None,
             cmdline_skipped: None,
             token_homes: None,
@@ -1280,6 +1325,8 @@ pub(super) mod tests {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            uncovered: None,
+            fresh_name: None,
             base_image: None,
         };
         shard.validate().unwrap();
@@ -1600,6 +1647,30 @@ pub(super) mod tests {
             assert_eq!(project(maps, proposals), reference);
         }
     }
+    /// Makes of a verified reader one with a single row that differs.
+    fn row_differs(shard: &mut Shard) {
+        use slip_model::differing::{DifferingRow, HolderKind, RowHolder, RowSites};
+        use slip_model::verdict::{Finding, FindingKind, VerdictKind};
+        let kind = FindingKind::DerivedChanged;
+        let (key, file, name) = (Digest([9; 32]), b"/src/shared.h".to_vec(), "f<int>".to_owned());
+        let verdict = shard.verdict.as_mut().unwrap();
+        (verdict.kind, verdict.total) = (VerdictKind::Mismatch, 1);
+        let (pre, post) = (Some(Digest([10; 32])), Some(Digest([11; 32])));
+        let (f, n) = (file.clone(), name.clone());
+        verdict.findings =
+            vec![Finding { kind, key: Some(key), file: f, pre, post, name: n, location: None }];
+        for counter in &mut shard.counters {
+            if ["verify.findings", "verify.findings.derived_changed"].contains(&&*counter.name) {
+                counter.value = 1;
+            }
+        }
+        let units = vec![Digest([12; 32])];
+        let place = RowHolder { kind: HolderKind::Compiled, units, file: file.clone(), line: 1 };
+        let pre = Some(RowSites { holders: vec![place], ..RowSites::default() });
+        shard.differing_rows =
+            Some(vec![DifferingRow { key, kind, assertion: false, file, name, pre, post: None }]);
+    }
+
     #[test]
     fn wp477_ordinary_spelling_failures_keep_the_exact_post_slot_and_expected_key() {
         use super::super::{issues, publication};
@@ -1636,12 +1707,23 @@ pub(super) mod tests {
             spelling_roles: vec![],
             residue: vec![],
         };
-        for reason in ["unseen", "denotes_other", "passed"] {
+        // WP-799: the reader is verified, or rejected for a row that differs,
+        // and then the comparison accepts it. The spelling counts all the same.
+        let reasons = ["unseen", "denotes_other", "passed"];
+        for (reason, differs) in reasons.into_iter().flat_map(|r| [(r, false), (r, true)]) {
             let mut report = Report::new(header.clone(), &declared);
             report.enable_migration_verdicts();
             report.overlay(image, &overlay);
-            if reason != "unseen" {
-                let shard = verified_reader(reader, &header, image, &input, reason == "passed");
+            if reason != "unseen" || differs {
+                let mut shard = verified_reader(reader, &header, image, &input, reason == "passed");
+                if differs {
+                    row_differs(&mut shard);
+                }
+                if reason == "unseen"
+                    && let Some(spellings) = &mut shard.spellings
+                {
+                    spellings.failed.clear();
+                }
                 let pre = Some(MapShard::Read { status: Status::Ok, id: Digest([7; 32]) });
                 report.add_at(0, &reader, b"/src/a.cpp", Some(&shard), pre);
             }
@@ -1662,8 +1744,16 @@ pub(super) mod tests {
             }
             let fold = issues::tests::fold_with_movers(&[key]);
             let plan = (&fold, [].as_slice());
-            let verdict =
+            let mut verdict =
                 publication::verdict_of(&report, &checked, &overlay, 1, BTreeSet::new(), plan);
+            assert_eq!(verdict.rejected.contains_key(&reader), differs);
+            assert_eq!(verdict.undecided.contains_key(&reader), differs);
+            assert!(!differs || !verdict.accepts());
+            // Without a source image to compare with, a reader is not judged.
+            let gap = BTreeSet::from([reader]);
+            let without = publication::verdict_of(&report, &checked, &overlay, 1, gap, plan);
+            assert!(without.rejected.is_empty() && without.undecided.is_empty());
+            verdict.accept(&super::super::second::tests::covered(reader));
             assert!(verdict.rejected.is_empty());
             if reason == "passed" {
                 assert!(checked.failed_spellings.is_empty());

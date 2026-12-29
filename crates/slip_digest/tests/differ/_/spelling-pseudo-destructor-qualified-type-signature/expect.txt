@@ -1,0 +1,2 @@
+added template <class, class> decltype(p->~B2()) f(type-parameter-0-0 *)
+removed template <class, class> decltype(p->~A()) f(type-parameter-0-0 *)

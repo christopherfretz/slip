@@ -278,6 +278,7 @@ fn map_shard(
         instances: vec![],
         insertions,
         insert_groups: vec![],
+        free_in: None,
     };
     edits.normalise();
     let shard = Shard {
@@ -309,6 +310,9 @@ fn map_shard(
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        outcome_digest: None,
+        symbols: None,
         cmdline_skipped: None,
         read_only_cuts: None,
         made_by: None,
@@ -317,6 +321,8 @@ fn map_shard(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     };
     shard.validate().unwrap();

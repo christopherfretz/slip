@@ -15,9 +15,11 @@ use std::fs;
 use std::path::Path;
 
 use super::built::with_linker;
+use super::emitted_texts::listed_texts;
 use super::wp438_judge::run_with_standard;
 use super::wp571_split::LADDERS;
 use super::wp584_compilers::published;
+use super::wp636_stays::{causes, same_value};
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -376,6 +378,7 @@ fn check_wrong_twin(case_name: &str, dep: &str, src: &str, standard: &str) {
 /// changed value or build error across C++17, C++20, and C++23.
 #[test]
 fn wp766_wrong_twins_with_destination_operator_never_change_value() {
+    let _back_out = back_out::back_out();
     let better_dep = "struct Tag { int v; };\nnamespace acme { inline int operator+(Tag, int) { return 99; } }\n";
     let better_src = r#"#include "dep/ro.h"
 namespace legacy {
@@ -662,10 +665,12 @@ int main() { return T(legacy::operator""_x(4)) + legacy::operator""_x(3); }
 
 /// Qualified operators in a stringized macro argument join the accepted G-str
 /// rule (`spec/verify.md` §4.4): a runtime string-reading macro publishes as
-/// its identifier twin does, while a length-dependent `sizeof(#E)` refuses, in
-/// the engine at C++17, C++20 and C++23.
+/// its identifier twin does, while a length-dependent `sizeof(#E)` keeps the
+/// text and with it the operator (WP-884), in the engine at C++17, C++20 and
+/// C++23.
 #[test]
-fn wp766_stringized_macro_arg_operator_follows_g_str() {
+fn wp766_an_operator_in_a_printed_argument_read_at_run_time_is_published_stated_limit() {
+    let _back_out = back_out::back_out();
     let g_str_src = r"#define T(E) (sum(#E) + (E))
 inline int sum(const char *s) { int n = 0; while (*s) n += *s++; return n % 97; }
 namespace legacy {
@@ -674,7 +679,8 @@ inline int operator+(C a, C b) { return a.v * 10 + b.v; }
 }
 int main() { legacy::C a{3}, b{4}; return T(legacy::operator+(a, b)); }
 ";
-    // When stringized length affects a type (`sizeof(#E)`), verify refuses.
+    // When stringized length affects a type (`sizeof(#E)`), verify refuses the
+    // changed text. The operator that it names stays, and only `C` moves.
     let sizeof_src = r"#define S(E) (static_cast<int>(sizeof(#E)) + (E))
 namespace legacy {
 struct C { int v; };
@@ -692,11 +698,17 @@ int main() { legacy::C a{3}, b{4}; return S(legacy::operator+(a, b)); }
         );
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
         assert!(patch.contains("T(acme::operator+(a, b))"), "{standard}:\n{patch}");
+        let moved = [("legacy::operator+(a, b)", "acme::operator+(a, b)")];
+        assert_eq!(listed_texts(&summary), moved, "{standard}");
 
         let root2 = test_root(&format!("wp766-g-str-sizeof-{standard}"));
         let summary2 = run_with_standard(&root2, "40", sizeof_src, "", &[], JUDGED, standard);
         let patch2 = fs::read_to_string(root2.join("final.patch")).unwrap_or_default();
-        assert!(patch2.is_empty(), "{standard}: sizeof(#E) must refuse:\n{patch2}\n{summary2:?}");
+        let kept = "refuted_name: legacy::operator+(legacy::C, legacy::C)";
+        assert_eq!(causes(&root2, &summary2), [kept], "{standard}");
+        assert_eq!(get_str(&summary2, "stop_reason"), Some("refusal_free"), "{standard}");
+        assert!(!patch2.contains("acme::operator+"), "{standard}: sizeof(#E):\n{patch2}");
+        same_value(standard, &root2, &summary2, 31);
     }
 }
 
@@ -759,11 +771,13 @@ int main() {
 
 /// Unqualified operator calls (`operator+(Tag{3}, 4)`, plain and inside a
 /// macro argument) stay outside WP-766's qualified-name admission: each mode's
-/// end is pinned as a known cost, and dropping `RouteKind::Qualified` in
+/// end is pinned as a known cost (the engine keeps the caller, of the call in the
+/// macro since WP-898), and dropping `RouteKind::Qualified` in
 /// either `anchor_piece` or `qualified_operator_anchor` fails this test. All
 /// three modes run at C++17, C++20 and C++23.
 #[test]
 fn wp766_unqualified_operator_call_stays_unadmitted() {
+    let _back_out = back_out::back_out();
     let ro_h = "struct Tag { int v; };\n\
                 namespace legacy { inline int operator+(Tag a, int b) { return a.v + b; } }\n";
     let plain_src = r#"#include "dep/ro.h"
@@ -802,7 +816,22 @@ int main() { return legacy::go(); }
                 );
 
                 match (variant, mode_name) {
-                    ("plain" | "macro", "engine") | ("macro", "ladders") => {
+                    ("plain" | "macro", "engine") => {
+                        // `go` holds the call, and `mv` moves (WP-884).
+                        assert_eq!(
+                            causes(&root, &summary),
+                            ["refuted_name: legacy::go()"],
+                            "{tag}"
+                        );
+                        assert_eq!(
+                            get_str(&summary, "stop_reason"),
+                            Some("refusal_free"),
+                            "{tag}: {summary:?}"
+                        );
+                        assert_eq!(movers, Some(1), "{tag}: {summary:?}");
+                        same_value(standard, &root, &summary, 8);
+                    }
+                    ("macro", "ladders") => {
                         assert_eq!(
                             get_str(&summary, "stop_reason"),
                             Some("base_verified"),
@@ -859,10 +888,10 @@ int legacy::operator+(C a, C b) { return a.v + b.v; }
 ";
 
 /// Runs `MACRO_WRITTEN_COMMON` and `form`, a name of `legacy::operator+` that
-/// the requalifier refuses with `code`, at C++17, C++20 and C++23. The engine
-/// ends as `base_verified` and changes no file. In the ordinary mode the
-/// operator stays, pinned by that code alone, `form` stays as written, and `C`
-/// moves. `caller`, given the namespace that holds `C`, is a `main` appended to
+/// the requalifier refuses with `code`, at C++17, C++20 and C++23. In both
+/// modes the operator stays, `form` stays as written, and `C` moves: in the
+/// engine for the refuted name (WP-884), in the ordinary mode pinned by that
+/// code alone. `caller`, given the namespace that holds `C`, is a `main` appended to
 /// the compiled copies where `form` has none; the program returns 7 before and
 /// after.
 fn check_macro_written_name(
@@ -877,24 +906,22 @@ fn check_macro_written_name(
             let tag = format!("wp814-{case}-{standard}-{mode_name}");
             let root = test_root(&tag);
             let summary = run_with_standard(&root, "40", &src, "", &[], mode, standard);
-            let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
             let stop = get_str(&summary, "stop_reason");
             let census = summary.get("stayer_census").expect("stayer_census");
             let movers = get_u64(census, "movers");
             if mode_name == "engine" {
-                assert_eq!(stop, Some("base_verified"), "{tag}: {summary:?}");
-                assert!(patch.is_empty(), "{tag}: expected empty patch:\n{patch}");
-                assert_eq!(movers, Some(0), "{tag}: {summary:?}");
-                continue;
+                let kept = "refuted_name: legacy::operator+(legacy::C, legacy::C)";
+                assert_eq!(causes(&root, &summary), [kept], "{tag}");
+            } else {
+                assert_eq!(
+                    get_u64(
+                        census.get("pinned_by_class").expect("pinned_by_class"),
+                        &format!("spell_rejected:{code}")
+                    ),
+                    Some(1),
+                    "{tag}: expected pin {code}: {summary:?}"
+                );
             }
-            assert_eq!(
-                get_u64(
-                    census.get("pinned_by_class").expect("pinned_by_class"),
-                    &format!("spell_rejected:{code}")
-                ),
-                Some(1),
-                "{tag}: expected pin {code}: {summary:?}"
-            );
             assert_eq!(stop, Some("refusal_free"), "{tag}: {summary:?}");
             assert_eq!(movers, Some(1), "{tag}: only C moves: {summary:?}");
             assert_eq!(get_u64(census, "stayers"), Some(1), "{tag}: {summary:?}");
@@ -923,6 +950,7 @@ fn call_through_ns2(namespace: &str) -> String {
 /// (`using_operator_anchor`, `spec/landed/harness/WP-404.md`).
 #[test]
 fn wp814_macro_keyword_in_a_using_declarator_is_refused() {
+    let _back_out = back_out::back_out();
     check_macro_written_name(
         "using-object-macro",
         "namespace ns2 { using legacy::OPER +; }",
@@ -935,6 +963,7 @@ fn wp814_macro_keyword_in_a_using_declarator_is_refused() {
 /// argument (`using_operator_anchor`, `spec/landed/harness/WP-404.md`).
 #[test]
 fn wp814_macro_argument_keyword_in_a_using_declarator_is_refused() {
+    let _back_out = back_out::back_out();
     check_macro_written_name(
         "using-macro-argument",
         "namespace ns2 { using legacy::ID(operator) +; }",
@@ -948,6 +977,7 @@ fn wp814_macro_argument_keyword_in_a_using_declarator_is_refused() {
 /// the site does (`operator_anchor`, `spec/landed/harness/WP-404.md`).
 #[test]
 fn wp814_macro_argument_operator_name_in_a_call_is_refused() {
+    let _back_out = back_out::back_out();
     check_macro_written_name(
         "call-macro-argument",
         "int main() { legacy::C a{3}, b{4}; return I(legacy::ID(operator+)(a, b)); }",
@@ -961,6 +991,7 @@ fn wp814_macro_argument_operator_name_in_a_call_is_refused() {
 /// `spec/landed/harness/WP-404.md`).
 #[test]
 fn wp814_macro_keyword_in_a_call_is_refused() {
+    let _back_out = back_out::back_out();
     check_macro_written_name(
         "call-object-macro",
         "int main() { legacy::C a{3}, b{4}; return legacy::OPER +(a, b); }",

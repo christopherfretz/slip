@@ -893,8 +893,10 @@ case "$cmd" in
     done
     mkdir -p "$store"
     cp -R "$STAGE/store/." "$store/"
-    [ -n "$patch" ] && cp "$STAGE/final.patch" "$patch"
-    [ -n "$vfs" ] && cp "$STAGE/vfs.json" "$vfs"
+    if [ ! -f "$STAGE/publish-nothing" ]; then
+      [ -n "$patch" ] && cp "$STAGE/final.patch" "$patch"
+      [ -n "$vfs" ] && cp "$STAGE/vfs.json" "$vfs"
+    fi
     [ -n "$decl" ] && cp "$STAGE/declared.decl" "$decl"
     [ -n "$summary" ] && cp "$STAGE/summary.json" "$summary"
     if [ -f "$STAGE/migrate-stderr" ]; then
@@ -7650,6 +7652,8 @@ fn wp480_empty_shard(observer: Digest, phase: Phase, round: u64) -> slip_model::
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -7658,6 +7662,9 @@ fn wp480_empty_shard(observer: Digest, phase: Phase, round: u64) -> slip_model::
         causes: None,
         blame: None,
         one_sided_derived: None,
+        outcome_digest: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }
@@ -9278,6 +9285,55 @@ fn wp584_harness_forwards_the_judged_control_and_its_budget() {
     }
 }
 
+/// WP-942: a judged control that publishes nothing ends with status 1 and writes
+/// no patch. That is a result. With `--back-out`, which is passed on, the same
+/// status is a failure, and so it is if there is an overlay.
+#[test]
+fn wp942_a_run_that_publishes_nothing_is_a_result() {
+    let run = |target: bool, flags: &[&str], overlay: bool| {
+        let fx = target_fixture();
+        let path = fx.stage.join("summary.json");
+        let mut summary = read_json(&path);
+        *edit_field(&mut summary, "site_ladders") = Value::Bool(true);
+        *edit_field(&mut summary, "judge_rounds") = Value::Int(3);
+        *edit_field(&mut summary, "stop_reason") = Value::Str("conflicts".into());
+        *edit_field(&mut summary, "plan_state") = Value::Str("conflicts".into());
+        if !overlay {
+            *edit_field(&mut summary, "overlay") = Value::Null;
+            *edit_field(&mut summary, "changed_files") = Value::Array(Vec::new());
+            let Value::Array(units) = edit_field(&mut summary, "units") else { unreachable!() };
+            for unit in units {
+                *edit_field(unit, "edited") = Value::Bool(false);
+            }
+            fs::write(fx.stage.join("publish-nothing"), "").unwrap();
+        }
+        write_json(&path, &summary);
+        fs::write(fx.stage.join("migrate-exit"), "1").unwrap();
+        let mut out = Vec::new();
+        let ran = if target {
+            let slip = fx.slip.display().to_string();
+            let args = strs(&["mini-all", "--no-tests", "--slip", &slip, "-j", "1"]);
+            let opts = targets::parse_run_args(&[args, strs(flags)].concat()).unwrap();
+            targets::run(&fx.repo, &opts, &fx.env(), &mut out).map_err(|e| format!("{e:?}"))
+        } else {
+            let args = [fixture_args(&fx, "1"), strs(flags)].concat();
+            migrate::run(&fx.repo, &args, &fx.env(), &mut out).map_err(|e| format!("{e:?}"))
+        };
+        let calls = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+        let call = calls.lines().find(|l| l.starts_with("migrate run ")).unwrap().to_owned();
+        (ran, call.contains(" --judged-control --back-out"))
+    };
+    let failed = |ran: Result<bool, String>| ran.unwrap_err().contains("`slip migrate run` failed");
+    for target in [true, false] {
+        assert_eq!(run(target, &["--judged-control"], false), (Ok(true), false));
+        let (ran, passed) = run(target, &["--judged-control", "--back-out"], false);
+        assert!(failed(ran) && passed);
+        assert!(failed(run(target, &["--judged-control"], true).0));
+    }
+    let alone = strs(&["mini-all", "--back-out"]);
+    assert!(targets::parse_run_args(&alone).unwrap_err().contains("requires --judged-control"));
+}
+
 /// Both corpus commands print how many units stay for how many rejected
 /// readers, and the history point has the searches that the numbers are from.
 /// What stays before the first judgment (WP-726) is not in the counts.
@@ -9384,4 +9440,82 @@ fn wp480_iteration_rejected_verify_shard_with_errors_is_not_refused() {
         !msg.contains("Diagnosed"),
         "a Rejected verify shard must not hit the Diagnosed refusal: {msg}"
     );
+}
+
+/// WP-713, `spec/landed/migrate/WP-713.md` §8: the options reach the run, and
+/// a result with commands that were not compiled, or with a reader that is not
+/// confirmed, says so.
+#[test]
+fn wp713_a_run_with_an_exception_is_recorded_as_such() {
+    let fx = target_fixture();
+    let path = fx.stage.join("summary.json");
+    let mut args = fixture_args(&fx, "1");
+    fs::write(fx.stage.join("migrate-exit"), "4").unwrap();
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).is_err());
+    args.extend(strs(&["--compiler", "g++=/opt/g++", "--allow-not-compiled", "icc"]));
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).is_err(), "nothing is named");
+    let lines = Value::Array(vec![Value::Str("NOT COMPILED: 2 commands, icc".into())]);
+    let mut summary = read_json(&path);
+    let Value::Object(fields) = &mut summary else { unreachable!() };
+    fields.push(("not_compiled".into(), lines.clone()));
+    write_json(&path, &summary);
+    let mut out = Vec::new();
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut out).unwrap());
+    let cmd = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+    assert!(cmd.contains(" --compiler g++=/opt/g++ --allow-not-compiled icc"), "{cmd}");
+    assert!(String::from_utf8(out).unwrap().contains("[NOT COMPILED: 2 commands, icc]"));
+    let result = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
+    assert_eq!(result.get("not_compiled"), Some(&lines));
+    let history = fs::read_to_string(history_path(&fx.repo, "mini")).unwrap();
+    let last = json::parse(history.lines().last().unwrap().as_bytes()).unwrap();
+    assert_eq!(last.get("not_compiled"), Some(&lines));
+    // Status 5 is the stronger one, and the result has both lists.
+    fs::write(fx.stage.join("migrate-exit"), "5").unwrap();
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).is_err());
+    args.extend(strs(&["--publish-unconfirmed", "/src/m.cpp"]));
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).is_err(), "not named");
+    let named = Value::Array(vec![Value::Str("NOT CONFIRMED: 1 commands, /src/m.cpp".into())]);
+    let Value::Object(fields) = &mut summary else { unreachable!() };
+    fields.push(("not_confirmed".into(), named.clone()));
+    write_json(&path, &summary);
+    assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap());
+    let result = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
+    assert_eq!(result.get("not_compiled"), Some(&lines));
+    assert_eq!(result.get("not_confirmed"), Some(&named));
+}
+
+/// The same for a compiler that stood in for another, and for commands that do
+/// not say what they read.
+#[test]
+fn wp713_a_run_with_another_compiler_or_an_unknown_command_is_recorded_as_such() {
+    for (status, option, name, line) in [
+        (
+            "4",
+            "--compiler",
+            "compiled_by_another",
+            "COMPILED BY ANOTHER: 2 commands, c++ by g++ (1)",
+        ),
+        ("5", "--allow-not-asked", "not_confirmed", "NOT CONFIRMED: 2 commands, nasm, which"),
+    ] {
+        let fx = target_fixture();
+        let path = fx.stage.join("summary.json");
+        let mut args = fixture_args(&fx, "1");
+        fs::write(fx.stage.join("migrate-exit"), status).unwrap();
+        let lines = Value::Array(vec![Value::Str(line.into())]);
+        let mut summary = read_json(&path);
+        let plain = summary.clone();
+        let Value::Object(fields) = &mut summary else { unreachable!() };
+        fields.push((name.into(), lines.clone()));
+        write_json(&path, &summary);
+        assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).is_err(), "{option}");
+        args.extend(strs(&[option, "c++=/opt/c++"]));
+        assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).unwrap(), "{option}");
+        let cmd = fs::read_to_string(fx.stage.join("slip-args")).unwrap();
+        assert!(cmd.contains(&format!(" {option} c++=/opt/c++")), "{cmd}");
+        let result = read_json(&result_path(&fx.repo, "mini", "legacy", "acme"));
+        assert_eq!(result.get(name), Some(&lines), "{option}");
+        write_json(&path, &plain);
+        assert!(migrate::run(&fx.repo, &args, &fx.env(), &mut Vec::new()).is_err(), "not named");
+    }
 }

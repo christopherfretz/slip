@@ -1,7 +1,7 @@
-//! The `relaxed` section of a verify shard (section 45, `spec/model.md` §8;
+//! The `relaxed` section of a verify shard (section 58, `spec/model.md` §8;
 //! `docs/design/notes/m4-trusted-base-gaps.md` §1.1, §1.3; work package WP-187).
 //!
-//! Plain data for accepted relaxed-pair differences and the four tagged
+//! Plain data for accepted relaxed-pair differences and the tagged
 //! hashes that define a unit's relaxed digest, frame digest, site payload
 //! digest and pattern digest. The binary and JSON forms are implemented in
 //! `formats::relaxed`.
@@ -23,6 +23,9 @@ pub const RELAXED_FRAME_TAG: &str = "slip.relaxed.frame.v1";
 /// `H("slip.relaxed.payload.v1", strict_payload)`.
 pub const RELAXED_PAYLOAD_TAG: &str = "slip.relaxed.payload.v1";
 
+/// Tag of a literal's text digest: `H("slip.relaxed.text.v1", bytes)`.
+pub const RELAXED_TEXT_TAG: &str = "slip.relaxed.text.v1";
+
 /// Tag of an accepted pair's pattern digest:
 /// `H("slip.relaxed.pattern.v1", class, key, frame, count, per set site: pre payload, post payload)`.
 pub const RELAXED_PATTERN_TAG: &str = "slip.relaxed.pattern.v1";
@@ -39,6 +42,13 @@ pub enum SiteKind {
     DeferredString = 3,
     /// Same as `DeferredString`, with only deferred holders in this unit.
     UnwitnessedString = 4,
+    /// The operator list of a dependent range-for (byte `4` in `stream'`;
+    /// nothing follows; WP-876). A set whose elements have no class.
+    Statement = 5,
+    /// A `static_assert` in the member list of its class (byte `3` in
+    /// `stream'`; the list follows, with the assertion's relaxed digest in
+    /// place of its key; WP-877). `payload` is that key.
+    Member = 6,
 }
 
 /// One element of a set site's found set (`spec/digest.md` §8,
@@ -84,6 +94,17 @@ pub const SCOPED_STAYER: u64 = 4;
 /// a dependency's, or one the edit did not move; WP-189 FR4). A gained element
 /// passes (the §8 limit, `pattern_accepted`: a gain the edit did not create).
 pub const SCOPED_EXISTING: u64 = 5;
+
+/// A place in a printed macro argument where one of its tokens starts exactly
+/// where the token before it ends, both spelled in one real file
+/// (`spec/model.md` §8.11, WP-891). One space more there changes no token.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Gap {
+    /// Subject path of the file.
+    pub path: Vec<u8>,
+    /// Byte offset in the image that the gap belongs to.
+    pub offset: u64,
+}
 
 /// One site of a [`RelaxedUnit`] (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
 #[allow(
@@ -132,6 +153,39 @@ pub struct RelaxedSite {
     pub main: bool,
     /// Kind 2 (string): claim indices of its markers, in order (§1.1, §4.2).
     pub marks: Vec<u64>,
+    /// Kind 2 (string): the tokens inside a marked run that have white space
+    /// before them, ascending: which run of the site, and how many tokens of the
+    /// run follow the token. Not the first token of a run, whose white space is
+    /// unmarked content. Part of no digest: `payload` has the bytes, and step 2r
+    /// compares this apart (WP-929). In memory only.
+    pub spaces: Vec<(u64, u64)>,
+    /// Kind 2 (string): [`text_digest`] of the literal's bytes. Part of no
+    /// digest.
+    pub text: Option<Digest>,
+    /// Kind 2 (string): the first gap of the printed argument. Part of no
+    /// digest.
+    pub gap: Option<Gap>,
+}
+
+impl RelaxedSite {
+    /// The site of the assertion `key` in the member list of its class.
+    pub fn member(key: Digest) -> RelaxedSite {
+        RelaxedSite {
+            kind: SiteKind::Member,
+            payload: key,
+            keep: false,
+            rows: 0,
+            hider: false,
+            clear: false,
+            hider_refs: Vec::new(),
+            elems: Vec::new(),
+            main: false,
+            marks: Vec::new(),
+            spaces: Vec::new(),
+            text: None,
+            gap: None,
+        }
+    }
 }
 
 /// One unwitnessed changed site (set or string) folded over a verify run
@@ -165,6 +219,8 @@ pub struct RelaxedUnit {
     pub frame: Digest,
     /// Sites in the order of `stream'`, then `list'`.
     pub sites: Vec<RelaxedSite>,
+    /// See [`Accepted::entity`].
+    pub entity: Option<Digest>,
     /// Display name of the unit (`spec/verify.md` §6.1), copied into
     /// [`Accepted::name`] (clipped to 4096 bytes) when step 2r accepts the pair.
     pub name: String,
@@ -237,6 +293,18 @@ pub struct Accepted {
     /// Number of string sites whose strict payloads differed, those in
     /// `changed` included.
     pub strings: u64,
+    /// [`text_digest`] of those literals in the source and in the image, in
+    /// ascending order of the pairs: at most `strings`. One without a recorded
+    /// text is not among them, so nothing may rest on its text.
+    pub texts: Vec<(Digest, Digest)>,
+    /// The first [`Gap`] of the argument that each of those literals prints, in
+    /// the source and in the image, in ascending order of the pairs: at most
+    /// `strings`. A literal that lacks a gap on one side is not among them.
+    pub gaps: Vec<(Gap, Gap)>,
+    /// The mapped `KeyId` of the entity whose definition or value the unit
+    /// holds. `None` for any other part, as a default argument: the code of
+    /// its caller holds that.
+    pub entity: Option<Digest>,
     /// The file of the unit's differing group, as a finding's `file`
     /// (`spec/verify.md` §6.1).
     pub file: Vec<u8>,
@@ -264,6 +332,12 @@ pub fn frame_digest(stream_prime: &[u8], list_prime: &[u8]) -> Digest {
 /// `H("slip.relaxed.payload.v1", strict_payload)` (`spec/digest.md` §8).
 pub fn payload_digest(strict_payload: &[u8]) -> Digest {
     tagged_digest(RELAXED_PAYLOAD_TAG, strict_payload)
+}
+
+/// `H("slip.relaxed.text.v1", bytes)`: the value of a string literal without
+/// its terminator (`spec/model.md` §8.11).
+pub fn text_digest(bytes: &[u8]) -> Digest {
+    tagged_digest(RELAXED_TEXT_TAG, bytes)
 }
 
 /// Recomputes a set site's [`payload_digest`] from its elements:
@@ -319,6 +393,36 @@ pub fn pattern_digest(
         e.digest(pre).digest(post);
     }
     tagged_digest(RELAXED_PATTERN_TAG, e.as_bytes())
+}
+
+/// A member of a class instance whose key is its content: a `static_assert`, a
+/// friend, a `consteval` block (`spec/digest.md` §3.3; WP-908).
+///
+/// Another function selected in it gives another key, which has no counterpart to
+/// compare; the class says what it belongs with. The walk gives one per such unit
+/// (`slip_digest::Output::contents`), sorted. Part of no digest and of no shard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MemberContent {
+    /// The key of the class.
+    pub class: Digest,
+    /// The key of the member.
+    pub key: Digest,
+}
+
+/// A unit of a successful substitution, and the digest of the same stream without the
+/// candidates that the substitution tried and dropped (WP-937).
+///
+/// Two units of one key that differ, whose `kept` are equal, differ only in what was
+/// tried. The walk gives one per such unit (`slip_digest::Output::kept_parts`), sorted.
+/// Part of no digest and of no shard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct KeptPart {
+    /// The unit's key.
+    pub key: Digest,
+    /// The unit's strict digest.
+    pub digest: Digest,
+    /// The digest of what the substitution keeps.
+    pub kept: Digest,
 }
 
 /// What one failed substitution attempt's selection places prove

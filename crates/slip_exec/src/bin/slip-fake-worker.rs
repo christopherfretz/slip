@@ -121,6 +121,9 @@ fn ok_shard(job: &Job) -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        outcome_digest: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -130,6 +133,8 @@ fn ok_shard(job: &Job) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: (job.phase == slip_model::Phase::Map).then_some(job.base_image).flatten(),
     }
 }

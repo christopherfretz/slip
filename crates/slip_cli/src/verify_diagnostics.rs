@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use slip_model::formats::content_id;
+use slip_model::keys::KeyKind;
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{DiagnosticPoint, Digest, MigrationDiagnostic, Shard, Status};
 
@@ -69,6 +70,7 @@ pub fn read(
     Some(diagnostics)
 }
 
+use slip_kiln::diagnostics::{Declared, Ruled};
 pub(crate) use slip_kiln::diagnostics::{Diagnostic, Kind, Site, UnitEvidence};
 
 pub(crate) type Diagnostics = std::collections::BTreeMap<Digest, UnitEvidence>;
@@ -137,7 +139,7 @@ pub(crate) fn write_ladder(
     let mut e = Encoder::new();
     e.digest(&plan).digest(&id).bool(unit.cut_short).count(unit.diagnostics.len());
     for diagnostic in &unit.diagnostics {
-        e.str(&diagnostic.message).count(diagnostic.sites.len());
+        e.str(&diagnostic.id).str(&diagnostic.message).count(diagnostic.sites.len());
         for site in &diagnostic.sites {
             let input = inputs
                 .binary_search(&site.file)
@@ -155,6 +157,24 @@ pub(crate) fn write_ladder(
             .binary_search_by(|f| f.path.cmp(path))
             .map_err(|_| std::io::Error::other("namespace outside the post-image"))?;
         e.str(name).uv(input as u64).uv(*offset);
+    }
+    // What the list of causes alone reads. It never fails the shard.
+    let index = |(path, offset): &(Vec<u8>, u64)| {
+        let input = inputs.binary_search_by(|f| f.path.cmp(path)).ok()?;
+        (*offset < inputs[input].size).then_some([input as u64, *offset])
+    };
+    let rows = unit.declared.iter();
+    let rows = rows.filter_map(|row| Some((index(&row.written)?, index(&row.expanded)?, row)));
+    let declared: Vec<_> = rows.collect();
+    e.count(declared.len());
+    for (written, expanded, row) in declared {
+        for n in written.into_iter().chain(expanded) {
+            e.uv(n);
+        }
+        e.digest(&row.key).uv(row.kind.code()).str(&row.name).bool(row.source.is_some());
+        if let Some(source) = row.source {
+            e.digest(&source.unit).digest(&source.key);
+        }
     }
     let path = dir.join(format!("{id}.ladder"));
     let tmp = crate::verify_cmd::beside(&path);
@@ -180,7 +200,7 @@ pub(crate) fn read_ladder(
     }
     let mut diagnostics = Vec::new();
     for _ in 0..count {
-        let message = d.str().ok()?.to_owned();
+        let (id, message) = (d.str().ok()?.to_owned(), d.str().ok()?.to_owned());
         let mut sites = Vec::new();
         for _ in 0..d.count().ok()? {
             let kind = *KINDS.get(usize::try_from(d.uv().ok()?).ok()?)?;
@@ -193,7 +213,7 @@ pub(crate) fn read_ladder(
             }
             sites.push(Site { file: file.clone(), lo, hi, kind });
         }
-        diagnostics.push(Diagnostic { message, sites });
+        diagnostics.push(Diagnostic { id, message, sites });
     }
     let mut openings = std::collections::BTreeMap::new();
     for _ in 0..d.count().ok()? {
@@ -207,8 +227,27 @@ pub(crate) fn read_ladder(
             return None;
         }
     }
+    let mut declared = Vec::new();
+    for _ in 0..d.count().ok()? {
+        let mut place = || {
+            let file = shard.inputs.as_ref()?.get(usize::try_from(d.uv().ok()?).ok()?)?;
+            let offset = d.uv().ok().filter(|offset| *offset < file.size)?;
+            Some((file.path.clone(), offset))
+        };
+        let (written, expanded) = (place()?, place()?);
+        let (key, kind) = (d.digest().ok()?, KeyKind::decode(&mut d).ok()?);
+        let name = d.str().ok()?.to_owned();
+        let mut source = None;
+        if d.bool().ok()? {
+            source = Some(Ruled { unit: d.digest().ok()?, key: d.digest().ok()? });
+        }
+        declared.push(Declared { written, expanded, key, kind, name, source });
+    }
+    if cut_short && !declared.is_empty() {
+        return None;
+    }
     d.finish().ok()?;
-    Some(UnitEvidence { cut_short, diagnostics, openings })
+    Some(UnitEvidence { cut_short, diagnostics, openings, declared })
 }
 
 /// The shard failed but its sidecar is missing or unusable. Keep the
@@ -216,6 +255,7 @@ pub(crate) fn read_ladder(
 pub(crate) fn unavailable(shard: &Shard) -> UnitEvidence {
     let diagnostics = (0..shard.outcome.errors.max(1))
         .map(|i| Diagnostic {
+            id: String::new(),
             message: if i == 0 {
                 shard.outcome.message.clone()
             } else {

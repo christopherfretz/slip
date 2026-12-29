@@ -516,7 +516,8 @@ is a **dependency entity** if
   one named by an owned macro is a read of it, `r4b`, refused); (V2)
   every read-only instance that this build enters through read-only
   text outside every owned or influenced group, under an inclusion
-  directive that is not computed (g), is taken as entered there too
+  directive that is not computed (g), or under a closed world is judged
+  as a written one (g), is taken as entered there too
   (limit (iv): an assumption, not a fact of every variant; an owned
   `#undef` of a read-only guard re-enters here a file a variant skips,
   `r2a`, accepted; an instance entered under an owned or influenced
@@ -577,7 +578,16 @@ is a **dependency entity** if
   malformed, `<order>` is indeterminate with this rule's cause naming
   the directive: the dependency's build may enter another file
   (`wp180r3_computed_include_in_ro_context_refused`). The operand is
-  not judged. (h) **guard skips.** A name is *disturbed* when it is
+  not judged, unless the run declares its closed world. Then a directive
+  that names a file, is not influenced and lies in an ordered stream is
+  judged as the inclusion of the same header written out, when the record
+  says what its operand read and each definition read is clean: made by a
+  directive that is neither owned nor influenced, of a name that is not
+  disturbed (h), and not a builtin
+  (`wp901_clean_computed_include_is_judged_as_written`,
+  `wp901_computed_include_with_an_unclean_operand_refused`;
+  `spec/landed/verify/WP-901.md`; what this accepts wrongly is limit
+  (vii)). (h) **guard skips.** A name is *disturbed* when it is
   evented or an owned or influenced directive ever defined or undefined
   it. If an inclusion of a read-only file, in any context, is
   skipped by its guard and the guard macro is disturbed, `<order>` is
@@ -734,7 +744,8 @@ is a **dependency entity** if
   / `#endif` without `-DA`; `h04`, `g03n`, `g03a`), because Kiln records
   no macro directives in skipped groups (WP-3728 records only the
   inclusion family), until a token-level content check of skipped groups;
-  (L2) a computed inclusion whose header name comes from a `-D` macro
+  (L2) a computed inclusion whose header name comes from a `-D` macro,
+  which a closed world accepts and the open one refuses (g)
   (`#include CFG`, and `#include_next`/`#import` alike; `g10`,
   `WA-g2`), because the stream records no reads for inclusion operands
   at this pin (Kiln WP-3828 records them; `#if !__has_include(CFG)` is a
@@ -835,7 +846,8 @@ is a **dependency entity** if
   read of `__COUNTER__`, `__LINE__`, `__FILE__`, `__FILE_NAME__`,
   `__BASE_FILE__`, `__INCLUDE_LEVEL__` (`c3`, `h08`, `i05`, `i17`); every
   translation unit that reaches a computed inclusion in read-only text,
-  whatever its outcome (`k_r3_once`, `k_r3_guard`); every guard skip of a
+  whatever its outcome (`k_r3_once`, `k_r3_guard`), under a closed world
+  only one whose operand is not clean (g); every guard skip of a
   disturbed guard, and every once or import skip of a file an influenced
   inclusion entered (`wp180r3_interim_over_refusals`); a state builtin
   read in an owned header's own guard, not exempt for its own file
@@ -853,7 +865,21 @@ is a **dependency entity** if
   `known_limit_wp247_once_record_at_expansion_location`). A `#pragma
   once` in a skipped group (`vg`) is limit (ii); command-line once and
   guard skips (`vc3`, `vc5`) are counted under limit (iii). Clang 19
-  proofs: `refs/archive/design-180r3`. The
+  proofs: `refs/archive/design-180r3`; (vii) **a computed inclusion that
+  names another file in a build the database does not show**: under a
+  closed world (g) accepts it, the change is published, and that build can
+  have another value afterwards. The open world refuses the first three.
+  An identifier that the operand leaves unexpanded has no read, so an owned
+  `#undef` of it is not seen
+  (`wp901_known_limit_closed_world_identifier_left_in_the_operand`); the
+  other definition of the operand is in a group skipped here, which records
+  none (limit (ii);
+  `wp901_known_limit_closed_world_operand_defined_in_a_skipped_group`); the
+  operand is a command-line macro
+  (`wp901_known_limit_closed_world_operand_of_the_command_line`); and the
+  same choice between two inclusions that are written out, which both worlds
+  accept
+  (`wp901_known_limit_closed_world_written_choice_in_a_skipped_group`). The
   dependency was compiled against what it
   includes, so its binary bakes in the types, typedefs, exception types
   and RTTI of an owned header it includes: moving them breaks it
@@ -2100,7 +2126,8 @@ Let `Dp`, `Dq` be the declared multisets of the pre and post shards.
    every reader (`wp631_what_a_refused_reader_leaves_is_judged_again`). With
    `--judged-control` nothing is held back file by file. The search can try
    another spelling at a site, which can remove a friend that only the
-   image after the move has. If a reader is still refused, what moves in
+   image after the move has. If a reader is still refused, nothing is
+   published (WP-942). With `--back-out` what moves in
    its own file stays (WP-636), and the other edits can still be published
    (`wp631_the_engine_and_a_reader_with_a_friend`). A rename
    moves nothing, but a new name can make another function a candidate of a
@@ -2443,7 +2470,9 @@ The observer is **verified** when there is no finding.
      are present and 0, and no key of either walk carries a sentinel cause
      of a table that is not whole or keys that are off
      (`substitution/off`, `/prefix-keys`, `/module-keys`,
-     `/module-keys-left-out`, `/incomplete`, `/local`, `/kind`).
+     `/module-keys-left-out`, `/incomplete`, `/local`, `/kind`), or the
+     cause of a lookup whose set can lack a candidate
+     (`/lookup-incomplete`): the same one can be missing in both images.
    - Every indeterminate key of either walk is a finding, and every
      finding outside the matched pairs has an indeterminate key in some walk (§4 steps 1 and 3);
      inputs that disagree leave the observer out.
@@ -2698,7 +2727,9 @@ owned text in both images. At such an owned site a lost pre-image
 A gained `scoped == 4`, a gained `scoped == 3` and `scoped == 0` never
 pass. The `scoped == 1` hider conditions apply unchanged. These rules
 still require equality of the relaxed digest, including the selection
-rows in both images); or it is a string site with equal non-empty `marks` and
+rows in both images); or it is a string site with equal non-empty `marks`, equal
+`spaces` ([WP-929](landed/verify/WP-929.md): the white space inside each marked
+name is where it was, counted from the name's last token) and
 every claim holding in both parses of this observer, with or without a
 namespace rule (WP-285: no step of G-str's argument reads a rule; what the
 rule supplied in the migration is the claim's mapping, and a claim carries its
@@ -2707,13 +2738,74 @@ site passes (none is recorded). Step 3 decides a failed attempt with or
 without one (WP-289: the attempt rule reads the walk's places and the
 holders' units, never a rule). If every site passes yet no site's strict payloads
 differ, the strict digests could not have differed and comparison fails with
-`CompareError::RelaxedNoSiteDiff`. `Accepted::pattern` hashes `(class, key,
-frame, count, per set site: pre payload, post payload)` and excludes `sel`, so
+`CompareError::RelaxedNoSiteDiff`. A statement site (the operator list of a
+dependent range-for, `digest.md` §8.1, WP-876) passes only when its payloads are
+equal. Its elements have no class, and no exemption lets the list differ. Where the
+relaxed digests are equal and only the classes of the elements, or a statement site
+that differs, refuse, the row is marked sets-only. It stays `changed`:
+its key is in `Comparison::sets_only` (WP-875), which `verdict` ignores. Only a
+pair of `D` is marked, and only if no site refuses for another reason: a set with
+`keep`, a payload that its elements do not give, no used namespace rule, or a
+string. A run that compares compiled code may ask it about the reader then
+(`spec/landed/migrate/WP-799.md` §1).
+
+A pair of `V` is never marked. Where only the classes of the elements, or a
+statement site that differs, refuse one, its row is a `derived_changed` like any
+other (counted in `.refused.site`), and its key is **not** in
+`Comparison::found_differs` (WP-908), which `verdict` ignores. That list has the key
+of each other `derived_changed` finding but those of a failed substitution attempt
+(each unit that only one image has bears the flag): a pair with unequal relaxed
+digests, without a `RelaxedUnit`, with an alternate, with several units or refused
+by another site, each pair of a comparison without step 2r's context, an attempt that
+only one image has beside a unit that is none, and an operand unit in one image only. Of such a row the records do not say that only what could be
+found differs, so equal code does not accept the reader
+(`spec/landed/migrate/WP-908.md`). Nor has it the key of a successful substitution
+whose units differ only in candidates that were tried and dropped, by the role that the
+front end gives each delegation (`slip_digest::Output::kept_parts`, part of no digest
+and no shard; WP-937, `spec/landed/verify/WP-937.md`): its finding stays. It has the key
+of a `derived_indeterminate` finding
+whose units differ too, but not one that differs in failed attempts alone: what an
+undecided walk did write is decided. And it has keys
+without a finding: the walk lists the derived units with a key of their content that
+are members of a class (`slip_digest::Output::contents`, part of no digest and no
+shard), and of a class that has some in both images, each key that one image alone has
+is in the list. Step 3 counts such a key and does not report it.
+
+**Assertion pairs** (WP-877). A class of `D` can have member sites (`digest.md`
+§8.1). With equal relaxed digests the two images have as many, in one order. A
+site with one key in both passes. One with two keys, `gone` in the pre-image and
+`new` in the post-image, is an **assertion pair** if all of these hold, else the
+class is refused with the counter named:
+- `alike`: no other member site of the class has its relaxed digest, in either
+  image;
+- `units`: `gone` has exactly one unit in the pre-image and none in the post-image,
+  `new` the reverse; both are declared, determinate, of one group class, named by no
+  exemption, and have a `RelaxedUnit`;
+- `operands`: the operand units of the two (`digest-kinds.md` §3.1, kind 35) are
+  determinate and equal;
+- `step`: the relaxed digests of the two are equal, neither key has an alternate,
+  each site passes or is refused by the classes of its elements alone, and one at
+  least differs.
+
+A pair is never accepted here, also where every element passes. The key of the
+class goes to `sets_only`, the pair to `Comparison::assertion_pairs`, and all three
+findings stay: `changed`, `removed`, `added`. A class with another difference has
+unequal relaxed digests and no pair. An assertion that no class lists as a
+site (at namespace scope, in a function, in a local class) is in no pair.
+
+`Accepted::pattern` hashes `(class, key,
+frame, count, per set site and statement site: pre payload, post payload)` and excludes `sel`, so
 observers with different specialisations share one `pattern` key for the
 cross-observer witness fold (§9.3). `verdict` ignores `Comparison::accepted`,
 as it ignores `notes`. Step 4, `removed`, `added`, `indeterminate`, the
 one-sided derived rules, and §4.1 (`G` computed from strict sums) are
 untouched.
+
+An accepted pair also keeps, for each string site whose payloads differ, the text of
+the literal and the gap of the printed argument (`model.md` §8.11), each from both
+images: `Accepted::texts` and `Accepted::gaps` (WP-713, WP-891). A site that lacks
+one of the two sides adds none. Step 2r reads neither, so they accept and refuse
+nothing.
 
 **Demands for derived units.** A derived unit exists because something demanded it
 (`digest.md` §2.2): a reference, an odr-use, a constant evaluation. Most
@@ -2927,9 +3019,9 @@ reads the literal through a pointer (`__builtin_object_size`,
 `__builtin_strlen`) leaves a string site. It is accepted although its
 value changes when the call is evaluated at run time, or initializes a
 variable that is not a constant. A constant here is a `constexpr`
-variable, or a `static` or namespace-scope `const` variable of integral
-or enumeration type that is neither `volatile` nor `thread_local` and
-whose initializer is a constant expression (one that calls
+variable, or a variable with static or thread storage duration, whatever
+its type, whose initializer is a constant expression (Kiln evaluates each
+since its WP-5584; one that calls
 `__builtin_object_size` with type 0 or 2 on the literal is not). As an enumerator, a case
 label, an array bound or the value of a constant, the changed value is a
 finding, in a template for each instantiation. In a template that no
@@ -3309,7 +3401,7 @@ row 1): a shard of another build is not "no note". Under the run's `--strict-nam
 
 **Stringised macro-argument notes (`strings_changed`, WP-188).** Each pair
 accepted by step 2r (§4) with `Accepted.strings > 0` (recorded in shard
-section 45, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
+section 58, `model.md` §8.11) is a **note** `strings_changed` (`key`, `file`,
 `name`, `count = Accepted.strings`), folded across `verified` and `mismatch`
 shards under the fold checks of §9.3 (an `OVLY` v2 overlay with spans; since
 WP-285 with or without a namespace rule). For a claim kind 1 (spelled obligation) mark in step 2r,
@@ -4219,6 +4311,8 @@ changed files from the store, leaving the files on disk untouched.
    `spec/landed/exec/WP-074.md` §5: G1, L1, G5 and G6 do not run);
    `comparable` (§3). The first that fails makes
    the verdict `unverifiable` with the reason of §5.3, and the job ends.
+   Guard W runs before RB, in either form, when the judge of a migration names
+   its rule (WP-905).
    L1 reads the lookups of the step 1 parse (Kiln's lookup log, asked for
    by `slip_kiln::ParseOptions::lookups`).
 3. Compare group sums (`at_sums`, §4.1). If they are equal and no group
@@ -4349,6 +4443,7 @@ or carry the fact before enabling reuse.
 | S | step 2, overlay form, after O2 (the subject's sums): every entry of the pre shard's `inputs` whose path the overlay names has the overlay's `pre` size and content digest (the overlay was made from the pre-image the map phase read); then O2 (ii), over every entry | `pre-image: the overlay was made from another <path> than the map phase read` (the first such path, in path order); then O2 (ii)'s |
 | O-spans | step 2, overlay form (`OVLY` version 2 with spans, WP-188): for every loaded file of the overlay, the pre bytes on disk match `file.pre` and outside `file.spans` `pre` and `post` are byte-for-byte equal gap by gap and end with equal tails (`edits.md` §7.1) | `overlay: spans do not match the contents` |
 | N2 | step 2, tree form other than the identity, after N1, and overlay form (with no subject root, every place): the pre shard has a `found` section (`model.md` §8.8), and (i) for each place of it in path order, under a subject root or not, the place as written, walked now (its real path; when it does not exist, the real path of its deepest prefix that does, then the rest as written), is the path of the input it led to, or the place and that input are now the same file (device and file number, links followed: a hard link the front end read as the input's buffer); (ii) after (i), twice, for each two inputs of the pre shard: each at its recorded path, and each taken where the post parse would read it (an input under a subject root, as O2 (ii) judges it on the path as recorded, at its post tree's counterpart `p/x`; any other at its path); of each pair both of whose members exist there: they are one file there (device and file number, links followed) exactly when one class of the section holds both | `pre-image: the map shard has no record of where its lookups led (run `slip parse` again)`; (i) `pre-image: <place> now leads to <walk>, not to <input> (run `slip parse` again)` (the first place); (ii) `pre-image: <a> and <b> are one file now, two at the map phase (run `slip parse` again)` or `pre-image: <a> and <b> were one file at the map phase, two now (run `slip parse` again)` (the first pair `a < b` of either comparison, by index into `inputs`, the inputs' recorded paths) |
+| W | step 2, only when the judge of a migration names its rule: every argument-dependent lookup of the step 1 parse that the extraction of `migrate.md` §2.2, kind 7, reads is whole for the move, by item (8) there | `lookup_unknown: <text of item (8)>`, the text the extraction stops with |
 | RB | step 2, tree form other than the identity and overlay form, after the form's other guards: no row of the step 1 walk's `declares` (§9.1) with `left > 0` names a **frozen** rebuilt file: in the overlay form any rebuilt file, in the tree form one whose subject path is under no subject root. Rows that only have `mapped` or `left_kept` are accounting (WP-118) | `post-image: <file> is rebuilt and still declares an entity under the name rule <index> says was left; an overlay holds no regenerated file (verify a post tree: slip verify --root … --post …)`; tree form: `post-image: <file> is rebuilt, is under no root of the image, and still declares an entity under the name rule <index> says was left; give its directory as a root (--root <dir> --post <regenerated dir>)` (the first such row, by file then rule) |
 | O3 | step 2, overlay form, beside O1: no path of the overlay's `files` has class rebuilt under `Declared.files` (WP-118) | `post-image: the overlay names <path>, a rebuilt file` (the first, in path order) |
 | C | step 2: `comparable(pre, post)` | `digests: <its message>` |
@@ -4568,7 +4663,8 @@ the overlay is in the `inputs` of its pre shard. Two things limit that:
   0 is a determinism defect (`spec/harness.md` §9.6).
 - **The judged control** of `slip migrate run` (`--judged-control`, WP-623)
   uses Rule U too. There response files are inputs, and a reader with text for
-  the assembler or the linker is compared (`spec/landed/migrate/WP-623.md`).
+  the assembler or the linker that could name what the move renames is compared
+  (`spec/landed/migrate/WP-623.md` §3).
   `slip verify` and the other modes of `slip migrate run` do not use the rule.
 - An observer whose pre shard is not usable is never unchanged: there is
   no `inputs` to decide it from.
@@ -4634,7 +4730,7 @@ bytes, and `rank` from the kind:
 - The report's groups (§7.1) use the same rank. `names_changed` and
   `strings_changed` (WP-188) are not `FindingKind`s and are never in a verdict:
   a `names_changed` note (§4.4) is in the shard's `names` section, and a
-  `strings_changed` note (§4.4) is in shard section 45 (`relaxed`,
+  `strings_changed` note (§4.4) is in shard section 58 (`relaxed`,
   `Accepted.strings > 0`). Only the report makes them findings, under
   `--strict-names` and `--strict-strings` (§7.1), ranked together after every
   kind of this table.
@@ -5106,7 +5202,9 @@ StringNote   := { "key": <id>, "name": <str>, "file": <path>, "count": <n>,
   `verify.findings.nominations_clear`; WP-255). An observer is `indeterminate_only` when `findings` equals
   `indeterminate`.
 - `verified_by_outcome` (WP-342, §4 step 5): `observers.verified_by_outcome`
-  counts the `mismatch` observers whose shard has a `by_outcome` section;
+  counts the `mismatch` observers whose shard has a `by_outcome` section,
+  and those that the records of a fresh name decide (`decided_by`:
+  `fresh_name`; WP-948, `spec/landed/verify/WP-948.md` §4);
   the member lists them in plan order with the section. They stay in
   `mismatch` and `not_verified` and count in `indeterminate_only` only
   when all their findings are indeterminate as defined above. They
@@ -5224,6 +5322,7 @@ selected <n> of <observers of the plan>
 observer <state> <n>                             one line per state in the order of the table, zeros included
 mismatch indeterminate_only <n>
 mismatch verified_by_outcome <n>                 WP-342: counted apart from `observer verified`
+decided by records: <n>, of which fresh_name: <readers> readers, <keys> keys    only when <n> > 0 (WP-948)
 finding <kind> <key, first 16 digits> observers <n> <name>          at most 100 groups, in report order
                                                  (under --strict-names, `finding names_changed …`
                                                  and its `first` line, after the other groups)
@@ -5247,6 +5346,7 @@ defect: unmarked invalid declarations: <decls> in <observers> observer(s)   only
 verified_by_outcome <main file> keys <n>         per tier observer, at most 100, then `verified_by_outcome: <n> more`
   waived <cause> <kind> <n>                      each of its section's waived entries
   template <n> <name>                            each listed template, then `  templates: <n> more`
+  decided by records: fresh_name                 an observer without the section (WP-948)
 nomination <main file> <file>:<line>:<column> witnesses 0    every accepted directive, uncapped
 one_sided_derived <only_pre|only_post> <key, first 16 digits> observers <n> <name>   at most 100 groups, in report order (when `one_sided_derived` is present)
   first <main file>
@@ -5308,8 +5408,14 @@ Counters of a verify shard, added to those of the parse and of
 | `verify.sites.pack_unplaced` | paired direct holders and specialisations refused for a pack with incomplete ownership on either image (§4.5), counted once per pair and omitted when zero |
 | `verify.outcome.consequence_only` | 1 on a `mismatch` with a `verify.findings.consequence` whose other findings the tier of §4 step 5 would waive (or that has none), WP-288; a label, the observer stays where §4 put it; only when not 0 |
 | `verify.outcome.refused.r1` … `.r5`, `verify.outcome.refused.inputs` | 1 on a `mismatch` that is not `verified-by-outcome`, named by the first rule that fails (§4 step 5), `inputs` when findings and walks disagree; present only then. Summed over a run they are the reasons files stay out of the tier |
+| `verify.outcome.equal_undecided` | of a `mismatch` that is not `verified-by-outcome`, those of its undecided keys that have the same units, causes and unrecorded choices in both images, when nothing else speaks against it apart from cleared nominations (`spec/landed/migrate/WP-794.md` §1) and, in a walk with ladders, the rows of section 56 (`spec/landed/migrate/WP-799.md`); present only then. No verdict and no tier reads it: a migration with ladders may ask the compiler about such an observer |
 | `verify.relaxed.accepted`, `.patterns`, `.strings`, `.refused` | step 2r counts (§4 step 2r, WP-187): pairs accepted, accepted pairs with changed set sites, accepted pairs with changed string sites, and pairs where both units had a `RelaxedUnit` yet step 2r refused; each emitted only when not 0 |
 | `verify.strings.qualified_name` | without a namespace rule, the pre-image's string sites with a mark whose claim's pre range is exactly the name of a reference written qualified (`::f`, `n::f`) and does not hold (§4.4, WP-285): the reason `string_qualified_name` of §7.4; only when not 0 |
+| `verify.relaxed.sets_only`, `.gained`, `.lost` | `changed` rows marked sets-only (§4 step 2r, WP-875); of those, the rows with an element that only the post-image has in a set that the classes refuse, and with one that only the pre-image has. Each emitted only when not 0 |
+| `verify.relaxed.assertion_pairs` | assertion pairs (§4 step 2r, WP-877): a `removed` and an `added` row that are one `static_assert`. Emitted only when not 0 |
+| `verify.relaxed.assertion_pairs_refused.alike`, `.units`, `.operands`, `.step` | classes refused because a member site with two keys is no pair, by the first condition that fails. Each is also in `verify.relaxed.refused.site`. Emitted only when not 0 |
+| `verify.relaxed.refused.digest`, `.keep`, `.site`, `.no_unit` | why step 2r refused (WP-875): unequal relaxed digests or numbers of sites; first a set with `keep`; first another site, or a derived pair that only the classes refuse. These three and `.sets_only` add up to `.refused`. `.no_unit` counts pairs of one unit each where an image has no `RelaxedUnit` for the pair, and is not in `.refused`; it counts only if one of the images has a `RelaxedUnit` at all. Each emitted only when not 0 |
+| `verify.relaxed.found_differs` | the keys in `Comparison::found_differs` (§4 step 2r, WP-908, WP-937), of derived rows and of members of class instances keyed by their content: something that an instantiation found may differ. Emitted when not 0, and as 0 with `verify.outcome.equal_undecided` or section 56: a shard without it does not say 0, and equal code accepts only a reader whose shard does |
 | `verify.relaxed.attempts_accepted`, `.attempts_unproven` | keys of failed substitution attempts whose units differ (§4 step 3, WP-345): accepted through the selection they fed, and kept as a finding because their places prove nothing or a unit of their holders differs; each emitted only when not 0 |
 
 A shard without a verdict has none of them; a shard with a verdict has
@@ -5403,6 +5509,8 @@ Per observer, in plan order, a **tier** with its **reasons**:
   tier of §4 step 5, or an observer whose unwitnessed pattern sites the
   closed world waives (§9.3), both as `outcome_observers` gives them (none
   when the comparison requested the closed world and it is not complete).
+  In a rename of one entity, also a `mismatch` that the front end's records
+  of the two names decide (WP-948; `spec/landed/verify/WP-948.md`).
 - `by_outcome` also: a `verified` observer in which, without a namespace
   rule, step 2r accepted a changed string literal (§4.4; WP-285), with the
   reason `strings_changed`.
@@ -5524,6 +5632,8 @@ for an observer in the outcome set; the observer is `by_outcome`, never
 ```
 tier <run>: strict <n>, by_outcome <n>, not_accepted <n>[; run reasons <reason> …][; limits open_configuration <n>]
 ```
+
+then the `decided by records:` line of §7.1, when there is one,
 
 and, only when some observer has a `consequence`, three more:
 
@@ -6648,7 +6758,7 @@ operands `f10`, a same-either-way `__COUNTER__`/`__LINE__` read, the per-macro
 breakdown crediting each macro of a site's union with the site's whole
 count) and under-counts L1–L7 (directives in a skipped group `MF-g1`;
 macro-named `#include` `WA-g2`, `g10`, refused by §2.1 (g) in read-only
-text; `#line` `h09`, `h09b`, refused by §2.1 (f); macros the observer
+text unless a closed world accepts it; `#line` `h09`, `h09b`, refused by §2.1 (f); macros the observer
 never mentions; predefines and other flags; a `-D` macro whose
 replacement in the dependency's build would run a stack event or
 `__COUNTER__`, or name another macro in a pragma operand, `k1`–`k4`;
@@ -6702,7 +6812,8 @@ the walk keeps the first inclusion influenced throughout;
 design 180r3): under F1, rule (2) (d), (f), (g), (h) refuse every judged
 read of an evented name or of `__COUNTER__`, `__LINE__`,
 `__INCLUDE_LEVEL__`, every translation unit that reaches a computed
-inclusion in read-only text and every guard skip of a disturbed guard,
+inclusion in read-only text (under a closed world, one whose operand is not
+clean) and every guard skip of a disturbed guard,
 named over-refusals until the rule moves onto Kiln's shadow preprocess
 (P3). A push and its pop both hidden in owned macros (`j1`), an
 owned-chosen stack operand naming a macro with no other stack event
@@ -6778,7 +6889,7 @@ round 2: per how, the rows and `named_more` add up to the sum of the
 `unlisted_rowless` counter, §9.1, is no more than its rows leave out),
 an `ok` shard with an `ownership` section (section 35,
 which holds only `OwnershipList` blob content ids) when the run has no
-rules, one whose `relaxed` section (section 45, `model.md` §8.11, WP-187)
+rules, one whose `relaxed` section (section 58, `model.md` §8.11, WP-187)
 contains an entry with both `changed` empty and `strings == 0`, has any
 non-empty `changed` when the declaration has no namespace rule (changed set
 sites are accepted only under one; `strings > 0` is accepted without one
@@ -6990,7 +7101,7 @@ meanwhile. A shard that fails before its verdict (`failed`, `diagnosed`,
 
 **Cross-observer G-pat witness fold and residue `pattern_unwitnessed`** (WP-189).
 Over every `verified` and `mismatch` shard of this run (never `unverifiable`,
-matching `rule_use` and `spellings`), each `Accepted` entry of section 45 with
+matching `rule_use` and `spellings`), each `Accepted` entry of section 58 with
 non-empty `changed` folds its changed sites, set sites and the string
 sites a pattern defers (§4.4, WP-526), by `(a.pattern, cs.index)`
 (per changed site, over the whole run, independent of observer order). A site
@@ -7463,7 +7574,8 @@ the replacement list. The overlay's `heads` carry, per such site, the end
 spelling and the entity it is meant to denote. Each member is an obligation,
 numbered after the `spellings`, head by head. A name answers when its
 anchor's carrier (its name range, the parameter body token an argument hop
-substituted it for, or its paste chain's body tokens, from Kiln's record)
+substituted it for, or its paste chain's body tokens, also when it is the
+left operand of a paste of two whose right operand was empty; from Kiln's record)
 ends at `hi`; a member holds only when every expansion of the definitions
 whose replacement list holds `hi` answered, each answer has a member's
 spelling, and every answer with the member's spelling has its key.

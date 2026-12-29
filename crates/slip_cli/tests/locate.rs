@@ -95,6 +95,9 @@ impl Tree {
             declared,
             declared_id,
             image,
+            moved: None,
+            outcome_digest: false,
+            symbols: None,
             limit: 64,
             locate: 16,
         };

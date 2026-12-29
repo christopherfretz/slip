@@ -83,6 +83,7 @@ pub fn rename() -> Transform {
             kind: TargetKind::Any,
             new_name: b"g".to_vec(),
             dependent: slip_model::transform::Dependent::Offer,
+            free_in: Vec::new(),
         }),
         script: None,
     }
@@ -566,6 +567,7 @@ impl ShardB {
             },
             insertions: Vec::new(),
             insert_groups: Vec::new(),
+            free_in: None,
         };
         let inputs = self.inputs.as_ref().map(|extra| {
             let mut all: BTreeMap<Vec<u8>, FileRef> = extra.clone();
@@ -612,6 +614,9 @@ impl ShardB {
             owned_lists: None,
             ownership_pending: None,
             pending_sites: None,
+            differing_rows: None,
+            outcome_digest: None,
+            symbols: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -621,6 +626,8 @@ impl ShardB {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            uncovered: None,
+            fresh_name: None,
             base_image: None,
         }
     }

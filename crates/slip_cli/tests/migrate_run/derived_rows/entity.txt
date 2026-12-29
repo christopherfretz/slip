@@ -208,7 +208,7 @@ inline int g() { return h(llvm::msys::w_header_only::E{}); }
 //-- b.cpp
 #include "w_header_only_a.h"
 int main() { return g(); }
-//== w_same_file_spare c++17 7 - derived_changed h<llvm::msys::w_same_file_spare::E>(llvm::msys::w_same_file_spare::E)::<definition>
+//== w_same_file_spare c++17 7 -/-/-+7 derived_changed h<llvm::msys::w_same_file_spare::E>(llvm::msys::w_same_file_spare::E)::<definition>
 //-- a.h
 #pragma once
 namespace llvm { namespace msys { namespace w_same_file_spare { struct E { int v; }; template<class T> inline int f(const T&) { return 7; } } } namespace sys { namespace w_same_file_spare { inline int f(const msys::w_same_file_spare::E&) { return 50; } } } }

@@ -21,6 +21,7 @@ pub mod report;
 pub mod residue;
 pub mod run_record;
 pub mod store;
+pub mod unjudged;
 
 use std::fmt;
 

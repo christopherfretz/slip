@@ -13,9 +13,9 @@ use slip_model::migrate::{
     DeclaredOnlyMember, DefinedFact, ExistingEntry, ExistingFact, FACT_KIND_MEMBERS,
     FACT_KIND_READING, FactBlob, FactRow, Facts, HoldClass, HoldRoute, HoldRow, LocalResident,
     LookupHoldsFact, MemberBarrier, MemberUnit, MembersFact, MigrateRule, NamespaceOpening,
-    OpeningRole, OwnedRefsFact, OwnershipEntry, OwnershipFact, Policy, PolicyEntry, PolicyKind,
-    PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, RoleGap, RouteKind, StayReason, UnitRef,
-    UnkeyedUnit, UsedDeclaredOnlyFact, local_unit_key,
+    OdrUsed, OdrUsesFact, OpeningRole, OwnedRefsFact, OwnershipEntry, OwnershipFact, Policy,
+    PolicyEntry, PolicyKind, PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, RoleGap,
+    RouteKind, StayReason, UnitRef, UnkeyedUnit, UsedDeclaredOnlyFact, local_unit_key,
 };
 use slip_model::wire::{Decoder, Encoder};
 use slip_model::{Digest, FileRef, Outcome, Phase, Shard, Status};
@@ -100,6 +100,9 @@ fn shard_value(
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        outcome_digest: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -109,6 +112,8 @@ fn shard_value(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }
@@ -2855,28 +2860,30 @@ fn fold_sf2_incomplete_is_per_observer_never_pooled() {
     );
 }
 
+/// Shards with the file that each observer is of.
+struct NamedShards {
+    items: Vec<(Digest, String, Vec<u8>)>,
+}
+
+impl Shards for NamedShards {
+    fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
+        Ok(Some(self.items[index].2.clone()))
+    }
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+    fn observer(&self, index: usize) -> Digest {
+        self.items[index].0
+    }
+    fn observer_file(&self, index: usize) -> Option<String> {
+        Some(self.items[index].1.clone())
+    }
+}
+
 /// SF2' (`09` §3.1): an observer with an error diagnostic fails the fold with
 /// `FoldError::ObserverErrors` naming each such observer and its first error.
 #[test]
 fn fold_rejects_observer_with_error_diagnostic() {
-    struct NamedShards {
-        items: Vec<(Digest, String, Vec<u8>)>,
-    }
-    impl Shards for NamedShards {
-        fn open(&self, index: usize) -> Result<Option<Vec<u8>>, String> {
-            Ok(Some(self.items[index].2.clone()))
-        }
-        fn len(&self) -> usize {
-            self.items.len()
-        }
-        fn observer(&self, index: usize) -> Digest {
-            self.items[index].0
-        }
-        fn observer_file(&self, index: usize) -> Option<String> {
-            Some(self.items[index].1.clone())
-        }
-    }
-
     let make_err_shard = |obs: Digest, msg: &str| {
         let mut s = Shard {
             observer: obs,
@@ -2911,6 +2918,9 @@ fn fold_rejects_observer_with_error_diagnostic() {
             owned_lists: None,
             ownership_pending: None,
             pending_sites: None,
+            differing_rows: None,
+            outcome_digest: None,
+            symbols: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -2920,6 +2930,8 @@ fn fold_rejects_observer_with_error_diagnostic() {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            uncovered: None,
+            fresh_name: None,
             base_image: None,
         };
         s.facts.as_mut().unwrap().blobs.sort();
@@ -3188,7 +3200,9 @@ fn fold_nested_block_kills_o2_o3_o7() {
         "O7: outer must see inner at }}"
     );
     assert_eq!(fp7.blocks[1].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp7.blocks[1].runs.len(), 1);
+    // The stayer is all that the inner opening holds: its run is the opening's (WP-932).
+    let ends: Vec<_> = fp7.blocks[0].runs.iter().map(|run| run.hi).collect();
+    assert_eq!((ends, fp7.blocks[1].runs.len()), (vec![57], 0));
 }
 
 /// W1 / W2 / N2 / N3: block refusals for mixed `#include` (`include_split`),
@@ -4035,6 +4049,9 @@ fn fold_sfa_observer_error_prefers_main_input_over_header_prefix() {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        outcome_digest: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -4044,6 +4061,8 @@ fn fold_sfa_observer_error_prefers_main_input_over_header_prefix() {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     };
     let bytes = shard.to_bytes();
@@ -9759,5 +9778,53 @@ fn wp568_root_sites_leave_out_another_path_of_the_rules_length() {
         let roots = nested_name_root(&from, &to, path, vec![vec![plain, wrapped]]);
         let [root] = roots.as_slice() else { panic!("{parent}: {roots:?}") };
         assert_eq!(root.sites, BTreeSet::from([site]), "{parent}: {path:?}");
+    }
+}
+
+/// The fold reads the blobs of the units in the order of their digests (`BTreeMap` in
+/// `fold`). A digest covers the path of the file, and the extracted fixtures of WP-780
+/// lie in a scratch directory with the process id in its name. So which of their units
+/// comes last changes from run to run. Here another use holds the class, be its blob
+/// before or after that of the unit that only places the class.
+#[test]
+fn another_use_of_a_class_allocation_function_holds_the_class_in_either_order_of_the_units() {
+    let (class, new) = (d(1), d(11));
+    // `n` is the key of a definition that says nothing of the class. It is there
+    // for the digest alone.
+    let blob = |n: u8, class_allocation: Vec<Digest>| {
+        let member = member(new, class, false, "legacy::C::operator new");
+        let used = vec![OdrUsed { key: new, name: "legacy::C::operator new".to_owned() }];
+        let rows = vec![
+            DefinedFact {
+                defined: vec![d(n)],
+                declared_only: Vec::new(),
+                declared_only_members: vec![member],
+            }
+            .into_row(),
+            members_row(&[class]),
+            OdrUsesFact { used, unknown: Vec::new(), class_allocation }.into_row(),
+        ];
+        FactBlob::new(b"/src/c.h".to_vec(), rows)
+    };
+    let mut store = BTreeMap::new();
+    let constructor = put_blob(&mut store, &blob(100, vec![new]));
+    let held = |blobs: [Digest; 2], store: &BTreeMap<Digest, Vec<u8>>| {
+        let [one, two] = blobs.map(|blob| vec![blob]);
+        let shards = VecShards {
+            items: vec![
+                (d(0x10), Some(make_shard(d(0x10), true, one))),
+                (d(0x20), Some(make_shard(d(0x20), true, two))),
+            ],
+        };
+        let mut options = FoldOptions::new(rule(), no_owned(), Wraps::Wired, Derived::Unwired);
+        options.closed_world = true;
+        fold(&shards, store, &NoFiles, &mut options).unwrap().stay_set.contains(&class)
+    };
+    assert!(!held([constructor; 2], &store));
+    for first in [true, false] {
+        let mut others = (101..=200).map(|n| put_blob(&mut store, &blob(n, Vec::new())));
+        let other = others.find(|&other| (other < constructor) == first).unwrap();
+        assert!(held([constructor, other], &store), "first: {first}");
+        assert!(held([other, constructor], &store), "first: {first}");
     }
 }

@@ -1,0 +1,129 @@
+//! WP-942. The end of `--judged-control` without `--back-out`: one plan is
+//! searched. An image of which every reader is accepted is published, and
+//! otherwise nothing is (`spec/landed/migrate/WP-942.md`).
+use std::path::Path;
+
+use slip_model::migrate::PolicyKind;
+use slip_reduce::fold::FoldOutput;
+
+use super::waive::Accepted;
+use super::{Failure, Result, RoundSummary};
+
+/// The stop word, and the `plan_state`, of a run that judged an image and
+/// publishes none.
+pub(super) const CONFLICTS: &str = "conflicts";
+
+/// Whether a run that publishes nothing stopped with `stop` because of what a
+/// judgment said. The report of the search keeps that word. A run that judged
+/// nothing keeps its own.
+pub(super) fn is_conflict(stop: &str) -> bool {
+    matches!(
+        stop,
+        "rejected"
+            | "gate_rejected"
+            | "budget_exhausted"
+            | "regression_without_difference"
+            | "reader_retry_disagreed"
+            | "reader_not_accepted"
+            | "verify_rejected"
+    )
+}
+
+/// How many of the owned entities moved, and how many the policy file keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Share {
+    moved: usize,
+    owned: usize,
+    /// Those that stay and that a `stay` line of the policy names.
+    pub declared: usize,
+}
+
+impl Share {
+    pub fn of(fold: &FoldOutput) -> Self {
+        let lines = fold.bindings.iter().filter(|b| b.entry.kind == PolicyKind::Stay);
+        let named: std::collections::BTreeSet<_> = lines.flat_map(|b| &b.units).collect();
+        Self {
+            moved: fold.mover_units.len(),
+            owned: fold.mover_units.len() + fold.stayer_units.len(),
+            declared: fold.stayer_units.iter().filter(|unit| named.contains(unit)).count(),
+        }
+    }
+
+    /// The first line of a run that publishes, with the readers that only the
+    /// steps file accepts (WP-952).
+    pub fn line(self, waived: Option<&Accepted>) -> String {
+        let Self { moved, owned, declared } = self;
+        let readers = waived.map_or(0, |waived| waived.each().len());
+        format!("moved {moved}/{owned}, declared stays {declared}, waived {readers}")
+    }
+
+    /// The `plan_state` of a run that stopped with `stop`. `state` is the one of
+    /// a run that may hold units back. What stays without a `stay` line, for a
+    /// rule of the plan, leaves a published run `partial`.
+    pub fn plan_state(self, stop: &str, state: &'static str) -> &'static str {
+        match state {
+            _ if stop == CONFLICTS => CONFLICTS,
+            "complete" if self.declared > 0 => "declared_partial",
+            "complete" if self.moved < self.owned => "partial",
+            _ => state,
+        }
+    }
+}
+
+/// Removes the output of an earlier run, which this one does not replace.
+pub(super) fn remove_stale(file: &Path) -> Result<()> {
+    if !file.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return Ok(());
+    }
+    std::fs::remove_file(file)
+        .map_err(|e| Failure::Input(format!("migrate run: cannot remove {}: {e}", file.display())))
+}
+
+/// The last line of a run that stops with [`CONFLICTS`]: where the causes are.
+pub(super) fn causes_line(rounds: &[RoundSummary], summary: Option<&Path>) -> String {
+    let last = rounds.len().saturating_sub(1);
+    let report = rounds.last().and_then(|r| r.ladder_report.as_ref());
+    let listed = report.and_then(|r| r.get("judged_control")?.get("unpublished")).is_some();
+    let place = if listed {
+        format!("rounds[{last}].site_ladders.judged_control.unpublished")
+    } else {
+        format!("rounds[{last}]")
+    };
+    let file = summary.map_or_else(
+        || "the summary, which `--summary <file>` writes".to_owned(),
+        |file| file.display().to_string(),
+    );
+    format!("{CONFLICTS}: nothing is published; the causes are in `{place}` of {file}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wp942_the_state_says_who_kept_what_stays() {
+        let share = |moved, owned, declared| Share { moved, owned, declared };
+        let cases = [
+            (share(3, 3, 0), "refusal_free", "complete", "complete"),
+            (share(2, 3, 1), "refusal_free", "complete", "declared_partial"),
+            (share(2, 3, 0), "refusal_free", "complete", "partial"),
+            (share(0, 3, 0), CONFLICTS, "incomplete", CONFLICTS),
+            (share(0, 3, 1), CONFLICTS, "incomplete", CONFLICTS),
+            (share(0, 3, 0), "pass_abandoned", "incomplete", "incomplete"),
+        ];
+        for (share, stop, before, state) in cases {
+            assert_eq!(share.plan_state(stop, before), state, "{share:?} {stop}");
+        }
+        assert_eq!(share(2, 3, 1).line(None), "moved 2/3, declared stays 1, waived 0");
+    }
+
+    #[test]
+    fn wp942_only_what_a_judgment_said_is_a_conflict() {
+        for stop in ["rejected", "gate_rejected", "budget_exhausted", "reader_not_accepted"] {
+            assert!(is_conflict(stop), "{stop}");
+        }
+        for stop in ["base_verified", "pass_abandoned", "incomplete_verification", "fold_error"] {
+            assert!(!is_conflict(stop), "{stop}");
+        }
+    }
+}

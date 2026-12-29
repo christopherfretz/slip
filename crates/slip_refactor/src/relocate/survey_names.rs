@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use slip_digest::query::Keys;
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::Ast;
-use slip_kiln::kiln::ast::decl::{DeclKind, FriendKind, NamespaceData, TemplLinkKind};
+use slip_kiln::kiln::ast::decl::{DeclKind, EnumData, FriendKind, NamespaceData, TemplLinkKind};
 use slip_kiln::kiln::ast::ids::{DeclId, QualType};
 use slip_kiln::kiln::ast::names::DeclNameView;
 use slip_kiln::kiln::ast::types::{TypeNames, TypeView};
@@ -304,7 +304,19 @@ pub(super) fn collect(
                 continue;
             }
             let node = ast.decls.get(d);
-            let Some(parent_ns) = immediate_namespace(ast, node.ctx()) else { continue };
+            // An unscoped enumerator is a name of the namespace of its enumeration.
+            let enumeration = node.ctx().filter(|_| node.kind() == DeclKind::EnumConstant);
+            let around = match enumeration {
+                Some(e) => {
+                    let data = ast.decls.enumeration(e);
+                    if data.is_none_or(|data| data.flags & EnumData::SCOPED != 0) {
+                        continue;
+                    }
+                    ast.decls.get(e).ctx()
+                }
+                None => node.ctx(),
+            };
+            let Some(parent_ns) = immediate_namespace(ast, around) else { continue };
             let parent_primary = ast.primary_context(parent_ns);
             if !dest_closure_ns.contains(&parent_primary) {
                 continue;
@@ -318,7 +330,10 @@ pub(super) fn collect(
                 continue;
             }
             let (kind, is_inline) = classify_dest_decl(ast, keys, d);
-            dest_closure_idents.insert(ident.clone());
+            // The directive table does not ask for enumerators.
+            if enumeration.is_none() {
+                dest_closure_idents.insert(ident.clone());
+            }
             names_by_file.entry(file).or_default().dest_decls.insert(DestDecl {
                 ns_path,
                 ident,

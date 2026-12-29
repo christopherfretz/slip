@@ -13,12 +13,13 @@ use slip_model::transform_run::StepName;
 use slip_verify::conclude::Allow;
 
 use super::apply::{self, Applied, apply_result, refused_name};
-use super::check::{CheckInput, check, status_of};
+use super::check::{CheckInput, check, status_with};
 use super::lines::edit_set_summary;
 use super::map::{MapInput, map, request_of, start};
 use super::reduce::reduce_round;
 use super::report::{Details, details};
 use super::run_record::{Clock, Record, begin_write, install_signals, interrupted};
+use super::unjudged::{self, Places};
 use super::{CommandError, failure};
 use crate::args::{ApplyAction, RenameArgs};
 use crate::commands::{self, Failure, open_store};
@@ -64,6 +65,12 @@ pub(crate) fn main(
     let options = commands::pool_options(&a.run, tokens.jobs(), err);
     let worker = commands::worker_command(&a.run)?;
 
+    // §8.4 (WP-947): the plan is every build there is and all of it runs,
+    // so what no observer compiles no build compiles. It is listed, and
+    // does not need `--allow-residue`.
+    let every_build = !a.options.strict_residue
+        && crate::skipped_includes::closed_world_holds(&s.plan, s.selected.len());
+
     // Everything from the map phase on publishes the record, whatever
     // happens (§10.6).
     let run = (|| -> Result<_, CommandError> {
@@ -102,7 +109,22 @@ pub(crate) fn main(
             threads,
         );
         drop(held);
-        let (set_id, set, declared) = reduced?;
+        let mut reduced = reduced?;
+        let places = if every_build {
+            let (plan, round) = (&s.plan, s.round);
+            let places = Places::read(&store, &s.plan_id, plan, round, &s.selected, &request)?;
+            // §8.4 (WP-962): a place no build compiles is edited only when
+            // asked for.
+            if a.options.write_unjudged
+                && let Some(set) = places.unjudged(&reduced.1, &request)
+            {
+                reduced = unjudged::publish(&store, set, &request)?;
+            }
+            Some(places)
+        } else {
+            None
+        };
+        let (set_id, set, declared) = reduced;
         record.steps.push(clock.end(None));
         record.edits = Some(set_id);
         record.declared = declared.as_ref().map(|d| d.0);
@@ -127,6 +149,7 @@ pub(crate) fn main(
             set: &set,
             declared,
             options: &a.options,
+            places: places.as_ref(),
             report: a.report.as_deref(),
             findings: a.findings,
             locate: a.locate,
@@ -135,11 +158,12 @@ pub(crate) fn main(
             tokens: &tokens,
         };
         let checked = check(&input, &mut record, out, err)?;
+        let listed = every_build && unjudged::only_uncompiled(&checked.result, &set);
         let applied = match &a.output {
             Some(action) if begin_write() => {
                 let clock = Clock::start(StepName::Write);
                 let allow = Allow {
-                    residue: a.options.allow_residue,
+                    residue: a.options.allow_residue || listed,
                     errors: a.options.allow_errors,
                     partial: a.options.allow_partial,
                 };
@@ -163,11 +187,11 @@ pub(crate) fn main(
             let relative_to = a.options.relative_to.as_deref();
             apply::write_candidate(&store, checked.result_id, file, relative_to, out, err);
         }
-        Ok((set_id, set, checked, applied))
+        Ok((set_id, set, checked, applied, listed))
     })();
     let published_record = record.publish(&store, s.plan_id, s.round, s.transform_id);
     drop(published);
-    let (set_id, set, checked, applied) = run.map_err(failure)?;
+    let (set_id, set, checked, applied, listed) = run.map_err(failure)?;
     published_record.map_err(failure)?;
     if interrupted() {
         return Err(Failure::Interrupted);
@@ -179,7 +203,7 @@ pub(crate) fn main(
         Some((action, Applied::NotPermitted(state))) => {
             let asked = if **action == ApplyAction::Write { "--write" } else { "--patch" };
             let allow = Allow {
-                residue: a.options.allow_residue,
+                residue: a.options.allow_residue || listed,
                 errors: a.options.allow_errors,
                 partial: a.options.allow_partial,
             };
@@ -219,9 +243,11 @@ pub(crate) fn main(
             report: checked.report.as_ref(),
             report_file: a.report.as_deref(),
             relative_to: relative_to.as_deref(),
+            listed: every_build,
+            scanned: checked.scanned,
         },
         out,
     );
     // The plan's exclusions are its lines' (`plan`), not the result's.
-    Ok(status_of(&checked.result, &set, wrote))
+    Ok(status_with(&checked.result, &set, wrote, listed))
 }

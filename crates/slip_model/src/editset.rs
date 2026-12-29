@@ -80,6 +80,14 @@ pub struct Edit {
     pub first: Vec<Digest>,
 }
 
+impl Edit {
+    /// No observer claims it: [`crate::edits::UNJUDGED_NOTE`] is among its
+    /// notes. `observers` and `first` are then those that read the file.
+    pub fn is_unjudged(&self) -> bool {
+        self.notes.iter().any(|n| n == crate::edits::UNJUDGED_NOTE)
+    }
+}
+
 /// A joined `changed` entry (§4.5, §6.2).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Exempt {

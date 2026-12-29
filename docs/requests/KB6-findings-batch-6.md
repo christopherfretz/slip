@@ -755,6 +755,11 @@ pairs q001 and q006 are KB5 1.1.
   `pseudo_dtor_first`) only when it is dependent itself.
 - **Asked**: keep the written qualifier of every qualified
   pseudo-destructor.
+- **Answered in part** by Kiln WP-6864, in Slip since WP-923: `p->T::~T()`,
+  `p->X<T>::~X()` and an alias before the name are kept, in the template and
+  in its instances. Still open: a scalar object that is not dependent (the
+  source above; `i.T::~T()` on an `int& i`) and a template-id after a
+  namespace or a class (`p->N::Y<T>::~Y()`, `p->H<T>::I::~I()`).
 - **Slip's need**: such a pseudo-destructor in templated code is
   indeterminate (`spelling/pseudo-destructor-qualifier`), even when the
   qualifier holds nothing instantiation-dependent (`p->ns::S::I::~I()`).

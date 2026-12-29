@@ -14,6 +14,11 @@ const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const CALL: (&str, &str) =
     ("dep/call.h", "#pragma once\nnamespace legacy {}\n#define CALL(F) legacy::F()\n");
 
+/// The same for `h`, without parameters: no mark says where it is used, so an
+/// error in it has no place (WP-898).
+const BARE: (&str, &str) =
+    ("dep/call.h", "#pragma once\nnamespace legacy {}\n#define CALL_H legacy::h()\n");
+
 /// `m.cpp` uses `h` by the text of a read-only macro. Its error names no unit.
 const SHARED: &str = "#pragma once
 namespace legacy { inline int h() { return 2; } }
@@ -50,6 +55,12 @@ fn run(
 fn nameless(tag: &str, standard: &str, more: &[&str]) -> Run {
     let extra = [CALL, ("h.h", SHARED), ("n.cpp", ALONE), ("p.cpp", USER)];
     run(tag, standard, NAMELESS, &extra, more, 14)
+}
+
+/// The same program with the macro without parameters.
+fn bare(tag: &str, standard: &str) -> Run {
+    let extra = [BARE, ("h.h", SHARED), ("n.cpp", ALONE), ("p.cpp", USER)];
+    run(tag, standard, &NAMELESS.replace("CALL(h)", "CALL_H"), &extra, &[], 14)
 }
 
 fn chained(tag: &str, standard: &str, more: &[&str]) -> Run {
@@ -122,12 +133,26 @@ fn at(text: &str, what: &str) -> u64 {
 
 /// Rules 1 to 3. The first hold answers a row and does not cure it. The second
 /// answers the same row, and what it asks for does. The published image clears
-/// the first one too.
+/// the first one too. If the error is at an invocation, the first hold is for the
+/// name there and cures it (WP-898).
 #[test]
 fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
+    let _back_out = back_out::back_out();
     let error = ("diagnostic", "m.cpp", at(NAMELESS, "h) +"));
     for standard in STANDARDS {
         let run = nameless("nameless", standard, &[]);
+        let want = [Hold {
+            plan: 2,
+            states: vec![(2, "cleared")],
+            keys: vec![("legacy::h()", "refuted_name")],
+            origin: vec![error],
+        }];
+        assert_eq!(holds(&run), want, "{standard}");
+        assert_eq!(run.side("movers").len(), 5, "{standard}");
+    }
+    let error = ("diagnostic", "call.h", at(BARE.1, "h()"));
+    for standard in STANDARDS {
+        let run = bare("nameless-bare", standard);
         let all = ["legacy::Extra", "legacy::h()", "legacy::spare()"];
         let want = [
             Hold {
@@ -151,11 +176,18 @@ fn wp820_a_hold_that_cured_nothing_is_not_cleared_by_its_plan() {
 }
 
 /// The census names the first hold that keeps each entity. No entity is counted
-/// twice.
+/// twice. For the invocation it is the hold for the name (WP-898).
 #[test]
 fn wp820_the_census_says_which_hold_keeps_an_entity() {
+    let _back_out = back_out::back_out();
     for standard in STANDARDS {
         let run = nameless("census", standard, &[]);
+        kept_by_the_ledger(&run.summary, &[]);
+        let census = get_field(&run.summary, "stayer_census").unwrap();
+        let [row] = rows(census, "rows") else { panic!("{census:?}") };
+        assert_eq!([text(row, "name"), text(row, "cause")], ["legacy::h()", "hold:refuted_name"]);
+
+        let run = bare("census-bare", standard);
         kept_by_the_ledger(&run.summary, &[]);
         let census = get_field(&run.summary, "stayer_census").unwrap();
         let mut causes: Vec<_> = rows(census, "rows")
@@ -208,6 +240,7 @@ fn wp820_a_tie_cause_is_in_no_class() {
 /// has an origin of its own, and that is gone in the plan after it.
 #[test]
 fn wp820_each_step_of_a_chain_is_a_hold_with_its_own_origin() {
+    let _back_out = back_out::back_out();
     let [dep, _] = chain(4);
     for standard in STANDARDS {
         let run = chained("chain", standard, &[]);
@@ -259,6 +292,7 @@ fn wp820_an_opening_that_is_not_written_is_an_origin() {
 /// a word of the ledger.
 #[test]
 fn wp820_the_ledger_depends_on_neither_the_directory_nor_the_workers() {
+    let _back_out = back_out::back_out();
     for (name, program) in
         [("nameless", nameless as fn(&str, &str, &[&str]) -> Run), ("chain", chained)]
     {
@@ -301,18 +335,20 @@ int main() { return CALL(ah) + legacy::mine() + n() + p(); }
     let flags = [&*format!("-std={standard}")];
     let run = migrate_limited("40", &flags, tag, main, &extra, "", JUDGED);
     same_value(standard, &run.root, &run.summary, 12);
-    let hold = &rows(control(&run.summary), "holds")[0];
+    let holds = rows(control(&run.summary), "holds");
     let words = |tie| ["name", "from_name", "edge"].map(|key| text(tie, key).to_owned());
-    rows(hold, "tied").iter().map(words).collect()
+    holds.iter().flat_map(|hold| rows(hold, "tied")).map(words).collect()
 }
 
-/// Rules 2 and 5. The functions of `n.cpp` are asked for, and those of `h.h`
-/// are written by the same macro text. All are local to a file, so their keys
+/// Rules 2 and 5. The functions of `h.h` are asked for, and those of `n.cpp`
+/// are written by the same macro text. The names in `n.cpp` and `p.cpp` get
+/// their paths (WP-896), so only `m.cpp` is left to answer. All are local to a file, so their keys
 /// have the directory in them, and each directory puts them in another order.
 #[test]
 fn wp820_the_ties_of_a_hold_do_not_depend_on_the_directory() {
-    let want = ["legacy::ah()", "legacy::aspare()"]
-        .map(|name| [name, "legacy::bh()", "shared_text"].map(str::to_owned));
+    let _back_out = back_out::back_out();
+    let want = ["legacy::bh()", "legacy::bspare()"]
+        .map(|name| [name, "legacy::ah()", "shared_text"].map(str::to_owned));
     for n in 0..8 {
         let standard = STANDARDS[n % 3];
         assert_eq!(tied(&format!("wp820-tied-{n}"), standard), want, "{n} {standard}");
@@ -332,6 +368,7 @@ const OTHER: [(&str, &str); 3] = [
 /// other reader is not in the origin. It has a hold of its own.
 #[test]
 fn wp820_the_origin_has_only_the_readers_whose_rows_led_to_the_step() {
+    let _back_out = back_out::back_out();
     let only = "#pragma once
 namespace legacy { constexpr int only() { return 1; } }
 #define K() only()
@@ -373,12 +410,13 @@ int q();
 int main() { return legacy::look(legacy::N{3}) - 3 + q(); }
 ";
     // No digest has the type of `a`, so the finding says nothing of what is
-    // near it. Only the refuted binding does.
+    // near it. Only the refuted binding does. After a `:` without a space the name
+    // has no path to step to (WP-964).
     let dep = "namespace acme { struct Dep { int k() const { return 50; } }; }
 struct Dep { int k() const { return 7; } };
 ";
     let binding = "#include \"dep/dep.h\"
-namespace legacy { int h(int n) { int a[n]; a[0] = 0; return Dep().k() + a[0]; } }
+namespace legacy { int h(int n) { int a[n]; a[0] = 0; return n<0?0:Dep().k() + a[0]; } }
 int q();
 int main() { return legacy::h(3) + q(); }
 ";
@@ -415,9 +453,11 @@ int main() { return legacy::h(3) + q(); }
 }
 
 /// Rule 1. Verify does not accept `m.cpp`, whose array has no digest in either
-/// image. Its findings have no place, so the key of each stands in for one.
+/// image. Its findings have no place, so the key of each stands in for one. In a
+/// closed world the compiler decides such a reader (WP-794 §2) and nothing stays.
 #[test]
 fn wp820_a_reader_that_verify_does_not_accept_has_its_findings_as_rows() {
+    let _back_out = back_out::back_out();
     let main = "namespace legacy { inline int s() { return 7; } }
 int k(int n) { int a[n]; a[0] = 0; return a[0]; }
 int main() { return legacy::s() + k(1); }
@@ -425,7 +465,12 @@ int main() { return legacy::s() + k(1); }
     for standard in STANDARDS {
         let tag = format!("wp820-unverified-{standard}");
         let flags = [&*format!("-std={standard}")];
-        let run = migrate_limited("40", &flags, &tag, main, &[], "", JUDGED);
+        let closed = format!("{tag}-closed");
+        let run = migrate_limited("40", &flags, &closed, main, &[], "", JUDGED);
+        assert!(run.patch.contains("namespace acme"), "{closed}: {}", run.patch);
+        assert!(rows(control(&run.summary), "holds").is_empty(), "{closed}");
+        same_value(standard, &run.root, &run.summary, 7);
+        let run = migrate_limited("40", &flags, &tag, main, &[], "", &["--judged-control"]);
         same_value(standard, &run.root, &run.summary, 7);
         let [hold] = rows(control(&run.summary), "holds") else { panic!("{:?}", run.summary) };
         let row = |finding| ("m.cpp", "unverified", Some(finding));
@@ -443,6 +488,7 @@ int main() { return legacy::s() + k(1); }
 /// one in each directory, and the reason of the hold is the same.
 #[test]
 fn wp820_an_error_and_a_finding_near_one_unit_give_one_reason() {
+    let _back_out = back_out::back_out();
     let a = "#pragma once
 namespace legacy { constexpr int only() { return 4; } }
 #define SIZE() only()

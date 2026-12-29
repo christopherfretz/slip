@@ -1,6 +1,8 @@
 //! WP-603. Names no lookup can answer for before the image exists: a macro
 //! body's, a dependent argument's, and a directive's original text. The
 //! judged search tries them, and only its judgment of the image decides.
+use super::emitted_ends::refused;
+use super::emitted_texts::listed_texts;
 use super::wp463_ladders::{report, rows};
 use super::wp512_created::verify_report;
 use super::wp571_split::{Run, migrate, migrate_at, migrate_values, migrate_within};
@@ -1795,6 +1797,45 @@ int other() { return llvm::yaml::K0().v + llvm::L0().v; }
     },
 ];
 
+/// The refuted directive of `DIRECTIVE_TAKEN` in a reader that has a refuted name too.
+const DIRECTIVE_BESIDE_A_NAME: &[Case] = &[
+    Case {
+        name: "beside-a-name",
+        main: r#"#include "a.h"
+namespace yaml { inline int pick(int) { return 50; } }
+namespace llvm { namespace yaml { inline int pick(long) { return 0; } } }
+#define KEEP int only(); struct R {};
+int other();
+namespace llvm { template <class T> int top(T x) { return x; } }
+namespace away { template <class T> int top(T x) { return 77; } }
+inline int say(const char *) { return 0; }
+#define SHOW(c) (say(#c) + (c))
+namespace w { namespace mason = away; template <class T> int call(T x) { return SHOW(llvm::top(x)); } }
+namespace llvm {
+using namespace yaml;
+int run() { return A0().v + Y0().v + Seq<int>::n() + pick(1) + other() - 6; }
+}
+int main() { return llvm::run() + w::call(1) - 1; }
+"#,
+        extra: &[("a.h", "#pragma once
+namespace llvm { struct A0 { int v = 1; }; struct A1 {}; struct A2 {}; struct A3 {}; struct A4 {}; struct A5 {}; struct A6 {}; struct A7 {}; struct A8 {}; struct A9 {}; }
+namespace llvm { namespace yaml { struct Y0 { int v = 1; }; struct Y1 {}; struct Y2 {}; struct Y3 {}; struct Y4 {}; struct Y5 {}; struct Y6 {}; struct Y7 {}; struct Y8 {}; struct Y9 {}; } }
+namespace llvm { namespace yaml { template <class T> struct Seq { static int n() { return 1; } }; } }
+#define REOPEN(T) namespace llvm { namespace yaml { template <> struct Seq<T> { static int n() { return 2; } }; } }
+REOPEN(int)
+"), ("b.h", "#pragma once
+namespace llvm { namespace yaml { struct K0 { int v = 1; }; } }
+namespace llvm { struct L0 { int v = 1; }; }
+"), ("o.cpp", r#"#include "a.h"
+#include "b.h"
+int other() { return llvm::yaml::K0().v + llvm::L0().v; }
+"#)],
+        policy: "stay llvm::yaml::K0\nstay llvm::run",
+        judged: 2,
+        end: Rejected(&["m.cpp: diagnostic: use of undeclared identifier 'llvm'"]),
+    },
+];
+
 /// Limits: a right image exists, and the search does not find it.
 const LIMITS: &[Case] = &[
     Case {
@@ -2103,16 +2144,19 @@ fn wp603_tries_the_rooted_name_in_a_macro_body() {
 
 #[test]
 fn wp603_rejects_a_body_whose_rooted_name_is_taken() {
+    let _back_out = back_out::back_out();
     check("body-taken", BODY_TAKEN);
 }
 
 #[test]
 fn wp603_does_not_find_an_image_that_keeps_an_entity_in_place() {
+    let _back_out = back_out::back_out();
     check("keeps-entity", KEEPS_ENTITY);
 }
 
 #[test]
 fn wp603_does_not_find_an_image_that_declares_the_old_name_again() {
+    let _back_out = back_out::back_out();
     check("writes-import", WRITES_IMPORT);
 }
 
@@ -2123,6 +2167,7 @@ fn wp603_tries_the_renamed_name_in_a_macro_argument() {
 
 #[test]
 fn wp603_rejects_an_argument_whose_names_are_taken() {
+    let _back_out = back_out::back_out();
     check("argument-taken", ARGUMENT_TAKEN);
 }
 
@@ -2136,6 +2181,7 @@ fn wp603_tries_the_rooted_name_after_the_renamed_one() {
 /// and with five arguments the budget ends first and nothing is published.
 #[test]
 fn wp603_arguments_of_one_declaration_step_one_per_judgment() {
+    let _back_out = back_out::back_out();
     for (sites, stop, judged, written) in [(3, "refusal_free", 4, 3), (5, "budget_exhausted", 5, 0)]
     {
         let main = format!(
@@ -2167,6 +2213,7 @@ fn wp603_steps_the_site_whose_token_was_rejected() {
 
 #[test]
 fn wp603_a_step_at_a_macro_never_hides_the_rejection() {
+    let _back_out = back_out::back_out();
     check("placed-taken", PLACED_TAKEN);
 }
 
@@ -2177,7 +2224,16 @@ fn wp603_tries_a_directives_original_text_last() {
 
 #[test]
 fn wp603_rejects_a_directive_whose_original_text_finds_another_namespace() {
+    let _back_out = back_out::back_out();
     check("directive-taken", DIRECTIVE_TAKEN);
+}
+
+/// WP-884. The name holds what it names. The directive holds nothing for what is found
+/// through it: the next step holds the file, as where there is no such name.
+#[test]
+fn wp884_a_refuted_name_beside_a_refuted_directive_holds_what_it_names() {
+    let _back_out = back_out::back_out();
+    check("directive", DIRECTIVE_BESIDE_A_NAME);
 }
 
 /// The site of `name` in `file`: its spelling is refused, and it has this
@@ -2196,6 +2252,7 @@ fn refused_site(run: &Run, (file, text): (&str, &str), name: &str, candidates: u
 /// The new name would join the colon before it to `:::`.
 #[test]
 fn wp603_a_body_name_that_would_join_a_colon_is_not_tried() {
+    let _back_out = back_out::back_out();
     let Case { name, main, extra, policy, .. } =
         case(WRITES_IMPORT, "body-token-would-join-a-colon");
     let tag = format!("wp603-no-candidate-{name}");
@@ -2219,6 +2276,7 @@ int main() { return call(3); }
 
 #[test]
 fn wp603_known_limits_publish_nothing() {
+    let _back_out = back_out::back_out();
     check("limits", LIMITS);
 }
 
@@ -2278,7 +2336,7 @@ const OLD_ROOTED_LADDERS: &[&str] = &[
     "+namespace mason { template <class T> int pick(T x) { return x; } }  namespace llvm { using ::mason::pick; } ",
 ];
 
-/// A changed value the run cannot see as a wrong image: each program with
+/// A changed value that verify cannot see as a wrong image: each program with
 /// what its sources and its image return and write.
 struct Changed {
     name: &'static str,
@@ -2290,11 +2348,7 @@ struct Changed {
     strings: u64,
 }
 
-fn changed_values(family: &str, cases: &[Changed]) {
-    changed_values_at("c++20", family, cases);
-}
-
-fn changed_values_at(standard: &str, family: &str, cases: &[Changed]) {
+fn changed_values(standard: &str, family: &str, cases: &[Changed]) {
     for case in cases {
         let tag = format!("wp603-{family}-{}-{standard}", case.name);
         let (run, values) = migrate_values(standard, &tag, case.main, case.extra, "", JUDGED, None);
@@ -2303,6 +2357,24 @@ fn changed_values_at(standard: &str, family: &str, cases: &[Changed]) {
         assert_eq!(values, expected, "{tag}: {}", run.patch);
         let noted = verified(&run, 0).get("strings").and_then(|v| get_u64(v, "changed"));
         assert_eq!(noted.unwrap_or(0), case.strings, "{tag}");
+        assert_eq!(listed_texts(&run.summary).len() as u64, case.strings, "{tag}");
+    }
+}
+
+/// Verify accepts the image of each program, which would return `after`
+/// (measured with Clang 19 before there was a comparison). The compiler emits
+/// another number for it, so nothing is published. GCC has no
+/// `__builtin_COLUMN`. Of the programs that it compiles one changes, with GCC 13
+/// and 14: `source-location-without-a-macro`, 83 before and 84 after.
+fn moved_positions(standard: &str, family: &str, cases: &[Changed]) {
+    for case in cases {
+        let tag = format!("wp603-{family}-{}-{standard}", case.name);
+        let (run, values) = migrate_values(standard, &tag, case.main, case.extra, "", JUDGED, None);
+        assert_ne!(case.before, case.after, "{tag}");
+        // Both are of the sources.
+        assert_eq!(values, [(); 2].map(|()| (case.before.0, case.before.1.to_owned())), "{tag}");
+        let reader = if case.main.contains("int f(") { "`_Z1fIiEiT_`" } else { "`main`" };
+        refused(&tag, &run.summary, &run.patch, JUDGED, &[&format!("first at {reader}")]);
     }
 }
 
@@ -2326,16 +2398,19 @@ fn kept_values_at(standard: &str, family: &str, cases: &[Changed]) {
 
 /// The program prints the text of a macro argument. Verify notes the literal.
 #[test]
-fn wp603_a_stringized_name_changes_what_the_program_prints() {
-    changed_values("strings", STRINGS);
+fn wp603_a_printed_argument_that_the_program_prints_is_published_stated_limit() {
+    changed_values("c++20", "strings", STRINGS);
 }
 
-/// A column or line value that reaches run time is neither verified nor
-/// noted, whether it is passed on or tested there. No macro is needed, and a
-/// macro changes nothing. A right position in the front end does not turn these.
+/// A column or line value that reaches run time, whether it is passed on or
+/// tested there. No macro is needed, and a macro changes nothing. Verify
+/// neither rejects nor notes it, also with a right position in the front end.
+/// The comparison of the emitted code refuses the image (WP-713), and all of
+/// the file stays. [`RUN_TIME_POSITION`] has both values.
 #[test]
-fn wp603_a_position_read_at_run_time_is_neither_verified_nor_noted() {
-    changed_values("position", RUN_TIME_POSITION);
+fn wp603_a_position_read_at_run_time_that_the_edit_moves_is_refused() {
+    let _back_out = back_out::back_out();
+    moved_positions("c++20", "position", RUN_TIME_POSITION);
 }
 
 /// A column read inside a macro expansion, tested at compile time. The value depends on a
@@ -2348,6 +2423,7 @@ fn wp603_a_position_read_at_run_time_is_neither_verified_nor_noted() {
 /// takes. Both readings agreed, the image was published, and its value changed.
 #[test]
 fn wp603_a_position_at_the_expansions_end_rejects_the_reader() {
+    let _back_out = back_out::back_out();
     kept_values_at("c++20", EXPANSION, EXPANSION_POSITION);
 }
 
@@ -2355,6 +2431,7 @@ fn wp603_a_position_at_the_expansions_end_rejects_the_reader() {
 /// cannot tell who owns its name (`argument_writable`).
 #[test]
 fn wp603_a_position_at_the_expansions_end_in_a_dependent_call_rejects_the_reader() {
+    let _back_out = back_out::back_out();
     for standard in ["c++20", "c++23"] {
         let family = format!("{EXPANSION}-dependent");
         kept_values_at(standard, &family, EXPANSION_DEPENDENT_CALL);
@@ -2367,6 +2444,7 @@ fn wp603_a_position_at_the_expansions_end_in_a_dependent_call_rejects_the_reader
 /// The same in a call which does not depend on the template's parameter.
 #[test]
 fn wp603_a_position_at_the_expansions_end_in_a_plain_call_rejects_the_reader() {
+    let _back_out = back_out::back_out();
     for standard in ["c++20", "c++23"] {
         let family = format!("{EXPANSION}-plain");
         kept_values_at(standard, &family, EXPANSION_PLAIN_CALL);
@@ -2380,6 +2458,7 @@ const EXPANSION: &str = "expansion";
 /// The same reads without a macro: verify compares the value and rejects it.
 #[test]
 fn wp603_a_position_read_at_compile_time_rejects_the_reader() {
+    let _back_out = back_out::back_out();
     check("position-control", POSITION_CONTROL);
 }
 
@@ -2388,7 +2467,7 @@ fn wp603_a_position_read_at_compile_time_rejects_the_reader() {
 #[test]
 fn wp603_a_default_location_without_a_macro_keeps_its_column() {
     for standard in ["c++20", "c++23"] {
-        changed_values_at(standard, "default-location", DEFAULT_ARGUMENT_WITHOUT_A_MACRO);
+        changed_values(standard, "default-location", DEFAULT_ARGUMENT_WITHOUT_A_MACRO);
     }
 }
 
@@ -2807,6 +2886,7 @@ template <class T> int h(T x) { return TWICE(llvm::each(x)); }
 /// instantiations, which call another function, stand beside it (WP-609).
 #[test]
 fn wp603_a_taken_call_in_an_argument_is_rejected_at_the_call() {
+    let _back_out = back_out::back_out();
     let used = "int main() { return f(1) + g(1) + g(1L) + h(1) + h(1L); }\n";
     for (use_, main) in [("used", used), ("never-instantiated", "int main() { return 0; }\n")] {
         let main = format!("{TAKEN}{main}");
@@ -2855,6 +2935,7 @@ template <class T> int call(T x) { ";
 /// macro end the same. Where `call` is instantiated, the reader is rejected.
 #[test]
 fn wp603_known_limit_a_later_instantiation_would_call_another_function() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once\nnamespace mason { template <class T> int use(T &&) { return 2; } }\n";
     for (form, body) in [
         ("local", "auto w = CHECK(llvm::pick(x)); return use(w); }"),

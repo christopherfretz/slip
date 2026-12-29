@@ -2,6 +2,7 @@
 //! `struct Y *p`, has its digest at the place where it is written. The harmful twins, where
 //! the destination has a class of that name, are in `wp734_block_class.rs`.
 use super::built::with_linker;
+use super::emitted_texts::listed_texts;
 use super::wp630_kiln_pin::{ENGINE, LADDERS};
 use super::wp630_known_base::both_gcc;
 use super::*;
@@ -160,6 +161,7 @@ fn wp652_a_class_that_a_block_declares_in_a_header_or_a_mover_moves() {
 /// it was. The template itself has a digest (the test before this one).
 #[test]
 fn wp652_limit_an_instantiated_template_of_a_header_stops_the_run() {
+    let _back_out = back_out::back_out();
     let header = "namespace other { template <class T> int o(T) { struct Y *p = nullptr; return p ? 1 : 0; } }\n";
     let source =
         format!("#include \"dep/dep.h\"\n{}", MOVES.replace("return 0;", "return other::o(1);"));
@@ -217,6 +219,7 @@ pub(super) fn refused_rows(summary: &Value) -> Vec<[&str; 3]> {
 /// Here both are pointers, so the value would be the same.
 #[test]
 fn wp652_a_class_that_an_instantiation_does_not_show_is_refused_on_its_template() {
+    let _back_out = back_out::back_out();
     let dependency = "namespace acme { struct E { char c[3]; }; }\n";
     let source = "#include \"dep/dep.h\"\n\
                   namespace legacy { template <class T> int o(T) { int a[sizeof(struct E *)] = {}; return a[0] + 4; } }\n\
@@ -236,6 +239,7 @@ fn wp652_a_class_that_an_instantiation_does_not_show_is_refused_on_its_template(
 /// has a class `E`, the function stays.
 #[test]
 fn wp652_a_class_in_a_function_that_a_block_of_a_mover_declares() {
+    let _back_out = back_out::back_out();
     for parameter in ["struct Y *", "int"] {
         let source = MOVES.replace("return 4;", &format!("int g({parameter}); return 4;"));
         for standard in CXX {
@@ -309,9 +313,11 @@ fn stopped(tag: &str, standard: &str, options: &[&str], source: &str) -> (i32, S
 /// with a changed literal.
 ///
 /// The control has no class of a block and always ended like this, in every mode. In the other
-/// six the class had no digest, which hid the limit: no mode published them.
+/// six the class had no digest, which hid the limit: no mode published them. The two judged
+/// modes compare the compiled programs, and accept the text of a printed argument too
+/// (`spec/landed/migrate/WP-713.md` §4).
 #[test]
-fn wp652_known_limit_a_stringized_argument_read_at_run_time() {
+fn wp652_a_printed_argument_read_at_run_time_is_published_stated_limit() {
     let dependency = "namespace legacy::detail {\ninline int fixed() { return 0; }\n}\n\
                       using namespace legacy;\nusing namespace detail;\n";
     let main = |body: &str| format!("int main() {{ {body} }}\n");
@@ -364,6 +370,12 @@ fn wp652_known_limit_a_stringized_argument_read_at_run_time() {
                 let expected: Vec<_> = names.iter().map(|name| (*name, 1)).collect();
                 assert_eq!(listed, expected, "{tag}: {strings:?}");
                 assert_eq!(get_u64(strings, "changed"), Some(names.len() as u64), "{tag}");
+                // The comparison lists the text once for the reader, however often it is printed.
+                if !options.is_empty() {
+                    let after = "::acme::detail::f(::acme::detail::S{})";
+                    let moved = [("detail::f(detail::S{})", after)];
+                    assert_eq!(listed_texts(&run.summary), moved, "{tag}");
+                }
             }
         }
     }

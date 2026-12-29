@@ -638,6 +638,8 @@ impl World {
                             owned_lists: None,
                             ownership_pending: None,
                             pending_sites: None,
+                            differing_rows: None,
+                            symbols: None,
                             pins: None,
                             cmdline_skipped: None,
                             read_only_cuts: None,
@@ -647,6 +649,9 @@ impl World {
                             causes: None,
                             blame: None,
                             one_sided_derived: None,
+                            outcome_digest: None,
+                            uncovered: None,
+                            fresh_name: None,
                             base_image: None,
                         };
                         let sh_bytes = sh.to_bytes();
@@ -818,6 +823,8 @@ impl World {
                 owned_lists: None,
                 ownership_pending: None,
                 pending_sites: None,
+                differing_rows: None,
+                symbols: None,
                 pins: None,
                 cmdline_skipped: None,
                 read_only_cuts: None,
@@ -827,6 +834,9 @@ impl World {
                 causes: None,
                 blame: None,
                 one_sided_derived: None,
+                outcome_digest: None,
+                uncovered: None,
+                fresh_name: None,
                 base_image: None,
             };
             let bytes = sh.to_bytes();
@@ -2294,6 +2304,8 @@ fn s6_5_coverage_lists_at_most_ten() {
             owned_lists: None,
             ownership_pending: None,
             pending_sites: None,
+            differing_rows: None,
+            symbols: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -2303,6 +2315,9 @@ fn s6_5_coverage_lists_at_most_ten() {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            outcome_digest: None,
+            uncovered: None,
+            fresh_name: None,
             base_image: None,
         };
         let bytes = sh.to_bytes();
@@ -2614,6 +2629,8 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -2623,6 +2640,9 @@ fn ok_shard(observer: Digest, warnings: u64) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        outcome_digest: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     }
 }

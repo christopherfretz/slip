@@ -167,6 +167,7 @@ pub fn with_verify_snapshot<T: Send>(
                     lookups: None,
                     interner,
                     lex,
+                    parse_options: None,
                     token_starts: TokenStarts::default(),
                     main_file,
                     main_exposure,
@@ -177,6 +178,7 @@ pub fn with_verify_snapshot<T: Send>(
                     placement_checks: None,
                     fact_placement: None,
                     placement_discovery: std::sync::Mutex::default(),
+                    outcome: None,
                 }))
             })
             .ok()?

@@ -50,6 +50,8 @@ usage: cargo xtask corpus migrate <corpus> --from <ns> --to <ns>
                [--owned <path>]… [--readonly <path>]… [--rebuilt <path>]…
                [--unobserved <path>]… [--only <substring>]… [--max-rounds <n>]
                [--residue-budget <n>] [--site-ladders] [--judged-control] [--no-old-spelling-aliases] [--judge-rounds <n>] [--passes <n>]
+               [--compiler <as written>=<path>]… [--allow-not-compiled <as written>]… [--allow-not-asked <as written>]…
+               [--publish-unconfirmed <reader>]…
                [-j <n>] [--slip <path>]
                [--verify-timeout <seconds>] [--iteration] [--reuse-store <dir>] [--assert-flatten-i4] [--keep]";
 
@@ -118,7 +120,12 @@ pub struct Options {
     pub site_ladders: bool,
     /// Forward `--judged-control`; sets `site_ladders` too.
     pub judged_control: bool,
+    /// Forward `--back-out`, for a comparison (WP-942).
+    pub back_out: bool,
     pub no_old_spelling_aliases: bool,
+    /// Forwarded: `--cross-check-compiled`, and with their values `--outcome-digest`,
+    /// `--compiler`, `--allow-not-compiled`, `--allow-not-asked` and `--publish-unconfirmed`.
+    pub compilers: Vec<String>,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
     pub jobs: Option<usize>,
@@ -525,7 +532,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     let mut residue_budget: Option<u64> = None;
     let mut site_ladders = false;
     let mut judged_control = false;
+    let mut back_out = false;
     let mut no_old_spelling_aliases = false;
+    let mut compilers = Vec::new();
     let mut passes = None;
     let mut judge_rounds = None;
     let mut jobs: Option<usize> = None;
@@ -549,11 +558,20 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--rebuilt" => rebuilt.push(PathBuf::from(value()?)),
             "--unobserved" => unobserved.push(PathBuf::from(value()?)),
             "--only" => only.push(value()?),
+            "--cross-check-compiled" => compilers.push(arg.clone()),
+            "--compiler"
+            | "--outcome-digest"
+            | "--allow-not-compiled"
+            | "--allow-not-asked"
+            | "--publish-unconfirmed" => {
+                compilers.extend([arg.clone(), value()?]);
+            }
             "--max-rounds" if max_rounds.is_none() => {
                 max_rounds = Some(parse_limit(arg, &value()?, 1)?);
             }
             "--site-ladders" if !site_ladders => site_ladders = true,
             "--judged-control" if !judged_control => judged_control = true,
+            "--back-out" if !back_out => back_out = true,
             "--no-old-spelling-aliases" if !no_old_spelling_aliases => {
                 no_old_spelling_aliases = true;
             }
@@ -597,6 +615,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--assert-flatten-i4" if !assert_flatten_i4 => assert_flatten_i4 = true,
             "--site-ladders"
             | "--judged-control"
+            | "--back-out"
             | "--no-old-spelling-aliases"
             | "--passes"
             | "--judge-rounds"
@@ -618,6 +637,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
     }
 
     site_ladders |= judged_control;
+    if back_out && !judged_control {
+        return Err("--back-out requires --judged-control".into());
+    }
     if no_old_spelling_aliases && !site_ladders {
         return Err("--no-old-spelling-aliases requires --site-ladders".into());
     }
@@ -644,7 +666,9 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             residue_budget,
             site_ladders,
             judged_control,
+            back_out,
             no_old_spelling_aliases,
+            compilers,
             passes,
             judge_rounds,
             jobs,
@@ -1290,6 +1314,10 @@ fn execute_run(
     if opts.judged_control {
         m_args.push("--judged-control".into());
     }
+    if opts.back_out {
+        m_args.push("--back-out".into());
+    }
+    m_args.extend(opts.compilers.iter().map(Into::into));
     if let Some(n) = opts.passes {
         m_args.extend(["--passes".into(), n.to_string().into()]);
     }
@@ -1322,7 +1350,20 @@ fn execute_run(
     {
         return Err(ExecuteFailure::UnlistedFiles(stderr.trim().to_owned()));
     }
-    if !matches!(m_out.status.code(), Some(0 | 1)) {
+    // Status 4: commands of an allowed compiler were not compiled, or another
+    // compiler than their own stood in. Status 5:
+    // a named reader is published although the comparison refuses it.
+    let given = |option: &str| opts.compilers.iter().any(|a| a == option);
+    let excepted = match m_out.status.code() {
+        Some(4) if given("--allow-not-compiled") || given("--compiler") => {
+            Some(&["not_compiled", "compiled_by_another"][..])
+        }
+        Some(5) if given("--publish-unconfirmed") || given("--allow-not-asked") => {
+            Some(&["not_confirmed"][..])
+        }
+        _ => None,
+    };
+    if !matches!(m_out.status.code(), Some(0 | 1)) && excepted.is_none() {
         return Err(
             format!("`slip migrate run` failed ({}): {}", m_out.status, stderr.trim()).into()
         );
@@ -1363,8 +1404,27 @@ fn execute_run(
         aliases.push(("alias_count", u64_val(count)));
         let _ = write!(judge_label, " old_spelling_aliases={enabled} alias_count={count}");
     }
+    if let Some(why) = excepted {
+        let lines = |name| summary_val.get(name).and_then(Value::as_array).unwrap_or_default();
+        if why.iter().all(|name| lines(name).is_empty()) {
+            return Err(format!("migration summary has no line in `{}`", why.join("`, `")).into());
+        }
+        for name in ["not_confirmed", "not_compiled", "compiled_by_another"] {
+            for line in lines(name).iter().filter_map(Value::as_str) {
+                let _ = write!(judge_label, " [{line}]");
+            }
+            if !lines(name).is_empty() {
+                aliases.push((name, Value::Array(lines(name).to_vec())));
+            }
+        }
+    }
     let fold_failed = summary.stop_reason == "fold_error";
-    if !m_out.status.success() && !fold_failed {
+    // Its judged control publishes an image or ends with status 1 (WP-942).
+    let nothing = opts.judged_control
+        && !opts.back_out
+        && m_out.status.code() == Some(1)
+        && summary.overlay_id.is_none();
+    if !m_out.status.success() && !fold_failed && excepted.is_none() && !nothing {
         return Err(
             format!("`slip migrate run` failed ({}): {}", m_out.status, stderr.trim()).into()
         );
@@ -1880,7 +1940,10 @@ fn execute_run(
     let mut clang_failed = 0u64;
     // A residue observer is unverified before either judge's grade is used.
     // The ordinary sound-plan checks still apply to all other observers.
-    let sound_plan = matches!(summary.plan_state.as_str(), "complete" | "partial" | "residue");
+    let sound_plan = matches!(
+        summary.plan_state.as_str(),
+        "complete" | "declared_partial" | "partial" | "residue"
+    );
     let summary_residue = VerifyVerdict::UnverifiedResidue { independent: None };
     for u in &summary.units {
         let verify = verify_verdicts.get(&u.observer).or_else(|| {
@@ -3982,7 +4045,16 @@ fn parse_migrate_summary(v: &Value, residue_budget: u64) -> Result<MigrateSummar
     let rounds_run = summary_number(v, "rounds_run")?;
     let stop_reason = summary_string(v, "stop_reason")?.to_owned();
     let plan_state = summary_string(v, "plan_state")?;
-    if !matches!(plan_state, "refused" | "incomplete" | "partial" | "complete" | "residue") {
+    if !matches!(
+        plan_state,
+        "refused"
+            | "conflicts"
+            | "incomplete"
+            | "partial"
+            | "declared_partial"
+            | "complete"
+            | "residue"
+    ) {
         return Err(format!("unknown migration summary plan_state {plan_state:?}"));
     }
     let ft1_unbound_pattern_fallback = get_field(v, "ft1_unbound_pattern_fallback")

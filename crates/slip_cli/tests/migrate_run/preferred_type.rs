@@ -7,6 +7,7 @@
 //! qualified name of a type is none. The front end parses a type-id for a GCC command too.
 use std::process::Command;
 
+use super::refused::{REJECTED_IMAGE, refused_for};
 use super::wp438_judge::{run_switched, run_with_standard};
 use super::wp584_compilers::published;
 use super::wp636_stays::gccs;
@@ -118,9 +119,11 @@ fn a_name_in_a_preferred_type_attribute_is_respelled() {
 /// KNOWN LIMIT, not wanted behaviour. GCC compiles the source and rejects the published
 /// image: `::acme::kind` is no expression. Before Kiln WP-6602 the name was left as it was
 /// written, which GCC accepts. This turns when the front end skips the argument for a GCC
-/// command as GCC does.
+/// command as GCC does. With the ladders the comparison refuses the image that GCC rejects,
+/// and only the option publishes it (WP-713 §5).
 #[test]
 fn wp860_known_limit_a_gnu_form_preferred_type_argument_is_respelled_for_gxx() {
+    let refused = refused_for(REJECTED_IMAGE);
     let main = source_with(GNU);
     for standard in STANDARDS {
         for (mode, options) in MODES.iter().enumerate() {
@@ -141,6 +144,7 @@ fn wp860_known_limit_a_gnu_form_preferred_type_argument_is_respelled_for_gxx() {
             }
         }
     }
+    refused.runs(6);
 }
 
 /// KNOWN LOSS, not wanted behaviour. A name that nothing declares, in the attribute's

@@ -140,7 +140,10 @@ impl Tree {
             pre: 0,
             declared,
             declared_id,
+            moved: None,
+            outcome_digest: false,
             image: self.image(),
+            symbols: None,
             limit: 64,
             locate: 16,
         }

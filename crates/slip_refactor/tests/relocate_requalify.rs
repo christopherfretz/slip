@@ -6726,11 +6726,12 @@ fn rq_view_split_claim_refuses_dependent_set() {
 }
 
 /// WP-249 FR1 (review N): a comment inside a respelled qualified name. Kiln records
-/// each component's token, not the `::` between them nor the comment (ledger row
-/// 110): a name whose text between its tokens is more than `::` and whitespace is
-/// `refuse(comment_in_name)`, never respelled without the comment. Pins: the found
-/// `f` (it moves; the holder `main` is outside the root). Whitespace and a line
-/// break alone are respelled.
+/// each component's token, not the `::` between them nor the comment, and answers
+/// what else is there when it is asked (ledger row 110): a name whose text between
+/// its tokens is more than `::` and white space is `refuse(comment_in_name)`, never
+/// respelled without the comment. Pins: the found `f` (it moves; the holder `main`
+/// is outside the root). White space alone is respelled (WP-904,
+/// `rq_white_space_in_a_name_stays_where_it_was_written`).
 #[test]
 fn rq_comment_in_name_refuses() {
     let src = |name: &str| {
@@ -6747,21 +6748,20 @@ fn rq_comment_in_name_refuses() {
         let s = one(tag, &[("a.cpp", &src(name))], None, "");
         assert_refused_pins(&s, "a.cpp", name, Reason::CommentInName, &["legacy::a::f()"]);
     }
-    // FR2 (re-check 1, FU-1): the gaps are judged by length alone, never by
-    // their bytes, so a blank, a line break, a vertical tab or a form feed
-    // inside the name refuses too: Slip does not decide what is whitespace.
+    // WP-904: a line splice, alone and beside white space, and a comment in one
+    // gap where another gap has a line break.
     for (tag, name) in [
-        ("rq-cin-blank", "legacy :: a::f"),
-        ("rq-cin-break", "legacy::\n  a::f"),
-        ("rq-cin-vtab", "legacy\x0b::a::f"),
-        ("rq-cin-ff", "legacy\x0c::a::f"),
+        ("rq-cin-splice", "legacy::\\\n a::f"),
+        ("rq-cin-splice-blank", "legacy::a \\\n ::f"),
+        ("rq-cin-mixed", "legacy::\n a::/*c*/f"),
+        ("rq-cin-mixed-back", "legacy::/*c*/a::\n f"),
     ] {
         let s = one(tag, &[("a.cpp", &src(name))], None, "");
         assert_refused_pins(&s, "a.cpp", name, Reason::CommentInName, &["legacy::a::f()"]);
     }
     // N1, a known over-refusal: the `template` keyword sits in the gap before
-    // the last component, so the length rule refuses a name a respelling
-    // would keep (`acme::a::template f<int>`). Kiln WP-4309 settles it.
+    // the last component (Kiln's `Other`), so a name is refused that a
+    // respelling could keep (`acme::a::template f<int>`).
     let tsrc = "namespace legacy { namespace a { template <class T = int> inline int f() { return 1; } } }\nint main() { return legacy::a::template f<int>() - 1; }\n";
     let s = one("rq-cin-template", &[("a.cpp", tsrc)], None, "");
     assert_refused_pins(
@@ -6771,6 +6771,28 @@ fn rq_comment_in_name_refuses() {
         Reason::CommentInName,
         &["legacy::a::f"],
     );
+}
+
+/// WP-904 and WP-929 (`spec/landed/migrate/WP-904.md`): white space beside a `::` of a
+/// name, as Kiln's `qualified_name_gaps` answers it, is copied to the same side of the
+/// same `::` of the replacement.
+#[test]
+fn rq_white_space_in_a_name_stays_where_it_was_written() {
+    for (tag, name, image) in [
+        ("rq-ws-blank", "legacy :: a::f", "acme :: a::f"),
+        ("rq-ws-break", "legacy::\n  a::f", "acme::\n  a::f"),
+        ("rq-ws-vtab", "legacy\x0b::a::f", "acme\x0b::a::f"),
+        ("rq-ws-ff", "legacy\x0c::a::f", "acme\x0c::a::f"),
+        ("rq-ws-each", "legacy\n::\ta \n ::  f", "acme\n::\ta \n ::  f"),
+        ("rq-ws-global", "::\nlegacy::a:: f", "::\nacme::a:: f"),
+    ] {
+        let text = format!(
+            "namespace legacy {{ namespace a {{ inline int f() {{ return 1; }} }} }}\nint main() {{ return {name}() - 1; }}\n"
+        );
+        let s = one(tag, &[("a.cpp", &text)], None, "");
+        let c = s.claim("a.cpp", name);
+        assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, image), "{c:?}\n{}", dump(&s));
+    }
 }
 
 /// K3 case (WP-249 oracle, `render_sfh1_*`): Kiln WP-4290 supplies the
@@ -7693,12 +7715,19 @@ const WP379_POLICY: &str = "stay legacy::Intrinsic::ID\nstay legacy::Intrinsic::
     stay legacy::Intrinsic::IndependentIntrinsics\n";
 
 /// One round of the WP-379 shape, `impl` included by `a.cpp` after its directive
-/// from `impl_path`, with `gen` rebuilt.
-fn wp379_case(name: &str, impl_path: &str, impl_text: &str, a: &str) -> Seen {
+/// from `impl_path`, with `gen` rebuilt. With `mover`, the owned part of
+/// `Intrinsic` also has a class that moves, so there is an `acme::Intrinsic`.
+/// Without it that namespace is not opened (WP-932).
+fn wp379_case(name: &str, impl_path: &str, impl_text: &str, a: &str, mover: bool) -> Seen {
+    let own = if mover {
+        WP379_OWN.replace("typedef unsigned ID;\n", "struct Own { };\ntypedef unsigned ID;\n")
+    } else {
+        WP379_OWN.to_owned()
+    };
     run(&Case {
         name,
         files: &[
-            ("own.h", WP379_OWN),
+            ("own.h", &own),
             ("gen/IntrinsicsT.h", WP379_TARGET),
             (impl_path, impl_text),
             ("a.cpp", a),
@@ -7729,23 +7758,28 @@ fn wp379_rebuilt_name_through_a_pair_unpairs_it() {
         namespace legacy { int owned_fn() { return 1; } }\n\
         #include \"gen/IntrinsicImpl.inc\"\n\
         int user() { return owned_fn() + int(Intrinsic::getForBuiltin(\"t\")); }\n";
-    let s = wp379_case("wp379-unpair", "gen/IntrinsicImpl.inc", WP379_IMPL, a);
-    let refused: Vec<&ClaimView> = s
-        .claims()
-        .iter()
-        .filter(|c| c.file == "IntrinsicImpl.inc" && c.stance == Stance::Refuse)
-        .collect();
-    assert!(refused.is_empty(), "{refused:#?}\n{}", dump(&s));
-    let counters = s.claim_counters();
-    assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&1), "{counters:?}");
-    // The mover the includer names through the kept directive is written toward it.
-    let uses: Vec<&str> = s
-        .claims()
-        .iter()
-        .filter(|c| c.file == "a.cpp" && c.text == "owned_fn" && c.stance == Stance::Replace)
-        .map(|c| c.image.as_str())
-        .collect();
-    assert_eq!(uses, ["::acme::owned_fn"], "{}", dump(&s));
+    // The mover the includer names through the kept directive is written toward it. With
+    // no `acme::Intrinsic` the pair can stand, and brings that mover.
+    for (mover, unpaired, respelled) in [(true, 1, &["::acme::owned_fn"][..]), (false, 0, &[])] {
+        let tag = format!("wp379-unpair-{mover}");
+        let s = wp379_case(&tag, "gen/IntrinsicImpl.inc", WP379_IMPL, a, mover);
+        let refused: Vec<&ClaimView> = s
+            .claims()
+            .iter()
+            .filter(|c| c.file == "IntrinsicImpl.inc" && c.stance == Stance::Refuse)
+            .collect();
+        assert!(refused.is_empty(), "{refused:#?}\n{}", dump(&s));
+        let counters = s.claim_counters();
+        assert_eq!(counters.get("m4.rq.udir.unpaired"), Some(&unpaired), "{counters:?}");
+        assert_eq!(counters.get("m4.rq.udir.pair"), Some(&(1 - unpaired)), "{counters:?}");
+        let uses: Vec<&str> = s
+            .claims()
+            .iter()
+            .filter(|c| c.file == "a.cpp" && c.text == "owned_fn" && c.stance == Stance::Replace)
+            .map(|c| c.image.as_str())
+            .collect();
+        assert_eq!(uses, respelled, "{}", dump(&s));
+    }
 }
 
 /// WP-379's rule is for `rebuilt` refusals only: the same definition written in
@@ -7760,7 +7794,12 @@ fn wp379_macro_body_name_through_a_pair_keeps_it() {
     let a = "#include \"own.h\"\n#include \"defs.h\"\nusing namespace legacy;\n\
         namespace legacy { int owned_fn() { return 1; } }\nDEFINE_GET_FOR_BUILTIN\n\
         int user() { return owned_fn() + int(Intrinsic::getForBuiltin(\"t\")); }\n";
-    let s = wp379_case("wp379-macro", "defs.h", &defs, a);
+    // Without an `acme::Intrinsic` the body's name has one side, and is kept.
+    let s = wp379_case("wp379-macro-unsplit", "defs.h", &defs, a, false);
+    let c = s.claim("defs.h", "Intrinsic::getForBuiltin");
+    assert_eq!(c.stance, Stance::Keep, "{c:?}\n{}", dump(&s));
+    assert_eq!(s.claim_counters().get("m4.rq.udir.pair"), Some(&1));
+    let s = wp379_case("wp379-macro", "defs.h", &defs, a, true);
     let c = s.claim("defs.h", "Intrinsic::getForBuiltin");
     assert_eq!(
         (c.stance, c.reason, c.tiers),

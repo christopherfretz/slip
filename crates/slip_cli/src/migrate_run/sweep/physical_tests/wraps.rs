@@ -340,8 +340,13 @@ fn wp466_wrap_diagnostic_between_sites_uses_the_applied_opening() {
         };
         let evidence = UnitEvidence {
             openings: BTreeMap::new(),
+            declared: Vec::new(),
             cut_short: false,
-            diagnostics: vec![Diagnostic { message: String::new(), sites: vec![point] }],
+            diagnostics: vec![Diagnostic {
+                id: String::new(),
+                message: String::new(),
+                sites: vec![point],
+            }],
         };
         let mut failures = BTreeMap::new();
         p.attribute(&verdict, &overlay, &BTreeMap::from([(reader, evidence)]), &mut failures);

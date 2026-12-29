@@ -151,7 +151,7 @@ fn implicit_guide(ast: &Ast, f: DeclId) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::BTreeSet;
 
     use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, Defaulted};
@@ -168,7 +168,11 @@ mod tests {
 
     /// What `f` reads from `src` before the walk writes anything, and the
     /// digest of `src`.
-    fn read<R>(src: &str, std: &str, f: impl FnOnce(&mut Walk<'_>) -> R + Send) -> (R, Output)
+    pub(crate) fn read<R>(
+        src: &str,
+        std: &str,
+        f: impl FnOnce(&mut Walk<'_>) -> R + Send,
+    ) -> (R, Output)
     where
         R: Send,
     {
@@ -208,6 +212,7 @@ mod tests {
                             reach_net: false,
                             tokens: &[],
                             owned_lists: false,
+                            symbols: None,
                         };
                         (r, crate::digest(&input, &options))
                     })

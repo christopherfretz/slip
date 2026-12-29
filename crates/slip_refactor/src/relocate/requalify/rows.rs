@@ -43,21 +43,22 @@ use slip_kiln::kiln::ast::Ast;
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind};
 use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
-    DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, DependentLookupKind, QualLink, QualStep,
-    REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole, RefUdirPath, Route,
+    AdlSet, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, DependentLookupKind, QualLink,
+    QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole, RefUdirPath, Route,
     RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::sites::{Located, Sites};
-use slip_kiln::whole_sets::WholeSets as _;
+use slip_kiln::whole_sets::{Whole, WholeSets as _};
 use slip_model::Digest;
 use slip_model::edits::tiers;
 use slip_model::migrate::{DirectiveAfter, MigrateRule};
 use slip_model::transform::FileClass;
 
 use super::super::holder;
+use super::super::moved_places::MovedPlaces;
 use super::super::{FileCache, NsCache, namespace_scope_unit_by};
 use super::nsalias::MovedAliases;
 use super::world::{Side, World};
@@ -85,9 +86,22 @@ pub struct HeadAnchor {
     pub head: WrittenRefId,
     /// The end of the anchor's carrier in the head's file (design §3.4):
     /// the body token of the parameter that delivered it, or the body
-    /// tokens of its paste chain, in the head's definition, from Kiln's
+    /// tokens of its paste chain (also when the right operand of a paste of
+    /// two was empty, WP-897), in the head's definition, from Kiln's
     /// `PpRecord::origin` and `PpRecord::body_tokens` (KM-5).
     pub carrier_hi: u32,
+}
+
+/// The operands of the paste of two whose left operand is body token `tok`,
+/// from the token's `PpRecord::paste_chain` (WP-897,
+/// `spec/landed/migrate/WP-897.md`): when the copy of such a token is
+/// delivered as it is written, the right operand was empty. `None` for a
+/// token in no paste, for a right operand and in a longer chain: there the
+/// results of different expansions end at different operands, so their
+/// carriers would be of two head obligations, neither of them answered by
+/// every expansion.
+fn empty_paste(chain: (u32, u32), tok: u32) -> Option<(u32, u32)> {
+    (chain.0 == tok && chain.1 == tok + 2).then_some(chain)
 }
 
 /// Bound on every walk up a context or qualifier chain.
@@ -443,6 +457,8 @@ pub(in crate::relocate) struct Classifier<'u, 'c> {
     /// U3: the aliases that name the movers' view in the image, each with the units
     /// that hold it there. Every other alias is as written.
     aliases: MovedAliases,
+    /// Which places the move touches, for the lookups that left some unsearched.
+    moved: MovedPlaces<'u, 'c>,
     /// Per-TU cache for canonical holder resolution (`relocate::holder`).
     holders: std::cell::RefCell<holder::HolderCache>,
 }
@@ -691,8 +707,25 @@ impl<'u, 'c> Classifier<'u, 'c> {
             fallback,
             bringer_holders,
             aliases,
+            moved: MovedPlaces::new(ast, rule),
             holders: std::cell::RefCell::new(holder::HolderCache::default()),
         }
+    }
+
+    /// The associated set of the entry `id`, or why it is not whole for the move.
+    fn adl_for_move(&self, id: WrittenRefId) -> Option<Whole<&'u AdlSet>> {
+        let wr = &self.ast.written_refs;
+        wr.adl_set_id(id).map(|set| self.moved.whole_for_move(wr, set))
+    }
+
+    /// The entities that bring an argument-dependent route's namespace to the call
+    /// (Kiln's ADL set, `spec/ast.md` §18.7.4): `Some` for an `AdlNamespace` route
+    /// whose namespace has bringers, else `None` (the route is read as before WP-398:
+    /// the found declaration alone, from the holder's view).
+    fn adl_bringers(&self, id: WrittenRefId, rt: &Route) -> Option<Vec<DeclId>> {
+        let RouteKind::AdlNamespace { ns } = rt.kind else { return None };
+        let bringers = self.adl_for_move(id)?.ok()?.bringers(ns);
+        (!bringers.is_empty()).then(|| bringers.to_vec())
     }
 
     /// The units that hold the alias whose target is `id` at the movers' view.
@@ -1275,10 +1308,11 @@ impl<'u, 'c> Classifier<'u, 'c> {
     /// anchor is not written there: Kiln's `origin` of its token is an
     /// argument substituted for a parameter of that definition
     /// (`Origin::Arg`) or a token a paste in it made (`Origin::Made`),
-    /// following argument substitutions inward. The carrier (that parameter's
-    /// body token, or the paste's operands) is Kiln's
-    /// `PpRecord::body_tokens`, after the head in its file. Anything else is
-    /// no head site.
+    /// following argument substitutions inward; or it is the body token
+    /// left of a `##` whose right operand was empty ([`empty_paste`],
+    /// WP-897). The carrier (that parameter's body token, or the paste's
+    /// operands) is Kiln's `PpRecord::body_tokens`, after the head in its
+    /// file. Anything else is no head site.
     fn head_site(
         &self,
         chain: &[WrittenRefId],
@@ -1306,6 +1340,10 @@ impl<'u, 'c> Classifier<'u, 'c> {
                 Origin::Made { exp: Some(exp), body: Some((first, last)), .. }
                     if pp.exp(exp).def == key.def =>
                 {
+                    pp.body_tokens(sm, key.def, first, last)?
+                }
+                Origin::Body { exp, tok } if pp.exp(exp).def == key.def => {
+                    let (first, last) = empty_paste(pp.paste_chain(key.def, tok)?, tok)?;
                     pp.body_tokens(sm, key.def, first, last)?
                 }
                 _ => return None,
@@ -1403,7 +1441,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             return Err(cause);
         }
         // The routes name what the lookup found; Kiln says here that more can be.
-        if matches!(wr.whole_adl_set(id), Some(Err(_))) {
+        if matches!(self.adl_for_move(id), Some(Err(_))) {
             return Err(Cause::RouteIncomplete);
         }
         let set = wr.routes(id);
@@ -1430,7 +1468,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             return Ok(Read::Namespace {
                 routes: read
                     .into_iter()
-                    .map(|rt| (rt.found, ast.qual_steps(rt).to_vec(), adl_bringers(wr, id, rt)))
+                    .map(|rt| (rt.found, ast.qual_steps(rt).to_vec(), self.adl_bringers(id, rt)))
                     .collect(),
                 exposure: exposure(false, paths),
                 selected: any_selected,
@@ -2545,6 +2583,38 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
     }
 
+    /// The target of the later D-1 rungs of a kept name: its [`found_view`](Self::found_view). For
+    /// what is outside the root it is also the global namespace, which no namespace holds and
+    /// for which P0 has no path, and it is never an unnamed namespace but the one around it,
+    /// whose names include those (`spec/landed/migrate/WP-964.md`). A name declared in both can
+    /// be another one with a path: the judge decides that.
+    pub(in crate::relocate) fn judge_view(
+        &self,
+        id: WrittenRefId,
+        world: &mut World<'_>,
+    ) -> Option<(Side, DeclId)> {
+        let ast = self.ast;
+        let view = self.found_view(id, world);
+        if view.is_some_and(|(side, view)| side != Side::Out || !ast.is_anonymous_namespace(view)) {
+            return view;
+        }
+        let mut around = None;
+        for d in self.found(id, ast.written_refs.get(id))? {
+            if world.found_side(d) != Some(Side::Out) {
+                return None;
+            }
+            let mut holder = ast.enclosing_namespace(d);
+            while ast.is_anonymous_namespace(holder) {
+                holder = ast.enclosing_namespace(ast.semantic_parent(holder)?);
+            }
+            if around.is_some_and(|other| other != holder) {
+                return None;
+            }
+            around = Some(holder);
+        }
+        around.map(|view| (Side::Out, view))
+    }
+
     /// Whether a written name is rooted by its spelling (§11.3, the macro-body
     /// pins of 195-Ka §4): its leader is `::`, or names a namespace whose path is
     /// a prefix of `--from` (`::…`, `legacy::…`, `outer::legacy::…`).
@@ -3398,16 +3468,6 @@ fn drain_sorted(v: &mut Vec<DeclId>, mark: usize) -> Vec<DeclId> {
     out
 }
 
-/// The entities that bring an argument-dependent route's namespace to the call
-/// (Kiln's ADL set, `spec/ast.md` §18.7.4): `Some` for an `AdlNamespace` route
-/// whose namespace has bringers, else `None` (the route is read as before WP-398:
-/// the found declaration alone, from the holder's view).
-fn adl_bringers(wr: &WrittenRefs, id: WrittenRefId, rt: &Route) -> Option<Vec<DeclId>> {
-    let RouteKind::AdlNamespace { ns } = rt.kind else { return None };
-    let bringers = wr.whole_adl_set(id)?.ok()?.bringers(ns);
-    (!bringers.is_empty()).then(|| bringers.to_vec())
-}
-
 /// Class A's sources (§11.3): the row was found by argument-dependent lookup;
 /// it is dependent and its definition's found set allows it (Kiln §18.12.2);
 /// or a specialisation's row of it was found so (`spec_adl`, from
@@ -3848,17 +3908,27 @@ mod tests {
 
     /// WP-802: a call whose associated set Kiln marks as not whole is unknown before its
     /// routes are read, which name only what the lookup found. The friend, of a
-    /// namespace that is not associated, is what makes Kiln set the mark.
+    /// namespace that is not associated, is what makes Kiln set the mark. It stands for
+    /// nothing if the move does not touch that namespace (WP-905).
     #[test]
     fn wp802_a_marked_associated_set_makes_the_routes_unknown() {
-        for (friend, want) in
-            [("", None), ("friend int o::touch(const int &, ...);", Some(Cause::RouteIncomplete))]
-        {
+        for (place, friend, want) in [
+            ("o", false, None),
+            ("o", true, None),
+            ("legacy", false, None),
+            ("legacy", true, Some(Cause::RouteIncomplete)),
+            ("acme", true, Some(Cause::RouteIncomplete)),
+        ] {
+            let friend = if friend {
+                format!("friend int {place}::touch(const int &, ...);")
+            } else {
+                String::new()
+            };
             let src = format!(
-                "int touch(...); namespace o {{ int touch(const int &, ...); }} \
+                "int touch(...); namespace {place} {{ int touch(const int &, ...); }} \
                  struct F {{ {friend} }}; int a = touch(F{{}});"
             );
-            assert_eq!(reads(&src, "touch(F", 0), [want], "{friend}");
+            assert_eq!(reads(&src, "touch(F", 0), [want], "{place}: {friend}");
         }
     }
 

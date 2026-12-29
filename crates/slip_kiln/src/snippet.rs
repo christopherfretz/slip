@@ -428,6 +428,7 @@ fn parse_on<R>(
             done.errors,
         )
         .with_inclusions(&done.inclusions)
+        .with_parse_options(&done.parse_options)
         .with_pp_record(done.record.as_deref()),
     };
     catch_unwind(AssertUnwindSafe(|| f(&parsed)))
@@ -661,6 +662,8 @@ struct Done {
     /// for [`Parsed::unit`].
     interner: Arc<Interner>,
     lex: kiln_lex::LexOptions,
+    /// The options the parser ran with.
+    parse_options: ParseOptions,
     /// Inclusion rows extracted from the preprocessing record (WP-180).
     inclusions: crate::inclusions::Inclusions,
     /// The preprocessing record, taken from the preprocessor
@@ -1634,6 +1637,7 @@ fn front_end(
         loaded,
         interner,
         lex,
+        parse_options: popts,
         inclusions,
         record,
     })

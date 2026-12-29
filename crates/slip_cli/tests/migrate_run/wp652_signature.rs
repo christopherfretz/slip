@@ -1,6 +1,7 @@
 //! WP-652 (`docs/wp/WP-652.md`): a class that the noexcept-specifier of a member function
 //! first declares is that function's own, not one of the block around a local class; and the
 //! limits of the places where a class can be declared.
+use super::refused::{TEXTS, refused_for};
 use super::wp652_placed_class::{CXX, MODES, MOVES, Run, migrated, publishes};
 use super::*;
 
@@ -93,6 +94,7 @@ fn publishes_nothing(tag: &str, run: &Run, stop: &str, value: i32) {
 /// verified. In the ordinary mode nothing is left to publish for the two.
 #[test]
 fn wp652_a_class_of_a_member_s_noexcept_specifier_does_not_become_the_destinations() {
+    let _back_out = back_out::back_out();
     for &(form, functions) in MEMBERS {
         let source = taken(functions);
         for (mode, options) in MODES {
@@ -149,6 +151,7 @@ fn wp652_a_harmless_class_of_a_noexcept_specifier_elsewhere_does_not_stop_the_ru
 /// those without the digest of this unit.
 #[test]
 fn wp652_limit_a_class_that_a_friend_declares_first() {
+    let _back_out = back_out::back_out();
     for (form, class) in [
         ("member", "struct L { friend struct E; int k = 1; };"),
         ("alone", "struct L { friend struct E; };"),
@@ -182,6 +185,7 @@ fn wp652_limit_a_class_that_a_friend_declares_first() {
 /// the call in it. No mode publishes.
 #[test]
 fn wp652_limit_a_lambda_in_an_enumerator_s_initializer() {
+    let _back_out = back_out::back_out();
     let dependency = "namespace acme { constexpr int pick(int) { return 3; } }\n";
     let source = "#include \"dep/dep.h\"\nconstexpr int pick(long) { return 5; }\n\
                   namespace legacy { enum { A = [] { return pick(0); }() }; int f() { return A; } }\n\
@@ -205,9 +209,12 @@ fn wp652_limit_a_lambda_in_an_enumerator_s_initializer() {
 /// changes the text of `__PRETTY_FUNCTION__` and of `typeid(...).name()`, and a program that
 /// reads it returns another value. The control has no class of a block and always ended like
 /// this in all three modes. With such a class beside it the function had no digest, which hid
-/// the limit from the engine and the site ladders: they published nothing.
+/// the limit from the engine and the site ladders: they published nothing. These two compare the
+/// compiled programs and refuse the changed text of `__PRETTY_FUNCTION__` (WP-713), so the run
+/// releases the reader; the image with `typeid` they publish.
 #[test]
 fn wp652_limit_text_derived_from_a_name_beside_a_class_of_a_block() {
+    let refused = refused_for(TEXTS);
     let class = "struct Q *p = nullptr; if (p) return 99; ";
     for (form, values) in [("pretty", [108, 97]), ("typeid", [101, 99])] {
         for (beside, class) in [("control", ""), ("class", class)] {
@@ -235,4 +242,5 @@ fn wp652_limit_text_derived_from_a_name_beside_a_class_of_a_block() {
             }
         }
     }
+    refused.runs(8);
 }

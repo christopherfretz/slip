@@ -335,6 +335,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                     names: true,
                     rule_use: false,
                     owned_lists: false,
+                    symbols: None,
                     reach_net: false,
                     tokens: &[],
                 };
@@ -366,6 +367,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
                 names: true,
                 rule_use: !spec.rules.is_empty(),
                 owned_lists: false,
+                symbols: None,
                 reach_net: false,
                 tokens: &[],
             };
@@ -388,6 +390,8 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
 
     if post_errors > 0 {
         let dummy = Output {
+            symbols: Vec::new(),
+            owners: slip_model::migrate::symbols::Owners::default(),
             digests: slip_model::digests::Digests {
                 scheme: SCHEME,
                 tu: Digest([0; 32]),
@@ -424,6 +428,8 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             cmdline_once_guard_skips: 0,
             relaxed: Vec::new(),
             attempts: Vec::new(),
+            contents: Vec::new(),
+            kept_parts: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,
             owned_lists: Vec::new(),
@@ -481,6 +487,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             names: true,
             rule_use: false,
             owned_lists: false,
+            symbols: None,
             reach_net: false,
             tokens: &[],
         };
@@ -718,6 +725,9 @@ fn fold_results(
             owned_lists: None,
             ownership_pending: None,
             pending_sites: None,
+            differing_rows: None,
+            outcome_digest: None,
+            symbols: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -727,6 +737,8 @@ fn fold_results(
             causes: None,
             blame: None,
             one_sided_derived: None,
+            uncovered: None,
+            fresh_name: None,
             base_image: None,
         };
         shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
@@ -3846,6 +3858,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             names: false,
                             rule_use: true,
                             owned_lists: false,
+                            symbols: None,
                             reach_net: false,
                             tokens: &[],
                         };
@@ -3868,6 +3881,7 @@ fn stage0_post_option2_stdlib_kg2_and_stop_no_ns_rule() {
                             names: false,
                             rule_use: false,
                             owned_lists: false,
+                            symbols: None,
                             reach_net: false,
                             tokens: &[],
                         };

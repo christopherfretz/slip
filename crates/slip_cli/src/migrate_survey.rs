@@ -23,7 +23,7 @@ use slip_exec::pool::{self, JobExtra, PoolError};
 use slip_exec::process::ProcSampler;
 use slip_exec::signals;
 use slip_exec::store::{Access, Store};
-use slip_model::migrate::{MigrateRule, Policy};
+use slip_model::migrate::MigrateRule;
 use slip_model::transform::{FileClass, Ownership};
 use slip_model::{Digest, Observer, Phase, Plan, RunRecord};
 use slip_reduce::fold::{BlobStore, Derived, FileSource, FoldOptions, Wraps, fold};
@@ -46,14 +46,8 @@ pub(crate) fn main(a: &MigrateSurveyArgs, out: &mut dyn Write, err: &mut dyn Wri
 
     // Check `--policy` before opening the store or running any parse (`09` §3.1:
     // unknown entry exits 3 with `slip: policy: <trimmed-line>: unknown entry`).
-    let policy = match &a.policy {
-        None => Policy::empty(),
-        Some(path) => {
-            let text = fs::read_to_string(path)
-                .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
-            Policy::parse(&text).map_err(|e| Failure::Input(e.to_string()))?
-        }
-    };
+    // A survey judges nothing, so only the policy of a steps file is for it.
+    let policy = crate::migrate_run::steps::read(a.policy.as_deref())?.policy;
 
     let ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
         .ok_or_else(|| Failure::Usage("`migrate survey` needs `--owned`".to_owned()))?;

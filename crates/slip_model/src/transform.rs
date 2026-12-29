@@ -17,7 +17,7 @@ pub struct Ownership {
     pub readonly: Vec<Vec<u8>>,
     /// The same; sorted, no two equal, none also in `owned` or in
     /// `readonly`, none `/` (WP-118). Not empty exactly in version 3 of
-    /// `TRFM` and `DECL`.
+    /// `TRFM` and `DECL`; version 4 of `TRFM` has it either way (WP-943).
     pub rebuilt: Vec<Vec<u8>>,
 }
 
@@ -136,9 +136,16 @@ pub enum TransformKind {
 /// Which entities a rename's target may name (`spec/edits.md` §3, §9.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TargetKind {
+    /// Functions and variables, and their templates: what a stored request
+    /// of this value has always asked for (WP-944 keeps it).
     Any = 0,
     Function = 1,
     Variable = 2,
+    /// A class, struct or union that is no template (WP-944).
+    Class = 3,
+    /// [`TargetKind::Any`] and [`TargetKind::Class`]: what the command line
+    /// asks for without `--kind`, since WP-944.
+    AnyWithClass = 4,
 }
 
 /// What a rename does with dependent names (`spec/edits.md` §3, §9.4).
@@ -166,6 +173,11 @@ pub struct Rename {
     pub new_name: Vec<u8>,
     /// Since version 2 (`docs/wp/WP-139.md`).
     pub dependent: Dependent,
+    /// Namespaces `new_name` must be free in besides the scopes it enters
+    /// (`spec/edits.md` §9.5; WP-943): qualified names, outermost component
+    /// first, each at least one component; sorted, no two equal. Not empty
+    /// exactly in version 4 of `TRFM`.
+    pub free_in: Vec<Vec<Vec<u8>>>,
 }
 
 /// A programmable transform (`spec/edits.md` §3, `spec/api.md` §2).
@@ -184,7 +196,8 @@ pub struct Script {
 }
 
 /// A transform request, kind `TRFM`, version 2, or 3 when
-/// `ownership.rebuilt` is not empty (`spec/edits.md` §3, WP-118). Its
+/// `ownership.rebuilt` is not empty (`spec/edits.md` §3, WP-118), or 4 when
+/// the rename's `free_in` is not empty (WP-943). Its
 /// content id is the request id a map job and a map shard name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Transform {

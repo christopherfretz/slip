@@ -58,6 +58,19 @@ pub(crate) struct Joined {
     /// Least `(index, message)` where a shard's `base_image` disagreed with an
     /// earlier shard's (internal consistency error, never a site outcome).
     pub base_image_conflict: Option<(usize, String)>,
+    /// The answers to the request's `free_in` (§9.5, WP-943).
+    pub free_in: FreeInJoin,
+}
+
+/// The join of the shards' `free_in` sections (`spec/edits.md` §9.5).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FreeInJoin {
+    /// The shards that have the section.
+    pub answers: u64,
+    /// The indices of the namespaces some observer declares.
+    pub declared: BTreeSet<u64>,
+    /// The observers that found the new name taken.
+    pub taken: Sample,
 }
 
 /// §6.3: a shard counter named `api.*` or `edits.*` is summed; for
@@ -81,6 +94,9 @@ impl Joined {
             }
         }
         self.links.extend(other.links);
+        self.free_in.answers += other.free_in.answers;
+        self.free_in.declared.extend(other.free_in.declared);
+        self.free_in.taken.join(&other.free_in.taken);
         self.rules.extend(other.rules);
         self.ties.join(other.ties);
         for (name, v) in other.counters {
@@ -257,6 +273,7 @@ pub(crate) fn read<'a>(ctx: &Ctx<'a>, index: usize) -> Result<Read<'a>, String> 
     }
     // §5.1: a rule that no rule table may hold (`spec/verify.md` §2.1,
     // `Rule::refusal`) is not an observer's to give.
+    free_in_answers(ctx, edits)?;
     for (j, r) in edits.renamed.iter().enumerate() {
         if let Some(what) = r.refusal() {
             return Err(format!("edits.renamed[{j}] is a rule no table may hold: {what}"));
@@ -363,6 +380,24 @@ fn checked_alternatives<'a>(
         }
     }
     Ok(alternatives)
+}
+
+/// §5.1 (WP-943): a shard answers `free_in` exactly when the request has
+/// it and its run did not fail, and only of the namespaces it lists.
+fn free_in_answers(ctx: &Ctx<'_>, edits: &Edits) -> Result<(), String> {
+    let wanted = ctx.request.rename.as_ref().map_or(0, |r| r.free_in.len());
+    match &edits.free_in {
+        None if wanted > 0 && edits.failure.is_none() => {
+            Err("the request has free_in and the shard no free_in section".into())
+        }
+        Some(_) if wanted == 0 => {
+            Err("the shard has a free_in section and the request no free_in".into())
+        }
+        Some(f) if f.declared.iter().any(|&i| i >= wanted as u64) => {
+            Err("free_in.declared names a namespace the request does not".into())
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Folds an `ok` shard, checked by [`read`], into a run.
@@ -660,8 +695,16 @@ pub(crate) fn fold(
         put(records, key, Val::Sample(Sample::one(index)))?;
     }
     joined.rules.extend(edits.renamed.iter().cloned());
+    if let Some(f) = &edits.free_in {
+        joined.free_in.answers += 1;
+        joined.free_in.declared.extend(f.declared.iter().copied());
+        if f.taken {
+            joined.free_in.taken.join(&Sample::one(index));
+        }
+    }
+    let taken = edits.free_in.as_ref().is_some_and(|f| f.taken);
     for s in &edits.subjects {
-        let mine = SubjectJoin::of_record(s, index);
+        let mine = SubjectJoin::of_record(s, index, taken);
         match joined.subjects.get_mut(&s.id) {
             Some(j) => j.join(&mine),
             None => {

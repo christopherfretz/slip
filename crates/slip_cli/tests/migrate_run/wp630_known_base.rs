@@ -223,6 +223,7 @@ const HIDES_LEGACY: &str = "struct Hides : legacy::OB {\n\
 /// current instantiation too (`wp630_definition_proposals.rs`, the known wrong ones).
 #[test]
 fn wp630_a_qualifier_that_a_dependent_base_can_hide_stays_as_written() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     for (form, bases, class) in [
         (
@@ -272,13 +273,22 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_stays_as_written() {
                 // GCC looks the qualifier up in the definition alone.
                 let clang = if form != "this" && base == "Hides" { 50 } else { 4 };
                 let value = [vec![4; gcc.len()], vec![clang]].concat();
-                if form == "written" {
+                if form == "written" && base == "Hides" {
                     assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
                     refused_an_image(&tag, &summary);
                     assert!(values.iter().all(|row| *row == value), "{tag}: {values:?}");
                     continue;
                 }
                 assert_eq!(stop, Some("refusal_free"), "{tag}");
+                if form == "written" {
+                    // The class that the qualifier names stays with it (WP-884).
+                    refused_an_image(&tag, &summary);
+                    let named = (vec!["legacy::B"], "refuted_name", vec!["a.cpp"]);
+                    assert_eq!(wp636_stays::stays(&summary), [named], "{tag}");
+                    assert!(!patch.contains("return l."), "{tag}: {patch}");
+                    assert_eq!(values, [value.clone(), value], "{tag}");
+                    continue;
+                }
                 wp343_verified(&tag, &report, &patch);
                 assert_eq!(values, [value.clone(), value], "{tag}");
                 let kept = wp636_stays::stays(&summary);
@@ -324,9 +334,9 @@ pub(super) fn both_gcc() -> Vec<oracle::Subject> {
 ///
 /// So neither spelling is right for every type, and a global qualifier proves nothing
 /// either. `slip verify` says `verified` for both. The name gets no proposal, whether the
-/// dependent base stands first or last. The engine publishes nothing. With `acme` the
-/// site ladders move the rest and keep `l.legacy::Base::m()`, which a using-declaration
-/// makes valid. With `legacy` they publish nothing.
+/// dependent base stands first or last. With `acme` the engine (WP-884) and the site ladders
+/// move the rest and keep `l.legacy::Base::m()`, which a declaration in `legacy` makes
+/// valid. With `legacy` both publish nothing.
 ///
 /// These programs turned round with the pin move. At Kiln `93c1f65b6` both modes
 /// published `l.acme::Base::m()` and `p->acme::Base::m()`, so Clang's value changed in
@@ -338,6 +348,7 @@ pub(super) fn both_gcc() -> Vec<oracle::Subject> {
 /// with and without the global qualifier. These programs must stay refused then.
 #[test]
 fn wp630_a_qualifier_that_a_dependent_base_can_hide_is_not_respelled() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let row = |clang| [vec![1; gcc.len()], vec![clang]].concat();
     for (carrier, bases, object) in [
@@ -360,7 +371,7 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_is_not_respelled() {
                         migrated_with(&gcc, &tag, standard, options, &source, "");
                     let stop = get_str(&summary, "stop_reason");
                     assert_eq!(values[0], row(before), "{tag}");
-                    if mode == "engine" || member == "legacy" {
+                    if member == "legacy" {
                         assert_eq!((stop, patch.as_str()), (Some("base_verified"), ""), "{tag}");
                         if mode == "engine" {
                             refused_an_image(&tag, &summary);
@@ -368,6 +379,12 @@ fn wp630_a_qualifier_that_a_dependent_base_can_hide_is_not_respelled() {
                         continue;
                     }
                     assert_eq!(stop, Some("refusal_free"), "{tag}");
+                    if mode == "engine" {
+                        refused_an_image(&tag, &summary);
+                        assert!(!patch.contains("acme::Base::m()"), "{tag}: {patch}");
+                        assert_eq!(values[1], row(before), "{tag}");
+                        continue;
+                    }
                     // Verify finds nothing. It calls the using-declaration stale, twice,
                     // as in `wp630_kiln_pin.rs`: the kept name has no lookup route.
                     assert_eq!(stale(&report), ["legacy::Base"; 2], "{tag}: {report:?}");
@@ -420,6 +437,7 @@ fn wp630_a_known_base_that_hides_the_new_name_gets_a_global_qualifier() {
 /// the call as written.
 #[test]
 fn wp630_known_loss_a_harmless_dependent_base_keeps_the_file() {
+    let _back_out = back_out::back_out();
     for (level, base) in [("direct", "A<T>"), ("above", "M<T>"), ("member", "P"), ("ordinary", "Z")]
     {
         for standard in ["c++20", "c++23"] {
@@ -451,6 +469,9 @@ fn wp630_known_loss_a_harmless_dependent_base_keeps_the_file() {
 
 const LOSING_ENGINE: [(&str, &[&str]); 2] =
     [("engine", &["--judged-control"]), ("engine-40", ENGINE)];
+/// A closed world too, in which the compiled code decides about a reader (WP-799).
+const LOSING_ENGINE_AND_CLOSED: [(&str, &[&str]); 3] =
+    [LOSING_ENGINE[0], LOSING_ENGINE[1], ("closed", &["--judged-control", "--closed-world"])];
 const PUBLISHING_LADDERS: [(&str, &[&str]); 2] = [("ladders", LADDERS), ("ladders-20", LADDERS_20)];
 const UNKNOWN_LEGACY: &str = "diagnostic: use of undeclared identifier 'legacy'";
 
@@ -468,6 +489,7 @@ const SPECIALIZED: &str = "template <class T> struct A {\nstruct P : legacy::B {
 /// engine and the ladders published that image, and `slip verify` said `verified`.
 #[test]
 fn wp802_a_specialization_that_adds_a_hiding_base_is_not_published() {
+    let _back_out = back_out::back_out();
     let source = format!("{HIDDEN}{HIDES_LEGACY}{}", SPECIALIZED.replace("BASE", "Hides"));
     for standard in ["c++20", "c++23"] {
         for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
@@ -484,17 +506,27 @@ fn wp802_a_specialization_that_adds_a_hiding_base_is_not_published() {
 /// The right twin: the base of the specialization hides nothing, and every compiler
 /// returns 4 before and after. The engine published it until Kiln WP-5792. Slip takes no
 /// proposal from that record, so the image keeps `p.legacy::B::m()`, which does not
-/// compile. The ladders give that name a using-declaration and publish the rest.
+/// compile. The loss is `legacy::B`: with the engine it stays for that name and the rest
+/// moves (WP-884). The ladders give the name a using-declaration and publish the rest.
+/// A closed world changes nothing: there is no code to compare (WP-799).
 #[test]
 fn wp802_known_loss_a_specialization_whose_base_hides_nothing() {
+    let _back_out = back_out::back_out();
     let source = format!("{HIDDEN}{HIDES_LEGACY}{}", SPECIALIZED.replace("BASE", "Plain"));
     for standard in ["c++20", "c++23"] {
-        for (mode, options) in LOSING_ENGINE {
+        for (mode, options) in LOSING_ENGINE_AND_CLOSED {
             let tag = format!("specialized-Plain-{standard}-{mode}");
             let (patch, _, summary, values) =
                 migrated_with(&both_gcc(), &tag, standard, options, &source, "");
             unmoved(&tag, &values, 4, 4);
-            assert_eq!(lost(&tag, &summary, &patch), [UNKNOWN_LEGACY], "{tag}");
+            // The class that the name was found to name stays (WP-884).
+            let first = format!("a.cpp: {UNKNOWN_LEGACY}");
+            assert_eq!(wp636_stays::first_rejection(&summary), [first], "{tag}");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            let named = (vec!["legacy::B"], "refuted_name", vec!["a.cpp"]);
+            assert_eq!(wp636_stays::stays(&summary), [named], "{tag}");
+            assert!(patch.contains("+struct Hides : acme::OB {"), "{tag}: {patch}");
+            assert_eq!(values.len(), 2, "{tag}");
         }
         for (mode, options) in PUBLISHING_LADDERS {
             let tag = format!("specialized-Plain-{standard}-{mode}");
@@ -537,6 +569,7 @@ const REBINDS: &str = "namespace legacy {\nstruct Base { int m() { return 1; } }
 /// published that image, and `slip verify` said `verified`.
 #[test]
 fn wp802_a_specialization_that_rebinds_an_alias_is_not_published() {
+    let _back_out = back_out::back_out();
     let source = REBOUND.replace("ARGUMENT", "int");
     for standard in ["c++20", "c++23"] {
         for (mode, options, end) in [
@@ -558,8 +591,11 @@ fn wp802_a_specialization_that_rebinds_an_alias_is_not_published() {
 /// before and after. The engine and the ordinary mode published it until Kiln WP-5792. In
 /// the engine's image `AL` has no declaration, and the ordinary mode refuses to spell the
 /// name (`dependent_member_qualifier`). The ladders keep `Q` in `legacy` and move nothing.
+/// A closed world changes nothing: the engine's image does not compile, so there is no
+/// code to compare (WP-799).
 #[test]
 fn wp802_known_loss_an_alias_that_no_specialization_rebinds() {
+    let _back_out = back_out::back_out();
     let source = REBOUND.replace("ARGUMENT", "char");
     for standard in ["c++20", "c++23"] {
         let migrated = |mode, options| {
@@ -569,7 +605,7 @@ fn wp802_known_loss_an_alias_that_no_specialization_rebinds() {
             unmoved(&tag, &values, 1, 1);
             (tag, patch, summary)
         };
-        for (mode, options) in LOSING_ENGINE {
+        for (mode, options) in LOSING_ENGINE_AND_CLOSED {
             let (tag, patch, summary) = migrated(mode, options);
             let why = "diagnostic: use of undeclared identifier 'AL'";
             assert_eq!(lost(&tag, &summary, &patch), [why], "{tag}");
@@ -654,6 +690,7 @@ const ALIAS_BEFORE_A_MEMBER: &str = "namespace legacy {\nstruct B { int m() { re
 /// to 4 with Clang.
 #[test]
 fn wp802_a_dependent_base_that_hides_an_alias_before_a_member_keeps_its_value() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])] {
         for (class, source) in hidden_alias("typedef OB AL; ") {
@@ -680,6 +717,7 @@ fn wp802_a_dependent_base_that_hides_an_alias_before_a_member_keeps_its_value() 
 /// undeclared identifier 'AL'`). With `--judge-rounds 20` it is published.
 #[test]
 fn wp802_a_dependent_base_without_the_alias_before_a_member_moves() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     for (mode, options) in [
         ("engine", ENGINE),

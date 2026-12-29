@@ -53,7 +53,7 @@ const SPECIALIZED: &str =
 pub(super) const TIED: &str = "class Tied {\n  friend class Fn;\npublic:\n  int t = 1;\n};\n";
 /// A table whose default for one macro expands another. Kiln records what the
 /// table's text says about later inclusions as a hazard for any cut after it.
-const TABLE: &str = "#ifndef HANDLE_GLOBAL
+pub(super) const TABLE: &str = "#ifndef HANDLE_GLOBAL
 #define HANDLE_GLOBAL(N) HANDLE_VALUE(N)
 #endif
 #ifndef HANDLE_VALUE
@@ -635,6 +635,7 @@ fn only_the_opening_that_cannot_be_cut_keeps_its_movers() {
 /// split, and `f` stays after it.
 #[test]
 fn limit_two_openings_in_one_invocation_are_left_to_the_judgment() {
+    let _back_out = back_out::back_out();
     let main = "#define OPEN namespace legacy
 #define BOTH(M) OPEN { int f(); } namespace M { int f() { return 3; } }
 BOTH(legacy)
@@ -661,6 +662,7 @@ int main() { return legacy::f() + legacy::other(); }\n";
 /// nothing is published. One pass publishes the program.
 #[test]
 fn with_more_passes_the_rule_is_off_and_the_run_says_so() {
+    let _back_out = back_out::back_out();
     let files = used(&[FN, MASK].concat(), true);
     let line = "openings that are not written keep no mover back: --passes is above 1\n";
     let gcc = gcc("the value of an image after one pass");
@@ -712,6 +714,7 @@ impl Stay {
 /// The engine lets `User` stay, the only mover. Written out, `get` moves.
 #[test]
 fn limit_a_macro_argument_read_in_two_scopes_ends_the_search() {
+    let _back_out = back_out::back_out();
     let files = |get: &str| -> Files {
         let a = "#pragma once\n#include \"dep.h\"\n#define GET(C, V) \\
   inline V *C::get() { V *p = this; return p; }

@@ -420,25 +420,35 @@ fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
 
 /// A class that only `struct Nowhere *` in a block declares is recorded
 /// (WP-652), so the function that names it has no gap. The function that changes
-/// has a `changed` row, and no mode publishes it. Without the change every mode
-/// publishes it, verified.
+/// has a `changed` row, and no mode publishes it so. The engine then writes
+/// `::Dep` (WP-964), which is right; a name in the argument of a macro has no such
+/// offer, and nothing is published. Without the change every mode publishes it,
+/// verified.
 ///
 /// In the last program the image finds a `Nowhere` of the destination. Until
 /// WP-652 the function was indeterminate in the source only, and the ordinary
 /// mode published it, 50 for 7.
 #[test]
 fn a_class_that_a_block_declares_hides_no_change_beside_it() {
+    let _back_out = back_out::back_out();
     let programs = [
-        ("same", DEP.to_owned(), Some(7)),
-        ("changed", format!("{DEP_OF_ACME}{DEP}"), None),
-        ("one-image", format!("namespace acme {{ struct Nowhere; }}\n{DEP_OF_ACME}{DEP}"), None),
+        ("same", DEP.to_owned(), "Dep", [Some(7); 2]),
+        ("changed", format!("{DEP_OF_ACME}{DEP}"), "Dep", [None, Some(7)]),
+        ("changed-macro", format!("{NAME}{DEP_OF_ACME}{DEP}"), "NAME(Dep)", [None; 2]),
+        (
+            "one-image",
+            format!("{NAME}namespace acme {{ struct Nowhere; }}\n{DEP_OF_ACME}{DEP}"),
+            "NAME(Dep)",
+            [None; 2],
+        ),
     ];
-    let main = "#include \"dep/d.h\"\nnamespace legacy {\n\
+    let with_dep = "#include \"dep/d.h\"\nnamespace legacy {\n\
         int h() { struct Nowhere *p = nullptr; return Dep().k() + (p != nullptr); }\n}\n\
         int main() { return legacy::h(); }\n";
     for standard in STANDARDS {
-        for (name, dep, after) in &programs {
+        for (name, dep, written, [after, engine]) in &programs {
             let root = test_root(&format!("wp609-block-class-by-hand-{name}-{standard}"));
+            let main = &with_dep.replace("Dep()", &format!("{written}()"));
             let moved = main.replace("legacy", "acme");
             for (main, value) in [(main, 7), (&moved, after.unwrap_or(50))] {
                 let exit = gnu_exit("g++-14", &root, &[&format!("-std={standard}")], dep, main);
@@ -448,6 +458,7 @@ fn a_class_that_a_block_declares_hides_no_change_beside_it() {
                 let tag = format!("block-class-{name}-{mode}");
                 let end = migrate(&tag, standard, options, dep, main);
                 let at = format!("{tag} {standard}: {}\n{}", end.out, end.patch);
+                let after = if mode == JUDGED.0 { engine } else { after };
                 assert_eq!(end.exits, (7, *after), "{at}");
                 if after.is_some() {
                     assert_eq!(get_u64(&end.gate, "unverified"), Some(0), "{at}");
@@ -522,6 +533,8 @@ fn known_wrong_a_gap_in_one_image_or_around_the_changed_name_is_published() {
 /// The one name of `<meta>` that the programs need, without the header.
 const INFO: &str = "#include \"dep/d.h\"\n\
     namespace std { namespace meta { using info = decltype(^^int); } }\n";
+/// Nothing offers another spelling for a name in the argument of this macro.
+const NAME: &str = "#define NAME(X) X\n";
 /// Programs in which a reflection is only a template argument, and which ask
 /// what specialisation it makes: by its static, or by its address. The
 /// destination has an entity of the same name.
@@ -531,14 +544,14 @@ const REFLECTED: [(&str, &str, &str); 2] = [
         "void on_open();",
         "template <std::meta::info E> int hits = 0;\n\
          inline int read_open() { return hits<^^on_open> == 1 ? 7 : 50; }\n\
-         namespace legacy { int h() { hits<^^on_open>++; return ::read_open(); } }\n",
+         namespace legacy { int h() { hits<^^NAME(on_open)>++; return ::read_open(); } }\n",
     ),
     (
         "address",
         "struct Dep {};",
         "template <std::meta::info E> int id = 0;\n\
          int *outer() { return &id<^^Dep>; }\n\
-         namespace legacy { int h() { return &id<^^Dep> == ::outer() ? 7 : 50; } }\n",
+         namespace legacy { int h() { return &id<^^NAME(Dep)> == ::outer() ? 7 : 50; } }\n",
     ),
 ];
 
@@ -547,12 +560,14 @@ const REFLECTED: [(&str, &str, &str); 2] = [
 /// which returns 50 for 7 with GCC 16. Before that the ordinary mode published
 /// both. No row is undecided. The engine leaves the function in place, and then
 /// nothing moves. The ladders plan the stay themselves, so their gate has no
-/// reader to reject.
+/// reader to reject. The name is in the argument of a macro: a plain one has its
+/// path (WP-964), and that image is right.
 #[test]
 fn a_reflection_says_which_specialisation_a_program_uses() {
     const NOT_RUN: i32 = -1;
+    let _back_out = back_out::back_out();
     for (name, declared, program) in REFLECTED {
-        let dep = format!("namespace acme {{ {declared} }}\n{declared}\n");
+        let dep = format!("{NAME}namespace acme {{ {declared} }}\n{declared}\n");
         let main = format!("{INFO}{program}int main() {{ return legacy::h(); }}\n");
         let moved = main.replace("legacy", "acme");
         let root = test_root(&format!("wp609-reflected-{name}"));
@@ -590,7 +605,7 @@ const CHOSEN: &str = "#include \"dep/d.h\"\n\
     template <class T> int h(T t) { return f(t, 0); } }\n";
 /// Each entity: its name, itself, how `g` names it, and a `main` that
 /// returns 50 when the image has it.
-const ENTITIES: [(&str, &str, &str, &str); 4] = [
+const ENTITIES: [(&str, &str, &str, &str); 5] = [
     (
         "label-function",
         "extern \"C\" __attribute__((weak)) int hook();\n\
@@ -620,6 +635,13 @@ const ENTITIES: [(&str, &str, &str, &str); 4] = [
         "(void)sizeof(Set<T>)",
         "int (*volatile p)(int) = &hook<int>; return p ? p(0) : 7;",
     ),
+    // The front end joins the two (Kiln WP-5751).
+    (
+        "block-scope",
+        "template <class T> struct Set { friend int hook(int) { return 50; } };",
+        "(void)sizeof(Set<T>)",
+        "extern int hook(int) __attribute__((weak)); return hook ? hook(0) : 7;",
+    ),
 ];
 
 fn one_image(tag: &str, entity: &str, user: &str, body: &str, row: &str) {
@@ -633,11 +655,12 @@ fn one_image(tag: &str, entity: &str, user: &str, body: &str, row: &str) {
             // The ladders' record keeps no row: their judge gives the reader up.
             if options.is_empty() {
                 let [rows] = &end.rejected[..] else { panic!("{tag}: {:?}", end.rejected) };
-                // A friend that a declaration outside a function names too has
+                // A friend that a declaration outside its class names too has
                 // the row of WP-631 beside the one of this gate.
-                let friend = user.contains("Set<T>") && !entity.starts_with("template <class T>");
+                let friend = user.contains("Set<T>");
                 let mut expected = vec![row];
-                expected.extend(friend.then_some("side_effect_unplaced"));
+                let beside = friend && row != "side_effect_unplaced";
+                expected.extend(beside.then_some("side_effect_unplaced"));
                 let mut definite = rows.clone();
                 definite.retain(|(kind, _)| !kind.ends_with("indeterminate"));
                 definite.sort();
@@ -659,9 +682,8 @@ fn a_definition_of_one_image_that_the_program_finds_is_refused() {
 
 /// Where `@VLA@` is, a function holds an array of variable length, whose type
 /// is not recorded: the definition of one image is then indeterminate. The
-/// last one is a friend that only a block-scope declaration names: the front
-/// end does not join the two, and their units collide.
-const NOT_RECORDED_ENTITIES: [(&str, &str, &str, &str); 7] = [
+/// last one is a friend that only a block-scope declaration names.
+const NOT_RECORDED_ENTITIES: [(&str, &str, &str, &str); 6] = [
     (
         "constructor",
         "inline int count = 7;\n\
@@ -703,12 +725,6 @@ const NOT_RECORDED_ENTITIES: [(&str, &str, &str, &str); 7] = [
     (
         "block-scope",
         "template <class T> struct Set { friend int hook(int) { @VLA@ return 50 + a[0]; } };",
-        "(void)sizeof(Set<T>)",
-        "extern int hook(int) __attribute__((weak)); return hook ? hook(0) : 7;",
-    ),
-    (
-        "block-scope-recorded",
-        "template <class T> struct Set { friend int hook(int) { return 50; } };",
         "(void)sizeof(Set<T>)",
         "extern int hook(int) __attribute__((weak)); return hook ? hook(0) : 7;",
     ),
@@ -840,6 +856,7 @@ fn a_local_member_that_is_not_static_marks_too() {
 /// that goes.
 #[test]
 fn the_judged_engine_refuses_a_definition_of_one_image() {
+    let _back_out = back_out::back_out();
     let mut programs = Vec::new();
     for &(name, entity, user, body) in ENTITIES.iter().chain(&NOT_RECORDED_ENTITIES) {
         programs.push((name.to_owned(), entity, user.to_owned(), body));
@@ -873,12 +890,10 @@ fn the_judged_engine_refuses_a_definition_of_one_image() {
             let run = migrate_at(standard, &tag, &main, &extra, "", &["--judged-control"], None);
             // An array of variable length is recorded in neither image. When
             // everything in the reader stays (WP-636), it is `unchanged` all the
-            // same, but for a label: that is text for the assembler (WP-623).
-            let label = dep.contains("__asm__");
-            let stop = if dep.contains(VLA) && label { "rejected" } else { "base_verified" };
+            // same, with a label too: `hook` names nothing that moves (WP-921).
             // Nothing is published, so the value is that of the program itself.
             let end = (run.stop(), &run.patch[..], run.code);
-            assert_eq!(end, (stop, "", value), "{tag}");
+            assert_eq!(end, ("base_verified", "", value), "{tag}");
             let census = get_field(&run.summary, "stayer_census").unwrap();
             assert_eq!(get_u64(census, "movers"), Some(0), "{tag}");
             refused_an_image(&tag, &run.summary);
@@ -899,17 +914,14 @@ fn a_definition_of_one_image_is_refused_also_where_the_program_is_right() {
     for (name, entity, user, _) in &ENTITIES[..2] {
         one_image(&format!("unnamed-{name}"), entity, user, "return x;", "derived_only_post");
     }
-    // A block-scope declaration and a friend, whose units collide: not reached,
-    // not called, and the friend that does what the program does without it.
-    let (_, entity, user, body) = NOT_RECORDED_ENTITIES[6];
+    // A block-scope declaration and a friend. Not called: the friend is inline and
+    // nothing emits it, so only the row of WP-631 is there. And the friend that does what
+    // the program does without it.
+    let (_, entity, user, body) = ENTITIES[4];
+    let unnamed = body.replace("return hook ? hook(0) : 7", "return x");
+    one_image("unnamed-block-scope", entity, user, &unnamed, "side_effect_unplaced");
     let seven = entity.replace("return 50", "return 7");
-    for (name, entity, body) in [
-        ("unreached-block-scope", entity, format!("if (x == 7) return 7; {body}")),
-        ("unnamed-block-scope", entity, body.replace("return hook ? hook(0) : 7", "return x")),
-        ("same-block-scope", &seven, body.to_owned()),
-    ] {
-        one_image(name, entity, user, &body, "recorded_part_differs");
-    }
+    one_image("same-block-scope", &seven, user, body, "derived_only_post");
     // The function that the program names is in another file, not weak.
     let dep = CANDIDATE.replace("@ENTITY@", entity).replace("@USE@", user);
     let main = format!(
@@ -1005,6 +1017,7 @@ fn declares_with(attribute: &str, entity: &str) -> String {
 /// function has the attribute in both images, and the value is 50 in both.
 #[test]
 fn an_attribute_of_a_block_scope_declaration_is_refused_in_every_mode() {
+    let _back_out = back_out::back_out();
     let sets_n = "@ENTITY@ }\nint main() { legacy::e(); return n; }";
     let sets_n = format!("int n = 7;\nnamespace acme {{ {sets_n}");
     let exits = "namespace acme { @ENTITY@ }\nint main() { legacy::e(); return 7; }";
@@ -1046,6 +1059,7 @@ fn an_attribute_of_a_block_scope_declaration_is_refused_in_every_mode() {
 /// mode published them.
 #[test]
 fn lost_move_an_attribute_that_no_definition_inherits_is_refused() {
+    let _back_out = back_out::back_out();
     let dep = declares_with("constructor", "");
     let undefined = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
     let other = "int n = 1;\nnamespace acme { void zk() { n = 2; } }\n";
@@ -1082,6 +1096,7 @@ fn lost_move_an_attribute_that_no_definition_inherits_is_refused() {
 /// leaves it as it is.
 #[test]
 fn a_reader_with_equal_texts_is_still_refused_by_a_changed_row() {
+    let _back_out = back_out::back_out();
     let macros = "#pragma once\nint check(const char *text, int value);\n\
         #define EXPECT(V) check(#V, V)\n\
         namespace legacy { namespace detail {\n\
@@ -1110,9 +1125,12 @@ fn a_reader_with_equal_texts_is_still_refused_by_a_changed_row() {
                 let expected = (mode != "ordinary", !finds);
                 assert_eq!((moves("EXPECT("), moves("struct S")), expected, "{tag}: {}", run.patch);
                 if finds && mode == "judged" {
-                    let kept = "finding: DerivedChanged: all of b.cpp: \
-                                legacy::S; legacy::f(legacy::S, long)";
-                    assert_eq!(causes(&run.root, &run.summary), [kept], "{tag}");
+                    // The comparison names the function first (WP-799).
+                    let kept = [
+                        "emitted: legacy::f(legacy::S, long)",
+                        "finding: DerivedChanged: all of b.cpp: legacy::S",
+                    ];
+                    assert_eq!(causes(&run.root, &run.summary), kept, "{tag}");
                     same_value(standard, &run.root, &run.summary, 0);
                 }
             }

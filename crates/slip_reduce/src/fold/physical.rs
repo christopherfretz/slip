@@ -7,6 +7,7 @@ use crate::ladder::Range;
 use slip_model::Digest;
 use slip_model::designator::Designator;
 use slip_model::edits::TokenRange;
+use slip_model::keys::KeyKind;
 use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact, RouteKind, UnitRef};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +31,11 @@ pub struct Physical {
     pub outside: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
+    kinds: BTreeMap<Digest, KeyKind>,
+    /// The owned entities that the destination has already.
+    residents: BTreeMap<Digest, (KeyKind, String)>,
+    /// The key and the file of each unit that is local to one, by its own key.
+    locals: BTreeMap<Digest, (Digest, Vec<u8>)>,
     written: ByExtent<BTreeSet<Digest>>,
     /// Name tokens of owned, file-written tags. Only a judge diagnostic
     /// on the token can turn one into a new comparison site.
@@ -167,6 +173,7 @@ impl Physical {
         let rule = &options.rule;
         for (&key, info) in entities {
             self.labels.insert(key, info.name.clone());
+            self.kinds.insert(key, info.kind);
             if let Some(d) = &info.designator {
                 self.names.insert(key, (info.namespace_path.clone(), d.clone()));
             }
@@ -267,8 +274,40 @@ impl Physical {
     }
 
     /// The names of the units that are local to one file, for the reports.
-    pub(super) fn name_locals(&mut self, names: impl Iterator<Item = (Digest, String)>) {
-        self.labels.extend(names);
+    pub(super) fn name_locals<'a>(
+        &mut self,
+        names: impl Iterator<Item = (Digest, (Digest, &'a [u8]), KeyKind, String)>,
+    ) {
+        for (key, (raw, file), kind, name) in names {
+            self.labels.insert(key, name);
+            self.kinds.insert(key, kind);
+            self.locals.insert(key, (raw, file.to_vec()));
+        }
+    }
+
+    /// The key without its file, and the file, of a unit that is local to one.
+    pub fn local(&self, key: &Digest) -> Option<(&Digest, &[u8])> {
+        self.locals.get(key).map(|(raw, file)| (raw, file.as_slice()))
+    }
+
+    /// The units that are local to a file and have the key `raw` without it.
+    pub fn locals(&self, raw: &Digest) -> impl Iterator<Item = Digest> {
+        self.locals.iter().filter(move |(_, (of, _))| of == raw).map(|(key, _)| *key)
+    }
+
+    pub(super) fn name_residents(
+        &mut self,
+        residents: impl Iterator<Item = (Digest, KeyKind, String)>,
+    ) {
+        self.residents.extend(residents.map(|(key, kind, name)| (key, (kind, name))));
+    }
+
+    pub fn kind(&self, key: &Digest) -> Option<KeyKind> {
+        self.kinds.get(key).copied()
+    }
+
+    pub fn resident(&self, key: &Digest) -> Option<(KeyKind, &str)> {
+        self.residents.get(key).map(|(kind, name)| (*kind, name.as_str()))
     }
 
     /// Diagnostic name for a stay and the pin that caused it.
@@ -665,7 +704,9 @@ fn wp820_the_name_and_then_the_place_choose_a_tie() {
         let again = vec![row(5, first), row(9, second), row(12, first)];
         table.declarations = [(b"/a.h".to_vec(), again)].into();
         assert_eq!(of(&table), ties(tie));
-        table.name_locals([(first, "f".into()), (second, "g".into())].into_iter());
+        let named = [(first, "f"), (second, "g")]
+            .map(|(key, name)| (key, (key, &b"/a.h"[..]), KeyKind::Function, name.to_owned()));
+        table.name_locals(named.into_iter());
         table.declarations = [(b"/a.h".to_vec(), vec![row(9, first), row(5, second)])].into();
         assert_eq!(of(&table), ties(tie));
     }

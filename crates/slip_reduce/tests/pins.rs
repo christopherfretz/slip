@@ -92,6 +92,7 @@ fn make_shard(
         instances: Vec::new(),
         insertions,
         insert_groups: Vec::new(),
+        free_in: None,
     };
     edits.normalise();
     let shard = Shard {
@@ -122,6 +123,9 @@ fn make_shard(
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        outcome_digest: None,
+        symbols: None,
         pins,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -131,6 +135,8 @@ fn make_shard(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     };
     let bytes = shard.to_bytes();

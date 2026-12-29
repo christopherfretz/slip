@@ -2,7 +2,8 @@
 //! No display paths, presumed positions or message text enter attribution.
 
 use kiln_diag::{DiagRecord, NoteKind, PrimaryRange, Subject, SubjectRole, TokenSite};
-use slip_model::{FileRef, MigrationDiagnostic};
+use slip_model::keys::KeyKind;
+use slip_model::{Digest, FileRef, MigrationDiagnostic};
 
 use super::DiagnosticInputs;
 mod expansion;
@@ -35,11 +36,41 @@ pub struct UnitEvidence {
     /// On a completed ladder parse with errors, the first opening of each
     /// named namespace in the image. A stopped parse has no such evidence.
     pub openings: std::collections::BTreeMap<String, (Vec<u8>, u64)>,
+    /// On a completed ladder parse with errors, the declarations at a place that
+    /// one of its errors names, where one scope declares a name more than once.
+    pub declared: Vec<Declared>,
+}
+
+/// One declaration of the image, with the key of its entity there.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Declared {
+    /// Where its name is written, and where the expansion that wrote it is.
+    /// The two are one outside a macro.
+    pub written: (Vec<u8>, u64),
+    pub expanded: (Vec<u8>, u64),
+    /// Under no rule: two declarations of one key are one entity to the front end.
+    pub key: Digest,
+    pub kind: KeyKind,
+    pub name: String,
+    /// The same declaration before the edits. None if no parse of the source
+    /// was asked, or it does not say.
+    pub source: Option<Ruled>,
+}
+
+/// A declaration of the source under the rule of the move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Ruled {
+    /// Its unit there.
+    pub unit: Digest,
+    /// The key that the rule gives it. An entity that does not move keeps its own.
+    pub key: Digest,
 }
 
 /// One error, with the written sites that Kiln supplies in its record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
+    /// The front end's name of the error; empty if it gives none.
+    pub id: String,
     pub message: String,
     pub sites: Vec<Site>,
 }
@@ -82,7 +113,8 @@ impl UnitEvidence {
                 continue;
             }
             let sites = source.map_or_else(Vec::new, |source| source.sites(record, inputs));
-            self.diagnostics.push(Diagnostic { message: record.message.clone(), sites });
+            let id = record.id.map_or_else(String::new, |id| id.name().to_owned());
+            self.diagnostics.push(Diagnostic { id, message: record.message.clone(), sites });
         }
     }
 }

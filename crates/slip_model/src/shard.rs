@@ -152,7 +152,7 @@ pub struct Shard {
     /// migration basis (`spec/migrate.md` §6, work package WP-175); only
     /// for phase `Map` and status `Ok`.
     pub consulted: Option<Consulted>,
-    /// Section 45: accepted relaxed-pair differences (`spec/model.md` §8.11,
+    /// Section 58: accepted relaxed-pair differences (`spec/model.md` §8.11,
     /// work package WP-187); only for phase `Verify`, status `Ok`, verdict
     /// `Verified` or `Mismatch`, and non-empty.
     pub relaxed: Option<Vec<Accepted>>,
@@ -170,6 +170,21 @@ pub struct Shard {
     /// Section 52 (critical): content id of all pending ownership opener
     /// evidence for this observer. Only for successful map or verify jobs.
     pub pending_sites: Option<Digest>,
+    /// Section 56 (critical): the rows that verify leaves to the comparison of
+    /// the compiled code, and where each happened (`spec/model.md` §8.15,
+    /// WP-799); only for phase `Verify`, status `Ok` and a `Mismatch` verdict,
+    /// and not empty.
+    pub differing_rows: Option<Vec<crate::differing::DifferingRow>>,
+    /// Section 57 (critical): content id of the fact blob of the main file
+    /// with the front end's symbols of the image the job parsed
+    /// ([`crate::migrate::symbols`], WP-713). Only for successful map or
+    /// verify jobs.
+    pub symbols: Option<Digest>,
+    /// Section 59 (critical): the front end's comparison of what the unit
+    /// resolved to before and after the move (`spec/model.md` §8.16, WP-953);
+    /// only for phase `Verify`, and only if the run asks for it. A reader whose
+    /// image does not parse has one too, and it is then unknown.
+    pub outcome_digest: Option<crate::outcome_digest::OutcomeDigest>,
     /// Section 46: pin sets for each `refuse` claim of `edits`, sorted strictly
     /// ascending by site key (`spec/migrate.md` §8, work package WP-193); only
     /// for phase `Map`, status `Ok`, with `edits` present (`failure` absent),
@@ -215,6 +230,17 @@ pub struct Shard {
     /// in `Verdict::only_pre` / `Verdict::only_post`, with side, display name,
     /// and first-mark position. Report-only: never affects a verdict.
     pub one_sided_derived: Option<crate::verdict::OneSidedDerivedSection>,
+    /// Section 70 (ignorable): the places that spell a rename's old name in
+    /// an owned file this observer read and that no claim of its `edits`
+    /// covers, with what the preprocessing record says of each
+    /// (`spec/edits.md` §8.4; WP-947); only for phase `Map` and status
+    /// `Ok`, and not empty.
+    pub uncovered: Option<Vec<crate::uncovered::Uncovered>>,
+    /// Section 71 (ignorable): what the front end's records of the image say
+    /// of the two names of a rename (`spec/landed/verify/WP-948.md`); only
+    /// for phase `Verify`, status `Ok` and a `Mismatch` verdict. By itself
+    /// it changes no verdict and no state.
+    pub fresh_name: Option<crate::fresh_name::FreshName>,
     /// Section 51 (critical): content id of the base image (`IMAG`) observed
     /// by a pass `k > 1` map job (`spec/edits.md` §8, M4; WP-464). Only for
     /// phase `Map`; absent for base `T(0)` map jobs and verify shards.

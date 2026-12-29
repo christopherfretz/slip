@@ -11,8 +11,9 @@ use slip_exec::store::Store;
 
 use slip_model::json::Value;
 use slip_model::migrate::{
-    AliasMoves, AliasesFact, BASIS_EXT_ALIASES, FACT_KIND_ALIASES, FACT_KIND_MEMBERS,
-    FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, RootEntitiesFact,
+    AliasMoves, AliasesFact, BASIS_EXT_ALIASES, DestDecl, FACT_KIND_ALIASES, FACT_KIND_MEMBERS,
+    FACT_KIND_NAMES, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, NamesFact,
+    RootEntitiesFact, RootEntityEntry,
 };
 use slip_model::overlay::{Content, Overlay};
 use slip_model::verdict::{Finding, FindingKind, Site as Mark};
@@ -38,6 +39,8 @@ pub(super) struct Survey {
     /// written, inside a macro's argument or body.
     pub place_spelled: bool,
     pub old_components: BTreeMap<slip_reduce::ladder::Range, BTreeSet<(u64, u64)>>,
+    /// WP-898: the names that the plan of any reader refused at a place.
+    pub refused_names: BTreeMap<Site, BTreeSet<Vec<u8>>>,
     pub directive_sites: BTreeMap<(Vec<u8>, u64), Site>,
     pending_sites: BTreeMap<Digest, Option<super::pending::Survey>>,
     pub body_locations: BTreeMap<Site, BTreeSet<(Vec<u8>, u64, u64)>>,
@@ -48,6 +51,9 @@ pub(super) struct Survey {
     pub(super) openings: BTreeSet<Site>,
     files: BTreeMap<Vec<u8>, Content>,
     members: BTreeMap<Vec<u8>, BTreeSet<MemberUnit>>,
+    /// The units that a file declares outside an opening. The record has no
+    /// place for them (`MembersFact::outside`).
+    outside: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     /// The end of each namespace alias by its start.
     aliases: BTreeMap<Vec<u8>, BTreeMap<u64, u64>>,
     /// The aliases that name the movers' view in the image, each with the unit
@@ -56,9 +62,36 @@ pub(super) struct Survey {
     units: BTreeMap<Digest, BTreeSet<Digest>>,
 }
 
+/// The names that one file declares, as one or more readers see it.
+pub(super) struct Declared {
+    pub file: Vec<u8>,
+    pub destination: Vec<DestDecl>,
+    /// The entities under the old root.
+    pub roots: Vec<RootEntityEntry>,
+    /// The path of each namespace that an owned file opens, also an empty one.
+    pub namespaces: Vec<Vec<Vec<u8>>>,
+    /// How many parts of `--to` name a namespace that the file declares.
+    pub depth: u64,
+}
+
 impl Survey {
     pub(super) fn pending(&self, id: Digest) -> Option<super::pending::Survey> {
         self.pending_sites.get(&id).copied().flatten()
+    }
+
+    /// The rows of one reader, as its map worker wrote them.
+    pub fn add_refused_names(
+        &mut self,
+        raw: &[u8],
+    ) -> std::result::Result<(), slip_model::wire::Error> {
+        let mut rows = slip_model::wire::Decoder::new(raw);
+        for _ in 0..rows.count()? {
+            let path = rows.bytes()?.to_vec();
+            let at = slip_reduce::ladder::Range { path, lo: rows.uv()?, hi: rows.uv()? };
+            let name = rows.bytes()?.to_vec();
+            self.refused_names.entry(Site::Range(at)).or_default().insert(name);
+        }
+        rows.finish()
     }
 
     pub fn observe(&mut self, store: &Store, shard: &Shard) -> Result<()> {
@@ -84,8 +117,12 @@ impl Survey {
                 }
             }
             if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
+                let fact = MembersFact::from_bytes(row).map_err(malformed)?;
+                if !fact.outside.is_empty() {
+                    self.outside.entry(blob.file.clone()).or_default().extend(fact.outside);
+                }
                 let members = self.members.entry(blob.file.clone()).or_default();
-                for opening in MembersFact::from_bytes(row).map_err(malformed)?.openings {
+                for opening in fact.openings {
                     if let Some((lo, hi)) = opening.name {
                         self.openings.insert(super::sweep::site(&blob.file, lo, hi));
                     }
@@ -104,6 +141,32 @@ impl Survey {
                     self.units.entry(e.key).or_default().insert(e.unit);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Give `each` what the survey found of names, a file at a time. The facts are
+    /// read again, since only the list of a run that publishes nothing asks for
+    /// them.
+    pub fn declared_names(&self, store: &Store, mut each: impl FnMut(Declared)) -> Result<()> {
+        let malformed = |e: slip_model::wire::Error| Failure::Input(e.to_string());
+        for &id in &self.seen {
+            let bytes = StoreBlobs(store).get(id).map_err(|e| Failure::Input(e.to_string()))?;
+            let blob = FactBlob::from_bytes(&bytes).map_err(malformed)?;
+            let names = blob.row(FACT_KIND_NAMES).map(NamesFact::from_bytes);
+            let names = names.transpose().map_err(malformed)?;
+            let roots = blob.row(FACT_KIND_ROOT_ENTITIES).map(RootEntitiesFact::from_bytes);
+            let roots = roots.transpose().map_err(malformed)?;
+            let members = blob.row(FACT_KIND_MEMBERS).map(MembersFact::from_bytes);
+            let members = members.transpose().map_err(malformed)?;
+            let openings = members.into_iter().flat_map(|fact| fact.openings);
+            each(Declared {
+                destination: names.map_or_else(Vec::new, |fact| fact.dest_decls),
+                roots: roots.map_or_else(Vec::new, |fact| fact.entities),
+                namespaces: openings.map(|opening| opening.namespace_path).collect(),
+                depth: super::renames::destination_depth(&blob).map_err(malformed)?,
+                file: blob.file,
+            });
         }
         Ok(())
     }
@@ -134,7 +197,7 @@ impl Survey {
     }
 
     /// What `path` declares: its member units and its turned aliases.
-    fn declared(&self, path: &[u8]) -> impl Iterator<Item = &MemberUnit> {
+    pub fn declared(&self, path: &[u8]) -> impl Iterator<Item = &MemberUnit> {
         [&self.members, &self.turned].into_iter().filter_map(|all| all.get(path)).flatten()
     }
 
@@ -156,13 +219,23 @@ impl Survey {
             .collect()
     }
 
-    /// The moving declarations of a file.
+    /// The moving declarations of a file, but for [`Survey::outside`].
     pub fn moving<'a>(
         &'a self,
         path: &'a [u8],
         movers: &'a BTreeSet<Digest>,
     ) -> impl Iterator<Item = Digest> + 'a {
         self.declared(path).map(|m| m.key).filter(|key| movers.contains(key))
+    }
+
+    /// The moving units that a file declares outside an opening (WP-919).
+    pub fn outside<'a>(
+        &'a self,
+        path: &'a [u8],
+        movers: &'a BTreeSet<Digest>,
+    ) -> impl Iterator<Item = Digest> + 'a {
+        let outside = self.outside.get(path).into_iter().flatten();
+        outside.filter(|key| movers.contains(key)).copied()
     }
 
     /// The units that a finding of a reader names or lies in. A finding that
@@ -200,9 +273,27 @@ impl Survey {
 
     #[cfg(test)]
     pub(super) fn with_member(path: &[u8], key: Digest) -> Self {
-        let member = MemberUnit { lo: 0, hi: 1, key };
-        let members = BTreeMap::from([(path.to_vec(), BTreeSet::from([member]))]);
+        Self::with_members(&[(path, key)])
+    }
+
+    /// One unit in each file.
+    #[cfg(test)]
+    pub(super) fn with_members(files: &[(&[u8], Digest)]) -> Self {
+        let member = |key| BTreeSet::from([MemberUnit { lo: 0, hi: 1, key }]);
+        let members = files.iter().map(|(path, key)| (path.to_vec(), member(*key))).collect();
         Self { members, ..Self::default() }
+    }
+
+    /// With a unit of `path` that is outside an opening.
+    #[cfg(test)]
+    pub(super) fn and_outside(mut self, path: &[u8], key: Digest) -> Self {
+        self.outside.entry(path.to_vec()).or_default().insert(key);
+        self
+    }
+
+    /// All units that have an entity of this key. An unknown key is its own.
+    pub fn units(&self, key: Digest) -> BTreeSet<Digest> {
+        self.units.get(&key).cloned().unwrap_or_else(|| BTreeSet::from([key]))
     }
 
     pub fn unit(&self, key: Digest) -> Option<Digest> {
@@ -213,7 +304,7 @@ impl Survey {
 
 /// The offset before the edits of one in the image. All of a written span is
 /// at its start.
-pub(super) fn before(image: &Overlay, path: &[u8], offset: u64) -> u64 {
+pub(crate) fn before(image: &Overlay, path: &[u8], offset: u64) -> u64 {
     let Some(i) = image.find(path) else { return offset };
     let spans = &image.files[i].spans;
     let i = spans.partition_point(|span| span.post_hi <= offset);
@@ -520,6 +611,35 @@ impl<'a> Index<'a> {
         found.resolve()
     }
 
+    /// WP-898: the places without an edit that begin, in the image, exactly
+    /// where the outermost invocation around an error begins. A name that an
+    /// expansion makes and that no file has written is refused there.
+    fn at_invocation(&self, d: &Diagnostic) -> BTreeSet<Site> {
+        let mut found = BTreeSet::new();
+        // The judged search alone holds what a refused name was found to name.
+        if !self.survey.place_spelled {
+            return found;
+        }
+        for mark in d.sites.iter().filter(|s| s.kind == Kind::Expansion) {
+            let file = &mark.file;
+            if self.content(&file.path, true)
+                != Some(Content { size: file.size, content: file.content })
+            {
+                continue;
+            }
+            let at = u64::from(mark.lo);
+            for row in self.post.get(file.path.as_slice()).into_iter().flatten() {
+                // A component of an old name can begin elsewhere than its place.
+                let start = coordinates(row.site).1;
+                let own = start == before(self.image, &file.path, row.lo);
+                if !row.edited && row.lo < row.hi && row.lo == at && own {
+                    found.insert(row.site.clone());
+                }
+            }
+        }
+        found
+    }
+
     /// The units around each error of a reader that has any, in the order in
     /// which the front end reported them. An error can cause those after it,
     /// in whatever file they are.
@@ -758,6 +878,8 @@ pub(super) struct Round {
     pub refutations: Vec<super::issues::Issue>,
     rows: Vec<Value>,
     counts: BTreeMap<String, u64>,
+    /// The readers that have a row, with None for one of the image.
+    whose: BTreeSet<Option<Digest>>,
 }
 
 impl Round {
@@ -807,6 +929,7 @@ impl Round {
             }
         };
         *self.counts.entry(name.into()).or_default() += 1;
+        self.whose.insert(reader);
         self.rows.push(json_obj(vec![
             ("reader", reader.as_ref().map_or(Value::Null, digest)),
             ("reason", Value::Str(reason.into())),
@@ -947,6 +1070,26 @@ impl Round {
                 }
                 target = Target::Edited(hits.into_iter().next().unwrap());
             }
+            if target == Target::Unattributed {
+                // WP-898: one refused place, or none is named. The error does not
+                // say which name of an invocation failed, so the place names
+                // nothing either if more than one was refused there.
+                let places = index.at_invocation(d).into_iter();
+                let mut refused = places.filter(|at| !ladders.sites[at].reasons.is_empty());
+                if let (Some(at), None) = (refused.next(), refused.next())
+                    && let Some(names) = index.survey.refused_names.get(&at).map(BTreeSet::len)
+                    && let Value::Object(fields) = &mut detail
+                {
+                    let one = names == 1;
+                    let via = if one { "refused_place" } else { "refused_place_ambiguous" };
+                    fields.push(("via".into(), Value::Str(via.into())));
+                    if one {
+                        target = Target::Unedited(at);
+                    } else {
+                        fields.push(("refused_names".into(), json_u64(names as u64)));
+                    }
+                }
+            }
             if let Some(at) = target.site() {
                 self.diagnostic_sites.insert((id, ordinal), BTreeSet::from([at.clone()]));
             }
@@ -986,6 +1129,11 @@ impl Round {
 
     pub fn can_accept(&self) -> bool {
         self.no_verdict.is_empty() && self.counts.values().all(|&n| n == 0)
+    }
+
+    /// The readers that have a row; None if something else is wrong too.
+    pub fn only_readers(&self) -> Option<BTreeSet<Digest>> {
+        self.whose.iter().copied().collect::<Option<_>>().filter(|_| self.no_verdict.is_empty())
     }
 
     pub fn retry(&self, changed: bool) -> bool {
@@ -1059,6 +1207,19 @@ mod tests {
         assert_eq!(before(&image, b"/src/other.h", 7), 7);
     }
 
+    /// WP-952: something that is wrong with the image, or a reader without a verdict, is
+    /// not a matter of the readers that have a row.
+    #[test]
+    fn wp952_only_readers_is_none_if_something_else_is_wrong() {
+        assert_eq!(Round::default().only_readers(), Some(BTreeSet::new()));
+        let mut lost = Round::default();
+        lost.no_verdict.insert(READER);
+        assert_eq!(lost.only_readers(), None);
+        let mut bound = Round::default();
+        bound.binding(range(0), true);
+        assert_eq!(bound.only_readers(), None);
+    }
+
     /// Only the aliases that the last plan turns hold a unit: one of the plan before it that
     /// keeps its target now is no reason to keep the unit back.
     #[test]
@@ -1076,6 +1237,31 @@ mod tests {
         plan.file_parts.clear();
         survey.turn_aliases(&plan).unwrap();
         assert_eq!(survey.turned_by(KEY), []);
+    }
+
+    /// The record of a unit outside an opening has no place, so such a unit is a
+    /// declaration of its file and is around no offset.
+    #[test]
+    fn survey_names_a_unit_declared_outside_an_opening() {
+        use slip_model::migrate::{FactRow, Facts, MigrateRule};
+        let rule = MigrateRule::parse("legacy", "acme").unwrap();
+        let scratch = crate::case_scratch::Scratch::in_test_root_or_temp("wp919-outside").unwrap();
+        let access = slip_exec::store::Access::Exclusive;
+        let store = Store::open(scratch.as_ref(), access).unwrap();
+        let fact = MembersFact { openings: vec![], outside: vec![KEY, OUTER] };
+        let row = FactRow { kind: FACT_KIND_MEMBERS, payload: fact.to_bytes() };
+        let blob = FactBlob::new(PATH.to_vec(), vec![row]);
+        let mut shard = crate::migrate_run::judge::tests::map_shard(slip_model::Status::Ok);
+        shard.inputs = None;
+        let blobs = vec![store.publish_blob(&blob.to_bytes()).unwrap()];
+        shard.facts = Some(Facts { rule, pp_complete: true, blobs });
+        let mut survey = Survey::default();
+        survey.observe(&store, &shard).unwrap();
+        let movers = BTreeSet::from([KEY]);
+        assert_eq!(survey.outside(PATH, &movers).collect::<Vec<_>>(), [KEY]);
+        assert_eq!(survey.outside(b"/src/other.h", &movers).count(), 0);
+        assert_eq!(survey.moving(PATH, &movers).count(), 0);
+        assert_eq!(survey.enclosing(PATH, 0, &movers), BTreeSet::new());
     }
 
     const OUTER: Digest = Digest([4; 32]);
@@ -1230,6 +1416,7 @@ mod tests {
 
     fn diag(sites: &[(Kind, u32)]) -> Diagnostic {
         Diagnostic {
+            id: String::new(),
             message: "bad reference".into(),
             sites: sites
                 .iter()
@@ -1414,6 +1601,161 @@ mod tests {
         let mut absent = finding(5, 8);
         absent.location = None;
         assert_eq!(lookup(absent), Target::Unattributed);
+    }
+
+    /// The fixture for the judged search, in which `c` was refused for a reason.
+    /// It is at 6 before the edits and at 10 after them.
+    fn refused() -> (Survey, Overlay, Ladders, BTreeSet<Digest>) {
+        let (mut survey, image, mut ladders, movers) = fixture();
+        survey.place_spelled = true;
+        let mut ladder = ladders.sites[&range(2)].clone();
+        ladder.reasons.insert(slip_model::edits::Reason::Crossing);
+        ladders.sites.insert(range(6), ladder);
+        for (path, lo, hi) in
+            [(PATH, 2, 3), (PATH, 6, 7), (PATH, 6, 9), (PATH, 5, 7), (b"/src/other.h", 6, 6)]
+        {
+            let at = Site::Range(Range { path: path.to_vec(), lo, hi });
+            survey.refused_names.insert(at, BTreeSet::from([b"c".to_vec()]));
+        }
+        (survey, image, ladders, movers)
+    }
+
+    /// What one error is put on, and the `via` of its row.
+    fn placed(
+        (survey, image, ladders, movers): &(Survey, Overlay, Ladders, BTreeSet<Digest>),
+        error: Diagnostic,
+    ) -> (Target, Option<String>) {
+        let index = Index::new(survey, image, ladders, movers);
+        let mut round = Round::default();
+        let unit = UnitEvidence { diagnostics: vec![error], ..UnitEvidence::default() };
+        round.diagnostics(READER, &unit, &index, ladders);
+        let [row] = round.rows.as_slice() else { panic!("{:?}", round.rows) };
+        let via = row.get("evidence").unwrap().get("via").and_then(Value::as_str);
+        (round.first[&READER].clone(), via.map(str::to_owned))
+    }
+
+    /// An error whose outermost invocation is `lo..hi` of the image.
+    fn invocation(lo: u32, hi: u32) -> Diagnostic {
+        let mut error = diag(&[(Kind::Expansion, lo)]);
+        error.sites[0].hi = hi;
+        error
+    }
+
+    /// `spec/landed/migrate/WP-884.md`, "An error inside an expansion".
+    #[test]
+    fn wp898_an_error_in_an_expansion_is_put_on_the_one_refused_place_at_its_start() {
+        let at = refused();
+        let hit = (Target::Unedited(range(6)), Some("refused_place".to_owned()));
+        let none = (Target::Unattributed, None);
+        assert_eq!(placed(&at, invocation(10, 13)), hit);
+        // Neither a place inside the invocation nor one that is near it.
+        assert_eq!(placed(&at, invocation(9, 13)), none);
+        assert_eq!(placed(&at, invocation(11, 13)), none);
+        // Only the mark of the invocation, and only in the image that was read.
+        assert_eq!(placed(&at, diag(&[(Kind::Range, 10)])), none);
+        let mut stale = invocation(10, 13);
+        stale.sites[0].file.content = KEY;
+        assert_eq!(placed(&at, stale), none);
+        // The search by ladders is as it was.
+        let mut ladders = at;
+        ladders.0.place_spelled = false;
+        assert_eq!(placed(&ladders, invocation(10, 13)), none);
+    }
+
+    #[test]
+    fn wp898_two_refused_places_or_one_without_a_reason_name_nothing() {
+        let none = (Target::Unattributed, None);
+        let hit = (Target::Unedited(range(6)), Some("refused_place".to_owned()));
+        let mut two = refused();
+        let longer = Site::Range(Range { path: PATH.to_vec(), lo: 6, hi: 9 });
+        let mut ladder = two.2.sites[&range(6)].clone();
+        two.2.sites.insert(longer.clone(), ladder.clone());
+        assert_eq!(placed(&two, invocation(10, 13)), none);
+        // A place that nothing was refused for does not count beside another.
+        ladder.reasons.clear();
+        two.2.sites.insert(longer, ladder.clone());
+        assert_eq!(placed(&two, invocation(10, 13)), hit);
+        let mut one = refused();
+        one.2.sites.insert(range(6), ladder);
+        assert_eq!(placed(&one, invocation(10, 13)), none);
+    }
+
+    #[test]
+    fn wp898_an_edited_place_inside_the_invocation_goes_first() {
+        let mut at = refused();
+        let refused = at.2.sites.remove(&range(6)).unwrap();
+        at.2.sites.insert(range(2), refused);
+        // `b cc` has the refused `b` at its start and the write `cc` in it.
+        let edited = (Target::Edited(range(4)), Some("expansion".to_owned()));
+        assert_eq!(placed(&at, invocation(5, 9)), edited);
+        let unedited = (Target::Unedited(range(2)), Some("refused_place".to_owned()));
+        assert_eq!(placed(&at, invocation(5, 6)), unedited);
+        // An invocation that ends inside a write does not contain it. The write is
+        // at its start and has a refusal, and it is no place without an edit.
+        at.2.sites.get_mut(&range(4)).unwrap().reasons.insert(slip_model::edits::Reason::Crossing);
+        assert_eq!(placed(&at, invocation(7, 8)), (Target::Unattributed, None));
+    }
+
+    #[test]
+    fn wp898_a_component_away_from_the_start_of_its_place_is_not_the_place() {
+        let mut at = refused();
+        let refused = at.2.sites.remove(&range(6)).unwrap();
+        let wide = Range { path: PATH.to_vec(), lo: 5, hi: 7 };
+        at.2.sites.insert(Site::Range(wide.clone()), refused);
+        at.0.old_components.insert(wide.clone(), BTreeSet::from([(6, 7)]));
+        assert_eq!(placed(&at, invocation(10, 13)), (Target::Unattributed, None));
+        assert_eq!(placed(&at, invocation(9, 13)).0, Target::Unedited(Site::Range(wide)));
+    }
+
+    #[test]
+    fn wp898_a_mark_of_its_own_goes_first() {
+        let mut at = refused();
+        let mut ladder = at.2.sites[&range(6)].clone();
+        at.2.sites.insert(range(2), ladder.clone());
+        ladder.reasons.clear();
+        at.2.sites.insert(range(6), ladder);
+        let mut error = diag(&[(Kind::Caret, 10), (Kind::Expansion, 5)]);
+        error.sites[1].hi = 7;
+        assert_eq!(placed(&at, error), (Target::Unedited(range(6)), None));
+    }
+
+    #[test]
+    fn wp898_an_empty_place_is_no_place() {
+        let mut at = refused();
+        let ladder = at.2.sites.remove(&range(6)).unwrap();
+        let other = b"/src/other.h".to_vec();
+        at.0.files.insert(other.clone(), content(POST));
+        at.2.sites.insert(Site::Range(Range { path: other.clone(), lo: 6, hi: 6 }), ladder);
+        let mut error = invocation(6, 9);
+        error.sites[0].file.path = other;
+        error.sites[0].file.size = content(POST).size;
+        error.sites[0].file.content = content(POST).content;
+        assert_eq!(placed(&at, error), (Target::Unattributed, None));
+    }
+
+    /// The rows are those of the map worker. A name that two readers refused, or one
+    /// reader twice, is one name.
+    #[test]
+    fn wp898_a_place_that_stands_for_two_names_is_ambiguous() {
+        let mut at = refused();
+        let rows = |names: &[&[u8]]| {
+            let mut rows = slip_model::wire::Encoder::new();
+            rows.count(names.len());
+            for name in names {
+                rows.bytes(PATH).uv(6).uv(7).bytes(name);
+            }
+            rows.into_bytes()
+        };
+        at.0.add_refused_names(&rows(&[b"c", b"c"])).unwrap();
+        let hit = (Target::Unedited(range(6)), Some("refused_place".to_owned()));
+        assert_eq!(placed(&at, invocation(10, 13)), hit);
+        at.0.add_refused_names(&rows(&[b"d"])).unwrap();
+        let ambiguous = (Target::Unattributed, Some("refused_place_ambiguous".to_owned()));
+        assert_eq!(placed(&at, invocation(10, 13)), ambiguous);
+        // A place whose names are not known is not taken.
+        at.0.refused_names.clear();
+        assert_eq!(placed(&at, invocation(10, 13)), (Target::Unattributed, None));
+        assert!(at.0.add_refused_names(&rows(&[b"d"])[..4]).is_err());
     }
 
     #[test]
@@ -1801,6 +2143,7 @@ mod tests {
             READER,
             UnitEvidence {
                 openings: BTreeMap::new(),
+                declared: Vec::new(),
                 cut_short: false,
                 diagnostics: vec![diag(&[(Kind::Caret, 5), (Kind::Declaration, 10)])],
             },
@@ -1864,6 +2207,7 @@ mod tests {
             READER,
             UnitEvidence {
                 openings: BTreeMap::new(),
+                declared: Vec::new(),
                 cut_short: false,
                 diagnostics: vec![
                     diag(&[(Kind::Caret, 9)]),

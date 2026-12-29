@@ -27,11 +27,12 @@
 //!   the row writing it (R4, item 8: always a refusal, `inline_view`, decided
 //!   from Kiln's `is_inline` flag; whether a shorter spelling names the same
 //!   set is lookup, Kiln's KR-5, never decided here).
-//! - **No trivia inside the name (ledger row 110).** Kiln records each
-//!   component's token, not the `::` between them nor any blank or comment;
-//!   until it does (Kiln WP-4309), a name whose recorded tokens are not
-//!   separated by exactly a `::`'s two bytes is `refuse(comment_in_name)` (a
-//!   respelling would drop what is there). The gaps' bytes are never read.
+//! - **Only white space inside the name (ledger row 110, WP-904).** Where the
+//!   recorded tokens are not separated by exactly a `::`'s two bytes, Kiln's
+//!   `qualified_name_gaps` says what lies between them. White space is copied
+//!   to the same side of the same `::` ([`gap_space`], [`separators`]), so every
+//!   token from the anchor on keeps its line; anything else is
+//!   `refuse(comment_in_name)`. The gaps' bytes are never read for a decision.
 //!
 //! Kiln supplies the names. The source range checks only confirm their exact
 //! spelling and that the edit can be placed.
@@ -53,6 +54,7 @@ use slip_kiln::kiln::ast::{Ast, NewNs, NsCounterfactual, NsRef, NsViewError, res
 use slip_kiln::kiln::definition_lookup::{
     DeclIdentityMove, DefinitionCandidates, NamespaceRename, definition_candidates,
 };
+use slip_kiln::kiln::name_gaps::NameGap;
 use slip_kiln::kiln::pp::Place;
 use slip_kiln::kiln::requal::{
     LandingReason, MemberDeclaratorForm, RequalReason, RequalSession, SplitSegmentRefusal,
@@ -416,12 +418,11 @@ pub(super) fn split_lookup_spelling(
     session: &RequalSession<'_, '_>,
     judge_enabled: bool,
 ) -> Result<(Spelled, bool), Why> {
-    let (components, global) = chain(ask.unit.ast(), ask.anchor)?;
+    let (components, _) = chain(ask.unit.ast(), ask.anchor)?;
     if components.len() != ask.qualifiers.len() + 1 {
         return Err(R::QualifierCountMismatch.into());
     }
     let anchor = anchor_piece(ask, keys, false)?;
-    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
     let replaced = u8::try_from(ask.qualifiers.len()).map_err(|_| R::MacroSplitTooDeep)?;
     let (prefix, stringized) =
         match respell_admissible_projected(session, ask.anchor, replaced, true) {
@@ -487,7 +488,8 @@ pub(super) fn moved_nomination_spelling(
 
 /// Produce P0's candidate and the later rungs for one reader. A refused
 /// rung carries the existing reason. A `Post` candidate is geometry-checked
-/// and may be written only to the judge overlay.
+/// and may be written only to the judge overlay. The global namespace has no
+/// path without its `::`: that form is the bare name.
 pub(super) fn judge_spellings(
     ask: &Ask<'_>,
     keys: &mut Keys<'_>,
@@ -496,7 +498,8 @@ pub(super) fn judge_spellings(
     expected: Option<ExpectedBinding>,
 ) -> Vec<(JudgeRung, Result<JudgeSpelling, Why>)> {
     debug_assert!(target.is_some() || p0 == Rung::Reroot);
-    let (side, view) = target.unwrap_or((Side::S, ask.unit.ast().tu));
+    let global = ask.unit.ast().tu;
+    let (side, view) = target.unwrap_or((Side::S, global));
     let mut build = |form: Form| match pieces_of(ask, keys, form, side, view, expected) {
         Ok(built) => (built.rung, checked(ask, built.candidate)),
         Err(reason) => (form.rung(), Err(reason)),
@@ -506,7 +509,8 @@ pub(super) fn judge_spellings(
     let mut out = vec![initial];
     for form in [Form::Written, Form::FullUnrooted, Form::FullRooted] {
         let rung = form.rung();
-        if target.is_some() && rung > start && (form != Form::FullUnrooted || expected.is_some()) {
+        let written = form != Form::FullUnrooted || (expected.is_some() && view != global);
+        if target.is_some() && rung > start && written {
             let candidate = build(form);
             if candidate.0 == rung {
                 out.push(candidate);
@@ -640,20 +644,38 @@ fn is_member_of(ast: &Ast, d: DeclId, namespace: DeclId) -> bool {
 fn exact_binding(ask: &Ask<'_>, keys: &mut Keys<'_>) -> Option<ExpectedBinding> {
     let row = ask.unit.ast().written_refs.get(ask.anchor);
     let terminal = ask.unit.ast().written_refs.get(ask.terminal);
-    let dependent = terminal.flags & REF_DEPENDENT != 0;
+    let dependent = terminal.flags & REF_DEPENDENT != 0 && !resolved_qualifier(ask);
     if !dependent && row.flags & INCOMPLETE_BINDING != 0 {
         return None;
     }
     let definition = if dependent { Some(dependent_binding(ask)?) } else { None };
-    let (components, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
     let anchor = anchor_piece(ask, keys, dependent).ok()?;
-    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo)).ok()?;
     definition.or(match anchor.piece {
         Piece::Spelled { key, .. } => {
             Some(ExpectedBinding { key, requirement: Requirement::Role(row.role) })
         }
         _ => None,
     })
+}
+
+/// Whether the edit ends at a resolved qualifier of a dependent name: `Base` in
+/// `Base<T>::f()`. The template that it names is known where it is written, and
+/// that is what the image has to find there. The edit leaves the dependent name
+/// as it is.
+fn resolved_qualifier(ask: &Ask<'_>) -> bool {
+    let refs = &ask.unit.ast().written_refs;
+    ask.anchor != ask.terminal
+        && refs.get(ask.terminal).flags & REF_DEPENDENT != 0
+        && refs.get(ask.anchor).flags & INCOMPLETE_BINDING == 0
+}
+
+/// Whether `view` has a path in the image and only the lookup of that path was
+/// refused, without an answer. Such a refusal says nothing about the text, so a
+/// judged image may have it. A refusal of the structure stays one.
+pub(super) fn lookup_unanswered(ask: &Ask<'_>, side: Side, view: DeclId, why: Why) -> bool {
+    why == Why::from(R::AdmitImageLookupFailed)
+        && image_path(ask, side, view)
+            .is_ok_and(|image| matches!(image.lookup, Err(ImageLookupError::Lookup(_))))
 }
 
 /// The rooted spelling of `view` for a name in a macro body whose image lookup
@@ -681,7 +703,9 @@ pub(super) fn body_rooted(
     }
     let (_, path) = image_spelling(ask, Form::FullRooted, false, &image.components).ok()?;
     let replacement = if ask.head {
-        head_replacement(path)
+        let (qualifiers, global) = chain(ask.unit.ast(), ask.anchor).ok()?;
+        let qualifiers = &qualifiers[..qualifiers.len() - 1];
+        head_replacement(path, gap_space(ask, qualifiers, global, None).ok()?)
     } else {
         spelled(true, path, anchor_piece(ask, keys, false).ok()?, 3)
     };
@@ -759,7 +783,9 @@ pub(super) fn refused_spellings(
         for form in std::iter::once(Form::FullUnrooted).chain(rooted) {
             if let Ok((lead, mut path)) = image_spelling(ask, form, false, &image.components) {
                 let mut anchor = anchor.clone();
-                if names_nominee(ask) && take_nominee(&mut path, &mut anchor).is_err() {
+                if names_nominee(ask, &image.components)
+                    && take_nominee(&mut path, &mut anchor).is_err()
+                {
                     continue;
                 }
                 add(form.rung(), lead, path, anchor);
@@ -803,7 +829,6 @@ pub(super) fn renamed_qualifier(
         return None;
     }
     let anchor = anchor_piece(ask, keys, true).ok()?;
-    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo)).ok()?;
     let (lead, path) = reroot(ask, global).ok()?;
     let rooted = if lead {
         None
@@ -869,15 +894,21 @@ fn checked(ask: &Ask<'_>, mut candidate: JudgeSpelling) -> Result<JudgeSpelling,
 /// left starts at the head, where another name can be nearer. The check of
 /// the image finds that, as for every other spelling.
 fn unrooted_head(ask: &Ask<'_>, r: &mut Replacement) {
-    if !matches!(r.pieces.first(), Some(Piece::Literal(lead)) if lead == b"::")
-        || !defines_tag(ask.unit.ast(), ask.terminal)
-    {
+    // White space of the written name can follow the `::` in the same piece.
+    let Some(Piece::Literal(lead)) = r.pieces.first_mut() else { return };
+    if !lead.starts_with(b"::") || !defines_tag(ask.unit.ast(), ask.terminal) {
         return;
     }
-    r.pieces.remove(0);
+    lead.drain(..2);
+    if lead.is_empty() {
+        r.pieces.remove(0);
+    }
     if !spliced(ask, r) {
         // `struct::n::S { };`: the `::` also parted the name from the keyword.
-        r.pieces.insert(0, Piece::Literal(b" ".to_vec()));
+        match r.pieces.first_mut() {
+            Some(Piece::Literal(lead)) => lead.insert(0, b' '),
+            _ => r.pieces.insert(0, Piece::Literal(b" ".to_vec())),
+        }
     }
 }
 
@@ -1079,7 +1110,6 @@ fn pieces_of(
     let definition =
         expected.filter(|binding| binding.requirement == Requirement::DefinitionCandidates);
     let mut anchor = anchor_piece(ask, keys, definition.is_some())?;
-    only_tokens(ask, &components[..components.len() - 1], global, Some(anchor.lo))?;
     if ask.anchor == ask.terminal
         && checked_using(ast, ast.written_refs.get(ask.anchor), ask.tier == Tier::MacroBody)
     {
@@ -1137,7 +1167,7 @@ fn pieces_of(
             };
             let (lead, mut path) =
                 image_spelling(ask, form, !unqualified && !global, &image.components)?;
-            if names_nominee(ask) {
+            if names_nominee(ask, &image.components) {
                 take_nominee(&mut path, &mut anchor)?;
             }
             (lead, path, post)
@@ -1209,11 +1239,14 @@ fn new_root_spelling(
     })
 }
 
-/// Whether the ask's view is the namespace its anchor names, not the one that holds
-/// it: the target of a namespace alias, whose nominee can be the root itself. The anchor is
-/// the terminal, which alone has that role; the comparison is for safety.
-fn names_nominee(ask: &Ask<'_>) -> bool {
-    ask.anchor == ask.terminal
+/// Whether the ask's view, whose path is `components`, is the namespace its anchor names, not
+/// the one that holds it: the target of a namespace alias, whose nominee can be the root
+/// itself. The anchor is the terminal, which alone has that role; the comparison is for safety.
+/// No alias names the global namespace: with that view the target is itself an alias, `L` in
+/// `namespace M = L;`, and the view holds it.
+fn names_nominee(ask: &Ask<'_>, components: &[ImageComponent]) -> bool {
+    !components.is_empty()
+        && ask.anchor == ask.terminal
         && ask.unit.ast().written_refs.get(ask.anchor).role == RefRole::NamespaceAlias
 }
 
@@ -1249,7 +1282,7 @@ fn image_spelling(
     let written: Vec<_> =
         ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
     // The anchor writes the last component of a nominee's own path.
-    let prefix = components.len() - usize::from(names_nominee(ask));
+    let prefix = components.len() - usize::from(names_nominee(ask, components));
     if components[dropped..prefix].iter().any(|c| c.inline && !written.contains(&c.ns)) {
         return Err(Reason::InlineView.into());
     }
@@ -1509,19 +1542,58 @@ fn projected_keep(
 
 fn spelled(lead: bool, path: Vec<Vec<u8>>, anchor: AnchorPiece, rung: u8) -> Replacement {
     let mut pieces = Vec::with_capacity(path.len() * 2 + 2);
+    let (colons, left) = separators(path.len() + usize::from(lead), lead, anchor.space);
+    let mut colons = colons.into_iter().map(Piece::Literal);
     if lead {
-        pieces.push(Piece::Literal(b"::".to_vec()));
+        pieces.extend(colons.next());
     }
-    for comp in path {
+    for (comp, colons) in path.into_iter().zip(colons) {
         pieces.push(Piece::Identifier { text: comp, key: None });
-        pieces.push(Piece::Literal(b"::".to_vec()));
+        pieces.push(colons);
     }
     let unkeyed = matches!(anchor.piece, Piece::Identifier { key: None, .. } | Piece::Literal(_));
-    match (pieces.last_mut(), anchor.piece) {
-        (Some(Piece::Literal(prev)), Piece::Literal(tail)) => prev.extend_from_slice(&tail),
-        (_, piece) => pieces.push(piece),
+    push_literal(&mut pieces, left);
+    match anchor.piece {
+        Piece::Literal(tail) => push_literal(&mut pieces, tail),
+        piece => pieces.push(piece),
     }
     Replacement { pieces, rung, unkeyed }
+}
+
+/// The `count` separators of a replacement, the first a leading `::` with `lead`, each
+/// with the white space of the written name: the last gap of the name is at the last
+/// separator, and so on towards the front, each on the side of the `::` where it was. The
+/// white space of the gaps that the replacement has no separator for stands before that
+/// of its first one. Without a separator it is left, for the front of the anchor.
+fn separators(count: usize, lead: bool, space: Vec<Space>) -> (Vec<Vec<u8>>, Vec<u8>) {
+    let plain = count.saturating_sub(space.len());
+    let surplus = space.len().saturating_sub(count);
+    let mut space = space.into_iter();
+    let mut left: Vec<u8> = space.by_ref().take(surplus).flatten().flatten().collect();
+    let mut out = Vec::with_capacity(count);
+    for at in 0..count {
+        let [before, after] = if at < plain { None } else { space.next() }.unwrap_or_default();
+        let mut text = std::mem::take(&mut left);
+        text.extend(before);
+        // Nothing of the replacement stands before a leading `::`.
+        let colons = if lead && at == 0 { 0 } else { text.len() };
+        text.splice(colons..colons, *b"::");
+        text.extend(after);
+        out.push(text);
+    }
+    (out, left)
+}
+
+/// Appends `text`. No literal piece is empty and no two are neighbours
+/// (`spec/edits.md`).
+fn push_literal(pieces: &mut Vec<Piece>, text: Vec<u8>) {
+    if text.is_empty() {
+        return;
+    }
+    match pieces.last_mut() {
+        Some(Piece::Literal(prev)) => prev.extend_from_slice(&text),
+        _ => pieces.push(Piece::Literal(text)),
+    }
 }
 
 /// Kiln's answer for a declarator at its written position.
@@ -1640,11 +1712,18 @@ fn in_place_member_path(
         .collect())
 }
 
+/// The white space of a gap between two components of a written name, or of the one
+/// behind a leading `::`: before its `::` and after it.
+type Space = [Vec<u8>; 2];
+
 /// The anchor's piece and the byte where it starts inside the claim.
 #[derive(Clone)]
 struct AnchorPiece {
     piece: Piece,
     lo: u32,
+    /// The white space between the components of the written name, in source
+    /// order; none if it has none.
+    space: Vec<Space>,
 }
 
 /// Whether `row` is a qualified namespace operator or literal-operator
@@ -1755,7 +1834,18 @@ fn definition_candidate(refs: &WrittenRefs, anchor: WrittenRefId) -> Option<Decl
 /// redeclaration or expression, or a namespace operator using-declarator.
 /// Resolved operator anchors retain their key; definition-set operator
 /// anchors are written unkeyed (`Piece::Literal`).
+///
+/// The anchor carries the white space of the written name ([`gap_space`]).
 fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<AnchorPiece, Why> {
+    let mut anchor = anchor_token(ask, keys, definition)?;
+    let (components, global) = chain(ask.unit.ast(), ask.anchor)?;
+    let qualifiers = &components[..components.len() - 1];
+    anchor.space = gap_space(ask, qualifiers, global, Some(anchor.lo))?;
+    Ok(anchor)
+}
+
+/// [`anchor_piece`] before the text around it is checked.
+fn anchor_token(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<AnchorPiece, Why> {
     let ast = ask.unit.ast();
     let refs = &ast.written_refs;
     let r = refs.get(ask.anchor);
@@ -1802,7 +1892,7 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
             Some(key) => Piece::Spelled { key, text },
             None => Piece::Identifier { text, key: None },
         };
-        return Ok(AnchorPiece { piece, lo: l });
+        return Ok(AnchorPiece { piece, lo: l, space: Vec::new() });
     }
 
     if ask.anchor == ask.terminal && operator_using(ast, r) {
@@ -1826,7 +1916,7 @@ fn anchor_piece(ask: &Ask<'_>, keys: &mut Keys<'_>, definition: bool) -> Result<
     } else {
         Piece::Spelled { key: key.ok_or(R::OperatorUnkeyed)?, text }
     };
-    Ok(AnchorPiece { piece, lo })
+    Ok(AnchorPiece { piece, lo, space: Vec::new() })
 }
 
 /// Whether `row` is the declarator of a using-declaration (Kiln makes the
@@ -1893,7 +1983,7 @@ fn using_operator_anchor(ask: &Ask<'_>, row: &WrittenRef, key: Digest) -> Result
         .ok_or(R::OperatorRangeMismatch)?
         .to_vec();
     let piece = Piece::Spelled { key, text };
-    Ok(AnchorPiece { piece, lo: terminal.lo })
+    Ok(AnchorPiece { piece, lo: terminal.lo, space: Vec::new() })
 }
 
 /// Copies the compiler's multi-token operator name verbatim from its recorded
@@ -1944,59 +2034,82 @@ fn operator_anchor(ask: &Ask<'_>, row: &WrittenRef) -> Result<(u32, Vec<u8>), Wh
     Ok((range.lo, text))
 }
 
-/// Row 110 (WP-249 FR1, length rule FR2): the claim site holds the name's
-/// recorded tokens and, between them, exactly the bytes a `::` takes. Kiln
-/// records each component's token (`range`) and a leading `::` (the site's
-/// start), but neither the `::` between components nor any blank, comment or
-/// line splice; a respelling replaces the whole site, so anything else there
-/// (`a::/*c*/b`, `a /*c*/ :: b`, `a :: b`) would be dropped. The gaps' bytes
-/// are never read: each gap between component tokens is 2 bytes long, the
-/// leading gap 2 when Kiln records a leading `::` and 0 otherwise, or the site
-/// is refused `comment_in_name`. Removal: Kiln WP-4309
-/// (`RequalReason::TriviaInExtent` from the respell/requalify queries, with
-/// KR-4/5).
-fn only_tokens(
+/// Row 110 (WP-249 FR1, WP-904): the white space between the components of the
+/// written name, which the replacement writes again ([`separators`]). The claim site holds the
+/// name's recorded tokens and, between them, a `::` with nothing or white space
+/// around it; a respelling replaces the whole site, so it would drop anything
+/// else (`a::/*c*/b`), and such a site is refused `comment_in_name`.
+///
+/// Kiln records each component's token (`range`) and a leading `::` (the site's
+/// start). Where each gap between them is as long as its `::` (the leading gap 2
+/// bytes with a leading `::` and 0 without), there is nothing to keep. Any other
+/// site is asked of Kiln once ([`written_space`]).
+fn gap_space(
     ask: &Ask<'_>,
     qualifiers: &[WrittenRefId],
     global: bool,
     anchor_lo: Option<u32>,
-) -> Result<(), Why> {
+) -> Result<Vec<Space>, Why> {
     let ast = ask.unit.ast();
     let (file, lo, hi) = ask.site;
-    let tier = ask.tier;
+    let mut components = Vec::with_capacity(qualifiers.len() + 1);
+    // Whether a gap holds more than its `::`. From there on every refusal is
+    // `comment_in_name`.
+    let mut loose = false;
+    let held = |loose: bool, why: R| if loose { Reason::CommentInName.into() } else { why.into() };
     let mut at = lo;
     for (i, &c) in qualifiers.iter().enumerate() {
         let r = token_range_or_why(ask.unit, ast.written_refs.get(c).range)
-            .map_err(|_| R::QualifierTokenUnlocated)?;
-        if r.file != file || r.tier != tier || r.lo < lo || r.hi > hi {
-            return Err(R::QualifierTokenOutsideSite.into());
+            .map_err(|_| held(loose, R::QualifierTokenUnlocated))?;
+        if r.file != file || r.tier != ask.tier || r.lo < lo || r.hi > hi {
+            return Err(held(loose, R::QualifierTokenOutsideSite));
         }
-        let want = if i > 0 || global { 2 } else { 0 };
-        if r.lo.checked_sub(at) != Some(want) {
-            return Err(Reason::CommentInName.into());
-        }
+        loose |= r.lo.checked_sub(at) != Some(if i > 0 || global { 2 } else { 0 });
+        components.push((r.lo, r.hi));
         at = r.hi;
     }
-    // A head site ends at its last qualifier component (H2).
-    let Some(anchor_lo) = anchor_lo else {
-        return if qualifiers.is_empty() || at != hi {
-            Err(R::HeadExtentMismatch.into())
-        } else {
-            Ok(())
-        };
-    };
-    let want = if !qualifiers.is_empty() || global { 2 } else { 0 };
-    if anchor_lo.checked_sub(at) != Some(want) {
-        return Err(Reason::CommentInName.into());
+    if let Some(anchor_lo) = anchor_lo {
+        let want = if !qualifiers.is_empty() || global { 2 } else { 0 };
+        loose |= anchor_lo.checked_sub(at) != Some(want);
+        components.push((anchor_lo, hi));
+    } else if qualifiers.is_empty() || at != hi {
+        // A head site ends at its last qualifier component (H2).
+        return Err(held(loose, R::HeadExtentMismatch));
     }
-    Ok(())
+    if !loose {
+        return Ok(Vec::new());
+    }
+    written_space(ask, &components, global).ok_or_else(|| Reason::CommentInName.into())
+}
+
+/// The bytes of every gap of the claim site on each side of its `::`, in
+/// source order, when Kiln answers `WhiteSpace` for each gap. Kiln also says
+/// where the `::` stands. The bytes are copied and never read.
+fn written_space(ask: &Ask<'_>, components: &[(u32, u32)], global: bool) -> Option<Vec<Space>> {
+    let (file, lo, hi) = ask.site;
+    let gaps = ask.unit.name_gaps(file, (lo, hi), components, global).ok()?;
+    // Each gap's end is the start of a component: of all, or of all but the first.
+    let (starts, mut at) =
+        if global { (components, lo) } else { (components.get(1..)?, components.first()?.1) };
+    if gaps.len() != starts.len() {
+        return None;
+    }
+    let text = ask.unit.sm().text(file).as_bytes();
+    let mut space = Vec::new();
+    for (gap, &(start, end)) in gaps.iter().zip(starts) {
+        let (NameGap::WhiteSpace, Some((from, to))) = (gap.kind, gap.colons) else { return None };
+        let bytes = |lo: u32, hi: u32| text.get(lo as usize..hi as usize).map(<[u8]>::to_vec);
+        space.push([bytes(at, from)?, bytes(to, start)?]);
+        at = end;
+    }
+    Some(space)
 }
 
 /// H2 (design macro-viability §3.1): the pieces of a head site, the rooted
 /// path of `view` on `side` (`::` and its components, each an identifier
 /// without a key), always rung 3; for a `Reroot` (`rung`), the written
 /// head with its root respelled, led by `::`. The head's tokens are the site's alone,
-/// separated by exactly `::` ([`only_tokens`]); an inline component the
+/// separated by a `::` and white space ([`gap_space`]); an inline component the
 /// head does not write is `inline_view` (R4), as for a whole name. The
 /// anchor's identity is the head obligation's (§3.4), not a piece's.
 fn head_pieces(
@@ -2008,12 +2121,12 @@ fn head_pieces(
     view: DeclId,
 ) -> Result<Spelled, Why> {
     let ast = ask.unit.ast();
-    only_tokens(ask, qualifiers, global, None)?;
+    let space = gap_space(ask, qualifiers, global, None)?;
     if form == Form::Reroot {
         // The written head is rooted by its spelling (its leader names the
         // root or a namespace above it): its root respelled, led by `::`.
         let (_, path) = reroot(ask, true)?;
-        return Ok(Spelled::Replace(head_replacement(path)));
+        return Ok(Spelled::Replace(head_replacement(path, space)));
     }
     let image = image_path(ask, side, view)?;
     image.lookup.map_err(ImageLookupError::reason)?;
@@ -2023,17 +2136,19 @@ fn head_pieces(
     if image.iter().any(|c| c.inline && !written.contains(&c.ns)) {
         return Err(Reason::InlineView.into());
     }
-    Ok(Spelled::Replace(head_replacement(image.into_iter().map(|c| c.text).collect())))
+    Ok(Spelled::Replace(head_replacement(image.into_iter().map(|c| c.text).collect(), space)))
 }
 
 /// A head's pieces: `::` before each component of `path`, each an
-/// identifier without a key; rung 3.
-fn head_replacement(path: Vec<Vec<u8>>) -> Replacement {
+/// identifier without a key, with the white space of the written head; rung 3.
+fn head_replacement(path: Vec<Vec<u8>>, space: Vec<Space>) -> Replacement {
     let mut pieces = Vec::with_capacity(path.len() * 2);
-    for text in path {
-        pieces.push(Piece::Literal(b"::".to_vec()));
+    let (colons, left) = separators(path.len(), true, space);
+    for (colons, text) in colons.into_iter().zip(path) {
+        pieces.push(Piece::Literal(colons));
         pieces.push(Piece::Identifier { text, key: None });
     }
+    push_literal(&mut pieces, left);
     Replacement { pieces, rung: 3, unkeyed: false }
 }
 
@@ -2445,11 +2560,36 @@ mod judge_tests {
         to: &str,
         test: impl FnOnce(&mut Ask<'_>, &mut Keys<'_>, DeclId) + Send,
     ) {
+        with_name_in(true, source, name, from, to, test);
+    }
+
+    /// [`with_name`] in a unit with or without a preprocessing record.
+    fn with_name_in(
+        record: bool,
+        source: &str,
+        name: &str,
+        from: &str,
+        to: &str,
+        test: impl FnOnce(&mut Ask<'_>, &mut Keys<'_>, DeclId) + Send,
+    ) {
+        with_anchor(record, source, name, from, to, false, test);
+    }
+
+    /// [`with_name_in`], or with `name` as the last qualifier of a longer name.
+    fn with_anchor(
+        record: bool,
+        source: &str,
+        name: &str,
+        from: &str,
+        to: &str,
+        qualifier: bool,
+        test: impl FnOnce(&mut Ask<'_>, &mut Keys<'_>, DeclId) + Send,
+    ) {
         let scratch = Scratch::in_test_root_or_temp("judge-spell").unwrap();
         let tree = Tree::new(&scratch, "names", &[("t.cpp", source.as_bytes())]).unwrap();
         let observer = tree.observer("t.cpp", "c++20", &[]);
         let mut options = ParseOptions::default();
-        options.pp_record = true;
+        options.pp_record = record;
         options.written = true;
         let rule = MigrateRule::parse(from, to).unwrap();
         let own = Ownership {
@@ -2464,15 +2604,21 @@ mod judge_tests {
                 let file = unit.main_file().unwrap();
                 let lo = u32::try_from(source.find(name).unwrap()).unwrap();
                 let hi = lo + u32::try_from(name.len()).unwrap();
-                let (terminal, _) = ast
+                let (anchor, _) = ast
                     .written_refs
                     .iter()
                     .find(|(_, r)| {
-                        r.role != RefRole::Nns
+                        (r.role == RefRole::Nns) == qualifier
                             && unit.sm().offset_of(r.range.hi) == Some((file, hi))
                     })
                     .unwrap();
-                let (chain, _) = chain(ast, terminal).unwrap();
+                let ends_in = |r: &WrittenRef| matches!(r.qualifier.link(), QualLink::Entry(q) if q == anchor);
+                let terminal = if qualifier {
+                    ast.written_refs.iter().find(|(_, r)| ends_in(r)).unwrap().0
+                } else {
+                    anchor
+                };
+                let (chain, _) = chain(ast, anchor).unwrap();
                 let qualifiers: Vec<Vec<DeclId>> = chain[..chain.len() - 1]
                     .iter()
                     .map(|&id| {
@@ -2480,28 +2626,26 @@ mod judge_tests {
                         vec![row.found.or(row.entity).unwrap()]
                     })
                     .collect();
-                let (view, _) = one_namespace(ast, qualifiers.last().unwrap()).unwrap();
+                let view =
+                    qualifiers.last().map_or(ast.tu, |set| one_namespace(ast, set).unwrap().0);
                 let builder = MigrateClaimBuilder::new();
                 let world = World::build(unit, &rule, &own, &builder).unwrap();
                 let sites = Sites::new(unit, &own);
-                let session = RequalSession::new(
-                    ast,
-                    unit.sm(),
-                    unit.pp_record().unwrap(),
-                    &NsCounterfactual::NONE,
-                );
+                let session = unit
+                    .pp_record()
+                    .map(|pp| RequalSession::new(ast, unit.sm(), pp, &NsCounterfactual::NONE));
                 let mut ask = Ask {
                     unit,
                     rule: &rule,
                     sites: &sites,
                     world: &world,
                     partial_move: Movement::Unasked,
-                    requal: Some(&session),
+                    requal: session.as_ref(),
                     retained: None,
                     keep_verdict: None,
                     split_reference: false,
                     refuse_wrapped_retained: false,
-                    anchor: terminal,
+                    anchor,
                     terminal,
                     site: (file, lo, hi),
                     tier: Tier::File,
@@ -2839,6 +2983,89 @@ namespace use_site { ENABLE() }
         );
     }
 
+    /// WP-885. The qualifier of a dependent name has a binding of its own, and with it
+    /// the full path unrooted and rooted. Kiln calls the dependent name dependent and
+    /// not unresolved, and the qualifier neither.
+    #[test]
+    fn wp885_a_resolved_qualifier_of_a_dependent_name_is_offered_its_path() {
+        let source = |f: &str| {
+            format!(
+                "namespace n {{ template <class T> struct Base : T {{ int f() {{ return 0; }} }}; }}
+struct acme {{}};
+template <class T> struct D : n::Base<T> {{ {f} }};"
+            )
+        };
+        let texts = |ask: &Ask<'_>, keys: &mut Keys<'_>, view| {
+            let why = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
+            assert!(lookup_unanswered(ask, Side::M, view, why));
+            let target = Some((Side::M, view));
+            let offer = refused_spellings(ask, keys, target, PostReason::LookupRefused(why))?;
+            let role = Requirement::Role(RefRole::Nns);
+            assert!(offer.candidates.iter().all(|c| c.expected.requirement == role));
+            let texts = offer.candidates.into_iter().map(|c| match c.action {
+                JudgeAction::Replace(text) => String::from_utf8(text).unwrap(),
+                JudgeAction::Keep => panic!("a keep"),
+            });
+            Some(texts.collect::<Vec<_>>())
+        };
+        let call = source("int g() { return n::Base<T>::f() ; }");
+        // The head of the class has the same text first, and nothing qualified by it.
+        let call = call.replacen("struct D : n::Base<T>", "struct D : n:: Base<T>", 1);
+        with_anchor(true, &call, "n::Base", "n", "acme", true, |ask, keys, view| {
+            let refs = &ask.unit.ast().written_refs;
+            assert_eq!(refs.get(ask.terminal).flags & INCOMPLETE_BINDING, REF_DEPENDENT);
+            assert_eq!(refs.get(ask.anchor).flags & INCOMPLETE_BINDING, 0);
+            let offered = texts(ask, keys, view).unwrap();
+            assert_eq!(offered, ["acme::Base", "acme::Base", "::acme::Base"]);
+        });
+    }
+
+    /// WP-964. The global namespace has one path, `::`. Without it the form is the text that
+    /// the name has already, and it is not offered beside that.
+    #[test]
+    fn wp964_a_global_name_is_offered_from_the_root_alone() {
+        // The call is the first place with the text of the name.
+        let source = "#define JOIN(a, b) a##b
+int JOIN(pi, ck)();
+namespace old { int f() { return pick(); } }";
+        with_name(source, "pick", "old", "neu", |ask, keys, view| {
+            assert_eq!(view, ask.unit.ast().tu);
+            let spellings = judge_spellings(ask, keys, Rung::Reroot, Some((Side::Out, view)));
+            let offered: Vec<_> = spellings
+                .into_iter()
+                .filter_map(|(rung, spelling)| match spelling.ok()?.spelling {
+                    Spelled::Replace(text) => Some((rung, text.bytes()?)),
+                    Spelled::KeepCertified(_) => panic!("a keep"),
+                })
+                .collect();
+            assert_eq!(offered, [(JudgeRung::Rooted, b"::pick".to_vec())]);
+        });
+    }
+
+    /// WP-885. A name whose lookup is refused for the structure of the image has the
+    /// same reason as one whose lookup has no answer, and is no such name. Here a
+    /// macro in the text of the namespace is defined anew further on.
+    #[test]
+    fn wp885_a_refusal_of_the_structure_is_not_an_unanswered_lookup() {
+        for (end, unanswered) in
+            [("int line = __LINE__;", true), ("#undef FIRST\n#define FIRST c", false)]
+        {
+            let source = format!(
+                "#define FIRST a
+namespace legacy {{ namespace tok {{ enum Kind {{ FIRST, b }}; }} }}
+int f() {{ return sizeof(legacy::tok::Kind); }}
+{end}
+"
+            );
+            with_name(&source, "legacy::tok::Kind", "legacy", "acme", |ask, keys, view| {
+                let why = spell(ask, keys, Rung::Written, Side::M, view).err().unwrap();
+                assert_eq!(why, Why::from(R::AdmitImageLookupFailed));
+                assert_eq!(lookup_unanswered(ask, Side::M, view, why), unanswered, "{end}");
+                assert!(!lookup_unanswered(ask, Side::M, view, R::MacroSplitKilnRefused.into()));
+            });
+        }
+    }
+
     /// WP-567: a replacement is written only after Kiln admits a respelling of
     /// the name, so without a session to ask there is none, in a plan or as a
     /// judge's candidate.
@@ -2996,6 +3223,104 @@ template <class T> int call(T x) { return (f)(x); }
                 assert_eq!(argument_writable(ask, &write), argument, "{text}");
             }
         });
+    }
+
+    /// WP-904, WP-929: every rung and a head site keep the white space of the written
+    /// name at its `::`, and a class head that loses its leading `::` keeps it too.
+    #[test]
+    fn wp904_every_rung_keeps_the_white_space() {
+        let source = "namespace n { namespace d { int v; } } int f() { return n::\n d ::v; }";
+        with_name(source, "n::\n d ::v", "n", "acme", |ask, keys, view| {
+            let text = |s: Result<Spelled, Why>| {
+                let bytes = s.ok().and_then(|s| replacement(&s).bytes()).unwrap();
+                String::from_utf8(bytes).unwrap()
+            };
+            let mut at = |ask: &Ask<'_>, rung| text(spell(ask, keys, rung, Side::M, view));
+            assert_eq!(at(ask, Rung::Reroot), "acme::\n d ::v");
+            assert_eq!(at(ask, Rung::Written), "acme::\n d ::v");
+            assert_eq!(at(ask, Rung::Full), "::acme::\n d ::v");
+            let (file, lo, hi) = ask.site;
+            ask.site = (file, lo, hi - 4);
+            ask.head = true;
+            assert_eq!(at(ask, Rung::Full), "::acme::\n d");
+        });
+        // Through an alias: the replacement has two qualifiers less than the name.
+        let source = "namespace n { int v; } namespace o { namespace p { namespace al = n; } }
+int f() { return o::\n p\t::al:: v; }";
+        with_name(source, "o::\n p\t::al:: v", "n", "acme", |ask, keys, view| {
+            let spelling = spell(ask, keys, Rung::Full, Side::M, view).ok().unwrap();
+            assert_eq!(replacement(&spelling).bytes().unwrap(), b"::\n \tacme:: v");
+        });
+        let source = "namespace n { struct S; } struct n::\n S { int v; };";
+        with_name(source, "n::\n S", "n", "acme", |ask, keys, view| {
+            let spelling = spell(ask, keys, Rung::Full, Side::M, view).ok().unwrap();
+            assert_eq!(replacement(&spelling).bytes().unwrap(), b"acme::\n S");
+        });
+        // A class of the global namespace: nothing is left before the white space.
+        let source = "struct S; struct ::\n S { int v; };";
+        with_name(source, "::\n S", "n", "acme", |ask, keys, view| {
+            let spelling =
+                spell(ask, keys, Rung::Full, Side::S, view).unwrap_or_else(|why| panic!("{why:?}"));
+            assert_eq!(replacement(&spelling).bytes().unwrap(), b"\n S");
+        });
+    }
+
+    /// WP-929: each gap stays at its separator, counted from the last one. What the
+    /// replacement has no separator for goes to its first one, and nothing stands before
+    /// a leading `::`. No byte is lost, and the order is the one of the source.
+    #[test]
+    fn wp929_the_white_space_stays_at_its_separator() {
+        let gap = |before: &str, after: &str| [before.into(), after.into()];
+        let three = || vec![gap("a", "b"), gap("c", "d"), gap("e", "f")];
+        for (count, lead, space, want, left) in [
+            (2, false, vec![], &["::", "::"][..], ""),
+            (2, false, vec![gap("a", "b")], &["::", "a::b"], ""),
+            (3, true, vec![gap("a", "b")], &["::", "::", "a::b"], ""),
+            (3, false, three(), &["a::b", "c::d", "e::f"], ""),
+            (3, true, three(), &["::ab", "c::d", "e::f"], ""),
+            (2, false, three(), &["abc::d", "e::f"], ""),
+            (2, true, three(), &["::abcd", "e::f"], ""),
+            (1, true, three(), &["::abcdef"], ""),
+            (0, false, three(), &[], "abcdef"),
+        ] {
+            let (got, rest) = separators(count, lead, space);
+            let got: Vec<_> = got.into_iter().map(|s| String::from_utf8(s).unwrap()).collect();
+            assert_eq!(got, want, "{count} {lead}");
+            assert_eq!(rest, left.as_bytes(), "{count} {lead}");
+        }
+    }
+
+    /// WP-904: where Kiln has no answer (here because the last range is not the one of
+    /// a token), the name is refused as with a comment.
+    #[test]
+    fn wp904_an_error_of_the_query_refuses() {
+        with_name(
+            "namespace n { int value; } int f() { return n::\nvalue; }",
+            "n::\nvalue",
+            "n",
+            "acme",
+            |ask, _, _| {
+                let (components, global) = chain(ask.unit.ast(), ask.anchor).unwrap();
+                let (_, lo, _) = ask.site;
+                let space = |at| gap_space(ask, &components[..1], global, Some(lo + at));
+                assert_eq!(space(4), Ok(vec![[vec![], b"\n".to_vec()]]));
+                assert_eq!(space(5), Err(Reason::CommentInName.into()));
+            },
+        );
+    }
+
+    /// WP-904: in a unit without a preprocessing record no token of a name has a range, so
+    /// no name is respelled there, with white space or without.
+    #[test]
+    fn wp904_a_unit_without_a_record_respells_no_name() {
+        for name in ["n::value", "n::\nvalue"] {
+            let source = format!("namespace n {{ int value; }} int f() {{ return {name}; }}");
+            with_name_in(false, &source, name, "n", "acme", |ask, keys, view| {
+                assert!(ask.unit.pp_record().is_none());
+                let spelling = spell(ask, keys, Rung::Full, Side::M, view);
+                assert_eq!(spelling.err(), Some(R::AnchorTokenRefused.into()));
+            });
+        }
     }
 
     /// The declarator of the WP-252 cases: a return type that ends in a
@@ -3698,6 +4023,7 @@ int cl::flag = 1;
                     let anchor_piece = AnchorPiece {
                         piece: Piece::Identifier { text: anchor_text, key: None },
                         lo: anchor_lo,
+                        space: Vec::new(),
                     };
                     let decl_entry = ast.decls.get(decl);
                     let label = match decl_entry.kind() {
@@ -3880,7 +4206,11 @@ int cl::flag = 1;
                         missing_session: std::cell::Cell::new(false),
                     };
                     let text = sm.text(file).as_bytes()[lo as usize..hi as usize].to_vec();
-                    let piece = AnchorPiece { piece: Piece::Identifier { text, key: None }, lo };
+                    let piece = AnchorPiece {
+                        piece: Piece::Identifier { text, key: None },
+                        lo,
+                        space: Vec::new(),
+                    };
                     assert_eq!(
                         split_declarator(&ask, &session, Side::M, ns_a, 0, piece).err(),
                         Some(Reason::DeclaratorPlacementUnknown)

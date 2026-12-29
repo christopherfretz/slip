@@ -150,6 +150,7 @@ impl Tree {
                 kind: TargetKind::Any,
                 new_name: b"g".to_vec(),
                 dependent: slip_model::transform::Dependent::default(),
+                free_in: Vec::new(),
             }),
             script: None,
         };
@@ -313,7 +314,10 @@ impl Tree {
             pre: ROUND,
             declared: decl,
             declared_id: declared,
+            moved: None,
+            outcome_digest: false,
             image,
+            symbols: None,
             limit: 64,
             locate: 16,
         };
@@ -739,7 +743,10 @@ fn s5_3_o1_and_o2() {
         pre: ROUND,
         declared: decl.clone(),
         declared_id: declared,
+        moved: None,
+        outcome_digest: false,
         image,
+        symbols: None,
         limit: 64,
         locate: 16,
     };
@@ -929,7 +936,10 @@ fn s5_1_loading_an_overlay_file_by_identity() {
         pre: ROUND,
         declared: decl,
         declared_id: declared,
+        moved: None,
+        outcome_digest: false,
         image: image.with_loading_limit(1),
+        symbols: None,
         limit: 64,
         locate: 16,
     };

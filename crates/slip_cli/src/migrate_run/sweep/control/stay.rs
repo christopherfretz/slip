@@ -3,23 +3,77 @@
 //! then written for a unit that did not move. Its image is judged like any
 //! other, and nothing here says that it is right.
 use super::holds::{Place, RowId, StayHold};
+use super::proposals;
+use super::written::{Reached, sites_json};
 use super::{
     BTreeMap, BTreeSet, Digest, Measured, Physical, Pins, Projection, Reason, RecheckFailure,
     Result, Trace, Value, compare, json_obj, json_u64, protocol,
 };
 use crate::migrate_run::UnitTrack;
+use crate::migrate_run::census::Follows;
+use crate::migrate_run::issues;
 use crate::migrate_run::judge::{Basis, Driver};
 use crate::migrate_run::reach;
+use crate::migrate_run::second::Refusal;
+use crate::migrate_run::sweep::coordinates;
+use slip_verify::run::migration::SiteAnswer;
 
-type Units = BTreeMap<Digest, &'static str>;
+pub(super) type Units = BTreeMap<Digest, &'static str>;
+
+/// WP-884: why a unit stays that a refused name was found to name.
+const REFUTED_NAME: &str = "refuted_name";
+/// WP-884: why a unit stays in the files of a name that no reader answers for.
+const GATE_FILES: &str = "gate_files";
 
 /// A reader for which every mover of a file stays, or of all it reads.
-struct Whole {
-    reader: Digest,
-    main: Value,
-    reason: &'static str,
-    why: String,
-    held: usize,
+pub(super) struct Whole {
+    pub reader: Digest,
+    pub units: BTreeSet<Digest>,
+    pub main: Value,
+    pub reason: &'static str,
+    pub why: String,
+    pub held: usize,
+}
+
+/// WP-863: the stays for what the refusals of one reader's emitted code name.
+#[derive(Clone, Debug, Default)]
+pub(in super::super) struct Narrow {
+    steps: u32,
+    /// The symbols that the reader was refused for at these steps.
+    symbols: BTreeSet<String>,
+    /// From here on whole files stay for the reader.
+    over: bool,
+}
+
+/// Which movers a stay for whole files asks for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WholeFiles {
+    /// Those of the openings, first of a reader's own file.
+    Openings,
+    /// Those of the openings in all that a reader reads: the last stay.
+    Last,
+    /// As the first, with the units declared outside an opening.
+    Outside,
+}
+
+impl Narrow {
+    /// Each costs a plan, and a chain of them may lead nowhere.
+    const MOST: u32 = 3;
+
+    /// Whether the units that `refusal` names stay, and nothing else yet. After
+    /// the first time only for symbols without a name, all of them new: one that
+    /// is there again was not cured by what stayed for it.
+    fn takes(&mut self, refusal: &Refusal) -> bool {
+        let new = !refusal.nameless.is_empty() && refusal.nameless.is_disjoint(&self.symbols);
+        let more = self.steps == 0 || new && self.steps < Self::MOST;
+        self.over |= !more || refusal.movers.is_empty();
+        if self.over {
+            return false;
+        }
+        self.steps += 1;
+        self.symbols.extend(refusal.nameless.iter().cloned());
+        true
+    }
 }
 
 impl Measured {
@@ -60,6 +114,23 @@ impl Trace {
 }
 
 impl Projection {
+    /// [`stay`](Self::stay) with `--back-out`. Without it nothing stays because
+    /// an image was rejected, and there is no next plan (WP-942).
+    pub(super) fn back_out<I>(
+        &mut self,
+        result: &protocol::Outcome<I, Measured>,
+        movers: &BTreeSet<Digest>,
+        table: &Physical,
+        basis: &Basis<'_>,
+        driver: &mut Driver,
+        judges: u64,
+    ) -> Result<Option<u64>> {
+        if !basis.args.back_out {
+            return Ok(None);
+        }
+        self.stay(result, movers, table, basis, driver, judges)
+    }
+
     /// Pin what is to stay after the search's last image was rejected, and
     /// give the round of that judgment. The next plan keeps back what the ledger
     /// has, with the hold of this step. None if the search ended for another
@@ -75,9 +146,10 @@ impl Projection {
         movers: &BTreeSet<Digest>,
         table: &Physical,
         basis: &Basis<'_>,
-        driver: &Driver,
+        driver: &mut Driver,
         judges: u64,
     ) -> Result<Option<u64>> {
+        driver.ended.clear();
         let left = basis.args.judge_rounds.saturating_sub(judges);
         let before = self.trace.stays.last().and_then(|stay| stay.get("judgments"));
         let last = left > 0 && left < 2 * before.and_then(Value::as_u64).unwrap_or(1);
@@ -91,16 +163,26 @@ impl Projection {
         // than a rejected one: the image cannot be published with either.
         let open = rejected.iter().copied().chain(m.unread.keys().map(|id| id.0)).collect();
         // The units that are named come first, then those around the names,
-        // then what a refused name was found to name, then whole files.
+        // then what a refuted name was found to name, then whole files.
         let (mut units, mut files) = (Units::new(), Vec::new());
         if last {
-            (units, files) = self.whole_files(m, &open, movers, basis.tracks, true);
+            (units, files) = self.whole_files(m, &open, movers, basis.tracks, WholeFiles::Last);
         }
         let mut answered: BTreeSet<_> = files.iter().map(|file| file.reader).collect();
+        let mut doubts: Vec<(Digest, bool, BTreeSet<Digest>)> = Vec::new();
         if units.is_empty() {
             units.clone_from(&m.units);
             answered =
                 units.keys().filter_map(|key| m.rows.named.get(key)).flatten().copied().collect();
+            // A difference in what is emitted names units too. A stay for
+            // them, and the reader is compared again.
+            for (&reader, refusal) in &m.verdict.emitted {
+                if self.trace.unconfirmed.entry(reader).or_default().takes(refusal) {
+                    units.extend(refusal.movers.iter().map(|&unit| (unit, "emitted")));
+                    answered.insert(reader);
+                    doubts.push((reader, true, refusal.movers.clone()));
+                }
+            }
         }
         if units.is_empty() {
             units.clone_from(&m.around);
@@ -115,22 +197,30 @@ impl Projection {
             units.extend(again.iter().flat_map(|(_, near)| *near).map(|&key| (key, "diagnostic")));
             self.trace.erred.extend(m.errors.keys());
         }
-        // WP-858: nothing that moves is around a rejected name whose caller
-        // stays. If the name is that of a member of an unnamed namespace, then
-        // no other path to it is left, and what the source's parse found it to
-        // name stays with the caller.
+        // WP-884: a place that was refuted and has no step left costs what its
+        // name was found to name, and its namer if that moves, whatever the
+        // reason of the refusal. Nothing that moves is around it, so its caller
+        // stays. For a member of an unnamed namespace the report says so
+        // (WP-858). A using-directive names a namespace, and its subjects are
+        // all that is found through it: it holds nothing here.
         if units.is_empty() {
             let unnamed = Reason::UnnamedView;
-            let sites = m.failures.iter().filter_map(|at| self.ladders.sites.get_key_value(at));
-            let refused = sites.filter(|(_, ladder)| {
-                ladder.reasons.contains(&unnamed) && !ladder.subjects.is_disjoint(movers)
-            });
-            let refused: Vec<_> = refused.collect();
+            let names = m.failures.iter().filter(|at| !proposals::directive(table, at));
+            let sites = names.filter_map(|at| self.ladders.sites.get_key_value(at));
+            let refused: Vec<_> =
+                sites.filter(|(_, ladder)| !ladder.subjects.is_disjoint(movers)).collect();
             // Those whose rows name such a place, and no other rejected one.
             let readers = refused.iter().filter_map(|(at, _)| m.requests.get(at));
             answered = readers.flat_map(BTreeMap::keys).map(|&reader| Digest(reader)).collect();
-            let found = refused.iter().flat_map(|(_, l)| l.subjects.intersection(movers));
-            units.extend(found.map(|&key| (key, unnamed.name())));
+            for (_, ladder) in refused {
+                let hidden = ladder.reasons.contains(&unnamed);
+                for &key in ladder.subjects.intersection(movers) {
+                    let why = units.entry(key).or_insert(REFUTED_NAME);
+                    if hidden {
+                        *why = unnamed.name();
+                    }
+                }
+            }
         }
         // No error and no finding names a unit. A place that no reader could
         // answer for is as it was written, and what took the answer stays.
@@ -145,12 +235,41 @@ impl Projection {
             units.extend(live.iter().map(|&(_, key)| (key, "definition_recheck")));
         }
         if units.is_empty() {
-            (units, files) = self.whole_files(m, &open, movers, basis.tracks, false);
+            (units, files) = self.whole_files(m, &open, movers, basis.tracks, WholeFiles::Openings);
             answered = files.iter().map(|file| file.reader).collect();
         }
-        if units.is_empty() {
-            return Ok(None);
+        // Every reader accepts the image, and the gate refuses it all the same.
+        if units.is_empty() && open.is_empty() && result.stop == protocol::Stop::GateRejected {
+            (units, files) = self.gate_files(m, movers, basis.tracks, last);
         }
+        // WP-919: a unit that is declared outside an opening is asked for only
+        // where the run would end.
+        if units.is_empty() {
+            (units, files) = self.whole_files(m, &open, movers, basis.tracks, WholeFiles::Outside);
+            answered = files.iter().map(|file| file.reader).collect();
+        }
+        // WP-919: nothing that they read declares a mover, and an edit still
+        // reaches one that verify alone refuses. The rows of the others name
+        // what is wrong, and the stays above have answered them.
+        let mut taken = BTreeMap::new();
+        if units.is_empty() {
+            let reached = m.reached(&open, basis)?;
+            let alone = reached.iter().filter(|of| m.refused.contains(&of.reader.0));
+            let tier = self.written(m, &alone.collect::<Vec<_>>(), movers, table);
+            (units, files, taken) = (tier.units, tier.files, tier.taken);
+            if units.is_empty() && taken.is_empty() {
+                driver.ended = reached.iter().map(Reached::line).collect();
+                return Ok(None);
+            }
+            answered = files.iter().map(|file| file.reader).collect();
+            answered.extend(taken.values().flatten());
+        }
+        doubts.extend(
+            files
+                .iter_mut()
+                .filter(|f| m.verdict.emitted.contains_key(&f.reader))
+                .map(|file| (file.reader, false, std::mem::take(&mut file.units))),
+        );
         let rows = units.iter().map(|(key, why)| {
             let mut row = vec![
                 ("key", Value::Str(key.to_string())),
@@ -209,6 +328,9 @@ impl Projection {
                 return Ok(None);
             }
         };
+        for (reader, named, units) in doubts {
+            driver.images.hold(reader, named, units);
+        }
         units.extend(reached.into_keys().map(|key| (key, reach::REASON)));
         let round = m.verdict.verify_round;
         let why = m.unpublished(rejected, basis.tracks, self);
@@ -222,6 +344,9 @@ impl Projection {
         if reach::enabled() {
             stay.push((reach::FOLDS, json_u64(folds)));
         }
+        if !taken.is_empty() {
+            stay.push(("sites", Value::Array(sites_json(&taken, basis))));
+        }
         self.trace.stays.push(json_obj(stay));
         let answered: protocol::Readers = answered.iter().map(|reader| reader.0).collect();
         let mut answered: protocol::Readers = answered.intersection(&open).copied().collect();
@@ -230,8 +355,12 @@ impl Projection {
             answered.clone_from(&open);
         }
         let keys = units.iter().map(|(key, &why)| (key, why.to_owned()));
+        // Where only writes are taken back, no mover stays that did not before.
+        let follows = if units.is_empty() { Follows::new() } else { follows };
         let hold = StayHold::new(basis.round + 1, keys, &follows, table);
+        let hold = hold.taken(taken.keys().cloned().collect());
         self.trace.run.push(hold.rows(m.row_ids(rejected, &answered)), basis.tracks)?;
+        self.trace.kept_written.extend(taken.into_keys());
         self.pin_related(&units, round);
         Ok(Some(round))
     }
@@ -261,45 +390,124 @@ impl Projection {
         [("stays".into(), stays)].into_iter().chain(holds).chain(refused)
     }
 
+    /// WP-884: no reader is rejected, and none answers for a name that was
+    /// written, so the gate refuses the image. What stays for one name can
+    /// leave another so. Every mover of all that the readers of its file read
+    /// stays, and what shares nothing with them is still published.
+    /// WP-897: verify can hold a name as an obligation of the image, the head
+    /// before a paste in a macro body for one. That name has no slot, and the
+    /// gate's row says which file it is in, but not where it is used. For such
+    /// names less goes first, since the readers of the file can share the others
+    /// with the rest of the program: what moves in the readers' own files, then
+    /// what moves in the file of the name, then all that these readers read. A
+    /// step is taken only if the one before keeps nothing more back, and the
+    /// widest at once if this is the `last` stay.
+    fn gate_files(
+        &self,
+        m: &Measured,
+        movers: &BTreeSet<Digest>,
+        tracks: &[UnitTrack],
+        last: bool,
+    ) -> (Units, Vec<Whole>) {
+        let silent = self.checked_slots.iter().filter(|(_, a)| **a != SiteAnswer::Confirmed);
+        let silent: BTreeSet<_> = silent.map(|(at, _)| coordinates(at).0).collect();
+        let failed = m.verdict.issues.iter();
+        let failed = failed.filter(|i| matches!(i.source, issues::Source::Spelling { .. }));
+        let failed: BTreeSet<_> =
+            failed.filter_map(|i| i.evidence.get("file").and_then(Value::as_str)).collect();
+        let failed =
+            |path: &[u8]| !failed.is_empty() && failed.contains(&*String::from_utf8_lossy(path));
+        // What a step would keep back of each file, by the path and a reader of it.
+        let narrow = |of: &mut dyn Iterator<Item = (&[u8], Digest)>| {
+            let mut held = BTreeMap::<Vec<u8>, (Digest, BTreeSet<Digest>)>::new();
+            for (path, reader) in of {
+                let units = self.survey.moving(path, movers);
+                let units: BTreeSet<_> = units.filter(|key| !self.pins.contains(key)).collect();
+                if !units.is_empty() {
+                    held.entry(path.to_vec()).or_insert((reader, units));
+                }
+            }
+            held
+        };
+        let reading = || tracks.iter().filter(|t| !last && t.inputs.iter().any(|p| failed(p)));
+        let mut why = "no reader answers for a name in a file that it reads";
+        let mut own = narrow(&mut reading().map(|t| (t.main_path.as_slice(), t.observer)));
+        if own.is_empty() {
+            why = "no reader answers for a name that was written in it";
+            own = narrow(&mut reading().flat_map(|t| {
+                let paths = t.inputs.iter().filter(|path| failed(path));
+                paths.map(|path| (path.as_slice(), t.observer))
+            }));
+        }
+        let named = |path: &[u8]| silent.contains(path) || own.is_empty() && failed(path);
+        let readers = tracks.iter().filter(|t| t.inputs.iter().any(|path| named(path)));
+        let readers = readers.map(|track| track.observer.0).collect();
+        let (mut units, mut files) =
+            self.whole_files(m, &readers, movers, tracks, WholeFiles::Last);
+        for file in &mut files {
+            file.reason = GATE_FILES;
+            file.why = "no reader answers for a name that was written".into();
+        }
+        for (path, (reader, keys)) in own {
+            units.extend(keys.iter().map(|&key| (key, GATE_FILES)));
+            files.push(Whole {
+                reader,
+                main: Value::Str(String::from_utf8_lossy(&path).into_owned()),
+                reason: "file",
+                why: why.into(),
+                held: keys.len(),
+                units: keys,
+            });
+        }
+        for why in units.values_mut() {
+            *why = GATE_FILES;
+        }
+        (units, files)
+    }
+
     /// No unit is named, so every mover of the rejected reader's own file
     /// stays. If no edit can cure the reader, then every mover of each file
     /// that it reads stays at once. With a real difference beside that cause
     /// its own file goes first: less can cure the difference, and what
     /// accepts the reader then may not mind the cause. If all this keeps
     /// nothing back, then every mover of all that the rejected readers read
-    /// stays, and at once if this is the `last` stay. Nothing wider is ever
-    /// asked for.
+    /// stays, and at once if this is the last stay.
     fn whole_files(
         &self,
         m: &Measured,
         rejected: &protocol::Readers,
         movers: &BTreeSet<Digest>,
         tracks: &[UnitTrack],
-        last: bool,
+        which: WholeFiles,
     ) -> (Units, Vec<Whole>) {
+        let moving = |path: &[u8]| -> BTreeSet<Digest> {
+            let outside = which == WholeFiles::Outside;
+            let outside = outside.then(|| self.survey.outside(path, movers));
+            self.survey.moving(path, movers).chain(outside.into_iter().flatten()).collect()
+        };
         let read = |track: &UnitTrack| {
-            let all = track.inputs.iter().flat_map(|path| self.survey.moving(path, movers));
+            // With the files that only its compiler reads, if it is refused
+            // for them (WP-713).
+            let refusal = m.verdict.emitted.get(&track.observer);
+            let more = refusal.into_iter().flat_map(|refusal| &refusal.unlisted);
+            let all = track.inputs.iter().chain(more);
+            let all = all.flat_map(|path| moving(path));
             all.collect::<BTreeSet<_>>()
         };
         let rejected = || tracks.iter().filter(|t| rejected.contains(&t.observer.0));
-        let cause = |id| {
-            let why = m.rows.cause(id);
-            let unread = why.is_empty() && m.unread.contains_key(&id);
-            if unread { "definition_recheck".into() } else { why }
-        };
         let first = rejected().map(|track| {
             let id = track.observer;
-            let own: BTreeSet<_> = self.survey.moving(&track.main_path, movers).collect();
+            let own = moving(&track.main_path);
             match m.unverifiable.get(&id).filter(|u| !u.differs || own.is_empty()) {
                 Some(u) => (id, "unverifiable", u.why.clone(), read(track)),
-                None => (id, "file", cause(id), own),
+                None => (id, "file", m.cause(id), own),
             }
         });
-        let mut held: Vec<_> = if last { Vec::new() } else { first.collect() };
+        let mut held: Vec<_> = if which == WholeFiles::Last { Vec::new() } else { first.collect() };
         if held.iter().all(|(.., units)| units.is_empty()) {
             let all = rejected().map(|track| {
                 let id = track.observer;
-                (id, "inputs", cause(id), read(track))
+                (id, "inputs", m.cause(id), read(track))
             });
             held = all.collect();
         }
@@ -307,8 +515,8 @@ impl Projection {
         let (mut units, mut files) = (Units::new(), Vec::new());
         for (id, reason, why, keys) in held {
             let main = compare::main_of(tracks, id);
-            files.push(Whole { reader: id, main, reason, why, held: keys.len() });
-            units.extend(keys.into_iter().map(|key| (key, reason)));
+            units.extend(keys.iter().map(|&key| (key, reason)));
+            files.push(Whole { reader: id, main, reason, why, held: keys.len(), units: keys });
         }
         (units, files)
     }

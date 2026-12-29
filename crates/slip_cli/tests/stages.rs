@@ -294,6 +294,7 @@ impl Fx {
                 kind: TargetKind::Any,
                 new_name: b"g".to_vec(),
                 dependent: slip_model::transform::Dependent::Offer,
+                free_in: Vec::new(),
             }),
             script: None,
         }
@@ -470,6 +471,7 @@ impl Fx {
             },
             insertions: vec![],
             insert_groups: vec![],
+            free_in: None,
         };
         let mut inputs: Vec<FileRef> = ["h.h", "a.cc", "b.cc"]
             .into_iter()
@@ -504,6 +506,9 @@ impl Fx {
             owned_lists: None,
             ownership_pending: None,
             pending_sites: None,
+            differing_rows: None,
+            outcome_digest: None,
+            symbols: None,
             pins: None,
             cmdline_skipped: None,
             read_only_cuts: None,
@@ -513,6 +518,8 @@ impl Fx {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            uncovered: None,
+            fresh_name: None,
             base_image: None,
         }
     }

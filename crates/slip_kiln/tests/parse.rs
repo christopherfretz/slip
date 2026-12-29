@@ -264,6 +264,66 @@ fn s8_4_run_c_unit() {
     assert_eq!(s.outcome.status, Status::Diagnosed);
 }
 
+/// Why the records of `main` do not decide a rename (WP-948).
+fn wp948_records(name: &str, argv: &[&str], main: &str) -> String {
+    use slip_kiln::fresh_name::{Rename, facts};
+    let fx = Fixture::new(name);
+    fx.write("d.bin", "one");
+    fx.write(argv.last().unwrap(), main);
+    let mut opts = ParseOptions::default();
+    opts.written = true;
+    opts.pp_record = true;
+    let o = fx.observer(".", argv);
+    let (shard, why) = parse_observer_with(&o, Phase::Verify, 1, opts, |unit| {
+        let rename = Rename { was: "one", now: "uno", wrote: &|_, _, _| false };
+        facts(unit, &rename).records.why
+    })
+    .unwrap();
+    assert_eq!(shard.outcome.status, Status::Ok, "{:?}", shard.outcome);
+    why.unwrap()
+}
+
+#[test]
+fn wp948_records_a_unit_of_c() {
+    let why = wp948_records("wp948-c", &["cc", "-std=c17", "main.c"], "int x;\n");
+    assert_eq!(why, "the unit's language is not C++ below C++26");
+}
+
+#[test]
+fn wp948_records_a_unit_without_a_preprocessing_record() {
+    let fx = Fixture::new("wp948-no-pp");
+    fx.write("main.cpp", "int x;\n");
+    let o = fx.observer(".", &["c++", "-std=c++20", "main.cpp"]);
+    let mut opts = ParseOptions::default();
+    opts.written = true;
+    let (_, why) = parse_observer_with(&o, Phase::Verify, 1, opts, |unit| {
+        let rename =
+            slip_kiln::fresh_name::Rename { was: "one", now: "uno", wrote: &|_, _, _| false };
+        slip_kiln::fresh_name::facts(unit, &rename).records.why
+    })
+    .unwrap();
+    assert_eq!(why.as_deref(), Some("the front end recorded no preprocessing"));
+}
+
+/// The bytes of an `#embed` are data: a name in them is no name, and the
+/// front end has no text of the file. The names around it are read.
+#[test]
+fn wp948_records_an_embedded_file() {
+    let main = "const char s[] = {\n#embed \"d.bin\"\n};\n";
+    let why = wp948_records("wp948-embed", &["c++", "-std=c++20", "main.cpp"], main);
+    assert_eq!(why, "");
+    let main = "const char s[] = {\n#embed \"d.bin\" limit(1)\n};\n#ifdef one\n#endif\n";
+    let why = wp948_records("wp948-limit", &["c++", "-std=c++20", "main.cpp"], main);
+    assert_eq!(why, "a directive names it");
+    // One file as text and as data: the text's names are read.
+    let main = "const char s[] = {\n#embed \"d.bin\"\n};\n#define one\n#include \"d.bin\"\n";
+    let why = wp948_records("wp948-both", &["c++", "-std=c++20", "main.cpp"], main);
+    assert_eq!(why, "a macro has the name");
+    let main = "const char s[] = {\n#embed \"d.bin\"\n};\nint\n#include \"d.bin\"\n;\n";
+    let why = wp948_records("wp948-text", &["c++", "-std=c++20", "main.cpp"], main);
+    assert_eq!(why, "");
+}
+
 // §8.4 outcome: a command line the driver refuses is `rejected`, with no
 // inputs and no counters; so is one the entry refuses, with its message.
 #[test]
@@ -1535,6 +1595,7 @@ mod case_scratch;
 /// an observer with a PCH is refused before any unit is made, `check.rs`.)
 #[test]
 fn wp267_module_image_without_keys_is_recorded() {
+    use slip_kiln::fresh_name::{Rename, facts};
     use slip_kiln::kiln::ast::written_refs::Unrecorded;
     let fx = Fixture::new("wp267-module-keys");
     // Kiln's `written_refs_carry.rs` module: one the image carries.
@@ -1591,6 +1652,11 @@ fn wp267_module_image_without_keys_is_recorded() {
                     _ => "other",
                 })
                 .collect();
+            // WP-948: such a unit is not one that the records decide.
+            let rename = Rename { was: "one", now: "uno", wrote: &|_, _, _| false };
+            let records = facts(unit, &rename).records;
+            let gap = records.why == "a part of the unit has no recorded names";
+            assert_eq!(gap, !gaps.is_empty(), "{records:?}");
             (refs.subst_keys_on(), gaps, refs.subst_keys().count())
         })
         .expect("parse_observer_with");

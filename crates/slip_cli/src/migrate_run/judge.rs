@@ -12,6 +12,7 @@ use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
 use slip_model::edits::{Place, Reason};
 use slip_model::editset::{Cause, Edit, EditSet, SetState};
+use slip_model::migrate::WaiverStep;
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
@@ -27,15 +28,20 @@ use super::census::Follows;
 use super::judge_pairs;
 use super::judge_sites::{self, Choice, Offers, Site};
 use super::publication;
+use super::second::{Images, Second};
 use super::unaccepted::Unaccepted;
+use super::waive::Accepted;
 use super::{
     HeadObligations, RetainedSpellings, UnitTrack, commands, head_obligations, kept_spellings,
 };
-use crate::args::{DEFAULT_FINDINGS, DEFAULT_LOCATE, ImageArgs, MigrateRunArgs, VerifyArgs};
+use crate::args::{
+    DEFAULT_FINDINGS, DEFAULT_LOCATE, DigestUse, ImageArgs, MigrateRunArgs, VerifyArgs,
+};
 use crate::commands::{Failure, Result};
 use crate::image::Image;
 use crate::transform::reduce::{JudgeClaims, reduce_round_with_claims};
 use crate::transform::store::{DiskFiles, StoreBlobs};
+use crate::verify_diagnostics::Evidence;
 
 /// Keeps internal judge map and verify shards outside ordinary rounds.
 pub(super) const FIRST_JUDGE_ROUND: u64 = 1 << 63;
@@ -55,6 +61,34 @@ pub(super) struct Driver {
     accepted: BTreeSet<Digest>,
     /// The readers verify does not accept of the other images, for the report.
     unaccepted: BTreeMap<Digest, Unaccepted>,
+    /// Whether the run publishes only an image of which what every reader's
+    /// compiler emits was compared (WP-713): with ladders always.
+    needs_second: bool,
+    /// Nothing that is emitted is compared: verify alone decides (WP-794).
+    records_only: bool,
+    pub(super) second: Option<Second>,
+    pub(super) images: Images,
+    /// The `waive` lines of the steps file (WP-952).
+    pub(super) waivers: Vec<WaiverStep>,
+    /// What they accepted, by image.
+    waived: BTreeMap<Digest, Accepted>,
+    /// Why the last search ended with nothing left to keep back (WP-919).
+    pub(super) ended: Vec<String>,
+}
+
+/// The readers that verify does not accept, which the second judge is not
+/// asked about, apart from those that verify cannot decide (WP-794). A stale
+/// row of a split mover counts: such an image has the mover in both places,
+/// and no map of names fits it.
+fn refused_by_verify(
+    report: &slip_verify::run::Report,
+    (fold, tracks): (&super::FoldOutput, &[UnitTrack]),
+    verdict: &publication::Verdict,
+) -> BTreeSet<Digest> {
+    let splits = super::issues::split_movers(report, fold, tracks);
+    let refused = verdict.rejected.keys().chain(&verdict.unaccepted);
+    let refused = refused.filter(|id| !verdict.undecided.contains_key(id));
+    refused.chain(splits.keys()).copied().collect()
 }
 
 impl Default for Driver {
@@ -67,13 +101,52 @@ impl Default for Driver {
             every_reader: false,
             accepted: BTreeSet::new(),
             unaccepted: BTreeMap::new(),
+            needs_second: false,
+            records_only: false,
+            second: None,
+            images: Images::default(),
+            waivers: Vec::new(),
+            waived: BTreeMap::new(),
+            ended: Vec::new(),
         }
     }
 }
 
 impl Driver {
-    pub fn new(site_ladders: bool) -> Self {
-        Self { every_reader: site_ladders, ..Self::default() }
+    pub fn new(site_ladders: bool, records_only: bool) -> Self {
+        let needs_second = site_ladders && !records_only;
+        Self { every_reader: site_ladders, needs_second, records_only, ..Self::default() }
+    }
+
+    /// Asks the second judge, if the run has one, about the readers of an
+    /// image that verify accepts, and refuses in `verdict` those it refuses.
+    pub(super) fn compare(
+        &mut self,
+        basis: &Basis<'_>,
+        image: (Digest, &Overlay, &BTreeSet<Digest>),
+        evidence: &Evidence,
+        round: u64,
+        (report, checked): (&slip_verify::run::Report, &MigrationReport),
+        verdict: &mut publication::Verdict,
+    ) -> Result<()> {
+        if self.records_only {
+            self.images.by_records(image.0, basis.selected, verdict);
+            self.images.note_undecided_rows(image.0, report);
+        }
+        let Some(second) = &self.second else { return Ok(()) };
+        let refused = refused_by_verify(report, (basis.fold, basis.tracks), verdict);
+        let none = BTreeMap::new();
+        let inputs = evidence.inputs.as_ref().unwrap_or(&none);
+        let refused = (checked, &refused, verdict);
+        second.compare(&mut self.images, basis, image, inputs, round, refused)?;
+        self.images.note_undecided_rows(image.0, report);
+        Ok(())
+    }
+
+    /// Whether the compiler of `reader` emits the same for `image` as for
+    /// the source. It is for a rule that accepts more only on that ground.
+    pub fn emits_the_same(&self, image: Digest, reader: Digest) -> bool {
+        self.images.same(image, reader)
     }
 
     /// From an image that split a mover on, the run needs every reader.
@@ -89,8 +162,20 @@ impl Driver {
         if accepted {
             self.accepted.insert(image);
         } else {
-            self.unaccepted.insert(image, readers.clone());
+            self.unaccepted.insert(image, readers.bounded());
         }
+    }
+
+    /// Notes that `image` may be published because of what `accepted` waives.
+    pub(super) fn waive(&mut self, image: Digest, accepted: Accepted) {
+        self.accepted.insert(image);
+        self.unaccepted.remove(&image);
+        self.waived.insert(image, accepted);
+    }
+
+    /// What the steps file waived for `image`.
+    pub fn waived(&self, image: Option<Digest>) -> Option<&Accepted> {
+        self.waived.get(&image?)
     }
 
     /// The readers that hold `image` back, if verify compared it.
@@ -104,10 +189,23 @@ impl Driver {
     /// openings the plan refused, and a pin which repairs a split changes
     /// the plan too, so those runs publish only an image of which verify
     /// accepts every reader. A set refused in `state` keeps its own stop.
+    /// This is the one place that asks whether what is emitted was compared,
+    /// whichever way the image took (WP-713). A reader that verify cannot
+    /// decide is asked about once more, as `accepted` is for the image and may
+    /// come from a comparison of one reader (WP-794).
     pub fn withholds(&self, state: SetState, image: Option<Digest>) -> bool {
         state == SetState::Accepted
             && self.every_reader
-            && !image.is_some_and(|id| self.accepted.contains(&id))
+            && !image.is_some_and(|id| {
+                let waived = self.waived.get(&id).map(Accepted::readers).unwrap_or_default();
+                let decided = |(reader, covered)| {
+                    covered && self.emits_the_same(id, reader) || waived.contains(&reader)
+                };
+                self.accepted.contains(&id)
+                    && (!self.needs_second || self.images.compared(id))
+                    && self.images.outside_passes(id)
+                    && self.images.undecided(id).all(decided)
+            })
     }
 
     pub fn pair_origins(&self) -> impl Iterator<Item = &judge_pairs::Origin> {
@@ -294,6 +392,8 @@ pub(super) struct Basis<'a> {
     pub request: (Digest, &'a Transform),
     pub round: u64,
     pub args: &'a MigrateRunArgs,
+    /// The text of `--policy`, as the run read it.
+    pub given: &'a str,
     pub pass: Option<&'a super::passes::Base<'a>>,
     pub ordinary: &'a EditSet,
     pub directive_fallback: &'a BTreeSet<(Vec<u8>, u64)>,
@@ -359,6 +459,7 @@ impl Basis<'_> {
             return Ok((None, counts));
         }
         let classes = refusal_classes(self.ordinary);
+        let movers = self.fold.mover_units.iter().copied().collect();
         let mut make_declared = Some(make_declared);
         let mut declared = None;
         let blobs = StoreBlobs(self.store);
@@ -420,7 +521,7 @@ impl Basis<'_> {
             let round = driver.take_judge_round(self.store)?;
             let (report, checked, verdict, verify_cpu_ns) = self.compare(
                 (&mut *driver, round),
-                (overlay_id, &image),
+                (overlay_id, &image, &movers),
                 (declared, *declared_id),
                 (&sites, super::pending::survey(self.tracks)),
                 None,
@@ -574,22 +675,31 @@ impl Basis<'_> {
 
     /// Rule U accepts a reader that no edit reaches only in the judged control.
     pub(super) fn reach(&self, accept: bool) -> crate::verify_cmd::Migration<'_> {
-        crate::verify_cmd::Migration { command_files: self.command_files, accept, verdicts: true }
+        crate::verify_cmd::Migration {
+            command_files: self.command_files,
+            accept,
+            verdicts: true,
+            moved: Some((&self.args.from, &self.args.to)),
+            outcome_digest: self.args.outcome_digest != DigestUse::Off,
+        }
     }
 
     /// Compare one exact image. Both migration drivers use this boundary.
     pub(super) fn compare(
         &self,
         (driver, round): (&mut Driver, u64),
-        image: (Digest, &Image),
+        image: (Digest, &Image, &BTreeSet<Digest>),
         declaration: (&Declared, Digest),
         readers: (&[CandidateSite], impl Fn(Digest) -> Option<super::pending::Survey>),
-        evidence: Option<&mut crate::verify_diagnostics::Evidence>,
+        mut evidence: Option<&mut Evidence>,
         err: &mut dyn Write,
     ) -> Result<(slip_verify::run::Report, MigrationReport, publication::Verdict, u64)> {
         let (sites, survey) = readers;
-        let (overlay_id, image) = image;
+        let (overlay_id, image, movers) = image;
         let (declared, declared_id) = declaration;
+        if let Some(evidence) = evidence.as_deref_mut().filter(|_| driver.second.is_some()) {
+            evidence.inputs.get_or_insert_default();
+        }
         let args = VerifyArgs {
             plan: OsString::from(self.plan_id.to_string()),
             round,
@@ -615,14 +725,14 @@ impl Basis<'_> {
             self.selected,
             self.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(self.round)),
             Some(self.reach(self.args.judged_control)),
-            evidence,
+            evidence.as_deref_mut(),
             self.pass.filter(|p| p.pass < self.args.passes).map(|p| p.rule),
             err,
         )?;
         let Some((_, overlay)) = image.overlay_of() else {
             return Err(Failure::Input("migration judge is missing its overlay".into()));
         };
-        let (checked, verdict) = super::pending::judge(
+        let (checked, mut verdict) = super::pending::judge(
             self.store,
             survey,
             &report,
@@ -638,6 +748,17 @@ impl Basis<'_> {
             (self.fold, self.tracks),
         )?;
         driver.observe(&verdict);
+        if let Some(evidence) = evidence {
+            let reports = (&report, &checked);
+            driver.compare(
+                self,
+                (overlay_id, overlay, movers),
+                evidence,
+                round,
+                reports,
+                &mut verdict,
+            )?;
+        }
         Ok((report, checked, verdict, verification.run.jobs.iter().map(|job| job.cpu_ns).sum()))
     }
 
@@ -739,6 +860,11 @@ impl Basis<'_> {
         }
         Ok(gaps)
     }
+}
+
+/// Evidence that also lists the files each reader opened.
+pub(super) fn evidence_with_inputs() -> Evidence {
+    Evidence { inputs: Some(BTreeMap::new()), ..Evidence::new() }
 }
 
 /// Join the planner's receipt to the replacement that actually survived reduce.
@@ -916,16 +1042,91 @@ pub(super) mod tests {
         // A refused set publishes nothing already, for a reason of its own.
         assert!(!driver.withholds(SetState::Refused, None));
         // With ladders no split is needed.
-        let mut ladders = Driver::new(true);
+        let mut ladders = Driver::new(true, false);
         assert!(withholds(&ladders, None));
         ladders.record(refused, false, &verdict.held_back_by);
         ladders.record(accepted, true, &verdict.held_back_by);
+        // Verify's answer alone is not enough with ladders (WP-713 §1).
+        assert!(withholds(&ladders, Some(refused)) && withholds(&ladders, Some(accepted)));
+        ladders.images.add(accepted, 0, [], BTreeMap::new());
         assert!(withholds(&ladders, Some(refused)) && !withholds(&ladders, Some(accepted)));
-        assert!(!withholds(&Driver::new(false), None));
+        assert!(!withholds(&Driver::new(false, false), None));
+    }
+
+    /// WP-713 §1: both callers of [`Driver::compare`] leave out a reader with
+    /// a stale row of a split mover, also if nothing else refuses it.
+    #[test]
+    fn wp713_a_split_reader_is_not_asked_about() {
+        use super::super::issues::tests::fold_with_movers;
+        let [reader, left, other, late] = [1, 4, 8, 9].map(|n| Digest([n; 32]));
+        let (report, ..) = judge_sites::tests::stale_reader(reader, left);
+        let mut verdict = publication::Verdict::default();
+        for (mover, refused) in [(left, vec![reader]), (other, vec![])] {
+            let fold = fold_with_movers(&[mover]);
+            let found = refused_by_verify(&report, (&fold, &[]), &verdict);
+            assert_eq!(found, refused.into_iter().collect());
+        }
+        verdict.unaccepted.insert(late);
+        verdict.rejected.insert(other, publication::Rejection::default());
+        let fold = fold_with_movers(&[left]);
+        let found = refused_by_verify(&report, (&fold, &[]), &verdict);
+        assert_eq!(found, BTreeSet::from([reader, other, late]));
+        // WP-799: also one that only rows speak against. Without the split it
+        // is asked about, although verify rejects it.
+        verdict.rejected.insert(reader, publication::Rejection::default());
+        verdict.undecided.insert(reader, slip_verify::run::migration::Undecided::default());
+        for (mover, refused) in [(left, vec![reader, other, late]), (other, vec![other, late])] {
+            let fold = fold_with_movers(&[mover]);
+            let found = refused_by_verify(&report, (&fold, &[]), &verdict);
+            assert_eq!(found, refused.into_iter().collect());
+        }
+    }
+
+    /// WP-713 §1: an image is compared once every reader was asked about,
+    /// and only a real comparison says that a reader emits the same.
+    #[test]
+    fn wp713_an_image_is_compared_reader_by_reader() {
+        use crate::migrate_run::second::tests::said;
+        let [image, other] = [1, 2].map(|n| Digest([n; 32]));
+        let [same, missing, refused, unread, late] = [3, 4, 5, 6, 7].map(|n| Digest([n; 32]));
+        let mut driver = Driver::new(true, false);
+        let withheld = |driver: &Driver| driver.withholds(SetState::Accepted, Some(image));
+        let first = [(same, said("equal")), (missing, said("no compiler")), (refused, said("no"))];
+        driver.record(image, true, &publication::Verdict::default().held_back_by);
+        driver.images.add(image, 5, [same, missing, refused, unread], first.into());
+        assert!(withheld(&driver));
+        driver.images.add(image, 5, [late], [(late, said("equal"))].into());
+        assert!(!withheld(&driver));
+        let readers = [same, missing, refused, unread, late];
+        let emits = readers.map(|reader| driver.emits_the_same(image, reader));
+        assert_eq!(emits, [true, false, false, false, true]);
+        assert!(!driver.emits_the_same(other, same));
+    }
+
+    /// WP-794: whichever comparison accepted the image, each reader that
+    /// verify cannot decide needs its own answer, and the last one counts.
+    #[test]
+    fn wp794_an_image_needs_the_answer_for_each_undecided_reader() {
+        use crate::migrate_run::second::tests::{decide, not_read, said, same};
+        let [image, reader] = [1, 2].map(|n| Digest([n; 32]));
+        let mut driver = Driver::new(true, false);
+        driver.record(image, true, &publication::Verdict::default().held_back_by);
+        for (answer, withheld) in [
+            (same(1), false),
+            (not_read(), true),
+            // WP-907: equal code that holds no moved name is an answer.
+            (same(0), false),
+            (said("no compiler"), true),
+            (said("no"), true),
+        ] {
+            decide(&mut driver.images, image, reader, answer);
+            assert!(driver.images.compared(image));
+            assert_eq!(driver.withholds(SetState::Accepted, Some(image)), withheld);
+        }
     }
 
     /// WP-006's golden map shard (status `diagnosed`), set to `status`.
-    fn map_shard(status: Status) -> Shard {
+    pub(in super::super) fn map_shard(status: Status) -> Shard {
         let json =
             slip_model::json::parse(include_bytes!("../../../slip_model/tests/golden/shard.json"))
                 .unwrap();
@@ -1190,6 +1391,7 @@ pub(super) mod tests {
             request: (ordinary.transform, &transform),
             round: ordinary.round,
             args: &args,
+            given: "",
             ordinary: &ordinary,
             directive_fallback: &BTreeSet::new(),
             tracks: &[],

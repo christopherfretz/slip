@@ -27,6 +27,8 @@ pub struct Ledger {
     pub history: Vec<(UnitId, Decision)>,
     pub requesters: BTreeMap<Delta, BTreeMap<Digest, Readers>>,
     refuted: BTreeMap<Delta, Refutation>,
+    /// The refuted units that are one choice ([`Unit::whole`]).
+    choices: BTreeSet<UnitId>,
     settled: BTreeSet<Delta>,
     live: BTreeSet<Delta>,
     declined: BTreeSet<Delta>,
@@ -61,7 +63,10 @@ impl Ledger {
             // Only live content satisfies a companion. A withdrawn or
             // refuted companion cannot silently turn a unit into a fragment.
             unit.deltas.retain(|d| !self.live.contains(d));
-            if !unit.deltas.is_empty() && unit.deltas.iter().all(|d| self.available(d)) {
+            if !unit.deltas.is_empty()
+                && !self.choices.contains(&unit.deltas)
+                && unit.deltas.iter().all(|d| self.available(d))
+            {
                 Self::merge(&mut units, unit);
             }
         }
@@ -77,6 +82,7 @@ impl Ledger {
                 return true;
             }
             unit.deltas.extend(other.deltas.iter().cloned());
+            unit.whole &= other.whole;
             add_requests(&mut unit.requesters, &other.requesters);
             false
         });
@@ -104,6 +110,11 @@ impl Ledger {
         trial: &Judgment<E>,
         readers: Readers,
     ) {
+        if unit.whole {
+            self.choices.insert(unit.deltas.clone());
+            self.record(std::slice::from_ref(unit), &Decision::Refuted { control, readers });
+            return;
+        }
         let inputs = readers
             .iter()
             .flat_map(|id| trial.readers[id].inputs.iter())
@@ -177,6 +188,18 @@ impl Ledger {
         }
         for rest in control.accepted.difference(&whole) {
             self.history.push((rest.clone(), Decision::Accepted));
+        }
+    }
+
+    /// The control has the units of `prior` again and not those of `now`.
+    pub(super) fn go_back(&mut self, now: &BTreeSet<UnitId>, prior: &BTreeSet<UnitId>) {
+        self.live = prior.iter().flatten().cloned().collect();
+        self.withdrawals.clear();
+        for gone in now.difference(prior) {
+            self.history.push((gone.clone(), Decision::Withdrawn));
+        }
+        for back in prior.difference(now) {
+            self.history.push((back.clone(), Decision::Accepted));
         }
     }
 

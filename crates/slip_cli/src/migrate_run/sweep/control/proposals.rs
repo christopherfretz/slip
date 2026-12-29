@@ -32,6 +32,19 @@ pub(super) fn directive(table: &Physical, at: &Site) -> bool {
     })
 }
 
+/// Whether the text that a site had before is an answer. The original spelling
+/// is none while the entity moves. A directive names a scope, not the entity.
+/// Its original text is right where part of the namespace stays behind, and it
+/// needs no companion where the other part is not in this image.
+pub(super) fn original(
+    table: &Physical,
+    at: &Site,
+    subjects: &BTreeSet<Digest>,
+    movers: &BTreeSet<Digest>,
+) -> bool {
+    subjects.is_disjoint(movers) || directive(table, at)
+}
+
 impl Engine<'_, '_> {
     /// Set the projection to the control and replay each step on it. A step
     /// must give exactly the content its delta names, in a half of a trial
@@ -49,7 +62,7 @@ impl Engine<'_, '_> {
     }
 
     /// For each site that the control's comparison refuted, the steps that
-    /// are left, in order.
+    /// are left, in order. A name that keeps its text has none here (`late`).
     pub(super) fn wanted(
         &mut self,
         m: &Measured,
@@ -57,27 +70,16 @@ impl Engine<'_, '_> {
     ) -> Vec<VecDeque<Step>> {
         m.frame.restore(self.p);
         let ladders = &self.p.ladders;
-        let refuted: BTreeSet<_> =
-            m.failures.union(&m.requests.keys().cloned().collect()).cloned().collect();
         let mut wanted = Vec::new();
-        for at in &refuted {
+        for at in &refuted(m) {
             let Some(l) = ladders.sites.get(at) else { continue };
             // One half of an atomic group never steps alone.
-            if l.unit.is_some() || ladders.dropped.contains_key(at) {
+            if l.is_kept() || l.unit.is_some() || ladders.dropped.contains_key(at) {
                 continue;
             }
-            // The original spelling is no answer while the entity moves.
-            let moves = !l.subjects.is_disjoint(&self.movers);
-            // A directive names a scope, not the entity. Its original text
-            // is right where part of the namespace stays behind, and it needs
-            // no companion where the other part is not in this image.
-            let original = !moves || directive(self.context.table, at);
+            let original = original(self.context.table, at, &l.subjects, &self.movers);
             let next: VecDeque<_> = l
-                .rungs()
-                .iter()
-                .map(|(_, rung)| rung)
-                .skip_while(|rung| *rung != l.chosen())
-                .skip(1)
+                .after_chosen()
                 .filter(|rung| original || **rung != Rung::Base)
                 .map(|rung| (step(ladders, at, rung), at.clone(), rung.clone()))
                 .filter(|(delta, ..)| ledger.available(delta))
@@ -92,6 +94,10 @@ impl Engine<'_, '_> {
 
     /// The next step of each refuted site. A step that no image can take is
     /// passed over, for the one after it, and does not hold up the others.
+    /// The names that keep their text wait until no other site has a step: such a
+    /// name can be wrong only because of what another site writes, as an alias.
+    /// They step in the first half of the judgments of the run. What they brought
+    /// up is not searched in the other half (`gives_up_late`).
     pub(super) fn next_units(
         &mut self,
         m: &Measured,
@@ -103,8 +109,20 @@ impl Engine<'_, '_> {
             Ok(self.prepare(None)?.err().map(|refused| refused.why))
         })?;
         self.unavailable.extend(left.into_iter().map(|((delta, ..), why)| (delta, why)));
-        Ok(taken.into_iter().map(|(delta, at, _)| m.unit(delta, &at)).collect())
+        if !taken.is_empty() {
+            return Ok(taken.into_iter().map(|(delta, at, _)| m.unit(delta, &at)).collect());
+        }
+        let unit = match self.next_late(m)? {
+            None => self.back(m, ledger)?,
+            unit => unit,
+        };
+        Ok(unit.into_iter().collect())
     }
+}
+
+/// The sites that the comparison of the control refuted, or that a row names.
+fn refuted(m: &Measured) -> BTreeSet<Site> {
+    m.failures.iter().chain(m.requests.keys()).cloned().collect()
 }
 
 /// The steps to try, and those no image can take, with the reason.

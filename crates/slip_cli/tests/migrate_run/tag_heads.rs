@@ -22,7 +22,7 @@ namespace D = legacy::d;
 const OTHER: &str = "namespace other { namespace acme { int q(); } }\nusing namespace other;\n";
 
 /// Why the class of a head beside [`OTHER`] stays with the engine.
-const AMBIGUOUS: &str = "reference to 'acme' is ambiguous: all of m.cpp: legacy::X";
+const AMBIGUOUS: &str = "refuted_name: legacy::X";
 
 /// What GCC builds. It rejects a program with a head that begins with `::`.
 #[derive(Clone, Copy, PartialEq)]
@@ -92,11 +92,11 @@ fn assert_ambiguous(run: &Run, tag: &str) {
     assert!(matches!(reasons, [Value::Str(why)] if why == "to_ambiguous"), "{tag}: {reasons:?}");
 }
 
-/// The engine rejects the image. What moved in the file stays for `why`, and
-/// nothing is left to move (WP-636).
+/// The engine rejects the image. What the head names stays for `why` (WP-884),
+/// and nothing is left to move.
 fn assert_stays(run: &Run, tag: &str, why: &str) {
     assert_eq!((run.stop(), &*run.patch), ("base_verified", ""), "{tag}: {:?}", run.summary);
-    assert_eq!(causes(&run.root, &run.summary), [format!("diagnostic: {why}")], "{tag}");
+    assert_eq!(causes(&run.root, &run.summary), [why], "{tag}");
 }
 
 /// The one changed file keeps `head`, and the rest of the move is published.
@@ -245,6 +245,7 @@ int main() { return one.value & two.value & d::V<int>{}.value; }
 /// has no such head to check, since its plan holds the move already.
 #[test]
 fn a_head_that_another_name_captures_is_not_published() {
+    let _back_out = back_out::back_out();
     let twin = "namespace d { struct X { struct A; }; }";
     let nested = [
         ("namespace", format!("namespace legacy {{ namespace acme {{ {twin} }} }}")),
@@ -286,14 +287,11 @@ namespace legacy { using z::acme; }"
             let run = migrate(standard, tag, dep, main, &[], Gcc::Both);
             assert_ambiguous(&run, tag);
             let run = migrate(standard, tag, dep, main, ENGINE, Gcc::Both);
-            let incomplete = "invalid use of incomplete type '::acme::d::X::A': all of m.cpp";
             match *tag {
-                "namespace" => {
-                    let units = "legacy::acme::d::X; legacy::d::X";
-                    assert_stays(&run, tag, &format!("{incomplete}: {units}"));
-                }
-                "class" => {
-                    assert_stays(&run, tag, &format!("{incomplete}: legacy::acme; legacy::d::X"));
+                // The class of the head stays, and the other one moves.
+                "namespace" | "class" => {
+                    assert_keeps(&run, tag, head);
+                    assert_eq!(causes(&run.root, &run.summary), ["refuted_name: legacy::d::X"]);
                 }
                 "directive" => assert_stays(&run, tag, AMBIGUOUS),
                 // Only the opening that brings the other `acme` moves.
@@ -349,6 +347,7 @@ int main() { return legacy::X::A{}.value & legacy::X::B{}.value; }
 /// rule for every head is worth more than a form that one compiler takes.
 #[test]
 fn a_written_leading_global_qualifier_does_not_save_a_captured_head() {
+    let _back_out = back_out::back_out();
     let main = "\
 namespace legacy { struct X { struct A; }; }
 struct ::legacy::X::A { int value = 7; };

@@ -50,13 +50,15 @@ use std::collections::HashSet;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::types::{ArgView, TemplateArg};
 use slip_kiln::kiln::ast::written_refs::{
-    REF_REVERSED, REF_REWRITTEN, RefRole, RootSlot, RootTag, SPEC_BUILTIN, SUBST_DEPENDENT,
-    SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind, SubstOutcome, Unrecorded,
+    DelegationRole, REF_REVERSED, REF_REWRITTEN, RefRole, RootSlot, RootTag, SPEC_BUILTIN,
+    SUBST_DEPENDENT, SUBST_EXPANDED, SpecUnkeyedKind, SubstKey, SubstKeyId, SubstKind,
+    SubstOutcome, Unrecorded,
 };
 use slip_kiln::kiln::ast::{ArgListId, Ast, DeclId, QualType};
 use slip_model::Digest;
 use slip_model::digests::GroupClass;
 use slip_model::keys::{DISC_TAG, Key, KeyKind, Name, Parent};
+use slip_model::relaxed::KeptPart;
 
 use crate::Cause;
 use crate::keys::KeyRes;
@@ -145,6 +147,9 @@ pub(crate) struct SubstPart {
     pub key: Option<SubstKeyId>,
     /// Whether this unit describes a failed substitution attempt.
     pub attempt: bool,
+    /// The digest of what the substitution keeps ([`Kept`]); `None` for a
+    /// failed attempt and a sentinel. Boxed, since every unit has the space.
+    pub kept: Option<Box<Digest>>,
     /// The kind of `D`'s key, which names the unit (`None` for a
     /// sentinel, or when `D` has no key).
     pub parent_kind: Option<KeyKind>,
@@ -152,7 +157,7 @@ pub(crate) struct SubstPart {
     /// key).
     pub root: bool,
     /// A sentinel's cause word and subject, for its name.
-    pub what: Option<String>,
+    pub what: Option<Box<str>>,
 }
 
 /// The counters of WP-153 §6.5 (`digest.substitution.*`).
@@ -219,6 +224,64 @@ struct Evidence {
     unaccounted_none: bool,
     edges: Edges,
     account_disagree: bool,
+    kept: Option<Kept>,
+}
+
+/// The tag of the digest of what a successful substitution keeps ([`Kept`]).
+const KEPT_TAG: &str = "slip.unit.kept.v1";
+
+/// A successful substitution's stream without the candidates that it tried and
+/// dropped, by the role that Kiln gives each delegation (`DelegationRole::Attempt`;
+/// `spec/landed/verify/WP-937.md` §1). Its digest is no part of the unit.
+struct Kept {
+    /// Where the unit's stream has its delegations.
+    edges: std::ops::Range<usize>,
+    /// The delegations that stay, in their place.
+    produced: Stream,
+    /// The causes of all but the delegations, then of those that stay.
+    causes: Causes,
+    /// The key's own account.
+    account: Option<u16>,
+}
+
+impl Kept {
+    /// The digest, of the unit's finished `stream`.
+    fn finish(self, stream: &Stream) -> Digest {
+        let bytes = stream.as_bytes();
+        let mut s = Stream::scratch();
+        s.raw(&bytes[..self.edges.start]);
+        s.raw(self.produced.as_bytes());
+        s.raw(&bytes[self.edges.end..]);
+        // A cause writes no bytes, and nothing else tells an account.
+        let mut causes: Vec<String> =
+            self.causes.as_slice().iter().map(ToString::to_string).collect();
+        causes.sort_unstable();
+        s.count(causes.len());
+        for cause in causes {
+            s.bytes(cause.as_bytes());
+        }
+        write_account(&mut s, self.account);
+        s.finish(KEPT_TAG).digest
+    }
+}
+
+fn write_account(s: &mut Stream, account: Option<u16>) {
+    s.opt(account.is_some()).uv(u64::from(account.unwrap_or(0)));
+}
+
+/// One row per unit of `written` that is a successful substitution, sorted
+/// (`Output::kept_parts`).
+pub(crate) fn kept_parts(written: &[Written]) -> Vec<KeptPart> {
+    let mut out: Vec<KeptPart> = written
+        .iter()
+        .filter_map(|u| {
+            let kept = u.part.as_ref()?.substitution.as_ref()?.kept.as_deref()?;
+            Some(KeptPart { key: u.key, digest: u.digest, kept: *kept })
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// The index of `kind` in [`Counts`]' arrays.
@@ -248,6 +311,15 @@ pub(crate) fn outcome_facts(w: &Walk<'_>, part: &SubstPart) -> (&'static str, St
             (kind_word(slot_of(key.kind)), crate::names::display_name(w.ast, key.template))
         }
         None => ("sentinel", format!("<substitution {}>", part.what.as_deref().unwrap_or(""))),
+    }
+}
+
+/// Adds to `OutcomeKey::choices` the account of the unit's own key, if it has
+/// one. Each key it delegates to has its own unit.
+pub(crate) fn add_choices(w: &Walk<'_>, part: &SubstPart, choices: &mut Vec<Option<u16>>) {
+    if let Some(id) = part.key {
+        let own = w.ast.written_refs.subst_key(id).unaccounted();
+        choices.insert(choices.partition_point(|c| *c < own), own);
     }
 }
 
@@ -455,9 +527,10 @@ fn sentinel(
                 disc,
                 key: None,
                 attempt: false,
+                kept: None,
                 parent_kind: None,
                 root: true,
-                what: Some(what),
+                what: Some(what.into_boxed_str()),
             }),
             nominee: None,
         })),
@@ -529,8 +602,16 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
     };
     let saved = w.take_unit();
     let mut s = Stream::new();
-    let evidence = stream(w, &mut s, id, row_miss);
+    let mut evidence = stream(w, &mut s, id, row_miss);
+    let before_list = s.causes().clone();
     crate::own_spelling::write_unit_list(w, &mut s);
+    let kept = evidence.kept.take().map(|mut kept| {
+        let of_list = s.causes().as_slice().iter().filter(|c| !before_list.as_slice().contains(c));
+        for &cause in of_list.chain([key_cause, disc.cause].iter().flatten()) {
+            kept.causes.add(cause);
+        }
+        Box::new(kept.finish(&s))
+    });
     let templated = w.unit.has_templated_stream;
     let (finished, mut causes) = s.finish_unit(UNIT_TAG);
     w.respell_unit(finished.digest);
@@ -593,6 +674,7 @@ fn write_key(w: &mut Walk<'_>, id: SubstKeyId, row_miss: bool) -> Written {
                 disc: disc.digest,
                 key: Some(id),
                 attempt: matches!(key.outcome, SubstOutcome::Failed | SubstOutcome::Rejected),
+                kept,
                 parent_kind,
                 root: owner.is_none(),
                 what: None,
@@ -695,7 +777,13 @@ fn stream(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, row_miss: bool) -> E
         s.indeterminate(attempt::DIVERGED);
     }
     s.section("edges");
-    write_edges(w, s, id, &mut evidence.edges);
+    let (start, mut causes) = (s.as_bytes().len(), s.causes().clone());
+    let produced = write_edges(w, s, id, &mut evidence.edges);
+    if !attempt {
+        causes.extend(produced.causes().as_slice());
+        let edges = start..s.as_bytes().len();
+        evidence.kept = Some(Kept { edges, produced, causes, account: account.own });
+    }
     // The key's account (Kiln §18.14.11) is local to its own rows and slots.
     // A linked delegation may still have unaccounted bindings.
     evidence.account_disagree = account.own == Some(0) && evidence.edges[2].iter().any(|&n| n != 0);
@@ -824,10 +912,16 @@ fn write_slot(
 
 /// Write the sorted set of mapped target identities. The target's own unit
 /// writes its roots and rows, even when several keys delegate to it.
-fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Edges) {
+///
+/// Returns the same of the delegations that the substitution produced ([`Kept`]),
+/// each with the account of its target.
+fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Edges) -> Stream {
     let refs = &w.ast.written_refs;
+    let roles = refs.subst_delegation_roles(id);
     let mut encoded = Vec::with_capacity(refs.subst_delegations(id).len());
-    for &edge in refs.subst_delegations(id) {
+    let mut kept = Stream::scratch();
+    let mut produced = Vec::new();
+    for (i, &edge) in refs.subst_delegations(id).iter().enumerate() {
         let target = refs.subst_delegation_key(edge);
         let tag = if target.is_some() {
             1
@@ -849,6 +943,11 @@ fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Ed
         }
         s.absorb_stream(&one);
         encoded.push((one.as_bytes().to_vec(), tag, edge.kind));
+        if roles.get(i) != Some(&DelegationRole::Attempt) {
+            write_account(&mut one, target.and_then(|t| refs.subst_key(t).unaccounted()));
+            kept.absorb_stream(&one);
+            produced.push(one.as_bytes().to_vec());
+        }
     }
     encoded.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     encoded.dedup_by(|a, b| a.0 == b.0);
@@ -857,6 +956,13 @@ fn write_edges(w: &mut Walk<'_>, s: &mut Stream, id: SubstKeyId, counts: &mut Ed
         s.raw(&bytes);
         counts[tag - 1][slot_of(kind)] += 1;
     }
+    produced.sort_unstable();
+    produced.dedup();
+    kept.count(produced.len());
+    for bytes in produced {
+        kept.raw(&bytes);
+    }
+    kept
 }
 
 /// Follow the recorded delegation keys, including links from those keys:

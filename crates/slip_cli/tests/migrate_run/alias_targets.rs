@@ -9,6 +9,7 @@ use super::wp571_split::{LADDERS, Run, migrate_at};
 use super::wp584_compilers::code_at;
 use super::wp630_flipped_value::hand_image;
 use super::wp630_known_base::{both_gcc, migrated_with};
+use super::wp636_stays::causes;
 use super::*;
 
 const JUDGED: &[&str] = &["--judged-control"];
@@ -486,9 +487,10 @@ namespace legacy::sys { template <class T> void swap(T &v) { v += 1; } }
 
 /// The namespace that moves has another function of the same name in the destination, and
 /// one of the two uses through the alias would call it: the image is refused at that use. The
-/// site ladders keep that function then, and move the other one.
+/// engine (WP-884) and the site ladders keep that function then, and move the other one.
 #[test]
 fn an_alias_through_which_one_use_changes_its_meaning_is_not_published() {
+    let _back_out = back_out::back_out();
     let dep = "namespace acme::in { inline int g(int) { return 50; } }\n";
     let source = "#include \"dep/dep.h\"
 namespace legacy::in { inline int f() { return 3; } inline int g(long) { return 4; } }
@@ -501,7 +503,7 @@ int main() { return L::f() + L::g(1); }
         let tag = format!("alias-one-use-{standard}");
         for (mode, options, end) in [
             ("ordinary", &[][..], "base_verified"),
-            ("engine", JUDGED, "base_verified"),
+            ("engine", JUDGED, "refusal_free"),
             ("ladders", LADDERS, "refusal_free"),
         ] {
             let tag = format!("{tag}-{mode}");
@@ -530,6 +532,7 @@ int main() { return L::f() + L::g(1); }
 /// another image, which is right.
 #[test]
 fn an_alias_that_makes_one_line_two_names_is_refused_by_the_judge() {
+    let _back_out = back_out::back_out();
     let body = "inline int g() { return legacy::v; }\n";
     let source = "namespace legacy { inline int v = 1; namespace inner { inline int v = 2; } }
 namespace other { namespace legacy = ::legacy::inner; }
@@ -641,6 +644,7 @@ fn one_alias_line_below_two_namespaces(
 /// run which side to leave.
 #[test]
 fn one_alias_line_with_a_target_that_stays_in_another_unit_moves_the_rest() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once
 namespace legacy { namespace in { inline int f() { return 7; } }
 namespace sub { namespace in { inline int f() { return 7; } } } }
@@ -675,6 +679,7 @@ const TARGET: &str = "namespace L = legacy::in;";
 /// mode moves nothing.
 #[test]
 fn limit_one_alias_line_that_names_another_namespace_in_another_unit() {
+    let _back_out = back_out::back_out();
     let moved: &[&str] = &["legacy::in::f()"];
     one_alias_line_below_two_namespaces(
         "other-outside",
@@ -695,6 +700,7 @@ fn limit_one_alias_line_that_names_another_namespace_in_another_unit() {
 /// moved.
 #[test]
 fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/d.h\"\n#include \"h.h\"\nnamespace one {\n#include \"al.inc\"\n}\n\
                 namespace app {\n#include \"al.inc\"\n}\n\
                 int main() { return one::u() == 7 ? app::u() : 1; }\n";
@@ -729,6 +735,7 @@ fn one_alias_line_that_names_two_namespaces_in_one_unit_holds_only_its_target() 
 /// and C++23.
 #[test]
 fn limit_an_alias_that_a_unit_sees_without_anything_that_arrived() {
+    let _back_out = back_out::back_out();
     let main = "#include \"al.h\"\n#include \"m.h\"\nint t();\n\
                 int main() { return L::f() == 7 ? t() : 1; }\n";
     let more = "#pragma once\nnamespace legacy::in { inline int f() { return 7; } }\n";
@@ -759,6 +766,7 @@ fn limit_an_alias_that_a_unit_sees_without_anything_that_arrived() {
 /// the unit that it holds.
 #[test]
 fn an_alias_before_the_owned_opening_holds_a_unit() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once\n#include \"dep/d.h\"\nnamespace L = legacy::in;\n";
     let source = "#include \"al.h\"\n#include \"h.h\"\nint main() { return L::f(); }\n";
     let files = [("dep/d.h", PART), ("h.h", OWNED), ("al.h", header)];
@@ -778,6 +786,7 @@ fn an_alias_before_the_owned_opening_holds_a_unit() {
 /// moves.
 #[test]
 fn an_alias_that_cannot_be_turned_holds_a_unit() {
+    let _back_out = back_out::back_out();
     for (tag, dep, main) in [
         ("macro-target", "", &*format!("#define NS legacy::in\nnamespace L = NS;\n{USE}")),
         ("macro-body", "", &format!("#define AL namespace L = legacy::in;\nAL\n{USE}")),
@@ -800,6 +809,7 @@ fn an_alias_that_cannot_be_turned_holds_a_unit() {
 /// dependent use names both sides.
 #[test]
 fn limit_a_dependent_use_of_both_sides_publishes_nothing() {
+    let _back_out = back_out::back_out();
     let part = format!("{PART}namespace legacy::in {{ inline int g(D a) {{ return a.v; }} }}\n");
     let main = "namespace L = legacy::in;
 template <class T> int t(T x) { return L::g(x); }
@@ -811,6 +821,7 @@ int main() { return t(legacy::in::D{}) == 7 ? t(legacy::in::A{}) : 1; }
 /// A member of the destination has the name of a mover, which stays. The same without an alias.
 #[test]
 fn a_member_that_the_destination_has_stays_with_an_alias_as_without() {
+    let _back_out = back_out::back_out();
     let clash = "namespace acme::in { inline int f() { return 50; } }\n";
     let alias = format!("namespace L = legacy::in;\n{USE}");
     for (tag, main) in [("clash", &*alias), ("alone", "int main() { return legacy::in::f(); }\n")] {
@@ -822,10 +833,11 @@ fn a_member_that_the_destination_has_stays_with_an_alias_as_without() {
 }
 
 /// A STATED LIMIT, not wanted behaviour. A dependent call in a header has two candidates, and
-/// both stay. Nothing is written there, and the run stops before it publishes. The same without
-/// an alias.
+/// both stay. Nothing is written there, so no reader answers for the place and the gate refuses
+/// the image. All that the reader of the header reads stays (WP-884). The same without an alias.
 #[test]
 fn limit_a_dependent_call_of_two_stayers_in_a_header_publishes_nothing() {
+    let _back_out = back_out::back_out();
     let part = "#pragma once\nnamespace legacy::in { inline int k(long) { return 7; } inline int k(void *) \
                 { return 1; } }\n";
     for (tag, alias, name) in
@@ -840,7 +852,10 @@ fn limit_a_dependent_call_of_two_stayers_in_a_header_publishes_nothing() {
             let at = (&*format!("gate-{tag}"), standard);
             let run = run(at, JUDGED, part, main, &[("t.h", &header)]);
             let stop = get_str(&run.summary, "stop_reason");
-            assert_eq!((stop, &*run.patch), (Some("gate_rejected"), ""), "{tag} {standard}");
+            assert_eq!((stop, &*run.patch), (Some("base_verified"), ""), "{tag} {standard}");
+            let why = "no reader answers for a name that was written: all that m.cpp reads";
+            let kept = "legacy::in::A; legacy::in::f(); legacy::in::g(legacy::in::A)";
+            assert_eq!(causes(&run.root, &run.summary), [format!("{why}: {kept}")], "{tag}");
         }
     }
 }

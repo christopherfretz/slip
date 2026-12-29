@@ -98,7 +98,7 @@ payload; a fix-round-2 reader rejects such a row as `Malformed` under rule 6,
 which fails closed. Kind 32 has not been released, so the format number is not
 bumped.)
 
-### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=36`)
+### 2.2 Built-in fact kinds (`1..=7`, `16..=29`, `32..=38`, `41`, `42`)
 
 #### Kind 1 — `ownership` (`FACT_KIND_OWNERSHIP`)
 
@@ -1128,7 +1128,7 @@ missing endpoints apply.
 - *Rows.* A row whose route set is complete and non-empty gets a hold unless it is a named call in editable text outside a macro body, `how` `Unqualified` or `Both`, no route through an explicit block-scope using-directive under `from` to a `found` in editable text (WP-346), every route's `found` a declaration of the entity itself (otherwise failing closed with `lookup_unknown`), and the entity a keyed fold unit under `from` (`09` R2–R6a and R9 decide it). A `c_linkage`-keyed entity under `from` that is not owned has no fold entity (and no requalifier currently rewrites calls to it), so `uref` treats it as `pinned` and the row is classified `h_ent` (fail closed; narrowed back when the requalification engine handles `c_linkage` rows). Classes: `h_op` (role `Operator`, `UdSuffix`), `h_imp` (token-less), `h_ro` (read-only text or a macro body), `h_ent` (a route found a using-shadow, or the entity is keyless, a hidden friend, an unowned `c_linkage` entity, or outside `from`, or a named call's route passes through a block-scope using-directive under `from` to a `found` in editable text), `h_dep` (a per-specialisation or substitution row found by `Adl` alone), `h_named` (an entry found by `Adl` alone); the first that applies.
 - *Units.* `found` is the unit of the declaration lookup returned (a using-shadow's using-declaration); bringers are `AdlSet::bringers(ns)`; the holder is the entry's (`holders`, `enclosing`), the pattern entry's for a per-specialisation or substitution row, and the token-less row's `holder`. A declaration outside `from` is `fixed`, a keyless unit or an unowned declaration under `from` with no fold entity (a dependency `c_linkage` entity, using-declaration, or namespace alias) is `pinned`, a content-keyed holder `pinned` with an `unkeyed` entry at the site (when the row has an `adl_ns` route its ordinary routes are dropped instead and it has no holder). An explicit namespace-scope using-directive under `from` is content-keyed and recorded `pinned` with an `unkeyed` entry at its span (dropping its ordinary route when an `adl_ns` route is present); an implicit using-directive of an unnamed namespace (`DeclFlags::IMPLICIT`) has no separate declaration and is translated as `ord_ns`.
 - *Routes.* `AdlFriend` and a block-scope `Ordinary` route are always alive. `AdlNamespace { ns }` is `adl_ns(found, bringers)`. `Ordinary { scope, udir }` is `ord_ns(found, holder)` or `ord_udir(found, directives, holder)`, `directives` the units of **every** directive on the route's using-directive path (`route_udirs`, Kiln `spec/ast.md` §18.16.4; WP-245: a path of more than one directive no longer fails closed), deduplicated and ascending; when `found` is `fixed` it is always alive iff `scope` is the translation unit or a namespace whose path is `to` or a proper prefix of it, and with directives it is then `ord_ns(directive, holder)` when the path has exactly one directive (counted **before** deduplication: two directives of one unit give `ord_udir(d, {d}, holder)`), else `ord_udir(d, directives, holder)` with `d` the least directive unit standing in for `found`. A route whose units are all constant (`fixed`, `pinned`) or all one unit is always alive, as is an `adl_ns` route whose `found` is one of its bringers. A row with an always-alive route is not written.
-- *Fail closed* (`lookup_unknown`): (1) a route set that is not complete; (2) `how` `Adl` or `Both` with no route set; (3) a call (an ADL set is recorded) not found as a member or by a qualified name, with no route set; (4) an `Operator` or `UdSuffix` row selecting a non-member function, not qualified, with no route set; (5) a token-less row needing a holder that Kiln does not give; (6) an associated namespace with no bringer, or a bringer, found declaration or directive that no declaration holds; (7) a non-shadow route `found` that is not a declaration of the row's `entity`; (8) an argument-dependent lookup whose recorded set Kiln marks as not whole (`FOUND_INCOMPLETE_*`; `… has an argument-dependent lookup that is not whole (<cause>)`), whatever its route set says: a candidate can be missing from the set, so also from the routes. (8) is tested before (1) to (7). As each of the others it is an error of the extraction and stops the whole run: no file is published, also none that has no such lookup (WP-802; to hold the file alone is WP-807).
+- *Fail closed* (`lookup_unknown`): (1) a route set that is not complete; (2) `how` `Adl` or `Both` with no route set; (3) a call (an ADL set is recorded) not found as a member or by a qualified name, with no route set; (4) an `Operator` or `UdSuffix` row selecting a non-member function, not qualified, with no route set; (5) a token-less row needing a holder that Kiln does not give; (6) an associated namespace with no bringer, or a bringer, found declaration or directive that no declaration holds; (7) a non-shadow route `found` that is not a declaration of the row's `entity`; (8) an argument-dependent lookup whose recorded set Kiln marks as not whole (`FOUND_INCOMPLETE_*`; `… has an argument-dependent lookup that is not whole (<cause>)`), whatever its route set says: a candidate can be missing from the set, so also from the routes. One such set is read as a whole one (WP-905): its only cause is that places were not searched (`not-searched`), Kiln lists them (`AdlSet::unsearched`; a mark with an empty list can mean any place), and the move touches none of them. Another compiler's candidates are the recorded ones and those of the name in the listed places, and the move does not change what an untouched place holds. The move touches a listed place that is (a) a namespace, if it is `outermost_of_inline(N)` of a namespace `N` at or under `from` or `to`; (b) a namespace that is `outermost_of_inline` of the innermost namespace of a namespace-scope using-shadow that ends in a function or function template under `from` or `to`, since `using legacy::f;` becomes `using acme::f;` and also brings what `acme` holds already; (c) a class whose innermost namespace is at or under `from` or `to`; (d) any other declaration. The place of a definition-time set is not asked for, so such a set stays refused. The same question is asked of the image (`verify.md` §5.2 step 2): the move can give a call an associated namespace, and so an unsearched place, that it did not have. (8) is tested before (1) to (7). As each of the others it is an error of the extraction and stops the whole run: no file is published, also none that has no such lookup (WP-802; to hold the file alone is WP-807).
 - *Boundary.* A template that no observer instantiates (or whose only instantiations select built-ins) has no row; because `slip_digest` digests the pattern's definition-context found set, verify reports `changed` on the template pattern when a declaration in that found set moves away from the staying pattern.
 
 *Version rule (WP-226).* Kind 7 is added under `FACT_BLOB_FORMAT = 1` via
@@ -1316,6 +1316,90 @@ index`, `uv count`, `uv path`, `u8` name tag (0 none, 1 then `uv lo`, `uv
 (hi - lo)`), `u8 flags`, `u8 complete`. The writer reads no byte of the
 file: everything comes from Kiln's records (`slip_kiln::readings`, the
 declaration extents, `NsCache` paths).
+
+#### Kind 41 — `symbols` (`FACT_KIND_SYMBOLS`, WP-713)
+
+One of the two rows of the blob that section 57 of a shard names (`model.md`
+§8), beside kind 42; it is in no `facts` section. The front end's linkage names of the
+functions, variables and classes of one parse, by the keys of the digest
+walk of that parse.
+
+```
+Symbols   := rows: list<SymbolRow>          strictly ascending by (key, role, symbol)
+SymbolRow := key:    digest
+             role:   u8
+             symbol: bytes                  not empty
+```
+
+| role | |
+|---|---|
+| 0 | declaration: of a function that is no constructor or destructor, or of a variable |
+| 1, 2, 3 | the complete, the base and the deleting variant of a constructor or destructor (deleting: of a destructor only) |
+| 4 | the comdat that the variants share |
+| 5 | vtable of a class with virtual functions or virtual bases |
+| 6 | VTT of a class with virtual bases |
+| 7, 8 | `type_info` and its name, of a class |
+
+Another role is malformed. A symbol is a proposal for the name that the
+compiler writes at the command's clang level, and nothing corrects it: what
+is not in the compiler's text joins nothing there. A row does not say that
+the unit defines the entity, only that it can name it. An entity without a
+row has none for one of the reasons that the counters `digest.symbols.*`
+give:
+
+| counter | the entity has no row because |
+|---|---|
+| `unkeyed`, `indeterminate` | the walk formed no key for it, or an indeterminate one |
+| `static_local` | a static local has no key |
+| `numbered` | its name has a number that the front end gives in the order in which it writes the names, so here it could be another entity's |
+| `unnamed` | the front end cannot write its name |
+| `reason.<reason>` | the front end's list has this reason and no name, and for g++ nothing is proposed instead (`spec/landed/migrate/WP-852.md`). Counted only where a rule touches the name, and also for a role of a class, whose name is a proposal all the same |
+| `panicked` | the front end stopped while it made the name |
+| `untouched` | it has a name that no rule touches; see below |
+
+Two counters are of no entity without a row: `given_objects` counts the declarations
+with an assembler name that are of no function (and those that can have one that the
+front end does not record), and `given_texts` the `asm` whose text has `_ZTS`. Either
+one turns off the rule of `spec/landed/migrate/WP-915.md`.
+
+`rows` counts the rows that every parse writes. The names that no rule
+touches are about a hundred times as many, and are the same in the source
+and in the image. A name has its row when one of these holds:
+
+1. A declaration that the front end spelled the name from lies in a namespace
+   that a rule from the source to its image, or back, matches. The front end
+   lists these declarations while it makes the name: scopes, types of
+   parameters, the result of a template, arguments of templates, the class of
+   a pointer to member, and the types it searched for tags of the ABI. So the
+   name of a function that stays has its row when a type in it moves. A name
+   for which the front end gives no such list, or an incomplete one, has its
+   row, and so has every name when a rule names no namespace.
+2. The source gives the name (`asm`). It can be the one that an entity gets
+   by its move.
+
+An entity whose row is missing has an unknown name, not an unchanged one:
+what rests on it is refused. An entity that has no symbol (a template, a deleted
+or immediate function, an invalid declaration) is not counted. The absence
+of the section says that nothing is known of the symbols of the parse,
+never that none changed.
+
+#### Kind 42 — `owners` (`FACT_KIND_OWNERS`, WP-863)
+
+The other row of that blob. It says of which namespace-scope unit a symbol is,
+where kind 41 does not say it. It chooses only what stays after a refusal
+(`spec/landed/migrate/WP-863.md` §1): nothing is paired or accepted by it.
+
+```
+Owners      := members: list<MemberOwner>   strictly ascending by (key, unit)
+               symbols: list<SymbolOwner>   strictly ascending by (symbol, unit)
+MemberOwner := key:     digest              as in a row of kind 41
+               unit:    digest              the unit's id, as the fold has it
+SymbolOwner := symbol:  bytes               not empty; in no row of kind 41
+               unit:    digest
+```
+
+An entity that is its own unit has no `MemberOwner`. The two lists can be empty,
+and the row is there all the same.
 
 #### Kind 36 — `macro_openings` (`FACT_KIND_MACRO_OPENINGS`, WP-426)
 
@@ -2372,7 +2456,8 @@ consecutive stayer unit rows of that one opening, in its one file, with
 between them and at their ends:
 
 1. no mover row and no nested opening (each ends a run; a nested opening's
-   stayers have runs of their own, in its own block);
+   stayers have runs of their own, in its own block, until it is found to
+   hold nothing else, below);
 2. no unnamed or unkeyed unit row (each ends a run);
 3. no barrier row of kind `Include`, `MacroExpansion`, `Unrecognised`,
    `SkippedGroup` or `ForeignOpening` (each ends a run and is never inside
@@ -2405,6 +2490,36 @@ ordinary run, or an ordinary run that would cut through a conditional,
 uses the smallest enclosing certificate clear of nested openings, unknown
 text and crossing member spans. Nested certificates covered by an outer
 certificate share that outer run. Crossing certificates fall back to H-F.
+
+**Openings that only stay (WP-932).** A part of a split opening that would hold no
+declaration is not written. After H-F, from the innermost opening outwards, a
+nested opening whose one run holds every row recorded in it gives that run to
+the opening around it, as the range from its own `open_offset` to its
+`close_offset`; the map then cuts around the opening and not inside it, and the
+moved side has no empty copy of it. A run so given and its neighbour are one run
+when no row of any kind lies between them, except that a run that is an envelope
+stays its own. It takes both braces in the file's own text, at the same place in
+every reading, no barrier of the opening around that shares text with it, and no
+inline namespace among those that the opening names. For
+a macro-opened root (kind 42 below) the cut at the first mover goes in the same
+way before the outermost nested opening in which no row precedes that mover, so
+the staying side has no empty copy either. An opening without any row is no
+stayer, and moves as before.
+
+An opening of an inline namespace, written with `inline` or not, is never cut
+around: the cuts stay inside it, where the map refuses to write it again and the
+root's movers are pinned. One opening of such a namespace can have the `inline`
+that another is written without, and cuts around either could leave the two on
+different sides, where the namespace is no longer inline.
+
+Not covered: a barrier row beside the stayers, such
+as a directive or an inclusion, is a row that no run holds, so the cuts stay
+inside and the moved side keeps a part with that row alone; and an opening with
+declarations of both sides is still opened and closed at each cut, also where
+nothing is left before the first cut or after the last. That holds for the root
+too: an empty `namespace acme { }` is written before a first run and after a last
+one. It changes no lookup, as what moves declares `acme` in any case. A comment or
+a lone `;` has no row and goes with the opening.
 
 **Root movers (file extension 41, `BASIS_FILE_EXT_ROOT_MOVERS`, WP-300).**
 After H-F, for every root opening of a file one of whose subtree's blocks has
@@ -2717,6 +2832,11 @@ returns every observer whose `basis != old_root.root_digest()` or whose `keys`
 intersect the changed set.
 
 ## 7. Policy file text format
+
+`slip migrate survey` and `slip migrate run` read the file of `--policy`, or `--steps`, as a
+steps file: `slip_model::migrate::Steps::parse` takes out the lines `rename`, `waive` and
+`accept-change` ([WP-952](landed/migrate/WP-952.md)), which are not in the basis digest, and
+reads the rest as a policy file.
 
 A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 
@@ -3048,7 +3168,13 @@ only that something was not recorded. They are report evidence and do not
 reject: without site ladders the image is published, and the reader is
 *published, not verified*. With site ladders, or once an image split a mover,
 such a reader withholds the run instead
-([WP-477](landed/migrate/WP-477.md#every-reader-is-accepted)). So a reader
+([WP-477](landed/migrate/WP-477.md#every-reader-is-accepted)), unless its
+undecided rows are equal in both images and what its compiler emits decides it
+([WP-794](landed/migrate/WP-794.md)). With site ladders the same comparison
+also decides about a reader against which only rows of what a template could find
+speak, `derived_changed` ones as well, unless something that was found may differ
+([WP-908](landed/migrate/WP-908.md)), and `changed` ones that verify marked
+sets-only ([WP-799](landed/migrate/WP-799.md)). So, without ladders, a reader
 whose findings are all indeterminate, and that verify does not accept by
 outcome, is published only when no unit that is indeterminate in both images
 has a recorded part that differs, and no marked definition is in one image
@@ -4674,7 +4800,9 @@ also offers a refused moving argument's spelling when its stringized
 copies and all its landings are accounted for. The ordinary claim remains
 unchanged. With `--judged-control`,
 [WP-603](landed/migrate/WP-603.md) gives some sites that have no answer here a
-spelling, and a directive its original text. Both modes also offer a spelling for some
+spelling, and a directive its original text, and
+[WP-885](landed/migrate/WP-885.md) gives one to an argument that is no string and to the
+qualifier of a dependent name. Both modes also offer a spelling for some
 `refuse(route_unseen)` rows: a qualifier after `.` or `->` that an instantiation can
 look up again, by what the template's definition finds
 ([WP-567](landed/migrate/WP-567.md#the-proposal-from-the-definition-wp-630)).
@@ -4932,14 +5060,22 @@ read from Kiln's records (`redecl_context`, `primary_context`) and admitted by
   declarator-id, whose terminal spelling is kept. A middle component
   written by a macro makes the name class X (§11.4);
 - the claim site must hold only the name's recorded tokens (each
-  component's `range`, and the leading `::`) with exactly a `::` between
-  them: anything else (a comment, a blank, a line break or splice) is
-  `refuse(comment_in_name)`, since a respelling of the whole site would drop
-  it. Kiln records no trivia of a qualified name, so until it does (Kiln
-  WP-4309, `RequalReason::TriviaInExtent`) each gap between Kiln's token
-  ranges must be 2 bytes long, the leading gap 2 with a leading `::` and 0
-  without (ledger row 110). The gaps' bytes are never read; no token
-  boundary is decided by Slip.
+  component's `range`, and the leading `::`) with a `::` and white space
+  between them. Where each gap between Kiln's token ranges is 2 bytes long,
+  the leading gap 2 with a leading `::` and 0 without, there is nothing but
+  the `::`. For any other site Kiln's `qualified_name_gaps` is asked once
+  (ledger row 110). If it answers `WhiteSpace` for every gap, the bytes on
+  both sides of each `::`, whose place Kiln gives, are copied to the same sides
+  of the same `::` of the replacement, counted from the last one, on every rung
+  and at a head site. A replacement with fewer `::` has the rest at its first
+  one, or before the anchor if it has none, in source order. So the replacement has every line break of
+  the name, and each token from the anchor on keeps its line: a line that
+  moved would change `__LINE__` and what is derived from it. A comment, a
+  line splice, a part from a macro, any other token (the keyword `template`),
+  and a site for which Kiln has no answer are `refuse(comment_in_name)`,
+  since a respelling of the whole site would drop what is there
+  ([WP-904](landed/migrate/WP-904.md)). The bytes are copied and never read
+  for a decision; no token boundary is decided by Slip.
 
 Candidate spellings come from Kiln records. The operator anchor check validates
 the recorded source extent bounds and copies the terminal bytes verbatim.

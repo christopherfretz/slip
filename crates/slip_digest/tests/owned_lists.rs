@@ -184,6 +184,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         reach_net: false,
                         tokens: &[],
                         owned_lists: true,
+                        symbols: None,
                     },
                 );
                 let without = slip_digest::digest(
@@ -200,6 +201,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
+                        symbols: None,
                     },
                 );
                 let every = slip_digest::digest(
@@ -216,6 +218,7 @@ fn run_case(dir: &Path) -> Result<(), String> {
                         reach_net: false,
                         tokens: &[],
                         owned_lists: false,
+                        symbols: None,
                     },
                 );
                 (with, without, every)
@@ -391,6 +394,7 @@ fn probe_p3_existing_fixtures_pre_image_keys_match() {
                     reach_net: false,
                     tokens: &[],
                     owned_lists: true,
+                    symbols: None,
                 },
             );
             let mut space_keys = BTreeSet::new();
@@ -573,6 +577,7 @@ fn wp172_instantiated_hidden_friend_excluded_from_individual_existing_but_covere
                             reach_net: false,
                             tokens: &[],
                             owned_lists,
+                            symbols: None,
                         },
                     )
                 };
@@ -749,6 +754,7 @@ fn wp172_instantiated_hidden_friend_variants() {
                     reach_net: false,
                     tokens: &[],
                     owned_lists: true,
+                    symbols: None,
                 },
             );
             let names: BTreeSet<String> = out

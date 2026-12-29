@@ -876,7 +876,12 @@ fn unnamed_stays(pf: &PendingFile<'_>, op: &PendingOpening<'_>, u: &UnnamedUnit)
     pf.openings[op.root].disposition == BlockDisposition::AllStayers
         || (op.disposition == BlockDisposition::Mixed
             && !op.block_refused
-            && op.runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi))
+            // The run can be that of an opening around `op` (WP-932).
+            && pf
+                .openings
+                .iter()
+                .filter(|other| other.root == op.root)
+                .any(|other| other.runs.iter().any(|run| run.lo <= u.lo && u.hi <= run.hi)))
 }
 
 /// A content-key collision Pass 5b reads (design 232r §5.5): two copies of unit `id`, one
@@ -951,6 +956,9 @@ struct BlockAcc {
     /// SF-F1 (FR6): readings disagree on the bounds of the opening at this offset (a
     /// close brace at different places by configuration); the bounds are their union.
     bounds_conflict: bool,
+    /// WP-932: in some reading a namespace that the opening names is inline, by this
+    /// opening or by another one.
+    inline: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -1696,7 +1704,12 @@ fn fold_from_summary(
                             unnamed: BTreeSet::new(),
                             views: BTreeSet::new(),
                             bounds_conflict: false,
+                            inline: false,
                         });
+                        acc.inline |=
+                            blob_reading.iter().flat_map(|rf| &rf.instances).any(|reading| {
+                                reading.roles_at(op.open_offset).iter().any(|r| r.inline)
+                            });
                         // SF-F1: one opening whose bounds differ by reading is one text
                         // nested two ways: the union of its bounds, and a nesting split
                         // at its root (below), never a hard error.
@@ -2278,10 +2291,14 @@ fn fold_from_summary(
             prov.entry((key, StayReason::S1gGenerated))
                 .or_insert(Prov { at: Some(at), ..Prov::arm("unwritable_opening") });
         }
-        table.name_locals(
-            local_entities
-                .iter()
-                .map(|((raw, file), info)| (local_unit_key(raw, file), info.name.clone())),
+        table.name_locals(local_entities.iter().map(|((raw, file), info)| {
+            (local_unit_key(raw, file), (*raw, &file[..]), info.kind, info.name.clone())
+        }));
+        table.name_residents(
+            residents
+                .values()
+                .chain(local_residents.values())
+                .map(|e| (e.key, e.kind, e.name.clone())),
         );
     }
     // S6: pins from earlier rounds.
@@ -3320,6 +3337,15 @@ fn fold_from_summary(
                 stay_not_honoured_roots += 1;
                 hf_span_roots += u64::from(!uncovered);
             }
+            // WP-932: an opening whose every row is in one run moves nothing, so the cuts
+            // go around it and the moved side does not reopen it empty.
+            release_whole_openings(
+                &ordered,
+                &enclosing,
+                &direct_movers,
+                &nested_spans,
+                &mut runs_all,
+            );
             mixed_roots += (0..n)
                 .filter(|&r| root_of[r] == r && dispositions[r] == BlockDisposition::Mixed)
                 .count() as u64;
@@ -3337,8 +3363,9 @@ fn fold_from_summary(
                     .filter(|&&b| !runs_all[b].is_empty())
                     .map(|&b| ordered[b].0)
                     .collect();
-                let first_cut =
-                    macro_cut[r].filter(|_| !block_refused[r] && !subtree_movers[r].is_empty());
+                let first_cut = macro_cut[r]
+                    .filter(|_| !block_refused[r] && !subtree_movers[r].is_empty())
+                    .map(|at| first_cut_around(at, r, &ordered, &enclosing, &nested_spans));
                 // The census needs *every* declaration, including a root
                 // where no reader will propose a write. A nested namespace
                 // moves with the outer component selected by the rule.
@@ -4981,6 +5008,211 @@ fn compute_stayer_runs(
     }
     runs.push(StayerRun { lo: cur_lo, hi: cur_hi, keys: cur_keys.into_iter().collect() });
     runs
+}
+
+/// Gives the run of a nested opening to the opening around it when the run holds all that
+/// the opening's rows record (WP-932, `spec/migrate.md` §4.4): cuts inside such an opening
+/// would leave an empty copy of it on the moved side. Works from the innermost opening
+/// outwards, so a chain of openings that hold only stayers is released whole.
+///
+/// Called after rule H-F, so every stayer of an opening with a run is in one. `ordered` is
+/// ascending by offset: an opening's nested openings come after it.
+fn release_whole_openings(
+    ordered: &[(u64, &BlockAcc)],
+    enclosing: &[Option<usize>],
+    direct_movers: &[Vec<&MemberUnit>],
+    nested_spans: &[Vec<(u64, u64)>],
+    runs_all: &mut [Vec<StayerRun>],
+) {
+    let mut released: Vec<Vec<StayerRun>> = vec![Vec::new(); ordered.len()];
+    let mut barriers: BTreeMap<usize, RowSpans> = BTreeMap::new();
+    for i in (0..ordered.len()).rev() {
+        let (open, acc) = ordered[i];
+        let mut taken = std::mem::take(&mut released[i]);
+        // Nothing to join here, and no one run that could be all of the opening.
+        if taken.is_empty() && runs_all[i].len() != 1 {
+            continue;
+        }
+        taken.sort_unstable_by_key(|run| run.lo);
+        let rows = rows_beside_runs(acc, &direct_movers[i], &nested_spans[i], &taken);
+        if !taken.is_empty() {
+            join_released_runs(&mut runs_all[i], taken, acc, &rows);
+        }
+        let Some(parent) = enclosing[i] else { continue };
+        let [run] = runs_all[i].as_slice() else { continue };
+        let around = barriers.entry(parent).or_insert_with(|| barrier_rows(ordered[parent].1));
+        if can_cut_around(ordered[i], around) && rows.all_within(run.lo, run.hi) {
+            let keys = std::mem::take(&mut runs_all[i]).remove(0).keys;
+            released[parent].push(StayerRun { lo: open, hi: acc.close_offset, keys });
+        }
+    }
+}
+
+/// Where the moved segment of the macro-written root `r` starts. `first`, its first mover,
+/// can be the first row of a nested opening, whose copy on the staying side would then be
+/// empty (WP-932): the cut goes before the outermost such opening.
+fn first_cut_around(
+    first: u64,
+    r: usize,
+    ordered: &[(u64, &BlockAcc)],
+    enclosing: &[Option<usize>],
+    nested_spans: &[Vec<(u64, u64)>],
+) -> u64 {
+    // The innermost opening around the mover: a later one is a tighter one.
+    let around = |i: &usize| ordered[*i].1.body_lo <= first && first < ordered[*i].1.body_hi;
+    let mut inner = (r..ordered.len()).rev().find(around);
+    let mut at = first;
+    while let Some(i) = inner.filter(|&i| i != r) {
+        let (open, acc) = ordered[i];
+        let Some(parent) = enclosing[i] else { break };
+        let first_row = acc
+            .members
+            .iter()
+            .map(|m| m.lo)
+            .chain(acc.barriers.iter().filter(|b| !is_envelope(b.kind)).map(|b| b.lo))
+            .chain(acc.unnamed.iter().map(|u| u.lo))
+            .chain(acc.unkeyed.iter().map(|u| u.lo))
+            .chain(nested_spans[i].iter().map(|&(lo, _)| lo))
+            .min();
+        if first_row.is_some_and(|lo| lo < at)
+            || !can_cut_around(ordered[i], &barrier_rows(ordered[parent].1))
+        {
+            break;
+        }
+        at = open;
+        inner = Some(parent);
+    }
+    at
+}
+
+/// Whether cuts can go around an opening: it names no inline namespace, every reading has
+/// it at the same bounds, both braces are written in the file, and no barrier of the opening
+/// around it (`around`) shares text with it (an inclusion or a macro that writes a part of
+/// it).
+///
+/// One opening of an inline namespace can have the `inline` that another one is written
+/// without. Cuts around either could leave the two on different sides.
+fn can_cut_around((open, acc): (u64, &BlockAcc), around: &RowSpans) -> bool {
+    !acc.inline
+        && open < acc.body_lo
+        && acc.body_hi < acc.close_offset
+        && !acc.bounds_conflict
+        && !around.reaches_into(open, acc.close_offset)
+}
+
+/// The rows of an opening that write text of their own, with the furthest end so far.
+struct RowSpans {
+    spans: Vec<(u64, u64)>,
+    furthest: Vec<u64>,
+}
+
+impl RowSpans {
+    fn new(mut spans: Vec<(u64, u64)>) -> Self {
+        spans.sort_unstable();
+        let furthest = spans
+            .iter()
+            .scan(0, |end, &(_, hi)| {
+                *end = hi.max(*end);
+                Some(*end)
+            })
+            .collect();
+        Self { spans, furthest }
+    }
+
+    /// Whether a row has text between `lo` and `hi`, or is a point strictly between them.
+    fn reaches_into(&self, lo: u64, hi: u64) -> bool {
+        let before = self.spans.partition_point(|&(start, _)| start < hi);
+        before > 0 && self.furthest[before - 1] > lo
+    }
+
+    /// The same, a point at `lo` or `hi` included.
+    fn touches(&self, lo: u64, hi: u64) -> bool {
+        self.reaches_into(lo, hi)
+            || [lo, hi].iter().any(|&at| self.spans.binary_search(&(at, at)).is_ok())
+    }
+
+    fn all_within(&self, lo: u64, hi: u64) -> bool {
+        self.spans.first().is_none_or(|&(start, _)| lo <= start)
+            && self.furthest.last().is_none_or(|&end| end <= hi)
+    }
+}
+
+/// The barriers of an opening that write text of their own.
+fn barrier_rows(acc: &BlockAcc) -> RowSpans {
+    let own = acc.barriers.iter().filter(|b| !is_envelope(b.kind));
+    RowSpans::new(own.map(|b| (b.lo, b.hi)).collect())
+}
+
+/// Every row of an opening that is no stayer, without the nested openings of `taken`, the
+/// released runs in ascending order.
+fn rows_beside_runs(
+    acc: &BlockAcc,
+    movers: &[&MemberUnit],
+    nested: &[(u64, u64)],
+    taken: &[StayerRun],
+) -> RowSpans {
+    // `nested` lists every depth: what lies inside a released opening went with it.
+    let released = |lo: u64, hi: u64| {
+        let next = taken.partition_point(|run| run.lo <= lo);
+        next > 0 && hi <= taken[next - 1].hi
+    };
+    let rows = movers
+        .iter()
+        .map(|m| (m.lo, m.hi))
+        .chain(acc.barriers.iter().filter(|b| !is_envelope(b.kind)).map(|b| (b.lo, b.hi)))
+        .chain(acc.unnamed.iter().map(|u| (u.lo, u.hi)))
+        .chain(acc.unkeyed.iter().map(|u| (u.lo, u.hi)))
+        .chain(nested.iter().copied().filter(|&(lo, hi)| !released(lo, hi)));
+    RowSpans::new(rows.collect())
+}
+
+/// Adds the `taken` runs of released openings to the runs of `acc`, the opening around
+/// them. One of them and its neighbour are one run when no row lies between them. A run that
+/// is an envelope keeps its own cuts: the map binds them to the envelope's directives.
+fn join_released_runs(
+    runs: &mut Vec<StayerRun>,
+    taken: Vec<StayerRun>,
+    acc: &BlockAcc,
+    rows: &RowSpans,
+) {
+    let whole: BTreeSet<(u64, u64)> = taken.iter().map(|run| (run.lo, run.hi)).collect();
+    let envelopes: BTreeSet<(u64, u64)> =
+        acc.barriers.iter().filter(|b| is_envelope(b.kind)).map(|b| (b.lo, b.hi)).collect();
+    runs.extend(taken);
+    runs.sort_unstable_by_key(|run| (run.lo, run.hi));
+    // Each run, and whether its last part was released or is an envelope.
+    let mut joined: Vec<(StayerRun, bool, bool)> = Vec::with_capacity(runs.len());
+    for run in std::mem::take(runs) {
+        let released = whole.contains(&(run.lo, run.hi));
+        let envelope = !released && envelopes.contains(&(run.lo, run.hi));
+        if let Some((last, last_released, last_envelope)) = joined.last_mut()
+            && (released || *last_released)
+            && !envelope
+            && !*last_envelope
+            && !rows.touches(last.hi, run.lo)
+        {
+            last.hi = run.hi;
+            last.keys.extend(run.keys);
+            *last_released = released;
+        } else {
+            joined.push((run, released, envelope));
+        }
+    }
+    runs.extend(joined.into_iter().map(|(mut run, ..)| {
+        run.keys.sort_unstable();
+        run.keys.dedup();
+        run
+    }));
+}
+
+/// Whether a barrier only offers checked cuts: it records no text of its own.
+fn is_envelope(kind: BarrierKind) -> bool {
+    matches!(
+        kind,
+        BarrierKind::ConditionalEnvelope
+            | BarrierKind::IncludeEnvelope
+            | BarrierKind::MacroEnvelope
+    )
 }
 
 /// Merges sorted intervals that overlap or touch into disjoint ones.

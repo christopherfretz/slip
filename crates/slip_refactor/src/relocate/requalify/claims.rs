@@ -40,7 +40,8 @@
 //!   consumed by a directive or unrecorded (`macro_body`, causes `invoked`,
 //!   `directive_use`, `record_gap`), and each stringized one beside a
 //!   delivered row (else `stringized_only`). A class D landing refuses
-//!   `macro_body` (cause `declarative`).
+//!   `macro_body` (cause `declarative`). In the judged search a whole name
+//!   whose one cause is `use_unrecorded` is written (WP-897, [`offered`]).
 //! - **X** (195-Ka §4): a name P0 would edit is refused `macro_body`, `rebuilt`
 //!   or `crossing` at the outermost invocation (`m4.rq.x_refused_p0`), or
 //!   `not_plain` when it is a whole expansion; a name in a read-only file is
@@ -80,7 +81,8 @@ use slip_kiln::kiln::source::{FileId, Loc, Span};
 use slip_kiln::ranges::{self, Tier};
 use slip_kiln::sites::{Located, Reason as SiteReason, Sites};
 use slip_model::edits::{
-    InsertClaim, InsertStance, MacroSite, Piece, Reason, Stance as EditStance, TokenRange, tiers,
+    InsertClaim, InsertStance, MacroSite, OFFERED_NOTE, Piece, Reason, Stance as EditStance,
+    TokenRange, tiers,
 };
 use slip_model::migrate::{BasisLookup, BasisPartLoader, DirectiveAfter, MigrateRule};
 use slip_model::transform::{FileClass, Ownership};
@@ -659,7 +661,12 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     && row.site.is_some()
                     && row.site != row.landing
                     && !t0_readings.contains_key(&row.id)
-                    && let Some(view) = classifier.found_view(row.id, &mut world)
+                    && let Some(view) = match row.proposal {
+                        Proposal::Keep | Proposal::None => {
+                            classifier.judge_view(row.id, &mut world)
+                        }
+                        _ => classifier.found_view(row.id, &mut world),
+                    }
                 {
                     judge_views.insert(row.id, view);
                 }
@@ -1046,6 +1053,13 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                             if lookup_deferred || declarator_deferred {
                                 lookup_blockers.clone_from(&split_blockers);
                             }
+                            // A refused lookup without an answer: only an image shows
+                            // what the name finds (WP-885).
+                            let unanswered = builder.judged
+                                && matches!(row.proposal, Proposal::Spell { .. })
+                                && matches!(&planned, Err(why) if spell::lookup_unanswered(
+                                    &ask, view_side, view, *why
+                                ));
                             // WP-513. Only a direct spelling has a lookup prediction
                             // to relax. A reroot already uses the written path and
                             // the same token and splice checks as the offer.
@@ -1055,10 +1069,11 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                 && let Proposal::Spell { side, view } = row.proposal
                                 && site_reads
                                     .get(&site)
-                                    .is_some_and(|s| s.argument_offer(tier, side))
-                                && let Some(candidate) =
+                                    .is_some_and(|s| s.argument_offer(tier, side, unanswered))
+                                && let Some(mut candidate) =
                                     spell::argument_offer(&ask, keys, rung, view, *why)
                             {
+                                candidate.unanswered = unanswered;
                                 argument_offers.insert(row.id, candidate);
                             }
                             // The judged search reads every image it keeps, so a name
@@ -1120,6 +1135,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                                     } else {
                                         offer = Some(more);
                                     }
+                                }
+                                if let Some(offer) = &mut offer {
+                                    offer.unanswered = unanswered;
                                 }
                             }
                             match planned {
@@ -1595,8 +1613,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             } else {
                 Stage::T1
             };
+            let reads = site_reads.get(site);
             if let Some(mut c) =
-                combine_landings(landings, site_reads.get(site), stage, &mut t1_counters)?
+                combine_landings(landings, reads, stage, builder.judged, &mut t1_counters)?
             {
                 if c.at.tier == tiers::T1
                     && matches!(c.stance, Stance::Refuse { .. })
@@ -1794,13 +1813,22 @@ pub fn write_claims_declining<L: BasisPartLoader>(
         groups.entry((c.at.file, c.at.lo, c.at.hi)).or_default().push(c);
     }
     let mut by_site: BTreeMap<(FileId, u64, u64), Claim> = BTreeMap::new();
+    // WP-898: what a refusal merges, by name.
+    let mut names_at: BTreeMap<(FileId, u64, u64), BTreeSet<Vec<u8>>> = BTreeMap::new();
     for (k, group) in groups {
+        let edits = |c: &&Claim| matches!(c.stance, Stance::Refuse { .. } | Stance::Replace { .. });
+        let edited: Vec<_> = group.iter().filter(edits).map(|c| c.anchor).collect();
         if !judge_offers.is_empty() && group.len() != 1 {
             for claim in &group {
                 judge_offers.remove(&claim.anchor);
             }
         }
         if let Some(c) = settle(group, &mut counters)? {
+            // `settle` also refuses edits that differ.
+            if builder.judged && matches!(c.stance, Stance::Refuse { .. }) {
+                let names = edited.into_iter().map(|anchor| spelled_name(ast, anchor));
+                names_at.insert(k, names.collect());
+            }
             by_site.insert(k, c);
         }
     }
@@ -2009,6 +2037,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     macro_site,
                     files,
                 )?;
+                if let Some(names) = names_at.remove(&(file, lo, hi)) {
+                    builder.set_last_names(names);
+                }
                 if let Some(cause) = none_cause {
                     builder.push_note(file, lo, hi, format!("{PIN_NONE_NOTE}{cause}").into_bytes());
                 }
@@ -2042,6 +2073,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
             && let (Some(file), Ok(lo), Ok(hi)) =
                 (files(file), u32::try_from(lo), u32::try_from(hi))
         {
+            let unanswered = offer.unanswered;
             sites.push(JudgeSite {
                 file,
                 lo,
@@ -2050,6 +2082,9 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                 start: offer.start,
                 candidates: offer.candidates,
             });
+            if unanswered {
+                builder.note_last_claim(OFFERED_NOTE.to_vec());
+            }
         }
     }
     let image = (&after_image, &withheld, &demoted, &dir_sites);
@@ -2630,6 +2665,35 @@ fn row_names(ast: &Ast, anchor: WrittenRefId) -> Vec<Symbol> {
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// The name `anchor` as it is written, with its qualifier: the first of Kiln's
+/// looked-up names of each component. A name that is no identifier, such as that of
+/// an operator, is the display of its declaration.
+fn spelled_name(ast: &Ast, anchor: WrittenRefId) -> Vec<u8> {
+    let wr = &ast.written_refs;
+    let mut parts = Vec::new();
+    let mut cur = anchor;
+    for _ in 0..MAX_NS_DEPTH {
+        let written = match wr.lookup_names(cur).first() {
+            Some(name) => name.as_ident(),
+            None => anchor_name(ast, cur),
+        };
+        parts.push(written.map_or_else(
+            || chain_name(ast, wr.get(cur)),
+            |name| ast.symbols().as_str(name).to_owned(),
+        ));
+        match wr.get(cur).qualifier.link() {
+            QualLink::Entry(q) => cur = q,
+            QualLink::Global => {
+                parts.push(String::new());
+                break;
+            }
+            QualLink::None | QualLink::Specifier => break,
+        }
+    }
+    parts.reverse();
+    parts.join("::").into_bytes()
 }
 
 /// A component's recorded declaration's name.
@@ -3421,8 +3485,12 @@ struct SiteFates {
 impl SiteFates {
     // Both arguments and replacement-list tokens can carry a stringizer.
     // Only argument records with all copies accounted for can supply a write.
-    fn argument_offer(&self, tier: Tier, side: Side) -> bool {
-        tier == Tier::MacroArgument && side == Side::M && self.guard.is_none() && self.stringized()
+    // `unanswered`: the lookup of the write was refused without an answer.
+    fn argument_offer(&self, tier: Tier, side: Side, unanswered: bool) -> bool {
+        tier == Tier::MacroArgument
+            && side == Side::M
+            && self.guard.is_none()
+            && (self.stringized() || unanswered)
     }
 
     fn stringized(&self) -> bool {
@@ -3706,6 +3774,39 @@ fn is_unkeyed_piece(piece: Option<&Piece>) -> bool {
     matches!(piece, Some(Piece::Identifier { key: None, .. } | Piece::Literal(_)))
 }
 
+/// The one cause of the guard of a whole name in a body that the judged search
+/// does not refuse for (WP-897, `spec/landed/migrate/WP-897.md`): a delivered
+/// copy that is no row of this name says nothing about the image, and every
+/// reader of the image is parsed again. Beside another cause it refuses as that
+/// one does. At a head site it refuses always: verify holds a head only when
+/// every expansion of the definition gives a name that ends at the anchor
+/// (WP-385 §4), and such a copy gives none, so the whole image would not be
+/// published.
+fn offered(site: &SiteFates, stage: Stage) -> Option<&'static str> {
+    let cause = site.guard?.cause;
+    let alone = cause == bodies::Cause::UseUnrecorded.name() && site.also.is_empty();
+    (stage == Stage::T2 && alone).then_some(cause)
+}
+
+/// The movers among the landings' anchor entities: what a head site that needs
+/// different heads is pinned by.
+fn family_pins(landings: &[Landing]) -> Pins {
+    let mut family = Pins::default();
+    for l in landings {
+        family.union(l.family.clone().unwrap_or_else(|| l.pins.clone()));
+    }
+    family
+}
+
+/// Notes and counts readings of one site at tier 0 and at tier 1 that need
+/// different text (WP-375), with the macro whose argument the bytes are.
+fn note_clash(at: &At, counters: &mut BTreeMap<String, u64>, notes: &mut BTreeSet<Vec<u8>>) {
+    *counters.entry("m4.rq.t1.tier_clash".to_owned()).or_default() += 1;
+    let mut note = b"tier_clash ".to_vec();
+    note.extend(at.macro_site.as_ref().map_or(&[][..], |m| &m.name[..]));
+    notes.insert(note);
+}
+
 /// The landings of one tier-1 or tier-2 site in one observer as one claim
 /// (§11.8 rules 1 to 4, [`landings::combine`]; tier 2, `body`, always at rung
 /// 3): `votes` the landings, notes their union,
@@ -3722,17 +3823,21 @@ fn is_unkeyed_piece(piece: Option<&Piece>) -> bool {
 /// counted once, pinned by the union; beside a landing's own refusal, or a
 /// write through a guarded landing, it adds its cause (and to an own refusal
 /// the union) to that refusal. The site's `stringized <macro>`
-/// notes are the claim's.
+/// notes are the claim's. In the judged search (`judged`) a guard that
+/// [`offered`] lifts is none, and a claim written without it says so.
 fn combine_landings(
     landings: &[Landing],
     site: Option<&SiteFates>,
     stage: Stage,
+    judged: bool,
     counters: &mut BTreeMap<String, u64>,
 ) -> Result<Option<Claim>, String> {
     let body = stage != Stage::T1;
+    let lifted = site.filter(|_| judged).and_then(|s| offered(s, stage));
+    let guarding = site.filter(|_| lifted.is_none());
     let stage = stage.name();
     let votes: Vec<landings::Vote<Vec<Piece>>> = landings.iter().map(vote).collect();
-    let site_guard = site.and_then(|s| s.guard);
+    let site_guard = guarding.and_then(|s| s.guard);
     let shape = landings::Shape { body, site_guarded: site_guard.is_some() };
     let combined = landings::combine(&votes, shape);
     // The guards that refuse: a landing that edits on its own was refused
@@ -3768,7 +3873,7 @@ fn combine_landings(
             let Some(g) = landings.iter().find_map(fired) else { return Ok(None) };
             // The site's fates refuse the edit too (§1.2 (C), (P)): their
             // cause is one more cause of the refusal, counted and noted.
-            note_site(stage, site, counters, &mut notes);
+            note_site(stage, guarding, counters, &mut notes);
             Stance::Refuse { reason: g.reason.into(), pins: all }
         }
         // The edit would write a copy of the site that is not a proved name
@@ -3776,7 +3881,7 @@ fn combine_landings(
         // `uses_disagree` by the union over every landing.
         Combined::Refused { by: landings::By::Site } => {
             let Some(g) = site_guard else { return Ok(None) };
-            note_site(stage, site, counters, &mut notes);
+            note_site(stage, guarding, counters, &mut notes);
             Stance::Refuse { reason: g.reason.into(), pins: all }
         }
         Combined::Refused { by: landings::By::Own } => {
@@ -3793,7 +3898,7 @@ fn combine_landings(
             // refusal is pinned by the union over every landing, as
             // `By::Site`'s is (a landing's cure leaves the site's guard).
             if site_guard.is_some() {
-                note_site(stage, site, counters, &mut notes);
+                note_site(stage, guarding, counters, &mut notes);
                 pins.union(all);
             }
             Stance::Refuse { reason, pins }
@@ -3819,27 +3924,23 @@ fn combine_landings(
         // entities, so that the family lands on one side (proof p6a).
         Combined::Disagree if stage == "head" => {
             note_cause(stage, "family_split", counters, &mut notes);
-            let mut family = Pins::default();
-            for l in landings {
-                family.union(l.family.clone().unwrap_or_else(|| l.pins.clone()));
-            }
-            Stance::Refuse { reason: Reason::MacroBody.into(), pins: family }
+            Stance::Refuse { reason: Reason::MacroBody.into(), pins: family_pins(landings) }
         }
         // WP-375: readings at tier 0 and at tier 1 that need different text
         // refuse the site as landings do, noted with the macro whose argument
         // the bytes are, and counted.
         Combined::Disagree => {
             if two_tiers {
-                *counters.entry("m4.rq.t1.tier_clash".to_owned()).or_default() += 1;
-                let mut note = b"tier_clash ".to_vec();
-                note.extend(at.macro_site.as_ref().map_or(&[][..], |m| &m.name[..]));
-                notes.insert(note);
+                note_clash(&at, counters, &mut notes);
             }
             Stance::Refuse { reason: Reason::UsesDisagree.into(), pins: all }
         }
     };
-    if two_tiers && matches!(stance, Stance::Replace { .. }) {
-        *counters.entry("m4.rq.t1.tier_unified".to_owned()).or_default() += 1;
+    if matches!(stance, Stance::Replace { .. }) {
+        notes.extend(lifted.map(|cause| format!("offered: {cause}").into_bytes()));
+        if two_tiers {
+            *counters.entry("m4.rq.t1.tier_unified".to_owned()).or_default() += 1;
+        }
     }
     *counters.entry(format!("m4.rq.{stage}.sites")).or_default() += 1;
     Ok(Some(Claim {
@@ -4313,6 +4414,40 @@ using namespace legacy::fs;
         });
     }
 
+    /// Two openings or directives that are refused at one place are two, unless they
+    /// are refused for the same entities. A written name is one more.
+    #[test]
+    fn wp898_refusals_without_a_name_are_told_apart_by_what_they_are_for() {
+        with_anchor(|_, file| {
+            let files = |_| {
+                let content = slip_model::hash::content_digest(b"");
+                Some(FileRef { path: b"/src/a.cpp".to_vec(), size: 0, content })
+            };
+            let mut builder = MigrateClaimBuilder::new();
+            let refuse = |builder: &mut MigrateClaimBuilder, of: u8| {
+                let of = vec![Digest([of; 32])];
+                let (reason, tier) = (Reason::DirectiveVisibilityUnknown, tiers::T0);
+                builder
+                    .push_refuse(file, 4, 7, reason, of.clone(), of, tier, None, &files)
+                    .unwrap();
+            };
+            refuse(&mut builder, 1);
+            assert!(builder.refused_names().is_empty(), "the judged search only");
+            builder.judged = true;
+            refuse(&mut builder, 1);
+            assert_eq!(builder.refused_names().len(), 1);
+            refuse(&mut builder, 2);
+            assert_eq!(builder.refused_names().len(), 2);
+            refuse(&mut builder, 1);
+            builder.set_last_names(BTreeSet::from([b"app::x".to_vec()]));
+            let rows = builder.refused_names();
+            assert_eq!(rows.len(), 3);
+            let place = |row: &super::super::super::blocks::RefusedName| (row.lo, row.hi);
+            assert!(rows.iter().all(|row| place(row) == (4, 7)));
+            assert!(rows.iter().any(|row| row.name == b"app::x"));
+        });
+    }
+
     #[test]
     fn wp448_requires_a_directive_claim_independent_of_using_shadows() {
         with_anchor(|id, _| {
@@ -4345,21 +4480,29 @@ using namespace legacy::fs;
 
     #[test]
     fn wp513_only_a_recorded_stringized_argument_can_offer() {
-        let mut fates = SiteFates::default();
-        assert!(!fates.argument_offer(Tier::MacroArgument, Side::M));
-        fates.notes.insert(b"stringized CHECK".to_vec());
-        assert!(fates.argument_offer(Tier::MacroArgument, Side::M));
-        assert!(!fates.argument_offer(Tier::MacroBody, Side::M));
-        assert!(!fates.argument_offer(Tier::File, Side::M));
-        for side in [Side::S, Side::Out] {
-            assert!(!fates.argument_offer(Tier::MacroArgument, side));
+        let plain = SiteFates::default();
+        assert!(!plain.argument_offer(Tier::MacroArgument, Side::M, false));
+        let mut stringized = SiteFates::default();
+        stringized.notes.insert(b"stringized CHECK".to_vec());
+        // WP-885: without a stringizer, only for a lookup without an answer.
+        for (mut fates, unanswered) in
+            [(stringized.clone(), false), (stringized, true), (plain, true)]
+        {
+            let offers =
+                |fates: &SiteFates, tier, side| fates.argument_offer(tier, side, unanswered);
+            assert!(offers(&fates, Tier::MacroArgument, Side::M));
+            assert!(!offers(&fates, Tier::MacroBody, Side::M));
+            assert!(!offers(&fates, Tier::File, Side::M));
+            for side in [Side::S, Side::Out] {
+                assert!(!offers(&fates, Tier::MacroArgument, side));
+            }
+            for block in [Block::Pasted, Block::Invoked, Block::Directive, Block::Unrecorded] {
+                fates.guard = Some(Guard::of_block(block));
+                assert!(!offers(&fates, Tier::MacroArgument, Side::M), "{block:?}");
+            }
+            fates.guard = Some(Guard::USE_UNRECORDED);
+            assert!(!offers(&fates, Tier::MacroArgument, Side::M));
         }
-        for block in [Block::Pasted, Block::Invoked, Block::Directive, Block::Unrecorded] {
-            fates.guard = Some(Guard::of_block(block));
-            assert!(!fates.argument_offer(Tier::MacroArgument, Side::M), "{block:?}");
-        }
-        fates.guard = Some(Guard::USE_UNRECORDED);
-        assert!(!fates.argument_offer(Tier::MacroArgument, Side::M));
     }
 
     // Each chain fault's refusal and cause (design macro-sites §6 A1). A record
@@ -4524,7 +4667,7 @@ using namespace legacy::fs;
                 landing(0b10, refuse_every_field(2, b, "b", 4)),
             ];
             let mut counters = BTreeMap::new();
-            let c = combine_landings(&landings, None, Stage::T1, &mut counters)
+            let c = combine_landings(&landings, None, Stage::T1, false, &mut counters)
                 .expect("combines")
                 .expect("a claim");
             let Stance::Refuse { pins, .. } = c.stance else { panic!("a refusal") };
@@ -4570,7 +4713,7 @@ using namespace legacy::fs;
             ];
             for (landings, want) in cases {
                 let mut counters = BTreeMap::new();
-                let c = combine_landings(&landings, Some(&site), Stage::T2, &mut counters)
+                let c = combine_landings(&landings, Some(&site), Stage::T2, false, &mut counters)
                     .expect("combines")
                     .expect("a claim");
                 let Stance::Refuse { reason, .. } = c.stance else { panic!("a refusal") };
@@ -4579,6 +4722,80 @@ using namespace legacy::fs;
                     assert!(c.notes.contains(format!("cause {cause}").as_bytes()), "{cause}");
                     assert_eq!(counters.get(&format!("m4.rq.t2.{cause}")), Some(&1), "{cause}");
                 }
+            }
+        });
+    }
+
+    /// WP-897: in the judged search a whole name in a body whose fates give the
+    /// one cause `use_unrecorded` is written as its landings say, with a note,
+    /// and neither refused nor counted for it. Any further cause, any other
+    /// cause, a head site, tier 1 and every other mode refuse as before, and a
+    /// landing's own refusal stands.
+    #[test]
+    fn wp897_an_unrecorded_copy_alone_refuses_no_whole_name_in_the_judged_search() {
+        let a = Symbol::from_index(1);
+        with_anchor(|anchor, file| {
+            let landing = |tier: u64, want: Stance| Landing {
+                anchor,
+                at: At { file, lo: 0, hi: 1, tier, macro_site: None },
+                want: Want::Claim(want),
+                rooted: Some(Vec::new()),
+                pins: Pins::default(),
+                guard: None,
+                family: None,
+                next_rung: None,
+            };
+            let edit = || Stance::Replace {
+                pieces: Vec::new(),
+                rung: 3,
+                unkeyed: false,
+                pins: Pins::default(),
+            };
+            let fates = |cause, also: &[&'static str]| SiteFates {
+                guard: Some(Guard { reason: Reason::MacroBody, cause }),
+                also: also.to_vec(),
+                notes: BTreeSet::new(),
+            };
+            let combine = |landings: &[Landing], site: &SiteFates, stage, judged| {
+                let mut counters = BTreeMap::new();
+                let claim = combine_landings(landings, Some(site), stage, judged, &mut counters);
+                (claim.expect("combines").expect("a claim"), counters)
+            };
+            let alone = fates("use_unrecorded", &[]);
+            let more = fates("use_unrecorded", &["stringized_only"]);
+            for (stage, tier) in
+                [(Stage::T2, tiers::T2), (Stage::Head, tiers::T2), (Stage::T1, tiers::T1)]
+            {
+                let edits = [landing(tier, edit()), landing(tier, edit())];
+                let refused = |site: &SiteFates, judged| {
+                    let (c, counters) = combine(&edits, site, stage, judged);
+                    let Stance::Refuse { reason, .. } = c.stance else { panic!("{stage:?}") };
+                    assert_eq!(reason, Why::from(Reason::MacroBody), "{stage:?}");
+                    let cause = site.guard.expect("a guard").cause;
+                    assert!(c.notes.contains(format!("cause {cause}").as_bytes()), "{stage:?}");
+                    let counter = format!("m4.rq.{}.{cause}", stage.name());
+                    assert_eq!(counters.get(&counter), Some(&1), "{stage:?}");
+                };
+                refused(&alone, false);
+                refused(&more, true);
+                for cause in ["pasted", "invoked", "directive_use", "record_gap"] {
+                    refused(&fates(cause, &[]), true);
+                }
+                if stage != Stage::T2 {
+                    refused(&alone, true);
+                    continue;
+                }
+                let (c, counters) = combine(&edits, &alone, stage, true);
+                assert!(matches!(c.stance, Stance::Replace { rung: 3, .. }), "{stage:?}");
+                assert_eq!(c.notes, BTreeSet::from([b"offered: use_unrecorded".to_vec()]));
+                let counter = format!("m4.rq.{}.use_unrecorded", stage.name());
+                assert_eq!(counters.get(&counter), None);
+
+                let own = [landing(tier, refuse_every_field(1, a, "a", 3)), landing(tier, edit())];
+                let (c, _) = combine(&own, &alone, stage, true);
+                let Stance::Refuse { reason, .. } = c.stance else { panic!("{stage:?}") };
+                assert_eq!(reason, Why::from(Reason::UsesDisagree), "{stage:?}");
+                assert!(c.notes.is_empty(), "{stage:?}: {:?}", c.notes);
             }
         });
     }

@@ -8,7 +8,7 @@ mod app;
 // The library modules address their siblings via crate:: paths.
 use app::{
     args, case_scratch, census, commands, declare, enumerate, image, locate, migrate_run,
-    migrate_survey, negatives, ownership_fold, run, skipped_includes, status, survey_key,
+    migrate_survey, negatives, ownership_fold, run, skipped_includes, status, survey_key, symbols,
     transform, units, verify_cmd, verify_diagnostics, verify_job, verify_sites, version_line,
     worker,
 };
@@ -228,6 +228,11 @@ fn check_split(mode: &str) {
         let actions: Vec<_> =
             rows(&summary, "replays").iter().map(|r| field(r, "action")).collect();
         assert_eq!(actions, ["step_back", "step_back"]);
+        // The comparison of what is emitted refuses no reader here (WP-713).
+        // This is no proof that it leaves out a reader with a split mover:
+        // on this path verify's own answer already refuses that reader. The
+        // proof is `wp713_a_split_reader_is_not_asked_about`.
+        assert!(rows(&summary, "unconfirmed").is_empty(), "{summary:?}");
         // Without the placement records the report has no row for f. The
         // separate verify below still checks the declaration.
         if mode == "last" {
@@ -314,11 +319,11 @@ namespace legacy { template<class T> int f(T*, Arg*); }\n";
 /// entities. Equal texts are one candidate (WP-610), so no judgment is of a
 /// text that was judged before.
 ///
-/// No step is left for a.cpp and b.cpp then, so all that they read stays, and
-/// a second search starts with a new plan. In the first program nothing is
-/// left to move, and both the summary and the console say so and why. In the
-/// second one n.cpp has a unit of its own, which moves
-/// and needs a step in each of the two searches.
+/// No step is left for a.cpp and b.cpp then, so what the refuted name names stays
+/// (WP-884), and a second search starts with a new plan. In the first program
+/// nothing is left to move, and both the summary and the console say so and why. In
+/// the second one `f` is, in the file that has `S` too. In the third one n.cpp has a
+/// unit of its own as well. What moves needs a step in each of the two searches.
 fn check_audit() {
     let types = "#pragma once
 namespace legacy { struct S { int v; }; inline int f() { return 1; } }
@@ -349,7 +354,7 @@ int h() { return legacy::g(); }
     // The report has the steps of the last search only. With three judgments
     // the first search is the last.
     let run = |files: &[(&str, &str)], judgments, standard| {
-        let options = ["--judged-control", "--judge-rounds", judgments];
+        let options = ["--judged-control", "--back-out", "--judge-rounds", judgments];
         let audit = [("WP584_AUDIT", "1")];
         let (root, stderr) = run_files("audit", &audit, files, "", standard, &options);
         let summary = summary(&root);
@@ -366,6 +371,11 @@ int h() { return legacy::g(); }
     };
     let mut with_apart = files.clone();
     with_apart.push(("n.cpp", apart));
+    let types_alone = types.replace("inline int f() { return 1; } ", "");
+    let main_alone = main.replace("legacy::f()", "1");
+    let mut alone = files.clone();
+    alone[0].1 = &main_alone;
+    alone[4].1 = &types_alone;
     for standard in ["c++17", "c++20", "c++23"] {
         let (root, summary, states, audits) = run(&files, "3", standard);
         assert_eq!(field(&summary, "stop_reason"), "budget_exhausted");
@@ -375,25 +385,27 @@ int h() { return legacy::g(); }
         let texts = [["acme::", "acme::"], ["::acme::", "::acme::"], ["::acme::", "acme::"]];
         assert_eq!(built::judged_texts(&root, judged(&summary), sites), texts, "{summary:?}");
 
-        // `n.cpp` has no part in the rejection, and its step is made again.
-        let first = [(0, 1), (1, 3), (1, 3), (0, 4), (0, 4)];
-        let more = [(0, 1), (2, 3), (2, 3), (0, 4), (1, 5), (1, 5)];
+        // `n.cpp` has no part in the rejection, and its step is made again. So is the
+        // step of `f`: a refuted name keeps back what it names, and the rest moves.
+        let first = [(0, 1), (1, 3), (1, 3), (0, 4), (1, 5), (1, 5)];
+        let more = [(0, 1), (2, 3), (2, 3), (0, 4), (2, 5), (2, 5)];
+        let none = [(0, 1), (0, 2), (0, 2), (0, 3), (0, 3)];
         let ends = [
-            (&files, "base_verified", &[][..], &first[..]),
-            (&with_apart, "refusal_free", &["accepted"], &more),
+            (&alone, "base_verified", 2, &[][..], &none[..]),
+            (&files, "refusal_free", 3, &["accepted"], &first),
+            (&with_apart, "refusal_free", 3, &["accepted", "accepted"], &more),
         ];
-        for (files, end, steps, searches) in ends {
+        for (files, end, judgments, steps, searches) in ends {
             let (root, summary, states, audits) = run(files, "40", standard);
             assert_eq!(field(&summary, "stop_reason"), end, "{summary:?}");
             assert_eq!(states, steps, "{summary:?}");
             assert_eq!(audits, after(searches));
             let [stay] = rows(judged(&summary), "stays") else { panic!("{summary:?}") };
             // The first search's: those of the second one are in the control.
-            assert_eq!(stay.get("judgments").unwrap().as_u64(), Some(3));
+            assert_eq!(stay.get("judgments").unwrap().as_u64(), Some(judgments));
             let units = rows(stay, "units").iter();
-            let mut held: Vec<_> = units.map(|u| [field(u, "name"), field(u, "reason")]).collect();
-            held.sort_unstable();
-            assert_eq!(held, [["legacy::S", "inputs"], ["legacy::f()", "inputs"]]);
+            let held: Vec<_> = units.map(|u| [field(u, "name"), field(u, "reason")]).collect();
+            assert_eq!(held, [["legacy::S", "refuted_name"]]);
             let why = rows(stay.get("unpublished").unwrap(), "readers").iter();
             let mut why: Vec<_> =
                 why.map(|r| field(r, "main").rsplit_once('/').unwrap().1).collect();
@@ -403,32 +415,46 @@ int h() { return legacy::g(); }
             assert_eq!(patch.is_empty(), end == "base_verified", "{patch}");
             let movers = rows(summary.get("sides").unwrap(), "movers");
             assert_eq!(movers.len(), steps.len(), "{summary:?}");
-            if patch.is_empty() {
-                check_console(&root);
-            } else {
-                let units = ["m.cpp", "a.cpp", "b.cpp", "c.cpp", "n.cpp"];
-                built::same_value(&root, field(&summary, "overlay"), &units, "h()", 12);
+            let units = ["m.cpp", "a.cpp", "b.cpp", "c.cpp", "n.cpp"];
+            match steps.len() {
+                0 => check_console(&root),
+                // `m.cpp` alone has a value, 1.
+                1 => {
+                    let overlay = field(&summary, "overlay");
+                    built::same_value(&root, overlay, &units[..4], "program()", 11);
+                }
+                _ => built::same_value(&root, field(&summary, "overlay"), &units, "h()", 12),
             }
         }
     }
 }
 
-/// Nothing moved, and the console names the readers that hold everything back.
+/// Nothing moved, and the console names the first reader that was rejected and what
+/// stays for it.
 fn check_console(root: &Path) {
     let text = fs::read_to_string(root.join("console")).unwrap();
     let (first, more) = text.split_once('\n').unwrap();
     assert!(first.starts_with("migrate run: 1 round(s) (base_verified), "), "{first}");
     assert!(first.contains(", 0 changed file(s), "), "{first}");
-    assert!(first.contains(", 0 movers, 2 stayers, "), "{first}");
-    let [a, b] = ["a.cpp", "b.cpp"].map(|file| root.join("src").join(file).display().to_string());
-    let why = "diagnostic: reference to 'acme' is ambiguous";
+    assert!(first.contains(", 0 movers, 1 stayers, "), "{first}");
     let expected = [
         "judged control: nothing to publish, 1 judgment(s)".to_owned(),
-        format!("first rejected {a}: {why}"),
-        format!("stays all that {a} reads: 2 mover(s) held back, {why}"),
-        format!("stays all that {b} reads: 2 mover(s) held back, {why}"),
+        format!("first rejected {}: diagnostic", root.join("src/a.cpp").display()),
+        "stays legacy::S: refuted_name".to_owned(),
     ];
     assert_eq!(more.lines().collect::<Vec<_>>(), expected);
+    // The list says why each reader was refused.
+    let summary = summary(root);
+    let [stay] = rows(judged(&summary), "stays") else { panic!("{summary:?}") };
+    let readers = rows(stay.get("unpublished").unwrap(), "readers");
+    assert!(!readers.is_empty(), "{stay:?}");
+    for reader in readers {
+        let why = |row: &Value| {
+            let evidence = row.get("evidence").unwrap();
+            field(evidence, "message") == "reference to 'acme' is ambiguous"
+        };
+        assert!(rows(reader, "rows").iter().any(why), "{reader:?}");
+    }
 }
 
 fn judged(summary: &Value) -> &Value {
@@ -446,7 +472,8 @@ int g(){return legacy::k();}
 ";
     let files = [("m.cpp", main), ("b.cpp", "int main() {}\n")];
     let faults = [("WP584_AUDIT", "1"), ("WP584_FAULT", times)];
-    let (root, _) = run_files(stop, &faults, &files, "", "c++20", &["--judged-control"]);
+    let (root, _) =
+        run_files(stop, &faults, &files, "", "c++20", &["--judged-control", "--back-out"]);
     let summary = summary(&root);
     let control = judged(&summary);
     assert_eq!((field(&summary, "stop_reason"), field(control, "stop")), (stop, stop));

@@ -2,7 +2,7 @@
 //! `legacy`, each with its end at this pin. Kiln `93c1f65b6` ends the same way. The
 //! values are those of GCC 13, GCC 14 and Clang. The two programs of this kind that end
 //! wrong are in `wp630_flipped_value.rs`
-//! (`wp630_known_wrong_a_lost_attempt_changes_the_order_of_start_up`).
+//! (`wp630_a_lost_attempt_that_changes_the_order_of_start_up_is_refused`).
 use super::built::with_linker;
 use super::wp463_ladders;
 use super::wp584_compilers::code_at;
@@ -12,6 +12,7 @@ use super::wp636_stays::lost;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
+const CLOSED: &[&str] = &["--judged-control", "--closed-world"];
 
 /// A run over all `.cpp` of `files`: patch, verify's report, summary, and the values of
 /// `a.cpp` before the edit and of its image, one for each compiler, Clang last.
@@ -126,9 +127,11 @@ template <class T> int show(const T &v) {
 /// said `verified` until Kiln WP-5745, as the attempt had an account of all that it looked
 /// up. It has none since then, so the three rows that differ reject the image: an attempt
 /// of the dependency's operator, of the trait, and of `std::enable_if_t`. No mode publishes
-/// anything, with or without `--judge-rounds`. The account would bring the image back.
+/// anything, with or without `--judge-rounds`, but for the engine in a closed world: there
+/// the compiler emits the same for the reader, which decides about the rows (WP-799).
 #[test]
-fn wp802_known_loss_a_trait_whose_failed_attempt_vanishes() {
+fn wp802_a_trait_whose_failed_attempt_vanishes_is_published_in_a_closed_world() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let (dependency, kit) = (format!("{STREAM}}}\n"), KIT.replace("CALL", "v"));
     let files = [
@@ -157,6 +160,14 @@ fn wp802_known_loss_a_trait_whose_failed_attempt_vanishes() {
             };
             assert_eq!(lost(&tag, &summary, &patch), why, "{tag}");
             assert_eq!(values[0], vec![40; gcc.len() + 1], "{tag}");
+        }
+        // In a closed world the compiled code decides about the three rows (WP-799).
+        for options in [CLOSED, &[ENGINE, &["--closed-world"]].concat()] {
+            let tag = format!("vanished-attempt-closed-{}-{standard}", options.len());
+            let (patch, _, summary, values) = migrated(&gcc, &tag, standard, options, &files);
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            assert!(patch.contains("+namespace acme {"), "{tag}: {patch}");
+            assert_eq!(values, vec![vec![40; gcc.len() + 1]; 2], "{tag}");
         }
     }
 }
@@ -229,6 +240,7 @@ fn wp630_a_refused_directive_stays_and_the_rest_moves() {
 /// cause: without them it ends the same way.
 #[test]
 fn wp630_a_trait_whose_failed_attempt_has_an_open_account_stays() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let row = vec![43; gcc.len() + 1];
     let printable = "template <class T, class E = void> struct stream_switch {\n\

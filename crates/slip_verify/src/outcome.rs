@@ -19,6 +19,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::compare::AssertionPair;
 use slip_model::digests::{Group, Unit};
 use slip_model::keys::{Key, KeyKind};
 use slip_model::verdict::{
@@ -52,7 +53,12 @@ pub const OPERANDS: &str = "operands";
 
 /// The causes a substitution sentinel stands for (R5): its table is not
 /// whole, or its keys are off. `unkeyed` is the one sentinel R3 waives.
-const NOT_WHOLE: [&str; 7] = [
+///
+/// `lookup-incomplete` is no sentinel: the front end marks one lookup whose set
+/// can lack a candidate, and it can lack the same one in both images. A row
+/// with it shows nothing by being equal, so its reader is refused here and is
+/// not one of [`undecided`]: no compiler is asked about it.
+const NOT_WHOLE: [&str; 8] = [
     "unaccounted substitution/off",
     "unaccounted substitution/prefix-keys",
     "unaccounted substitution/module-keys",
@@ -60,6 +66,7 @@ const NOT_WHOLE: [&str; 7] = [
     "unaccounted substitution/incomplete",
     "unaccounted substitution/local",
     "unaccounted substitution/kind",
+    "unaccounted substitution/lookup-incomplete",
 ];
 
 /// The counters R5 reads on both shards; each must be present and 0.
@@ -86,6 +93,9 @@ pub struct KeyFacts {
     /// For a substitution: the template substituted into; for an operand
     /// unit's key or matched defaults, the entity. Otherwise empty.
     pub template: String,
+    /// `slip_digest::OutcomeKey::choices`: of each substitution unit of the
+    /// key, how many choices the front end did not record.
+    pub choices: Vec<Option<u16>>,
 }
 
 /// One image as the tier reads it.
@@ -309,7 +319,7 @@ pub fn by_outcome_with_nominations(
             }
         }
         for k in image.keys {
-            if let Some(c) = k.causes.iter().find(|c| NOT_WHOLE.contains(&c.as_str())) {
+            if let Some(c) = k.causes.iter().find(|c| not_whole(c)) {
                 return Err(Refused::NotWhole { post: is_post, cause: c.clone() });
             }
         }
@@ -396,6 +406,133 @@ pub fn by_outcome_with_nominations(
         templates_more: more,
         nominations: nominations.to_vec(),
     })
+}
+
+/// The rows that speak against an observer that a comparison of what the
+/// compiler emits may decide.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Undecided<'a> {
+    /// How many are undecided and equal in both images.
+    pub equal: u64,
+    /// Those that differ or stand in one image only, strictly ascending by key.
+    pub differing: Vec<&'a Finding>,
+}
+
+/// Of an observer that [`by_outcome_with_nominations`] refuses, the rows that
+/// only say what a template could find, if they are all that speaks against it
+/// (WP-794, WP-799). `None` for any other observer.
+///
+/// THIS ACCEPTS NOTHING. An undecided row leaves open what the front end did
+/// not record, and a derived row that differs may stand for another choice. The
+/// answer only says that a comparison of what the compiler emits would decide
+/// the observer, which a migration with ladders makes (`spec/migrate.md`).
+///
+/// An undecided row is equal when both walks have the key indeterminate, with
+/// the same unit kinds, causes, pending defaults and number of choices that
+/// are not recorded, and with the same units ([`same_units`]). Any other row
+/// of what a template could find differs, and so does each `derived_changed`
+/// one, and each `changed` one whose key is in `sets_only`
+/// ([`crate::compare::Comparison::sets_only`], ascending; WP-875). The `removed`
+/// and the `added` row of a pair of `assertions`
+/// ([`crate::compare::Comparison::assertion_pairs`]; WP-877) are ONE row that
+/// differs, listed as the `removed` one; a pair of which a side has no finding
+/// refuses, and so does each other `removed` or `added` row. An undecided
+/// declaration of the observer's own has to be equal, else it refuses, and so
+/// does any other `changed` row. Every other finding has to be a side of a
+/// cleared nomination, which R1 waives: each is used exactly once. R5 holds as
+/// for the tier: where a table is not whole or a counter is not 0, a missing
+/// row would not show.
+pub fn undecided<'a>(
+    findings: &'a [Finding],
+    pre: &Image<'_>,
+    post: &Image<'_>,
+    nominations: &[ClearedNomination],
+    sets_only: &[Digest],
+    assertions: &[AssertionPair],
+) -> Option<Undecided<'a>> {
+    let whole = |image: &Image<'_>| {
+        PRECONDITIONS.iter().all(|name| {
+            image.counters.iter().find(|c| c.name == *name).is_some_and(|c| c.value == 0)
+        }) && image
+            .keys
+            .iter()
+            .all(|k| !k.causes.is_empty() && k.causes.iter().all(|c| !not_whole(c)))
+    };
+    if !whole(pre) || !whole(post) {
+        return None;
+    }
+    let mut sides = nomination_sides(nominations);
+    if sides.len() != 2 * nominations.len() {
+        return None;
+    }
+    let mut gone: BTreeSet<Digest> = assertions.iter().map(|p| p.gone).collect();
+    let mut new: BTreeSet<Digest> = assertions.iter().map(|p| p.new).collect();
+    if gone.len() != assertions.len() || new.len() != assertions.len() {
+        return None;
+    }
+    let mut keys = BTreeSet::new();
+    let mut out = Undecided::default();
+    for f in findings {
+        let key = f.key?;
+        if sides.remove(&(key, f.kind)) {
+            continue;
+        }
+        if !keys.insert(key) {
+            return None;
+        }
+        let same = match f.kind {
+            FindingKind::DerivedChanged => false,
+            FindingKind::Removed if gone.remove(&key) => false,
+            FindingKind::Added if new.remove(&key) => continue,
+            FindingKind::Changed if sets_only.binary_search(&key).is_ok() => false,
+            FindingKind::DerivedIndeterminate => same_undecided(&key, pre, post),
+            // The comparison of a declaration's units ends at the first open
+            // one, so a difference in another unit does not show here.
+            FindingKind::Indeterminate if same_undecided(&key, pre, post) => true,
+            _ => return None,
+        };
+        if same {
+            out.equal += 1;
+        } else {
+            out.differing.push(f);
+        }
+    }
+    out.differing.sort_unstable_by_key(|f| f.key);
+    // An undecided key without a finding, or a side left over: the inputs do
+    // not belong together.
+    let found = |image: &Image<'_>| image.keys.iter().all(|k| keys.contains(&k.key));
+    let whole = sides.is_empty() && gone.is_empty() && new.is_empty();
+    (!keys.is_empty() && whole && found(pre) && found(post)).then_some(out)
+}
+
+/// Whether every cause of `finding`'s key, in both images, is a substitution
+/// whose rows the front end does not account for (WP-948).
+pub fn substitution_alone(finding: &Finding, pre: &[KeyFacts], post: &[KeyFacts]) -> bool {
+    let alone = |keys: &[KeyFacts]| {
+        finding.key.and_then(|key| facts_of(keys, &key)).is_some_and(|k| {
+            !k.causes.is_empty()
+                && k.causes.iter().all(|c| c.starts_with("unaccounted substitution/"))
+        })
+    };
+    finding.kind.has_cause() && finding.pre == finding.post && alone(pre) && alone(post)
+}
+
+/// Whether both images leave `key` undecided in the same way.
+fn same_undecided(key: &Digest, pre: &Image<'_>, post: &Image<'_>) -> bool {
+    let (Some(p), Some(q)) = (facts_of(pre.keys, key), facts_of(post.keys, key)) else {
+        return false;
+    };
+    // `template` is a name to print, and the walks can print it apart.
+    p.kinds == q.kinds
+        && p.causes == q.causes
+        && p.subst_kind == q.subst_kind
+        && p.pending_defaults == q.pending_defaults
+        && p.choices == q.choices
+        && same_units(key, pre.groups, post.groups)
+}
+
+fn not_whole(cause: &str) -> bool {
+    NOT_WHOLE.contains(&cause)
 }
 
 fn nomination_sides(nominations: &[ClearedNomination]) -> BTreeSet<(Digest, FindingKind)> {

@@ -119,8 +119,8 @@ pub(super) fn stale(report: &Value) -> Vec<&str> {
 /// again when what the name finds stays, so no pin helps, and the whole file stays,
 /// also `k`, which has nothing to do with the name.
 ///
-/// The judged engine ends as at the pin before: it moves the first program and
-/// publishes nothing of the three others, whose name it cannot respell (WP-671).
+/// The judged engine moves the first program. In the three others it cannot respell
+/// the name (WP-671): what the name finds stays, and `k` moves (WP-884).
 ///
 /// At the pin before, the first program moved and returned 4. Of the three others
 /// only what the name finds stayed (`dependent_member_qualifier`), and `k` moved.
@@ -136,6 +136,7 @@ pub(super) fn stale(report: &Value) -> Vec<&str> {
 /// `verified` again, as they were at the pin before this one.
 #[test]
 fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file() {
+    let _back_out = back_out::back_out();
     let outside = "namespace legacy { namespace In { struct Base { int m() { return 4; } }; } }\n\
                    struct D : legacy::In::Base {};\n";
     let programs = [
@@ -216,7 +217,13 @@ fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file()
             wp343_verified(&tag, &report, &patch);
         } else {
             let row = ("diagnostic", "use of undeclared identifier 'legacy'");
-            assert_eq!(rejected(&tag, &summary, &patch), [row], "{tag}");
+            assert_eq!(first_rejected(&tag, &summary), [row], "{tag}");
+            assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{tag}");
+            let found = (vec!["legacy::In::Base"], "refuted_name", vec!["a.cpp"]);
+            assert_eq!(stays(&summary), [found], "{tag}");
+            assert!(patch.contains("+namespace acme { int k()"), "{tag}: {patch}");
+            let edits = patch.lines().filter(|l| l.starts_with(['+', '-']));
+            assert!(!edits.into_iter().any(|l| l.contains("Base")), "{tag}: {patch}");
         }
     }
 }
@@ -389,6 +396,7 @@ fn argument_is_kept(tag: &str, kept: bool, patch: &str, summary: &Value) {
 /// the same patch, byte for byte: the stay adds no image that a user could not ask for.
 #[test]
 fn wp630_known_loss_an_enumerator_whose_name_the_destination_has_keeps_the_file() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let conflict = "target of using declaration conflicts with declaration already in scope";
     for (kind, declared, unit) in [
@@ -472,6 +480,7 @@ fn wp630_known_loss_an_enumerator_whose_name_the_destination_has_keeps_the_file(
 /// does, with g++ 13, g++ 14 and clang++ 19.
 #[test]
 fn wp630_known_loss_a_staying_user_of_an_enumerator_keeps_the_file() {
+    let _back_out = back_out::back_out();
     let using = "enum class E { a = 4 }; using enum E;";
     let inner = "enum class E { a = 4 }; namespace x { using enum E; }";
     let written = "enum class E { a = 4 }; namespace x { using E::a; }";

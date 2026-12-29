@@ -49,6 +49,7 @@ use slip_model::Shard;
 use slip_model::verdict::FindingKind;
 use slip_verify::run::RECORDED_PART_COUNTER;
 
+use super::emitted_images::{clang, gccs as gccs_of};
 use super::*;
 
 use super::wp463_ladders::{report, rows};
@@ -89,8 +90,8 @@ struct Program<'a> {
     causes: Vec<&'a str>,
     /// The units that verify lists under `strings` for its image, sorted.
     strings: Vec<&'a str>,
-    /// The first finding of the engine's first judgment: the kind, the node and
-    /// its line. For a program that the other modes keep without giving up its
+    /// The findings of the engine's first judgment, sorted: the kind, the node and
+    /// its line (or header) of each. For a program that the other modes keep without giving up its
     /// reader, so that `why` has no row.
     engine_row: Option<&'a str>,
     /// By path from the owned tree: `<program>.cpp`, `<program>_<file>`, or
@@ -405,6 +406,13 @@ impl Run {
         files
     }
 
+    /// How many changed texts the comparison of the compiled programs lists for `p`.
+    fn texts(&self, p: &Program<'_>) -> usize {
+        let readers = get_field(&self.summary, "emitted").unwrap().as_array().unwrap();
+        let of_it = readers.iter().filter(|reader| p.has(reader, "main"));
+        of_it.map(|reader| rows(reader, "texts").len()).sum()
+    }
+
     /// What `slip verify` lists under `strings` for each of `programs`, by name:
     /// the units that it accepts with a changed literal, by the rule for a
     /// stringised macro argument (`spec/verify.md` §4.4). It verifies each. The
@@ -521,13 +529,26 @@ pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     row.map(|(_, k, name)| format!("{} {name}", kind(k)))
 }
 
-/// The first finding of a reader that the judged engine rejected.
-fn first_finding(reader: &Value) -> Option<String> {
-    let row = rows(reader, "rows").iter().find(|r| get_str(r, "reason") == Some("finding"))?;
-    let evidence = get_field(row, "evidence")?;
-    let at = get_field(evidence, "pre")?;
-    let [kind, node] = [get_str(evidence, "kind")?, get_str(at, "node")?];
-    Some(format!("{kind} {node} {}", get_u64(at, "line")?))
+/// The findings of a reader that the judged engine rejected. The summary has them
+/// by an id that has the path of the scratch in it, so they are sorted. A row in a header
+/// of the library has the header's name for the line, which differs between versions.
+fn findings(reader: &Value) -> String {
+    let rows = rows(reader, "rows").iter();
+    let rows = rows.filter(|r| get_str(r, "reason") == Some("finding"));
+    let mut found: Vec<_> = rows
+        .map(|row| {
+            let evidence = get_field(row, "evidence").unwrap();
+            let at = get_field(evidence, "pre").unwrap();
+            let [kind, node] = [get_str(evidence, "kind"), get_str(at, "node")].map(Option::unwrap);
+            let path = Path::new(get_str(at, "path").unwrap());
+            if path.starts_with("/usr") {
+                return format!("{kind} {node} {}", path.file_name().unwrap().display());
+            }
+            format!("{kind} {node} {}", get_u64(at, "line").unwrap())
+        })
+        .collect();
+    found.sort_unstable();
+    found.join(", ")
 }
 
 /// What the judged engine does with all programs of a database at once: how many
@@ -609,9 +630,10 @@ fn check_with(
             let published: Vec<_> =
                 results.iter().filter(|(_, after)| is_published(after)).map(|(p, _)| *p).collect();
             for (p, listed) in published.iter().zip(run.strings(&published)) {
-                if listed != p.strings {
+                let texts = if mode == 0 { usize::from(!listed.is_empty()) } else { run.texts(p) };
+                if listed != p.strings || texts != usize::from(!listed.is_empty()) {
                     let mode = ["ordinary", "ladders", "engine"][mode];
-                    wrong.push(format!("{}, {mode}: strings {listed:?}", p.name));
+                    wrong.push(format!("{}, {mode}: strings {listed:?}, {texts} text(s)", p.name));
                 }
             }
         }
@@ -665,7 +687,7 @@ fn check_with(
             assert_eq!(first, at_once(tag), "{tag}: readers refused at first, files published");
             for p in left.iter().filter(|p| p.engine_row.is_some()) {
                 let reader = rejected.iter().find(|(reader, _)| p.has(reader, "main"));
-                let row = reader.and_then(|(reader, _)| first_finding(reader));
+                let row = reader.map(|(reader, _)| findings(reader));
                 assert_eq!(row.as_deref(), p.engine_row, "{tag}: {}", p.name);
             }
         }
@@ -763,6 +785,12 @@ fn kept(p: &Program<'_>) -> bool {
     p.after == [After::Kept; 3]
 }
 
+/// The gate rejects the program, and only the engine publishes it, with another
+/// spelling, so that it does what it did.
+fn respelled(p: &Program<'_>) -> bool {
+    p.after == [After::Kept, After::Kept, After::Published(p.before)]
+}
+
 /// The program is published and does what it did, in the ordinary mode and
 /// with site ladders; the engine publishes it so or not at all.
 fn moved(p: &Program<'_>) -> bool {
@@ -805,6 +833,7 @@ fn lost(p: &Program<'_>) -> bool {
 
 #[test]
 fn a_changed_row_rejects() {
+    let _back_out = back_out::back_out();
     check("entity", include_str!("derived_rows/entity.txt"), kept);
     check("one-image", include_str!("derived_rows/one_image.txt"), kept);
     check("indeterminate", include_str!("derived_rows/indeterminate.txt"), kept);
@@ -813,7 +842,10 @@ fn a_changed_row_rejects() {
 /// No unit is exempt: what a lookup found is a row like any other.
 #[test]
 fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
-    check("closures", include_str!("derived_rows/closures_in_types.txt"), kept);
+    let _back_out = back_out::back_out();
+    check("closures", include_str!("derived_rows/closures_in_types.txt"), |p| {
+        if p.name.starts_with("closure_") { respelled(p) } else { kept(p) }
+    });
     let twins = |right: fn(&str) -> bool| {
         move |p: &Program<'_>| if right(p.name) { moved(p) } else { kept(p) }
     };
@@ -827,6 +859,7 @@ fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
 
 #[test]
 fn a_recorded_part_that_differs_rejects() {
+    let _back_out = back_out::back_out();
     check("recorded", include_str!("derived_rows/recorded_part_differs.txt"), |p| {
         if p.name.starts_with("plain_") { moved(p) } else { kept(p) }
     });
@@ -837,6 +870,7 @@ fn a_recorded_part_that_differs_rejects() {
 /// difference the wrong programs change their value. `right_` is the cost.
 #[test]
 fn a_candidate_met_in_one_image_only_rejects() {
+    let _back_out = back_out::back_out();
     check("found-sets", include_str!("derived_rows/found_sets.txt"), |p| {
         if p.name.starts_with("right_") { lost(p) } else { kept(p) }
     });
@@ -847,6 +881,7 @@ fn a_candidate_met_in_one_image_only_rejects() {
 /// them: the `right_` programs move, their `wrong_` twins do not.
 #[test]
 fn an_attempt_in_a_local_declaration_is_judged_with_its_function() {
+    let _back_out = back_out::back_out();
     check("holder", include_str!("derived_rows/holder_without_unit.txt"), |p| {
         if p.name.starts_with("wrong_") { kept(p) } else { moved(p) }
     });
@@ -910,16 +945,19 @@ fn a_block_scope_declaration_moves_with_its_function_23() {
 
 #[test]
 fn a_failed_attempt_is_judged_where_it_is_written_17() {
+    let _back_out = back_out::back_out();
     local_places("17");
 }
 
 #[test]
 fn a_failed_attempt_is_judged_where_it_is_written_20() {
+    let _back_out = back_out::back_out();
     local_places("20");
 }
 
 #[test]
 fn a_failed_attempt_is_judged_where_it_is_written_23() {
+    let _back_out = back_out::back_out();
     local_places("23");
 }
 
@@ -927,6 +965,7 @@ fn a_failed_attempt_is_judged_where_it_is_written_23() {
 /// Without that unit the change is in an operand unit, or in no row.
 #[test]
 fn a_body_of_a_local_type_rejects() {
+    let _back_out = back_out::back_out();
     check("local-bodies", include_str!("derived_rows/local_bodies.txt"), kept);
 }
 
@@ -938,6 +977,7 @@ fn a_body_of_a_local_type_that_keeps_its_meaning_moves() {
 /// The same in a function template.
 #[test]
 fn a_body_of_a_local_type_in_a_template_rejects() {
+    let _back_out = back_out::back_out();
     let fixture = include_str!("derived_rows/local_bodies_in_templates.txt");
     check(
         "local-templates",
@@ -978,6 +1018,21 @@ fn write_files(root: &Path, p: &Program<'_>, edit: impl Fn(&str) -> String) {
 /// The run of everything in `root` with `flags` stops with `error` and
 /// publishes nothing.
 fn stops(root: &Path, p: &Program<'_>, mode: &str, flags: &[&str], error: &str) {
+    let compiler = oracle::oracle().as_command_word();
+    let (code, out, err) = run_nothing_published(root, p, mode, flags, compiler);
+    assert_eq!(code, 1, "{}, {mode}: {out}\n{err}", p.name);
+    assert!(err.contains(error), "{}, {mode}: {err}", p.name);
+}
+
+/// Runs everything in `root` with `flags`, for a database of `compiler`. It publishes
+/// nothing. The result has the exit code, the output and the errors.
+fn run_nothing_published(
+    root: &Path,
+    p: &Program<'_>,
+    mode: &str,
+    flags: &[&str],
+    compiler: &Path,
+) -> (i32, String, String) {
     let src = root.join("src");
     let mut sources: Vec<_> = fs::read_dir(&src)
         .unwrap()
@@ -986,7 +1041,7 @@ fn stops(root: &Path, p: &Program<'_>, mode: &str, flags: &[&str], error: &str) 
         .collect();
     sources.sort();
     let sources: Vec<_> = sources.iter().map(String::as_str).collect();
-    let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &sources, p.standard);
+    let db = write_cdb_standard(&src, compiler, &sources, p.standard);
     let patch = root.join(format!("{mode}.patch"));
     let mut args = os(&["migrate", "run", "--from", "llvm::sys", "--to", "llvm::msys"]);
     args.extend(os(flags));
@@ -1004,10 +1059,9 @@ fn stops(root: &Path, p: &Program<'_>, mode: &str, flags: &[&str], error: &str) 
         args.extend(["--readonly".into(), src.join(file).into()]);
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 1, "{}, {mode}: {out}\n{err}", p.name);
-    assert!(err.contains(error), "{}, {mode}: {err}", p.name);
     let text = fs::read_to_string(&patch).unwrap_or_default();
     assert!(text.is_empty(), "{}, {mode}: {text}", p.name);
+    (code, out, err)
 }
 
 #[test]
@@ -1032,7 +1086,7 @@ const NOT_WHOLE: &str = "has an argument-dependent lookup that is not whole (not
 #[test]
 fn known_limit_a_lookup_that_is_not_whole_stops_the_run() {
     let programs = programs(MARKED);
-    assert_eq!(programs.len(), 20);
+    assert_eq!(programs.len(), 16);
     for p in &programs {
         let root = test_root(&format!("wp802-marked-{}", p.name));
         write_files(&root, p, str::to_owned);
@@ -1047,6 +1101,53 @@ fn known_limit_a_lookup_that_is_not_whole_stops_the_run() {
             ("engine", &["--judged-control"]),
         ] {
             stops(&root, p, mode, flags, NOT_WHOLE);
+        }
+    }
+}
+
+/// Four programs that the limit had too (`marked_untouched_place.txt`): the move does not
+/// touch the place that was not searched. Verify refuses the reader and nothing is
+/// published, as before the front end had the mark.
+#[test]
+fn a_marked_lookup_with_an_untouched_place_is_left_to_verify() {
+    let _back_out = back_out::back_out();
+    let programs = programs(include_str!("derived_rows/marked_untouched_place.txt"));
+    assert_eq!(programs.len(), 4);
+    let mut compilers = gccs_of("a marked lookup with an untouched place");
+    compilers.push(clang());
+    for p in &programs {
+        let root = test_root(&format!("wp905-untouched-{}", p.name));
+        write_files(&root, p, str::to_owned);
+        assert_eq!(exit(&root, p, None), p.before, "{}", p.name);
+        // The directive in the lambda brings the destination's `operator==`, by ordinary
+        // lookup. The place that was not searched has no part in it.
+        let moved = root.join("moved");
+        write_files(&moved, p, |text| text.replace("llvm::sys", "llvm::msys"));
+        let by_hand = if is_same(p) { p.before } else { Some(50) };
+        assert_eq!(exit(&moved, p, None), by_hand, "{}", p.name);
+        for compiler in &compilers {
+            for (mode, flags) in [
+                ("ordinary", &[][..]),
+                ("ladders", &["--site-ladders"]),
+                ("engine", &["--judged-control"]),
+                ("closed", &["--judged-control", "--closed-world"]),
+            ] {
+                let at = format!("{}, {mode}, {}", p.name, compiler.name);
+                let mode = format!("{mode}-{}", compiler.name);
+                let (_, out, err) = run_nothing_published(&root, p, &mode, flags, &compiler.path);
+                assert!(!err.contains("lookup_unknown"), "{at}: {out}\n{err}");
+                let summary = fs::read(root.join(format!("{mode}.json"))).unwrap();
+                let summary = json::parse(&summary).unwrap();
+                let refused = if flags.contains(&"--judged-control") {
+                    err.lines().chain(out.lines()).any(|line| {
+                        line.starts_with("first rejected ") && line.ends_with("finding: Changed")
+                    })
+                } else {
+                    let frozen = rows(&summary, "frozen_observers");
+                    frozen.len() == 1 && get_str(&frozen[0], "cause") == Some("verify_rejected")
+                };
+                assert!(refused, "{at}: {out}\n{err}");
+            }
         }
     }
 }
@@ -1071,6 +1172,7 @@ const DEFAULTED_IN_TYPES: &str = include_str!("derived_rows/defaulted_in_types.t
 /// The lambda finds the destination by a directive or a using-declaration.
 #[test]
 fn a_directive_in_a_lambda_in_a_type_rejects() {
+    let _back_out = back_out::back_out();
     check_some("directives", LAMBDA_DIRECTIVES, |p| !is_same(p), kept);
 }
 
@@ -1084,6 +1186,7 @@ fn is_same(p: &Program<'_>) -> bool {
 /// is WP-602's, and WP-613 is to cure it. A using-declaration's twin moves.
 #[test]
 fn known_lost_right_programs_with_a_directive_into_an_opened_namespace() {
+    let _back_out = back_out::back_out();
     let of_a_directive =
         |p: &Program<'_>| kept(p) && p.why.iter().all(|why| why.ends_with("::<using_directive 0>"));
     let declares = |p: &Program<'_>| p.name.starts_with("open_declaration_");
@@ -1098,6 +1201,7 @@ fn known_lost_right_programs_with_a_directive_into_an_opened_namespace() {
 /// directive names does.
 #[test]
 fn a_directive_beside_an_array_bound_in_a_lambda_in_a_type_rejects() {
+    let _back_out = back_out::back_out();
     let fixture = include_str!("derived_rows/directives_beside_bounds.txt");
     check("bounds", fixture, |p| {
         let unpublished = |after: &After| matches!(after, After::Kept | After::Held);
@@ -1112,6 +1216,7 @@ fn a_directive_beside_an_array_bound_in_a_lambda_in_a_type_rejects() {
 /// of a failed attempt is in no unit; other rows stop what it changes.
 #[test]
 fn a_lambda_that_decides_whether_a_substitution_fails_rejects() {
+    let _back_out = back_out::back_out();
     let twins = |p: &Program<'_>| if p.name.contains("_same_") { passed(p) } else { kept(p) };
     check("failed", include_str!("derived_rows/failed_substitutions.txt"), twins);
     let fixture = include_str!("derived_rows/failed_substitutions_unnamed.txt");
@@ -1123,6 +1228,7 @@ fn a_lambda_that_decides_whether_a_substitution_fails_rejects() {
 /// The digest goes over declarations and expressions, not over extents.
 #[test]
 fn an_expression_without_an_extent_in_a_signature_rejects() {
+    let _back_out = back_out::back_out();
     let fixture = include_str!("derived_rows/signature_extents.txt");
     check("extents", fixture, |p| if p.name.contains("_same_") { passed(p) } else { kept(p) });
 }
@@ -1131,6 +1237,7 @@ fn an_expression_without_an_extent_in_a_signature_rejects() {
 /// row comes first; `verify_wrong_images` has the row of the comparison's body.
 #[test]
 fn a_defaulted_comparison_in_a_lambda_in_a_type_rejects() {
+    let _back_out = back_out::back_out();
     check_some("defaulted", DEFAULTED_IN_TYPES, |p| !is_same(p), kept);
 }
 
@@ -1149,6 +1256,7 @@ fn check_complete(tag: &str, fixture: &str) {
 /// says what it does, and the call makes no unit incomplete.
 #[test]
 fn an_initialiser_added_on_use_is_compared_in_its_class() {
+    let _back_out = back_out::back_out();
     check_complete("added", include_str!("derived_rows/added_initialisers.txt"));
 }
 
@@ -1156,17 +1264,20 @@ fn an_initialiser_added_on_use_is_compared_in_its_class() {
 /// uses makes no unit incomplete either.
 #[test]
 fn a_dropped_body_of_a_comparison_makes_nothing_incomplete() {
+    let _back_out = back_out::back_out();
     check_complete("dropped", include_str!("derived_rows/dropped_comparisons.txt"));
 }
 
 /// Published wrong by the site ladders only, before WP-609.
 #[test]
 fn programs_of_the_standard_library_keep_their_meaning_and_move() {
+    let _back_out = back_out::back_out();
     check("library", include_str!("derived_rows/standard_library.txt"), passed);
 }
 
 #[test]
 fn a_constraint_that_is_satisfied_as_before_does_not_reject() {
+    let _back_out = back_out::back_out();
     check("lookup", include_str!("derived_rows/lookup_records.txt"), passed);
 }
 
@@ -1175,6 +1286,7 @@ fn a_constraint_that_is_satisfied_as_before_does_not_reject() {
 /// that stops the run, not the gate. When a cause is gone, its line has to go as well.
 #[test]
 fn a_unit_not_recorded_in_either_image_does_not_reject() {
+    let _back_out = back_out::back_out();
     let fixture = include_str!("derived_rows/published_not_verified.txt");
     check("not-recorded", fixture, passed);
     let root = test_root("wp609-causes");
@@ -1184,8 +1296,21 @@ fn a_unit_not_recorded_in_either_image_does_not_reject() {
     }
 }
 
+/// These programs were in `published_not_verified.txt` until the front end kept the qualifier
+/// (WP-923): the site ladders and the engine held them. Verify has no cause for them now.
+#[test]
+fn a_destructor_name_with_a_qualifier_is_verified() {
+    let fixture = include_str!("derived_rows/destructor_names.txt");
+    check("destructor-names", fixture, moved);
+    let root = test_root("wp923-causes");
+    for p in &programs(fixture) {
+        assert_eq!(causes(&root, p), [] as [&str; 0], "{}", p.name);
+    }
+}
+
 #[test]
 fn an_order_unit_that_is_not_complete_does_not_reject() {
+    let _back_out = back_out::back_out();
     let fixture = include_str!("derived_rows/order_unit.txt");
     check("order", fixture, passed);
     let root = test_root("wp609-order-causes");
@@ -1202,6 +1327,7 @@ fn an_order_unit_that_is_not_complete_does_not_reject() {
 /// refused.
 #[test]
 fn known_lost_statement_expressions_in_types() {
+    let _back_out = back_out::back_out();
     let fixture = include_str!("derived_rows/statement_expressions.txt");
     let same = |p: &Program<'_>| p.name.contains("_same_");
     check("statement", fixture, |p| if same(p) { held(p) } else { kept(p) });
@@ -1215,12 +1341,14 @@ fn known_lost_statement_expressions_in_types() {
 /// The value is equal by chance, and the image is refused all the same.
 #[test]
 fn a_call_that_resolves_to_another_function_rejects() {
+    let _back_out = back_out::back_out();
     check("other-callee", include_str!("derived_rows/other_callee.txt"), kept);
 }
 
 /// What the rule costs: these programs would mean the same after the move.
 #[test]
 fn known_lost_moves() {
+    let _back_out = back_out::back_out();
     check("lost-lookup", include_str!("derived_rows/lost_lookup_records.txt"), lost);
     check("lost-string", include_str!("derived_rows/lost_string_constant.txt"), lost);
     check("lost-recorded", include_str!("derived_rows/lost_recorded_part.txt"), lost);
@@ -1230,6 +1358,7 @@ fn known_lost_moves() {
 /// already had: refused whether an instantiation chooses that function or not.
 #[test]
 fn a_template_outside_that_finds_more_is_refused() {
+    let _back_out = back_out::back_out();
     check("outside", include_str!("derived_rows/outside_same_name.txt"), kept);
 }
 
@@ -1238,19 +1367,29 @@ fn a_template_outside_that_finds_more_is_refused() {
 /// the lambda, where the directive is outside it.
 #[test]
 fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
+    let _back_out = back_out::back_out();
     check("comparisons", include_str!("derived_rows/comparisons_in_templates.txt"), kept);
 }
 
-/// Images that no row stops: the 28 strings, in any of the three modes and at
-/// their own standard with the engine too, are a stated limit of verify, which
-/// lists each changed literal under `strings` (the `//string` lines); the
-/// default argument of a second declaration with C linkage is in no unit
-/// (ordinary mode only, no owner).
+/// The stated limit of `spec/verify.md` §8, "Stringised macro arguments read at run
+/// time": all of the 24 programs print an argument with a name that moves, and read
+/// the first character of the text while they run. They are published in any of the
+/// three modes, and at their own standard with the engine too. Verify lists each changed
+/// literal under `strings` (the `//string` lines), and the comparison of the compiled
+/// programs, in the two modes that have it, lists one text for each program
+/// (`spec/landed/migrate/WP-713.md` §4).
+#[test]
+fn a_printed_argument_read_at_run_time_is_published_stated_limit() {
+    let strings = programs(include_str!("derived_rows/documented_strings.txt"));
+    assert_eq!(strings.len(), 24);
+    check_with("documented", &strings, &strings, changed);
+}
+
+/// Images that no row stops: the default argument of a second declaration with C
+/// linkage is in no unit (ordinary mode only, no owner).
 #[test]
 fn known_wrong_publications() {
-    let strings = programs(include_str!("derived_rows/documented_strings.txt"));
-    assert_eq!(strings.len(), 28);
-    check_with("documented", &strings, &strings, changed);
+    let _back_out = back_out::back_out();
     let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
     check_with("c-linkage", &fixture, &fixture, changed_without_ladders);
 }
@@ -1260,6 +1399,7 @@ fn known_wrong_publications() {
 /// own standard too.
 #[test]
 fn a_defaulted_comparison_of_a_class_template_rejects() {
+    let _back_out = back_out::back_out();
     let text = include_str!("derived_rows/comparisons_in_class_templates.txt");
     let fixture = programs(text);
     check_with("class-template", &fixture, &fixture, kept);
@@ -1269,6 +1409,7 @@ fn a_defaulted_comparison_of_a_class_template_rejects() {
 /// the one of the operand unit rejects.
 #[test]
 fn an_operand_found_by_argument_dependent_lookup_rejects() {
+    let _back_out = back_out::back_out();
     check("argument", include_str!("derived_rows/argument_lookup.txt"), |p| {
         if p.name.contains("_same_") { moved(p) } else { kept(p) }
     });

@@ -8,6 +8,7 @@
 //! ([`super::map_observer`]), which a job without a transform runs
 //! unchanged.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::os::unix::ffi::OsStringExt as _;
@@ -23,6 +24,7 @@ use slip_exec::worker::Job;
 use slip_model::edits::Edits;
 use slip_model::formats::content_id;
 use slip_model::transform::{Script, TransformKind};
+use slip_model::uncovered::Uncovered;
 use slip_model::{Counter, Digest, Shard, Transform};
 use slip_script::driver::{self, Budgets, Loaded, Outcome};
 use slip_script::kiln_subject::KilnSubject;
@@ -90,6 +92,32 @@ pub fn run_transform(
             None => Err(NO_SCRIPT.to_owned()),
         },
     }
+}
+
+/// The places that spell a rename's old name in an owned file of the unit
+/// and that no claim of `edits` covers, each with what the preprocessing
+/// record says of it (`spec/edits.md` §8.4, WP-947); `None` when there is
+/// none, for another request, and without a record.
+pub fn uncovered(
+    transform: &Transform,
+    unit: &slip_kiln::Unit<'_>,
+    edits: &Edits,
+) -> Option<Vec<Uncovered>> {
+    let name = transform.rename.as_ref()?.target.last()?;
+    unit.pp_record()?;
+    // The claims by the input they are in: `edits.files` are inputs.
+    let mut claims: HashMap<u64, Vec<(u64, u64)>> = HashMap::new();
+    for c in &edits.claims {
+        let path = edits.files[usize::try_from(c.file).ok()?].path.as_slice();
+        let input = unit.inputs().binary_search_by(|f| f.path.as_slice().cmp(path)).ok()?;
+        claims.entry(input as u64).or_default().push((c.lo, c.hi));
+    }
+    let covered = |input: u64, lo: u64, hi: u64| {
+        claims.get(&input).is_some_and(|c| c.iter().any(|&(a, b)| a <= lo && hi <= b))
+    };
+    let owned = |path: &[u8]| transform.ownership.is_owned(path);
+    let places = slip_kiln::uncovered::uncovered(unit, name, &owned, &covered);
+    (!places.is_empty()).then_some(places)
 }
 
 /// The request `id` from the store (`Object::Transform`): decoded with

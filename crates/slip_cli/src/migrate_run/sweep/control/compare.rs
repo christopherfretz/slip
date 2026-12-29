@@ -1,5 +1,6 @@
 //! Compare one prepared image, and answer for each reader by itself. A
 //! comparison never moves a rung: proposals read its evidence later.
+use super::conflicts::{About, Found, found};
 use super::holds::{Place, RowId};
 use super::*;
 use crate::migrate_run::{UnitTrack, issues};
@@ -17,6 +18,10 @@ pub(super) type Answers = BTreeMap<protocol::Digest, protocol::Reader>;
 pub(super) struct Measured {
     pub frame: Frame,
     pub failures: BTreeSet<Site>,
+    /// Those where the name itself failed: an error is there, or the name was not
+    /// confirmed to bind what it bound. At any other a row only points to the name,
+    /// as when its argument changed (WP-896).
+    pub misnamed: BTreeSet<Site>,
     /// The moving units that a rejection names without a site, and why.
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why. See [`blame::Round`].
@@ -24,6 +29,8 @@ pub(super) struct Measured {
     pub errors: BTreeMap<Digest, BTreeSet<Digest>>,
     /// The readers that no edit can cure.
     pub unverifiable: BTreeMap<Digest, Unverifiable>,
+    /// The readers that verify alone refuses: none of their rows has a site.
+    pub refused: protocol::Readers,
     /// The readers without a key at a place that nothing decided, and why each
     /// has none (WP-793).
     pub unread: BTreeMap<Digest, RecheckFailure>,
@@ -32,13 +39,22 @@ pub(super) struct Measured {
     pub rows: Rows,
     pub verdict: publication::Verdict,
     pub refutations: Vec<issues::Issue>,
+    /// The names that a reader found bound to another entity.
+    pub found: Vec<Found>,
     pub evidence: Evidence,
     pub publishes: bool,
+    /// The readers but for which it would, if nothing else is wrong (WP-952).
+    pub but_for: Option<BTreeSet<Digest>>,
+    /// The readers that verify refuses for findings alone.
+    pub by_rows: BTreeSet<Digest>,
     /// The readers of tier `unverified`, with their reasons, and whether
     /// verify accepts them all the same.
     pub unverified: Vec<(Digest, String, bool)>,
     /// The readers of no edited file, whatever verify said of them.
     pub unchanged: slip_verify::run::IdenticalFold,
+    /// The image, and which of its edits reach which reader.
+    pub image: Arc<Overlay>,
+    pub reach: slip_verify::run::EditReach,
 }
 
 /// How many rows of one unchanged reader the report lists.
@@ -57,6 +73,8 @@ pub(super) struct Rows {
     first: BTreeMap<protocol::Digest, protocol::Digest>,
     /// What each row is in every plan. One without an entry has no place.
     ids: BTreeMap<(protocol::Digest, protocol::Digest), RowId>,
+    /// What each error and each finding says of itself.
+    abouts: BTreeMap<(protocol::Digest, protocol::Digest), About>,
     /// The readers whose rows name each of `Measured::units`, and those of
     /// `Measured::around`.
     pub named: BTreeMap<Digest, BTreeSet<Digest>>,
@@ -72,6 +90,28 @@ impl Rows {
     /// Say where this row is.
     pub fn place(&mut self, row: Digest, id: RowId) {
         self.ids.insert((id.reader.0, row.0), id);
+    }
+
+    pub fn describe(&mut self, id: Digest, row: Digest, about: About) {
+        self.abouts.insert((id.0, row.0), about);
+    }
+
+    /// The rows of one reader: the reason, its evidence, where it is and what
+    /// it says of itself.
+    pub fn of(
+        &self,
+        id: Digest,
+    ) -> impl Iterator<Item = (Digest, &'static str, &Value, Option<&RowId>, Option<&About>)> {
+        self.all.range((id.0, [0; 32])..=(id.0, [0xff; 32])).map(|(key, (reason, detail))| {
+            (Digest(key.1), *reason, detail, self.ids.get(key), self.abouts.get(key))
+        })
+    }
+
+    /// What a row says it is, else its reason.
+    pub fn kind(&self, reader: protocol::Digest, row: protocol::Digest) -> Option<&str> {
+        let key = (reader, row);
+        let about = self.abouts.get(&key).map(About::kind);
+        about.or_else(|| self.all.get(&key).map(|(reason, _)| *reason))
     }
 
     /// The issue of a split has no reader, but its rows here have one.
@@ -151,13 +191,18 @@ impl Basis<'_> {
     /// All findings of a reader in one round, as the judge wrote them. The
     /// report names a reader only with those that reject it by themselves.
     fn findings(&self, round: u64, id: Digest) -> Result<Vec<Finding>> {
+        let verdict = self.verified(round, id)?.and_then(|shard| shard.verdict);
+        Ok(verdict.map(|v| v.findings).unwrap_or_default())
+    }
+
+    /// What verify wrote of a reader in one round.
+    pub(super) fn verified(&self, round: u64, id: Digest) -> Result<Option<Shard>> {
         let bytes = self
             .store
             .read_shard(&self.plan_id, Phase::Verify, round, &id)
             .map_err(|e| commands::store_failure(self.store.root(), &e))?;
         let shard = bytes.map(|b| Shard::from_bytes(&b)).transpose();
-        let shard = shard.map_err(|e| Failure::Input(format!("judged control rows: {e}")))?;
-        Ok(shard.and_then(|s| s.verdict).map(|v| v.findings).unwrap_or_default())
+        shard.map_err(|e| Failure::Input(format!("judged control rows: {e}")))
     }
 }
 
@@ -291,7 +336,7 @@ impl Engine<'_, '_> {
         self.judges += u64::from(only.is_none());
         let (report, checked, verdict, cpu) = basis.compare(
             (&mut *self.driver, round),
-            (overlay_id, &Image::overlay(overlay_id, Arc::clone(&image.overlay))),
+            (overlay_id, &Image::overlay(overlay_id, Arc::clone(&image.overlay)), &image.movers),
             (&image.declared, Digest(image.id.declared)),
             (&image.sites, |id| self.p.survey.pending(id)),
             Some(&mut evidence),
@@ -312,7 +357,7 @@ impl Engine<'_, '_> {
         let held_back_by = &judged.verdict.held_back_by;
         self.driver.record(overlay_id, judged.publishes(), held_back_by);
         let mut readers = self.answers(&compared, &judged, &mut requests, &mut rows);
-        let unverifiable =
+        let (refused, unverifiable) =
             self.reject_unaccepted(&compared, &judged.verdict, &mut readers, &mut rows)?;
         rows.near = std::mem::take(&mut judged.blame.near);
         for key in judged.blame.units.keys() {
@@ -341,30 +386,63 @@ impl Engine<'_, '_> {
             self.p.flush(self.basis, round, &self.counts, None)?;
         }
         let publishes = only.is_none() && judged.publishes();
+        let misnamed = self.misnamed(&judged.blame.failures, &requests, &rows);
         let unverified = checked.observers.iter().filter(|o| o.tier == MigrationTier::Unverified);
         let unaccepted = &judged.verdict.unaccepted;
         let unverified = unverified
             .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
             .collect();
         let evidence = Measured {
+            but_for: judged.but_for().filter(|_| only.is_none()).cloned(),
+            by_rows: report.migration_refused_by_rows(),
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
+            misnamed,
             units: judged.blame.units,
             around: judged.blame.around,
             errors: judged.blame.errors,
             unverifiable,
+            refused,
             unread: judge_sites::unread(&image.unkeyed, &image.choices, &checked.sites),
             requests,
             rows,
             refutations: judged.blame.refutations,
+            found: found(&report, &image.overlay),
             verdict: judged.verdict,
             // The diagnostics are rows by now.
             evidence: Evidence { diagnosed: BTreeMap::new(), inputs: None, ..evidence },
             publishes,
             unverified,
             unchanged: report.identical().clone(),
+            image: Arc::clone(&image.overlay),
+            reach: report.edit_reach(),
         };
         Ok(protocol::Judgment { evidence, readers })
+    }
+
+    fn misnamed(
+        &self,
+        failures: &BTreeMap<Site, &'static str>,
+        requests: &Requests,
+        rows: &Rows,
+    ) -> BTreeSet<Site> {
+        let itself = |at: &Site, why: &str| {
+            why != "finding" || self.p.checked_slots.get(at) != Some(&SiteAnswer::Confirmed)
+        };
+        let mut out = BTreeSet::new();
+        for (at, why) in failures {
+            if itself(at, why) {
+                out.insert(at.clone());
+            }
+        }
+        for (at, readers) in requests {
+            let mut asked =
+                readers.iter().flat_map(|(&id, asked)| asked.iter().map(move |&r| (id, r)));
+            if asked.any(|row| rows.all.get(&row).is_some_and(|(why, _)| itself(at, why))) {
+                out.insert(at.clone());
+            }
+        }
+        out
     }
 
     /// The files the reader opened. When that is not known, every file it
@@ -389,6 +467,7 @@ impl Engine<'_, '_> {
     // A site's answer and the ownership fold stand for all readers of a
     // file. They hold back the image, but reject no reader. What a reader
     // itself found at a slot, or left split, does.
+    #[allow(clippy::too_many_lines, reason = "one pass over the reasons of each reader")]
     pub(super) fn answers(
         &mut self,
         image: &gate::Compared<'_>,
@@ -438,7 +517,10 @@ impl Engine<'_, '_> {
                 inputs: self.reads(id, opened),
                 ..Default::default()
             };
-            let mut add = |row: Digest, is: RowId, detail, at: &mut dyn Iterator<Item = &Site>| {
+            let mut add = |row: Digest,
+                           (is, about): (RowId, Option<About>),
+                           detail,
+                           at: &mut dyn Iterator<Item = &Site>| {
                 let mut key = row;
                 let mut n = 0;
                 while !reader.rows.insert(key.0) {
@@ -456,6 +538,9 @@ impl Engine<'_, '_> {
                 }
                 rows.add(id, key, is.kind.0, detail);
                 rows.place(key, is);
+                if let Some(about) = about {
+                    rows.describe(id, key, about);
+                }
             };
             let placed = |reason, place| RowId { place: Some(place), ..RowId::bare(id, reason) };
             if verdict.rejected.contains_key(&id) {
@@ -463,12 +548,16 @@ impl Engine<'_, '_> {
                 for (i, d) in unit.iter().flat_map(|u| &u.diagnostics).enumerate() {
                     let at = blame.diagnostic_sites.get(&(id, i)).into_iter().flatten();
                     let detail = blame::diagnostic_detail(d);
-                    let is = RowId::error(id, d, overlay);
+                    let is = (
+                        RowId::error(id, d, overlay),
+                        Some(About::error(i, d, unit.map_or(&[][..], |u| &u.declared), overlay)),
+                    );
                     add(rows::diagnostic(d, overlay), is, detail, &mut { at });
                 }
                 for (i, f) in report.ladder_findings(&id).iter().enumerate() {
                     let at = blame.finding_sites.get(&(id, i)).into_iter();
                     let is = RowId::finding(id, "finding", f, overlay);
+                    let is = (is, Some(About::finding(i, f, overlay)));
                     add(rows::finding(f, overlay), is, blame::finding_detail(f), &mut { at });
                 }
             }
@@ -476,22 +565,23 @@ impl Engine<'_, '_> {
                 let ladders = &self.p.ladders;
                 let slot = proposals::site_id(ladders, at, ladders.sites[at].chosen());
                 let is = placed("binding", Place::of_site(at));
-                add(rows::named("binding", slot), is, Value::Null, &mut [at].into_iter());
+                add(rows::named("binding", slot), (is, None), Value::Null, &mut [at].into_iter());
             }
             for unit in splits.get(&id).into_iter().flatten() {
                 let detail = Value::Str(unit.to_string());
                 let mut at = parts.get(unit).into_iter().flatten();
                 let is = placed(issues::SPLIT, Place::Key(*unit));
-                add(rows::named(issues::SPLIT, *unit), is, detail, &mut at);
+                add(rows::named(issues::SPLIT, *unit), (is, None), detail, &mut at);
             }
             if let Some(why) = unplanned {
                 let row = rows::named("map_failed", Digest([0; 32]));
                 let is = RowId::bare(id, "map_failed");
-                add(row, is, Value::Str(why.into()), &mut std::iter::empty());
+                add(row, (is, None), Value::Str(why.into()), &mut std::iter::empty());
             }
             if !reader.accepted && reader.rows.is_empty() {
                 let why = reasons(o);
                 let row = rows::named(&why, Digest([0; 32]));
+                let why = report.unverifiable_reason(&id).map_or(why, str::to_owned);
                 rows.add(id, row, "no_verdict", Value::Str(why));
                 reader.rows.insert(row.0);
                 reader.untargeted.insert(row.0);
@@ -504,23 +594,36 @@ impl Engine<'_, '_> {
     /// Reject the readers that every rule above lets pass and verify does
     /// not accept: `Judged::publishes` says no because of them. The ordinary
     /// gate counts them as `unverified`. No row of theirs has a site. Give
-    /// those that no edit can cure.
+    /// them, and those that no edit can cure.
     fn reject_unaccepted(
         &mut self,
         image: &gate::Compared<'_>,
         verdict: &publication::Verdict,
         answers: &mut Answers,
         rows: &mut Rows,
-    ) -> Result<BTreeMap<Digest, Unverifiable>> {
-        let mut past_cure = BTreeMap::new();
+    ) -> Result<(protocol::Readers, BTreeMap<Digest, Unverifiable>)> {
+        let (mut refused, mut past_cure) = (protocol::Readers::new(), BTreeMap::new());
         let unaccepted = &verdict.unaccepted;
         for o in image.checked.observers.iter().filter(|o| unaccepted.contains(&o.observer)) {
             let id = o.observer;
             let Some(reader) = answers.get_mut(&id.0).filter(|r| r.accepted) else { continue };
             reader.accepted = false;
-            let why = reasons(o);
-            let found = self.basis.findings(image.round, id)?;
-            past_cure.extend(unverifiable(&found).map(|why| (id, why)));
+            refused.insert(id.0);
+            let refusal = verdict.emitted.get(&id);
+            let why =
+                refusal.map_or_else(|| reasons(o), super::super::super::second::Refusal::text);
+            // Verify accepts such a reader, or a difference decides it: the
+            // findings are not the reason.
+            let found = match refusal {
+                Some(refusal) if !refusal.open => Vec::new(),
+                _ => self.basis.findings(image.round, id)?,
+            };
+            if let Some(mut cause) = unverifiable(&found) {
+                if refusal.is_some() {
+                    cause.why = format!("{}; {why}", cause.why);
+                }
+                past_cure.insert(id, cause);
+            }
             let mut listed: Vec<_> = found
                 .iter()
                 .map(|f| (rows::finding(f, image.overlay), blame::finding_detail(f)))
@@ -538,12 +641,13 @@ impl Engine<'_, '_> {
                 rows.add(id, key, "unverified", detail.clone());
                 if let Some(is) = ids.get(n) {
                     rows.place(key, is.clone());
+                    rows.describe(id, key, About::finding(n, &found[n], image.overlay));
                 }
             }
             let listed = listed.into_iter().map(|(_, detail)| detail).collect();
             self.stopped.insert(id, (why, listed));
         }
-        Ok(past_cure)
+        Ok((refused, past_cure))
     }
 
     /// The sites that still have a choice to offer a split entity.
@@ -562,4 +666,4 @@ impl Engine<'_, '_> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

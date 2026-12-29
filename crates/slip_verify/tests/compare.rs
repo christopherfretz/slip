@@ -8,15 +8,16 @@ use slip_model::digests::{
 };
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
+use slip_model::relaxed::{KeptPart, MemberContent};
 use slip_model::verdict::{
     Finding, FindingKind, OneSidedDerived, OneSidedSide, Verdict, VerdictKind,
 };
 use slip_model::{Digest, Outcome, Phase, Shard, Status};
-use slip_verify::compare::{NO_REASON, REASON_MAX};
+use slip_verify::compare::{NO_REASON, REASON_MAX, contents_differ};
 use slip_verify::{
     AtSums, CompareError, Comparison, Exemptions, at_sums, comparable, compare_groups,
-    compare_groups_with_alternates, names_changed, taken_alternates, unverifiable, verdict,
-    verified,
+    compare_groups_kept, compare_groups_with_alternates, names_changed, taken_alternates,
+    unverifiable, verdict, verified,
 };
 
 use FindingKind::{
@@ -135,6 +136,9 @@ fn none() -> Comparison {
         operands_one_sided: 0,
         notes: vec![],
         accepted: vec![],
+        sets_only: vec![],
+        assertion_pairs: vec![],
+        found_differs: vec![],
         relaxed_stats: slip_verify::RelaxedStats::default(),
         unproven: Vec::new(),
         indeterminate_attempts: Vec::new(),
@@ -142,8 +146,26 @@ fn none() -> Comparison {
     }
 }
 
+/// Without the context of step 2r no record says that a `derived_changed` row
+/// differs only in what could be found (WP-908): its key is in `found_differs`.
 fn only(findings: Vec<Finding>) -> Comparison {
-    Comparison { findings, ..none() }
+    let derived = findings.iter().filter(|f| f.kind == DerivedChanged);
+    let mut found_differs: Vec<_> = derived.filter_map(|f| f.key).collect();
+    found_differs.sort_unstable();
+    let relaxed_stats = slip_verify::RelaxedStats {
+        found_differs: found_differs.len() as u64,
+        ..slip_verify::RelaxedStats::default()
+    };
+    Comparison { findings, found_differs, relaxed_stats, ..none() }
+}
+
+/// `c` with the derived keys `keys`, ascending, in `found_differs` too: those of
+/// undecided rows whose units differ (WP-908).
+fn and_found(mut c: Comparison, keys: &[u8]) -> Comparison {
+    c.found_differs.extend(keys.iter().map(|&n| key(n)));
+    c.found_differs.sort_unstable();
+    c.relaxed_stats.found_differs = c.found_differs.len() as u64;
+    c
 }
 
 fn used(keys: &[u8]) -> Comparison {
@@ -182,6 +204,9 @@ fn check_valid(v: &Verdict) {
         owned_lists: None,
         ownership_pending: None,
         pending_sites: None,
+        differing_rows: None,
+        outcome_digest: None,
+        symbols: None,
         pins: None,
         cmdline_skipped: None,
         read_only_cuts: None,
@@ -191,6 +216,8 @@ fn check_valid(v: &Verdict) {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        uncovered: None,
+        fresh_name: None,
         base_image: None,
     };
     if let Err(e) = shard.validate() {
@@ -542,17 +569,121 @@ fn s4_3_derived_both_different() {
 #[test]
 fn s4_3_derived_both_one_indeterminate() {
     let cases = [
-        (ui(1, 1), u(1, 1), Some(1), None),
-        (u(1, 1), ui(1, 2), None, Some(2)),
-        (ui(1, 1), ui(1, 1), Some(1), Some(1)),
+        (ui(1, 1), u(1, 1), Some(1), None, &[][..]),
+        (u(1, 1), ui(1, 2), None, Some(2), &[1]),
+        (ui(1, 1), ui(1, 1), Some(1), Some(1), &[]),
     ];
-    for (p, q, dp, dq) in cases {
+    for (p, q, dp, dq, found) in cases {
         let pre = [deriv("/a.h", &[p])];
         let post = [deriv("/a.h", &[q])];
-        let found = only(vec![f(DerivedIndeterminate, 1, "/a.h", dp, dq)]);
+        let found = and_found(only(vec![f(DerivedIndeterminate, 1, "/a.h", dp, dq)]), found);
         assert_eq!(plain(&pre, &post), found);
         assert_eq!(run(&pre, &post, &ex(&[1], &[1], &[1])), found);
     }
+}
+
+// WP-908 (`spec/landed/migrate/WP-908.md` §1): what the walk recorded of an
+// undecided row is decided. If the units differ, whichever of them has the gap, the
+// key is in `found_differs`; if they are equal it is not.
+#[test]
+fn wp908_an_undecided_row_whose_units_differ_is_found() {
+    let found = |pre: &[Unit], post: &[Unit]| {
+        let of =
+            |units: &[Unit]| if units.is_empty() { vec![] } else { vec![deriv("/a.h", units)] };
+        let [there, back] = [(pre, post), (post, pre)].map(|(p, q)| plain(&of(p), &of(q)));
+        assert_eq!(there.found_differs, back.found_differs);
+        assert_eq!(there.relaxed_stats.found_differs, there.found_differs.len() as u64);
+        assert!(there.findings.iter().all(|f| f.kind == DerivedIndeterminate));
+        !there.found_differs.is_empty()
+    };
+    assert!(!found(&[ui(1, 1)], &[ui(1, 1)]));
+    assert!(!found(&[ui(1, 1), u(1, 2)], &[ui(1, 1), u(1, 2)]));
+    assert!(found(&[ui(1, 1)], &[ui(1, 2)]));
+    assert!(found(&[u(1, 1)], &[ui(1, 2)]));
+    assert!(found(&[], &[ui(1, 1)]));
+    // The gap is in a unit that both have, and another unit differs beside it.
+    assert!(found(&[ui(1, 1), u(1, 2)], &[ui(1, 1), u(1, 3)]));
+}
+
+// WP-937: successful substitutions that keep the same and differ in what was tried
+// are findings as before, and not counted as what was found. Every other difference
+// is counted.
+#[test]
+fn wp937_a_key_that_keeps_the_same_is_not_counted() {
+    // (key, digest, what is kept)
+    type Row = (u8, u8, u8);
+    let of = |rows: &[Row]| {
+        let row = |&(k, d, kept)| KeptPart { key: key(k), digest: dg(d), kept: dg(kept) };
+        rows.iter().map(row).collect::<Vec<_>>()
+    };
+    let count = |pre: &[Unit], post: &[Unit], rows: [&[Row]; 2]| {
+        let (pre, post) = ([deriv("/a.h", pre)], [deriv("/a.h", post)]);
+        let compared = |p: &[Group], q: &[Group], [r, s]: [&[Row]; 2]| {
+            let (p, q): (Vec<_>, Vec<_>) = (p.iter().collect(), q.iter().collect());
+            compare_groups_kept(&p, &q, &[], &Exemptions::none(), None, [&of(r), &of(s)]).unwrap()
+        };
+        let there = compared(&pre, &post, rows);
+        let back = compared(&post, &pre, [rows[1], rows[0]]);
+        assert_eq!(there.found_differs, back.found_differs);
+        assert_eq!(there.relaxed_stats.found_differs, there.found_differs.len() as u64);
+        // Nothing else says that a row was given.
+        let mut without = compared(&pre, &post, [&[], &[]]);
+        assert!(!without.findings.is_empty() && !without.found_differs.is_empty());
+        without.found_differs.clone_from(&there.found_differs);
+        without.relaxed_stats.found_differs = there.relaxed_stats.found_differs;
+        assert_eq!(there, without);
+        there.found_differs.len()
+    };
+    let (one, other): ([Row; 1], [Row; 1]) = ([(1, 1, 9)], [(1, 2, 9)]);
+    // Decided, undecided in both images, and in one.
+    assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&one, &other]), 0);
+    assert_eq!(count(&[ui(1, 1)], &[ui(1, 2)], [&one, &other]), 0);
+    assert_eq!(count(&[u(1, 1)], &[ui(1, 2)], [&one, &other]), 0);
+    // Another part is kept, or one image has no such row (an attempt), or two.
+    assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&one, &[(1, 2, 8)]]), 1);
+    assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&one, &[]]), 1);
+    assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&one, &[(1, 2, 9), (1, 2, 10)]]), 1);
+    // The rows are of another key.
+    assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&[(2, 1, 9)], &[(2, 2, 9)]]), 1);
+    // The unit of an attempt, which has no row, differs beside it; and so does another
+    // unit of the key.
+    assert_eq!(count(&[u(1, 1), u(1, 3)], &[u(1, 2), u(1, 4)], [&one, &other]), 1);
+    let both: [&[Row]; 2] = [&[(1, 1, 9), (1, 3, 8)], &[(1, 2, 9), (1, 4, 7)]];
+    assert_eq!(count(&[u(1, 1), u(1, 3)], &[u(1, 2), u(1, 4)], both), 1);
+    let both: [&[Row]; 2] = [&[(1, 1, 9), (1, 3, 8)], &[(1, 2, 8), (1, 4, 9)]];
+    assert_eq!(count(&[u(1, 1), u(1, 3)], &[u(1, 2), u(1, 4)], both), 0);
+    // A key beside it is counted for itself.
+    assert_eq!(count(&[u(1, 1), u(2, 1)], &[u(1, 2), u(2, 2)], [&one, &other]), 1);
+}
+
+// WP-908: a member of a class instance that is keyed by its content has another key
+// if another function is selected in it. Of a class with such members in both images,
+// those that one image alone has differ; what only a dropped candidate made does not.
+#[test]
+fn wp908_another_content_in_a_class_of_both_images_is_found() {
+    let of = |rows: &[(u8, u8)]| {
+        let row = |&(class, member)| MemberContent { class: key(class), key: key(member) };
+        rows.iter().map(row).collect::<Vec<_>>()
+    };
+    let differ = |pre: &[(u8, u8)], post: &[(u8, u8)]| {
+        let there = contents_differ(&of(pre), &of(post));
+        assert_eq!(there, contents_differ(&of(post), &of(pre)));
+        there
+    };
+    assert_eq!(differ(&[], &[]), []);
+    assert_eq!(differ(&[(1, 5), (1, 6)], &[(1, 5), (1, 6)]), []);
+    assert_eq!(differ(&[(1, 5)], &[(1, 6)]), [key(5), key(6)]);
+    assert_eq!(differ(&[(1, 5), (1, 7)], &[(1, 6), (1, 7)]), [key(5), key(6)]);
+    // Two alike of which one differs now: one key is new, and none is gone.
+    assert_eq!(differ(&[(1, 5), (1, 5)], &[(1, 5), (1, 6)]), [key(6)]);
+    // The class is in one image only, or each image has a class of its own.
+    assert_eq!(differ(&[(1, 5)], &[(1, 5), (2, 6)]), []);
+    assert_eq!(differ(&[(1, 5)], &[(2, 6)]), []);
+
+    let mut c = plain(&[deriv("/a.h", &[u(1, 1), u(2, 1)])], &[deriv("/a.h", &[u(1, 1), u(2, 2)])]);
+    c.found(vec![key(5), key(2)]);
+    assert_eq!(c.found_differs, [key(2), key(5)]);
+    assert_eq!(c.relaxed_stats.found_differs, 2);
 }
 
 // §4 step 3: a derived key on one side only is counted, not a finding.
@@ -619,7 +750,13 @@ fn s4_3_derived_indeterminate_on_one_side_only_is_a_finding_not_counted() {
             operands_one_sided: 0,
             notes: vec![],
             accepted: vec![],
-            relaxed_stats: slip_verify::RelaxedStats::default(),
+            sets_only: vec![],
+            assertion_pairs: vec![],
+            found_differs: vec![key(3), key(4)],
+            relaxed_stats: slip_verify::RelaxedStats {
+                found_differs: 2,
+                ..slip_verify::RelaxedStats::default()
+            },
             unproven: Vec::new(),
             indeterminate_attempts: Vec::new(),
             recorded_part_differs: 0,
@@ -656,6 +793,9 @@ fn s4_3_emitted_one_sided_key_is_a_finding() {
             operands_one_sided: 0,
             notes: vec![],
             accepted: vec![],
+            sets_only: vec![],
+            assertion_pairs: vec![],
+            found_differs: vec![],
             relaxed_stats: slip_verify::RelaxedStats::default(),
             unproven: Vec::new(),
             indeterminate_attempts: Vec::new(),
@@ -714,7 +854,8 @@ fn s4_3_operand_unit_on_one_side_only() {
     let op = Key::operands_of(key(1)).id();
     let uo = |d: u8| Unit { key: op, digest: dg(d), flags: Unit::OPERAND };
     let found = |file: &str, pre: Option<u8>, post: Option<u8>| Comparison {
-        findings: vec![Finding {
+        operands_one_sided: 1,
+        ..only(vec![Finding {
             kind: DerivedChanged,
             key: Some(op),
             file: file.as_bytes().to_vec(),
@@ -722,9 +863,7 @@ fn s4_3_operand_unit_on_one_side_only() {
             post: post.map(dg),
             name: String::new(),
             location: None,
-        }],
-        operands_one_sided: 1,
-        ..none()
+        }])
     };
     // The parent in both images, given.
     let pre = [decl("/a.h", &[u(1, 1)]), deriv("/a.h", &[uo(9)])];
@@ -858,7 +997,7 @@ fn s4_3_emitted_with_indeterminate_exemptions_and_declared_units() {
     let marked_indeterminate =
         Unit { key: key(3), digest: dg(3), flags: Unit::INDETERMINATE | Unit::EMITTED };
     let pre = [deriv("/a.h", &[marked_indeterminate])];
-    let counted = |finding| Comparison { recorded_part_differs: 1, ..only(vec![finding]) };
+    let counted = |row| and_found(Comparison { recorded_part_differs: 1, ..only(vec![row]) }, &[3]);
     assert_eq!(plain(&pre, &[]), counted(f(DerivedIndeterminate, 3, "/a.h", Some(3), None)));
     assert_eq!(plain(&[], &pre), counted(f(DerivedIndeterminate, 3, "/a.h", None, Some(3))));
     // No exemption prevents derived_only_pre or derived_only_post.
@@ -955,20 +1094,7 @@ fn s4_1_the_mark_is_part_of_no_sum() {
 
 fn counts(findings: Vec<Finding>, only_pre: u64, only_post: u64, used: &[u8]) -> Comparison {
     let used = used.iter().map(|&n| key(n)).collect();
-    Comparison {
-        findings,
-        only_pre,
-        only_post,
-        one_sided_derived: vec![],
-        used,
-        operands_one_sided: 0,
-        notes: vec![],
-        accepted: vec![],
-        relaxed_stats: slip_verify::RelaxedStats::default(),
-        unproven: Vec::new(),
-        indeterminate_attempts: Vec::new(),
-        recorded_part_differs: 0,
-    }
+    Comparison { only_pre, only_post, used, ..only(findings) }
 }
 
 // §4 step 4, both directions: declared before and derived after (an
@@ -1040,31 +1166,40 @@ fn s4_4_with_the_derived_unit_indeterminate() {
     let v = [deriv("/t.cpp", &[ui(1, 4)])];
     assert_eq!(
         plain(&d, &v),
-        counts(
-            vec![
-                f(Changed, 1, "/a.h", Some(1), None),
-                f(DerivedIndeterminate, 1, "/t.cpp", None, Some(4)),
-            ],
-            0,
-            0,
-            &[],
+        and_found(
+            counts(
+                vec![
+                    f(Changed, 1, "/a.h", Some(1), None),
+                    f(DerivedIndeterminate, 1, "/t.cpp", None, Some(4)),
+                ],
+                0,
+                0,
+                &[],
+            ),
+            &[1]
         )
     );
     assert_eq!(
         plain(&v, &d),
-        counts(
-            vec![
-                f(Changed, 1, "/a.h", None, Some(1)),
-                f(DerivedIndeterminate, 1, "/t.cpp", Some(4), None),
-            ],
-            0,
-            0,
-            &[],
+        and_found(
+            counts(
+                vec![
+                    f(Changed, 1, "/a.h", None, Some(1)),
+                    f(DerivedIndeterminate, 1, "/t.cpp", Some(4), None),
+                ],
+                0,
+                0,
+                &[],
+            ),
+            &[1]
         )
     );
     assert_eq!(
         run(&d, &v, &ex(&[1], &[1], &[1])),
-        counts(vec![f(DerivedIndeterminate, 1, "/t.cpp", None, Some(4))], 0, 0, &[1])
+        and_found(
+            counts(vec![f(DerivedIndeterminate, 1, "/t.cpp", None, Some(4))], 0, 0, &[1]),
+            &[1]
+        )
     );
 }
 
@@ -1115,14 +1250,17 @@ fn s4_4_with_the_key_under_a_collision() {
     let v = [deriv("/t.cpp", &[ui(1, 3), ui(1, 4)])];
     assert_eq!(
         plain(&d, &v),
-        counts(
-            vec![
-                f(Changed, 1, "/a.h", Some(1), None),
-                f(DerivedIndeterminate, 1, "/t.cpp", None, None),
-            ],
-            0,
-            0,
-            &[],
+        and_found(
+            counts(
+                vec![
+                    f(Changed, 1, "/a.h", Some(1), None),
+                    f(DerivedIndeterminate, 1, "/t.cpp", None, None),
+                ],
+                0,
+                0,
+                &[],
+            ),
+            &[1]
         )
     );
 }

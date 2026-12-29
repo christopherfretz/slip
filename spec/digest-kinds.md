@@ -1488,7 +1488,8 @@ The rest of profile mode:
      written once, after the unit stream (`UnitState::facts`,
      `units::write`, `Walk::content_hash`): `count`, then per entry
      `uv` kind (`1` `Found`, `2` `Oper`, `3` `Alias`, `4` `Chosen`,
-     `5` `Profile`, `6` `Round`, `7` `Redecl`, `8` `Conversion`, `9` `Owner`) and its payload: `ref*sorted` (sorted by
+     `5` `Profile`, `6` `Round`, `7` `Redecl`, `8` `Conversion`, `9` `Owner`, `10` `MemberFound`,
+     `11` `Align`, `12` `DestructorQualifier`) and its payload: `ref*sorted` (sorted by
      the `Ref`'s bytes, duplicates removed, a using-shadow written as its
      target, as the full walk writes an `UnresolvedLookupExpr`) for `Found`
      and `Oper`, `ref` for `Alias` and `Owner`, `count` and `ref?` each (allocation
@@ -1500,8 +1501,11 @@ The rest of profile mode:
      entity whose spellings differ from the defining declaration's, sorted
      and deduplicated, rule 13). For `Conversion`, write `uv` the reading's
      ordinal, `count`, then each node's pre-order ordinal and the digest
-     of its written conversion target. The list is written when an entry
-     is due, including a written conversion target. A unit with no
+     of its written conversion target. For `DestructorQualifier` (WP-923),
+     the same with the digest of the written qualifier of a destructor name
+     (rule 11). The list is written when an entry
+     is due, including a written conversion target and a written qualifier
+     of a destructor name. A unit with no
      such entry writes nothing more, so its bytes are those it had before
      spellings were written. The trigger is the unit's own spelling, not
      the mark: a unit whose own spelling found declarations where the
@@ -1607,7 +1611,15 @@ The rest of profile mode:
        alias's own spelling holds is its declaration's;
      - a qualified pseudo-destructor whose qualifier Kiln did not keep
        (neither `expr_nns` nor `pseudo_dtor_first`):
-       `spelling/pseudo-destructor-qualifier`;
+       `spelling/pseudo-destructor-qualifier`. Since Kiln WP-6864 that is a
+       scalar object that is not dependent (`i.T::~T()` on an `int`) and a
+       template-id after a namespace or a class (`p->N::Y<T>::~Y()`,
+       `p->H<T>::I::~I()`). A kept qualifier is written in a body by
+       `templ::expr_maps`. In an expression that a type holds, the
+       profile leaves it out, and the list has a `DestructorQualifier` entry
+       (WP-923): `type?` and, when present, the operand of a written
+       conversion target of `pseudo_dtor_first`, then `enum Nns?` of
+       `expr_nns`, canonical;
      - a friend whose written form Kiln does not carry (`Ast::friend_form(fd)`
        answers `FriendFormAnswer::NotCarried`, from a module image, Kiln
        `spec/ast.md` §23.5): `spelling/friend-name`. Otherwise
@@ -2803,6 +2815,9 @@ A variable's stream also holds its language linkage (`ScopeData`,
 | `0-placeholder` | written | out | - | bits 14-15: the placeholder (`auto`, `decltype(auto)`, `__auto_type`) the type was deduced from (Kiln WP-3583, `kiln_ast/src/decl.rs:1102`, `VarPlaceholder`): the deduced type is the fact (the declaration's type row), and an undeduced placeholder is in the type (`TypeView` `Auto`). Reading it is `docs/wp/WP-156.md`'s |
 | `0-retired` | bookkeeping | out | - | bit 24: a variable that Kiln made for a computation that is over; it has no initializer and no statement declares it (Kiln WP-5619). Only `ExpansionData` `count` and `ColdDeclData` `eval_loops` name such a variable |
 | `0-static-init-fact` | flag | out | - | bits 16-23: unused, always 0 (Kiln WP-6796). They held the static-initialization fact, which lies in a side table of the `Ast` now (`Ast::static_init_fact`, §10); `rebuild_var_spec` leaves them unaccounted, so any set bit flags `VarSpec/0` |
+| `0-init-final` | bookkeeping | out | - | bit 25: the front end settled at the declaration that the initialization is dynamic (Kiln WP-5584). What it found is `VarData` `eval`, which the resolved unit `value` holds (§11.3) |
+| `0-dtor-final` | bookkeeping | out | - | bit 26: the front end settled at the declaration that the destructor is registered (Kiln WP-5584) |
+| `0-init-noted` | bookkeeping | out | - | bit 27: the initializer has a value that is no constant initializer, and code generation folds it again (Kiln WP-5584) |
 
 ### `kiln_ast::decl::VarStorage`
 
@@ -5729,7 +5744,7 @@ WP-3200, `kiln_ast/src/templates.rs:293`), read with `TemplateTables`
 | `pack_index_written` | written | out | - | the substituted index of the selected element a `pack...[i]` became (Kiln WP-3582, `templates.rs:425`): the written form clang keeps; the element is the fact (`pack_index_origin`, and the element itself). Reading it is `docs/wp/WP-156.md`'s |
 | `member_op_loc` | location | out | - |  |
 | `pseudo_dtor_name` | name | in | sym? | the identifier after `~` that named no type at the definition |
-| `pseudo_dtor_first-type` | type | in | type? | the first type-name of `p->S::F::~Q()` |
+| `pseudo_dtor_first-type` | type | in | type? | the first type-name of `p->S::F::~Q()`; when present, the digest of the operand of a written conversion target follows (WP-923) |
 | `pseudo_dtor_first-position` | location | out | - |  |
 | `template_kw` | written | out | - | the `template` keyword after a qualifier: read by the printer only |
 | `unresolved_found` | entity | out | - | per element of an `UnresolvedLookupExpr`'s declarations, the using-shadow it was found through (Kiln WP-3400, `templates.rs:449`): the element's target is written (`UnresolvedLookupExpr.b`, a shadow written as its target); the shadow is how the name was reached (digest §1 rule 2), as `oper_lookups`' `found` |
@@ -6388,6 +6403,16 @@ node.
 | `nodes` | bookkeeping | out | - | arena: reached through `AttrId` |
 | `kinds` | bookkeeping | out | - | which kinds occur at all: a cache |
 | `decl_attrs` | flag | in | attrs | by declaration |
+| `dropped` | bookkeeping | out | - | the declarations with a written attribute that the front end did not keep, and that another compiler could act on (`AttrArena::has_dropped`). An attribute it does not keep has no node, and no row here ever read one; the note is for the outcome of code generation |
+| `unit_effects` | bookkeeping | out | - | what the unit's pragmas and file-scope `asm` texts can do to any function or variable (`UnitEffects`): a summary of facts the unit's own rows hold |
+
+### `kiln_ast::attr::UnitEffects`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `0` | bookkeeping | out | - | the bits of `AttrArena`'s `unit_effects`, which is out |
 
 ### 10.2 Names
 
@@ -6870,6 +6895,7 @@ decided ("Hazards accepted for now", modules).
 | `partition` | name | in | bytes? |  |
 | `imports` | entity | in | bytes* | the units it imports, in order: the order fixes that of the module initialisers. Written in the order unit (rule below) |
 | `merged` | bookkeeping | out | - | ranges of declaration ids |
+| `private_from` | bookkeeping | out | - | the declaration id where the private module fragment begins |
 
 `imports` is written once, in the order unit (digest §2.1), for the
 `UnitInfo` of the translation unit itself: a count, then for each import
@@ -7818,25 +7844,34 @@ can have a temporary without a value: the `value?` is then absent, and a
 transformation that changes which evaluation reaches the initialiser
 first is a reported difference in this unit, never an unreported one.
 
-At the pin Kiln writes `eval` when it checks a declaration's initialiser
-(a `constexpr` variable, a `const` variable of integral or enumeration
-type initialised where it is declared, a static data member initialised
-out of line). For a declaration made by instantiation (a static data
-member of a class template's instantiation, initialised in class or out
-of line, and a variable template's specialisation) that check runs when
-Kiln instantiates the initialiser, which a use causes: there a use makes
-the unit appear, as for any resolved unit. The state is read over every
+At the pin Kiln writes `eval` when it checks a declaration's
+initialiser: of a `constexpr` variable, of a `const` variable of
+integral or enumeration type initialised where it is declared, of a
+static data member initialised out of line, and since Kiln WP-5584 of
+every other variable of static or thread storage, `Value` or
+`NotConstant` (C++ only). It leaves out a scalar literal, a trivial
+default construction and an evaluation that ends at a limit, which stay
+`NotEvaluated`: no unit. The state can also be written later, from
+`NotConstant` to `Value`, when the variable is emitted at the end of the
+outermost namespace block and its initialiser folds there (`VarSpec`
+`init_noted`). So where that block ends can change this unit: `constexpr
+int h(); int m = h();` with `h` defined next has a value while one block
+holds all three, and none when the block ends before the definition. For
+a declaration made by instantiation (a static data member of a class
+template's instantiation, initialised in class or out of line, and a
+variable template's specialisation) that check runs when Kiln
+instantiates the initialiser, which a use causes: there a use makes the
+unit appear, as for any resolved unit. The state is read over every
 declaration of the variable, the out-of-line definition an instantiation
 made for a static data member included (`Walk::redecls` in `definition`
 mode), since Kiln records it on the declaration that holds the
-initialiser
-(`tests/resolved/value/instantiated-static-member`, `variable-template`,
-`instantiated-out-of-line`). For any other variable the check runs with
-the declaration and a later use does not make the unit appear. An
-in-class `static const int x = 1;` is evaluated when it is checked, as
-the out-of-line form is, so it has a `value` unit, used or not (Kiln
-WP-2504, `kiln_sema/src/class/members.rs:560-570`, in the pin since
-WP-066; at `913a490bb` it was never evaluated and had none:
+initialiser (`tests/resolved/value/instantiated-static-member`,
+`variable-template`, `instantiated-out-of-line`). For any other variable
+the check runs with the declaration and a later use does not make the
+unit appear. An in-class `static const int x = 1;` is evaluated when it
+is checked, as the out-of-line form is, so it has a `value` unit, used
+or not (Kiln WP-2504, `kiln_sema/src/class/members.rs:560-570`, in the
+pin since WP-066; at `913a490bb` it was never evaluated and had none:
 `tests/differ/_/in-class-static-const-value-through-another-unit`,
 `tests/resolved/value/in-class-static`).
 

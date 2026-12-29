@@ -13,6 +13,7 @@
 //! prints, and what is published and why is checked all the same.
 use std::fmt::Write as _;
 
+use super::super::refused::{NO_REFLECTION, refused_for};
 use super::super::wp584_compilers::{code_at, published};
 use super::*;
 
@@ -145,6 +146,17 @@ impl Ran {
         assert_eq!(causes, cause.as_slice(), "{}", self.at);
     }
 
+    /// The engine writes the path of each `^^`, and nothing stays (WP-896). The value
+    /// is 7 (`migrated`).
+    fn writes_the_path(&self, operand: &str, path: &str, moved: usize) {
+        assert!(self.stop == "refusal_free", "{}", self.at);
+        let image = self.image.as_deref().expect(&self.at);
+        let (_, uses) = image.split_once("\nnamespace acme {\n").expect(&self.at);
+        assert!(uses.contains(&format!("^^{path}")), "{}", self.at);
+        assert!(!uses.contains(&format!("^^{operand}")), "{}", self.at);
+        self.counts(moved, 0);
+    }
+
     /// The engine leaves `readers` in `legacy`, each for a decided change, and
     /// publishes the rest, `moved` declarations. The value of the program and of
     /// the image is 7 (`migrated`).
@@ -184,6 +196,7 @@ const TYPES: [(&str, &str, &str); 4] = [
 /// only (`verify_wrong_images/reflections.rs`).
 #[test]
 fn a_type_reflected_for_a_constraint_or_a_partial_specialisation_moves() {
+    let refused = refused_for(NO_REFLECTION);
     let main = format!(
         "namespace legacy {{ struct T {{}}; }}\n{TAKE}\
          template <> constexpr int Q<^^legacy::T> = 7;\n\
@@ -198,11 +211,13 @@ fn a_type_reflected_for_a_constraint_or_a_partial_specialisation_moves() {
     for mode in EVERY_MODE {
         migrated("matched", mode, "", &main).publishes(&main.replace("legacy", "acme"));
     }
+    refused.runs(2);
 }
 
 /// The type moves: every name in a `^^` is the new one, in each place.
 #[test]
 fn a_reflected_type_moves_with_its_declaration() {
+    let refused = refused_for(NO_REFLECTION);
     for (name, declared, operand) in TYPES {
         let main = format!(
             "namespace legacy {{ {declared} }}\n{TAKE}\
@@ -214,11 +229,13 @@ fn a_reflected_type_moves_with_its_declaration() {
             migrated(name, mode, "", &main).publishes(&main.replace("legacy", "acme"));
         }
     }
+    refused.runs(8);
 }
 
 /// The type is named without a qualifier, inside the namespace that moves.
 #[test]
 fn a_reflected_type_named_inside_the_moved_namespace_moves() {
+    let refused = refused_for(NO_REFLECTION);
     let main = format!(
         "namespace legacy {{ struct T {{}}; }}\n{TAKE}\
          template <> constexpr int Q<^^legacy::T> = 7;\nnamespace legacy {{\n{}}}\n\
@@ -228,12 +245,14 @@ fn a_reflected_type_named_inside_the_moved_namespace_moves() {
     for mode in EVERY_MODE {
         migrated("inside", mode, "", &main).publishes(&main.replace("legacy", "acme"));
     }
+    refused.runs(2);
 }
 
 /// The reflected type is a dependency's, in the read-only part of the
 /// namespace, and stays where it is while another type moves.
 #[test]
 fn a_reflected_type_of_a_dependency_stays() {
+    let refused = refused_for(NO_REFLECTION);
     let dep = "namespace legacy { struct D {}; }\n";
     let main = format!(
         "#include \"dep/d.h\"\nnamespace legacy {{ struct T {{}}; }}\n{TAKE}\
@@ -246,6 +265,7 @@ fn a_reflected_type_of_a_dependency_stays() {
     for mode in EVERY_MODE {
         migrated("stays", mode, dep, &main).publishes(&image);
     }
+    refused.runs(2);
 }
 
 const QUALIFIED: &str = "struct Class {}; enum class Enum { x }; using Alias = int;\n\
@@ -295,6 +315,7 @@ fn qualified(from: &str, forms: &[&str], places: &[&str], inside: bool, argument
 
 #[test]
 fn a_qualified_type_is_right_in_every_form() {
+    let refused = refused_for(NO_REFLECTION);
     let stays = format!("#pragma once\nnamespace dep {{ {QUALIFIED} }}\n");
     let shadowed = qualifier_taken();
     // In the last row nothing but `::dep` names the type inside `acme`.
@@ -311,33 +332,34 @@ fn a_qualified_type_is_right_in_every_form() {
             migrated(name, mode, dep, &main).publishes(&main.replace("legacy", "acme"));
         }
     }
+    refused.runs(12);
 }
 
 /// Ten programs, each of the five forms `dep::Class`,
 /// `dep::Enum`, `dep::Alias`, `dep::Tmpl<int>` and `dep::Outer::Inner` in a
 /// parameter's type and in a variable's, inside `legacy`. After the move `dep`
-/// is `acme::dep` there, which has all five. The engine does not offer the
-/// spelling `::dep::Class` for a name that has a qualifier already, so it
-/// leaves the function or the variable in `legacy` and publishes the rest, as
-/// it does for the same type as an argument without a reflection.
+/// is `acme::dep` there, which has all five. After a judgment the engine writes
+/// `::dep::Class` (WP-896), as it does for the same type as an argument without
+/// a reflection.
 #[test]
-fn the_user_of_a_type_whose_qualifier_is_taken_in_the_destination_stays() {
+fn the_user_of_a_type_whose_qualifier_is_taken_in_the_destination_names_it_from_the_root() {
+    let refused = refused_for(NO_REFLECTION);
     let dep = qualifier_taken();
     for place in PLACES {
-        let user = |argument: &str| match place {
-            "parameter" => format!("legacy::h0(K<{argument}>)"),
-            _ => "legacy::v0".to_owned(),
-        };
         for (n, form) in FORMS[..5].iter().enumerate() {
             let main = qualified("dep", &[form], &[place], true, "^^");
             let ran = migrated(&format!("shadowed-{place}-{n}"), ENGINE, &dep, &main);
-            ran.leaves(&[&user(&format!("^^{}", form.replace('@', "dep")))], 1);
+            let operand = form.replace('@', "dep");
+            ran.writes_the_path(&operand, &format!("::{operand}"), 2);
         }
         // The class as an argument without a reflection.
         let main = qualified("dep", &FORMS[..1], &[place], true, "");
         let ran = migrated(&format!("shadowed-type-{place}"), ENGINE, &dep, &main);
-        ran.leaves(&[&user("dep::Class")], 1);
+        assert!(ran.stop == "refusal_free", "{}", ran.at);
+        assert!(ran.image.as_deref().unwrap().contains("K<::dep::Class>"), "{}", ran.at);
+        ran.counts(2, 0);
     }
+    refused.runs(10);
 }
 
 /// The site ladders and the ordinary mode publish a right image of the ten.
@@ -346,6 +368,7 @@ fn the_user_of_a_type_whose_qualifier_is_taken_in_the_destination_stays() {
 /// reflection or without.
 #[test]
 fn a_type_whose_qualifier_is_taken_is_right_in_the_other_modes() {
+    let refused = refused_for(NO_REFLECTION);
     let dep = qualifier_taken();
     let moves = |tag: &str, mode, forms: &[&str], places: &[&str]| {
         let ran = migrated(tag, mode, &dep, &qualified("dep", forms, places, true, "^^"));
@@ -357,6 +380,7 @@ fn a_type_whose_qualifier_is_taken_is_right_in_the_other_modes() {
             moves(&format!("taken-{place}-{n}"), ORDINARY, &[form], &[place]);
         }
     }
+    refused.runs(1);
 }
 
 /// `dep` is a namespace of the dependency and, with the same names, of `acme`.
@@ -364,6 +388,9 @@ fn qualifier_taken() -> String {
     let stays = format!("#pragma once\nnamespace dep {{ {QUALIFIED} }}\n");
     format!("{stays}namespace acme {{ namespace dep {{ {QUALIFIED} }} }}\n")
 }
+
+/// Nothing offers another spelling for a name in the argument of this macro.
+const NAME: &str = "#define NAME(X) X\n";
 
 /// A name that designates another type after the move, 50 for 7: the
 /// declarations of the read-only file, the name, and how `Q`'s two
@@ -406,11 +433,14 @@ const TAKEN: [(&str, &str, &str, [&str; 2]); 6] = [
     ),
 ];
 
-/// The engine finds the change, leaves the four users in `legacy` and publishes
-/// the rest. The site ladders publish such an image too, by their own plan. The
-/// ordinary mode refuses all.
+/// The engine finds the change, and writes the path that the planner offers (WP-896,
+/// WP-964). A name in the argument of a macro has no such offer: the engine leaves the
+/// four users in `legacy` and publishes the rest. The site ladders publish such an
+/// image too, by their own plan. The ordinary mode refuses all.
 #[test]
 fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
+    let _back_out = back_out::back_out();
+    let refused = refused_for(NO_REFLECTION);
     for (name, dep, operand, [before, after]) in TAKEN {
         let main = format!(
             "#include \"dep/d.h\"\nnamespace legacy {{ struct M {{}}; }}\n{TAKE}\
@@ -420,8 +450,13 @@ fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
         );
         assert_ne!(before, after);
         let tag = format!("taken-{name}");
-        let users = ["legacy::S", "legacy::a", "legacy::c()", "legacy::d"];
-        migrated(&tag, ENGINE, dep, &main).leaves(&users, 2);
+        let ran = migrated(&tag, ENGINE, dep, &main);
+        ran.writes_the_path(operand, before, 6);
+        if before.starts_with("::Dep") {
+            let in_macro = main.replace("^^Dep", "^^NAME(Dep)");
+            migrated(&format!("{tag}-macro"), ENGINE, &format!("{NAME}{dep}"), &in_macro)
+                .leaves(&["legacy::S", "legacy::a", "legacy::c()", "legacy::d"], 2);
+        }
         // `AX<^^@>`: a substitution by a reflection has no account.
         let undecided = Some("unaccounted substitution/unaccounted");
         migrated(&tag, ORDINARY, dep, &main).refuses(undecided);
@@ -430,23 +465,33 @@ fn a_reflected_type_that_another_one_replaces_keeps_its_users() {
         assert!(image.contains("acme { struct M {}; }"), "{}", ran.at);
         assert!(image.contains(&format!("namespace legacy {{ constexpr int a = X<^^{operand}>")));
     }
+    refused.runs(16);
 }
 
 /// The same through a template: `^^U`, where the argument for `U` is a name
-/// that designates another type after the move.
+/// that designates another type after the move. The engine writes its path, which is
+/// offered for a name outside the arguments of a macro only (WP-964).
 #[test]
 fn a_dependent_reflection_of_a_type_that_another_one_replaces_keeps_its_user() {
+    let _back_out = back_out::back_out();
+    let refused = refused_for(NO_REFLECTION);
     let dep = "struct Dep {}; namespace acme { struct Dep {}; }\n";
     let main = "#include \"dep/d.h\"\nnamespace legacy { struct M {}; }\n\
         template <auto R> constexpr int Q = 50;\ntemplate <> constexpr int Q<^^::Dep> = 7;\n\
         template <class U> struct W { static constexpr int v = Q<^^U>; };\n\
         namespace legacy {\nconstexpr int a = W<Dep>::v;\nM m;\n}\n\
         int main() { return legacy::a; }\n";
-    migrated("dependent", ENGINE, dep, main).leaves(&["legacy::a"], 2);
+    let ran = migrated("dependent", ENGINE, dep, main);
+    assert!(ran.stop == "refusal_free", "{}", ran.at);
+    assert!(ran.image.as_deref().is_some_and(|i| i.contains("a = W<::Dep>::v;")), "{}", ran.at);
+    ran.counts(3, 0);
+    let (dep_macro, main_macro) = (format!("{NAME}{dep}"), main.replace("W<Dep>", "W<NAME(Dep)>"));
+    migrated("dependent-macro", ENGINE, &dep_macro, &main_macro).leaves(&["legacy::a"], 2);
     migrated("dependent", ORDINARY, dep, main).refuses(None);
     let ran = migrated("dependent", LADDERS, dep, main);
     let image = ran.image.as_deref().expect(&ran.at);
     assert!(image.contains("namespace legacy { constexpr int a = W<Dep>::v; }"), "{}", ran.at);
+    refused.runs(3);
 }
 
 /// Declarations that are no types, each named without a qualifier in the
@@ -486,10 +531,12 @@ fn reflects(declared: &str, operands: &[&str]) -> String {
 
 #[test]
 fn a_reflected_declaration_moves_with_the_namespace() {
+    let refused = refused_for(NO_REFLECTION);
     let main = reflects(MOVED, &DECLARATIONS);
     for mode in EVERY_MODE {
         migrated("declarations", mode, "", &main).publishes(&main.replace("legacy", "acme"));
     }
+    refused.runs(2);
 }
 
 /// The names of namespaces in a `^^`. Kiln WP-5560 records a row for them, and a run
@@ -498,6 +545,7 @@ fn a_reflected_declaration_moves_with_the_namespace() {
 /// its own name and by one with a qualifier.
 #[test]
 fn a_namespace_that_a_read_only_header_reflects_holds_nothing_back() {
+    let refused = refused_for(NO_REFLECTION);
     for (name, operand) in [("plain", "dep"), ("qualified", "dep::n")] {
         let dep = format!(
             "namespace dep {{ namespace n {{}} }}\ntemplate <auto R> constexpr int Q = 50;\n\
@@ -510,11 +558,13 @@ fn a_namespace_that_a_read_only_header_reflects_holds_nothing_back() {
             ran.publishes(&main.replace("legacy", "acme"));
         }
     }
+    refused.runs(4);
 }
 
 /// A namespace that does not move, in the file that is edited.
 #[test]
 fn a_reflected_namespace_that_does_not_move_keeps_its_name() {
+    let refused = refused_for(NO_REFLECTION);
     let dep = "namespace dep { namespace n {} }\n";
     let main = format!(
         "#include \"dep/d.h\"\n{TAKE}template <> constexpr int Q<^^dep> = 7;\n\
@@ -525,12 +575,14 @@ fn a_reflected_namespace_that_does_not_move_keeps_its_name() {
     for mode in EVERY_MODE {
         migrated("namespace-beside", mode, dep, &main).publishes(&main.replace("legacy", "acme"));
     }
+    refused.runs(2);
 }
 
 /// A limit that is no older and no newer than these rows: `^^::` in a read-only header.
 /// The engine and the ladders publish nothing.
 #[test]
 fn known_loss_a_reflection_of_the_global_namespace_holds_the_file() {
+    let _back_out = back_out::back_out();
     let dep = "template <auto R> constexpr int Q = 50;\ntemplate <> constexpr int Q<^^::> = 7;\n";
     let main = "#include \"dep/d.h\"\nnamespace legacy { struct M {}; }\nlegacy::M m;\n\
         int main() { return 7; }\n";
@@ -555,6 +607,7 @@ fn reflects_qualified(declared: &str) -> String {
 /// row was recorded for the name after the qualifier, and it ended the run.
 #[test]
 fn a_qualified_name_of_a_function_or_an_alias_moves() {
+    let refused = refused_for(NO_REFLECTION);
     for (name, declared) in
         [("function", "void n();"), ("alias", "namespace k {} namespace n = k;")]
     {
@@ -564,12 +617,14 @@ fn a_qualified_name_of_a_function_or_an_alias_moves() {
             ran.publishes(&main.replace("legacy", "acme"));
         }
     }
+    refused.runs(4);
 }
 
 /// A limit, and no wrong image: `^^legacy::n` of a namespace keeps its text, as the
 /// target of an alias does (`namespace k = legacy::n;`), so nothing can move.
 #[test]
 fn known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file() {
+    let _back_out = back_out::back_out();
     let main = reflects_qualified("namespace n {}");
     for mode in EVERY_MODE {
         let ran = migrated("qualified-namespace", mode, "", &main);
@@ -580,9 +635,13 @@ fn known_loss_a_qualified_name_of_a_namespace_that_moves_holds_the_file() {
 /// A name in a `^^` that is another function, another namespace, or another
 /// specialisation of a variable template, after the move: 7 before, and the image by
 /// hand is 50 with g++ 16.1. The engine and the ladders leave its user in `legacy`, and
-/// the ordinary mode refuses.
+/// the ordinary mode refuses. For the function and the variable the planner offers the
+/// name from the root, and the engine writes it (WP-896, WP-964); in the argument of a
+/// macro it has no such offer.
 #[test]
 fn a_reflected_declaration_that_another_one_replaces_keeps_its_user() {
+    let _back_out = back_out::back_out();
+    let refused = refused_for(NO_REFLECTION);
     for (name, dep, operand) in [
         (
             "function",
@@ -615,12 +674,23 @@ fn a_reflected_declaration_that_another_one_replaces_keeps_its_user() {
         let exit = gnu_exit("g++-16", &root, &["-std=c++26", "-freflection"], dep, &wrong);
         assert!([None, Some(50)].contains(&exit), "{exit:?}: {wrong}");
         let tag = format!("replaced-{name}");
-        migrated(&tag, ENGINE, dep, &main).leaves(&["legacy::a"], 2);
+        let ran = migrated(&tag, ENGINE, dep, &main);
+        if name == "variable-specialisation" {
+            ran.writes_the_path(operand, &format!("::{operand}"), 3);
+            let in_macro = main.replace("Q<^^object", "Q<^^NAME(object)");
+            migrated(&format!("{tag}-macro"), ENGINE, &format!("{NAME}{dep}"), &in_macro)
+                .leaves(&["legacy::a"], 2);
+        } else if name == "function" {
+            ran.writes_the_path(operand, &format!("::{operand}"), 3);
+        } else {
+            ran.leaves(&["legacy::a"], 2);
+        }
         migrated(&tag, ORDINARY, dep, &main).refuses(None);
         let ran = migrated(&tag, LADDERS, dep, &main);
         let kept = format!("namespace legacy {{ constexpr int a = Q<^^{operand}>; }}");
         assert!(ran.image.as_deref().is_some_and(|image| image.contains(&kept)), "{}", ran.at);
     }
+    refused.runs(9);
 }
 
 /// A loss without a wrong row: the moved namespace itself, `^^legacy`. The
@@ -677,25 +747,30 @@ fn names_the_template_that_stays(ran: &Ran) {
 /// WP-5560 the engine left all of it in `legacy`.
 #[test]
 fn a_reflected_specialisation_of_a_variable_template_moves_with_its_users() {
+    let refused = refused_for(NO_REFLECTION);
     let ran = migrated("variable-moves", ENGINE, "", &reflected_variable_specialisation());
     names_the_template_that_stays(&ran);
     assert!(ran.stays.units.is_empty(), "{}", ran.at);
     ran.counts(7, 1);
+    refused.runs(1);
 }
 
 /// The other modes publish the same. Until Kiln WP-5560 they published nothing.
 #[test]
 fn a_reflected_specialisation_of_a_variable_template_moves_in_the_other_modes() {
+    let refused = refused_for(NO_REFLECTION);
     for mode in [LADDERS, ORDINARY] {
         let main = reflected_variable_specialisation();
         names_the_template_that_stays(&migrated("variable-specialisation", mode, "", &main));
     }
+    refused.runs(1);
 }
 
 /// `acme` has an `object` too. A `^^object<int>` that keeps its text in `acme` is
 /// that one, 50 for 7 with g++ 16.1. No mode writes it.
 #[test]
 fn a_reflected_specialisation_that_stays_is_not_taken_for_the_destinations() {
+    let refused = refused_for(NO_REFLECTION);
     let dep = "namespace acme { template <class T> extern int object; }\n";
     let main = format!("#include \"dep/d.h\"\n{}", reflected_variable_specialisation());
     let stays = "template <class T> extern int object;\n";
@@ -710,21 +785,24 @@ fn a_reflected_specialisation_that_stays_is_not_taken_for_the_destinations() {
     for mode in EVERY_MODE {
         names_the_template_that_stays(&migrated("variable-beside", mode, dep, &main));
     }
+    refused.runs(2);
 }
 
 /// A constraint that names a member through a reflection chooses another
 /// overload after the move, 50 for 7. The front end has no row for the name
 /// and still calls the satisfaction complete, so the constraint itself has to
 /// say that a part of it is not recorded: neither the engine nor the ladders
-/// accept a reader that has one.
+/// accept a reader that has one. The base is in the argument of a macro, so that its
+/// path is no way out.
 #[test]
 fn a_constraint_that_names_a_member_of_a_reflected_type_is_refused() {
-    let dep = "template <class T> struct Dep { int nb; };\n\
+    let _back_out = back_out::back_out();
+    let dep = "#define NAME(X) X\ntemplate <class T> struct Dep { int nb; };\n\
                namespace acme { template <class T> struct Dep { int na; }; }\n";
     for (name, class, constraint, cause) in [
-        ("name", "struct X : Dep<int> {};", "^^T::na;", "CXXReflectExpr.a-name"),
-        ("argument", "struct X {};", "^^Dep<T>::na;", "CXXReflectExpr.a-name"),
-        ("splice", "struct X {};", "&[:^^Dep<T>::na:];", "ExprKind/CXXSpliceExpr"),
+        ("name", "struct X : NAME(Dep)<int> {};", "^^T::na;", "CXXReflectExpr.a-name"),
+        ("argument", "struct X {};", "^^NAME(Dep)<T>::na;", "CXXReflectExpr.a-name"),
+        ("splice", "struct X {};", "&[:^^NAME(Dep)<T>::na:];", "ExprKind/CXXSpliceExpr"),
     ] {
         let main = format!(
             "#include \"dep/d.h\"\nnamespace legacy {{\n\
@@ -870,6 +948,7 @@ fn a_reflection_of_an_entity_with_c_linkage_is_undecided() {
 /// ladders publish nothing.
 #[test]
 fn known_loss_a_reader_of_a_reflected_c_function_holds_back_its_file() {
+    let _back_out = back_out::back_out();
     let dep = "extern \"C\" void cv();\n";
     let main = "#include \"dep/d.h\"\nnamespace legacy { struct M { int v = 3; };\n\
         int free() { return M{}.v; }\n\
@@ -929,6 +1008,7 @@ const ONE_ENTITY: [(&str, &str, &[&str]); 4] = [
 /// and compares the code must hold these programs back.
 #[test]
 fn known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart() {
+    let refused = refused_for(NO_REFLECTION);
     let dep = "extern \"C\" void cv();\nnamespace acme { extern \"C\" void cv(); }\n";
     for (name, program, standards) in ONE_ENTITY {
         let main = format!("#include \"dep/d.h\"\n{program}int main() {{ return legacy::h(); }}\n");
@@ -957,6 +1037,7 @@ fn known_limit_g_plus_plus_tells_two_declarations_of_a_c_function_apart() {
             }
         }
     }
+    refused.runs(6);
 }
 
 /// Block-scope declarations of such an entity and using-declarations of it: the
@@ -1085,6 +1166,7 @@ const OTHER_DECLARATIONS: [(&str, &str, &str, [&str; 3]); 15] = [
 
 #[test]
 fn no_wrong_image_with_another_declaration_of_an_entity_with_c_linkage() {
+    let _back_out = back_out::back_out();
     for (name, dep, program, ends) in OTHER_DECLARATIONS {
         let main = format!("#include \"dep/d.h\"\n{program}int main() {{ return legacy::h(); }}\n");
         for (mode, end) in EVERY_MODE.into_iter().zip(ends) {
@@ -1161,6 +1243,7 @@ fn mixed_exit(src: &Path) -> Option<i32> {
 /// database: every declaration moves in both, 7 before and after.
 #[test]
 fn a_reflected_type_moves_in_a_program_of_two_standards() {
+    let refused = refused_for(NO_REFLECTION);
     for (mode, options) in EVERY_MODE {
         let root = test_root(&format!("reflected-mixed-{mode}"));
         let src = root.join("src");
@@ -1200,4 +1283,5 @@ fn a_reflected_type_moves_in_a_program_of_two_standards() {
         }
         assert!([None, Some(7)].contains(&mixed_exit(&src)), "{mode}");
     }
+    refused.runs(2);
 }

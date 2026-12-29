@@ -79,6 +79,8 @@ fn main() -> ExitCode {
         ("only_retry", "retry", &[]),
         ("judge", "witness", &["--judge-rounds", "4"]),
         ("ladder", "witness", &["--site-ladders", "--judge-rounds", "1"]),
+        // This worker has no answer for the comparison of the emitted code.
+        ("judged_control", "witness", &["--judged-control", "--records-only"]),
         ("ladder_terminal", "retry", &["--site-ladders", "--judge-rounds", "1"]),
         ("pending_control", "pending_control", &[]),
         ("pending_no_sites", "pending_no_sites", &[]),
@@ -112,6 +114,38 @@ namespace legacy { int f() { return 0; } }
 int main() { return XX(legacy::f()); }
 ";
 
+fn migrate(
+    mode: &str,
+    flags: &[&str],
+    root: &std::path::Path,
+    steps: Option<&std::path::Path>,
+) -> std::process::Output {
+    let mut command = proc::program(env::current_exe().unwrap());
+    command
+        .env("SLIP_HARNESS", "1")
+        .env("WP477_LOSS", mode)
+        .args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"])
+        .args(flags)
+        .args(["--rounds-dir".into(), root.join("rounds")])
+        .arg("--db")
+        .arg(root.join("src").join("compile_commands.json"))
+        .arg("--owned")
+        .arg(root.join("src"))
+        .arg("--readonly")
+        .arg(root.join("src").join("dep"))
+        .arg("--store")
+        .arg(root.join("store"))
+        .arg("--summary")
+        .arg(root.join("summary"))
+        .arg("--relative-to")
+        .arg(root.join("src"))
+        .args(["--vfs".into(), root.join("vfs")])
+        .arg("--patch")
+        .arg(root.join("patch"));
+    command.args(steps.map(|_| "--steps")).args(steps);
+    command.output().unwrap()
+}
+
 fn check(mode: &str, flags: &[&str]) {
     let root =
         scratch::Scratch::in_test_root_or_temp("wp477-loss").unwrap().canonicalized().unwrap();
@@ -139,29 +173,11 @@ fn check(mode: &str, flags: &[&str]) {
         format!(r#"{{"directory":"{dir}","file":"{dir}/{file}","arguments":["{cc}","-std=c++20","-c","{dir}/{file}"]}}"#)
     });
     fs::write(src.join("compile_commands.json"), format!("[{}]", db.join(","))).unwrap();
-    let output = proc::program(env::current_exe().unwrap())
-        .env("SLIP_HARNESS", "1")
-        .env("WP477_LOSS", mode)
-        .args(["migrate", "run", "--from", "legacy", "--to", "acme", "-j", "1"])
-        .args(flags)
-        .arg("--db")
-        .arg(src.join("compile_commands.json"))
-        .arg("--owned")
-        .arg(&src)
-        .arg("--readonly")
-        .arg(src.join("dep"))
-        .arg("--store")
-        .arg(root.join("store"))
-        .arg("--summary")
-        .arg(root.join("summary"))
-        .arg("--relative-to")
-        .arg(&src)
-        .arg("--vfs")
-        .arg(root.join("vfs"))
-        .arg("--patch")
-        .arg(root.join("patch"))
-        .output()
-        .unwrap();
+    let run = |steps: Option<&std::path::Path>| migrate(mode, flags, &root, steps);
+    let output = run(None);
+    if flags.contains(&"--judged-control") {
+        return no_line_accepts(&check_list(output.status.code(), &root), &root, &run);
+    }
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let result = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
     let patch = fs::read_to_string(root.join("patch")).unwrap();
@@ -210,6 +226,41 @@ fn check(mode: &str, flags: &[&str]) {
     } else if !flags.is_empty() {
         check_judge(&result, rounds, gate);
     }
+}
+
+/// `spec/landed/migrate/WP-952.md` §3: no line accepts a reader without a verdict.
+fn no_line_accepts(
+    (id, evidence): &(String, String),
+    root: &std::path::Path,
+    run: &dyn Fn(Option<&std::path::Path>) -> std::process::Output,
+) {
+    let steps = root.join("steps");
+    for (word, why) in [
+        ("waive", "or a reader without a verdict; nothing is published"),
+        ("accept-change", "is not available: accepting a change needs a judge"),
+    ] {
+        fs::write(&steps, format!("{word} {id} {} \"seen\"\n", &evidence[..8])).unwrap();
+        let output = run(Some(&steps));
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(3), "{error}");
+        assert!(error.contains(why), "{error}");
+        assert!(!root.join("patch").exists(), "{error}");
+    }
+}
+
+/// `spec/landed/migrate/WP-945.md`: a reader without a verdict is never dropped.
+fn check_list(code: Option<i32>, root: &std::path::Path) -> (String, String) {
+    assert_eq!((code, root.join("patch").exists()), (Some(1), false));
+    let list = json::parse(&fs::read(root.join("rounds/conflicts.json")).unwrap()).unwrap();
+    let text = |of: &Value, key: &str| of.get(key).unwrap().as_str().unwrap().to_owned();
+    let count = |key| list.get("readers").unwrap().get(key).unwrap().as_u64().unwrap();
+    assert_eq!(["total", "accepted", "no_verdict"].map(count), [3, 2, 1], "{list:?}");
+    let [item] = list.get("items").unwrap().as_array().unwrap() else { panic!("{list:?}") };
+    let said = ["class", "kind", "label"].map(|key| text(item, key));
+    assert_eq!(said, ["unattributed", "no_verdict", "gap"]);
+    assert_eq!(item.get("place"), Some(&Value::Null));
+    assert!(text(item.get("readers").unwrap(), "witness").ends_with("/c.cpp"), "{list:?}");
+    (text(item, "id"), text(item, "evidence"))
 }
 
 fn check_judge(result: &Value, rounds: &[Value], gate: &Value) {

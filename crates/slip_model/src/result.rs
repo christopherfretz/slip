@@ -25,17 +25,34 @@ pub enum Category {
     Mention = 3,
 }
 
-/// Bit flags on [`Residue::reasons`] for a `Category::Dependent` entry
-/// (`spec/edits.md` §8.4, `spec/landed/edits/WP-154.md` §5.6). Bits above 1
-/// are 0, and non-zero bits are allowed only for `Category::Dependent`.
+/// Bit flags on [`Residue::reasons`] (`spec/edits.md` §8.4). Bits 0 and 1
+/// are a `Category::Dependent` entry's (`spec/landed/edits/WP-154.md` §5.6);
+/// bits 2 to 6 a `Category::NotCompiled` entry's (WP-947), of which exactly
+/// one of bits 2, 3, 4 and 6 is set when any is. Every other category has none.
 pub mod residue_reasons {
     /// Some observer read the token and did not instantiate it.
     pub const NOT_INSTANTIATED: u64 = 1;
     /// Some observer read the token in an outcome-only state (or left the site
     /// outcome-only).
     pub const OUTCOME_ONLY: u64 = 2;
-    /// Every bit that may be set.
+    /// Every bit a `Category::Dependent` entry may have.
     pub const ALL: u64 = NOT_INSTANTIATED | OUTCOME_ONLY;
+    /// Some reader made another token from it (`#`, `##`).
+    pub const MADE_OPERAND: u64 = 4;
+    /// Every reader of the file dropped it with a written argument.
+    pub const DROPPED_ARGUMENT: u64 = 8;
+    /// The readers' records say something else, or not one thing.
+    pub const OTHER: u64 = 16;
+    /// It was edited all the same, and no build judged it; only with
+    /// [`DROPPED_ARGUMENT`].
+    pub const UNJUDGED: u64 = 32;
+    /// Some reader's parser received it: it is compiled, and no claim is
+    /// about it.
+    pub const RECEIVED: u64 = 64;
+    /// The class bits: what the readers' preprocessing records say.
+    pub const CLASSES: u64 = MADE_OPERAND | DROPPED_ARGUMENT | OTHER | RECEIVED;
+    /// Every bit a `Category::NotCompiled` entry may have.
+    pub const PLACE: u64 = CLASSES | UNJUDGED;
 }
 
 /// Text that spells the old name and that no observer accounted for (§8.4).
@@ -50,8 +67,8 @@ pub struct Residue {
     pub line: u64,
     /// 1-based, in bytes.
     pub column: u64,
-    /// [`residue_reasons`]: 0 for categories other than `Dependent` and in
-    /// version 2 containers (WP-154).
+    /// [`residue_reasons`]: 0 for a mention and for `NotPlanned`, for
+    /// `NotCompiled` before version 7, and in version 2 containers (WP-154).
     pub reasons: u64,
 }
 

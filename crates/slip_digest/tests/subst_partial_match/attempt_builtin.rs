@@ -821,7 +821,12 @@ fn the_holder_records_the_selection(places: &[Place], standards: &[&str]) {
                     }
                 };
                 let names = holder_names(&o, f);
-                assert!(names.iter().all(|n| n.starts_with(&prefix)), "{name}: {names:?}");
+                // The object of a structured binding has no name, and a value of its own.
+                let object = format!("p{i}::(unnamed)::<value>");
+                let is_object = |n: &String| prefix.contains("::[") && *n == object;
+                assert!(names.iter().any(|n| n.starts_with(&prefix)), "{name}: {names:?}");
+                let held = names.iter().all(|n| n.starts_with(&prefix) || is_object(n));
+                assert!(held, "{name}: {names:?}");
                 let Ok(keys) = &f.holders else { unreachable!("holder_names checked it") };
                 let selected = selected.as_ref().unwrap();
                 let (before, after) = (units_of(&o, keys), units_of(selected, keys));

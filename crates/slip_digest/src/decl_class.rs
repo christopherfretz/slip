@@ -591,11 +591,19 @@ fn members(w: &mut Walk<'_>, s: &mut Stream, d: DeclId) {
         s.absorb_stream(&one);
         encoded.push(one.as_bytes().to_vec());
     }
+    let assertion = |&(&m, _): &(&DeclId, _)| ast.decls.get(m).kind() == DeclKind::StaticAssert;
+    let mut asserted: Vec<Vec<u8>> =
+        others.iter().zip(&encoded).filter(assertion).map(|(_, e)| e.clone()).collect();
+    asserted.sort();
     encoded.sort();
     encoded.dedup();
+    let start = s.as_bytes().len();
     s.count(encoded.len());
     for e in &encoded {
         s.raw(e);
+    }
+    if !local {
+        w.relax_members(s, start, encoded, &asserted);
     }
 }
 

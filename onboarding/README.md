@@ -1,0 +1,105 @@
+# Onboarding: procedures for trying Slip on a code base
+
+This branch is Slip's proof tool of 2026-12-28 (unlanded, parts not reviewed) plus this folder.
+Start with [first-look.md](first-look.md) to build and try it.
+
+| Procedure | What it answers |
+|---|---|
+| [`first-look.md`](first-look.md) | Does Slip's front end read this code base, and what stops a first namespace migration run? Read-only. |
+
+Scripts used by the procedures are in this folder:
+
+| Script | What it does |
+|---|---|
+| `mkdb.py` | writes a changed copy of a compilation database |
+| `mkwhich.py`, `which.cpp` | show which standard library the front end reads |
+| `gxx-wrapper.sh` | removes the front end’s GCC directory option before calling the build compiler |
+| `counts.py` | prints the counts of a census and of a run, with no path, name or source text |
+| `counts_test.py` | checks that |
+
+## Rules common to every procedure
+
+1. **Read-only unless the procedure says otherwise.** Slip writes only into the directories it is given.
+2. **Reports about code that is not public hold no identifying text**: numbers, Slip's own words, compiler
+   and library versions, and error texts with every identifier and path replaced.
+3. **Report problems as observed.**
+4. Say which commit you ran: `git rev-parse HEAD`.
+
+## Updates
+
+For an existing checkout of this branch, update the front end to the
+revision named by the new checkout before rebuilding. Run these commands
+from the top of the Slip checkout.
+
+```bash
+git pull --ff-only
+git submodule update --init kiln
+cargo build --release -p slip_cli --bin slip
+./target/release/slip --version
+git rev-parse HEAD
+```
+
+**v0.7, 2026-12-28 (evening)** cures five causes that stopped a run or
+refused many readers. Three of the five parts are still in review.
+
+- A read-only header that includes a file through a macro
+  (`#include MACRO`) no longer refuses every reader, when only that
+  library's own text defines the macro. Closed world only.
+- A symbolic link inside a directory given as unobserved no longer stops
+  a run.
+- The front end takes GCC-only warning and code generation options in
+  `g++` commands, and parses a constructor call form it rejected.
+- A qualified name written over a line break is respelled.
+- A call whose argument-dependent lookup another compiler searches wider
+  no longer stops the run, unless the move touches a place that lookup
+  names.
+
+The front end's formats changed. Before the first v0.7 run, discard the
+earlier tool's stores, baselines, precompiled headers, module files and
+images. Use a fresh scratch directory. Repeat the parse census if the
+previous tool refused any commands, since v0.7 may now read them. Then
+follow [Part B](first-look.md#part-b-two-judgments) and run `counts.py`.
+
+[Reading the result](first-look.md#reading-the-result) explains progress, symbol counts and compiler refusals.
+
+A policy line that names an unnamed entity by its key (`@...`) is valid
+only in the copy of the tree it was written for.
+
+### Known limits of v0.7
+
+1. **Lambda and local class names.** With run-time type information
+   (RTTI) enabled, storing a lambda in `std::function` can put its type
+   name in the compiled code. The same applies wherever code uses the
+   type information of a lambda or local class. When the type-name string
+   (`"*ZN…E_"`) changes, the compiled comparison refuses the file. The
+   reason line names the enclosing function, which stays in the old
+   namespace. If verify accepts the file and you have checked it yourself,
+   `--publish-unconfirmed=<file>` lets you publish it. A fix is in progress
+   for the next version.
+
+2. **Printed macro arguments.** Test and assertion macros often use `#x`
+   to turn an argument into a string. If the argument contains a moved
+   name, the compiled comparison refuses the changed text. You can keep
+   the name in place or use the same option after checking the file
+   yourself. A fix is in progress.
+
+3. **Clang on AArch64.** Clang can merge small static variables into
+   `.L_MergedGlobals`. The comparison cannot yet read these definitions
+   and refuses files that use them with `nothing compared defines the symbol`.
+   GCC and x86-64 are unaffected. Map the compiler spelling in the database
+   to an executable wrapper, for example with
+   `--compiler "/usr/bin/clang++-19=$OUT/clang-no-merge"`. Use your build's
+   compiler in the wrapper and add `-mno-global-merge` as shown here.
+
+   ```sh
+   #!/bin/sh
+   exec /usr/bin/clang++-19 -mno-global-merge "$@"
+   ```
+
+---
+
+**v0.6, 2026-12-28** brings the compiler comparison and its counts.
+Rebuild, then follow [first-look.md](first-look.md) for the GCC wrapper,
+two judgments in Part B and an optional longer run in Part C. Run
+`counts.py` to report the result. Figures from earlier versions for
+a populated destination are superseded.

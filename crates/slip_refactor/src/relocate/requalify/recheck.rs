@@ -28,19 +28,24 @@ pub enum Failure {
 
 fn subject(error: DeclIdentityMoveError) -> Option<DeclId> {
     use DeclIdentityMoveError::{
-        ConflictingSelection, DestinationAmbiguous, DestinationCollision, InvalidNamespacePath,
-        InvalidRetainedSpecialization, InvalidSelection, SpecializationWithoutTemplate, Unkeyable,
+        ConflictingSelection, DestinationAmbiguous, DestinationCollision,
+        DestinationInlineMismatch, InvalidNamespacePath, InvalidRetainedSpecialization,
+        InvalidSelection, InvalidStay, SpecializationWithoutTemplate, StayInUnnamedNamespace,
+        StayIsSpecialization, Unkeyable,
     };
     match error {
         InvalidNamespacePath => None,
         InvalidSelection(d)
+        | InvalidStay(d)
+        | StayInUnnamedNamespace(d)
+        | StayIsSpecialization(d)
         | InvalidRetainedSpecialization(d)
         | ConflictingSelection(d)
         | SpecializationWithoutTemplate(d)
         | Unkeyable(d) => Some(d),
-        DestinationAmbiguous { incoming, .. } | DestinationCollision { incoming, .. } => {
-            Some(incoming)
-        }
+        DestinationAmbiguous { incoming, .. }
+        | DestinationCollision { incoming, .. }
+        | DestinationInlineMismatch { incoming, .. } => Some(incoming),
     }
 }
 
@@ -134,9 +139,13 @@ pub fn recheck_definitions(
 
 #[cfg(test)]
 mod tests {
+    use slip_digest::spelling::definition_set_key;
+
     use super::*;
     use crate::case_scratch::Scratch;
-    use slip_kiln::kiln::definition_lookup::DeclIdentityMoveError as Error;
+    use slip_kiln::kiln::definition_lookup::{
+        DeclIdentityMoveError as Error, DestinationCollisionKind,
+    };
     use slip_kiln::{ParseOptions, tree::Tree};
 
     #[test]
@@ -145,11 +154,24 @@ mod tests {
         let other = DeclId::new(2);
         for error in [
             Error::InvalidSelection(d),
+            Error::InvalidStay(d),
+            Error::StayInUnnamedNamespace(d),
+            Error::StayIsSpecialization(d),
             Error::InvalidRetainedSpecialization(d),
             Error::ConflictingSelection(d),
             Error::SpecializationWithoutTemplate(d),
             Error::Unkeyable(d),
-            Error::DestinationCollision { incoming: d, existing: other },
+            Error::DestinationCollision {
+                incoming: d,
+                existing: other,
+                kind: DestinationCollisionKind::Clash,
+            },
+            Error::DestinationCollision {
+                incoming: d,
+                existing: other,
+                kind: DestinationCollisionKind::Redundant,
+            },
+            Error::DestinationInlineMismatch { incoming: d, existing: other },
             Error::DestinationAmbiguous { incoming: d, scope: other },
         ] {
             assert_eq!(subject(error), Some(d), "{error:?}");
@@ -196,9 +218,9 @@ mod tests {
     /// without that line (WP-793).
     /// A reader without a movement still knows the sets that no movement
     /// changes. For any other set the answer is the reason for the collision.
-    /// `using third::look;` collides with what `acme::look` finds through the
-    /// using-directive. It would answer that call after the move, so the call
-    /// has no key, although the set is the same.
+    /// `acme::look` finds two functions through using-directives, and `using
+    /// third::look;` names one of them. In `acme` it would answer that call
+    /// alone, so the call has no key, although the set is the same.
     #[test]
     fn wp798_without_a_movement_only_an_unmoved_set_has_a_key() {
         let body = "namespace lib { template<class T> T mv(T &); }
@@ -209,7 +231,9 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
             "namespace acme {{ struct Dep {{}}; }}\nnamespace legacy {{ using acme::Dep; }}\n{body}"
         );
         let directive = format!(
-            "namespace third {{ template<class T> T look(T); }}\nnamespace acme {{ using namespace third; }}\n\
+            "namespace third {{ template<class T> T look(T); }}\n\
+             namespace fourth {{ template<class T> T look(T *); }}\n\
+             namespace acme {{ using namespace third; using namespace fourth; }}\n\
              namespace legacy {{ using third::look; }}\n{body}\
              namespace legacy {{ template<class T> void g(T y) {{ acme::look(y); }} }}\n"
         );
@@ -232,7 +256,9 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
             // With a movement every set has a key.
             let [mv, tw, by_using] = ["lib::mv", "d::tw", "d::mv"]
                 .map(|name| with.1.iter().find(|(text, _)| text == name).unwrap().1.unwrap());
-            assert!(with.0.is_ok() && mv != tw && mv != by_using, "{standard}: {with:?}");
+            assert!(with.0.is_ok() && mv != tw, "{standard}: {with:?}");
+            // `lib::mv` is one choice, with or without a using-declaration (WP-967).
+            assert_eq!(mv, by_using, "{standard}: {with:?}");
             // Without one the key of an unmoved set is the same.
             assert_eq!(with.2, Ok(with.1.len()), "{standard}");
             assert_eq!(beside, with, "{standard}");
@@ -246,6 +272,60 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
                 assert_eq!(answer, expected, "{standard} {name}");
             }
         }
+    }
+
+    /// `acme::look` finds one function through a using-directive, and `using
+    /// third::look;` moves to `acme` and names the same one. The call had no key
+    /// before WP-967. The earlier end rested on a refused construction of the move.
+    /// Now the reader has a movement, and each key that it states is the key of the
+    /// same call in the image.
+    #[test]
+    fn wp967_a_using_declaration_of_what_the_destination_reaches_leaves_every_key() {
+        let source = "namespace third { template<class T> T look(T); }
+namespace acme { using namespace third; }
+namespace legacy { using third::look; template<class T> T own(T);
+template<class T> void g(T y) { acme::look(y); legacy::own(y); } }
+";
+        let image = source.replace("legacy", "acme");
+        for standard in ["c++17", "c++20", "c++23"] {
+            let scratch = Scratch::in_test_root_or_temp("wp967-recheck").unwrap();
+            let files = [("source.cpp", source.as_bytes()), ("image.cpp", image.as_bytes())];
+            let tree = Tree::new(&scratch, "recheck", &files).unwrap();
+            let mut options = ParseOptions::default();
+            options.written = true;
+            options.pp_record = true;
+            options.odr_uses = true;
+            let observer = tree.observer("source.cpp", standard, &[]);
+            let (movement, stated, _) =
+                tree.parse(&observer, &options, answers).unwrap().1.unwrap();
+            let observer = tree.observer("image.cpp", standard, &[]);
+            let found = tree.parse(&observer, &options, image_keys).unwrap().1.unwrap();
+            assert_eq!(movement, Ok(()), "{standard}");
+            let stated: Vec<_> = stated.into_iter().map(|(_, key)| key.ok()).collect();
+            assert_eq!(stated.len(), 2, "{standard}");
+            assert!(stated.iter().all(Option::is_some), "{standard}: {stated:?}");
+            assert_eq!(stated, found, "{standard}");
+        }
+    }
+
+    /// The key of the set that each qualified call finds. The image has neither
+    /// namespace of the rename, so each declaration has the key of where it is.
+    fn image_keys(unit: &Unit<'_>) -> Vec<Option<Digest>> {
+        let ast = unit.ast();
+        let rename = NamespaceRename { from: &["legacy"], to: &["elsewhere"] };
+        let mut keys: Vec<_> = ast
+            .written_refs
+            .iter()
+            .filter(|(_, row)| row.role == RefRole::Expr)
+            .filter_map(|(id, _)| {
+                let span = slip_kiln::written::expression_name_span(unit, id)?;
+                let at = file_range_of_span_in(&unit.tokens(), span)?;
+                let text = &unit.sm().text(at.file)[at.lo as usize..at.hi as usize];
+                text.contains("::").then(|| (at.lo, definition_set_key(unit, id, rename)))
+            })
+            .collect();
+        keys.sort_unstable_by_key(|(lo, _)| *lo);
+        keys.into_iter().map(|(_, key)| key).collect()
     }
 
     /// The answer for no site, for each qualified call alone, and how many keys

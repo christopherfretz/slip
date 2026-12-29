@@ -275,6 +275,7 @@ fn wp858_a_name_that_a_nearer_namespace_hides_is_written_from_the_global_one() {
 /// is not given another name for it, and stays too.
 #[test]
 fn wp858_limit_a_class_stays_with_the_function_that_is_held() {
+    let _back_out = back_out::back_out();
     let files = program("", &[IN_MASK, &class("return in_mask(v, core);")].concat());
     let policy = format!("stay {FUNCTION}\n");
     for standard in STANDARDS {
@@ -336,6 +337,7 @@ fn stays_with_its_user(ran: &Ran, tag: &str, readers: &[&str]) {
 /// namespace. One reader that sees it is enough.
 #[test]
 fn wp858_a_function_with_a_namesake_in_the_destination_stays_with_its_user() {
+    let _back_out = back_out::back_out();
     let text = [IN_MASK, &class("return in_mask(v, core);")].concat();
     let include = "#include \"dep/namesake.h\"\n";
     let mut both = program(include, &text);
@@ -354,10 +356,13 @@ fn wp858_a_function_with_a_namesake_in_the_destination_stays_with_its_user() {
 }
 
 /// A third reader is rejected in the same image for another cause, a name that
-/// a read-only macro writes. That is not in the origin of the first hold, and
-/// is answered by a later one.
+/// a read-only macro writes. Its error is put on the invocation, whose place was
+/// refused (WP-898), so the same plan answers it, for its own reason. In a macro
+/// without parameters it has no place. Then it is not in the origin of the first
+/// hold, and is answered by a later one.
 #[test]
 fn wp858_the_hold_answers_only_the_readers_that_failed_at_the_name() {
+    let _back_out = back_out::back_out();
     let mut files = program("", &[IN_MASK, &class("return in_mask(v, core);")].concat());
     files[2].1.insert_str(0, "#include \"dep/namesake.h\"\n");
     let call = "#pragma once\nnamespace llvm {}\n#define CALL(F) llvm::F()\n";
@@ -368,16 +373,39 @@ fn wp858_the_hold_answers_only_the_readers_that_failed_at_the_name() {
         ("dep/call.h", call.into()),
         ("third.cpp", third.into()),
     ]);
+    let mut bare = files.clone();
+    bare[4].1 = "#pragma once\nnamespace llvm {}\n#define CALL_H llvm::h()\n".into();
+    bare[5].1 = third.replace("CALL(h)", "CALL_H");
+    let stayers = || vec![FUNCTION, OPTIONS, "llvm::h()"];
     for standard in STANDARDS {
-        let ran = at(&files, "third", STAY, false, standard);
+        let ran = at(&bare, "third-bare", STAY, false, standard);
         let [first, second] = rows(control(&ran.summary), "holds") else { panic!("{}", ran.out) };
         held_for(first, standard, &["main.cpp"]);
         assert_eq!(origin(second), [("third.cpp", "diagnostic", None)], "{}", ran.out);
+        let judgments = ran.end().judgments;
+        let end = End { stop: "refusal_free", stayers: stayers(), movers: 1, plans: 3, judgments };
+        assert_eq!(ran.end(), end, "{}", ran.out);
+
+        let ran = at(&files, "third", STAY, false, standard);
+        let [hold] = rows(control(&ran.summary), "holds") else { panic!("{}", ran.out) };
+        let text = |key| ["name", "why"].map(|field| get_str(key, field).unwrap());
+        let keys: Vec<_> = rows(hold, "keys").iter().map(text).collect();
+        let want = [[FUNCTION, "unnamed_view"], ["llvm::h()", "refuted_name"]];
+        assert_eq!(keys, want, "{}", ran.out);
+        assert_eq!(get_str(hold, "state"), Some("cleared"), "{}", ran.out);
+        let mut origin = origin(hold);
+        origin.sort_unstable();
+        let want = [
+            ("main.cpp", "binding", None),
+            ("main.cpp", "finding", Some("Changed")),
+            ("third.cpp", "diagnostic", None),
+        ];
+        assert_eq!(origin, want, "{}", ran.out);
         let end = End {
             stop: "refusal_free",
-            stayers: vec![FUNCTION, OPTIONS, "llvm::h()"],
+            stayers: stayers(),
             movers: 1,
-            plans: 3,
+            plans: 2,
             judgments: ran.end().judgments,
         };
         assert_eq!(ran.end(), end, "{}", ran.out);
@@ -390,6 +418,7 @@ fn wp858_the_hold_answers_only_the_readers_that_failed_at_the_name() {
 /// stayed in the second case.
 #[test]
 fn wp858_the_rest_of_the_namespace_block_moves_without_the_function() {
+    let _back_out = back_out::back_out();
     let q = "inline int q(int x) { return x; }\n";
     let user = class("return in_mask(v, core) && q(v) == v;");
     let include = "#include \"dep/namesake.h\"\n";
@@ -411,6 +440,7 @@ fn wp858_the_rest_of_the_namespace_block_moves_without_the_function() {
 /// namespace, so the function stays where the class does.
 #[test]
 fn wp858_a_function_that_a_macro_body_names_stays_with_its_user() {
+    let _back_out = back_out::back_out();
     let text = [IN_MASK, &class("return IN(v);")].concat();
     let files = program("#define IN(v) in_mask(v, core)\n", &text);
     for standard in STANDARDS {
@@ -449,6 +479,7 @@ fn wp858_a_call_of_the_namesake_is_refused() {
 /// `llvm`, and no name is refused for it.
 #[test]
 fn wp858_limit_a_dependent_call_holds_all_that_its_readers_read() {
+    let _back_out = back_out::back_out();
     let direct = IN_MASK.replace("namespace {\n", "").replace("}\n}\n", "}\n");
     let user = "class Options {\n  unsigned core = 2;\npublic:\n  template <class T> \
                 bool call(T v) const { return in_mask(v, core); }\n};\n";
@@ -473,6 +504,7 @@ fn wp858_limit_a_dependent_call_holds_all_that_its_readers_read() {
 /// argument offer, and the string changes with it.
 #[test]
 fn wp858_known_limit_a_call_in_a_macro_argument_holds_the_function() {
+    let _back_out = back_out::back_out();
     let head = "#define ID(x) (x)\n";
     let user = class("return ID(in_mask(v, core));");
     let files = program(head, &[IN_MASK, &user].concat());
@@ -491,6 +523,7 @@ fn wp858_known_limit_a_call_in_a_macro_argument_holds_the_function() {
 #[test]
 fn wp858_known_limit_an_operator_holds_all_that_its_readers_read() {
     const PLUS: &str = "llvm::(anonymous namespace)::operator+(llvm::V, int)";
+    let _back_out = back_out::back_out();
     let class = class("return ((V{v} + 0) & core) != 0;");
     let plus = "inline int operator+(V a, int b) { return a.x + b; }\n";
     let text = |plus: &str| format!("struct V {{ int x; }};\n{plus}{class}");
@@ -553,7 +586,7 @@ fn prints(run: &Run, flags: &[&str]) -> [Vec<String>; 2] {
 
 /// A macro that makes a string of its argument. The call is respelled through
 /// the argument, and the string changes with it, as for each name in such an
-/// argument.
+/// argument. The comparison accepts the string of such an argument (WP-713 §4).
 #[test]
 fn wp858_a_call_in_a_stringized_argument_is_written_with_its_string() {
     let show = "#include <cstdio>\n#define SHOW(x) ((x) && puts(#x) >= 0)\n";
@@ -588,30 +621,45 @@ fn wp858_an_argument_that_ndebug_drops_keeps_its_text() {
     }
 }
 
-/// Not cured, and not a matter of the unnamed namespace: a macro opens the
-/// block, which cannot be split then. The class stays, and all beside it too.
+/// Not a matter of the unnamed namespace: a macro opens the block, and a directive
+/// beside the function keeps the cuts inside the unnamed namespace (WP-932), where the
+/// block cannot be split. The class stays, and all beside it too. Without the directive
+/// the cuts go around the unnamed namespace, and `q` moves.
 #[test]
 fn wp858_known_limit_a_block_that_a_macro_opens_stays_whole() {
+    let _back_out = back_out::back_out();
     let q = "inline int q(int x) { return x; }\n";
     let user = class("return in_mask(v, core) && q(v) == v;");
     let head = "#include \"dep/namesake.h\"\n#define BEGIN namespace llvm {\n#define END }\n";
-    let header = format!("#pragma once\n{head}BEGIN\n{IN_MASK}{q}{user}END\n");
-    let mut files = program("", "");
-    files[0].1 = header;
-    files[2].1 = files[2]
-        .1
-        .replace(" + llvm::other(0)", "")
-        .replace("namespace llvm { inline int other(int x) { return x; } }\n", "");
-    files.push(("dep/namesake.h", NAMESAKE.into()));
-    for standard in STANDARDS {
-        let ran = at(&files, "macro-block", STAY, false, standard);
-        let end = ran.end();
-        let stayers = vec![FUNCTION, OPTIONS, "llvm::q(int)"];
-        assert_eq!((end.stop, end.stayers, end.movers), ("base_verified", stayers, 0));
-        let census = get_field(&ran.summary, "stayer_census").unwrap();
-        for name in [FUNCTION, "llvm::q(int)"] {
-            let row = rows(census, "rows").iter().find(|row| get_str(row, "name") == Some(name));
-            assert_eq!(get_str(row.unwrap(), "rule"), Some("-:macro_body"), "{census:?}");
+    let split = IN_MASK.replacen("{\n", "{\n#define BESIDE 1\n", 1);
+    assert_ne!(split, IN_MASK);
+    for (tag, in_mask) in [("macro-block", &*split), ("macro-block-around", IN_MASK)] {
+        let whole = tag == "macro-block";
+        let header = format!("#pragma once\n{head}BEGIN\n{in_mask}{q}{user}END\n");
+        let mut files = program("", "");
+        files[0].1 = header;
+        files[2].1 = files[2]
+            .1
+            .replace(" + llvm::other(0)", "")
+            .replace("namespace llvm { inline int other(int x) { return x; } }\n", "");
+        files.push(("dep/namesake.h", NAMESAKE.into()));
+        for standard in STANDARDS {
+            let ran = at(&files, tag, STAY, false, standard);
+            let end = ran.end();
+            if !whole {
+                let end = (end.stop, end.stayers, end.movers);
+                assert_eq!(end, ("refusal_free", vec![FUNCTION, OPTIONS], 1), "{}", ran.patch());
+                assert!(ran.patch().contains("+} namespace mason { inline int q(int x)"));
+                continue;
+            }
+            let stayers = vec![FUNCTION, OPTIONS, "llvm::q(int)"];
+            assert_eq!((end.stop, end.stayers, end.movers), ("base_verified", stayers, 0));
+            let census = get_field(&ran.summary, "stayer_census").unwrap();
+            for name in [FUNCTION, "llvm::q(int)"] {
+                let row =
+                    rows(census, "rows").iter().find(|row| get_str(row, "name") == Some(name));
+                assert_eq!(get_str(row.unwrap(), "rule"), Some("-:macro_body"), "{census:?}");
+            }
         }
     }
 }
