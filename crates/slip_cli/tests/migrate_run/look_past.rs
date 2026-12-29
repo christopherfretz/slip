@@ -50,6 +50,9 @@ fn listed(
     // What stays only to look past a collision has its cause, and no `stay` line.
     let census = get_field(&summary, "stayer_census").unwrap();
     assert_eq!(get_u64(census, "unexplained"), Some(0), "{census:?}");
+    let causes = get_field(census, "pinned_by_class").unwrap();
+    let stays = strings(get_field(&list, "look_past").unwrap(), "stays").len() as u64;
+    assert_eq!(get_u64(causes, "look_past").unwrap_or(0), stays, "{census:?}");
     assert_eq!(get_u64(&list, "declared_stays"), Some(0));
     let count = items(&list).len();
     assert!(out.ends_with(&format!(
