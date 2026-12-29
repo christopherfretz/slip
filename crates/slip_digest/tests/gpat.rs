@@ -429,6 +429,7 @@ fn run_pair(spec: &PairSpec<'_>) -> PairResult {
             relaxed: Vec::new(),
             attempts: Vec::new(),
             contents: Vec::new(),
+            kept_parts: Vec::new(),
             relax_missing: Vec::new(),
             relax_scope: None,
             owned_lists: Vec::new(),

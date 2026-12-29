@@ -409,6 +409,22 @@ pub struct MemberContent {
     pub key: Digest,
 }
 
+/// A unit of a successful substitution, and the digest of the same stream without the
+/// candidates that the substitution tried and dropped (WP-937).
+///
+/// Two units of one key that differ, whose `kept` are equal, differ only in what was
+/// tried. The walk gives one per such unit (`slip_digest::Output::kept_parts`), sorted.
+/// Part of no digest and of no shard.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct KeptPart {
+    /// The unit's key.
+    pub key: Digest,
+    /// The unit's strict digest.
+    pub digest: Digest,
+    /// The digest of what the substitution keeps.
+    pub kept: Digest,
+}
+
 /// What one failed substitution attempt's selection places prove
 /// (`spec/verify.md` §4 step 3, "A failed substitution attempt"; WP-345).
 ///

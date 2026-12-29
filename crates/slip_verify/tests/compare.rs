@@ -8,7 +8,7 @@ use slip_model::digests::{
 };
 use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
-use slip_model::relaxed::MemberContent;
+use slip_model::relaxed::{KeptPart, MemberContent};
 use slip_model::verdict::{
     Finding, FindingKind, OneSidedDerived, OneSidedSide, Verdict, VerdictKind,
 };
@@ -16,8 +16,8 @@ use slip_model::{Digest, Outcome, Phase, Shard, Status};
 use slip_verify::compare::{NO_REASON, REASON_MAX, contents_differ};
 use slip_verify::{
     AtSums, CompareError, Comparison, Exemptions, at_sums, comparable, compare_groups,
-    compare_groups_with_alternates, names_changed, taken_alternates, unverifiable, verdict,
-    verified,
+    compare_groups_kept, compare_groups_with_alternates, names_changed, taken_alternates,
+    unverifiable, verdict, verified,
 };
 
 use FindingKind::{
@@ -603,6 +603,57 @@ fn wp908_an_undecided_row_whose_units_differ_is_found() {
     assert!(found(&[], &[ui(1, 1)]));
     // The gap is in a unit that both have, and another unit differs beside it.
     assert!(found(&[ui(1, 1), u(1, 2)], &[ui(1, 1), u(1, 3)]));
+}
+
+// WP-937: successful substitutions that keep the same and differ in what was tried
+// are findings as before, and not counted as what was found. Every other difference
+// is counted.
+#[test]
+fn wp937_a_key_that_keeps_the_same_is_not_counted() {
+    // (key, digest, what is kept)
+    type Row = (u8, u8, u8);
+    let of = |rows: &[Row]| {
+        let row = |&(k, d, kept)| KeptPart { key: key(k), digest: dg(d), kept: dg(kept) };
+        rows.iter().map(row).collect::<Vec<_>>()
+    };
+    let count = |pre: &[Unit], post: &[Unit], rows: [&[Row]; 2]| {
+        let (pre, post) = ([deriv("/a.h", pre)], [deriv("/a.h", post)]);
+        let compared = |p: &[Group], q: &[Group], [r, s]: [&[Row]; 2]| {
+            let (p, q): (Vec<_>, Vec<_>) = (p.iter().collect(), q.iter().collect());
+            compare_groups_kept(&p, &q, &[], &Exemptions::none(), None, [&of(r), &of(s)]).unwrap()
+        };
+        let there = compared(&pre, &post, rows);
+        let back = compared(&post, &pre, [rows[1], rows[0]]);
+        assert_eq!(there.found_differs, back.found_differs);
+        assert_eq!(there.relaxed_stats.found_differs, there.found_differs.len() as u64);
+        // Nothing else says that a row was given.
+        let mut without = compared(&pre, &post, [&[], &[]]);
+        assert!(!without.findings.is_empty() && !without.found_differs.is_empty());
+        without.found_differs.clone_from(&there.found_differs);
+        without.relaxed_stats.found_differs = there.relaxed_stats.found_differs;
+        assert_eq!(there, without);
+        there.found_differs.len()
+    };
+    let (one, other): ([Row; 1], [Row; 1]) = ([(1, 1, 9)], [(1, 2, 9)]);
+    // Decided, undecided in both images, and in one.
+    assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&one, &other]), 0);
+    assert_eq!(count(&[ui(1, 1)], &[ui(1, 2)], [&one, &other]), 0);
+    assert_eq!(count(&[u(1, 1)], &[ui(1, 2)], [&one, &other]), 0);
+    // Another part is kept, or one image has no such row (an attempt), or two.
+    assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&one, &[(1, 2, 8)]]), 1);
+    assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&one, &[]]), 1);
+    assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&one, &[(1, 2, 9), (1, 2, 10)]]), 1);
+    // The rows are of another key.
+    assert_eq!(count(&[u(1, 1)], &[u(1, 2)], [&[(2, 1, 9)], &[(2, 2, 9)]]), 1);
+    // The unit of an attempt, which has no row, differs beside it; and so does another
+    // unit of the key.
+    assert_eq!(count(&[u(1, 1), u(1, 3)], &[u(1, 2), u(1, 4)], [&one, &other]), 1);
+    let both: [&[Row]; 2] = [&[(1, 1, 9), (1, 3, 8)], &[(1, 2, 9), (1, 4, 7)]];
+    assert_eq!(count(&[u(1, 1), u(1, 3)], &[u(1, 2), u(1, 4)], both), 1);
+    let both: [&[Row]; 2] = [&[(1, 1, 9), (1, 3, 8)], &[(1, 2, 8), (1, 4, 9)]];
+    assert_eq!(count(&[u(1, 1), u(1, 3)], &[u(1, 2), u(1, 4)], both), 0);
+    // A key beside it is counted for itself.
+    assert_eq!(count(&[u(1, 1), u(2, 1)], &[u(1, 2), u(2, 2)], [&one, &other]), 1);
 }
 
 // WP-908: a member of a class instance that is keyed by its content has another key

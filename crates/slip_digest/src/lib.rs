@@ -567,6 +567,9 @@ pub struct Output {
     /// The members of class instances whose key is their content, sorted
     /// (`contents.rs`, WP-908); part of no digest and of no shard.
     pub contents: Vec<slip_model::relaxed::MemberContent>,
+    /// What each successful substitution keeps, sorted (`subst.rs`, WP-937); part
+    /// of no digest and of no shard.
+    pub kept_parts: Vec<slip_model::relaxed::KeptPart>,
     /// Named fail-closed causes for recording inputs absent from `Relax`
     /// (`spec/digest.md` §8; work package WP-187), sorted and deduplicated.
     /// Empty when `Relax` is not given or all recording inputs are present.

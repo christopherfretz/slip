@@ -2300,6 +2300,7 @@ fn run_decided<R>(
         relaxed: Vec::new(),
         attempts: Vec::new(),
         contents: Vec::new(),
+        kept_parts: Vec::new(),
         relax_missing: Vec::new(),
         relax_scope: None,
         owned_lists: Vec::new(),
@@ -2330,6 +2331,7 @@ fn run_decided<R>(
     output.relaxed = relaxed;
     output.attempts = crate::attempts::feeds(&mut w, &written);
     output.contents = crate::contents::of_instances(&w, &written);
+    output.kept_parts = crate::subst::kept_parts(&written);
     output.relax_missing = relax_missing;
     output.relax_scope = relax_scope;
     f(&mut w, &written, output)
