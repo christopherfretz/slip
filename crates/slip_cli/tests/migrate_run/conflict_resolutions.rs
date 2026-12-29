@@ -260,9 +260,13 @@ fn wp951_each_step_of_a_collision_removes_it() {
         let files = [("dep/neu.h", dep)];
         let root = test_root(&format!("wp951-shape-{tag}"));
         let (list, _) = judged(&root, &main, &files, ("c++17", "1"));
-        let [item] = items(&list) else { panic!("{tag}: {list:?}") };
+        // A using-declaration has an item of its own, with the same entity.
+        let count = if tag == "used" { 3 } else { 1 };
+        assert_eq!(items(&list).len(), count, "{tag}: {list:?}");
+        let item = &items(&list)[0];
         assert_eq!(what(item)[0], "collision/binding", "{tag}: {item:?}");
         let all = steps(item);
+        assert_eq!(file(&root, "steps.proposed").lines().count(), 1, "{tag}");
         assert_eq!(all[0][1], Some(&*format!("rename {from} pick_old function")), "{tag}");
         let stay = all[1][1].unwrap();
         let (code, _, out) = run_with(&root, &main, stay, &files, ("c++17", "1"));
