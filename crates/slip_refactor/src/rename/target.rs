@@ -125,6 +125,15 @@ fn classify(ctx: &mut Ctx<'_, '_, '_>, e: DeclId) -> Class {
                 | KeyKind::Variable
                 | KeyKind::VariableTemplate
         ),
+        TargetKind::Class => key.kind == KeyKind::Class,
+        TargetKind::AnyWithClass => matches!(
+            key.kind,
+            KeyKind::Function
+                | KeyKind::FunctionTemplate
+                | KeyKind::Variable
+                | KeyKind::VariableTemplate
+                | KeyKind::Class
+        ),
     };
     let mut flags = if allowed { 0 } else { subject_flags::UNSUPPORTED };
     if key.parent == Parent::Root && key.kind == KeyKind::Function && ctx.old == b"main" {

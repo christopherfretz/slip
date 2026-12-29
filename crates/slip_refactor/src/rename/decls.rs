@@ -5,6 +5,7 @@
 //! `refuse` claim with reason `rebuilt` (WP-118 R7.1); one of any other
 //! entity is a `keep` (§4.2).
 
+use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::names::{DeclNameKind, DeclNameView};
 use slip_kiln::kiln::ast::{Ast, DeclId, QualType};
 use slip_kiln::sites::{Located, Reason};
@@ -44,15 +45,49 @@ pub(crate) fn name_of(ast: &Ast, d: DeclId) -> Option<&[u8]> {
     (!text.is_empty()).then_some(text.as_bytes())
 }
 
+/// The class a constructor or a destructor `d` (or a constructor template)
+/// belongs to; `None` for anything else, a using-declaration of
+/// constructors (`using B::B;`) and its shadows included: the front end
+/// names those as constructors of the class that declares them, and the name
+/// written is another's ([`name_of`]).
+pub(crate) fn special_member_class(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    let node = ast.decls.get(d);
+    if !matches!(
+        node.kind(),
+        DeclKind::CXXConstructor | DeclKind::CXXDestructor | DeclKind::FunctionTemplate
+    ) {
+        return None;
+    }
+    match ast.names.view(node.name()) {
+        DeclNameView::Constructor(class) | DeclNameView::Destructor(class) => {
+            ast.types.as_record(QualType::unqual(class))
+        }
+        _ => None,
+    }
+}
+
+/// `d` is a using-declaration of constructors: its name written is that of
+/// the class it inherits from, which the written reference (role
+/// `using-decl`) denotes, so `refs` claims it and nothing else does.
+pub(crate) fn inherits_constructors(ast: &Ast, d: DeclId) -> bool {
+    let node = ast.decls.get(d);
+    node.name().kind() == DeclNameKind::Constructor
+        && matches!(
+            node.kind(),
+            DeclKind::Using | DeclKind::UnresolvedUsingValue | DeclKind::UnresolvedUsingTypename
+        )
+}
+
 /// Claims every declaration named like the old name that no hook settled.
 pub(crate) fn claim(ctx: &mut Ctx<'_, '_, '_>) {
     let names = std::mem::take(&mut ctx.named.old);
     for d in &names {
-        if ctx.settled.contains(&d.decl) {
+        if ctx.settled.contains(&d.decl)
+            || (ctx.asks_for_classes() && inherits_constructors(ctx.unit.ast(), d.decl))
+        {
             continue;
         }
-        let o = super::origin_of(ctx, d.decl);
-        let Some(id) = ctx.subjects.of_decl(ctx.keys, o) else {
+        let Some((id, _)) = super::subject_named(ctx, d.decl) else {
             ctx.claims.keep(&ctx.sites, d.name);
             continue;
         };

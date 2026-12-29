@@ -12,7 +12,7 @@ use slip_kiln::written::{self, DeclNameKind, Role as RefRole, WrittenRef};
 use slip_model::edits::{KeyId, Link, Role, Subject, subject_flags};
 use slip_model::keys::Rule;
 
-use super::{CTX_LIMIT, Ctx};
+use super::{CTX_LIMIT, Ctx, decls};
 
 /// One subject.
 #[derive(Debug)]
@@ -191,6 +191,41 @@ pub(crate) fn flag_unreachable(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
             if hidden {
                 ctx.subjects.flag(id, subject_flags::UNREACHABLE);
             }
+        }
+    }
+}
+
+/// `unreachable` for a class (WP-944): a declaration of it, or of a
+/// constructor or a destructor of it, that is written (it has an extent
+/// row) and whose name `decl_names` does not give. Such a name spells the
+/// class, and nothing else would claim it.
+pub(crate) fn flag_unnamed_class_places(ctx: &mut Ctx<'_, '_, '_>) {
+    let unit = ctx.unit;
+    let ast = unit.ast();
+    let classes: Vec<(KeyId, DeclId)> = ctx
+        .subjects
+        .entities()
+        .into_iter()
+        .filter(|&(_, e)| ast.decls.get(e).kind() == DeclKind::CXXRecord)
+        .collect();
+    if !ctx.asks_for_classes() || classes.is_empty() {
+        return;
+    }
+    let by_entity: HashMap<DeclId, KeyId> = classes.iter().map(|&(id, e)| (e, id)).collect();
+    let named: HashSet<DeclId> = ctx.named.old.iter().map(|d| d.decl).collect();
+    for d in ast.decls.ids() {
+        let id = if ast.decls.get(d).kind() == DeclKind::CXXRecord {
+            by_entity.get(&ctx.keys.entity(d)).copied()
+        } else if let Some(class) = decls::special_member_class(ast, d) {
+            ctx.subjects.of_decl(ctx.keys, written::origin(unit, class))
+        } else {
+            continue;
+        };
+        let Some(id) = id else { continue };
+        let given =
+            named.contains(&d) || ast.described_template(d).is_some_and(|t| named.contains(&t));
+        if !given && written::row(unit, d).is_some() {
+            ctx.subjects.flag(id, subject_flags::UNREACHABLE);
         }
     }
 }

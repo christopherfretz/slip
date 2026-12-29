@@ -1,5 +1,6 @@
-//! `spec/edits.md` §9: the native rename of functions and variables
-//! (`docs/wp/WP-071.md`, `spec/landed/edits/WP-071.md`).
+//! `spec/edits.md` §9: the native rename of functions, variables and
+//! classes (`docs/wp/WP-071.md`, `spec/landed/edits/WP-071.md`; classes:
+//! `docs/wp/WP-944.md`).
 //!
 //! One run, in this order:
 //!
@@ -38,8 +39,8 @@ use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::sites::Sites;
 use slip_kiln::written::{self, DeclName};
-use slip_model::edits::{Changed, Edits, SCHEME};
-use slip_model::transform::{Rename, TransformKind};
+use slip_model::edits::{Changed, Edits, KeyId, SCHEME};
+use slip_model::transform::{Rename, TargetKind, TransformKind};
 use slip_model::{Digest, FileRef, Transform};
 
 pub(crate) use claims::{Claims, Written};
@@ -65,6 +66,16 @@ pub(crate) struct Ctx<'a, 'k, 'r> {
     /// Declarations a hook has dealt with: [`decls::claim`] claims
     /// nothing for them.
     pub settled: HashSet<DeclId>,
+}
+
+impl Ctx<'_, '_, '_> {
+    /// The request's kind allows a class (WP-944). A request of an older
+    /// kind claims what it always did: a class of the target's name is a
+    /// seed with `unsupported` (§9.1), a reference to it is
+    /// `refuse(unsupported_role)`, its constructors' names are kept.
+    pub fn asks_for_classes(&self) -> bool {
+        matches!(self.request.kind, TargetKind::Class | TargetKind::AnyWithClass)
+    }
 }
 
 /// The declaration names of the unit that matter to the rename.
@@ -128,6 +139,7 @@ pub(crate) fn run(
     followers::collect(&mut ctx);
     spec_members::collect(&mut ctx, &hits);
     subjects::flag_unreachable(&mut ctx, &hits);
+    subjects::flag_unnamed_class_places(&mut ctx);
     subjects::flag_name_taken(&mut ctx);
 
     decls::claim(&mut ctx);
@@ -155,6 +167,27 @@ pub(crate) fn run(
     };
     edits.normalise();
     Ok((edits, looked))
+}
+
+/// The subject the name of `d` names, and how a replacement of the name is
+/// written: `d`'s origin when it is a subject (`spelled`, §9.3), or, for a
+/// constructor or a destructor, its class when that is one (WP-944: the
+/// name of either is the class's, [`decls::name_of`]). The second is a
+/// literal: the front end's entity at the name is the member, whose key is
+/// not the class's, so an obligation with the class's key would fail there
+/// (`spec/verify.md` §10.2 rule 4). What checks it is the member's key,
+/// whose parent is the class.
+pub(crate) fn subject_named(ctx: &mut Ctx<'_, '_, '_>, d: DeclId) -> Option<(KeyId, Written)> {
+    let o = origin_of(ctx, d);
+    if let Some(id) = ctx.subjects.of_decl(ctx.keys, o) {
+        return Some((id, Written::Spelled(id)));
+    }
+    if !ctx.asks_for_classes() {
+        return None;
+    }
+    let class = decls::special_member_class(ctx.unit.ast(), o)?;
+    let class = written::origin(ctx.unit, class);
+    ctx.subjects.of_decl(ctx.keys, class).map(|id| (id, Written::Literal))
 }
 
 /// The scope the AST says `d` is declared in: its semantic context, a

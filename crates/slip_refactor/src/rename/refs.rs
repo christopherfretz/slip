@@ -25,11 +25,11 @@
 use std::collections::HashSet;
 
 use slip_kiln::kiln::source::Span;
-use slip_kiln::written::{DeclNameKind, Role, WrittenRef};
+use slip_kiln::written::{self, DeclNameKind, Role, WrittenRef};
 use slip_model::edits::{Reason, Report, Severity};
 use slip_model::keys::KeyKind;
 
-use super::{Ctx, Written};
+use super::{Ctx, Written, decls};
 
 /// What the role × target kind table decides for a reference to a subject.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,43 +45,28 @@ enum Action {
 /// The role × target kind table (`spec/edits.md` §9.3, WP-149 item 1).
 /// Every `written::Role` is matched explicitly with no wildcard so a role
 /// Kiln adds cannot compile undecided.
-fn action(role: Role, kind: Option<KeyKind>) -> Action {
+/// `classes`: the request's kind allows a class (`Ctx::asks_for_classes`).
+fn action(role: Role, kind: Option<KeyKind>, classes: bool) -> Action {
     let is_function = matches!(kind, Some(KeyKind::Function | KeyKind::FunctionTemplate));
     let is_variable = matches!(kind, Some(KeyKind::Variable | KeyKind::VariableTemplate));
-    let is_fn_or_var = is_function || is_variable;
     let is_template = matches!(kind, Some(KeyKind::FunctionTemplate | KeyKind::VariableTemplate));
+    let is_class = classes && kind == Some(KeyKind::Class);
+    let edit = |served: bool| if served { Action::Edit } else { Action::Refuse };
     match role {
+        // A class: `p->~T()` (`member`), `struct N::T {}` (`redecl`).
         Role::Expr | Role::Member | Role::SpecTarget | Role::Redecl => {
-            if is_fn_or_var {
-                Action::Edit
-            } else {
-                Action::Refuse
-            }
+            edit(is_function || is_variable || is_class)
         }
-        Role::Template => {
-            if is_template {
-                Action::Edit
-            } else {
-                Action::Refuse
-            }
-        }
-        Role::Elaborated => {
-            if is_function {
-                Action::Edit
-            } else {
-                Action::Refuse
-            }
-        }
+        Role::Template => edit(is_template),
+        Role::Elaborated => edit(is_function || is_class),
+        // The roles a class alone is named in (WP-944).
+        Role::Type | Role::Nns | Role::Base | Role::MemInit => edit(is_class),
         Role::UsingDecl => Action::UsingDecl,
-        // Not served for Function / Variable targets (§9.1 does not allow
-        // types, namespaces, fields, concepts, labels, or operators yet;
-        // `Operator` and `UdSuffix` are also left out at `written::left_out`,
-        // WP-163; `Label` is a local entity from Kiln WP-3688, WP-191).
-        Role::Type
-        | Role::Nns
-        | Role::Base
-        | Role::MemInit
-        | Role::UsingDirective
+        // Not served: §9.1 does not allow namespaces, fields, concepts,
+        // labels or operators yet; `Operator` and `UdSuffix` are also left
+        // out at `written::left_out`, WP-163; `Label` is a local entity from
+        // Kiln WP-3688, WP-191).
+        Role::UsingDirective
         | Role::NamespaceAlias
         | Role::Concept
         | Role::Designator
@@ -97,29 +82,65 @@ fn span_key(s: Span) -> (u32, u32) {
 
 /// Claims `hits`, the references `target::seeds` kept.
 pub(crate) fn claim(ctx: &mut Ctx<'_, '_, '_>, hits: &[WrittenRef]) {
+    let classes = ctx.asks_for_classes();
+    let ast = ctx.unit.ast();
     let using_spans: HashSet<(u32, u32)> = ctx
         .named
         .old
         .iter()
         .filter(|d| d.kind == DeclNameKind::UsingDeclaration)
+        .filter(|d| !(classes && decls::inherits_constructors(ast, d.decl)))
         .map(|d| span_key(d.name))
         .collect();
 
+    // Names written with a typedef or an alias of the class, which keep it:
+    // the reference denotes the class's constructor or destructor (WP-944).
+    let by_alias: HashSet<(u32, u32)> = if classes {
+        let mut spans = written::destructors_by_alias(ctx.unit);
+        spans.extend(
+            written::decl_names(ctx.unit)
+                .iter()
+                .filter(|d| written::inherits_through_alias(ast, d.decl))
+                .map(|d| span_key(d.name)),
+        );
+        spans
+    } else {
+        HashSet::new()
+    };
+
     for r in hits {
+        if by_alias.contains(&span_key(r.name))
+            && decls::special_member_class(ast, super::origin_of(ctx, r.referent)).is_some()
+        {
+            ctx.claims.keep(&ctx.sites, r.name);
+            continue;
+        }
         if r.role == Role::UsingDecl && using_spans.contains(&span_key(r.name)) {
             // Served by `followers::using_declaration` (or `decls::claim`
             // as `keep` when non-relevant): do not emit a conflicting
             // claim from the single `entity` Kiln puts on `UsingDecl`.
             continue;
         }
-        let o = super::origin_of(ctx, r.referent);
-        let Some(id) = ctx.subjects.of_decl(ctx.keys, o) else {
+        let Some((id, written)) = super::subject_named(ctx, r.referent) else {
             ctx.claims.keep(&ctx.sites, r.name);
             continue;
         };
-        let kind = ctx.keys.key(ctx.keys.entity(o)).ok().map(|k| k.kind);
-        match action(r.role, kind) {
-            Action::Edit => ctx.claims.replace(&ctx.sites, r.name, &[id], Written::Spelled(id)),
+        // A constructor or a destructor named by its class's name: the
+        // subject, and so the row of the table, is the class.
+        let kind = if written == Written::Literal {
+            Some(KeyKind::Class)
+        } else {
+            let o = super::origin_of(ctx, r.referent);
+            ctx.keys.key(ctx.keys.entity(o)).ok().map(|k| k.kind)
+        };
+        // `using B::B;` names the class, and no overload set: no follower
+        // row serves it, the reference does (WP-944).
+        let action = match action(r.role, kind, classes) {
+            Action::UsingDecl if classes && kind == Some(KeyKind::Class) => Action::Edit,
+            a => a,
+        };
+        match action {
+            Action::Edit => ctx.claims.replace(&ctx.sites, r.name, &[id], written),
             Action::UsingDecl | Action::Refuse => {
                 ctx.claims.refuse(&ctx.sites, r.name, &[id], Reason::UnsupportedRole);
                 ctx.claims.report(
@@ -172,7 +193,6 @@ mod tests {
         let var_kinds = [KeyKind::Variable, KeyKind::VariableTemplate];
         let other_kinds = [
             KeyKind::Field,
-            KeyKind::Class,
             KeyKind::ClassTemplate,
             KeyKind::Enumeration,
             KeyKind::Enumerator,
@@ -186,51 +206,51 @@ mod tests {
             match role {
                 Role::Expr | Role::Member | Role::SpecTarget | Role::Redecl => {
                     for k in fn_kinds.into_iter().chain(var_kinds) {
-                        assert_eq!(action(role, Some(k)), Action::Edit, "{role:?} {k:?}");
+                        assert_eq!(action(role, Some(k), true), Action::Edit, "{role:?} {k:?}");
                     }
                     for k in other_kinds {
-                        assert_eq!(action(role, Some(k)), Action::Refuse, "{role:?} {k:?}");
+                        assert_eq!(action(role, Some(k), true), Action::Refuse, "{role:?} {k:?}");
                     }
                 }
                 Role::Template => {
-                    assert_eq!(action(role, Some(KeyKind::FunctionTemplate)), Action::Edit);
-                    assert_eq!(action(role, Some(KeyKind::VariableTemplate)), Action::Edit);
+                    assert_eq!(action(role, Some(KeyKind::FunctionTemplate), true), Action::Edit);
+                    assert_eq!(action(role, Some(KeyKind::VariableTemplate), true), Action::Edit);
                     // Unreachable: Kiln never records `Role::Template` for a
                     // non-template function or variable (defensive `Refuse`).
                     assert_eq!(
-                        action(role, Some(KeyKind::Function)),
+                        action(role, Some(KeyKind::Function), true),
                         Action::Refuse,
                         "unreachable: Kiln never records Role::Template for a non-template Function"
                     );
                     assert_eq!(
-                        action(role, Some(KeyKind::Variable)),
+                        action(role, Some(KeyKind::Variable), true),
                         Action::Refuse,
                         "unreachable: Kiln never records Role::Template for a non-template Variable"
                     );
                     for k in other_kinds {
-                        assert_eq!(action(role, Some(k)), Action::Refuse, "{role:?} {k:?}");
+                        assert_eq!(action(role, Some(k), true), Action::Refuse, "{role:?} {k:?}");
                     }
                 }
                 Role::Elaborated => {
                     for k in fn_kinds {
-                        assert_eq!(action(role, Some(k)), Action::Edit, "{role:?} {k:?}");
+                        assert_eq!(action(role, Some(k), true), Action::Edit, "{role:?} {k:?}");
                     }
                     // Unreachable: Kiln never records `Role::Elaborated` for a
                     // variable or variable template (defensive `Refuse`).
                     for k in var_kinds {
                         assert_eq!(
-                            action(role, Some(k)),
+                            action(role, Some(k), true),
                             Action::Refuse,
                             "unreachable: Kiln never records Role::Elaborated for a {k:?}"
                         );
                     }
                     for k in other_kinds {
-                        assert_eq!(action(role, Some(k)), Action::Refuse, "{role:?} {k:?}");
+                        assert_eq!(action(role, Some(k), true), Action::Refuse, "{role:?} {k:?}");
                     }
                 }
                 Role::UsingDecl => {
                     for k in fn_kinds.into_iter().chain(var_kinds).chain(other_kinds) {
-                        assert_eq!(action(role, Some(k)), Action::UsingDecl, "{role:?} {k:?}");
+                        assert_eq!(action(role, Some(k), true), Action::UsingDecl, "{role:?} {k:?}");
                     }
                 }
                 Role::Type
@@ -245,12 +265,40 @@ mod tests {
                 | Role::UdSuffix
                 | Role::Label => {
                     for k in fn_kinds.into_iter().chain(var_kinds).chain(other_kinds) {
-                        assert_eq!(action(role, Some(k)), Action::Refuse, "{role:?} {k:?}");
+                        assert_eq!(action(role, Some(k), true), Action::Refuse, "{role:?} {k:?}");
                     }
                 }
             }
             // Unknown / missing key kind never silently edits.
-            assert_ne!(action(role, None), Action::Edit, "{role:?} None");
+            assert_ne!(action(role, None, true), Action::Edit, "{role:?} None");
+        }
+    }
+
+    /// WP-944: the roles a class is edited in, and every other refused; under
+    /// a request of an older kind, every one refused as before.
+    #[test]
+    fn wp944_role_table_of_a_class() {
+        let edited = [
+            Role::Expr,
+            Role::Member,
+            Role::SpecTarget,
+            Role::Redecl,
+            Role::Elaborated,
+            Role::Type,
+            Role::Nns,
+            Role::Base,
+            Role::MemInit,
+        ];
+        for role in Role::ALL {
+            let (new, old) = if role == Role::UsingDecl {
+                (Action::UsingDecl, Action::UsingDecl)
+            } else if edited.contains(&role) {
+                (Action::Edit, Action::Refuse)
+            } else {
+                (Action::Refuse, Action::Refuse)
+            };
+            assert_eq!(action(role, Some(KeyKind::Class), true), new, "{role:?}");
+            assert_eq!(action(role, Some(KeyKind::Class), false), old, "{role:?}");
         }
     }
 

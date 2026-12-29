@@ -35,9 +35,12 @@ impl Enumeration for TargetKind {
         (TargetKind::Any, 0, "any"),
         (TargetKind::Function, 1, "function"),
         (TargetKind::Variable, 2, "variable"),
+        (TargetKind::Class, 3, "class"),
+        (TargetKind::AnyWithClass, 4, "any_with_class"),
     ];
     const UNLISTED: &'static str = "unlisted TargetKind value";
-    const EXPECTED: &'static str = "expected one of \"any\", \"function\", \"variable\"";
+    const EXPECTED: &'static str = "expected one of \"any\", \"function\", \"variable\", \
+                                    \"class\", \"any_with_class\"";
 }
 
 impl Enumeration for Dependent {

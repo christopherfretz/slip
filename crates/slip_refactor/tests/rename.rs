@@ -106,7 +106,9 @@ fn read_case(dir: &Path) -> Case {
                 kind = Some(match v {
                     "function" => TargetKind::Function,
                     "variable" => TargetKind::Variable,
+                    "class" => TargetKind::Class,
                     "any" => TargetKind::Any,
+                    "any_with_class" => TargetKind::AnyWithClass,
                     _ => panic!("{name}: kind {v:?}"),
                 });
             }

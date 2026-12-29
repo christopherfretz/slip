@@ -1089,6 +1089,66 @@ fn identifier<'r>(unit: &Unit<'r>, d: DeclId) -> Option<&'r str> {
     (!text.is_empty()).then_some(text)
 }
 
+/// For an inheriting constructor's using-declaration (`using A::A;`), whether
+/// what is written is the name of a typedef or an alias of the class
+/// (`using AT::AT;`): the reference the front end records there (role
+/// `using-decl`) denotes the class's constructor all the same. `false` for
+/// every other declaration.
+pub fn inherits_through_alias(ast: &Ast, d: DeclId) -> bool {
+    let node = ast.decls.get(d);
+    if node.name().kind() != NameKind::Constructor || node.kind() != DeclKind::Using {
+        return false;
+    }
+    let Some(nns) = ast.using_qualifier(d) else { return false };
+    let Nns::Type { ty, .. } = ast.types.nns_view(nns) else { return false };
+    let mut ty = ty;
+    loop {
+        match ast.types.view(ty.ty()) {
+            TypeView::Typedef { .. } => return true,
+            TypeView::Using { shadow, .. } => return is_alias(ast, ast.strip_shadow(shadow)),
+            TypeView::Elaborated { named, .. } | TypeView::Paren(named) => ty = named,
+            _ => return false,
+        }
+    }
+}
+
+fn is_alias(ast: &Ast, d: DeclId) -> bool {
+    matches!(ast.decls.get(d).kind(), DeclKind::Typedef | DeclKind::TypeAlias)
+}
+
+/// The spans of the destructor names written with a typedef's or an alias's
+/// name (`p->~Alias()`): the reference there denotes the class's destructor,
+/// and its companion of role `type` (Kiln `spec/ast.md` §18.4) says which
+/// type the token names.
+pub fn destructors_by_alias(unit: &Unit<'_>) -> HashSet<(u32, u32)> {
+    let ast = unit.ast();
+    let table = &ast.written_refs;
+    table
+        .iter()
+        .filter(|&(id, e)| table.is_dtor_companion(id) && e.entity.is_some_and(|t| is_alias(ast, t)))
+        .map(|(_, e)| span_key(e.range))
+        .collect()
+}
+
+/// The constructors and destructors that friend declarations name
+/// (`friend T::T();`, `friend T::~T();`), by where the name starts (Kiln's
+/// `FriendForm::name_loc`, a destructor's at its `~`). Such a friend declares
+/// nothing, so no row of [`decl_names`] gives its name, and the entry of the
+/// written-reference table has no referent.
+pub fn befriended_special_members(unit: &Unit<'_>) -> HashMap<u32, DeclId> {
+    let ast = unit.ast();
+    let mut out = HashMap::new();
+    for fd in ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend) {
+        let Some(row) = ast.friend_form(fd).row() else { continue };
+        if matches!(row.kind(), FriendFormKind::Constructor | FriendFormKind::Destructor)
+            && let FriendTarget::Decl(member) = friend_target(ast, fd)
+        {
+            out.insert(row.form().name_loc.to_raw(), member);
+        }
+    }
+    out
+}
+
 /// The identifier type `ty` is written with, read from its sugar: a
 /// typedef's or alias's name, the template's name of a template-id, a
 /// class's or enumeration's name, a dependent name's identifier. `None`
