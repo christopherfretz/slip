@@ -496,8 +496,9 @@ fn wp979_known_limit_code_no_build_emits_is_not_judged() {
     }
 }
 
-/// The other half: a reader that uses the entity emits it, so its own digest differs.
-/// It is refused, and nothing is published for the one that does not use it either.
+/// The other half: a reader that emits code which depends on what changed (it reads the
+/// value, calls the function, instantiates the template) has a digest that differs. It is
+/// refused, and nothing is published for the reader that does not use the entity either.
 #[test]
 fn wp979_a_reader_that_uses_it_is_refused() {
     for (tag, entity, uses) in [
@@ -524,6 +525,54 @@ fn wp979_a_reader_that_uses_it_is_refused() {
                 assert_eq!(*main, "m.cpp", "{tag}");
                 assert_eq!(PARTS.map(|key| ended.count(key).unwrap()), [1, 0, 0, 1]);
             }
+        }
+    }
+}
+
+/// Between the two (spec section 3): a use that emits nothing from the constant leaves
+/// the digest equal. The image is published, and it builds and returns what the source
+/// does. An assertion that the image breaks is no such use: the front end finds the error
+/// when it parses the image, and nothing is published.
+#[test]
+fn wp979_a_use_that_emits_nothing_leaves_the_digest_equal() {
+    let lib = unused(LIMIT);
+    for (tag, user) in [
+        ("holds", "static_assert(legacy::kLimit > 0, \"\"); int n() { return 0; }"),
+        ("sizeof", "int n() { return int(sizeof(legacy::kLimit)); }"),
+    ] {
+        let user = format!("#include \"lib.h\"\n{user}\n");
+        let files = [("lib.h", &*lib), ("n.cpp", &*user)];
+        for standard in STANDARDS {
+            let run = Run::new(tag, standard, RIVAL, LIVE);
+            for mode in MODES {
+                let ended = run.beside(of_clang, &mode, &files);
+                run.published(&ended);
+                assert_eq!(ended.table("refused", "equal"), 2, "{tag}: {}", ended.out);
+                assert_eq!(PARTS.map(|key| ended.count(key).unwrap()), [2, 0, 0, 0], "{tag}");
+                let mut mains: Vec<_> = overruled(&ended).iter().map(|of| of.0).collect();
+                mains.sort_unstable();
+                assert_eq!(mains, ["m.cpp", "n.cpp"], "{tag}: {}", ended.out);
+            }
+            let off = run.beside(of_clang, &["--outcome-digest", "off"], &files);
+            assert!(listed_kinds(&off).contains(&"Changed".to_owned()), "{tag}: {}", off.out);
+        }
+    }
+    let user =
+        "#include \"lib.h\"\nstatic_assert(legacy::kLimit == 1, \"\");\nint n() { return 0; }\n";
+    for standard in STANDARDS {
+        let run = Run::new("breaks", standard, RIVAL, LIVE);
+        for mode in MODES {
+            let ended = run.beside(of_clang, &mode, &[("lib.h", &lib), ("n.cpp", user)]);
+            let failed = [["spelling", "sema_static_assert_requirement_failed_msg"]];
+            assert_eq!(items(&ended), failed, "{}", ended.out);
+            let list = ended.conflicts.as_ref().unwrap();
+            let readers = get_field(list, "readers").unwrap();
+            let readers = ["accepted", "not_parsed"].map(|key| get_u64(readers, key));
+            assert_eq!(readers, [Some(1); 2], "{}", ended.out);
+            let blocks = get_str(&rows(list, "items")[0], "blocks");
+            assert_eq!(blocks, Some("not_parsed"), "{}", ended.out);
+            // Its digest is no judge: there is no outcome of an image with an error.
+            assert_eq!(ended.table("refused", "unknown"), 1, "{}", ended.out);
         }
     }
 }
