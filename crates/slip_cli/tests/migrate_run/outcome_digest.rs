@@ -519,3 +519,6 @@ fn wp971_the_summary_calls_a_reader_that_the_digest_refuses_refused() {
     });
     assert_eq!(now, [["refused"], ["refused"]]);
 }
+
+#[path = "zz_wp971.rs"]
+mod zz_wp971;
