@@ -1,0 +1,105 @@
+reader	run5	run6	counted_as	compiled	unit	order.sequence	order.effects	init_order
+AArch64.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+AMDGPU.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+ARC.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+ARM.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+ASTSourceDescriptor.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+AVR.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Attributes.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+BPF.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Builtins.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+CLWarnings.cpp	equal	equal	equal	equal	equal	equal	equal	equal
+CSKY.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+CharInfo.cpp	equal	equal	equal	equal	equal	equal	equal	equal
+CharInfoTest.cpp	equal_in_core	equal_in_core	equal_in_core	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+CodeGenOptions.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Cuda.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+DarwinSDKInfo.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+DarwinSDKInfoTest.cpp	equal_in_core	equal_in_core	equal_in_core	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+DependencyDirectivesScanner.cpp	different	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Diagnostic.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+DiagnosticIDs.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+DiagnosticOptions.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+DiagnosticTest.cpp	equal_in_core	equal_in_core	equal_in_core	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+DirectX.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+ExpressionTraits.cpp	equal	equal	equal	equal	equal	equal	equal	equal
+FileEntry.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+FileEntryTest.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+FileManager.cpp	unknown	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+FileManagerTest.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+FileSystemStatCache.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+HeaderMap.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+HeaderSearch.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Hexagon.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+IdentifierTable.cpp	different	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+InitHeaderSearch.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Lanai.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+LangOptions.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+LangStandards.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Le64.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Lexer.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+LineOffsetMappingTest.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+LiteralSupport.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+LoongArch.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+M68k.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+MSP430.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+MacroArgs.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+MacroInfo.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+MakeSupport.cpp	equal	equal	equal	equal	equal	equal	equal	equal
+Mips.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Module.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+ModuleMap.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+NVPTX.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+NoSanitizeList.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+OSTargets.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+ObjCRuntime.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+OpenCLOptions.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+OpenMPKinds.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+OperatorPrecedence.cpp	equal	equal	equal	equal	equal	equal	equal	equal
+PNaCl.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+PPC.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+PPCaching.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+PPCallbacks.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+PPConditionalDirectiveRecord.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+PPDirectives.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+PPExpressions.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+PPLexerChange.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+PPMacroExpansion.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+ParsedAttrInfo.cpp	unknown	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Pragma.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+PreprocessingRecord.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Preprocessor.cpp	unknown	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+PreprocessorLexer.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+ProfileList.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+RISCV.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+RISCVVIntrinsicUtils.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+SPIR.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+SanitizerSpecialCaseList.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Sanitizers.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+SanitizersTest.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Sarif.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+SarifTest.cpp	equal_in_core	equal_in_core	equal_in_core	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+ScratchBuffer.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+SourceLocation.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+SourceManager.cpp	unknown	unknown	unknown	equal	map refused	map refused	map refused	map refused
+SourceManagerTest.cpp	equal_in_core	equal_in_core	equal_in_core	different	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+SourceMgrAdapter.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Sparc.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Stack.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+SystemZ.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+TCE.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+TargetID.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+TargetInfo.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Targets.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+TokenConcatenation.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+TokenKinds.cpp	equal	equal	equal	equal	equal	equal	equal	equal
+TokenLexer.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+TypeTraits.cpp	equal	equal	equal	equal	equal	equal	equal	equal
+VE.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Version.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+Warnings.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+WebAssembly.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+X86.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+XCore.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal
+XRayInstr.cpp	equal	equal	equal	equal	equal	equal	equal	equal
+XRayLists.cpp	equal	equal	equal	equal	equal	equal	unknown (source NotCovered(order of declarations changed)) (image NotCovered(order of declarations changed))	equal

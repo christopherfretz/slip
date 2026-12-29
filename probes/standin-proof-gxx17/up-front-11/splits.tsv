@@ -1,0 +1,7 @@
+file	source_line	source_column	inserted
+src/clang/include/clang/Basic/CharInfo.h	41	1	} namespace clang {
+src/clang/include/clang/Basic/CharInfo.h	43	2	} namespace llvm {
+src/clang/include/clang/Basic/CharInfo.h	114	1	} namespace clang {
+src/clang/include/clang/Basic/CharInfo.h	117	2	} namespace llvm {
+src/clang/include/clang/Basic/CharInfo.h	144	1	} namespace clang {
+src/clang/include/clang/Basic/CharInfo.h	147	2	} namespace llvm {
