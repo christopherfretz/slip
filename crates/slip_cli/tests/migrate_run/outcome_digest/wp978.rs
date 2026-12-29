@@ -104,8 +104,9 @@ fn wp978_compiled_code_with_another_visibility_is_not_published() {
 
 /// A block is split by closing it and opening it again, and the second opening has only a
 /// name. So a block with an attribute is not split: what is in it stays with the function
-/// that the policy keeps, and no visibility changes. Without the attribute it is split.
-/// So is it with one that only another compiler than the front end reads.
+/// that the policy keeps, and no visibility changes. The same holds for a header with a
+/// macro, also with one that is empty for the front end and an attribute for another
+/// compiler. Without either the block is split.
 #[test]
 fn wp978_a_block_with_a_visibility_is_not_split() {
     let of_gcc = "#pragma once
@@ -117,9 +118,11 @@ fn wp978_a_block_with_a_visibility_is_not_split() {
 ";
     let split = SHAPE.replace("inline int f()", "inline int stays() { return 0; }\ninline int f()");
     let options = [&JUDGED[..], &FIRST, &[CROSS]].concat();
+    let written = split.replace("API", "__attribute__((visibility(\"default\")))");
     for standard in STANDARDS {
         for (tag, lib, moves) in [
             ("wp978-split", format!("{API}{split}"), false),
+            ("wp978-split-written", format!("#pragma once\n{written}"), false),
             ("wp978-split-gcc", format!("{of_gcc}{split}"), false),
             ("wp978-split-plain", format!("#pragma once\n{}", split.replace(" API", "")), true),
         ] {

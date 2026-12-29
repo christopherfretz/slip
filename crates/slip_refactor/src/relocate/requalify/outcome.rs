@@ -38,6 +38,7 @@ impl ReaderOutcome {
     // Measurement only. Resolve each declaration in the parse that owns its ID.
     // The worker log keeps the job and side apart. No ID leaves the parse.
     fn measured(unit: &Unit<'_>, out: UnitOutcome, side: &str) -> Self {
+        use std::fmt::Write as _;
         use std::io::Write as _;
 
         if std::env::var_os("SLIP_MEASURE_UNKEYABLE").is_some_and(|v| v == "1") {
@@ -54,7 +55,6 @@ impl ReaderOutcome {
                 let place = out.entity(id).and_then(|e| e.place.as_ref());
                 let (file, offset) = place.map_or(("-", 0), |p| (p.file.as_ref(), p.offset));
                 let key = key.map_or_else(|| "-".to_owned(), |k| format!("{k:032x}"));
-                use std::fmt::Write as _;
                 let _ = writeln!(
                     log,
                     "unkeyable\\t{side}\\t{key}\\t{reason}\\t{kind:?}\\t{file}\\t{offset}"
