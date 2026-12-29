@@ -103,7 +103,9 @@
    "next_plan": 2,
    "net_loss": 3,
    "new_stays": {
-    "S6/pin": 3
+    "ownership_merge": 1,
+    "diagnostic": 1,
+    "emitted": 1
    },
    "examples": [
     "clang::isValidAsciiIdentifier(llvm::StringRef, bool)",
@@ -111,6 +113,170 @@
     "clang::isASCII(char)"
    ],
    "returned_to_move": 0
+  },
+  {
+   "judgment": 3,
+   "plan": 2,
+   "verify_round": 9223372036854775810,
+   "verify": {
+    "not_parsed": 74,
+    "rejected": 29,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 78,
+   "ladder_reasons": {
+    "diagnostic": 74,
+    "finding": 4
+   },
+   "other_issues": {
+    "binding": 5,
+    "spelling": 5
+   },
+   "first_diagnostics": [
+    {
+     "readers": 72,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 2,
+     "example": "IdentifierTable.cpp",
+     "message": "use of undeclared identifier 'tok'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 87,
+    "verify.relaxed.gained": 2454,
+    "verify.relaxed.refused": 2457,
+    "verify.relaxed.sets_only": 2457,
+    "verify.relaxed.accepted": 419,
+    "verify.relaxed.assertion_pairs": 32,
+    "verify.relaxed.patterns": 397,
+    "verify.relaxed.refused.no_unit": 7,
+    "verify.relaxed.attempts_unproven": 1,
+    "verify.relaxed.strings": 22,
+    "verify.relaxed.lost": 3
+   },
+   "proposed_owned": 858,
+   "elapsed_s": 952.97,
+   "interval_s": 292.51,
+   "pool_used_bytes": 10539708416
+  },
+  {
+   "judgment": 4,
+   "plan": 2,
+   "verify_round": 9223372036854775811,
+   "verify": {
+    "rejected": 97,
+    "not_parsed": 2,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 7,
+   "ladder_reasons": {
+    "finding": 5,
+    "diagnostic": 2
+   },
+   "other_issues": {
+    "binding": 5,
+    "spelling": 5
+   },
+   "first_diagnostics": [
+    {
+     "readers": 2,
+     "example": "IdentifierTable.cpp",
+     "message": "use of undeclared identifier 'tok'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 1152,
+    "verify.relaxed.strings": 31,
+    "verify.relaxed.attempts_accepted": 202,
+    "verify.relaxed.gained": 7326,
+    "verify.relaxed.refused": 7331,
+    "verify.relaxed.sets_only": 7331,
+    "verify.relaxed.assertion_pairs": 110,
+    "verify.relaxed.patterns": 1121,
+    "verify.relaxed.refused.no_unit": 7,
+    "verify.relaxed.attempts_unproven": 2,
+    "verify.relaxed.lost": 3
+   },
+   "proposed_owned": 858,
+   "elapsed_s": 1203.34,
+   "interval_s": 250.37,
+   "pool_used_bytes": 10368368640,
+   "next_plan": 3,
+   "net_loss": 38,
+   "new_stays": {
+    "S7/dependent_to_primary": 14,
+    "S7/primary_to_dependent": 15,
+    "reach": 7,
+    "finding": 2
+   },
+   "examples": [
+    "clang::FileID",
+    "clang::PartialDiagnostic",
+    "clang::operator==(const clang::SourceLocation &, const clang::SourceLocation &)",
+    "clang::ASTWriter"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 5,
+   "plan": 3,
+   "verify_round": 9223372036854775812,
+   "verify": {
+    "not_parsed": 53,
+    "rejected": 50,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 58,
+   "ladder_reasons": {
+    "diagnostic": 53,
+    "finding": 5
+   },
+   "other_issues": {
+    "spelling": 10
+   },
+   "first_diagnostics": [
+    {
+     "readers": 49,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 2,
+     "example": "IdentifierTable.cpp",
+     "message": "use of undeclared identifier 'tok'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "use of undeclared identifier 'diag'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 114,
+    "verify.relaxed.gained": 5506,
+    "verify.relaxed.refused": 5577,
+    "verify.relaxed.sets_only": 5577,
+    "verify.relaxed.accepted": 578,
+    "verify.relaxed.assertion_pairs": 71,
+    "verify.relaxed.lost": 87,
+    "verify.relaxed.patterns": 555,
+    "verify.relaxed.refused.no_unit": 7,
+    "verify.relaxed.strings": 23
+   },
+   "proposed_owned": 820,
+   "elapsed_s": 1583.22,
+   "interval_s": 379.88,
+   "pool_used_bytes": 10265952256
   }
  ]
 }
