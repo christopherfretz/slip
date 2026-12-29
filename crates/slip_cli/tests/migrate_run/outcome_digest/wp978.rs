@@ -209,8 +209,8 @@ int main() { return legacy::g<int>() + legacy::ag() + acme::there(); }\n";
 /// written as text. The front end compares an asm label, `asm` at namespace scope and `asm`
 /// in a function as strings. The text is the same in the image, and the symbol is not.
 ///
-/// The first end is WRONG: `only` publishes the image. With the label it returns 2 and not
-/// 0. It has to become a refusal when the front end answers `unknown` here, as it does for
+/// The first end is WRONG: `only`, and `first` without the cross-check, publish the image.
+/// With the label it returns 2 and not 0. It has to become a refusal when the front end answers `unknown` here, as it does for
 /// the target of an `alias`. The compiled comparison refuses the image.
 #[test]
 fn wp978_known_limit_a_symbol_name_in_asm_text_reads_equal() {
@@ -238,11 +238,13 @@ int main() {
         ("inside", vec![("lib.h", lib), ("m.cpp", inside)]),
     ] {
         let case = Case::new(&format!("wp978-asm-{tag}"), &files);
-        let only = run_by(&format!("asm-{tag}-only"), &case, by, &ONLY);
-        assert_eq!((only.code, only.table("accepted", "equal")), (0, 1), "{tag}: {}", only.out);
-        assert!(only.ran.patch.contains("+namespace acme { int "), "{tag}: {}", only.ran.patch);
-        if tag == "label" {
-            moved(&only.ran, &clang(), STANDARD, [0, 2]);
+        for how in [ONLY, FIRST] {
+            let ended = run_by(&format!("asm-{tag}-{}", how[1]), &case, by, &how);
+            assert_eq!((ended.code, ended.table("accepted", "equal")), (0, 1), "{}", ended.out);
+            assert!(ended.ran.patch.contains("+namespace acme { int "), "{}", ended.ran.patch);
+            if tag == "label" {
+                moved(&ended.ran, &clang(), STANDARD, [0, 2]);
+            }
         }
 
         let options = [&FIRST[..], &[CROSS]].concat();
