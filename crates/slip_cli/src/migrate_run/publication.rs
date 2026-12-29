@@ -187,16 +187,28 @@ impl Verdict {
     /// Nothing is certainly wrong. `unaccepted` is not asked: the ordinary
     /// gate reports readers that verify cannot decide, and publishes.
     pub fn accepts(&self) -> bool {
-        self.checked
-            && self.missing.is_empty()
-            && self.rejected.is_empty()
-            && self.issues.is_empty()
+        self.whole() && self.rejected.is_empty()
+    }
+
+    /// Every reader has a verdict, and nothing speaks against the image itself.
+    pub fn whole(&self) -> bool {
+        self.checked && self.missing.is_empty() && self.issues.is_empty()
     }
 
     /// Accepts a reader that verify cannot decide, by what its compiler emits
-    /// (`spec/landed/migrate/WP-794.md`). The one way out of `unaccepted`.
+    /// (`spec/landed/migrate/WP-794.md`).
     pub fn accept(&mut self, covered: &super::second::Covered) {
-        let reader = covered.reader();
+        self.take_out(covered.reader());
+    }
+
+    /// Accepts a reader whose compiled code is equal, because a line of the steps
+    /// file accepts each of its rows (`spec/landed/migrate/WP-952.md`).
+    pub fn waive(&mut self, waived: &super::waive::Waived) {
+        self.take_out(waived.reader());
+    }
+
+    /// The one way out of `unaccepted`.
+    fn take_out(&mut self, reader: Digest) {
         self.unaccepted.remove(&reader);
         // Verify has nothing else against a reader of `undecided`.
         self.rejected.remove(&reader);

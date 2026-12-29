@@ -1111,6 +1111,20 @@ impl Images {
         table.map_or_else(Default::default, |table| (table.json(), table.lines()))
     }
 
+    /// The outcome judge that found `reader` equal in `image`: the one question
+    /// that a `waive` line asks (`spec/landed/migrate/WP-952.md`). The compiler of the
+    /// reader's own command compiled a file that the image changes, and nothing it
+    /// emits differs. Another compiler, or a changed text, is no such answer.
+    pub fn found_equal(&self, image: Digest, reader: Digest) -> Option<&'static str> {
+        match self.said.get(&image)?.answers.get(&reader)? {
+            Answer::Same(same) => {
+                let own = same.instead.is_none() && same.texts.is_empty() && same.image_files > 0;
+                own.then_some("the compiled comparison")
+            }
+            _ => None,
+        }
+    }
+
     /// Notes the movers that stay because of `reader`: those that the
     /// difference names, or all that stay while it is not confirmed.
     pub fn hold(&mut self, reader: Digest, named: bool, movers: impl IntoIterator<Item = Digest>) {
@@ -1580,6 +1594,53 @@ pub(super) mod tests {
         let undecided = Undecided { rows, causes: BTreeMap::new(), covers, open };
         images.said.entry(image).or_default().undecided.insert(reader, undecided);
         images.add(image, 1, [reader], [(reader, answer)].into());
+    }
+
+    /// A row of a reader that differs, under `key`.
+    pub fn differing_row(key: Digest) -> JudgedRow {
+        JudgedRow {
+            key,
+            kind: FindingKind::DerivedChanged,
+            assertion: false,
+            name: "f<int>".into(),
+            class: RowClass::Compiled,
+            file: b"/s/a.h".to_vec(),
+            line: 7,
+            why: String::new(),
+            further: false,
+        }
+    }
+
+    /// WP-952: a judge that found the reader equal ran on this image of this reader, with
+    /// the command's own compiler, and found no difference at all.
+    #[test]
+    fn wp952_only_an_equal_of_the_own_compiler_is_an_outcome() {
+        let [reader, other, image, before] = [1, 2, 8, 9].map(|n| Digest([n; 32]));
+        let found = |answer| {
+            let mut images = Images::default();
+            images.add(image, 1, [reader], [(reader, answer)].into());
+            assert_eq!(images.found_equal(image, other), None);
+            assert_eq!(images.found_equal(before, reader), None);
+            images.found_equal(image, reader)
+        };
+        let equal = |change: fn(&mut Same)| {
+            let mut same = Same { moved: 1, image_files: 1, ..Same::default() };
+            change(&mut same);
+            Answer::Same(same)
+        };
+        assert_eq!(found(equal(|_| ())), Some("the compiled comparison"));
+        assert_eq!(found(equal(|same| same.moved = 0)), Some("the compiled comparison"));
+        for (what, answer) in [
+            ("another compiler", equal(|same| same.instead = Some("c++ (another 1.0)".into()))),
+            ("a changed text", equal(|same| same.texts.resize_with(1, Default::default))),
+            ("no changed file was read", equal(|same| same.image_files = 0)),
+            ("no compiler", said("no compiler")),
+            ("another code", said("it differs")),
+            ("no name for a symbol", nameless([])),
+        ] {
+            assert_eq!(found(answer), None, "{what}");
+        }
+        assert_eq!(Images::default().found_equal(image, reader), None);
     }
 
     /// WP-908: only a shard that says 0 accepts. One without the counter, as each

@@ -846,6 +846,8 @@ pub(super) struct Round {
     pub refutations: Vec<super::issues::Issue>,
     rows: Vec<Value>,
     counts: BTreeMap<String, u64>,
+    /// The readers that have a row, with None for one of the image.
+    whose: BTreeSet<Option<Digest>>,
 }
 
 impl Round {
@@ -895,6 +897,7 @@ impl Round {
             }
         };
         *self.counts.entry(name.into()).or_default() += 1;
+        self.whose.insert(reader);
         self.rows.push(json_obj(vec![
             ("reader", reader.as_ref().map_or(Value::Null, digest)),
             ("reason", Value::Str(reason.into())),
@@ -1096,6 +1099,11 @@ impl Round {
         self.no_verdict.is_empty() && self.counts.values().all(|&n| n == 0)
     }
 
+    /// The readers that have a row; None if something else is wrong too.
+    pub fn only_readers(&self) -> Option<BTreeSet<Digest>> {
+        self.whose.iter().copied().collect::<Option<_>>().filter(|_| self.no_verdict.is_empty())
+    }
+
     pub fn retry(&self, changed: bool) -> bool {
         changed || !self.no_verdict.is_empty()
     }
@@ -1165,6 +1173,19 @@ mod tests {
             assert_eq!(before(&image, PATH, post), pre, "{post}");
         }
         assert_eq!(before(&image, b"/src/other.h", 7), 7);
+    }
+
+    /// WP-952: something that is wrong with the image, or a reader without a verdict, is
+    /// not a matter of the readers that have a row.
+    #[test]
+    fn wp952_only_readers_is_none_if_something_else_is_wrong() {
+        assert_eq!(Round::default().only_readers(), Some(BTreeSet::new()));
+        let mut lost = Round::default();
+        lost.no_verdict.insert(READER);
+        assert_eq!(lost.only_readers(), None);
+        let mut bound = Round::default();
+        bound.binding(range(0), true);
+        assert_eq!(bound.only_readers(), None);
     }
 
     /// Only the aliases that the last plan turns hold a unit: one of the plan before it that

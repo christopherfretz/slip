@@ -20,9 +20,9 @@ use slip_model::migrate::{
     FileBasisPart, HoldClass, HoldRoute, HoldRow, LocalResident, LookupHoldsFact, MemberBarrier,
     MemberPlacement, MemberUnit, MembersFact, MigrateRule, NamespaceOpening, OdrUsed, OdrUsesFact,
     OpeningRole, OwnershipEntry, OwnershipFact, PinsPart, Policy, PolicyEntry, PolicyKind,
-    PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, ResidentsPart, RoleGap, RouteKind,
-    StayEntry, StayReason, StaySetPart, StayerRun, UnitRef, UnkeyedUnit, UnnamedUnit,
-    UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
+    PrimariesFact, PrimaryLink, ReadInstance, ReadingFact, RenameKind, ResidentsPart, RoleGap,
+    RouteKind, StayEntry, StayReason, StaySetPart, StayerRun, Steps, UnitRef, UnkeyedUnit,
+    UnnamedUnit, UsedDeclaredOnlyFact, consult_block_key, consult_file_ext_key, consult_pin_key,
     consult_resident_key, consult_resident_local_key, consult_root_ext_key, consult_stay_key,
     local_unit_key, normalise_signature, policy_name,
 };
@@ -2907,4 +2907,67 @@ fn odr_uses_class_allocation_keys_are_used_keys_in_order() {
         let read = OdrUsesFact::from_bytes(&fact.into_row().payload);
         assert_eq!(read.unwrap_err().kind, ErrorKind::Malformed);
     }
+}
+
+/// `spec/landed/migrate/WP-952.md` §1: the lines that are no policy, and the policy
+/// that is left without them.
+#[test]
+fn wp952_a_steps_file_is_a_policy_and_what_was_decided_besides() {
+    let policy = "# why\n\n\nstay legacy::A\n\nmoves legacy::A::f\n";
+    let text = "# why\nrename ::legacy::T Told class # done\n\
+                waive 0123456789abcdef 01234567 \"equal # code\" # seen\nstay legacy::A\n\
+                accept-change fedcba9876543210 0123456789 \" by them \"\nmoves legacy::A::f\n";
+    let steps = Steps::parse(text).unwrap();
+    assert_eq!(steps.policy, Policy::parse(policy).unwrap());
+    let [rename] = &steps.renames[..] else { panic!("{steps:?}") };
+    assert_eq!((rename.line, &*rename.from, &*rename.to), (2, "legacy::T", "Told"));
+    assert_eq!(rename.kind, Some(RenameKind::Class));
+    let said: Vec<_> = steps
+        .waivers
+        .iter()
+        .map(|w| (w.line, w.directive(), &*w.id, &*w.evidence, &*w.reason))
+        .collect();
+    let want = [
+        (3, "waive", "0123456789abcdef", "01234567", "equal # code"),
+        (5, "accept-change", "fedcba9876543210", "0123456789", "by them"),
+    ];
+    assert_eq!(said, want);
+    assert_eq!(Steps::parse(policy).unwrap().policy, Policy::parse(policy).unwrap());
+    // An error of the policy has the number of its line in the whole file.
+    assert_eq!(Steps::parse(&format!("{text}stay\n")).unwrap_err().line, 7);
+}
+
+/// §1: every line that is not of the form is refused with its number.
+#[test]
+fn wp952_a_line_of_another_form_is_refused() {
+    let waive = "waive 0123456789abcdef 01234567 \"why\"";
+    for (line, why) in [
+        ("rename legacy::T", "needs `<qualified> <identifier> [kind]`"),
+        ("rename legacy::T U class more", "needs `<qualified> <identifier> [kind]`"),
+        ("rename legacy::T a::U", "the new name is one identifier"),
+        ("rename legacy::T T", "to its own name"),
+        ("rename legacy::T U struct", "the kind is `class`, `function` or `variable`"),
+        ("waive 0123456789abcdef 01234567", "needs `<id> <evidence> \"<reason>\"`"),
+        ("waive 0123456789abcdef \"why\"", "needs `<id> <evidence> \"<reason>\"`"),
+        ("waive 0123456789abcdef 01234567 \"why", "needs `<id> <evidence> \"<reason>\"`"),
+        ("waive 0123456789abcdef 01234567 \"\"", "needs a reason that is not empty"),
+        ("accept-change 0123456789abcdef 01234567 \" \"", "needs a reason that is not empty"),
+        ("waive 0123456789abcde 01234567 \"why\"", "the 16 lower-case hexadecimal digits"),
+        ("waive 0123456789ABCDEF 01234567 \"why\"", "the 16 lower-case hexadecimal digits"),
+        ("waive 0123456789abcdef 0123456 \"why\"", "8 to 64 lower-case hexadecimal digits"),
+        ("waive 0123456789abcdef 01234567 \"why\" not", "after its reason"),
+        ("waive 0123456789abcdef 01234567 \"a\u{7}\"", "a control character"),
+    ] {
+        let error = Steps::parse(&format!("\n{line}\n")).unwrap_err();
+        assert!(error.line == 2 && error.message.contains(why), "{line}: {error:?}");
+    }
+    for (second, why) in [
+        (waive.replace("why", "again"), "a second line for the item"),
+        (waive.replace("waive", "accept-change"), "a second line for the item"),
+    ] {
+        let error = Steps::parse(&format!("{waive}\n{second}\n")).unwrap_err();
+        assert!(error.line == 2 && error.message.contains(why), "{second}: {error:?}");
+    }
+    let error = Steps::parse("rename a::T U\nrename a::T V\n").unwrap_err();
+    assert!(error.message.contains("a second `rename` of `a::T`"), "{error:?}");
 }

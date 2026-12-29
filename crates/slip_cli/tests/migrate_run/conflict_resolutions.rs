@@ -13,7 +13,6 @@ const RENAME: &str = "rename old::pick pick_old function";
 const STAY: &str = "stay old::pick(unsigned char)";
 /// A policy that names nothing of the program's cause, and has no line's end.
 const POLICY: &str = "# what is known\nmoves old::pick";
-const FRESH: &str = "rename-fresh-name";
 
 /// Step, line, and what it needs.
 fn steps(item: &Value) -> Vec<[Option<&str>; 3]> {
@@ -100,20 +99,22 @@ fn wp951_the_stay_line_of_a_collision_ends_it() {
     }
 }
 
-/// `slip rename` does not verify a fresh name there yet.
+/// `slip rename` verifies a fresh name there too (WP-948).
 #[test]
-fn wp951_a_rename_comes_after_stay_where_a_reader_is_later_than_cxx17() {
+fn wp951_a_rename_comes_first_where_a_reader_is_later_than_cxx17() {
     let root = test_root("wp951-fresh");
     let (list, _) = judged(&root, MAIN, &[("dep/neu.h", PICK)], ("c++23", "1"));
     let [item] = items(&list) else { panic!("{list:?}") };
-    let expected = [[Some("stay"), Some(STAY), None], [Some("rename"), Some(RENAME), Some(FRESH)]];
+    let expected = [[Some("rename"), Some(RENAME), None], [Some("stay"), Some(STAY), None]];
     assert_eq!(steps(item), expected);
-    let [gap] = rows(&list, "tool_gaps") else { panic!("{list:?}") };
-    assert_eq!(get_str(gap, "id"), Some(FRESH));
-    assert!(get_str(gap, "what").unwrap().contains("C++20 or later"), "{gap:?}");
-    assert_eq!(file(&root, "steps.proposed"), format!("{STAY}\n"));
+    assert!(rows(&list, "tool_gaps").is_empty());
+    assert_eq!(file(&root, "steps.proposed"), format!("{RENAME}\n"));
     let text = file(&root, "conflicts.txt");
-    assert!(text.contains(&format!("\n  > {RENAME} (needs {FRESH})\n")), "{text}");
+    assert!(text.contains(&format!("\n  > {RENAME}\n")), "{text}");
+    let command = get_str(&rows(item, "resolutions")[0], "command").unwrap();
+    let (code, said) = shell(&root, command);
+    assert_eq!(code, 0, "{command}\n{said}");
+    assert_eq!(source(&root), MAIN.replace("pick", "pick_old"));
 }
 
 /// An error has no true resolution. What stays is a way around it, and the text
@@ -187,7 +188,6 @@ fn wp951_a_proposed_name_is_free_in_both_namespaces() {
 
 /// Only the item of a declaration names both classes.
 #[test]
-#[ignore = "needs WP-950"]
 fn wp951_two_classes_of_one_name_have_a_rename_of_a_class() {
     let main = "#include \"t.h\"\nint main() { old::T t; (void)t; }\n";
     let root = test_root("wp951-class");
@@ -463,9 +463,9 @@ fn wp951_both_owned_sides_have_a_rename_the_movers_first() {
     each_command_runs(&root, item, &["m.cpp", "neu.h"]);
 }
 
-/// One reader that the rename cannot verify is enough, whatever the others are.
+/// The rename comes first whatever each reader is compiled as.
 #[test]
-fn wp951_one_cxx20_reader_is_enough_for_rename_fresh_name() {
+fn wp951_a_rename_comes_first_beside_one_cxx20_reader() {
     let root = test_root("wp951-mixed");
     let rounds = root.join("rounds");
     let mut options = vec!["--judged-control", "--closed-world", "--from", "old", "--to", "neu"];
@@ -487,10 +487,9 @@ fn wp951_one_cxx20_reader_is_enough_for_rename_fresh_name() {
     assert_eq!(code, 1, "{said}");
     let list = json::parse(file(&root, "conflicts.json").as_bytes()).unwrap();
     let [item] = items(&list) else { panic!("{list:?}") };
-    let expected = [[Some("stay"), Some(STAY), None], [Some("rename"), Some(RENAME), Some(FRESH)]];
+    let expected = [[Some("rename"), Some(RENAME), None], [Some("stay"), Some(STAY), None]];
     assert_eq!(steps(item), expected);
-    let [gap] = rows(&list, "tool_gaps") else { panic!("{list:?}") };
-    assert_eq!(get_str(gap, "id"), Some(FRESH));
+    assert!(rows(&list, "tool_gaps").is_empty());
 }
 
 /// The first step of a program's one item. The command of each rename runs.

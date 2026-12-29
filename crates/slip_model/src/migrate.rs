@@ -702,6 +702,183 @@ impl Policy {
     }
 }
 
+/// The three kinds of line of a steps file that decide nothing about the plan
+/// (`spec/landed/migrate/WP-952.md`), so they are no [`PolicyEntry`] and not in the
+/// basis.
+const STEPS: [&str; 3] = ["rename", "waive", "accept-change"];
+
+/// `rename <qualified> <identifier> [kind]`: a rename that was done before the run.
+/// The run checks that it was, and never does it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenameStep {
+    /// 1-based line number.
+    pub line: usize,
+    /// The qualified name before, without a leading `::`.
+    pub from: String,
+    /// The new unqualified name.
+    pub to: String,
+    pub kind: Option<RenameKind>,
+}
+
+/// What a `rename` line is about, where two entities share a name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenameKind {
+    Class,
+    Function,
+    Variable,
+}
+
+impl RenameKind {
+    pub const ALL: [Self; 3] = [Self::Class, Self::Function, Self::Variable];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Class => "class",
+            Self::Function => "function",
+            Self::Variable => "variable",
+        }
+    }
+
+    /// Whether an entity of kind `key` is of this kind, a template too.
+    pub fn has(self, key: KeyKind) -> bool {
+        match self {
+            Self::Class => matches!(key, KeyKind::Class | KeyKind::ClassTemplate),
+            Self::Function => matches!(key, KeyKind::Function | KeyKind::FunctionTemplate),
+            Self::Variable => matches!(key, KeyKind::Variable | KeyKind::VariableTemplate),
+        }
+    }
+}
+
+/// `waive` or `accept-change <id> <evidence> "<reason>"`: someone decided that a
+/// cause of the list of WP-945 is no reason against its readers. A run accepts nothing
+/// by an `accept-change` yet: it ends on the line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaiverStep {
+    /// 1-based line number.
+    pub line: usize,
+    /// `accept-change`: the rows differ. `waive`: they are equal in both images
+    /// and only not certified.
+    pub differs: bool,
+    /// The `id` of the item, 16 digits.
+    pub id: String,
+    /// The first digits of its `evidence`, at least [`WaiverStep::EVIDENCE_MIN`].
+    pub evidence: String,
+    pub reason: String,
+}
+
+impl WaiverStep {
+    pub const ID: usize = 16;
+    pub const EVIDENCE_MIN: usize = 8;
+    pub const EVIDENCE_MAX: usize = 64;
+
+    pub fn directive(&self) -> &'static str {
+        if self.differs { "accept-change" } else { "waive" }
+    }
+}
+
+/// A steps file: the policy, and what was decided besides it. In the order of
+/// the file.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Steps {
+    pub policy: Policy,
+    pub renames: Vec<RenameStep>,
+    pub waivers: Vec<WaiverStep>,
+}
+
+impl Steps {
+    /// Parses a steps file (`spec/landed/migrate/WP-952.md` §1). A policy file is one
+    /// without the three kinds of line, and [`Policy::parse`] reads all the others.
+    pub fn parse(text: &str) -> Result<Steps, PolicyParseError> {
+        let (mut renames, mut waivers) = (Vec::<RenameStep>::new(), Vec::<WaiverStep>::new());
+        // The lines keep their numbers.
+        let mut policy = String::with_capacity(text.len());
+        for (idx, raw) in text.lines().enumerate() {
+            let line = idx + 1;
+            let written = raw.trim();
+            let end = written.find(|c: char| c.is_whitespace() || c == '#');
+            let (word, rest) = written.split_at(end.unwrap_or(written.len()));
+            let failed = |message: String| PolicyParseError { line, text: None, message };
+            if !STEPS.contains(&word) {
+                policy.push_str(raw);
+            } else if word == "rename" {
+                let step = parse_rename(line, rest).map_err(failed)?;
+                if renames.iter().any(|r| r.from == step.from && r.kind == step.kind) {
+                    return Err(failed(format!("a second `rename` of `{}`", step.from)));
+                }
+                renames.push(step);
+            } else {
+                let step = parse_waiver(line, word == "accept-change", rest);
+                let step = step.map_err(|e| failed(format!("`{word}` {e}")))?;
+                if waivers.iter().any(|w| w.id == step.id) {
+                    return Err(failed(format!("a second line for the item `{}`", step.id)));
+                }
+                waivers.push(step);
+            }
+            policy.push('\n');
+        }
+        Ok(Steps { policy: Policy::parse(&policy)?, renames, waivers })
+    }
+}
+
+fn parse_rename(line: usize, rest: &str) -> Result<RenameStep, String> {
+    let rest = rest.find('#').map_or(rest, |at| &rest[..at]);
+    let words: Vec<_> = rest.split_whitespace().collect();
+    let (from, to, kind) = match words[..] {
+        [from, to] => (from, to, None),
+        [from, to, kind] => (from, to, Some(kind)),
+        _ => return Err("`rename` needs `<qualified> <identifier> [kind]`".to_owned()),
+    };
+    let from = from.strip_prefix("::").unwrap_or(from);
+    parse_namespace_path(from).map_err(|e| format!("`rename` of `{from}`: {e}"))?;
+    if parse_namespace_path(to).map_err(|e| format!("`rename` to `{to}`: {e}"))?.len() != 1 {
+        return Err(format!("`rename` to `{to}`: the new name is one identifier"));
+    }
+    if from.rsplit("::").next() == Some(to) {
+        return Err(format!("`rename` of `{from}` to its own name"));
+    }
+    let known = |word: &str| RenameKind::ALL.into_iter().find(|kind| kind.name() == word);
+    let kind = kind
+        .map(|word| {
+            known(word).ok_or_else(|| {
+                format!("`rename` of a `{word}`: the kind is `class`, `function` or `variable`")
+            })
+        })
+        .transpose()?;
+    Ok(RenameStep { line, from: from.to_owned(), to: to.to_owned(), kind })
+}
+
+fn parse_waiver(line: usize, differs: bool, rest: &str) -> Result<WaiverStep, String> {
+    let form = || "needs `<id> <evidence> \"<reason>\"`".to_owned();
+    // The reason can hold a `#`, so nothing is cut before it is read.
+    let (head, quoted) = rest.split_once('"').ok_or_else(form)?;
+    let (reason, after) = quoted.split_once('"').ok_or_else(form)?;
+    let words: Vec<_> = head.split_whitespace().collect();
+    let [id, evidence] = words[..] else { return Err(form()) };
+    let after = after.trim();
+    if !after.is_empty() && !after.starts_with('#') {
+        return Err(format!("has `{after}` after its reason"));
+    }
+    let hex = |word: &str| word.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if !hex(id) || id.len() != WaiverStep::ID {
+        return Err(format!("needs the 16 lower-case hexadecimal digits of an id, not `{id}`"));
+    }
+    if !hex(evidence)
+        || !(WaiverStep::EVIDENCE_MIN..=WaiverStep::EVIDENCE_MAX).contains(&evidence.len())
+    {
+        return Err(format!(
+            "needs 8 to 64 lower-case hexadecimal digits of the evidence, not `{evidence}`"
+        ));
+    }
+    if reason.trim().is_empty() {
+        return Err("needs a reason that is not empty".to_owned());
+    }
+    if reason.chars().any(char::is_control) {
+        return Err("has a control character in its reason".to_owned());
+    }
+    let [id, evidence, reason] = [id, evidence, reason.trim()].map(str::to_owned);
+    Ok(WaiverStep { line, differs, id, evidence, reason })
+}
+
 fn parse_policy_target(
     kind: PolicyKind,
     directive: &str,

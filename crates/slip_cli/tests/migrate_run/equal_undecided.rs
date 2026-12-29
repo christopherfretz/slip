@@ -43,7 +43,7 @@ impl Case {
         Self { policy, ..Self::new(tag, files) }
     }
 
-    fn file(&self, name: &str) -> &str {
+    pub(super) fn file(&self, name: &str) -> &str {
         &self.files.iter().find(|(path, _)| *path == name).unwrap().1
     }
 

@@ -3,7 +3,7 @@
 //! for which `Judged::publishes` says no.
 use super::{
     BTreeMap, BTreeSet, Basis, Context, Digest, MigrationReport, Overlay, Projection, Site,
-    SiteAnswer, blame, publication, publishable, withdraw,
+    SiteAnswer, blame, publication, publishable, whole, withdraw,
 };
 use crate::verify_diagnostics::Evidence;
 use slip_verify::run::Report;
@@ -33,6 +33,9 @@ pub(super) struct Judged {
     /// The comparison was not complete enough to attribute anything.
     pub stop: Option<&'static str>,
     clean: bool,
+    /// The readers but for which the image could be published. None if something
+    /// holds it back that is not of one reader.
+    but_for: Option<BTreeSet<Digest>>,
 }
 
 impl Judged {
@@ -47,6 +50,11 @@ impl Judged {
     /// unable to decide a reader. The ladder loop ends on such an image.
     pub fn clean(&self) -> bool {
         self.clean
+    }
+
+    /// NOT a leave to publish: only a waiver reads it (WP-952).
+    pub fn but_for(&self) -> Option<&BTreeSet<Digest>> {
+        self.but_for.as_ref()
     }
 }
 
@@ -128,9 +136,14 @@ impl Projection {
         // Ownership and unconditional spellings have independent
         // evidence even when every candidate reader agrees. An unfit
         // C-linkage keep still does not identify a broken choice.
-        let clean = blame.can_accept()
-            && publishable(checked, &verdict, slots.len(), basis.plan.observers.len());
+        let observers = basis.plan.observers.len();
+        let clean = blame.can_accept() && publishable(checked, &verdict, slots.len(), observers);
+        let whole = whole(checked, &verdict, slots.len(), observers);
+        let but_for = blame.only_readers().filter(|_| whole).map(|mut readers| {
+            readers.extend(verdict.rejected.keys().chain(&verdict.unaccepted));
+            readers
+        });
         self.last_round = round;
-        Judged { verdict, blame, refuted, base_readers, bindings, undo, stop: None, clean }
+        Judged { verdict, blame, refuted, base_readers, bindings, undo, stop: None, clean, but_for }
     }
 }

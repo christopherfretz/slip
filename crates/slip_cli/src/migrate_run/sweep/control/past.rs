@@ -123,12 +123,23 @@ impl LookPast {
 }
 
 impl Projection {
+    /// Write the list of a run that ends with it.
+    pub(super) fn list_alone(
+        &mut self,
+        (list, _, steps): conflicts::Listed,
+        basis: &Basis<'_>,
+    ) -> Result<()> {
+        let Some(dir) = &basis.args.rounds_dir else { return Ok(()) };
+        self.trace.past.add(list, steps);
+        self.trace.past.write(dir, basis)
+    }
+
     /// List what the image shows, and say whether the run plans again to see
     /// what its collisions hide: at most `--look-past` times, and only for a
     /// collision that no plan before had.
     pub(super) fn look_past(
         &mut self,
-        (list, collisions, steps): (Value, Collisions, conflicts::Steps),
+        (list, collisions, steps): conflicts::Listed,
         basis: &Basis<'_>,
         table: &Physical,
         driver: &Driver,

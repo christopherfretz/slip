@@ -456,10 +456,20 @@ pub(super) fn publishable(
     slots: usize,
     observers: usize,
 ) -> bool {
+    verdict.accepts() && whole(checked, verdict, slots, observers)
+}
+
+/// The same but for what verify finds against single readers.
+fn whole(
+    checked: &MigrationReport,
+    verdict: &publication::Verdict,
+    slots: usize,
+    observers: usize,
+) -> bool {
     use slip_verify::run::migration::MigrationReason;
     checked.sites.len() == slots
         && checked.sites.iter().all(|a| *a == SiteAnswer::Confirmed)
-        && verdict.accepts()
+        && verdict.whole()
         && checked.observers.len() == observers
         && checked.observers.iter().all(|o| {
             !o.reasons.contains(&MigrationReason::Coverage)

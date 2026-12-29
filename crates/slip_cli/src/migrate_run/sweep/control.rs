@@ -8,7 +8,7 @@
 //! Only with `--back-out` do the moving units that the rejection names stay,
 //! and the next search starts from a new plan (`stay`).
 use super::*;
-use crate::migrate_run::{protocol, reach};
+use crate::migrate_run::{protocol, reach, waive};
 use protocol::{Delta, Unit};
 use std::rc::Rc;
 #[cfg(test)]
@@ -326,6 +326,10 @@ pub(super) fn run(
                 fields.extend(left_out(&outside, unavailable));
             }
             let mut stop = result.stop.as_str();
+            let accepted = result.stop == protocol::Stop::Published;
+            if let Some(why) = waive::no_list(&driver.waivers).filter(|_| accepted && !looks_past) {
+                return Err(Failure::Input(why));
+            }
             if let Some(c) = result.control.take() {
                 let rejected = c.rejected();
                 if let Value::Object(fields) = &mut trace {
@@ -334,12 +338,61 @@ pub(super) fn run(
                     fields.extend(m.unchanged(basis)?);
                 }
                 let answer = Rc::into_inner(c.judgment).expect("the search dropped its cache");
-                let m = answer.evidence;
+                let mut m = answer.evidence;
                 driver.images.ends_on(Digest(c.id.overlay));
                 m.frame.restore(&mut p);
                 p.last_round = m.verdict.verify_round;
-                let accepted = result.stop == protocol::Stop::Published;
-                if accepted && !looks_past {
+                let mut unpublished = None;
+                if !accepted || looks_past {
+                    let why = m.unpublished(&rejected, basis.tracks, &p);
+                    let judged = conflicts::Judged {
+                        m: &m,
+                        tried: &tried,
+                        refused: rejected.iter().map(|&id| Digest(id)).chain(outside).collect(),
+                        image: (&c.image.overlay, &c.image.movers),
+                        proposed: &movers,
+                        plan,
+                        owned: &owned,
+                        decided: driver.images.decided(None, basis.selected.len()),
+                        equal_by: &|id| driver.images.found_equal(Digest(c.id.overlay), id),
+                        table: context.table,
+                        p: &p,
+                        basis,
+                        root: conflicts::Root::of(basis.args),
+                        accepted,
+                    };
+                    // No plan that looks past a collision is published, so no line is of it.
+                    let waivers = if looks_past { &[][..] } else { &driver.waivers };
+                    match judged.apply(waivers, result.stop)? {
+                        conflicts::Applied::Accepted(waived) => {
+                            for reader in waived.each() {
+                                m.verdict.waive(reader);
+                            }
+                            driver.waive(Digest(c.id.overlay), waived);
+                        }
+                        conflicts::Applied::Refused(list) => unpublished = Some((why, list)),
+                        conflicts::Applied::Wrong(list, why) => {
+                            p.list_alone(list, basis)?;
+                            return Err(Failure::Input(why));
+                        }
+                    }
+                }
+                if let Some((why, list)) = unpublished {
+                    if let Value::Object(fields) = &mut trace {
+                        fields.push(("unpublished".into(), why));
+                    }
+                    if p.look_past(list, basis, context.table, driver, judges)? {
+                        let pins = Pins::Exactly(p.trace.pins_with([]));
+                        if looks_past {
+                            let at = (basis.round, basis_id, p.last_round);
+                            p.trace.past.searched.push(trace);
+                            return Ok(p.plan_again(at, counts, judges, pins));
+                        }
+                        let trace = Trace { counts: counts.clone(), judges, ..p.trace.clone() };
+                        let survey = std::mem::take(&mut p.survey);
+                        next = Some(Replan { survey, pins, trace, end: None });
+                    }
+                } else {
                     let image = c.image;
                     basis.publish(&image.set, image.set_id)?;
                     p.placement = m.evidence;
@@ -353,36 +406,6 @@ pub(super) fn run(
                         sites: image.choices.into_iter().collect(),
                         rejected: None,
                     });
-                } else if let Value::Object(fields) = &mut trace {
-                    let why = m.unpublished(&rejected, basis.tracks, &p);
-                    fields.push(("unpublished".into(), why));
-                    let judged = conflicts::Judged {
-                        m: &m,
-                        tried: &tried,
-                        refused: rejected.iter().map(|&id| Digest(id)).chain(outside).collect(),
-                        image: (&c.image.overlay, &c.image.movers),
-                        proposed: &movers,
-                        plan,
-                        owned: &owned,
-                        decided: driver.images.decided(None, basis.selected.len()),
-                        table: context.table,
-                        p: &p,
-                        basis,
-                        root: conflicts::Root::of(basis.args),
-                        accepted,
-                    };
-                    let list = judged.list()?;
-                    if p.look_past(list, basis, context.table, driver, judges)? {
-                        let pins = Pins::Exactly(p.trace.pins_with([]));
-                        if looks_past {
-                            let at = (basis.round, basis_id, p.last_round);
-                            p.trace.past.searched.push(trace);
-                            return Ok(p.plan_again(at, counts, judges, pins));
-                        }
-                        let trace = Trace { counts: counts.clone(), judges, ..p.trace.clone() };
-                        let survey = std::mem::take(&mut p.survey);
-                        next = Some(Replan { survey, pins, trace, end: None });
-                    }
                 }
                 gate = Some(m.verdict);
                 refutations = m.refutations;

@@ -12,6 +12,7 @@ use slip_exec::store::{Object, Store};
 use slip_model::declared::Declared;
 use slip_model::edits::{Place, Reason};
 use slip_model::editset::{Cause, Edit, EditSet, SetState};
+use slip_model::migrate::WaiverStep;
 use slip_model::overlay::Overlay;
 use slip_model::transform::Transform;
 use slip_model::{Digest, Observer, Phase, Plan, Shard, Status};
@@ -29,6 +30,7 @@ use super::judge_sites::{self, Choice, Offers, Site};
 use super::publication;
 use super::second::{Images, Second};
 use super::unaccepted::Unaccepted;
+use super::waive::Accepted;
 use super::{
     HeadObligations, RetainedSpellings, UnitTrack, commands, head_obligations, kept_spellings,
 };
@@ -66,6 +68,10 @@ pub(super) struct Driver {
     records_only: bool,
     pub(super) second: Option<Second>,
     pub(super) images: Images,
+    /// The `waive` lines of the steps file (WP-952).
+    pub(super) waivers: Vec<WaiverStep>,
+    /// What they accepted, by image.
+    waived: BTreeMap<Digest, Accepted>,
 }
 
 /// The readers that verify does not accept, which the second judge is not
@@ -97,6 +103,8 @@ impl Default for Driver {
             records_only: false,
             second: None,
             images: Images::default(),
+            waivers: Vec::new(),
+            waived: BTreeMap::new(),
         }
     }
 }
@@ -155,6 +163,18 @@ impl Driver {
         }
     }
 
+    /// Notes that `image` may be published because of what `accepted` waives.
+    pub(super) fn waive(&mut self, image: Digest, accepted: Accepted) {
+        self.accepted.insert(image);
+        self.unaccepted.remove(&image);
+        self.waived.insert(image, accepted);
+    }
+
+    /// What the steps file waived for `image`.
+    pub fn waived(&self, image: Option<Digest>) -> Option<&Accepted> {
+        self.waived.get(&image?)
+    }
+
     /// The readers that hold `image` back, if verify compared it.
     pub fn holding(&self, image: Option<Digest>) -> Option<Unaccepted> {
         self.unaccepted.get(&image?).cloned()
@@ -174,7 +194,10 @@ impl Driver {
         state == SetState::Accepted
             && self.every_reader
             && !image.is_some_and(|id| {
-                let decided = |(reader, covered)| covered && self.emits_the_same(id, reader);
+                let waived = self.waived.get(&id).map(Accepted::readers).unwrap_or_default();
+                let decided = |(reader, covered)| {
+                    covered && self.emits_the_same(id, reader) || waived.contains(&reader)
+                };
                 self.accepted.contains(&id)
                     && (!self.needs_second || self.images.compared(id))
                     && self.images.outside_passes(id)

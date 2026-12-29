@@ -37,7 +37,7 @@ use slip_model::hash::content_digest;
 use slip_model::json::{self, Value};
 use slip_model::keys::RuleTable;
 use slip_model::migrate::{
-    BasisPartLoader, BringerHolders, DirectiveFallback, MigrateRule, Policy, local_unit_key,
+    BasisPartLoader, BringerHolders, DirectiveFallback, MigrateRule, Steps, local_unit_key,
 };
 use slip_model::overlay::{HeadMember, ResidueSite};
 use slip_model::transform::{Ownership, Script, Transform, TransformKind};
@@ -83,6 +83,7 @@ pub(crate) mod placement;
 pub mod protocol;
 mod publication;
 mod reach;
+mod renames;
 
 pub(crate) fn pre_lane(pass: u64) -> u64 {
     judge::FIRST_JUDGE_ROUND + pass - 1
@@ -99,8 +100,10 @@ mod repairs;
 mod requal_chains;
 mod rollback;
 mod second;
+pub(crate) mod steps;
 mod sweep;
 mod unaccepted;
+mod waive;
 
 /// [`BasisPartLoader`] reading basis parts from a [`Store`].
 struct StoreBasisParts<'a>(&'a Store);
@@ -368,7 +371,18 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let rule = MigrateRule::parse(from_str, to_str)
         .map_err(|e| Failure::Usage(format!("migrate run: {e}")))?;
 
-    let policy = Policy::parse(&given).map_err(|e| Failure::Input(e.to_string()))?;
+    let Steps { policy, renames, waivers } = {
+        let steps = steps::parse(&given)?;
+        if !steps.renames.is_empty() || !steps.waivers.is_empty() {
+            // A line that does not hold ends the run early, and what an earlier
+            // run published is not to look like its result.
+            for file in [&a.patch, &a.vfs, &a.summary].into_iter().flatten() {
+                one_pass::remove_stale(file)?;
+            }
+        }
+        steps::fits(&steps, a)?;
+        steps
+    };
 
     let ownership = commands::ownership(&a.owned, &a.readonly, &a.rebuilt)?
         .ok_or_else(|| Failure::Usage("`migrate run` needs `--owned`".to_owned()))?;
@@ -440,6 +454,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // Initialise per-observer tracking from round-0 shards.
     let mut ladder_survey = blame::Survey::default();
     ladder_survey.place_spelled = a.judged_control;
+    let mut declared = renames::Declared::default();
     let mut entities = second::Entities::default();
     let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
@@ -462,6 +477,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             && let Ok(shard) = Shard::from_bytes(&bytes)
         {
             track.round0_status = shard.outcome.status;
+            if !renames.is_empty() {
+                declared.observe(&store, &ownership, &shard)?;
+            }
             if a.site_ladders && shard.outcome.status == Status::Ok {
                 if with_second {
                     entities.observe(&store, &shard)?;
@@ -501,6 +519,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         }
         tracks.push(track);
     }
+
+    // Before any judgment: a rename that was not done would be one more cause.
+    declared.check(&renames, selected.len(), &rule, a)?;
 
     // Fail closed on owned non-header files read by no unit of the run (from
     // Kiln's per-unit input records), unless explicitly declared `--unobserved`
@@ -657,6 +678,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // WP-950: the plan that was proposed, while others look past its collisions.
     let mut proposed_plan: Option<Proposed> = None;
     let mut judge_driver = judge::Driver::new(a.site_ladders, a.records_only);
+    judge_driver.waivers = waivers;
     judge_driver.second = second.map(|judge| {
         let digests = second::Use { digest: a.outcome_digest, cross_check: a.cross_check_compiled };
         let how = (a.hold_unseen_rows, digests);
@@ -2542,6 +2564,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if one_pass { share_moved.plan_state(&final_stop_reason, plan_state) } else { plan_state };
     let decided = judge_driver.images.decided(judged, selected.len());
     let (digest_fields, digest_lines) = judge_driver.images.digests(judged);
+    let waived = judge_driver.waived(judged).filter(|_| overlay_id.is_some());
     let alias_count = published_alias_count(overlay_id, &aliases);
     let unwritten = census::unwritten_names(final_fold.as_ref(), &unwritten_names);
     if let Some(summary_path) = &a.summary {
@@ -2619,6 +2642,13 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let counts = decided.counts().into_iter();
             fields.extend(counts.map(|(name, n)| (name.to_owned(), json_u64(n as u64))));
             fields.extend(digest_fields.into_iter().map(|(name, of)| (name.to_owned(), of)));
+            if let Some(waived) = waived {
+                fields.push(("waived".into(), waived.json()));
+            }
+            if !renames.is_empty() {
+                let done = renames.iter().map(|step| Value::Str(steps::checked(step)));
+                fields.push(("renames_checked".into(), Value::Array(done.collect())));
+            }
         }
         if a.passes > 1 {
             if overlay_id.is_some()
@@ -2634,7 +2664,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
 
     if one_pass && overlay_id.is_some() {
-        let _ = writeln!(out, "{}", share_moved.line());
+        let _ = writeln!(out, "{}", share_moved.line(waived));
     }
     let mut share = String::new();
     if a.site_ladders
@@ -2690,6 +2720,12 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
     for line in digest_lines {
         let _ = writeln!(out, "{line}");
+    }
+    for line in waived.into_iter().flat_map(waive::Accepted::lines) {
+        let _ = writeln!(out, "{line}");
+    }
+    for step in &renames {
+        let _ = writeln!(out, "checked: {}", steps::checked(step));
     }
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         let mut lines = String::new();

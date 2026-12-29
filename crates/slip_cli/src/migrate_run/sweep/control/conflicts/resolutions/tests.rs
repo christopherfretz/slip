@@ -1,5 +1,6 @@
 //! `spec/landed/migrate/WP-951.md`, on items that no run makes yet.
 use super::*;
+use std::ffi::OsString;
 
 /// The options of a run on a directory with a blank and a quote in its name.
 fn run() -> MigrateRunArgs {
@@ -66,32 +67,25 @@ fn wp951_each_owned_side_of_a_collision_has_a_rename_the_movers_first() {
     assert_eq!(said(&one), ["rename a::old::f f_old function", "stay a::old::f"]);
 }
 
-/// The command is printed for a class, and says that this version has no such
-/// kind. It comes after what the tool can do.
+/// The command is printed for a class too, and it comes first: a rename resolves the
+/// cause.
 #[test]
-fn wp951_a_rename_that_the_tool_cannot_do_comes_after_stay() {
+fn wp951_a_rename_of_a_class_and_of_a_cxx20_reader_comes_first() {
     let class = side(1, "a::old::T", KeyKind::Class, MOVES);
     let there = side(2, "neu::T", KeyKind::Class, READ_ONLY);
     let all = of(&cause("collision/declaration", &[class, there]), &[], false);
-    assert_eq!(said(&all), ["stay a::old::T", "rename a::old::T T_old class [rename-kind]"]);
-    let command = all[1].command.as_ref().unwrap();
-    assert!(command.starts_with("slip rename --from a::old::T --to T_old --kind class "));
+    assert_eq!(said(&all), ["rename a::old::T T_old class", "stay a::old::T"]);
+    let command = all[0].command.as_ref().unwrap();
+    let start = "slip rename --from a::old::T --to T_old --kind class --free-in neu ";
+    assert!(command.starts_with(start), "{command}");
 
     let f = side(1, "a::old::f", KeyKind::FunctionTemplate, MOVES);
     let all = of(&cause("collision/declaration", &[f]), &[], true);
-    assert_eq!(
-        said(&all),
-        ["stay a::old::f", "rename a::old::f f_old function [rename-fresh-name]"]
-    );
-    // What is needed is in the header, also where no entry has it.
-    let ids = |all: &[Resolution], cxx20| {
-        let gaps = gaps(all.iter(), cxx20);
-        let gaps = gaps.as_array().unwrap().iter();
-        gaps.map(|gap| gap.get("id").unwrap().as_str().unwrap().to_owned()).collect::<Vec<_>>()
-    };
-    assert_eq!(ids(&all, true), ["rename-fresh-name"]);
-    assert_eq!(ids(&[], true), ["rename-fresh-name"]);
-    assert!(ids(&[], false).is_empty());
+    assert_eq!(said(&all), ["rename a::old::f f_old function", "stay a::old::f"]);
+    // No gap is left to name, whatever the readers are compiled as.
+    for cxx20 in [false, true] {
+        assert_eq!(gaps(all.iter(), cxx20), Value::Array(Vec::new()));
+    }
 }
 
 /// The mover around the place is not what the name is bound to, so a rename of it
@@ -247,7 +241,7 @@ fn wp951_what_is_no_collision_has_no_true_resolution() {
 #[test]
 fn wp951_the_command_line_is_that_of_the_run() {
     let a = run();
-    let (words, line) = rename_command(&a, ("a::old::f", "f_old", "function")).unwrap();
+    let (words, line) = rename_command(&a, ("a::old::f", "f_old", Some("function"))).unwrap();
     let Ok(args::Invocation::Rename(rename)) = args::parse(&words) else { panic!("{words:?}") };
     assert_eq!(rename.source, a.source);
     assert_eq!((&rename.run.store, rename.run.jobs), (&a.run.store, Some(2)));
@@ -255,10 +249,9 @@ fn wp951_the_command_line_is_that_of_the_run() {
     assert_eq!(rename.output, Some(args::ApplyAction::Write));
     let end = " --owned '/w/it'\\''s src' --readonly /w/src/dep --store /w/store -j 2 \
                --memory 7000000 --write";
-    let start = "slip rename --from a::old::f --to f_old --kind function --db x=/w/cdb.json \
+    let start = "slip rename --from a::old::f --to f_old --kind function --free-in neu --db x=/w/cdb.json \
                  --db y=/w/two.json";
     assert_eq!(line, format!("{start}{end}"));
-    assert_eq!(quoted(OsStr::new("a\nb")), None);
 }
 
 #[test]
@@ -271,7 +264,7 @@ fn wp951_the_rename_command_has_every_option_of_the_run() {
     let words: Vec<OsString> = words.split_whitespace().map(Into::into).collect();
     let read = args::parse(&words);
     let Ok(args::Invocation::MigrateRun(a)) = read else { panic!("{read:?}") };
-    let (words, _) = rename_command(&a, ("a::old::f", "f_old", "function")).unwrap();
+    let (words, _) = rename_command(&a, ("a::old::f", "f_old", Some("function"))).unwrap();
     let Ok(args::Invocation::Rename(rename)) = args::parse(&words) else { panic!("{words:?}") };
     assert_eq!(rename.source, a.source);
     let files = &rename.options;

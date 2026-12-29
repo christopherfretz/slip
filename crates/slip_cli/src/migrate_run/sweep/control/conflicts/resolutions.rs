@@ -2,16 +2,16 @@
 //! (`spec/landed/migrate/WP-951.md`). Nothing here is applied, and nothing here
 //! changes a verdict.
 use super::*;
-use crate::args::{self, MigrateRunArgs, PlanSource};
+use crate::args::{self, MigrateRunArgs};
+use crate::migrate_run::renames::rename_command;
 use slip_model::designator::Designator;
 use slip_model::keys::{KeyKind, Name};
 use slip_model::migrate::{DestDeclKind, Policy};
 use slip_model::transform::Ownership;
-use std::ffi::{OsStr, OsString};
 
-/// `slip rename` does not yet verify a fresh name where a reader is compiled as
-/// C++20 or later. The one place to change once it does.
-const RENAME_FRESH_NAME: bool = false;
+/// Whether `slip rename` verifies a fresh name where a reader is compiled as C++20 or
+/// later (WP-948). The one place that says so.
+const RENAME_FRESH_NAME: bool = true;
 const FRESH_NAME: &str = "rename-fresh-name";
 const RENAME_KIND: &str = "rename-kind";
 
@@ -199,76 +199,6 @@ fn kind_word(kind: KeyKind) -> Option<&'static str> {
     }
 }
 
-/// THE COMMAND LINE of a rename with the run's own database, files and store.
-/// None if a word of it is not text. The paths are absolute, so it runs in any
-/// directory.
-pub(super) fn rename_command(
-    a: &MigrateRunArgs,
-    (from, to, kind): (&str, &str, &str),
-) -> Option<(Vec<OsString>, String)> {
-    let mut words: Vec<OsString> = Vec::new();
-    let whole = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    let mut add = |option: &str, value: OsString| words.extend([option.into(), value]);
-    add("--from", from.into());
-    add("--to", to.into());
-    add("--kind", kind.into());
-    match &a.source {
-        PlanSource::Plan(plan) => {
-            let file = Path::new(plan);
-            add("--plan", if file.exists() { whole(file).into() } else { plan.clone() });
-        }
-        PlanSource::Db(dbs) => {
-            for db in dbs {
-                let mut value = OsString::new();
-                if let Some(name) = &db.name {
-                    value.push(name);
-                    value.push("=");
-                }
-                value.push(whole(&db.path));
-                add("--db", value);
-            }
-        }
-    }
-    let files = [("--owned", &a.owned), ("--readonly", &a.readonly), ("--rebuilt", &a.rebuilt)];
-    for (option, paths) in files {
-        for path in paths {
-            add(option, whole(path).into());
-        }
-    }
-    add("--store", whole(&a.run.store).into());
-    let run = &a.run;
-    let jobs = run.jobs.map(|n| n as u64);
-    for (option, value) in [
-        ("-j", jobs),
-        ("--memory", run.memory),
-        ("--observer-memory", run.observer_memory),
-        ("--observer-timeout", run.observer_timeout),
-        ("--estimate-base", run.estimate_base),
-        ("--estimate-per-byte", run.estimate_per_byte),
-        ("--worker-jobs", Some(run.worker_jobs).filter(|n| *n != args::DEFAULT_WORKER_JOBS)),
-        ("--worker-stack", Some(run.worker_stack).filter(|n| *n != args::DEFAULT_WORKER_STACK)),
-    ] {
-        if let Some(value) = value {
-            add(option, value.to_string().into());
-        }
-    }
-    words.insert(0, "rename".into());
-    words.push("--write".into());
-    let quoted: Option<Vec<_>> = words.iter().map(|word| quoted(word)).collect();
-    Some((words, format!("slip {}", quoted?.join(" "))))
-}
-
-/// `word` as a POSIX shell reads it back. None if it is not text, or has a line's
-/// end in it.
-fn quoted(word: &OsStr) -> Option<String> {
-    let text = word.to_str().filter(|text| !text.contains(['\n', '\r', '\0']))?;
-    let bare = |b: u8| b.is_ascii_alphanumeric() || b"_-./:=,+@%".contains(&b);
-    if !text.is_empty() && text.bytes().all(bare) {
-        return Some(text.into());
-    }
-    Some(format!("'{}'", text.replace('\'', r"'\''")))
-}
-
 /// What the entries of one list share.
 pub(super) struct Rules<'a> {
     pub args: &'a MigrateRunArgs,
@@ -306,7 +236,7 @@ impl Rules<'_> {
             return None;
         }
         let new = self.names.free(path.last()?, self.root)?;
-        let (words, command) = rename_command(self.args, (&from, &new, kind))?;
+        let (words, command) = rename_command(self.args, (&from, &new, Some(kind)))?;
         let needs = if args::parse(&words).is_err() {
             Some(RENAME_KIND)
         } else {

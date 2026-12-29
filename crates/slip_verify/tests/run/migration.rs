@@ -425,6 +425,42 @@ fn wp794_a_reader_of_equal_undecided_rows_is_listed_and_not_accepted() {
     assert_eq!(waived, (None, vec![Tier::ByOutcome]));
 }
 
+/// WP-952: a reader is refused by its rows only if nothing else speaks against it that no
+/// row shows. Each case adds one thing.
+#[test]
+fn wp952_a_reader_is_refused_by_rows_only_if_these_show_all() {
+    use slip_model::Counter;
+    use slip_verify::run::{CONSEQUENCE_COUNTER, STRING_QUALIFIED_COUNTER};
+    let by_rows = |(closed_world, residue), names: &[&str]| {
+        let row = finding(FindingKind::DerivedIndeterminate, 3, "/s/shared.h", "f<int>");
+        let mut shard = mismatch(1, vec![row]);
+        let more = names.iter().map(|&name| Counter { name: name.to_owned(), value: 1 });
+        shard.counters.extend(more);
+        shard.counters.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut report = report(closed_world, residue);
+        add_parse(&mut report, 0, shard);
+        report.migration_refused_by_rows().contains(&d(1))
+    };
+    let (world, rule) = ((false, false), "verify.outcome.refused.r3");
+    assert!(by_rows(world, &[rule]));
+    // A finding that follows from another one is written too.
+    assert!(by_rows(world, &[rule, CONSEQUENCE_COUNTER]));
+    for (what, world, names) in [
+        ("a set or a table is not whole", world, vec!["verify.outcome.refused.r5"]),
+        ("the inputs differ", world, vec!["verify.outcome.refused.inputs"]),
+        ("a string changed", world, vec![rule, STRING_QUALIFIED_COUNTER]),
+        ("a file with residue", (false, true), vec![rule]),
+        // The other reader of the two is missing.
+        ("no closed world", (true, false), vec![rule]),
+    ] {
+        assert!(!by_rows(world, &names), "{what}");
+    }
+    let mut report = report(false, false);
+    add_parse(&mut report, 0, tier_shard(1, 1, true));
+    add_parse(&mut report, 1, unparsed_shard(2, Status::Diagnosed, "no"));
+    assert!(report.migration_refused_by_rows().is_empty());
+}
+
 /// WP-799: the class of a row that differs is the least of its places in both
 /// images, over all readers. Two readers have the same row here; the class is
 /// that of the first.
