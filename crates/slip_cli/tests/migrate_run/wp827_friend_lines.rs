@@ -419,10 +419,7 @@ fn wp827_limit_a_qualified_name_does_not_find_a_class_that_a_friend_line_declare
     assert!(first.contains("no class named 'W' in namespace 'acme'"), "{first}: {said}");
     let on = End {
         stay: &all,
-        causes: &[
-            "diagnostic: legacy::W",
-            "diagnostic: 'n' is a private member of 'A': all of m.cpp: legacy::A",
-        ],
+        causes: &["diagnosed_name: legacy::A", "diagnostic: legacy::W"],
         plans: &[1, 2, 1],
         stale: &[],
     };

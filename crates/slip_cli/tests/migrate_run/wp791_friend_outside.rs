@@ -245,7 +245,8 @@ fn wp791_a_friend_line_from_a_read_only_macro_keeps_its_class() {
     for body in [STAYS, MOVES] {
         ends(&destination, body, ["refusal_free", "base_verified"], 12);
         let end = if body == STAYS { ["base_verified"; 2] } else { PUBLISHED };
-        ends(&alone, body, end, 12);
+        // The engine holds what the errors name here (WP-938), and `Token` moves.
+        ends(&alone, body, ["refusal_free", end[1]], 12);
         ends(&global, body, end, 12);
     }
 }

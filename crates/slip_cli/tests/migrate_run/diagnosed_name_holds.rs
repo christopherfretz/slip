@@ -108,6 +108,30 @@ fn wp938_a_function_stays_for_the_call_that_does_not_find_it() {
     }
 }
 
+/// The lookup at the template finds nothing: the function is declared after it. Only
+/// the call in the specialization finds it, through its argument.
+#[test]
+fn wp938_a_function_that_only_the_specialization_finds_stays() {
+    let header = "#pragma once
+namespace app {
+struct Num { int n; };
+template <class T> struct Box { T m; int value() const { return scaled(m); } };
+inline int scaled(Num a) { return a.n - 7; }
+inline int other() { return 0; }
+}
+";
+    let main = "#include \"box.h\"
+int main() { app::Box<app::Num> box{{7}}; return box.value() + app::other(); }
+";
+    let policy = [BOX, "stay app::Num\n"].concat();
+    for standard in STANDARDS {
+        let ran = at("argument", &[("box.h", header), ("main.cpp", main)], &policy, standard);
+        let scaled = "app::scaled(app::Num)";
+        let stayers = ["app::Box", "app::Num", scaled];
+        holds(&ran, &stayers, 1, &[scaled], &[("/box.h", "'scaled'", false)]);
+    }
+}
+
 /// The lookup at the template found two functions, and the call takes one of them.
 /// Both stay.
 #[test]
