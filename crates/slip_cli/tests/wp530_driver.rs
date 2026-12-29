@@ -443,6 +443,18 @@ fn check_console(root: &Path) {
         "stays legacy::S: refuted_name".to_owned(),
     ];
     assert_eq!(more.lines().collect::<Vec<_>>(), expected);
+    // The list says why each reader was refused.
+    let summary = summary(root);
+    let [stay] = rows(judged(&summary), "stays") else { panic!("{summary:?}") };
+    let readers = rows(stay.get("unpublished").unwrap(), "readers");
+    assert!(!readers.is_empty(), "{stay:?}");
+    for reader in readers {
+        let why = |row: &Value| {
+            let evidence = row.get("evidence").unwrap();
+            field(evidence, "message") == "reference to 'acme' is ambiguous"
+        };
+        assert!(rows(reader, "rows").iter().any(why), "{reader:?}");
+    }
 }
 
 fn judged(summary: &Value) -> &Value {
