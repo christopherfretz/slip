@@ -3558,10 +3558,11 @@ five conditions hold (any failure keeps byte `0`, strict):
    unmarked tokens, immediately before or after a marked run, and between two
    adjacent marked runs) is written into unmarked content so that no byte
    outside the markable spans is dropped; only separators strictly inside one
-   marked run are absorbed into that marker (sound because each inner separator
-   comes either from the markable span's own bytes on that side or from
-   macro-body bytes between two parameter substitutions outside every span,
-   hence equal by the overlay span guard).
+   marked run are absorbed into that marker. Beside the digest the site has them
+   as `spaces`: for each token of a run but the first that has a separator before
+   it, which run it is and how many tokens of the run follow. They are in memory
+   only, and step 2r compares them (`verify.md` §4;
+   [WP-929](landed/verify/WP-929.md)).
    A `t_j` spelled in a `#define`'s replacement list (tier 2, `verify.md`
    §10.2; WP-369) is matched the same way, by its spelling bytes, to a
    markable edit at that body range; the pre-image claim (`verify.md` §4.4)

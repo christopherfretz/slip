@@ -52,10 +52,11 @@ fn case(files: &[(&str, &str)]) -> Case {
     c
 }
 
-/// What one parse says of the string sites: per site its text and its gap, and the
-/// spellings of the tokens that the front end recorded for `printed`.
+/// What one parse says of the string sites: per site its text and its gap, the white
+/// space inside its marked runs, and the spellings of the tokens that the front end recorded for `printed`.
 struct Seen {
     sites: Vec<(Option<Digest>, Option<Gap>)>,
+    spaces: Vec<Vec<(u64, u64)>>,
     tokens: Vec<Vec<Vec<u8>>>,
 }
 
@@ -116,7 +117,9 @@ fn see(
         let relax = Relax::for_strings(tables, side, &edits);
         let out = digest_relaxed(&input, &options, &[], relax);
         let tokens = stringised_arg_hops(p.unit(), printed.as_bytes());
+        let sites = out.relaxed.iter().flat_map(|u| &u.sites);
         Seen {
+            spaces: sites.map(|s| s.spaces.clone()).collect(),
             sites: out
                 .relaxed
                 .iter()
@@ -320,4 +323,29 @@ fn wp891_each_site_has_its_own_gap() {
     };
     let gaps: Vec<_> = seen.sites.into_iter().map(|(_, gap)| gap).collect();
     assert_eq!(gaps, [at("legacy::one"), None, at("legacy::two"), c.gap.clone(), c.gap]);
+}
+
+/// WP-929 (`spec/digest.md` §9): the site has the white space inside each edited name,
+/// by the tokens that follow in the name. That before a name and behind it is unmarked
+/// content, and so are the tokens around the name.
+#[test]
+fn wp929_a_site_has_the_white_space_inside_each_name() {
+    for (use_, printed, spaces) in [
+        ("«legacy::one»()", "legacy::one()", &[][..]),
+        ("«legacy ::one»()", "legacy ::one()", &[(0, 1)]),
+        ("«legacy\n  ::one»()", "legacy ::one()", &[(0, 1)]),
+        ("«legacy:: one»()", "legacy:: one()", &[(0, 0)]),
+        ("«legacy :: one»()", "legacy :: one()", &[(0, 1), (0, 0)]),
+        ("«:: legacy::one»()", ":: legacy::one()", &[(0, 2)]),
+        ("1 + «legacy::one» ( )", "1 + legacy::one ( )", &[]),
+        ("«legacy::one»() + «legacy ::val»", "legacy::one() + legacy ::val", &[(1, 1)]),
+    ] {
+        let c = case(&[("main.cpp", &format!("{HEAD}int v() {{ SAID({use_}); return 0; }}\n"))]);
+        for side in [RelaxSide::Pre, RelaxSide::Post] {
+            let seen = see(&c.files, &[], &c.edits, side, printed);
+            let texts: Vec<_> = seen.sites.iter().map(|(text, _)| *text).collect();
+            assert_eq!(texts, [Some(text_digest(printed.as_bytes()))], "{side:?}: {use_}");
+            assert_eq!(seen.spaces, [spaces], "{side:?}: {use_}");
+        }
+    }
 }

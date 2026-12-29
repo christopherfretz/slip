@@ -527,6 +527,10 @@ pub(crate) fn eval_string_site(
     // spans is ever dropped (WA1/MF1).
     let mut parts: Vec<MarkedPart> = Vec::new();
     let mut marks: Vec<u64> = Vec::new();
+    // The separators inside the marked runs, which the marker stands for. Step 2r
+    // compares them (WP-929). They are counted from the end of a run: an edit can
+    // change how many components stand before the name's last one.
+    let mut spaces: Vec<(u64, u64)> = Vec::new();
     let mut unmarked = literal.prefix;
     let mut i = 0usize;
     while i < aligned.len() {
@@ -557,6 +561,9 @@ pub(crate) fn eval_string_site(
             {
                 return SiteDecision::NotAdmitted;
             }
+            let run = marks.len() as u64;
+            let inside = (start + 1..i).filter(|&at| aligned[at].sep_before);
+            spaces.extend(inside.map(|at| (run, (i - 1 - at) as u64)));
             parts.push(MarkedPart::Marked(m.payload()));
             marks.push(m.claim_id);
         } else {
@@ -580,7 +587,15 @@ pub(crate) fn eval_string_site(
     }
 
     let kind_tag = u64::from(string_kind::row(&StringKind::Ordinary).tag);
-    SiteDecision::String(StringSiteData { kind, kind_tag, elem_type_digest, parts, marks, gap })
+    SiteDecision::String(StringSiteData {
+        kind,
+        kind_tag,
+        elem_type_digest,
+        parts,
+        marks,
+        spaces,
+        gap,
+    })
 }
 
 /// Diagnostic counts from evaluating §4.2 conditions 2, 3 (KG1), and 4 (KG5)

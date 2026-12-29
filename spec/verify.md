@@ -2726,7 +2726,9 @@ owned text in both images. At such an owned site a lost pre-image
 A gained `scoped == 4`, a gained `scoped == 3` and `scoped == 0` never
 pass. The `scoped == 1` hider conditions apply unchanged. These rules
 still require equality of the relaxed digest, including the selection
-rows in both images); or it is a string site with equal non-empty `marks` and
+rows in both images); or it is a string site with equal non-empty `marks`, equal
+`spaces` ([WP-929](landed/verify/WP-929.md): the white space inside each marked
+name is where it was, counted from the name's last token) and
 every claim holding in both parses of this observer, with or without a
 namespace rule (WP-285: no step of G-str's argument reads a rule; what the
 rule supplied in the migration is the claim's mapping, and a claim carries its

@@ -1292,6 +1292,11 @@ fn site_passes(
             if !pre_s.marks.iter().all(|&c| (cx.claim_holds)(c)) {
                 return Err(SiteRefusal::Other);
             }
+            // Beside the name nothing of the text may change. The marked content
+            // has all of it but the white space inside the name (WP-929).
+            if pre_s.spaces != post_s.spaces {
+                return Err(SiteRefusal::Other);
+            }
             if pre_s.kind == SiteKind::String {
                 return Ok(SitePass::Changed(0));
             }

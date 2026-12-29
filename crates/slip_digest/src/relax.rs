@@ -327,6 +327,8 @@ pub struct StringSiteData {
     pub parts: Vec<MarkedPart>,
     /// Claim indices of the markers, in order.
     pub marks: Vec<u64>,
+    /// See [`RelaxedSite::spaces`].
+    pub spaces: Vec<(u64, u64)>,
     /// See [`RelaxedSite::gap`].
     pub gap: Option<Gap>,
 }
@@ -665,7 +667,7 @@ pub(crate) enum PendingEdit {
         kind_tag: u64,
         elem_type_digest: Digest,
         parts: Vec<MarkedPart>,
-        site: RelaxedSite,
+        site: Box<RelaxedSite>,
     },
 }
 
@@ -1124,6 +1126,7 @@ impl Walk<'_> {
                     elems,
                     main: false,
                     marks: Vec::new(),
+                    spaces: Vec::new(),
                     text: None,
                     gap: None,
                 });
@@ -1233,7 +1236,7 @@ impl Walk<'_> {
                         kind_tag: data.kind_tag,
                         elem_type_digest: data.elem_type_digest,
                         parts: data.parts,
-                        site: RelaxedSite {
+                        site: Box::new(RelaxedSite {
                             kind: data.kind,
                             payload: payload_digest(strict_payload),
                             keep: false,
@@ -1244,9 +1247,10 @@ impl Walk<'_> {
                             elems: Vec::new(),
                             main: false,
                             marks: data.marks,
+                            spaces: data.spaces,
                             text,
                             gap: data.gap,
-                        },
+                        }),
                     });
                 }
                 SiteDecision::NotSite | SiteDecision::NotAdmitted | SiteDecision::Set(_) => {
@@ -1280,6 +1284,7 @@ impl Walk<'_> {
                     elems: Vec::new(),
                     main: false,
                     marks: data.marks,
+                    spaces: data.spaces,
                     text,
                     gap: data.gap,
                 });
@@ -1323,6 +1328,7 @@ impl Walk<'_> {
                     elems,
                     main: false,
                     marks: Vec::new(),
+                    spaces: Vec::new(),
                     text: None,
                     gap: None,
                 });
@@ -1597,7 +1603,7 @@ fn finalize_pending_unit(
                     elem_type_digest,
                     parts,
                 ));
-                sites.push(site.clone());
+                sites.push((**site).clone());
                 has_stream_site = true;
                 cursor = *end;
             }
@@ -1771,6 +1777,7 @@ fn finalize_set_site(
                     elems,
                     main,
                     marks: Vec::new(),
+                    spaces: Vec::new(),
                     text: None,
                     gap: None,
                 },
@@ -1842,6 +1849,7 @@ fn finalize_stmt_site(
         elems,
         main: false,
         marks: Vec::new(),
+        spaces: Vec::new(),
         text: None,
         gap: None,
     };
@@ -1893,6 +1901,7 @@ mod tests {
             elems: Vec::new(),
             main: false,
             marks: Vec::new(),
+            spaces: Vec::new(),
             text: None,
             gap: None,
         }

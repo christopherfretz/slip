@@ -153,6 +153,12 @@ pub struct RelaxedSite {
     pub main: bool,
     /// Kind 2 (string): claim indices of its markers, in order (§1.1, §4.2).
     pub marks: Vec<u64>,
+    /// Kind 2 (string): the tokens inside a marked run that have white space
+    /// before them, ascending: which run of the site, and how many tokens of the
+    /// run follow the token. Not the first token of a run, whose white space is
+    /// unmarked content. Part of no digest: `payload` has the bytes, and step 2r
+    /// compares this apart (WP-929). In memory only.
+    pub spaces: Vec<(u64, u64)>,
     /// Kind 2 (string): [`text_digest`] of the literal's bytes. Part of no
     /// digest.
     pub text: Option<Digest>,
@@ -175,6 +181,7 @@ impl RelaxedSite {
             elems: Vec::new(),
             main: false,
             marks: Vec::new(),
+            spaces: Vec::new(),
             text: None,
             gap: None,
         }

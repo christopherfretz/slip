@@ -120,6 +120,7 @@ fn string_site(payload: u8) -> RelaxedSite {
         elems: vec![],
         main: true,
         marks: vec![0],
+        spaces: Vec::new(),
         text: Some(d(payload)),
         gap: None,
     }
@@ -249,6 +250,7 @@ fn wp289_without_a_used_namespace_rule_a_set_site_holder_does_not_discharge() {
         elems,
         main: false,
         marks: vec![],
+        spaces: Vec::new(),
         text: None,
         gap: None,
     };

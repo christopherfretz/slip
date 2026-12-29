@@ -11,6 +11,8 @@ mod common;
 mod wp549;
 #[path = "gstr/wp891.rs"]
 mod wp891;
+#[path = "gstr/wp929.rs"]
+mod wp929;
 
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};

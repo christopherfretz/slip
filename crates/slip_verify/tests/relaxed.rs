@@ -54,6 +54,7 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         elems,
         main: false,
         marks: Vec::new(),
+        spaces: Vec::new(),
         text: None,
         gap: None,
     }
@@ -71,6 +72,7 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         elems: Vec::new(),
         main: false,
         marks,
+        spaces: Vec::new(),
         text: Some(text_digest(payload_bytes)),
         gap: None,
     }
@@ -1127,6 +1129,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         elems: vec![e_post.clone(), e_post],
         main: false,
         marks: Vec::new(),
+        spaces: Vec::new(),
         text: None,
         gap: None,
     };
@@ -3129,4 +3132,47 @@ fn wp891_an_accepted_pair_keeps_the_gaps_of_its_literals() {
     assert_eq!((accepted.strings, accepted.texts.len()), (4, 4));
     let pairs: Vec<_> = accepted.gaps.iter().cloned().map(|(b, a)| (Some(b), Some(a))).collect();
     assert_eq!(pairs, [(low, low_post), (high, high_post)]);
+}
+
+/// WP-929 (`spec/verify.md` §4 step 2r): a printed name that has its white space
+/// elsewhere in the image is refused, and nothing of the pair is accepted. With the same
+/// white space it is accepted.
+#[test]
+fn wp929_a_literal_whose_white_space_moved_inside_the_name_is_refused() {
+    let site = |payload: &[u8], spaces: &[(u64, u64)]| RelaxedSite {
+        spaces: spaces.to_vec(),
+        ..string_site(payload, vec![7])
+    };
+    let compared = |before: &[(u64, u64)], after: &[(u64, u64)]| {
+        let unit =
+            |digest, site| vec![relaxed_unit(GroupClass::Declared, 1, digest, b"sp", vec![site])];
+        let (ru_pre, ru_post) = (unit(0x10, site(b"a", before)), unit(0x11, site(b"b", after)));
+        let holds = |_: u64| true;
+        let cx = RelaxedContext {
+            pre: &ru_pre,
+            post: &ru_post,
+            has_namespace_rule: true,
+            pre_alternates: &[],
+            namespace_rule_used: true,
+            closed_world: None,
+            claim_holds: &holds,
+            pre_attempts: &[],
+            post_attempts: &[],
+        };
+        let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+        let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+        compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap()
+    };
+    for same in [&[][..], &[(0, 1)], &[(0, 0), (1, 1)]] {
+        let cmp = compared(same, same);
+        assert_eq!((cmp.accepted.len(), cmp.findings.len()), (1, 0), "{same:?}");
+    }
+    for (before, after) in
+        [(&[(0, 1)][..], &[(0, 0)][..]), (&[(0, 1)], &[]), (&[], &[(0, 1)]), (&[(0, 1)], &[(1, 1)])]
+    {
+        let cmp = compared(before, after);
+        assert_eq!((cmp.accepted.len(), cmp.findings.len()), (0, 1), "{before:?} {after:?}");
+        let stats = RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() };
+        assert_eq!(cmp.relaxed_stats, stats, "{before:?} {after:?}");
+    }
 }
