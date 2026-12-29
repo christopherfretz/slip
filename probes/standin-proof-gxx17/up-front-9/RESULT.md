@@ -59,3 +59,72 @@ because the new emission-order check obscured the reader comparisons.
 Sampled pool use peaked at 9.37 GiB of 16 GiB. Both workers exited,
 all slots returned, and all 318 file hashes and timestamps matched the
 pre-run snapshot.
+
+## Does the unchanged source suffice?
+
+Yes for both readers checked. The saved Slip reason in `Lexer.cpp` and
+`ModuleMap.cpp` is exactly `NotCovered(place where a function is emitted)`,
+without a `source:` or `image:` prefix. I parsed each original file with
+Kiln at the measured pin and compared its identity outcome to itself.
+Each source alone gave the result below. This does not determine whether
+the moved image alone would also give it.
+
+```text
+unit Unknown(NotCovered(Fact("place where a function is emitted")))
+self Unknown(Some((Before, NotCovered(Fact("place where a function is emitted")))))
+```
+
+For these two probes I used each command's database working directory
+and arguments, replacing the compiler driver with the [identity probe](identity.rs),
+adding `-fsyntax-only` and removing `-c`, `-o` and its operand, and
+`-fno-lifetime-dse`. The standalone front end rejects the latter GCC flag.
+The visibility, C++ dialect and optimization options were preserved.
+
+## Reduced from real code
+
+The smallest reproducer I found is [mini.cpp](mini.cpp). It needs an
+explicit instantiation definition and a call, with no header or visibility
+option. This is an identity comparison, with no namespace move.
+
+```cpp
+template<int> void f() {}
+template void f<0>();
+void g() { f<0>(); }
+```
+
+The [class member case](member.cpp) reproduces with an explicit
+instantiation declaration.
+
+```cpp
+template<int> struct A { void f() {} };
+extern template struct A<0>;
+void g(A<0>& a) { a.f(); }
+```
+
+| Case | As shown | Omit line 2 | Omit caller | Toggle `extern` on line 2 |
+|---|---|---|---|---|
+| Function template | Unknown | Equal | Equal | Equal |
+| Class template | Unknown | Equal | Equal | Unknown |
+
+Every unknown in the table has the emission-place reason printed above.
+The [standard-library example](string.cpp) also reproduces. Including
+`<string>` alone gave Equal. These reductions establish sufficient
+conditions for the result. The unit reason does not identify which
+caller and callee triggered it in either original reader.
+
+### Commands
+
+The probe uses the public Kiln driver entry point. It requires a clean
+release dependency directory for the measured Slip commit and submodule
+pin. Run the first command in that checkout, with `CARGO_TARGET_DIR`
+set to an absolute build directory. Then run the remaining commands
+beside the four source files in this report.
+
+```sh
+cargo build --release -p slip_cli --bin slip
+dep="$CARGO_TARGET_DIR/release/deps"
+rustc -C lto=thin -C opt-level=2 --edition=2024 -L "dependency=$dep" --extern kiln_driver="$(echo "$dep"/libkiln_driver-*.rlib)" identity.rs -o identity
+./identity -std=gnu++23 -fsyntax-only mini.cpp
+./identity -std=gnu++23 -fsyntax-only member.cpp
+./identity --gcc-install-dir=/usr/lib/gcc/aarch64-linux-gnu/13 -std=gnu++23 -DNDEBUG -fsyntax-only string.cpp
+```
