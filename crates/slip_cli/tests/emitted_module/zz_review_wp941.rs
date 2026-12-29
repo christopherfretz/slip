@@ -168,3 +168,24 @@ fn zz_review_wp941_the_save_has_the_whole_register() {
     let found = compared(&text("x19", "x20"), &text("x20", "x19"));
     assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
 }
+
+/// A line that names a saved register and one that is not saved yet. No compiler
+/// writes a use of a register before its save.
+#[test]
+fn zz_review_wp941_a_use_before_the_save_beside_a_saved_one_is_refused() {
+    let text = |one: &str, two: &str| {
+        format!(
+            "\t.text\nf:\n\t.cfi_startproc\n\tpushq\t%rbx\n\t.cfi_offset 3, -16\n\
+             \tpushq\t%r12\n\t.cfi_offset 12, -24\n\tmovq\t%rdi, {one}\n\tmovq\t%rsi, {two}\n\
+             \tpopq\t%r12\n\tpopq\t%rbx\n\tret\n\t.cfi_endproc\n\
+             \t.ident\t\"GCC: (GNU) 14.2.0\"\n"
+        )
+    };
+    let early = |text: String, line: &str| {
+        text.replace("\tpushq\t%r12\n", &format!("\tleaq\t{line}, %rax\n\tpushq\t%r12\n"))
+    };
+    let source = early(text("%rbx", "%r12"), "(%rbx,%r12)");
+    let image = early(text("%r12", "%rbx"), "(%r12,%rbx)");
+    let found = compared(&source, &image);
+    assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
+}
