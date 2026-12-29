@@ -1458,6 +1458,7 @@ impl ChangedScope {
 
 /// The report of one run (§7.1), built one observer at a time.
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "independent facts of one run")]
 pub struct Report {
     header: Header,
     /// The number of rules of `Declared.rules`.
@@ -4212,7 +4213,7 @@ impl Report {
         if !self.fresh_names.is_empty() {
             members.push(("fresh_name", self.fresh_name_json()));
         }
-        let (readers, keys) = self.fresh_name_counts(&self.outcome_observers());
+        let (readers, keys) = Self::fresh_name_counts(&self.outcome_observers());
         if readers > 0 {
             let of = obj(vec![("readers", uv(readers)), ("keys", uv(keys))]);
             members.push((
@@ -4502,7 +4503,7 @@ impl Report {
     }
 
     /// How many observers and keys the records of the front end decide.
-    fn fresh_name_counts(&self, outcome: &OutcomeObservers<'_>) -> (u64, u64) {
+    fn fresh_name_counts(outcome: &OutcomeObservers<'_>) -> (u64, u64) {
         outcome
             .values()
             .filter_map(|(w, _)| w.filter(|w| w.fresh_name))
@@ -4511,7 +4512,7 @@ impl Report {
 
     /// `decided by records: ...`, when they decide an observer.
     pub fn decided_by_records_text(&self, out: &mut String) {
-        let (readers, keys) = self.fresh_name_counts(&self.outcome_observers());
+        let (readers, keys) = Self::fresh_name_counts(&self.outcome_observers());
         if readers > 0 {
             let _ = writeln!(
                 out,
