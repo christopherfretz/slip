@@ -143,6 +143,26 @@ fn wp947_beside_another_entitys_name_the_argument_is_left() {
     );
 }
 
+// The same of a name the parser received and that names no entity: here the
+// namespace of an attribute.
+#[test]
+fn wp947_beside_a_name_of_nothing_the_argument_is_left() {
+    let tail = "[[f::x]] int h();\n";
+    let t = tree("wp947-received", &format!("{}{tail}", asserted()), &["-DNDEBUG"]);
+    let out = rename(&t, true, &[]);
+    let after = asserted().replace(DEF, &renamed(DEF));
+    written(
+        &t,
+        &out,
+        &format!("{after}{tail}"),
+        &[
+            "renamed 1 places; 0 written unjudged; 2 left",
+            "place src/a.cpp:3:24: dropped_argument, left",
+            "place src/a.cpp:4:3: other, left",
+        ],
+    );
+}
+
 // 5. A build that compiles the argument judges it.
 #[test]
 fn wp947_an_argument_one_build_compiles_is_judged() {

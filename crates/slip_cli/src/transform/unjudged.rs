@@ -126,8 +126,10 @@ impl Places {
     /// when there is no such place.
     pub(crate) fn unjudged(&self, set: &EditSet, transform: &Transform) -> Option<EditSet> {
         let new_name = &transform.rename.as_ref()?.new_name;
-        // A rename makes sets of plain edits; another kind is not touched.
+        // A rename makes sets of plain edits, indivisible: another kind is
+        // not touched.
         let plain = set.insertions.is_empty()
+            && set.groups.is_empty()
             && set.pins.is_empty()
             && set.residue.is_empty()
             && set.flat.is_none()
@@ -196,24 +198,11 @@ impl Places {
         }
         out.files = files.into_values().cloned().collect();
         refile(&mut out, set);
-        let old = out.edits.len();
         for (path, mut e) in added {
             e.file = out.file_index(path)?;
             out.edits.push(e);
         }
-        // The groups name edits by index.
-        let mut order: Vec<usize> = (0..out.edits.len()).collect();
-        order.sort_by_key(|&i| (out.edits[i].file, out.edits[i].lo, out.edits[i].hi));
-        let mut moved = vec![0u64; order.len()];
-        for (to, &from) in order.iter().enumerate() {
-            moved[from] = to as u64;
-        }
-        out.edits = order.iter().map(|&i| out.edits[i].clone()).collect();
-        for m in out.groups.iter_mut().flatten() {
-            debug_assert!((*m as usize) < old, "a group names an edit of the set");
-            *m = moved[*m as usize];
-        }
-        out.groups.sort();
+        out.edits.sort_by_key(|e| (e.file, e.lo, e.hi));
         Some(out)
     }
 }
