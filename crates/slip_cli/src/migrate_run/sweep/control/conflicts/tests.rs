@@ -737,9 +737,9 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
             };
             lines = causes.items.iter().map(line).collect();
         }
-        match judged.apply(&lines, of.stop) {
+        match judged.apply((&lines, None), of.stop) {
             Ok(Applied::Accepted(accepted)) => {
-                let readers: Vec<_> = accepted.each().iter().map(waive::Waived::reader).collect();
+                let readers: Vec<_> = accepted.each().map(waive::Waived::reader).collect();
                 assert_eq!(readers, [READER]);
                 Ok(())
             }

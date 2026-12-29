@@ -459,7 +459,8 @@ fn wp956_a_class_is_equal() {
 
 /// The name that a function has of itself is other text after the move. It is in no
 /// code here, so the records and the compiler accept the reader. The digest is equal
-/// only in its core, which accepts nothing, and `only` refuses.
+/// only in its core, which accepts nothing, and `only` refuses. The item is the one
+/// of WP-963.
 #[test]
 fn wp956_equal_in_core_accepts_nothing() {
     let main = "namespace legacy {
@@ -472,7 +473,11 @@ int main() { return legacy::g() - 7; }\n";
     first.published();
     assert_eq!(first.count("decided_by_digest"), Some(0), "{}", first.out);
     assert_eq!(first.table("accepted", "equal_in_core"), 1, "{}", first.out);
-    refused_for(&run_by("core-only", &case, clang, &ONLY), "digest_different", "equal_in_core");
+    let only = run_by("core-only", &case, clang, &ONLY);
+    let item = only.refused();
+    assert_eq!(what(item), ["change/name_text", "name_text"], "{item:?}");
+    let [row] = rows(get_field(item, "evidence").unwrap(), "digest") else { panic!("{item:?}") };
+    assert_eq!(get_str(row, "verdict"), Some("equal_in_core"));
 }
 
 /// The members of an unnamed namespace move with the namespace around it, also

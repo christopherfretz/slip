@@ -150,7 +150,8 @@ fn section_violation(x: &OutcomeDigest, phase: Phase, status: Status) -> Option<
         return Some("the reasons of an outcome digest are not those of its unknown rows");
     }
     let listed = usize::try_from(unequal).unwrap_or(usize::MAX).min(LISTED_MAX);
-    (x.rows.len() != listed).then_some("an outcome digest does not list its first 50 rows")
+    (x.rows.len() != listed && !x.lists_all())
+        .then_some("an outcome digest does not list its first 50 rows")
 }
 
 fn row_violation(r: &OutcomeRow) -> Option<&'static str> {

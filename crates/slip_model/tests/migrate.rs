@@ -2971,3 +2971,31 @@ fn wp952_a_line_of_another_form_is_refused() {
     let error = Steps::parse("rename a::T U\nrename a::T V\n").unwrap_err();
     assert!(error.message.contains("a second `rename` of `a::T`"), "{error:?}");
 }
+
+/// `spec/landed/migrate/WP-963.md` §1: the line is no policy, and a file has one.
+#[test]
+fn wp963_a_steps_file_has_one_line_for_the_class() {
+    let text = "stay legacy::A\n  waive-class  name-text \" the log # names \" # seen\n";
+    let steps = Steps::parse(text).unwrap();
+    assert_eq!(steps.policy, Policy::parse("stay legacy::A\n").unwrap());
+    let class = steps.name_text.unwrap();
+    assert_eq!((class.line, &*class.reason), (2, "the log # names"));
+    assert!(steps.renames.is_empty() && steps.waivers.is_empty());
+    assert_eq!(Steps::parse("stay legacy::A\n").unwrap().name_text, None);
+    for (line, why) in [
+        ("waive-class", "needs `name-text \"<reason>\"`"),
+        ("waive-class \"why\"", "needs `name-text \"<reason>\"`"),
+        ("waive-class name-text", "needs `name-text \"<reason>\"`"),
+        ("waive-class name-text more \"why\"", "needs `name-text \"<reason>\"`"),
+        ("waive-class name-text \"\"", "needs a reason that is not empty"),
+        ("waive-class name-text \" \"", "needs a reason that is not empty"),
+        ("waive-class name-text \"why\" not", "after its reason"),
+        ("waive-class position \"why\"", "of `position`: the one class is `name-text`"),
+        ("waive-class spelled-text \"why\"", "of `spelled-text`: the one class is"),
+    ] {
+        let error = Steps::parse(&format!("\n{line}\n")).unwrap_err();
+        assert!(error.line == 2 && error.message.contains(why), "{line}: {error:?}");
+    }
+    let error = Steps::parse(&format!("{text}waive-class name-text \"again\"\n")).unwrap_err();
+    assert!(error.line == 3 && error.message.contains("a second `waive-class name-text`"));
+}

@@ -14,7 +14,7 @@ use crate::verify_diagnostics::{Diagnostic, Kind};
 use slip_kiln::diagnostics::Declared;
 use slip_model::hash::tagged_digest;
 use slip_model::keys::KeyKind;
-use slip_model::migrate::{PolicyKind, WaiverStep, local_unit_key};
+use slip_model::migrate::{ClassWaiver, PolicyKind, WaiverStep, local_unit_key};
 use slip_model::outcome_digest::{OutcomeRow, RowVerdict};
 use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
@@ -22,6 +22,8 @@ use slip_reduce::ladder::Piece;
 use slip_verify::run::{FOUND_DIFFERS_COUNTER, Report};
 use slip_verify::spelling::Outcome;
 use std::cmp::Reverse;
+use std::ffi::OsStr;
+use std::os::unix::ffi::{OsStrExt as _, OsStringExt as _};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -38,6 +40,9 @@ const NAMED: usize = 5;
 const AROUND: usize = 12;
 /// What is said of an item whose readers can have several causes.
 const NOT_APART: &str = "not told apart";
+/// The class of the readers in which nothing differs but strings that the compiler
+/// makes from names (`spec/landed/migrate/WP-963.md`).
+const NAME_TEXT: &str = "change/name_text";
 /// How many lines an item has in the text at most.
 const LINES: usize = 12;
 
@@ -333,9 +338,12 @@ enum Class {
     Declaration,
     Binding,
     Proof,
+    NameText,
     Unattributed,
 }
 
+/// The classes that each list counts. One with an item of [`Class::NameText`] counts
+/// that too.
 const CLASSES: [Class; 5] =
     [Class::Spelling, Class::Declaration, Class::Binding, Class::Proof, Class::Unattributed];
 
@@ -346,13 +354,18 @@ impl Class {
             Self::Declaration => "collision/declaration",
             Self::Binding => "collision/binding",
             Self::Proof => "proof",
+            Self::NameText => NAME_TEXT,
             Self::Unattributed => "unattributed",
         }
     }
 
-    /// Only a record that names both entities shows a conflict.
+    /// Only a record that names both entities shows a conflict. A name's text is one
+    /// too: the program changes, and someone has to accept that.
     fn label(self) -> &'static str {
-        if matches!(self, Self::Declaration | Self::Binding) { "conflict" } else { "gap" }
+        match self {
+            Self::Declaration | Self::Binding | Self::NameText => "conflict",
+            Self::Spelling | Self::Proof | Self::Unattributed => "gap",
+        }
     }
 }
 
@@ -559,6 +572,7 @@ impl Item {
             Class::Spelling => Some("the image does not parse at the place"),
             Class::Declaration => Some("two declarations have one name"),
             Class::Binding => Some("a name is bound to another entity"),
+            Class::NameText => Some("the line `waive-class name-text` is for the item"),
             Class::Unattributed => Some("the item has no place, or a reader without a verdict"),
             Class::Proof if self.row.at.is_none() => Some("the item has no place and no symbol"),
             Class::Proof => None,
@@ -994,6 +1008,9 @@ impl Judged<'_> {
     /// The reasons that the judge recorded against one reader.
     /// `all` has every finding of the reader if a waiver is about it.
     fn rows(&self, reader: Digest, index: &Index<'_>, all: Option<&All>) -> Vec<Row> {
+        if let Some(row) = self.name_text(reader, index) {
+            return vec![row];
+        }
         let m = self.m;
         let near = index.near.get(&reader).cloned().unwrap_or_default();
         // An error keeps the reader from all that it would say of its names.
@@ -1073,6 +1090,46 @@ impl Judged<'_> {
         }
         out.extend(bound.into_iter().map(|(_, _, row)| row));
         out
+    }
+
+    /// The one row of a reader against which nothing speaks but that strings which the
+    /// compiler makes from names differ (WP-963), whatever verify left undecided there.
+    fn name_text(&self, reader: Digest, index: &Index<'_>) -> Option<Row> {
+        let refusal = self.m.verdict.emitted.get(&reader)?;
+        let rows = &refusal.name_text;
+        let alone = self.m.rows.of(reader).all(|(_, reason, ..)| reason == "unverified")
+            && !index.found.contains_key(&reader);
+        let said = refusal.digest.as_ref().filter(|_| alone && !rows.is_empty())?;
+        let mut row = Row::new(Some(reader), Class::NameText, "name_text");
+        // The front end names a file as the command does, and commands differ in that.
+        let observer = self.basis.selected.iter().find(|o| o.id == reader)?;
+        let directory = Path::new(OsStr::from_bytes(&observer.command.directory));
+        let place = |of: &&OutcomeRow| {
+            let path = directory.join(OsStr::from_bytes(&of.file));
+            let path = slip_spelling::real_path(&path).ok().filter(|_| !of.file.is_empty())?;
+            Some((path.into_os_string().into_vec(), of.offset))
+        };
+        row.digest.clone_from(&said.rows);
+        for (path, lo) in said.rows.iter().filter_map(|of| place(&of)) {
+            row.subjects.extend(self.enclosing(&path, lo));
+        }
+        let first = rows.iter().find_map(|of| place(&&**of));
+        row.at = first.map(|(path, lo)| self.at(&path, lo));
+        row.near.extend(&refusal.movers);
+        let names: Vec<_> = rows.iter().take(3).map(|of| format!("`{}`", of.name)).collect();
+        let more = if rows.len() > names.len() { ", ..." } else { "" };
+        row.message = format!(
+            "{} row(s) of the reader differ by a name's text alone: {}{more}",
+            rows.len(),
+            names.join(", ")
+        );
+        let mut evidence = Encoder::new();
+        evidence.count(rows.len());
+        for of in rows.iter() {
+            evidence.str(&of.name).bytes(self.root.shown(&of.file)).uv(of.offset);
+        }
+        row.evidence = evidence.into_bytes();
+        Some(row)
     }
 
     fn row(
@@ -1743,6 +1800,12 @@ impl Judged<'_> {
                 by_rows: m.by_rows.contains(id),
                 listed: causes.all.get(id).is_some_and(|all| all.whole),
                 equal_by: (self.equal_by)(*id),
+                name_text: m
+                    .verdict
+                    .emitted
+                    .get(id)
+                    .map(|r| r.name_text.clone())
+                    .unwrap_or_default(),
             }
         };
         causes.refused.iter().map(|id| (*id, of(id))).collect()
@@ -1756,6 +1819,7 @@ impl Judged<'_> {
             evidence: item.evidence(),
             readers: item.readers.clone(),
             never: item.never(),
+            name_text: item.row.class == Class::NameText,
             rows: item.records.clone(),
             place: match place(item.row.at.as_ref(), None, &self.root, &mut texts) {
                 Value::Null => "no known place".into(),
@@ -1803,12 +1867,16 @@ impl Judged<'_> {
         Ok((json_obj(fields), collisions, steps))
     }
 
-    /// What the lines `waivers` of the steps file accept. If a refused reader is
-    /// left, the answer has the list. A line that cannot be applied fails the run, and
-    /// the list is there for the one who corrects it.
-    pub fn apply(&self, waivers: &[WaiverStep], stop: protocol::Stop) -> Result<Applied> {
+    /// What the lines `waivers` of the steps file accept, and its line `class`. If a
+    /// refused reader is left, the answer has the list. A line that cannot be applied
+    /// fails the run, and the list is there for the one who corrects it.
+    pub fn apply(
+        &self,
+        (waivers, class): (&[WaiverStep], Option<&ClassWaiver>),
+        stop: protocol::Stop,
+    ) -> Result<Applied> {
         let causes = self.causes(waivers)?;
-        if waivers.is_empty() {
+        if waivers.is_empty() && class.is_none() {
             return Ok(Applied::Refused(self.list(&causes, &BTreeSet::new())?));
         }
         // With such an end two answers for one reader disagree.
@@ -1819,7 +1887,7 @@ impl Judged<'_> {
         let items = self.for_waivers(&causes);
         let but_for = self.m.but_for.as_ref().filter(|_| agree);
         let name = |id: &Digest| self.main(id);
-        Ok(match waive::decide(waivers, &items, &self.said(&causes), but_for, &name) {
+        Ok(match waive::decide((waivers, class), &items, &self.said(&causes), but_for, &name) {
             Ok(waive::Decision::All(accepted)) => Applied::Accepted(accepted),
             Ok(waive::Decision::Some(waived)) => Applied::Refused(self.list(&causes, &waived)?),
             Err(why) => Applied::Wrong(self.list(&causes, &BTreeSet::new())?, why),
@@ -1846,9 +1914,11 @@ pub(super) fn count(list: &mut Value, items: &[Value]) {
         let has = |i: &&Value| i.get(key).and_then(Value::as_str) == Some(is);
         json_u64(items.iter().filter(has).count() as u64)
     };
-    let classes = CLASSES.map(|c| (c.name(), number("class", c.name())));
+    let mut classes = CLASSES.map(|c| (c.name(), number("class", c.name()))).to_vec();
+    let name_text = (NAME_TEXT, number("class", NAME_TEXT));
+    classes.extend(Some(name_text).filter(|(_, n)| n.as_u64() != Some(0)));
     let numbers = [
-        ("classes", json_obj(classes.to_vec())),
+        ("classes", json_obj(classes)),
         ("conflict", number("label", "conflict")),
         ("gap", number("label", "gap")),
     ];

@@ -6,7 +6,7 @@ use crate::args::{self, MigrateRunArgs};
 use crate::migrate_run::renames::rename_command;
 use slip_model::designator::Designator;
 use slip_model::keys::{KeyKind, Name};
-use slip_model::migrate::{DestDeclKind, Policy};
+use slip_model::migrate::{ClassWaiver, DestDeclKind, Policy};
 use slip_model::transform::Ownership;
 
 /// Whether `slip rename` verifies a fresh name where a reader is compiled as C++20 or
@@ -270,6 +270,27 @@ impl Rules<'_> {
             return first.into_iter().chain(stays).chain(last).collect();
         }
         let mut out = stays;
+        if cause.class == NAME_TEXT {
+            for stay in &mut out {
+                stay.workaround = true;
+            }
+            out.insert(
+                0,
+                Resolution {
+                    step: ClassWaiver::DIRECTIVE,
+                    line: Some(format!(
+                        "{} {} \"<reason>\"",
+                        ClassWaiver::DIRECTIVE,
+                        ClassWaiver::CLASS
+                    )),
+                    effect: "each string that the compiler makes from a name may change with the \
+                         name, in every reader in which nothing else differs"
+                        .into(),
+                    ..Resolution::default()
+                },
+            );
+            return out;
+        }
         if cause.class == "search_budget" {
             out.push(Resolution {
                 step: "rerun",
@@ -299,6 +320,11 @@ impl Rules<'_> {
     }
 }
 
+/// Someone decides on such a line, so no file of a run proposes it.
+fn is_waiver(of: &Resolution) -> bool {
+    matches!(of.step, "waive" | ClassWaiver::DIRECTIVE)
+}
+
 /// The gaps that the entries of a list, or the readers of its run, meet.
 pub(super) fn gaps<'a>(entries: impl Iterator<Item = &'a Resolution>, cxx20: bool) -> Value {
     let readers = (cxx20 && !RENAME_FRESH_NAME).then_some(FRESH_NAME);
@@ -325,7 +351,7 @@ pub(super) fn proposed<'a>(
     let mut names = BTreeMap::<&str, bool>::new();
     let mut lines = Vec::new();
     for resolutions in roots {
-        let Some(first) = resolutions.iter().find(|r| r.step != "waive") else { continue };
+        let Some(first) = resolutions.iter().find(|r| !is_waiver(r)) else { continue };
         let Some(line) = &first.line else { continue };
         let renames = first.step == "rename";
         if let Some(name) = &first.of {
