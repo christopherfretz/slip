@@ -3,7 +3,6 @@
 //! `migrate_at` runs the program before the run and from the published image,
 //! and both must return the same value.
 use super::built::{gcc, gcc_13, with_linker};
-use super::refused::TEXTS;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, migrate_limited, migrate_within};
 use super::wp584_compilers::{code_at, published};
@@ -184,28 +183,6 @@ pub(super) fn answered(root: &Path, summary: &Value, first: &[&str], stop: &str,
     assert_eq!(get_str(summary, "stop_reason"), Some(stop), "{kept:?}");
     assert_eq!(kept, stays);
     assert_eq!(first_rejection(summary), first, "{kept:?}");
-    ended(root, summary);
-}
-
-/// As [`answered`], and in the first image the compiled texts of the readers `texts`
-/// changed too. A run that publishes at a later judgment is not refused for them, so it
-/// is not made again with their release, and the first rejection still has their rows.
-pub(super) fn answered_beside_texts(
-    (root, summary): (&Path, &Value),
-    (first, texts): (&[&str], &[&str]),
-    stop: &str,
-    stays: &[&str],
-) {
-    let (changed, first_rows): (Vec<_>, Vec<_>) =
-        first_rejection(summary).into_iter().partition(|row| row.contains(TEXTS));
-    let readers: Vec<_> = changed.iter().map(|row| row.split_once(':').unwrap().0).collect();
-    assert_eq!(
-        (first_rows, readers),
-        (first.iter().map(|&row| row.to_owned()).collect(), texts.to_vec())
-    );
-    let kept = causes(root, summary);
-    assert_eq!(get_str(summary, "stop_reason"), Some(stop), "{kept:?}");
-    assert_eq!(kept, stays);
     ended(root, summary);
 }
 

@@ -3,7 +3,7 @@
 //! selected itself.
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at};
-use super::wp636_stays::{answered, answered_beside_texts, causes, same_value};
+use super::wp636_stays::{answered, causes, same_value};
 use super::*;
 
 const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
@@ -68,12 +68,10 @@ pub(super) fn pinned(run: &Run) -> Vec<&str> {
 /// The judged control rejected an image in which `main` selects another entity.
 /// Then the entities `stays` that the text names stay, and nothing else. What it
 /// publishes leaves the text as it was and returns 0.
-/// `texts` are the readers whose compiled texts changed in that image.
-fn rejected(standard: &str, (main, texts): (&str, &[&str]), stays: &[&str], run: &Run) {
+fn rejected(standard: &str, main: &str, stays: &[&str], run: &Run) {
     let first = format!("{main}: finding: Changed");
     let stays: Vec<_> = stays.iter().map(|name| format!("refuted_name: {name}")).collect();
-    let of = (&*run.root, &run.summary);
-    answered_beside_texts(of, (&[&first], texts), "refusal_free", &[&stays.join("; ")]);
+    answered(&run.root, &run.summary, &[&first], "refusal_free", &[&stays.join("; ")]);
     assert!(!run.patch.contains("+#define"), "{}", run.patch);
     same_value(standard, &run.root, &run.summary, 0);
 }
@@ -157,11 +155,7 @@ fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
         ),
     ] {
         for standard in STANDARDS {
-            let reader: (_, &[_]) = match name {
-                "third" => ("c.cpp", &["b.cpp", "m.cpp"]),
-                "no-string" => ("b.cpp", &[]),
-                _ => ("b.cpp", &["m.cpp"]),
-            };
+            let reader = if name == "third" { "c.cpp" } else { "b.cpp" };
             rejected(standard, reader, &TAKES, &run(name, standard, &header, units, true));
             let run = run(name, standard, &header, units, false);
             assert_eq!(run.stop(), "refusal_free", "{name} {standard}: {:?}", run.summary);
@@ -253,7 +247,6 @@ fn wp610_limit_readers_of_one_text_with_other_kinds_of_entities_stay() {
         let other = format!("#define ALT\n//t.h\nint other() {{ return {call}; }}\n");
         for standard in STANDARDS {
             let (reader, stays) = judged;
-            let reader = (reader, &[if reader == "m.cpp" { "b.cpp" } else { "m.cpp" }][..]);
             let engine = run(name, standard, &header, [&main, &other, ""], true);
             if name == "function-object" {
                 // Nothing else moves.
@@ -292,8 +285,7 @@ int other() { return g<legacy::Box<int>>(); }\n",
         let first = ["b.cpp: finding: Changed", "b.cpp: finding: DerivedChanged"];
         let stays = "refuted_name: legacy::detail::Take; refuted_name: legacy::detail::Take";
         let engine = run("dependent", standard, &header, units, true);
-        let of = (&*engine.root, &engine.summary);
-        answered_beside_texts(of, (&first, &["m.cpp"]), "refusal_free", &[stays]);
+        answered(&engine.root, &engine.summary, &first, "refusal_free", &[stays]);
         same_value(standard, &engine.root, &engine.summary, 0);
         let run = run("dependent", standard, &header, units, false);
         assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);

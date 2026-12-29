@@ -2,7 +2,7 @@
 //! calling both. Replay the published image in a fresh verify store.
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
-use super::wp636_stays::answered_beside_texts;
+use super::wp636_stays::answered;
 use super::*;
 use slip_model::{Shard, verdict::VerdictKind};
 
@@ -192,9 +192,7 @@ void both(){ CALL(1L); NEST(short(1)); }
             let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
             if loop_ == "--judged-control" {
                 let first = ["both.cpp: finding: Changed"];
-                let texts = ["m.cpp", "second.cpp"];
-                let of = (&*root, &summary);
-                answered_beside_texts(of, (&first, &texts), "refusal_free", &[STAYS]);
+                answered(&root, &summary, &first, "refusal_free", &[STAYS]);
                 let mut edits = patch.lines().filter(|line| line.starts_with(['+', '-']));
                 assert!(patch.contains("+namespace acme"), "{patch}");
                 assert!(!edits.any(|line| line.contains("choose")), "{patch}");
@@ -260,8 +258,7 @@ fn wp549_a_refuted_site_names_what_it_selects_beside_an_unanswered_expansion() {
                 let readers = [FIRST, SECOND, both];
                 let summary = migrate(&root, OVERLOADS, readers, loop_, standard);
                 if loop_ == "--judged-control" {
-                    let first = (&[first][..], &["m.cpp", "second.cpp"][..]);
-                    answered_beside_texts((&root, &summary), first, "refusal_free", &[STAYS]);
+                    answered(&root, &summary, &[first], "refusal_free", &[STAYS]);
                 }
                 selected_by_the_last_reader(&root, &summary)
             });

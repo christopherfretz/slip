@@ -5,7 +5,7 @@ use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, migrate_flags, steps_change_files};
 use super::wp584_compilers::code_at;
-use super::wp636_stays::{answered, answered_beside_texts, control};
+use super::wp636_stays::{answered, control};
 use super::wp820_holds::{origin, states};
 use super::*;
 use std::collections::BTreeSet;
@@ -116,10 +116,7 @@ impl Program<'_> {
                         let reasons = reasons(&run, self.header);
                         assert_eq!(reasons, why.iter().copied().collect(), "{tag}");
                         if mode == "--judged-control" {
-                            let of = (&*run.root, &run.summary);
-                            // Where an expansion was compared, the others changed in the text.
-                            let texts = if why == COMPARED { &["c.cpp", "m.cpp"][..] } else { &[] };
-                            answered_beside_texts(of, (first, texts), "base_verified", &[stays]);
+                            answered(&run.root, &run.summary, first, "base_verified", &[stays]);
                         }
                     }
                 }
@@ -537,12 +534,10 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
                 if mode == "--judged-control" {
                     let stays = "refuted_name: legacy::detail::Take(int); \
                                  refuted_name: legacy::detail::Take(long)";
-                    let of = (&*run.root, &run.summary);
-                    answered_beside_texts(of, (CHANGED, &["m.cpp"]), stop, &[stays]);
+                    answered(&run.root, &run.summary, CHANGED, stop, &[stays]);
                     // Nothing moves in the next plan, which clears the finding.
                     let holds = rows(control(&run.summary), "holds");
-                    let found = ("b.cpp", "finding", Some("Changed"));
-                    assert_eq!(origin(&holds[0]), [found, ("m.cpp", "unverified", None)]);
+                    assert_eq!(origin(&holds[0]), [("b.cpp", "finding", Some("Changed"))]);
                     assert_eq!(states(&run.summary), [(2, vec![(2, "cleared")])], "{tag}");
                     let control = control(&run.summary);
                     let first = rows(control, "stays")[0].get("unpublished").unwrap();
