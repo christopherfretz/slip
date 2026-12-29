@@ -374,17 +374,20 @@ fn render_wp245_referent_moved_namespace() {
 /// the pre and the post image. FT1 keeps `ea::X` with `S`, and R4 writes
 /// `::legacy::in::ea::X`. The moved directive with the relative nominee changes
 /// what it names, which verify rejects (WP-305). The anchored nominee keeps its
-/// binding and the complete image verifies. `Own` moves: with `X` alone in it `ea`
-/// is not opened under `acme` (WP-932), and the relative nominee names nothing.
+/// binding and the complete image verifies. `Own` moves in the first: with `X` alone in
+/// it `ea` is not opened under `acme` (WP-932), and the relative nominee names nothing.
 #[test]
 fn render_wp245_friend_through_directive() {
-    for (tag, nominee) in [("wp245_friend", "ea"), ("wp304_friend_anchored", "::legacy::in::ea")] {
+    for (tag, own, nominee) in [
+        ("wp245_friend", " struct Own { };", "ea"),
+        ("wp304_friend_anchored", "", "::legacy::in::ea"),
+    ] {
         let x = frame(
             "",
             "",
             &format!(
                 "namespace ea {{ struct X {{ template <class T> static constexpr int peek(const T& t) \
-                 {{ return t.z; }} }}; struct Own {{ }}; }} using namespace {nominee};"
+                 {{ return t.z; }} }};{own} }} using namespace {nominee};"
             ),
             "friend class X; private: int z = 4; public:",
         );
