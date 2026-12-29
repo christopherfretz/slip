@@ -1,0 +1,61 @@
+b.h:2:88-2:89  type  'T' -> T@b.h:2:68 in=(anonymous)@b.h:2:91
+b.h:2:141-2:144  expr  'use' -> (dependent) in=operator<<@b.h:2:180 held def=1+adl
+b.h:2:141-2:144  expr  'use' def=use@b.h:2:23
+b.h:2:141-2:144  expr  'use' -> (unresolved) key=deduce:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Out<char> &, acme::R>#default2/e0 how=adl adl-ns= routes=ord(::->use@b.h:2:23) failed
+b.h:2:145-2:150  expr  'probe' -> (dependent) in=operator<<@b.h:2:180 held def=1+adl
+b.h:2:145-2:150  expr  'probe' def=probe@b.h:2:6
+b.h:2:145-2:150  expr  'probe' -> acme::probe<acme::R>@b.h:2:76 found=acme::probe@b.h:2:76 key=deduce:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Out<char> &, acme::R>#default2/e0 how=adl adl-ns=acme@own.h:1:11 adl-cls=acme::R@own.h:1:25 adl-bring=acme@own.h:1:11<-acme::R@own.h:1:25 routes=adl-ns(acme@own.h:1:11->acme::probe@b.h:2:76) failed
+b.h:2:159-2:160  type  'T' -> T@b.h:2:121 in=operator<<@b.h:2:180
+b.h:2:191-2:192  type  'O' -> O@b.h:2:112 in=(anonymous)@b.h:2:195
+b.h:2:203-2:204  type  'T' -> T@b.h:2:121 in=(anonymous)@b.h:2:206
+print.h:2:20-2:21  type  'T' -> T@print.h:2:17 in=dv@print.h:2:24
+print.h:2:151-2:154  template  'Out' -> Out@print.h:2:56 in=Stream::PrintValue@print.h:2:199 routes=ord(::->Out@print.h:2:56)
+print.h:2:148-2:150  expr  'dv' -> dv<Out<char> &>@print.h:2:24 found=dv@print.h:2:24 in=Stream::PrintValue@print.h:2:199 adl-ns= routes=ord(::->dv@print.h:2:24)
+print.h:2:178-2:179  type  'T' -> T@print.h:2:128 in=Stream::PrintValue@print.h:2:199
+print.h:2:169-2:171  expr  'dv' -> (dependent) in=Stream::PrintValue@print.h:2:199 held def=1+adl
+print.h:2:169-2:171  expr  'dv' def=dv@print.h:2:24
+print.h:2:169-2:171  expr  'dv' -> dv<const acme::R &>@print.h:2:24 found=dv@print.h:2:24 spec=Stream::PrintValue<acme::R, void>@print.h:2:199 adl-ns= routes=ord(::->dv@print.h:2:24)
+print.h:2:166-2:168  operator  '<<' -> (dependent) in=Stream::PrintValue@print.h:2:199 search=operator<<:unqualified+per-instantiation(member,adl) def=1+adl
+print.h:2:166-2:168  operator  '<<' def=operator<<@b.h:2:180
+print.h:2:166-2:168  operator  '<<' -> Out<char>::operator<<@print.h:2:67 spec=Stream::PrintValue<acme::R, void>@print.h:2:199 how=member adl-ns=::,acme@own.h:1:11 adl-cls=Out@print.h:2:56,acme::R@own.h:1:25 adl-bring=::<-Out@print.h:2:56;acme@own.h:1:11<-acme::R@own.h:1:25 routes=none search=operator<<:member+unqualified+adl(operator<<@b.h:2:180)
+print.h:2:216-2:217  type  'T' -> T@print.h:2:128 in=(anonymous)@print.h:2:219
+print.h:2:338-2:339  type  'T' -> T@print.h:2:323 in=Find@print.h:2:333
+print.h:2:350-2:356  nns  'Stream' -> Stream@print.h:2:103 in=Find@print.h:2:333 routes=ord(::->Stream@print.h:2:103)
+print.h:2:358-2:368  expr  'PrintValue' -> (dependent) q=print.h:2:350 in=Find@print.h:2:333 held def=1
+print.h:2:358-2:368  expr  'PrintValue' def=Stream::PrintValue@print.h:2:199
+print.h:2:358-2:368  expr  'PrintValue' -> Stream::PrintValue<acme::R, void>@print.h:2:199 found=Stream::PrintValue@print.h:2:199 key=partial:Find@print.h:2:333<acme::R, void>
+print.h:2:378-2:379  type  'T' -> T@print.h:2:323 in=Find@print.h:2:333
+print.h:2:369-2:371  expr  'dv' -> (dependent) in=Find@print.h:2:333 held def=1+adl
+print.h:2:369-2:371  expr  'dv' def=dv@print.h:2:24
+print.h:2:369-2:371  expr  'dv' -> dv<const acme::R &>@print.h:2:24 found=dv@print.h:2:24 key=partial:Find@print.h:2:333<acme::R, void> adl-ns= routes=ord(::->dv@print.h:2:24)
+print.h:2:333-2:337  spec-target  'Find' -> Find@print.h:2:265 in=Find@print.h:2:333
+4:25-4:29  nns  'acme' -> acme@own.h:1:11 in=main@4:5 routes=ord(::->acme@b.h:2:45)
+4:31-4:32  type  'R' -> acme::R@own.h:1:25 q=4:25 in=main@4:5 routes=qual(acme@own.h:1:11->acme::R@own.h:1:25)
+4:20-4:24  nns  'Find' -> Find@print.h:2:265 in=main@4:5 routes=ord(::->Find@print.h:2:265)
+4:35-4:40  expr  'value' -> Find<acme::R>::value@print.h:2:411 q=4:20 in=main@4:5
+4:43-4:47  nns  'acme' -> acme@own.h:1:11 in=main@4:5 routes=ord(::->acme@b.h:2:45)
+4:49-4:52  expr  'one' -> acme::one@own.h:1:67 q=4:43 in=main@4:5 routes=qual(acme@own.h:1:11->acme::one@own.h:1:67)
+5:8-5:11  template  'Out' -> Out@print.h:2:56 in=o@5:19 routes=ord(::->Out@print.h:2:56)
+5:28-5:32  nns  'acme' -> acme@own.h:1:11 in=r@5:37 routes=ord(::->acme@b.h:2:45)
+5:34-5:35  type  'R' -> acme::R@own.h:1:25 q=5:28 in=r@5:37 routes=qual(acme@own.h:1:11->acme::R@own.h:1:25)
+5:42-5:43  expr  'o' -> o@5:19 in=f@5:6
+5:47-5:48  expr  'r' -> r@5:37 in=f@5:6
+5:44-5:46  operator  '<<' -> Out<char>::operator<<@print.h:2:67 in=f@5:6 how=member adl-ns=::,acme@own.h:1:11 adl-cls=Out@print.h:2:56,acme::R@own.h:1:25 adl-bring=::<-Out@print.h:2:56;acme@own.h:1:11<-acme::R@own.h:1:25 routes=none search=operator<<:member+unqualified+adl(operator<<@b.h:2:180) cand=ord(operator<<@b.h:2:180)
+keys  key=deduce:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Out<char> &, acme::R>#default2/e0 rows=2 unaccounted=0 failed parameter-only=2 cert=1
+keys  key=deduce:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Out<char> &, acme::R>#default2/e0 skipped-at=b.h:2:191 reason=parameter-only
+keys  key=deduce:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Out<char> &, acme::R>#default2/e0 skipped-at=b.h:2:203 reason=parameter-only
+keys  key=deduce:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Out<char> &, acme::R>#default2/e0 fail=sema_ovl_no_viable_function_in_call at=b.h:2:141
+keys  key=deduce:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Out<char> &, acme::R>#default2/e0 place=spec:operator@print.h:2:166 in=Stream::PrintValue<acme::R, void>@print.h:2:199
+keys  key=deduce:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Out<char> &, acme::R>#default2/e0 place=written:operator@5:44
+keys  key=deduce:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Out<char> &, acme::R>#default2/e0 discarded-only=candidate:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2>@b.h:2:180 for=spec:operator@print.h:2:166 in=Stream::PrintValue<acme::R, void>@print.h:2:199@print.h:2:166
+keys  key=deduce:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Out<char> &, acme::R>#default2/e0 discarded-only=candidate:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2>@b.h:2:180 for=written:operator@5:44@5:44
+keys  key=partial:Find@print.h:2:333<acme::R, void> rows=2 unaccounted=1 cert=0
+keys  key=partial:Find@print.h:2:333<acme::R, void> delegation=deduce:operator<<(type-parameter-0-0 &&, const type-parameter-0-1 &) -> void template<type-parameter-0-0, type-parameter-0-1, type-parameter-0-2><Out<char> &, acme::R>#default2/e0
+keys  key=partial:Find@print.h:2:333<acme::R, void> place=written:nns@4:20
+keys  key=partial:Find@print.h:2:333<acme::R, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Find@print.h:2:333<acme::R, void> root[0]=acme::R
+keys  key=partial:Find@print.h:2:333<acme::R, void> root[1]=decltype(Stream::PrintValue(dv<const acme::R &>()))
+keys  key=partial:Find@print.h:2:333<acme::R, void> unaccounted-misses=1
+keys  key=partial:Find@print.h:2:333<acme::R, void> miss-at=print.h:2:333 reason=miss-in-key
+token-less  5:47  conversion-function -> acme::R::operator const void *@own.h:1:29 in=f@5:6 how=member
+token-less  print.h:2:169  conversion-function -> acme::R::operator const void *@own.h:1:29 in=Stream::PrintValue@print.h:2:199 spec=Stream::PrintValue<acme::R, void>@print.h:2:199 how=member

@@ -1,0 +1,38 @@
+b.h:2:55-2:56  nns  'O' -> O@b.h:2:34 in=acme::operator<<@b.h:2:66
+b.h:2:58-2:65  type  'nothing' -> (dependent) q=b.h:2:55 in=acme::operator<<@b.h:2:66 dep-lookup=type-member
+b.h:2:77-2:78  type  'O' -> O@b.h:2:34 in=(anonymous)@b.h:2:81
+b.h:2:89-2:90  type  'T' -> T@b.h:2:43 in=(anonymous)@b.h:2:92
+print.h:2:20-2:21  type  'T' -> T@print.h:2:17 in=dv@print.h:2:24
+print.h:2:151-2:154  template  'Out' -> Out@print.h:2:56 in=Stream::PrintValue@print.h:2:199 routes=ord(::->Out@print.h:2:56)
+print.h:2:148-2:150  expr  'dv' -> dv<Out<char> &>@print.h:2:24 found=dv@print.h:2:24 in=Stream::PrintValue@print.h:2:199 adl-ns= routes=ord(::->dv@print.h:2:24)
+print.h:2:178-2:179  type  'T' -> T@print.h:2:128 in=Stream::PrintValue@print.h:2:199
+print.h:2:169-2:171  expr  'dv' -> (dependent) in=Stream::PrintValue@print.h:2:199 held def=1+adl
+print.h:2:169-2:171  expr  'dv' def=dv@print.h:2:24
+print.h:2:169-2:171  expr  'dv' -> dv<const legacy::R &>@print.h:2:24 found=dv@print.h:2:24 spec=Stream::PrintValue<legacy::R, void>@print.h:2:199 adl-ns= routes=ord(::->dv@print.h:2:24)
+print.h:2:166-2:168  operator  '<<' -> (dependent) in=Stream::PrintValue@print.h:2:199 search=operator<<:unqualified+per-instantiation(member,adl) def=0+adl
+print.h:2:166-2:168  operator  '<<' -> Out<char>::operator<<@print.h:2:67 spec=Stream::PrintValue<legacy::R, void>@print.h:2:199 how=member adl-ns=::,legacy@own.h:1:11 adl-cls=Out@print.h:2:56,legacy::R@own.h:1:27 adl-bring=::<-Out@print.h:2:56;legacy@own.h:1:11<-legacy::R@own.h:1:27 routes=none search=operator<<:member+unqualified+adl()
+print.h:2:216-2:217  type  'T' -> T@print.h:2:128 in=(anonymous)@print.h:2:219
+print.h:2:338-2:339  type  'T' -> T@print.h:2:323 in=Find@print.h:2:333
+print.h:2:350-2:356  nns  'Stream' -> Stream@print.h:2:103 in=Find@print.h:2:333 routes=ord(::->Stream@print.h:2:103)
+print.h:2:358-2:368  expr  'PrintValue' -> (dependent) q=print.h:2:350 in=Find@print.h:2:333 held def=1
+print.h:2:358-2:368  expr  'PrintValue' def=Stream::PrintValue@print.h:2:199
+print.h:2:358-2:368  expr  'PrintValue' -> Stream::PrintValue<legacy::R, void>@print.h:2:199 found=Stream::PrintValue@print.h:2:199 key=partial:Find@print.h:2:333<legacy::R, void>
+print.h:2:378-2:379  type  'T' -> T@print.h:2:323 in=Find@print.h:2:333
+print.h:2:369-2:371  expr  'dv' -> (dependent) in=Find@print.h:2:333 held def=1+adl
+print.h:2:369-2:371  expr  'dv' def=dv@print.h:2:24
+print.h:2:369-2:371  expr  'dv' -> dv<const legacy::R &>@print.h:2:24 found=dv@print.h:2:24 key=partial:Find@print.h:2:333<legacy::R, void> adl-ns= routes=ord(::->dv@print.h:2:24)
+print.h:2:333-2:337  spec-target  'Find' -> Find@print.h:2:265 in=Find@print.h:2:333
+4:25-4:31  nns  'legacy' -> legacy@own.h:1:11 in=main@4:5 routes=ord(::->legacy@own.h:1:11)
+4:33-4:34  type  'R' -> legacy::R@own.h:1:27 q=4:25 in=main@4:5 routes=qual(legacy@own.h:1:11->legacy::R@own.h:1:27)
+4:20-4:24  nns  'Find' -> Find@print.h:2:265 in=main@4:5 routes=ord(::->Find@print.h:2:265)
+4:37-4:42  expr  'value' -> Find<legacy::R>::value@print.h:2:411 q=4:20 in=main@4:5
+4:45-4:51  nns  'legacy' -> legacy@own.h:1:11 in=main@4:5 routes=ord(::->legacy@own.h:1:11)
+4:53-4:56  expr  'one' -> legacy::one@own.h:1:69 q=4:45 in=main@4:5 routes=qual(legacy@own.h:1:11->legacy::one@own.h:1:69)
+keys  key=partial:Find@print.h:2:333<legacy::R, void> rows=2 unaccounted=1 cert=0
+keys  key=partial:Find@print.h:2:333<legacy::R, void> place=written:nns@4:20
+keys  key=partial:Find@print.h:2:333<legacy::R, void> place=unplaced reason=unrecorded-selection
+keys  key=partial:Find@print.h:2:333<legacy::R, void> root[0]=legacy::R
+keys  key=partial:Find@print.h:2:333<legacy::R, void> root[1]=decltype(Stream::PrintValue(dv<const legacy::R &>()))
+keys  key=partial:Find@print.h:2:333<legacy::R, void> unaccounted-misses=1
+keys  key=partial:Find@print.h:2:333<legacy::R, void> miss-at=print.h:2:333 reason=miss-in-key
+token-less  print.h:2:169  conversion-function -> legacy::R::operator const void *@own.h:1:31 in=Stream::PrintValue@print.h:2:199 spec=Stream::PrintValue<legacy::R, void>@print.h:2:199 how=member
