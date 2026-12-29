@@ -5395,6 +5395,7 @@ pub(crate) mod attr_arena {
         ("decl_attrs", Decision::In),
         ("dropped", Decision::Out),
         ("unit_effects", Decision::Out),
+        ("silent_pragma", Decision::Out),
     ];
 }
 
@@ -6858,7 +6859,7 @@ pin!(kiln::ast::attr::LoopHintOption, 0x1464_10c4_2fd2_c258);
 pin!(kiln::ast::attr::LoopHintState, 0xe41c_1f23_cbae_4358);
 pin!(kiln::ast::attr::LoopHintSpelling, 0x224b_7b83_f5cb_62ae);
 pin!(kiln::ast::sanitize::SanitizerSet, 0xe76c_d9eb_57db_9714);
-pin!(kiln::ast::attr::AttrArena, 0x1468_6982_5fbc_ab38);
+pin!(kiln::ast::attr::AttrArena, 0x5c7f_c0d5_e2b5_fd96);
 pin!(kiln::ast::attr::UnitEffects, 0xc42e_152b_301d_b4af);
 pin!(kiln::ast::names::DeclNameKind, 0x3d5d_31e4_24ea_3060);
 pin!(kiln::ast::names::DeclName, 0x31a5_5541_f2d9_8946);
@@ -6895,7 +6896,7 @@ pin!(kiln::ast::modules::UnitKind, 0x543e_2228_e73a_14b9);
 pin!(kiln::ast::reflect::Reflectee, 0xa074_c3ec_bac7_39a6);
 pin!(kiln::ast::reflect::DmsDesc, 0x85e8_b3e6_0c93_3925);
 pin!(kiln::ast::reflect::ReflectionTable, 0x7320_84d8_1d3e_3d36);
-pin!(kiln::ast::ast::Ast, 0x7fb2_b5ac_37ed_c78b);
+pin!(kiln::ast::ast::Ast, 0x9afe_2106_560b_608a);
 pin!(kiln::ast::decl_extents::DeclExtents, 0x5346_35a3_b065_1ce4);
 pin!(kiln::ast::decl_extents::DeclExtent, 0x72ed_c3f6_61f2_3a3d);
 pin!(kiln::ast::clause_extents::ClauseExtents, 0x18d9_450b_3d42_c89b);

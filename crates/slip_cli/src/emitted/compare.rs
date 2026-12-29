@@ -17,24 +17,29 @@ use super::{Nameless, Owned};
 pub(crate) enum Verdict {
     Equal,
     /// Equal apart from these texts of string constants, each pair once.
-    /// `movers` are all entities with such a text, moved or not.
+    /// `movers` are all entities with such a text, moved or not, and `symbols` the
+    /// symbols that the source gives to the definitions with one.
     Strings {
         texts: Vec<Text>,
         movers: BTreeSet<Digest>,
+        symbols: BTreeSet<String>,
     },
-    /// The first entity that differs, and how; `movers` are all that differ,
-    /// moved or not.
+    /// The first entity that differs, and how; `movers` are all that differ by
+    /// more than texts, moved or not, and `symbols` the symbols that differ, be it
+    /// by a text, named like `first`.
     Differs {
         first: String,
         why: String,
         movers: BTreeSet<Digest>,
+        symbols: BTreeSet<String>,
     },
-    /// What the texts do not settle.
+    /// What the texts do not settle, and all `symbols` for which they do not.
     NoAnswer {
         first: String,
         why: String,
         movers: BTreeSet<Digest>,
         nameless: Nameless,
+        symbols: BTreeSet<String>,
     },
 }
 
@@ -134,13 +139,13 @@ struct Rest<'a> {
 
 impl<'a> Rest<'a> {
     /// `false`: something else differs. A number is no text, even where it is
-    /// the length of one.
+    /// the length of one. The texts behind such a line are added too.
     fn add(&mut self, a: &'a [Part], b: &'a [Part]) -> bool {
         a.len() == b.len()
-            && a.iter().zip(b).all(|(a, b)| {
-                a.section == b.section
-                    && a.lines.len() == b.lines.len()
-                    && (0..a.lines.len()).all(|at| self.line(a, b, at))
+            && a.iter().zip(b).fold(true, |same, (a, b)| {
+                let alike = a.section == b.section && a.lines.len() == b.lines.len();
+                let lines = if alike { 0..a.lines.len() } else { 0..0 };
+                lines.fold(same && alike, |same, at| self.line(a, b, at) && same)
             })
     }
 
@@ -164,6 +169,17 @@ impl<'a> Rest<'a> {
         texts.is_some()
     }
 
+    /// The symbols that the source gives to the definitions with a changed text.
+    fn symbols(&self, p: &Emitted) -> BTreeSet<String> {
+        holders(p, |spot| self.slots.contains_key(spot))
+    }
+
+    /// The same definitions by the symbols of the image.
+    fn symbols_now(&self, q: &Emitted) -> BTreeSet<String> {
+        let changed: BTreeSet<Spot> = self.slots.values().map(|(image, ..)| *image).collect();
+        holders(q, |spot| changed.contains(spot))
+    }
+
     /// The slots with the names of their places.
     fn named(&self, p: &Emitted, q: &Emitted) -> Vec<Slot> {
         let slots = self.slots.iter().map(|(a, (b, before, after, number))| Slot {
@@ -177,6 +193,21 @@ impl<'a> Rest<'a> {
         slots.sort_by(|a, b| a.place.cmp(&b.place));
         slots
     }
+}
+
+/// The symbols of the definitions that have a `changed` text themselves. What only
+/// shows the contents of such a one is as it was. A definition without a symbol of
+/// its own is of the one that shows it.
+fn holders(side: &Emitted, changed: impl Fn(&Spot) -> bool) -> BTreeSet<String> {
+    let is_symbol = |label: &String| !label.starts_with(['(', '.']) && !asm::is_made(label);
+    let mut out = BTreeSet::new();
+    for part in parts(side) {
+        for (_, spot) in part.texts.iter().filter(|(_, spot)| changed(spot)) {
+            let own = Some(side.place(*spot).entity).filter(is_symbol);
+            out.extend(own.or_else(|| part.symbol.clone().filter(is_symbol)));
+        }
+    }
+    out
 }
 
 const START_UP: &str = "(start-up order)";
@@ -327,13 +358,24 @@ pub(super) fn compare_symbols(
     } else if names.only_gone()
         && let Some((first, why)) = differs(&p, &q, &mut rest)
     {
-        let all: BTreeSet<&str> = differing(&p, &q).into_iter().chain([first.as_str()]).collect();
+        let mut texts = Rest::default();
+        let all = differing(&p, &q, &mut texts).into_iter().chain([first.as_str()]);
+        let all: BTreeSet<&str> = all.collect();
         // What a guess names has no entity, and is of those that use it.
         let guessed = out.pairs.values().filter(|pair| pair.by_order && all.contains(&*pair.now));
         let users = guessed.flat_map(|pair| pair.users.iter().copied());
         let mut movers: BTreeSet<Digest> = users.collect();
         movers.extend(all.iter().flat_map(|name| of_entity(&names, [&p, &q], name)));
-        out.verdict = Verdict::Differs { first, why, movers };
+        // A definition without a label has a name in brackets, and a section can
+        // show what stands in it by its contents.
+        let is_symbol = |name: &&str| {
+            let defined = [&p, &q].iter().any(|side| side.entities.contains_key(*name));
+            defined && !name.starts_with('(')
+        };
+        // A text alone holds nothing back, but its symbol differs too.
+        let mut symbols = texts.symbols_now(&q);
+        symbols.extend(all.into_iter().filter(is_symbol).map(str::to_owned));
+        out.verdict = Verdict::Differs { first, why, movers, symbols };
     } else if let Some((first, why)) = names.unplaced.iter().min_by_key(|(_, why)| **why) {
         // What has no entity is of those that use it.
         let (alone, known): (BTreeSet<&str>, BTreeSet<&str>) =
@@ -355,19 +397,23 @@ pub(super) fn compare_symbols(
         }
         out.rule = (*why == Unplaced::NoName).then_some(Rule::Numbers);
         let (first, why) = (first.clone(), why.why().to_owned());
-        out.verdict = Verdict::NoAnswer { first, why, movers, nameless };
+        let symbols = names.unplaced.keys().cloned().collect();
+        out.verdict = Verdict::NoAnswer { first, why, movers, nameless, symbols };
     } else if let Some((first, _)) = out.pairs.iter().find(shows_nothing) {
         let (first, why) = (first.clone(), Rule::TypeName.why().to_owned());
         let all = out.pairs.iter().filter(shows_nothing);
         let (movers, nameless) = blamed(all);
         out.rule = Some(Rule::TypeName);
-        out.verdict = Verdict::NoAnswer { first, why, movers, nameless };
+        let symbols = nameless.keys().cloned().collect();
+        out.verdict = Verdict::NoAnswer { first, why, movers, nameless, symbols };
     } else {
         if !rest.texts.is_empty() {
             let changed = entities(&p, &q).filter(|(_, a, b)| changes(*a, *b));
             let movers = changed.flat_map(|(name, ..)| of_entity(&names, [&p, &q], name));
+            let movers = movers.collect();
             out.slots = rest.named(&p, &q);
-            out.verdict = Verdict::Strings { movers: movers.collect(), texts: rest.texts };
+            let symbols = rest.symbols(&p);
+            out.verdict = Verdict::Strings { texts: rest.texts, movers, symbols };
         }
         let both = p.type_names.iter();
         let both = both.filter_map(|(entity, a)| Some((a, q.type_names.get(entity)?)));
@@ -399,7 +445,8 @@ fn of_entity(names: &Identity, sides: [&Emitted; 2], entity: &str) -> BTreeSet<D
 
 /// No answer, for a reason that names no entity.
 fn no_answer(first: String, why: String) -> Verdict {
-    Verdict::NoAnswer { first, why, movers: BTreeSet::new(), nameless: Nameless::new() }
+    let (movers, nameless, symbols) = Default::default();
+    Verdict::NoAnswer { first, why, movers, nameless, symbols }
 }
 
 /// The pairs of `names`, with whether both texts define the symbol and, for a
@@ -492,12 +539,14 @@ fn entities<'a>(
     names.map(|name| (name.as_str(), p.entities.get(name), q.entities.get(name)))
 }
 
-/// The names of all entities that differ by more than texts.
-fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> BTreeSet<&'a str> {
-    let differ = entities(p, q)
-        .filter(|(_, a, b)| !a.zip(*b).is_some_and(|(a, b)| Rest::default().add(a, b)))
-        .map(|(entity, ..)| entity);
-    differ.chain(misplaced(p, q, &mut Rest::default()).into_iter().map(|(e, _)| e)).collect()
+/// The names of all entities that differ by more than texts. Every changed text goes
+/// to `rest`.
+fn differing<'a>(p: &'a Emitted, q: &'a Emitted, rest: &mut Rest<'a>) -> BTreeSet<&'a str> {
+    let differ = entities(p, q).filter(|(_, a, b)| !a.zip(*b).is_some_and(|(a, b)| rest.add(a, b)));
+    let mut out: BTreeSet<&str> = differ.map(|(entity, ..)| entity).collect();
+    rest.add(&p.start_up, &q.start_up);
+    out.extend(misplaced(p, q, rest).into_iter().map(|(entity, _)| entity));
+    out
 }
 
 /// Whether two definitions differ in a line, be it in a text.

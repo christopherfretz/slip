@@ -9,12 +9,12 @@ fn equal(tag: &str, main: &str, call: &str) {
 }
 
 /// The records refuse these images before a compiler can release them.
-fn conflict(tag: &str, main: &str, kind: &str) -> Ended {
+fn conflict(tag: &str, main: &str, kind: &str, digest: &str) -> Ended {
     let ended = without_a_compiler(tag, &program(tag, main), &FIRST);
     assert_eq!((ended.code, ended.ran.patch.as_str()), (1, ""), "{}", ended.out);
     assert_eq!(get_str(&ended.ran.summary, "stop_reason"), Some("conflicts"));
     assert_eq!(ended.count("decided_by_digest"), Some(0));
-    assert_eq!(ended.table("refused", "unknown"), 1, "{}", ended.out);
+    assert_eq!(ended.table("refused", digest), 1, "{}", ended.out);
     let items = rows(ended.conflicts.as_ref().unwrap(), "items");
     assert!(items.iter().any(|item| get_str(item, "kind") == Some(kind)), "{items:?}");
     ended
@@ -60,8 +60,9 @@ fn wp958_same_signature() {
 namespace legacy { int g() { return 3; } }
 int main() { return acme::g() + legacy::g() - 5; }\n",
         "sema_redefinition",
+        "unknown",
     );
-    assert_eq!(ended.reasons(), ["UnitHasErrors"]);
+    assert_eq!(ended.reasons(), ["image: UnitHasErrors"]);
 }
 
 #[test]
@@ -73,8 +74,9 @@ namespace acme { struct R { int w; }; }
 namespace legacy { using o::R; inline int g(R r) { return r.v; } }
 int main() { return legacy::g(legacy::R{0}); }\n",
         "sema_using_decl_conflict",
+        "unknown",
     );
-    assert_eq!(ended.reasons(), ["UnitHasErrors"]);
+    assert_eq!(ended.reasons(), ["image: UnitHasErrors"]);
 }
 
 #[test]
@@ -86,12 +88,9 @@ namespace acme { using o::R; }
 namespace legacy { using o::R; inline int g(R r) { return r.v; } }
 int main() { return legacy::g(legacy::R{0}); }\n",
         "Removed",
+        "equal",
     );
-    assert_eq!(
-        ended.reasons(),
-        ["source: the front end refuses the move of the plan: DestinationCollision Redundant: \
-          `legacy::R` and `acme::R`"]
-    );
+    assert!(ended.reasons().is_empty());
 }
 
 /// Both WP-953 unknown cases now have a key for the unnamed member.

@@ -106,7 +106,7 @@ impl FreshCondition {
 
 /// The section: the conditions of the fresh-name rule in one reader's parse
 /// of the image, and the written names that it leaves out because no parser
-/// received them.
+/// received them, or only a token made of them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct FreshName {
     /// How many findings the reader has, when each is a key that both images
@@ -132,6 +132,11 @@ pub struct FreshName {
     pub unexpanded_body: u64,
     /// Those in a macro argument that the expansion drops.
     pub dropped_argument: u64,
+    /// Those that a macro makes a string of, and no directive reads it.
+    pub stringized: u64,
+    /// Those that the rename did not write and that a macro pastes to tokens
+    /// of which none is A or B. One of both kinds counts in both.
+    pub pasted: u64,
 }
 
 impl FreshName {
