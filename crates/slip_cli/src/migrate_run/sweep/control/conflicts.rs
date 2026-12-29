@@ -467,6 +467,8 @@ pub(super) struct Judged<'a> {
     pub plan: &'a FoldOutput,
     pub owned: &'a BTreeSet<Digest>,
     pub decided: Decided,
+    /// The outcome judge that found a reader equal in this image.
+    pub equal_by: &'a dyn Fn(Digest) -> Option<&'static str>,
     pub table: &'a Physical,
     pub p: &'a Projection,
     pub basis: &'a Basis<'a>,
@@ -951,6 +953,7 @@ impl Judged<'_> {
                 by_rows: m.by_rows.contains(id),
                 listed: causes.all.get(id).is_some_and(|all| all.whole),
                 not_compiled: refusal.is_some_and(|refusal| refusal.failed),
+                equal_by: (self.equal_by)(*id),
             }
         };
         causes.refused.iter().map(|id| (*id, of(id))).collect()

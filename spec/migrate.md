@@ -2797,6 +2797,11 @@ intersect the changed set.
 
 ## 7. Policy file text format
 
+`slip migrate survey` and `slip migrate run` read the file of `--policy`, or `--steps`, as a
+steps file: `slip_model::migrate::Steps::parse` takes out the lines `rename`, `waive` and
+`accept-change` ([WP-952](landed/migrate/WP-952.md)), which are not in the basis digest, and
+reads the rest as a policy file.
+
 A policy file is UTF-8 text parsed by `slip_model::migrate::Policy::parse`:
 
 - Comments begin with `#` and run to end of line; blank lines are ignored.

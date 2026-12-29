@@ -340,6 +340,7 @@ pub(super) fn run(
                         plan,
                         owned: &owned,
                         decided: driver.images.decided(None, basis.selected.len()),
+                        equal_by: &|id| driver.images.found_equal(Digest(c.id.overlay), id),
                         table: context.table,
                         p: &p,
                         basis,

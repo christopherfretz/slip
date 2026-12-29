@@ -823,8 +823,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
         // Before any judgment: a rename that was not done would be one more cause.
         if round == 1 && !renames.is_empty() {
-            let names = fold_out.physical.as_ref().expect("ladder fold");
-            steps::check_renames(&renames, names, a)?;
+            let physical = fold_out.physical.as_ref().expect("ladder fold");
+            steps::check_renames(&renames, physical, a)?;
         }
 
         // WP-819, a trial: the functions found only through what the first fold

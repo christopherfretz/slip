@@ -1,7 +1,7 @@
 //! `spec/exec.md` §8: the command line, parsed without starting a process.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use slip_cli::args::{
     self, DEFAULT_FINDINGS, DEFAULT_LOCATE, DEFAULT_STORE, DEFAULT_WORKER_JOBS,
@@ -1340,5 +1340,27 @@ fn wp799_hold_unseen_rows_is_for_a_run_that_compares() {
     for options in ["--hold-unseen-rows", "--judged-control --records-only --hold-unseen-rows"] {
         let error = run(options).unwrap_err().to_string();
         assert!(error.contains("`--hold-unseen-rows` requires"), "{options}: {error}");
+    }
+}
+
+/// `spec/landed/migrate/WP-952.md` §1: `--steps` is a second name of `--policy`.
+#[test]
+fn wp952_steps_is_a_second_name_of_the_policy() {
+    for command in ["migrate survey", "migrate run"] {
+        let run = |options: &str| {
+            let base = "--db c.json --owned /s --from legacy --to acme";
+            let line = format!("{command} {base} {options}");
+            parse(&line.split_whitespace().collect::<Vec<_>>())
+        };
+        for option in ["--policy", "--steps"] {
+            let policy = match run(&format!("{option} /s/steps")).unwrap() {
+                Invocation::MigrateRun(args) => args.policy,
+                Invocation::MigrateSurvey(args) => args.policy,
+                other => panic!("{command}: {other:?}"),
+            };
+            assert_eq!(policy.as_deref(), Some(Path::new("/s/steps")), "{command} {option}");
+        }
+        let both = run("--policy /a --steps /b").unwrap_err().to_string();
+        assert!(both.contains("name the same file: give one"), "{command}: {both}");
     }
 }

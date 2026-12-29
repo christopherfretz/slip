@@ -928,6 +928,20 @@ impl Images {
         matches!(said, Some(Answer::Same(_)))
     }
 
+    /// The outcome judge that found `reader` equal in `image`: the one question
+    /// that a `waive` line asks (`spec/landed/migrate/WP-952.md`). The compiler of the
+    /// reader's own command compiled a file that the image changes, and nothing it
+    /// emits differs. Another compiler, or a changed text, is no such answer.
+    pub fn found_equal(&self, image: Digest, reader: Digest) -> Option<&'static str> {
+        match self.said.get(&image)?.answers.get(&reader)? {
+            Answer::Same(same) => {
+                let own = same.instead.is_none() && same.texts.is_empty() && same.image_files > 0;
+                own.then_some("the compiled comparison")
+            }
+            _ => None,
+        }
+    }
+
     /// Notes the movers that stay because of `reader`: those that the
     /// difference names, or all that stay while it is not confirmed.
     pub fn hold(&mut self, reader: Digest, named: bool, movers: impl IntoIterator<Item = Digest>) {
