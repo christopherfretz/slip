@@ -407,3 +407,12 @@ fn wp978_an_added_row_counts_where_it_is_not_live_and_decides_where_it_is() {
         assert_eq!((end(&without), end(&with)), (End::Accepted, End::Compiled));
     }
 }
+
+/// R4: the item's message has the reason of an unknown.
+#[test]
+fn zz_review_the_message_has_the_reason_of_an_unknown() {
+    use RowVerdict::{EqualInCore, Unknown};
+    let said = made(UnitVerdict::Unknown, &[Unknown, EqualInCore]);
+    let words = Digested::of(&said).words();
+    assert!(words.contains(OPEN), "{words}");
+}

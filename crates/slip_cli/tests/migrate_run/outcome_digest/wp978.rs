@@ -181,3 +181,24 @@ inline int h() { return 0; }
     assert_eq!((ended.table("refused", "equal"), ended.table("refused", "different")), (1, 1));
     assert_eq!(not_live(&ended), [1, 0, 1, 1]);
 }
+
+/// A moved entity's symbol, spelled in a string that the front end compares as text:
+/// the reader must not be equal. It fails at the head of the change under review.
+#[test]
+fn zz_review_a_moved_symbol_spelled_in_asm_is_not_equal() {
+    let label = "namespace acme { inline int there() { return 0; } }
+namespace legacy { int g() { return 5; } }
+extern __attribute__((weak)) int ref() asm(\"_ZN6legacy1gEv\");
+int main() { return (ref ? ref() : 7) - 5 + acme::there(); }\n";
+    let block = "namespace acme { inline int there() { return 0; } }
+namespace legacy { int v = 3; }
+extern \"C\" int alias_v;
+asm(\".globl alias_v\\n.set alias_v, _ZN6legacy1vE\\n\");
+int main() { return alias_v - 3 + acme::there(); }\n";
+    for (tag, main) in [("label", label), ("block", block)] {
+        let tag = format!("zz-asm-{tag}");
+        let clang = |_: &Path| clang().path.display().to_string();
+        let ended = run_by(&tag, &program(&tag, main), clang, &ONLY);
+        assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{tag}: {}", ended.out);
+    }
+}

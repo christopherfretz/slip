@@ -467,3 +467,17 @@ fn wp978_another_visibility_is_not_equal() {
         assert!(named("f()") && named("::n"), "{standard}: {:?}", hidden.rows);
     }
 }
+
+#[test]
+fn zz_review_a_row_live_on_one_side_explains_the_difference() {
+    let one =
+        told_of(&said(KilnUnit::Different, KilnVerdict::Equal, &[KilnVerdict::LiveOnOneSide]));
+    assert_eq!((one.unit, &*one.reason), (UnitVerdict::Different, ""));
+}
+
+#[test]
+fn zz_review_the_order_of_the_start_explains_equal_in_core() {
+    let in_core = KilnVerdict::EqualInCore(KilnComponents { position: true, ..Default::default() });
+    let one = told_of(&said(KilnUnit::EqualInCore, in_core, &[KilnVerdict::Equal]));
+    assert!(!one.reason.contains("items that no row has"), "{}", one.reason);
+}
