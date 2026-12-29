@@ -256,6 +256,8 @@ pub(super) fn run(
     driver: &mut Driver,
     err: &mut dyn Write,
 ) -> Result<Outcome> {
+    // The caller can plan again. A list is of the last plan alone.
+    basis.args.rounds_dir.as_deref().map_or(Ok(()), conflicts::clear)?;
     let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
     let owned = movers.iter().chain(&plan.stayer_units).copied().collect();
     let complete = complete_map(basis, driver, err)?;
