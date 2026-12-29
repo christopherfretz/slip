@@ -6726,11 +6726,12 @@ fn rq_view_split_claim_refuses_dependent_set() {
 }
 
 /// WP-249 FR1 (review N): a comment inside a respelled qualified name. Kiln records
-/// each component's token, not the `::` between them nor the comment (ledger row
-/// 110): a name whose text between its tokens is more than `::` and whitespace is
-/// `refuse(comment_in_name)`, never respelled without the comment. Pins: the found
-/// `f` (it moves; the holder `main` is outside the root). Whitespace and a line
-/// break alone are respelled.
+/// each component's token, not the `::` between them nor the comment, and answers
+/// what else is there when it is asked (ledger row 110): a name whose text between
+/// its tokens is more than `::` and white space is `refuse(comment_in_name)`, never
+/// respelled without the comment. Pins: the found `f` (it moves; the holder `main`
+/// is outside the root). White space alone is respelled (WP-904,
+/// `rq_white_space_in_a_name_is_kept_before_its_last_component`).
 #[test]
 fn rq_comment_in_name_refuses() {
     let src = |name: &str| {
@@ -6747,21 +6748,20 @@ fn rq_comment_in_name_refuses() {
         let s = one(tag, &[("a.cpp", &src(name))], None, "");
         assert_refused_pins(&s, "a.cpp", name, Reason::CommentInName, &["legacy::a::f()"]);
     }
-    // FR2 (re-check 1, FU-1): the gaps are judged by length alone, never by
-    // their bytes, so a blank, a line break, a vertical tab or a form feed
-    // inside the name refuses too: Slip does not decide what is whitespace.
+    // WP-904: a line splice, alone and beside white space, and a comment in one
+    // gap where another gap has a line break.
     for (tag, name) in [
-        ("rq-cin-blank", "legacy :: a::f"),
-        ("rq-cin-break", "legacy::\n  a::f"),
-        ("rq-cin-vtab", "legacy\x0b::a::f"),
-        ("rq-cin-ff", "legacy\x0c::a::f"),
+        ("rq-cin-splice", "legacy::\\\n a::f"),
+        ("rq-cin-splice-blank", "legacy::a \\\n ::f"),
+        ("rq-cin-mixed", "legacy::\n a::/*c*/f"),
+        ("rq-cin-mixed-back", "legacy::/*c*/a::\n f"),
     ] {
         let s = one(tag, &[("a.cpp", &src(name))], None, "");
         assert_refused_pins(&s, "a.cpp", name, Reason::CommentInName, &["legacy::a::f()"]);
     }
     // N1, a known over-refusal: the `template` keyword sits in the gap before
-    // the last component, so the length rule refuses a name a respelling
-    // would keep (`acme::a::template f<int>`). Kiln WP-4309 settles it.
+    // the last component (Kiln's `Other`), so a name is refused that a
+    // respelling could keep (`acme::a::template f<int>`).
     let tsrc = "namespace legacy { namespace a { template <class T = int> inline int f() { return 1; } } }\nint main() { return legacy::a::template f<int>() - 1; }\n";
     let s = one("rq-cin-template", &[("a.cpp", tsrc)], None, "");
     assert_refused_pins(
@@ -6771,6 +6771,28 @@ fn rq_comment_in_name_refuses() {
         Reason::CommentInName,
         &["legacy::a::f"],
     );
+}
+
+/// WP-904 (`spec/landed/migrate/WP-904.md`): white space beside a `::` of a name, as
+/// Kiln's `qualified_name_gaps` answers it, is copied before the last component of the
+/// replacement, in source order.
+#[test]
+fn rq_white_space_in_a_name_is_kept_before_its_last_component() {
+    for (tag, name, image) in [
+        ("rq-ws-blank", "legacy :: a::f", "acme::a::  f"),
+        ("rq-ws-break", "legacy::\n  a::f", "acme::a::\n  f"),
+        ("rq-ws-vtab", "legacy\x0b::a::f", "acme::a::\x0bf"),
+        ("rq-ws-ff", "legacy\x0c::a::f", "acme::a::\x0cf"),
+        ("rq-ws-each", "legacy\n::\ta \n ::  f", "acme::a::\n\t \n   f"),
+        ("rq-ws-global", "::\nlegacy::a:: f", "::acme::a::\n f"),
+    ] {
+        let text = format!(
+            "namespace legacy {{ namespace a {{ inline int f() {{ return 1; }} }} }}\nint main() {{ return {name}() - 1; }}\n"
+        );
+        let s = one(tag, &[("a.cpp", &text)], None, "");
+        let c = s.claim("a.cpp", name);
+        assert_eq!((c.stance, c.image.as_str()), (Stance::Replace, image), "{c:?}\n{}", dump(&s));
+    }
 }
 
 /// K3 case (WP-249 oracle, `render_sfh1_*`): Kiln WP-4290 supplies the

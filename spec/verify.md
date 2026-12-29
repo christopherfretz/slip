@@ -516,7 +516,8 @@ is a **dependency entity** if
   one named by an owned macro is a read of it, `r4b`, refused); (V2)
   every read-only instance that this build enters through read-only
   text outside every owned or influenced group, under an inclusion
-  directive that is not computed (g), is taken as entered there too
+  directive that is not computed (g), or under a closed world is judged
+  as a written one (g), is taken as entered there too
   (limit (iv): an assumption, not a fact of every variant; an owned
   `#undef` of a read-only guard re-enters here a file a variant skips,
   `r2a`, accepted; an instance entered under an owned or influenced
@@ -577,7 +578,16 @@ is a **dependency entity** if
   malformed, `<order>` is indeterminate with this rule's cause naming
   the directive: the dependency's build may enter another file
   (`wp180r3_computed_include_in_ro_context_refused`). The operand is
-  not judged. (h) **guard skips.** A name is *disturbed* when it is
+  not judged, unless the run declares its closed world. Then a directive
+  that names a file, is not influenced and lies in an ordered stream is
+  judged as the inclusion of the same header written out, when the record
+  says what its operand read and each definition read is clean: made by a
+  directive that is neither owned nor influenced, of a name that is not
+  disturbed (h), and not a builtin
+  (`wp901_clean_computed_include_is_judged_as_written`,
+  `wp901_computed_include_with_an_unclean_operand_refused`;
+  `spec/landed/verify/WP-901.md`; what this accepts wrongly is limit
+  (vii)). (h) **guard skips.** A name is *disturbed* when it is
   evented or an owned or influenced directive ever defined or undefined
   it. If an inclusion of a read-only file, in any context, is
   skipped by its guard and the guard macro is disturbed, `<order>` is
@@ -734,7 +744,8 @@ is a **dependency entity** if
   / `#endif` without `-DA`; `h04`, `g03n`, `g03a`), because Kiln records
   no macro directives in skipped groups (WP-3728 records only the
   inclusion family), until a token-level content check of skipped groups;
-  (L2) a computed inclusion whose header name comes from a `-D` macro
+  (L2) a computed inclusion whose header name comes from a `-D` macro,
+  which a closed world accepts and the open one refuses (g)
   (`#include CFG`, and `#include_next`/`#import` alike; `g10`,
   `WA-g2`), because the stream records no reads for inclusion operands
   at this pin (Kiln WP-3828 records them; `#if !__has_include(CFG)` is a
@@ -835,7 +846,8 @@ is a **dependency entity** if
   read of `__COUNTER__`, `__LINE__`, `__FILE__`, `__FILE_NAME__`,
   `__BASE_FILE__`, `__INCLUDE_LEVEL__` (`c3`, `h08`, `i05`, `i17`); every
   translation unit that reaches a computed inclusion in read-only text,
-  whatever its outcome (`k_r3_once`, `k_r3_guard`); every guard skip of a
+  whatever its outcome (`k_r3_once`, `k_r3_guard`), under a closed world
+  only one whose operand is not clean (g); every guard skip of a
   disturbed guard, and every once or import skip of a file an influenced
   inclusion entered (`wp180r3_interim_over_refusals`); a state builtin
   read in an owned header's own guard, not exempt for its own file
@@ -853,7 +865,21 @@ is a **dependency entity** if
   `known_limit_wp247_once_record_at_expansion_location`). A `#pragma
   once` in a skipped group (`vg`) is limit (ii); command-line once and
   guard skips (`vc3`, `vc5`) are counted under limit (iii). Clang 19
-  proofs: `refs/archive/design-180r3`. The
+  proofs: `refs/archive/design-180r3`; (vii) **a computed inclusion that
+  names another file in a build the database does not show**: under a
+  closed world (g) accepts it, the change is published, and that build can
+  have another value afterwards. The open world refuses the first three.
+  An identifier that the operand leaves unexpanded has no read, so an owned
+  `#undef` of it is not seen
+  (`wp901_known_limit_closed_world_identifier_left_in_the_operand`); the
+  other definition of the operand is in a group skipped here, which records
+  none (limit (ii);
+  `wp901_known_limit_closed_world_operand_defined_in_a_skipped_group`); the
+  operand is a command-line macro
+  (`wp901_known_limit_closed_world_operand_of_the_command_line`); and the
+  same choice between two inclusions that are written out, which both worlds
+  accept
+  (`wp901_known_limit_closed_world_written_choice_in_a_skipped_group`). The
   dependency was compiled against what it
   includes, so its binary bakes in the types, typedefs, exception types
   and RTTI of an owned header it includes: moving them breaks it
@@ -2986,9 +3012,9 @@ reads the literal through a pointer (`__builtin_object_size`,
 `__builtin_strlen`) leaves a string site. It is accepted although its
 value changes when the call is evaluated at run time, or initializes a
 variable that is not a constant. A constant here is a `constexpr`
-variable, or a `static` or namespace-scope `const` variable of integral
-or enumeration type that is neither `volatile` nor `thread_local` and
-whose initializer is a constant expression (one that calls
+variable, or a variable with static or thread storage duration, whatever
+its type, whose initializer is a constant expression (Kiln evaluates each
+since its WP-5584; one that calls
 `__builtin_object_size` with type 0 or 2 on the literal is not). As an enumerator, a case
 label, an array bound or the value of a constant, the changed value is a
 finding, in a template for each instantiation. In a template that no
@@ -4278,6 +4304,8 @@ changed files from the store, leaving the files on disk untouched.
    `spec/landed/exec/WP-074.md` §5: G1, L1, G5 and G6 do not run);
    `comparable` (§3). The first that fails makes
    the verdict `unverifiable` with the reason of §5.3, and the job ends.
+   Guard W runs before RB, in either form, when the judge of a migration names
+   its rule (WP-905).
    L1 reads the lookups of the step 1 parse (Kiln's lookup log, asked for
    by `slip_kiln::ParseOptions::lookups`).
 3. Compare group sums (`at_sums`, §4.1). If they are equal and no group
@@ -4408,6 +4436,7 @@ or carry the fact before enabling reuse.
 | S | step 2, overlay form, after O2 (the subject's sums): every entry of the pre shard's `inputs` whose path the overlay names has the overlay's `pre` size and content digest (the overlay was made from the pre-image the map phase read); then O2 (ii), over every entry | `pre-image: the overlay was made from another <path> than the map phase read` (the first such path, in path order); then O2 (ii)'s |
 | O-spans | step 2, overlay form (`OVLY` version 2 with spans, WP-188): for every loaded file of the overlay, the pre bytes on disk match `file.pre` and outside `file.spans` `pre` and `post` are byte-for-byte equal gap by gap and end with equal tails (`edits.md` §7.1) | `overlay: spans do not match the contents` |
 | N2 | step 2, tree form other than the identity, after N1, and overlay form (with no subject root, every place): the pre shard has a `found` section (`model.md` §8.8), and (i) for each place of it in path order, under a subject root or not, the place as written, walked now (its real path; when it does not exist, the real path of its deepest prefix that does, then the rest as written), is the path of the input it led to, or the place and that input are now the same file (device and file number, links followed: a hard link the front end read as the input's buffer); (ii) after (i), twice, for each two inputs of the pre shard: each at its recorded path, and each taken where the post parse would read it (an input under a subject root, as O2 (ii) judges it on the path as recorded, at its post tree's counterpart `p/x`; any other at its path); of each pair both of whose members exist there: they are one file there (device and file number, links followed) exactly when one class of the section holds both | `pre-image: the map shard has no record of where its lookups led (run `slip parse` again)`; (i) `pre-image: <place> now leads to <walk>, not to <input> (run `slip parse` again)` (the first place); (ii) `pre-image: <a> and <b> are one file now, two at the map phase (run `slip parse` again)` or `pre-image: <a> and <b> were one file at the map phase, two now (run `slip parse` again)` (the first pair `a < b` of either comparison, by index into `inputs`, the inputs' recorded paths) |
+| W | step 2, only when the judge of a migration names its rule: every argument-dependent lookup of the step 1 parse that the extraction of `migrate.md` §2.2, kind 7, reads is whole for the move, by item (8) there | `lookup_unknown: <text of item (8)>`, the text the extraction stops with |
 | RB | step 2, tree form other than the identity and overlay form, after the form's other guards: no row of the step 1 walk's `declares` (§9.1) with `left > 0` names a **frozen** rebuilt file: in the overlay form any rebuilt file, in the tree form one whose subject path is under no subject root. Rows that only have `mapped` or `left_kept` are accounting (WP-118) | `post-image: <file> is rebuilt and still declares an entity under the name rule <index> says was left; an overlay holds no regenerated file (verify a post tree: slip verify --root … --post …)`; tree form: `post-image: <file> is rebuilt, is under no root of the image, and still declares an entity under the name rule <index> says was left; give its directory as a root (--root <dir> --post <regenerated dir>)` (the first such row, by file then rule) |
 | O3 | step 2, overlay form, beside O1: no path of the overlay's `files` has class rebuilt under `Declared.files` (WP-118) | `post-image: the overlay names <path>, a rebuilt file` (the first, in path order) |
 | C | step 2: `comparable(pre, post)` | `digests: <its message>` |
@@ -6713,7 +6742,7 @@ operands `f10`, a same-either-way `__COUNTER__`/`__LINE__` read, the per-macro
 breakdown crediting each macro of a site's union with the site's whole
 count) and under-counts L1–L7 (directives in a skipped group `MF-g1`;
 macro-named `#include` `WA-g2`, `g10`, refused by §2.1 (g) in read-only
-text; `#line` `h09`, `h09b`, refused by §2.1 (f); macros the observer
+text unless a closed world accepts it; `#line` `h09`, `h09b`, refused by §2.1 (f); macros the observer
 never mentions; predefines and other flags; a `-D` macro whose
 replacement in the dependency's build would run a stack event or
 `__COUNTER__`, or name another macro in a pragma operand, `k1`–`k4`;
@@ -6767,7 +6796,8 @@ the walk keeps the first inclusion influenced throughout;
 design 180r3): under F1, rule (2) (d), (f), (g), (h) refuse every judged
 read of an evented name or of `__COUNTER__`, `__LINE__`,
 `__INCLUDE_LEVEL__`, every translation unit that reaches a computed
-inclusion in read-only text and every guard skip of a disturbed guard,
+inclusion in read-only text (under a closed world, one whose operand is not
+clean) and every guard skip of a disturbed guard,
 named over-refusals until the rule moves onto Kiln's shadow preprocess
 (P3). A push and its pop both hidden in owned macros (`j1`), an
 owned-chosen stack operand naming a macro with no other stack event

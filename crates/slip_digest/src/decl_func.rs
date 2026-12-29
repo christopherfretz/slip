@@ -419,6 +419,11 @@ fn rebuild_var_spec(spec: VarSpec) -> VarSpec {
         // WP-3583): accounted for, not written.
         .with_retired(spec.is_retired())
         .with_placeholder(spec.placeholder())
+        // `0-init-final`, `0-dtor-final` and `0-init-noted` (`out`, Kiln WP-5584):
+        // verdicts about the initializer, accounted for, not written.
+        .with_init_final(spec.is_init_final())
+        .with_dtor_final(spec.is_dtor_final())
+        .with_init_noted(spec.is_init_noted())
 }
 
 /// `ParamData` (§5.4) of the parameter `d`.
@@ -869,7 +874,10 @@ pub(crate) mod tests {
             .with_exception_var(true)
             .with_cxx_for_range(true)
             .with_inline_implied(true)
-            .with_placeholder(slip_kiln::kiln::ast::decl::VarPlaceholder::GnuAutoType);
+            .with_placeholder(slip_kiln::kiln::ast::decl::VarPlaceholder::GnuAutoType)
+            .with_init_final(true)
+            .with_dtor_final(true)
+            .with_init_noted(true);
         assert_eq!(super::rebuild_var_spec(v).bits(), v.bits());
     }
 

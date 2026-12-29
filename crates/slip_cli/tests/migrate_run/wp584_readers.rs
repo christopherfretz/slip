@@ -302,11 +302,9 @@ int main() { return c(legacy::A{1}); }
             ),
         );
         let row = ("finding", "DerivedChanged");
-        assert_eq!(
-            run.stopped("budget_exhausted"),
-            BTreeMap::from([("m.cpp", vec![row])]),
-            "{name}"
-        );
+        // The value of `s` holds the changed text too (Kiln WP-5584).
+        let rows = vec![row; if name == "overload-string" { 2 } else { 1 }];
+        assert_eq!(run.stopped("budget_exhausted"), BTreeMap::from([("m.cpp", rows)]), "{name}");
         let image = judged_image(&run.root, &run.summary);
         let mut clang = oracle::oracle().link();
         clang.arg(format!("-std={STANDARD}")).arg("-w").arg(image.join("m.cpp"));

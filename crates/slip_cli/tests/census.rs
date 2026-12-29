@@ -282,7 +282,8 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
     };
     let outside = class("static const int m; }; template<class T> const int C<T>::m=3;");
     // These two stay refused, whatever becomes of the other constants: g++ 13
-    // and 14 run both at start-up, clang++ 19 the second one.
+    // and 14 run both at start-up, clang++ 19 the second one. The front end
+    // finds no constant in either (Kiln WP-5584).
     let infinite = class("static double m; }; template<class T> double C<T>::m=1.0/0.0;");
     let later = class(
         "static int m; }; extern const int k; template<class T> int C<T>::m=k; \
@@ -324,8 +325,8 @@ fn a_function_that_runs_by_itself_and_an_undeclared_constant_count() {
         let rows = [
             (&marked, [1, 0]),
             (&outside, [0, 1]),
-            (&infinite, [0, 1]),
-            (&later, [0, 1]),
+            (&infinite, [1, 0]),
+            (&later, [1, 0]),
             (&inside, [0, 0]),
             (&unused, [0, 0]),
             (&used, [1, 0]),

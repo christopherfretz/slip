@@ -523,6 +523,7 @@ impl Engine<'_, '_> {
             if !reader.accepted && reader.rows.is_empty() {
                 let why = reasons(o);
                 let row = rows::named(&why, Digest([0; 32]));
+                let why = report.unverifiable_reason(&id).map_or(why, str::to_owned);
                 rows.add(id, row, "no_verdict", Value::Str(why));
                 reader.rows.insert(row.0);
                 reader.untargeted.insert(row.0);

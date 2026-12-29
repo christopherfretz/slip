@@ -657,3 +657,176 @@ fn closure_unobserved_excluded_entry_in_second_database_does_not_escape() {
     assert!(se.contains("closure_gap:") && se.contains("def.cpp"), "{se}");
     assert!(!root.join("unobs-final.patch").exists());
 }
+
+const LINK_H: &str = "#pragma once\nnamespace legacy {\nint f();\n}\n";
+const LINK_DEF: &str = "#include \"h.h\"\nnamespace legacy {\nint f() { return 0; }\n}\n";
+const LINK_USER: &str = "#include \"h.h\"\nint main() { return legacy::f(); }\n";
+
+/// Runs `h.h`, `def.cpp` and `user.cpp` in the owned `src` (both units
+/// compiled) with `--unobserved src/fixtures`. `files` and `links`
+/// (`(link, target)`) are relative to the scratch root, so `shared/` is
+/// outside every `--owned` and `--unobserved` path. `left_out` is one more
+/// unit of the database, which `--only` leaves out of the run.
+#[cfg(unix)]
+fn run_link_case(
+    tag: &str,
+    files: &[(&str, &str)],
+    links: &[(&str, &str)],
+    left_out: Option<&str>,
+) -> (case_scratch::Scratch, i32, String, String) {
+    let root = test_root(tag);
+    let src = root.join("src");
+    fs::create_dir_all(src.join("fixtures")).unwrap();
+    let base = [("src/h.h", LINK_H), ("src/def.cpp", LINK_DEF), ("src/user.cpp", LINK_USER)];
+    for (rel, content) in base.iter().chain(files) {
+        let p = root.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, content).unwrap();
+    }
+    for (link, target) in links {
+        let p = root.join(link);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(root.join(target), &p).unwrap();
+    }
+    let mut units = vec!["def.cpp", "user.cpp"];
+    units.extend(left_out);
+    let cdb = write_cdb(&src, oracle::oracle().as_command_word(), &units);
+    let mut args = os(&["migrate", "run", "--db"]);
+    args.push(cdb.as_os_str().into());
+    if left_out.is_some() {
+        args.extend(os(&["--only", "def.cpp", "--only", "user.cpp"]));
+    }
+    args.extend(os(&["--from", "legacy", "--to", "acme", "--owned"]));
+    args.push(src.as_os_str().into());
+    args.push("--unobserved".into());
+    args.push(src.join("fixtures").into_os_string());
+    for (flag, name) in [
+        ("--store", "store"),
+        ("--rounds-dir", "rounds"),
+        ("--summary", "summary.json"),
+        ("--vfs", "vfs.json"),
+        ("--declared", "declared.decl"),
+        ("--patch", "final.patch"),
+    ] {
+        args.push(flag.into());
+        args.push(root.join(name).into_os_string());
+    }
+    args.extend(os(&["-j", "1"]));
+    let (rc, so, se) = run_slip_env(&args, Some("1"));
+    (root, rc, so, se)
+}
+
+/// A symlink in an `--unobserved` owned directory whose target lies outside
+/// every `--owned` and `--unobserved` path (a shared fixture linked into a test
+/// directory) is unobserved at its own location: no `closure_gap`, and the
+/// target is reported (spec/migrate.md "Run-level closure check", item 1).
+#[cfg(unix)]
+#[test]
+fn symlink_in_unobserved_dir_to_outside_file_does_not_refuse() {
+    let (root, rc, so, se) = run_link_case(
+        "cg-link-unobs-outside",
+        &[("shared/machines.ini", "[a]\nb=c\n")],
+        &[("src/fixtures/machines.ini", "shared/machines.ini")],
+        None,
+    );
+    assert_eq!(
+        rc, 0,
+        "a symlink in an unobserved directory must not refuse: stdout={so}\nstderr={se}"
+    );
+    assert!(!se.contains("closure_gap"), "stderr={se}");
+    assert!(root.join("final.patch").exists());
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let unobs = strs(&summary, "unobserved_files");
+    assert_eq!(unobs.len(), 1, "{unobs:?}");
+    assert!(unobs[0].ends_with("/shared/machines.ini"), "{unobs:?}");
+    assert_eq!(get_u64(&summary, "unread_owned_headers_count"), Some(0));
+}
+
+/// The same link in an owned directory that is not `--unobserved` refuses,
+/// also when an unobserved directory links the same target: the waiver is of
+/// one location, not of the target (spec/migrate.md "Run-level closure check",
+/// item 3).
+#[cfg(unix)]
+#[test]
+fn symlink_in_observed_dir_to_outside_file_refuses() {
+    for (tag, links) in [
+        ("one", &[("src/data/machines.ini", "shared/machines.ini")][..]),
+        (
+            "both",
+            &[
+                ("src/data/machines.ini", "shared/machines.ini"),
+                ("src/fixtures/machines.ini", "shared/machines.ini"),
+            ][..],
+        ),
+    ] {
+        let (root, rc, so, se) = run_link_case(
+            &format!("cg-link-obs-outside-{tag}"),
+            &[("shared/machines.ini", "[a]\nb=c\n")],
+            links,
+            None,
+        );
+        assert_eq!(rc, 2, "{tag}: stdout={so}\nstderr={se}");
+        assert!(
+            se.contains("closure_gap: 1 owned file(s)") && se.contains("/shared/machines.ini"),
+            "{tag}: {se}"
+        );
+        assert!(!root.join("final.patch").exists(), "{tag}: refused run must emit no patch");
+    }
+}
+
+/// A symlink in an `--unobserved` directory waives nothing about a target that
+/// is itself owned: an unread header stays an unread owned header and is not
+/// reported as unobserved, and an unread `.inc` refuses (spec/migrate.md
+/// "Run-level closure check", items 2 and 3).
+#[cfg(unix)]
+#[test]
+fn symlink_in_unobserved_dir_to_unread_owned_file_keeps_its_verdict() {
+    let unread = "#pragma once\nnamespace legacy {\ninline int g() { return 1; }\n}\n";
+    let (root, rc, so, se) = run_link_case(
+        "cg-link-unobs-owned-header",
+        &[("src/unread.h", unread)],
+        &[("src/fixtures/unread.h", "src/unread.h")],
+        None,
+    );
+    assert_eq!(rc, 0, "stdout={so}\nstderr={se}");
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let headers = strs(&summary, "unread_owned_headers");
+    assert_eq!(headers.len(), 1, "{headers:?}");
+    assert!(headers[0].ends_with("/src/unread.h"), "{headers:?}");
+    let unobs = strs(&summary, "unobserved_files");
+    assert!(unobs.is_empty(), "an owned header is not unobserved through a link: {unobs:?}");
+
+    let (root, rc, so, se) = run_link_case(
+        "cg-link-unobs-owned-inc",
+        &[("src/impl.inc", "namespace legacy {\nint g() { return 1; }\n}\n")],
+        &[("src/fixtures/impl.inc", "src/impl.inc")],
+        None,
+    );
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(
+        se.contains("closure_gap: 1 owned file(s)") && se.contains("/src/impl.inc"),
+        "stderr={se}"
+    );
+    assert!(!root.join("final.patch").exists(), "refused run must emit no patch");
+}
+
+/// A link in an `--unobserved` directory to the main file of a database unit
+/// refuses although the target is outside `--owned`: a unit that `--only` leaves
+/// out belongs to an observed configuration (spec/migrate.md "Run-level closure
+/// check", item 1, the exception).
+#[cfg(unix)]
+#[test]
+fn symlink_in_unobserved_dir_to_database_unit_refuses() {
+    let (root, rc, so, se) = run_link_case(
+        "cg-link-unobs-db-unit",
+        &[("shared/extra.cpp", "namespace legacy {\nint g() { return 1; }\n}\n")],
+        &[("src/fixtures/extra.cpp", "shared/extra.cpp")],
+        Some("../shared/extra.cpp"),
+    );
+    assert_eq!(rc, 2, "stdout={so}\nstderr={se}");
+    assert!(
+        se.contains("closure_gap: 1 owned file(s)") && se.contains("/shared/extra.cpp"),
+        "stderr={se}"
+    );
+    assert!(!root.join("final.patch").exists(), "refused run must emit no patch");
+}

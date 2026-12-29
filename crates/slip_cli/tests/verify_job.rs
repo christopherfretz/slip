@@ -145,6 +145,7 @@ impl Tree {
             pre: 0,
             declared,
             declared_id,
+            moved: None,
             image: self.image(),
             symbols: None,
             limit: 64,

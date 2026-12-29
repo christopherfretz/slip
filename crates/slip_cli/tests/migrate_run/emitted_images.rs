@@ -118,6 +118,21 @@ impl Ran {
         }
     }
 
+    /// In the image `acme::S` would be the class by a directive and the `int` of an unnamed
+    /// namespace, and g++ took the `int` without a message. Since Kiln WP-6279 the front end
+    /// refuses `struct acme::S` there, as Clang does, so with ladders the run writes the class
+    /// by its own namespace, and the right image is published.
+    pub fn respelled(&self, compiler: &Compiler, standard: &str, value: i32) {
+        self.published(compiler, standard, [value, value]);
+        assert!(self.patch.contains("struct acme::v1::S *p"), "{}: {}", self.at, self.patch);
+    }
+
+    /// The same without ladders: the run has no other spelling, and nothing is published.
+    pub fn not_respelled(&self) {
+        let stop = get_str(&self.summary, "stop_reason");
+        assert_eq!((stop, &*self.patch), (Some("base_verified"), ""), "{}", self.at);
+    }
+
     /// The difference is not in `any`, which only gives the source a symbol.
     pub fn not_any(&self, reader: &Value) {
         let first = get_str(reader, "first").unwrap_or_default();
@@ -577,6 +592,19 @@ bool any(other::It a) { return a != other::Any(a); }
 /// functions that stay have a symbol.
 #[test]
 fn wp713_limit_a_function_that_only_the_image_calls_has_no_name() {
+    let sum = SUMMED.replace("bool any(other::It a) { return a != other::Any(a); }\n", "");
+    assert_ne!(sum, SUMMED);
+    let sum = format!("{sum}int main() {{ return legacy::run(); }}\n");
+    let program = Program { tag: "only-image-for", dep: RANGE, main: &sum };
+    for standard in STANDARDS {
+        let ran = program.run_with(&clang(), standard, LADDERS[0], &["-O0"]);
+        ran.refused_for("cannot be compared: the symbol is in one text only");
+    }
+}
+
+/// Such images with g++, which are not written any more: see [`Ran::respelled`].
+#[test]
+fn wp713_an_image_that_calls_another_function_with_gcc_is_not_written() {
     let which = "namespace legacy {
 namespace v1 { struct S { int v; }; }
 using namespace v1;
@@ -585,31 +613,15 @@ inline int which(legacy::v1::S *) { return 13; }
 inline int which(void *) { return 11; }
 int main() { struct legacy::S *p = nullptr; return which(p); }
 ";
-    let dep = OTHER_TYPE;
-    let sum = SUMMED.replace("bool any(other::It a) { return a != other::Any(a); }\n", "");
-    assert_ne!(sum, SUMMED);
-    let sum = format!("{sum}int main() {{ return legacy::run(); }}\n");
-    let gccs = gccs("a function that only the image calls");
-    let clang = [clang()];
-    // Clang does not compile the first two and reads the third otherwise, g++
-    // the other way round.
     let alike = format!("{ALIKE}{OTHER_TYPE}");
-    let one = "cannot be compared: the symbol is in one text only";
-    // The two are paired by their order (WP-862 §1), and differ.
-    let no = "the compiler emits something else: the operand 7 became 50";
-    let programs = [
-        (Program { tag: "only-image", dep, main: which }, &gccs[..], one),
-        (Program { tag: "only-image-alike", dep: &alike, main: ALIKE_MAIN }, &gccs[..], no),
-        (Program { tag: "only-image-for", dep: RANGE, main: &sum }, &clang[..], one),
-    ];
-    for (program, compilers, reason) in programs {
-        for compiler in compilers {
+    for (program, value) in [
+        (Program { tag: "only-image", dep: OTHER_TYPE, main: which }, 13),
+        (Program { tag: "only-image-alike", dep: &alike, main: ALIKE_MAIN }, 7),
+    ] {
+        for compiler in gccs("a function that only the image calls") {
             for standard in STANDARDS {
-                let ran = program.run_with(compiler, standard, LADDERS[0], &["-O0"]);
-                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
-                let why = get_str(reader, "reason").unwrap();
-                assert!(why.contains(reason), "{}: {why}", ran.at);
-                assert_eq!(ran.patch, "", "{}", ran.at);
+                let ran = program.run_with(&compiler, standard, LADDERS[0], &["-O0"]);
+                ran.respelled(&compiler, standard, value);
             }
         }
     }
@@ -678,8 +690,7 @@ namespace dep { struct Ref { const char *p = nullptr; unsigned long n = 0; }; }
 
 /// §3: with `-fPIC` g++ gives a function that calls itself a second, local name,
 /// `walk.localalias`. No other file sees it and the front end does not know it.
-/// The right image is published. In the wrong one the call in `main` goes to the
-/// other `which`, as in the test below, and the reason is that and not the name.
+/// The right image is published, also where the second type of the test below is there.
 #[test]
 fn wp713_a_function_that_calls_itself_by_a_local_name_is_compared() {
     let walk = "namespace legacy {
@@ -691,7 +702,6 @@ int which(legacy::v1::S *) { return 7; }
 int which(void *) { return 50; }
 int main() { struct legacy::S *p = nullptr; return legacy::walk(1, which(p)); }
 ";
-    let other = "namespace acme { namespace { typedef int S; } }\n";
     let flags = ["-O2", "-fPIC"];
     for gcc in gccs("a function that calls itself with -fPIC") {
         for standard in STANDARDS {
@@ -704,12 +714,9 @@ int main() { struct legacy::S *p = nullptr; return legacy::walk(1, which(p)); }
                 let text = compile.arg(ran.root.join("src/m.cpp")).output().unwrap().stdout;
                 let text = String::from_utf8(text).unwrap();
                 assert!(text.contains(".set\t_ZN6legacy4walkEii.localalias"), "{}", ran.at);
-                let wrong = Program { tag: "calls-itself-wrong", dep: other, main: walk };
-                let ran = wrong.run_with(&gcc, standard, mode, &flags);
-                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
-                let why = get_str(reader, "reason").unwrap();
-                assert!(why.contains(SAID), "{}: {why}", ran.at);
-                assert_eq!(ran.patch, "", "{}", ran.at);
+                let two = Program { tag: "calls-itself-two", dep: OTHER_TYPE, main: walk };
+                let ran = two.run_with(&gcc, standard, mode, &flags);
+                ran.respelled(&gcc, standard, 7);
             }
         }
     }
@@ -719,13 +726,11 @@ int main() { struct legacy::S *p = nullptr; return legacy::walk(1, which(p)); }
 /// unnamed namespace. Clang refuses `struct acme::S` there, and g++ takes the
 /// `int` without a message, so the call goes to the other `which`.
 ///
-/// This test rests on the front end, which accepts that image too. Once it
-/// does not, verify refuses the reader first: then the two answers change, and
-/// nothing wrong is published with ladders before and after. The comparison
-/// alone has the program in `emitted::judge`, with an image written by hand.
+/// The front end accepted that image too until Kiln WP-6279, and the comparison
+/// refused it. A run without ladders published it. The comparison alone has the
+/// program in `emitted_module::judged`, with an image written by hand.
 #[test]
-fn wp713_a_name_that_only_gcc_reads_as_another_type_is_refused() {
-    let dep = "namespace acme { namespace { typedef int S; } }\n";
+fn wp713_a_name_that_only_gcc_reads_as_another_type_is_not_written() {
     let main = "namespace legacy {
 namespace v1 { struct S { int v; }; }
 using namespace v1;
@@ -734,21 +739,13 @@ int which(legacy::v1::S *) { return 7; }
 int which(void *) { return 50; }
 int main() { struct legacy::S *p = nullptr; return which(p); }
 ";
-    let program = Program { tag: "other-type", dep, main };
+    let program = Program { tag: "other-type", dep: OTHER_TYPE, main };
     for compiler in gccs("a class behind a name of an unnamed namespace") {
         for standard in ["c++17", "c++20", "c++23"] {
             for mode in LADDERS {
-                let ran = program.run(&compiler, standard, mode);
-                ran.refused(mode, "verified");
-                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
-                let why = get_str(reader, "reason").unwrap();
-                // The instruction before the name is another on each machine.
-                for call in [" _Z5whichPN4acme2v11SE` became `", " _Z5whichPv`"] {
-                    assert!(why.contains(call), "{}: {why}", ran.at);
-                }
+                program.run(&compiler, standard, mode).respelled(&compiler, standard, 7);
             }
-            // KNOWN WRONG: a run without ladders has no comparison.
-            program.run(&compiler, standard, "").published(&compiler, standard, [7, 50]);
+            program.run(&compiler, standard, "").not_respelled();
         }
     }
 }
@@ -772,29 +769,22 @@ int main() {
 ";
 const OTHER_TYPE: &str = "namespace acme { namespace { typedef int S; } }\n";
 
-/// §2: a symbol is its bytes. The image calls the other of two functions that
-/// a demangler prints alike, and is refused for that call. Without the other
-/// type the image is right and is published.
+/// §2: two functions that a demangler prints alike. Where the other type is
+/// there, an image would call the other one, and it is not written: see
+/// [`Ran::respelled`]. Without that type the image is right too.
 #[test]
-fn wp713_a_call_of_a_template_that_prints_alike_is_refused() {
+fn wp713_a_call_of_a_template_that_prints_alike_is_published() {
     let main = format!("int any(int n) {{ return f(n) + f<int>(n); }}\n{ALIKE_MAIN}");
-    let (wrong, right) = (format!("{ALIKE}{OTHER_TYPE}"), ALIKE);
+    let (two, right) = (format!("{ALIKE}{OTHER_TYPE}"), ALIKE);
     for compiler in gccs("two templates that print alike") {
         for standard in STANDARDS {
-            let program = Program { tag: "alike", dep: &wrong, main: &main };
+            let program = Program { tag: "alike", dep: &two, main: &main };
             for mode in LADDERS {
-                let ran = program.run(&compiler, standard, mode);
-                ran.refused(mode, "verified");
-                let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{}", ran.said) };
-                let why = get_str(reader, "reason").unwrap();
-                for call in [" _Z1fIiEiT_` became `", " _Z1fIiEii`"] {
-                    assert!(why.contains(call), "{}: {why}", ran.at);
-                }
+                program.run(&compiler, standard, mode).respelled(&compiler, standard, 7);
                 let twin = Program { tag: "alike-twin", dep: right, main: &main };
                 twin.run(&compiler, standard, mode).published(&compiler, standard, [7, 7]);
             }
-            // KNOWN WRONG: a run without ladders has no comparison.
-            program.run(&compiler, standard, "").published(&compiler, standard, [7, 50]);
+            program.run(&compiler, standard, "").not_respelled();
         }
     }
 }
@@ -1434,8 +1424,6 @@ fn wp713_one_reader_is_published_unconfirmed_by_its_name() {
     assert!(said.contains("2 commands compile `") && said.contains("name one of "), "{said}");
 }
 
-/// Where g++ takes the other `which` in the image without a message.
-const OTHER: &str = "namespace acme { namespace { typedef int S; } }\n";
 const WHICH: &str = "namespace legacy {
 namespace v1 { struct S { int v; }; int moved(); }
 using namespace v1;
@@ -1446,8 +1434,8 @@ char (&which(void *))[50];
 
 /// §3: g++ writes the label of an `asm` as it stands, here with characters that
 /// the comparison writes around the text of a constant. Such a label would look
-/// like one text before and after the move, and the image that returns 50 and
-/// not 7 would pass. Two texts that differ are refused if one has such a
+/// like one text before and after the move, and an image that returns 50 and
+/// not 7 would pass. None is written here: see [`Ran::respelled`]. Two texts that differ are refused if one has such a
 /// character, and KNOWN LOSS: also where the image is right. One that the
 /// comparison does not write is a character like any other.
 #[test]
@@ -1483,24 +1471,27 @@ int main() {
             ] {
                 let main = main.replace("MARK", mark).replace("END", end);
                 let moved = "int legacy::v1::moved() { return 1; }\n";
-                for (image, dep, more, after) in
-                    [("wrong", OTHER, "", 50), ("right", "", "", 7), ("moved", "", moved, 7)]
+                for (image, dep, more) in
+                    [("two", OTHER_TYPE, ""), ("right", "", ""), ("moved", "", moved)]
                 {
                     let main = main.replace("MORE", more);
                     let tag = &format!("label-{tag}-{image}");
                     let program = Program { tag, dep, main: &main };
-                    // KNOWN WRONG: a run without ladders has no comparison.
                     let ran = program.run(&compiler, standard, "");
-                    ran.published(&compiler, standard, [7, after]);
+                    if image == "two" {
+                        ran.not_respelled();
+                    } else {
+                        ran.published(&compiler, standard, [7, 7]);
+                    }
                     for mode in LADDERS {
                         let ran = program.run(&compiler, standard, mode);
                         match named {
-                            // Its two texts are the same bytes.
+                            // Their two texts are the same bytes.
+                            _ if image == "two" => ran.respelled(&compiler, standard, 7),
                             _ if image == "right" => {
                                 ran.published(&compiler, standard, [7, 7]);
                             }
                             Some(named) => ran.refused_for(named),
-                            None if image == "wrong" => ran.refused_for(SAID),
                             None => ran.published(&compiler, standard, [7, 7]),
                         }
                     }

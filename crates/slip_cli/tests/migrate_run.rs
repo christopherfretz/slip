@@ -3583,6 +3583,8 @@ mod no_moved_name;
 #[path = "migrate_run/refused.rs"]
 mod refused;
 
+#[path = "migrate_run/computed_include.rs"]
+mod computed_include;
 #[path = "migrate_run/header_included_twice.rs"]
 mod header_included_twice;
 #[path = "migrate_run/tag_heads.rs"]
@@ -3827,7 +3829,19 @@ mod wp827_friend_lines;
 
 #[path = "migrate_run/expansion_error_place.rs"]
 mod expansion_error_place;
+#[path = "migrate_run/friend_block_5751.rs"]
+mod friend_block_5751;
+#[path = "migrate_run/front_end_fix_6863.rs"]
+mod front_end_fix_6863;
+#[path = "migrate_run/name_gaps.rs"]
+mod name_gaps;
 #[path = "migrate_run/refuted_name_holds.rs"]
 mod refuted_name_holds;
+#[path = "migrate_run/static_init_5584.rs"]
+mod static_init_5584;
+#[path = "migrate_run/static_texts_5584.rs"]
+mod static_texts_5584;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]
 mod unnamed_namespace_uses;
+#[path = "migrate_run/unsearched_places.rs"]
+mod unsearched_places;

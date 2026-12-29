@@ -49,6 +49,7 @@ use slip_model::Shard;
 use slip_model::verdict::FindingKind;
 use slip_verify::run::RECORDED_PART_COUNTER;
 
+use super::emitted_images::{clang, gccs as gccs_of};
 use super::*;
 
 use super::wp463_ladders::{report, rows};
@@ -89,8 +90,8 @@ struct Program<'a> {
     causes: Vec<&'a str>,
     /// The units that verify lists under `strings` for its image, sorted.
     strings: Vec<&'a str>,
-    /// The first finding of the engine's first judgment: the kind, the node and
-    /// its line. For a program that the other modes keep without giving up its
+    /// The findings of the engine's first judgment, sorted: the kind, the node and
+    /// its line (or header) of each. For a program that the other modes keep without giving up its
     /// reader, so that `why` has no row.
     engine_row: Option<&'a str>,
     /// By path from the owned tree: `<program>.cpp`, `<program>_<file>`, or
@@ -528,13 +529,26 @@ pub(super) fn rejecting(shard: &Shard) -> Option<String> {
     row.map(|(_, k, name)| format!("{} {name}", kind(k)))
 }
 
-/// The first finding of a reader that the judged engine rejected.
-fn first_finding(reader: &Value) -> Option<String> {
-    let row = rows(reader, "rows").iter().find(|r| get_str(r, "reason") == Some("finding"))?;
-    let evidence = get_field(row, "evidence")?;
-    let at = get_field(evidence, "pre")?;
-    let [kind, node] = [get_str(evidence, "kind")?, get_str(at, "node")?];
-    Some(format!("{kind} {node} {}", get_u64(at, "line")?))
+/// The findings of a reader that the judged engine rejected. The summary has them
+/// by an id that has the path of the scratch in it, so they are sorted. A row in a header
+/// of the library has the header's name for the line, which differs between versions.
+fn findings(reader: &Value) -> String {
+    let rows = rows(reader, "rows").iter();
+    let rows = rows.filter(|r| get_str(r, "reason") == Some("finding"));
+    let mut found: Vec<_> = rows
+        .map(|row| {
+            let evidence = get_field(row, "evidence").unwrap();
+            let at = get_field(evidence, "pre").unwrap();
+            let [kind, node] = [get_str(evidence, "kind"), get_str(at, "node")].map(Option::unwrap);
+            let path = Path::new(get_str(at, "path").unwrap());
+            if path.starts_with("/usr") {
+                return format!("{kind} {node} {}", path.file_name().unwrap().display());
+            }
+            format!("{kind} {node} {}", get_u64(at, "line").unwrap())
+        })
+        .collect();
+    found.sort_unstable();
+    found.join(", ")
 }
 
 /// What the judged engine does with all programs of a database at once: how many
@@ -673,7 +687,7 @@ fn check_with(
             assert_eq!(first, at_once(tag), "{tag}: readers refused at first, files published");
             for p in left.iter().filter(|p| p.engine_row.is_some()) {
                 let reader = rejected.iter().find(|(reader, _)| p.has(reader, "main"));
-                let row = reader.and_then(|(reader, _)| first_finding(reader));
+                let row = reader.map(|(reader, _)| findings(reader));
                 assert_eq!(row.as_deref(), p.engine_row, "{tag}: {}", p.name);
             }
         }
@@ -986,6 +1000,21 @@ fn write_files(root: &Path, p: &Program<'_>, edit: impl Fn(&str) -> String) {
 /// The run of everything in `root` with `flags` stops with `error` and
 /// publishes nothing.
 fn stops(root: &Path, p: &Program<'_>, mode: &str, flags: &[&str], error: &str) {
+    let compiler = oracle::oracle().as_command_word();
+    let (code, out, err) = run_nothing_published(root, p, mode, flags, compiler);
+    assert_eq!(code, 1, "{}, {mode}: {out}\n{err}", p.name);
+    assert!(err.contains(error), "{}, {mode}: {err}", p.name);
+}
+
+/// Runs everything in `root` with `flags`, for a database of `compiler`. It publishes
+/// nothing. The result has the exit code, the output and the errors.
+fn run_nothing_published(
+    root: &Path,
+    p: &Program<'_>,
+    mode: &str,
+    flags: &[&str],
+    compiler: &Path,
+) -> (i32, String, String) {
     let src = root.join("src");
     let mut sources: Vec<_> = fs::read_dir(&src)
         .unwrap()
@@ -994,7 +1023,7 @@ fn stops(root: &Path, p: &Program<'_>, mode: &str, flags: &[&str], error: &str) 
         .collect();
     sources.sort();
     let sources: Vec<_> = sources.iter().map(String::as_str).collect();
-    let db = write_cdb_standard(&src, oracle::oracle().as_command_word(), &sources, p.standard);
+    let db = write_cdb_standard(&src, compiler, &sources, p.standard);
     let patch = root.join(format!("{mode}.patch"));
     let mut args = os(&["migrate", "run", "--from", "llvm::sys", "--to", "llvm::msys"]);
     args.extend(os(flags));
@@ -1012,10 +1041,9 @@ fn stops(root: &Path, p: &Program<'_>, mode: &str, flags: &[&str], error: &str) 
         args.extend(["--readonly".into(), src.join(file).into()]);
     }
     let (code, out, err) = run_slip_env(&args, Some("1"));
-    assert_eq!(code, 1, "{}, {mode}: {out}\n{err}", p.name);
-    assert!(err.contains(error), "{}, {mode}: {err}", p.name);
     let text = fs::read_to_string(&patch).unwrap_or_default();
     assert!(text.is_empty(), "{}, {mode}: {text}", p.name);
+    (code, out, err)
 }
 
 #[test]
@@ -1040,7 +1068,7 @@ const NOT_WHOLE: &str = "has an argument-dependent lookup that is not whole (not
 #[test]
 fn known_limit_a_lookup_that_is_not_whole_stops_the_run() {
     let programs = programs(MARKED);
-    assert_eq!(programs.len(), 20);
+    assert_eq!(programs.len(), 16);
     for p in &programs {
         let root = test_root(&format!("wp802-marked-{}", p.name));
         write_files(&root, p, str::to_owned);
@@ -1055,6 +1083,52 @@ fn known_limit_a_lookup_that_is_not_whole_stops_the_run() {
             ("engine", &["--judged-control"]),
         ] {
             stops(&root, p, mode, flags, NOT_WHOLE);
+        }
+    }
+}
+
+/// Four programs that the limit had too (`marked_untouched_place.txt`): the move does not
+/// touch the place that was not searched. Verify refuses the reader and nothing is
+/// published, as before the front end had the mark.
+#[test]
+fn a_marked_lookup_with_an_untouched_place_is_left_to_verify() {
+    let programs = programs(include_str!("derived_rows/marked_untouched_place.txt"));
+    assert_eq!(programs.len(), 4);
+    let mut compilers = gccs_of("a marked lookup with an untouched place");
+    compilers.push(clang());
+    for p in &programs {
+        let root = test_root(&format!("wp905-untouched-{}", p.name));
+        write_files(&root, p, str::to_owned);
+        assert_eq!(exit(&root, p, None), p.before, "{}", p.name);
+        // The directive in the lambda brings the destination's `operator==`, by ordinary
+        // lookup. The place that was not searched has no part in it.
+        let moved = root.join("moved");
+        write_files(&moved, p, |text| text.replace("llvm::sys", "llvm::msys"));
+        let by_hand = if is_same(p) { p.before } else { Some(50) };
+        assert_eq!(exit(&moved, p, None), by_hand, "{}", p.name);
+        for compiler in &compilers {
+            for (mode, flags) in [
+                ("ordinary", &[][..]),
+                ("ladders", &["--site-ladders"]),
+                ("engine", &["--judged-control"]),
+                ("closed", &["--judged-control", "--closed-world"]),
+            ] {
+                let at = format!("{}, {mode}, {}", p.name, compiler.name);
+                let mode = format!("{mode}-{}", compiler.name);
+                let (_, out, err) = run_nothing_published(&root, p, &mode, flags, &compiler.path);
+                assert!(!err.contains("lookup_unknown"), "{at}: {out}\n{err}");
+                let summary = fs::read(root.join(format!("{mode}.json"))).unwrap();
+                let summary = json::parse(&summary).unwrap();
+                let refused = if flags.contains(&"--judged-control") {
+                    err.lines().chain(out.lines()).any(|line| {
+                        line.starts_with("first rejected ") && line.ends_with("finding: Changed")
+                    })
+                } else {
+                    let frozen = rows(&summary, "frozen_observers");
+                    frozen.len() == 1 && get_str(&frozen[0], "cause") == Some("verify_rejected")
+                };
+                assert!(refused, "{at}: {out}\n{err}");
+            }
         }
     }
 }
@@ -1250,17 +1324,16 @@ fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
 }
 
 /// The stated limit of `spec/verify.md` §8, "Stringised macro arguments read at run
-/// time": all of the 28 programs print an argument with a name that moves, and look
-/// at the text while they run. 24 read its first character, and the four with
-/// `pointer` in their name count its length. They are published in any of the three
-/// modes, and at their own standard with the engine too. Verify lists each changed
+/// time": all of the 24 programs print an argument with a name that moves, and read
+/// the first character of the text while they run. They are published in any of the
+/// three modes, and at their own standard with the engine too. Verify lists each changed
 /// literal under `strings` (the `//string` lines), and the comparison of the compiled
 /// programs, in the two modes that have it, lists one text for each program
 /// (`spec/landed/migrate/WP-713.md` §4).
 #[test]
 fn a_printed_argument_read_at_run_time_is_published_stated_limit() {
     let strings = programs(include_str!("derived_rows/documented_strings.txt"));
-    assert_eq!(strings.len(), 28);
+    assert_eq!(strings.len(), 24);
     check_with("documented", &strings, &strings, changed);
 }
 

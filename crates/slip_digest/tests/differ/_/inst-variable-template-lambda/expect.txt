@@ -2,3 +2,4 @@
 changed v
 exact derived
 derived-changed v<int>::<definition>
+derived-changed x::<value>

@@ -1,7 +1,8 @@
 //! The texts, numbers and names of types in which what an image emits can
 //! differ from its source (`spec/landed/migrate/WP-713.md` §4). In each wrong
-//! program the image takes another overload, for `struct legacy::S` names
-//! another type there. Its right twin has no such second type.
+//! program for Clang the image finds another operator. Those for g++ took another
+//! overload, for `struct acme::S` named another type. Since Kiln WP-6279 no such
+//! image is written ([`Ran::respelled`]).
 
 use std::collections::BTreeSet;
 
@@ -21,7 +22,7 @@ const ONE_SIDE: &str =
 const NOT_PRINTED: &str =
     "and a changed text is not accepted yet: it does not come from a printed argument";
 
-/// What makes the image take the other overload. In each program `any` calls
+/// What made the image take the other overload. In each program `any` calls
 /// that one too, so that the source has its symbol. No rule touches it, and a
 /// symbol that only the image had would be without a name.
 const SECOND: &str = "namespace acme { namespace { typedef int S; } }\n";
@@ -78,21 +79,22 @@ fn refused_for(ran: &Ran, parts: &[&str]) {
     ran.not_any(reader);
 }
 
-/// Refuses the wrong image of a program with [`SECOND`]. Clang does not
-/// compile it.
-fn refused_with_gcc(tag: &str, main: &str, parts: &[&str]) {
-    each(tag, main, |compiler, _, ran| {
-        let clang = compiler.name == "clang";
-        refused(ran, if clang { &["image: does not compile"] } else { parts });
-    });
+/// `main`, which has [`SECOND`], and its twin without that are published and keep
+/// their value. If a text of them changes, the records of their readers have that.
+fn right(tag: &str, main: &str, value: i32, text_changes: bool) {
+    let texts: &[_] = if text_changes { &[("legacy::one()", "acme::one()")] } else { &[] };
+    right_with(tag, main, value, texts);
 }
 
-/// The right twin of `main` is published and keeps its value. If its text changes, the
-/// record of its reader has that.
-fn twin(tag: &str, main: &str, value: i32, text_changes: bool) {
-    let main = main.replace(SECOND, "");
-    let texts: &[_] = if text_changes { &[("legacy::one()", "acme::one()")] } else { &[] };
-    published_with(&format!("{tag}-twin"), &main, value, texts);
+/// The same, and these are the texts that changed.
+fn right_with(tag: &str, main: &str, value: i32, texts: &[(&str, &str)]) {
+    let twin = main.replace(SECOND, "");
+    assert_ne!(twin, main);
+    each(tag, main, |compiler, standard, ran| {
+        ran.respelled(compiler, standard, value);
+        assert_eq!(changed_texts(ran), texts, "{}", ran.at);
+    });
+    published_with(&format!("{tag}-twin"), &twin, value, texts);
 }
 
 /// `main` is published and keeps its value, and these are the texts that changed.
@@ -191,21 +193,6 @@ int main() { return SAID(legacy::four()) + both(); }
     });
 }
 
-/// Refuses the wrong image of a program with [`SECOND`] for the condition `open`
-/// where the other overload is inlined, and for the call where it is not.
-fn refused_with_gcc_for(tag: &str, main: &str, open: &str) {
-    each(tag, main, |compiler, _, ran| {
-        let part = match (compiler.name, ran.at.contains("-O0")) {
-            ("clang", _) => "image: does not compile",
-            (_, true) => "which",
-            (_, false) => open,
-        };
-        refused(ran, &[part]);
-        let why = get_str(&rows(&ran.summary, "unconfirmed")[0], "reason").unwrap();
-        assert!(part != open || why.ends_with(open), "{}: {why}", ran.at);
-    });
-}
-
 /// Refuses a wrong program that clang compiles. In the image the range-based
 /// `for` of the generic lambda, which stays, finds the other `operator!=`:
 /// `second` runs there and not `first`. Both are inlined, so the code shows
@@ -275,8 +262,8 @@ fn wp713_a_text_or_a_number_of_another_function_is_refused_with_clang() {
     refused_with_clang("length-for", ["number = 13", "number = 11"], length, part);
 }
 
-/// 7 before and 50 after. One text is the one that verify accepted, and the
-/// other is another literal of the source.
+/// One text is the one that verify accepted, and the other is another literal of
+/// the source.
 #[test]
 fn wp713_a_text_that_no_record_explains_is_refused() {
     let main = format!(
@@ -291,8 +278,7 @@ int main() {{
 }}
 "
     );
-    refused_with_gcc("text", &main, &["which", CHANGED]);
-    twin("text", &main, 7, true);
+    right("text", &main, 7, true);
 }
 
 /// WP-883: 7 before and 50 after. Verify accepted the pair of the text that `SAID`
@@ -312,12 +298,12 @@ int main() {{
 }}
 "
     );
-    refused_with_gcc_for("literal-pair", &main, NOT_PRINTED);
+    right("literal-pair", &main, 7, true);
     // The literals read like the argument with the space.
     let spaced = main
         .replace("\"legacy::one()\"", "\"legacy ::one()\"")
         .replace("\"acme::one()\"", "\"acme ::one()\"");
-    refused_with_gcc_for("literal-spaced", &spaced, NO_PAIR);
+    right("literal-spaced", &spaced, 7, true);
     // In the body of a macro the image writes `::acme::one()`.
     let second = "#define PRINT(x) SAID(x)
 #define ONE legacy::one()
@@ -352,10 +338,10 @@ int main() {{
     refused_with_gcc_for("printed-for-literal", &main, ONE_SIDE);
 }
 
-/// 7 before and 50 after. Both are literals of the source, and the second reads
-/// like the first with the name moved.
+/// Both are literals of the source, and the second reads like the first with the
+/// name moved.
 #[test]
-fn wp713_a_text_that_only_looks_renamed_is_refused() {
+fn wp713_a_text_that_only_looks_renamed_is_not_taken() {
     let main = format!(
         "const char *volatile last;
 {SPACE}{SECOND}inline const char *which(legacy::v1::S *) {{ return \"legacy::one() was asked\"; }}
@@ -368,12 +354,11 @@ int main() {{
 }}
 "
     );
-    refused_with_gcc("literal", &main, &["which", CHANGED]);
-    twin("literal", &main, 7, false);
+    right("literal", &main, 7, false);
 }
 
-/// 13 before and 11 after: by chance the lengths of `legacy::one()` and of
-/// `acme::one()`, which is a text that changes beside it.
+/// 13 and 11 are by chance the lengths of `legacy::one()` and of `acme::one()`,
+/// which is a text that changes beside it. The image is refused for the text.
 #[test]
 fn wp713_a_number_that_is_the_length_of_a_text_is_refused() {
     let main = format!(
@@ -383,8 +368,7 @@ int any(void *p) {{ return which(p); }}
 int main() {{ struct legacy::S *p = nullptr; SAID(legacy::one()); return which(p); }}
 "
     );
-    refused_with_gcc("length", &main, &["the operand 13 became 11", "which"]);
-    twin("length", &main, 13, true);
+    right("length", &main, 13, true);
 }
 
 /// 7 before and 50 after, for the program reads the name of a type. It follows
@@ -677,28 +661,15 @@ int main() { return legacy::f(); }
 }
 
 /// 7 before and 50 after, in every mode without the comparison and in none with
-/// it. `compilers` are those with which the image has the other value. `other`
-/// has the first difference of each level, if it is not the text. Each object has a
-/// section of its own then: on ARM g++ reaches all objects of a section from the
-/// first one, and so `any` would differ too.
-fn wrong_text(
-    tag: &str,
-    compilers: &[Compiler],
-    (dep, main): (&str, &str),
-    other: Option<[&str; 2]>,
-) {
+/// it, with Clang.
+fn wrong_text(tag: &str, dep: &str, main: &str) {
     let program = Program { tag, dep, main };
-    for compiler in compilers {
-        for standard in ["c++17", "c++20", "c++23"] {
-            let ran = program.run_with(compiler, standard, "", &[]);
-            ran.published(compiler, standard, [7, 50]);
-            for (n, level) in LEVELS.into_iter().enumerate() {
-                let part = other.map_or(CHANGED, |other| other[n]);
-                let own = other.map(|_| "-fdata-sections");
-                let flags: Vec<_> = [level].into_iter().chain(own).collect();
-                for mode in LADDERS {
-                    refused(&program.run_with(compiler, standard, mode, &flags), &[part]);
-                }
+    for standard in ["c++17", "c++20", "c++23"] {
+        let ran = program.run_with(&clang(), standard, "", &[]);
+        ran.published(&clang(), standard, [7, 50]);
+        for level in LEVELS {
+            for mode in LADDERS {
+                refused(&program.run_with(&clang(), standard, mode, &[level]), &[CHANGED]);
             }
         }
     }
@@ -745,7 +716,7 @@ fn wp713_a_text_that_is_never_emitted_does_not_explain_another() {
 }}
 "
     );
-    wrong_text("dead", &[clang()], (RANGE, &main), None);
+    wrong_text("dead", RANGE, &main);
 }
 
 /// The text of a macro and a literal that no rename changes are two arguments
@@ -765,13 +736,14 @@ int main() {{
 }}
 "
     );
-    wrong_text("shared", &[clang()], (RANGE, &main), None);
+    wrong_text("shared", RANGE, &main);
 }
 
 /// Two objects of the program whose names hold one that g++ gives to the text
-/// that it makes of the name of a function.
+/// that it makes of the name of a function. The image that took the other one is not
+/// written.
 #[test]
-fn wp713_a_text_is_not_explained_by_the_name_of_its_object() {
+fn wp713_a_text_with_such_a_name_of_its_object_is_published() {
     let main = format!(
         "const char *volatile last;
 {SPACE}{SECOND}static const char a__PRETTY_FUNCTION__[] = \"legacy::one() asked\";
@@ -786,11 +758,18 @@ int main() {{
 }}
 "
     );
-    let gccs = gccs("a text with a name like that of the compiler");
-    // `call` on x86-64, `bl` on ARM.
-    let call = " _Z5whichPN6legacy2v11SE` became `";
-    let object = "_ZL20b__PRETTY_FUNCTION__";
-    wrong_text("object-name", &gccs, ("", &main), Some([call, object]));
+    let program = Program { tag: "object-name", dep: "", main: &main };
+    for compiler in gccs("a text with a name like that of the compiler") {
+        for standard in STANDARDS {
+            program.run_with(&compiler, standard, "", &[]).not_respelled();
+            for level in LEVELS {
+                for mode in LADDERS {
+                    let ran = program.run_with(&compiler, standard, mode, &[level]);
+                    ran.respelled(&compiler, standard, 7);
+                }
+            }
+        }
+    }
 }
 
 /// §3: the characters with which the comparison marks a text, in an ordinary

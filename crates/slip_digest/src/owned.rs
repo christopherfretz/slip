@@ -88,7 +88,8 @@ pub struct ReadOnly<'a> {
 #[derive(Clone, Copy)]
 pub struct SkippedIncludePolicy<'a> {
     /// The run declares its closed world: a skipped include of an owned
-    /// file is listed and refuses nothing.
+    /// file is listed and refuses nothing, and a computed inclusion in
+    /// read-only text is judged by what its operand read (WP-901).
     pub closed_world: bool,
     /// An owned or rebuilt file whose path ends with a header name (its
     /// whole components), for a name the front end found no file for.
@@ -2126,9 +2127,16 @@ impl Walk<'_> {
             .main_file
             .is_some_and(|m| tainted.contains_key(&m) || self.file_class(m) == Class::ReadOnly);
         let detail = !self.rules.is_empty();
+        // As for limit (iii): a walk that is told nothing of the world judges
+        // for the open one.
+        let closed_world = self.read_only.skipped.is_some_and(|policy| policy.closed_world);
         let mut file_nonro = |f: FileId| self.file_class(f) != Class::ReadOnly;
-        let mut classes =
-            crate::macro_walk::Classes { file_nonro: &mut file_nonro, row_ro: &row_ro, main_ro };
+        let mut classes = crate::macro_walk::Classes {
+            file_nonro: &mut file_nonro,
+            row_ro: &row_ro,
+            main_ro,
+            closed_world,
+        };
         let res = crate::macro_walk::run(&inc.stream, &mut classes, detail);
         self.bump_macro_steps(res.work_steps);
         res

@@ -3,3 +3,4 @@
 changed g
 exact derived
 derived-changed g::local(0)::operator()<int>(int) const::<definition>
+derived-changed x::<value>

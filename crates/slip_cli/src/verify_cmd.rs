@@ -8,7 +8,7 @@
 //! says, nothing more.
 
 use std::collections::{BTreeSet, HashMap};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -164,6 +164,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         command_files: &command_files,
         accept: false,
         verdicts: migration,
+        moved: None,
     });
     let (summary, report) = verify_pass(
         a,
@@ -259,6 +260,9 @@ pub(crate) struct Migration<'a> {
     pub accept: bool,
     /// The caller asks for the verdict of each reader (§10.5).
     pub verdicts: bool,
+    /// `--from` and `--to`: the readers' images are asked whether every lookup is
+    /// whole for the move (§5.2 step 2). `None` for an image checked by itself.
+    pub moved: Option<(&'a OsStr, &'a OsStr)>,
 }
 
 /// Runs the verifier on an already-bound plan and image. The caller owns the
@@ -302,6 +306,9 @@ pub(crate) fn verify_pass(
         worker.args.push("--verify-ladders".into());
     }
     observation_args(&mut worker.args, store, a.round, observe)?;
+    if let (None, Some((from, to))) = (observe, migration.and_then(|m| m.moved)) {
+        worker.args.extend(["--survey-from".into(), from.into(), "--survey-to".into(), to.into()]);
+    }
     let diagnostics = diagnostic_dir(store, &mut worker.args, verdicts || evidence.is_some());
     let extra = JobExtra {
         post: Some(Post { pre: pre_round, declared: declared_id, image: image.to_post() }),

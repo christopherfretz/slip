@@ -12,15 +12,15 @@ template<int N> int fun() { return N; }";
 
 /// Name, body, and whether the edit is accepted.
 ///
-/// KNOWN LIMIT: in a template that no unit of the run instantiates, an
-/// enumerator (`ONLY_PATTERN`) has no evaluated value to compare and is
-/// accepted although a later instantiation's value changes.
+/// KNOWN LIMIT: in a template that no unit of the run instantiates, a row of
+/// `ONLY_PATTERN` has no evaluated value to compare and is accepted although a
+/// later instantiation's value changes.
 type Row = (&'static str, &'static str, bool);
 
 /// Named whole-program row: (label, expected accepted, C++ text after PRELUDE).
 type ProgramRow = (&'static str, bool, String);
 
-const ONLY_PATTERN: &str = "enumerator";
+const ONLY_PATTERN: [&str; 2] = ["enumerator", "constinit"];
 
 /// No value changes. The literal stays strict in the first group alone
 /// (`static-assert`, `template-argument`, `function-template-argument`,
@@ -39,10 +39,10 @@ const SAME: &[Row] = &[
 
 /// The value is 9 before and 7 after (`O`: 10 and 8).
 ///
-/// Accepted rows (`run-time`, `const`, `new-bound`, `constinit`,
-/// `object-run-time`, `object-const`) are accepted although the value changes
-/// (`spec/verify.md` §4.4). KNOWN LIMIT: `enumerator` in an uninstantiated
-/// template is also accepted although a later instantiation's value changes.
+/// Accepted rows (`run-time`, `const`, `new-bound`, `object-run-time`,
+/// `object-const`) are accepted although the value changes (`spec/verify.md`
+/// §4.4). KNOWN LIMIT: `ONLY_PATTERN` in an uninstantiated template is also
+/// accepted although a later instantiation's value changes.
 const CHANGES: &[Row] = &[
     ("enumerator", "enum { E = L(legacy::v) }; return E;", false),
     ("bound", "char a[L(legacy::v)]; return sizeof(a);", false),
@@ -57,7 +57,7 @@ const CHANGES: &[Row] = &[
     ("static-const", "static const int n = L(legacy::v); return n;", false),
     ("static-const-constinit", "static constinit const int n = L(legacy::v); return n;", false),
     ("new-bound", "char *p = new char[L(legacy::v)]; delete[] p; return 0;", true),
-    ("constinit", "static constinit int n = L(legacy::v); return n;", true),
+    ("constinit", "static constinit int n = L(legacy::v); return n;", false),
     ("object-run-time", "return O(legacy::v);", true),
     ("object-const", "const int n = O(legacy::v); return n;", true),
 ];
@@ -170,7 +170,7 @@ fn run_constant_rows(group: &str, rows: &[Row]) {
             ("template", function("", body, INSTANTIATE)),
             ("unused", function("", body, "")),
         ] {
-            let is_accepted = *accepted || *form == ONLY_PATTERN && kind_of == "unused";
+            let is_accepted = *accepted || ONLY_PATTERN.contains(form) && kind_of == "unused";
             let label = format!("{group} {form} {kind_of}");
             if is_accepted {
                 // An array bound holds its value alone, so it has no note.
@@ -318,12 +318,12 @@ fn declaration_and_dependent_rows() -> Vec<ProgramRow> {
             false,
             f("decltype(L(pick<T>(legacy::v))) q = 5; return q;", INSTANTIATE),
         ),
-        ("namespace constinit", true, "constinit int g = L(legacy::v);".into()),
+        ("namespace constinit", false, "constinit int g = L(legacy::v);".into()),
         ("namespace const", false, "extern const int g; const int g = L(legacy::v);".into()),
         ("namespace constexpr", false, "constexpr int g = L(legacy::v);".into()),
-        ("namespace int", true, "int g = L(legacy::v);".into()),
+        ("namespace int", false, "int g = L(legacy::v);".into()),
         ("namespace enum", false, "enum { E = L(legacy::v) };".into()),
-        ("static int", true, "int check() { static int n = L(legacy::v); return n; }".into()),
+        ("static int", false, "int check() { static int n = L(legacy::v); return n; }".into()),
         (
             "static const",
             false,
@@ -353,10 +353,10 @@ fn stringized_literal_declarations_and_dependent_operands() {
 
 /// Clauses for run-time calls and variable initializers (`spec/verify.md` §4.4):
 /// accepted when evaluated at run time, or initializing a variable that is not
-/// a constant (`constexpr`, or a `static` or namespace-scope `const` variable
-/// of integral or enumeration type that is neither `volatile` nor `thread_local`
-/// and whose initializer is a constant expression — `__builtin_object_size`
-/// with type 0 or 2 on the literal is not); refused as a changed value otherwise.
+/// a constant (`constexpr`, or a variable with static or thread storage duration
+/// whose initializer is a constant expression, whatever its type (Kiln WP-5584) —
+/// `__builtin_object_size` with type 0 or 2 on the literal is not); refused as a
+/// changed value otherwise.
 fn runtime_and_variable_clause_rows() -> Vec<ProgramRow> {
     let f = |b: &str| format!("int check() {{ {b} }}");
     let s = "struct S { int n; };\n";
@@ -373,7 +373,7 @@ fn runtime_and_variable_clause_rows() -> Vec<ProgramRow> {
         ("run-time member initializer", true, "struct M { int n = L(legacy::v); }; int check() { return M().n; }".into()),
         ("run-time constexpr function body", true, "constexpr int g() { return L(legacy::v); } int check() { return g(); }".into()),
         ("run-time constexpr function used in constexpr", false, "constexpr int g() { return L(legacy::v); } int check() { constexpr int n = g(); return n; }".into()),
-        // Local non-static const variables (accepted unless later used as a constant expression).
+        // Local const variables, `thread_local` apart (accepted unless later used as a constant expression).
         ("local const long", true, f("const long n = L(legacy::v); return n;")),
         ("local const bool", true, f("const bool n = L(legacy::v) > 8; return n;")),
         ("local const double", true, f("const double n = L(legacy::v); return n;")),
@@ -383,7 +383,7 @@ fn runtime_and_variable_clause_rows() -> Vec<ProgramRow> {
         ("local const struct", true, format!("{s}{}", f("const S n{L(legacy::v)}; return n.n;"))),
         ("local const reference", true, f("const int &n = L(legacy::v); return n;")),
         ("local const array", true, f("const int n[1] = {L(legacy::v)}; return n[0];")),
-        ("local const thread_local", true, f("thread_local const int n = L(legacy::v); return n;")),
+        ("local const thread_local", false, f("thread_local const int n = L(legacy::v); return n;")),
         ("local const lambda", true, f("auto l = [] { const int n = L(legacy::v); return n; }; return l();")),
         ("local const enum", true, format!("{e}{}", f("const E n = E(L(legacy::v)); return int(n);"))),
         ("local const then case", false, f("const int n = L(legacy::v); switch (9) { case n: return 2; } return 0;")),
@@ -392,39 +392,39 @@ fn runtime_and_variable_clause_rows() -> Vec<ProgramRow> {
         ("local const then static_assert unchanged", true, f("const int n = L(legacy::v); static_assert(n > 3); return 0;")),
         ("local const then template argument", false, f("const int n = L(legacy::v); return fun<n>();")),
         ("local const then static const", false, f("const int n = L(legacy::v); static const int m = n; return m;")),
-        // Non-const constinit variables (accepted).
-        ("constinit static local double", true, f("static constinit double n = L(legacy::v); return n;")),
-        ("constinit thread_local local", true, f("thread_local constinit int n = L(legacy::v); return n;")),
-        ("constinit namespace static", true, "static constinit int g = L(legacy::v); int check() { return g; }".into()),
-        ("constinit namespace thread_local", true, "thread_local constinit int g = L(legacy::v);".into()),
-        ("constinit inline", true, "inline constinit int g = L(legacy::v);".into()),
-        ("constinit class member", true, "struct M { static inline constinit int g = L(legacy::v); };".into()),
-        ("constinit struct", true, format!("{s}constinit S g{{L(legacy::v)}};")),
-        ("constinit array", true, "constinit int g[1] = {L(legacy::v)};".into()),
-        ("constinit template static member used", true, "template<class T> struct M { static constinit int g; }; template<class T> constinit int M<T>::g = L(legacy::v); int check() { return M<int>::g; }".into()),
-        // constinit const: refused for integral/enum non-volatile non-thread_local; accepted otherwise.
+        // Non-const constinit variables.
+        ("constinit static local double", false, f("static constinit double n = L(legacy::v); return n;")),
+        ("constinit thread_local local", false, f("thread_local constinit int n = L(legacy::v); return n;")),
+        ("constinit namespace static", false, "static constinit int g = L(legacy::v); int check() { return g; }".into()),
+        ("constinit namespace thread_local", false, "thread_local constinit int g = L(legacy::v);".into()),
+        ("constinit inline", false, "inline constinit int g = L(legacy::v);".into()),
+        ("constinit class member", false, "struct M { static inline constinit int g = L(legacy::v); };".into()),
+        ("constinit struct", false, format!("{s}constinit S g{{L(legacy::v)}};")),
+        ("constinit array", false, "constinit int g[1] = {L(legacy::v)};".into()),
+        ("constinit template static member used", false, "template<class T> struct M { static constinit int g; }; template<class T> constinit int M<T>::g = L(legacy::v); int check() { return M<int>::g; }".into()),
+        // constinit const.
         ("constinit const namespace int", false, "extern const int g; constinit const int g = L(legacy::v);".into()),
-        ("constinit const namespace double", true, "extern const double g; constinit const double g = L(legacy::v);".into()),
-        ("constinit const namespace struct", true, format!("{s}extern const S g; constinit const S g{{L(legacy::v)}};")),
-        ("constinit const local double", true, f("static constinit const double n = L(legacy::v); return n;")),
-        ("constinit const local struct", true, format!("{s}{}", f("static constinit const S n{L(legacy::v)}; return n.n;"))),
-        ("constinit const local thread_local", true, f("thread_local constinit const int n = L(legacy::v); return n;")),
-        ("constinit const namespace thread_local", true, "extern thread_local const int g; thread_local constinit const int g = L(legacy::v);".into()),
-        // static const / namespace const: integral and enumeration types refused; non-integral, volatile, thread_local accepted.
+        ("constinit const namespace double", false, "extern const double g; constinit const double g = L(legacy::v);".into()),
+        ("constinit const namespace struct", false, format!("{s}extern const S g; constinit const S g{{L(legacy::v)}};")),
+        ("constinit const local double", false, f("static constinit const double n = L(legacy::v); return n;")),
+        ("constinit const local struct", false, format!("{s}{}", f("static constinit const S n{L(legacy::v)}; return n.n;"))),
+        ("constinit const local thread_local", false, f("thread_local constinit const int n = L(legacy::v); return n;")),
+        ("constinit const namespace thread_local", false, "extern thread_local const int g; thread_local constinit const int g = L(legacy::v);".into()),
+        // static const / namespace const, of any type.
         ("static const bool", false, f("static const bool n = L(legacy::v) > 8; return n;")),
-        ("static const double", true, f("static const double n = L(legacy::v); return n;")),
-        ("static const struct", true, format!("{s}{}", f("static const S n{L(legacy::v)}; return n.n;"))),
-        ("namespace const double", true, "extern const double g; const double g = L(legacy::v);".into()),
-        ("namespace const struct", true, format!("{s}extern const S g; const S g{{L(legacy::v)}};")),
-        ("static const volatile int", true, f("static const volatile int n = L(legacy::v); return n;")),
-        ("namespace const volatile int", true, "extern const volatile int g; const volatile int g = L(legacy::v);".into()),
-        ("namespace thread_local const int", true, "extern thread_local const int g; thread_local const int g = L(legacy::v);".into()),
+        ("static const double", false, f("static const double n = L(legacy::v); return n;")),
+        ("static const struct", false, format!("{s}{}", f("static const S n{L(legacy::v)}; return n.n;"))),
+        ("namespace const double", false, "extern const double g; const double g = L(legacy::v);".into()),
+        ("namespace const struct", false, format!("{s}extern const S g; const S g{{L(legacy::v)}};")),
+        ("static const volatile int", false, f("static const volatile int n = L(legacy::v); return n;")),
+        ("namespace const volatile int", false, "extern const volatile int g; const volatile int g = L(legacy::v);".into()),
+        ("namespace thread_local const int", false, "extern thread_local const int g; thread_local const int g = L(legacy::v);".into()),
         ("member static const int", false, "struct M { static const int g = L(legacy::v); };".into()),
         ("static const unscoped enum", false, format!("{e}{}", f("static const E n = E(L(legacy::v)); return int(n);"))),
         ("namespace const unscoped enum", false, format!("{e}extern const E g; const E g = E(L(legacy::v));")),
         ("static constinit const unscoped enum", false, format!("{e}{}", f("static constinit const E n = E(L(legacy::v)); return int(n);"))),
-        ("static const volatile unscoped enum", true, format!("{e}{}", f("static const volatile E n = E(L(legacy::v)); return int(n);"))),
-        ("thread_local constinit const unscoped enum", true, format!("{e}{}", f("thread_local constinit const E n = E(L(legacy::v)); return int(n);"))),
+        ("static const volatile unscoped enum", false, format!("{e}{}", f("static const volatile E n = E(L(legacy::v)); return int(n);"))),
+        ("thread_local constinit const unscoped enum", false, format!("{e}{}", f("thread_local constinit const E n = E(L(legacy::v)); return int(n);"))),
         ("static const scoped enum", false, format!("{se}{}", f("static const SE n = SE(L(legacy::v)); return int(n);"))),
         ("namespace const scoped enum", false, format!("{se}extern const SE g; const SE g = SE(L(legacy::v));")),
         // static const / namespace const whose initializer is NOT a constant expression (accepted).
@@ -502,7 +502,7 @@ fn constant_context_and_template_clause_rows() -> Vec<ProgramRow> {
         // KNOWN LIMIT: uninstantiated template static const.
         ("template dependent static const unused", true, function("", "static const int n = L(pick<T>(legacy::v)); return n;", "")),
         ("template dependent local const used", true, function("", "const int n = L(pick<T>(legacy::v)); return n;", INSTANTIATE)),
-        ("template dependent constinit used", true, function("", "static constinit int n = L(pick<T>(legacy::v)); return n;", INSTANTIATE)),
+        ("template dependent constinit used", false, function("", "static constinit int n = L(pick<T>(legacy::v)); return n;", INSTANTIATE)),
         // KNOWN LIMIT: uninstantiated scoped enumerator in template.
         ("template scoped enumerator unused", true, function("", "enum class X { E = L(legacy::v) }; return int(X::E);", "")),
         ("template explicit specialization", false, "template<class T> int check(); template<> int check<int>() { enum { E = L(legacy::v) }; return E; }".into()),

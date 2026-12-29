@@ -1,8 +1,8 @@
 #include "side.h"
 // WP-155 fix round (B2, rules 1 and 3): no initialiser. A class (or an
 // array of one) whose default constructor is trivial and destructor is
-// trivial is not marked; a user-provided default constructor, or a
-// default member initialiser, is a non-trivial one and is marked.
+// trivial is not marked. Another default constructor is, but where Kiln finds
+// a constant (`m`, Kiln WP-5584).
 struct K {};
 struct T2 { int x; };
 struct U { U() {} };
