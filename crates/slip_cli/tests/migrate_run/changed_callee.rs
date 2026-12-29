@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use slip_model::verdict::FindingKind::DerivedChanged;
+use slip_model::verdict::FindingKind::{self, DerivedChanged, DerivedIndeterminate, Indeterminate};
 
 use super::could_find_rows::{first_shard, judged};
 use super::emitted_images::{Compiler, Ran};
@@ -154,9 +154,13 @@ fn refused(ran: &Ran, compiler: &Compiler, standard: &str, names: &[&str], why: 
     // in one image is not asked for one.
     let count = |name: &str| counters.get(name).copied().unwrap_or(0);
     let compared = count("refused.no_unit") + count("attempts_unproven");
-    for n in [count("found_differs"), compared] {
-        assert_eq!(n, names.len() as u64, "{}: {counters:?}", ran.at);
-    }
+    let rows = names.len() as u64;
+    assert_eq!(compared, rows, "{}: {counters:?}", ran.at);
+    // What the operands of the class are of is its assertion, and that is a member
+    // with another key in each image.
+    let keys =
+        if names.contains(&"legacy::S<1, acme::X>::<definition>::<operands>") { 2 } else { 0 };
+    assert_eq!(count("found_differs"), rows + keys, "{}: {counters:?}", ran.at);
     let (said, _) = not_accepted(ran, "/m.cpp");
     assert!(said.is_empty() || said.contains(why), "{}: {said}", ran.at);
     assert_eq!(value(compiler, standard, &ran.root.join("src"), "-O0"), 0, "{}", ran.at);
@@ -401,4 +405,251 @@ fn wp908_another_callee_is_refused_without_a_whole_closed_world() {
         assert_eq!(ran.patch, "", "{}", ran.at);
         assert_eq!(rows(&ran.summary, "units").len(), 1, "{}: {}", ran.at, ran.said);
     });
+}
+
+/// The first image has `found` keys of which something found differs, and all its
+/// findings are of `kinds`; equal code does not accept it, and nothing moves.
+fn refused_with(ran: &Ran, found: u64, kinds: &[FindingKind]) {
+    assert_eq!(ran.patch, "", "{}: {}", ran.at, ran.said);
+    let (counters, findings) = judged(ran, "/m.cpp");
+    assert_eq!(counters.get("found_differs"), Some(&found), "{}: {counters:?}", ran.at);
+    let all: BTreeSet<_> = findings.iter().map(|(kind, _)| *kind).collect();
+    let want: BTreeSet<_> = kinds.iter().map(|kind| *kind).collect();
+    assert_eq!(all, want, "{}: {findings:?}", ran.at);
+    let (said, _) = not_accepted(ran, "/m.cpp");
+    assert!(said.is_empty() || said.contains(FOUND), "{}: {said}", ran.at);
+}
+
+/// The compared code is equal, and verify says that nothing found differs.
+fn released_with(ran: &Ran, compiler: &Compiler, standard: &str, unproven: u64) {
+    moved(ran, compiler, standard, [0, 0]);
+    decided_in(ran, "/m.cpp");
+    let (counters, _) = judged(ran, "/m.cpp");
+    let count = |name: &str| counters.get(name).copied();
+    assert_eq!(count("found_differs"), Some(0), "{}: {counters:?}", ran.at);
+    assert_eq!(count("attempts_unproven").unwrap_or(0), unproven, "{}: {counters:?}", ran.at);
+}
+
+/// §1: the program of §2 with a member in the class that verify cannot decide. The
+/// closure of a lambda in an assertion leaves the row of the class's operands
+/// undecided too, and in both images that row has the callee that was found.
+#[test]
+fn wp908_another_callee_beside_an_undecided_member_is_refused() {
+    const LAMBDA: &[FindingKind] = &[Indeterminate, DerivedIndeterminate];
+    const LOOKUP: &[FindingKind] = &[DerivedChanged, DerivedIndeterminate];
+    let forms: [(&str, &str, &[FindingKind]); 5] = [
+        ("lambda", "static_assert([] { return true; }(), \"other\");", LAMBDA),
+        ("generic", "static_assert([](auto t) { return t; }(true), \"other\");", LAMBDA),
+        // The closure is of the namespace: the class is decided.
+        ("namespace", "static_assert(yes(), \"other\");", &[DerivedChanged]),
+        (
+            "match",
+            "template<class Q, class = void> struct D { enum { v = 1 }; };
+  template<class Q> struct D<Q, decltype(void(nope(Q())))> { enum { v = 1 }; };
+  static_assert(D<T>::v == 1, \"other\");",
+            LOOKUP,
+        ),
+        (
+            "deduction",
+            "template<class Q> static auto t(int) -> decltype(nope(Q()), 1);
+  template<class Q> static char t(...); static_assert(sizeof(t<T>(0)) == 1, \"other\");",
+            LOOKUP,
+        ),
+    ];
+    for (tag, member, kinds) in forms {
+        let class = S.replace("enum {", &format!("{member} enum {{"));
+        let class =
+            format!("namespace legacy {{ constexpr auto yes = [] {{ return true; }}; }}\n{class}");
+        let tag = format!("undecided-{tag}");
+        let case = better(&tag, &class, "static_assert(legacy::S<1, acme::X>::size == 1);");
+        each(&STANDARDS, |compiler, standard, mode| {
+            let ran = case.run(compiler, standard, &[mode, CLOSED]);
+            // The operands, and the assertion under its two keys.
+            refused_with(&ran, 3, kinds);
+        });
+    }
+}
+
+/// §1: what verify cannot decide is written the same in both images, with nothing
+/// else that differs, and also where the lambda itself finds one function more and
+/// selects what it did.
+#[test]
+fn wp908_an_undecided_member_alone_is_still_released() {
+    for (tag, lambda) in
+        [("lambda", "[] { return true; }()"), ("generic", "[](auto t) { return t; }(true)")]
+    {
+        let class = S.replace("N <= T(~0U)", lambda);
+        let tag = format!("undecided-only-{tag}");
+        let case = better(&tag, &class, "static_assert(legacy::S<1, acme::X>::size == 1);");
+        each(&STANDARDS, |compiler, standard, mode| {
+            released_with(&case.run(compiler, standard, &[mode, CLOSED]), compiler, standard, 0);
+        });
+    }
+    let lib = "#pragma once\nnamespace legacy { struct Y {}; bool operator<=(Y,Y); }\n";
+    for (tag, lambda) in [
+        ("lambda", "[] { return T(1) <= T(2); }()"),
+        ("generic", "[](auto t) { return t <= t; }(T(1))"),
+    ] {
+        let main = format!(
+            "#include \"dep/lib.h\"
+namespace legacy {{ struct X {{}}; bool operator<=(X, X); }}
+namespace legacy {{ template<class T> struct S {{ static_assert({lambda}); }}; }}
+static_assert(sizeof(legacy::S<int>) > 0);
+{EMITTED}"
+        );
+        let tag = format!("undecided-grows-{tag}");
+        let case = Case::new(&tag, &[("dep/lib.h", lib), ("m.cpp", &main)]);
+        each(&STANDARDS, |compiler, standard, mode| {
+            released_with(&case.run(compiler, standard, &[mode, CLOSED]), compiler, standard, 0);
+        });
+    }
+}
+
+/// `acme` before the move, without and with a function that the failing deduction
+/// finds before it and that is ambiguous with the one that moves in.
+const HOLDS_AFTER: &str =
+    "#pragma once\nnamespace acme { struct X { constexpr explicit X(unsigned = 0) {} }; }\n";
+const HOLDS_BEFORE: &str = "#pragma once
+namespace acme { struct X { constexpr explicit X(unsigned = 0) {} };
+template<class T> constexpr int pick(T, X) { return 1; } }
+";
+/// The deduction of the first constructor needs `pick`.
+const W: &str = "struct W { int v;
+  template<class U, class = decltype(pick(0u, U()))> constexpr W(U, int) : v(2) {}
+  template<class U> constexpr W(U, long) : v(1) {} };
+";
+const PICK: &str = "constexpr int pick(unsigned, T) { return 2; }";
+
+/// What `before` declares and the class template `S` with `member` stay, and `pick`
+/// moves.
+fn picked(tag: &str, lib: &str, before: &str, member: &str, pick: &str) -> Case {
+    let main = format!(
+        "#include \"dep/lib.h\"
+namespace legacy {{ {before}template<class T> struct S {{ {member} }}; }}
+namespace legacy {{ template<class T> {pick} }}
+static_assert(sizeof(legacy::S<acme::X>) > 0);
+{EMITTED}"
+    );
+    // Each names an entity of the program, or the run ends.
+    let policy = match before {
+        _ if before.contains("int make(") => "stay legacy::S\nstay legacy::make\n",
+        _ if before.contains("int take(") => "stay legacy::S\nstay legacy::W\nstay legacy::take\n",
+        _ if before.contains("struct I ") => "stay legacy::S\nstay legacy::W\nstay legacy::I\n",
+        _ => "stay legacy::S\nstay legacy::W\n",
+    };
+    Case::with_policy(tag, policy, &[("dep/lib.h", lib), ("m.cpp", &main)])
+}
+
+/// §1: the deduction of a constructor holds in one image only, and it is selected
+/// there. A deduction that holds has no record, so all that is left of it is the
+/// failed one, which equal code may release. But the members of the instance that
+/// are keyed by their content name the constructor.
+#[test]
+fn wp908_another_constructor_in_a_member_of_an_instance_is_refused() {
+    let list = "struct W { int v;
+  template<class U, class = decltype(pick(0u, U()))> constexpr W(U, int) : v(2) {}
+  template<class U> constexpr W(U, long) : v(1) {} };
+constexpr int take(W w) { return w.v; }
+";
+    let friend = format!("template<int N> struct I {{ }};\n{W}");
+    let forms = [
+        ("value", W, "static_assert(W(T(), 0).v > 0);"),
+        ("sizeof", W, "static_assert(sizeof(W(T(), 0)) > 0);"),
+        // The function is called too: the program of the review.
+        ("emitted", W, "static_assert(W(T(), 0).v > 0); static int get() { return W(T(), 0).v; }"),
+        ("nested", W, "struct In { static_assert(W(T(), 0).v > 0); }; In in;"),
+        ("member", W, "template<class Q> struct M { static_assert(W(T(), 0).v > 0); }; M<int> m;"),
+        ("converted", list, "static_assert(take({T(), 0}) > 0);"),
+        ("friend", &friend, "friend struct I<(W(T(), 0).v > 0 ? 1 : 2)>;"),
+    ];
+    for (tag, before, member) in forms {
+        for (when, lib) in [("after", HOLDS_AFTER), ("before", HOLDS_BEFORE)] {
+            let case = picked(&format!("holds-{when}-{tag}"), lib, before, member, PICK);
+            each(&STANDARDS, |compiler, standard, mode| {
+                let ran = case.run(compiler, standard, &[mode, CLOSED]);
+                // The member under its two keys.
+                refused_with(&ran, 2, &[DerivedChanged]);
+            });
+        }
+    }
+}
+
+/// The same selection of a function, whose row the operands of the class have too,
+/// and of a constructor by a constraint.
+#[test]
+fn wp908_another_candidate_that_holds_in_one_image_only_is_refused() {
+    let make = "template<class U, class = decltype(pick(0u, U()))> constexpr int make(U, int) { return 2; }
+template<class U> constexpr int make(U, long) { return 1; }
+";
+    let requires = "struct W { int v;
+  template<class U> requires requires(U u) { pick(0u, u); } constexpr W(U, int) : v(2) {}
+  template<class U> constexpr W(U, long) : v(1) {} };
+";
+    let forms: [(&str, &str, &str, &[&str], u64, &[FindingKind]); 2] = [
+        ("function", make, "static_assert(make(T(), 0) > 0);", &STANDARDS, 3, &[DerivedChanged]),
+        (
+            "requires",
+            requires,
+            "static_assert(W(T(), 0).v > 0);",
+            &["c++20", "c++23"],
+            4,
+            &[DerivedChanged, DerivedIndeterminate],
+        ),
+    ];
+    for (tag, before, member, standards, found, kinds) in forms {
+        for (when, lib) in [("after", HOLDS_AFTER), ("before", HOLDS_BEFORE)] {
+            let case = picked(&format!("candidate-{when}-{tag}"), lib, before, member, PICK);
+            each(standards, |compiler, standard, mode| {
+                refused_with(&case.run(compiler, standard, &[mode, CLOSED]), found, kinds);
+            });
+        }
+    }
+}
+
+/// §1 item 1: a substitution that is dropped in both images, for another set, or that
+/// holds in one of them and is not selected. Each image is right, verify has a
+/// `derived_changed` row for it that no place accepts, and nothing but the item
+/// releases it.
+#[test]
+fn wp908_a_dropped_substitution_is_still_released() {
+    let fails = "constexpr int pick(unsigned (&)[2], T) { return 2; }";
+    let before = format!("template<int N> struct I {{ }};\n{W}");
+    for (what, pick, rank) in [("dropped", fails, "0"), ("unselected", PICK, "0L")] {
+        let call = format!("W(T(), {rank})");
+        for (tag, member) in [
+            ("value", format!("static_assert({call}.v == 1);")),
+            ("sizeof", format!("static_assert(sizeof({call}) > 0);")),
+            ("friend", format!("friend struct I<{call}.v>;")),
+        ] {
+            let case = picked(&format!("{what}-{tag}"), HOLDS_AFTER, &before, &member, pick);
+            each(&STANDARDS, |compiler, standard, mode| {
+                let ran = case.run(compiler, standard, &[mode, CLOSED]);
+                released_with(&ran, compiler, standard, 1);
+            });
+        }
+    }
+}
+
+/// KNOWN WRONG, not a wanted result: in an array bound the front end keeps the
+/// expression with the constructor, and the digest writes the bound's value alone
+/// (`spec/digest.md` §2.4, site 3). So no record has the other constructor, and the
+/// image is published. An operator or a function called there is a row and refused.
+#[test]
+fn known_wrong_wp908_another_constructor_in_an_array_bound_is_published() {
+    for (tag, member) in [
+        ("field", "char a[W(T(), 0).v > 0 ? 1 : 2];"),
+        ("asserted", "static_assert(sizeof(char[W(T(), 0).v > 0 ? 1 : 2]) == 1);"),
+    ] {
+        for (when, lib) in [("after", HOLDS_AFTER), ("before", HOLDS_BEFORE)] {
+            let case = picked(&format!("bound-{when}-{tag}"), lib, W, member, PICK);
+            each(&STANDARDS[..1], |compiler, standard, mode| {
+                released_with(
+                    &case.run(compiler, standard, &[mode, CLOSED]),
+                    compiler,
+                    standard,
+                    1,
+                );
+            });
+        }
+    }
 }

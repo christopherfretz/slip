@@ -319,14 +319,16 @@ fn condition_that_flips_refuses() {
 }
 
 /// An assertion on the call of a generic lambda is undecided in both images,
-/// at namespace scope and in a class: it is no pair, and WP-794's rule for
-/// undecided rows decides, as it did before assertions were paired. With another
-/// selected function the condition still holds, the code is equal, and the row
-/// of the lambda is listed.
+/// at namespace scope and in a class: it is no pair. If the lambda selects what it
+/// did, all that verify has is equal, the code is equal, and no row is listed as one
+/// that differs. If it selects another function, the row is undecided and differs all
+/// the same, and equal code does not accept it (WP-908), although the condition
+/// holds in both images.
 #[test]
 fn assertion_on_a_generic_lambda_is_no_pair() {
     let main = with_tell!("int main() { return sizeof(acme::Info); }");
     let compiler = clang();
+    let undecided = [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate];
     for (tag, t) in [
         (
             "namespace",
@@ -338,17 +340,32 @@ struct Info { };",
             "struct Info { static_assert([](auto t) { return emit(t, 0); }(OS()) < 9, \"x\"); };",
         ),
     ] {
-        let text = Text { w: EMIT, t, own: SELECTED, main, policy: "" };
-        let ran = text.run(&format!("lambda-{tag}"), &compiler, "c++17", &[]);
+        let run = |own, what: &str| {
+            let text = Text { w: EMIT, t, own, main, policy: "" };
+            let ran = text.run(&format!("lambda-{what}-{tag}"), &compiler, "c++17", &[]);
+            let (counters, findings) = judged(&ran, "/m.cpp");
+            assert!(
+                findings.iter().all(|(k, _)| undecided.contains(k)),
+                "{}: {findings:?}",
+                ran.at
+            );
+            assert_eq!(counters.get("assertion_pairs"), None, "{}: {counters:?}", ran.at);
+            (ran, counters.get("found_differs").copied())
+        };
+        let (ran, found) = run(NOT_SELECTED, "same");
         moved(&ran, &compiler, "c++17", [1, 1]);
-        let (counters, findings) = judged(&ran, "/m.cpp");
-        // Verify says that nothing found differs (WP-908), and no more.
-        assert_eq!(counters, [("found_differs".to_owned(), 0)].into(), "{}", ran.at);
-        let undecided = [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate];
-        assert!(findings.iter().all(|(k, _)| undecided.contains(k)), "{}: {findings:?}", ran.at);
+        assert_eq!(found, Some(0), "{}", ran.at);
         let [reader] = rows(&ran.summary, "emitted") else { panic!("{}: {}", ran.at, ran.said) };
         let differing = rows(get_field(reader, "undecided").unwrap(), "differing");
-        let [row] = differing else { panic!("{}: {differing:?}", ran.at) };
-        assert_eq!(get_str(row, "row"), Some("derived_indeterminate"), "{}", ran.at);
+        assert!(differing.is_empty(), "{}: {differing:?}", ran.at);
+
+        let (ran, found) = run(SELECTED, "other");
+        assert_eq!(ran.patch, "", "{}", ran.at);
+        assert_eq!(found, Some(1), "{}", ran.at);
+        let [reader] = rows(&ran.summary, "unconfirmed") else {
+            panic!("{}: {}", ran.at, ran.said)
+        };
+        let why = get_str(reader, "reason").unwrap();
+        assert!(why.contains(FOUND), "{}: {why}", ran.at);
     }
 }
