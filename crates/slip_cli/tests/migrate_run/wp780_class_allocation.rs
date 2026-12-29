@@ -437,11 +437,12 @@ fn a_class_that_make_unique_allocates_in_another_unit_stays_in_a_closed_world() 
     }
 }
 
-/// The judge rejects the first image, and the run folds again with one more
-/// unit that stays. The second fold knows the closed world too: `f` stays
-/// alone, and the class moves.
+/// The run folds again with one more unit that stays (WP-726). The second fold knows
+/// the closed world too: `f` stays alone, and the class moves. Only with `--back-out` is
+/// that image published (WP-980).
 #[test]
 fn a_class_that_is_only_placed_moves_when_the_run_folds_again() {
+    let _back_out = back_out::back_out();
     fn programs() -> Vec<Program> {
         let unit = "#define B(N) namespace legacy { } int N::f() { return 3; }\n\
                     namespace legacy { int f(); }\nB(legacy)\n";
