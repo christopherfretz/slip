@@ -446,11 +446,6 @@ fn wp953_only_refuses_what_the_digest_does_not_know() {
     assert_eq!(ended.reasons(), UNNAMED_REASONS);
 }
 
-/// A right image that the digest calls different.
-const UNNAMED: &str =
-    "namespace legacy { namespace { int h() { return 7; } } int g() { return h(); } }
-int main() { return legacy::g() - 7; }\n";
-
 /// A class that moves is a row of the digest.
 #[test]
 fn wp956_a_class_is_equal() {
@@ -462,16 +457,18 @@ fn wp956_a_class_is_equal() {
     }
 }
 
+/// A right image of which the digest is equal only in its core.
+const CORE: &str = "namespace legacy {
+inline int g() { if (false) (void)__PRETTY_FUNCTION__[0]; return 7; }
+}
+int main() { return legacy::g() - 7; }\n";
+
 /// The name that a function has of itself is other text after the move. It is in no
 /// code here, so the records and the compiler accept the reader. The digest is equal
 /// only in its core, which accepts nothing, and `only` refuses.
 #[test]
 fn wp956_equal_in_core_accepts_nothing() {
-    let main = "namespace legacy {
-inline int g() { if (false) (void)__PRETTY_FUNCTION__[0]; return 7; }
-}
-int main() { return legacy::g() - 7; }\n";
-    let case = program("core", main);
+    let case = program("core", CORE);
     let clang = |_: &Path| clang().path.display().to_string();
     let first = run_by("core", &case, clang, &FIRST);
     first.published();
@@ -639,8 +636,8 @@ fn wp971_a_reader_that_was_not_compiled_is_on_the_front_ends_reading() {
 fn wp971_the_cross_check_accepts_nobody_that_the_digest_refuses() {
     let clang = |_: &Path| clang().path.display().to_string();
     let options = [&ONLY[..], &[CROSS]].concat();
-    let ended = run_by("unnamed-cross", &program("unnamed-cross", UNNAMED), clang, &options);
-    refused_for(&ended, "digest_different", "removed");
+    let ended = run_by("core-cross", &program("core-cross", CORE), clang, &options);
+    refused_for(&ended, "digest_different", "equal_in_core");
 }
 
 /// The summary says of such a reader that it is refused, whether a compiler was asked
@@ -648,7 +645,7 @@ fn wp971_the_cross_check_accepts_nobody_that_the_digest_refuses() {
 #[test]
 fn wp971_the_summary_calls_a_reader_that_the_digest_refuses_refused() {
     let clang = |_: &Path| clang().path.display().to_string();
-    let case = program("unnamed-now", UNNAMED);
+    let case = program("core-now", CORE);
     let now = [("now-cross", &[CROSS][..]), ("now-alone", &[])].map(|(tag, more)| {
         let ended = run_by(tag, &case, clang, &[&ONLY[..], more].concat());
         assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{}", ended.out);
