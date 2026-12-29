@@ -598,8 +598,8 @@ int take(A<OS>);\nchar take(...);",
 ];
 
 /// More places of the same selection, for the wrong programs only: a name, the
-/// header and `main`, at C++17, and the counter that says why verify refuses. A
-/// generic lambda has no relaxed unit. Each program returns 1.
+/// header and `main`, at C++17, and the counter that says why verify refuses. The
+/// set in a generic lambda is no site, so no unit is relaxed. Each program returns 1.
 const OTHER_PARTS: [(&str, &str, &str, (&str, u64)); 10] = [
     (
         "body",
@@ -611,7 +611,7 @@ const OTHER_PARTS: [(&str, &str, &str, (&str, u64)); 10] = [
         "generic-lambda",
         "inline int f() { return [](auto t) { return sizeof(emit(t, 0)); }(OS()); }",
         with_emit!("int main() { return acme::f(); }"),
-        ("refused.no_unit", 2),
+        ("digest.relax.sites.not_admitted", 1),
     ),
     (
         "enumerator",
@@ -1453,4 +1453,151 @@ fn range_for_list_in_an_unevaluated_operand_stays_strict() {
     let not_admitted = "digest.relax.sites.stmt_not_admitted";
     assert_eq!(counter(&ran, &format!("{not_admitted}.excluded")), 2, "{}", ran.at);
     assert_eq!(counter(&ran, not_admitted), 2, "{}", ran.at);
+}
+
+/// `emit` in `f` is the lookup whose set differs, and `helper` one that does not.
+/// What moves in is the better match for an `OS` only, and no `f` has one.
+const UNSEEN: Text = Text {
+    w: "struct OS { };
+template <class T> int emit(T, long) { return 1; }
+template <class T> int helper(T) { return 4; }",
+    own: "int emit(acme::OS, int);",
+    ..NO_TEXT
+};
+
+/// The text of `m.cpp` for [`UNSEEN`].
+macro_rules! with_unseen {
+    ($rest:literal) => {
+        concat!("int legacy::emit(acme::OS, int) { return 2; }\n", $rest)
+    };
+}
+
+const UNSEEN_ARGUMENT: &str =
+    "template <class T> int f(T t, int n = emit(T(), 0)) { return n * 10 + helper(t); }";
+const UNSEEN_BRANCH: &str = "template <class T> int f(T t) {
+  if constexpr (sizeof(T) == 1) return emit(t, 0); else return helper(t);
+}";
+
+/// A lookup that no specialization selects at is a place of its own, although a
+/// specialization with another lookup of the row is compiled here: a name, the
+/// header, `main`, the value and the class.
+const UNSEEN_LOOKUPS: [(&str, &str, &str, i32, &str); 7] = [
+    (
+        "default-argument",
+        UNSEEN_ARGUMENT,
+        with_unseen!("template int acme::f<int>(int, int);\nint main() { return acme::f(3, 0); }"),
+        4,
+        "compiled_by_no_reader",
+    ),
+    (
+        "if-constexpr",
+        UNSEEN_BRANCH,
+        with_unseen!("template int acme::f<int>(int);\nint main() { return acme::f(3); }"),
+        4,
+        "compiled_by_no_reader",
+    ),
+    // The explicit instantiation has the operand, and no code has it.
+    (
+        "noexcept",
+        "template <class T> int f(T t) noexcept(sizeof(emit(T(), 0)) == 4) { return helper(t); }",
+        with_unseen!("template int acme::f<int>(int);\nint main() { return acme::f(3); }"),
+        4,
+        "not_known_compiled",
+    ),
+    (
+        "member-initializer",
+        "template <class T> struct C { int m = emit(T(), 0); C(T t) : m(helper(t)) { } };",
+        with_unseen!("template struct acme::C<int>;\nint main() { return acme::C<int>(3).m; }"),
+        4,
+        "compiled_by_no_reader",
+    ),
+    // The lambda is a function of its own, and nothing says whether it is compiled.
+    (
+        "lambda",
+        "template <class T> int f(T t) { auto l = [t] { return emit(t, 0); }; return helper(t); }",
+        with_unseen!("template int acme::f<int>(int);\nint main() { return acme::f(3); }"),
+        4,
+        "not_known_compiled",
+    ),
+    // Two sets differ, and the one in the body is compiled.
+    (
+        "two",
+        "template <class T> int f(T t, int n = emit(T(), 0)) { return n * 10 + emit(t, 0); }",
+        with_unseen!("template int acme::f<int>(int, int);\nint main() { return acme::f(3, 0); }"),
+        1,
+        "compiled_by_no_reader",
+    ),
+    // Both are.
+    (
+        "two-compiled",
+        "template <class T> int f(T t) { return emit(t, 0) * 10 + emit(t, 1); }",
+        with_unseen!("template int acme::f<int>(int);\nint main() { return acme::f(3); }"),
+        11,
+        "compiled_here",
+    ),
+];
+
+/// WP-799 §2: the row has the class of its worst lookup. The default mode
+/// releases and lists it, and `--hold-unseen-rows` holds what is not compiled.
+#[test]
+fn a_lookup_that_no_command_compiles_is_a_place_of_its_own() {
+    for compiler in compilers() {
+        for (tag, t, main, value, class) in UNSEEN_LOOKUPS {
+            let text = Text { t, main, ..UNSEEN };
+            let ran = text.run(&format!("unseen-{tag}"), &compiler, "c++17", &[]);
+            released(&ran, &compiler, "c++17", value, class);
+            let held = text.run(&format!("unseen-{tag}-held"), &compiler, "c++17", &[HOLD]);
+            if class == "compiled_here" {
+                released(&held, &compiler, "c++17", value, class);
+            } else {
+                left_out(&held, "--hold-unseen-rows: 1 row(s) that differ are not wholly in code");
+            }
+        }
+    }
+}
+
+/// The classes of the differing row in each reader of the image, by main file.
+fn classes(ran: &Ran) -> Vec<(String, String)> {
+    let class = |reader| {
+        let [row] = rows(get_field(reader, "undecided").unwrap(), "differing") else {
+            panic!("{}: {}", ran.at, ran.said)
+        };
+        let main = get_str(reader, "main").unwrap().rsplit('/').next().unwrap();
+        (main.to_owned(), get_str(row, "class").unwrap().to_owned())
+    };
+    let mut found: Vec<_> = rows(&ran.summary, "emitted").iter().map(class).collect();
+    found.sort();
+    found
+}
+
+/// The lookup that one reader does not compile has the class of the reader that
+/// does: compiled there, or not known to be. A reader that compiles the same
+/// function without that lookup does not count.
+#[test]
+fn a_lookup_that_another_reader_compiles_has_its_class() {
+    let branch = with_unseen!("template int acme::f<int>(int);\nint main() { return acme::f(3); }");
+    let argument =
+        with_unseen!("template int acme::f<int>(int, int);\nint main() { return acme::f(3, 0); }");
+    let (other, no, open) =
+        ("compiled_by_another_reader", "compiled_by_no_reader", "not_known_compiled");
+    let programs = [
+        ("char", UNSEEN_BRANCH, branch, "template int acme::f<char>(char);", [other, other]),
+        ("same", UNSEEN_BRANCH, branch, "template int acme::f<int>(int);", [no, no]),
+        ("use", UNSEEN_ARGUMENT, argument, "int b() { return acme::f(3); }", [open, open]),
+    ];
+    let compiler = clang();
+    for (tag, t, main, b, [in_b, in_m]) in programs {
+        // A reader is compared only if its code has a name that moves.
+        let b = format!(
+            "#include \"own.h\"\n#include \"dep/t.h\"\n{b}
+int moves(acme::OS o) {{ return legacy::emit(o, 0); }}\n"
+        );
+        let case = Text { t, main, ..UNSEEN }.case(&format!("unseen-{tag}"), &[("b.cpp", &b)]);
+        let ran = case.run(&compiler, "c++17", &[ENGINE, CLOSED]);
+        moved(&ran, &compiler, "c++17", [4, 4]);
+        let want = [("b.cpp", in_b), ("m.cpp", in_m)].map(|(f, c)| (f.to_owned(), c.to_owned()));
+        assert_eq!(classes(&ran), want, "{}", ran.at);
+        let held = case.run(&compiler, "c++17", &[ENGINE, CLOSED, HOLD]);
+        assert_eq!(held.patch, "", "{}", held.at);
+    }
 }

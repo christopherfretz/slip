@@ -1912,16 +1912,24 @@ RowHolder    := kind: HolderKind         compiled = 0 | not_compiled = 1 | class
 
 - **Kinds.** `compiled`: the body of a function that this observer's command emits
   whether or not something uses it. `not_compiled`: a function whose code it does
-  not emit. `class`: a class, outside of its functions. `not_recorded`: a function
+  not emit, or a lookup in no such code (below). `class`: a class, outside of its functions. `not_recorded`: a function
   that is emitted only where it is used, and that something names; no record says
   whether the command emits it. Also a part of a function outside of its body,
   such as a default argument.
 - **Holders of a `changed` row** (WP-875) are the specializations with a recorded
-  selection at one of its lookups, or at a dependent range-for in it (WP-876). The
-  key of the row stands among the `units` of
-  each that is `compiled` or `not_recorded`. With no selection there is one
-  `not_compiled` holder at the pattern, with that key alone, so that a reader
-  without a specialization finds one that compiles it.
+  selection at one of its lookups, or at a dependent range-for in it (WP-876), whose
+  operators are one lookup, and one `not_compiled` holder for each lookup
+  that has none in any specialization, at the lookup. The lookups are those that can
+  be a set site (`digest.md` §8.1) in the row's entity; both operators of a fold are
+  one. `units` has the identity of a lookup, which is no `KeyId`: alone in the holder
+  of a lookup without a selection, and beside the keys of each specialization that
+  selects at it and is `compiled` or `not_recorded`. So a reader without a selection
+  finds one that compiles the lookup. The identity is `H("slip.sites.lookup",
+  digest(key) ‖ uv(n) ‖ uv(i))`: the lookup is number `i`, from 0, of the `n` of the
+  row with `key`, in the order in which the front end recorded them, those of the
+  range-fors last. If the entity
+  has no such lookup, one `not_compiled` holder at the entity has the key of the row
+  alone.
 - **An assertion pair** (WP-877) is ONE row, of kind `removed` with `assertion`
   set. `key` is its key in the pre-image, `pre` has its places there, and `post` those
   of its other key in the post-image. The class that lists it is a row of kind

@@ -9,10 +9,13 @@ mod common;
 
 use slip_digest::trace::trace_with_sites;
 use slip_digest::{Detail, Input, Options, ReadOnly};
-use slip_kiln::snippet::{Extra, Snippet, parse_with_tables};
+use slip_kiln::kiln::ast::written_refs::{SpecMiss, SpecMissFrame};
+use slip_kiln::kiln::ast::{Ast, DeclId};
+use slip_kiln::kiln::source::Loc;
+use slip_kiln::snippet::{Extra, Snippet, parse_amended};
 use slip_model::Digest;
 use slip_model::differing::{HolderKind, RowSites};
-use slip_model::keys::RuleTable;
+use slip_model::keys::{KeyKind, Name, Parent, Rule, RuleTable};
 
 /// The sites of every unit of `text` whose name `wanted` holds of, with its
 /// name, and the names of the units of the holders.
@@ -30,17 +33,27 @@ fn asked(
     wanted: impl Fn(&str) -> bool + Send + Sync,
     sets_only: bool,
 ) -> Vec<(String, RowSites, Vec<String>)> {
+    walked(text, wanted, sets_only, &RuleTable::empty(), |_| {})
+}
+
+/// [`asked`] with the rules of a move, of the records as `amend` leaves them.
+fn walked(
+    text: &str,
+    wanted: impl Fn(&str) -> bool + Send + Sync,
+    sets_only: bool,
+    rules: &RuleTable,
+    amend: impl FnOnce(&mut Ast),
+) -> Vec<(String, RowSites, Vec<String>)> {
     let files = [("m.cpp", text)];
     let snippet = Snippet { files: &files, main: "m.cpp", include: &[""], std: "c++23" };
-    parse_with_tables(&snippet, &Extra::default(), |p| {
+    parse_amended(&snippet, &Extra::default(), amend, |p| {
         assert_eq!(p.errors, 0, "{}", p.diagnostics);
         let (ast, sm) = (p.ast, p.sm);
         common::on_walk_stack(|| {
             let path = |_| b"m.cpp".to_vec();
             let input = Input { ast, sm, subject_path: &path, inclusions: None };
-            let rules = RuleTable::empty();
             let options = Options {
-                rules: &rules,
+                rules,
                 read_only: ReadOnly::NO_FILE,
                 existing: &[],
                 existing_local: &[],
@@ -286,7 +299,16 @@ int f(C<W> &c) { C<W> d(c); return sizeof d; }
 /// The kinds, lines and units of the holders of the one pattern of `text` whose
 /// name is `name`, or why they are not known (WP-875).
 fn pattern(text: &str, name: &str) -> Result<Vec<(HolderKind, u64, Vec<String>)>, String> {
-    let found = asked(text, |n| n == name, true);
+    amended(text, name, |_| {})
+}
+
+/// [`pattern`] of the records as `amend` leaves them.
+fn amended(
+    text: &str,
+    name: &str,
+    amend: impl FnOnce(&mut Ast),
+) -> Result<Vec<(HolderKind, u64, Vec<String>)>, String> {
+    let found = walked(text, |n| n == name, true, &RuleTable::empty(), amend);
     let [(_, sites, names)] = &found[..] else { panic!("{name}: {found:?}") };
     assert!(!sites.further, "{name}");
     let mut names = names.iter().cloned();
@@ -297,19 +319,22 @@ fn pattern(text: &str, name: &str) -> Result<Vec<(HolderKind, u64, Vec<String>)>
     if sites.unknown.is_empty() { Ok(holders) } else { Err(sites.unknown.clone()) }
 }
 
+/// How a unit of a holder shows that is a lookup.
+const LOOKUP: &str = "<unnamed>";
+
 const PUT: &str = "struct S {}; int put(S, int); int put(int, int);\n";
 
 /// The places of a pattern are the specializations for which a selection is
-/// recorded at one of its lookups. The unit of the pattern stands with those of
-/// each of them. With no such record the pattern is a place that is not
-/// compiled here.
+/// recorded at one of its lookups. The identity of the lookup, which names no
+/// unit, stands with the units of each of them. With no such record the lookup is
+/// a place that is not compiled here.
 #[test]
 fn pattern_places_are_its_specializations() {
     use HolderKind::{Compiled, NotCompiled, NotRecorded};
     let f = "template <class T> int f(T t) { return put(t, 1); }\n";
     let name = "template <class> int f(type-parameter-0-0)";
     // Its derived units (`::<definition>`, `::<operands>`) are left out here.
-    let of = |t: &str| vec![format!("f<{t}>({t})"), name.to_owned()];
+    let of = |t: &str| vec![LOOKUP.to_owned(), format!("f<{t}>({t})")];
     let places = |rest: &str| {
         let mut found = pattern(&format!("{PUT}{f}{rest}"), name).unwrap();
         for (_, _, units) in &mut found {
@@ -323,7 +348,7 @@ fn pattern_places_are_its_specializations() {
     assert_eq!(places("template int f(S);"), [(Compiled, 2, of("S"))]);
     let two = "template int f(S); int g() { return f(1); }";
     assert_eq!(places(two), [(Compiled, 2, of("S")), (NotRecorded, 2, of("int"))]);
-    assert_eq!(places(""), [(NotCompiled, 2, vec![name.to_owned()])]);
+    assert_eq!(places(""), [(NotCompiled, 2, vec![LOOKUP.to_owned()])]);
 
     // A member of a class template, and a lambda inside a function.
     let class = "template <class T> struct C { int m() { return put(T(), 1); } };\n";
@@ -397,7 +422,8 @@ int m = sizeof(miss<Agg>(0));
 }
 
 /// A range-for writes no name for what its instantiations select, so no entry
-/// names them. The array has nothing but built-in operators (WP-876).
+/// names them. Its operators are a lookup like any other. The array has nothing but
+/// built-in operators (WP-876).
 #[test]
 fn token_less_specialization_is_a_place() {
     use HolderKind::{Compiled, NotCompiled, NotRecorded};
@@ -407,10 +433,10 @@ fn token_less_specialization_is_a_place() {
     let used = places("void g(int (&a)[2]) { loop(a); }").unwrap();
     let [(NotRecorded, 1, units)] = &used[..] else { panic!("{used:?}") };
     let has = |part: &str| units.iter().any(|unit| unit == part);
-    assert!(has("loop<int[2]>(int (&)[2])") && has(name), "{units:?}");
+    assert!(has("loop<int[2]>(int (&)[2])") && has(LOOKUP), "{units:?}");
     let explicit = places("template void loop(int (&)[2]);").unwrap();
     assert!(matches!(explicit[..], [(Compiled, 1, _)]), "{explicit:?}");
-    assert_eq!(places("").unwrap(), [(NotCompiled, 1, vec![name.to_owned()])]);
+    assert_eq!(places("").unwrap(), [(NotCompiled, 1, vec![LOOKUP.to_owned()])]);
 
     // A loop that does not depend on the parameter has no list and says nothing.
     let plain = "template <class T> void two(T &c) {
@@ -424,4 +450,256 @@ void g(int (&a)[2]) { two(a); }";
 struct R { int a[2] = {}; Fn begin{a}; Fn end{a + 2}; };
 void g(R &r) { loop(r); }";
     assert_eq!(places(called).unwrap_err(), "selection/range-for");
+}
+
+/// The kind, the line and the lookups of each holder of the one row of `text`
+/// with sets that is named `name`.
+fn lookups(text: &str, name: &str) -> Vec<(HolderKind, u64, Vec<Digest>)> {
+    let found = asked(text, |n| n == name, true);
+    let [(_, sites, names)] = &found[..] else { panic!("{name}: {found:?}") };
+    assert_eq!(sites.unknown, "", "{text}");
+    let mut names = names.iter();
+    let holder = |h: &slip_model::differing::RowHolder| {
+        let units = h.units.iter().zip(names.by_ref().take(h.units.len()));
+        let mine: Vec<Digest> = units.filter(|(_, n)| *n == LOOKUP).map(|(u, _)| *u).collect();
+        (h.kind, h.line, mine)
+    };
+    sites.holders.iter().map(holder).collect()
+}
+
+/// A lookup without a selection is a place of its own beside a specialization
+/// with another lookup. A reader that compiles that one names the same lookup,
+/// and no reader that compiles only the other does.
+#[test]
+fn each_lookup_without_a_selection_is_a_place() {
+    use HolderKind::{Compiled, NotCompiled, NotRecorded};
+    // Two lookups on one line, of one name and with one set.
+    let f = "template <class T> int f(T t) {
+  if constexpr (sizeof(T) == 1) return put(t, 1); else return put(t, 2); }\n";
+    let name = "template <class> int f(type-parameter-0-0)";
+    let of = |uses: &str| lookups(&format!("{PUT}{f}{uses}"), name);
+    let small = of("template int f(S);");
+    let [(Compiled, 3, here), (NotCompiled, 3, not)] = &small[..] else { panic!("{small:?}") };
+    assert_eq!((here.len(), not.len()), (1, 1));
+    assert_ne!(here, not);
+    let large = of("template int f(int);");
+    assert_eq!(large, [(Compiled, 3, not.clone()), (NotCompiled, 3, here.clone())]);
+    let both = of("template int f(S); template int f(int);");
+    assert!(both.iter().all(|h| h.0 == Compiled), "{both:?}");
+    assert_eq!(both.len(), 2, "{both:?}");
+    let none = of("");
+    assert!(none.iter().all(|h| h.0 == NotCompiled), "{none:?}");
+    assert_eq!(none.len(), 2, "{none:?}");
+    // The key of another pattern makes other identities.
+    let other =
+        lookups(&format!("{PUT}{}", f.replace("int f(", "int g(")), &name.replace("f(", "g("));
+    assert!(other.iter().all(|h| none.iter().all(|n| n.2 != h.2)), "{other:?} {none:?}");
+
+    // One specialization with both has both and the operator between them, and one
+    // place.
+    let two = "template <class T> int f(T t) { return put(t, 1) +\nput(t, 2); }\n";
+    let two = lookups(&format!("{PUT}{two}template int f(S);"), name);
+    let [(Compiled, 2, found)] = &two[..] else { panic!("{two:?}") };
+    assert_eq!(found.len(), 3);
+
+    // Both operators of a fold are one lookup. That one over nothing applies none
+    // is a selection that the front end records.
+    let fold = "struct S {}; int operator+(S, S); int operator+(int, S);
+template <class... T> int f(T... t) { return (1 + ... + t); }\n";
+    let name = "template <class...> int f(type-parameter-0-0...)";
+    for (uses, kind) in
+        [("template int f(S);", Compiled), ("template int f();", Compiled), ("", NotCompiled)]
+    {
+        let found = lookups(&format!("{fold}{uses}"), name);
+        let one = matches!(&found[..], [(k, 2, one)] if *k == kind && one.len() == 1);
+        assert!(one, "{uses}: {found:?}");
+    }
+
+    // The set in the head of a partial specialization has no selection, although
+    // a member of it has one and is compiled here.
+    let head = "template <class T, class = void> struct P { };
+template <class T> struct P<T, decltype(void(put(T(), 1)))> {
+  int m() { return put(T(), 2); } };
+template struct P<S>;";
+    let found = asked(&format!("{PUT}{head}"), |n| n.starts_with("P<type"), true);
+    assert!(!found.is_empty());
+    for (name, sites, _) in found.iter().filter(|(name, ..)| !name.contains("m()")) {
+        let not = sites.holders.iter().any(|h| (h.kind, h.line) == (NotCompiled, 3));
+        assert!(not, "{name}: {sites:?}");
+    }
+    // An unused default argument, and one that a call needs.
+    let argument = "template <class T> int f(T t, int n = put(T(), 1)) { return put(t, n); }\n";
+    let name = "template <class> int f(type-parameter-0-0, int)";
+    let of = |uses: &str| {
+        let found = lookups(&format!("{PUT}{argument}{uses}"), name);
+        found.into_iter().map(|h| h.0).collect::<Vec<_>>()
+    };
+    assert_eq!(of("template int f(S, int);"), [Compiled, NotCompiled]);
+    assert_eq!(of("template int f(S, int); int g() { return f(S()); }"), [Compiled, NotRecorded]);
+}
+
+/// A range-for that no specialization reaches is a place of its own beside a lookup
+/// that one selects at, and the other way round (WP-876).
+#[test]
+fn a_range_for_without_a_selection_is_a_place() {
+    use HolderKind::{Compiled, NotCompiled};
+    let f = "struct R { int a[2]; };
+template <class T> int f(T t) {
+  if constexpr (sizeof(T) == 1) return put(t, 1);
+  else { for (auto x : t.a) (void)x; return 0; } }\n";
+    let name = "template <class> int f(type-parameter-0-0)";
+    let of = |uses: &str| lookups(&format!("{PUT}{f}{uses}"), name);
+    let small = of("template int f(S);");
+    let [(Compiled, 4, put), (NotCompiled, 5, range)] = &small[..] else { panic!("{small:?}") };
+    assert_eq!((put.len(), range.len()), (1, 1));
+    assert_ne!(put, range);
+    let large = of("template int f(R);");
+    assert_eq!(large, [(Compiled, 5, range.clone()), (NotCompiled, 4, put.clone())]);
+}
+
+/// A lambda in a specialization, and a member of a class in it, are functions of
+/// their own. That the one around them is compiled does not say that they are.
+#[test]
+fn a_lookup_in_a_lambda_is_not_in_the_function_around_it() {
+    use HolderKind::{Compiled, NotRecorded};
+    let name = "template <class> int f(type-parameter-0-0)";
+    for (body, kinds) in [
+        ("auto l = [t] { return put(t, 1); }; return 3;", &[NotRecorded][..]),
+        // The call of it is in `f`.
+        ("return [t] { return put(t, 1); }();", &[Compiled, NotRecorded]),
+        ("struct L { int m() { return put(T(), 1); } }; return 3;", &[NotRecorded]),
+        ("auto l = [t] { return put(t, 1); }; return put(t, 2);", &[Compiled, NotRecorded]),
+        ("return put(t, 1);", &[Compiled]),
+    ] {
+        let text = format!("{PUT}template <class T> int f(T t) {{ {body} }}\ntemplate int f(S);");
+        let found = lookups(&text, name);
+        assert_eq!(found.iter().map(|h| h.0).collect::<Vec<_>>(), kinds, "{body}: {found:?}");
+    }
+}
+
+/// The first declaration for which `is` holds.
+#[track_caller]
+fn declared(ast: &Ast, is: impl Fn(DeclId) -> bool) -> DeclId {
+    ast.decls.ids().find(|&d| is(d)).expect("a declaration")
+}
+
+fn named(ast: &Ast, d: DeclId, name: &str) -> bool {
+    slip_digest::display_name(ast, d).split('(').next() == Some(name)
+}
+
+/// A miss of `spec` at `at`.
+fn miss(ast: &mut Ast, spec: DeclId, at: Loc) {
+    ast.written_refs.note_spec_miss(SpecMiss { spec, at, frame: SpecMissFrame::Unknown });
+}
+
+/// Where no name is written.
+const NOWHERE: u32 = u32::MAX - 1;
+
+const F_AND_G: &str = "template <class T> int f(T t) { return put(t, 1); }
+template <class T> int g(T t) { return put(t, 2); }
+int use() { return f(S()) + g(S()); }
+";
+const F: &str = "template <class> int f(type-parameter-0-0)";
+const G: &str = "template <class> int g(type-parameter-0-0)";
+
+/// A miss without an owner can be of every pattern of the reader. No program is
+/// known whose record has one, so it is made by hand.
+#[test]
+fn a_miss_without_an_owner_is_one_of_every_row() {
+    let text = format!("{PUT}{F_AND_G}");
+    for name in [F, G] {
+        assert!(pattern(&text, name).is_ok());
+        let amend = |ast: &mut Ast| miss(ast, ast.tu, Loc::from_raw(NOWHERE));
+        assert_eq!(amended(&text, name, amend).unwrap_err(), "selection/missed", "{name}");
+    }
+}
+
+/// Each of the three ways by which a miss is one of a pattern, alone: its owner is
+/// in the pattern, the template of its owner is, or a name at its place is. The
+/// records are made by hand, for the front end's mostly have more than one.
+#[test]
+fn a_miss_is_one_of_the_pattern_it_belongs_to() {
+    let text = format!("{PUT}{F_AND_G}");
+    let nowhere = Loc::from_raw(NOWHERE);
+    // `f<S>` is in no pattern, and its template is `f`.
+    let of_template = |ast: &mut Ast| {
+        let spec = declared(ast, |d| {
+            ast.spec_info(d).is_some() && named(ast, ast.spec_info(d).unwrap().1.template, "f")
+        });
+        miss(ast, spec, nowhere);
+    };
+    assert_eq!(amended(&text, F, of_template).unwrap_err(), "selection/missed");
+    assert!(amended(&text, G, of_template).is_ok());
+    // `use` has nothing to do with `f`, and the name at the place is in `f`.
+    let at_name = |ast: &mut Ast| {
+        let entry = ast.written_refs.specs().find_map(|(_, s)| {
+            let (_, info) = ast.spec_info(s.spec)?;
+            named(ast, info.template, "f").then_some(s.entry)
+        });
+        let at = ast.written_refs.get(entry.expect("a selection in f")).range.lo;
+        let user = declared(ast, |d| named(ast, d, "use"));
+        miss(ast, user, at);
+    };
+    assert_eq!(amended(&text, F, at_name).unwrap_err(), "selection/missed");
+    assert!(amended(&text, G, at_name).is_ok());
+    // The template of `C<S>` is `C`, and the row is that of `C<S>`.
+    let written = format!(
+        "{PUT}template <class T> struct C {{ }};
+template <> struct C<S> {{ template <class U> int m(U u) {{ return put(u, 1); }} }};
+int use() {{ return C<S>().m(S()); }}
+"
+    );
+    let owner = |ast: &mut Ast| {
+        let spec = declared(ast, |d| {
+            ast.spec_info(d).is_some() && ast.decls.record(d).is_some() && named(ast, d, "C<S>")
+        });
+        miss(ast, spec, nowhere);
+    };
+    assert!(pattern(&written, "C<S>").is_ok());
+    assert_eq!(amended(&written, "C<S>", owner).unwrap_err(), "selection/missed");
+}
+
+/// Two entities that the move gives one key: which of them the row is of is not
+/// known, although the places of each are.
+#[test]
+fn a_row_of_two_entities_is_not_known() {
+    let f = "template <class T> int f(T t) { return put(t, 1); }";
+    let text = format!(
+        "{PUT}namespace old {{ {f} }}\nnamespace fresh {{ {f} }}
+int use() {{ return old::f(S()) + fresh::f(S()); }}
+"
+    );
+    let ident = |name: &str| Name::Identifier(name.as_bytes().to_vec());
+    let rule = Rule {
+        parent: Parent::Root,
+        kind: KeyKind::Namespace,
+        name: ident("fresh"),
+        disc: None,
+        to_parent: Parent::Root,
+        to_name: ident("old"),
+    };
+    let is_f = |name: &str| name.starts_with("template <class> int ") && name.contains("::f(");
+    let apart = asked(&text, is_f, true);
+    assert_eq!(apart.len(), 2, "{apart:?}");
+    assert!(apart.iter().all(|(_, sites, _)| sites.unknown.is_empty()), "{apart:?}");
+    let one = walked(&text, is_f, true, &RuleTable::new(vec![rule]).unwrap(), |_| {});
+    let [(_, sites, _)] = &one[..] else { panic!("{one:?}") };
+    assert_eq!((&*sites.unknown, sites.holders.len()), ("row/no-entity", 0));
+}
+
+/// A lookup is in the class that it is written in, also in a friend, which is a
+/// member of the namespace, and in the class that it is a member of, also written
+/// outside of it.
+#[test]
+fn a_lookup_is_in_the_class_it_is_written_in_and_the_one_it_belongs_to() {
+    use HolderKind::{Compiled, NotCompiled, NotRecorded};
+    let friend = "template <class T> struct A { friend int h(A) { return put(T(), 1); } };\n";
+    let used = lookups(&format!("{PUT}{friend}int g() {{ return h(A<S>()); }}"), "A");
+    assert!(matches!(&used[..], [(NotRecorded, 2, one)] if one.len() == 1), "{used:?}");
+    let not = lookups(&format!("{PUT}{friend}"), "A");
+    assert!(matches!(&not[..], [(NotCompiled, 2, one)] if one.len() == 1), "{not:?}");
+    let member = "template <class T> struct A { int m(); };
+template <class T> int A<T>::m() { return put(T(), 1); }\n";
+    let used = lookups(&format!("{PUT}{member}template struct A<S>;"), "A");
+    assert!(matches!(&used[..], [(Compiled, 3, one)] if one.len() == 1), "{used:?}");
 }
