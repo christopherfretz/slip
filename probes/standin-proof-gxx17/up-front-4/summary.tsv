@@ -1,0 +1,5 @@
+UP-FRONT PASS TOOL (`work/wp-948-fresh-name-rule` `3ed9a6794f95`, UNLANDED AND IN WORK), stand-in = clang `Basic` into the FULL `llvm` namespace, g++ 13.3, libstdc++ 13, `-std=gnu++23`, aarch64, level 22, closed world, engine, `-DNDEBUG`, rename facts reported by `slip rename`.
+Rename	Refused	Same refused readers	Positive keys readers	Keys sum	N1 holds	N1 fails	N1 unknown	N2 holds	N2 fails	N2 unknown	records holds	records fails	records unknown	All three	All three with keys	Skipped groups	Unexpanded macro bodies	Dropped arguments
+isDigit	17	yes	17	95120	17	0	0	17	0	0	16	1	0	16	16	0	0	2
+isHexDigit	17	yes	17	95120	17	0	0	17	0	0	16	1	0	16	16	0	0	0
+isASCII	17	yes	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA	NA

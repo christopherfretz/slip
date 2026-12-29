@@ -1,0 +1,4 @@
+UP-FRONT PASS TOOL (`work/wp-948-fresh-name-rule` `3ed9a6794f95`, UNLANDED AND IN WORK), stand-in = clang `Basic` into the FULL `llvm` namespace, g++ 13.3, libstdc++ 13, `-std=gnu++23`, aarch64, level 22, closed world, engine, `-DNDEBUG`, rename facts reported by `slip rename`.
+Rename	Condition	Why	Name	Place	Readers
+isDigit	records	a macro makes a string of the name	isDigit	src/clang/unittests/Basic/CharInfoTest.cpp:159:20	1
+isHexDigit	records	a macro makes a string of the name	isHexDigit	src/clang/unittests/Basic/CharInfoTest.cpp:180:20	1

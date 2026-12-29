@@ -1,0 +1,8 @@
+UP-FRONT PASS TOOL (`work/wp-948-fresh-name-rule` `3ed9a6794f95`, UNLANDED AND IN WORK), stand-in = clang `Basic` into the FULL `llvm` namespace, g++ 13.3, libstdc++ 13, `-std=gnu++23`, aarch64, level 22, closed world, engine, `-DNDEBUG`, rename facts reported by `slip rename`.
+Spelling	NameClass set at 1bc9cf1f66a8
+isDigit	{}
+isDigitChar	{}
+isHexDigit	{}
+isHexDigitChar	{}
+isASCII	{}
+isASCIIChar	{}

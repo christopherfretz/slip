@@ -1,0 +1,5 @@
+UP-FRONT PASS TOOL (`work/wp-948-fresh-name-rule` `3ed9a6794f95`, UNLANDED AND IN WORK), stand-in = clang `Basic` into the FULL `llvm` namespace, g++ 13.3, libstdc++ 13, `-std=gnu++23`, aarch64, level 22, closed world, engine, `-DNDEBUG`, rename facts reported by `slip rename`.
+Rename	Wall s	Peak pool GiB	CPU s	Initial pool GiB	Largest process GiB	Previous wall s	Previous peak pool GiB	Previous CPU s	Previous initial pool GiB	Previous largest process GiB	Wall change
+isDigit	241.53	6.18	954.18	4.37	1.23	236.74	8.22	935.38	6.22	1.15	+2.0%
+isHexDigit	234.60	6.69	928.13	4.44	1.17	232.64	8.24	920.27	6.29	1.16	+0.8%
+isASCII	225.05	6.60	890.24	4.53	1.15	226.02	8.35	893.55	6.37	1.19	-0.4%
