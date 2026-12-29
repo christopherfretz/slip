@@ -210,8 +210,9 @@ int main() { return legacy::g<int>() + legacy::ag() + acme::there(); }\n";
 /// in a function as strings. The text is the same in the image, and the symbol is not.
 ///
 /// The first end is WRONG: `only`, and `first` without the cross-check, publish the image.
-/// With the label it returns 2 and not 0. It has to become a refusal when the front end answers `unknown` here, as it does for
-/// the target of an `alias`. The compiled comparison refuses the image.
+/// With the label it returns 2 and not 0. It has to become a refusal when the front end
+/// answers `unknown` here, as it does for the target of an `alias`. The compiled comparison
+/// refuses the image.
 #[test]
 fn wp978_known_limit_a_symbol_name_in_asm_text_reads_equal() {
     let label = "namespace acme { inline int there() { return 0; } }
@@ -262,9 +263,9 @@ int main() {
             assert_eq!(what(item), ["proof", kind], "{tag}: {item:?}");
             let message = get_str(item, "message").unwrap();
             assert!(message.starts_with(begin), "{tag}: {message}");
-            let cause = "the symbol is one entity in the source and another in the image, first at \
+            let words = "the symbol is one entity in the source and another in the image, first at \
                          `_ZN6legacy1";
-            assert!(message.contains(cause), "{tag}: {message}");
+            assert!(message.contains(words), "{tag}: {message}");
         }
     }
 }
