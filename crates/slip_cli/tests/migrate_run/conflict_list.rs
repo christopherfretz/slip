@@ -669,39 +669,50 @@ fn wp945_a_name_that_goes_from_one_mover_to_another_is_a_gap() {
     assert_eq!(labels, ["conflict", "gap"], "{text}");
 }
 
-/// The same tree in two places has the same list. One entity of it is local to
-/// its file.
+/// The same tree in two places has the same list. Eight entities of it are local to
+/// their file: an order by a key with the path in it is another one in each place.
 #[test]
 fn wp945_a_list_does_not_depend_on_where_the_tree_is() {
-    let main = "#include \"dep/neu.h\"\n#include \"t.h\"\n\
-                namespace old { static int pick(unsigned char) { return 2; } }\n\
-                int m() { char c = 0; return old::pick(c); }\n";
+    let each = |of: &dyn Fn(u32) -> String| (0..8).map(of).collect::<Vec<_>>().join(" ");
+    let main = format!(
+        "#include \"dep/neu.h\"\n#include \"t.h\"\nnamespace old {{ {} }}\n\
+         int m() {{ char c = 0; return {}; }}\n",
+        each(&|i| format!("static int pick{i}(unsigned char) {{ return 2; }}")),
+        each(&|i| format!("old::pick{i}(c) +")).trim_end_matches('+'),
+    );
     let bad = "#include \"dep/taken.h\"\nnamespace old { struct T {}; }\n";
     let t = "#pragma once\n#include \"dep/neu.h\"\n\
              namespace old { inline int get(unsigned char) { return 2; }\n\
              template<class T> int call(T t) { return old::get(t); } }\n";
     let calls = "#include \"t.h\"\nint c() { return old::call((char)1); }\n";
-    let neu = "#pragma once\nnamespace neu { inline int pick(char) { return 1; }\n\
-               inline int get(char) { return 1; } }\n";
-    let files =
-        [("dep/neu.h", neu), ("dep/taken.h", TAKEN), ("t.h", t), ("a.cpp", bad), ("c.cpp", calls)];
+    let neu = format!(
+        "#pragma once\nnamespace neu {{ {}\ninline int get(char) {{ return 1; }} }}\n",
+        each(&|i| format!("inline int pick{i}(char) {{ return 1; }}")),
+    );
+    let files = [
+        ("dep/neu.h", &*neu),
+        ("dep/taken.h", TAKEN),
+        ("t.h", t),
+        ("a.cpp", bad),
+        ("c.cpp", calls),
+    ];
     let run = |name: &str| {
         let root = test_root(name);
-        let (list, text) = listed(&root, main, &files, "", &[]);
+        let (list, text) = listed(&root, &main, &files, "", &[]);
         let json = fs::read_to_string(root.join("rounds/conflicts.json")).unwrap();
         let root = root.to_str().unwrap().to_owned();
         (list, [json, text].map(|said| said.replace(&root, "")))
     };
     let (one, two) = (run("wp945-here"), run("wp945-in-another-place"));
-    assert!(items(&one.0).len() >= 3, "{}", one.1[1]);
+    assert!(items(&one.0).len() >= 10, "{}", one.1[1]);
     let ids = |list| items(list).iter().map(|item| id(item).to_owned()).collect::<Vec<_>>();
     assert_eq!(ids(&one.0), ids(&two.0));
-    let mut all = items(&one.0).iter().flat_map(|item| rows(item, "entities"));
-    let local = all.find(|e| get_field(e, "local_to").is_some()).unwrap();
-    assert_eq!(
-        (get_str(local, "name"), get_str(local, "side")),
-        (Some("old::pick(unsigned char)"), Some("moves"))
-    );
+    let all = items(&one.0).iter().flat_map(|item| rows(item, "entities"));
+    let local = |e: &&Value| get_field(e, "local_to").is_some();
+    let local: BTreeSet<_> =
+        all.filter(local).map(|e| (get_str(e, "name"), get_str(e, "side"))).collect();
+    assert_eq!(local.len(), 8, "{local:?}");
+    assert!(local.contains(&(Some("old::pick0(unsigned char)"), Some("moves"))), "{local:?}");
     assert_eq!(one.1, two.1);
 }
 

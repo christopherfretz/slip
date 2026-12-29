@@ -301,6 +301,15 @@ fn wp945_an_entity_of_a_read_only_file_is_not_said_to_be_owned() {
     }
 }
 
+/// No list has a key and no reason tells of it: nothing is said of its side.
+#[test]
+fn wp945_a_key_that_nothing_tells_of_has_no_side() {
+    of(&nothing(), &Physical::default(), |judged| {
+        let side = |key: &Digest| judged.side(key, None);
+        assert_eq!((side(&FOUND), side(&MOVER)), (("unknown", false), ("moves", true)));
+    });
+}
+
 /// The evidence of an item changes with what its rows record.
 #[test]
 fn wp945_two_rows_that_differ_are_two_evidences() {
@@ -389,6 +398,9 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers_and_their_lines() {
     let b = row(2, "/r/b.cpp", "/r/u.h:3: error: two");
     assert_eq!((&a.kind[..], a.id()), ("compiled/image_rejected", b.id()));
     assert_ne!(a.evidence, b.evidence);
+    let other = row(1, "/r/a.cpp", "/r/t.h:3: error: two");
+    assert_eq!(a.id(), other.id());
+    assert_ne!(a.evidence, other.evidence, "another line of the same reader");
     assert_eq!(a.said.as_deref(), Some("/r/t.h:3: error: one"));
     let items = group(vec![a, b], &name);
     assert_eq!((items.len(), items[0].evidence.len(), items[0].said.len()), (1, 2, 2));
@@ -398,6 +410,30 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers_and_their_lines() {
     of(&nothing(), &Physical::default(), |judged| judged.compiled(&mut row, &refusal, None));
     assert_eq!(&row.kind[..], "compiled/not_compared");
     assert_eq!(row.said.as_deref(), Some("library mismatch"));
+}
+
+/// The witness of a bucket has its line, also where it is not one of the first five.
+#[test]
+fn wp945_a_bucket_names_its_witness() {
+    let rejected = |n: u8| {
+        let mut row = Row::new(Some(reader(n)), Class::Proof, "compiled/image_rejected");
+        row.said = Some(format!("line {n}"));
+        row
+    };
+    // The reader with the fewest rows is the witness: all the others have one more.
+    let mut rows: Vec<_> = (1..=7).map(rejected).collect();
+    rows.extend((1..=6).map(|n| Row::new(Some(reader(n)), Class::Proof, "other")));
+    let items = group(rows, &name);
+    let item = items.iter().find(|item| !item.said.is_empty()).unwrap();
+    let list = of(&nothing(), &Physical::default(), |judged| {
+        let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
+        judged.item(item, &name, &BTreeMap::new(), &mut texts)
+    });
+    let readers = list.get("readers").unwrap();
+    let named = readers.get("named").and_then(Value::as_array).unwrap();
+    assert_eq!(named.len(), 6);
+    assert_eq!(named[5].get("reader"), readers.get("witness"));
+    assert_eq!(named[5].get("first_error").and_then(Value::as_str), Some("line 7"));
 }
 
 /// Where the tree is says nothing.

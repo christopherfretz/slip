@@ -339,7 +339,7 @@ struct Row {
     near: BTreeSet<Digest>,
     /// The declaration that an error names, where it has no place of its own.
     declared: Option<At>,
-    /// For a subject that is local to a file: its key by the path in the root.
+    /// The key of a subject with no path but that in the root, where it has one.
     local: BTreeMap<Digest, Digest>,
     /// An entity that the plan may not list, with what the reason says of it.
     told: Option<(Digest, Told)>,
@@ -1000,11 +1000,15 @@ impl Judged<'_> {
             });
             readers.push(("named", Value::Array(said.collect())));
         }
-        let around = item.enclosing.iter().map(|key| (key, "enclosing"));
-        let around = around.chain(item.near.iter().map(|key| (key, "near")));
-        let listed = item.subjects.iter().map(|key| (key, "subject"));
+        let in_order = |keys: &BTreeSet<Digest>, role: &'static str| {
+            let mut keys: Vec<_> = keys.iter().copied().collect();
+            keys.sort_by_cached_key(|key| self.without_root(key));
+            keys.into_iter().map(move |key| (key, role))
+        };
+        let around = in_order(&item.enclosing, "enclosing").chain(in_order(&item.near, "near"));
+        let listed = in_order(&item.subjects, "subject");
         let entities =
-            listed.chain(around.take(AROUND)).map(|(key, role)| self.entity(key, role, told));
+            listed.chain(around.take(AROUND)).map(|(key, role)| self.entity(&key, role, told));
         let omitted = (item.enclosing.len() + item.near.len()).saturating_sub(AROUND);
         let mut evidence = Encoder::new();
         for row in &item.evidence {
@@ -1112,13 +1116,15 @@ impl Judged<'_> {
         json_obj(fields)
     }
 
-    /// The key of an entity that is local to a file has the whole path in it.
+    /// The key of an entity that is local to a file has the whole path in it. This is
+    /// the key with the path in the root.
+    fn without_root(&self, key: &Digest) -> Digest {
+        let local = self.table.local(key);
+        local.map_or(*key, |(raw, file)| local_unit_key(raw, self.root.shown(file)))
+    }
+
     fn name_locals(&self, row: &mut Row) {
-        let local = |key: &Digest| {
-            let (raw, file) = self.table.local(key)?;
-            Some((*key, local_unit_key(raw, self.root.shown(file))))
-        };
-        row.local = row.subjects.iter().filter_map(local).collect();
+        row.local = row.subjects.iter().map(|key| (*key, self.without_root(key))).collect();
     }
 
     /// Write the list, if the run keeps its rounds, and say where it is.
