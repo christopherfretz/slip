@@ -116,14 +116,20 @@ fn wp953_an_undecided_reader_needs_the_closed_world() {
     }
 }
 
-/// No compiler is asked about a reader of nothing that the image changes. So
-/// `only` does not refuse it either, unless verify cannot decide it.
+/// No compiler is asked about a reader of nothing that the image changes, and
+/// neither is the digest: it does not refuse it, and its word does not count.
 #[test]
-fn wp953_a_reader_without_a_changed_file_is_not_refused() {
+fn wp953_a_reader_without_a_changed_file_is_not_asked_about() {
+    let one = unit(&[(digest(1, 1), LIVE)]);
     let errors = no_unit(UnknownReason::UnitHasErrors);
-    let end = |marked| ask([&errors, &errors], (DigestUse::Only, true, false), (marked, false)).end;
-    assert_eq!(end(false), End::Compiled);
-    assert_eq!(end(true), End::Refused(Kind::Unknown));
+    for sides in [[&one, &one], [&errors, &errors]] {
+        for uses in ALL {
+            for marked in [false, true] {
+                let asked = ask(sides, (uses, true, false), (marked, false));
+                assert_eq!((asked.end, asked.unaccepted), (End::Compiled, marked), "{uses:?}");
+            }
+        }
+    }
 }
 
 #[test]

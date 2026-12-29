@@ -953,9 +953,8 @@ struct Settled {
 }
 
 /// Which of `readers` the digest settles. It accepts in `verdict` those of
-/// them that verify cannot decide. A reader that verify accepts and that reads
-/// no file of `changed` is not refused: no compiler would be asked about it
-/// either.
+/// them that verify cannot decide. It is asked where a compiler would be: a
+/// reader of no file of `changed` goes on as without it.
 fn settle_by_digest(
     (uses, closed_world, hold): (DigestUse, bool, bool),
     digests: &mut BTreeMap<Digest, Digested>,
@@ -965,20 +964,21 @@ fn settle_by_digest(
     let mut out = Settled::default();
     for reader in readers {
         let id = reader.observer.id;
+        let unread = |files: &BTreeSet<PathBuf>| !changed.keys().any(|f| files.contains(f));
+        if reader.inputs.as_ref().is_some_and(unread) {
+            continue;
+        }
         let Some(said) = digests.get_mut(&id) else { continue };
         let undecided = verdict.undecided.get(&id);
-        let marked = undecided.is_some();
         let accepted = if let Some(rows) = undecided {
             let covered = Covered::by_digest(id, said, rows, (closed_world, hold));
             covered.map(|covered| verdict.accept(&covered)).is_some()
         } else {
             said.unit == UnitVerdict::Equal
         };
-        let unread = |files: &BTreeSet<PathBuf>| !changed.keys().any(|f| files.contains(f));
         if accepted {
             out.accepted.insert(id);
-        } else if uses == DigestUse::Only && (marked || !reader.inputs.as_ref().is_some_and(unread))
-        {
+        } else if uses == DigestUse::Only {
             *said = said.clone().against();
             out.refused.insert(id);
         }

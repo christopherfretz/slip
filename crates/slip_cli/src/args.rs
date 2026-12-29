@@ -1883,6 +1883,9 @@ fn parse_digest_use(values: &Values, judged: bool) -> Result<(DigestUse, bool), 
             "`--cross-check-compiled` requires `--outcome-digest first` or `--outcome-digest only`",
         );
     }
+    if cross_check && values.flag("--back-out") {
+        return usage("`--cross-check-compiled` excludes `--back-out`");
+    }
     Ok((digest, cross_check))
 }
 

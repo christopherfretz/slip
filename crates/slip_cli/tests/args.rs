@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use slip_cli::args::{
     self, DEFAULT_FINDINGS, DEFAULT_LOCATE, DEFAULT_STORE, DEFAULT_WORKER_JOBS,
-    DEFAULT_WORKER_STACK, Db, DeclareArgs, ImageArgs, Invocation, ParseArgs, PlanArgs, PlanSource,
+    DEFAULT_WORKER_STACK, Db, DeclareArgs, DigestUse, ImageArgs, Invocation, ParseArgs, PlanArgs, PlanSource,
     RunArgs, UnitsArgs, UsageError, VerifyArgs, WorkerArgs, parse_size,
 };
 
@@ -1268,6 +1268,48 @@ fn wp942_back_out_belongs_to_the_judged_control() {
     for options in ["--back-out", "--site-ladders --back-out"] {
         let error = args(options).unwrap_err();
         assert!(error.contains("`--back-out` requires `--judged-control`"), "{error}");
+    }
+}
+
+/// The outcome digest is for a run with the compiled comparison behind it, and
+/// the cross-check for a run with the digest.
+#[test]
+fn wp953_the_outcome_digest_is_for_the_judged_control() {
+    let run = |options: &str| {
+        let line = format!("migrate run --db c.json --owned /s --from legacy --to acme {options}");
+        match parse(&line.split_whitespace().collect::<Vec<_>>()) {
+            Ok(Invocation::MigrateRun(args)) => {
+                Ok((args.outcome_digest, args.cross_check_compiled))
+            }
+            Ok(_) => panic!("{options}"),
+            Err(error) => Err(error.to_string()),
+        }
+    };
+    for (options, want) in [
+        ("--judged-control", (DigestUse::Off, false)),
+        ("--outcome-digest off", (DigestUse::Off, false)),
+        ("--judged-control --outcome-digest first", (DigestUse::First, false)),
+        ("--judged-control --outcome-digest only", (DigestUse::Only, false)),
+        (
+            "--judged-control --outcome-digest first --cross-check-compiled",
+            (DigestUse::First, true),
+        ),
+    ] {
+        assert_eq!(run(options), Ok(want), "{options}");
+    }
+    for (options, why) in [
+        ("--judged-control --outcome-digest all", "takes `off`, `first` or `only`"),
+        ("--outcome-digest first", "requires `--judged-control`"),
+        ("--site-ladders --outcome-digest first", "requires `--judged-control`"),
+        ("--judged-control --records-only --outcome-digest only", "excludes `--records-only`"),
+        ("--judged-control --cross-check-compiled", "requires `--outcome-digest first`"),
+        (
+            "--judged-control --back-out --outcome-digest first --cross-check-compiled",
+            "excludes `--back-out`",
+        ),
+    ] {
+        let error = run(options).unwrap_err();
+        assert!(error.contains(why), "{options}: {error}");
     }
 }
 
