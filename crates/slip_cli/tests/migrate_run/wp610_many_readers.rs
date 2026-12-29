@@ -566,9 +566,7 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
         let extra =
             [("t.h", &*header), ("a.h", &a), ("b.h", &b), ("lib.cpp", LIB), ("b.cpp", &second)];
         for standard in STANDARDS {
-            for (mode, stop) in
-                [("--judged-control", "rejected"), ("--site-ladders", "base_verified")]
-            {
+            for mode in ["--judged-control", "--site-ladders"] {
                 let tag = format!("wp610-{name}-{standard}{mode}");
                 let run = migrate_at(standard, &tag, &main, &extra, "", &[mode], None);
                 if name == "own-both" {
@@ -576,17 +574,26 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
                     assert_eq!(macros(&run), ["EXPECT_TAKE"], "{tag}: {}", run.patch);
                     continue;
                 }
-                assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
+                assert_eq!(run.stop(), "base_verified", "{tag}: {:?}", run.summary);
                 assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
                 if mode == "--judged-control" {
-                    let stays =
-                        "finding: Changed: all that b.cpp reads: legacy::detail::Take(long)";
-                    answered(&run.root, &run.summary, CHANGED, stop, &[stays]);
+                    // Then the text of the macro is refused in `b.cpp`, and what
+                    // it is written for stays too (WP-919).
+                    let stays = [
+                        "finding: Changed: all that b.cpp reads: legacy::detail::Take(long)",
+                        "diagnostic: no member named 'acme' in the global namespace: \
+                         all that is written for in what b.cpp reads: legacy::detail::Take(int)",
+                    ];
+                    answered(&run.root, &run.summary, CHANGED, "base_verified", &stays);
                     // WP-820 §4: `b.cpp` has an error in the next plan, so its
-                    // finding is not there and reads as gone.
+                    // finding is not there and reads as gone. The second hold
+                    // answers that error.
                     let holds = rows(control(&run.summary), "holds");
                     assert_eq!(origin(&holds[0]), [("b.cpp", "finding", Some("Changed"))]);
-                    assert_eq!(states(&run.summary), [(2, vec![(2, "cleared")])], "{tag}");
+                    assert_eq!(origin(&holds[1]), [("b.cpp", "diagnostic", None)]);
+                    let cleared =
+                        [(2, vec![(2, "cleared"), (3, "cleared")]), (3, vec![(3, "cleared")])];
+                    assert_eq!(states(&run.summary), cleared, "{tag}");
                     let control = control(&run.summary);
                     let first = rows(control, "stays")[0].get("unpublished").unwrap();
                     let [issue] = rows(first, "issues") else {

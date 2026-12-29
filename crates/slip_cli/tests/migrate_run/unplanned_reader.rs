@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 
 use super::wp438_judge::run_configured;
 use super::wp631_friend::exit;
+use super::wp636_stays::causes;
 use super::*;
 
 pub(super) const MODES: [(&str, &[&str]); 2] = [
@@ -438,12 +439,19 @@ fn wp798_a_reader_without_a_movement_confirms_a_respelled_callee() {
 /// Only that reader sees that `acme::move` finds another function than
 /// `legacy::move` did: the destination has its own `move`, or its own `std`
 /// that the moved using-directive names. It refutes the edit, and nothing is
-/// published.
+/// published. The engine holds all that the reader reads, and then takes back
+/// the directive and the callee, which are for no mover any more (WP-919).
 #[test]
 fn wp798_that_reader_refutes_a_respelled_callee_that_finds_another_function() {
     let own =
         "namespace acme { template <class T> T move(T &t) { T r = t; r.n += 40; return r; } }\n";
     let grown = format!("namespace acme {{ {NESTED} }}\n");
+    let held = [
+        "diagnostic: legacy::only(char)",
+        "finding: legacy::Opt",
+        "finding: Changed: all that two.cpp reads: legacy::S; legacy::look",
+        "as written for two.cpp: opt.h:3 acme; as written for two.cpp: opt.h:7 ::acme::move",
+    ];
     for (name, other) in [("respelled-own", own), ("respelled-std", &grown)] {
         let class = opt(INCLUDE, DIRECTIVE, "legacy::move(y)");
         let program = unplanned_reader_uses_it(name, ("dep/other.h", other), class, true);
@@ -455,10 +463,14 @@ fn wp798_that_reader_refutes_a_respelled_callee_that_finds_another_function() {
             );
         }
         for std in STANDARDS {
-            for (mode, stop) in MODES.into_iter().zip(["rejected", "base_verified"]) {
-                let (_root, summary, patch) = migrate(&program, mode, std);
+            for mode in MODES {
+                let (root, summary, patch) = migrate(&program, mode, std);
                 let tag = format!("{name} {} {std}", mode.0);
-                assert_eq!(get_str(&summary, "stop_reason"), Some(stop), "{tag}");
+                assert_eq!(get_str(&summary, "stop_reason"), Some("base_verified"), "{tag}");
+                if mode.0 == "engine" {
+                    assert_eq!(causes(&root, &summary), held, "{tag}");
+                    assert_eq!(value(&root, "src", std), 7, "{tag}");
+                }
                 assert!(patch.is_empty(), "{tag}\n{patch}");
                 assert_eq!(unobserved(&summary), [""; 0], "{tag}");
             }

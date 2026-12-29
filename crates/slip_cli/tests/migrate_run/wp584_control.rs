@@ -582,8 +582,9 @@ fn requires(name: &str, standard: &str, otherwise: u8) -> Run {
 
 /// `cf` is no unit of the plan, because the read-only file declares it too
 /// (WP-689).
-/// It moves with its opening, and nothing can make it stay: only `unrelated`
-/// does, and the image is rejected again.
+/// It moves with its opening, and no unit can make it stay. `unrelated` does, the
+/// image is rejected again, and then the opening and the callee are taken back
+/// as text (WP-919).
 fn c_linkage(name: &str, standard: &str, otherwise: u8) -> Run {
     let dep = "namespace acme { extern \"C\" int cf(int, int = 3); }\n";
     let main = format!(
@@ -598,8 +599,11 @@ int main() {{ return app::f(1); }}
         let tag = format!("wp584-c-linkage-{name}-{mark}-{standard}");
         run_within(standard, rounds, &tag, &main, &[("dep/dep.h", dep)], "")
     };
-    let stays = &["finding: DerivedChanged: all of m.cpp: legacy::unrelated()"];
-    first_answer(standard, &Then { stop: "rejected", stays, value: 4 }, parts, run)
+    let stays = &[
+        "finding: DerivedChanged: all of m.cpp: legacy::unrelated()",
+        "as written for m.cpp: m.cpp:2 acme; as written for m.cpp: m.cpp:4 acme::cf",
+    ];
+    first_answer(standard, &Then { stop: "base_verified", stays, value: 4 }, parts, run)
 }
 
 /// The judge itself rejects the reader, by what changed.

@@ -1381,6 +1381,50 @@ fn written_a_unit_outside_an_opening_is_held_for_any_rejected_reader() {
     }
 }
 
+/// WP-919. The unit is not asked for if verify's check rules every edit out.
+#[test]
+fn written_a_unit_outside_an_opening_is_not_held_for_a_reader_that_no_edit_reaches() {
+    use crate::migrate_run::judge::{FIRST_JUDGE_ROUND, tests::map_shard};
+    let own = Digest([7; 32]);
+    let mut p = projection();
+    p.survey = blame::Survey::default().and_outside(b"/src/m.cpp", own);
+    let mut m = refused_for(&p, &[]);
+    let header = slip_verify::run::Header {
+        plan: ENTITY,
+        round: 1,
+        declared: ENTITY,
+        rules: ENTITY,
+        image: vec![],
+        limit: 8,
+        locate: 8,
+        plan_observers: 1,
+        run: vec![],
+    };
+    let declared = Declared::none();
+    let mut report = slip_verify::run::Report::new(header, &declared);
+    report.pre_round(FIRST_JUDGE_ROUND);
+    report.overlay(ENTITY, &m.image);
+    let mut map = map_shard(Status::Ok);
+    let read = map.inputs.iter().flatten().zip(1..);
+    report.identities(read.map(|(file, inode)| (file.path.clone(), (1, inode))).collect());
+    m.reach = report.edit_reach();
+    let result = ended(m, protocol::Stop::GateRejected, "nothing_to_propose");
+    let mut driver = Driver::default();
+    let stays = with_basis("wp919-unreached", |basis| {
+        (map.observer, map.round) = (READER, FIRST_JUDGE_ROUND);
+        (map.outcome.errors, map.outcome.message) = (0, String::new());
+        let (phase, round, bytes) = (map.phase, map.round, map.to_bytes());
+        basis.store.publish_shard(&basis.plan_id, phase, round, &READER, &bytes).unwrap();
+        let tracks = [track(READER, &["/src/m.cpp"])];
+        let refold = |_: &Pins, _: &Driver| Ok(crate::migrate_run::census::Follows::new());
+        let basis = Basis { refold: Some(&refold), tracks: &tracks, ..*basis };
+        let movers = BTreeSet::from([ENTITY, own]);
+        p.stay(&result, &movers, &Physical::default(), &basis, &mut driver, 0).unwrap().is_some()
+    });
+    assert!(!stays && p.pins.is_empty(), "{:?}", p.pins);
+    assert_eq!(driver.ended, ["nothing is left to keep back for /src/m.cpp: no edit reaches it"]);
+}
+
 /// WP-919. A group is one write. If a refused reader reads one of its sites, the
 /// mover of another site in a file that no refused reader reads stays.
 #[test]
@@ -1418,7 +1462,8 @@ fn written_a_taken_back_write_does_not_undo_a_later_group() {
     let trace = std::mem::take(&mut p.trace);
     let mut p = pass.finish(&Offers::default(), &ContestTally::default());
     p.resume(trace);
-    let numbers: Vec<_> = p.ladders.sites.values().map(|l| l.number()).collect();
+    let numbers: Vec<_> =
+        p.ladders.sites.values().map(slip_reduce::ladder::Ladder::number).collect();
     assert_eq!(numbers, [1, 1]);
 }
 
@@ -1490,7 +1535,7 @@ fn written_text_has_the_kept_sites_by_place() {
     let mut out = Vec::new();
     text(&mut out, &slip_model::json::parse(ladders).unwrap(), false);
     let kept = ["a.h:2: for r.cpp", "a.h:2: for s.cpp", "a.h:11: for r.cpp", "b.h:3: for r.cpp"];
-    let kept: String = kept.iter().map(|line| format!("kept as written {line}\n")).collect();
+    let kept = kept.map(|line| format!("kept as written {line}\n")).concat();
     let said = String::from_utf8(out).unwrap();
     assert_eq!(said, format!("judged control: published, 1 judgment(s)\n{kept}"));
 }

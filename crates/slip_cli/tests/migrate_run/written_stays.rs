@@ -70,7 +70,7 @@ fn run_with(
             fs::hard_link(root.join("src").join(to), root.join("src").join(name)).unwrap();
         }
         let raw = fs::read_to_string(db).unwrap();
-        let lines = raw.lines().map(|line| {
+        let entries = raw.lines().map(|line| {
             let mut line = line.to_owned();
             let of = |unit: &str| line.contains(&format!("/{unit}\""));
             let given = flags.iter().filter(|f| of(f.0));
@@ -81,7 +81,7 @@ fn run_with(
             }
             line.replacen("\"-c\"", &format!("{with}\"-c\""), 1)
         });
-        fs::write(db, lines.collect::<Vec<_>>().join("\n")).unwrap();
+        fs::write(db, entries.collect::<Vec<_>>().join("\n")).unwrap();
     });
     let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
     let ran = Ran { root, code, text, summary, patch };
@@ -178,7 +178,9 @@ impl Ran {
                 let text = |key| self.below(get_str(row, key).unwrap());
                 (format!("{}:{line} {}", text("file"), text("write")), text("main").to_owned())
             };
-            let sites = sites.iter().map(site).collect();
+            // The readers of a site come by their ids, which the paths change.
+            let mut sites: Vec<_> = sites.iter().map(site).collect();
+            sites.sort_unstable();
             (of(stay, "units", "name", "reason"), of(stay, "files", "main", "reason"), sites)
         };
         rows(self.control(), "stays").iter().map(one).collect()
@@ -360,7 +362,7 @@ int main() { return static_cast<int>(legacy::ea) + legacy::unrelated() + b(); }\
         let ran = run("using-enum", standard, &files, &[], 8);
         let held = ["legacy::Q", "legacy::unrelated()"];
         let stays =
-            then_as_written(&held, ("m.cpp", "file"), &["m.cpp:5 acme", "m.cpp:5 ::legacy::Q"]);
+            then_as_written(&held, ("m.cpp", "file"), &["m.cpp:5 ::legacy::Q", "m.cpp:5 acme"]);
         assert_eq!(ran.stays(), stays, "{standard}");
         let undeclared = "m.cpp: diagnostic: use of undeclared identifier 'B'".to_owned();
         assert!(ran.refused().contains(&undeclared), "{:?}", ran.refused());
@@ -392,6 +394,20 @@ fn written_is_for_every_reader_with_an_error_of_its_own() {
     stays[1].2.push(pair("common.h:2 acme", "r2.cpp"));
     assert_eq!(two.stays(), stays);
     two.only_g_moved();
+    // `r.cpp` does not enter the group with the alias. In one image `r2.cpp` has
+    // the error, a row with a place, and `r.cpp` the undecided row, without one.
+    let group =
+        common.replace("namespace al = legacy;", "#ifdef WITH\nnamespace al = legacy;\n#endif");
+    let mut files = [&base[..], &other].concat();
+    files[3].1 = &group;
+    let flags = [("a.cpp", "-DWITH"), ("r2.cpp", "-DWITH")];
+    let sited = run("error-sited", "c++20", &files, &flags, 8);
+    assert_eq!(sited.stays(), stays);
+    let refused = sited.refused();
+    assert_eq!(refused.len(), 2, "{refused:?}");
+    assert!(refused[0].starts_with("r.cpp: unverified: "), "{refused:?}");
+    assert_eq!(refused[1], "r2.cpp: diagnostic: expected namespace name");
+    sited.only_g_moved();
 }
 
 /// `r.cpp` reads the edited header by the name of a hard link to it, and
