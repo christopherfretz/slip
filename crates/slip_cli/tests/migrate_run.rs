@@ -79,6 +79,7 @@ fn run_slip_switched(
     harness: Option<&str>,
     friend_lines: Option<&str>,
 ) -> (i32, String, String) {
+    let args = &back_out::given(args);
     refused::run(args, |args| run_slip_once(args, harness, friend_lines))
 }
 
@@ -3548,6 +3549,8 @@ mod wp623_unedited;
 #[path = "migrate_run/using_enum.rs"]
 mod using_enum;
 
+#[path = "migrate_run/back_out.rs"]
+mod back_out;
 #[path = "migrate_run/changed_callee.rs"]
 mod changed_callee;
 #[path = "migrate_run/closed_world_limits.rs"]

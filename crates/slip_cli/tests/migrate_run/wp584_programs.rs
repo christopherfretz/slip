@@ -423,6 +423,7 @@ int main() { return legacy::call(legacy::A{}); }",
 /// or the later overload alone changes the answer.
 #[test]
 fn wp584_a_lookup_that_changes_with_the_move_is_not_published() {
+    let _back_out = back_out::back_out();
     check("lookup", LOOKUP);
 }
 
@@ -604,6 +605,7 @@ namespace legacy { inline long h(long) { return 7; } }",
 /// default argument, or because a read-only overload stays.
 #[test]
 fn wp584_a_found_set_that_changes_with_the_move_is_not_published() {
+    let _back_out = back_out::back_out();
     check("sets", SETS);
 }
 
@@ -857,6 +859,7 @@ int g() { return legacy::keep(); }")],
 /// and another file has a stayer of the same key.
 #[test]
 fn wp584_a_split_of_a_local_entity_is_not_published() {
+    let _back_out = back_out::back_out();
     check("local", LOCAL);
 }
 
@@ -964,6 +967,7 @@ int main() { return legacy::look(legacy::N{3}) - 3; }",
 /// definition stays. The call falls back to a worse overload.
 #[test]
 fn wp584_a_split_that_changes_a_templates_call_is_not_published() {
+    let _back_out = back_out::back_out();
     check("split", SPLIT);
 }
 
@@ -1136,6 +1140,7 @@ int main() { return look(legacy::N{3})-3; }",
 /// that leads a template's call to it moves.
 #[test]
 fn wp584_a_type_does_not_move_away_from_a_stringized_overload() {
+    let _back_out = back_out::back_out();
     check("stringized", STRINGIZED);
 }
 
@@ -1203,6 +1208,7 @@ int main() { return look(legacy::N{3})-3; }",
 /// value, and verify does not accept their readers.
 #[test]
 fn wp584_limit_right_images_that_verify_does_not_accept_are_not_published() {
+    let _back_out = back_out::back_out();
     check("right", RIGHT);
 }
 
@@ -1520,6 +1526,7 @@ fn wp584_a_directive_that_can_follow_its_target_is_published() {
 /// What the directive looks for stays, with all that the reader reads.
 #[test]
 fn wp584_a_directive_that_cannot_follow_its_target_freezes_no_reader() {
+    let _back_out = back_out::back_out();
     directives(|end| matches!(end, Stays(..)));
 }
 
@@ -1541,6 +1548,7 @@ int main() { return S::f(); }";
 /// directives of `m.cpp` have to follow it. The edit is right and of no use.
 #[test]
 fn wp584_an_edit_without_a_mover_is_published() {
+    let _back_out = back_out::back_out();
     let body = "using namespace llvm::sys::z;
 using namespace sys;
 using namespace fs;
@@ -1577,5 +1585,6 @@ int main() { return f(); }";
 /// edits and no failure of the run.
 #[test]
 fn wp584_a_first_image_that_cannot_be_built_ends_the_run_with_the_reason() {
+    let _back_out = back_out::back_out();
     directives(|end| matches!(end, NoImage));
 }

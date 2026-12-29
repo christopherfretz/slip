@@ -179,6 +179,7 @@ impl Mixed {
 /// reads all that moves, no edit is left and there is nothing to ask.
 #[test]
 fn wp636_a_reflecting_unit_holds_back_only_what_it_reads() {
+    let _back_out = back_out::back_out();
     let compiler = oracle::oracle().as_command_word().to_str().unwrap().to_owned();
     let arguments = [&*compiler, "-std=c++26", "-freflection", "-DREFLECT"].map(String::from);
     for (variant, (.., published)) in VARIANTS.iter().enumerate() {

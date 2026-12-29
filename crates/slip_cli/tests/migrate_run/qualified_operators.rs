@@ -378,6 +378,7 @@ fn check_wrong_twin(case_name: &str, dep: &str, src: &str, standard: &str) {
 /// changed value or build error across C++17, C++20, and C++23.
 #[test]
 fn wp766_wrong_twins_with_destination_operator_never_change_value() {
+    let _back_out = back_out::back_out();
     let better_dep = "struct Tag { int v; };\nnamespace acme { inline int operator+(Tag, int) { return 99; } }\n";
     let better_src = r#"#include "dep/ro.h"
 namespace legacy {
@@ -669,6 +670,7 @@ int main() { return T(legacy::operator""_x(4)) + legacy::operator""_x(3); }
 /// C++23.
 #[test]
 fn wp766_an_operator_in_a_printed_argument_read_at_run_time_is_published_stated_limit() {
+    let _back_out = back_out::back_out();
     let g_str_src = r"#define T(E) (sum(#E) + (E))
 inline int sum(const char *s) { int n = 0; while (*s) n += *s++; return n % 97; }
 namespace legacy {
@@ -775,6 +777,7 @@ int main() {
 /// three modes run at C++17, C++20 and C++23.
 #[test]
 fn wp766_unqualified_operator_call_stays_unadmitted() {
+    let _back_out = back_out::back_out();
     let ro_h = "struct Tag { int v; };\n\
                 namespace legacy { inline int operator+(Tag a, int b) { return a.v + b; } }\n";
     let plain_src = r#"#include "dep/ro.h"
@@ -947,6 +950,7 @@ fn call_through_ns2(namespace: &str) -> String {
 /// (`using_operator_anchor`, `spec/landed/harness/WP-404.md`).
 #[test]
 fn wp814_macro_keyword_in_a_using_declarator_is_refused() {
+    let _back_out = back_out::back_out();
     check_macro_written_name(
         "using-object-macro",
         "namespace ns2 { using legacy::OPER +; }",
@@ -959,6 +963,7 @@ fn wp814_macro_keyword_in_a_using_declarator_is_refused() {
 /// argument (`using_operator_anchor`, `spec/landed/harness/WP-404.md`).
 #[test]
 fn wp814_macro_argument_keyword_in_a_using_declarator_is_refused() {
+    let _back_out = back_out::back_out();
     check_macro_written_name(
         "using-macro-argument",
         "namespace ns2 { using legacy::ID(operator) +; }",
@@ -972,6 +977,7 @@ fn wp814_macro_argument_keyword_in_a_using_declarator_is_refused() {
 /// the site does (`operator_anchor`, `spec/landed/harness/WP-404.md`).
 #[test]
 fn wp814_macro_argument_operator_name_in_a_call_is_refused() {
+    let _back_out = back_out::back_out();
     check_macro_written_name(
         "call-macro-argument",
         "int main() { legacy::C a{3}, b{4}; return I(legacy::ID(operator+)(a, b)); }",
@@ -985,6 +991,7 @@ fn wp814_macro_argument_operator_name_in_a_call_is_refused() {
 /// `spec/landed/harness/WP-404.md`).
 #[test]
 fn wp814_macro_keyword_in_a_call_is_refused() {
+    let _back_out = back_out::back_out();
     check_macro_written_name(
         "call-object-macro",
         "int main() { legacy::C a{3}, b{4}; return legacy::OPER +(a, b); }",

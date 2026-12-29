@@ -448,6 +448,7 @@ const B: (&str, &str) = ("b.cpp", "namespace legacy { int elsewhere() { return 0
 /// also if both have one size: the finding is that another class is named.
 #[test]
 fn wp636_the_user_of_a_read_only_macro_stays() {
+    let _back_out = back_out::back_out();
     let one = "namespace legacy { int f() { return SIZE(); } int unrelated() { return 7; } }";
     let apart = "namespace legacy { int f() { return SIZE(); } }
 namespace legacy { int unrelated() { return 7; } }";
@@ -481,6 +482,7 @@ namespace legacy { int unrelated() { return 7; } }";
 /// program returns 5, and the wrong image of the first two returns 9.
 #[test]
 fn wp636_a_stay_that_changes_what_a_macro_names_is_refused() {
+    let _back_out = back_out::back_out();
     let use_f = "namespace legacy { int f() { return SIZE(); } }
 int main() { return legacy::f(); }
 ";
@@ -534,6 +536,7 @@ namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
 /// the moved name that an outer one hides, and a call by argument.
 #[test]
 fn wp636_a_staying_unit_names_its_moved_neighbours() {
+    let _back_out = back_out::back_out();
     for (name, dep, before, body, expected) in [
         (
             "overload",
@@ -579,6 +582,7 @@ template <class T> int h(T) { return 9; }",
 /// internal error on this program.
 #[test]
 fn wp636_a_class_that_the_destination_has_already_stays() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once\nnamespace acme { struct Q { int n = 0; }; }\n";
     let main = "#include \"dep/dep.h\"
 namespace legacy { struct M; struct N; struct Q { int n = 5; }; }
@@ -605,6 +609,7 @@ int main() { return legacy::Q{}.n; }
 /// `--judge-rounds` bounds the judgments of the whole run, whatever stays.
 #[test]
 fn wp636_a_stay_takes_its_judgment_from_the_same_budget() {
+    let _back_out = back_out::back_out();
     let dep = header("", "sizeof(B)", 5);
     let main = "#include \"dep/dep.h\"
 namespace legacy { int f() { return SIZE(); } }
@@ -631,6 +636,7 @@ fn gcc_agrees(standard: &str, run: &Run) {
 /// and the template that takes its address still selects it.
 #[test]
 fn wp636_a_split_function_stays_whole() {
+    let _back_out = back_out::back_out();
     let main = "#define OPEN namespace legacy
 namespace legacy { struct N { int n; }; template<class T> int hv(T) { return 9; } \
 template<class T> int look(T t) { int (*p)(T) = &hv; return p(t); } }
@@ -683,6 +689,7 @@ namespace legacy {{ int unrelated() {{ return 0; }} }}
 /// an opening without a declaration. The summary counts no mover.
 #[test]
 fn wp636_an_empty_opening_is_written_though_every_mover_stays() {
+    let _back_out = back_out::back_out();
     let main = "#define OPEN namespace legacy
 #define BOTH(N) OPEN { } namespace N { void f() {} }
 BOTH(legacy)
@@ -713,6 +720,7 @@ BOTH(legacy)
 /// is nothing to do. It did so before any unit could stay after a judgment.
 #[test]
 fn wp636_limit_a_second_run_on_an_empty_opening_is_rejected() {
+    let _back_out = back_out::back_out();
     let main = "#define OPEN namespace acme
 #define BOTH(N) OPEN { } namespace N { void f() {} }
 BOTH(legacy)
@@ -742,6 +750,7 @@ const PICK: &str = "namespace legacy { inline int pick(int) { return 5; } }";
 /// overload. The value stays 9 in all.
 #[test]
 fn wp636_the_unit_around_the_place_of_an_error_stays() {
+    let _back_out = back_out::back_out();
     let enums = ["enum E { a = 4 };", "enum class E { a = 4 }; using enum E;"];
     let mut programs: Vec<_> = enums
         .iter()
@@ -850,6 +859,7 @@ int main() { return legacy::g(); }\n";
 /// an overload that moves, by a macro, and would then call the other one.
 #[test]
 fn wp636_one_unit_stays_after_the_other() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/dep.h\"
 #define OPEN namespace legacy
 #define BOTH(N) OPEN { namespace { int f(); } } namespace N { namespace { int f() { return 3; } } }
@@ -896,6 +906,7 @@ int g() { return legacy::f(); }
 /// the image builds only if the friend line still names `::Gl`.
 #[test]
 fn wp636_a_class_with_a_friend_of_the_global_namespace_stays() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace legacy { struct B { static constexpr int k() { return 4; } }; }
 namespace acme { struct Gl {}; }
@@ -932,6 +943,7 @@ int main() { return Gl::read(legacy::F{}); }
 /// Then all that the reader reads stays, `Bits` too, and nothing is written.
 #[test]
 fn wp636_known_loss_a_stay_behind_a_planned_directive_pair_holds_back_the_reader() {
+    let _back_out = back_out::back_out();
     let headers = [
         ("h.h", "#pragma once\nnamespace legacy { struct Bits { int v = 3; }; }\n"),
         (
@@ -988,6 +1000,7 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
 /// of a `static_assert` in a header. Both name what a read-only macro writes.
 #[test]
 fn wp636_limit_an_opening_without_a_unit_moves_and_is_rejected() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace legacy { struct B { static constexpr int k() { return 4; } }; }
 #define DEPK() B::k()\n";

@@ -161,6 +161,7 @@ fn wp904_a_root_of_two_components_keeps_the_line() {
 /// `It`, which has the name in it. The function beside them moves.
 #[test]
 fn wp904_a_comment_or_a_line_splice_in_a_name_is_still_not_respelled() {
+    let _back_out = back_out::back_out();
     for (name, written) in [
         ("comment", "legacy::proj::/*c*/\n Rec"),
         ("line-comment", "legacy::proj:: // c\n Rec"),
@@ -209,6 +210,7 @@ fn wp904_a_character_that_is_no_white_space_is_not_lost() {
 /// component's range. The judge sees the other `__LINE__` and refuses.
 #[test]
 fn wp904_a_lost_line_break_that_the_program_sees_is_not_published() {
+    let _back_out = back_out::back_out();
     nothing_is_published("splice-in-range", "legacy::\\\nproj::Rec");
 }
 
@@ -217,6 +219,7 @@ fn wp904_a_lost_line_break_that_the_program_sees_is_not_published() {
 /// the splice the same argument is respelled.
 #[test]
 fn wp904_known_limit_a_leading_separator_behind_a_splice_in_an_argument_is_refused() {
+    let _back_out = back_out::back_out();
     let body = "#define ID(x) x\nint main() { ID(NAME) r{7}; return r.v + __LINE__; }";
     let site = [":: legacy::proj::Rec", ":: acme::proj::Rec"];
     moves(&case("argument-leading", body, site), ENGINE);

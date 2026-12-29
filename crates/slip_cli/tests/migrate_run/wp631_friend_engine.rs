@@ -96,6 +96,7 @@ template <class T> requires ({asks}) G(T) -> G<int>;
 
 #[test]
 fn wp631_the_engine_publishes_no_friend_that_is_defined_earlier() {
+    let _back_out = back_out::back_out();
     for (mode, options) in MODES {
         for std in STANDARDS {
             let (mut published, mut refused_for_it) = (Vec::new(), Vec::new());
@@ -146,6 +147,7 @@ const STAY: &str = "finding: SideEffectUnplaced: all of m.cpp: legacy::E";
 /// friend. The next spelling, `::acme::f`, does not, and is published.
 #[test]
 fn wp631_the_engine_and_a_reader_with_a_friend() {
+    let _back_out = back_out::back_out();
     let gcc = oracle::find_subject(&["g++", "g++-14"]);
     if gcc.is_none() {
         eprintln!("SKIP the g++ half: no g++ on PATH");

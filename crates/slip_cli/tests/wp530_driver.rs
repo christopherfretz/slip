@@ -354,7 +354,7 @@ int h() { return legacy::g(); }
     // The report has the steps of the last search only. With three judgments
     // the first search is the last.
     let run = |files: &[(&str, &str)], judgments, standard| {
-        let options = ["--judged-control", "--judge-rounds", judgments];
+        let options = ["--judged-control", "--back-out", "--judge-rounds", judgments];
         let audit = [("WP584_AUDIT", "1")];
         let (root, stderr) = run_files("audit", &audit, files, "", standard, &options);
         let summary = summary(&root);
@@ -451,7 +451,7 @@ int g(){return legacy::k();}
 ";
     let files = [("m.cpp", main), ("b.cpp", "int main() {}\n")];
     let faults = [("WP584_AUDIT", "1"), ("WP584_FAULT", times)];
-    let (root, _) = run_files(stop, &faults, &files, "", "c++20", &["--judged-control"]);
+    let (root, _) = run_files(stop, &faults, &files, "", "c++20", &["--judged-control", "--back-out"]);
     let summary = summary(&root);
     let control = judged(&summary);
     assert_eq!((field(&summary, "stop_reason"), field(control, "stop")), (stop, stop));

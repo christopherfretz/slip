@@ -87,6 +87,7 @@ fn released(ran: &Ran, main: &str) -> Vec<(String, String, bool)> {
 /// ambiguous makes `can<K>` another class.
 #[test]
 fn wp908_known_loss_a_dropped_substitution_behind_a_binding_edge_is_refused() {
+    let _back_out = back_out::back_out();
     let uses = "int use() { return can<legacy::K>::v; }";
     for standard in ["c++17", "c++20", "c++23"] {
         for compiler in compilers() {
@@ -104,6 +105,7 @@ fn wp908_known_loss_a_dropped_substitution_behind_a_binding_edge_is_refused() {
 /// WP-908, a LOSS, whatever code the row is in.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_in_any_code_is_refused() {
+    let _back_out = back_out::back_out();
     let forms = [
         // Another file can call it, although nobody does.
         ("external", "int never() { return can<legacy::K>::v; }", "11"),
@@ -127,6 +129,7 @@ fn wp908_known_loss_an_edges_only_binding_row_in_any_code_is_refused() {
 /// program where only the found set changes is refused like the wrong one.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_at_any_place_is_refused() {
+    let _back_out = back_out::back_out();
     const OWN: &str = "#pragma once
 #include \"dep/t.h\"
 namespace legacy { struct K { int k = 0; }; }
@@ -183,6 +186,7 @@ int later() { return can<legacy::K>::v; }";
 /// the first, which is right.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_of_a_printer_is_refused() {
+    let _back_out = back_out::back_out();
     let own = "#pragma once
 #include \"dep/t.h\"
 namespace legacy {
@@ -212,6 +216,7 @@ template <class T> int print(const T &) { return prints<T>::v; }
 /// namespace that stays and in the one that moves. WP-908, a LOSS in both.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_beside_a_structured_binding_is_refused() {
+    let _back_out = back_out::back_out();
     let outside = "auto [x, y] = legacy::Two();";
     let inside = "namespace legacy { auto [x, y] = Two(); }";
     let own = format!("{CAN}namespace legacy {{ struct Two {{ int a = 4, b = 7; }}; }}\n");
@@ -234,6 +239,7 @@ fn wp908_known_loss_an_edges_only_binding_row_beside_a_structured_binding_is_ref
 /// another file says that it does not. WP-908, a LOSS in both for the right image.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_that_another_reader_compiles_is_refused() {
+    let _back_out = back_out::back_out();
     let own = format!("{CAN}template <class T> constexpr int use() {{ return can<T>::v; }}\n");
     let a = "#include \"own.h\"\nextern template int use<legacy::K>();\nint a(legacy::K k) { return use<legacy::K>() + k.k; }\n";
     let main = "#include \"own.h\"\ntemplate int use<legacy::K>();\nint a(legacy::K);\nint main() { return a({}); }\n";
@@ -262,6 +268,7 @@ fn wp908_known_loss_an_edges_only_binding_row_that_another_reader_compiles_is_re
 /// both for the right image.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_that_another_reader_uses_is_refused() {
+    let _back_out = back_out::back_out();
     let own = format!("{CAN}inline int use() {{ return can<legacy::K>::v; }}\n");
     let a = "#include \"own.h\"\nint a(legacy::K k) { return k.k; }\n";
     let main = "#include \"own.h\"\nint a(legacy::K);\nint main() { return a({}) + use(); }\n";
@@ -329,6 +336,7 @@ fn named_and_not_emitted((tag, own): (&str, &str), standards: &[&str], uses: &st
 /// An inline function that nobody calls names a specialization.
 #[test]
 fn wp908_another_value_that_only_an_unused_function_names_is_refused() {
+    let _back_out = back_out::back_out();
     let uses = "template <class T> int probe() { return cn<T>(0); }
 inline int never() { return probe<legacy::K>(); }";
     let calls = "int call() { return never(); }";
@@ -338,6 +346,7 @@ inline int never() { return probe<legacy::K>(); }";
 /// The compiler evaluates the call and emits no code for it.
 #[test]
 fn wp908_another_value_that_only_a_constant_names_is_refused() {
+    let _back_out = back_out::back_out();
     let uses = "constexpr int c() { return can<legacy::K>::v(); }\nstatic_assert(c() > 0);";
     let calls = "int call() { return c(); }";
     named_and_not_emitted(("constant", CALLED), &["c++20"], uses, calls);
@@ -351,6 +360,7 @@ static_assert(c() > 0);";
 /// value of that argument changes all the same.
 #[test]
 fn wp908_another_value_in_a_default_argument_that_nobody_needs_is_refused() {
+    let _back_out = back_out::back_out();
     let uses = "int g(int x = can<legacy::K>::v()) { return x; }";
     let calls = "int call() { return g(); }";
     named_and_not_emitted(("default", CALLED), &["c++17", "c++20"], uses, calls);
@@ -364,6 +374,7 @@ int g(int x = probe<legacy::K>()) { return x; }";
 /// direct difference: verify refuses that whatever is compiled.
 #[test]
 fn another_callee_in_code_that_is_not_emitted_refuses() {
+    let _back_out = back_out::back_out();
     let forms = [
         ("constant", "constexpr int c() { return cn<legacy::K>(0); }\nstatic_assert(c() > 0);"),
         ("default", "int g(int x = cn<legacy::K>(0)) { return 3; }"),
@@ -382,6 +393,7 @@ fn another_callee_in_code_that_is_not_emitted_refuses() {
 /// something calls it, and in its default argument.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_of_an_emitted_body_is_refused() {
+    let _back_out = back_out::back_out();
     for (tag, parameter) in [("body", ""), ("body-default", "int n = can<legacy::K>::v")] {
         let uses = format!("int never({parameter})\n{{\n  return can<legacy::K>::v;\n}}");
         let case = asking(tag, DROPPED, &uses, "11");
@@ -395,6 +407,7 @@ fn wp908_known_loss_an_edges_only_binding_row_of_an_emitted_body_is_refused() {
 /// so the comparison never released such a row, a LOSS before WP-908 too.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_without_a_known_place_is_refused() {
+    let _back_out = back_out::back_out();
     let member = "template <class T> struct C { static constexpr int n = can<T>::v; };";
     for (tag, uses, value) in [
         ("variable", "constexpr int n = can<legacy::K>::v;", "n"),
@@ -414,6 +427,7 @@ fn wp908_known_loss_an_edges_only_binding_row_without_a_known_place_is_refused()
 /// speaks for every build the reason is the one that it had before the rule.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_without_the_comparison_is_refused() {
+    let _back_out = back_out::back_out();
     let case = asking("options", DROPPED, "int use() { return can<legacy::K>::v; }", "use()");
     let absent = Compiler { path: "/nowhere/bin/clang++-19".into(), ..clang() };
     let missing = format!("--allow-not-compiled={}", absent.path.display());
@@ -439,6 +453,7 @@ fn wp908_known_loss_an_edges_only_binding_row_without_the_comparison_is_refused(
 /// a symbol that the front end does not name, here a guard and a thunk.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_with_any_compiler_is_refused() {
+    let _back_out = back_out::back_out();
     let uses = "int use() { return can<legacy::K>::v; }";
     let dir = test_root("wp799-wrappers");
     for gcc in gccs("a compiler that stands in, and a row that differs") {
@@ -482,6 +497,7 @@ int more() { legacy::S s; legacy::B *b = &s; return b->b(); }";
 /// only such a file could use.
 #[test]
 fn wp908_known_loss_an_edges_only_binding_row_beside_a_command_not_asked_is_refused() {
+    let _back_out = back_out::back_out();
     let own = format!("{CAN}inline int never() {{ return can<legacy::K>::v; }}\n");
     let main = "#include \"own.h\"\nvoid named(legacy::K) { }\nint main() { return 11; }\n";
     let dep = acme(DROPPED);
@@ -515,6 +531,7 @@ fn wp908_known_loss_an_edges_only_binding_row_beside_a_command_not_asked_is_refu
 /// the comparison, not even where no code of the program differs.
 #[test]
 fn a_direct_difference_beside_such_rows_refuses() {
+    let _back_out = back_out::back_out();
     let dep = acme(
         "template <class T, class = void> struct P { static constexpr int v = 5; };
 template <class T> struct P<T, decltype(void(T() % 1))> { static constexpr int v = 11; };
@@ -556,6 +573,7 @@ inline int rem(other::W, int) { return 11; }
 /// names it (WP-863 §3), so it stays, and the rest is published in the next plan.
 #[test]
 fn wp908_an_overload_that_takes_the_call_of_an_instantiation_is_refused() {
+    let _back_out = back_out::back_out();
     let bodies = [
         ("plain", "return hash_value(v);"),
         ("lambda", "return [&] { return hash_value(v); }();"),
@@ -661,6 +679,7 @@ enum End {
 /// (WP-908).
 #[test]
 fn wp908_another_match_that_misses_a_place_is_refused() {
+    let _back_out = back_out::back_out();
     let forms: [(&str, &str, Vec<&str>, &str, End); 14] = [
         ("value", TAKES, vec![SIZE, EXPL], "S<legacy::Loc>::v", End::Direct),
         ("adl", TAKES, vec![OBJECT, SIZE, ADL], "friends(s)", End::Other),

@@ -375,6 +375,7 @@ fn wp713_a_command_that_nobody_can_ask_is_marked_not_compiled() {
 /// readers that are, and which, and publishes nothing.
 #[test]
 fn wp713_the_readers_that_only_leaves_out_are_named() {
+    let _back_out = back_out::back_out();
     let path = clang().path;
     let path = path.to_str().unwrap();
     let other = [("../other.cpp", "int other() { return 0; }\n"), ("../third.S", "\n")];

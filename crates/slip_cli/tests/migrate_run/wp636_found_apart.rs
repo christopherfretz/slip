@@ -149,6 +149,7 @@ fn apart(names: bool, check: impl Fn(&str, &Value, u64, &str)) {
 /// with a policy that keeps it.
 #[test]
 fn wp636_a_function_and_its_class_apart_hold_back_one_of_them() {
+    let _back_out = back_out::back_out();
     apart(true, |name, summary, held, stay| {
         let kept = PROGRAMS.iter().find(|p| p.0 == name).unwrap().3;
         let unit = format!("emitted: llvm::sys::{name}::{kept}");
@@ -162,6 +163,7 @@ fn wp636_a_function_and_its_class_apart_hold_back_one_of_them() {
 /// names the operator, which cannot stay twice, so the whole file is held back.
 #[test]
 fn wp636_known_loss_a_function_and_its_class_apart_hold_back_a_whole_file() {
+    let _back_out = back_out::back_out();
     apart(false, |name, summary, held, stay| {
         assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"), "{name}");
         let names = stay.strip_prefix("finding: DerivedChanged: all of m.cpp: ").unwrap();
@@ -174,6 +176,7 @@ fn wp636_known_loss_a_function_and_its_class_apart_hold_back_a_whole_file() {
 /// independent file moves.
 #[test]
 fn wp636_a_function_of_a_header_that_is_found_after_the_move_stays() {
+    let _back_out = back_out::back_out();
     let files = [("a.h", W_HEADER), ("a.cpp", W_OTHER)];
     for standard in ["c++20", "c++23"] {
         let (root, summary) = run("header", standard, "", W_MAIN, &files);

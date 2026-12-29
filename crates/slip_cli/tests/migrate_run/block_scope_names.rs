@@ -555,6 +555,7 @@ fn a_directive_that_rebinds_an_array_bound_is_not_published() {
 /// in `verify_wrong_images`).
 #[test]
 fn a_directive_left_at_the_old_namespace_does_not_rebind_a_defaulted_comparison() {
+    let _back_out = back_out::back_out();
     const PICKED: &str = "derived_changed g()::local(0)::operator==(const L &) const::<definition>";
     // The program, and the image that would be wrong.
     let programs = |include: &str, stayer: &str| {
@@ -845,16 +846,19 @@ fn rejected_by_the_engine(
 
 #[test]
 fn the_engine_withholds_an_undecided_directive_that_finds_another_namespace() {
+    let _back_out = back_out::back_out();
     rejected_by_the_engine("wrong", LL, &undecided(), |program| program.text.clone());
 }
 
 #[test]
 fn the_engine_withholds_an_undecided_directive_written_in_full() {
+    let _back_out = back_out::back_out();
     rejected_by_the_engine("rooted", LL, &undecided(), |program| program.directive("llvm::sys"));
 }
 
 #[test]
 fn the_engine_withholds_an_undecided_directive_with_no_other_namespace() {
+    let _back_out = back_out::back_out();
     rejected_by_the_engine("alone", LL, &undecided(), |program| {
         let lines = program.text.lines().filter(|line| !line.starts_with("namespace msys {"));
         let text = lines.collect::<Vec<_>>().join("\n");
@@ -865,6 +869,7 @@ fn the_engine_withholds_an_undecided_directive_with_no_other_namespace() {
 
 #[test]
 fn the_engine_withholds_an_undecided_closure_that_moves() {
+    let _back_out = back_out::back_out();
     let mut programs = undecided();
     programs.retain(|program| !closure_in_a_key(program));
     assert_eq!(programs.len(), 15);

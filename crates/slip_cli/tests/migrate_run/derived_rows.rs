@@ -827,6 +827,7 @@ fn lost(p: &Program<'_>) -> bool {
 
 #[test]
 fn a_changed_row_rejects() {
+    let _back_out = back_out::back_out();
     check("entity", include_str!("derived_rows/entity.txt"), kept);
     check("one-image", include_str!("derived_rows/one_image.txt"), kept);
     check("indeterminate", include_str!("derived_rows/indeterminate.txt"), kept);
@@ -835,6 +836,7 @@ fn a_changed_row_rejects() {
 /// No unit is exempt: what a lookup found is a row like any other.
 #[test]
 fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
+    let _back_out = back_out::back_out();
     check("closures", include_str!("derived_rows/closures_in_types.txt"), kept);
     let twins = |right: fn(&str) -> bool| {
         move |p: &Program<'_>| if right(p.name) { moved(p) } else { kept(p) }
@@ -849,6 +851,7 @@ fn a_changed_row_of_an_operand_or_a_substitution_rejects() {
 
 #[test]
 fn a_recorded_part_that_differs_rejects() {
+    let _back_out = back_out::back_out();
     check("recorded", include_str!("derived_rows/recorded_part_differs.txt"), |p| {
         if p.name.starts_with("plain_") { moved(p) } else { kept(p) }
     });
@@ -859,6 +862,7 @@ fn a_recorded_part_that_differs_rejects() {
 /// difference the wrong programs change their value. `right_` is the cost.
 #[test]
 fn a_candidate_met_in_one_image_only_rejects() {
+    let _back_out = back_out::back_out();
     check("found-sets", include_str!("derived_rows/found_sets.txt"), |p| {
         if p.name.starts_with("right_") { lost(p) } else { kept(p) }
     });
@@ -869,6 +873,7 @@ fn a_candidate_met_in_one_image_only_rejects() {
 /// them: the `right_` programs move, their `wrong_` twins do not.
 #[test]
 fn an_attempt_in_a_local_declaration_is_judged_with_its_function() {
+    let _back_out = back_out::back_out();
     check("holder", include_str!("derived_rows/holder_without_unit.txt"), |p| {
         if p.name.starts_with("wrong_") { kept(p) } else { moved(p) }
     });
@@ -932,16 +937,19 @@ fn a_block_scope_declaration_moves_with_its_function_23() {
 
 #[test]
 fn a_failed_attempt_is_judged_where_it_is_written_17() {
+    let _back_out = back_out::back_out();
     local_places("17");
 }
 
 #[test]
 fn a_failed_attempt_is_judged_where_it_is_written_20() {
+    let _back_out = back_out::back_out();
     local_places("20");
 }
 
 #[test]
 fn a_failed_attempt_is_judged_where_it_is_written_23() {
+    let _back_out = back_out::back_out();
     local_places("23");
 }
 
@@ -949,6 +957,7 @@ fn a_failed_attempt_is_judged_where_it_is_written_23() {
 /// Without that unit the change is in an operand unit, or in no row.
 #[test]
 fn a_body_of_a_local_type_rejects() {
+    let _back_out = back_out::back_out();
     check("local-bodies", include_str!("derived_rows/local_bodies.txt"), kept);
 }
 
@@ -960,6 +969,7 @@ fn a_body_of_a_local_type_that_keeps_its_meaning_moves() {
 /// The same in a function template.
 #[test]
 fn a_body_of_a_local_type_in_a_template_rejects() {
+    let _back_out = back_out::back_out();
     let fixture = include_str!("derived_rows/local_bodies_in_templates.txt");
     check(
         "local-templates",
@@ -1092,6 +1102,7 @@ fn known_limit_a_lookup_that_is_not_whole_stops_the_run() {
 /// published, as before the front end had the mark.
 #[test]
 fn a_marked_lookup_with_an_untouched_place_is_left_to_verify() {
+    let _back_out = back_out::back_out();
     let programs = programs(include_str!("derived_rows/marked_untouched_place.txt"));
     assert_eq!(programs.len(), 4);
     let mut compilers = gccs_of("a marked lookup with an untouched place");
@@ -1153,6 +1164,7 @@ const DEFAULTED_IN_TYPES: &str = include_str!("derived_rows/defaulted_in_types.t
 /// The lambda finds the destination by a directive or a using-declaration.
 #[test]
 fn a_directive_in_a_lambda_in_a_type_rejects() {
+    let _back_out = back_out::back_out();
     check_some("directives", LAMBDA_DIRECTIVES, |p| !is_same(p), kept);
 }
 
@@ -1166,6 +1178,7 @@ fn is_same(p: &Program<'_>) -> bool {
 /// is WP-602's, and WP-613 is to cure it. A using-declaration's twin moves.
 #[test]
 fn known_lost_right_programs_with_a_directive_into_an_opened_namespace() {
+    let _back_out = back_out::back_out();
     let of_a_directive =
         |p: &Program<'_>| kept(p) && p.why.iter().all(|why| why.ends_with("::<using_directive 0>"));
     let declares = |p: &Program<'_>| p.name.starts_with("open_declaration_");
@@ -1180,6 +1193,7 @@ fn known_lost_right_programs_with_a_directive_into_an_opened_namespace() {
 /// directive names does.
 #[test]
 fn a_directive_beside_an_array_bound_in_a_lambda_in_a_type_rejects() {
+    let _back_out = back_out::back_out();
     let fixture = include_str!("derived_rows/directives_beside_bounds.txt");
     check("bounds", fixture, |p| {
         let unpublished = |after: &After| matches!(after, After::Kept | After::Held);
@@ -1194,6 +1208,7 @@ fn a_directive_beside_an_array_bound_in_a_lambda_in_a_type_rejects() {
 /// of a failed attempt is in no unit; other rows stop what it changes.
 #[test]
 fn a_lambda_that_decides_whether_a_substitution_fails_rejects() {
+    let _back_out = back_out::back_out();
     let twins = |p: &Program<'_>| if p.name.contains("_same_") { passed(p) } else { kept(p) };
     check("failed", include_str!("derived_rows/failed_substitutions.txt"), twins);
     let fixture = include_str!("derived_rows/failed_substitutions_unnamed.txt");
@@ -1205,6 +1220,7 @@ fn a_lambda_that_decides_whether_a_substitution_fails_rejects() {
 /// The digest goes over declarations and expressions, not over extents.
 #[test]
 fn an_expression_without_an_extent_in_a_signature_rejects() {
+    let _back_out = back_out::back_out();
     let fixture = include_str!("derived_rows/signature_extents.txt");
     check("extents", fixture, |p| if p.name.contains("_same_") { passed(p) } else { kept(p) });
 }
@@ -1213,6 +1229,7 @@ fn an_expression_without_an_extent_in_a_signature_rejects() {
 /// row comes first; `verify_wrong_images` has the row of the comparison's body.
 #[test]
 fn a_defaulted_comparison_in_a_lambda_in_a_type_rejects() {
+    let _back_out = back_out::back_out();
     check_some("defaulted", DEFAULTED_IN_TYPES, |p| !is_same(p), kept);
 }
 
@@ -1231,6 +1248,7 @@ fn check_complete(tag: &str, fixture: &str) {
 /// says what it does, and the call makes no unit incomplete.
 #[test]
 fn an_initialiser_added_on_use_is_compared_in_its_class() {
+    let _back_out = back_out::back_out();
     check_complete("added", include_str!("derived_rows/added_initialisers.txt"));
 }
 
@@ -1238,17 +1256,20 @@ fn an_initialiser_added_on_use_is_compared_in_its_class() {
 /// uses makes no unit incomplete either.
 #[test]
 fn a_dropped_body_of_a_comparison_makes_nothing_incomplete() {
+    let _back_out = back_out::back_out();
     check_complete("dropped", include_str!("derived_rows/dropped_comparisons.txt"));
 }
 
 /// Published wrong by the site ladders only, before WP-609.
 #[test]
 fn programs_of_the_standard_library_keep_their_meaning_and_move() {
+    let _back_out = back_out::back_out();
     check("library", include_str!("derived_rows/standard_library.txt"), passed);
 }
 
 #[test]
 fn a_constraint_that_is_satisfied_as_before_does_not_reject() {
+    let _back_out = back_out::back_out();
     check("lookup", include_str!("derived_rows/lookup_records.txt"), passed);
 }
 
@@ -1257,6 +1278,7 @@ fn a_constraint_that_is_satisfied_as_before_does_not_reject() {
 /// that stops the run, not the gate. When a cause is gone, its line has to go as well.
 #[test]
 fn a_unit_not_recorded_in_either_image_does_not_reject() {
+    let _back_out = back_out::back_out();
     let fixture = include_str!("derived_rows/published_not_verified.txt");
     check("not-recorded", fixture, passed);
     let root = test_root("wp609-causes");
@@ -1268,6 +1290,7 @@ fn a_unit_not_recorded_in_either_image_does_not_reject() {
 
 #[test]
 fn an_order_unit_that_is_not_complete_does_not_reject() {
+    let _back_out = back_out::back_out();
     let fixture = include_str!("derived_rows/order_unit.txt");
     check("order", fixture, passed);
     let root = test_root("wp609-order-causes");
@@ -1284,6 +1307,7 @@ fn an_order_unit_that_is_not_complete_does_not_reject() {
 /// refused.
 #[test]
 fn known_lost_statement_expressions_in_types() {
+    let _back_out = back_out::back_out();
     let fixture = include_str!("derived_rows/statement_expressions.txt");
     let same = |p: &Program<'_>| p.name.contains("_same_");
     check("statement", fixture, |p| if same(p) { held(p) } else { kept(p) });
@@ -1297,12 +1321,14 @@ fn known_lost_statement_expressions_in_types() {
 /// The value is equal by chance, and the image is refused all the same.
 #[test]
 fn a_call_that_resolves_to_another_function_rejects() {
+    let _back_out = back_out::back_out();
     check("other-callee", include_str!("derived_rows/other_callee.txt"), kept);
 }
 
 /// What the rule costs: these programs would mean the same after the move.
 #[test]
 fn known_lost_moves() {
+    let _back_out = back_out::back_out();
     check("lost-lookup", include_str!("derived_rows/lost_lookup_records.txt"), lost);
     check("lost-string", include_str!("derived_rows/lost_string_constant.txt"), lost);
     check("lost-recorded", include_str!("derived_rows/lost_recorded_part.txt"), lost);
@@ -1312,6 +1338,7 @@ fn known_lost_moves() {
 /// already had: refused whether an instantiation chooses that function or not.
 #[test]
 fn a_template_outside_that_finds_more_is_refused() {
+    let _back_out = back_out::back_out();
     check("outside", include_str!("derived_rows/outside_same_name.txt"), kept);
 }
 
@@ -1320,6 +1347,7 @@ fn a_template_outside_that_finds_more_is_refused() {
 /// the lambda, where the directive is outside it.
 #[test]
 fn a_directive_beside_a_defaulted_comparison_in_a_template_rejects() {
+    let _back_out = back_out::back_out();
     check("comparisons", include_str!("derived_rows/comparisons_in_templates.txt"), kept);
 }
 
@@ -1341,6 +1369,7 @@ fn a_printed_argument_read_at_run_time_is_published_stated_limit() {
 /// linkage is in no unit (ordinary mode only, no owner).
 #[test]
 fn known_wrong_publications() {
+    let _back_out = back_out::back_out();
     let fixture = programs(include_str!("derived_rows/c_linkage_defaults.txt"));
     check_with("c-linkage", &fixture, &fixture, changed_without_ladders);
 }
@@ -1350,6 +1379,7 @@ fn known_wrong_publications() {
 /// own standard too.
 #[test]
 fn a_defaulted_comparison_of_a_class_template_rejects() {
+    let _back_out = back_out::back_out();
     let text = include_str!("derived_rows/comparisons_in_class_templates.txt");
     let fixture = programs(text);
     check_with("class-template", &fixture, &fixture, kept);
@@ -1359,6 +1389,7 @@ fn a_defaulted_comparison_of_a_class_template_rejects() {
 /// the one of the operand unit rejects.
 #[test]
 fn an_operand_found_by_argument_dependent_lookup_rejects() {
+    let _back_out = back_out::back_out();
     check("argument", include_str!("derived_rows/argument_lookup.txt"), |p| {
         if p.name.contains("_same_") { moved(p) } else { kept(p) }
     });

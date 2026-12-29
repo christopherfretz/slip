@@ -129,6 +129,7 @@ fn wp907_an_assertion_whose_candidates_moved_is_published() {
 /// wholly in compiled code, the reader stays refused as one with a moved name.
 #[test]
 fn wp907_stays_refused_without_the_comparison_in_a_closed_world() {
+    let _back_out = back_out::back_out();
     let absent = Compiler { path: "/nowhere/bin/clang++-19".into(), ..clang() };
     let missing = format!("--allow-not-compiled={}", absent.path.display());
     each(|compiler, standard, mode| {
@@ -153,6 +154,7 @@ fn wp907_stays_refused_without_the_comparison_in_a_closed_world() {
 /// holds a moved name. Clang does not change it.
 #[test]
 fn wp907_a_value_that_the_compiler_changes_is_refused() {
+    let _back_out = back_out::back_out();
     let rest = "int main() { char a[ASK]; return sizeof a; }\n";
     each(|compiler, standard, mode| {
         let case = asking("unnamed-value", "k", "", VALUES, rest);
@@ -208,6 +210,7 @@ const CALLS: &str = "template<unsigned N, class T> struct S {
 /// shows it.
 #[test]
 fn wp907_another_callee_in_an_assertion_stays_refused() {
+    let _back_out = back_out::back_out();
     each(|compiler, standard, mode| {
         let ran =
             callee_in("callee", (STAYS, CALLS), SIZE, "0").run(compiler, standard, &[mode, CLOSED]);
@@ -221,6 +224,7 @@ fn wp907_another_callee_in_an_assertion_stays_refused() {
 /// undecided row bars the reader as the decided one does.
 #[test]
 fn wp907_a_lambda_beside_another_callee_in_an_assertion_stays_refused() {
+    let _back_out = back_out::back_out();
     let row = barred("derived_indeterminate") + "legacy::S<1, acme::X>::<definition>::<operands>`";
     for (tag, lambda) in [("generic", LAMBDA), ("plain", "[](int) { return true; }(0)")] {
         let class = format!(
@@ -266,6 +270,7 @@ fn hides_nothing(programs: &[(&str, String, &str, &str, &str)]) {
 /// decided row of the assertion shows the other function.
 #[test]
 fn wp907_a_lambda_outside_of_the_assertions_hides_no_other_callee() {
+    let _back_out = back_out::back_out();
     let with = |member: &str| format!("{SMALL} {member}");
     hides_nothing(&[
         ("initializer", with("bool b = LAMBDA;"), INIT, DECIDED, OPERANDS),
@@ -277,6 +282,7 @@ fn wp907_a_lambda_outside_of_the_assertions_hides_no_other_callee() {
 /// The same with the lambda in the assertion and the call elsewhere.
 #[test]
 fn wp907_another_callee_outside_of_the_assertions_stays_refused() {
+    let _back_out = back_out::back_out();
     let with = |member: &str| format!("{ASKS} {member}");
     let except = "::f()::<exception_spec>::<operands>";
     hides_nothing(&[
@@ -291,6 +297,7 @@ fn wp907_another_callee_outside_of_the_assertions_stays_refused() {
 /// lambda leaves undecided.
 #[test]
 fn wp907_a_lambda_beside_another_callee_in_one_expression_stays_refused() {
+    let _back_out = back_out::back_out();
     let except = "::f()::<exception_spec>::<operands>";
     let both = "void f() noexcept((CALLEE) && LAMBDA);".to_owned();
     hides_nothing(&[
@@ -303,6 +310,7 @@ fn wp907_a_lambda_beside_another_callee_in_one_expression_stays_refused() {
 /// for its own assertions.
 #[test]
 fn wp907_a_lambda_in_another_class_hides_no_other_callee() {
+    let _back_out = back_out::back_out();
     for (tag, of_r, of_s, kind, name) in [
         ("second-asks", ASKS, SMALL, DECIDED, "S"),
         ("second-calls", SMALL, ASKS, DECIDED, "R"),
@@ -357,6 +365,7 @@ fn wp907_a_call_that_no_instance_has_does_not_hold_the_reader() {
 /// the same is published.
 #[test]
 fn wp907_known_loss_a_set_in_a_nested_generic_lambda() {
+    let _back_out = back_out::back_out();
     let program = |tag: &str, more: &str, value: &str| {
         let main = format!(
             "#include \"dep/lib.h\"
@@ -392,6 +401,7 @@ int main() {{ return {value}; }}
 /// returns what it did.
 #[test]
 fn known_wrong_wp907_another_callee_beside_a_moved_name_is_published() {
+    let _back_out = back_out::back_out();
     let rest = format!("namespace legacy {{ int emitted() {{ return 0; }} }}\n{SIZE}");
     let asks = "static_assert(LAMBDA, \"\"); static_assert(CALLEE, \"small\");";
     let undecided_row = CALLS.replace("static_assert(CALLEE, \"small\");", asks);
@@ -418,6 +428,7 @@ fn known_wrong_wp907_another_callee_beside_a_moved_name_is_published() {
 /// changes is in the code of `u.cpp`, which refuses the image for it.
 #[test]
 fn wp907_the_reader_that_emits_the_difference_holds_the_image() {
+    let _back_out = back_out::back_out();
     let can = CAN.replace("MOVED", "inline int g() { return 0; }");
     let can = can.replace("FIRST", "7").replace("SECOND", "50");
     let ask = "([] { struct L { }; return can<decltype(t), legacy::E, L>(L{}, 0); }())";
@@ -464,6 +475,7 @@ fn wp907_a_reader_that_emits_nothing_is_accepted() {
 /// the undecided row says that something differs.
 #[test]
 fn wp907_an_undecided_assertion_that_calls_another_function_is_refused() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace acme { struct OS {}; template <class T> constexpr int emit(T, long) { return 1; } }
 ";
@@ -502,6 +514,7 @@ int main() {{ SHOW({shown}); return total; }}
 /// speaks for the reader. GCC emits the constant `K`, which has a moved name.
 #[test]
 fn wp925_a_changed_text_without_a_moved_name_is_refused() {
+    let _back_out = back_out::back_out();
     let why = "the compiler emits nothing that is written with a moved name, and 1 text(s) in it \
                changed: `legacy::K == 1` to `acme::K == 1`";
     each(|compiler, standard, mode| {

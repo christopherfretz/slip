@@ -72,6 +72,7 @@ fn assertion_in_a_class_template_is_one_row() {
 /// the class lists them by key.
 #[test]
 fn two_alike_assertions_stay_strict() {
+    let _back_out = back_out::back_out();
     let t = "template <class T> struct Info {
   static_assert(T::bits < limit<T>::value, \"x\");
   static_assert(T::bits < limit<T>::value, \"x\");
@@ -86,6 +87,7 @@ fn two_alike_assertions_stay_strict() {
 /// move, beside the set that gains the operator.
 #[test]
 fn assertion_that_changes_refuses() {
+    let _back_out = back_out::back_out();
     let text = Text {
         w: "struct OS { static constexpr int bits = 3; };\nconstexpr int cap(long) { return 8; }",
         t: "template <class T> struct Info { static_assert(T::bits < sizeof(T) + cap(0), \"x\"); };",
@@ -101,6 +103,7 @@ fn assertion_that_changes_refuses() {
 /// says `false`, or is `constexpr` and says `true` as the other did.
 #[test]
 fn assertion_whose_selected_operator_changes_refuses() {
+    let _back_out = back_out::back_out();
     let w = "struct OS { constexpr OS() {} };
 struct Any { constexpr Any(OS) {} };
 constexpr bool operator<(Any, Any) { return true; }";
@@ -124,6 +127,7 @@ constexpr bool operator<(Any, Any) { return true; }";
 /// type of a data member it is a row of its own, and that row refuses.
 #[test]
 fn class_with_another_changed_member_refuses() {
+    let _back_out = back_out::back_out();
     let w = "struct OS { static constexpr int bits = 3; };
 template <class T> struct limit { static constexpr int value = 8; };
 constexpr int cap(long) { return 8; }";
@@ -171,6 +175,7 @@ fn two_assertions_of_one_class_pair_separately() {
 /// the option holds them.
 #[test]
 fn assertion_nobody_instantiates_is_listed() {
+    let _back_out = back_out::back_out();
     let main = "bool legacy::operator<(legacy::Kind, acme::OS) { return true; }
 int main() { return 1 + (legacy::A < acme::OS()); }";
     let text = Text { main, ..INFO };
@@ -274,6 +279,7 @@ template <class T> struct Info<T *> { static_assert(emit(T(), 0) < 9, \"x\"); };
 /// the same, and verify refuses by the selection, wherever the assertion is.
 #[test]
 fn assertion_that_selects_another_function_refuses() {
+    let _back_out = back_out::back_out();
     let compiler = clang();
     for (tag, t, main, _) in PLACES {
         let text = Text { w: EMIT, t, own: SELECTED, main, policy: "" };
@@ -304,6 +310,7 @@ fn assertion_with_a_larger_set_is_released_where_it_is() {
 /// parse, and nothing is published.
 #[test]
 fn condition_that_flips_refuses() {
+    let _back_out = back_out::back_out();
     let t = "template <class T> struct Info { static_assert(emit(T(), 0) == 1, \"x\"); };";
     let main = with_tell!("int main() { return sizeof(acme::Info<acme::OS>); }");
     for compiler in compilers() {
@@ -326,6 +333,7 @@ fn condition_that_flips_refuses() {
 /// holds in both images.
 #[test]
 fn assertion_on_a_generic_lambda_is_no_pair() {
+    let _back_out = back_out::back_out();
     let main = with_tell!("int main() { return sizeof(acme::Info); }");
     let compiler = clang();
     let undecided = [FindingKind::Indeterminate, FindingKind::DerivedIndeterminate];

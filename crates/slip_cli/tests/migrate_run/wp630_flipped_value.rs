@@ -174,6 +174,7 @@ const MASKED: &str = "template <class T> concept C = D<T> || true;\n";
 /// also where the concept hides the change.
 #[test]
 fn wp630_a_candidate_in_the_destination_that_flips_a_value_is_not_published() {
+    let _back_out = back_out::back_out();
     let dependency = "namespace dep { struct Base {}; }\nchar hit(...);\n\
                       namespace acme { char (&hit(const dep::Base &))[2]; }\n";
     let program = |uses: &str| {
@@ -246,6 +247,7 @@ fn wp630_a_candidate_in_the_destination_that_flips_a_value_is_not_published() {
 /// another. No finding names the value of `P`.
 #[test]
 fn wp630_a_specialization_for_the_destination_that_flips_a_value_is_not_published() {
+    let _back_out = back_out::back_out();
     let dependency = "template <class T> constexpr bool P = true;\n\
                       namespace acme { struct Arg; }\n\
                       template <> constexpr bool P<acme::Arg> = false;\n";
@@ -291,6 +293,7 @@ fn noexcept_program(uses: &str) -> String {
 /// specialization fits.
 #[test]
 fn wp630_a_flipped_noexcept_in_a_constraint_is_not_published() {
+    let _back_out = back_out::back_out();
     let source = noexcept_program(
         "template <class T> struct Z { static constexpr int n = 1; };\n\
          template <class T> requires (noexcept(T())) struct Z<T *> {\n\
@@ -311,6 +314,7 @@ fn wp630_a_flipped_noexcept_in_a_constraint_is_not_published() {
 /// not the later WP-6366 (`docs/wp/WP-802.md`; reported to the front end).
 #[test]
 fn wp630_a_flipped_noexcept_behind_an_alias_is_not_published() {
+    let _back_out = back_out::back_out();
     let source = noexcept_program(
         "constexpr int fx() { return noexcept(legacy::X()) ? 1 : 2; }\n\
          template <class T> constexpr T v = fx();\n\
@@ -360,6 +364,7 @@ fn failing_deduction(class: &str) -> String {
 /// candidate (WP-695), but not what the trial instantiated.
 #[test]
 fn wp630_a_lost_attempt_that_changes_the_order_of_start_up_is_refused() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let row = |value| vec![value; gcc.len() + 1];
     for (candidate, declaration) in [
@@ -400,6 +405,7 @@ fn wp630_a_lost_attempt_that_changes_the_order_of_start_up_is_refused() {
 /// second one until Kiln WP-5745: its failure has no account now, so its row is undecided.
 #[test]
 fn wp630_a_lost_attempt_that_defines_a_friend_is_not_published() {
+    let _back_out = back_out::back_out();
     let (source, dependency) = lost_attempt(
         "template <class T> struct Tag { friend constexpr auto flag(Tag<T>); };\n\
          template <class T> struct Def {\n\

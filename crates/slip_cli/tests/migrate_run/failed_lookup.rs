@@ -77,6 +77,7 @@ fn check_at(standard: &str, modes: &[Mode], family: &str, programs: &[Program]) 
 /// `destructor` Clang would go to 9 as well.
 #[test]
 fn a_function_declared_behind_the_use_is_not_published() {
+    let _back_out = back_out::back_out();
     check("behind-the-use", &programs::declared_behind_the_use());
     check("by-the-unit", &[programs::declared_by_the_unit()]);
 }
@@ -84,18 +85,21 @@ fn a_function_declared_behind_the_use_is_not_published() {
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 9.
 #[test]
 fn a_function_declared_behind_the_use_is_not_published_however_it_is_declared() {
+    let _back_out = back_out::back_out();
     check("ways", &programs::ways_into_the_namespace());
 }
 
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50.
 #[test]
 fn a_function_behind_a_failed_operand_is_not_published() {
+    let _back_out = back_out::back_out();
     check("operand", &programs::behind_a_failed_operand());
 }
 
 /// Clang 19 keeps 7. GCC 13 and GCC 14 would go from 7 to 50.
 #[test]
 fn an_operator_of_the_destination_beside_a_built_in_one_is_not_published() {
+    let _back_out = back_out::back_out();
     check("operators", &programs::built_in_operators(false));
 }
 
@@ -104,6 +108,7 @@ fn an_operator_of_the_destination_beside_a_built_in_one_is_not_published() {
 /// dependency, so only verify can show the row of those.
 #[test]
 fn a_lookup_that_many_directives_lead_to_is_not_published() {
+    let _back_out = back_out::back_out();
     let mut programs = programs::many_routes();
     programs.retain(|p| p.name.starts_with("complete"));
     assert_eq!(programs.len(), 2);
@@ -114,6 +119,7 @@ fn a_lookup_that_many_directives_lead_to_is_not_published() {
 /// the class is completed behind the use.
 #[test]
 fn a_function_in_another_namespace_of_the_move_is_not_published() {
+    let _back_out = back_out::back_out();
     check("another-namespace", &programs::another_namespace_of_the_move());
 }
 
@@ -121,6 +127,7 @@ fn a_function_in_another_namespace_of_the_move_is_not_published() {
 /// programs that declare the function behind the use from 9 to 7.
 #[test]
 fn a_function_in_the_namespace_the_class_leaves_is_not_published() {
+    let _back_out = back_out::back_out();
     check("source", &programs::the_namespace_the_class_leaves());
 }
 
@@ -133,6 +140,7 @@ fn a_function_in_the_namespace_the_class_leaves_is_not_published() {
 /// (`wp907_known_loss_an_unrelated_function_in_the_destination`).
 #[test]
 fn known_wrong_gcc_looks_a_name_up_where_clang_does_not_and_it_is_published() {
+    let _back_out = back_out::back_out();
     let (held, programs): (Vec<_>, Vec<_>) =
         programs::known_wrong().into_iter().partition(|p| HELD.contains(&&*p.name));
     assert_eq!((held.len(), programs.len()), (9, 8));
@@ -196,6 +204,7 @@ fn unrelated_function(name: &str, closed: impl Fn(&str, &Path, &str, &Value)) {
 
 #[test]
 fn wp802_an_unrelated_function_and_a_later_class_are_published_in_a_closed_world() {
+    let _back_out = back_out::back_out();
     unrelated_function("later_class", |at, root, standard, summary| {
         assert_eq!(get_str(summary, "stop_reason"), Some("refusal_free"), "{at}");
         let image = published(root);
@@ -211,6 +220,7 @@ fn wp802_an_unrelated_function_and_a_later_class_are_published_in_a_closed_world
 /// the reader stays refused in a closed world too (WP-907 §1 rule 1).
 #[test]
 fn wp907_known_loss_an_unrelated_function_in_the_destination() {
+    let _back_out = back_out::back_out();
     unrelated_function("alias", |at, root, _, summary| {
         assert_eq!(get_str(summary, "stop_reason"), Some("base_verified"), "{at}");
         let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
@@ -229,12 +239,14 @@ fn wp907_known_loss_an_unrelated_function_in_the_destination() {
 /// 7 (`source_start`). One image only defines the static member.
 #[test]
 fn a_trial_with_a_side_effect_is_not_published() {
+    let _back_out = back_out::back_out();
     check_at("c++20", &MODES, "trial", &programs::a_trial_with_a_side_effect());
 }
 
 /// Every compiler would go from 7 to 9.
 #[test]
 fn a_check_that_flips_with_every_compiler_is_not_published() {
+    let _back_out = back_out::back_out();
     check_at("c++20", &MODES, "flips", &programs::declared_before_the_use());
 }
 
@@ -255,6 +267,7 @@ fn known_wrong_the_ordinary_mode_publishes_a_check_that_verify_cannot_decide() {
 /// Every compiler keeps 7.
 #[test]
 fn a_right_image_is_not_published_if_a_dependency_opens_the_destination() {
+    let _back_out = back_out::back_out();
     let mut programs = programs::right_images();
     let sample = [
         "empty",
