@@ -142,9 +142,9 @@ impl About {
         let is_own = |site: &&crate::verify_diagnostics::Site| {
             own.is_some_and(|own| own.file == site.file && own.lo == site.lo)
         };
-        let named = || d.sites.iter().filter(|s| s.kind == Kind::Declaration);
-        let tells = own.is_none() || used.is_some() || named().any(|site| is_own(&site));
-        let of_name = named().find(|site| tells && !is_own(site));
+        let others = || d.sites.iter().filter(|s| s.kind == Kind::Declaration);
+        let tells = own.is_none() || used.is_some() || others().any(|site| is_own(&site));
+        let of_name = others().find(|site| tells && !is_own(site));
         let at = own.or(of_use).or(of_name);
         Self {
             number,
@@ -821,6 +821,15 @@ fn text(bytes: &[u8]) -> Value {
 
 fn or_null(text: Option<&str>) -> Value {
     text.map_or(Value::Null, |text| Value::Str(text.into()))
+}
+
+/// The id of an item's evidence, with the rows of the outcome digest if it has any.
+fn with_digest(id: Value, rows: &[OutcomeRow]) -> Value {
+    if rows.is_empty() {
+        return id;
+    }
+    let rows = rows.iter().map(digest_row_json).collect();
+    json_obj(vec![("id", id), ("digest", Value::Array(rows))])
 }
 
 /// The place `at`, and the one in the image if it differs.
@@ -1540,11 +1549,7 @@ impl Judged<'_> {
             evidence: &evidence,
             equal: item.equal,
         });
-        let mut evidence = Value::Str(evidence);
-        if !item.row.digest.is_empty() {
-            let rows = item.row.digest.iter().map(digest_row_json).collect();
-            evidence = json_obj(vec![("id", evidence), ("digest", Value::Array(rows))]);
-        }
+        let evidence = with_digest(Value::Str(evidence), &item.row.digest);
         let symbol = match &item.row.at {
             Some(At::Symbol(name)) => Some(name.as_str()),
             _ => None,

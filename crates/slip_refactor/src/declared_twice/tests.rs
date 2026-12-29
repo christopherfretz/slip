@@ -151,7 +151,7 @@ fn moved(name: &str, taken: &str, source: &str, stays: Stays) -> Moved {
             let movers: Vec<_> = of_t.iter().copied().filter(main).collect();
             let rename = NamespaceRename { from: &["old"], to: &["neu"] };
             let collision = match DeclIdentityMove::new(ast, unit.sm(), rename, &movers, &[]) {
-                Err(DeclIdentityMoveError::DestinationCollision { incoming, existing }) => {
+                Err(DeclIdentityMoveError::DestinationCollision { incoming, existing, .. }) => {
                     Some([own(incoming), own(existing)])
                 }
                 _ => None,
