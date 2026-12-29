@@ -316,6 +316,8 @@ fn wp945_an_error_of_an_expansion_is_put_where_its_name_is_written() {
     let [t, u] = items(&list) else { panic!("{list:?}") };
     assert_eq!([what(t), what(u)], [REDEFINED; 2]);
     assert_eq!([at(t), at(u)], [("m.cpp", 3, 22), ("m.cpp", 3, 30)]);
+    // The argument is in the use itself.
+    assert_eq!([t, u].map(|item| get_field(item, "uses")), [None; 2]);
     assert_eq!(get_str(u, "after"), Some(id(t)));
 }
 
@@ -636,6 +638,11 @@ fn wp945_two_runs_of_a_tree_that_the_compiler_rejects_have_one_list() {
     let root = test_root("wp945-retur");
     let run = || {
         let (list, text) = listed(&root, main, &files, "", &[&compiler]);
+        // Nor has a report of the run.
+        for file in fs::read_dir(root.join("rounds")).unwrap().map(|file| file.unwrap().path()) {
+            let said = fs::read(&file).unwrap_or_default();
+            assert!(!String::from_utf8_lossy(&said).contains("/emitted/image/"), "{file:?}");
+        }
         fs::remove_dir_all(root.join("store")).unwrap();
         (list, fs::read(root.join("rounds/conflicts.json")).unwrap(), text)
     };
@@ -819,6 +826,9 @@ fn wp945_two_errors_in_the_body_of_a_macro_are_two_items() {
     let [f, g] = items(&list) else { panic!("{text}") };
     assert_eq!([at(f), at(g)], [("t.h", 3, 31), ("t.h", 3, 91)], "{text}");
     assert_eq!([used(f), used(g)], [(1, vec![("t.h", 5, 1)]), (1, vec![("t.h", 5, 1)])]);
+    // The name in the first one has two more letters in the image.
+    let image = get_field(get_field(g, "place").unwrap(), "image").map(place);
+    assert_eq!(image, Some(("t.h", 3, 93)), "{text}");
     assert!(text.contains("  used at 1 place: "), "{text}");
 }
 
