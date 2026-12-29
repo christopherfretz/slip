@@ -4326,9 +4326,10 @@ fn fold_adversarial_w3_variants() {
     assert_eq!(fp_v3a.blocks[0].disposition, BlockDisposition::Mixed);
     assert_eq!(fp_v3a.blocks[1].disposition, BlockDisposition::Mixed);
     assert_eq!(fp_v3a.blocks[2].disposition, BlockDisposition::Mixed);
-    // `U2` is all that both nested openings hold: the run goes around them (WP-932).
+    // `U2` is all that both nested openings hold: the run goes around the unnamed one, and
+    // stays inside the inline one (WP-932).
     let runs: Vec<_> = fp_v3a.blocks.iter().map(|block| block.runs.len()).collect();
-    assert_eq!(runs, [1, 0, 0]);
+    assert_eq!(runs, [0, 1, 0]);
 
     // V3b: internal-linkage `static` function declared in read-only file directly under `legacy`.
     let fx_v3b = Fixture::build(

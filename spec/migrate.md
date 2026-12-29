@@ -2494,16 +2494,27 @@ the opening around it, as the range from its own `open_offset` to its
 moved side has no empty copy of it. A run so given and its neighbour are one run
 when no row of any kind lies between them, except that a run that is an envelope
 stays its own. It takes both braces in the file's own text, at the same place in
-every reading, and no barrier of the opening around that shares text with it. For
+every reading, no barrier of the opening around that shares text with it, and no
+inline namespace among those that the opening names. For
 a macro-opened root (kind 42 below) the cut at the first mover goes in the same
 way before the outermost nested opening in which no row precedes that mover, so
 the staying side has no empty copy either. An opening without any row is no
-stayer, and moves as before. Not covered: a barrier row beside the stayers, such
+stayer, and moves as before.
+
+An opening of an inline namespace, written with `inline` or not, is never cut
+around: the cuts stay inside it, where the map refuses to write it again and the
+root's movers are pinned. One opening of such a namespace can have the `inline`
+that another is written without, and cuts around either could leave the two on
+different sides, where the namespace is no longer inline.
+
+Not covered: a barrier row beside the stayers, such
 as a directive or an inclusion, is a row that no run holds, so the cuts stay
 inside and the moved side keeps a part with that row alone; and an opening with
 declarations of both sides is still opened and closed at each cut, also where
-nothing is left before the first cut or after the last. A comment or a lone `;`
-has no row and goes with the opening.
+nothing is left before the first cut or after the last. That holds for the root
+too: an empty `namespace acme { }` is written before a first run and after a last
+one. It changes no lookup, as what moves declares `acme` in any case. A comment or
+a lone `;` has no row and goes with the opening.
 
 **Root movers (file extension 41, `BASIS_FILE_EXT_ROOT_MOVERS`, WP-300).**
 After H-F, for every root opening of a file one of whose subtree's blocks has

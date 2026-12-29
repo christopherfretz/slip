@@ -316,25 +316,10 @@ fn the_staying_side_has_no_empty_part_either() {
     }
 }
 
-/// An inline namespace and an unnamed one are left out like any other. Nothing is
-/// found through an empty one, and what stays is in the one part that is left, so
-/// no name changes its meaning. Before, the cut inside an inline namespace had to
-/// write it again and was refused, and nothing moved.
+/// An unnamed namespace is left out like any other. Nothing is found through an empty
+/// one, and what stays is in the one part that is left.
 #[test]
-fn an_inline_or_unnamed_namespace_that_only_stays_is_left_out() {
-    let dep = DATE.replace("{ namespace", "{ inline namespace");
-    let header = format!(
-        "#pragma once\nnamespace legacy {{\ninline namespace vend {{ struct Date; }}\n{REC}}}\n"
-    );
-    let split = "} namespace legacy { inline namespace vend { struct Date; } } namespace acme {";
-    let after = "namespace proj { struct Rec { ::legacy::vend::Date *d; int v; }; }";
-    Shape { tag: "inline", dep: &dep, header: &header, main: USE, more: &[] }.becomes(
-        &["namespace acme {", split, after],
-        |image| {
-            assert!(!image.declares("acme", "vend"));
-        },
-    );
-
+fn an_unnamed_namespace_that_only_stays_is_left_out() {
     let dep = "#pragma once\nnamespace legacy { namespace { struct U { int f(); }; } }\n";
     let header = "#pragma once\nnamespace legacy {\nnamespace { int U::f() { return 3; } }\n\
                   namespace proj { struct Rec { int v; }; }\n}\n";
@@ -342,6 +327,180 @@ fn an_inline_or_unnamed_namespace_that_only_stays_is_left_out() {
     let split = "} namespace legacy { namespace { int U::f() { return 3; } } } namespace acme {";
     Shape { tag: "unnamed", dep, header, main, more: &[] }
         .becomes(&["namespace acme {", split], |_| ());
+}
+
+/// Moves whatever `h.h` does.
+const OTHER: &str =
+    "#pragma once\nnamespace legacy { struct Other { int v; }; inline int two() { return 2; } }\n";
+
+/// A run over `h.h` and `other.h`, where `dep` declares `Date` and `policy` may keep it.
+/// `uses` is a value that `main` adds to 5.
+fn beside_other(tag: &str, dep: &str, body: &str, policy: &str, uses: &str) -> reach_holds::Ran {
+    let header = format!("#pragma once\n#include \"dep/dep.h\"\n{body}");
+    let main = format!(
+        "#include \"h.h\"\n#include \"other.h\"\nint main() {{ legacy::Other o{{3}}; \
+         return o.v + legacy::two() + {uses} == 5 ? 0 : 1; }}\n"
+    );
+    let files = [("dep/dep.h", dep), ("h.h", &*header), ("other.h", OTHER), ("m.cpp", &*main)];
+    reach_holds::run_between(["legacy", "acme"], tag, &files, policy, "c++20")
+}
+
+/// An opening of an inline namespace is not cut around. One opening can have the `inline`
+/// that another is written without, and an image with the two on different sides has a
+/// namespace that is no longer inline. The judge refuses it, and all that the reader reads
+/// would be held. With the cuts inside the map refuses to write the opening again: `h.h`
+/// stays as it is, and the other header moves.
+#[test]
+fn an_opening_of_an_inline_namespace_is_not_cut_around() {
+    let dep = |path: &str, close: &str| {
+        format!(
+            "#pragma once\nnamespace legacy {{ {path} {{ struct Date {{ int d; }}; }} }}{close}\n"
+        )
+    };
+    let v1 = dep("inline namespace v1", "");
+    let w_v1 = dep("namespace w { inline namespace v1", " }");
+    let v1_w = dep("inline namespace v1 { namespace w", " }");
+    let a_v1_w = dep("namespace a { inline namespace v1 { namespace w", " } }");
+    let none = "#pragma once\n".to_owned();
+    let unnamed =
+        "#pragma once\nnamespace legacy { inline namespace { struct U { int f(); }; } }\n"
+            .to_owned();
+    let [date, rec] = ["{ struct Date; }", "{ struct Rec { int v; }; }"];
+    let keep = "stay legacy::v1::Date\n";
+    let both = "legacy::Date{0}.d + legacy::Rec{0}.v";
+    let root = |body: String| format!("namespace legacy {{\n{body}\n}}\n");
+    for (tag, dep, body, policy, uses) in [
+        // The first `inline` stays, and the opening that moves is written without.
+        (
+            "inline-first",
+            &v1,
+            root(format!("inline namespace v1 {date}\nnamespace v1 {rec}")),
+            "",
+            "0",
+        ),
+        (
+            "inline-both",
+            &v1,
+            root(format!("inline namespace v1 {date}\ninline namespace v1 {rec}")),
+            "",
+            "0",
+        ),
+        // The first `inline` moves, and the opening that stays is written without.
+        (
+            "inline-moves",
+            &none,
+            root(format!(
+                "inline namespace v1 {rec}\nnamespace v1 {{ struct Date {{ int d; }}; }}"
+            )),
+            keep,
+            both,
+        ),
+        // The same where a macro writes the head of the root: the first cut.
+        (
+            "inline-macro-root",
+            &none,
+            format!(
+                "#define OPEN namespace legacy {{\nOPEN\ninline namespace v1 {rec}\n\
+                 namespace v1 {{ struct Date {{ int d; }}; }}\n}}\n"
+            ),
+            keep,
+            both,
+        ),
+        // `inline` from a macro, inside another namespace, around one, and between two.
+        (
+            "inline-by-macro",
+            &v1,
+            format!(
+                "#define INLINE inline\n{}",
+                root(format!("INLINE namespace v1 {date}\nnamespace v1 {rec}"))
+            ),
+            "",
+            "0",
+        ),
+        (
+            "inline-inside",
+            &w_v1,
+            root(format!(
+                "namespace w {{ inline namespace v1 {date} }}\nnamespace w {{ namespace v1 {rec} }}"
+            )),
+            "",
+            "0",
+        ),
+        (
+            "inline-around",
+            &v1_w,
+            root(format!(
+                "inline namespace v1 {{ namespace w {date} }}\nnamespace v1 {{ namespace w {rec} }}"
+            )),
+            "",
+            "0",
+        ),
+        (
+            "inline-between",
+            &a_v1_w,
+            root(format!("namespace a::inline v1::w {date}\nnamespace a::v1::w {rec}")),
+            "",
+            "0",
+        ),
+        (
+            "inline-unnamed",
+            &unnamed,
+            root(format!("inline namespace {{ int U::f() {{ return 3; }} }}\nnamespace {rec}")),
+            "",
+            "0",
+        ),
+    ] {
+        let ran = beside_other(tag, dep, &body, policy, uses);
+        let patch = ran.patch();
+        assert!(patch.contains("+namespace acme { struct Other"), "{tag}: {}", ran.out);
+        assert!(patch.contains("acme::two()"), "{tag}: {patch}");
+        assert!(!patch.contains("+++ h.h"), "{tag}: {patch}");
+    }
+}
+
+/// NOT COVERED: an attribute that only the opening that stays is written with. The records
+/// do not say that an opening has one, so the cuts go around it, and the moved side opens
+/// the namespace without the attribute. The judge refuses that image, and nothing is
+/// published, not even the other header. Where the cuts are inside that opening, the map
+/// refuses to write it again: `h.h` stays, and the other header moves. With the attribute
+/// on both openings the class moves.
+#[test]
+fn limit_an_attribute_on_the_opening_that_stays_loses_the_other_movers() {
+    let dep = "#pragma once\nnamespace legacy { namespace [[deprecated]] v1 { struct Date { int d; }; } }\n";
+    for (tag, second, moves) in
+        [("attribute", "", false), ("attribute-both", "[[deprecated]] ", true)]
+    {
+        let body = format!(
+            "namespace legacy {{\nnamespace [[deprecated]] v1 {{ struct Date; }}\n\
+             namespace {second}v1 {{ struct Rec {{ int v; }}; }}\n}}\n"
+        );
+        let ran = beside_other(tag, dep, &body, "", "0");
+        let stop = get_str(&ran.summary, "stop_reason");
+        assert_eq!(stop, Some(if moves { "refusal_free" } else { "base_verified" }), "{tag}");
+        assert_eq!(ran.patch().contains("+++ h.h"), moves, "{tag}: {}", ran.out);
+        assert_eq!(ran.patch().contains("acme::two()"), moves, "{tag}: {}", ran.out);
+        if !moves {
+            let first = first_rejection(&ran.summary);
+            assert!(first.iter().any(|row| row.contains("finding: Added")), "{first:?}");
+        }
+    }
+}
+
+/// A macro writes the head of the root and of a nested namespace. No cut can go before
+/// that one, whose name and brace are not in the file: the cut stays at the class.
+#[test]
+fn a_nested_opening_that_a_macro_writes_keeps_the_cut_at_the_first_mover() {
+    let header = "#pragma once\n#define OPEN namespace legacy {\n#define NS(n) namespace n {\nOPEN\n\
+                  NS(proj) struct Rec { legacy::vend::Date *d; int v; }; }\n\
+                  namespace vend { struct Date; }\n}\n";
+    let moved = "NS(proj) }} namespace acme { namespace proj { struct Rec { legacy::vend::Date *d; int v; }; }";
+    let around = AROUND.trim_matches(['+', '\n']);
+    Shape { tag: "macro-nested", dep: DATE, header, main: USE, more: &[] }.becomes(
+        &[moved, around],
+        |image| {
+            assert!(!image.declares("acme", "vend") && image.declares("acme", "proj"));
+        },
+    );
 }
 
 /// A namespace that the source writes empty is not a part of a split. It moves

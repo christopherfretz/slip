@@ -956,6 +956,9 @@ struct BlockAcc {
     /// SF-F1 (FR6): readings disagree on the bounds of the opening at this offset (a
     /// close brace at different places by configuration); the bounds are their union.
     bounds_conflict: bool,
+    /// WP-932: in some reading a namespace that the opening names is inline, by this
+    /// opening or by another one.
+    inline: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -1701,7 +1704,12 @@ fn fold_from_summary(
                             unnamed: BTreeSet::new(),
                             views: BTreeSet::new(),
                             bounds_conflict: false,
+                            inline: false,
                         });
+                        acc.inline |=
+                            blob_reading.iter().flat_map(|rf| &rf.instances).any(|reading| {
+                                reading.roles_at(op.open_offset).iter().any(|r| r.inline)
+                            });
                         // SF-F1: one opening whose bounds differ by reading is one text
                         // nested two ways: the union of its bounds, and a nesting split
                         // at its root (below), never a hard error.
@@ -5029,7 +5037,7 @@ fn release_whole_openings(
         let Some(parent) = enclosing[i] else { continue };
         let [run] = runs_all[i].as_slice() else { continue };
         let around = barriers.entry(parent).or_insert_with(|| barrier_rows(ordered[parent].1));
-        if is_plain_text(ordered[i], around) && rows.all_within(run.lo, run.hi) {
+        if can_cut_around(ordered[i], around) && rows.all_within(run.lo, run.hi) {
             let keys = std::mem::take(&mut runs_all[i]).remove(0).keys;
             released[parent].push(StayerRun { lo: open, hi: acc.close_offset, keys });
         }
@@ -5063,7 +5071,7 @@ fn first_cut_around(
             .chain(nested_spans[i].iter().map(|&(lo, _)| lo))
             .min();
         if first_row.is_some_and(|lo| lo < at)
-            || !is_plain_text(ordered[i], &barrier_rows(ordered[parent].1))
+            || !can_cut_around(ordered[i], &barrier_rows(ordered[parent].1))
         {
             break;
         }
@@ -5073,11 +5081,16 @@ fn first_cut_around(
     at
 }
 
-/// Whether cuts can go around an opening: every reading has it at the same bounds, both
-/// braces are written in the file, and no barrier of the opening around it (`around`)
-/// shares text with it (an inclusion or a macro that writes a part of it).
-fn is_plain_text((open, acc): (u64, &BlockAcc), around: &RowSpans) -> bool {
-    open < acc.body_lo
+/// Whether cuts can go around an opening: it names no inline namespace, every reading has
+/// it at the same bounds, both braces are written in the file, and no barrier of the opening
+/// around it (`around`) shares text with it (an inclusion or a macro that writes a part of
+/// it).
+///
+/// One opening of an inline namespace can have the `inline` that another one is written
+/// without. Cuts around either could leave the two on different sides.
+fn can_cut_around((open, acc): (u64, &BlockAcc), around: &RowSpans) -> bool {
+    !acc.inline
+        && open < acc.body_lo
         && acc.body_hi < acc.close_offset
         && !acc.bounds_conflict
         && !around.reaches_into(open, acc.close_offset)
