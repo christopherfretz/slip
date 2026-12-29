@@ -294,6 +294,10 @@ pub fn details(d: &Details<'_>, out: &mut dyn Write) {
         let mut one_sided = String::new();
         r.one_sided_derived_text(&mut one_sided);
         let _ = out.write_all(one_sided.as_bytes());
+        // WP-948: why the records of the front end did not decide a reader.
+        let mut fresh = String::new();
+        r.fresh_name_text(&mut fresh);
+        let _ = out.write_all(fresh.as_bytes());
     }
     let mains: HashMap<Digest, &[u8]> =
         d.plan.observers.iter().map(|o| (o.id, o.main.path.as_slice())).collect();
@@ -655,6 +659,7 @@ mod tests {
             causes: None,
             blame: None,
             one_sided_derived: None,
+            fresh_name: None,
             base_image: None,
         }
     }

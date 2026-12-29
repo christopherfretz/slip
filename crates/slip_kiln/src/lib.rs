@@ -61,6 +61,7 @@
 mod case_scratch;
 
 mod check;
+pub mod fresh_name;
 pub mod inclusions;
 mod lookups;
 mod main_file;

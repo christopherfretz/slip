@@ -53,6 +53,7 @@ mod existing_use;
 mod facts;
 mod flat;
 mod found;
+mod fresh_name;
 mod image;
 mod insertions;
 mod made_by;

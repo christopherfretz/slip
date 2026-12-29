@@ -1,0 +1,578 @@
+//! Whether the name of a rename is fresh to a unit, by the front end's
+//! records of it (`spec/landed/verify/WP-948.md`).
+//!
+//! A rename of one entity from A to B leaves every other fact of a unit
+//! alone when, in the unit's parse of the image,
+//!
+//! - **N1** every written B is a token of the rename,
+//! - **N2** every written A is a non-dependent reference to a recorded entity
+//!   or a declaration outside every template, so that no instantiation looks A
+//!   up later, and
+//! - **N3** the front end looks neither name up without a token.
+//!
+//! The names are the front end's. Its lexer says where a file that the unit
+//! read has an identifier A or B; its preprocessing record says what became of
+//! each such token (`PpRecord::fates`, a closed list) and which tokens a paste
+//! made; its written-reference and declaration-extent tables say what the
+//! parser took a delivered token for. An A or B that no parser received takes
+//! part in no lookup: it is counted and otherwise left out. One that acts on
+//! the unit without an entry of the tables (a macro's name, a directive, a
+//! label, a symbol name) fails the condition [`FreshName::records`], and so
+//! does every token whose way the records do not tell.
+
+use std::collections::BTreeSet;
+
+use kiln_ast::attr::AttrKind;
+use kiln_ast::decl::DeclKind;
+use kiln_ast::ids::DeclId;
+use kiln_ast::linkage::LanguageLinkage;
+use kiln_ast::written_refs::{REF_DEPENDENT, REF_UNRESOLVED, RefRole, WrittenRef};
+use kiln_lex::{LexMode, LexOptions, Lexer, Std, Symbol, TokKind};
+use kiln_pp::{Fate, PpRecord};
+use kiln_source::{FileId, Loc, Span};
+use slip_model::fresh_name::{FreshCondition, FreshName, FreshState};
+
+use crate::Unit;
+use crate::readings::{InstanceKind, Lexes, Readings};
+
+/// The classes of names that the front end looks up without a token, uses as
+/// a contextual keyword or predefines, of which `spelling` is one under
+/// `options`: empty when the name is free, `None` when the front end does not
+/// say.
+///
+/// The one place that asks. The front end of this pin has no such table, so
+/// the answer is `None`, and nothing may take that for free.
+pub fn fixed_names(_spelling: &str, _options: LexOptions) -> Option<BTreeSet<&'static str>> {
+    None
+}
+
+/// What the rename says of itself.
+pub struct Rename<'a> {
+    /// The name before (A) and after (B), as identifiers.
+    pub was: &'a str,
+    pub now: &'a str,
+    /// Whether bytes `lo..hi` of the file at this real path (its name when it
+    /// is not on a disk) are a token that the rename wrote.
+    pub wrote: &'a dyn Fn(&[u8], u64, u64) -> bool,
+}
+
+impl std::fmt::Debug for Rename<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Rename").field("was", &self.was).field("now", &self.now).finish()
+    }
+}
+
+/// A token A or B that the parser received.
+struct Delivered {
+    /// Where the parser received it.
+    at: Loc,
+    /// Where it is written: itself in a file, or the invocation that made it.
+    from: Loc,
+    /// It is B.
+    new: bool,
+    /// The rename wrote it.
+    written: bool,
+    /// What the tables take it for: the entries that start at it, and those
+    /// that only contain it (`operator A`, `~A`).
+    exact: Vec<Taken>,
+    around: Vec<Taken>,
+}
+
+/// What the tables take a delivered token for.
+#[derive(Clone, Copy)]
+enum Taken {
+    Reference(WrittenRef),
+    Declaration(DeclId),
+}
+
+/// The facts of `unit` about the rename; `keys`, which no parse says, is 0.
+pub fn facts(unit: &Unit<'_>, rename: &Rename<'_>) -> FreshName {
+    let mut f = Facts {
+        unit,
+        rename,
+        was: unit.interner().intern(rename.was),
+        now: unit.interner().intern(rename.now),
+        delivered: Vec::new(),
+        out: FreshName {
+            keys: 0,
+            was: rename.was.to_owned(),
+            now: rename.now.to_owned(),
+            n1: FreshCondition::holds(),
+            n2: FreshCondition::holds(),
+            n3: FreshCondition::holds(),
+            records: FreshCondition::holds(),
+            skipped_group: 0,
+            unexpanded_body: 0,
+            dropped_argument: 0,
+        },
+    };
+    f.fixed();
+    f.unit_as_a_whole();
+    if let Some(pp) = unit.pp_record() {
+        f.macros(pp);
+        f.written(pp);
+        f.made(pp);
+        f.delivered.sort_by_key(|d| d.at);
+        f.take();
+        f.judge();
+    }
+    f.out
+}
+
+struct Facts<'a, 'u> {
+    unit: &'a Unit<'u>,
+    rename: &'a Rename<'a>,
+    was: Symbol,
+    now: Symbol,
+    delivered: Vec<Delivered>,
+    out: FreshName,
+}
+
+/// Which condition a name fails.
+#[derive(Clone, Copy)]
+enum Which {
+    N1,
+    N2,
+    Records,
+}
+
+impl Facts<'_, '_> {
+    /// Notes that the name written at `at` fails `which`, unless one did
+    /// before.
+    fn fail(&mut self, which: Which, why: &str, new: bool, at: Option<Loc>) {
+        let name = if new { self.rename.now } else { self.rename.was };
+        let place = at.and_then(|at| self.place(at));
+        let c = match which {
+            Which::N1 => &mut self.out.n1,
+            Which::N2 => &mut self.out.n2,
+            Which::Records => &mut self.out.records,
+        };
+        if c.is_held() {
+            *c = FreshCondition::bare(FreshState::Fails, why, name);
+            if let Some((file, line, column)) = place {
+                (c.file, c.line, c.column) = (file, line, column);
+            }
+        }
+    }
+
+    /// The unit is not one the rule covers, for a reason that is no name.
+    fn unfit(&mut self, why: &str) {
+        if self.out.records.is_held() {
+            self.out.records = FreshCondition::bare(FreshState::Fails, why, "");
+        }
+    }
+
+    fn place(&self, at: Loc) -> Option<(Vec<u8>, u64, u64)> {
+        let at = self.unit.sm().line_col(at)?;
+        let path = self.path(at.file);
+        (!path.is_empty()).then(|| (path, u64::from(at.line), u64::from(at.col)))
+    }
+
+    /// The file's real path, or its name when it is not on a disk.
+    fn path(&self, file: FileId) -> Vec<u8> {
+        self.unit
+            .real_path(file)
+            .map_or_else(|| self.unit.sm().file_name(file).as_bytes().to_vec(), <[u8]>::to_vec)
+    }
+
+    /// N3.
+    fn fixed(&mut self) {
+        let options = self.unit.tokens().lex_options();
+        for name in [self.rename.was, self.rename.now] {
+            let c = match fixed_names(name, options) {
+                None => FreshCondition::bare(
+                    FreshState::Unknown,
+                    "the front end does not say which names it looks up without a token",
+                    name,
+                ),
+                Some(classes) => match classes.first() {
+                    None => continue,
+                    Some(class) => FreshCondition::bare(FreshState::Fails, class, name),
+                },
+            };
+            self.out.n3 = c;
+            return;
+        }
+    }
+
+    /// The conditions on the unit that are about no written name.
+    fn unit_as_a_whole(&mut self) {
+        let ast = self.unit.ast();
+        if self.unit.errors() != 0 {
+            self.unfit("the unit has an error");
+        }
+        if !ast.written_refs.is_on() || !ast.decl_extents.is_on() {
+            self.unfit("the front end recorded no written names");
+        }
+        if !ast.written_refs.unrecorded().is_empty() {
+            self.unfit("a part of the unit has no recorded names");
+        }
+        if !matches!(
+            self.unit.tokens().lex_options().std,
+            Std::Cxx98
+                | Std::Cxx03
+                | Std::Cxx11
+                | Std::Cxx14
+                | Std::Cxx17
+                | Std::Cxx20
+                | Std::Cxx23
+        ) || ast.lang_c
+        {
+            self.unfit("the unit's language is not C++ below C++26");
+        }
+        for (kind, why) in [
+            (AttrKind::ALIAS, "an alias attribute names a symbol"),
+            (AttrKind::IFUNC, "an ifunc attribute names a symbol"),
+            (AttrKind::WEAKREF, "a weakref attribute names a symbol"),
+        ] {
+            if ast.attrs.has_kind(kind) {
+                self.unfit(why);
+            }
+        }
+        if self.unit.pp_record().is_none() {
+            self.unfit("the front end recorded no preprocessing");
+        }
+    }
+
+    fn is_new(&self, name: Symbol) -> Option<bool> {
+        if name == self.now { Some(true) } else { (name == self.was).then_some(false) }
+    }
+
+    /// A macro named A or B, wherever it comes from (a file, the command
+    /// line, the front end itself).
+    fn macros(&mut self, pp: &PpRecord) {
+        for d in pp.defs() {
+            if let Some(new) = self.is_new(d.def.name()) {
+                self.fail(Which::Records, "a macro has the name", new, valid(d.hash));
+            }
+        }
+        for u in pp.undefs() {
+            if let Some(new) = self.is_new(u.name) {
+                self.fail(Which::Records, "a macro has the name", new, valid(u.name_loc));
+            }
+        }
+    }
+
+    /// Every identifier A or B of every file the unit read, in each reading
+    /// of the file.
+    fn written(&mut self, pp: &PpRecord) {
+        let readings = Readings::of(self.unit);
+        if !readings.is_complete() || !readings.unattributed().is_empty() {
+            self.unfit("the preprocessing record is not complete");
+            return;
+        }
+        // A definition's directive, by where it starts.
+        let mut defs: Vec<_> = pp
+            .defs()
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.hash.is_valid() && d.end.is_valid())
+            .map(|(i, d)| (d.hash, d.end, kiln_pp::DefIx::from_index(i)))
+            .collect();
+        defs.sort_unstable_by_key(|&(lo, ..)| lo);
+        // The name of an `#include` as one header name: no identifier.
+        let mut headers: Vec<Span> =
+            pp.incs().iter().filter(|i| i.name_exp().is_none()).map(|i| i.name).collect();
+        headers.sort_unstable_by_key(|s| s.lo);
+        for file in readings.files().collect::<Vec<_>>() {
+            let (tokens, literals) = self.lex(file);
+            for (i, instance) in readings.instances(file).iter().enumerate() {
+                if instance.kind == InstanceKind::Embedded {
+                    continue;
+                }
+                for &(lo, new) in &literals {
+                    // The operand of a `_Pragma`, or a macro's name in a
+                    // `#pragma push_macro`.
+                    let at = instance.base.with_offset(lo);
+                    let in_directive =
+                        |(_, fate)| matches!(fate, Fate::Directive { .. } | Fate::Unrecorded);
+                    if pp.fates(self.unit.sm(), at).any(in_directive) {
+                        self.fail(Which::Records, "a directive names it", new, Some(at));
+                    }
+                }
+                for &(lo, hi, new) in &tokens {
+                    match readings.lexes(file, i, u64::from(lo), u64::from(hi)) {
+                        Lexes::None => {
+                            self.out.skipped_group += 1;
+                            continue;
+                        }
+                        Lexes::Opaque => {
+                            let why = "a file that was imported has the name";
+                            self.fail(Which::Records, why, new, None);
+                            continue;
+                        }
+                        Lexes::Some => {}
+                    }
+                    let at = instance.base.with_offset(lo);
+                    if within(&headers, at) {
+                        continue;
+                    }
+                    let def = defs[..defs.partition_point(|&(lo, ..)| lo <= at)]
+                        .last()
+                        .filter(|&&(_, end, _)| at < end)
+                        .map(|&(.., d)| d);
+                    self.one_written(pp, at, (file, lo, hi), new, def);
+                }
+            }
+        }
+    }
+
+    /// What became of the token written at `at`.
+    fn one_written(
+        &mut self,
+        pp: &PpRecord,
+        at: Loc,
+        (file, lo, hi): (FileId, u32, u32),
+        new: bool,
+        def: Option<kiln_pp::DefIx>,
+    ) {
+        if let Some(d) = def {
+            if pp.def(d).def.span().lo == at {
+                // `macros` has it.
+                return;
+            }
+            if pp.expansions_of(d).next().is_none() {
+                self.out.unexpanded_body += 1;
+                return;
+            }
+        }
+        let written = (self.rename.wrote)(&self.path(file), u64::from(lo), u64::from(hi));
+        let fates: Vec<Fate> = pp.fates(self.unit.sm(), at).map(|(_, fate)| fate).collect();
+        if fates.is_empty() {
+            let why = if def.is_some() {
+                "a macro's parameter or operand has the name"
+            } else {
+                "the preprocessing record does not say what became of the name"
+            };
+            self.fail(Which::Records, why, new, Some(at));
+        }
+        if !fates.is_empty() && fates.iter().all(|f| matches!(f, Fate::Dropped { .. })) {
+            self.out.dropped_argument += 1;
+        }
+        for fate in fates {
+            let why = match fate {
+                Fate::Delivered { at: got } => {
+                    self.deliver(got, at, new, written);
+                    continue;
+                }
+                Fate::Dropped { .. } => continue,
+                Fate::Stringized { .. } => "a macro makes a string of the name",
+                Fate::Pasted { .. } => "a macro pastes the name to another token",
+                Fate::Invoked { .. } => "the preprocessor consumed the name",
+                Fate::Directive { .. } => "a directive names it",
+                Fate::Unrecorded => "the preprocessing record does not say what became of the name",
+            };
+            self.fail(Which::Records, why, new, Some(at));
+        }
+    }
+
+    fn deliver(&mut self, at: Loc, from: Loc, new: bool, written: bool) {
+        self.delivered.push(Delivered {
+            at,
+            from,
+            new,
+            written,
+            exact: Vec::new(),
+            around: Vec::new(),
+        });
+    }
+
+    /// The tokens A and B that a paste made.
+    fn made(&mut self, pp: &PpRecord) {
+        let sm = self.unit.sm();
+        for made in pp.mades() {
+            let new = match pp.made_text(sm, made) {
+                Some(text) if text == self.rename.now => true,
+                Some(text) if text == self.rename.was => false,
+                _ => continue,
+            };
+            for fate in pp.fates_of_made(sm, made) {
+                match fate {
+                    Fate::Delivered { at } => self.deliver(at, made, new, false),
+                    Fate::Dropped { .. } => {}
+                    _ => self.fail(Which::Records, "a macro pastes the name", new, Some(made)),
+                }
+            }
+        }
+    }
+
+    /// The identifiers A and B of `file`, as the front end's lexer lexes it:
+    /// `(lo, hi, is B)`; and the string literals that hold the letters of
+    /// one, in whatever word: `(lo, is B)`.
+    fn lex(&self, file: FileId) -> (Vec<(u32, u32, bool)>, Vec<(u32, bool)>) {
+        let sm = self.unit.sm();
+        let base = sm.loc(file, 0);
+        let len = u32::try_from(sm.text(file).len()).unwrap_or(u32::MAX);
+        let mut options = self.unit.tokens().lex_options();
+        options.keep_comments = false;
+        let mut lexer = Lexer::new_in_range(sm, self.unit.interner(), file, 0..len, base, options);
+        lexer.set_mode(LexMode::Normal);
+        let (mut out, mut literals) = (Vec::new(), Vec::new());
+        loop {
+            let t = lexer.next();
+            match t.kind {
+                TokKind::Eof => return (out, literals),
+                TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
+                    let (Some(lo), Some(hi)) = (
+                        sm.same_entry_distance(base, t.span.lo),
+                        sm.same_entry_distance(base, t.span.hi),
+                    ) else {
+                        continue;
+                    };
+                    let text = sm.text(file).get(lo as usize..hi as usize).unwrap_or_default();
+                    for (name, new) in [(self.rename.was, false), (self.rename.now, true)] {
+                        if text.contains(name) {
+                            literals.push((lo, new));
+                        }
+                    }
+                }
+                TokKind::Identifier(name) => {
+                    if let (Some(new), Some(lo), Some(hi)) = (
+                        self.is_new(name),
+                        sm.same_entry_distance(base, t.span.lo),
+                        sm.same_entry_distance(base, t.span.hi),
+                    ) {
+                        out.push((lo, hi, new));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Gives each delivered token what the two tables take it for.
+    fn take(&mut self) {
+        let ast = self.unit.ast();
+        let delivered = &mut self.delivered;
+        if delivered.is_empty() {
+            return;
+        }
+        let mut add = |span: Span, taken: Taken| {
+            if !span.lo.is_valid() || span.hi <= span.lo {
+                return;
+            }
+            let from = delivered.partition_point(|d| d.at < span.lo);
+            for d in delivered[from..].iter_mut().take_while(|d| d.at < span.hi) {
+                if d.at == span.lo { d.exact.push(taken) } else { d.around.push(taken) }
+            }
+        };
+        for (_, r) in ast.written_refs.iter() {
+            add(r.range, Taken::Reference(*r));
+        }
+        for (d, extent) in ast.decl_extents.iter() {
+            add(extent.name, Taken::Declaration(d));
+        }
+    }
+
+    /// N1 and N2 of the delivered tokens.
+    fn judge(&mut self) {
+        for d in std::mem::take(&mut self.delivered) {
+            let at = Some(d.from);
+            let taken = if d.exact.is_empty() { &d.around } else { &d.exact };
+            if d.new && !d.written {
+                self.fail(Which::N1, "a written name is no token of the rename", true, at);
+            }
+            if taken.is_empty() {
+                let why = "the parser received the name and no table has it";
+                self.fail(Which::Records, why, d.new, at);
+            }
+            for &t in taken {
+                self.one_taken(t, d.new, at);
+            }
+        }
+    }
+
+    fn one_taken(&mut self, taken: Taken, new: bool, at: Option<Loc>) {
+        let ast = self.unit.ast();
+        let named = match taken {
+            Taken::Reference(r) => {
+                if r.role == RefRole::Label {
+                    self.fail(Which::Records, "a label has the name", new, at);
+                    return;
+                }
+                if !new {
+                    let why = if r.flags & REF_DEPENDENT != 0 || r.would_be_dependent() {
+                        Some("a dependent name")
+                    } else if r.entity.is_none() || r.flags & REF_UNRESOLVED != 0 {
+                        Some("a name without a recorded entity")
+                    } else {
+                        None
+                    };
+                    if let Some(why) = why {
+                        self.fail(Which::N2, why, new, at);
+                    }
+                }
+                r.entity
+            }
+            Taken::Declaration(d) => {
+                if ast.decls.get(d).kind() == DeclKind::Label {
+                    self.fail(Which::Records, "a label has the name", new, at);
+                    return;
+                }
+                if !new && templated(self.unit, d) {
+                    self.fail(Which::N2, "a declaration in a template", new, at);
+                }
+                Some(d)
+            }
+        };
+        if let Some(e) = named.filter(|_| new) {
+            if ast.language_linkage(e) == LanguageLinkage::C {
+                self.fail(Which::Records, "the entity has C language linkage", new, at);
+            }
+            if ast.redecls_of(e).any(|d| ast.decls.cold.asm_label.get(d).is_some()) {
+                self.fail(Which::Records, "the entity has an asm label", new, at);
+            }
+        }
+    }
+}
+
+/// `at`, unless it is the invalid location.
+fn valid(at: Loc) -> Option<Loc> {
+    at.is_valid().then_some(at)
+}
+
+/// Whether `at` lies in one of `spans`, which are ascending and disjoint.
+fn within(spans: &[Span], at: Loc) -> bool {
+    spans[..spans.partition_point(|s| s.lo <= at)].last().is_some_and(|s| at < s.hi)
+}
+
+/// `d` is a template, a template's pattern or parameter, or inside one, by
+/// its semantic or lexical context. A chain that does not end within the
+/// bound counts as one.
+fn templated(unit: &Unit<'_>, d: DeclId) -> bool {
+    let ast = unit.ast();
+    let (mut todo, mut seen) = (vec![d], Vec::new());
+    while let Some(x) = todo.pop() {
+        if seen.contains(&x) {
+            continue;
+        }
+        if seen.len() >= 4096 {
+            return true;
+        }
+        seen.push(x);
+        let kind = ast.decls.get(x).kind();
+        if matches!(
+            kind,
+            DeclKind::ClassTemplate
+                | DeclKind::FunctionTemplate
+                | DeclKind::VarTemplate
+                | DeclKind::TypeAliasTemplate
+                | DeclKind::Concept
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::VarTemplatePartialSpecialization
+                | DeclKind::TemplateTypeParm
+                | DeclKind::NonTypeTemplateParm
+                | DeclKind::TemplateTemplateParm
+        ) || ast.described_template(x).is_some()
+            || ast.partial_spec_info(x).is_some()
+        {
+            return true;
+        }
+        if matches!(kind, DeclKind::TranslationUnit | DeclKind::Namespace) {
+            continue;
+        }
+        todo.extend(ast.decls.get(x).ctx());
+        todo.extend(ast.decls.lexical_ctx(x));
+    }
+    false
+}

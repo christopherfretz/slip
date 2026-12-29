@@ -1422,6 +1422,14 @@ struct ByOutcomeAt {
     section: ByOutcome,
 }
 
+/// Section 70 of one observer.
+#[derive(Clone, Debug)]
+struct FreshNameAt {
+    observer: Digest,
+    main: Vec<u8>,
+    facts: slip_model::fresh_name::FreshName,
+}
+
 type OutcomeObservers<'a> = BTreeMap<u64, (Option<&'a ByOutcomeAt>, u64)>;
 
 /// The authority recorded by the declaration, independent of which
@@ -1504,6 +1512,9 @@ pub struct Report {
     /// 5, §7.1; WP-342), by plan position: a tier counted apart from
     /// `verified`, never added to it.
     by_outcome: BTreeMap<u64, ByOutcomeAt>,
+    /// Section 70 of the `mismatch` observers that have one, by plan
+    /// position (WP-948).
+    fresh_names: BTreeMap<u64, FreshNameAt>,
     total: u64,
     listed: u64,
     /// By `(kind's number, key)`.
@@ -1710,6 +1721,7 @@ impl Report {
             compared: 0,
             indeterminate_only: 0,
             by_outcome: BTreeMap::new(),
+            fresh_names: BTreeMap::new(),
             total: 0,
             listed: 0,
             groups: BTreeMap::new(),
@@ -2869,6 +2881,10 @@ impl Report {
                 (definite, recorded) = (rejects.count, rejects.recorded);
                 kinds = counts;
                 tier_refused = ours.and_then(tier_refusal);
+                if let Some(facts) = ours.and_then(|s| s.fresh_name.clone()) {
+                    let at = FreshNameAt { observer: *observer, main: main.to_vec(), facts };
+                    self.fresh_names.insert(index, at);
+                }
                 equal_undecided =
                     ours.and_then(|s| counter(s, EQUAL_UNDECIDED_COUNTER)).unwrap_or(0);
                 differing_rows = ours.and_then(|s| s.differing_rows.clone()).unwrap_or_default();
@@ -4164,11 +4180,21 @@ impl Report {
         if let Some(v) = self.identical_json() {
             members.push(("identical", v));
         }
+        members.extend(self.records_json());
+        members.push(("run", bytes(&h.run)));
+        obj(members)
+    }
+
+    /// What the ignorable sections 68 and 70 tell, when there is any.
+    fn records_json(&self) -> Vec<(&'static str, Value)> {
+        let mut members = Vec::new();
         if self.has_one_sided_derived() {
             members.push(("one_sided_derived", self.one_sided_derived_json()));
         }
-        members.push(("run", bytes(&h.run)));
-        obj(members)
+        if !self.fresh_names.is_empty() {
+            members.push(("fresh_name", self.fresh_name_json()));
+        }
+        members
     }
 
     /// Rule U's fold (§5.5, §7.1): present when some observer given with
@@ -5200,6 +5226,7 @@ impl Report {
         self.rebuilt_text(&mut out);
         self.read_only_cuts_text(&mut out);
         self.one_sided_derived_text(&mut out);
+        self.fresh_name_text(&mut out);
         self.spellings_text(&mut out);
         self.patterns_text(&mut out);
         if self.unmarked_invalid_decls > 0 {
@@ -5920,6 +5947,76 @@ impl Report {
             ("only_post", uv(self.one_sided_post_total)),
             ("listed", Value::Array(listed)),
         ])
+    }
+
+    /// `spec/landed/verify/WP-948.md`: per refused reader, in plan order,
+    /// the conditions of the fresh-name rule, each with the first written
+    /// name that fails it.
+    pub fn fresh_name_text(&self, out: &mut String) {
+        for f in self.fresh_names.values().take(TEXT_MAX) {
+            let _ = writeln!(
+                out,
+                "fresh_name {} {} to {} keys {}",
+                path(&f.main),
+                text(&f.facts.was),
+                text(&f.facts.now),
+                f.facts.keys
+            );
+            for (word, c) in f.facts.conditions() {
+                let _ = write!(out, "  {word} {}", c.state.name());
+                if !c.why.is_empty() {
+                    let _ = write!(out, ": {}", text(&c.why));
+                }
+                if !c.name.is_empty() {
+                    let _ = write!(out, ": {}", text(&c.name));
+                }
+                if !c.file.is_empty() {
+                    let _ = write!(out, " at {}:{}:{}", path(&c.file), c.line, c.column);
+                }
+                out.push('\n');
+            }
+            let _ = writeln!(
+                out,
+                "  not parsed: skipped group {}, unexpanded macro body {}, dropped argument {}",
+                f.facts.skipped_group, f.facts.unexpanded_body, f.facts.dropped_argument
+            );
+        }
+        if self.fresh_names.len() > TEXT_MAX {
+            let _ = writeln!(out, "fresh_name: {} more", self.fresh_names.len() - TEXT_MAX);
+        }
+    }
+
+    /// [`Report::fresh_name_text`] of every such reader, for `to_json`.
+    fn fresh_name_json(&self) -> Value {
+        let rows = self.fresh_names.values().map(|f| {
+            let mut fields = vec![
+                ("observer", digest(&f.observer)),
+                ("main", bytes(&f.main)),
+                ("keys", uv(f.facts.keys)),
+                ("was", Value::Str(f.facts.was.clone())),
+                ("now", Value::Str(f.facts.now.clone())),
+            ];
+            for (word, c) in f.facts.conditions() {
+                let mut row = vec![("state", Value::Str(c.state.name().to_owned()))];
+                if !c.why.is_empty() {
+                    row.push(("why", Value::Str(c.why.clone())));
+                }
+                if !c.name.is_empty() {
+                    row.push(("name", Value::Str(c.name.clone())));
+                }
+                if !c.file.is_empty() {
+                    row.push(("file", bytes(&c.file)));
+                    row.push(("line", uv(c.line)));
+                    row.push(("column", uv(c.column)));
+                }
+                fields.push((word, obj(row)));
+            }
+            fields.push(("skipped_group", uv(f.facts.skipped_group)));
+            fields.push(("unexpanded_body", uv(f.facts.unexpanded_body)));
+            fields.push(("dropped_argument", uv(f.facts.dropped_argument)));
+            obj(fields)
+        });
+        Value::Array(rows.collect())
     }
 
     /// Text lines for section 68 (`one_sided_derived`), naming each folded

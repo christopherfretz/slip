@@ -133,6 +133,7 @@ fn make_shard(
         causes: None,
         blame: None,
         one_sided_derived: None,
+        fresh_name: None,
         base_image: None,
     };
     let bytes = shard.to_bytes();

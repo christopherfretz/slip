@@ -148,6 +148,7 @@ fn ok_shard_all(obs: u8, verdict: Verdict, by_kind: Option<[u64; FindingKind::CO
         causes: None,
         blame: None,
         one_sided_derived: None,
+        fresh_name: None,
         base_image: None,
     };
     s.validate().expect("a valid shard");
@@ -200,6 +201,7 @@ fn unparsed_shard(obs: u8, status: Status, message: &str) -> Shard {
         causes: None,
         blame: None,
         one_sided_derived: None,
+        fresh_name: None,
         base_image: None,
     };
     s.validate().expect("a valid shard");

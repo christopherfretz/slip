@@ -19,6 +19,7 @@ pub mod digests;
 pub mod edits;
 pub mod editset;
 pub mod formats;
+pub mod fresh_name;
 pub mod hash;
 pub mod image;
 pub mod json;

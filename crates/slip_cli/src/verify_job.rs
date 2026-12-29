@@ -45,8 +45,9 @@ use slip_model::declared::{Declared, ExistingOpening};
 use slip_model::differing::DifferingRow;
 use slip_model::digests::{Digests, Group, GroupClass, GroupSum};
 use slip_model::formats::{clip_message, content_id};
+use slip_model::fresh_name::{FreshCondition, FreshName, FreshState};
 use slip_model::hash::content_digest;
-use slip_model::keys::{KeyKind, RuleTable};
+use slip_model::keys::{KeyKind, Name, RuleTable};
 use slip_model::migrate::MigrateRule;
 use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
@@ -316,10 +317,60 @@ impl VerifyWalk<'_> {
         // Kiln runs this callback on its own thread. Count nested calls
         // here, separately from the worker thread's post loading loop.
         let before = observer_frontend_runs();
-        let (post, verdict) = compare_live(self, unit.inputs(), lookups, input, output, through)?;
+        let overlay = through.as_ref().map(|t| t.loaded.overlay());
+        let (mut post, verdict) =
+            compare_live(self, unit.inputs(), lookups, input, output, through)?;
         self.work.frontend_runs += observer_frontend_runs() - before;
+        // Asked only of an observer that the comparison refuses.
+        if verdict.kind == VerdictKind::Mismatch
+            && let Some(overlay) = overlay
+        {
+            post.fresh_name = fresh_name(unit, self.params.declared.rules(), overlay, &post);
+        }
         Ok(Judged { post, verdict, made, fixed, symbols, owners })
     }
+}
+
+/// Section 70 (`spec/landed/verify/WP-948.md`): under one rule that gives an
+/// entity another identifier in its own scope, what the front end's records
+/// of the image say of the two names. By itself it accepts nothing.
+fn fresh_name(
+    unit: &slip_kiln::Unit<'_>,
+    rules: &RuleTable,
+    overlay: &Overlay,
+    post: &Post,
+) -> Option<FreshName> {
+    let [rule] = rules.rules() else { return None };
+    // A rule leads from the image back to the source.
+    let (Name::Identifier(now), Name::Identifier(was)) = (&rule.name, &rule.to_name) else {
+        return None;
+    };
+    if rule.parent != rule.to_parent || was == now {
+        return None;
+    }
+    let (was, now) = (std::str::from_utf8(was).ok()?, std::str::from_utf8(now).ok()?);
+    let wrote = |path: &[u8], lo: u64, hi: u64| {
+        overlay.find(path).is_some_and(|index| {
+            overlay
+                .obligations_of(index)
+                .any(|i| overlay.spellings.get(i).is_some_and(|o| (o.lo, o.hi) == (lo, hi)))
+                || overlay.files[index].spans.iter().any(|s| {
+                    // An edit may keep the bytes that the two names share.
+                    (s.post_lo < hi && lo < s.post_hi)
+                        || (s.post_lo == s.post_hi && lo <= s.post_lo && s.post_lo <= hi)
+                })
+        })
+    };
+    let rename = slip_kiln::fresh_name::Rename { was, now, wrote: &wrote };
+    let mut facts = slip_kiln::fresh_name::facts(unit, &rename);
+    facts.keys = post.substitutions;
+    let checked =
+        post.spellings.as_ref().is_none_or(|(s, _)| s.failed.is_empty() && s.incomplete.is_empty());
+    if !checked && facts.n1.is_held() {
+        let why = "a spelling check of the rename did not pass";
+        facts.n1 = FreshCondition::bare(FreshState::Fails, why, now);
+    }
+    Some(facts)
 }
 
 #[allow(clippy::too_many_lines, reason = "the steps of §5.2 in their order, one guard each")]
@@ -585,6 +636,16 @@ fn compare_live(
             &comparison,
         );
         if let Some(outcome::Undecided { equal, differing }) = open {
+            // WP-948: all that speaks against the observer.
+            if differing.is_empty()
+                && equal == comparison.findings.len() as u64
+                && comparison
+                    .findings
+                    .iter()
+                    .all(|f| outcome::substitution_alone(f, &pre_image.keys, &post.outcome_keys))
+            {
+                post.substitutions = equal;
+            }
             if equal > 0 && (differing.is_empty() || walk.ladders) {
                 let name = slip_verify::run::EQUAL_UNDECIDED_COUNTER.to_owned();
                 equal_undecided = Some(Counter { name, value: equal });
@@ -1907,6 +1968,10 @@ struct Post {
     /// Section 68 (`one_sided_derived`, ignorable): listed unmarked one-sided
     /// derived keys with side, display name, and first-mark position.
     one_sided_derived: Option<OneSidedDerivedSection>,
+    /// Section 70 (WP-948): set after the comparison, beside a `mismatch`.
+    fresh_name: Option<FreshName>,
+    /// `FreshName::keys`.
+    substitutions: u64,
     /// When the tier refused: what each rule did not waive (WP-279).
     not_waived: Vec<NotWaived>,
     /// The cause of each indeterminate finding's key (§4 step 5
@@ -2197,6 +2262,8 @@ impl Post {
             nominees,
             outcome: None,
             one_sided_derived: None,
+            fresh_name: None,
+            substitutions: 0,
             not_waived: Vec::new(),
             finding_causes: BTreeMap::new(),
             blame: None,
@@ -2263,6 +2330,8 @@ impl Post {
             nominees: _,
             outcome,
             one_sided_derived,
+            fresh_name,
+            substitutions: _,
             not_waived,
             finding_causes,
             blame,
@@ -2321,6 +2390,7 @@ impl Post {
         out.causes = causes;
         out.blame = blame;
         out.one_sided_derived = one_sided_derived;
+        out.fresh_name = fresh_name;
         out
     }
 }
