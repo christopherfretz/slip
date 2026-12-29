@@ -188,6 +188,17 @@ fn an_alias_as_qualifier_is_decided() {
     }
 }
 
+/// A closure in a class template: in the instance of the class, the call is still in a template
+/// and its qualifier is the replacement of `T`.
+#[test]
+fn a_replaced_parameter_as_qualifier_is_decided() {
+    let member = "static void go(V& v) { [](auto* p) { p->T::~T(); }(&v); }";
+    let case = limit("replaced", "", member, GO_ON);
+    for compiler in &compilers() {
+        decided_by_records(&case, compiler, "c++17", 2);
+    }
+}
+
 /// KNOWN LIMITS, right images. No record has the qualifier of `i.T::~T()` for an `int`, nor
 /// of `p->N::Y<T>::~Y()`, which Clang does not accept.
 #[test]
