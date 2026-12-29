@@ -220,14 +220,17 @@ fn published(tag: &str, ran: &Ran, stayers: &[&str]) {
     assert!(ran.patch().contains("::app::tok::"), "{tag}: {}", ran.patch());
 }
 
-/// The body in `main.cpp` is refused with `notes` and nothing of the file moves;
-/// the names of the other files still do.
+/// The body in `main.cpp` is refused with `notes`, and `stayers` stay. Of its file
+/// only `other()` can move; the names of the other files still do.
 fn held(tag: &str, ran: &Ran, notes: &[&str], stayers: &[&str]) {
     let want = End { stop: "refusal_free", stayers: stayers.to_vec(), plans: 2, judgments: 2 };
     assert_eq!(ran.end(), want, "{tag}");
     assert_eq!(ran.notes("Refuse"), notes, "{tag}");
     let patch = ran.patch();
-    assert!(patch.contains("free.h") && !patch.contains("main.cpp"), "{tag}: {patch}");
+    assert!(patch.contains("free.h"), "{tag}: {patch}");
+    let rest = !stayers.contains(&"app::other()");
+    assert_eq!(patch.contains("main.cpp"), rest, "{tag}: {patch}");
+    assert!(!patch.contains("::app::tok::"), "{tag}: {patch}");
 }
 
 const KIND: &str = "enum Kind { kw_a, kw_b };";
@@ -235,6 +238,9 @@ const KIND: &str = "enum Kind { kw_a, kw_b };";
 const EMPTY: &str = "KEY(a)\nKEY(b)\nKEY()\n";
 const WITH_EMPTY: &str = "enum Kind { kw_a, kw_b, kw_ = 0 };";
 const HELD: [&str; 3] = ["app::Table", "app::other()", "app::tok::Kind"];
+/// What stays where the refused name holds what it names, and the rest of its file
+/// moves (WP-898).
+const NAMED: [&str; 2] = ["app::Table", "app::tok::Kind"];
 const ADD: &str = "void add(tok::Kind k) { n += k; }";
 
 /// The shapes whose copies are all landings, or are dropped, were written before
@@ -439,7 +445,7 @@ int main() {{ return {name}::T().g() + "
 /// of `KEY`, which holds the head, is the left operand of a paste of its own by
 /// chance only. Taken as a landing, the head would have the wrong carrier, and
 /// the gate would refuse the image (`gate_files`). It is not written: a reader
-/// refuses the image, and its file stays.
+/// refuses the image at the pasted name, and what that names stays (WP-898).
 #[test]
 fn wp897_a_token_of_another_macro_is_no_landing_of_this_head() {
     let _back_out = back_out::back_out();
@@ -455,8 +461,8 @@ fn wp897_a_token_of_another_macro_is_no_landing_of_this_head() {
     ]);
     for standard in STANDARDS {
         let ran = run("other-macro", &program("KEY()\nKEY()\n", main.clone()), POLICY, standard);
-        held("other-macro", &ran, &[], &HELD);
-        assert_eq!(ran.stays(), [("app::Table", "file"), ("app::other()", "file")]);
+        held("other-macro", &ran, &[], &NAMED);
+        assert_eq!(ran.stays(), [("app::Table", "refuted_name")]);
     }
 }
 
@@ -500,7 +506,14 @@ fn wp897_a_head_with_a_copy_that_is_no_landing_stays_refused() {
     for (tag, keys, main) in cases {
         for standard in STANDARDS {
             let ran = run(tag, &program(keys, main.clone()), POLICY, standard);
-            held(tag, &ran, &["cause use_unrecorded"], &HELD);
+            // An error at a pasted name is put on the one name refused there, and holds
+            // what that name was found to name. The attribute has another error.
+            let (stayers, stays) = match tag {
+                "attribute" => (&HELD[..], &[("app::Table", "file"), ("app::other()", "file")][..]),
+                _ => (&NAMED[..], &[("app::Table", "refuted_name")][..]),
+            };
+            held(tag, &ran, &["cause use_unrecorded"], stayers);
+            assert_eq!(ran.stays(), stays, "{tag}");
         }
     }
 }

@@ -1,6 +1,6 @@
 # Onboarding: procedures for trying Slip on a code base
 
-This branch is Slip's proof tool of 2026-12-29 (unlanded, parts not reviewed) plus this folder.
+This branch is Slip's `main` of 2026-12-29 (every unit reviewed on its own) plus this folder.
 Start with [first-look.md](first-look.md) to build and try it. To run a migration, go on with
 [up-front.md](up-front.md).
 
@@ -41,6 +41,21 @@ cargo build --release -p slip_cli --bin slip
 ./target/release/slip --version
 git rev-parse HEAD
 ```
+
+**v0.10, 2026-12-29 (afternoon).** The tool is now Slip's `main` branch. Update as above, rebuild, and use a new
+output directory. Run [up-front.md](up-front.md); the procedure is the same.
+
+- **A first run over a whole code base is a measurement.** `up-front.md` has a new section, "A whole code
+  base: measure first": what to run, which figures to send back, and when to stop.
+- A rename is no longer refused because a test or a macro only **prints or pastes** the function's name.
+- A call from moved code to a function of the **global namespace** that a function of the destination would
+  hide is written `::name`.
+- `slip rename` **leaves places that no build compiles** as they are, and lists them. `--write-unjudged`
+  writes them.
+- The item of a reader that the compiled comparison refuses **counts and names the symbols** that differ.
+- The front end's records compare a closed set of candidates by the declaration that is denoted.
+- Limits 3 and 8 of `up-front.md` changed; limits 10 to 13 are new. Limit 12 (texts that the preprocessor
+  makes from a name) and limit 13 (an entity that stays without a `stay` line) are the next two changes.
 
 **v0.9, 2026-12-29** changes how a migration is run. Run [up-front.md](up-front.md).
 

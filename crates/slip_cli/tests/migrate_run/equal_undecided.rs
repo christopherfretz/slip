@@ -208,7 +208,8 @@ constexpr int can(L, int) { return FIRST; }
 template <class F, class A, class L> constexpr int can(L, long) { return SECOND; }
 constexpr auto t = [](auto x) -> decltype(k({}, x), char()) { return 0; };
 ";
-const ASK: &str = "([] { struct L { }; return can<decltype(t), legacy::E, L>(L{}, 0); }())";
+pub(super) const ASK: &str =
+    "([] { struct L { }; return can<decltype(t), legacy::E, L>(L{}, 0); }())";
 
 pub(super) fn asking(
     tag: &str,

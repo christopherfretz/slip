@@ -53,8 +53,9 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
                   [--write | --patch <file>] [--candidate-patch <file>] [--relative-to <dir>]
                   [--report <file>]
-                  [--allow-residue | --strict-residue] [--allow-unparsed] [--allow-partial]
-                  [--allow-errors] [--residue-ext <list>] [--findings <n>] [--locate <n>]
+                  [[--allow-residue] [--write-unjudged] | --strict-residue] [--allow-unparsed]
+                  [--allow-partial] [--allow-errors] [--residue-ext <list>] [--findings <n>]
+                  [--locate <n>]
                   [the store, selection, memory, timeout and worker options of parse]
        slip reduce --plan <id or file> --round <n> [--store <dir>] [-j <n>]
        slip check --plan <id or file> --round <n> --edits <id or file> [--declared <id or file>]
@@ -468,6 +469,8 @@ pub struct TransformOptions {
     pub allow_residue: bool,
     /// `rename`'s `--strict-residue` (`spec/edits.md` §8.4, WP-947).
     pub strict_residue: bool,
+    /// `rename`'s `--write-unjudged` (`spec/edits.md` §8.4, WP-962).
+    pub write_unjudged: bool,
     pub allow_unparsed: bool,
     pub allow_partial: bool,
     pub allow_errors: bool,
@@ -592,8 +595,8 @@ pub struct MigrateRunArgs {
     /// `--outcome-digest`: whether the front end's digest of what a reader
     /// resolves to is asked before its compiler (WP-953).
     pub outcome_digest: DigestUse,
-    /// `--cross-check-compiled`: the compiler is asked about a reader whose
-    /// digest is equal too, and another answer ends the run.
+    /// `--cross-check-compiled`: the compiler is asked about every reader that
+    /// it would be asked about without a digest, and another answer ends the run.
     pub cross_check_compiled: bool,
     /// `--publish-unconfirmed`: one reader each (WP-713).
     pub(crate) unconfirmed: Vec<Vec<u8>>,
@@ -766,6 +769,7 @@ const TRANSFORM_FLAGS: &[&str] = &[
     "--recover",
     "--allow-residue",
     "--strict-residue",
+    "--write-unjudged",
     "--allow-unparsed",
     "--allow-partial",
     "--allow-errors",
@@ -1333,6 +1337,7 @@ impl Values {
             rebuilt,
             allow_residue: self.flag("--allow-residue"),
             strict_residue: self.flag("--strict-residue"),
+            write_unjudged: self.flag("--write-unjudged"),
             allow_unparsed: self.flag("--allow-unparsed"),
             allow_partial: self.flag("--allow-partial"),
             allow_errors: self.flag("--allow-errors"),
@@ -1503,6 +1508,7 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--report",
         "--allow-residue",
         "--strict-residue",
+        "--write-unjudged",
         "--allow-unparsed",
         "--allow-partial",
         "--allow-errors",
@@ -1527,6 +1533,9 @@ fn parse_rename(args: &[OsString]) -> Result<Invocation, UsageError> {
     let options = values.transform_options()?;
     if options.allow_residue && options.strict_residue {
         return usage("`--allow-residue` and `--strict-residue` cannot both be given");
+    }
+    if options.write_unjudged && options.strict_residue {
+        return usage("`--write-unjudged` and `--strict-residue` cannot both be given");
     }
     needs_owned(&options, "rename")?;
     let candidate_patch = values.one("--candidate-patch").map(PathBuf::from);

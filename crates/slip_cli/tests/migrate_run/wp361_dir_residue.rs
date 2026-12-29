@@ -13,10 +13,10 @@ const DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\n\
 
 /// An owned opening of `legacy` whose first member moves and whose nested `yaml`
 /// opening holds only stayers (a redeclaration of the dependency's function). The
-/// split leaves an empty opening of `acme::yaml` in the image (`lib/Support`'s
-/// `YAMLParser.h`).
+/// split leaves an opening of `acme::yaml` with the directive alone in the image: one with
+/// nothing in it would not be written (WP-932), as in `lib/Support`'s `YAMLParser.h`.
 const OWN_YAML: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\n\
-    namespace yaml {\n\nint stays_yaml();\n\n}\n}\n";
+    namespace yaml {\n#define OWN_YAML 1\nint stays_yaml();\n\n}\n}\n";
 
 /// The owned part of `legacy` and `legacy::sys::fs` that moves.
 const OWN_FS: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
@@ -364,11 +364,10 @@ fn assert_header_target_completes(
 /// fixture (the plan must complete, not refuse with an empty patch) is this test.
 #[test]
 fn wp361_header_follower_bound_elsewhere_by_another_includer_completes() {
-    let patch = assert_header_target_completes(
-        "contest-yaml",
-        &[
+    let files = |own| {
+        [
             ("dep/keep.h", DEP),
-            ("own.h", OWN_YAML),
+            ("own.h", own),
             ("uses.h", "using namespace yaml;\n"),
             (
                 "a.cpp",
@@ -380,15 +379,21 @@ fn wp361_header_follower_bound_elsewhere_by_another_includer_completes() {
                 "b.cpp",
                 "namespace yaml { int b_yaml(); }\n#include \"uses.h\"\nint user2() { return b_yaml(); }\n",
             ),
-        ],
-        (2, 0, 1),
-    );
+        ]
+    };
+    let patch = assert_header_target_completes("contest-yaml", &files(OWN_YAML), (2, 0, 1));
     assert!(
         patch.contains(
             "\n+}} namespace legacy { namespace yaml { int stays_yaml(); }} namespace acme { namespace yaml {\n"
         ),
         "{patch}"
     );
+    // With nothing in `acme::yaml` it is not written, and the pair can stand (WP-932).
+    let own = OWN_YAML.replace("#define OWN_YAML 1", "");
+    let tus = ["a.cpp", "b.cpp"];
+    let (patch, report, _) = wp343_run_edited("contest-yaml-around", &files(&own), &tus, false);
+    assert!(patch.contains("+using namespace legacy; using namespace ::acme;"), "{patch}");
+    wp343_verified("contest-yaml-around", &report, &patch);
 }
 
 /// Review attack, `sys` found as `::sys` and as `legacy::sys`: a header's block
@@ -397,14 +402,16 @@ fn wp361_header_follower_bound_elsewhere_by_another_includer_completes() {
 /// namespace and the name through it that moves toward its entity, and `b.cpp`'s
 /// keeps contest both: the directive joins the fallback set, so the first round
 /// takes no pin. In the second the name's contest recurs and pins `moving_fs`,
-/// which stays, and the rest moves in the third.
+/// which stays, and the rest moves in the third. `own_fs` keeps an `acme::sys::fs`
+/// in the image: without it `sys` is not opened there (WP-932), and the image verifies.
 #[test]
 fn wp361_header_block_directive_bound_to_global_sys_elsewhere_completes() {
+    let own = OWN_FS.replace("int moving_fs(); ", "int moving_fs(); int own_fs(); ");
     let patch = assert_header_target_completes(
         "contest-sys",
         &[
             ("dep/keep.h", DEP),
-            ("own.h", OWN_FS),
+            ("own.h", &own),
             (
                 "uses.h",
                 "static int helper() { using namespace sys::fs; return stays_fs() + moving_fs(); }\n",
@@ -427,7 +434,7 @@ fn wp361_header_block_directive_bound_to_global_sys_elsewhere_completes() {
     assert!(
         patch.contains(
             "\n+namespace sys { namespace fs { }}} namespace legacy { namespace sys { namespace fs { \
-             int moving_fs(); }}} namespace acme {"
+             int moving_fs(); }}} namespace acme { namespace sys { namespace fs { int own_fs(); } }"
         ),
         "{patch}"
     );
@@ -444,7 +451,7 @@ fn wp361_header_block_directive_bound_to_global_sys_elsewhere_completes() {
 #[test]
 fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_completes() {
     let own = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
-        namespace sys { int moving_sys(); }\n}\n";
+        namespace sys {\n#define OWN_SYS 1\nint moving_sys(); }\n}\n";
     let patch = assert_header_target_completes(
         "contest-pair",
         &[
@@ -466,7 +473,7 @@ fn wp361_header_rooted_pair_bound_elsewhere_by_another_includer_completes() {
     );
     assert!(
         patch.contains(
-            "\n+namespace sys { }} namespace legacy { namespace sys { int moving_sys(); }} \
+            "\n+}} namespace legacy { namespace sys { int moving_sys(); }} \
              namespace acme { namespace sys { }\n"
         ),
         "{patch}"
@@ -738,7 +745,7 @@ fn wp361_header_pair_contest_with_many_movers_converges() {
         struct Delta { int v; }; struct Big { int v; operator Delta() const; };\n}\n}\n";
     let mut own = String::from(
         "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
-         namespace detail { int moving_detail(); }\n",
+         namespace detail {\n#define OWN_DETAIL 1\nint moving_detail(); }\n",
     );
     let mut defs = String::from("#include \"own.h\"\nnamespace legacy {\n");
     for i in 0..12 {
@@ -1263,7 +1270,9 @@ fn wp361_fallback_refusal_with_many_movers_is_bounded() {
     let limit = get_u64(&summary, "max_rounds").unwrap();
     assert!(rounds.len() as u64 <= limit + fallback_total(&summary, rounds.len()), "{summary:?}");
     assert!(
-        patch.contains("}} namespace legacy { namespace sys { int moving_sys() { return 2; } }}"),
+        patch.contains(
+            "} namespace legacy { namespace sys { int moving_sys() { return 2; } } } namespace acme"
+        ),
         "{patch}"
     );
     let c_moves =
@@ -1297,7 +1306,9 @@ fn wp361_growth_rounds_do_not_count_toward_the_round_limit() {
     assert_eq!(per_round("pins_added"), [0, 1, 0], "{shown}");
     assert_eq!(pin_none_sites(summary), 0, "{shown}");
     assert!(
-        patch.contains("}} namespace legacy { namespace sys { int moving_sys() { return 2; } }}"),
+        patch.contains(
+            "} namespace legacy { namespace sys { int moving_sys() { return 2; } } } namespace acme"
+        ),
         "{patch}"
     );
 }

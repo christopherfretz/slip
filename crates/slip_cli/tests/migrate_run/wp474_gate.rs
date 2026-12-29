@@ -8,7 +8,7 @@ const DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\n\
     namespace yaml { int stays_yaml(); }\n\
     namespace sys {\nint stays_sys();\nnamespace fs { int stays_fs(); }\n}\n}\n";
 const OWN_YAML: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\n\
-    namespace yaml {\n\nint stays_yaml();\n\n}\n}\n";
+    namespace yaml {\n#define OWN_YAML 1\nint stays_yaml();\n\n}\n}\n";
 const CLEAR: &str = "#include \"own.h\"\nusing namespace legacy;\n#include \"uses.h\"\n\
     namespace legacy { int owned_fn() { return 1; } }\n\
     int user() { return owned_fn() + dep_anchor() + stays_yaml(); }\n";

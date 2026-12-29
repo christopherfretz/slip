@@ -3200,7 +3200,9 @@ fn fold_nested_block_kills_o2_o3_o7() {
         "O7: outer must see inner at }}"
     );
     assert_eq!(fp7.blocks[1].disposition, BlockDisposition::Mixed);
-    assert_eq!(fp7.blocks[1].runs.len(), 1);
+    // The stayer is all that the inner opening holds: its run is the opening's (WP-932).
+    let ends: Vec<_> = fp7.blocks[0].runs.iter().map(|run| run.hi).collect();
+    assert_eq!((ends, fp7.blocks[1].runs.len()), (vec![57], 0));
 }
 
 /// W1 / W2 / N2 / N3: block refusals for mixed `#include` (`include_split`),

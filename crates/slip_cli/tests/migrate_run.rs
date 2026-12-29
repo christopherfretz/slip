@@ -3842,12 +3842,18 @@ mod conflict_list;
 mod conflict_resolutions;
 #[path = "migrate_run/destructor_qualifier.rs"]
 mod destructor_qualifier;
+#[path = "migrate_run/empty_parts.rs"]
+mod empty_parts;
 #[path = "migrate_run/expansion_error_place.rs"]
 mod expansion_error_place;
 #[path = "migrate_run/friend_block_5751.rs"]
 mod friend_block_5751;
 #[path = "migrate_run/front_end_fix_6863.rs"]
 mod front_end_fix_6863;
+#[path = "migrate_run/global_name_paths.rs"]
+mod global_name_paths;
+#[path = "migrate_run/item_symbols.rs"]
+mod item_symbols;
 #[path = "migrate_run/look_past.rs"]
 mod look_past;
 #[path = "migrate_run/look_past_keys.rs"]

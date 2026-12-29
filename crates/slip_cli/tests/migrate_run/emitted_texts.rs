@@ -883,6 +883,8 @@ fn padded(compiler: &Compiler, level: &str, ran: &Ran) -> bool {
 /// `program` is published by every compiler at both levels and keeps `value`.
 /// `pairs` names are listed.
 fn kept(tag: &str, program: &str, value: i32, pairs: usize) {
+    // Where [`padded`] can be, the run has to end after a rejection.
+    let _back_out = cfg!(target_arch = "aarch64").then(back_out::back_out);
     let program = Program { tag, dep: "", main: program };
     for compiler in compilers("the name of a local type") {
         for level in LEVELS {

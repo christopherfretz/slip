@@ -410,12 +410,13 @@ int q();
 int main() { return legacy::look(legacy::N{3}) - 3 + q(); }
 ";
     // No digest has the type of `a`, so the finding says nothing of what is
-    // near it. Only the refuted binding does.
+    // near it. Only the refuted binding does. After a `:` without a space the name
+    // has no path to step to (WP-964).
     let dep = "namespace acme { struct Dep { int k() const { return 50; } }; }
 struct Dep { int k() const { return 7; } };
 ";
     let binding = "#include \"dep/dep.h\"
-namespace legacy { int h(int n) { int a[n]; a[0] = 0; return Dep().k() + a[0]; } }
+namespace legacy { int h(int n) { int a[n]; a[0] = 0; return n<0?0:Dep().k() + a[0]; } }
 int q();
 int main() { return legacy::h(3) + q(); }
 ";

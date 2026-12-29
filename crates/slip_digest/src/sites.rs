@@ -11,14 +11,15 @@
 //! is followed to that key's places. Another row happened in its own entity.
 //! A row that differs only in what its unresolved lookups could find (WP-875)
 //! is of a pattern: it happened in the specializations for which the front end
-//! recorded a selection at one of these lookups.
+//! recorded a selection at one of these lookups. One without any is a place of its
+//! own, in code that this reader does not compile.
 //! Nothing here reads C++, and nothing here accepts a row: a place that is not
 //! known gives a named reason, and the row is held.
 //!
 //! [`crate::attempts`] reads the same places for another question: whether they
 //! prove that a selection is unchanged.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use slip_kiln::kiln::abi::emission::{Emission, EmissionOpts, EmissionQuery, NoSymbol};
 use slip_kiln::kiln::abi::mangle::enclosing_function;
@@ -26,12 +27,16 @@ use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::odr_uses::OdrUseState;
 use slip_kiln::kiln::ast::stmt::StmtKind;
 use slip_kiln::kiln::ast::written_refs::{
-    PlaceIncomplete, SelectionPlace, SubstKeyId, SubstKind, TokenLessCause, WrittenRefId,
+    PatternNode, PlaceIncomplete, REF_DEPENDENT, SelectionPlace, SubstKeyId, SubstKind,
+    TokenLessCause, WrittenRefId,
 };
 use slip_kiln::kiln::ast::{Ast, DeclId, StmtId};
 use slip_kiln::kiln::source::{Loc, SourceManager};
+use slip_kiln::whole_sets::WholeSets as _;
 use slip_model::Digest;
 use slip_model::differing::{HolderKind, RowHolder, RowSites};
+use slip_model::hash::tagged_digest;
+use slip_model::wire::Encoder;
 
 use crate::gpat::range_for_slot;
 use crate::relax::RelaxTables;
@@ -132,11 +137,33 @@ pub(crate) fn sites(
     out
 }
 
-/// The selections that the front end recorded and missed in a pattern.
+/// A lookup that a relaxed comparison takes for a set site (`digest.md` §8.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Lookup {
+    /// By its first entry.
+    Entry(WrittenRefId),
+    /// The operators of a dependent range-for, for which no name is written (WP-876).
+    RangeFor(StmtId),
+}
+
+/// A selection that the front end recorded.
+#[derive(Clone, Copy, Debug)]
+struct Selected {
+    spec: DeclId,
+    loc: Loc,
+    /// [`Reader::in_a_nested_function`].
+    nested: bool,
+    lookup: Option<Lookup>,
+}
+
+/// The lookups of a pattern, and the selections that the front end recorded and
+/// missed in it.
 #[derive(Clone, Debug, Default)]
 struct Selections {
-    /// The specialization and the place of the lookup, in recording order.
-    places: Vec<(DeclId, Loc)>,
+    /// Each lookup whose set can make the row differ, and where it is written.
+    lookups: BTreeMap<Lookup, Loc>,
+    /// In recording order.
+    places: Vec<Selected>,
     /// Why they are not all.
     missed: Option<&'static str>,
 }
@@ -223,11 +250,13 @@ impl Reader<'_, '_> {
         out
     }
 
-    /// The holders of pattern `e`, whose unit has `key`. Without a selection no
-    /// specialization of it was made here: it is a place that no command
-    /// compiles. `key` stands beside the units of each specialization that is,
-    /// or can be, compiled, so that a reader without one finds it
-    /// (`slip_verify`, `run/migration/differing.rs`).
+    /// The holders of pattern `e`, whose unit has `key`: the specializations with
+    /// a selection, and each lookup that has none in any of them. Nothing here says
+    /// which lookup's set differs, so each counts. Such a lookup is a place that
+    /// this reader does not compile. The identity of a lookup stands beside the
+    /// units of each specialization that is, or can be, compiled and selects at it,
+    /// so that a reader without one finds it (`slip_verify`,
+    /// `run/migration/differing.rs`).
     fn specializations(
         &self,
         key: Digest,
@@ -237,26 +266,85 @@ impl Reader<'_, '_> {
         if let Some(why) = found.missed {
             return Err(why);
         }
-        if found.places.is_empty() {
-            let (file, line) = self.file_line(self.w.ast.decls.get(e).loc());
-            return Ok(vec![RowHolder {
-                kind: HolderKind::NotCompiled,
-                units: vec![key],
-                file,
-                line,
-            }]);
-        }
-        let mut holders = Vec::new();
-        for &(spec, loc) in &found.places {
-            let mut holder = self.holder(spec, loc)?;
-            if matches!(holder.kind, HolderKind::Compiled | HolderKind::NotRecorded)
-                && let Err(at) = holder.units.binary_search(&key)
-            {
-                holder.units.insert(at, key);
+        let mut left = found.lookups.clone();
+        // With the lookups at which each selects. The first place of equal ones stays.
+        let mut holders: BTreeMap<(HolderKind, Vec<Digest>), Holder> = BTreeMap::new();
+        for at in &found.places {
+            let mut holder = self.holder(at.spec, at.loc)?;
+            if holder.kind == HolderKind::Compiled && at.nested {
+                holder.kind = HolderKind::NotRecorded;
             }
-            holders.push(holder);
+            let place = (holder.file, holder.line);
+            let same = holders
+                .entry((holder.kind, holder.units))
+                .or_insert_with(|| Holder { place: place.clone(), lookups: BTreeSet::new() });
+            same.place = place.min(std::mem::take(&mut same.place));
+            if let Some(lookup) = at.lookup {
+                same.lookups.insert(lookup);
+                left.remove(&lookup);
+            }
         }
-        Ok(first_places(holders))
+        let identity = |lookup| lookup_identity(&key, &found.lookups, lookup);
+        let mut out = Vec::new();
+        for ((kind, mut units), Holder { place: (file, line), lookups }) in holders {
+            if matches!(kind, HolderKind::Compiled | HolderKind::NotRecorded) {
+                units.extend(lookups.into_iter().map(identity));
+                units.sort_unstable();
+            }
+            out.push(RowHolder { kind, units, file, line });
+        }
+        let mut nobody = |units, loc| {
+            let (file, line) = self.file_line(loc);
+            out.push(RowHolder { kind: HolderKind::NotCompiled, units: vec![units], file, line });
+        };
+        for (lookup, loc) in left {
+            nobody(identity(lookup), loc);
+        }
+        if found.lookups.is_empty() {
+            // The lookup that differs is not one of `e`.
+            nobody(key, self.w.ast.decls.get(e).loc());
+        }
+        out.sort_unstable();
+        Ok(out)
+    }
+
+    /// Whether a lookup written in `holders` is in a function inside of the one that
+    /// `spec` is or lies in, such as a lambda's: the front end gives the selections in
+    /// it to the specialization around it. That one can be compiled without it.
+    fn in_a_nested_function(&self, spec: DeclId, holders: &[DeclId]) -> bool {
+        let ast = self.w.ast;
+        let depth = |d: DeclId| {
+            let around = std::iter::successors(Some(d), |&d| enclosing_function(ast, d));
+            around.filter(|&d| ast.decls.get(d).kind().is_function()).count()
+        };
+        let written = holders.iter().map(|&d| depth(d)).max();
+        written.unwrap_or(0) > depth(spec)
+    }
+
+    /// The entries at which the front end keeps an unresolved lookup with the set
+    /// that argument-dependent lookup can add to, each with the first entry of its
+    /// lookup: a fold has two for one operator. No other set is compared relaxed
+    /// ([`crate::gpat::join_set_entries`]).
+    fn sets(&self) -> BTreeMap<WrittenRefId, WrittenRefId> {
+        let refs = &self.w.ast.written_refs;
+        let mut out: BTreeMap<WrittenRefId, WrittenRefId> = BTreeMap::new();
+        for (node, id) in refs.pattern_nodes() {
+            let first = match node {
+                PatternNode::Expr(_) => id,
+                PatternNode::Oper(e, _) => {
+                    refs.pattern_entry(PatternNode::Oper(e, 0)).unwrap_or(id)
+                }
+                _ => continue,
+            };
+            let entry = refs.get(id);
+            if entry.flags & REF_DEPENDENT != 0
+                && entry.entity.is_none()
+                && matches!(refs.whole_definition_set(id), Some(Ok(set)) if set.adl())
+            {
+                out.entry(id).and_modify(|f| *f = first.min(*f)).or_insert(first);
+            }
+        }
+        out
     }
 
     /// The selections at the lookups written in each of `entities`, or in a
@@ -268,10 +356,21 @@ impl Reader<'_, '_> {
         let mut out: HashMap<DeclId, Selections> =
             entities.iter().map(|&e| (e, Selections::default())).collect();
         let mut around = Around { ast, entities, known: HashMap::new() };
+        let sets = self.sets();
+        for (&id, &first) in &sets {
+            for e in around.entry(self, id) {
+                let found = out.get_mut(&e).expect("one of the entities");
+                found.lookups.insert(Lookup::Entry(first), refs.get(first).range.lo);
+            }
+        }
         for (_, s) in refs.specs() {
             for e in around.entry(self, s.entry) {
-                let found = out.get_mut(&e).expect("one of the entities");
-                found.places.push((s.spec, refs.get(s.entry).range.lo));
+                out.get_mut(&e).expect("one of the entities").places.push(Selected {
+                    spec: s.spec,
+                    loc: refs.get(s.entry).range.lo,
+                    nested: self.in_a_nested_function(s.spec, refs.holders(s.entry)),
+                    lookup: sets.get(&s.entry).map(|&first| Lookup::Entry(first)),
+                });
             }
         }
         // A dependent range-for writes no name for what its instantiations select
@@ -290,7 +389,14 @@ impl Reader<'_, '_> {
                 if !*complete.entry(st).or_insert_with(|| refs.stmt_oper_routes_complete(st)) {
                     found.missed = Some(RANGE_FOR);
                 }
-                found.places.extend(row.spec.map(|spec| (spec, row.loc)));
+                let lookup = Lookup::RangeFor(st);
+                found.lookups.entry(lookup).or_insert(row.loc);
+                found.places.extend(row.spec.map(|spec| Selected {
+                    spec,
+                    loc: row.loc,
+                    nested: self.in_a_nested_function(spec, &[holder]),
+                    lookup: Some(lookup),
+                }));
             }
         }
         if refs.spec_misses().is_empty() {
@@ -435,6 +541,21 @@ impl Reader<'_, '_> {
     }
 }
 
+/// The specializations of one kind with the same units.
+struct Holder {
+    /// The first one: a file and a line.
+    place: (Vec<u8>, u64),
+    lookups: BTreeSet<Lookup>,
+}
+
+/// Tells one of the `lookups` of the pattern with `key` from the others, in every
+/// reader of the same text: its position among them, a range-for after the entries.
+fn lookup_identity(key: &Digest, lookups: &BTreeMap<Lookup, Loc>, lookup: Lookup) -> Digest {
+    let mut e = Encoder::new();
+    e.digest(key).uv(lookups.len() as u64).uv(lookups.range(..lookup).count() as u64);
+    tagged_digest("slip.sites.lookup", e.as_bytes())
+}
+
 /// `holders` ascending, each with the first place in it.
 fn first_places(mut holders: Vec<RowHolder>) -> Vec<RowHolder> {
     holders.sort_unstable();
@@ -452,7 +573,9 @@ struct Around<'a> {
 
 impl Around<'_> {
     /// The entities around `d`, by the contexts it is a member of and by those
-    /// it is written in, which differ for a friend.
+    /// it is written in, which differ for a friend. A closure is also in the
+    /// declaration that writes it: one in a default argument has the function in no
+    /// context.
     fn declaration(&mut self, reader: &Reader<'_, '_>, d: DeclId) -> Vec<DeclId> {
         if let Some(found) = self.known.get(&d) {
             return found.clone();
@@ -466,7 +589,7 @@ impl Around<'_> {
                 found.push(entity);
             }
             let decls = &self.ast.decls;
-            let up = [decls.get(d).ctx(), decls.lexical_ctx(d)];
+            let up = [decls.get(d).ctx(), decls.lexical_ctx(d), self.ast.closure_owner(d)];
             todo.extend(up.into_iter().flatten().filter(|&c| seen.insert(c)));
         }
         self.known.insert(d, found.clone());

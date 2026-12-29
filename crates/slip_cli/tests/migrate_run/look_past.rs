@@ -421,6 +421,27 @@ fn wp950_a_collision_is_one_item_from_both_sides() {
     assert_eq!(get_u64(get_field(item, "readers").unwrap(), "count"), Some(2));
 }
 
+/// With `--placement-assumptions` the counts of the summary are those of the plan
+/// that was proposed.
+#[test]
+fn wp950_the_assumption_counts_are_those_of_the_first_plan() {
+    let taken = "#pragma once\nnamespace neu { struct V { int v; }; }\n";
+    let main = "#include \"dep/neu.h\"\ninline int plain_func() { return 1; }\n\
+                #ifndef WP217_ALIAS\n#define WP217_ALIAS plain_func\n#endif\n\
+                inline int use_alias() { return WP217_ALIAS(); }\n\
+                #ifdef WP217_SCOPE\n#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n\
+                #define WRAP }\nWRAP\n#endif\n\
+                namespace old {\nstruct V { int v; };\nint move() { return 1; }\n}\n\
+                int main() { return old::move() + use_alias() - 2; }\n";
+    let counted = |most: &str| {
+        let root = test_root(&format!("wp950-assumptions-{most}"));
+        let more = ["--placement-assumptions", "--look-past", most];
+        let (_, summary, _, _) = run(&root, main, &[("dep/neu.h", taken)], "c++17", &more);
+        format!("{:?}", get_field(&summary, "assumptions").unwrap())
+    };
+    assert_eq!(counted("2"), counted("0"));
+}
+
 #[test]
 fn wp950_look_past_is_an_option_of_the_judged_run() {
     let said = |more: &[&str]| {

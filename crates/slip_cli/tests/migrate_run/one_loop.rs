@@ -176,7 +176,7 @@ fn wp961_one_pass_the_list_the_steps_and_the_run_again() {
         let (texts, prints) = (tree.texts(), tree.prints());
         assert_eq!(prints, "3 1\n42 7 42\n0 1 1\n0 3\n0\n");
 
-        // Run 1: the two conflicts, and what each can be answered with.
+        // Run 1: the two causes, and what each can be answered with.
         let (code, said) = tree.run(1, None);
         assert_eq!(code, 1, "{said}");
         assert!(said.contains("conflicts: nothing is published; "), "{said}");
@@ -188,7 +188,8 @@ fn wp961_one_pass_the_list_the_steps_and_the_run_again() {
             items(&list).iter().partition(|item| get_str(item, "after").is_none());
         let [class, function] = roots[..] else { panic!("{list:?}") };
         assert_eq!(what(class)[..3], ["collision/declaration", "sema_redefinition", "conflict"]);
-        assert_eq!(what(function)[..3], ["collision/binding", "denotes_other", "conflict"]);
+        // No record has the unit of the function of `acme` that the call found (WP-945).
+        assert_eq!(what(function)[..3], ["proof", "denotes_other", "gap"]);
         // The other errors of the readers that the class stops. Each is a `gap` of its own.
         for item in &rest {
             assert_eq!(what(item)[2], "gap");
@@ -199,7 +200,7 @@ fn wp961_one_pass_the_list_the_steps_and_the_run_again() {
             all.map(|step| get_str(step, "line").unwrap().to_owned()).collect()
         };
         assert_eq!(lines(class), [RENAME, "stay legacy::Options"]);
-        assert_eq!(lines(function), ["rename legacy::isDigit isDigit_legacy function", STAY]);
+        assert_eq!(lines(function), [STAY, "rename legacy::isDigit isDigit_legacy function"]);
         let proposed = fs::read_to_string(tree.root.join("rounds-1/steps.proposed")).unwrap();
         assert_eq!(proposed, format!("{RENAME}\n{}\n", lines(function)[0]));
 

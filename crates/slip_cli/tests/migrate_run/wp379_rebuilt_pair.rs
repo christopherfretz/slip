@@ -17,7 +17,7 @@ use super::*;
 /// The owned part of `legacy::Intrinsic`: the `ID` type, the target-independent
 /// enumeration and the function the generated file defines.
 const OWN: &str = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
-    namespace Intrinsic {\ntypedef unsigned ID;\n\
+    namespace Intrinsic {\n#define OWN_INTRINSIC 1\ntypedef unsigned ID;\n\
     enum IndependentIntrinsics : unsigned { not_intrinsic = 0, abs = 1 };\n\
     ID getForBuiltin(const char *name);\n}\n}\n#include \"gen/IntrinsicsT.h\"\n";
 

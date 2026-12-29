@@ -3,7 +3,7 @@
 //! leads to it. No edit reaches such a command by the front end's list, and
 //! verify has nothing to refuse; the comparison asks the compiler.
 
-use super::emitted_images::{Compiler, compiled_by, gccs};
+use super::emitted_images::{Compiler, clang, compiled_by, gccs};
 use super::wp438_judge::run_text;
 use super::wp463_ladders::rows;
 use super::*;
@@ -277,6 +277,168 @@ fn wp862_a_reader_that_only_the_compiler_sees_is_published_if_equal() {
                     assert_eq!(result, expected, "{at}: {:?}", ran.summary);
                 }
             }
+        }
+    }
+}
+
+/// How WP-953 runs a program: one judge, and the digest before the compiler.
+const FIRST: [&str; 3] = ["--judged-control", "--outcome-digest", "first"];
+const ONLY: [&str; 3] = ["--judged-control", "--outcome-digest", "only"];
+const CROSS: &str = "--cross-check-compiled";
+
+/// A compiler, with a condition that is true for it and false for the front end.
+fn unlike_the_front_end() -> Vec<(Compiler, &'static str)> {
+    let gccs = gccs("a branch on a macro of g++").into_iter().map(|gcc| (gcc, "__GNUC__ >= 13"));
+    let clang = (clang(), "__has_builtin(__builtin_dump_struct)");
+    std::iter::once(clang).chain(gccs).collect()
+}
+
+/// The front end does not read `lib.h` for this one.
+fn unread(condition: &str) -> String {
+    calls("", "dep/any.h", FORMS[0].1).replace("__GNUC__ >= 13", condition)
+}
+
+/// The front end reads the same files as the compiler, and another branch.
+fn other_branch(condition: &str) -> String {
+    format!(
+        "#include \"dep/any.h\"\n#include \"lib.h\"\n#if {condition}\n\
+         int main() {{ return legacy::f(1); }}\n#else\nint main() {{ return 7; }}\n#endif\n"
+    )
+}
+
+impl Program<'_> {
+    /// A run with `options`, with its list of conflicts if it writes one.
+    fn run_listed(&self, compiler: &Compiler, options: &[&str]) -> (Ran, Option<Value>) {
+        let at = format!("wp953-unlisted-{}-{}", self.tag, compiler.name);
+        let root = test_root(&at);
+        let rounds = root.join("rounds");
+        let main = root.join("src").join(self.file).display().to_string();
+        let options: Vec<_> = options.iter().map(|o| o.replace("READER", &main)).collect();
+        let mut options: Vec<_> = options.iter().map(String::as_str).collect();
+        options.extend(["--rounds-dir", rounds.to_str().unwrap()]);
+        let files = [
+            ("lib.h", LIBRARY),
+            ("other.h", "#pragma once\n#define CALL 7\n"),
+            ("dep/any.h", ANY),
+            (self.file, self.text),
+        ];
+        let (code, said) = run_text(&root, "20", MAIN, "", &files, (&options, "c++20"), |db| {
+            compiled_by(db, compiler.path.to_str().unwrap());
+        });
+        let patch = fs::read_to_string(root.join("final.patch")).unwrap_or_default();
+        let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+        let list = fs::read(rounds.join("conflicts.json")).ok();
+        let list = list.map(|list| json::parse(&list).unwrap());
+        (Ran { at, root, code, said, summary, patch }, list)
+    }
+}
+
+/// The cross-check refuses `x.cpp`: nothing is published, and nothing says that an
+/// option would. `kind` is how the cross-check ends, and `begin` how its words begin.
+fn contradicted((ran, list): &(Ran, Option<Value>), (kind, begin): (&str, &str)) {
+    let at = &ran.at;
+    assert_eq!((ran.code, &*ran.patch), (1, ""), "{at}: {}", ran.said);
+    let [item] = rows(list.as_ref().unwrap(), "items") else { panic!("{at}: {list:?}") };
+    let what = ["class", "kind"].map(|key| get_str(item, key).unwrap());
+    assert_eq!(what, ["proof", kind], "{at}: {item:?}");
+    let message = get_str(item, "message").unwrap();
+    assert!(message.starts_with(begin), "{at}: {message}");
+    let [reader] = rows(&ran.summary, "unconfirmed") else { panic!("{at}: {:?}", ran.summary) };
+    assert!(get_str(reader, "main").unwrap().ends_with("x.cpp"), "{at}: {reader:?}");
+    assert_eq!((get_str(reader, "release"), get_str(reader, "now")), (None, Some("refused")));
+    let raw = fs::read_to_string(ran.root.join("summary.json")).unwrap();
+    for text in [&raw, &ran.said] {
+        assert!(!text.contains("--publish-unconfirmed"), "{at}: {text}");
+    }
+    assert!(ran.said.contains("the cross-check refuses it, so no option does"), "{}", ran.said);
+    assert_eq!(get_u64(&ran.summary, "front_end_reading_only"), Some(0), "{at}");
+}
+
+const UNREAD: (&str, &str) = (
+    "digest_disagrees",
+    "the front end reads no file that the image changes, compiled code differs: the compiler \
+     emits something else: ",
+);
+/// The front end does not know that `main` uses `f`. So it has no new name for the
+/// symbol, which is in one text only, and the comparison does not call that a difference.
+const EQUAL: (&str, &str) = (
+    "cross_check_unanswered",
+    "the outcome digest is equal, and the cross-check has no answer: what the compiler emits \
+     cannot be compared: the symbol is in one text only",
+);
+
+/// A reader is accepted for an equal digest, or because the front end reads no
+/// changed file for it. Its compiler takes another branch, and the image is wrong.
+/// The cross-check asks it in both modes, and no option publishes the image.
+#[test]
+fn wp953_the_cross_check_asks_who_reads_another_branch() {
+    for (compiler, condition) in unlike_the_front_end() {
+        for (tag, text, ends) in
+            [("unread", unread(condition), UNREAD), ("branch", other_branch(condition), EQUAL)]
+        {
+            for (mode, how) in [("first", FIRST), ("only", ONLY)] {
+                let tag = format!("{tag}-{mode}-cross");
+                let program = Program { tag: &tag, file: "x.cpp", text: &text };
+                let options = [&how[..], &[CROSS]].concat();
+                contradicted(&program.run_listed(&compiler, &options), ends);
+            }
+        }
+    }
+}
+
+/// `--publish-unconfirmed` does not publish what two judges disagree on.
+#[test]
+fn wp953_no_option_releases_what_the_cross_check_refuses() {
+    let (compiler, condition) = unlike_the_front_end().swap_remove(0);
+    for (tag, text) in [("unread", unread(condition)), ("branch", other_branch(condition))] {
+        for (mode, how) in [("first", FIRST), ("only", ONLY)] {
+            let tag = format!("{tag}-{mode}-release");
+            let program = Program { tag: &tag, file: "x.cpp", text: &text };
+            let options = [&how[..], &[CROSS, "--publish-unconfirmed", "READER"]].concat();
+            let (ran, _) = program.run_listed(&compiler, &options);
+            assert_eq!((ran.code, &*ran.patch), (1, ""), "{}: {}", ran.at, ran.said);
+        }
+    }
+}
+
+/// The run publishes the wrong image, 7 before and 50 after, and its first line and
+/// the summary say how many of the two readers no compiler was asked about.
+fn published_on_the_front_ends_reading(program: &Program<'_>, compiler: &Compiler, how: &[&str]) {
+    let (ran, list) = program.run_listed(compiler, how);
+    assert_eq!((ran.code, list), (0, None), "{}: {}", ran.at, ran.said);
+    assert_eq!(program.values(&ran, compiler, "c++20"), [Some(7), Some(50)], "{}", ran.at);
+    assert_eq!(get_u64(&ran.summary, "front_end_reading_only"), Some(2), "{}", ran.at);
+    let first = ran.said.lines().next().unwrap();
+    let label = "; 2 reader(s) accepted on the front end's reading alone; the command's compiler \
+                 was not asked";
+    assert!(first.ends_with(label), "{}: {first}", ran.at);
+}
+
+/// KNOWN WRONG without the cross-check: the front end's reading of a program is not
+/// that of its compiler. Here it does not read the file that changes, so `only`
+/// accepts the reader on the records' word. `first` asks the compiler, as a run
+/// without a digest does, and publishes nothing.
+#[test]
+fn known_wrong_wp953_front_end_reading_of_a_file_that_only_the_compiler_reads() {
+    for (compiler, condition) in unlike_the_front_end() {
+        let text = unread(condition);
+        let program = |tag| Program { tag, file: "x.cpp", text: &text };
+        published_on_the_front_ends_reading(&program("unread-only"), &compiler, &ONLY);
+        let (ran, _) = program("unread-first").run_listed(&compiler, &FIRST);
+        assert_eq!((ran.code, &*ran.patch), (1, ""), "{}: {}", ran.at, ran.said);
+        assert!(ran.said.contains("--publish-unconfirmed="), "{}: {}", ran.at, ran.said);
+    }
+}
+
+/// KNOWN WRONG for the same reason: the front end reads the file, and another branch
+/// of the program. Its digest is equal, and that is enough for both modes.
+#[test]
+fn known_wrong_wp953_front_end_reading_of_a_branch_that_only_the_compiler_takes() {
+    for (compiler, condition) in unlike_the_front_end() {
+        let text = other_branch(condition);
+        for (tag, how) in [("branch-first", FIRST), ("branch-only", ONLY)] {
+            let program = Program { tag, file: "x.cpp", text: &text };
+            published_on_the_front_ends_reading(&program, &compiler, &how);
         }
     }
 }

@@ -274,7 +274,7 @@ fn wp948_a_directive_that_asks_for_the_new_name() {
     end.fails("records", "a directive names it", "f2");
 }
 
-/// The reader stays refused, and the report has the place.
+/// The string changes by the rename's own text, which verify judges and notes.
 #[test]
 fn wp948_a_macro_that_makes_a_string_of_the_name() {
     let end = f_and(
@@ -282,13 +282,9 @@ fn wp948_a_macro_that_makes_a_string_of_the_name() {
         "#define CHECK(x) check(x, #x)\nint check(int, const char *);\n\
                                int y = CHECK(f(old::S{}));\n",
     );
-    assert!(end.out.has_line("state not_verified"), "{:?}", end.out);
-    assert!(!end.written);
-    let why = "a macro makes a string of the name";
-    assert_eq!(end.condition("records"), ["fails", why, "f2"], "{:?}", end.out);
-    let place = "src/a.cpp:7:15\n";
-    let line = end.out.stdout.lines().find(|l| l.contains(why)).unwrap_or_default();
-    assert!(format!("{line}\n").ends_with(place), "{line}");
+    end.released();
+    assert_eq!((end.count("stringized"), end.count("pasted")), (1, 0), "{:?}", end.out);
+    assert!(end.out.has_line("note: stringised argument changed "), "{:?}", end.out);
 }
 
 /// The header's name has the letters of the new name, and is no use of it.

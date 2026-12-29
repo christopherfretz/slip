@@ -157,11 +157,19 @@ pub(crate) struct NoSide {
     pub why: String,
     /// The first error line of a compiler that rejects its input.
     pub rejected: Option<String>,
+    /// The compiler gave no text for a side, or no list of files.
+    pub failed: bool,
+}
+
+impl NoSide {
+    pub fn of_compiler(why: String) -> Self {
+        Self { why, rejected: None, failed: true }
+    }
 }
 
 impl From<String> for NoSide {
     fn from(why: String) -> Self {
-        Self { why, rejected: None }
+        Self { why, rejected: None, failed: false }
     }
 }
 
@@ -253,7 +261,15 @@ impl Builder {
             return Ok(side);
         }
         let line = image.map_or(line.clone(), |i| i.tree.line(&line));
-        let mut side = self.compile(line, command, compiler)?;
+        let mut side = self.compile(line, command, compiler).map_err(|no| match image {
+            // The tree has another name in each run, and is gone after it.
+            Some(image) => NoSide {
+                why: image.tree.of_source(&no.why),
+                rejected: no.rejected.map(|said| image.tree.of_source(&said)),
+                failed: no.failed,
+            },
+            None => no,
+        })?;
         let mut digests = BTreeMap::new();
         for path in std::mem::take(&mut side.read).into_keys() {
             // canonicalize: a file of Slip's own tree is known by it; `real_path` spells any other
@@ -429,6 +445,7 @@ impl Builder {
             return Err(NoSide {
                 why: format!("does not compile: {first}"),
                 rejected: Some(first.to_owned()),
+                failed: true,
             });
         }
         Ok(exit)

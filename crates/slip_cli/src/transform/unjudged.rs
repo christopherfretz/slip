@@ -2,10 +2,11 @@
 //! (`spec/edits.md` §8.4, WP-947). The plan is every build there is, so the
 //! run's readers decide: each classed the places it did not claim from its
 //! own preprocessing record (`slip_model::uncovered`), and here the classes
-//! of all readers of a file are joined. A place that every reader dropped
-//! with a written argument is edited too, marked unjudged; every other one
-//! is left and listed. The image is verified whole as always, which is the
-//! check of the classes. Not part of the trusted base.
+//! of all readers of a file are joined. Each is left and listed. With
+//! `--write-unjudged` (WP-962) a place that every reader dropped with a
+//! written argument is edited too, marked unjudged. The image is verified
+//! whole as always, which is the check of the classes. Not part of the
+//! trusted base.
 
 use std::collections::BTreeMap;
 use std::os::unix::ffi::OsStrExt as _;
@@ -166,7 +167,7 @@ impl Places {
         }
     }
 
-    /// `set` with an unjudged edit at each place of class
+    /// For `--write-unjudged`: `set` with an unjudged edit at each place of class
     /// `dropped_argument` whose file has no recorded name of that spelling
     /// for anything but the renamed entity: no kept, unresolved or refused
     /// range, and none a reader received that no claim is about. `None`

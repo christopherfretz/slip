@@ -403,11 +403,15 @@ fn each_command_runs(root: &Path, item: &Value, files: &[&str]) {
     }
 }
 
-/// The moved function calls a global one, and a name of the destination would hide
-/// that. A rename of the function around the call changes nothing there.
+/// The moved function calls one of an unnamed namespace, and a name of the destination
+/// would hide that. `::pick` is another function (WP-964), so the call has no spelling. A
+/// rename of the function around the call changes nothing there. No record
+/// has the unit of a `pick` that stays, and a key without one "is no evidence of a
+/// conflict" (WP-945): the item is a gap, with the same step.
 #[test]
 fn wp951_a_rename_never_names_the_function_around_the_collision() {
-    let global = "inline int pick(unsigned char) { return 2; }\n";
+    let global = "namespace { inline int pick(unsigned char) { return 2; } }\n\
+                  inline int pick(int) { return 5; }\n";
     let there = "namespace neu { inline int pick(char) { return 1; } }\n";
     let main = "namespace old { struct Rest {}; inline int f() { unsigned char c = 0; return pick(c); } }\n\
                 int main() { return old::f() - 2; }\n";
@@ -422,7 +426,7 @@ fn wp951_a_rename_never_names_the_function_around_the_collision() {
         let main = format!("#include \"dep/neu.h\"\n{include}{main}");
         let (list, _) = judged(&root, &main, files, ("c++17", "1"));
         let [item] = items(&list) else { panic!("{tag}: {list:?}") };
-        assert_eq!(what(item)[0], "collision/binding", "{tag}");
+        assert_eq!(what(item)[0], "proof", "{tag}");
         assert_eq!(steps(item), [[Some("stay"), Some("stay old::f()"), None]], "{tag}: {item:?}");
         assert_eq!(file(&root, "steps.proposed"), "stay old::f()\n", "{tag}");
         let (code, _, out) = run_with(&root, &main, "stay old::f()", files, ("c++17", "1"));

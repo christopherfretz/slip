@@ -339,7 +339,7 @@ pub struct RelaxedStats {
     /// differ in more than what their unresolved lookups could find.
     pub pairs_refused_step: u64,
     /// `verify.relaxed.refused.no_unit`: pairs of one unit each where an image
-    /// has no `RelaxedUnit`. Not in `refused`.
+    /// has no `RelaxedUnit` for the pair, if one of them has any. Not in `refused`.
     pub refused_no_unit: u64,
     /// `verify.relaxed.refused.digest`: pairs with unequal relaxed digests or
     /// numbers of sites.
@@ -1510,12 +1510,11 @@ fn try_step_2r(
         return Ok(Step2r::Refused);
     }
     let class = pk[0].class;
-    let Some(pre_u) = find_relaxed(cx.pre, class, key, pk[0].digest) else {
-        stats.refused_no_unit += 1;
-        return Ok(Step2r::Refused);
-    };
-    let Some(post_u) = find_relaxed(cx.post, class, key, qk[0].digest) else {
-        stats.refused_no_unit += 1;
+    let pre_u = find_relaxed(cx.pre, class, key, pk[0].digest);
+    let post_u = find_relaxed(cx.post, class, key, qk[0].digest);
+    let (Some(pre_u), Some(post_u)) = (pre_u, post_u) else {
+        // Without any unit in either image, no walk was asked for them.
+        stats.refused_no_unit += u64::from(!cx.pre.is_empty() || !cx.post.is_empty());
         return Ok(Step2r::Refused);
     };
     // Both units have a RelaxedUnit; from here, a refusal counts in `verify.relaxed.refused`.

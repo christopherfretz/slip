@@ -2770,6 +2770,10 @@ fn a_row_that_only_the_classes_refuse_is_marked() {
     assert_eq!(declared_row((&two, &one), same), (vec![d(1)], lost));
     let both = RelaxedStats { gained: 1, lost: 1, ..marked };
     assert_eq!(declared_row((&one, &with(&[b])), same), (vec![d(1)], both));
+    // Two sets that differ, one with each, in both orders.
+    let (gains, loses) = ([one[0].clone(), two[0].clone()], [two[0].clone(), one[0].clone()]);
+    assert_eq!(declared_row((&gains, &loses), same), (vec![d(1)], both));
+    assert_eq!(declared_row((&loses, &gains), same), (vec![d(1)], both));
     // An element without a key can be told only by the comparison.
     let keyless = with(&[a, stayer(b"local", None)]);
     assert_eq!(declared_row((&one, &keyless), same), (vec![d(1)], gained));
@@ -2834,6 +2838,17 @@ fn unequal_relaxed_still_refuses() {
     assert_eq!(cmp.sets_only, []);
     let stats = RelaxedStats { refused_no_unit: 1, ..RelaxedStats::default() };
     assert_eq!(cmp.relaxed_stats, stats);
+    // The same with the unit in the other image only.
+    let relaxed = [relaxed_unit(class, 1, 0x11, b"sp", vec![set_of(&[])])];
+    let cx = RelaxedContext { pre: &[], post: &relaxed, ..cx };
+    let cmp =
+        compare_groups_relaxed(&[&before], &[&after], &Exemptions::none(), Some(&cx)).unwrap();
+    assert_eq!(cmp.relaxed_stats, stats);
+    // Nothing was asked for, so nothing is missing.
+    let cx = RelaxedContext { post: &[], ..cx };
+    let cmp =
+        compare_groups_relaxed(&[&before], &[&after], &Exemptions::none(), Some(&cx)).unwrap();
+    assert_eq!(cmp.relaxed_stats, RelaxedStats::default());
 }
 
 /// WP-875: without a used namespace rule no set is compared relaxed, so no row

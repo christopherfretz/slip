@@ -48,7 +48,8 @@ impl ReaderOutcome {
 
 /// The front end's comparison of two outcomes, as the shard keeps it. The front
 /// end gets more verdicts, kinds and components: what this version does not know
-/// is `unknown`, in the front end's own words, and never equal.
+/// is `unknown`, in the front end's own words, and never equal. So is a row that
+/// lives on one side alone: the front end has no digest for the other.
 #[allow(
     unreachable_patterns,
     clippy::match_wildcard_for_single_variants,
@@ -123,6 +124,17 @@ fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
         }
         states => format!("the items of the unit that no row has: {states:?}"),
     };
+    // Compared apart from them, and the front end's verdict on the unit has it.
+    let order = match said.init_order {
+        KilnVerdict::Equal => String::new(),
+        KilnVerdict::Different => {
+            "the unit starts its variables in another order, or other ones".to_owned()
+        }
+        KilnVerdict::Unknown(why) => format!("the order in which the unit starts variables: {why}"),
+        other => format!("the order in which the unit starts variables: {other:?}"),
+    };
+    let beside: Vec<_> = [beside, order].into_iter().filter(|why| !why.is_empty()).collect();
+    let beside = beside.join("; ");
     let unit = no_nearer(unit, live, !beside.is_empty());
     OutcomeDigest {
         unit,

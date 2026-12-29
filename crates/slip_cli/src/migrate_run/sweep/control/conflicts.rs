@@ -7,7 +7,7 @@ use super::*;
 use crate::migrate_run::UnitTrack;
 use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::one_pass::Share;
-use crate::migrate_run::second::{Decided, Digested, Refusal, digest_row_json};
+use crate::migrate_run::second::{Decided, Digested, Refusal, SymbolList, digest_row_json};
 use crate::migrate_run::waive;
 use crate::transform::lines::shown_path;
 use crate::verify_diagnostics::{Diagnostic, Kind};
@@ -53,10 +53,12 @@ pub(super) struct About {
     image: Option<(Vec<u8>, u64)>,
     /// The line and column before the edits, where no offset is recorded.
     line: Option<(Vec<u8>, u64, u64)>,
-    /// For an error without a subject and a caret, or with one in the body of a
-    /// macro, before the edits: the use of the macro, and the declaration that the
-    /// error names.
-    written: Option<(Vec<u8>, u64)>,
+    /// Before the edits. For an error without a subject and a caret, the place that
+    /// stands for them: the use of a macro, else the declaration that it names.
+    instead: Option<(Vec<u8>, u64)>,
+    /// For an error in the body of a macro: the use of the macro.
+    used: Option<(Vec<u8>, u64)>,
+    /// The declaration that the error names beside its own place.
     declared: Option<(Vec<u8>, u64)>,
     key: Option<Digest>,
     /// The name that verify has for the key.
@@ -122,26 +124,36 @@ impl About {
             let keys: BTreeSet<_> = twice.iter().filter(of).map(|row| row.key).collect();
             twice.retain(|row| keys.is_empty() || keys.contains(&row.key));
         }
-        // The same choice as `Place::of_error`. The body of a macro is one place for
-        // all of its uses, so an error there is where the macro is used.
+        // The same choice as `Place::of_error`, in the body of a macro too.
         let first = |kind| d.sites.iter().find(|s| s.kind == kind);
+        let own = first(Kind::Subject).or_else(|| first(Kind::Caret));
         let of_use = first(Kind::Expansion);
-        let own = first(Kind::Subject).or_else(|| first(Kind::Caret)).filter(|own| {
-            of_use.is_none_or(|of| own.file == of.file && (of.lo..of.hi).contains(&own.lo))
-        });
-        let left = |kind| first(kind).filter(|_| own.is_none());
         let place = |s: &crate::verify_diagnostics::Site| {
             before(s, s.lo).map(|lo| (s.file.path.clone(), lo))
         };
-        let [written, declared] = [Kind::Expansion, Kind::Declaration].map(left);
-        let at = own.or(written).or(declared);
+        // An argument is written in the use itself.
+        let in_body = |own: &crate::verify_diagnostics::Site| {
+            of_use.filter(|of| own.file != of.file || !(of.lo..of.hi).contains(&own.lo))
+        };
+        let used = own.and_then(in_body);
+        // An error of a declaration has that one too, at its own place: the other is
+        // what it clashes with. An error of a call has its candidates, and those can
+        // differ from reader to reader, so they tell only the uses of a macro apart.
+        let is_own = |site: &&crate::verify_diagnostics::Site| {
+            own.is_some_and(|own| own.file == site.file && own.lo == site.lo)
+        };
+        let others = || d.sites.iter().filter(|s| s.kind == Kind::Declaration);
+        let tells = own.is_none() || used.is_some() || others().any(|site| is_own(&site));
+        let of_name = others().find(|site| tells && !is_own(site));
+        let at = own.or(of_use).or(of_name);
         Self {
             number,
             kind: if d.id.is_empty() { "error".into() } else { d.id.clone() },
             message: d.message.clone(),
             image: at.map(|s| (s.file.path.clone(), s.lo.into())),
-            written: written.and_then(place),
-            declared: declared.and_then(place),
+            instead: at.filter(|_| own.is_none()).and_then(place),
+            used: used.and_then(place),
+            declared: of_name.and_then(place),
             evidence,
             twice,
             ..Self::default()
@@ -418,8 +430,10 @@ struct Row {
     rivals: BTreeSet<Digest>,
     enclosing: BTreeSet<Digest>,
     near: BTreeSet<Digest>,
-    /// The declaration that an error names, where it has no place of its own.
+    /// The declaration that an error names.
     declared: Option<At>,
+    /// The use of the macro that has the place in its body.
+    used: Option<At>,
     /// The key of a subject with no path but that in the root, where it has one.
     local: BTreeMap<Digest, Digest>,
     /// An entity that the plan may not list, with what the reason says of it.
@@ -436,6 +450,8 @@ struct Row {
     /// The key that the rule gives a mover, and the one that it has in the image,
     /// where they differ.
     keys: Option<[Digest; 2]>,
+    /// How many symbols the compiled comparison found to differ.
+    symbols_differing: Option<u64>,
     /// [`About::equal`].
     equal: bool,
     /// What a waiver has to know of it. None if it is no finding with a digest.
@@ -457,6 +473,7 @@ impl Row {
             enclosing: BTreeSet::new(),
             near: BTreeSet::new(),
             declared: None,
+            used: None,
             local: BTreeMap::new(),
             told: None,
             said: None,
@@ -465,9 +482,20 @@ impl Row {
             digest: Vec::new(),
             no_digest: None,
             keys: None,
+            symbols_differing: None,
             equal: false,
             record: None,
         }
+    }
+
+    /// The first symbol that differs, and how many do.
+    fn symbol_fields(&self) -> impl Iterator<Item = (&'static str, Value)> + use<> {
+        let symbol = match &self.at {
+            Some(At::Symbol(name)) => Some(name.as_str()),
+            _ => None,
+        };
+        let differing = self.symbols_differing.map(|n| ("symbols_differing", json_u64(n)));
+        std::iter::once(("symbol", or_null(symbol))).chain(differing)
     }
 
     /// The same for each reader and in each plan, as long as the text before the
@@ -487,7 +515,8 @@ impl Row {
         if let Some(why) = &self.no_digest {
             row.str(why);
         }
-        if let Some(at) = &self.declared {
+        // The movers tell collisions apart, whichever of the two an error names.
+        if let Some(at) = self.declared.as_ref().filter(|_| self.class != Class::Declaration) {
             at.encode(&mut row);
         }
         let mut id = tagged_digest("slip.control.conflict.v1", row.as_bytes()).to_string();
@@ -512,6 +541,8 @@ struct Item {
     rivals: BTreeSet<Digest>,
     enclosing: BTreeSet<Digest>,
     near: BTreeSet<Digest>,
+    /// Where the macro is used that has the place in its body.
+    uses: BTreeSet<At>,
     evidence: BTreeSet<Vec<u8>>,
     /// What was said of each reader, where the causes are not told apart.
     said: BTreeMap<Digest, String>,
@@ -525,6 +556,10 @@ impl Item {
         let mut evidence = Encoder::new();
         for row in &self.evidence {
             evidence.bytes(row);
+        }
+        if !self.said.is_empty() {
+            // Two commands can have one main file.
+            evidence.count(self.readers.len());
         }
         tagged_digest("slip.control.evidence.v1", evidence.as_bytes()).to_string()
     }
@@ -596,6 +631,7 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 rivals: BTreeSet::new(),
                 enclosing: BTreeSet::new(),
                 near: BTreeSet::new(),
+                uses: BTreeSet::new(),
                 evidence: BTreeSet::new(),
                 said: BTreeMap::new(),
                 equal: rows.iter().all(|row| row.equal),
@@ -611,6 +647,7 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 item.rivals.extend(row.rivals);
                 item.enclosing.extend(row.enclosing);
                 item.near.extend(row.near);
+                item.uses.extend(row.used);
                 item.evidence.insert(row.evidence);
                 item.records.insert(row.record);
             }
@@ -799,6 +836,15 @@ fn or_null(text: Option<&str>) -> Value {
     text.map_or(Value::Null, |text| Value::Str(text.into()))
 }
 
+/// The id of an item's evidence, with the rows of the outcome digest if it has any.
+fn with_digest(id: Value, rows: &[OutcomeRow]) -> Value {
+    if rows.is_empty() {
+        return id;
+    }
+    let rows = rows.iter().map(digest_row_json).collect();
+    json_obj(vec![("id", id), ("digest", Value::Array(rows))])
+}
+
 /// The place `at`, and the one in the image if it differs.
 fn place(
     at: Option<&At>,
@@ -838,24 +884,50 @@ fn covers(site: &Site, path: &[u8], at: u64) -> bool {
 }
 
 impl Judged<'_> {
-    fn unit(&self, key: Digest) -> Digest {
-        self.p.survey.unit(key).unwrap_or(key)
+    fn listed_unit(&self, unit: &Digest) -> bool {
+        self.image.1.contains(unit) || self.owned.contains(unit)
     }
 
-    /// The unit of an entity that a reason in `file` names. Verify has no file in
-    /// the key of an entity that is local to one, and the plan has.
-    fn unit_in(&self, key: Digest, file: &[u8]) -> Digest {
-        let unit = self.unit(key);
-        if self.image.1.contains(&unit) || self.owned.contains(&unit) {
-            return unit;
+    /// The units that a key can stand for. Verify has no file in the key of an entity
+    /// that is local to one, and the plan has: such a key can be of several files.
+    fn candidates(&self, key: Digest) -> BTreeSet<Digest> {
+        let mut out = BTreeSet::new();
+        for unit in self.p.survey.units(key) {
+            let whole = self.listed_unit(&unit) || self.table.local(&unit).is_some();
+            let before = out.len();
+            if !whole {
+                out.extend(self.table.locals(&unit));
+            }
+            if out.len() == before {
+                out.insert(unit);
+            }
         }
-        let scoped = local_unit_key(&unit, file);
-        let mut all = self.table.locals(&unit);
-        match (self.table.local(&scoped), all.next(), all.next()) {
-            (Some(_), ..) => scoped,
-            (None, Some(only), None) => only,
-            _ => unit,
-        }
+        out
+    }
+
+    /// The unit that a key of `reader` stands for. An entity that is local to a file
+    /// is in one that the reader reads. None if that leaves none or several.
+    fn resolve(&self, reader: Option<Digest>, key: Digest) -> Option<Digest> {
+        let mut all = self.candidates(key);
+        let track = self.basis.tracks.iter().find(|track| Some(track.observer) == reader);
+        all.retain(|unit| {
+            let file = self.table.local(unit).map(|(_, file)| file);
+            file.zip(track).is_none_or(|(file, track)| track.inputs.contains(file))
+        });
+        let only = all.pop_first();
+        only.filter(|_| all.is_empty())
+    }
+
+    /// The unit of a key, and the key itself where the records do not tell the unit.
+    fn unit_of(&self, reader: Option<Digest>, key: Digest) -> Digest {
+        self.resolve(reader, key).unwrap_or(key)
+    }
+
+    /// Whether `key` is what [`Self::unit_of`] leaves of an entity that is local to a
+    /// file, and that nothing tells from those of other files.
+    fn is_apart(&self, key: &Digest) -> bool {
+        let all = self.candidates(*key);
+        !all.contains(key) && all.iter().any(|unit| self.table.local(unit).is_some())
     }
 
     fn at(&self, path: &[u8], lo: u64) -> At {
@@ -867,10 +939,16 @@ impl Judged<'_> {
     }
 
     /// Whether the records show that a name was bound to another entity of the
-    /// same name: one of the two does not move, and the name that verify looked
-    /// up is that of `before`.
+    /// same name: both are known, one of the two does not move, and the name that
+    /// verify looked up is that of `before`.
     fn collides(&self, found: &Found) -> bool {
-        let [before, after] = [found.before, found.after].map(|key| self.unit_in(key, &found.path));
+        let known = |key, name: &str| {
+            let unit = self.resolve(Some(found.reader), key)?;
+            let named = !name.is_empty() || self.name(&unit).is_some();
+            (named || self.listed(&unit).is_some()).then_some(unit)
+        };
+        let units = [known(found.before, ""), known(found.after, &found.name)];
+        let [Some(before), Some(after)] = units else { return false };
         let names = [found.before, found.after].map(|key| self.table.names.get(&key));
         let same = match names {
             [Some((_, a)), Some((_, b))] => a.name == b.name,
@@ -942,11 +1020,14 @@ impl Judged<'_> {
                 let mut row = Row::new(Some(reader), class, "denotes_other");
                 row.at = Some(self.at(&f.path, lo));
                 row.image = Some((f.path.clone(), f.image));
-                let before = self.unit_in(f.before, &f.path);
-                let label = self.table.label(&before);
-                let named = label.map_or_else(|| f.before.to_string(), ToOwned::to_owned);
-                row.message = format!("the name of {named} is bound to {}", self.found_name(f));
-                let after = self.unit_in(f.after, &f.path);
+                let [before, after] =
+                    [f.before, f.after].map(|key| self.unit_of(Some(reader), key));
+                let bound = Some(f.name.clone()).filter(|name| !name.is_empty());
+                row.message = format!(
+                    "the name of {} is bound to {}",
+                    self.words_of(&before, None),
+                    self.words_of(&after, bound)
+                );
                 row.subjects = BTreeSet::from([before, after]);
                 // Found, and not listed: no record says that the run owns it.
                 let told = Told { name: f.name.clone(), read_only: true, ..Told::default() };
@@ -987,7 +1068,7 @@ impl Judged<'_> {
                 (row.subjects, row.met) = (two.movers, two.met);
                 row.rivals = row.subjects.iter().chain(row.met.keys()).copied().collect();
                 (row.at, row.image) = (Some(two.at), Some(two.image));
-                row.declared = None;
+                row.declared = row.declared.filter(|at| Some(at) != row.at.as_ref());
                 out.push(row);
             }
             if !whole {
@@ -1040,7 +1121,8 @@ impl Judged<'_> {
             // The entity of a declaration has no key here, so its place stands for it.
             let declared = about.declared.as_ref();
             row.declared = declared.map(|(path, lo)| self.at(path, *lo));
-            place = about.written.clone().or(place).or_else(|| declared.cloned());
+            row.used = about.used.as_ref().map(|(path, lo)| self.at(path, *lo));
+            place = about.instead.clone().or(place);
         }
         let line = about.and_then(|about| about.line.as_ref());
         if let Some((path, lo)) = &place {
@@ -1050,14 +1132,13 @@ impl Judged<'_> {
             row.at = Some(line.map_or(At::Key(*key), |(path, line, column)| {
                 At::Line(self.root.shown(path).to_vec(), *line, *column)
             }));
-            let file = line.map_or(&[][..], |(path, ..)| path);
-            row.enclosing.insert(self.unit_in(*key, file));
+            row.enclosing.insert(self.unit_of(Some(reader), *key));
         }
         if let Some(about) = about
             && let Some(key) = about.key
         {
             let file = place.as_ref().map(|(path, _)| path).or(line.map(|(path, ..)| path));
-            let key = self.unit_in(key, file.map_or(&[][..], Vec::as_slice));
+            let key = self.unit_of(Some(reader), key);
             let files = &self.basis.request.1.ownership;
             // A namespace has more places than the one of its finding.
             let read_only = about.whole != Some(KeyKind::Namespace)
@@ -1147,14 +1228,17 @@ impl Judged<'_> {
         }
         .into();
         if row.kind == "compiled" {
-            let named = refusal.movers.iter().filter_map(|key| self.name(key));
-            let named: BTreeSet<_> = named.chain(refusal.nameless.iter().cloned()).collect();
-            if named.len() > 1 {
-                let first: Vec<_> = named.iter().take(3).map(|name| format!("`{name}`")).collect();
-                let more = if named.len() > 3 { ", ..." } else { "" };
-                let list = first.join(", ");
-                let all = format!("; {} symbols named: {list}{more}", named.len());
-                row.message.push_str(&all);
+            if refusal.digest.as_ref().is_some_and(|said| said.kind.is_some()) {
+                // The item gets the kind of the digest, and lists units (WP-953).
+                let named = refusal.movers.iter().filter_map(|key| self.name(key));
+                let named: BTreeSet<_> = named.chain(refusal.nameless.iter().cloned()).collect();
+                let first: Vec<_> = named.iter().take(SymbolList::MOST).cloned().collect();
+                row.message.push_str(&symbols_text(named.len() as u64, "named", &first));
+            } else {
+                let SymbolList { differ, count, first } = &refusal.symbols;
+                let what = if *differ { "differ" } else { "named" };
+                row.message.push_str(&symbols_text(*count, what, first));
+                row.symbols_differing = differ.then_some(*count);
             }
             differs.str(refusal.first.as_deref().unwrap_or_default());
             differs.count(refusal.nameless.len());
@@ -1167,16 +1251,33 @@ impl Judged<'_> {
         } else {
             row.at = None;
             row.subjects.clear();
-            let said = refusal.rejected.as_ref().unwrap_or(&refusal.why);
+            // Not what was said: those are words, and they can change from run to run.
             differs.bytes(main.map_or(&[][..], |main| self.root.shown(main)));
-            differs.str(&self.root.without(said));
-            row.said = Some(said.clone());
+            row.said = Some(refusal.rejected.as_ref().unwrap_or(&refusal.why).clone());
         }
         row.evidence = differs.into_bytes();
     }
 
-    fn found_name(&self, f: &Found) -> String {
-        if f.name.is_empty() { self.name(&f.after).unwrap_or_default() } else { f.name.clone() }
+    /// A row for each refused reader whose outcome digest is not equal, or whose
+    /// cross-check refuses it, and of which none of `rows` has the digest: verify
+    /// has undecided rows of its own there, and they stay beside this one.
+    fn digest_rows(&self, refused: &BTreeSet<Digest>, rows: &[Row]) -> Vec<Row> {
+        let has = |row: &&Row| !row.digest.is_empty() || row.no_digest.is_some();
+        let told: BTreeSet<_> = rows.iter().filter(has).filter_map(|row| row.reader).collect();
+        let row = |reader: &Digest| {
+            let said = self.m.verdict.emitted.get(reader)?.digest.as_ref()?.beside()?;
+            let mut row = Row::new(Some(*reader), Class::Proof, "");
+            row.message = said.words();
+            self.by_digest(&mut row, &said);
+            Some(row)
+        };
+        refused.difference(&told).filter_map(row).collect()
+    }
+
+    /// What a message calls an entity: never by its key.
+    fn words_of(&self, key: &Digest, name: Option<String>) -> String {
+        let name = name.or_else(|| self.name(key));
+        in_words(self.is_apart(key), name.as_deref())
     }
 
     fn name(&self, key: &Digest) -> Option<String> {
@@ -1185,14 +1286,19 @@ impl Judged<'_> {
             return Some(name.into());
         }
         let found = self.m.found.iter().filter(|f| f.after == *key && !f.name.is_empty());
-        found.map(|f| f.name.clone()).min()
+        found.map(|f| f.name.clone()).min().or_else(|| {
+            // Entities of several files with one key have one name.
+            let all = self.table.locals(key).map(|unit| self.table.label(&unit));
+            let names: BTreeSet<_> = all.collect();
+            names.first().copied().flatten().filter(|_| names.len() == 1).map(Into::into)
+        })
     }
 
     /// The fold of the owned lists found the key of a mover on an entity that no
     /// edit made.
     fn merged(&self, issue: &Issue) -> Option<Row> {
         let Source::Made { file, key } = &issue.source else { return None };
-        let mover = self.unit(*key);
+        let mover = self.unit_of(None, *key);
         if issue.cause != "ownership_merge" || !self.image.1.contains(&mover) {
             return None;
         }
@@ -1215,9 +1321,15 @@ impl Judged<'_> {
             return Vec::new();
         }
         let image = self.image.0;
-        let has = |key: &Digest| {
-            let key = self.unit(*key);
-            let named = |i: &Item| i.subjects.contains(&key) || i.enclosing.contains(&key);
+        // A key that can be of several files is that of an item at the same place.
+        let has = |key: Digest, at: Option<&At>| {
+            let unit = self.unit_of(None, key);
+            let all = self.candidates(key);
+            let named = |i: &Item| {
+                i.subjects.contains(&unit)
+                    || i.enclosing.contains(&unit)
+                    || at.is_some() && i.row.at.as_ref() == at && !all.is_disjoint(&i.subjects)
+            };
             items.iter().any(named)
         };
         let at = |file: usize, lo: u64| {
@@ -1245,7 +1357,8 @@ impl Judged<'_> {
                 out.extend((!items.iter().any(same)).then_some(row));
                 continue;
             }
-            if key.as_ref().is_some_and(has) {
+            let shown = place.as_ref().map(|(at, _)| at);
+            if key.is_some_and(|key| has(key, shown)) {
                 continue;
             }
             let class = match (&place, key) {
@@ -1254,7 +1367,7 @@ impl Judged<'_> {
             };
             let mut row = Row::new(None, class, issue.cause);
             row.message = issue_text(issue);
-            row.subjects.extend(key.map(|key| self.unit(key)));
+            row.subjects.extend(key.map(|key| self.unit_of(None, key)));
             (row.at, row.image) = place.unzip();
             out.push(row);
         }
@@ -1347,6 +1460,14 @@ impl Judged<'_> {
         if met.is_some_and(|met| met.read_only) {
             return ("read_only", false);
         }
+        // The key is that of several units, and nothing tells which of them this is.
+        if !self.candidates(*key).contains(key) {
+            return ("unknown", false);
+        }
+        let files = &self.basis.request.1.ownership;
+        if self.table.local(key).is_some_and(|(_, file)| !files.is_owned(file)) {
+            return ("read_only", false);
+        }
         let Some(told) = told else { return ("unknown", false) };
         if told.read_only {
             return ("read_only", false);
@@ -1375,6 +1496,7 @@ impl Judged<'_> {
         // path in it. That of verify is without it.
         let local = self.table.local(key);
         let name = self.name(key).or_else(own);
+        let apart = self.is_apart(key);
         let key = local.map_or(key, |(raw, _)| raw);
         let mut fields = vec![
             ("name", or_null(name.as_deref())),
@@ -1386,6 +1508,7 @@ impl Judged<'_> {
             ("owned", if owned { Value::Bool(true) } else { Value::Null }),
         ];
         fields.extend(local.map(|(_, file)| ("local_to", text(file))));
+        fields.extend(apart.then_some(("local_to", Value::Null)));
         json_obj(fields)
     }
 
@@ -1442,15 +1565,7 @@ impl Judged<'_> {
             evidence: &evidence,
             equal: item.equal,
         });
-        let mut evidence = Value::Str(evidence);
-        if !item.row.digest.is_empty() {
-            let rows = item.row.digest.iter().map(digest_row_json).collect();
-            evidence = json_obj(vec![("id", evidence), ("digest", Value::Array(rows))]);
-        }
-        let symbol = match &item.row.at {
-            Some(At::Symbol(name)) => Some(name.as_str()),
-            _ => None,
-        };
+        let evidence = with_digest(Value::Str(evidence), &item.row.digest);
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),
             ("class", Value::Str(class.into())),
@@ -1475,7 +1590,13 @@ impl Judged<'_> {
             ("place", at),
         ]);
         fields.extend(declared.map(|at| ("declaration", at)));
-        fields.push(("symbol", or_null(symbol)));
+        if !item.uses.is_empty() {
+            let first = item.uses.iter().take(NAMED);
+            let first = first.map(|at| place(Some(at), None, &self.root, texts)).collect();
+            fields.push(("uses", json_u64(item.uses.len() as u64)));
+            fields.push(("used_at", Value::Array(first)));
+        }
+        fields.extend(item.row.symbol_fields());
         fields.push(if bucket {
             ("causes", Value::Str(NOT_APART.into()))
         } else {
@@ -1575,6 +1696,7 @@ impl Judged<'_> {
         let group_all = |all: &BTreeMap<Digest, All>| {
             let rows = refused.iter().flat_map(|id| self.rows(*id, &index, all.get(id)));
             let mut rows: Vec<_> = rows.collect();
+            rows.extend(self.digest_rows(&refused, &rows));
             add_silent(&mut rows, &refused, &|id| self.m.unread.contains_key(id));
             let told = all_told(&rows);
             let locals = |rows: &mut [Row]| rows.iter_mut().for_each(|row| self.name_locals(row));
@@ -1864,11 +1986,32 @@ fn is_open(kind: FindingKind) -> bool {
     matches!(kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate)
 }
 
+/// An entity in words, also where no record has its name.
+fn in_words(local: bool, name: Option<&str>) -> String {
+    match (local, name) {
+        (false, Some(name)) => name.into(),
+        (true, Some(name)) => format!("a file-local entity {name}"),
+        (true, None) => "a file-local entity".into(),
+        (false, None) => "an entity without a name".into(),
+    }
+}
+
 fn issue_text(issue: &Issue) -> String {
     match issue.evidence.get("why").and_then(Value::as_str) {
         Some(why) => format!("{}: {why}", issue.cause),
         None => issue.cause.into(),
     }
+}
+
+/// How a message ends that is about `count` symbols, of which `first` are the first.
+/// One alone is in the message already.
+fn symbols_text(count: u64, what: &str, first: &[String]) -> String {
+    if count < 2 {
+        return String::new();
+    }
+    let names: Vec<_> = first.iter().map(|name| format!("`{name}`")).collect();
+    let more = if count > first.len() as u64 { ", ..." } else { "" };
+    format!("; {count} symbols {what}: {}{more}", names.join(", "))
 }
 
 /// What to file with the owner of the tool about an item.
@@ -1988,6 +2131,12 @@ fn words(list: &Value) -> String {
         if let Some(at) = item.get("declaration") {
             lines.push(format!("declared at {}", at_text(at)));
         }
+        if let Some(count) = item.get("uses").and_then(Value::as_u64) {
+            let first = item.get("used_at").and_then(Value::as_array).unwrap_or_default();
+            let first: Vec<_> = first.iter().map(at_text).collect();
+            let places = if count == 1 { "place" } else { "places" };
+            lines.push(format!("used at {count} {places}: {}", first.join(", ")));
+        }
         if item.get("causes").is_some() {
             lines.push(format!("causes {}", word(item, "causes")));
             let named = readers.get("named").and_then(Value::as_array).unwrap_or_default();
@@ -2010,11 +2159,8 @@ fn words(list: &Value) -> String {
             if n == first {
                 lines.extend(steps.iter().cloned());
             }
-            let name = if entity.get("name").and_then(Value::as_str).is_some() {
-                word(entity, "name")
-            } else {
-                word(entity, "key")
-            };
+            let name = entity.get("name").and_then(Value::as_str).map(|_| word(entity, "name"));
+            let name = in_words(entity.get("local_to") == Some(&Value::Null), name.as_deref());
             lines.push(format!("{} {name}: {}", word(entity, "role"), word(entity, "side")));
         }
         if first == shown {

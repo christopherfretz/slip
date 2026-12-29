@@ -74,5 +74,33 @@ pub(crate) struct Owned {
     pub users: BTreeSet<Digest>,
 }
 
+/// The symbols that a refusal is about, for a report.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SymbolList {
+    /// They are in both texts, or in one of them, and are not the same. Otherwise
+    /// nothing is known of them.
+    pub differ: bool,
+    pub count: u64,
+    /// At most [`SymbolList::MOST`] of them, by the names that the comparison has.
+    pub first: Vec<String>,
+}
+
+impl SymbolList {
+    pub const MOST: usize = 3;
+
+    /// Those of `symbols`, with `first` before the others if it is one of them.
+    fn of(symbols: &BTreeSet<String>, first: &str, differ: bool) -> Self {
+        let others = symbols.iter().filter(|symbol| *symbol != first);
+        let all = symbols.get(first).into_iter().chain(others);
+        let count = symbols.len() as u64;
+        Self { differ, count, first: all.take(Self::MOST).cloned().collect() }
+    }
+
+    /// The symbols without a name, of which nobody knows whether they differ.
+    fn unknown(nameless: &Nameless, first: &str) -> Self {
+        Self::of(&nameless.keys().cloned().collect(), first, false)
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests;

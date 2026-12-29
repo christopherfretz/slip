@@ -217,7 +217,8 @@ fn wp863_a_symbol_without_a_name_is_of_its_owner() {
             first: symbols[0].clone(),
             why: "the front end has no name for the symbol".to_owned(),
             movers,
-            nameless: symbols.into_iter().zip(nameless).collect(),
+            nameless: symbols.iter().cloned().zip(nameless).collect(),
+            symbols: symbols.into(),
         };
         assert_eq!(found.verdict, verdict);
     }
@@ -246,13 +247,17 @@ fn wp863_a_changed_text_names_its_function() {
         let [f, g] = ["f", "g"].map(|f| format!("_ZN{}{space}1{f}Ev", space.len()));
         text(space) + &function(&f, &[uses, "ret"]) + &function(&g, &["ret"])
     };
-    for [source, image] in [[copy("legacy"), copy("acme")], [whole("legacy"), whole("acme")]] {
+    for ([source, image], entity) in [
+        ([copy("legacy"), copy("acme")], "_ZN6legacy1fEv.isra.0"),
+        ([whole("legacy"), whole("acme")], "_ZN6legacy1fEv"),
+    ] {
         // The names of the front end say which function a copy is of.
         let rows = |space| format!("\t.globl\t_ZN{space}1fEv\n");
         let [source, image] = [source + &rows("6legacy"), image + &rows("4acme")];
         let found = said(&source, &image, &map);
-        let Verdict::Strings { movers, .. } = found.verdict else { panic!("{found:?}") };
+        let Verdict::Strings { movers, symbols, .. } = found.verdict else { panic!("{found:?}") };
         assert_eq!(movers, keys(&["legacy::f()"]));
+        assert_eq!(symbols, [entity.to_owned()].into());
     }
 }
 
@@ -276,8 +281,9 @@ fn wp862_two_functions_paired_wrongly_differ() {
     let user = |f: &str, a: &str| function(f, &[&format!("call\t{a}"), "ret"]);
     let source = user("_ZN6legacy1fEv", "_Za1") + &own("_Za1", 1);
     let found = said(&source, &(user("_ZN4acme1fEv", "_Za2") + &own("_Za2", 2)), &map);
-    let Verdict::Differs { first, movers, .. } = found.verdict else { panic!() };
+    let Verdict::Differs { first, movers, symbols, .. } = found.verdict else { panic!() };
     assert_eq!((&*first, movers), ("_Za2", keys(&["legacy::f()"])));
+    assert_eq!(symbols, ["_Za2".to_owned()].into());
 }
 
 /// WP-862 §2: the name of a group of sections stands for what the group holds. A
@@ -339,13 +345,14 @@ fn wp862_a_type_descriptor_is_no_answer_by_its_order() {
         };
         let found = said(&program("6legacy"), &program("4acme"), &map);
         assert_eq!(found.rule, Some(Rule::TypeName));
-        let Verdict::NoAnswer { first, why, movers, nameless } = &found.verdict else {
+        let Verdict::NoAnswer { first, why, movers, nameless, symbols } = &found.verdict else {
             panic!("{found:?}")
         };
         assert_eq!(*first, format!("{kind}N6legacy1EE"));
         assert_eq!(why, Rule::TypeName.why());
         // WP-863 §4.
         assert_eq!(*nameless, [(first.clone(), Owned::default())].into());
+        assert_eq!(*symbols, [first.clone()].into());
         assert_eq!(movers, &keys(&["legacy::f()"]));
         // With a row it is one like any other.
         let row = self::map(&["legacy::f()"], &[])
@@ -611,7 +618,71 @@ fn wp713_a_text_that_no_longer_equals_another_is_a_constant_of_its_own() {
     let found = said(&source, &number, &map);
     assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
     let table = "\t.type\t.L.table,@object\n";
-    differs(&said(&source, &(image + table), &map), "(attributes)", ".type .L,@object");
+    let found = said(&source, &(image + table), &map);
+    differs(&found, "(attributes)", ".type .L,@object");
+    // WP-968 §1: a name in brackets is no symbol, and a changed text has one.
+    let Verdict::Differs { symbols, .. } = found.verdict else { panic!() };
+    assert_eq!(symbols, ["_ZN4acme1fEv".to_owned()].into());
+    let found = said(&source, &(program("4acme", [".L.str", ".L.str"]) + table), &map);
+    differs(&found, "(attributes)", ".type .L,@object");
+    let Verdict::Differs { symbols, .. } = found.verdict else { panic!() };
+    assert_eq!(symbols, BTreeSet::new());
+}
+
+/// WP-968 §1: next to one that differs by its code, what differs only by a text is
+/// counted too, by its name in the image, and is no mover. `main` and the start-up
+/// show such a one by its contents, and are as they were.
+#[test]
+fn wp968_a_changed_text_counts_beside_changed_code() {
+    let map = map(&["legacy::f()", "legacy::g()", "legacy::h()", "legacy::k()"], &[]);
+    let program = |space: &str, text: &str, number: u8| {
+        let symbol = |name: &str| format!("_ZN{space}1{name}Ev");
+        let size = format!("movl\t${number}, %eax");
+        let copy = format!("{}.isra.0", symbol("k"));
+        let start = format!("_GLOBAL__sub_I_{}", symbol("k"));
+        let local = |name: &str, label: &str| {
+            format!(
+                "\t.text\n\t.type\t{name}, @function\n{name}:\n\tleaq\t{label}(%rip), %rax\n\tret\n"
+            )
+        };
+        [".LC0", ".LC1", ".LC2"].map(|label| literal(label, &format!("{text}{label}"))).concat()
+            + &function(&symbol("f"), &[&size, "ret"])
+            + &function(&symbol("g"), &["leaq\t.LC0(%rip), %rax", "ret"])
+            + &function(&symbol("h"), &[&size, "leaq\t.LC0(%rip), %rax", "ret"])
+            + &function(&symbol("k"), &["ret"])
+            + &local(&copy, ".LC1")
+            + &local(&start, ".LC2")
+            + &format!(
+                "\t.globl\tmain\n\t.type\tmain, @function\nmain:\n\tnop\n\tcall\t{copy}\n\tret\n"
+            )
+            + &format!("\t.section\t.init_array,\"aw\"\n\t.quad\t{start}\n")
+    };
+    let source = program("6legacy", "legacy", 6);
+    let symbols_of = |image: &str, held: &[&str]| {
+        let found = said(&source, image, &map);
+        let Verdict::Differs { first, movers, symbols, .. } = found.verdict else {
+            panic!("{found:?}")
+        };
+        assert_eq!((&*first, movers), ("_ZN4acme1fEv", keys(held)));
+        symbols.into_iter().collect::<Vec<_>>()
+    };
+    let (code, held) = (["_ZN4acme1fEv", "_ZN4acme1hEv"], ["legacy::f()", "legacy::h()"]);
+    let same_texts = program("4acme", "legacy", 4);
+    assert_eq!(symbols_of(&same_texts, &held), code);
+    let [copy, start] = ["_ZN4acme1kEv.isra.0", "_GLOBAL__sub_I__ZN4acme1kEv"];
+    let all = [start, code[0], "_ZN4acme1gEv", code[1], copy];
+    assert_eq!(symbols_of(&program("4acme", "acme", 4), &held), all);
+    // Behind a line that differs too.
+    let held = ["legacy::f()", "legacy::h()", "legacy::k()"];
+    let behind = program("4acme", "acme", 4).replace("\tnop\n", "\thlt\n");
+    let with_main = [&all[..], &["main"]].concat();
+    assert_eq!(symbols_of(&behind, &held), with_main);
+    // Known limits: the code of such a local function is of the one that shows it, and
+    // its text is not found behind a definition with another number of lines.
+    let other_copy = same_texts.replace(".LC1(%rip), %rax", ".LC1(%rip), %rcx");
+    assert_eq!(symbols_of(&other_copy, &held), [code[0], code[1], "main"]);
+    let longer = program("4acme", "acme", 4).replace(".isra.0\n\tret", ".isra.0\n\tnop\n\tret");
+    assert_eq!(symbols_of(&longer, &held), [start, code[0], "_ZN4acme1gEv", code[1], "main"]);
 }
 
 /// §3: an object without a value has no label. Here two of them, which
@@ -751,8 +822,10 @@ fn wp713_all_that_differ_name_what_stays() {
     let source = program("6legacy", ["nop", "nop", "movl\t$3, %eax", "nop"]);
     let image = program("4acme", ["hlt", "nop", "movl\t$2, %eax", "hlt"]);
     let found = said(&source, &image, &map);
-    let Verdict::Differs { movers, .. } = found.verdict else { panic!("{found:?}") };
+    let Verdict::Differs { movers, symbols, .. } = found.verdict else { panic!("{found:?}") };
     assert_eq!(movers, keys(&["legacy::f()", "legacy::h()", "legacy::k()"]));
+    let differ = ["_ZN4acme1fEv", "_ZN4acme1hEv", "_ZN6legacy1kEv"].map(str::to_owned);
+    assert_eq!(symbols, differ.into());
 }
 
 /// §10: an entity in which only a text differs is no reason to refuse, so what
@@ -951,6 +1024,34 @@ fn wp915_the_name_of_a_local_type_counts_where_an_object_has_a_given_name() {
     assert!(found.type_names.is_empty());
 }
 
+/// Before the text of an `asm` statement g++ says where it is written, by a comment.
+/// The image has another path and often another line there, which is no difference.
+/// The text of the statement is compared, with a comment of its own.
+#[test]
+fn the_place_of_an_asm_statement_is_not_compared() {
+    let map = map(&["legacy::f()"], &[]);
+    let f = |space: &str, mark: &str, place: &str, text: &str| {
+        let [begin, end] = [format!("{mark} {place} 1"), format!("{mark} 0 \"\" 2")];
+        function(
+            &format!("_ZN{}{space}1fEv", space.len()),
+            &["#APP", &begin, text, &end, "#NO_APP"],
+        )
+    };
+    for mark in ["#", "//"] {
+        let source = f("legacy", mark, "8 \"/src/m.cpp\"", "nop");
+        let verdict =
+            |place: &str, text: &str| said(&source, &f("acme", mark, place, text), &map).verdict;
+        let image = "11 \"/image/a \"b\" 2/_Zm.string.cpp\"";
+        assert_eq!(verdict(image, "nop"), Verdict::Equal, "{mark}");
+        assert_ne!(verdict(image, "ret"), Verdict::Equal, "{mark}");
+    }
+    let source = f("legacy", "//", "8 \"m.cpp\"", "nop");
+    for other in ["8 \"m.cpp\" nop", "8 m.cpp", "\"m.cpp\"", "x \"m.cpp\""] {
+        let image = f("acme", "//", other, "nop");
+        assert_ne!(said(&source, &image, &map).verdict, Verdict::Equal, "{other}");
+    }
+}
+
 /// WP-915 §2: what an `asm` statement of the program defines is no name of a type,
 /// whatever it is called, and the text counts. What the compiler writes behind the
 /// statement is one again. A region without an end has all that follows.
@@ -1120,10 +1221,17 @@ fn wp713_objects_without_a_name_keep_their_places() {
     let found = said(&source, &text(["2", "1"], [".Ly", ".Lx"]), &map);
     let Verdict::Differs { why, .. } = &found.verdict else { panic!("{found:?}") };
     assert_eq!(why, "another place in the section `regset`");
+    // WP-968 §1: neither what stands there by its contents nor a section is a symbol.
+    let no_symbol = |found: &Comparison| {
+        let Verdict::Differs { symbols, .. } = &found.verdict else { panic!("{found:?}") };
+        assert_eq!(symbols, &BTreeSet::new());
+    };
+    no_symbol(&found);
     // Equal contents: the function uses the second where it used the first.
     let source = text(["1", "1"], [".Lx", ".Ly"]);
     let found = said(&source, &text(["1", "1"], [".Ly", ".Lx"]), &map);
     differs(&found, "regset", "another local object");
+    no_symbol(&found);
 }
 
 /// Pairs of texts that differ in one thing and have the same names. `|` is the

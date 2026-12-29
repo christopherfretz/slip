@@ -155,17 +155,27 @@ namespace bits { inline int f(int) { return 1; } }\n#define ENABLE() using bits:
 
 /// No macro here. `using namespace legacy;` is rewritten to `acme`, where a better
 /// `z` waits: that image returns 10 for 3. The right image has the call as `::z(1)`.
-/// `z` is in neither namespace, and the planner offers no other spelling of it, so the
-/// engine has none to write (WP-896).
+/// The engine writes that (WP-964). In the argument of a macro the planner offers no other
+/// spelling of `z`, so the engine has none to write (WP-896).
 #[test]
 fn wp783_a_rewritten_directive_that_changes_a_call_is_not_published() {
     let _back_out = back_out::back_out();
-    let dep = "#pragma once
+    let dep = "#pragma once\n#define NAME(X) X
 namespace acme { inline int z(int) { return 9; } }\ninline int z(long) { return 2; }\n";
     let header =
         "#pragma once\n#include \"dep/d.h\"\nnamespace legacy { inline int s() { return 1; } }\n";
-    let main = "#include \"l.h\"\nusing namespace legacy;\nint main() { return z(1) + s(); }\n";
-    refused("directive", main, &[("dep/d.h", dep), ("l.h", header)], 3);
+    let main =
+        "#include \"l.h\"\nusing namespace legacy;\nint main() { return NAME(z)(1) + s(); }\n";
+    let files = [("dep/d.h", dep), ("l.h", header)];
+    refused("directive", main, &files, 3);
+    let main = main.replace("NAME(z)", "z");
+    for standard in ["c++17", "c++23"] {
+        // The mode of the judged engine.
+        let run = migrate("directive-path", 0, standard, &main, &files);
+        assert_eq!(run.stop(), "refusal_free", "{standard}: {:?}", run.summary);
+        assert!(run.patch.contains("return ::z(1) + s();"), "{standard}: {}", run.patch);
+        same_value(standard, &run.root, &run.summary, 3);
+    }
 }
 
 const KEPT: &str =

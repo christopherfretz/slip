@@ -66,6 +66,7 @@ mod case_scratch;
 mod check;
 pub mod fresh_name;
 pub mod inclusions;
+pub mod linker_strings;
 mod lookups;
 mod main_file;
 mod parse;
@@ -95,8 +96,9 @@ pub mod kiln {
 
     pub mod definition_lookup {
         pub use kiln_driver::{
-            DeclIdentityMove, DeclIdentityMoveError, DefinitionCandidates, NamespaceRename,
-            definition_candidate_row, definition_candidates, definition_candidates_after_move,
+            DeclIdentityMove, DeclIdentityMoveError, DefinitionCandidate, DefinitionCandidates,
+            DestinationCollisionKind, NamespaceRename, definition_candidate_row,
+            definition_candidates, definition_candidates_after_move,
         };
     }
 

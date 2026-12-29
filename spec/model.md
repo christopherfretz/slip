@@ -707,7 +707,7 @@ the same bytes.
 | 67 | blame | no | `Blame` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 3 "Why an attempt is unproven", §4 step 5 "Blame", §7.1): `{ names: list<str>, fields: list<{ finding: uv, name: uv }>, reasons: list<{ finding: uv, name: uv }>, classes: list<{ class: str, keys: uv }> }`: `names` strictly ascending, each 1 to 4096 bytes and named by some entry of `fields` or `reasons`; `fields` strictly ascending by `finding`, each an index of the verdict's `findings` whose finding is determinate (not `indeterminate` or `derived_indeterminate`) with a key, its `name` an index of `names`; `reasons` the same, each finding `derived_changed`; `classes` not empty, strictly ascending by `class`, each `class` 1 to 4096 bytes and `keys` not 0; phase `verify`, status `ok`, verdict `mismatch`; informational (no verdict and no state reads it) |
 | 68 | one_sided_derived | no | `OneSidedDerivedSection` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 3, §5.2 step 6, §7.1): `{ entries: list<{ side: OneSidedSide (only_pre = 0 \| only_post = 1), key: digest, file: bytes, name: str, site_file: bytes, line: uv, column: uv }> }`: `entries` non-empty, strictly ascending by `(side, file, key)`; each `name` at most 4096 bytes; `line` and `column` both 0 or both non-zero; count of `only_pre` entries at most `Verdict.only_pre` and count of `only_post` entries at most `Verdict.only_post`; phase `verify`, status `ok`, verdict `verified` or `mismatch`; informational (no verdict and no state reads it) |
 | 70 | uncovered | no | `list<{ input: uv, lo: uv, hi: uv, class: made_operand = 0 \| dropped_argument = 1 \| other = 2 \| received = 3 }>` (ignorable, `>= FIRST_IGNORABLE`; `edits.md` §8.4, WP-947): the places of owned files that spell a rename's old name and that no claim covers; non-empty, strictly ascending by `(input, lo)`, `input` an index of `inputs`, `lo < hi <=` its size; phase `map`, status `ok`, with `edits` (24) |
-| 71 | fresh_name | no | `FreshName` (ignorable, `>= FIRST_IGNORABLE`; `spec/landed/verify/WP-948.md`): `{ keys: uv, was: str, now: str, n1, n2, n3, records: { state: holds = 0 \| fails = 1 \| unknown = 2, why: str, name: str, file: path, line: uv, column: uv }, skipped_group: uv, unexpanded_body: uv, dropped_argument: uv }`: `was` and `now` not empty and not equal; `why` empty exactly when the state is `holds`, and then `name` and `file` empty too; `line` and `column` 0 exactly when `file` is empty; phase `verify`, status `ok`, verdict `mismatch` |
+| 71 | fresh_name | no | `FreshName` (ignorable, `>= FIRST_IGNORABLE`; `spec/landed/verify/WP-948.md`): `{ keys: uv, was: str, now: str, n1, n2, n3, records: { state: holds = 0 \| fails = 1 \| unknown = 2, why: str, name: str, file: path, line: uv, column: uv }, skipped_group: uv, unexpanded_body: uv, dropped_argument: uv, stringized: uv, pasted: uv }`: `was` and `now` not empty and not equal; `why` empty exactly when the state is `holds`, and then `name` and `file` empty too; `line` and `column` 0 exactly when `file` is empty; phase `verify`, status `ok`, verdict `mismatch` |
 
 ```
 Phase   := map = 1 | verify = 2
@@ -1912,16 +1912,24 @@ RowHolder    := kind: HolderKind         compiled = 0 | not_compiled = 1 | class
 
 - **Kinds.** `compiled`: the body of a function that this observer's command emits
   whether or not something uses it. `not_compiled`: a function whose code it does
-  not emit. `class`: a class, outside of its functions. `not_recorded`: a function
+  not emit, or a lookup in no such code (below). `class`: a class, outside of its functions. `not_recorded`: a function
   that is emitted only where it is used, and that something names; no record says
   whether the command emits it. Also a part of a function outside of its body,
   such as a default argument.
 - **Holders of a `changed` row** (WP-875) are the specializations with a recorded
-  selection at one of its lookups, or at a dependent range-for in it (WP-876). The
-  key of the row stands among the `units` of
-  each that is `compiled` or `not_recorded`. With no selection there is one
-  `not_compiled` holder at the pattern, with that key alone, so that a reader
-  without a specialization finds one that compiles it.
+  selection at one of its lookups, or at a dependent range-for in it (WP-876), whose
+  operators are one lookup, and one `not_compiled` holder for each lookup
+  that has none in any specialization, at the lookup. The lookups are those that can
+  be a set site (`digest.md` §8.1) in the row's entity; both operators of a fold are
+  one. `units` has the identity of a lookup, which is no `KeyId`: alone in the holder
+  of a lookup without a selection, and beside the keys of each specialization that
+  selects at it and is `compiled` or `not_recorded`. So a reader without a selection
+  finds one that compiles the lookup. The identity is `H("slip.sites.lookup",
+  digest(key) ‖ uv(n) ‖ uv(i))`: the lookup is number `i`, from 0, of the `n` of the
+  row with `key`, in the order in which the front end recorded them, those of the
+  range-fors last. If the entity
+  has no such lookup, one `not_compiled` holder at the entity has the key of the row
+  alone.
 - **An assertion pair** (WP-877) is ONE row, of kind `removed` with `assertion`
   set. `key` is its key in the pre-image, `pre` has its places there, and `post` those
   of its other key in the post-image. The class that lists it is a row of kind

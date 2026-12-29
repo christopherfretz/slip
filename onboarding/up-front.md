@@ -5,9 +5,11 @@ whole result. It then does one of two things. It publishes a patch in which ever
 or it publishes nothing and writes a list of causes. You resolve the causes with steps that Slip carries out or
 checks, and run again.
 
-Status: an unlanded proof tool. Parts of it are not reviewed. The loop below was run as written on a small
-program with a populated destination (GCC 13, `-std=gnu++23`), and the rename of Step 3 on a larger open-source
-code base built with `-DNDEBUG`. If a step is wrong for your code, report the form that worked.
+Status: v0.10, 2026-12-29. The tool is Slip's `main` branch: every unit in it was reviewed on its own. The loop
+below was run as written on a small program with a populated destination (GCC 13, `-std=gnu++23`), and the
+rename of Step 3 on a larger open-source code base built with `-DNDEBUG`. If a step is wrong for your code,
+report the form that worked. For a first run over a whole code base, read
+["A whole code base: measure first"](#a-whole-code-base-measure-first) before Step 1.
 
 ## Rules (they outrank every step)
 
@@ -310,9 +312,9 @@ accept a reader without the build compiler when its own digest of the results is
 2. **A printed rename command can be refused.** Seen for a member of an explicit specialization, a name
    written by a macro of a read-only header, and a name declared by a block-scope `extern`. The next pass
    prints the same command again. Use `stay` for the entity, and report the form.
-3. **Places that no build compiles.** With a plan made with `--closed-world`, this version of `slip rename`
-   changes such a place and lists it as written unjudged. The next version leaves these places as they are by
-   default, and lists them.
+3. **Places that no build compiles.** With a plan made with `--closed-world`, `slip rename` leaves such a
+   place as it is and lists it (changed in v0.10). `--write-unjudged` writes these places too, and lists them
+   as written unjudged.
 4. **Templates that nothing instantiates.** A call in a template that no command instantiates has no result to
    compare. It is not judged and not listed.
 5. **An entity of the destination without its name.** The other side of a `collision/binding` can appear as a
@@ -323,12 +325,46 @@ accept a reader without the build compiler when its own digest of the results is
 7. **Gaps that only follow a collision.** The first list can hold `gap` items that are there only because a
    collision is: they are marked `after` that item, and they go when it is resolved. Do not resolve them and do
    not report them as gaps. Read and report the root counts (`conflicts root_label`, `conflicts root_class`).
-8. **A `proof` item names units, not symbols.** The item of a reader that the compiled comparison refused says
-   `N symbols named` and lists the units held back for it, so the members of one class count once. The number
-   of symbols that differ can be larger. `first at` is right. The next version counts and names the symbols.
+8. **A `proof` item of the kind `compiled`** counts and names the symbols that differ (`symbols_differing`,
+   changed in v0.10). The message names the first three; the count is whole.
 9. **Two rare shapes of the list.** A function with internal linkage that a header defines can be shown with
    the side of another entity of the same name and type. One text that is included inside two different
    namespaces gives one item for both. In both cases the verdict of the run is right; only the item is not.
+
+10. **A symbol name written by hand.** An `asm` label on an explicit specialization or on a friend that spells
+    the symbol of a renamed function is not seen: the rename is written, and the result does not link.
+11. **A renamed name written qualified inside a printing macro's argument** (`CHECK(old::f(x))`) refuses the
+    rename (`finding changed`). Written unqualified, the rename is accepted since v0.10.
+12. **A text that the preprocessor makes from a name** (`#x` of an argument that names a moved entity, the
+    message of an assertion) changes with a move. Where such a text reaches a type or a constant that the
+    records compare, the reader is refused with `Changed` items of the class `proof` and no step. Report the
+    count; the next version judges these readers by the front end's digest of the resolved program.
+13. **An entity can stay although no `stay` line names it,** when Slip cannot write one of the namespace blocks
+    that hold it (the log says `not written`, the census of rules `S6:pin`). The run can still publish. Report
+    the number; the next version lists each such block as a gap and proposes the `stay` lines.
+
+## A whole code base: measure first
+
+A first run over every command of a large code base is a **measurement**. Do not resolve its list. One refused
+reader stops the publication, so the list of a first run is long, and most of it repeats a few causes. What the
+run is for:
+
+- **Does the front end read every command** (Part A of the first look, on the whole database): the number of
+  commands, how many parse, and the error classes of those that do not, as `counts.py` prints them.
+- **Time and memory**: the wall time of each phase and the largest resident memory of any process. Take them
+  from the summary and the log; for the top process use `/usr/bin/time -v` in front of the command of Step 1.
+  Give `-j` the cores you have and `--memory` what all workers together may use.
+- **The plan**: entities proposed to move, and those that stay, by rule (the census in the log).
+- **The causes**: `conflicts root_label`, `conflicts root_class`, `conflicts kind`, `blocked_readers_distinct`,
+  and who decided. Not the items themselves.
+
+If it runs out of memory or of time, that is the result: stop it with SIGTERM (never SIGKILL the top `slip`
+process), and report the phase it was in, the last `wall` and `peak_rss` lines and the size of the store. If a
+command does not parse, the pass stops before judging: report Part A's counts, take those commands out as
+"Between A and B" says, and run the pass on the rest.
+
+The number of blocked readers of such a run is an upper bound, not the state of the tool: limits 6, 12 and 13
+block readers that the next version accepts.
 
 ## A gap is a defect of the tool
 

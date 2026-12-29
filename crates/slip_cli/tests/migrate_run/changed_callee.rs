@@ -119,8 +119,16 @@ pub(super) fn edges_only(ran: &Ran, file: &str) {
     assert!(!pairs.is_empty() && pairs.iter().all(tried), "{}: {pairs:?}", ran.at);
     let (counters, _) = judged(ran, file);
     assert_eq!(counters.get("found_differs"), Some(&0), "{}: {counters:?}", ran.at);
-    let units = pairs.len() as u64;
-    assert_eq!(counters.get("refused.no_unit"), Some(&units), "{}: {counters:?}", ran.at);
+    none_relaxed(&counters, &ran.at);
+}
+
+/// No unit of the two images has a relaxed digest. So verify compared none, and since
+/// WP-875 it does not count the pairs that have none (`spec/verify.md`,
+/// `verify.relaxed.refused.no_unit`).
+fn none_relaxed(counters: &BTreeMap<String, u64>, at: &str) {
+    for name in ["sets_only", "refused", "refused.no_unit"] {
+        assert_eq!(counters.get(name), None, "{at}: {counters:?}");
+    }
 }
 
 /// The image is wrong in a decided record: a callee, a type, a value or a match.
@@ -144,10 +152,10 @@ fn refused(ran: &Ran, compiler: &Compiler, standard: &str, names: &[&str], why: 
     assert_eq!(found, want, "{}", ran.at);
     // The operand units and the bindings have no relaxed digest, and what is an attempt
     // in one image is not asked for one.
+    none_relaxed(&counters, &ran.at);
     let count = |name: &str| counters.get(name).copied().unwrap_or(0);
-    let compared = count("refused.no_unit") + count("attempts_unproven");
     let rows = names.len() as u64;
-    assert_eq!(compared, rows, "{}: {counters:?}", ran.at);
+    assert!(count("attempts_unproven") <= rows, "{}: {counters:?}", ran.at);
     // What the operands of the class are of is its assertion, and that is a member
     // with another key in each image.
     let keys =
