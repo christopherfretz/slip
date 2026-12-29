@@ -1994,7 +1994,8 @@ OutcomeRow    := kind: RowKind           function = 1 | variable = 2 | member_in
   `different`, `added` or `removed`; `reasons` strictly ascending by text, none
   empty, each with a row, and together as many as `live.unknown`; `rows` has the
   unequal live pairs, 50 at most, or all of them if the unit is `equal_in_core` and each
-  has the component `name_text` alone (WP-963); no listed row is `equal`; a component is set
+  has `name_text`, `spelled_text` or both and no `position` (WP-963, WP-982); no listed row is
+  `equal`; a component is set
   exactly for `equal_in_core`, and `reason` is not empty exactly for `unknown`.
 - The section is part of no digest.
 - JSON form: the fields in this order. The counts are an object by verdict, an
