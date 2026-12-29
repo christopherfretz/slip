@@ -2,7 +2,10 @@
 """Counts of one census (`slip parse`) and of one run (`slip migrate run`).
 
     counts.py --parse-out F --parse-err F
-              [--summary F] [--rounds-dir D --store D --slip BIN]
+              [--summary F] [--rounds-dir D --store D --slip BIN] [--conflicts F]
+
+Each group of options can stand alone. `--conflicts` takes the `conflicts.json`
+of a run that published nothing.
 
 Every printed word is a word of this file, or `judgment_` with the number of a
 judgment, and every value is a whole number.
@@ -276,6 +279,42 @@ ROW_PLACES = (
     "not_known_compiled", "compiled_by_no_reader",
 )
 
+# The words of `conflicts.json`.
+LIST_LABELS = words("conflict gap")
+LIST_CLASSES = words("""
+    collision/declaration collision/binding spelling proof unattributed search_budget
+""")
+LIST_STATES = words("open waived looked_past")
+LIST_STEPS = words("rename stay waive rerun")
+LIST_READERS = ("total", "accepted", "not_parsed", "refused", "no_verdict")
+LIST_BLOCKED = ("not_parsed", "refused", "no_verdict")
+LIST_DECIDED = (
+    "decided_by_records", "decided_by_compiler_equal_rows",
+    "decided_by_compiler_differing_rows", "not_decided", "decided_by_digest",
+)
+# The kind of an item is a word of the judge or the front end's name of an error.
+LIST_KINDS = words("""
+    denotes_other ownership_merge ownership_split ownership_unkeyable ownership_incomplete
+    ownership_pending split spelling slot not_publishable no_answer no_verdict map_failed
+    definition_recheck unverified error diagnostic compiled compiled/image_rejected
+    compiled/not_compared digest_different digest_unknown digest_disagrees
+    Changed Removed Added Indeterminate DerivedChanged DerivedIndeterminate DerivedOnlyPre
+    DerivedOnlyPost SideEffectUnplaced
+    sema_redefinition sema_redefinition_different_concept sema_redefinition_different_kind
+    sema_redefinition_different_namespace_alias sema_redefinition_different_type
+    sema_redefinition_different_typedef sema_redefinition_of_enumerator
+    sema_default_arg_redefinition sema_undeclared_use sema_undeclared_var_use
+    sema_undeclared_var_use_suggest sema_no_member sema_no_member_template
+    sema_no_member_template_suggest sema_ambiguous_reference sema_addr_ovl_ambiguous
+    sema_addr_ovl_no_match sema_ovl_ambiguous_call sema_ovl_ambiguous_conversion
+    sema_ovl_ambiguous_ctor sema_ovl_ambiguous_member_call sema_ovl_ambiguous_oper_binary
+    sema_ovl_ambiguous_oper_unary sema_ovl_diff_return_type sema_ovl_no_viable_ctor
+    sema_ovl_no_viable_function_in_call sema_unknown_typename sema_typename_nested_not_found
+    sema_typename_nested_not_found_enable_if sema_not_found_by_two_phase_lookup
+    sema_static_assert_failed sema_static_assert_failed_msg
+    sema_static_assert_requirement_failed sema_static_assert_requirement_failed_msg
+""")
+
 # The words that this script puts around those.
 OWN = words("""
     accepted attempted by_class by_rule by_state census command control excluded forward_stop hold holds
@@ -285,6 +324,11 @@ OWN = words("""
     total unpublished vbo verified verify_round wall_ms
     movers stayers followers unexplained survey plan apply coordinator other
     first_plan sites emitted_readers emitted_result unconfirmed_now released_rows
+    conflicts items label class kind state root later_error root_label root_class
+    blocked_readers_distinct
+    blocked_readers_summed_over_items blocked_readers_no_total_in_file proposed_movers
+    declared_stays tool_gaps look_past_plans ready_step ready_step_workaround
+    without_ready_step
 """) | CLASS_NAMES
 
 ALL_WORDS = frozenset().union(
@@ -292,6 +336,7 @@ ALL_WORDS = frozenset().union(
     EXCLUDED, STATUSES, ENDS, STOPS, RULES, ARMS, SITES, WHYS, HOLD_STATES, NOT_WAIVED_RULES,
     CAUSE_STATES, CAUSE_AREAS, FIXED_CAUSES, FINDINGS, NOT_WAIVED_KINDS, CAUSES,
     CAUSE_FAMILIES, SPELL_CODES, KEY_KINDS, OWN, CLASS_HEADS, PLACES,
+    LIST_LABELS, LIST_CLASSES, LIST_STATES, LIST_STEPS, LIST_READERS, LIST_DECIDED, LIST_KINDS,
 )
 
 # The first word of the lines of one judgment.
@@ -306,6 +351,7 @@ ERRORS = {
     "rounds": "counts.py: no readable site-ladders file with a verify round in --rounds-dir",
     "store": "counts.py: not exactly one plan of --store has that verify round",
     "slip": "counts.py: --slip cannot read a shard of --store",
+    "conflicts": "counts.py: cannot read the file of --conflicts as a list of causes",
     "label": "counts.py: refused to print a word or a value that is not allowed",
     "internal": "counts.py: stopped by an error in the script or in the form of a file",
 }
@@ -678,6 +724,66 @@ def count_judgment(label, verify_round, store, slip):
     emit_tally(label + " not_waived", refused)
 
 
+# The list of causes.
+
+def ready_steps(item):
+    """The kinds of step of `item` whose line can be used as it stands."""
+    found = set()
+    for step in rows(item.get("resolutions")):
+        line = step.get("line")
+        if isinstance(line, str) and line and step.get("needs") is None:
+            label = "ready_step_workaround" if step.get("workaround") is True else "ready_step"
+            found.add(label + " " + known(LIST_STEPS, step.get("step")))
+    return found
+
+
+def count_conflicts(listed):
+    items = rows(listed.get("items"))
+    emit("conflicts items", len(items))
+    for order, label in ((1, "root"), (2, "later_error")):
+        emit("conflicts " + label, sum(number(i.get("order")) == order for i in items))
+    for field, allowed in (("label", LIST_LABELS), ("class", LIST_CLASSES),
+                           ("kind", LIST_KINDS), ("state", LIST_STATES)):
+        emit_tally("conflicts " + field,
+                   tally_field(items, field, lambda word, allowed=allowed: known(allowed, word)))
+
+    # The roots alone: a later error can vanish with the item it comes after.
+    roots = [i for i in items if number(i.get("order")) == 1]
+    for field, allowed in (("label", LIST_LABELS), ("class", LIST_CLASSES)):
+        emit_tally("conflicts root_" + field,
+                   tally_field(roots, field, lambda word, allowed=allowed: known(allowed, word)))
+
+    # A reader can stand under more than one item, so the sum can be larger
+    # than the number of readers. The header tells them apart.
+    readers = obj(listed.get("readers"))
+    for field in LIST_READERS:
+        emit_number("conflicts readers " + field, readers.get(field))
+    blocked = [number(readers.get(field)) for field in LIST_BLOCKED]
+    if None in blocked:
+        emit("conflicts blocked_readers_no_total_in_file", 1)
+    else:
+        emit("conflicts blocked_readers_distinct", sum(blocked))
+    emit("conflicts blocked_readers_summed_over_items",
+         sum(number(obj(item.get("readers")).get("count")) or 0 for item in items))
+
+    for field in LIST_DECIDED:
+        emit_number("conflicts " + field, listed.get(field))
+    emit_number("conflicts proposed_movers", listed.get("proposed"))
+    emit_number("conflicts declared_stays", listed.get("declared_stays"))
+    emit_number("conflicts look_past_plans", obj(listed.get("look_past")).get("plans"))
+    emit("conflicts tool_gaps", len(rows(listed.get("tool_gaps"))))
+
+    # An item counts once under each kind of step that it has.
+    steps, without = {}, 0
+    for item in items:
+        found = ready_steps(item)
+        for step in found:
+            add(steps, step)
+        without += not found
+    emit_tally("conflicts", steps)
+    emit("conflicts without_ready_step", without)
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise Stop("usage")
@@ -685,13 +791,14 @@ class Parser(argparse.ArgumentParser):
 
 def main(argv):
     parser = Parser(prog="counts.py", add_help=False, allow_abbrev=False)
-    for name in ("parse-out", "parse-err", "summary", "rounds-dir", "store", "slip"):
+    for name in ("parse-out", "parse-err", "summary", "rounds-dir", "store", "slip",
+                 "conflicts"):
         parser.add_argument("--" + name)
     args = parser.parse_args(argv)
     judgment = (args.rounds_dir, args.store, args.slip)
     if (args.parse_out is None) != (args.parse_err is None) \
             or any(judgment) != all(judgment) \
-            or not (args.parse_out or args.summary or all(judgment)):
+            or not (args.parse_out or args.summary or args.conflicts or all(judgment)):
         raise Stop("usage")
     if args.parse_out is not None:
         count_parse(read_text(args.parse_out, "parse_out"),
@@ -703,6 +810,11 @@ def main(argv):
         count_summary(summary)
     if all(judgment):
         count_judgments(*judgment)
+    if args.conflicts is not None:
+        listed = read_json(args.conflicts, "conflicts")
+        if not isinstance(listed, dict) or not isinstance(listed.get("items"), list):
+            raise Stop("conflicts")
+        count_conflicts(listed)
 
 
 def run(argv):

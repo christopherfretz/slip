@@ -126,6 +126,47 @@ SHARDS = [
     }},
 ]
 
+# Every field that holds text holds "secret" where the script knows no word for it.
+CONFLICTS = {
+    "version": 1, "owned": 40, "proposed": 30, "declared_stays": 2,
+    "readers": {"total": 12, "accepted": 6, "not_parsed": 3, "refused": 2, "no_verdict": 1},
+    "classes": {"collision/declaration": 1, "proof": 1, "secret": 1}, "conflict": 1, "gap": 3,
+    "decided_by_records": 4, "decided_by_compiler_equal_rows": 2,
+    "decided_by_compiler_differing_rows": 0, "not_decided": 6,
+    "look_past": {"plans": 2, "stays": ["secretns::secret"], "refused": "secret"},
+    "tool_gaps": [{"id": "secret", "what": "secret"}],
+    "items": [
+        {"id": "secret", "class": "collision/declaration", "kind": "sema_redefinition",
+         "label": "conflict", "state": "looked_past", "order": 1, "seen_past": ["secret"],
+         "tried": [{"spelling": "secret::secret", "refuted_by": ["secret"]}],
+         "blocks": "not_parsed",
+         "readers": {"count": 3, "first": ["secret.cpp"], "witness": "secret",
+                     "named": [{"reader": "secret.cpp", "first_error": "secret"}]},
+         "place": {"file": "/srv/secret.h", "line": 3, "column": 5, "image": {"file": "secret"}},
+         "declaration": "class secret;", "symbol": "_Z6secret", "message": "secret",
+         "entities": [{"name": "secret", "kind": "secret", "key": "secret", "role": "subject",
+                       "side": "moves", "owned": True, "local_to": "secret"}],
+         "evidence": "secret", "keys": {"rule": "secret", "image": "secret"},
+         "resolutions": [
+             {"step": "rename", "line": "rename secret::a secret_b class",
+              "command": "slip rename --from secret", "effect": "secret"},
+             {"step": "stay", "line": "stay secret::a", "command": None, "effect": "secret"}],
+         "report": "secret"},
+        {"class": "collision/binding", "kind": "denotes_other", "label": "conflict",
+         "state": "open", "order": 1, "readers": {"count": 2},
+         "resolutions": [{"step": "rename", "line": "rename secret::a b", "command": None,
+                          "effect": "secret", "needs": "secret"}]},
+        {"class": "proof", "kind": "compiled/image_rejected", "label": "gap", "state": "open",
+         "order": 2, "after": "secret", "readers": {"count": 2}, "causes": "secret",
+         "evidence": {"id": "secret", "digest": [{"secret": "secret"}]},
+         "resolutions": [{"step": "stay", "line": "stay @secret", "effect": "secret",
+                          "workaround": True}]},
+        {"class": "unattributed", "kind": "sema_secret", "label": "gap", "state": "open",
+         "order": 1, "readers": {"count": 1}, "place": None,
+         "resolutions": [{"step": "rerun", "line": None, "effect": "secret"}]},
+    ],
+}
+
 FAKE_SLIP = """#!%s
 import os, sys
 assert os.environ["SLIP_HARNESS"] == "1" and sys.argv[1] == "dump"
@@ -172,6 +213,7 @@ class Case(unittest.TestCase):
         self.write("out", out)
         self.write("err", err)
         self.write("summary", json.dumps(summary))
+        self.write("conflicts", json.dumps(CONFLICTS))
         self.write("rounds/site-ladders-7.json", json.dumps(dict(LADDERS, verify_round=5)))
         self.write("rounds/site-ladders-4.json", json.dumps(ladders))
         for i, shard in enumerate(shards):
@@ -180,6 +222,7 @@ class Case(unittest.TestCase):
 
     CENSUS = ["--parse-out", "out", "--parse-err", "err"]
     RUN = ["--summary", "summary"]
+    LIST = ["--conflicts", "conflicts"]
     JUDGMENT = ["--rounds-dir", "rounds", "--store", "store", "--slip", "slip"]
 
     def counts(self, options):
@@ -211,6 +254,28 @@ class Leaks(Case):
                 self.write("summary", json.dumps(summary))
                 self.check_clean(self.RUN)
 
+    def test_every_field_of_the_list(self):
+        for text in HOSTILE:
+            for listed in spoil(CONFLICTS, text):
+                self.write("conflicts", json.dumps(listed))
+                self.check_clean(self.LIST)
+
+    def test_every_string_of_the_list_at_once(self):
+        def fill(value, text):
+            if isinstance(value, dict):
+                return {key: fill(inner, text) for key, inner in value.items()}
+            if isinstance(value, list):
+                return [fill(inner, text) for inner in value]
+            return text if isinstance(value, str) else value
+        for text in HOSTILE:
+            self.write("conflicts", json.dumps(fill(CONFLICTS, text)))
+            self.assertEqual(self.check_clean(self.LIST), 0)
+            _, out, _ = self.counts(self.LIST)
+            self.assertRegex(out, r"(?m)^conflicts kind other +4$")
+            for part in re.findall(r"\w{4,}", text):
+                if part not in ("macro_body", "member", "named", "unaccounted", "word"):
+                    self.assertNotIn(part, out)
+
     def test_every_field_of_the_judgment(self):
         # The dump of a shard is read in this process: a process for each is slow.
         real = counts.dump
@@ -241,6 +306,9 @@ class Leaks(Case):
             ["--parse-out", "out"],
             ["--summary", "secret-none"],
             ["--summary", "out"],
+            ["--conflicts", "secret-none"],
+            ["--conflicts", "out"],
+            ["--conflicts", "summary"],
             ["--secret-option", "secret"],
             ["--rounds-dir", "store", "--store", "store", "--slip", "slip"],
             ["--rounds-dir", "rounds", "--store", "rounds", "--slip", "slip"],
@@ -385,6 +453,40 @@ class Values(Case):
         self.assertEqual({k: got.get(k) for k in want}, want)
         self.assertEqual(sum(int(got["judgment_2 " + k])
                              for k in ("verified", "vbo", "rejected", "not_parsed")), 1)
+
+    def test_conflicts(self):
+        got = self.lines(self.LIST)
+        want = {"items": 4, "root": 3, "later_error": 1, "label conflict": 2, "label gap": 2,
+                "root_label conflict": 2, "root_label gap": 1,
+                "root_class collision/declaration": 1, "root_class collision/binding": 1,
+                "root_class unattributed": 1,
+                "class collision/declaration": 1, "class collision/binding": 1,
+                "class proof": 1, "class unattributed": 1, "kind sema_redefinition": 1,
+                "kind denotes_other": 1, "kind compiled/image_rejected": 1, "kind other": 1,
+                "state open": 3, "state looked_past": 1,
+                "readers total": 12, "readers accepted": 6, "readers not_parsed": 3,
+                "readers refused": 2, "readers no_verdict": 1,
+                "blocked_readers_distinct": 6, "blocked_readers_summed_over_items": 8,
+                "decided_by_records": 4, "decided_by_compiler_equal_rows": 2,
+                "decided_by_compiler_differing_rows": 0, "not_decided": 6,
+                "proposed_movers": 30, "declared_stays": 2, "look_past_plans": 2, "tool_gaps": 1,
+                "ready_step rename": 1, "ready_step stay": 1, "ready_step_workaround stay": 1,
+                "without_ready_step": 2}
+        self.assertEqual(got, {"conflicts " + k: str(v) for k, v in want.items()})
+
+    def test_a_list_without_its_header(self):
+        self.write("conflicts", json.dumps({"items": CONFLICTS["items"]}))
+        got = self.lines(self.LIST)
+        self.assertEqual(got["conflicts blocked_readers_no_total_in_file"], "1")
+        self.assertEqual(got["conflicts blocked_readers_summed_over_items"], "8")
+        self.assertNotIn("conflicts blocked_readers_distinct", got)
+        self.assertNotIn("conflicts not_decided", got)
+
+    def test_the_list_beside_the_summary(self):
+        self.write("summary", json.dumps(dict(SUMMARY, stop_reason="conflicts")))
+        got = self.lines(self.RUN + self.LIST)
+        self.assertEqual(got.get("run_stop conflicts"), "1")
+        self.assertEqual(got.get("conflicts items"), "4")
 
     def test_words_that_the_lists_lacked(self):
         summary = dict(SUMMARY, stop_reason="pass_abandoned")

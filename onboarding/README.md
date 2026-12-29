@@ -1,11 +1,13 @@
 # Onboarding: procedures for trying Slip on a code base
 
-This branch is Slip's proof tool of 2026-12-28 (unlanded, parts not reviewed) plus this folder.
-Start with [first-look.md](first-look.md) to build and try it.
+This branch is Slip's proof tool of 2026-12-29 (unlanded, parts not reviewed) plus this folder.
+Start with [first-look.md](first-look.md) to build and try it. To run a migration, go on with
+[up-front.md](up-front.md).
 
 | Procedure | What it answers |
 |---|---|
 | [`first-look.md`](first-look.md) | Does Slip's front end read this code base, and what stops a first namespace migration run? Read-only. |
+| [`up-front.md`](up-front.md) | A namespace migration in one judged pass: it publishes, or it lists what is in the way; you resolve the list by steps and run again. **A rename edits the checkout.** |
 
 Scripts used by the procedures are in this folder:
 
@@ -20,6 +22,7 @@ Scripts used by the procedures are in this folder:
 ## Rules common to every procedure
 
 1. **Read-only unless the procedure says otherwise.** Slip writes only into the directories it is given.
+   `up-front.md` says otherwise for one command, `slip rename --write`.
 2. **Reports about code that is not public hold no identifying text**: numbers, Slip's own words, compiler
    and library versions, and error texts with every identifier and path replaced.
 3. **Report problems as observed.**
@@ -39,7 +42,28 @@ cargo build --release -p slip_cli --bin slip
 git rev-parse HEAD
 ```
 
-**v0.7, 2026-12-28 (evening)** cures five causes that stopped a run or
+**v0.9, 2026-12-29** changes how a migration is run. Run [up-front.md](up-front.md).
+
+- **One pass and a list.** `migrate run` no longer searches for a set of entities to hold back. It judges
+  the move of everything once. Either every translation unit is accepted and the patch is written, or
+  nothing is written and a list of causes comes out (`conflicts.txt`, `conflicts.json`). Each item is
+  labelled `conflict` (the code is in the way: someone decides) or `gap` (the tool could not write or
+  prove something: a defect to report), and has ready lines for the steps that resolve it.
+- **A steps file** (`--steps`) carries the decisions from run to run: `stay <entity>`, and
+  `rename <entity> <new name>`, which checks that the rename was made.
+- **`slip rename`** makes a rename: a class, a function or a variable gets a name that is free in the
+  destination, judged by the front end's records for every translation unit.
+- **`counts.py --conflicts`** counts a list without a name or a path. The first figures to report are
+  `conflicts root_label` and `conflicts root_class`: how many causes there are, and how many of them are
+  collisions.
+- The front end's revision changed: update the submodule, rebuild, and use a new output directory.
+- The parts of [first-look.md](first-look.md) that set up the build, the database and the compiler
+  wrapper are unchanged, and `up-front.md` starts from them. Its Parts B and C describe the earlier way
+  to run and are not needed any more.
+- The limits known today are at the end of `up-front.md`. The limits listed under v0.7 below still hold
+  where a reader is refused by the compiled comparison.
+
+**v0.7, 2026-12-28 (evening)** cured five causes that stopped a run or
 refused many readers. Three of the five parts are still in review.
 
 - A read-only header that includes a file through a macro
