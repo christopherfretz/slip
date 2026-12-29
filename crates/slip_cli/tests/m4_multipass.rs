@@ -113,6 +113,7 @@ impl MiniTree {
                 kind: TargetKind::Any,
                 new_name: to.as_bytes().to_vec(),
                 dependent: slip_model::transform::Dependent::default(),
+                free_in: Vec::new(),
             }),
             script: None,
         };

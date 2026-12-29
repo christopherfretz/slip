@@ -84,6 +84,7 @@ fn empty() -> Edits {
         instances: Vec::new(),
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in: None,
     }
 }
 
@@ -441,10 +442,11 @@ fn payloads(bytes: &[u8]) -> Vec<(u64, Vec<u8>)> {
 }
 
 fn build(kind: [u8; 4], sections: &[(u64, Vec<u8>)]) -> Vec<u8> {
-    // `TRFM` is at version 2 since WP-139.
+    // `TRFM` is at version 2 since WP-139; versions 3 and 4 are written
+    // for a request with `rebuilt` or `free_in`, which the bases have not.
     let version = match &kind {
         b"SHRD" => Shard::VERSION,
-        b"TRFM" => Transform::VERSION,
+        b"TRFM" => 2,
         _ => 1,
     };
     let mut w = Writer::new(kind, version);
@@ -558,6 +560,7 @@ fn corrupted_transform_requests() {
             kind: TargetKind::Function,
             new_name: b"g".to_vec(),
             dependent: slip_model::transform::Dependent::Offer,
+            free_in: Vec::new(),
         }),
         script: None,
     };

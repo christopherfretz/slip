@@ -92,6 +92,7 @@ fn make_shard(
         instances: Vec::new(),
         insertions,
         insert_groups: Vec::new(),
+        free_in: None,
     };
     edits.normalise();
     let shard = Shard {

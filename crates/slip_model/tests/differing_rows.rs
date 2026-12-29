@@ -262,12 +262,12 @@ fn a_shard_without_the_section_has_none_of_it() {
 }
 
 /// A reader that does not know a critical section refuses the shard: this one
-/// for the ids beside 56, one from before it for 56.
+/// for the ids after the last known one (60, WP-943), one from before 56 for 56.
 #[test]
 fn an_unknown_section_beside_it_is_refused() {
     let bytes = with(every_form()).to_bytes();
     let reader = Reader::open(&bytes, Shard::KIND, Shard::VERSION).unwrap();
-    for id in [60, 63] {
+    for id in [61, 63] {
         let mut w = Writer::new(Shard::KIND, Shard::VERSION);
         for id in reader.ids() {
             w.section(id, reader.section(id).unwrap());

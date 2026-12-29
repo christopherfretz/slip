@@ -294,6 +294,7 @@ impl Fx {
                 kind: TargetKind::Any,
                 new_name: b"g".to_vec(),
                 dependent: slip_model::transform::Dependent::Offer,
+                free_in: Vec::new(),
             }),
             script: None,
         }
@@ -470,6 +471,7 @@ impl Fx {
             },
             insertions: vec![],
             insert_groups: vec![],
+            free_in: None,
         };
         let mut inputs: Vec<FileRef> = ["h.h", "a.cc", "b.cc"]
             .into_iter()

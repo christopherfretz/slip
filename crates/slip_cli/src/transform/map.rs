@@ -129,20 +129,23 @@ pub fn map(
     Ok((input.round, counts))
 }
 
-/// §3: the request of a rename from `--from`, `--to`, `--kind` and
-/// `--dependent` (not given: the request's default, `offer`), with the
-/// ownership of `--owned` and `--readonly` made real paths. `--from` is
-/// split at `::`, a leading `::` ignored (§10.1). A name §3 refuses is a
+/// §3: the request of a rename from `--from`, `--to`, `--kind`, each
+/// `--free-in` (sorted, one given twice kept once) and `--dependent` (not
+/// given: the request's default, `offer`), with the
+/// ownership of `--owned` and `--readonly` made real paths. `--from` and
+/// `--free-in` are split at `::`, a leading `::` ignored (§10.1). A name §3 refuses is a
 /// usage error naming the option, decided before any path is resolved.
 pub fn rename_request(
     from: &[u8],
     to: &[u8],
     kind: Option<TargetKind>,
+    free_in: &[Vec<u8>],
     options: &TransformOptions,
 ) -> Result<Transform, CommandError> {
-    let from_rest = from.strip_prefix(b"::").unwrap_or(from);
-    let target: Vec<Vec<u8>> =
-        if from_rest.is_empty() { Vec::new() } else { split_qualified(from_rest) };
+    let components = |name: &[u8]| {
+        let rest = name.strip_prefix(b"::").unwrap_or(name);
+        if rest.is_empty() { Vec::new() } else { split_qualified(rest) }
+    };
     let mut request = Transform {
         kind: TransformKind::Rename,
         // A placeholder, for checking the names alone.
@@ -153,10 +156,11 @@ pub fn rename_request(
         },
         indivisible: true,
         rename: Some(Rename {
-            target,
+            target: components(from),
             kind: kind.unwrap_or(TargetKind::Any),
             new_name: to.to_vec(),
             dependent: options.dependent.unwrap_or_default(),
+            free_in: Vec::new(),
         }),
         script: None,
     };
@@ -167,6 +171,27 @@ pub fn rename_request(
             "`{option}`: `{}`: {why}",
             String::from_utf8_lossy(value)
         )));
+    }
+    // One at a time, so that the error names the value given.
+    let mut names: Vec<Vec<Vec<u8>>> = Vec::with_capacity(free_in.len());
+    for value in free_in {
+        let name = components(value);
+        if let Some(r) = &mut request.rename {
+            r.free_in = vec![name.clone()];
+        }
+        if let Err(e) = request.validate() {
+            return Err(CommandError::Usage(format!(
+                "`--free-in`: `{}`: {}",
+                String::from_utf8_lossy(value),
+                e.split_once(": ").map_or(e.as_str(), |(_, w)| w)
+            )));
+        }
+        names.push(name);
+    }
+    names.sort_unstable();
+    names.dedup();
+    if let Some(r) = &mut request.rename {
+        r.free_in = names;
     }
     request.ownership = commands::ownership(&options.owned, &options.readonly, &options.rebuilt)
         .map_err(command_error)?
@@ -321,6 +346,7 @@ pub(crate) fn request_of(
         &args::os_bytes(&target.from),
         &args::os_bytes(&target.to),
         target.kind,
+        &target.free_in.iter().map(|n| args::os_bytes(n).into_owned()).collect::<Vec<_>>(),
         options,
     )
     .map_err(failure)?;

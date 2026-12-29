@@ -69,14 +69,28 @@ impl Dependent {
 /// be a second encoding of one value, with another content id.
 const SINCE: u32 = 2;
 
+/// The version that added `ownership.rebuilt` (WP-118 R5.4).
+const SINCE_REBUILT: u32 = 3;
+
+/// The version that added the rename's `free_in` (WP-943).
+const SINCE_FREE_IN: u32 = 4;
+
 /// The message of a version this reader no longer reads.
 const OLD_VERSION: &str = "container version older than supported";
 
 /// The version a request is written in (`spec/edits.md` §3, WP-118 R5.4):
 /// 3 exactly when `ownership.rebuilt` is not empty, so that a request that
-/// declares nothing rebuilt has the bytes and the id it had.
+/// declares nothing rebuilt has the bytes and the id it had; and 4, for the
+/// same reason, exactly when the rename's `free_in` is not empty (WP-943).
+/// Version 4 has the list `rebuilt` too, empty or not.
 fn version_of(t: &Transform) -> u32 {
-    if t.ownership.rebuilt.is_empty() { SINCE } else { Transform::VERSION }
+    if t.rename.as_ref().is_some_and(|r| !r.free_in.is_empty()) {
+        SINCE_FREE_IN
+    } else if t.ownership.rebuilt.is_empty() {
+        SINCE
+    } else {
+        SINCE_REBUILT
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -95,6 +109,9 @@ enum Loc {
     Target,
     TargetAt(usize),
     NewName,
+    /// `rename.free_in` (version 4).
+    FreeIn,
+    FreeInAt(usize),
     Script,
 }
 
@@ -112,6 +129,8 @@ impl Loc {
             Loc::Target => format!("{S}.rename.target"),
             Loc::TargetAt(i) => format!("{S}.rename.target[{i}]"),
             Loc::NewName => format!("{S}.rename.new_name"),
+            Loc::FreeIn => format!("{S}.rename.free_in"),
+            Loc::FreeInAt(i) => format!("{S}.rename.free_in[{i}]"),
             Loc::Script => format!("{S}.script"),
         }
     }
@@ -149,10 +168,10 @@ fn violation(t: &Transform, version: u32) -> Option<(Loc, &'static str)> {
     if let Some((i, what)) = rebuilt_violation(o) {
         return Some((Loc::RebuiltAt(i), what));
     }
-    if version >= 3 && o.rebuilt.is_empty() {
+    if version == SINCE_REBUILT && o.rebuilt.is_empty() {
         return Some((Loc::Rebuilt, V3_NO_REBUILT));
     }
-    if version < 3 && !o.rebuilt.is_empty() {
+    if version < SINCE_REBUILT && !o.rebuilt.is_empty() {
         return Some((Loc::RebuiltAt(0), V2_REBUILT));
     }
     let rename = t.kind == TransformKind::Rename;
@@ -179,6 +198,12 @@ fn violation(t: &Transform, version: u32) -> Option<(Loc, &'static str)> {
         if r.target.last() == Some(&r.new_name) {
             return Some((Loc::NewName, "the new name is the target's last component"));
         }
+        if let Some(v) = free_in_violation(&r.free_in, version) {
+            return Some(v);
+        }
+    }
+    if version >= SINCE_FREE_IN && t.rename.is_none() {
+        return Some((Loc::Rename, V4_NO_FREE_IN));
     }
     match (&t.script, t.kind == TransformKind::Script) {
         (None, true) => Some((Loc::Script, "a script request has no script")),
@@ -186,6 +211,36 @@ fn violation(t: &Transform, version: u32) -> Option<(Loc, &'static str)> {
         _ => None,
     }
 }
+
+/// The rows of `free_in` (WP-943), in order: empty in version 4, or not
+/// empty before it; an entry without a component; a component that is no
+/// name; not strictly ascending.
+fn free_in_violation(list: &[Vec<Vec<u8>>], version: u32) -> Option<(Loc, &'static str)> {
+    if version >= SINCE_FREE_IN && list.is_empty() {
+        return Some((Loc::FreeIn, V4_NO_FREE_IN));
+    }
+    if version < SINCE_FREE_IN && !list.is_empty() {
+        return Some((Loc::FreeIn, V3_FREE_IN));
+    }
+    for (i, name) in list.iter().enumerate() {
+        if name.is_empty() {
+            return Some((Loc::FreeInAt(i), "the namespace has no component"));
+        }
+        if let Some(what) = name.iter().find_map(|c| name_violation(c)) {
+            return Some((Loc::FreeInAt(i), what));
+        }
+    }
+    (1..list.len())
+        .find(|&i| list[i - 1] >= list[i])
+        .map(|i| (Loc::FreeInAt(i), "free_in is not strictly ascending"))
+}
+
+/// A version 4 container with no `free_in` entry: a second encoding of a
+/// version 2 or 3 value (WP-943).
+const V4_NO_FREE_IN: &str = "a version 4 container has no free_in entry";
+/// A value written before version 4 with a `free_in` entry (only a value
+/// in memory can be one; no reader makes it).
+const V3_FREE_IN: &str = "a container before version 4 has a free_in entry";
 
 /// A version 3 container whose `rebuilt` list is empty: a second encoding
 /// of a version 2 value (WP-118 R5.4).
@@ -340,7 +395,7 @@ pub(super) fn encode(t: &Transform, extras: &[Extra<'_>]) -> Vec<u8> {
     enc_list(&mut e, &t.ownership.owned);
     enc_list(&mut e, &t.ownership.readonly);
     let version = version_of(t);
-    if version >= 3 {
+    if version >= SINCE_REBUILT {
         enc_list(&mut e, &t.ownership.rebuilt);
     }
     e.bool(t.indivisible);
@@ -354,6 +409,12 @@ pub(super) fn encode(t: &Transform, extras: &[Extra<'_>]) -> Vec<u8> {
             enc_enum(&mut e, r.kind);
             e.bytes(&r.new_name);
             enc_enum(&mut e, r.dependent);
+            if version >= SINCE_FREE_IN {
+                e.count(r.free_in.len());
+                for name in &r.free_in {
+                    enc_list(&mut e, name);
+                }
+            }
         }
     }
     match &t.script {
@@ -381,6 +442,8 @@ struct Offsets {
     target: usize,
     target_at: Vec<usize>,
     new_name: usize,
+    free_in: usize,
+    free_in_at: Vec<usize>,
     script: usize,
 }
 
@@ -397,6 +460,8 @@ impl Offsets {
             Loc::Target => self.target,
             Loc::TargetAt(i) => self.target_at[i],
             Loc::NewName => self.new_name,
+            Loc::FreeIn => self.free_in,
+            Loc::FreeInAt(i) => self.free_in_at[i],
             Loc::Script => self.script,
         }
     }
@@ -420,8 +485,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Transform, Vec<Extra<'_>>, Digest)
     let owned = dec_bytes_list(&mut d, &mut o.owned_at)?;
     let readonly = dec_bytes_list(&mut d, &mut o.readonly_at)?;
     o.rebuilt = d.offset();
-    let rebuilt =
-        if opened.version >= 3 { dec_bytes_list(&mut d, &mut o.rebuilt_at)? } else { Vec::new() };
+    let rebuilt = if opened.version >= SINCE_REBUILT {
+        dec_bytes_list(&mut d, &mut o.rebuilt_at)?
+    } else {
+        Vec::new()
+    };
     o.indivisible = d.offset();
     let indivisible = d.bool()?;
     o.rename = d.offset();
@@ -431,7 +499,16 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Transform, Vec<Extra<'_>>, Digest)
         let kind = dec_enum(d)?;
         o.new_name = d.offset();
         let new_name = d.bytes()?.to_vec();
-        Ok(Rename { target, kind, new_name, dependent: dec_enum(d)? })
+        let dependent = dec_enum(d)?;
+        o.free_in = d.offset();
+        let free_in = if opened.version >= SINCE_FREE_IN {
+            dec_list(d, Some(&mut o.free_in_at), |d| {
+                dec_list(d, None, |d| Ok(d.bytes()?.to_vec()))
+            })?
+        } else {
+            Vec::new()
+        };
+        Ok(Rename { target, kind, new_name, dependent, free_in })
     })?;
     o.script = d.offset();
     let script = dec_opt(&mut d, |d| {
@@ -464,7 +541,7 @@ pub(super) fn render(t: &Transform, extras: &[Extra<'_>]) -> Value {
         ("owned", json_list(&t.ownership.owned)),
         ("readonly", json_list(&t.ownership.readonly)),
     ];
-    if version >= 3 {
+    if version >= SINCE_REBUILT {
         ownership.push(("rebuilt", json_list(&t.ownership.rebuilt)));
     }
     let transform = object(vec![
@@ -474,12 +551,17 @@ pub(super) fn render(t: &Transform, extras: &[Extra<'_>]) -> Value {
         (
             "rename",
             json_opt(t.rename.as_ref(), |r| {
-                object(vec![
+                let mut members = vec![
                     ("target", json_list(&r.target)),
                     ("kind", json_enum(r.kind)),
                     ("new_name", json_bytes(&r.new_name)),
                     ("dependent", json_enum(r.dependent)),
-                ])
+                ];
+                if version >= SINCE_FREE_IN {
+                    let names = r.free_in.iter().map(|n| json_list(n)).collect();
+                    members.push(("free_in", Value::Array(names)));
+                }
+                object(members)
             }),
         ),
         (
@@ -519,7 +601,7 @@ pub(super) fn read(v: &Value) -> JResult<(Transform, OwnedExtras)> {
         read_record(section, &at, ["kind", "ownership", "indivisible", "rename", "script"])?;
     let kind = read_enum(kind, &at.key("kind"))?;
     let o_at = at.key("ownership");
-    let (owned, readonly, rebuilt) = if s.version >= 3 {
+    let (owned, readonly, rebuilt) = if s.version >= SINCE_REBUILT {
         let [owned, readonly, rebuilt] =
             read_record(ownership, &o_at, ["owned", "readonly", "rebuilt"])?;
         (owned, readonly, Some(rebuilt))
@@ -537,13 +619,24 @@ pub(super) fn read(v: &Value) -> JResult<(Transform, OwnedExtras)> {
     };
     let indivisible = read_bool(indivisible, &at.key("indivisible"))?;
     let rename = read_opt(rename, &at.key("rename"), |v, at| {
-        let [target, kind, new_name, dependent] =
-            read_record(v, at, ["target", "kind", "new_name", "dependent"])?;
+        let (target, kind, new_name, dependent, free_in) = if s.version >= SINCE_FREE_IN {
+            let [target, kind, new_name, dependent, free_in] =
+                read_record(v, at, ["target", "kind", "new_name", "dependent", "free_in"])?;
+            (target, kind, new_name, dependent, Some(free_in))
+        } else {
+            let [target, kind, new_name, dependent] =
+                read_record(v, at, ["target", "kind", "new_name", "dependent"])?;
+            (target, kind, new_name, dependent, None)
+        };
         Ok(Rename {
             target: read_list(target, &at.key("target"), read_bytes)?,
             kind: read_enum(kind, &at.key("kind"))?,
             new_name: read_bytes(new_name, &at.key("new_name"))?,
             dependent: read_enum(dependent, &at.key("dependent"))?,
+            free_in: match free_in {
+                Some(v) => read_list(v, &at.key("free_in"), |n, at| read_list(n, at, read_bytes))?,
+                None => Vec::new(),
+            },
         })
     })?;
     let script = read_opt(script, &at.key("script"), |v, at| {

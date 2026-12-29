@@ -498,6 +498,7 @@ mod tests {
             instances: vec![],
             insertions,
             insert_groups: vec![],
+            free_in: None,
         };
         let movers = |edits: Edits| {
             let mut names = Unwritten::default();

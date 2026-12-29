@@ -16,7 +16,9 @@
 //! 4. The claims: every declaration named like the old name
 //!    ([`decls::claim`]), every written reference whose referent is
 //!    ([`refs::claim`]), and every dependent name ([`dependent::claim_all`]).
-//! 5. The section: derivations joined into claims (§4.3), files indexed,
+//! 5. The answer to the request's `free_in`, when it has one
+//!    ([`free_in::answer`]), with or without a subject.
+//! 6. The section: derivations joined into claims (§4.3), files indexed,
 //!    `Edits::normalise`.
 
 mod claims;
@@ -24,6 +26,7 @@ mod decls;
 mod dependent;
 mod families;
 mod followers;
+mod free_in;
 mod refs;
 mod spec_members;
 mod subjects;
@@ -38,7 +41,7 @@ use slip_kiln::kiln::ast::{Ast, DeclId};
 use slip_kiln::kiln::source::FileId;
 use slip_kiln::sites::Sites;
 use slip_kiln::written::{self, DeclName};
-use slip_model::edits::{Changed, Edits, SCHEME};
+use slip_model::edits::{Changed, Edits, Place, Report, SCHEME, Severity};
 use slip_model::transform::{Rename, TransformKind};
 use slip_model::{Digest, FileRef, Transform};
 
@@ -134,8 +137,22 @@ pub(crate) fn run(
     refs::claim(&mut ctx, &hits);
     dependent::claim_all(&mut ctx);
 
+    let free_in = free_in::answer(&ctx);
     let Ctx { subjects, claims, changed, .. } = ctx;
-    let (files, claims, instances, reports) = claims.finish(files, main)?;
+    let file_ref = files;
+    let (mut files, claims, instances, mut reports) = claims.finish(file_ref, main)?;
+    let free_in = free_in.map(|(answer, found)| {
+        for f in found {
+            // `Edits::normalise` joins a file listed twice.
+            let place = f.at.and_then(|(file, lo, hi)| {
+                files.push(file_ref(file)?);
+                Some(Place { file: (files.len() - 1) as u64, lo, hi })
+            });
+            let severity = Severity::Note;
+            reports.push(Report { place, severity, message: f.message, attached: false });
+        }
+        answer
+    });
     let (subjects, links) = subjects.finish(unit.ast());
     let mut edits = Edits {
         scheme: SCHEME,
@@ -152,6 +169,7 @@ pub(crate) fn run(
         instances,
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in,
     };
     edits.normalise();
     Ok((edits, looked))

@@ -122,6 +122,7 @@ fn make_shard(
         instances: vec![],
         insertions,
         insert_groups,
+        free_in: None,
     };
     edits.normalise();
     let shard = Shard {

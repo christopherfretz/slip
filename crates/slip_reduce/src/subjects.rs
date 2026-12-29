@@ -30,6 +30,10 @@ pub(crate) struct SubjectJoin {
     pub seen: Sample,
     /// The observers whose record sets each flag bit.
     pub flag_seen: [Sample; 4],
+    /// Of the observers whose record sets `name_taken`, those that do not
+    /// answer the request's `free_in` with "taken" (§9.5, WP-943): with
+    /// the ones that do, every observer once.
+    pub name_taken_here: Sample,
 }
 
 fn min_opt(a: Option<u64>, b: Option<u64>) -> Option<u64> {
@@ -40,7 +44,8 @@ fn min_opt(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 }
 
 impl SubjectJoin {
-    pub fn of_record(s: &Subject, index: u64) -> SubjectJoin {
+    /// `taken`: the shard's `free_in` section says the new name is taken.
+    pub fn of_record(s: &Subject, index: u64, taken: bool) -> SubjectJoin {
         let mut flag_seen: [Sample; 4] = Default::default();
         for (bit, seen) in flag_seen.iter_mut().enumerate() {
             if s.flags & (1 << bit) != 0 {
@@ -58,6 +63,11 @@ impl SubjectJoin {
             display: s.display.clone(),
             seen: Sample::one(index),
             flag_seen,
+            name_taken_here: if s.flags & subject_flags::NAME_TAKEN != 0 && !taken {
+                Sample::one(index)
+            } else {
+                Sample::default()
+            },
         }
     }
 
@@ -84,6 +94,7 @@ impl SubjectJoin {
         for (a, b) in self.flag_seen.iter_mut().zip(&o.flag_seen) {
             a.join(b);
         }
+        self.name_taken_here.join(&o.name_taken_here);
     }
 
     /// The record of the edit set (§6): `of` only for a follower.
@@ -124,11 +135,14 @@ const FLAG_CAUSES: [(u64, usize, Cause); 4] = [
 
 /// Selects (§5.2 rule 2): the least set holding every seed, closed under
 /// links in both directions, and holding a follower once every entity in
-/// its `of` is selected.
+/// its `of` is selected. `taken` are the observers that found the new name
+/// taken in a namespace of the request's `free_in` (§9.5, WP-943): with one,
+/// every seed is refused `name_taken`, whether that observer has it or not.
 pub(crate) fn select(
     subjects: &BTreeMap<Digest, SubjectJoin>,
     links: &BTreeSet<(Digest, Digest)>,
     rename: bool,
+    taken: &Sample,
 ) -> Selection {
     let mut adjacent: BTreeMap<Digest, Vec<Digest>> = BTreeMap::new();
     for &(a, b) in links {
@@ -179,7 +193,11 @@ pub(crate) fn select(
         // so it is in `subjects` (an `Input` error otherwise).
         let Some(s) = subjects.get(id) else { continue };
         for (flag, bit, cause) in FLAG_CAUSES {
-            if s.flags & flag != 0 {
+            if cause == Cause::NameTaken && s.role == Role::Seed && taken.observers > 0 {
+                let mut sample = s.name_taken_here.clone();
+                sample.join(taken);
+                refusals.push(SubjectRefusal { cause, subject: Some(*id), sample });
+            } else if s.flags & flag != 0 {
                 refusals.push(SubjectRefusal {
                     cause,
                     subject: Some(*id),

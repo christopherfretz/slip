@@ -1441,3 +1441,103 @@ fn declared_derives_tokens_from_dependent_pieces_and_ignores_instances() {
     assert_eq!(decl_dep_inst, decl_dep);
     assert_eq!(decl_dep_inst.to_bytes(), dep_bytes);
 }
+
+// ---------------------------------------------------------------------------
+// §9.5: a rename's `free_in` (WP-943)
+
+/// The rename of `n::f` with `free_in` `a` and `b`.
+fn free_in_rename() -> slip_model::transform::Transform {
+    let mut t = rename();
+    t.rename.as_mut().unwrap().free_in = vec![vec![b"a".to_vec()], vec![b"b".to_vec()]];
+    t
+}
+
+/// `s` with its answer as given.
+fn answering(s: ShardB, answer: Option<(&[u64], bool)>) -> Shard {
+    let mut s = s.build();
+    if let Some(e) = &mut s.edits {
+        e.free_in = answer.map(|(declared, taken)| slip_model::edits::FreeIn {
+            declared: declared.to_vec(),
+            taken,
+        });
+    }
+    s
+}
+
+/// §9.5, §5.2: the observers that found the name taken refuse every seed,
+/// one of them without the subject; with `name_taken` of the subject itself
+/// each observer counts once.
+#[test]
+fn free_in_taken_refuses_the_seeds_over_all_observers() {
+    let r = free_in_rename();
+    let shards = vec![
+        answering(
+            ShardB::new(0).seed(d(1)).claim(the_edit(A, 0, 1, "g").subjects(&[d(1)])),
+            Some((&[0], false)),
+        ),
+        answering(ShardB::new(1), Some((&[1], true))),
+        answering(
+            ShardB::new(2).seed(d(1)).flags(d(1), subject_flags::NAME_TAKEN),
+            Some((&[], true)),
+        ),
+        answering(
+            ShardB::new(3).seed(d(1)).flags(d(1), subject_flags::NAME_TAKEN),
+            Some((&[], false)),
+        ),
+    ];
+    let set = run(&r, &Store::new(shards), "free-in-taken").unwrap().edits;
+    assert_eq!(set.state, SetState::Refused);
+    assert_eq!(causes(&set), vec![Cause::NameTaken]);
+    assert_eq!(set.refusals[0].subject, Some(d(1)));
+    assert_eq!(set.refusals[0].observers, 3);
+    assert_eq!(set.refusals[0].first, vec![observer(1), observer(2), observer(3)]);
+}
+
+/// §9.5: declared by some observer and taken by none, the set is accepted;
+/// one namespace nobody declares is an error that names it alone, and says
+/// how many observers did not answer.
+#[test]
+fn free_in_asks_that_some_observer_declares_each_namespace() {
+    let r = free_in_rename();
+    let shards = |second: &'static [u64]| {
+        vec![
+            answering(
+                ShardB::new(0).seed(d(1)).claim(the_edit(A, 0, 1, "g").subjects(&[d(1)])),
+                Some((&[0], false)),
+            ),
+            answering(ShardB::new(1), Some((second, false))),
+            answering(ShardB::new(2).status(Status::Diagnosed), None),
+        ]
+    };
+    let two = shards(&[1])[..2].to_vec();
+    let set = run(&r, &Store::new(two), "free-in-declared").unwrap().edits;
+    assert_eq!(set.state, SetState::Accepted, "{:?}", set.refusals);
+    let e = run(&r, &Store::new(shards(&[0])), "free-in-undeclared").unwrap_err();
+    assert_eq!(e, ReduceError::Undeclared { namespaces: vec!["b".to_owned()], not_ok: 1 });
+    let text = "free-in: no observer declares the namespace `b` (1 observer(s) did not answer)";
+    assert_eq!(e.to_string(), text);
+    // No observer answers: the set says why, not this.
+    let none = vec![answering(ShardB::new(0).status(Status::Diagnosed), None)];
+    let set = run(&r, &Store::new(none), "free-in-no-answer").unwrap().edits;
+    assert!(causes(&set).contains(&Cause::NoObserver), "{:?}", set.refusals);
+}
+
+/// §5.1: a shard answers exactly when it is asked, and only what it is
+/// asked.
+#[test]
+fn free_in_answers_that_do_not_match_the_request_are_input_errors() {
+    let r = free_in_rename();
+    for (request, answer, want) in [
+        (&r, None, "the request has free_in and the shard no free_in section"),
+        (&r, Some((&[2][..], false)), "free_in.declared names a namespace the request does not"),
+        (
+            &rename(),
+            Some((&[][..], false)),
+            "the shard has a free_in section and the request no free_in",
+        ),
+    ] {
+        let store = Store::new(vec![answering(ShardB::new(0).seed(d(1)), answer)]);
+        let (o, m) = input_error(run(request, &store, "free-in-mismatch"));
+        assert_eq!((o, m.as_str()), (observer(0), want));
+    }
+}

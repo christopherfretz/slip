@@ -278,6 +278,7 @@ fn map_shard(
         instances: vec![],
         insertions,
         insert_groups: vec![],
+        free_in: None,
     };
     edits.normalise();
     let shard = Shard {

@@ -533,6 +533,7 @@ fn sample() -> Edits {
         ],
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in: None,
     }
 }
 
@@ -565,6 +566,7 @@ fn failed_run() -> Edits {
         instances: Vec::new(),
         insertions: Vec::new(),
         insert_groups: Vec::new(),
+        free_in: None,
     }
 }
 
@@ -2245,6 +2247,7 @@ fn rename_request() -> Transform {
             kind: TargetKind::Function,
             new_name: b"g".to_vec(),
             dependent: slip_model::transform::Dependent::Offer,
+            free_in: Vec::new(),
         }),
         script: None,
     }
@@ -2284,8 +2287,15 @@ fn raw_transform(t: &Transform) -> (Vec<u8>, Vec<(String, usize)>) {
     list(&mut r, &format!("{S}.ownership.readonly"), &t.ownership.readonly);
     // Version 3 (WP-118 R5.4): `rebuilt` after `readonly`, exactly when
     // it is not empty.
-    let version = if t.ownership.rebuilt.is_empty() { 2 } else { 3 };
-    if version == 3 {
+    // Version 4 (WP-943): `free_in` after `dependent`, exactly when it is
+    // not empty, and then `rebuilt` either way.
+    let free_in = t.rename.as_ref().is_some_and(|n| !n.free_in.is_empty());
+    let version = match (free_in, t.ownership.rebuilt.is_empty()) {
+        (true, _) => 4,
+        (false, true) => 2,
+        (false, false) => 3,
+    };
+    if version >= 3 {
         list(&mut r, &format!("{S}.ownership.rebuilt"), &t.ownership.rebuilt);
     }
     r.mark(format!("{S}.indivisible"));
@@ -2298,6 +2308,17 @@ fn raw_transform(t: &Transform) -> (Vec<u8>, Vec<(String, usize)>) {
         r.e.bytes(&n.new_name);
         r.mark(format!("{S}.rename.dependent"));
         r.e.uv(n.dependent as u64);
+        if version == 4 {
+            r.mark(format!("{S}.rename.free_in"));
+            r.e.count(n.free_in.len());
+            for (i, name) in n.free_in.iter().enumerate() {
+                r.mark(format!("{S}.rename.free_in[{i}]"));
+                r.e.count(name.len());
+                for c in name {
+                    r.e.bytes(c);
+                }
+            }
+        }
     });
     r.mark(format!("{S}.script"));
     r.opt(t.script.as_ref(), |r, s| {
@@ -2581,21 +2602,24 @@ fn transform_structural() {
 // spec/edits.md §3 (WP-139): `TRFM` is at version 2, which has the
 // rename's `dependent`; version 1 is refused, from bytes
 // (`UnsupportedVersion` at the version field) and from JSON (at
-// `version`); version 4 is newer than supported (3 is read since WP-118,
-// and a version 2 payload under it is not a version 3 one). `refuse`
+// `version`); version 5 is newer than supported (3 is read since WP-118
+// and 4 since WP-943, and a version 2 payload under either is not one of
+// that version). `refuse`
 // round-trips.
 #[test]
 fn transform_version_1_is_refused() {
     let bytes = rename_bytes();
     let payload = &bytes[payload_at(&bytes, 1)..bytes.len() - 33];
-    for v in [1u32, 4] {
+    for v in [1u32, 5] {
         let mut w = Writer::new(*b"TRFM", v);
         w.section(1, payload);
         assert_eq!(error(Transform::from_bytes(&w.finish())), (ErrorKind::UnsupportedVersion, 12));
     }
-    let mut w = Writer::new(*b"TRFM", 3);
-    w.section(1, payload);
-    assert_eq!(error(Transform::from_bytes(&w.finish())).0, ErrorKind::Malformed);
+    for v in [3, 4] {
+        let mut w = Writer::new(*b"TRFM", v);
+        w.section(1, payload);
+        assert_eq!(error(Transform::from_bytes(&w.finish())).0, ErrorKind::Malformed);
+    }
     let mut j = rename_request().to_json();
     set(&mut j, &["version"], Value::Int(1));
     assert_eq!(Transform::from_json(&j).unwrap_err().path, "version");
@@ -2797,4 +2821,155 @@ fn transform_v3_without_rebuilt_is_refused() {
     let mut j = rename_request_v3().to_json();
     set(&mut j, &["version"], Value::Int(2));
     assert!(Transform::from_json(&j).is_err());
+}
+
+// spec/edits.md §3 (WP-943): a request without `free_in` has the bytes and
+// the id it had before the member was added. The ids below were computed by
+// this test at the parent of the commit that added it.
+#[test]
+fn a_request_without_free_in_keeps_its_id() {
+    let id = |t: &Transform| content_id(&t.to_bytes()).unwrap().to_string();
+    assert_eq!(rename_request().to_bytes(), rename_bytes());
+    let have = [id(&rename_request()), id(&rename_request_v3()), id(&script_request())];
+    assert_eq!(
+        have,
+        [
+            "cb3667ba901da6672742f1f60c9aff56315644adfcd8056bc6f1d9819ed60e4d",
+            "dd3302895c40b0b3b351f7c1cedc058c861989de9eb7a684d682416847fe1eac",
+            "fc3267cc241bf22f9f19e367c7bb1637a0372af1b1bd49ecc7d2ee56658a5a7e",
+        ]
+    );
+}
+
+/// A request with `free_in`: each of `names` a qualified name.
+fn free_in_request(names: &[&str]) -> Transform {
+    let mut t = rename_request();
+    t.rename.as_mut().unwrap().free_in = names
+        .iter()
+        .map(|n| {
+            let parts = n.split("::").filter(|_| !n.is_empty());
+            parts.map(|c| c.as_bytes().to_vec()).collect()
+        })
+        .collect();
+    t
+}
+
+// spec/edits.md §3 (WP-943): version 4, byte for byte, exactly when
+// `free_in` is not empty, with the `rebuilt` list empty or not; round trips
+// of the bytes and of the JSON form; another id.
+#[test]
+fn transform_v4_bytes_and_round_trip() {
+    let t = free_in_request(&["a", "a::b"]);
+    let bytes = reseal(hex(&[
+        "53 4c 49 50 1a 0a 00 00  54 52 46 4d  04 00 00 00", // magic, TRFM, version 4
+        "01 23",                                             // transform, 35 bytes:
+        "01",                                                //   rename
+        "01  02 2f 73",                                      //   owned ["/s"]
+        "01  06 2f 73 2f 67 65 6e",                          //   readonly ["/s/gen"]
+        "00",                                                //   rebuilt []
+        "01",                                                //   indivisible
+        "01",                                                //   rename:
+        "02  01 6e  01 66",                                  //     target ["n", "f"]
+        "01",                                                //     function
+        "01 67",                                             //     new_name "g"
+        "00",                                                //     dependent offer
+        "02  01 01 61  02 01 61 01 62",                      //     free_in [a, a::b]
+        "00",                                                //   no script
+        "00",                                                // end
+        RENAME_TRAILER,
+    ]));
+    assert_eq!(t.to_bytes(), bytes);
+    assert_eq!(raw_transform(&t).0, bytes);
+    let mut both = t.clone();
+    both.ownership = three(&[b"/s"], &[b"/s/gen"], &[b"/s/b"]);
+    for t in [&t, &both] {
+        t.validate().unwrap();
+        let bytes = t.to_bytes();
+        assert_eq!(raw_transform(t).0, bytes);
+        assert_eq!(&Transform::from_bytes(&bytes).unwrap(), t);
+        let text = dump(&bytes).unwrap();
+        assert!(text.contains("\"version\": 4") && text.contains("\"free_in\": ["), "{text}");
+        assert_eq!(&Transform::from_json(&parse(&text)).unwrap(), t);
+        assert_eq!(undump(&parse(&text)).unwrap(), bytes);
+    }
+    assert_ne!(content_id(&bytes).unwrap(), content_id(&rename_bytes()).unwrap());
+}
+
+// spec/edits.md §3 (WP-943): the rows of `free_in`, each at its offset and
+// path, in bytes, JSON and memory.
+#[test]
+fn transform_v4_free_in_rules() {
+    let at = |i: usize| format!("sections.transform.rename.free_in[{i}]");
+    let bad = |names: &[&str], i: usize| refused(&free_in_request(names), &at(i));
+    assert_eq!(bad(&["a", ""], 1), "the namespace has no component");
+    assert_eq!(bad(&["a", "b::1"], 1), "not an identifier [A-Za-z_][A-Za-z0-9_]*");
+    assert_eq!(bad(&["a::namespace"], 0), "a keyword of C++");
+    assert_eq!(bad(&["b", "a"], 1), "free_in is not strictly ascending");
+    assert_eq!(bad(&["a", "a"], 1), "free_in is not strictly ascending");
+}
+
+// spec/edits.md §3 (WP-943): a version 4 container without an entry is a
+// second encoding of a version 2 or 3 value, and refused.
+#[test]
+fn transform_v4_without_free_in_is_refused() {
+    let what = "a version 4 container has no free_in entry";
+    let one = free_in_request(&["a"]).to_bytes();
+    let payload = &one[payload_at(&one, 1)..one.len() - 33];
+    // `01 01 01 61` (one name of one component) before `00`, no script.
+    let (head, tail) = payload.split_at(payload.len() - 5);
+    assert_eq!(tail, [1, 1, 1, b'a', 0]);
+    let mut w = Writer::new(*b"TRFM", 4);
+    w.section(1, &[head, &[0, 0]].concat());
+    let e = Transform::from_bytes(&w.finish()).unwrap_err();
+    assert_eq!((e.kind, e.what), (ErrorKind::Malformed, what));
+    let mut j = free_in_request(&["a"]).to_json();
+    set(&mut j, &["sections", "transform", "rename", "free_in"], Value::Array(vec![]));
+    let e = Transform::from_json(&j).unwrap_err();
+    assert_eq!(e.path, "sections.transform.rename.free_in");
+    assert_eq!(e.message, what);
+    // A script request has no rename to hold one.
+    let mut script = script_request();
+    script.ownership = three(&[b"/s"], &[], &[b"/s/b"]);
+    let mut j = script.to_json();
+    set(&mut j, &["version"], Value::Int(4));
+    let e = Transform::from_json(&j).unwrap_err();
+    assert_eq!((e.path.as_str(), e.message.as_str()), ("sections.transform.rename", what));
+}
+
+// spec/model.md §8, spec/edits.md §9.5 (WP-943): section 60 of a map shard:
+// round trips, section 32 unchanged, and each rule.
+#[test]
+fn free_in_section_of_a_map_shard() {
+    use slip_model::edits::FreeIn;
+    let with = |f: Option<FreeIn>| {
+        let mut s = map_shard(sample());
+        s.edits.as_mut().unwrap().free_in = f;
+        s
+    };
+    let section = |bytes: &[u8], id: u64| {
+        let r = slip_model::container::Reader::open(bytes, Shard::KIND, Shard::VERSION).unwrap();
+        r.section(id).map(<[u8]>::to_vec)
+    };
+    let none = with(None).to_bytes();
+    assert_eq!(section(&none, 60), None);
+    for (declared, taken, payload) in
+        [(vec![], false, vec![0, 0]), (vec![0, 2], true, vec![2, 0, 2, 1])]
+    {
+        let s = with(Some(FreeIn { declared, taken }));
+        let bytes = s.to_bytes();
+        assert_eq!(section(&bytes, 60), Some(payload));
+        assert_eq!(section(&bytes, 32), section(&none, 32));
+        assert_eq!(Shard::from_bytes(&bytes).unwrap(), s);
+        assert_eq!(Shard::from_json(&s.to_json()).unwrap(), s);
+        assert_eq!(undump(&parse(&dump(&bytes).unwrap())).unwrap(), bytes);
+    }
+    let s = with(Some(FreeIn { declared: vec![1, 1], taken: false }));
+    let e = s.validate().unwrap_err();
+    assert_eq!(e, "sections.free_in.declared[1]: declared is not strictly ascending");
+    let e = Shard::from_json(&s.to_json()).unwrap_err();
+    assert_eq!(e.path, "sections.free_in.declared[1]");
+    let mut s = map_shard(failed_run());
+    s.edits.as_mut().unwrap().free_in = Some(FreeIn::default());
+    let e = s.validate().unwrap_err();
+    assert_eq!(e, "sections.free_in: a free_in section of a failed run");
 }

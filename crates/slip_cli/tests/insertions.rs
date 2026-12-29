@@ -191,6 +191,7 @@ fn map_shard(
         instances: vec![],
         insertions,
         insert_groups: vec![],
+        free_in: None,
     };
     edits.normalise();
     let shard = Shard {
@@ -475,6 +476,7 @@ fn insert_spelled_obligation_unseen_fails() {
         instances: vec![],
         insertions: vec![ins],
         insert_groups: vec![],
+        free_in: None,
     };
     edits.normalise();
     let mut map_round1 = base_shard;
