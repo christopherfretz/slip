@@ -11,6 +11,7 @@ pub mod claims;
 mod judge;
 mod landings;
 mod nsalias;
+mod outcome;
 mod outcome_map;
 pub mod propose;
 pub mod recheck;
@@ -45,6 +46,7 @@ pub use judge::{
     ExpectedBinding, JudgeAction, JudgeCandidate, JudgeCertificate, JudgeRung, JudgeSite, NextRung,
     PostReason,
 };
+pub use outcome::ReaderOutcome;
 pub use outcome_map::with_judged_move;
 pub use propose::Judge;
 pub use rows::{Cause, Proposal, Row, RowClass, Site, Unclassified};

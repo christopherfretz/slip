@@ -28,6 +28,20 @@ pub struct OutcomeDigest {
     pub rows: Vec<OutcomeRow>,
 }
 
+impl OutcomeDigest {
+    /// Of a reader that has no comparison, for the reason `why`.
+    pub fn unknown(why: &str) -> Self {
+        Self {
+            unit: UnitVerdict::Unknown,
+            reason: crate::formats::clip_message(why).to_owned(),
+            live: RowCounts::default(),
+            not_live: RowCounts::default(),
+            reasons: Vec::new(),
+            rows: Vec::new(),
+        }
+    }
+}
+
 /// The verdict on a unit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum UnitVerdict {
