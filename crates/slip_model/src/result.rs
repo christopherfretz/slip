@@ -27,8 +27,8 @@ pub enum Category {
 
 /// Bit flags on [`Residue::reasons`] (`spec/edits.md` §8.4). Bits 0 and 1
 /// are a `Category::Dependent` entry's (`spec/landed/edits/WP-154.md` §5.6);
-/// bits 2 to 5 a `Category::NotCompiled` entry's (WP-947), of which exactly
-/// one of bits 2 to 4 is set when any is. Every other category has none.
+/// bits 2 to 6 a `Category::NotCompiled` entry's (WP-947), of which exactly
+/// one of bits 2, 3, 4 and 6 is set when any is. Every other category has none.
 pub mod residue_reasons {
     /// Some observer read the token and did not instantiate it.
     pub const NOT_INSTANTIATED: u64 = 1;
@@ -46,8 +46,11 @@ pub mod residue_reasons {
     /// It was edited all the same, and no build judged it; only with
     /// [`DROPPED_ARGUMENT`].
     pub const UNJUDGED: u64 = 32;
+    /// Some reader's parser received it: it is compiled, and no claim is
+    /// about it.
+    pub const RECEIVED: u64 = 64;
     /// The class bits: what the readers' preprocessing records say.
-    pub const CLASSES: u64 = MADE_OPERAND | DROPPED_ARGUMENT | OTHER;
+    pub const CLASSES: u64 = MADE_OPERAND | DROPPED_ARGUMENT | OTHER | RECEIVED;
     /// Every bit a `Category::NotCompiled` entry may have.
     pub const PLACE: u64 = CLASSES | UNJUDGED;
 }

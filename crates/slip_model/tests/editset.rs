@@ -4627,8 +4627,10 @@ fn result_v3_tokens_and_residue_reasons_round_trip_and_invariants() {
 // `not_compiled` place; a result without one keeps its version and bytes.
 #[test]
 fn result_v7_classes_of_uncompiled_places_round_trip_and_invariants() {
-    use slip_model::result::residue_reasons::{DROPPED_ARGUMENT, MADE_OPERAND, OTHER, UNJUDGED};
-    for reasons in [MADE_OPERAND, DROPPED_ARGUMENT, OTHER, DROPPED_ARGUMENT | UNJUDGED] {
+    use slip_model::result::residue_reasons::{
+        DROPPED_ARGUMENT, MADE_OPERAND, OTHER, RECEIVED, UNJUDGED,
+    };
+    for reasons in [MADE_OPERAND, DROPPED_ARGUMENT, OTHER, RECEIVED, DROPPED_ARGUMENT | UNJUDGED] {
         let mut x = result();
         x.residue[2].reasons = reasons;
         x.validate().unwrap();
@@ -4649,9 +4651,15 @@ fn result_v7_classes_of_uncompiled_places_round_trip_and_invariants() {
         let e = TransformResult::from_json(&none).unwrap_err();
         assert_eq!(e.message, "a version 7 result has no classed not_compiled residue");
     }
-    for reasons in
-        [UNJUDGED, MADE_OPERAND | UNJUDGED, MADE_OPERAND | OTHER, DROPPED_ARGUMENT | 1, OTHER | 64]
-    {
+    for reasons in [
+        UNJUDGED,
+        MADE_OPERAND | UNJUDGED,
+        MADE_OPERAND | OTHER,
+        RECEIVED | OTHER,
+        RECEIVED | UNJUDGED,
+        DROPPED_ARGUMENT | 1,
+        OTHER | 128,
+    ] {
         let mut x = result();
         x.residue[2].reasons = reasons;
         let e = x.validate().unwrap_err();

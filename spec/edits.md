@@ -2592,8 +2592,10 @@ need `--allow-residue`, and alone it leaves the exit status 0.
 **Places no build compiles, in a closed world** (WP-947). When the plan
 is declared a closed world (`--closed-world`, `verify.md` §9.3), all of it
 is selected, and `--strict-residue` is not given, the readers of the run
-are every build there is. What none of them compiles does not stop
-`rename`'s `--write` or `--patch`; it is listed.
+are every build there is. A place that none of them received, and that
+every reader of its file classed (below), is compiled in no build: it does
+not stop `rename`'s `--write` or `--patch`, and is listed. A place that
+one reader received, or that one did not class, stops them as everywhere.
 
 Each rename map job of an owned file classes every identifier token that
 spells the old name and that no claim of the shard covers, from the
@@ -2602,14 +2604,17 @@ Over every time the file was entered, the first that holds:
 
 | Class | The record says |
 |---|---|
-| `received` | the parser received the token, and nothing was claimed there |
+| `received` | the parser received the token, or the old name joined from it with nothing (`##`), and nothing was claimed there |
+| none | nothing exact: the file has bytes that are not UTF-8, which Kiln replaces on loading (a byte-order mark is none); the walk is not closed (`Unrecorded`); or a directive that is not the preprocessor's own took the token or one made from it: what a `#pragma` or `_Pragma` names, no record says |
 | `made_operand` | a token made by `#` or `##` was made from it |
 | `dropped_argument` | each time, it is a token of an argument as written in the file, of an expansion that uses that argument nowhere. No macro of the unit has the old name |
-| `other` | anything else: a group not entered, a directive, an argument handed on to another macro |
+| `other` | anything else: a group not entered, a condition, `#define`, `#undef`, `#include` or `#line`, a macro nobody expands, an argument handed on to another macro |
 
-`rename` joins them after reduce (§5): a place is `made_operand` when one
-reader says so, `dropped_argument` when every reader that read the file
-says so, else `other`; without a word of a reader it is not classified.
+`rename` joins them after reduce (§5), over every reader of the file under
+any of its names: a place is `received` when one reader says so; else not
+classified when one reader has no class for it, or two saw different bytes;
+else `made_operand` when one says so, `dropped_argument` when all do, and
+`other`.
 
 A `dropped_argument` place gets an edit of its own, the new name, with
 the note `unjudged: compiled in no build` and no subject, when no record
@@ -2624,10 +2629,11 @@ shows it, and the run is refused as for any edit.
 
 An unjudged place stays residue `not_compiled`: no observer accounted
 for it. The write is then permitted without `--allow-residue` when every
-residue that is not a label is `not_compiled` or `not_planned`, the set
-has no refusal, no pattern is unwitnessed and `unparsed` is 0; the state
-stays `verified_with_residue` and the exit status is 0. A `dependent`
-place, or any other reason, asks for its option as everywhere, for the
+residue that is not a label is `not_planned` (a file no reader read) or a
+`not_compiled` place of class `made_operand`, `dropped_argument` or
+`other`, the set has no refusal, no pattern is unwitnessed and `unparsed` is 0; the state
+stays `verified_with_residue` and the exit status is 0. A `dependent`,
+`received` or not classified place, or any other reason, asks for its option as everywhere, for the
 whole write. `apply` reads a stored result and has no such rule: it asks for
 `--allow-residue`.
 
@@ -2657,7 +2663,7 @@ there):
 Residue := category: Category, file: path, lo: uv, hi: uv, line: uv, column: uv
            reasons: uv      version 3 (WP-154): bit 0 `not_instantiated` (1), bit 1 `outcome_only` (2), of `dependent`;
                             version 7 (WP-947): `made_operand` (4), `dropped_argument` (8), `other` (16), `unjudged` (32),
-                            of `not_compiled`; else 0
+                            `received` (64), of `not_compiled`; else 0
 Category := dependent = 0 | not_compiled = 1 | not_planned = 2 | mention = 3
 ```
 
@@ -2666,7 +2672,7 @@ real path (`transform::is_canonical`, not `/`); line and column are 1-based, the
 column in bytes. In version 2 of `RSLT`, `reasons` is absent and read as
 0; in versions 3 to 6 it has no bit above bit 1 set and is 0 unless
 `category` is `dependent`. In version 7 a `not_compiled` entry has none,
-or exactly one of the bits 4, 8 and 16, and 32 only beside 8: the place
+or exactly one of the bits 4, 8, 16 and 64, and 32 only beside 8: the place
 was edited, and no build judged it.
 
 The scan is made for a request of kind `rename`. A script has no old
@@ -4282,7 +4288,7 @@ The `renamed` line counts the edits some observer claimed, the edits none
 judged, and the residue that is neither a label nor edited. It counts the
 edit set's, as the `edit` line does: whether the tree was written is said
 by `written`. A `place` line follows for each of the last two, in the residue's order. `<class>` is
-`made_operand`, `dropped_argument`, `other` or `not_classified` for a
+`made_operand`, `dropped_argument`, `other`, `received` or `not_classified` for a
 `not_compiled` place, and `dependent` or `not_planned` for those. The
 `residue` lines are then of labels only.
 

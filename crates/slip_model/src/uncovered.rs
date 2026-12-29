@@ -14,13 +14,13 @@ pub enum UncoveredClass {
     /// invocation's result has nothing of that argument: no expansion entry
     /// and no made token holds the token.
     DroppedArgument = 1,
-    /// Anything else: in a skipped group, on a directive's line, a macro's
-    /// name, an argument that went through another macro first, or a place
-    /// for which the record is not exact.
+    /// Anything else: in a skipped group, on the line of a directive of the
+    /// preprocessor's own, a macro's name, or an argument that went through
+    /// another macro first. A place for which the record is not exact, or
+    /// that a `#pragma` names, is no place of the section.
     Other = 2,
-    /// The parser received it: a compiled name that no claim is about. As a
-    /// place it is [`UncoveredClass::Other`]; as a fact it says that the
-    /// name is spelled in the file for something the rename did not decide.
+    /// The parser received it: a compiled name that no claim is about. The
+    /// rename did not decide it, and it keeps the residue gate.
     Received = 3,
 }
 

@@ -301,6 +301,7 @@ fn class_name(r: &Residue) -> &'static str {
         Category::NotCompiled if r.reasons & residue_reasons::DROPPED_ARGUMENT != 0 => {
             "dropped_argument"
         }
+        Category::NotCompiled if r.reasons & residue_reasons::RECEIVED != 0 => "received",
         Category::NotCompiled if r.reasons & residue_reasons::OTHER != 0 => "other",
         Category::NotCompiled => "not_classified",
         c => c.name(),

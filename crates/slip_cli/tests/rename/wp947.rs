@@ -76,6 +76,18 @@ fn renamed(text: &str) -> String {
     text.replace("f(", "f2(").replace("if2(", "if(")
 }
 
+/// The run refused: exit 1 with `lines`, and each file of `files` (of the
+/// tree, under `src/`) as it was.
+#[track_caller]
+fn refused(t: &Tree, out: &Out, files: &[(&str, &str)], lines: &[&str]) {
+    assert_eq!(places(t, out), lines, "{out:?}");
+    assert_eq!(out.code(), Some(1), "{out:?}");
+    assert!(out.stderr.contains(") does not permit `--write`"), "{out:?}");
+    for (file, text) in files {
+        assert_eq!(&t.read(file), text, "{out:?}");
+    }
+}
+
 // 1. The argument every reader dropped is written, and said to be unjudged.
 #[test]
 fn wp947_a_dropped_assert_argument_is_written_unjudged() {
@@ -143,24 +155,279 @@ fn wp947_beside_another_entitys_name_the_argument_is_left() {
     );
 }
 
-// The same of a name the parser received and that names no entity: here the
-// namespace of an attribute.
+// The same of a name the parser received and that no claim is about, here
+// the namespace of an attribute. It is compiled: the gate of today.
 #[test]
 fn wp947_beside_a_name_of_nothing_the_argument_is_left() {
-    let tail = "[[f::x]] int h();\n";
-    let t = tree("wp947-received", &format!("{}{tail}", asserted()), &["-DNDEBUG"]);
+    let text = format!("{}[[f::x]] int h();\n", asserted());
+    let t = tree("wp947-received", &text, &["-DNDEBUG"]);
     let out = rename(&t, true, &[]);
-    let after = asserted().replace(DEF, &renamed(DEF));
+    let lines = [
+        "renamed 1 places; 0 written unjudged; 2 left",
+        "place src/a.cpp:3:24: dropped_argument, left",
+        "place src/a.cpp:4:3: received, left",
+    ];
+    refused(&t, &out, &[("src/a.cpp", &text)], &lines);
+    let out = rename(&t, true, &["--allow-residue"]);
+    assert_eq!(places(&t, &out), lines, "{out:?}");
+    assert_eq!(t.read("src/a.cpp"), text.replace(DEF, &renamed(DEF)), "{out:?}");
+}
+
+// A place a compiler reads and no claim is about stops the write: left as
+// it is, `copy(f)` names nothing, or silently another `f`.
+#[test]
+fn wp947_a_received_place_keeps_todays_gate() {
+    let cold = "__attribute__((cold)) void f() {}\n";
+    let copy = "__attribute__((copy(f))) void g();\nvoid (*u)() = f;\n";
+    let hot = "namespace n {\n__attribute__((hot)) void f() {}\n";
+    for (name, from, text, line, edits) in [
+        ("wp947-copy", "f", format!("{cold}{copy}"), 2, 2),
+        ("wp947-copy-other", "n::f", format!("{cold}{hot}{copy}}}\n"), 4, 2),
+    ] {
+        let t = tree(name, &text, &[""]);
+        let out = rename_from(&t, from, true, &[]);
+        let place = format!("place src/a.cpp:{line}:21: received, left");
+        let renamed = format!("renamed {edits} places; 0 written unjudged; 1 left");
+        refused(&t, &out, &[("src/a.cpp", &text)], &[&renamed, &place]);
+    }
+}
+
+// The same when the parser received the name through a macro, and when it
+// was joined with nothing on the way.
+#[test]
+fn wp947_a_name_received_through_a_macro_keeps_todays_gate() {
+    let tail = "void g();\nvoid (*u)() = f;\n";
+    for (name, macros, attribute, at, class) in [
+        ("wp947-id", "#define ID(x) x\n", "ID(f)", "3:24", "received"),
+        ("wp947-body", "#define F f\n", "F", "2:11", "received"),
+        ("wp947-cat", "#define CAT(a, b) a##b\n", "CAT(f, )", "3:25", "received"),
+    ] {
+        let text = format!("void f() {{}}\n{macros}__attribute__((copy({attribute}))) {tail}");
+        let t = tree(name, &text, &[""]);
+        let out = rename(&t, true, &[]);
+        let place = format!("place src/a.cpp:{at}: {class}, left");
+        let lines = ["renamed 2 places; 0 written unjudged; 1 left", place.as_str()];
+        refused(&t, &out, &[("src/a.cpp", &text)], &lines);
+    }
+}
+
+// A `#pragma` is read by the compiler, and no record says what it names:
+// written on the line, or in the operand of `_Pragma`.
+#[test]
+fn wp947_a_name_in_a_pragma_keeps_todays_gate() {
+    let head = "extern \"C\" void h();\nvoid f() {}\n";
+    for (name, tail, at) in [
+        ("wp947-pragma", "#pragma weak f\n", "3:14"),
+        ("wp947-pragma-op", "#define P(x) _Pragma(#x)\nP(weak f)\n", "4:8"),
+    ] {
+        let text = format!("{head}{tail}");
+        let t = tree(name, &text, &[""]);
+        let out = rename(&t, true, &[]);
+        let place = format!("place src/a.cpp:{at}: not_classified, left");
+        let lines = ["renamed 1 places; 0 written unjudged; 1 left", place.as_str()];
+        refused(&t, &out, &[("src/a.cpp", &text)], &lines);
+    }
+}
+
+// The preprocessor's own directives, a macro nobody expands and a macro of
+// the old name are read by no compiler proper: listed, and written.
+#[test]
+fn wp947_a_name_only_the_preprocessor_reads_is_left() {
+    let tail = "#if f\n#endif\n#define UNUSED f(1)\n#ifdef f\n#endif\n\
+                #define f(x) (x)\nint n = f(1);\n#undef f\n";
+    let t = tree("wp947-directives", &format!("{DEF}{tail}"), &[""]);
+    let out = rename(&t, true, &[]);
     written(
         &t,
         &out,
-        &format!("{after}{tail}"),
+        &format!("{}{tail}", renamed(DEF)),
         &[
-            "renamed 1 places; 0 written unjudged; 2 left",
-            "place src/a.cpp:3:24: dropped_argument, left",
-            "place src/a.cpp:4:3: other, left",
+            "renamed 1 places; 0 written unjudged; 6 left",
+            "place src/a.cpp:2:5: other, left",
+            "place src/a.cpp:4:16: other, left",
+            "place src/a.cpp:5:8: other, left",
+            "place src/a.cpp:7:9: other, left",
+            "place src/a.cpp:8:9: other, left",
+            "place src/a.cpp:9:8: other, left",
         ],
     );
+}
+
+// A header that one reader enters by another of its names is one file: what
+// that reader received there stands.
+#[test]
+fn wp947_a_place_received_under_another_name_of_the_file_keeps_todays_gate() {
+    let header = "#include <assert.h>\ninline void g() { assert(f(1)); }\n\
+                  #ifdef COPY\n__attribute__((copy(f))) void c();\n#endif\n";
+    let text = format!("{DEF}#ifdef COPY\n#include \"z.h\"\n#else\n#include \"h.h\"\n#endif\n");
+    let t = tree("wp947-two-names", &text, &["-DNDEBUG", "-DNDEBUG -DCOPY"]);
+    t.write("src/h.h", header);
+    std::fs::hard_link(t.path("src/h.h"), t.path("src/z.h")).unwrap();
+    let out = rename(&t, true, &[]);
+    let lines = [
+        "renamed 1 places; 0 written unjudged; 2 left",
+        "place src/h.h:2:26: dropped_argument, left",
+        "place src/h.h:4:21: received, left",
+    ];
+    refused(&t, &out, &[("src/a.cpp", &text), ("src/h.h", header)], &lines);
+}
+
+// A byte-order mark moves no offset: classed and written as any other.
+#[test]
+fn wp947_a_file_with_a_byte_order_mark_is_written() {
+    let text = format!("\u{feff}{}", asserted());
+    let t = tree("wp947-bom", &text, &["-DNDEBUG"]);
+    let out = rename(&t, true, &[]);
+    written(
+        &t,
+        &out,
+        &renamed(&text),
+        &[
+            "renamed 1 places; 1 written unjudged; 0 left",
+            "place src/a.cpp:3:24: dropped_argument, not judged, compiled in no build",
+        ],
+    );
+}
+
+// Bytes that are not UTF-8 are replaced on loading, which moves the offsets
+// after them: no place of the file is classed, and none is edited.
+#[test]
+fn wp947_a_recoded_file_is_not_classed() {
+    let header: &[u8] =
+        b"// J\xF6rg\n#include <assert.h>\ninline void g(int x) { assert(f(x)); }\n";
+    let unit = format!("{DEF}#include \"h.h\"\nint u = f(1);\n");
+    let t = tree("wp947-latin1", &unit, &["-DNDEBUG"]);
+    std::fs::write(t.path("src/h.h"), header).unwrap();
+    let lines = [
+        "renamed 2 places; 0 written unjudged; 1 left",
+        "place src/h.h:3:31: not_classified, left",
+    ];
+    let out = rename(&t, true, &[]);
+    refused(&t, &out, &[("src/a.cpp", &unit)], &lines);
+    assert_eq!(std::fs::read(t.path("src/h.h")).unwrap(), header);
+    let out = rename(&t, true, &["--allow-residue"]);
+    assert_eq!(places(&t, &out), lines, "{out:?}");
+    assert_eq!(t.read("src/a.cpp"), renamed(&unit), "{out:?}");
+    assert_eq!(std::fs::read(t.path("src/h.h")).unwrap(), header);
+}
+
+// A reader that did not parse says nothing of any place: the option is
+// asked for, and no argument is written unjudged.
+#[test]
+fn wp947_beside_a_reader_without_a_parse_nothing_is_unjudged() {
+    let lines = [
+        "renamed 1 places; 0 written unjudged; 1 left",
+        "place src/a.cpp:3:24: dropped_argument, left",
+    ];
+    let run = |name, extra: &[&str]| {
+        let t = tree(name, &asserted(), &["-DNDEBUG"]);
+        t.write("src/b.cpp", "int x = ;\n");
+        let dir = t.root.to_str().unwrap();
+        let rows = ["a", "b"].map(|u| {
+            format!(
+                "{{\"directory\": \"{dir}\", \"file\": \"src/{u}.cpp\", \"command\": \
+                 \"clang++ -std=c++17 -Iinc -DNDEBUG -c src/{u}.cpp\"}}"
+            )
+        });
+        t.write("cdb.json", &format!("[\n{}\n]\n", rows.join(",\n")));
+        let out = rename(&t, true, extra);
+        (t, out)
+    };
+    let (t, out) = run("wp947-unparsed", &["--allow-unparsed"]);
+    refused(&t, &out, &[("src/a.cpp", &asserted())], &lines);
+    let (t, out) = run("wp947-unparsed-allowed", &["--allow-unparsed", "--allow-residue"]);
+    assert_eq!(places(&t, &out), lines, "{out:?}");
+    assert_eq!(t.read("src/a.cpp"), asserted().replace(DEF, &renamed(DEF)), "{out:?}");
+}
+
+// A dropped argument that calls a macro of the old name is not the
+// function's.
+#[test]
+fn wp947_beside_a_macro_of_the_name_the_argument_is_left() {
+    let head = "#include <assert.h>\n";
+    let tail = "#define f(x) (x)\nvoid g(int y) { assert(f(y)); }\n#undef f\n";
+    let text =
+        |f: &str| format!("{head}{}int u = {f}(1);\n{tail}", DEF.replace("f(", &format!("{f}(")));
+    let t = tree("wp947-macro", &text("f"), &["-DNDEBUG"]);
+    let out = rename(&t, true, &[]);
+    written(
+        &t,
+        &out,
+        &text("f2"),
+        &[
+            "renamed 2 places; 0 written unjudged; 3 left",
+            "place src/a.cpp:4:9: other, left",
+            "place src/a.cpp:5:24: other, left",
+            "place src/a.cpp:6:8: other, left",
+        ],
+    );
+}
+
+// Beside a name of that spelling that no reader resolved, whose name the
+// dropped one is, no record says.
+#[test]
+fn wp947_beside_an_unresolved_name_the_argument_is_left() {
+    let text = "#include <assert.h>\nstruct S { bool f() const { return true; } };\n\
+                bool g(S s) { assert(s.f()); return s.f(); }\n\
+                template <class T> void t(T a) { a.f(); }\n";
+    let t = tree("wp947-unresolved", text, &["-DNDEBUG"]);
+    let out = rename_from(&t, "S::f", true, &["--dependent", "leave"]);
+    let lines = [
+        "renamed 2 places; 0 written unjudged; 2 left",
+        "place src/a.cpp:3:24: dropped_argument, left",
+        "place src/a.cpp:4:36: dependent, left",
+    ];
+    refused(&t, &out, &[("src/a.cpp", text)], &lines);
+}
+
+// A file with another name gets no unjudged edit: `apply` would refuse the
+// whole run for it.
+#[test]
+fn wp947_a_file_with_two_names_is_left() {
+    let unit = format!("{DEF}#include \"h.h\"\nint u = f(1);\n");
+    let header = "#include <assert.h>\ninline void g(int x) { assert(f(x)); }\n";
+    let t = tree("wp947-linked", &unit, &["-DNDEBUG"]);
+    t.write("src/h.h", header);
+    std::fs::hard_link(t.path("src/h.h"), t.path("src/h_link.h")).unwrap();
+    let out = rename(&t, true, &[]);
+    written(
+        &t,
+        &out,
+        &renamed(&unit),
+        &[
+            "renamed 2 places; 0 written unjudged; 1 left",
+            "place src/h.h:2:31: dropped_argument, left",
+        ],
+    );
+    assert_eq!(t.read("src/h.h"), header);
+}
+
+// A stated limit: no record says whose name a dropped token is, and no
+// record of the file gives the spelling to another entity (the member is
+// declared in a header, and used in this file only where it is dropped). It
+// is written, and listed as judged by no build. Every build there is still
+// compiles; one without `-DNDEBUG` would not.
+#[test]
+fn limit_wp947_a_dropped_member_of_the_same_name_is_written_unjudged() {
+    let text = |f: &str, member: &str| {
+        format!(
+            "#include <assert.h>\n#include \"s.h\"\nint {f}(int x) {{ return x; }}\n\
+             int u = {f}(1);\nvoid g(S s) {{ assert(s.{member}()); }}\n"
+        )
+    };
+    let t = tree("wp947-limit-member", &text("f", "f"), &["-DNDEBUG"]);
+    t.write("src/s.h", "struct S { bool f() const { return true; } };\n");
+    let out = rename(&t, true, &[]);
+    written(
+        &t,
+        &out,
+        &text("f2", "f2"),
+        &[
+            "renamed 2 places; 1 written unjudged; 0 left",
+            "place src/a.cpp:5:24: dropped_argument, not judged, compiled in no build",
+        ],
+    );
+    assert_eq!(t.read("src/s.h"), "struct S { bool f() const { return true; } };\n");
 }
 
 // 5. A build that compiles the argument judges it.

@@ -32,10 +32,24 @@ struct File {
     readers: u64,
     /// The first readers, in plan order.
     first: Vec<Digest>,
-    /// A place no claim covers by `(lo, hi)`: how many readers say
-    /// `dropped_argument`, and whether one says `made_operand`.
-    places: BTreeMap<(u64, u64), (u64, bool)>,
+    /// The places no claim covers, by `(lo, hi)`.
+    places: BTreeMap<(u64, u64), Place>,
     /// A reader received the name here for something no claim is about.
+    received: bool,
+    /// Device and inode, of a file with more than one name.
+    id: Option<(u64, u64)>,
+}
+
+/// What the readers of a file say of one place in it.
+#[derive(Clone, Copy, Debug, Default)]
+struct Place {
+    /// How many of them classed it.
+    classed: u64,
+    /// How many say `dropped_argument`.
+    dropped: u64,
+    /// One says `made_operand`.
+    made: bool,
+    /// One received it.
     received: bool,
 }
 
@@ -72,6 +86,7 @@ impl Places {
                     first: Vec::new(),
                     places: BTreeMap::new(),
                     received: false,
+                    id: shared_id(&f.path),
                 });
                 e.readers += 1;
                 if e.first.len() < FIRST_MAX {
@@ -87,10 +102,14 @@ impl Places {
                 let path = usize::try_from(u.input).ok().and_then(|k| inputs.get(k));
                 let Some(file) = path.and_then(|f| out.files.get_mut(&f.path)) else { continue };
                 let place = file.places.entry((u.lo, u.hi)).or_default();
+                place.classed += 1;
                 match u.class {
-                    UncoveredClass::DroppedArgument => place.0 += 1,
-                    UncoveredClass::MadeOperand => place.1 = true,
-                    UncoveredClass::Received => file.received = true,
+                    UncoveredClass::DroppedArgument => place.dropped += 1,
+                    UncoveredClass::MadeOperand => place.made = true,
+                    UncoveredClass::Received => {
+                        place.received = true;
+                        file.received = true;
+                    }
                     UncoveredClass::Other => {}
                 }
             }
@@ -99,14 +118,42 @@ impl Places {
     }
 
     /// The class bit ([`residue_reasons::CLASSES`]) of a place over all
-    /// readers of its file; 0: no reader classed it.
+    /// readers of its file, under every path the run read it by; 0 when one
+    /// of them did not class it. `received` stands over everything.
     fn class(&self, file: &[u8], lo: u64, hi: u64) -> u64 {
-        let Some(f) = self.files.get(file) else { return 0 };
-        match f.places.get(&(lo, hi)) {
-            None => 0,
-            Some((_, true)) => residue_reasons::MADE_OPERAND,
-            Some(&(dropped, _)) if dropped == f.readers => residue_reasons::DROPPED_ARGUMENT,
-            Some(_) => residue_reasons::OTHER,
+        let mut all = Place::default();
+        let mut readers = 0;
+        for f in self.same_file(file) {
+            // Offsets of other bytes say nothing of this place.
+            if f.seen.is_none() {
+                return 0;
+            }
+            let p = f.places.get(&(lo, hi)).copied().unwrap_or_default();
+            readers += f.readers;
+            all.classed += p.classed;
+            all.dropped += p.dropped;
+            all.made |= p.made;
+            all.received |= p.received;
+        }
+        if all.received {
+            residue_reasons::RECEIVED
+        } else if readers == 0 || all.classed != readers {
+            0
+        } else if all.made {
+            residue_reasons::MADE_OPERAND
+        } else if all.dropped == readers {
+            residue_reasons::DROPPED_ARGUMENT
+        } else {
+            residue_reasons::OTHER
+        }
+    }
+
+    /// The files read that are `file` by identity (device and inode): the
+    /// residue lists a file with two names under one of them (§8.4).
+    fn same_file(&self, file: &[u8]) -> Vec<&File> {
+        match shared_id(file) {
+            None => self.files.get(file).into_iter().collect(),
+            id => self.files.values().filter(|f| f.id == id).collect(),
         }
     }
 
@@ -141,7 +188,7 @@ impl Places {
         let mut added: Vec<(&[u8], Edit)> = Vec::new();
         for (path, f) in &self.files {
             let Some(seen) = &f.seen else { continue };
-            if f.received || !f.places.values().any(|p| p.0 == f.readers) {
+            if f.received || !f.places.values().any(|p| p.dropped == f.readers) {
                 continue;
             }
             let index = set.file_index(path);
@@ -207,6 +254,12 @@ impl Places {
     }
 }
 
+/// The device and inode of a file with more than one name.
+fn shared_id(path: &[u8]) -> Option<(u64, u64)> {
+    let meta = std::fs::metadata(std::ffi::OsStr::from_bytes(path)).ok()?;
+    (meta.nlink() > 1).then(|| (meta.dev(), meta.ino()))
+}
+
 /// Points every place of `out`, a copy of `from` with more `files`, to its
 /// file there. Both lists are by path, so no order of the set changes.
 fn refile(out: &mut EditSet, from: &EditSet) {
@@ -246,12 +299,21 @@ pub(crate) fn publish(
 /// without `--allow-residue` (§8.4): the only thing in the way is text no
 /// build compiles, all of it listed. An observer without a parse, a refusal,
 /// a pattern without a witness and a `dependent` place need the option as
-/// everywhere.
+/// everywhere. So does a place in a file some reader read that a reader
+/// received, or that not every reader classed: a compiler may read it.
 pub(crate) fn only_uncompiled(result: &TransformResult, set: &EditSet) -> bool {
+    use residue_reasons::{DROPPED_ARGUMENT, MADE_OPERAND, OTHER};
     result.tally.unparsed == 0
         && !set.has_refusals()
         && result.unwitnessed_patterns.is_empty()
         && result.residue.iter().all(|r| {
-            r.is_label() || matches!(r.category, Category::NotCompiled | Category::NotPlanned)
+            r.is_label()
+                || match r.category {
+                    Category::NotCompiled => {
+                        r.reasons & (DROPPED_ARGUMENT | MADE_OPERAND | OTHER) != 0
+                    }
+                    Category::NotPlanned => true,
+                    Category::Dependent | Category::Mention => false,
+                }
         })
 }
