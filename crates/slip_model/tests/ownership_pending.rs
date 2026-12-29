@@ -43,6 +43,7 @@ fn verify_shard(ownership_pending: Option<Pending>) -> Shard {
         ownership_pending,
         pending_sites: None,
         differing_rows: None,
+        outcome_digest: None,
         symbols: None,
         pins: None,
         cmdline_skipped: None,

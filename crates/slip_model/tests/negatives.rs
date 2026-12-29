@@ -43,6 +43,7 @@ fn map_shard(negatives: Option<Vec<Vec<u8>>>) -> Shard {
         ownership_pending: None,
         pending_sites: None,
         differing_rows: None,
+        outcome_digest: None,
         symbols: None,
         pins: None,
         cmdline_skipped: None,

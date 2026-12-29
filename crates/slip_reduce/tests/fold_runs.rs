@@ -78,6 +78,7 @@ fn make_shard(observer: Digest, mut blobs: Vec<Digest>) -> Vec<u8> {
         ownership_pending: None,
         pending_sites: None,
         differing_rows: None,
+        outcome_digest: None,
         symbols: None,
         pins: None,
         cmdline_skipped: None,

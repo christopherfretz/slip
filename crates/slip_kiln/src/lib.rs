@@ -104,6 +104,12 @@ pub mod kiln {
         };
     }
 
+    /// The digest of what a unit resolved to, taken by
+    /// [`Unit::outcome`](crate::Unit::outcome), and its comparison (WP-953).
+    pub mod outcome {
+        pub use kiln_driver::outcome::*;
+    }
+
     /// What a written qualified name holds between its components (Kiln
     /// `spec/ast.md` "Between the components of a written name"), asked
     /// through [`Unit::name_gaps`](crate::Unit::name_gaps).

@@ -40,6 +40,7 @@ use crate::openings::{
     A5ExternalMacroPolicy, AssumedExternalMacros, ExternalMacroNeutrality, PlacementOptions,
     PlacementRefusal,
 };
+use kiln_driver::outcome::{OutcomeMap, UnitOutcome};
 use kiln_driver::{
     AssumedObservedArms, ExternalMacroNeutralityEvidence, PlacementAssumptions, PlacementReason,
 };
@@ -507,7 +508,12 @@ pub struct Unit<'r> {
     placement_checks: Option<&'r crate::placement_checks::Policy<'r>>,
     fact_placement: Option<PlacementPolicy<'r>>,
     placement_discovery: std::sync::Mutex<PlacementDiscovery>,
+    /// The front end's digest of what the unit resolved to; `None` without a
+    /// live front end (a snippet, a kept parse).
+    outcome: Option<&'r OutcomeOf<'r>>,
 }
+
+type OutcomeOf<'r> = dyn Fn(OutcomeMap<'_>) -> UnitOutcome + 'r;
 
 impl<'r> Unit<'r> {
     /// The unit of a parsed snippet (`snippet::Parsed::unit`): no
@@ -548,6 +554,7 @@ impl<'r> Unit<'r> {
             placement_checks: None,
             fact_placement: None,
             placement_discovery: std::sync::Mutex::default(),
+            outcome: None,
         }
     }
 
@@ -580,6 +587,13 @@ impl<'r> Unit<'r> {
     /// The unit's identifier interner.
     pub fn interner(&self) -> &'r Interner {
         self.interner
+    }
+
+    /// The front end's digest of what the unit resolved to, under `map`
+    /// (WP-953). `None` for a unit without a live front end: a snippet, or a
+    /// parse that was kept.
+    pub fn outcome(&self, map: OutcomeMap<'_>) -> Option<UnitOutcome> {
+        self.outcome.map(|of| of(map))
     }
 
     /// The constant evaluator's state.
@@ -1211,6 +1225,7 @@ fn new_shard(
         ownership_pending: None,
         pending_sites: None,
         differing_rows: None,
+        outcome_digest: None,
         symbols: None,
         pins: None,
         cmdline_skipped: None,
@@ -1420,6 +1435,7 @@ fn parse_observer_hooked<R: Send>(
             inc
         });
         let main_exposure = main_exposure_of(&main_given, fe.main_file, fe.ast, &buffers, &inputs);
+        let outcome = |map: OutcomeMap<'_>| kiln_driver::outcome::unit_outcome(fe, map);
         let unit = Unit {
             ast: fe.ast,
             sm: fe.sm,
@@ -1439,6 +1455,7 @@ fn parse_observer_hooked<R: Send>(
             placement_checks: options.placement_checks,
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
+            outcome: Some(&outcome),
         };
         let value = Some(f(&unit));
         let diagnostic_inputs =

@@ -154,6 +154,7 @@ fn sample_shard() -> Shard {
         ownership_pending: None,
         pending_sites: None,
         differing_rows: None,
+        outcome_digest: None,
         symbols: None,
         pins: Some(pins),
         cmdline_skipped: None,

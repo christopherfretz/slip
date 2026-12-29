@@ -2,6 +2,7 @@
 //! (`spec/landed/migrate/WP-713.md` §1, §7 and §8): which readers it is
 //! asked about, the entities of each, and what it said of each image.
 
+mod digests;
 mod rows;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -18,6 +19,7 @@ use slip_kiln::unit_symbols::Family;
 use slip_model::formats::content_id;
 use slip_model::migrate::symbols::Owners;
 use slip_model::migrate::{FACT_KIND_OWNERSHIP, FactBlob, OwnershipFact, local_unit_key};
+use slip_model::outcome_digest::UnitVerdict;
 use slip_model::overlay::Overlay;
 use slip_model::transform::Ownership;
 use slip_model::{Counter, Digest, Observer, Phase, Shard};
@@ -32,6 +34,9 @@ use super::judge::{Basis, FIRST_JUDGE_ROUND};
 use super::outside::{self, Held, Rows};
 use super::publication::Verdict;
 use super::{Failure, Result, Value, commands, json_obj, json_u64};
+use crate::args::DigestUse;
+pub(super) use digests::{Digested, Use, row_json as digest_row_json};
+use digests::{Digests, Kind as DigestKind, Records, Table};
 
 /// What the comparison said of one image.
 #[derive(Debug, Default)]
@@ -51,6 +56,13 @@ struct Said {
     released: BTreeSet<Digest>,
     /// Those of `asked` that verify cannot decide.
     undecided: BTreeMap<Digest, Undecided>,
+    /// The readers whose outcome digest accepts them (WP-953). The compiler was
+    /// asked about them only to check the digest.
+    by_digest: BTreeSet<Digest>,
+    /// Those that it is what refuses.
+    against: BTreeSet<Digest>,
+    /// The digests of all readers. `None` if the run asks none.
+    digests: Option<Table>,
     /// Those in which verify leaves a row undecided, accepted or not.
     with_undecided_rows: BTreeSet<Digest>,
     /// The commands that the front end does not take and that may read a file
@@ -74,10 +86,17 @@ impl Said {
         ]
     }
 
+    /// The readers that the digest settles and no compiler was asked about.
+    fn digest_alone(&self) -> usize {
+        let settled = self.by_digest.union(&self.against);
+        settled.filter(|reader| !self.answers.contains_key(reader)).count()
+    }
+
     fn accepted_readers(&self) -> impl Iterator<Item = &Digest> + Clone {
         let refused = |reader: &&Digest| {
             let differs = matches!(self.answers.get(reader), Some(Answer::Refused { .. }));
             let open = self.undecided.get(reader).is_some_and(|u| u.open.is_some());
+            let differs = differs || self.against.contains(reader);
             open || differs && !self.released.contains(reader)
         };
         self.asked.iter().filter(move |reader| !refused(reader))
@@ -86,8 +105,12 @@ impl Said {
     /// Each of `readers` readers in one part: by what it is accepted, or not
     /// at all (WP-942).
     fn decided(&self, readers: usize) -> Decided {
-        let mut by = Decided { nobody: readers, ..Decided::default() };
+        let digest = self.digests.as_ref().map(|_| 0);
+        let mut by = Decided { nobody: readers, digest, ..Decided::default() };
         for reader in self.accepted_readers() {
+            if let Some(n) = by.digest.as_mut().filter(|_| self.by_digest.contains(reader)) {
+                *n += 1;
+            }
             by.nobody -= 1;
             match self.undecided.get(reader) {
                 None => by.records += 1,
@@ -154,11 +177,19 @@ pub(super) struct Decided {
     compiler_differing_rows: usize,
     /// Refused, or without a verdict.
     nobody: usize,
+    /// Those of `records` that the outcome digest accepts, if the run asks for
+    /// it (WP-953).
+    digest: Option<usize>,
 }
 
 impl Decided {
     /// The counts under their names in the summary.
-    pub fn counts(self) -> [(&'static str, usize); 4] {
+    pub fn counts(self) -> Vec<(&'static str, usize)> {
+        let digest = self.digest.map(|n| ("decided_by_digest", n));
+        self.parts().into_iter().chain(digest).collect()
+    }
+
+    fn parts(self) -> [(&'static str, usize); 4] {
         [
             ("decided_by_records", self.records),
             ("decided_by_compiler_equal_rows", self.compiler_equal_rows),
@@ -168,9 +199,9 @@ impl Decided {
     }
 
     pub fn line(self) -> String {
-        let counts = self.counts();
-        let readers: usize = counts.iter().map(|(_, n)| n).sum();
-        let parts: Vec<_> = counts.iter().map(|(name, n)| format!("{n} {name}")).collect();
+        let readers: usize = self.parts().iter().map(|(_, n)| n).sum();
+        let counts = self.counts().into_iter();
+        let parts: Vec<_> = counts.map(|(name, n)| format!("{n} {name}")).collect();
         format!("{readers} reader(s): {}", parts.join(", "))
     }
 }
@@ -211,8 +242,10 @@ impl Undecided {
 }
 
 /// A reader that verify cannot decide and whose compiler emits the same for
-/// the image. Only [`Covered::of`] makes one, from the answer for this reader
-/// and this image: no option and no other rule accepts such a reader.
+/// the image, or whose outcome digest is equal. Only [`Covered::of`] makes the
+/// first, from the answer for this reader and this image, and
+/// [`Covered::by_digest`] the other: no option and no other rule accepts such a
+/// reader.
 #[derive(Debug)]
 pub(super) struct Covered(Digest);
 
@@ -261,6 +294,22 @@ impl Covered {
             Answer::NotCompiled { compiler } => Err(format!("{compiler} is not on this machine")),
             Answer::Refused { why, .. } => Err(why.clone()),
         }
+    }
+
+    /// The front end resolves everything in the reader to the same things
+    /// (WP-953). `rows` are those that verify cannot decide. A row of code that
+    /// is not live in this reader is not of the digest's verdict, so the
+    /// commands have to be all that will ever compile it, and
+    /// `--hold-unseen-rows` holds the reader here too.
+    fn by_digest(
+        reader: Digest,
+        said: &Digested,
+        rows: &OpenRows,
+        (closed_world, hold): (bool, bool),
+    ) -> Option<Self> {
+        let equal = said.unit == UnitVerdict::Equal;
+        let held = hold && rows::held(rows, hold).is_some();
+        (equal && closed_world && !held).then_some(Self(reader))
     }
 
     pub fn reader(&self) -> Digest {
@@ -417,6 +466,8 @@ pub(super) struct Refusal {
     /// Verify cannot decide the reader, and the comparison found no
     /// difference and names nothing: the rows of verify stand.
     pub open: bool,
+    /// What the outcome digest says of the reader, if the run asks for it.
+    pub digest: Option<Digested>,
 }
 
 impl Refusal {
@@ -436,6 +487,7 @@ pub(super) struct Second {
     released: BTreeSet<Digest>,
     /// `--hold-unseen-rows`.
     hold: bool,
+    digests: Use,
 }
 
 fn main_of(observer: &Observer) -> String {
@@ -599,11 +651,13 @@ fn found_in(
 
 /// Accepts in `verdict` those of the readers `marked`, which verify cannot
 /// decide, whose answer is [`Covered`] and against which `found` has nothing
-/// ([`found_in`]), and says of the others why not.
+/// ([`found_in`]), and says of the others why not. `not_asked` says it of one
+/// about which no compiler was to be asked.
 fn settle_undecided(
     closed_world: bool,
     (marked, hold): (Vec<Digest>, bool),
     found: impl Fn(Digest) -> Option<String>,
+    not_asked: impl Fn(Digest) -> Option<String>,
     answers: &BTreeMap<Digest, Answer>,
     said: &mut Said,
     verdict: &mut Verdict,
@@ -626,7 +680,10 @@ fn settle_undecided(
                 why
             }
             Some(Err(why)) => Some(why),
-            None => Some("it reads no file that the image changes".to_owned()),
+            None => Some(
+                not_asked(reader)
+                    .unwrap_or_else(|| "it reads no file that the image changes".to_owned()),
+            ),
         };
         if let Some(why) = &open {
             let first = answers.get(&reader).and_then(|answer| match answer {
@@ -647,9 +704,9 @@ impl Second {
         ownership: &Ownership,
         entities: Entities,
         released: BTreeSet<Digest>,
-        hold: bool,
+        (hold, digests): (bool, Use),
     ) -> Self {
-        Self { judge, ownership: ownership.clone(), entities, released, hold }
+        Self { judge, ownership: ownership.clone(), entities, released, hold, digests }
     }
 
     /// Asks about the readers of an image that moves the units `movers`,
@@ -695,6 +752,15 @@ impl Second {
             .collect();
         let near = |reader: &Observer, files: &BTreeSet<PathBuf>| self.near(reader, files);
         let (store, plan) = (basis.store, basis.plan_id);
+        let closed_world = every_build_is_seen(basis);
+        let mut digests = self.read_digests(basis, round, refused, verdict);
+        let how = (self.digests.digest, closed_world, self.hold);
+        let settled = settle_by_digest(how, &mut digests.of, (&readers, &changed), verdict);
+        let to_compile: Vec<Reader<'_>> = readers
+            .iter()
+            .filter(|r| self.digests.asks_compiler(settled.accepted.contains(&r.observer.id)))
+            .map(|r| Reader { observer: r.observer, inputs: r.inputs.clone() })
+            .collect();
         // The walk of the source that verify compared the image with.
         let of_source = basis.pass.map_or(FIRST_JUDGE_ROUND, |_| super::pre_lane(basis.round));
         let proposed = Mutex::new(BTreeMap::new());
@@ -714,7 +780,7 @@ impl Second {
         };
         let (answers, by_order) = self
             .judge
-            .compare(&readers, &changed, &near, &known)
+            .compare(&to_compile, &changed, &near, &known)
             .map_err(|e| Failure::Input(format!("migrate run: the image for the compiler: {e}")))?;
         if process::shutting_down() {
             return Err(Failure::Interrupted);
@@ -724,23 +790,51 @@ impl Second {
         // An image that is asked about again is asked about as a whole.
         said.by_order = by_order;
         said.proposed.extend(proposed.into_inner().unwrap_or_else(PoisonError::into_inner));
-        let marked = |reader: &&Reader<'_>| verdict.undecided.contains_key(&reader.observer.id);
+        said.digests = (self.digests.digest != DigestUse::Off).then_some(digests.table);
+        let mut digests = digests.of;
+        let marked = |reader: &&Reader<'_>| {
+            let id = &reader.observer.id;
+            verdict.undecided.contains_key(id) && !settled.accepted.contains(id)
+        };
         let marked: Vec<Digest> = readers.iter().filter(marked).map(|r| r.observer.id).collect();
         let found = |id| found_in(store, (&plan, round), &readers, id);
-        let closed_world = every_build_is_seen(basis);
-        settle_undecided(closed_world, (marked, self.hold), found, &answers, said, verdict);
+        let not_asked =
+            |id| Some(digests.get(&id)?.words()).filter(|_| settled.refused.contains(&id));
+        let marking = (marked, self.hold);
+        settle_undecided(closed_world, marking, found, not_asked, &answers, said, verdict);
         let none = (BTreeSet::new(), Nameless::new());
-        for (observer, answer) in &answers {
+        let refused_by_digest = settled.refused.iter().map(|observer| (observer, None));
+        let each = answers.iter().map(|(observer, answer)| (observer, Some(answer)));
+        for (observer, answer) in each.chain(refused_by_digest) {
             let undecided = said.undecided.contains_key(observer);
             let open = said.undecided.get(observer).and_then(|u| u.open.as_ref());
+            let checked_digest = settled.accepted.contains(observer);
+            let mut digest = digests.remove(observer);
+            let words = digest.as_ref().map(Digested::words).unwrap_or_default();
+            let disagrees;
             let (why, first, (keys, nameless), differs) = match (answer, open) {
-                (Answer::Refused { why, first, movers, nameless, differs }, _) => {
+                (None, _) => (&words, &None, (&none.0, &none.1), true),
+                (Some(Answer::Refused { why, first, movers, nameless, .. }), _)
+                    if checked_digest =>
+                {
+                    disagrees =
+                        format!("the outcome digest is equal, compiled code differs: {why}");
+                    digest.as_mut().expect("it accepts the reader").kind =
+                        Some(DigestKind::Disagrees);
+                    (&disagrees, first, (movers, nameless), true)
+                }
+                (Some(Answer::Refused { why, first, movers, nameless, differs }), _) => {
                     (why, first, (movers, nameless), *differs)
                 }
                 (_, Some(why)) => (why, &None, (&none.0, &none.1), false),
                 _ => continue,
             };
-            if self.released.contains(observer) && !undecided {
+            let by_digest = answer.is_none() || checked_digest;
+            if by_digest {
+                said.against.insert(*observer);
+            }
+            // No option publishes a reader of which two judges say different things.
+            if self.released.contains(observer) && !undecided && !checked_digest {
                 said.released.insert(*observer);
                 continue;
             }
@@ -757,7 +851,7 @@ impl Second {
             let (why, first) = (why.clone(), first.clone());
             let open = undecided && !differs && movers.is_empty();
             let refusal =
-                Refusal { why, first, movers, nameless, unlisted, verify, undecided, open };
+                Refusal { why, first, movers, nameless, unlisted, verify, undecided, open, digest };
             doubt(&mut images.doubts, *observer, &refusal);
             verdict.unaccepted.insert(*observer);
             // Verify's list has it already where verify does not accept it.
@@ -767,10 +861,47 @@ impl Second {
             }
             verdict.emitted.insert(*observer, refusal);
         }
+        said.by_digest.extend(settled.accepted);
         said.outside = images.outside.held(&changed);
         let asked = readers.iter().map(|r| r.observer.id);
         images.add(id, basis.selection.len(), asked, answers);
         Ok(())
+    }
+
+    /// The outcome digests in the verify pass `round`: those of the readers that
+    /// are asked about, which are the ones that verify does not refuse, and the
+    /// table of all.
+    fn read_digests(
+        &self,
+        basis: &Basis<'_>,
+        round: u64,
+        refused: &BTreeSet<Digest>,
+        verdict: &Verdict,
+    ) -> Digests {
+        let mut out = Digests::default();
+        if self.digests.digest == DigestUse::Off {
+            return out;
+        }
+        for observer in basis.selected {
+            let id = observer.id;
+            let records = if refused.contains(&id) {
+                Records::Refused
+            } else if verdict.undecided.contains_key(&id) {
+                Records::Undecided
+            } else {
+                Records::Accepted
+            };
+            let said = match shard(basis.store, (&basis.plan_id, Phase::Verify, round), observer) {
+                Ok((shard, _)) => shard.outcome_digest.ok_or("its verify result has no digest"),
+                Err(_) => Err("this pass has no verify result of it"),
+            };
+            out.table.add(observer, records, said.as_ref().map_err(|why| *why));
+            if records != Records::Refused {
+                let said = said.map_or_else(Digested::unknown, |said| Digested::of(&said));
+                out.of.insert(id, said);
+            }
+        }
+        out
     }
 
     /// The time that the comparison and the questions took in the run.
@@ -812,6 +943,47 @@ impl Second {
         dirs.extend(real_path(&path(&observer.command.directory)).ok());
         dirs
     }
+}
+
+/// The readers that the outcome digest settles before any compiler.
+#[derive(Debug, Default)]
+struct Settled {
+    accepted: BTreeSet<Digest>,
+    refused: BTreeSet<Digest>,
+}
+
+/// Which of `readers` the digest settles. It accepts in `verdict` those of
+/// them that verify cannot decide. A reader that verify accepts and that reads
+/// no file of `changed` is not refused: no compiler would be asked about it
+/// either.
+fn settle_by_digest(
+    (uses, closed_world, hold): (DigestUse, bool, bool),
+    digests: &mut BTreeMap<Digest, Digested>,
+    (readers, changed): (&[Reader<'_>], &BTreeMap<PathBuf, Vec<u8>>),
+    verdict: &mut Verdict,
+) -> Settled {
+    let mut out = Settled::default();
+    for reader in readers {
+        let id = reader.observer.id;
+        let Some(said) = digests.get_mut(&id) else { continue };
+        let undecided = verdict.undecided.get(&id);
+        let marked = undecided.is_some();
+        let accepted = if let Some(rows) = undecided {
+            let covered = Covered::by_digest(id, said, rows, (closed_world, hold));
+            covered.map(|covered| verdict.accept(&covered)).is_some()
+        } else {
+            said.unit == UnitVerdict::Equal
+        };
+        let unread = |files: &BTreeSet<PathBuf>| !changed.keys().any(|f| files.contains(f));
+        if accepted {
+            out.accepted.insert(id);
+        } else if uses == DigestUse::Only && (marked || !reader.inputs.as_ref().is_some_and(unread))
+        {
+            *said = said.clone().against();
+            out.refused.insert(id);
+        }
+    }
+    out
 }
 
 /// Whether the commands of the run are all that will ever compile what it
@@ -891,6 +1063,8 @@ impl Images {
             said.answers.remove(&reader);
             said.released.remove(&reader);
             said.undecided.remove(&reader);
+            said.by_digest.remove(&reader);
+            said.against.remove(&reader);
         }
     }
 
@@ -916,11 +1090,22 @@ impl Images {
     }
 
     /// Whether `reader` was compiled for `image` and the comparison says
-    /// `equal`. A command that was not compiled, or a reader that was not
+    /// `equal`, or its outcome digest does. A command that was not compiled, or a reader that was not
     /// asked about, is no `equal`.
     pub fn same(&self, image: Digest, reader: Digest) -> bool {
-        let said = self.said.get(&image).and_then(|said| said.answers.get(&reader));
-        matches!(said, Some(Answer::Same(_)))
+        let said = self.said.get(&image);
+        let digest =
+            said.is_some_and(|s| s.by_digest.contains(&reader) && !s.against.contains(&reader));
+        digest || matches!(said.and_then(|s| s.answers.get(&reader)), Some(Answer::Same(_)))
+    }
+
+    /// The outcome digests of the readers of `image`, or of the one that the
+    /// search ended on: the fields of the summary, and lines of the output. Both
+    /// are empty if the run asks for none.
+    pub fn digests(&self, image: Option<Digest>) -> (Vec<(&'static str, Value)>, Vec<String>) {
+        let said = image.or(self.end).and_then(|image| self.said.get(&image));
+        let table = said.and_then(|said| said.digests.as_ref());
+        table.map_or_else(Default::default, |table| (table.json(), table.lines()))
     }
 
     /// Notes the movers that stay because of `reader`: those that the
@@ -950,6 +1135,7 @@ impl Images {
                 let now = match said.map(|s| (s.asked.contains(&observer.id), s)) {
                     None | Some((false, _)) => "not compared",
                     Some((_, said)) => match said.answers.get(&observer.id) {
+                        None if said.against.contains(&observer.id) => "refused",
                         None => "unchanged",
                         Some(Answer::Same(_) | Answer::NotCompiled { .. })
                             if said
@@ -1091,7 +1277,7 @@ impl Images {
         Some([
             ("readers", said.readers),
             ("compared", said.answers.len() - not_compiled),
-            ("no_changed_file", said.asked.len() - said.answers.len()),
+            ("no_changed_file", said.asked.len() - said.answers.len() - said.digest_alone()),
             ("not_accepted_by_verify", said.readers - said.asked.len()),
             ("not_compiled", not_compiled),
         ])
@@ -1120,6 +1306,11 @@ impl Images {
         let mut line = format!(
             "compared what is emitted for {compared} of {readers} reader(s); not for {unread} that read no changed file, {unaccepted} that verify does not accept, {missing} not compiled\n{whose}"
         );
+        if said.digests.is_some() {
+            use std::fmt::Write as _;
+            let n = said.digest_alone();
+            let _ = write!(line, "\nnot compared: {n} reader(s) that the outcome digest settles");
+        }
         if printed > 0 {
             use std::fmt::Write as _;
             let _ = write!(
@@ -1135,6 +1326,9 @@ impl Images {
             ("not_asked", json_u64(of_classes)),
             ("not_listed", json_u64(unlisted)),
         ]);
+        if said.digests.is_some() {
+            fields.push(("settled_by_digest", json_u64(said.digest_alone() as u64)));
+        }
         fields.push(("printed_texts", json_u64(printed as u64)));
         fields.push(("proposed_without_row", without));
         fields.push(("paired_by_order", self.by_order(image)));
@@ -1410,7 +1604,8 @@ pub(super) mod tests {
             let mut said = Said::default();
             let answers = [(reader, same(0))].into();
             let found = |_| found.map(str::to_owned);
-            settle_undecided(true, (vec![reader], false), found, &answers, &mut said, &mut verdict);
+            let marked = (vec![reader], false);
+            settle_undecided(true, marked, found, |_| None, &answers, &mut said, &mut verdict);
             said.undecided.remove(&reader).unwrap().open
         };
         for found in [Some("it found something else"), None] {
@@ -1649,7 +1844,7 @@ pub(super) mod tests {
         }
     }
 
-    fn observer() -> Observer {
+    pub fn observer() -> Observer {
         let argv = [&b"c++"[..], b"a.cpp"].map(<[u8]>::to_vec).into();
         Observer {
             id: Digest([3; 32]),
@@ -1803,7 +1998,7 @@ pub(super) mod tests {
         };
         readers.undecided.get_mut(&id(5)).unwrap().rows.differing.push(differs);
         images.add(trial, 7, (1..=7).map(id), BTreeMap::new());
-        let parts = |images: &Images, image| images.decided(image, 7).counts().map(|(_, n)| n);
+        let parts = |images: &Images, image| images.decided(image, 7).parts().map(|(_, n)| n);
         assert_eq!(parts(&images, Some(image)), [2, 1, 1, 3]);
         assert_eq!(parts(&images, None), [0, 0, 0, 7]);
         images.ends_on(image);

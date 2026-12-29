@@ -109,6 +109,8 @@ type WalkResult = Option<Result<PreParse, String>>;
 pub(super) struct Request<'a> {
     pub(super) options: ParseOptions<'a>,
     pub(super) ladder: bool,
+    /// They take the outcome digest of the source from a live parse.
+    pub(super) sides: Option<&'a super::outcome_digest::Sides<'a>>,
 }
 
 /// A cache hit supplies R1 and G2. Recheck R2 from the fresh walk in
@@ -122,7 +124,7 @@ pub(super) fn run(
     work: &mut slip_model::VerifyWork,
     walk: impl Fn(&Unit<'_>, &dyn Fn(&[u8]) -> Vec<u8>) -> WalkResult + Sync,
 ) -> Result<Result<PreParse, String>, String> {
-    let Request { options: opts, ladder } = request;
+    let Request { options: opts, ladder, sides } = request;
     let entry = crate::survey_key::accepted_image().and_then(|tool| {
         let cache = store.verify_pre()?;
         let id = key(observer, pre, tool, params.declared.rules_id(), opts, ladder)?;
@@ -150,7 +152,12 @@ pub(super) fn run(
         opts,
         None,
         |unit, subject| {
-            (walk(unit, subject), entry.as_ref().and_then(|_| capture(unit, observer, pre)))
+            let ran = walk(unit, subject);
+            let bytes = entry.as_ref().and_then(|_| capture(unit, observer, pre));
+            if let Some(sides) = sides.filter(|_| unit.errors() == 0) {
+                sides.take_source(unit, subject);
+            }
+            (ran, bytes)
         },
     )?;
     let (ran, bytes) = ran.unwrap_or_default();
@@ -262,6 +269,7 @@ mod tests {
                 declared,
                 image: Image::identity(),
                 moved: None,
+                outcome_digest: false,
                 symbols: None,
                 limit: 64,
                 locate: 16,
@@ -299,7 +307,7 @@ mod tests {
                 &self.observer,
                 &self.params,
                 &self.pre,
-                Request { options: opts, ladder },
+                Request { options: opts, ladder, sides: None },
                 &mut work,
                 |unit, _| {
                     assert_eq!(unit.pp_record().is_some(), opts.pp_record);

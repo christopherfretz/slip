@@ -525,6 +525,20 @@ pub struct MigrateSurveyArgs {
     pub run: RunArgs,
 }
 
+/// What `migrate run --outcome-digest` asks the front end's digest for
+/// (`spec/landed/migrate/WP-953.md`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DigestUse {
+    /// Nothing: no digest is made.
+    #[default]
+    Off,
+    /// A reader whose digest is equal is accepted, any other one goes on to the
+    /// comparison of the compiled code.
+    First,
+    /// A reader whose digest is not equal is refused. No compiler decides.
+    Only,
+}
+
 /// Hidden harness-only `slip migrate run` (`docs/wp/WP-272.md`, `spec/migrate.md` §9 N-D2).
 /// Never accepts `--write`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -566,6 +580,12 @@ pub struct MigrateRunArgs {
     /// `--hold-unseen-rows`: a row that differs holds the reader unless the
     /// front end's record says that the reader compiles its place (WP-799).
     pub hold_unseen_rows: bool,
+    /// `--outcome-digest`: whether the front end's digest of what a reader
+    /// resolves to is asked before its compiler (WP-953).
+    pub outcome_digest: DigestUse,
+    /// `--cross-check-compiled`: the compiler is asked about a reader whose
+    /// digest is equal too, and another answer ends the run.
+    pub cross_check_compiled: bool,
     /// `--publish-unconfirmed`: one reader each (WP-713).
     pub(crate) unconfirmed: Vec<Vec<u8>>,
     pub no_old_spelling_aliases: bool,
@@ -615,6 +635,8 @@ pub struct WorkerArgs {
     pub verify_diagnostics_dir: Option<PathBuf>,
     /// Collect written error sites and instantiation frames, including on stopped readers.
     pub verify_ladders: bool,
+    /// Compare the front end's outcome digests of each reader (WP-953).
+    pub outcome_digest: bool,
     pub migrate_pre: bool,
     /// `--symbols-from`, `--symbols-to`: [`RunArgs::symbols`].
     pub symbols: Option<(String, String)>,
@@ -722,6 +744,7 @@ const FLAGS: &[&str] = &[
     "--back-out",
     "--records-only",
     "--hold-unseen-rows",
+    "--cross-check-compiled",
     "--members-only",
     "--json",
     "--unlisted-readonly",
@@ -1683,6 +1706,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--publish-unconfirmed",
         "--hold-unseen-rows",
         "--records-only",
+        "--outcome-digest",
+        "--cross-check-compiled",
         "--no-old-spelling-aliases",
         "--patch",
         "--vfs",
@@ -1771,6 +1796,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
              and excludes `--records-only`",
         );
     }
+    let (outcome_digest, cross_check_compiled) =
+        parse_digest_use(&values, judged_control && !records_only)?;
     let passes = values.number("--passes", 1)?;
     if passes.is_some() && !site_ladders {
         return usage("`--passes` requires `--site-ladders`");
@@ -1821,6 +1848,8 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         back_out,
         records_only,
         hold_unseen_rows,
+        outcome_digest,
+        cross_check_compiled,
         compilers,
         unconfirmed,
         no_old_spelling_aliases,
@@ -1832,6 +1861,29 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         relative_to,
         run: RunArgs { trial_friend_lines: judged_control, ..run },
     }))
+}
+
+/// `--outcome-digest` and `--cross-check-compiled`. `judged`: the run has a
+/// judge that compares what the compilers write.
+fn parse_digest_use(values: &Values, judged: bool) -> Result<(DigestUse, bool), UsageError> {
+    let digest = match values.one("--outcome-digest").map(|v| v.to_str()) {
+        None | Some(Some("off")) => DigestUse::Off,
+        Some(Some("first")) => DigestUse::First,
+        Some(Some("only")) => DigestUse::Only,
+        Some(_) => return usage("`--outcome-digest` takes `off`, `first` or `only`"),
+    };
+    if digest != DigestUse::Off && !judged {
+        return usage(
+            "`--outcome-digest` requires `--judged-control`, and excludes `--records-only`",
+        );
+    }
+    let cross_check = values.flag("--cross-check-compiled");
+    if cross_check && digest == DigestUse::Off {
+        return usage(
+            "`--cross-check-compiled` requires `--outcome-digest first` or `--outcome-digest only`",
+        );
+    }
+    Ok((digest, cross_check))
 }
 
 /// `--compiler <as written>=<path>`, `--allow-not-compiled=<as written>` and
@@ -1939,6 +1991,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-census",
             "--verify-diagnostics-dir",
             "--verify-ladders",
+            "--verify-outcome-digest",
             "--migrate-pre",
             "--closed-world",
             "--closed-world-declared",
@@ -1954,6 +2007,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
             "--migrate-judge-sites",
             "--migrate-census",
             "--verify-ladders",
+            "--verify-outcome-digest",
             "--migrate-pre",
             "--migrate-physical",
             "--migrate-judged",
@@ -2032,6 +2086,7 @@ fn parse_worker(args: &[OsString]) -> Result<Invocation, UsageError> {
         symbols,
         symbols_compilers,
         verify_ladders: values.flag("--verify-ladders"),
+        outcome_digest: values.flag("--verify-outcome-digest"),
         start_up_census: values.one("--start-up-census").map(PathBuf::from),
         verify_diagnostics_dir: values.one("--verify-diagnostics-dir").map(PathBuf::from),
     }))

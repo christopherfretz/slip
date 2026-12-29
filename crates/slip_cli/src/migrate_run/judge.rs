@@ -32,7 +32,9 @@ use super::unaccepted::Unaccepted;
 use super::{
     HeadObligations, RetainedSpellings, UnitTrack, commands, head_obligations, kept_spellings,
 };
-use crate::args::{DEFAULT_FINDINGS, DEFAULT_LOCATE, ImageArgs, MigrateRunArgs, VerifyArgs};
+use crate::args::{
+    DEFAULT_FINDINGS, DEFAULT_LOCATE, DigestUse, ImageArgs, MigrateRunArgs, VerifyArgs,
+};
 use crate::commands::{Failure, Result};
 use crate::image::Image;
 use crate::transform::reduce::{JudgeClaims, reduce_round_with_claims};
@@ -650,6 +652,7 @@ impl Basis<'_> {
             accept,
             verdicts: true,
             moved: Some((&self.args.from, &self.args.to)),
+            outcome_digest: self.args.outcome_digest != DigestUse::Off,
         }
     }
 

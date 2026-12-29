@@ -60,6 +60,7 @@ fn shard_with(phase: Phase, status: Status, token_use: Option<TokenUse>) -> Shar
         ownership_pending: None,
         pending_sites: None,
         differing_rows: None,
+        outcome_digest: None,
         symbols: None,
         pins: None,
         cmdline_skipped: None,

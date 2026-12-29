@@ -59,6 +59,7 @@ mod made_by;
 mod names;
 mod negatives;
 mod one_sided_derived;
+mod outcome_digest;
 mod overlay;
 mod owned_lists;
 mod ownership;

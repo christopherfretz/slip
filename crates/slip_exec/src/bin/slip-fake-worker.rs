@@ -122,6 +122,7 @@ fn ok_shard(job: &Job) -> Shard {
         ownership_pending: None,
         pending_sites: None,
         differing_rows: None,
+        outcome_digest: None,
         symbols: None,
         pins: None,
         cmdline_skipped: None,

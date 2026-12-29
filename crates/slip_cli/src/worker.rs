@@ -1752,6 +1752,8 @@ pub struct VerifyTask {
     observe: Option<(MigrateRule, std::path::PathBuf)>,
     /// The rule of the migration whose images the jobs judge (`Params::moved`).
     moved: Option<MigrateRule>,
+    /// `Params::outcome_digest`.
+    outcome_digest: bool,
     /// The parameters of the last job, by its `(declared, image)`.
     kept: Option<(Digest, PostImage, Params, Sites)>,
     /// Content ids of ownership list blobs already published to `store`
@@ -1774,6 +1776,7 @@ impl VerifyTask {
             ladders: false,
             observe: None,
             moved: None,
+            outcome_digest: false,
             kept: None,
             published: HashSet::new(),
         }
@@ -1787,6 +1790,7 @@ impl VerifyTask {
     /// The file of the compilers cannot be read.
     pub fn configure_diagnostics(&mut self, args: &WorkerArgs) -> Result<(), String> {
         self.ladders = args.verify_ladders;
+        self.outcome_digest = args.outcome_digest;
         self.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
         self.symbols =
             args.symbols_compilers.as_deref().map(Compilers::read).transpose()?.map(Arc::new);
@@ -1849,6 +1853,7 @@ pub(crate) fn make_params(
         declared_id: id,
         image,
         moved: None,
+        outcome_digest: false,
         limit,
         locate,
         closed_world,
@@ -1897,6 +1902,7 @@ impl Task for VerifyTask {
             self.kept.take(),
         )?;
         params.moved.clone_from(&self.moved);
+        params.outcome_digest = self.outcome_digest;
         let mut capture = if self.ladders {
             Some(Capture::Ladder(UnitEvidence::default()))
         } else {

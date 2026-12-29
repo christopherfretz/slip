@@ -180,6 +180,11 @@ pub struct Shard {
     /// ([`crate::migrate::symbols`], WP-713). Only for successful map or
     /// verify jobs.
     pub symbols: Option<Digest>,
+    /// Section 59 (critical): the front end's comparison of what the unit
+    /// resolved to before and after the move (`spec/model.md` §8.16, WP-953);
+    /// only for phase `Verify`, and only if the run asks for it. A reader whose
+    /// image does not parse has one too, and it is then unknown.
+    pub outcome_digest: Option<crate::outcome_digest::OutcomeDigest>,
     /// Section 46: pin sets for each `refuse` claim of `edits`, sorted strictly
     /// ascending by site key (`spec/migrate.md` §8, work package WP-193); only
     /// for phase `Map`, status `Ok`, with `edits` present (`failure` absent),

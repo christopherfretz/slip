@@ -165,6 +165,7 @@ fn verify(a: &VerifyArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<u8
         accept: false,
         verdicts: migration,
         moved: None,
+        outcome_digest: false,
     });
     let (summary, report) = verify_pass(
         a,
@@ -263,6 +264,9 @@ pub(crate) struct Migration<'a> {
     /// `--from` and `--to`: the readers' images are asked whether every lookup is
     /// whole for the move (§5.2 step 2). `None` for an image checked by itself.
     pub moved: Option<(&'a OsStr, &'a OsStr)>,
+    /// Each reader's shard gets the front end's outcome digest (WP-953). It needs
+    /// `moved`.
+    pub outcome_digest: bool,
 }
 
 /// Runs the verifier on an already-bound plan and image. The caller owns the
@@ -308,6 +312,9 @@ pub(crate) fn verify_pass(
     observation_args(&mut worker.args, store, a.round, observe)?;
     if let (None, Some((from, to))) = (observe, migration.and_then(|m| m.moved)) {
         worker.args.extend(["--survey-from".into(), from.into(), "--survey-to".into(), to.into()]);
+    }
+    if migration.is_some_and(|m| m.outcome_digest) {
+        worker.args.push("--verify-outcome-digest".into());
     }
     let diagnostics = diagnostic_dir(store, &mut worker.args, verdicts || evidence.is_some());
     let extra = JobExtra {
@@ -827,6 +834,7 @@ mod tests {
             ownership_pending: None,
             pending_sites: None,
             differing_rows: None,
+            outcome_digest: None,
             symbols: None,
             pins: None,
             cmdline_skipped: None,

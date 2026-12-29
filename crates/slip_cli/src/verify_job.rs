@@ -18,6 +18,7 @@
 
 mod differing;
 mod expansions;
+pub(crate) mod outcome_digest;
 mod pre_cache;
 
 use std::collections::{BTreeMap, HashSet};
@@ -102,6 +103,9 @@ pub struct Params {
     /// image has a lookup that is not whole for the move is `unverifiable`
     /// (`spec/verify.md` §5.2 step 2, WP-905).
     pub moved: Option<MigrateRule>,
+    /// Whether the front end digests what the source and the image of such a
+    /// reader resolve to, and compares the two (section 59, WP-953).
+    pub outcome_digest: bool,
     /// Whose symbols the shard gets, as the front end names them (section 57).
     pub symbols: Option<Arc<Compilers>>,
     /// The findings a verdict keeps.
@@ -239,7 +243,9 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
         pre_digests.map(|d| d.groups.iter().map(Group::sum).collect()).unwrap_or_default();
     let detail = if pre_digests.is_some() { Detail::Differing(&sums) } else { Detail::None };
     let mut work = slip_model::VerifyWork::default();
+    let sides = outcome_digest::Sides::asked(params);
     let walk = VerifyWalk {
+        sides: sides.as_ref(),
         ladders,
         store,
         params,
@@ -252,6 +258,9 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
     let before = observer_frontend_runs();
     let (mut shard, judged) =
         step_1(store, walk, job.round, detail, diagnostics, observation, placement)?;
+    if let Some(sides) = sides {
+        shard.outcome_digest = sides.record(store, job, &shard);
+    }
     work.frontend_runs += observer_frontend_runs() - before;
     slip_exec::worker::set_verify_work(work);
     if shard.outcome.status != Status::Ok {
@@ -281,6 +290,7 @@ pub(crate) fn verify_caching_diagnostics<S: BuildHasher>(
 /// State kept while the front end owns the post unit. Only the final
 /// loading iteration consumes the pre shard and runs the comparison.
 struct VerifyWalk<'a> {
+    sides: Option<&'a outcome_digest::Sides<'a>>,
     ladders: bool,
     store: &'a Store,
     params: &'a Params,
@@ -460,6 +470,7 @@ fn compare_live(
         post_held.retain(|idx| exact.contains(idx));
     }
     let parsed = pre_image(
+        walk.sides,
         walk.store,
         walk.work,
         observer,
@@ -1026,7 +1037,8 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
     let relax_on = relaxed_active_for(&params.declared, sites_on);
     let named = params.skipped_includes.owned_named(files, &params.image);
     let policy = params.skipped_includes.policy(&named);
-    let parse_opts = post_walk_parse_options(&params.declared);
+    let mut parse_opts = post_walk_parse_options(&params.declared);
+    outcome_digest::Sides::recording(walk.sides, &mut parse_opts);
     let (mut shard, walked) = params.image.parse_unit(
         observer,
         Side::Post,
@@ -1035,7 +1047,7 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
         parse_opts,
         None,
         |unit, subject| {
-            (unit.errors() == 0).then(|| {
+            let walked = (unit.errors() == 0).then(|| {
                 let tables = relax_on.then(|| RelaxTables::from_unit(unit));
                 with_input(unit, subject, |input| {
                     let read_only = ReadOnlyFiles::new(files, input.sm, input.subject_path);
@@ -1060,7 +1072,9 @@ fn post_walk(mut walk: VerifyWalk<'_>, round: u64, detail: Detail<'_>) -> Result
                     let output = digest_post(input, &options, kept, relax, unit.pp_record());
                     walk.judge(unit, input, output, None)
                 })?
-            })
+            });
+            outcome_digest::Sides::take_image(walk.sides, unit);
+            walked
         },
     )?;
     if shard.outcome.status != Status::Failed {
@@ -1195,6 +1209,7 @@ fn overlay_walk(
         }
         let ladder = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
         directive_recording(&mut options, ladder, Side::Post)?;
+        outcome_digest::Sides::recording(walk.sides, &mut options);
         let mut openings = BTreeMap::new();
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
@@ -1209,7 +1224,11 @@ fn overlay_walk(
                 if ladder && missing.is_empty() && unit.errors() != 0 {
                     openings = slip_kiln::diagnostics::namespace_openings(unit);
                 }
-                if (!missing.is_empty() && !stop) || unit.errors() != 0 {
+                if !missing.is_empty() && !stop {
+                    return (missing, None);
+                }
+                if unit.errors() != 0 {
+                    outcome_digest::Sides::take_image(walk.sides, unit);
                     return (missing, None);
                 }
                 if let (Some(observe), Some(files)) = (&mut observation, files) {
@@ -1309,6 +1328,7 @@ fn overlay_walk(
                     let through = Through { round, loaded: l, read, spellings, exact, body };
                     walk.judge(unit, input, output, Some(through))
                 });
+                outcome_digest::Sides::take_image(walk.sides, unit);
                 (missing, Some(walked.flatten()))
             },
         )?;
@@ -1582,6 +1602,7 @@ fn spellings_section(
     reason = "step 4 pre-image parse, step 1a/2r compare, and R1/G2/R2 guards"
 )]
 fn pre_image(
+    sides: Option<&outcome_digest::Sides<'_>>,
     store: &Store,
     work: &mut slip_model::VerifyWork,
     observer: &Observer,
@@ -1632,12 +1653,13 @@ fn pre_image(
     // records of the original too (WP-549).
     parse_opts.decl_extents_only |= body.is_some_and(|(checks, _)| checks.any());
     directive_recording(&mut parse_opts, ladder, Side::Pre)?;
+    outcome_digest::Sides::recording(sides, &mut parse_opts);
     let parsed = pre_cache::run(
         store,
         observer,
         params,
         pre,
-        pre_cache::Request { options: parse_opts, ladder },
+        pre_cache::Request { options: parse_opts, ladder, sides },
         work,
         |unit, subject| {
             (unit.errors() == 0).then(|| {
@@ -3759,6 +3781,7 @@ mod tests {
                 declared_id,
                 image: image.clone().with_loading_limit(limit),
                 moved: None,
+                outcome_digest: false,
                 symbols: None,
                 limit: 64,
                 locate: 16,
@@ -3838,11 +3861,13 @@ mod tests {
             declared,
             image: Image::overlay(id, overlay.into()),
             moved: None,
+            outcome_digest: false,
             symbols: None,
             limit: 1,
             locate: 1,
         };
         let walk = VerifyWalk {
+            sides: None,
             ladders: false,
             store: &store,
             params: &params,
@@ -3975,6 +4000,7 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
                 declared: declared.clone(),
                 image: Image::new(vec![map.clone()]).unwrap(),
                 moved: None,
+                outcome_digest: false,
                 symbols: None,
                 limit: 64,
                 locate,

@@ -6,9 +6,10 @@ use super::holds::{Place, RowId, original};
 use super::*;
 use crate::migrate_run::issues::{self, Issue, Source};
 use crate::migrate_run::one_pass::Share;
-use crate::migrate_run::second::Decided;
+use crate::migrate_run::second::{Decided, Digested, digest_row_json};
 use crate::verify_diagnostics::Diagnostic;
 use slip_model::hash::tagged_digest;
+use slip_model::outcome_digest::{OutcomeRow, RowVerdict};
 use slip_model::verdict::Finding;
 use slip_model::wire::Encoder;
 use slip_verify::run::Report;
@@ -212,6 +213,10 @@ struct Row {
     evidence: Vec<u8>,
     /// Its number among the errors of a reader that did not parse.
     error: Option<usize>,
+    /// What the outcome digest says of its reader (WP-953).
+    digest: Vec<OutcomeRow>,
+    /// Why the unit has no digest, if that is what refuses the reader.
+    no_digest: Option<String>,
 }
 
 impl Row {
@@ -229,6 +234,8 @@ impl Row {
             here: None,
             evidence: Vec::new(),
             error: None,
+            digest: Vec::new(),
+            no_digest: None,
         }
     }
 
@@ -243,6 +250,9 @@ impl Row {
         row.count(self.subjects.len());
         for key in &self.subjects {
             row.digest(key);
+        }
+        if let Some(why) = &self.no_digest {
+            row.str(why);
         }
         let mut id = tagged_digest("slip.control.conflict.v1", row.as_bytes()).to_string();
         id.truncate(16);
@@ -610,11 +620,40 @@ impl Judged<'_> {
             }
             row.evidence = differs.into_bytes();
         }
+        if let Some(said) =
+            refusal.filter(|_| reason == "unverified").and_then(|r| r.digest.as_ref())
+        {
+            self.by_digest(&mut row, said);
+        }
         // The first error alone has what is around its reader's errors.
         if row.error.is_none_or(|number| number == 0) {
             row.near.extend(near);
         }
         row
+    }
+
+    /// What the outcome digest says of the reader of `row`: its rows are evidence,
+    /// and their entities subjects. Where the digest is what refuses the reader, the
+    /// item is of the first one.
+    fn by_digest(&self, row: &mut Row, said: &Digested) {
+        let place = |of: &OutcomeRow| {
+            let added = of.verdict == RowVerdict::Added;
+            let before = |lo| if added { blame::before(self.image.0, &of.file, lo) } else { lo };
+            (!of.file.is_empty()).then(|| (of.file.clone(), before(of.offset)))
+        };
+        for (path, lo) in said.rows.iter().filter_map(place) {
+            row.subjects.extend(self.enclosing(&path, lo));
+        }
+        row.digest.clone_from(&said.rows);
+        let Some(kind) = said.kind else { return };
+        row.class = Class::Proof;
+        row.kind = kind.name().into();
+        if row.at.is_none() {
+            row.at = said.rows.iter().find_map(place).map(|(path, lo)| At::Offset(path, lo));
+        }
+        if said.rows.is_empty() {
+            row.no_digest = Some(said.reason.clone());
+        }
     }
 
     fn found_name(&self, f: &Found) -> String {
@@ -736,6 +775,11 @@ impl Judged<'_> {
             evidence.bytes(row);
         }
         let evidence = tagged_digest("slip.control.evidence.v1", evidence.as_bytes());
+        let mut evidence = Value::Str(evidence.to_string());
+        if !item.row.digest.is_empty() {
+            let rows = item.row.digest.iter().map(digest_row_json).collect();
+            evidence = json_obj(vec![("id", evidence), ("digest", Value::Array(rows))]);
+        }
         let symbol = match &item.row.at {
             Some(At::Symbol(name)) => Some(name.as_str()),
             _ => None,
@@ -757,7 +801,7 @@ impl Judged<'_> {
             ("message", Value::Str(item.row.message.clone())),
             ("entities", Value::Array(entities.collect())),
             ("entities_omitted", json_u64(omitted as u64)),
-            ("evidence", Value::Str(evidence.to_string())),
+            ("evidence", evidence),
             ("resolutions", Value::Array(Vec::new())),
         ]);
         json_obj(fields)
@@ -796,7 +840,7 @@ impl Judged<'_> {
             ("conflict", count(labels("conflict"))),
             ("gap", count(labels("gap"))),
         ];
-        fields.extend(self.decided.counts().map(|(name, n)| (name, count(n))));
+        fields.extend(self.decided.counts().into_iter().map(|(name, n)| (name, count(n))));
         fields
     }
 

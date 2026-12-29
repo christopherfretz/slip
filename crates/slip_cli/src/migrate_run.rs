@@ -653,7 +653,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let mut sweep_trace = sweep::Trace::default();
     let mut judge_driver = judge::Driver::new(a.site_ladders, a.records_only);
     judge_driver.second = second.map(|judge| {
-        second::Second::new(judge, &ownership, entities, released, a.hold_unseen_rows)
+        let digests = second::Use { digest: a.outcome_digest, cross_check: a.cross_check_compiled };
+        let how = (a.hold_unseen_rows, digests);
+        second::Second::new(judge, &ownership, entities, released, how)
     });
     judge_driver.images.outside = outside;
 
@@ -2508,6 +2510,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     let plan_state =
         if one_pass { share_moved.plan_state(&final_stop_reason, plan_state) } else { plan_state };
     let decided = judge_driver.images.decided(judged, selected.len());
+    let (digest_fields, digest_lines) = judge_driver.images.digests(judged);
     let alias_count = published_alias_count(overlay_id, &aliases);
     let unwritten = census::unwritten_names(final_fold.as_ref(), &unwritten_names);
     if let Some(summary_path) = &a.summary {
@@ -2582,8 +2585,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         if a.judged_control
             && let Value::Object(fields) = &mut doc
         {
-            let counts = decided.counts();
+            let counts = decided.counts().into_iter();
             fields.extend(counts.map(|(name, n)| (name.to_owned(), json_u64(n as u64))));
+            fields.extend(digest_fields.into_iter().map(|(name, of)| (name.to_owned(), of)));
         }
         if a.passes > 1 {
             if overlay_id.is_some()
@@ -2652,6 +2656,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     }
     if one_pass {
         let _ = writeln!(out, "{}", decided.line());
+    }
+    for line in digest_lines {
+        let _ = writeln!(out, "{line}");
     }
     if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         let mut lines = String::new();

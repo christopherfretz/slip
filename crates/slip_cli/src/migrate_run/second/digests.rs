@@ -1,0 +1,285 @@
+//! What the front end's outcome digests say of the readers of an image
+//! (`spec/landed/migrate/WP-953.md`): of each what the comparison of the compiled
+//! code need not decide, and of all of them the table that compares the digest
+//! with verify's records. The digests are the front end's. Nothing here reads
+//! more in them than the verdict that it gave.
+
+use std::cmp::Reverse;
+use std::collections::BTreeMap;
+
+use slip_model::outcome_digest::{OutcomeDigest, OutcomeRow, RowKind, RowVerdict, UnitVerdict};
+use slip_model::{Digest, Observer};
+
+use super::super::{Value, json_obj, json_u64};
+use super::main_of;
+use crate::args::DigestUse;
+
+/// How many rows of a refused reader its item has, and how many reasons the
+/// summary.
+const SHOWN: usize = 5;
+const REASONS: usize = 20;
+
+/// What the digest holds against a reader, if it is what refuses it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Not equal, and no compiler was asked.
+    Different,
+    /// Not known, and no compiler was asked.
+    Unknown,
+    /// Equal, and the compiled code is not.
+    Disagrees,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Different => "digest_different",
+            Self::Unknown => "digest_unknown",
+            Self::Disagrees => "digest_disagrees",
+        }
+    }
+}
+
+/// The digest of one reader, as far as a report needs it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Digested {
+    pub unit: UnitVerdict,
+    /// `None`: another judge refuses the reader, if one does.
+    pub kind: Option<Kind>,
+    /// Why the unit has no verdict, or what no row says.
+    pub reason: String,
+    /// Its first live rows that are not equal, and the number of all.
+    pub rows: Vec<OutcomeRow>,
+    pub unequal: u64,
+}
+
+impl Digested {
+    pub fn of(said: &OutcomeDigest) -> Self {
+        // One that names a difference says more than one that is not known.
+        let mut rows: Vec<_> = said.rows.iter().collect();
+        rows.sort_by_key(|row| row.verdict == RowVerdict::Unknown);
+        Self {
+            unit: said.unit,
+            kind: None,
+            reason: said.reason.clone(),
+            rows: rows.into_iter().take(SHOWN).cloned().collect(),
+            unequal: said.live.unequal().unwrap_or(u64::MAX),
+        }
+    }
+
+    pub fn unknown(why: impl Into<String>) -> Self {
+        let (unit, reason) = (UnitVerdict::Unknown, why.into());
+        Self { unit, kind: None, reason, rows: Vec::new(), unequal: 0 }
+    }
+
+    /// The same, as what refuses the reader if no compiler is asked.
+    pub fn against(mut self) -> Self {
+        self.kind = Some(match self.unit {
+            UnitVerdict::Different | UnitVerdict::EqualInCore => Kind::Different,
+            UnitVerdict::Unknown | UnitVerdict::Equal => Kind::Unknown,
+        });
+        self
+    }
+
+    /// The verdict in words, with the first row or the reason.
+    pub fn words(&self) -> String {
+        let mut out = format!("the outcome digest is {}", self.unit.name().replace('_', " "));
+        if self.unequal > 0 {
+            out += &format!(": {} live row(s) are not equal", self.unequal);
+        }
+        if let Some(first) = self.rows.first() {
+            out += &format!(", first {}", row_words(first));
+        }
+        if !self.reason.is_empty() {
+            out += &format!(": {}", self.reason);
+        }
+        out
+    }
+}
+
+/// How the judge is to use the digests.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Use {
+    pub digest: DigestUse,
+    /// `--cross-check-compiled`.
+    pub cross_check: bool,
+}
+
+impl Use {
+    /// Whether the compiler is asked about a reader that the digest accepts, or
+    /// does not.
+    pub fn asks_compiler(self, accepted: bool) -> bool {
+        match self.digest {
+            DigestUse::Off => true,
+            DigestUse::First => !accepted || self.cross_check,
+            DigestUse::Only => accepted && self.cross_check,
+        }
+    }
+}
+
+/// What verify's records say of a reader.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Records {
+    Accepted = 0,
+    Undecided = 1,
+    Refused = 2,
+}
+
+const RECORDS: [&str; 3] = ["accepted", "undecided", "refused"];
+
+/// The digests of all readers of one image.
+#[derive(Clone, Debug, Default)]
+pub struct Table {
+    /// The readers by [`Records`] and [`UnitVerdict`].
+    counts: [[u64; 4]; 3],
+    /// Why something is not known: the live rows and the readers with it. A
+    /// reader without rows has none.
+    reasons: BTreeMap<String, [u64; 2]>,
+    /// The first reader that the records accept and the digest calls
+    /// different: its main file, and what differs.
+    hole: Option<(String, String)>,
+}
+
+impl Table {
+    pub fn add(
+        &mut self,
+        observer: &Observer,
+        records: Records,
+        said: Result<&OutcomeDigest, &str>,
+    ) {
+        let unit = said.map_or(UnitVerdict::Unknown, |said| said.unit);
+        self.counts[records as usize][unit as usize] += 1;
+        let whole = match said {
+            Ok(said) if unit == UnitVerdict::Unknown && !said.reason.is_empty() => {
+                Some(said.reason.as_str())
+            }
+            Ok(_) => None,
+            Err(why) => Some(why),
+        };
+        let rows = said.map_or(&[][..], |said| &said.reasons);
+        let rows = rows.iter().map(|(why, n)| (why.as_str(), *n));
+        for (why, n) in rows.chain(whole.map(|why| (why, 0))) {
+            let [rows, readers] = self.reasons.entry(why.to_owned()).or_default();
+            *rows += n;
+            *readers += 1;
+        }
+        if records == Records::Accepted && unit == UnitVerdict::Different && self.hole.is_none() {
+            let words = said.map_or_else(|_| String::new(), |said| Digested::of(said).words());
+            self.hole = Some((main_of(observer), words));
+        }
+    }
+
+    /// The readers that verify's records accept and the digest calls different.
+    fn holes(&self) -> u64 {
+        self.counts[Records::Accepted as usize][UnitVerdict::Different as usize]
+    }
+
+    /// The fields of the summary.
+    pub fn json(&self) -> Vec<(&'static str, Value)> {
+        let counts = RECORDS.into_iter().zip(self.counts).map(|(records, of)| {
+            let of = UnitVerdict::ALL.map(|unit| (unit.name(), json_u64(of[unit as usize])));
+            (records, json_obj(of.to_vec()))
+        });
+        let mut reasons: Vec<_> = self.reasons.iter().collect();
+        reasons.sort_by_key(|&(why, &[rows, readers])| (Reverse((rows, readers)), why));
+        let reasons = reasons.into_iter().take(REASONS).map(|(why, [rows, readers])| {
+            json_obj(vec![
+                ("reason", Value::Str(why.clone())),
+                ("rows", json_u64(*rows)),
+                ("readers", json_u64(*readers)),
+            ])
+        });
+        let first = self.hole.as_ref().map_or(Value::Null, |(main, words)| {
+            json_obj(vec![
+                ("main", Value::Str(main.clone())),
+                ("digest", Value::Str(words.clone())),
+            ])
+        });
+        let holes = json_obj(vec![("readers", json_u64(self.holes())), ("first", first)]);
+        vec![
+            ("digest_table", json_obj(counts.collect())),
+            ("digest_unknown_reasons", Value::Array(reasons.collect())),
+            ("accepted_by_records_digest_different", holes),
+        ]
+    }
+
+    /// The same as lines of the output.
+    pub fn lines(&self) -> Vec<String> {
+        let part = |(records, of): (&str, [u64; 4])| {
+            let of = UnitVerdict::ALL
+                .map(|unit| format!("{} {}", of[unit as usize], unit.name().replace('_', " ")));
+            format!("{records} {}", of.join(", "))
+        };
+        let parts: Vec<_> = RECORDS.into_iter().zip(self.counts).map(part).collect();
+        let first = self.hole.as_ref();
+        let first = first.map_or_else(String::new, |(main, why)| format!(", first {main}: {why}"));
+        vec![
+            format!("outcome digest by the word of the records: {}", parts.join("; ")),
+            format!("accepted by records, digest different: {} reader(s){first}", self.holes()),
+        ]
+    }
+}
+
+fn kind_name(kind: RowKind) -> &'static str {
+    match kind {
+        RowKind::Function => "function",
+        RowKind::Variable => "variable",
+        RowKind::MemberInitializer => "member initializer",
+        RowKind::Class => "class",
+        RowKind::Enumeration => "enumeration",
+        RowKind::Declared => "declared",
+    }
+}
+
+fn verdict_name(verdict: RowVerdict) -> &'static str {
+    match verdict {
+        RowVerdict::Equal => "equal",
+        RowVerdict::EqualInCore => "equal_in_core",
+        RowVerdict::Different => "different",
+        RowVerdict::Unknown => "unknown",
+        RowVerdict::Added => "added",
+        RowVerdict::Removed => "removed",
+    }
+}
+
+fn row_words(row: &OutcomeRow) -> String {
+    let more = if row.verdict == RowVerdict::EqualInCore {
+        format!(" but for {}", row.components.names().join(", "))
+    } else if row.reason.is_empty() {
+        String::new()
+    } else {
+        format!(": {}", row.reason)
+    };
+    let verdict = verdict_name(row.verdict).replace('_', " ");
+    format!("{} `{}` {verdict}{more}", kind_name(row.kind), row.name)
+}
+
+/// A row in the evidence of an item.
+pub fn row_json(row: &OutcomeRow) -> Value {
+    let components = row.components.names().into_iter().map(|name| Value::Str(name.into()));
+    let reason = (!row.reason.is_empty()).then(|| Value::Str(row.reason.clone()));
+    let file =
+        (!row.file.is_empty()).then(|| Value::Str(String::from_utf8_lossy(&row.file).into_owned()));
+    let offset = file.as_ref().map(|_| json_u64(row.offset));
+    json_obj(vec![
+        ("row", Value::Str(kind_name(row.kind).into())),
+        ("verdict", Value::Str(verdict_name(row.verdict).into())),
+        ("components", Value::Array(components.collect())),
+        ("reason", reason.unwrap_or(Value::Null)),
+        ("name", Value::Str(row.name.clone())),
+        ("file", file.unwrap_or(Value::Null)),
+        ("offset", offset.unwrap_or(Value::Null)),
+        ("key", row.key.map_or(Value::Null, |key| Value::Str(format!("{key:032x}")))),
+    ])
+}
+
+/// The digests of the readers that a comparison is asked about, and the table
+/// of all.
+#[derive(Debug, Default)]
+pub struct Digests {
+    pub of: BTreeMap<Digest, Digested>,
+    pub table: Table,
+}
+
+#[cfg(test)]
+mod tests;
