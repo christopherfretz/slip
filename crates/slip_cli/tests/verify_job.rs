@@ -5245,8 +5245,9 @@ fn wp187_step4_parse_options_and_production_invariance() {
     // End-to-end verify job with a namespace rule, a StringLiteral (so B7's
     // forced `relax_on = true` in `post_walk` with `pp_record = false` emits
     // `digest.relax.no_tables.pp_record`), and a genuine mismatch (entering
-    // step 4): production Relax admits no sites, writes no section 58, emits
-    // no relax/relaxed counters, and keeps the verdict.
+    // step 4): production Relax admits no sites, writes no section 58, and keeps
+    // the verdict. Its one counter says that a pair had no `RelaxedUnit` to
+    // compare (WP-875).
     let pre = "namespace old { void f(int); }\n\
                void sink(const char*);\n\
                template <class T> void pat(T x) { old::f(x); sink(\"hi\"); }\n\
@@ -5265,13 +5266,14 @@ fn wp187_step4_parse_options_and_production_invariance() {
     v.validate().unwrap();
     assert_eq!(kind(&v), VerdictKind::Mismatch);
     assert!(v.relaxed.is_none(), "production Relax must not write section 58");
-    assert!(
-        v.counters
-            .iter()
-            .all(|c| !c.name.starts_with("digest.relax.") && !c.name.starts_with("verify.relaxed.")),
-        "production Relax must not emit relax counters: {:?}",
-        v.counters
-    );
+    let relax = ["digest.relax.", "verify.relaxed."];
+    let counted: Vec<_> = v
+        .counters
+        .iter()
+        .filter(|c| relax.iter().any(|of| c.name.starts_with(of)))
+        .map(|c| (&*c.name, c.value))
+        .collect();
+    assert_eq!(counted, [("verify.relaxed.refused.no_unit", 1)], "{:?}", v.counters);
 }
 
 // WP-189 end-to-end `slip_cli::verify_job::verify` test:
