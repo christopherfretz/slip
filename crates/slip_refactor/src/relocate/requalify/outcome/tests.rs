@@ -467,3 +467,21 @@ fn wp978_another_visibility_is_not_equal() {
         assert!(named("f()") && named("::n"), "{standard}: {:?}", hidden.rows);
     }
 }
+
+/// WP-978 §1. A row that is live on one side alone explains a unit that is different, so
+/// the reason does not say that no row has the difference.
+#[test]
+fn wp978_a_row_live_on_one_side_explains_the_difference() {
+    let one =
+        told_of(&said(KilnUnit::Different, KilnVerdict::Equal, &[KilnVerdict::LiveOnOneSide]));
+    assert_eq!((one.unit, &*one.reason), (UnitVerdict::Different, ""));
+}
+
+/// WP-978 §1. So does an order of the start that is equal in core explain a unit that is.
+#[test]
+fn wp978_the_order_of_the_start_explains_equal_in_core() {
+    let in_core = KilnVerdict::EqualInCore(KilnComponents { position: true, ..Default::default() });
+    let one = told_of(&said(KilnUnit::EqualInCore, in_core, &[KilnVerdict::Equal]));
+    assert!(one.reason.starts_with("init_order: "), "{}", one.reason);
+    assert!(!one.reason.contains("items that no row has"), "{}", one.reason);
+}
