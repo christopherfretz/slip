@@ -5,7 +5,7 @@
 use slip_kiln::kiln::ast::RawId;
 use slip_kiln::kiln::ast::decl::DeclKind;
 use slip_kiln::kiln::ast::written_refs::DelegationRole::{self, Attempt, Produced};
-use slip_kiln::kiln::ast::written_refs::{FailReason, SubstFail};
+use slip_kiln::kiln::ast::written_refs::{FailReason, SubstFail, SubstKeyId};
 
 use super::*;
 
@@ -22,15 +22,15 @@ enum To {
 /// The V3 case with a match under another template that has `outcome` and
 /// `edges`. The accounts are of the match and of the default-argument key.
 fn with_edges(outcome: SubstOutcome, accounts: [u16; 2], edges: &[(To, DelegationRole)]) -> Output {
-    with_diverged(outcome, accounts, edges, [false; 2])
+    with_edges_and(outcome, accounts, edges, &|_, _, _| ())
 }
 
-/// The same, where the match and the default-argument key diverged or not.
-fn with_diverged(
+/// The same, and `then` is done with the match and the default-argument key.
+fn with_edges_and(
     outcome: SubstOutcome,
     [own, account]: [u16; 2],
     edges: &[(To, DelegationRole)],
-    [holder_diverged, target_diverged]: [bool; 2],
+    then: &dyn Fn(&mut Ast, SubstKeyId, SubstKeyId),
 ) -> Output {
     digest_after_edit(V3_FAIL_CLOSED_BODY, &|a, _| {
         let (id, key) = a.written_refs.subst_keys().next().expect("the real match");
@@ -57,6 +57,7 @@ fn with_diverged(
             };
             SubstDelegation { kind, template, args: key.args, extra }
         };
+        let mut default = None;
         for (to, unaccounted, root) in
             [(To::Alias, 0, &[RootSlot::ty(ty)]), (To::Default, account, &argument)]
         {
@@ -75,8 +76,8 @@ fn with_diverged(
                     account,
                 )
                 .expect("committed target");
-            if to == To::Default && target_diverged {
-                a.written_refs.mark_subst_diverged(committed);
+            if to == To::Default {
+                default = Some(committed);
             }
         }
         let (delegations, roles): (Vec<_>, Vec<_>) =
@@ -105,9 +106,7 @@ fn with_diverged(
                 },
             )
             .expect("committed holder");
-        if holder_diverged {
-            a.written_refs.mark_subst_diverged(committed);
-        }
+        then(a, committed, default.expect("the default-argument key"));
     })
 }
 
@@ -178,20 +177,30 @@ fn what_a_match_keeps_has_its_account() {
     }
 }
 
-/// So is that one of them diverged, a cause that writes no byte of a unit.
+/// So are its causes, which write no byte of a unit: a selection that the front end
+/// says it did not record, and that the match or what it produced diverged.
 #[test]
 fn what_a_match_keeps_has_its_causes() {
-    let of = |diverged, role| {
-        let edges = [(To::Default, role)];
-        holder(&with_diverged(SubstOutcome::Substituted, [0, 0], &edges, diverged))
+    type Then = fn(&mut Ast, SubstKeyId, SubstKeyId);
+    let missed: Then = |a, holder, _| {
+        let spec = a.written_refs.subst_key(holder).template;
+        let at = a.decls.get(spec).loc();
+        a.written_refs.note_spec_miss(SpecMiss { spec, at, frame: SpecMissFrame::Instantiation });
     };
+    let diverged: Then = |a, holder, _| a.written_refs.mark_subst_diverged(holder);
+    let target_diverged: Then = |a, _, target| a.written_refs.mark_subst_diverged(target);
     for role in [Produced, Attempt] {
-        let (digest, kept) = of([false, false], role);
-        let own = of([true, false], role);
-        assert_eq!(own.0, digest);
-        assert_ne!(own.1, kept);
-        let target = of([false, true], role);
-        assert_eq!(target.0, digest);
-        assert_eq!(target.1 == kept, role == Attempt);
+        let of = |then: Then| {
+            let edges = [(To::Default, role)];
+            holder(&with_edges_and(SubstOutcome::Substituted, [0, 0], &edges, &then))
+        };
+        let (digest, kept) = of(|_, _, _| ());
+        for (then, counts) in
+            [(missed, true), (diverged, true), (target_diverged, role == Produced)]
+        {
+            let after = of(then);
+            assert_eq!(after.0, digest);
+            assert_eq!(after.1 != kept, counts);
+        }
     }
 }
