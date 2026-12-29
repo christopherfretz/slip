@@ -104,8 +104,8 @@
    "net_loss": 3,
    "new_stays": {
     "diagnostic": 1,
-    "emitted": 1,
-    "ownership_merge": 1
+    "ownership_merge": 1,
+    "emitted": 1
    },
    "examples": [
     "clang::isValidAsciiIdentifier(llvm::StringRef, bool)",
@@ -212,10 +212,10 @@
    "next_plan": 3,
    "net_loss": 38,
    "new_stays": {
-    "finding": 2,
-    "reach": 7,
     "S7/dependent_to_primary": 14,
-    "S7/primary_to_dependent": 15
+    "reach": 7,
+    "S7/primary_to_dependent": 15,
+    "finding": 2
    },
    "examples": [
     "clang::FileID",
@@ -1297,8 +1297,8 @@
    "next_plan": 13,
    "net_loss": 17,
    "new_stays": {
-    "file": 11,
-    "unverifiable": 6
+    "unverifiable": 6,
+    "file": 11
    },
    "examples": [
     "clang::ExternalPreprocessingRecordSource",
@@ -1346,6 +1346,53 @@
    "elapsed_s": 7296.92,
    "interval_s": 374.06,
    "pool_used_bytes": 8388825088
+  },
+  {
+   "judgment": 26,
+   "plan": 13,
+   "verify_round": 9223372036854775833,
+   "verify": {
+    "rejected": 98,
+    "vbo": 3,
+    "verified": 2,
+    "not_parsed": 1
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 1,
+   "ladder_reasons": {
+    "diagnostic": 1
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 1,
+     "example": "OpenMPKinds.cpp",
+     "message": "use of undeclared identifier 'OMPC_SCHEDULE_static'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 13,
+    "verify.relaxed.accepted": 32,
+    "verify.relaxed.patterns": 29,
+    "verify.relaxed.strings": 3
+   },
+   "proposed_owned": 305,
+   "elapsed_s": 7510.09,
+   "interval_s": 213.17,
+   "pool_used_bytes": 8364470272,
+   "next_plan": 14,
+   "net_loss": 24,
+   "new_stays": {
+    "S6/pin": 24
+   },
+   "examples": [
+    "clang::targets::PSOSTargetInfo",
+    "clang::targets::EmscriptenTargetInfo",
+    "clang::targets::AIXTargetInfo",
+    "clang::targets::WindowsTargetInfo"
+   ],
+   "returned_to_move": 0
   }
  ]
 }
