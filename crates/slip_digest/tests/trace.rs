@@ -649,6 +649,19 @@ fn s6_1_site_of_a_changed_callee() {
     assert_site(&src("f"), &src("g"), "h(int)", 5, "DeclRefExpr");
 }
 
+// A dependent callee that gets a path: its name, and not the call (WP-973).
+#[test]
+fn s6_1_site_of_a_callee_that_gets_a_path() {
+    let src = |callee: &str| {
+        format!(
+            "namespace n {{\ntemplate <class A> int f(int);\ntemplate <class T> int h(T x) {{\n  \
+             return 1 +\n    {callee}<int>(\n      x);\n}}\n}}\n"
+        )
+    };
+    let name = "template <class> int n::h(type-parameter-0-0)";
+    assert_site(&src("f"), &src("::n::f"), name, 5, "UnresolvedLookupExpr");
+}
+
 // A changed literal: the literal, on its line.
 #[test]
 fn s6_1_site_of_a_changed_literal() {

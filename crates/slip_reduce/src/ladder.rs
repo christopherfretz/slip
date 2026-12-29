@@ -437,7 +437,8 @@ impl Ladder {
     /// component of that path.
     pub fn goes_to_name(&self) -> bool {
         let path = self.chosen().text();
-        let name = self.after_chosen().next().and_then(Rung::text).filter(|name| !name.is_empty());
+        let name = self.after_chosen().next().and_then(Rung::text);
+        let name = name.filter(|name| !name.is_empty() && !name.contains(&b':'));
         path.zip(name).is_some_and(|(path, name)| {
             path.strip_suffix(name.as_slice()).is_some_and(|scope| scope.ends_with(b"::"))
         })
