@@ -508,6 +508,8 @@ fn wp925_a_changed_text_without_a_moved_name_is_refused() {
         let ran = printing("text", "legacy::K == 1", "").run(compiler, standard, &[mode, CLOSED]);
         if compiler.name == "clang" {
             stays_refused(&ran, mode, why);
+            let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
+            assert!(!out.contains("changed text(s)"), "{out}");
         } else {
             moved(&ran, compiler, standard, [14, 12]);
             unnamed(&ran, &[]);
