@@ -72,7 +72,10 @@ fn zz_wp893_one_literal_is_published_today() {
 #[test]
 fn zz_wp893_a_column_without_a_literal_is_refused() {
     let main = BY_COLUMN
-        .replace("last = pick(__builtin_COLUMN(), TEXT(legacy::one()));", "int c = __builtin_COLUMN();")
+        .replace(
+            "last = pick(__builtin_COLUMN(), TEXT(legacy::one()));",
+            "int c = __builtin_COLUMN();",
+        )
         .replace("return last[0] == 'l' ? 7 * n : 50 * n;", "return c == 40 ? 7 * n : 50 * n;");
     everywhere("zz-no-literal", &main, &clang(), |_, ran| refused(ran, &["became"]));
 }
