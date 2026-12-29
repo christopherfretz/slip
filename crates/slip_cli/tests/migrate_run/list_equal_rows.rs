@@ -26,6 +26,7 @@ fn refusing(name: &str) -> String {
 /// What a run left.
 struct Ended {
     code: i32,
+    stop: String,
     out: String,
     list: Value,
     text: String,
@@ -75,7 +76,9 @@ fn run(root: &Path, more: &str, files: &[(&str, &str)], standard: &str, how: &[&
     let read = |name: &str| fs::read_to_string(rounds.join(name)).unwrap();
     let list = json::parse(read("conflicts.json").as_bytes()).unwrap();
     assert!(!root.join("final.patch").exists(), "{out}");
-    Ended { code, out, list, text: read("conflicts.txt"), proposed: read("steps.proposed") }
+    let summary = json::parse(&fs::read(root.join("summary.json")).unwrap()).unwrap();
+    let stop = get_str(&summary, "stop_reason").unwrap().to_owned();
+    Ended { code, stop, out, list, text: read("conflicts.txt"), proposed: read("steps.proposed") }
 }
 
 fn offers_waive(item: &Value) -> bool {
@@ -101,6 +104,7 @@ fn wp974_rows_that_are_only_not_certified_are_counted_and_not_listed() {
         let open = run(&root, &refusing("h"), &[], standard, &[]);
         let closed = run(&root, &refusing("h"), &[], standard, &[CLOSED]);
         assert_eq!((open.code, closed.code), (1, 1), "{}", closed.out);
+        assert_eq!([&open.stop[..], &closed.stop], ["conflicts"; 2], "{}", closed.out);
         assert_eq!(open.kinds(), [EQUAL, EQUAL, EQUAL, EQUAL, "Indeterminate"]);
         let waivable: Vec<_> = items(&open.list).iter().map(offers_waive).collect();
         assert_eq!(waivable, [true, true, true, false, false]);
@@ -132,6 +136,7 @@ fn wp974_no_step_is_proposed_for_a_row_that_is_not_listed() {
     let closed = run(&root, &more, &[], "c++17", &[CLOSED]);
     assert_eq!(closed.proposed, "stay legacy::h()\n");
     assert_eq!((closed.kinds(), closed.counted()), (vec![EQUAL, "Indeterminate"], [7, 1]));
+    assert_eq!([&open.stop[..], &closed.stop], ["conflicts"; 2], "{}", closed.out);
     closed.says(7);
 }
 
@@ -144,6 +149,7 @@ fn wp974_a_reader_without_such_rows_is_not_counted() {
         let root = test_root(&format!("wp974-two-{standard}"));
         let ended = run(&root, &refusing("h"), &[("o.cpp", &other)], standard, &[CLOSED]);
         assert_eq!((ended.code, ended.counted()), (1, [5, 1]), "{}", ended.out);
+        assert_eq!(ended.stop, "conflicts");
         let of = |file: &str| -> Vec<_> {
             let mine = |item: &&Value| {
                 let readers = get_field(item, "readers").unwrap();
@@ -169,6 +175,7 @@ fn wp974_a_reader_with_no_other_cause_keeps_its_rows() {
         assert_eq!(items(&closed.list), items(&open.list));
         assert!(items(&closed.list).iter().all(offers_waive));
         assert_eq!((closed.code, closed.counted()), (1, [0, 0]));
+        assert_eq!([&open.stop[..], &closed.stop], ["conflicts"; 2], "{}", closed.out);
         closed.says(0);
     }
 }
@@ -184,7 +191,7 @@ fn wp974_what_the_comparison_finds_different_is_the_item() {
         assert_eq!((ended.code, ended.kinds()), (1, vec!["compiled"]), "{}", ended.out);
         let [item] = items(&ended.list) else { panic!("{}", ended.text) };
         assert_eq!((id(item).len(), uncertified(item)), (16, None));
-        assert_eq!(ended.counted(), [0, 0]);
+        assert_eq!((&ended.stop[..], ended.counted()), ("conflicts", [0, 0]));
         ended.says(0);
     }
 }
