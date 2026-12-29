@@ -2,7 +2,7 @@
 //! digest of what a reader resolves to decides it before its compiler does.
 use super::emitted_images::{ABSENT, Compiler, Ran, clang, failing};
 use super::emitted_rows::clang_for_images;
-use super::equal_undecided::{Case, VALUES, asking, moved};
+use super::equal_undecided::{ASK, CAN, Case, dep, moved};
 use super::wp463_ladders::rows;
 use super::*;
 
@@ -14,9 +14,13 @@ const STANDARD: &str = "c++20";
 /// A function that moves and one that calls it.
 const CALL: &str = "namespace legacy { inline int g() { return 7; } }
 int main() { return legacy::g() - 7; }\n";
-/// The same with a class, which this front end digests in no unit.
+/// The same with a class.
 const CLASS: &str = "namespace legacy { struct S { int v; }; inline int g() { return 7; } }
 int main() { legacy::S s{0}; return legacy::g() - 7 + s.v; }\n";
+/// The same with an unnamed class, for which this front end has no key.
+const UNNAMED_CLASS: &str =
+    "namespace legacy { struct S { union { int i; char c; } u; }; inline int g() { return 7; } }
+int main() { legacy::S s{{0}}; return legacy::g() - 7 + s.u.i; }\n";
 
 struct Ended {
     code: i32,
@@ -188,21 +192,42 @@ fn wp953_an_equal_digest_decides_what_verify_cannot() {
     assert_eq!(without.count("decided_by_compiler_equal_rows"), Some(1), "{}", without.out);
 }
 
-/// The compiler of the command decides this reader without the option, for the
-/// constant that a lambda asks for. The digest does not know the reader either, so
-/// nothing changes: `first` asks the compiler, and `only` refuses.
+/// Verify leaves the closure in the `static_assert` undecided, and the digest does not
+/// know the reader either. So nothing changes: `first` asks the compiler, and `only`
+/// refuses.
 #[test]
 fn wp953_an_unknown_digest_accepts_nothing() {
-    let rest = "int main() { char a[ASK]; return sizeof a + legacy::g(); }\n";
-    let case = asking("wp953-unknown", "other", "int g() { return 0; }", VALUES, rest);
+    let main = format!("static_assert([] {{ return 4; }}() == 4);\n{UNNAMED_CLASS}");
+    let case = program("unknown", &main);
     let clang = |_: &Path| clang().path.display().to_string();
     let ended = run_by("unknown", &case, clang, &FIRST);
+    ended.published();
     let decided =
         ["decided_by_digest", "decided_by_compiler_equal_rows"].map(|key| ended.count(key));
     assert_eq!(decided, [Some(0), Some(1)], "{}: {}", ended.ran.at, ended.out);
-    assert_eq!((ended.code, ended.table("undecided", "unknown")), (0, 1));
-    assert!(!ended.reasons().is_empty());
+    assert_eq!(ended.table("undecided", "unknown"), 1);
+    assert_eq!(ended.reasons(), UNNAMED_REASONS);
     refused_for(&without_a_compiler("unknown-only", &case, &ONLY), "digest_unknown", "unknown");
+}
+
+/// Why the digest does not know [`UNNAMED_CLASS`].
+const UNNAMED_REASONS: [&str; 2] = ["RefersToUnkeyable(UnnamedClass)", "Unkeyable(UnnamedClass)"];
+
+/// The compiler of the command decides this reader without the option, for the
+/// constant that a lambda asks for. The digest knows what the lambda resolves to.
+#[test]
+fn wp956_a_constant_that_a_lambda_asks_for_is_equal() {
+    let own = CAN.replace("MOVED", "int g() { return 0; }");
+    let own = own.replace("FIRST", "7").replace("SECOND", "50");
+    let main = format!("{own}int main() {{ char a[{ASK}]; return sizeof a + legacy::g(); }}\n");
+    // The destination is a free path here.
+    let dep = dep("other").replace("namespace acme", "namespace apart");
+    let case = Case::new("wp956-asked", &[("dep/dep.h", &dep), ("m.cpp", &main)]);
+    let ended = without_a_compiler("asked", &case, &FIRST);
+    assert_eq!(ended.code, 0, "{}: {}", ended.ran.at, ended.out);
+    moved(&ended.ran, &clang(), STANDARD, [7, 7]);
+    assert_eq!(ended.count("decided_by_digest"), Some(1), "{}", ended.out);
+    assert_eq!(ended.table("undecided", "equal"), 1, "{}", ended.out);
 }
 
 fn refused_for(ended: &Ended, kind: &str, verdict: &str) {
@@ -216,10 +241,21 @@ fn refused_for(ended: &Ended, kind: &str, verdict: &str) {
 /// `only` accepts nothing on verify's word where the digest does not know.
 #[test]
 fn wp953_only_refuses_what_the_digest_does_not_know() {
-    let case = program("class", CLASS);
-    let ended = without_a_compiler("class", &case, &ONLY);
+    let case = program("unnamed-class", UNNAMED_CLASS);
+    let ended = without_a_compiler("unnamed-class", &case, &ONLY);
     refused_for(&ended, "digest_unknown", "unknown");
-    assert_eq!(ended.reasons(), ["NotCovered(class)"]);
+    assert_eq!(ended.reasons(), UNNAMED_REASONS);
+}
+
+/// A class that moves is a row of the digest.
+#[test]
+fn wp956_a_class_is_equal() {
+    let case = program("class", CLASS);
+    for option in [FIRST, ONLY] {
+        let ended = without_a_compiler("class", &case, &option);
+        ended.published();
+        assert_eq!(ended.count("decided_by_digest"), Some(1), "{}", ended.out);
+    }
 }
 
 /// `main` is moved right, and the digest calls it different, for a row that the
