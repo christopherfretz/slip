@@ -465,8 +465,8 @@ fn called_by_the_old_name() -> [Program; 3] {
     ]
 }
 
-/// Such a call is not respelled, and what is in its file stays, but for one class. In
-/// the engine an error at the call holds only the function that it finds (WP-938). What is still published has the value the program had.
+/// Such a call is not respelled, and what is in its file stays, but for one
+/// class. What is still published has the value the program had.
 #[test]
 fn wp793_known_loss_a_call_by_the_old_name_through_a_using_declaration() {
     const PIN: &str = "S6:pin";
@@ -482,7 +482,7 @@ fn wp793_known_loss_a_call_by_the_old_name_through_a_using_declaration() {
     let [engine, ladders] = MODES;
 
     let names = ["legacy::Token", "legacy::isa", "legacy::zip"];
-    ends(&isa, engine, true, &[opt, go], rest(PIN, &names[1..2]));
+    ends(&isa, engine, false, &[opt, go], rest(PIN, &names));
     let token = ("legacy::Token", PIN);
     ends(&isa, ladders, false, &[opt, go, token], rest(REJECTED, &names[1..]));
 
@@ -605,19 +605,19 @@ fn wp793_an_import_of_any_kind_is_held_alone() {
 
 /// The front end names one collision at a time. After `look` stays, the plan has
 /// still no movement for `m.cpp`, because of `other`, and does not write the call of
-/// `zip`. `zip` and `look` stay in both modes, and only the ladders keep `go` and the
+/// `zip`. `go`, `zip` and `look` stay in both modes, and only the ladders keep the
 /// other import too. `Token` and `four.cpp` move.
 #[test]
 fn wp793_known_loss_two_imports_keep_their_file() {
     let using = "using third::look;\nusing third::other;\n";
     let program = imports("two-imports", using, " + look(1) + other(1)");
     let ladders = ["legacy::Late", "legacy::go", "legacy::look", "legacy::other", "legacy::zip"];
-    holds(&program, &["legacy::Late", "legacy::look", "legacy::zip"], &ladders);
+    let engine: Vec<_> = ladders.into_iter().filter(|name| *name != "legacy::other").collect();
+    holds(&program, &engine, &ladders);
 }
 
-/// The two imports are in a header that every unit reads. The ladders publish three
-/// files, and one import stays with `go` and `zip`. In the engine `go` moves, for the
-/// error at its call names `zip` alone (WP-938), and so all five files change.
+/// The two imports are in a header that every unit reads. Both modes publish three
+/// files, and one import stays with `go` and `zip`.
 #[test]
 fn wp793_known_loss_two_imports_in_a_shared_header() {
     let opt = format!(
@@ -643,11 +643,9 @@ fn wp793_known_loss_two_imports_in_a_shared_header() {
             _ => text.replace("return o.n;", "return o.n + legacy::go(1);"),
         };
     }
-    let engine =
-        (&["four.cpp", "m.cpp", "opt.h", "three.cpp", "two.cpp"][..], &["Late", "swap", "zip"][..]);
-    let ladders = (&["four.cpp", "m.cpp", "opt.h"][..], &["Late", "go", "swap", "zip"][..]);
+    let (files, names) = (["four.cpp", "m.cpp", "opt.h"], ["Late", "go", "swap", "zip"]);
     for std in STANDARDS {
-        for (mode, (files, names)) in MODES.into_iter().zip([engine, ladders]) {
+        for mode in MODES {
             let (root, summary, published) = judge(&program, mode, std);
             let tag = format!("{} {std}", mode.0);
             let patch = fs::read_to_string(root.join("final.patch")).unwrap();
@@ -683,10 +681,10 @@ fn wp793_known_loss_an_import_written_by_a_macro_in_both_namespaces() {
 }
 
 /// `legacy::tpl(v)` in a template is a call by the old name through the import. The
-/// engine keeps `go` and `zip` too, the ladders hold the import alone.
+/// engine keeps its file (see the known loss above), the ladders hold the import.
 #[test]
 fn wp793_known_loss_a_call_by_the_old_name_through_an_import_that_is_held() {
     let program = imports("both-old-name", "using third::tpl;\n", " + legacy::tpl(v)");
-    let file = ["legacy::Late", "legacy::go", "legacy::tpl", "legacy::zip"];
+    let file = ["legacy::Late", "legacy::Token", "legacy::go", "legacy::tpl", "legacy::zip"];
     holds(&program, &file, &["legacy::Late", "legacy::tpl"]);
 }

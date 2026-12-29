@@ -245,8 +245,7 @@ fn wp791_a_friend_line_from_a_read_only_macro_keeps_its_class() {
     for body in [STAYS, MOVES] {
         ends(&destination, body, ["refusal_free", "base_verified"], 12);
         let end = if body == STAYS { ["base_verified"; 2] } else { PUBLISHED };
-        // The engine holds what the errors name here (WP-938), and `Token` moves.
-        ends(&alone, body, ["refusal_free", end[1]], 12);
+        ends(&alone, body, end, 12);
         ends(&global, body, end, 12);
     }
 }
@@ -409,8 +408,7 @@ fn wp791_an_owned_base_still_shares_the_side_of_the_class() {
 /// using-declaration moves away from it, and the image has no template for the
 /// line. The engine then writes `other::peek<Args>` there (WP-896). LIMIT: the
 /// ladders publish nothing. With another `peek` in the destination the moved line
-/// names that one, and the image is refused. `m.cpp` names the class, which stays
-/// then, and the engine publishes the rest (WP-934).
+/// names that one, and the image is refused.
 #[test]
 fn wp791_a_specialization_of_a_function_as_the_friend() {
     let friend = "friend int peek<Args>(const Args &);";
@@ -418,12 +416,12 @@ fn wp791_a_specialization_of_a_function_as_the_friend() {
     let peek = |body: &str| format!("template <class A> int peek(const A &a) {{ return {body}; }}");
     let main = "#include \"a.h\"\nusing namespace legacy;\n\
                 int main() { Args a(4); return other::peek(a) + 3; }\n";
-    let kept = ["refusal_free", "base_verified"];
+    let refused = ["base_verified"; 2];
     for (tag, body, there, end) in [
         ("moves", MOVES, String::new(), PUBLISHED),
-        ("stays", STAYS, String::new(), kept),
-        ("other-moves", MOVES, peek("9"), kept),
-        ("other-stays", STAYS, peek("9"), kept),
+        ("stays", STAYS, String::new(), ["refusal_free", "base_verified"]),
+        ("other-moves", MOVES, peek("9"), refused),
+        ("other-stays", STAYS, peek("9"), ["refusal_free", "base_verified"]),
     ] {
         let [(dep, text), (own, header)] = files(&p, body);
         let text =

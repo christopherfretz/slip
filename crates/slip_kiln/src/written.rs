@@ -82,7 +82,7 @@ use crate::kiln::ast::written_refs::{
 use crate::kiln::ast::{Ast, DeclId, QualType};
 use crate::kiln::lex::{LexMode, LexOptions, Lexer, Punct, TokKind};
 use crate::kiln::source::symbol::Symbol;
-use crate::kiln::source::{FileId, Loc, SourceManager, Span};
+use crate::kiln::source::{Loc, Span};
 use crate::whole_sets::WholeSets as _;
 
 pub use crate::written_assoc::{
@@ -434,26 +434,6 @@ impl DetailedRef {
 pub fn instances(unit: &Unit<'_>) -> HashMap<Span, Vec<Instance>> {
     let ast = unit.ast();
     instances_of(&ast.written_refs, left_out, |spec, at| in_template_head(ast, spec, at))
-}
-
-/// Where a name's first token is, by file and offset.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct NamePlace {
-    /// Where a file has its characters: the argument, or the body of the macro. A
-    /// token that a paste makes has none.
-    pub written: Option<(FileId, u32)>,
-    /// The start of the outermost invocation that it comes from.
-    pub invocation: Option<(FileId, u32)>,
-}
-
-/// The place of the token at `loc`, as the sites of a diagnostic there have it.
-pub fn name_place(sm: &SourceManager, loc: Loc) -> NamePlace {
-    if !loc.is_macro() {
-        return NamePlace { written: sm.offset_of(loc), invocation: None };
-    }
-    let site = kiln_diag::token_site(sm, loc);
-    let at = |p: &kiln_diag::PhysicalLoc| (p.file, p.offset);
-    NamePlace { written: site.spelled_at().map(at), invocation: site.outermost_expansion().map(at) }
 }
 
 /// Like [`instances`], but includes `Role::Operator` and `Role::UdSuffix`

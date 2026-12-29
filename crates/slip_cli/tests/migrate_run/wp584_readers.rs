@@ -62,9 +62,13 @@ fn judge_within(
     Judged { root, summary, patch }
 }
 
+/// What of [`LIBRARY`] can stay, after what the rejected files declare.
+const REST: &str = "legacy::helper(); \
+legacy::operator==(const legacy::Arg &, const legacy::Arg &); \
+legacy::swap(legacy::Arg &, legacy::Arg &); legacy::swaps; legacy::text()";
 /// The one stay for the `swap` that the library would replace.
 const SWAP: &str = "emitted: legacy::swap(legacy::Arg &, legacy::Arg &)";
-/// The row of a file whose comparison of two `Arg` is lost.
+/// The row and the stay of a file whose comparison of two `Arg` is lost.
 const OPERANDS: &str = "invalid operands to binary expression ('legacy::Arg' and 'legacy::Arg')";
 
 /// The first answer of a run that is rejected. It then ends as `then` says.
@@ -205,10 +209,12 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
         let (main, other) = programs(swap, equal);
         first(tag, &main, &[("b.cpp", &other), ("r.h", LIBRARY)], "", then)
     };
+    let of_b = format!("diagnostic: {OPERANDS}: all that b.cpp reads");
+    let lost = format!("{of_b}: {REST}");
     let row = format!("b.cpp: diagnostic: {OPERANDS}");
-    // What the lost comparison found stays, and the rest moves (WP-938).
-    let equal = "diagnosed_name: legacy::operator==(const legacy::Arg &, const legacy::Arg &)";
-    let stays = [SWAP, equal];
+    let rest = REST.replace("legacy::swap(legacy::Arg &, legacy::Arg &); ", "");
+    let left = format!("{of_b}: {rest}");
+    let stays = [SWAP, "diagnostic: legacy::eq()", &left];
     let both = run("blind-changed", swap, breaks, ("refusal_free", &stays[..]));
     assert_eq!(rejection(both.why()), [&*row, "m.cpp: finding: DerivedChanged"]);
     let rejected = both.stopped("budget_exhausted");
@@ -217,7 +223,7 @@ fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
     assert!(rejected["m.cpp"].contains(&("finding", "DerivedChanged")), "{rejected:?}");
     assert_eq!(both.unverified(), ("mismatch site_blinded", false));
 
-    let then = ("refusal_free", &[equal][..]);
+    let then = ("refusal_free", &["diagnostic: legacy::eq()", &*lost][..]);
     let blind = run("blind-only", "swap(a, b)", breaks, then);
     assert_eq!(rejection(blind.why()), [&*row]);
     let rejected = blind.stopped("budget_exhausted");

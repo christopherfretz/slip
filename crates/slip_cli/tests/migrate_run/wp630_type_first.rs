@@ -121,7 +121,7 @@ fn wp630_a_qualified_alias_of_a_known_base_moves() {
 /// Limits, one program for each reason, and each of the four forms with `legacy::`. The
 /// name depends on the template's argument, no spelling is proposed for it, and the
 /// judged image without one does not build. What the name says stays, and the rest moves
-/// (WP-884, or WP-938 if the error is at the name and not at its qualifier). If the class that has the name stays, it is all that the control keeps back.
+/// (WP-884). If the class that has the name stays, it is all that the control keeps back.
 #[test]
 fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
     let gcc = both_gcc();
@@ -171,8 +171,7 @@ fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
             continue;
         }
         let kept = format!("legacy::{}", name.split('<').next().unwrap());
-        let why = if message == undeclared { "refuted_name" } else { "diagnosed_name" };
-        assert_eq!(stays(&summary), [(vec![&*kept], why, vec!["a.cpp"])], "{tag}");
+        assert_eq!(stays(&summary), [(vec![&*kept], "refuted_name", vec!["a.cpp"])], "{tag}");
         assert_eq!((stop, values.len()), (Some("refusal_free"), 2), "{tag}: {patch}");
         wp343_verified(&tag, &report, &patch);
     }
@@ -180,11 +179,8 @@ fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
 
 /// The name is written without a qualifier, and the namespace that its template moves to
 /// has another alias `AL`. The engine rejects that image and lets the template stay
-/// (WP-636). From there the name can be written with the alias that moved, and the rest is
+/// (WP-636). From there the name can be written with the class that moved, and the rest is
 /// published. The same end in each standard, and the ladders publish nothing.
-///
-/// KNOWN LOSS (WP-938): the error is at `m`, which the source found in `Base`. So `Base`
-/// stays first. That cures nothing, and the template alone would be enough.
 #[test]
 fn wp630_an_alias_that_the_destination_hides_moves_when_its_template_stays() {
     let gcc = both_gcc();
@@ -208,10 +204,8 @@ fn wp630_an_alias_that_the_destination_hides_moves_when_its_template_stays() {
             let message = "'acme::sub::Oth::m' is not a member of class 'ND<int>'";
             assert_eq!(first_rejected(&tag, &summary), [("diagnostic", message)], "{tag}");
             let kept = stays(&summary);
-            let [(first, "diagnosed_name", _), (units, "diagnostic", _)] = &kept[..] else {
-                panic!("{tag}: {kept:?}")
-            };
-            assert_eq!((&first[..], &units[..]), (&["legacy::Base"][..], &["legacy::sub::ND"][..]));
+            let [(units, "diagnostic", _)] = &kept[..] else { panic!("{tag}: {kept:?}") };
+            assert_eq!(units, &["legacy::sub::ND"], "{tag}");
             assert_eq!(stop, Some("refusal_free"), "{tag}");
             wp343_verified(&tag, &report, &patch);
             assert!(patch.contains("this->::acme::AL::m()"), "{tag}: {patch}");

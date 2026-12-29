@@ -658,8 +658,7 @@ int main() { return legacy::f() + legacy::other(); }\n";
 
 /// With more than one pass the rule is off, and the run says so. The image is
 /// judged with `Mask` divided, and the run ends as it would without the rule:
-/// the ladders publish nothing. In the engine `Mask` and the two functions that
-/// `m.cpp` names stay, and `Kind` moves (WP-934). One pass publishes the program.
+/// nothing is published. One pass publishes the program.
 #[test]
 fn with_more_passes_the_rule_is_off_and_the_run_says_so() {
     let files = used(&[FN, MASK].concat(), true);
@@ -668,17 +667,12 @@ fn with_more_passes_the_rule_is_off_and_the_run_says_so() {
     for standard in STANDARDS {
         for mode in [ENGINE, LADDERS] {
             let two = [mode, &["--passes", "2"]].concat();
-            let two = run("passes", &files, standard, &two, gcc.as_slice());
+            let two = run("passes", &files, standard, &two, &[]);
             assert_eq!(two.out.matches(line).count(), 1, "{standard}: {}", two.out);
             let report = wp463_ladders::report(&two.summary);
             assert_eq!(report.get("unwritten_openings"), Some(&Value::Null), "{standard}");
-            let (stop, changed) = if mode == ENGINE {
-                ("refusal_free", &["kind.h"][..])
-            } else {
-                ("base_verified", &[][..])
-            };
-            assert_eq!(two.stop(), stop, "{standard} {mode:?}");
-            assert_eq!(two.published(&files), changed, "{standard} {mode:?}");
+            assert_eq!(two.stop(), "base_verified", "{standard} {mode:?}");
+            assert_eq!(two.published(&files), [""; 0], "{standard} {mode:?}");
             let one = [mode, &["--passes", "1"]].concat();
             let one = run("pass", &files, standard, &one, gcc.as_slice());
             assert!(!one.out.contains(line), "{standard}: {}", one.out);
@@ -738,7 +732,7 @@ class User : public Fn {{\npublic:\n  Fn *get();\n}};\n{get}\n}}\n"
         .replace("namespace legacy", "namespace acme")
         .replace("public Fn", "public ::legacy::Fn");
     let gcc = both_gcc();
-    let user = Stay { units: &["legacy::User"], why: "diagnosed_name", changes: &[] };
+    let user = Stay { units: &["legacy::User"], why: "diagnostic", changes: &[] };
     for standard in STANDARDS {
         for (mode, stop) in [
             (FIRST, "budget_exhausted"),

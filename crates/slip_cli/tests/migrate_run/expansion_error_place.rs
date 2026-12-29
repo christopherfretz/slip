@@ -63,9 +63,16 @@ fn placed(ran: &Ran) -> (Vec<(String, u64)>, usize) {
     (places, refutations.len())
 }
 
-/// The second plan is published with `held` as its only stay, for what the source
-/// found at the errors (WP-938), and no file.
-fn stays_for(ran: &Ran, tag: &str, stayers: &[&str], movers: u64, held: &[&str]) {
+/// The second plan is published with `held` as its only stay, all of it for the
+/// refused names of `places`, and no file.
+fn holds(
+    ran: &Ran,
+    tag: &str,
+    stayers: &[&str],
+    movers: u64,
+    held: &[&str],
+    places: &[(&str, u64)],
+) {
     let end =
         End { stop: "refusal_free", stayers: stayers.to_vec(), movers, plans: 2, judgments: 2 };
     assert_eq!(ran.end(), end, "{tag}: {}", ran.out);
@@ -75,21 +82,9 @@ fn stays_for(ran: &Ran, tag: &str, stayers: &[&str], movers: u64, held: &[&str])
         .map(|unit| ["name", "reason"].map(|key| get_str(unit, key).unwrap()))
         .collect();
     units.sort_unstable();
-    let held: Vec<_> = held.iter().map(|&name| [name, "diagnosed_name"]).collect();
+    let held: Vec<_> = held.iter().map(|&name| [name, "refuted_name"]).collect();
     assert_eq!(units, held, "{tag}");
     assert!(rows(stay, "files").is_empty(), "{tag}: {stay:?}");
-}
-
-/// The same, and all errors are put on the refused names of `places`.
-fn holds(
-    ran: &Ran,
-    tag: &str,
-    stayers: &[&str],
-    movers: u64,
-    held: &[&str],
-    places: &[(&str, u64)],
-) {
-    stays_for(ran, tag, stayers, movers, held);
     let places: Vec<_> = places.iter().map(|&(path, lo)| (path.to_owned(), lo)).collect();
     assert_eq!(placed(ran), (places.clone(), places.len()), "{tag}");
 }
@@ -152,8 +147,8 @@ fn ambiguous(ran: &Ran) -> Vec<u64> {
 }
 
 /// The invocation that is written is the outer one. The names of all the
-/// invocations in its body are refused there. With two of them no refused place is
-/// named, and the enumeration stays for what the source found there (WP-938).
+/// invocations in its body are refused there: one is held, and with two of them no
+/// place is named, though both name the same enumeration.
 #[test]
 fn wp898_the_place_is_the_outermost_invocation() {
     for (tag, body, lines) in [
@@ -170,7 +165,7 @@ fn wp898_the_place_is_the_outermost_invocation() {
                 let places = [place("ALL(KIND)"), place("KIND(two)")];
                 holds(&ran, tag, &SCHED, 1, &["app::Sched"], &places);
             } else {
-                stays_for(&ran, tag, &SCHED, 1, &["app::Sched"]);
+                holds_the_file(&ran, tag, &["app::Sched", "app::count()", "app::other()"]);
                 assert_eq!(ambiguous(&ran), [2; 2], "{}", ran.out);
             }
         }
@@ -200,20 +195,20 @@ fn wp898_known_limit_an_outermost_macro_without_parameters_holds_the_file() {
 
 /// A place at which two names were refused is not taken, even if the image loses
 /// both of them: no error says so. The same holds if two macros give the one
-/// invocation in a file a name each. All that the source found there stays (WP-938).
+/// invocation in a file a name each.
 #[test]
-fn wp898_an_invocation_that_loses_both_of_its_names_holds_what_they_name() {
+fn wp898_an_invocation_that_loses_both_of_its_names_holds_the_file() {
     let more = "inline int zero_one() { return 0; }\ninline int zero_two() { return 0; }\n";
     let body = "#define KIND(Name) n += static_cast<int>(SCHED_##Name) + zero_##Name();\n";
     let twice = format!("{INCLUDE}#undef KIND\n#define KIND(Name) n += zero_##Name();\n{INCLUDE}");
-    let held = ["app::Sched", "app::zero_one()", "app::zero_two()"];
-    let stayers = [held[0], "app::count()", held[1], held[2]];
+    let stayers =
+        ["app::Sched", "app::count()", "app::other()", "app::zero_one()", "app::zero_two()"];
     for (tag, kind, lines) in [("two-names", body, INCLUDE), ("two-macros", KIND, &twice)] {
         let main = count(kind, more, lines);
         let files = [("dep/lib.h", LIB), ("kinds.def", DEF), ("main.cpp", &main)];
         for standard in STANDARDS {
             let ran = at(&files, tag, COUNT, standard);
-            stays_for(&ran, tag, &stayers, 1, &held);
+            holds_the_file(&ran, tag, &stayers);
             assert_eq!(ambiguous(&ran), [2; 4], "{tag}: {}", ran.out);
         }
     }
@@ -282,25 +277,16 @@ int main() {{ return app::f(); }}
     [("dep/lib.h", LIB.into()), ("h.h", header), ("kinds.def", lines), ("main.cpp", main)]
 }
 
-/// Known loss. The body pastes a name that is lost and one that argument lookup still
-/// finds. Both are refused at the invocation, and the error does not say which one
-/// failed. So no refused place is named, and all that the source found there stays
-/// (WP-938), also what `h.h` has. The `e_` functions would be enough.
+/// The body pastes a name that is lost and one that argument lookup still finds. Both
+/// are refused at the invocation, and the error does not say which one failed. So no
+/// place is named: the file stays, and what `h.h` has moves.
 #[test]
-fn wp898_known_loss_an_invocation_with_two_refused_names_holds_both() {
-    let two =
-        ["app::d_one(app::C)", "app::d_two(app::C)", "app::e_one()", "app::e_two()", "app::f()"];
-    let five = [
-        "app::a_one(app::C)",
-        "app::b_one(app::C)",
-        "app::c_one(app::C)",
-        "app::d_one(app::C)",
-        "app::e_one()",
-        "app::f()",
-    ];
+fn wp898_an_invocation_with_two_refused_names_is_not_placed() {
+    let two = ["app::e_one()", "app::e_two()", "app::f()"];
+    let five = ["app::e_one()", "app::f()"];
     for (tag, kinds, prefixes, stayers, movers) in [
-        ("two", &["one", "two"][..], &["d"][..], &two[..], 1),
-        ("five", &["one"], &["a", "b", "c", "d"], &five, 1),
+        ("two", &["one", "two"][..], &["d"][..], &two[..], 3),
+        ("five", &["one"], &["a", "b", "c", "d"], &five, 5),
     ] {
         let files = beside_argument_lookup(kinds, prefixes);
         let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
@@ -315,13 +301,12 @@ fn wp898_known_loss_an_invocation_with_two_refused_names_holds_both() {
     }
 }
 
-/// The name `app::diag` is refused in the body of the macro, for the two enumerations
-/// found through it. The error has the mark of its invocation and no other: the front
-/// end gives it no range, which would begin at `app` in the body. So no refused place
-/// is named. What the source found for the pasted name stays (WP-938), and the rest of
-/// the file moves.
+/// Known limit. The name `app::diag` is refused in the body of the macro, for the
+/// two enumerations found through it. The error has the mark of its invocation
+/// and no other: the front end gives it no range, which would begin at `app` in
+/// the body. No place is named, and the file stays.
 #[test]
-fn wp898_a_qualifier_refused_in_the_body_of_a_macro_holds_what_is_pasted_after_it() {
+fn wp898_known_limit_a_qualifier_refused_in_the_body_of_a_macro_holds_the_file() {
     let main = "#include \"dep/lib.h\"
 namespace app {
 namespace diag { enum Common { NUM_COMMON = 1 }; enum Driver { NUM_DRIVER = 2 }; }
@@ -335,9 +320,8 @@ int main() { return app::other(); }
     let files = [("dep/lib.h", LIB), ("main.cpp", main)];
     for standard in STANDARDS {
         let ran = at(&files, "family", "stay app::diag::Common\n", standard);
-        let stayers = ["app::diag::Common", "app::diag::Driver"];
-        stays_for(&ran, standard, &stayers, 1, &["app::diag::Driver"]);
-        assert_eq!(placed(&ran), (vec![], 1), "{standard}");
+        holds_the_file(&ran, standard, &["app::diag::Common", "app::diag::Driver", "app::other()"]);
+        // This is what has to change first: a second mark.
         assert_eq!(marks(&ran), [["Expansion"]]);
     }
 }

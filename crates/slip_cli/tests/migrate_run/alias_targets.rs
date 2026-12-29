@@ -11,7 +11,6 @@ use super::wp630_flipped_value::hand_image;
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::wp636_stays::causes;
 use super::*;
-use std::collections::BTreeSet;
 
 const JUDGED: &[&str] = &["--judged-control"];
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
@@ -64,6 +63,16 @@ fn whole(tag: &str, options: &[&str], dep: &str, main: &str, lines: &[&str]) {
         assert!(held(&run).is_empty(), "{tag} {standard}: {:?}", held(&run));
         assert!(run.patch.contains("+namespace acme::in {"), "{tag} {standard}: {}", run.patch);
         assert_eq!(written(&run), lines, "{tag} {standard}");
+    }
+}
+
+/// The judged control publishes nothing.
+#[track_caller]
+fn refused(tag: &str, dep: &str, main: &str, more: &[(&str, &str)]) {
+    for standard in STANDARDS {
+        let run = run((tag, standard), JUDGED, dep, main, more);
+        let stop = get_str(&run.summary, "stop_reason");
+        assert_eq!((stop, &*run.patch), (Some("base_verified"), ""), "{tag} {standard}");
     }
 }
 
@@ -788,22 +797,16 @@ fn an_alias_that_cannot_be_turned_holds_a_unit() {
     }
 }
 
-/// One dependent use names both sides. The class and the function that `m.cpp` names stay,
-/// and the function that it does not name moves (WP-934).
+/// A STATED LIMIT, not wanted behaviour, where the judged control publishes nothing: one
+/// dependent use names both sides.
 #[test]
-fn a_dependent_use_of_both_sides_holds_what_the_file_names() {
+fn limit_a_dependent_use_of_both_sides_publishes_nothing() {
     let part = format!("{PART}namespace legacy::in {{ inline int g(D a) {{ return a.v; }} }}\n");
     let main = "namespace L = legacy::in;
 template <class T> int t(T x) { return L::g(x); }
 int main() { return t(legacy::in::D{}) == 7 ? t(legacy::in::A{}) : 1; }
 ";
-    for standard in STANDARDS {
-        let run = run(("dependent", standard), JUDGED, &part, main, &[]);
-        let stays = BTreeSet::from(["legacy::in::A", "legacy::in::g(legacy::in::A)"]);
-        assert_eq!(held(&run).into_iter().collect::<BTreeSet<_>>(), stays, "{standard}");
-        assert!(run.patch.contains("namespace acme::in { inline int f() "), "{}", run.patch);
-        assert!(written(&run).iter().all(|l| !l.contains("L::")), "{standard}: {}", run.patch);
-    }
+    refused("dependent", &part, main, &[]);
 }
 
 /// A member of the destination has the name of a mover, which stays. The same without an alias.

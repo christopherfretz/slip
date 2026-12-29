@@ -436,12 +436,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     // Initialise per-observer tracking from round-0 shards.
     let mut ladder_survey = blame::Survey::default();
     ladder_survey.place_spelled = a.judged_control;
-    if a.judged_control {
-        let scratch = store.scratch_dir().map_err(|e| commands::store_failure(store.root(), &e))?;
-        let dir = scratch.join("migrate-found");
-        fs::create_dir_all(&dir).map_err(|e| Failure::Input(format!("{}: {e}", dir.display())))?;
-        ladder_survey.found = Some(dir);
-    }
     let mut entities = second::Entities::default();
     let mut definitions = (!plan.excluded.is_empty()).then(BTreeSet::new);
     let mut tracks: Vec<UnitTrack> = Vec::with_capacity(selected.len());
@@ -1019,7 +1013,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
                         let failed = |e| Failure::Input(format!("{}: {e}", path.display()));
                         let raw = fs::read(&path).map_err(|e| failed(e.to_string()))?;
                         pass.refused_names(&raw).map_err(|e| failed(e.to_string()))?;
-                        pass.keep_found(&sites_dir, obs.id)?;
                     }
                 }
                 tally.add(&sites);

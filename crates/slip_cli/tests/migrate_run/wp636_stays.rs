@@ -85,17 +85,17 @@ pub(super) fn causes(root: &Path, summary: &Value) -> Vec<String> {
             .map(|file| {
                 let of = |key| get_str(file, key).unwrap();
                 let (main, why, held) = (of("main"), of("why"), get_u64(file, "held").unwrap());
-                let [before, after] = match of("reason") {
-                    "file" => ["all of ", ""],
-                    "unverifiable" | "inputs" | "gate_files" => ["all that ", " reads"],
-                    "named" => ["what ", " names"],
-                    "named_shared" => ["what ", " and another rejected file name"],
+                let all = match of("reason") {
+                    "file" => ["of ", ""],
+                    "unverifiable" | "inputs" | "gate_files" => ["that ", " reads"],
                     other => panic!("{other}"),
                 };
-                said(format!("stays {before}{main}{after}: {held} mover(s) held back, {why}\n"));
+                let [before, after] = all;
+                said(format!(
+                    "stays all {before}{main}{after}: {held} mover(s) held back, {why}\n"
+                ));
                 assert!(files.len() > 1 || held == names.len() as u64, "{stay:?}");
-                let file = main.rsplit_once('/').unwrap().1;
-                format!("{}: {before}{file}{after}", why.replace(main, file))
+                format!("{why}: all {before}{}{after}", main.rsplit_once('/').unwrap().1)
             })
             .collect();
         // The summary has them by the id of the reader, which has the path of
@@ -477,21 +477,21 @@ namespace legacy { int unrelated() { return 7; } }";
 /// The staying unit no longer sees its moved neighbours, and nothing can
 /// respell what the macro writes. With `f` staying, its call takes another
 /// function or none: that image is refused. In the first two what the name was
-/// found to name stays next (WP-884), and in the last first the class at the error
-/// (WP-938) and then the function. The
+/// found to name stays next (WP-884), and in the last the whole file. The
 /// program returns 5, and the wrong image of the first two returns 9.
 #[test]
 fn wp636_a_stay_that_changes_what_a_macro_names_is_refused() {
     let use_f = "namespace legacy { int f() { return SIZE(); } }
 int main() { return legacy::f(); }
 ";
-    for (name, dep, text, main, then) in [
+    for (name, dep, text, main, reason, file) in [
         (
             "overload",
             "inline int pick(long) { return 5; }",
             "(sizeof(B) + pick(0))",
             "#include \"dep/dep.h\"\nnamespace legacy { inline int pick(int) { return 1; } }\n",
-            &[("legacy::pick(int)", "refuted_name")][..],
+            "finding",
+            &["legacy::pick(int)"][..],
         ),
         (
             "outer",
@@ -499,7 +499,8 @@ int main() { return legacy::f(); }
             "(sizeof(B) + k())",
             "inline int k() { return 5; }\n#include \"dep/dep.h\"
 namespace legacy { inline int k() { return 1; } }\n",
-            &[("legacy::k()", "refuted_name")],
+            "finding",
+            &["legacy::k()"],
         ),
         (
             "adl",
@@ -507,7 +508,8 @@ namespace legacy { inline int k() { return 1; } }\n",
             "(sizeof(B) + d(S{0}, 0))",
             "#include \"dep/dep.h\"
 namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
-            &[("legacy::S", "diagnosed_name"), ("legacy::d(legacy::S, int)", "refuted_name")],
+            "diagnostic",
+            &["legacy::S", "legacy::d(legacy::S, int)"],
         ),
     ] {
         let dep = header(dep, text, 5);
@@ -515,10 +517,14 @@ namespace legacy { struct S { int v; }; inline int d(S, int) { return 1; } }\n",
         for standard in STANDARDS {
             let run = run(&format!("twin-{name}"), standard, &main, &[("dep/dep.h", &dep)], "");
             assert_eq!(run.code, 5, "{name}");
-            let mut held = vec![(vec!["legacy::f()"], "finding", vec!["m.cpp"])];
-            held.extend(then.iter().map(|&(unit, why)| (vec![unit], why, vec!["m.cpp"])));
-            assert_eq!(stays(&run.summary), held, "{name}");
-            assert_eq!(run.stop(), "base_verified", "{name}");
+            if name == "adl" {
+                is_refused(&run, name, &[&["legacy::f()"]], reason, file);
+            } else {
+                let held = [(&["legacy::f()"][..], reason), (file, "refuted_name")];
+                let held = held.map(|(units, why)| (units.to_vec(), why, vec!["m.cpp"]));
+                assert_eq!(stays(&run.summary), held, "{name}");
+                assert_eq!(run.stop(), "base_verified", "{name}");
+            }
             assert!(run.patch.is_empty(), "{name}: {}", run.patch);
         }
     }
@@ -903,7 +909,7 @@ int main() { return Gl::read(legacy::F{}); }
     for standard in STANDARDS {
         let extra = [("dep/dep.h", dep), B];
         let run = run("global-friend", standard, main, &extra, "");
-        assert_eq!(stays(&run.summary), [(vec!["legacy::F"], "diagnosed_name", vec!["m.cpp"])]);
+        assert_eq!(stays(&run.summary), [(vec!["legacy::F"], "diagnostic", vec!["m.cpp"])]);
         assert!(control(&run.summary).get("refused_stay").is_none(), "{:?}", run.summary);
         let tag = format!("wp636-global-friend-ordinary-{standard}");
         let ordinary = migrate_at(standard, &tag, main, &extra, "", &[], None);
@@ -923,8 +929,7 @@ int main() { return Gl::read(legacy::F{}); }
 /// that header. The plan writes both names there and has no second choice,
 /// and the old one does not exist yet. An opening of the old namespace before
 /// the directive would be right. In the second program the stay is a policy's.
-/// Then what the reader's file names stays, which is `Bits` (WP-934), and nothing
-/// is written.
+/// Then all that the reader reads stays, `Bits` too, and nothing is written.
 #[test]
 fn wp636_known_loss_a_stay_behind_a_planned_directive_pair_holds_back_the_reader() {
     let headers = [
@@ -943,8 +948,7 @@ int legacy::checks = 1;\nint main() { return each(Bits{}) + 3 + checks; }\n";
     let q = "#pragma once\nnamespace legacy { struct Q { int n = 4; }; }\n";
     let checks = "#pragma once\nnamespace legacy { extern int checks; }\n";
     let dep = "#pragma once\nnamespace acme { struct Q { int n = 0; }; }\n";
-    let bits =
-        "diagnostic: expected namespace name, named in m.cpp: what m.cpp names: legacy::Bits";
+    let bits = "diagnostic: expected namespace name: all that m.cpp reads: legacy::Bits";
     let lost = "m.cpp: diagnostic: expected namespace name";
     let taken = "m.cpp: diagnostic: redefinition of 'Q'";
     for (name, main, late, dep, stay, first, kept) in [

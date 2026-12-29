@@ -261,7 +261,10 @@ stay legacy::A",
         first: Row("diagnostic"),
         then: Then {
             stop: "base_verified",
-            stays: &["diagnosed_name: legacy::f(...); diagnosed_name: legacy::f(legacy::A)"],
+            stays: &[
+                "diagnostic: use of undeclared identifier 'f': \
+                 all of m.cpp: legacy::f(...); legacy::f(legacy::A)",
+            ],
             value: 9,
         },
     },
@@ -276,8 +279,11 @@ int main() { return legacy::call(legacy::A{}); }",
 stay legacy::A",
         first: Row("diagnostic"),
         then: Then {
-            stop: "refusal_free",
-            stays: &["diagnosed_name: legacy::f(...); diagnosed_name: legacy::f(legacy::A)"],
+            stop: "base_verified",
+            stays: &[
+                "diagnostic: use of undeclared identifier 'f': \
+                 all of m.cpp: legacy::Big; legacy::f(...); legacy::f(legacy::A)",
+            ],
             value: 9,
         },
     },
@@ -377,7 +383,7 @@ int k() { return legacy::z(); }")],
         first: RowsFor(&["m.cpp: finding: DerivedChanged x2"]),
         then: Then {
             stop: "refusal_free",
-            stays: &["finding: DerivedChanged, named in m.cpp: what m.cpp names: legacy::A"],
+            stays: &["finding: DerivedChanged: all that m.cpp reads: legacy::A"],
             value: 9,
         },
     },
@@ -494,9 +500,7 @@ namespace legacy { extern "C" int cf(int x, int y) { return x + y; } int z() { r
         first: RowsFor(&["m.cpp: finding: DerivedChanged"]),
         then: Then {
             stop: "refusal_free",
-            stays: &[
-                "finding: DerivedChanged, named in m.cpp: what m.cpp names: legacy::cf(int, int)",
-            ],
+            stays: &["finding: DerivedChanged: all that m.cpp reads: legacy::cf(int, int)"],
             value: 4,
         },
     },
@@ -755,8 +759,8 @@ int g() { return legacy::S{}.n; }")],
         then: Then {
             stop: "base_verified",
             stays: &[
-                "diagnosed_name: legacy::(anonymous namespace)::S",
                 "diagnostic: legacy::go()",
+                "unverified: Indeterminate: all of m.cpp: legacy::(anonymous namespace)::S",
             ],
             value: 0,
         },
@@ -1089,10 +1093,8 @@ int k() { return look(legacy::N{0}); }"#)],
         ]),
         then: Then {
             stop: "base_verified",
-            stays: &["finding: DerivedChanged, named in 2 rejected files: \
-                 what k.cpp and another rejected file name; \
-                 finding: DerivedChanged, named in 2 rejected files: \
-                 what m.cpp and another rejected file name: legacy::N"],
+            stays: &["finding: DerivedChanged: all that k.cpp reads; \
+                 finding: DerivedChanged: all that m.cpp reads: legacy::N"],
             value: 0,
         },
     },
@@ -1332,7 +1334,7 @@ int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace
     ("macro-second", FLAT, "#define U using namespace sys;
 using namespace llvm;
 U
-int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name"], "diagnostic: expected namespace name, named in m.cpp: what m.cpp names: llvm::sys::f()")),
+int main() { return f(); }", &[], Stays(&["m.cpp: diagnostic: expected namespace name"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),
     ("hdr-split", FLAT, r#"using namespace llvm;
 #include "u.h"
 int main() { return f(); }"#, &[("u.h", "using namespace sys;")], Stays(&["m.cpp: diagnostic: expected namespace name", "m.cpp: diagnostic: use of undeclared identifier 'f'", "m.cpp: map_failed: requalify: a directive retarget at FileId(3)+16..19 meets a claim of the plan (fail closed)"], "diagnostic: expected namespace name: all that m.cpp reads: llvm::sys::f()")),

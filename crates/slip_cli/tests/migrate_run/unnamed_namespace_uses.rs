@@ -21,6 +21,7 @@ const STANDARDS: [&str; 3] = ["c++17", "c++20", "c++23"];
 const OPTIONS: &str = "llvm::Options";
 const STAY: &str = "stay llvm::Options\n";
 const FUNCTION: &str = "llvm::(anonymous namespace)::in_mask(int, unsigned int)";
+const OTHER: &str = "llvm::other(int)";
 /// The function that the class uses.
 const IN_MASK: &str = "namespace {\nstatic inline bool in_mask(int v, unsigned m) \
                        { return (v & m) != 0; }\n}\n";
@@ -293,14 +294,7 @@ const BOTH: &[&str] = &["a.cpp", "main.cpp"];
 /// The second plan holds the function alone, for the refused name. `stayers`
 /// stay in the end. The ledger has that hold, and its origin is the rows of
 /// `readers`, those that failed at the name.
-fn held_for_its_name(
-    ran: &Ran,
-    tag: &str,
-    stayers: &[&str],
-    movers: u64,
-    why: &str,
-    readers: &[&str],
-) {
+fn held_for_its_name(ran: &Ran, tag: &str, stayers: &[&str], movers: u64, readers: &[&str]) {
     let (stop, judgments) = ("refusal_free", ran.end().judgments);
     let end = End { stop, stayers: stayers.to_vec(), movers, plans: 2, judgments };
     assert_eq!(ran.end(), end, "{tag}: {}", ran.out);
@@ -312,20 +306,20 @@ fn held_for_its_name(
         .iter()
         .map(|unit| ["name", "reason"].map(|key| get_str(unit, key).unwrap()))
         .collect();
-    assert_eq!(units, [[FUNCTION, why]], "{tag}");
+    assert_eq!(units, [[FUNCTION, "unnamed_view"]], "{tag}");
     assert!(rows(stay, "files").is_empty(), "{tag}: {stay:?}");
-    held_for(&rows(control(&ran.summary), "holds")[0], tag, why, readers);
+    held_for(&rows(control(&ran.summary), "holds")[0], tag, readers);
     let patch = ran.patch();
     assert!(patch.contains("+namespace mason { inline int other(int x)"), "{tag}: {patch}");
 }
 
-/// What the ledger says of a hold for the function, with the reason `why`.
-fn held_for(hold: &Value, tag: &str, why: &str, readers: &[&str]) {
+/// What the ledger says of a hold for the refused name.
+fn held_for(hold: &Value, tag: &str, readers: &[&str]) {
     let text = |row, key| get_str(row, key).unwrap();
     let keys: Vec<_> =
         rows(hold, "keys").iter().map(|key| (text(key, "name"), text(key, "why"))).collect();
-    assert_eq!(keys, [(FUNCTION, why)], "{tag}: {hold:?}");
-    assert_eq!(text(hold, "state"), "cleared", "{tag}");
+    assert_eq!(keys, [(FUNCTION, "unnamed_view")], "{tag}: {hold:?}");
+    assert_eq!((get_u64(hold, "plan"), text(hold, "state")), (Some(2), "cleared"), "{tag}");
     let mut mains: Vec<_> = origin(hold).iter().map(|row| row.0).collect();
     mains.sort_unstable();
     mains.dedup();
@@ -333,8 +327,8 @@ fn held_for(hold: &Value, tag: &str, why: &str, readers: &[&str]) {
 }
 
 /// Nothing else of the header stays, for it has nothing else.
-fn stays_with_its_user(ran: &Ran, tag: &str, why: &str, readers: &[&str]) {
-    held_for_its_name(ran, tag, &[FUNCTION, OPTIONS], 1, why, readers);
+fn stays_with_its_user(ran: &Ran, tag: &str, readers: &[&str]) {
+    held_for_its_name(ran, tag, &[FUNCTION, OPTIONS], 1, readers);
     assert!(!ran.patch().contains("+++ opt.h"), "{tag}: {}", ran.patch());
 }
 
@@ -353,18 +347,17 @@ fn wp858_a_function_with_a_namesake_in_the_destination_stays_with_its_user() {
         files.push(("dep/namesake.h", NAMESAKE.into()));
         for standard in STANDARDS {
             for on in [false, true] {
-                let ran = at(files, tag, STAY, on, standard);
-                stays_with_its_user(&ran, tag, "unnamed_view", readers);
+                stays_with_its_user(&at(files, tag, STAY, on, standard), tag, readers);
             }
         }
     }
 }
 
 /// A third reader is rejected in the same image for another cause, a name that
-/// a read-only macro writes. It has an error, and the source's name at the place of an
-/// error goes before a refuted name (WP-938). So the function of the third reader is
-/// held first, and the refuted name in the next plan, each for its own reader. A macro
-/// without parameters ends in the same way.
+/// a read-only macro writes. Its error is put on the invocation, whose place was
+/// refused (WP-898), so the same plan answers it, for its own reason. In a macro
+/// without parameters it has no place. Then it is not in the origin of the first
+/// hold, and is answered by a later one.
 #[test]
 fn wp858_the_hold_answers_only_the_readers_that_failed_at_the_name() {
     let mut files = program("", &[IN_MASK, &class("return in_mask(v, core);")].concat());
@@ -380,26 +373,39 @@ fn wp858_the_hold_answers_only_the_readers_that_failed_at_the_name() {
     let mut bare = files.clone();
     bare[4].1 = "#pragma once\nnamespace llvm {}\n#define CALL_H llvm::h()\n".into();
     bare[5].1 = third.replace("CALL(h)", "CALL_H");
+    let stayers = || vec![FUNCTION, OPTIONS, "llvm::h()"];
     for standard in STANDARDS {
-        for (tag, files) in [("third-bare", &bare), ("third", &files)] {
-            let ran = at(files, tag, STAY, false, standard);
-            let [first, second] = rows(control(&ran.summary), "holds") else {
-                panic!("{}", ran.out)
-            };
-            let [key] = rows(first, "keys") else { panic!("{first:?}") };
-            let key = ["name", "why"].map(|field| get_str(key, field).unwrap());
-            assert_eq!(key, ["llvm::h()", "diagnosed_name"], "{tag}");
-            assert_eq!(origin(first), [("third.cpp", "diagnostic", None)], "{tag}");
-            held_for(second, tag, "unnamed_view", &["main.cpp"]);
-            let end = End {
-                stop: "refusal_free",
-                stayers: vec![FUNCTION, OPTIONS, "llvm::h()"],
-                movers: 1,
-                plans: 3,
-                judgments: ran.end().judgments,
-            };
-            assert_eq!(ran.end(), end, "{tag}: {}", ran.out);
-        }
+        let ran = at(&bare, "third-bare", STAY, false, standard);
+        let [first, second] = rows(control(&ran.summary), "holds") else { panic!("{}", ran.out) };
+        held_for(first, standard, &["main.cpp"]);
+        assert_eq!(origin(second), [("third.cpp", "diagnostic", None)], "{}", ran.out);
+        let judgments = ran.end().judgments;
+        let end = End { stop: "refusal_free", stayers: stayers(), movers: 1, plans: 3, judgments };
+        assert_eq!(ran.end(), end, "{}", ran.out);
+
+        let ran = at(&files, "third", STAY, false, standard);
+        let [hold] = rows(control(&ran.summary), "holds") else { panic!("{}", ran.out) };
+        let text = |key| ["name", "why"].map(|field| get_str(key, field).unwrap());
+        let keys: Vec<_> = rows(hold, "keys").iter().map(text).collect();
+        let want = [[FUNCTION, "unnamed_view"], ["llvm::h()", "refuted_name"]];
+        assert_eq!(keys, want, "{}", ran.out);
+        assert_eq!(get_str(hold, "state"), Some("cleared"), "{}", ran.out);
+        let mut origin = origin(hold);
+        origin.sort_unstable();
+        let want = [
+            ("main.cpp", "binding", None),
+            ("main.cpp", "finding", Some("Changed")),
+            ("third.cpp", "diagnostic", None),
+        ];
+        assert_eq!(origin, want, "{}", ran.out);
+        let end = End {
+            stop: "refusal_free",
+            stayers: stayers(),
+            movers: 1,
+            plans: 2,
+            judgments: ran.end().judgments,
+        };
+        assert_eq!(ran.end(), end, "{}", ran.out);
     }
 }
 
@@ -419,7 +425,7 @@ fn wp858_the_rest_of_the_namespace_block_moves_without_the_function() {
         files.push(("dep/namesake.h", NAMESAKE.into()));
         for standard in STANDARDS {
             let ran = at(&files, &format!("rest-{tag}"), STAY, false, standard);
-            held_for_its_name(&ran, tag, &[FUNCTION, OPTIONS], 2, "unnamed_view", BOTH);
+            held_for_its_name(&ran, tag, &[FUNCTION, OPTIONS], 2, BOTH);
             let call = "in_mask(v, core) && ::mason::q(v) == v;";
             assert!(ran.patch().contains(call), "{tag}: {}", ran.patch());
         }
@@ -433,8 +439,7 @@ fn wp858_a_function_that_a_macro_body_names_stays_with_its_user() {
     let text = [IN_MASK, &class("return IN(v);")].concat();
     let files = program("#define IN(v) in_mask(v, core)\n", &text);
     for standard in STANDARDS {
-        let ran = at(&files, "macro", STAY, false, standard);
-        stays_with_its_user(&ran, standard, "diagnosed_name", BOTH);
+        stays_with_its_user(&at(&files, "macro", STAY, false, standard), standard, BOTH);
     }
 }
 
@@ -464,11 +469,11 @@ fn wp858_a_call_of_the_namesake_is_refused() {
     }
 }
 
-/// Not a matter of the unnamed namespace: a call that depends on a template parameter
-/// keeps its text also where the function is directly in `llvm`, and no name is refused
-/// for it. The function stays for the error at the call (WP-938).
+/// Not cured, and not a matter of the unnamed namespace: a call that depends on
+/// a template parameter keeps its text also where the function is directly in
+/// `llvm`, and no name is refused for it.
 #[test]
-fn wp858_a_dependent_call_holds_the_function_that_it_finds() {
+fn wp858_limit_a_dependent_call_holds_all_that_its_readers_read() {
     let direct = IN_MASK.replace("namespace {\n", "").replace("}\n}\n", "}\n");
     let user = "class Options {\n  unsigned core = 2;\npublic:\n  template <class T> \
                 bool call(T v) const { return in_mask(v, core); }\n};\n";
@@ -479,10 +484,10 @@ fn wp858_a_dependent_call_holds_the_function_that_it_finds() {
         let files = program("", &[before, user].concat());
         for standard in STANDARDS {
             let ran = at(&files, tag, STAY, false, standard);
-            let mut stayers = vec![function, OPTIONS];
+            let mut stayers = vec![function, OPTIONS, OTHER];
             stayers.sort_unstable();
             let end = ran.end();
-            assert_eq!((end.stop, end.stayers), ("refusal_free", stayers), "{tag}");
+            assert_eq!((end.stop, end.stayers), ("base_verified", stayers), "{tag}");
         }
     }
 }
@@ -499,18 +504,17 @@ fn wp858_known_limit_a_call_in_a_macro_argument_holds_the_function() {
     let direct = IN_MASK.replace("namespace {\n", "").replace("}\n}\n", "}\n");
     let direct = program(head, &[&*direct, &user].concat());
     for standard in STANDARDS {
-        let ran = at(&files, "argument", STAY, false, standard);
-        stays_with_its_user(&ran, standard, "diagnosed_name", BOTH);
+        stays_with_its_user(&at(&files, "argument", STAY, false, standard), standard, BOTH);
         let ran = at(&direct, "argument-direct", STAY, false, standard);
         publishes(&ran, standard, &[OPTIONS], 2, "ID(::mason::in_mask(v, core))");
     }
 }
 
 /// Not cured: an operator that is written as one has no name to respell, and
-/// one in an unnamed namespace stays for the error at its use (WP-938). Directly in
+/// one in an unnamed namespace holds all that its readers read. Directly in
 /// `llvm` it is found by its argument, and moves.
 #[test]
-fn wp858_known_limit_an_operator_of_an_unnamed_namespace_stays() {
+fn wp858_known_limit_an_operator_holds_all_that_its_readers_read() {
     const PLUS: &str = "llvm::(anonymous namespace)::operator+(llvm::V, int)";
     let class = class("return ((V{v} + 0) & core) != 0;");
     let plus = "inline int operator+(V a, int b) { return a.x + b; }\n";
@@ -520,8 +524,8 @@ fn wp858_known_limit_an_operator_of_an_unnamed_namespace_stays() {
     for standard in STANDARDS {
         let ran = at(&files, "operator", STAY, false, standard);
         let end = ran.end();
-        let stayers = vec![PLUS, OPTIONS];
-        assert_eq!((end.stop, end.stayers), ("refusal_free", stayers), "{standard}");
+        let stayers = vec![PLUS, OPTIONS, "llvm::V", OTHER];
+        assert_eq!((end.stop, end.stayers), ("base_verified", stayers), "{standard}");
         let ran = at(&direct, "operator-direct", STAY, false, standard);
         publishes(&ran, standard, &[OPTIONS], 3, "((::mason::V{v} + 0) & core)");
     }

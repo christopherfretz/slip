@@ -6,7 +6,7 @@
 //! It returns 0 from the sources and from each published image, with Clang 19,
 //! GCC 14, and GCC 13 where it is installed.
 use super::wp463_ladders::{report, rows};
-use super::wp636_stays::{control, first_rejection, gccs, same_value};
+use super::wp636_stays::{control, gccs, same_value};
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++20", "c++23"];
@@ -258,22 +258,9 @@ fn silent() -> String {
     NUM.replace(explicit, "  Num(int x) : v(x) {}\n  operator int() const { return 7; }\n")
 }
 
-/// The end without the switch, after two plans. In "num" the operator stays for the
-/// error at its use (WP-938). In "silent" the image has no error, and all stays.
-fn off_end(tag: &str) -> End<'static> {
-    let mut stayers = vec!["llvm::Num", HASH, MINUS];
-    let (stop, movers) = if tag.ends_with("silent") {
-        stayers.push(OTHER);
-        ("base_verified", 0)
-    } else {
-        ("refusal_free", 1)
-    };
-    End { stop, stayers, movers, plans: 2, judgments: 2 }
-}
-
 /// The policy keeps the friend function, and the friend tie the class. The
-/// class's operator then stays in the first plan. Without the switch it moves, and
-/// `-(*this)` has no operator: that costs a plan more, or all that the reader reads.
+/// class's operator then stays in the first plan. On main it moves, `-(*this)`
+/// has no operator, and after the judge's stay no unit of the run moves.
 #[test]
 fn wp819_the_operator_of_a_class_that_stays_stays_with_it() {
     for (tag, num) in [("num", NUM.to_owned()), ("silent", silent())] {
@@ -290,16 +277,13 @@ fn wp819_the_operator_of_a_class_that_stays_stays_with_it() {
             assert!(on.patch().contains("+namespace mason"), "{}", on.patch());
 
             let off = run(tag, &files, STAY_HASH, false, standard);
-            assert_eq!(off.end(), off_end(tag), "{tag}: {}", off.out);
+            let stayers = vec!["llvm::Num", HASH, MINUS, OTHER];
+            let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+            assert_eq!(off.end(), end, "{tag}: {}", off.out);
             assert!(!off.out.contains(": reach\n") && off.reached().is_empty(), "{}", off.out);
             assert!(!off.out.contains("found only through"), "{}", off.out);
-            if tag == "num" {
-                let [stay] = rows(control(&off.summary), "stays") else { panic!("{}", off.out) };
-                let said = |row| get_str(row, "message").unwrap().contains("unary expression");
-                assert!(rows(stay, "errors").iter().any(said), "{stay:?}");
-            } else {
-                assert!(off.out.contains("finding: Changed"), "{}", off.out);
-            }
+            let error = if tag == "num" { "unary expression" } else { "finding: Changed" };
+            assert!(off.out.contains(error), "{}", off.out);
         }
     }
 }
@@ -331,8 +315,8 @@ fn wp819_the_operator_moved_alone_gives_another_value() {
 }
 
 /// The judge keeps ONE function. The fold adds the class by the friend tie, and the operator is
-/// held in that same plan. Without the switch it takes one more rejected image, and
-/// in the silent program nothing moves then.
+/// held in that same plan. On main it takes one more rejected image, and then
+/// nothing moves.
 #[test]
 fn wp819_what_the_ties_of_a_judged_stay_add_holds_its_functions_in_the_same_plan() {
     for (tag, num) in [("judged", NUM.to_owned()), ("judged-silent", silent())] {
@@ -359,7 +343,8 @@ fn wp819_what_the_ties_of_a_judged_stay_add_holds_its_functions_in_the_same_plan
             assert_eq!(keys, [(HASH, "finding"), (MINUS, "reach")], "{tag}");
 
             let off = run(tag, &files, "", false, standard);
-            let end = End { plans: 3, judgments: 3, ..off_end(tag) };
+            let stayers = vec!["llvm::Num", HASH, MINUS, OTHER];
+            let end = End { stop: "base_verified", stayers, movers: 0, plans: 3, judgments: 3 };
             assert_eq!(off.end(), end, "{tag}: {}", off.out);
         }
     }
@@ -408,8 +393,7 @@ int b() {
 
             let off = run(tag, &files, policy, false, standard);
             let end = off.end();
-            // The use of each has an error of its own, one after the other (WP-938).
-            assert_eq!((end.stop, end.movers, end.plans), ("refusal_free", 1, plan + 2));
+            assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, plan + 1));
         }
     }
 }
@@ -481,9 +465,8 @@ int main() { return a() == 108 && b() == 108 && hash_value(llvm::Vec(3)) == 3 ? 
 
         let off = run("twelve", &files, policy, false, standard);
         let end = off.end();
-        assert_eq!((end.stop, end.movers, end.stayers.len()), ("refusal_free", 2, 14));
-        // `a.cpp` and `b.cpp` name `Free`, which stays one plan before the rest (WP-934).
-        assert_eq!((end.plans, end.judgments), (3, 3), "{}", off.out);
+        assert_eq!((end.stop, end.movers, end.stayers.len()), ("base_verified", 0, 16));
+        assert_eq!((end.plans, end.judgments), (2, 2), "{}", off.out);
     }
 }
 
@@ -542,8 +525,7 @@ inline int other(const Free &f) { return f.n; }
 
 /// A function that stays takes no class with it. Where its call is qualified
 /// the class and the three operators move. Where only the class finds it, the
-/// judge refuses that image, and keeps the class, which `m.cpp` names (WP-934).
-/// The operators are then not found, and stay as all that the reader reads.
+/// judge refuses that image, and keeps what the reader reads.
 #[test]
 fn wp819_a_function_that_stays_does_not_hold_its_class() {
     let member = |i| format!("  int m{i}() const {{ return v + {i}; }}\n");
@@ -581,18 +563,12 @@ int main() {{
                 let ran = run(tag, &files, &policy, on, standard);
                 let end = ran.end();
                 assert_eq!(end.movers, movers, "{tag}: {}", ran.out);
-                // `m.cpp` names the class, which stays, and the switch takes the
-                // three operators with it.
-                let reached = if on && movers == 0 { 3 } else { 0 };
-                assert_eq!(ran.reached().len(), reached, "{}", ran.out);
+                assert!(ran.reached().is_empty(), "{}", ran.out);
                 if movers == 4 {
                     assert_eq!((end.stop, end.plans), ("refusal_free", 1));
                     assert_eq!(end.stayers, [pick]);
                 } else {
-                    // Without the switch the class stays first, then the operators at
-                    // their uses, in two more plans (WP-938).
-                    let plans = if on { 2 } else { 4 };
-                    assert_eq!((end.stop, end.plans), ("base_verified", plans));
+                    assert_eq!((end.stop, end.plans), ("base_verified", 2));
                     assert!(ran.out.contains("use of undeclared identifier 'pick'"));
                 }
             }
@@ -737,7 +713,9 @@ fn wp819_another_value_of_the_variable_is_off() {
     for standard in STANDARDS {
         for value in ["false", "0", ""] {
             let ran = run_with(LLVM, "value", &files, STAY_HASH, Some(value), &JUDGED, standard);
-            assert_eq!(ran.end(), off_end("value"), "{value:?}: {}", ran.out);
+            let stayers = vec!["llvm::Num", HASH, MINUS, OTHER];
+            let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
+            assert_eq!(ran.end(), end, "{value:?}: {}", ran.out);
             assert!(!ran.out.contains("found only through"), "{}", ran.out);
         }
     }
@@ -838,8 +816,8 @@ int main() {{
 
 /// With the switch the run publishes after one judgment. `Loc`, its friend,
 /// its operators and `held` stay, each of `held` for the unit after it,
-/// `kept` stays for a tie, and `movers` units move. Without it at least as many move, after
-/// two or three plans, but for a range-`for`.
+/// `kept` stays for a tie, and `movers` units move. Without it none moves, after
+/// two plans, or after three if an error is put on a refused invocation first.
 fn holds_with_loc(
     tag: &str,
     program: [&str; 3],
@@ -866,17 +844,12 @@ fn holds_with_loc(
 
         let off = run_loc(tag, program, STAY_LOC, false, standard);
         let end = off.end();
-        // The errors at the uses name what this rule would hold (WP-938), in one step,
-        // or in two where the operators in the text come first. The two calls of a
-        // range-`for` have no name in the text, so all that the reader reads stays.
-        let want = match tag {
-            "range" | "range-ops" => ("base_verified", 0, 4),
-            "third" => ("refusal_free", movers, 2),
-            // Less than this rule holds is enough here.
-            "name-class" => ("refusal_free", movers + 1, 2),
-            _ => ("refusal_free", movers, 3),
-        };
-        assert_eq!((end.stop, end.movers, end.plans), want, "{tag}: {}", off.out);
+        // In these two an operator is called by its name in an invocation. The error
+        // there is put on it, and the operator stays. The errors at the comparisons
+        // have no place and return, so all that the reader has stays one plan later
+        // than before WP-898.
+        let plans = if matches!(tag, "name-macro" | "name-class") { 3 } else { 2 };
+        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, plans), "{tag}");
         assert!(off.reached().is_empty(), "{}", off.out);
         on
     })
@@ -904,9 +877,7 @@ inline bool same(Full a, Loc b) { return a <= b && static_cast<Loc>(a) == b; }
         assert!(on.patch().contains("+namespace mason"), "{}", on.patch());
     }
     let off = run_loc("equal", [full, IS_EQUAL, test], STAY_LOC, false, "c++17");
-    let first = first_rejection(&off.summary);
-    let lost = "invalid operands to binary expression";
-    assert!(first.iter().any(|row| row.contains(lost)), "{first:?}");
+    assert!(off.out.contains("invalid operands to binary expression"), "{}", off.out);
 }
 
 /// The same loss for each other use that cannot be qualified: an operator from
@@ -1065,9 +1036,8 @@ inline int other(int x) { return x + 1; }
         assert_eq!(on.reached(), [format!("1: {plus} < (a unit without a key)")]);
 
         let off = run("assert", &files, "", false, standard);
-        // The error in the assertion names the operator (WP-938).
-        let end =
-            End { stop: "refusal_free", stayers: vec![plus], movers: 1, plans: 2, judgments: 2 };
+        let stayers = vec![plus, OTHER];
+        let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
         assert_eq!(off.end(), end, "{}", off.out);
     }
 }
@@ -1233,23 +1203,22 @@ fn wp857_an_operator_in_a_read_only_file_holds_its_function() {
 
         let off = run_read_only("ro-op", "return dep::P{1} + 1;", 2, false, standard);
         let end = off.end();
-        // The error in the read-only file names the operator (WP-938).
-        assert_eq!((end.stop, end.movers, end.plans), ("refusal_free", 2, 2), "{}", off.out);
+        assert_eq!((end.stop, end.movers, end.plans), ("base_verified", 0, 2), "{}", off.out);
     }
 }
 
 /// LIMIT. In this program a member function of a class in a read-only file
 /// calls `five(1)` (`h_ro`), and the call holds nothing. Other calls by name in
 /// a read-only file can hold. The judge decides about the image with the
-/// function moved: it refuses it, and the function stays for the error at the call,
-/// as with the switch off (WP-938).
+/// function moved: it refuses it, and nothing is published, as with the switch
+/// off.
 #[test]
 fn wp857_limit_a_call_by_name_in_a_read_only_file_holds_nothing() {
     for standard in SINCE_17 {
         for on in [true, false] {
             let ran = run_read_only("ro-name", "return five(1);", 5, on, standard);
-            let stayers = vec!["llvm::five(int)"];
-            let end = End { stop: "refusal_free", stayers, movers: 2, plans: 2, judgments: 2 };
+            let stayers = vec!["llvm::five(int)", PLUS_NAME, OTHER];
+            let end = End { stop: "base_verified", stayers, movers: 0, plans: 2, judgments: 2 };
             assert_eq!(ran.end(), end, "{}", ran.out);
             assert!(ran.reached().is_empty(), "{}", ran.out);
         }
@@ -1258,16 +1227,16 @@ fn wp857_limit_a_call_by_name_in_a_read_only_file_holds_nothing() {
 
 /// With `Keep` staying, `function` is not held although no spelling of the plan
 /// makes the image right: the judge refuses it. If the place names `function`,
-/// it stays then for what the source found at the error (WP-938), and the rest is
-/// published.
-fn is_not_held(tag: &str, program: [&str; 3], function: &str) {
+/// it stays then and the rest is published (WP-884). If not, all stays.
+fn is_not_held(tag: &str, program: [&str; 3], function: &str, named: bool) {
+    let (stop, movers) = if named { ("refusal_free", 1) } else { ("base_verified", 0) };
     for standard in SINCE_17 {
         let ran = run_loc(tag, program, STAY_LOC, true, standard);
         let end = ran.end();
-        assert_eq!((end.stop, end.movers, end.plans), ("refusal_free", 1, 2), "{}", ran.out);
+        assert_eq!((end.stop, end.movers, end.plans), (stop, movers, 2), "{}", ran.out);
         assert!(end.stayers.contains(&function), "{}", ran.out);
-        let said = format!("stays {function}: diagnosed_name\n");
-        assert!(ran.out.contains(&said), "{}", ran.out);
+        let said = format!("stays {function}: refuted_name\n");
+        assert_eq!(ran.out.contains(&said), named, "{}", ran.out);
         assert_eq!(ran.reached().len(), comparisons().len(), "{:?}", ran.reached());
         assert!(ran.reached().iter().all(|unit| !unit.contains(function)), "{}", ran.out);
     }
@@ -1281,12 +1250,13 @@ fn is_not_held(tag: &str, program: [&str; 3], function: &str) {
 fn wp857_limit_an_operator_called_by_its_name_is_not_held() {
     let test = "llvm::Keep().go() == 2";
     let inside = keep(PLUS, "return operator+(dep::P{1}, 1);");
-    is_not_held("name-plain", [&inside, "", test], PLUS_NAME);
+    is_not_held("name-plain", [&inside, "", test], PLUS_NAME, true);
     let plus = format!("{PLUS}#define ADD(p) operator+(p, 1)\n");
     let inside = keep(&plus, "return ADD(dep::P{1});");
-    is_not_held("name-macro-alone", [&inside, "", test], PLUS_NAME);
+    // Its error is at the invocation, whose place was refused (WP-898).
+    is_not_held("name-macro-alone", [&inside, "", test], PLUS_NAME, true);
     let inside = keep(OPS, "return operator-(dep::P{3}, 1);");
-    is_not_held("name-using-alone", [&inside, "", test], "llvm::operator-");
+    is_not_held("name-using-alone", [&inside, "", test], "llvm::operator-", false);
 }
 
 /// LIMIT. In a template that nothing instantiates, `t + 1` has only the row of
@@ -1382,8 +1352,8 @@ int main() { return llvm::other(1) == 2 && llvm::Keep().go() == 5 ? 0 : 1; }
 /// LIMIT, the same row in a read-only file. The `static_assert` has no key, so
 /// its row leaves out that ordinary lookup finds `any` too, and holds it. The
 /// same call in a member function has a holder with a key: its row has
-/// the ordinary route and holds nothing. The error at the call holds it one plan
-/// later then, as for both with the switch off (WP-938).
+/// the ordinary route and holds nothing. Nothing is published then, as for both
+/// with the switch off.
 #[test]
 fn wp857_limit_a_call_in_a_read_only_static_assert_holds_its_function() {
     let dep = "#pragma once
@@ -1427,9 +1397,7 @@ int main() { return llvm::other(1) == 2 && hash_value(llvm::Loc(1)) == 1 ? 0 : 1
         ] {
             let ran = run(tag, &files(fixed), STAY_LOC, on, standard);
             let end = ran.end();
-            let stayers = vec!["llvm::Loc", any, "llvm::hash_value(const llvm::Loc &)"];
-            let want = End { stop: "refusal_free", stayers, movers: 1, plans: 2, judgments: 2 };
-            assert_eq!(end, want, "{tag} {on}: {}", ran.out);
+            assert_eq!((end.stop, end.movers), ("base_verified", 0), "{tag} {on}: {}", ran.out);
             assert!(ran.reached().is_empty(), "{tag} {on}: {}", ran.out);
         }
     }
