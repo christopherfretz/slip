@@ -102,8 +102,8 @@
    "next_plan": 2,
    "net_loss": 2,
    "new_stays": {
-    "diagnostic": 1,
-    "ownership_merge": 1
+    "ownership_merge": 1,
+    "diagnostic": 1
    },
    "examples": [
     "clang::TargetOptions",
@@ -276,9 +276,9 @@
    "next_plan": 3,
    "net_loss": 38,
    "new_stays": {
-    "S7/primary_to_dependent": 15,
     "S7/dependent_to_primary": 14,
-    "S6/pin": 9
+    "S6/pin": 9,
+    "S7/primary_to_dependent": 15
    },
    "examples": [
     "clang::FileID",
@@ -384,8 +384,8 @@
    "next_plan": 4,
    "net_loss": 2,
    "new_stays": {
-    "finding": 1,
-    "S7/primary_to_dependent": 1
+    "S7/primary_to_dependent": 1,
+    "finding": 1
    },
    "examples": [
     "clang::IdentifierTable",
@@ -770,8 +770,8 @@
    "next_plan": 8,
    "net_loss": 10,
    "new_stays": {
+    "file": 7,
     "S7/primary_to_dependent": 1,
-    "S6/pin": 7,
     "S7/dependent_to_primary": 2
    },
    "examples": [
@@ -779,6 +779,93 @@
     "clang::FileManager",
     "clang::(anonymous namespace)::DirectoryEntryTest_DenseMapInfo_Test",
     "clang::(anonymous namespace)::FileEntryTest_equals_Test"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 17,
+   "plan": 8,
+   "verify_round": 9223372036854775824,
+   "verify": {
+    "not_parsed": 46,
+    "rejected": 57,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 49,
+   "ladder_reasons": {
+    "diagnostic": 46,
+    "finding": 3
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 46,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 123,
+    "verify.relaxed.gained": 6326,
+    "verify.relaxed.refused": 6422,
+    "verify.relaxed.sets_only": 6422,
+    "verify.relaxed.accepted": 659,
+    "verify.relaxed.assertion_pairs": 84,
+    "verify.relaxed.lost": 98,
+    "verify.relaxed.patterns": 635,
+    "verify.relaxed.strings": 24,
+    "verify.relaxed.found_differs": 3
+   },
+   "proposed_owned": 804,
+   "elapsed_s": 5319.61,
+   "interval_s": 457.35,
+   "pool_used_bytes": 11657613312
+  },
+  {
+   "judgment": 18,
+   "plan": 8,
+   "verify_round": 9223372036854775825,
+   "verify": {
+    "rejected": 99,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 3,
+   "ladder_reasons": {
+    "finding": 3
+   },
+   "other_issues": {},
+   "first_diagnostics": [],
+   "counters": {
+    "verify.relaxed.accepted": 1112,
+    "verify.relaxed.strings": 31,
+    "verify.relaxed.attempts_accepted": 216,
+    "verify.relaxed.gained": 7553,
+    "verify.relaxed.refused": 7679,
+    "verify.relaxed.sets_only": 7679,
+    "verify.relaxed.assertion_pairs": 112,
+    "verify.relaxed.lost": 128,
+    "verify.relaxed.patterns": 1081,
+    "verify.relaxed.found_differs": 3
+   },
+   "proposed_owned": 804,
+   "elapsed_s": 5592.17,
+   "interval_s": 272.56,
+   "pool_used_bytes": 10755596288,
+   "next_plan": 9,
+   "net_loss": 406,
+   "new_stays": {
+    "S6/pin": 406
+   },
+   "examples": [
+    "clang::IfStatementKind",
+    "clang::FPOptionsOverride",
+    "clang::DeclarationNameTable",
+    "clang::toTargetAddressSpace(clang::LangAS)"
    ],
    "returned_to_move": 0
   }
