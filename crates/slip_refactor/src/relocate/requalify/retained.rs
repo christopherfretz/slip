@@ -1417,7 +1417,7 @@ namespace api { using ::legacy::detail::operator~; }
                 bringers: vec![],
                 past_bringer: false,
                 definition_only: None,
-                dependent_callee: None,
+                template_id: None,
             };
             let plan =
                 session(unit, rule, world, &[using_row], (&image, &[]), true).unwrap().unwrap();

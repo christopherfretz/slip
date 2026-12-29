@@ -103,7 +103,7 @@ struct RowView {
     /// Whether the row has a claim site (§11.3: class D and N rows only).
     site: bool,
     /// Whether it is the callee of a dependent call that the judged search gives a path (WP-973).
-    dependent_callee: bool,
+    template_id: bool,
     /// The cause of an `unseen` outcome (253r2 §2.6), by its counter name.
     unseen: Option<&'static str>,
 }
@@ -684,7 +684,7 @@ fn observe(
                 },
                 facts: facts(unit, row.id),
                 site: row.site.is_some(),
-                dependent_callee: row.dependent_callee.is_some(),
+                template_id: row.template_id.is_some(),
                 unseen: row.unseen.map(Cause::name),
             }
         })
@@ -8203,8 +8203,8 @@ fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
     };
     let s = run_planned(&case, false, &[], true).pop().unwrap();
     let d = dump(&s);
-    let paths =
-        s.rows.iter().filter(|r| r.dependent_callee && r.proposal_text.starts_with("spell"));
+    let paths = s.rows.iter().filter(|r| r.class == RowClass::A && r.template_id);
+    let paths = paths.filter(|r| r.proposal_text.starts_with("spell"));
     let lines: Vec<_> = paths.map(|r| r.line).collect();
     assert_eq!(lines, [6], "{d}");
     let row = s.row(6, "conv");

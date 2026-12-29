@@ -288,11 +288,12 @@ pub struct Row {
     /// offers of a judged site read it. The claim stays the refusal, and no
     /// certificate, keep or pin may rest on it.
     pub(super) definition_only: Option<Proposal>,
-    /// Where the name of a class A row stands that is the callee `name<...>` of a
-    /// dependent call. Plain tier-0 text of an owned file. A path is written there
-    /// if the row proposes one, for the judged search alone
+    /// Where the name of a written template-id stands, by Kiln's record (`spec/ast.md`
+    /// §18.18), if it is plain tier-0 text of an owned file. In class A it is the bare
+    /// callee `name<...>` of a call whose function an argument can find. That gets the
+    /// path that the row proposes, for the judged search alone
     /// (`spec/landed/migrate/WP-973.md`).
-    pub dependent_callee: Option<Site>,
+    pub template_id: Option<Site>,
 }
 
 /// Why a written name is `unseen` (design 253r2 §2.3, §2.6; counted per cause as
@@ -1014,7 +1015,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             bringers,
             head,
             definition_only,
-            dependent_callee,
+            template_id,
         } = named;
         // A name written wholly in one macro argument, or in one macro's
         // replacement list: its row is a landing of that tier-1 or tier-2
@@ -1065,7 +1066,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     bringers: Vec::new(),
                     past_bringer: false,
                     definition_only: None,
-                    dependent_callee: None,
+                    template_id: None,
                 };
                 match i.cmp(&last) {
                     std::cmp::Ordering::Less => other(Proposal::Prefix),
@@ -1089,7 +1090,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         bringers: if routed { bringers.clone() } else { Vec::new() },
                         past_bringer: outcome.past_bringer,
                         definition_only,
-                        dependent_callee: dependent_callee.filter(|_| landing.is_none()),
+                        template_id: template_id.filter(|_| landing.is_none()),
                     },
                     std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
@@ -1203,12 +1204,8 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let route_decls = drain_sorted(&mut cx.route_decls, mark_route);
         let bringers = drain_sorted(&mut cx.bringers, mark_bringers);
         let definition_only = self.definition_only(chain, anchor, outcome.unseen, start, cx);
-        // WP-973: in class A a template-id is the bare `name` of a call `name<...>(...)`
-        // whose function the argument can find. The template-id is Kiln's record
-        // (`spec/ast.md` §18.18), and no text is read here.
-        let callee = class == RowClass::A
-            && self.ast.written_refs.template_id_recognition(terminal).is_some();
-        let dependent_callee = classes[last].1.filter(|_| callee);
+        let named = self.ast.written_refs.template_id_recognition(terminal).is_some();
+        let template_id = classes[last].1.filter(|_| named);
         Ok(Named {
             classes,
             last,
@@ -1222,7 +1219,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             bringers,
             head,
             definition_only,
-            dependent_callee,
+            template_id,
         })
     }
 
@@ -2770,8 +2767,8 @@ struct Named {
     head: Option<(Site, BodyKey, HeadAnchor)>,
     /// [`Row::definition_only`].
     definition_only: Option<Proposal>,
-    /// [`Row::dependent_callee`].
-    dependent_callee: Option<Site>,
+    /// [`Row::template_id`].
+    template_id: Option<Site>,
 }
 
 impl Named {
@@ -2792,7 +2789,7 @@ impl Named {
             bringers: Vec::new(),
             head: None,
             definition_only: None,
-            dependent_callee: None,
+            template_id: None,
         }
     }
 }

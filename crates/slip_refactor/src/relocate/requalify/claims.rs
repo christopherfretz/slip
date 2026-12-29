@@ -1596,7 +1596,7 @@ pub fn write_claims_declining<L: BasisPartLoader>(
                     // function, and only a judged image shows that, so the bare
                     // name is the next form.
                     if builder.judged
-                        && let Some(site) = row.dependent_callee
+                        && let Some(site) = row.template_id
                         && let Proposal::Spell { side, view } = row.proposal
                     {
                         let ask = Ask {
@@ -4510,7 +4510,7 @@ using namespace legacy::fs;
                 bringers: vec![],
                 past_bringer: false,
                 definition_only: None,
-                dependent_callee: None,
+                template_id: None,
             };
             assert!(independent_nomination(std::slice::from_ref(&row), id));
             row.through.push(DeclId::new(1));
