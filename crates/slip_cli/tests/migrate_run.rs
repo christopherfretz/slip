@@ -3835,3 +3835,5 @@ mod unnamed_namespace_uses;
 mod unreached_asm;
 #[path = "migrate_run/unsearched_places.rs"]
 mod unsearched_places;
+#[path = "migrate_run/zz_weak_name.rs"]
+mod zz_weak_name;
