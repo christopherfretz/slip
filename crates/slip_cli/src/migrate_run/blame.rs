@@ -228,6 +228,11 @@ impl Survey {
         Self { members, ..Self::default() }
     }
 
+    /// All units that have an entity of this key. An unknown key is its own.
+    pub fn units(&self, key: Digest) -> BTreeSet<Digest> {
+        self.units.get(&key).cloned().unwrap_or_else(|| BTreeSet::from([key]))
+    }
+
     pub fn unit(&self, key: Digest) -> Option<Digest> {
         let Some(units) = self.units.get(&key) else { return Some(key) };
         (units.len() == 1).then(|| *units.first().unwrap())

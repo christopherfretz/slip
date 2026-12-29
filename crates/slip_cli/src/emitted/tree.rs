@@ -101,6 +101,11 @@ impl Tree {
         path.strip_prefix(&self.root).ok().map(|p| Path::new("/").join(p))
     }
 
+    /// What a compiler said, with the paths of the source for those of the tree.
+    pub fn of_source(&self, said: &str) -> String {
+        said.replace(&*self.root.join("").to_string_lossy(), "/")
+    }
+
     /// `line` on the tree.
     pub fn line(&self, line: &Line) -> Line {
         let mut maps: BTreeMap<PathBuf, PathBuf> = BTreeMap::new();

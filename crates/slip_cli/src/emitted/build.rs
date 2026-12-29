@@ -253,7 +253,14 @@ impl Builder {
             return Ok(side);
         }
         let line = image.map_or(line.clone(), |i| i.tree.line(&line));
-        let mut side = self.compile(line, command, compiler)?;
+        let mut side = self.compile(line, command, compiler).map_err(|no| match image {
+            // The tree has another name in each run, and is gone after it.
+            Some(image) => NoSide {
+                why: image.tree.of_source(&no.why),
+                rejected: no.rejected.map(|said| image.tree.of_source(&said)),
+            },
+            None => no,
+        })?;
         let mut digests = BTreeMap::new();
         for path in std::mem::take(&mut side.read).into_keys() {
             // canonicalize: a file of Slip's own tree is known by it; `real_path` spells any other
