@@ -102,6 +102,8 @@ struct RowView {
     facts: String,
     /// Whether the row has a claim site (§11.3: class D and N rows only).
     site: bool,
+    /// Whether it is the callee of a dependent call that the judged search gives a path (WP-973).
+    dependent_callee: bool,
     /// The cause of an `unseen` outcome (253r2 §2.6), by its counter name.
     unseen: Option<&'static str>,
 }
@@ -682,6 +684,7 @@ fn observe(
                 },
                 facts: facts(unit, row.id),
                 site: row.site.is_some(),
+                dependent_callee: row.dependent_callee.is_some(),
                 unseen: row.unseen.map(Cause::name),
             }
         })
@@ -8135,4 +8138,64 @@ int main() { return client::h(); }
             assert_eq!(c.anchor_keyed, Some(false), "{c:?}\n{d}");
         }
     }
+}
+
+/// WP-973 (`spec/landed/migrate/WP-973.md` §1): the bare `name<...>` that a dependent call in
+/// moved text calls has a path when what its definition found is in one namespace on one other
+/// side. No other call has it, and the row stays class A without a site.
+#[test]
+fn wp973_only_the_bare_template_id_of_a_moved_dependent_call_has_a_path() {
+    let lib = "namespace legacy {\n\
+        struct Nano {};\n\
+        template <class A> long conv(long v) { return v; }\n\
+        inline long same(long v) { return v; }\n\
+        template <class A> long both(long v) { return v; }\n\
+        namespace two { template <class A> long both(char *) { return 0; } }\n\
+        using namespace two;\n\
+        template <class A> long sides(long v) { return v; }\n\
+        }\n";
+    let main = "#include \"dep/lib.h\"\n\
+        #define SAME(x) x\n\
+        #define BODY(v) conv<Nano>(v)\n\
+        namespace legacy { template <class A> long sides(char *) { return 0; }\n\
+        template <class A> long mine(long v) { return v; }\n\
+        template <class T> long bare(T v) { return conv<Nano>(v); }\n\
+        template <class T> long plain(T v) { return same(v); }\n\
+        template <class T> long path(T v) { return legacy::conv<Nano>(v); }\n\
+        template <class T> long paren(T v) { return (conv<Nano>)(v); }\n\
+        template <class T> long split(T v) { return both<Nano>(v); }\n\
+        template <class T> long halves(T v) { return sides<Nano>(v); }\n\
+        template <class T> long keeps(T v) { return mine<Nano>(v); }\n\
+        template <class T> long argument(T v) { return SAME(conv<Nano>(v)); }\n\
+        template <class T> long body(T v) { return BODY(v); }\n\
+        inline long known(long v) { return conv<Nano>(v); }\n\
+        }\n\
+        namespace client { using legacy::conv; using legacy::Nano;\n\
+        template <class T> long stays(T v) { return conv<Nano>(v); }\n\
+        }\n";
+    let s = run(&Case {
+        name: "wp973-callees",
+        files: &[("dep/lib.h", lib), ("a.cpp", main)],
+        readonly: Some("dep"),
+        policy: "",
+        mains: &["a.cpp"],
+        patch_a: None,
+        from: "legacy",
+        rebuilt: None,
+        plants: &[],
+        wraps: Wraps::Wired,
+        whole: false,
+        decline: &[],
+    })
+    .pop()
+    .unwrap();
+    let d = dump(&s);
+    let lines: Vec<_> = s.rows.iter().filter(|r| r.dependent_callee).map(|r| r.line).collect();
+    assert_eq!(lines, [6], "{d}");
+    let row = s.row(6, "conv");
+    assert_eq!((row.class, row.proposal_text.as_str()), (RowClass::A, "spell_s"), "{d}");
+    assert!(!row.site, "{d}");
+    // The other modes write nothing there.
+    let at = main.find("return conv<Nano>").unwrap() as u64 + 7;
+    assert!(s.claims().iter().all(|c| c.file != "a.cpp" || c.lo != at), "{d}");
 }

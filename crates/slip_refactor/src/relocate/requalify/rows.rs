@@ -45,7 +45,7 @@ use slip_kiln::kiln::ast::ids::DeclId;
 use slip_kiln::kiln::ast::written_refs::{
     AdlSet, DefOnlyRoutes, DefOnlySite, DependentBaseAnswer, DependentLookupKind, QualLink,
     QualStep, REF_DEPENDENT, REF_INEXACT, ROUTES_AMBIGUOUS, RefLookup, RefRole, RefUdirPath, Route,
-    RouteKind, RouteState, WrittenRef, WrittenRefId, WrittenRefs,
+    RouteKind, RouteState, TemplateIdContext, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use slip_kiln::kiln::pp::{DefIx, Origin};
 use slip_kiln::kiln::source::{FileId, Span};
@@ -288,6 +288,11 @@ pub struct Row {
     /// offers of a judged site read it. The claim stays the refusal, and no
     /// certificate, keep or pin may rest on it.
     pub(super) definition_only: Option<Proposal>,
+    /// Where the name of a class A row stands that is the callee `name<...>` of a
+    /// dependent call in the text that moves, when what its definition found is on
+    /// another side of the move. Plain tier-0 text of an owned file. The claim is
+    /// written for the judged search alone (`spec/landed/migrate/WP-973.md`).
+    pub dependent_callee: Option<Site>,
 }
 
 /// Why a written name is `unseen` (design 253r2 §2.3, §2.6; counted per cause as
@@ -1009,6 +1014,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             bringers,
             head,
             definition_only,
+            dependent_callee,
         } = named;
         // A name written wholly in one macro argument, or in one macro's
         // replacement list: its row is a landing of that tier-1 or tier-2
@@ -1059,6 +1065,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                     bringers: Vec::new(),
                     past_bringer: false,
                     definition_only: None,
+                    dependent_callee: None,
                 };
                 match i.cmp(&last) {
                     std::cmp::Ordering::Less => other(Proposal::Prefix),
@@ -1082,6 +1089,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
                         bringers: if routed { bringers.clone() } else { Vec::new() },
                         past_bringer: outcome.past_bringer,
                         definition_only,
+                        dependent_callee: dependent_callee.filter(|_| landing.is_none()),
                     },
                     std::cmp::Ordering::Greater => other(Proposal::Tail),
                 }
@@ -1201,6 +1209,12 @@ impl<'u, 'c> Classifier<'u, 'c> {
         let route_decls = drain_sorted(&mut cx.route_decls, mark_route);
         let bringers = drain_sorted(&mut cx.bringers, mark_bringers);
         let definition_only = self.definition_only(chain, anchor, outcome.unseen, start, cx);
+        let dependent_callee =
+            classes[last].1.filter(|_| class == RowClass::A && chain.len() == 1).filter(|_| {
+                start == Start::Holder(Some(Side::M))
+                    && matches!(outcome.proposal, Proposal::Spell { side: Side::S | Side::Out, .. })
+                    && self.dependent_callee(terminal)
+            });
         Ok(Named {
             classes,
             last,
@@ -1214,7 +1228,26 @@ impl<'u, 'c> Classifier<'u, 'c> {
             bringers,
             head,
             definition_only,
+            dependent_callee,
         })
+    }
+
+    /// Whether the row is the bare name of a call `name<...>(...)` whose function an
+    /// instantiation chooses (`spec/landed/migrate/WP-973.md`). Its callee is known no
+    /// better than that of `name(...)`, but the template-id is Kiln's record
+    /// (`spec/ast.md` §18.18), and no text is read here.
+    fn dependent_callee(&self, id: WrittenRefId) -> bool {
+        let refs = &self.ast.written_refs;
+        let row = refs.get(id);
+        row.role == RefRole::Expr
+            && row.flags & REF_DEPENDENT != 0
+            && row.qualifier.link() == QualLink::None
+            && refs.template_id_recognition(id).is_some_and(|written| {
+                written.context == TemplateIdContext::Expr
+                    && written.is_followed_by_lparen()
+                    && !written.is_qualified()
+                    && !written.is_operator_name()
+            })
     }
 
     /// What P0 would propose for a name that Kiln gives no route because a
@@ -2745,6 +2778,8 @@ struct Named {
     head: Option<(Site, BodyKey, HeadAnchor)>,
     /// [`Row::definition_only`].
     definition_only: Option<Proposal>,
+    /// [`Row::dependent_callee`].
+    dependent_callee: Option<Site>,
 }
 
 impl Named {
@@ -2765,6 +2800,7 @@ impl Named {
             bringers: Vec::new(),
             head: None,
             definition_only: None,
+            dependent_callee: None,
         }
     }
 }

@@ -3840,6 +3840,8 @@ mod wp827_friend_lines;
 mod conflict_list;
 #[path = "migrate_run/conflict_resolutions.rs"]
 mod conflict_resolutions;
+#[path = "migrate_run/dependent_callee.rs"]
+mod dependent_callee;
 #[path = "migrate_run/destructor_qualifier.rs"]
 mod destructor_qualifier;
 #[path = "migrate_run/empty_parts.rs"]
