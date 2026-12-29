@@ -51,7 +51,7 @@ use slip_model::names::{NameNote, Names, NamesEntry};
 use slip_model::overlay::Overlay;
 use slip_model::owned_lists::OwnedList;
 use slip_model::ownership::{FixedAs, FixedEntry, MadeEntry, OwnershipList};
-use slip_model::relaxed::{Accepted, AttemptFeed, RelaxedUnit, SiteKind};
+use slip_model::relaxed::{Accepted, AttemptFeed, MemberContent, RelaxedUnit, SiteKind};
 use slip_model::spellings::{Failed, Span, Spellings};
 use slip_model::transform::{FileClass, Ownership, covers};
 use slip_model::verdict::{
@@ -62,7 +62,8 @@ use slip_model::verdict::{
 use slip_model::{Command, Counter, Digest, FileRef, Observer, Phase, Shard, Status};
 use slip_verify::compare::{
     AtSums, CompareError, Comparison, Exemptions, RelaxedContext, RelaxedStats, Unproven, at_sums,
-    comparable, compare_groups_full, names_changed, unverifiable, verdict, verified,
+    comparable, compare_groups_full, contents_differ, names_changed, unverifiable, verdict,
+    verified,
 };
 use slip_verify::guards::{
     OverlayGuard, SPANS_MISMATCH_REASON, check_overlay_spans, overlay_inputs,
@@ -458,6 +459,7 @@ fn compare_live(
         &post.digests,
         &post.relaxed_units,
         &post.attempts,
+        &post.contents,
         post.relax_scope.as_ref(),
         ns_used,
         &edits,
@@ -570,8 +572,7 @@ fn compare_live(
             },
             TierSide { digests: &post.digests, keys: &post.outcome_keys, counters: &post.counters },
             pairs,
-            &comparison.sets_only,
-            &comparison.assertion_pairs,
+            &comparison,
         );
         if let Some(outcome::Undecided { equal, differing }) = open {
             if equal > 0 && (differing.is_empty() || walk.ladders) {
@@ -580,6 +581,14 @@ fn compare_live(
             }
             if walk.ladders {
                 rows = differing.into_iter().cloned().collect();
+            }
+            // Of an observer that is listed as undecided the 0 is written too:
+            // without the counter nothing accepts it (WP-908).
+            // `relaxed_counters` writes any other value.
+            let listed = equal_undecided.is_some() || !rows.is_empty();
+            if listed && comparison.relaxed_stats.found_differs == 0 {
+                let name = slip_verify::run::FOUND_DIFFERS_COUNTER.to_owned();
+                post.counters.push(Counter { name, value: 0 });
             }
         }
     }
@@ -1572,6 +1581,7 @@ fn pre_image(
     post_digests: &Digests,
     post_relaxed: &[RelaxedUnit],
     post_attempts: &[AttemptFeed],
+    post_contents: &[MemberContent],
     post_relax_scope: Option<&RelaxScope>,
     namespace_rule_used: bool,
     edits: &[MarkableEdit],
@@ -1706,8 +1716,11 @@ fn pre_image(
                         pre_attempts: &out.attempts,
                         post_attempts,
                     };
-                    let comparison =
+                    let mut comparison =
                         compare_groups_full(&pre_g, &post_g, post_alts, &exemptions, Some(&rcx));
+                    if let Ok(c) = &mut comparison {
+                        c.found(contents_differ(&out.contents, post_contents));
+                    }
                     let side = match &comparison {
                         Ok(c) if locate_n > 0 => {
                             let mut keys = locate::traced(&c.findings, limit, locate_n);
@@ -1833,6 +1846,8 @@ struct Post {
     relaxed_units: Vec<RelaxedUnit>,
     /// Post-image failed attempts' selection places from step 1 (WP-345).
     attempts: Vec<AttemptFeed>,
+    /// Post-image members of class instances that are keyed by content (WP-908).
+    contents: Vec<MemberContent>,
     /// Used-namespace-rule scope from step 1 for step 4 (`spec/digest.md` §8.1, WP-189).
     relax_scope: Option<RelaxScope>,
     /// Section 54 (WP-187): accepted relaxed-pair differences from step 2r.
@@ -2019,7 +2034,7 @@ fn nomination_witness_counters(
 }
 
 /// Step 2r's counters (`spec/verify.md` §7.2), each written only when non-zero.
-fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 20] {
+fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 21] {
     [
         ("verify.relaxed.accepted", stats.accepted),
         ("verify.relaxed.patterns", stats.patterns),
@@ -2039,6 +2054,7 @@ fn relaxed_counters(stats: &RelaxedStats) -> [(&'static str, u64); 20] {
         ("verify.relaxed.assertion_pairs_refused.units", stats.pairs_refused_units),
         ("verify.relaxed.assertion_pairs_refused.operands", stats.pairs_refused_operands),
         ("verify.relaxed.assertion_pairs_refused.step", stats.pairs_refused_step),
+        (slip_verify::run::FOUND_DIFFERS_COUNTER, stats.found_differs),
         ("verify.relaxed.attempts_accepted", stats.attempts_accepted),
         ("verify.relaxed.attempts_unproven", stats.attempts_unproven),
     ]
@@ -2150,6 +2166,7 @@ impl Post {
             ownership: None,
             relaxed_units: output.relaxed,
             attempts: output.attempts,
+            contents: output.contents,
             relax_scope: output.relax_scope,
             relaxed: Vec::new(),
             differing_rows: None,
@@ -2217,6 +2234,7 @@ impl Post {
             ownership,
             relaxed_units: _,
             attempts: _,
+            contents: _,
             relax_scope: _,
             relaxed,
             differing_rows,
@@ -2594,13 +2612,13 @@ fn undecided<'f>(
     pre: TierSide<'_>,
     post: TierSide<'_>,
     nominations: &[ClearedNomination],
-    sets_only: &[Digest],
-    assertions: &[slip_verify::compare::AssertionPair],
+    comparison: &Comparison,
 ) -> Option<outcome::Undecided<'f>> {
     let (pre_g, post_g) = (groups_in(g, pre.digests), groups_in(g, post.digests));
     let pre = outcome::Image { keys: pre.keys, groups: &pre_g, counters: pre.counters };
     let post = outcome::Image { keys: post.keys, groups: &post_g, counters: post.counters };
-    outcome::undecided(findings, &pre, &post, nominations, sets_only, assertions)
+    let Comparison { sets_only, assertion_pairs, .. } = comparison;
+    outcome::undecided(findings, &pre, &post, nominations, sets_only, assertion_pairs)
 }
 
 /// The groups of `digests` that are in `g` (ascending by class and file).
@@ -3963,7 +3981,12 @@ int main() { char a[([] { struct L { }; return ask<decltype(t), legacy::E, L>(L{
             |shard: &Shard| counter_of(&shard.counters, slip_verify::run::EQUAL_UNDECIDED_COUNTER);
         let placed = judged(16);
         assert!(placed.differing_rows.is_some_and(|rows| !rows.is_empty()), "{:?}", placed.verdict);
-        assert!(equal(&judged(16)).is_some_and(|n| n > 0));
+        let judged_again = judged(16);
+        assert!(equal(&judged_again).is_some_and(|n| n > 0));
+        // WP-908: the row that differs is the bindings of the deduction of `acme::put`,
+        // which have no relaxed digest.
+        let found = counter_of(&judged_again.counters, slip_verify::run::FOUND_DIFFERS_COUNTER);
+        assert_eq!(found, Some(1), "{:?}", judged_again.differing_rows);
         // The job names no finding, so it places no row.
         let unplaced = judged(0);
         assert_eq!(unplaced.differing_rows, None);

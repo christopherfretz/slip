@@ -18,8 +18,9 @@ use slip_model::keys::Key;
 use slip_model::names::NamesEntry;
 use slip_model::relaxed::{
     Accepted, AttemptFeed, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING,
-    ChangedSite, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING,
-    SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest, set_payload_digest_checked,
+    ChangedSite, MemberContent, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING,
+    SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SiteKind, pattern_digest,
+    set_payload_digest_checked,
 };
 use slip_model::transform::Ownership;
 use slip_model::verdict::{
@@ -357,6 +358,9 @@ pub struct RelaxedStats {
     /// attempts that differ and that step 3 keeps as a finding because
     /// their places prove nothing or a unit of them differs (WP-345).
     pub attempts_unproven: u64,
+    /// `verify.relaxed.found_differs`: derived rows of which something
+    /// that was found may differ ([`Comparison::found_differs`]; WP-908).
+    pub found_differs: u64,
 }
 
 /// Inputs to step 2r (`spec/verify.md` §4 step 2r; `m4-trusted-base-gaps.md` §1.2).
@@ -445,6 +449,15 @@ pub struct Comparison {
     /// The assertions that a class of `sets_only` lists under two keys (WP-877),
     /// ascending. The findings of all three keys stay.
     pub assertion_pairs: Vec<AssertionPair>,
+    /// The keys of the `derived_changed` findings that no record shows to differ
+    /// only in what could be found (WP-908), ascending: every one but that of which
+    /// only failed substitution attempts differ and that of a pair whose units differ
+    /// only in the sets of step 2r. And those of the `derived_indeterminate` findings
+    /// whose units differ, but not in failed attempts alone, and what
+    /// [`Comparison::found`] adds. Neither [`verdict`] nor [`crate::outcome::undecided`]
+    /// reads it: its number is the counter `verify.relaxed.found_differs`, without a
+    /// 0 of which no comparison of compiled code accepts the reader.
+    pub found_differs: Vec<Digest>,
     /// Counters of step 2r (`spec/verify.md` §7.2).
     pub relaxed_stats: RelaxedStats,
     /// Each differing failed attempt's key that step 3 keeps as a
@@ -465,6 +478,17 @@ pub struct Comparison {
     /// image alone has a unit emitted unreferenced. The publication gate
     /// reads it; [`verdict`] does not.
     pub recorded_part_differs: u64,
+}
+
+impl Comparison {
+    /// Adds `keys` to [`Comparison::found_differs`] and its counter: a difference
+    /// for which there is no finding ([`contents_differ`]).
+    pub fn found(&mut self, keys: Vec<Digest>) {
+        self.found_differs.extend(keys);
+        self.found_differs.sort_unstable();
+        self.found_differs.dedup();
+        self.relaxed_stats.found_differs = self.found_differs.len() as u64;
+    }
 }
 
 /// First failed check of an attempt, read only after the decision.
@@ -933,6 +957,16 @@ fn differences(p: &[Occ<'_>], q: &[Occ<'_>]) -> (Vec<Digest>, Vec<Digest>) {
     only_p.extend(p[at_p..].iter().map(|o| o.digest));
     only_q.extend(q[at_q..].iter().map(|o| o.digest));
     (only_p, only_q)
+}
+
+/// Whether each unit that only one of `p` and `q` has is a failed substitution
+/// attempt.
+fn dropped_only(p: &[Occ<'_>], q: &[Occ<'_>]) -> bool {
+    let (only_p, only_q) = differences(p, q);
+    let dropped = |run: &[Occ<'_>], only: &[Digest]| {
+        run.iter().all(|o| o.substitution_attempt || !only.contains(&o.digest))
+    };
+    dropped(p, &only_p) && dropped(q, &only_q)
 }
 
 /// The one element of `v`, counting multiplicity; else absent.
@@ -1570,8 +1604,10 @@ fn try_step_2r(
     })))
 }
 
-/// Step 2r for a derived pair. A `derived_changed` row goes to the comparison of
-/// the compiled code whatever refused it here, so none is marked sets-only.
+/// Step 2r for a derived pair. One that only the classes refuse is counted as
+/// refused by a site: its row stays `derived_changed`, and what tells it from the
+/// others is that its key is not in [`Comparison::found_differs`]. Without `cx`
+/// nothing is compared, which refuses.
 #[allow(clippy::too_many_arguments)]
 fn derived_2r(
     key: Digest,
@@ -1579,18 +1615,16 @@ fn derived_2r(
     qk: &[Occ<'_>],
     diffs: (&[Digest], &[Digest]),
     alt_keys: &[Digest],
-    cx: &RelaxedContext<'_>,
+    cx: Option<&RelaxedContext<'_>>,
     exemptions: &Exemptions,
     stats: &mut RelaxedStats,
-) -> Result<Option<Accepted>, CompareError> {
-    Ok(match try_step_2r(key, None, pk, qk, diffs, alt_keys, cx, exemptions, stats)? {
-        Step2r::Accepted(acc) => Some(*acc),
-        Step2r::SetsOnly { .. } => {
-            stats.refused_site += 1;
-            None
-        }
-        Step2r::Refused => None,
-    })
+) -> Result<Step2r, CompareError> {
+    let Some(cx) = cx else { return Ok(Step2r::Refused) };
+    let answer = try_step_2r(key, None, pk, qk, diffs, alt_keys, cx, exemptions, stats)?;
+    if matches!(answer, Step2r::SetsOnly { .. }) {
+        stats.refused_site += 1;
+    }
+    Ok(answer)
 }
 
 /// Sorted, deduplicated keys named by any alternate (`written_key` or `alt_key`)
@@ -1768,6 +1802,7 @@ pub fn compare_groups_full(
     // WP-299: one-sided keys of indeterminate failed attempts.
     let mut lost = Vec::new();
     let mut indeterminate_attempts = Vec::new();
+    let mut found_differs = Vec::new();
     let (only_pre, only_post, operands_one_sided) = compare_derived(
         &derived,
         &step4,
@@ -1782,8 +1817,19 @@ pub fn compare_groups_full(
         &mut one_sided_derived,
         &mut unproven,
         &mut lost,
+        &mut found_differs,
         &mut recorded_part_differs,
     )?;
+    // What is an attempt in one image only was found in the other. And what the walk
+    // did record of an undecided row is decided (WP-908).
+    let tried = attempts.iter().copied().chain(unproven.iter().map(|&(key, _)| key));
+    let undecided = findings.iter().filter(|f| f.kind == FindingKind::DerivedIndeterminate);
+    found_differs.extend(tried.chain(undecided.filter_map(|f| f.key)).filter(|&key| {
+        let (pk, qk) = derived_runs(key);
+        !dropped_only(pk, qk)
+    }));
+    found_differs.sort_unstable();
+    relaxed_stats.found_differs = found_differs.len() as u64;
     if let Some(cx) = relaxed
         && !(attempts.is_empty() && lost.is_empty())
     {
@@ -1899,6 +1945,7 @@ pub fn compare_groups_full(
         accepted,
         sets_only,
         assertion_pairs,
+        found_differs,
         relaxed_stats,
         unproven,
         indeterminate_attempts,
@@ -1973,6 +2020,7 @@ fn compare_derived(
     one_sided_derived: &mut Vec<OneSidedDerived>,
     unproven: &mut Vec<(Digest, Unproven)>,
     lost: &mut Vec<Digest>,
+    found_differs: &mut Vec<Digest>,
     recorded_part_differs: &mut u64,
 ) -> Result<(u64, u64, u64), CompareError> {
     let (mut only_pre, mut only_post) = (0u64, 0u64);
@@ -2001,23 +2049,26 @@ fn compare_derived(
         match (r.is_empty(), a.is_empty()) {
             (true, true) => {}
             (false, false) => {
-                if let Some(cx) = relaxed
-                    && !pk.iter().chain(qk).any(|o| o.substitution_attempt)
-                    && let Some(acc) =
-                        derived_2r(key, pk, qk, (&r, &a), alt_keys, cx, exemptions, relaxed_stats)?
-                {
-                    accepted.push(acc);
+                let attempt = pk.iter().chain(qk).any(|o| o.substitution_attempt);
+                let cx = relaxed.filter(|_| !attempt);
+                let d = (&r[..], &a[..]);
+                let step = derived_2r(key, pk, qk, d, alt_keys, cx, exemptions, relaxed_stats)?;
+                // Whether the records show that only what could be found differs.
+                let sets_only = matches!(step, Step2r::SetsOnly { .. });
+                if let Step2r::Accepted(acc) = step {
+                    accepted.push(*acc);
                     continue;
                 }
                 // A failed attempt that differs: decided once every key
                 // is compared, through the selection it fed (WP-345).
-                let attempt = pk.iter().chain(qk).any(|o| o.substitution_attempt);
                 if discharge && attempt {
                     attempts.push(key);
                     continue;
                 }
                 if attempt {
                     unproven.push((key, Unproven::new(ATTEMPT_NO_CONTEXT)));
+                } else if !sets_only {
+                    found_differs.push(key);
                 }
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
             }
@@ -2042,6 +2093,7 @@ fn compare_derived(
                     && !removed_with_parent(parents, key, !r_empty) =>
             {
                 findings.push(difference(FindingKind::DerivedChanged, key, pk, qk));
+                found_differs.push(key);
                 operands_one_sided += 1;
             }
             // Emitted unreferenced (WP-155): a finding, once per key.
@@ -2253,6 +2305,22 @@ fn removed_with_parent(
     }
 }
 
+/// The keys of the members of class instances that differ, ascending (WP-908): of a
+/// class with such members in both images, each that only one image has. A class that
+/// one image alone has is left out: a candidate tried there may have made it.
+pub fn contents_differ(pre: &[MemberContent], post: &[MemberContent]) -> Vec<Digest> {
+    let classes = |rows: &[MemberContent]| rows.iter().map(|m| m.class).collect::<BTreeSet<_>>();
+    let both: BTreeSet<Digest> = classes(pre).intersection(&classes(post)).copied().collect();
+    let only = |a: &[MemberContent], b: &[MemberContent]| -> Vec<Digest> {
+        a.iter()
+            .filter(|m| both.contains(&m.class) && b.binary_search(m).is_err())
+            .map(|m| m.key)
+            .collect()
+    };
+    let differ: BTreeSet<Digest> = only(pre, post).into_iter().chain(only(post, pre)).collect();
+    differ.into_iter().collect()
+}
+
 /// §4.4 (WP-112): the keys that have a names digest in both images and
 /// whose names digests differ, ascending. A key with a names digest in one
 /// image only gives nothing. `pre` and `post` are a `names` section's
@@ -2295,6 +2363,7 @@ pub fn verdict(comparison: Comparison, pre_shard: Digest, rules: Digest, limit: 
         accepted: _,
         sets_only: _,
         assertion_pairs: _,
+        found_differs: _,
         relaxed_stats: _,
         unproven: _,
         indeterminate_attempts: _,

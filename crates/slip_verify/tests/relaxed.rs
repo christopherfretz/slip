@@ -2864,6 +2864,76 @@ fn a_row_without_a_used_rule_and_a_derived_one_are_not_marked() {
     }
 }
 
+/// WP-908: a derived pair is told apart by its relaxed digests. With equal ones only
+/// what could be found differs. With unequal ones, another number of sites, no
+/// relaxed unit in an image, a set that has to stay, an alternate, two units or no
+/// context at all, something that was found may differ, and the key is listed. The
+/// row is `derived_changed` in each case.
+#[test]
+fn a_derived_pair_with_unequal_relaxed_digests_found_something_else() {
+    let class = GroupClass::Derived;
+    let sites = [vec![set_of(&[])], vec![set_of(&[stayer(b"a", Some(0x51))])]];
+    let pre_unit = relaxed_unit(class, 1, 0x10, b"sp", sites[0].clone());
+    let post_unit = |stream, sites| vec![relaxed_unit(class, 1, 0x11, stream, sites)];
+    let kept = |sites: &[RelaxedSite]| {
+        sites.iter().map(|s| RelaxedSite { keep: true, ..s.clone() }).collect::<Vec<_>>()
+    };
+    let alternate = [Alternate {
+        class,
+        file: b"/a.h".to_vec(),
+        written_key: d(1),
+        written_digest: d(0x10),
+        alt_key: d(0x78),
+        alt_digest: d(0x79),
+    }];
+    let run = |pre_unit: RelaxedUnit, post: Vec<RelaxedUnit>, units, alternates, context| {
+        let before = group(class, b"/a.h", vec![u(1, 0x10)]);
+        let after = group(class, b"/a.h", units);
+        let cx = RelaxedContext {
+            pre: &[pre_unit],
+            post: &post,
+            has_namespace_rule: true,
+            pre_alternates: alternates,
+            namespace_rule_used: true,
+            closed_world: None,
+            claim_holds: &|_| true,
+            pre_attempts: &[],
+            post_attempts: &[],
+        };
+        let cx = Some(&cx).filter(|_| context);
+        let cmp = compare_groups_relaxed(&[&before], &[&after], &Exemptions::none(), cx).unwrap();
+        let kinds: Vec<_> = cmp.findings.iter().map(|f| f.kind).collect();
+        assert_eq!(kinds, [FindingKind::DerivedChanged]);
+        assert_eq!(cmp.relaxed_stats.found_differs, cmp.found_differs.len() as u64);
+        let kind = verdict(cmp.clone(), d(0x70), d(0x71), 10).kind;
+        assert_eq!(kind, VerdictKind::Mismatch);
+        cmp.found_differs
+    };
+    let one = || vec![u(1, 0x11)];
+    let more = [sites[1].clone(), sites[1].clone()].concat();
+    let equal = post_unit(b"sp", sites[1].clone());
+    assert_eq!(run(pre_unit.clone(), equal.clone(), one(), &[], true), []);
+    let listed = [
+        ("digest", pre_unit.clone(), post_unit(b"other", sites[1].clone()), one(), &[][..], true),
+        ("sites", pre_unit.clone(), post_unit(b"sp", more), one(), &[], true),
+        ("no unit", pre_unit.clone(), vec![], one(), &[], true),
+        (
+            "keep",
+            relaxed_unit(class, 1, 0x10, b"sp", kept(&sites[0])),
+            post_unit(b"sp", kept(&sites[1])),
+            one(),
+            &[],
+            true,
+        ),
+        ("alternate", pre_unit.clone(), equal.clone(), one(), &alternate, true),
+        ("two units", pre_unit.clone(), equal.clone(), vec![u(1, 0x11), u(1, 0x12)], &[], true),
+        ("no context", pre_unit, equal, one(), &[], false),
+    ];
+    for (what, pre, post, units, alternates, context) in listed {
+        assert_eq!(run(pre, post, units, alternates, context), [d(1)], "{what}");
+    }
+}
+
 /// WP-876: the operators that a range-for could find. The elements would let the
 /// set of an expression differ, by their class alone and with the main file. They
 /// do not let the list differ. An equal list is a site like any other.
