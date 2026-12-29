@@ -89,18 +89,10 @@ pub(in super::super) fn collect(
     Ok(out)
 }
 
-/// The movers that the source was found to name at `at`: a name can have several
-/// declarations. All tokens that one invocation pastes are at one place, and an
-/// error does not say which of them it is about, so all of theirs are taken.
+/// The movers among the units at `at`. An error does not say which of them it is
+/// about, so all are taken.
 pub(super) fn named(rows: &Found, at: &Place, movers: &BTreeSet<Digest>) -> BTreeSet<Digest> {
-    let least = Place { written: at.written.clone(), invocation: None };
-    let from = rows.range((least, Digest([0; 32]))..);
-    let here = from.take_while(|(place, _)| place.written == at.written).filter(|(place, _)| {
-        // The front end can leave out where an invocation is.
-        let one = |a: &Option<Point>, b: &Option<Point>| a == b || a.is_none() || b.is_none();
-        one(&place.invocation, &at.invocation)
-    });
-    here.map(|&(_, key)| key).filter(|key| movers.contains(key)).collect()
+    found::units_at(rows, at).into_keys().filter(|key| movers.contains(key)).collect()
 }
 
 impl Index<'_> {

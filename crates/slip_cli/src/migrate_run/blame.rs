@@ -1574,7 +1574,7 @@ mod tests {
     fn wp938_a_place_names_all_the_movers_that_were_found_there() {
         let [a, b, c, stays] = [1, 2, 3, 4].map(|n| Digest([n; 32]));
         let movers = BTreeSet::from([a, b, c]);
-        let rows = BTreeSet::from([
+        let rows = [
             (place(Some(2), None), a),
             (place(Some(2), None), stays),
             (place(Some(6), Some(20)), a),
@@ -1582,7 +1582,8 @@ mod tests {
             (place(None, Some(20)), b),
             (place(None, Some(20)), c),
             (place(None, Some(30)), stays),
-        ]);
+        ];
+        let rows = rows.into_iter().map(|row| (row, found::Source::WrittenReference)).collect();
         for (at, units) in [
             (place(Some(2), None), &[a][..]),
             (place(Some(3), None), &[]),

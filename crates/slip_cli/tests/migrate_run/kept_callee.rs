@@ -724,10 +724,14 @@ fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
 /// A known limit of the engine, not of this rule: `legacy` has a
 /// using-declaration of a function of a third namespace, a template names it as
 /// `legacy::isa`, and `acme` has that name too. The ladders keep the
-/// using-declaration back and move the rest. In `better-overload` it must stay:
-/// with all of the old root renamed by hand the program gives 1.
+/// using-declaration back and move the rest. The engine keeps `go` too, which the error
+/// at the name does not ask for (WP-938 holds the using-declaration), and moves `Token`.
+/// In `better-overload` the using-declaration must stay: with all of the old root
+/// renamed by hand the program gives 1.
 #[test]
 fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
+    const KEPT: End =
+        In(&[("using other::isa;", "legacy"), ("struct Token", "acme"), ("int go(", "legacy")]);
     const OTHER: &str = "#pragma once\nnamespace other {";
     let go = "template <class T> int go(const T &v) { return legacy::isa<Token>(v) + 1; }\n";
     let main = "#include \"a.h\"\nint main() { legacy::Token t{3}; return legacy::go(t); }\n";
@@ -739,13 +743,13 @@ fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
             .with("c.cpp", "int two() { return 5; }\n")
             .value(2)
     };
-    program("same-using", "using other::isa;").ends(ALL, [REFUSED, MOVED]);
-    program("same-directive", "using namespace other;").ends(ALL, [REFUSED, MOVED]);
+    program("same-using", "using other::isa;").ends(ALL, [KEPT, MOVED]);
+    program("same-directive", "using namespace other;").ends(ALL, [KEPT, MOVED]);
     let unlike = "template <class To> bool isa(int f) { return f == To::K; }";
-    program("other-overload", unlike).ends(ALL, [REFUSED, MOVED]);
+    program("other-overload", unlike).ends(ALL, [KEPT, MOVED]);
     let better = "template <class To, class From> requires (sizeof(From) > 1) \
                   bool isa(const From &f) { return false; }";
     let better = program("better-overload", better);
     better.by_hand(CONCEPTS, Some(1));
-    better.ends(CONCEPTS, [REFUSED, MOVED]);
+    better.ends(CONCEPTS, [KEPT, MOVED]);
 }

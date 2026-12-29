@@ -15,6 +15,7 @@ use super::changed_callee::{FOUND, found_another};
 use super::emitted_images::{Compiler, Ran, clang};
 use super::equal_undecided::{Case, compilers, left_out, moved, value};
 use super::wp463_ladders::rows;
+use super::wp636_stays::control;
 use super::*;
 
 const ENGINE: &str = "--judged-control";
@@ -416,9 +417,15 @@ int main() { return legacy::opt(legacy::Pin(), 1); }";
         assert_eq!(ran.patch, "", "{}", ran.at);
         assert_eq!(judged(&ran, "/b.cpp").0.get("sets_only"), Some(&1), "{}", ran.at);
         let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
-        let why = "first rejected {}/src/m.cpp: diagnostic: use of undeclared identifier 'opt'";
-        let why = why.replace("{}", ran.root.to_str().unwrap());
+        let why = format!("first rejected {}/src/m.cpp: diagnostic\n", ran.root.display());
         assert!(stdout.contains(&why), "{}: {stdout}", ran.at);
+        // The function stays for the error at the call that found it (WP-938).
+        let [stay] = rows(control(&ran.summary), "stays") else { panic!("{stdout}") };
+        let [error] = rows(stay, "errors") else { panic!("{stay:?}") };
+        let message = get_str(error, "message").unwrap();
+        assert!(message.contains("use of undeclared identifier 'opt'"), "{message}");
+        let [unit] = rows(stay, "units") else { panic!("{stay:?}") };
+        assert_eq!(get_str(unit, "reason"), Some("diagnosed_name"), "{unit:?}");
         assert_eq!(value(&compiler, "c++17", &ran.root.join("src"), "-O0"), 6, "{}", ran.at);
 
         let ran = Text { main: named, ..EMPTY }.run("empty-named", &compiler, "c++17", &[]);
