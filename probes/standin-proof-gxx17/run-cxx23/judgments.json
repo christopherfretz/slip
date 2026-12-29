@@ -104,8 +104,8 @@
    "net_loss": 3,
    "new_stays": {
     "emitted": 1,
-    "diagnostic": 1,
-    "ownership_merge": 1
+    "ownership_merge": 1,
+    "diagnostic": 1
    },
    "examples": [
     "clang::isValidAsciiIdentifier(llvm::StringRef, bool)",
@@ -960,6 +960,157 @@
    "elapsed_s": 5070.64,
    "interval_s": 350.95,
    "pool_used_bytes": 7666790400
+  },
+  {
+   "judgment": 18,
+   "plan": 9,
+   "verify_round": 9223372036854775825,
+   "verify": {
+    "rejected": 91,
+    "not_parsed": 8,
+    "vbo": 3,
+    "verified": 2
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 8,
+   "ladder_reasons": {
+    "diagnostic": 8
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 7,
+     "example": "M68k.cpp",
+     "message": "use of undeclared identifier 'TargetInfo'"
+    },
+    {
+     "readers": 1,
+     "example": "OpenMPKinds.cpp",
+     "message": "use of undeclared identifier 'OMPC_SCHEDULE_static'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 10,
+    "verify.relaxed.accepted": 4,
+    "verify.relaxed.strings": 3,
+    "verify.relaxed.patterns": 1
+   },
+   "proposed_owned": 328,
+   "elapsed_s": 5272.65,
+   "interval_s": 202.01,
+   "pool_used_bytes": 7810600960,
+   "next_plan": 10,
+   "net_loss": 1,
+   "new_stays": {
+    "diagnostic": 1
+   },
+   "examples": [
+    "clang::targets::DarwinTargetInfo"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 19,
+   "plan": 10,
+   "verify_round": 9223372036854775826,
+   "verify": {
+    "rejected": 72,
+    "not_parsed": 29,
+    "vbo": 3
+   },
+   "verify_accepted": 3,
+   "verify_refused": 101,
+   "refuted_readers": 29,
+   "ladder_reasons": {
+    "diagnostic": 29
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 24,
+     "example": "ARC.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "OpenMPKinds.cpp",
+     "message": "use of undeclared identifier 'OMPC_SCHEDULE_static'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 16,
+    "verify.relaxed.lost": 3,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 3,
+    "verify.relaxed.sets_only": 3,
+    "verify.relaxed.attempts_accepted": 5,
+    "verify.relaxed.strings": 3
+   },
+   "proposed_owned": 327,
+   "elapsed_s": 5617.66,
+   "interval_s": 345.01,
+   "pool_used_bytes": 7791128576
+  },
+  {
+   "judgment": 20,
+   "plan": 10,
+   "verify_round": 9223372036854775827,
+   "verify": {
+    "rejected": 94,
+    "not_parsed": 5,
+    "vbo": 3,
+    "verified": 2
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 5,
+   "ladder_reasons": {
+    "diagnostic": 5
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "OpenMPKinds.cpp",
+     "message": "use of undeclared identifier 'OMPC_SCHEDULE_static'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 10,
+    "verify.relaxed.accepted": 16,
+    "verify.relaxed.lost": 3,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 3,
+    "verify.relaxed.sets_only": 3,
+    "verify.relaxed.strings": 3
+   },
+   "proposed_owned": 327,
+   "elapsed_s": 5817.92,
+   "interval_s": 200.26,
+   "pool_used_bytes": 7957733376,
+   "next_plan": 11,
+   "net_loss": 4,
+   "new_stays": {
+    "S6/pin": 4
+   },
+   "examples": [
+    "clang::targets::DarwinAArch64TargetInfo",
+    "clang::targets::DarwinARMTargetInfo",
+    "clang::targets::DarwinX86_64TargetInfo",
+    "clang::targets::DarwinI386TargetInfo"
+   ],
+   "returned_to_move": 0
   }
  ]
 }
