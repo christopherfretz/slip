@@ -2589,6 +2589,48 @@ and the report shows it as `residue dependent: <file>:<line>:<column>
 (§8.5 row 5) and is otherwise a **label**, as a mention is: it does not
 need `--allow-residue`, and alone it leaves the exit status 0.
 
+**Places no build compiles, in a closed world** (WP-947). When the plan
+is declared a closed world (`--closed-world`, `verify.md` §9.3), all of it
+is selected, and `--strict-residue` is not given, the readers of the run
+are every build there is. What none of them compiles does not stop
+`rename`'s `--write` or `--patch`; it is listed.
+
+Each rename map job of an owned file classes every identifier token that
+spells the old name and that no claim of the shard covers, from the
+preprocessing record alone (`slip_kiln::uncovered`; section 70 of the shard, `model.md` §8).
+Over every time the file was entered, the first that holds:
+
+| Class | The record says |
+|---|---|
+| `received` | the parser received the token, and nothing was claimed there |
+| `made_operand` | a token made by `#` or `##` was made from it |
+| `dropped_argument` | each time, it is a token of an argument as written in the file, of an expansion that uses that argument nowhere. No macro of the unit has the old name |
+| `other` | anything else: a group not entered, a directive, an argument handed on to another macro |
+
+`rename` joins them after reduce (§5): a place is `made_operand` when one
+reader says so, `dropped_argument` when every reader that read the file
+says so, else `other`; without a word of a reader it is not classified.
+
+A `dropped_argument` place gets an edit of its own, the new name, with
+the note `unjudged: compiled in no build` and no subject, when no record
+of the file gives the old spelling to anything else: the set has no
+`kept`, `unresolved` or refused range in the file, no reader has a
+`received` place there, every reader read the same bytes, every selected
+observer has an `ok` shard, and the file has one link. (In a file where
+the old name is recorded nowhere, that holds.) Any other place is left. The set with these edits
+is the run's edit set: published, applied and verified whole like every
+other (§8.2). If the readers' records were wrong about such a place, the image
+shows it, and the run is refused as for any edit.
+
+An unjudged place stays residue `not_compiled`: no observer accounted
+for it. The write is then permitted without `--allow-residue` when every
+residue that is not a label is `not_compiled` or `not_planned`, the set
+has no refusal, no pattern is unwitnessed and `unparsed` is 0; the state
+stays `verified_with_residue` and the exit status is 0. A `dependent`
+place, or any other reason, asks for its option as everywhere, for the
+whole write. `apply` reads a stored result and has no such rule: it asks for
+`--allow-residue`.
+
 **What the scan does not find.** The scan lexes every file as C++26 (the
 latest standard Kiln has) and decodes no literal or comment. So these
 are never residue, and the result's report says so beside the residue
@@ -2613,15 +2655,19 @@ there):
 
 ```
 Residue := category: Category, file: path, lo: uv, hi: uv, line: uv, column: uv
-           reasons: uv      version 3 (WP-154): bit 0 `not_instantiated` (1), bit 1 `outcome_only` (2); 0 unless `dependent`
+           reasons: uv      version 3 (WP-154): bit 0 `not_instantiated` (1), bit 1 `outcome_only` (2), of `dependent`;
+                            version 7 (WP-947): `made_operand` (4), `dropped_argument` (8), `other` (16), `unjudged` (32),
+                            of `not_compiled`; else 0
 Category := dependent = 0 | not_compiled = 1 | not_planned = 2 | mention = 3
 ```
 
 sorted by `(file, lo)`, no two equal in that key; `file` a canonical
 real path (`transform::is_canonical`, not `/`); line and column are 1-based, the
 column in bytes. In version 2 of `RSLT`, `reasons` is absent and read as
-0; in version 3 it has no bit above bit 1 set and is 0 unless `category`
-is `dependent`.
+0; in versions 3 to 6 it has no bit above bit 1 set and is 0 unless
+`category` is `dependent`. In version 7 a `not_compiled` entry has none,
+or exactly one of the bits 4, 8 and 16, and 32 only beside 8: the place
+was edited, and no build judged it.
 
 The scan is made for a request of kind `rename`. A script has no old
 name to scan for: its result has no residue, and what its run did not
@@ -2630,7 +2676,7 @@ rule 6), which the edit set sums (§6.3).
 
 ### 8.5 The result
 
-Kind `RSLT`, version 2, 3, 4, 5 or 6, deterministic. One required section `result`
+Kind `RSLT`, version 2 to 7, deterministic. One required section `result`
 (id 1). The **result id** is the content id. Version 2 (WP-111) added
 `kept_via` to a stale pair and dropped `unchecked`; version 1 is refused,
 `UnsupportedVersion` at offset 12 (JSON: `version`), as a version newer
@@ -2662,6 +2708,12 @@ holds everything version 5 can (its state may be `verified_by_outcome`
 or any other). A reader reads versions 2 to 5 as `limits` empty and
 refuses a version-6 container with empty `limits`. A limit is no
 reason: `permits` does not read it, and `apply` prints it (§10.5).
+Version 7 (WP-947) adds the reasons of a `not_compiled` residue (§8.4); a
+writer writes version 7 iff some `not_compiled` entry has `reasons != 0`,
+so every other result keeps its bytes and content id. A version-7
+container holds everything version 6 can, with `limits` empty or not. A
+reader refuses a version-7 container without such an entry, and one of a
+lower version with it.
 
 ```
 Result := scheme:    uv               1
@@ -2748,8 +2800,8 @@ for each failed spelling, `observers` is 0 and `first` and `found` are
 absent if it is `unseen`, and `observers` is not 0 and `first` is
 present if it is `denotes_other`; every `residue` file canonical, then
 `residue` strictly ascending by `(file, lo)`, then each entry's `lo <
-hi`, `line` and `column` at least 1, `reasons` has no bit above 1 set and
-is 0 unless `category` is `dependent`; `overlay`, then `declared`, absent
+hi`, `line` and `column` at least 1, `reasons` as §8.4 says for its
+`category`; `overlay`, then `declared`, absent
 iff `state` is `refused`, and a `refused` result has no `verdict` and a
 tally of 0 in every field but `selected`, `unparsed`, `failed_runs` and
 `error_reports`; `unparsed` at most `selected`; with a `verdict`, the
@@ -2835,7 +2887,8 @@ row 3, no verdict, no state counted, every obligation `unseen`
 `--allow-residue` permits residue (other than a token
 `not_instantiated` alone, a label: §8.4) and refusals, `--allow-errors` permits
 failed runs and `error` reports (`api.md` §2.8 rule 4, §7.4 rule 2).
-Neither is implied by the other or by anything else: by default a run
+Neither is implied by the other, and `--allow-residue` only by a
+closed world, for text no build compiles (§8.4, WP-947): by default a run
 with a failed run or an `error` report writes nothing, however good its
 verification. They act on `verified_by_outcome` (WP-284) as on
 `verified_with_residue`, with or without a reason. They
@@ -4004,6 +4057,9 @@ exactly one file of its kind in the store, as for `--plan` (`exec.md`
      request's `dependent` (§3, §9.4). `map` and `rename` accept it; with
      `--transform` it is a usage error, and `reduce`, `check` and `apply`
      refuse it as an option not theirs.
+   - `--strict-residue` (`rename`; not with `--allow-residue`, a usage
+     error): in a closed world too, residue needs `--allow-residue`, and
+     no place is written unjudged (§8.4, WP-947).
    - `--owned`, `--readonly` and `--rebuilt` are made real paths. A path
      given in two of them, once resolved, is an `Input` error (`<path>:
      given as --owned and as --rebuilt`); `--rebuilt` without `--owned`
@@ -4164,6 +4220,8 @@ omitted. Then the details, each list in the order of its record, paths
 relative to `--relative-to` when given:
 
 ```
+renamed <n> places; <m> written unjudged; <k> left    these two only for a `rename` in a closed world without `--strict-residue` whose tree was scanned (§8.4, WP-947)
+place <path>:<line>:<column>: <class>, <not judged, compiled in no build | left>
 refusal <cause>[ <reason>][ (the front end records no declaration holding the name)]: <path>:<line>:<column>: <display of the subject>[ in macro <name>] (<n> observer(s), first <main file>)
 refusal <cause>: <display of the subject> (<n> observer(s), first <main file>)
 report <severity>: [<path>:<line>:<column>: ]<message> (<n> observer(s), first <main file>)
@@ -4220,6 +4278,13 @@ unchecked: the holder is compared with the name mapped (§9.4). Making it residu
 member a template calls into `verified_with_residue`, a state that then
 says nothing.
 
+The `renamed` line counts the edits some observer claimed, the edits none
+judged, and the residue that is neither a label nor edited. A `place` line
+follows for each of the last two, in the residue's order. `<class>` is
+`made_operand`, `dropped_argument`, `other` or `not_classified` for a
+`not_compiled` place, and `dependent` or `not_planned` for those. The
+`residue` lines are then of labels only.
+
 `finding` lines are the run report of `verify.md` §7, at most 64 groups.
 On a `refusal` line, `<display of the subject>` is `Refusal.display` when
 present, else the subject's `display` in `EditSet.subjects`, else the
@@ -4239,7 +4304,7 @@ Exit status (`exec.md` §8.5):
 
 | Status | `rename`, `check` | `map` | `reduce` | `apply` |
 |---|---|---|---|---|
-| 0 | state `verified`, or `verified_by_outcome` or `verified_with_residue` with no reasons other than labels (tokens `not_instantiated`, §8.4), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
+| 0 | state `verified`, or `verified_by_outcome` or `verified_with_residue` with no reasons other than labels (tokens `not_instantiated`, §8.4) and, for `rename` in a closed world, places no build compiles (§8.4, WP-947), and what `--write` or `--patch` asked was done | every selected observer's shard is `ok` and no run failed | `accepted` | everything asked was done: the tree written, the patch written, or (`--recover`) the tree the pre-image again; whatever state the options given permitted |
 | 1 | `not_verified`, `verified_with_residue` or `verified_by_outcome` with a reason other than a label, or `refused`; or a state that does not permit the write that was asked | a shard is not `ok`, or a run failed | `refused` | refused, nothing written: the result does not permit it, or the write or the patch was refused (§7.2, §7.3 step 1 or 4; a stale file included) |
 | 2 | usage | usage | usage | usage |
 | 3 | input error: as `parse`; a shard without the request; a stale file; a store with a journal; a transform that does not compile | the same | the same | an error: as `parse`; a store with a journal; a failed operation; `--recover` with a file it had to report, or a journal it refuses |

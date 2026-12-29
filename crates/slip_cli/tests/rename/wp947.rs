@@ -36,14 +36,18 @@ fn tree(name: &str, text: &str, flags: &[&str]) -> Tree {
 /// `slip rename` of `f` to `f2` with `--write`, under a plan that declares
 /// the closed world or does not.
 fn rename(t: &Tree, closed: bool, extra: &[&str]) -> Out {
+    rename_from(t, "f", closed, extra)
+}
+
+fn rename_from(t: &Tree, from: &str, closed: bool, extra: &[&str]) -> Out {
     let mut plan = vec!["plan", "--db", "cdb.json", "--store", "store"];
     plan.extend(closed.then_some("--closed-world"));
     let plan = t.slip(&plan);
     assert_eq!(plan.code(), Some(0), "{plan:?}");
     let id = plan.id("plan");
     let mut args = vec![
-        "rename", "--plan", &id, "--from", "f", "--to", "f2", "--owned", "src", "--store", "store",
-        "-j", "2", "--write",
+        "rename", "--plan", &id, "--from", from, "--to", "f2", "--owned", "src", "--store",
+        "store", "-j", "2", "--write",
     ];
     args.extend_from_slice(extra);
     t.slip(&args)
@@ -183,23 +187,23 @@ fn wp947_strict_or_open_refuses_and_names_the_place() {
 // 8. A `dependent` place needs `--allow-residue`, whatever stands beside it.
 #[test]
 fn wp947_a_dependent_place_keeps_todays_gate() {
-    let unit = "#include \"s.h\"\n#include <assert.h>\nvoid g(S s) { assert(f(s)); }\n";
-    let header = "struct S {};\ninline int f(S) { return 1; }\n";
-    let call = "template <class T> int d(T t) { return f(t); }\n";
+    let unit = "#include \"s.h\"\n#include <assert.h>\nvoid g(S s) { assert(s.f()); }\n";
+    let header = "struct S {\n  int f() { return 1; }\n};\n";
+    let call = "template <class T> int d(T t) { return t.f(); }\n";
     for (name, extra) in [
         ("wp947-dependent", &["--dependent", "leave"][..]),
         ("wp947-allowed", &["--dependent", "leave", "--allow-residue"]),
     ] {
         let t = tree(name, unit, &["-DNDEBUG"]);
         t.write("src/s.h", &format!("{header}{call}"));
-        let out = rename(&t, true, extra);
+        let out = rename_from(&t, "S::f", true, extra);
         assert_eq!(out.code(), Some(1), "{out:?}");
         assert_eq!(
             places(&t, &out),
             [
                 "renamed 1 places; 1 written unjudged; 1 left",
-                "place src/a.cpp:3:22: dropped_argument, not judged, compiled in no build",
-                "place src/s.h:3:40: dependent, left",
+                "place src/a.cpp:3:24: dropped_argument, not judged, compiled in no build",
+                "place src/s.h:4:42: dependent, left",
             ]
         );
         assert!(out.has_line("residue: dependent 1, not_compiled 1,"), "{out:?}");
@@ -209,4 +213,70 @@ fn wp947_a_dependent_place_keeps_todays_gate() {
         let refused = out.stderr.contains("(residue 2) does not permit `--write`");
         assert_eq!(refused, !written, "{out:?}");
     }
+}
+
+// A place is dropped only if every reader of its file says so: one of the
+// two readers of the header never enters the group it is in.
+#[test]
+fn wp947_a_place_only_one_reader_dropped_is_left() {
+    let guarded = "#ifdef CHECKED\n#include <assert.h>\ninline void g(int x) { assert(f(x)); }\n\
+                   #endif\n";
+    let run = |name, flags: &[&str]| {
+        let t = tree(name, "#include \"h.h\"\nint a = f(1);\n", flags);
+        t.write("src/h.h", &format!("inline {DEF}{guarded}"));
+        let out = rename(&t, true, &[]);
+        assert_eq!(out.code(), Some(0), "{out:?}");
+        assert_eq!(t.read("src/a.cpp"), "#include \"h.h\"\nint a = f2(1);\n", "{out:?}");
+        (places(&t, &out), t.read("src/h.h"))
+    };
+    let (lines, header) = run("wp947-one", &["-DNDEBUG -DCHECKED", "-DNDEBUG"]);
+    assert_eq!(
+        lines,
+        ["renamed 2 places; 0 written unjudged; 1 left", "place src/h.h:4:31: other, left",]
+    );
+    assert_eq!(header, format!("inline {}{guarded}", renamed(DEF)));
+    // Both readers enter it: written, and counted for both.
+    let (lines, header) = run("wp947-each", &["-DNDEBUG -DCHECKED", "-DNDEBUG -DCHECKED=2"]);
+    assert_eq!(
+        lines,
+        [
+            "renamed 2 places; 1 written unjudged; 0 left",
+            "place src/h.h:4:31: dropped_argument, not judged, compiled in no build",
+        ]
+    );
+    assert_eq!(header, format!("inline {}{}", renamed(DEF), renamed(guarded)));
+}
+
+// The edit set and the result say of a place what the report says.
+#[test]
+fn wp947_the_records_mark_the_unjudged_edit() {
+    use slip_model::result::{Category, residue_reasons};
+    let t = tree("wp947-records", &asserted(), &["-DNDEBUG"]);
+    let out = rename(&t, true, &[]);
+    let set = super::edit_set(&t, "store", &out.id("edits"));
+    let marked: Vec<_> = set.edits.iter().map(|e| (e.is_unjudged(), e.subjects.len())).collect();
+    assert_eq!(marked, [(false, 1), (true, 0)]);
+    let id = out.id("result");
+    let file = t.path("store").join("results").join(format!("{id}.rslt"));
+    let result = super::TransformResult::from_bytes(&std::fs::read(file).unwrap()).unwrap();
+    let residue: Vec<_> = result.residue.iter().map(|r| (r.category, r.reasons)).collect();
+    let reasons = residue_reasons::DROPPED_ARGUMENT | residue_reasons::UNJUDGED;
+    assert_eq!(residue, [(Category::NotCompiled, reasons)]);
+    // A later `apply` of the stored result asks for the option.
+    t.write("src/a.cpp", &asserted());
+    let apply = ["apply", "--result", &id, "--write", "--store", "store"];
+    assert_eq!(t.slip(&apply).code(), Some(1));
+    assert_eq!(t.read("src/a.cpp"), asserted());
+    let allowed = t.slip(&[&apply[..], &["--allow-residue"]].concat());
+    assert_eq!(allowed.code(), Some(0), "{allowed:?}");
+    assert_eq!(t.read("src/a.cpp"), renamed(&asserted()));
+}
+
+// `--strict-residue` and `--allow-residue` ask for opposite things.
+#[test]
+fn wp947_strict_and_allow_together_are_a_usage_error() {
+    let t = tree("wp947-usage", &asserted(), &["-DNDEBUG"]);
+    let out = rename(&t, true, &["--strict-residue", "--allow-residue"]);
+    assert_eq!(out.code(), Some(2), "{out:?}");
+    assert!(out.stderr.contains("`--allow-residue` and `--strict-residue`"), "{out:?}");
 }

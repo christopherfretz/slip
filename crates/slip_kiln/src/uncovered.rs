@@ -55,9 +55,21 @@ pub fn uncovered(
             out.push(Uncovered { input, lo: hit.lo, hi: hit.hi, class });
         }
     }
-    out.sort_unstable();
+    // Two spellings of a path can be two files here and one input: a place
+    // is dropped only if both say so.
+    out.sort_unstable_by_key(|u| (u.input, u.lo, rank(u.class)));
     out.dedup_by_key(|u| (u.input, u.lo));
     out
+}
+
+/// The order in which one class of a place stands over another.
+fn rank(class: UncoveredClass) -> u8 {
+    match class {
+        UncoveredClass::Received => 0,
+        UncoveredClass::MadeOperand => 1,
+        UncoveredClass::Other => 2,
+        UncoveredClass::DroppedArgument => 3,
+    }
 }
 
 /// Whether `text` has the bytes of `name`.
@@ -147,4 +159,19 @@ impl Entered {
 /// itself, not a copy that an outer expansion carried to it.
 fn written_argument(pp: &PpRecord, exp: crate::kiln::pp::ExpIx, arg: u32, at: Loc) -> bool {
     pp.args(exp).nth(arg as usize).is_some_and(|a| a.toks.contains(&at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{UncoveredClass, rank};
+
+    // `spec/edits.md` §8.4 (WP-947): what one record says against a drop
+    // stands, whatever another says.
+    #[test]
+    fn a_drop_stands_over_no_other_class() {
+        use UncoveredClass::{DroppedArgument, MadeOperand, Other, Received};
+        let mut all = [DroppedArgument, Other, MadeOperand, Received];
+        all.sort_by_key(|&c| rank(c));
+        assert_eq!(all, [Received, MadeOperand, Other, DroppedArgument]);
+    }
 }
