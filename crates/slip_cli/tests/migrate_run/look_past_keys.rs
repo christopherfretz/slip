@@ -225,3 +225,28 @@ fn wp950_a_linkage_specification_hides_no_collision() {
         assert_eq!(strings(get_field(&list, "look_past").unwrap(), "stays"), ["old::T"]);
     }
 }
+
+/// Once `T` stays, its opening would be split, and the table before it forbids
+/// that: `V`, which another opening declares, stays too. The plan for it keeps `T`
+/// back as well, so what `T` hides is seen.
+#[test]
+fn wp950_what_an_opening_keeps_back_stays_beside_the_collision() {
+    let main = "#include \"dep/neu.h\"\n#include \"v.h\"\nenum class Kind {\n\
+                #define HANDLE_VALUE(Name) Name##Val,\n#include \"table.def\"\n};\n\
+                namespace old { struct T {}; struct V { int v; }; }\n\
+                namespace old { inline int pick(unsigned char) { return 2; } }\n\
+                int main() { old::T t; (void)t; old::V v{0}; char c = 0;\n\
+                return old::pick(c) - 2 + v.v; }\n";
+    let taken = "#pragma once\nnamespace neu { struct T { int v; }; \
+                 inline int pick(char) { return 1; } }\n";
+    let v = "#pragma once\nnamespace old { struct V; }\n";
+    let files = [("table.def", super::refused_openings::TABLE), ("v.h", v), ("dep/neu.h", taken)];
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp950-opening-{standard}"));
+        let (list, _) = listed(&root, main, &files, standard, &[]);
+        let [t, pick] = items(&list) else { panic!("{list:?}") };
+        assert_eq!((of(t), seen_past(pick)), (REDEFINED, vec![id(t)]));
+        assert_eq!(get_str(pick, "class"), Some("collision/binding"));
+        assert_eq!(past(&list), (1, vec!["old::T"]));
+    }
+}
