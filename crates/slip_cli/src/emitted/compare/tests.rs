@@ -1710,3 +1710,111 @@ fn wp893_known_loss_a_changed_text_without_a_slot() {
     assert!(why.contains(&text), "{why}");
     assert!(why.ends_with(": the comparison has no place for it"), "{why}");
 }
+
+/// A function that keeps `%rbx` and `%r12` for its caller, in the form of g++.
+fn keeps(symbol: &str, middle: &[&str]) -> String {
+    let before = [
+        ".cfi_startproc",
+        "pushq\t%r12",
+        ".cfi_offset 12, -16",
+        "pushq\t%rbx",
+        ".cfi_offset 3, -24",
+    ];
+    function(symbol, &[&before, middle, &["popq\t%rbx", "popq\t%r12", "ret"][..]].concat())
+}
+
+const IN_RBX: [&str; 2] = ["movq\t%rax, %rbx", "movq\t%rdx, %r12"];
+const IN_R12: [&str; 2] = ["movq\t%rax, %r12", "movq\t%rdx, %rbx"];
+
+/// The entities that only an exchange makes equal, each with the first pair.
+fn exchanged_in(found: &Comparison) -> Vec<(&str, (&str, &str))> {
+    found.exchanged.iter().map(|body| (body.entity.as_str(), body.registers[0])).collect()
+}
+
+/// WP-941 §4: a body that is equal only by an exchange is counted with its pairs, one
+/// whose lines are the same is not, and each body has a mapping of its own.
+#[test]
+fn wp941_a_body_that_is_equal_by_an_exchange_is_listed() {
+    let map = map(&["legacy::f()"], &["legacy::g()", "legacy::h()"]);
+    let text = |f: &str, bodies: [&[&str]; 3]| {
+        let names = [f, "_ZN6legacy1gEv", "_ZN6legacy1hEv"];
+        names.iter().zip(bodies).map(|(name, body)| keeps(name, body)).collect::<String>()
+    };
+    let source = text("_ZN6legacy1fEv", [&IN_RBX, &IN_RBX, &IN_RBX]);
+    let same = said(&source, &text("_ZN4acme1fEv", [&IN_RBX, &IN_RBX, &IN_RBX]), &map);
+    assert_eq!((&same.verdict, same.exchanged.len()), (&Verdict::Equal, 0));
+    let image = text("_ZN4acme1fEv", [&IN_R12, &IN_RBX, &IN_R12]);
+    let found = said(&source, &image, &map);
+    assert_eq!(found.verdict, Verdict::Equal);
+    let pair = ("%rbx", "%r12");
+    assert_eq!(exchanged_in(&found), [("_ZN4acme1fEv", pair), ("_ZN6legacy1hEv", pair)]);
+    assert_eq!(found.exchanged[0].registers, [pair, ("%r12", "%rbx")]);
+    let Settled::Said(Answer::Same(same)) =
+        settle(found.clone(), Same::default(), &AcceptedTexts::new())
+    else {
+        panic!()
+    };
+    assert_eq!(same.exchanged, found.exchanged);
+
+    // Another entity differs: nothing is equal, and nothing is listed. The one with an
+    // exchange is not among those that the refusal names.
+    let image = text("_ZN4acme1fEv", [&IN_R12, &["nop", "nop"], &IN_RBX]);
+    let found = said(&source, &image, &map);
+    differs(&found, "_ZN6legacy1gEv", "");
+    let Verdict::Differs { movers, .. } = &found.verdict else { panic!() };
+    assert_eq!((movers, found.exchanged.len()), (&keys(&["legacy::g()"]), 0));
+}
+
+/// WP-941 §4: a changed text in one body does not name another that has an exchange. A
+/// body with both is refused as before.
+#[test]
+fn wp941_a_changed_text_beside_an_exchange_is_a_text() {
+    let map = map(&["legacy::f()"], &["legacy::g()"]);
+    let text = |f: &str, body: &[&str], said: &str| {
+        let user = function("_ZN6legacy1gEv", &["leaq\t.LC0(%rip), %rax", "ret"]);
+        format!("{}{user}{}", keeps(f, body), literal(".LC0", said))
+    };
+    let source = text("_ZN6legacy1fEv", &IN_RBX, "legacy::one()");
+    let found = said(&source, &text("_ZN4acme1fEv", &IN_R12, "acme::one()"), &map);
+    let Verdict::Strings { texts, movers } = &found.verdict else { panic!("{found:?}") };
+    assert_eq!((texts.len(), movers), (1, &keys(&["legacy::g()"])));
+    assert_eq!(exchanged_in(&found), [("_ZN4acme1fEv", ("%rbx", "%r12"))]);
+
+    let text = |f: &str, body: &[&str], said: &str| {
+        let body = [body, &["leaq\t.LC0(%rip), %rax"]].concat();
+        format!("{}{}", keeps(f, &body), literal(".LC0", said))
+    };
+    let source = text("_ZN6legacy1fEv", &IN_RBX, "legacy::one()");
+    let found = said(&source, &text("_ZN4acme1fEv", &IN_R12, "acme::one()"), &map);
+    differs(&found, "_ZN4acme1fEv", "%rbx");
+}
+
+/// WP-941 §2: the text of an `asm` statement can use a register that nothing names to
+/// the compiler. One in another function says nothing of this one.
+#[test]
+fn wp941_a_body_with_an_asm_statement_has_no_exchange() {
+    let map = map(&["legacy::f()"], &["legacy::g()"]);
+    let text = |f: &str, body: &[&str], other: &[&str]| {
+        format!("{}{}", keeps(f, body), function("_ZN6legacy1gEv", other))
+    };
+    // g++, clang for x86-64, and clang for AArch64. The last has marks and no line.
+    let marks = [
+        ["#APP", "# 1 \"a.cpp\" 1", "nop", "#NO_APP"],
+        ["#APP", "nop", "nop", "#NO_APP"],
+        ["//APP", "nop", "nop", "//NO_APP"],
+        ["#APP", "# 1 \"a.cpp\" 1", "# 0 \"\" 2", "#NO_APP"],
+    ];
+    for marks in marks {
+        let own = |body: [&'static str; 2]| [&marks[..], &body].concat();
+        let source = text("_ZN6legacy1fEv", &own(IN_RBX), &["ret"]);
+        let found = said(&source, &text("_ZN4acme1fEv", &own(IN_R12), &["ret"]), &map);
+        differs(&found, "_ZN4acme1fEv", "%rbx");
+        let source = text("_ZN6legacy1fEv", &IN_RBX, &marks);
+        let found = said(&source, &text("_ZN4acme1fEv", &IN_R12, &marks), &map);
+        assert_eq!((&found.verdict, found.exchanged.len()), (&Verdict::Equal, 1), "{marks:?}");
+    }
+    // A function that such a text defines.
+    let whole = |f: &str, body: [&str; 2]| format!("#APP\n{}#NO_APP\n", keeps(f, &body));
+    let found = said(&whole("_ZN6legacy1fEv", IN_RBX), &whole("_ZN4acme1fEv", IN_R12), &map);
+    differs(&found, "_ZN4acme1fEv", "%rbx");
+}

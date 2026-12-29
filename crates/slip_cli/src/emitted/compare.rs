@@ -10,6 +10,7 @@ use slip_model::relaxed::text_digest;
 use super::asm::{self, ChangedText, Emitted, Part, Place, Spot};
 use super::identity::{Identity, Pairs, Sides, Symbols, Unplaced, identity};
 use super::order::{Rule, blamed, owned, shows_only_its_name};
+use super::registers::{Exchange, exchange};
 use super::{Nameless, Owned};
 
 /// What the comparison of one command's two texts says.
@@ -97,6 +98,15 @@ impl Comparison {
     }
 }
 
+/// A body that is equal only by an exchange of registers
+/// (`spec/landed/migrate/WP-941.md`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Exchanged {
+    pub entity: String,
+    /// Each register of the source that is another one in the image, with that one.
+    pub registers: Exchange,
+}
+
 const NOT_WHOLE: &str = "it is not all of a constant without a name";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +115,9 @@ pub(crate) struct Comparison {
     /// Every place of the texts of [`Verdict::Strings`], by the places in the
     /// source; empty for any other verdict.
     pub slots: Vec<Slot>,
+    /// The bodies that only an exchange of registers makes equal, for
+    /// [`Verdict::Equal`] and [`Verdict::Strings`]; empty for any other verdict.
+    pub exchanged: Vec<Exchanged>,
     /// Entities the source emits.
     pub entities: u64,
     /// How many of them hold a name that moved.
@@ -130,6 +143,15 @@ struct Rest<'a> {
     /// too. The section comes last and is the one that is kept: it pairs by position,
     /// and local definitions are paired by what they hold.
     slots: BTreeMap<Spot, (Spot, &'a str, &'a str, usize)>,
+    /// The registers of each pair of parts that only an exchange makes equal, since
+    /// they were last taken.
+    registers: Vec<Exchange>,
+}
+
+/// The registers that make two definitions equal which are not the same lines. Each
+/// body stands alone: a function keeps these registers for its caller.
+fn registers(a: &Part, b: &Part) -> Option<Exchange> {
+    if a.authored || b.authored { None } else { exchange(&a.lines, &b.lines) }
 }
 
 impl<'a> Rest<'a> {
@@ -138,9 +160,14 @@ impl<'a> Rest<'a> {
     fn add(&mut self, a: &'a [Part], b: &'a [Part]) -> bool {
         a.len() == b.len()
             && a.iter().zip(b).all(|(a, b)| {
-                a.section == b.section
-                    && a.lines.len() == b.lines.len()
-                    && (0..a.lines.len()).all(|at| self.line(a, b, at))
+                if a.section != b.section || a.lines.len() != b.lines.len() {
+                    return false;
+                }
+                if let Some(found) = registers(a, b) {
+                    self.registers.push(found);
+                    return true;
+                }
+                (0..a.lines.len()).all(|at| self.line(a, b, at))
             })
     }
 
@@ -306,6 +333,7 @@ pub(super) fn compare_symbols(
     let mut out = Comparison {
         verdict: Verdict::Equal,
         slots: Vec::new(),
+        exchanged: Vec::new(),
         entities: p.entities.values().map(|parts| parts.len() as u64).sum(),
         moved: p.moved.len() as u64,
         type_names: BTreeSet::new(),
@@ -313,7 +341,7 @@ pub(super) fn compare_symbols(
         rule: None,
     };
     let keys = |name: &str| names.keys.get(name).into_iter().flatten().copied();
-    let mut rest = Rest::default();
+    let (mut rest, mut by_registers) = (Rest::default(), Vec::new());
     let shows_nothing = |(a, pair): &(&String, &super::identity::Pair)| {
         pair.by_order && (shows_only_its_name(a) || shows_only_its_name(&pair.now))
     };
@@ -324,7 +352,7 @@ pub(super) fn compare_symbols(
         let why = "a label of the compiler that nothing defines".to_owned();
         out.verdict = no_answer(first.clone(), why);
     } else if names.only_gone()
-        && let Some((first, why)) = differs(&p, &q, &mut rest)
+        && let Some((first, why)) = differs(&p, &q, &mut rest, &mut by_registers)
     {
         let all: BTreeSet<&str> = differing(&p, &q).into_iter().chain([first.as_str()]).collect();
         // What a guess names has no entity, and is of those that use it.
@@ -362,6 +390,7 @@ pub(super) fn compare_symbols(
         out.rule = Some(Rule::TypeName);
         out.verdict = Verdict::NoAnswer { first, why, movers, nameless };
     } else {
+        out.exchanged = by_registers;
         if !rest.texts.is_empty() {
             let changed = entities(&p, &q).filter(|(_, a, b)| changes(*a, *b));
             let movers = changed.flat_map(|(name, ..)| of_entity(&names, [&p, &q], name));
@@ -489,15 +518,22 @@ fn differing<'a>(p: &'a Emitted, q: &'a Emitted) -> BTreeSet<&'a str> {
     differ.chain(misplaced(p, q, &mut Rest::default()).into_iter().map(|(e, _)| e)).collect()
 }
 
-/// Whether two definitions differ in a line, be it in a text.
+/// Whether two definitions differ in a line, be it in a text, and not only by an
+/// exchange of registers.
 fn changes(a: Parts<'_>, b: Parts<'_>) -> bool {
-    let [a, b] = [a, b].map(|parts| parts.into_iter().flatten().map(|part| &part.lines));
-    !a.eq(b)
+    let [a, b] = [a, b].map(|parts| parts.map_or(&[][..], Vec::as_slice));
+    a.len() != b.len()
+        || a.iter().zip(b).any(|(a, b)| a.lines != b.lines && registers(a, b).is_none())
 }
 
 /// The first entity that differs by more than texts. The first text goes to
-/// `rest`.
-fn differs<'a>(p: &'a Emitted, q: &'a Emitted, rest: &mut Rest<'a>) -> Option<(String, String)> {
+/// `rest`, and what an exchange of registers makes equal to `by_registers`.
+fn differs<'a>(
+    p: &'a Emitted,
+    q: &'a Emitted,
+    rest: &mut Rest<'a>,
+    by_registers: &mut Vec<Exchanged>,
+) -> Option<(String, String)> {
     // What both emit says more than what one of them lacks.
     let (both, alone): (Vec<_>, Vec<_>) =
         entities(p, q).partition(|(_, a, b)| a.is_some() && b.is_some());
@@ -505,6 +541,9 @@ fn differs<'a>(p: &'a Emitted, q: &'a Emitted, rest: &mut Rest<'a>) -> Option<(S
         if !a.zip(b).is_some_and(|(a, b)| rest.add(a, b)) {
             return Some((entity.to_owned(), difference(entity, a, b)));
         }
+        let found = rest.registers.drain(..);
+        by_registers
+            .extend(found.map(|registers| Exchanged { entity: entity.to_owned(), registers }));
     }
     if !rest.add(&p.start_up, &q.start_up) {
         let why = difference(START_UP, Some(&p.start_up), Some(&q.start_up));

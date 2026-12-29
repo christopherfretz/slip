@@ -167,6 +167,20 @@ struct Block<'a> {
     /// `None`: lines before any label of their section.
     label: Option<&'a str>,
     lines: Vec<String>,
+    /// See [`Part::authored`].
+    authored: bool,
+}
+
+/// Whether `line` opens (`Some(true)`) or closes the text of an `asm` statement.
+/// g++ writes `#APP` and `#NO_APP` on every machine, clang the sign of a comment of
+/// its assembler before the word.
+fn asm_mark(line: &str) -> Option<bool> {
+    match line.trim_start_matches(['#', '/', '@', ';', ' ', '\t']) {
+        text if text.len() == line.len() => None,
+        "APP" => Some(true),
+        "NO_APP" => Some(false),
+        _ => None,
+    }
 }
 
 fn directive(line: &str) -> &str {
@@ -335,13 +349,15 @@ struct Reader<'a> {
     before: &'a str,
     stack: Vec<&'a str>,
     padding: Vec<&'a str>,
+    /// Between the two marks of an `asm` statement.
+    authored: bool,
 }
 
 impl<'a> Reader<'a> {
     fn open(&mut self, section: &'a str, label: Option<&'a str>, lines: Vec<String>) {
         self.last_of.insert(section, self.blocks.len());
         self.current = Some(self.blocks.len());
-        self.blocks.push(Block { section, label, lines });
+        self.blocks.push(Block { section, label, lines, authored: self.authored });
     }
 
     /// Alignment before a line inside a block: padding in code, else data.
@@ -352,6 +368,7 @@ impl<'a> Reader<'a> {
             self.blocks[at].lines.extend(padding.into_iter().map(str::to_owned));
         }
         self.blocks[at].lines.push(line);
+        self.blocks[at].authored |= self.authored;
     }
 
     fn label(&mut self, label: &'a str) {
@@ -419,6 +436,13 @@ impl<'a> Reader<'a> {
     fn line(&mut self, line: &'a str) {
         let line = uncommented(line);
         let text = line.trim();
+        if let Some(opens) = asm_mark(text) {
+            self.authored = opens;
+            // Also where what stands between the marks is left out.
+            if let Some(at) = self.current {
+                self.blocks[at].authored = true;
+            }
+        }
         if text.is_empty() || text.starts_with('#') {
             return;
         }
@@ -446,6 +470,7 @@ impl<'a> Reader<'a> {
                 section: if value.starts_with(". ") { self.section } else { "" },
                 label: Some(name),
                 lines: vec![format!("= {value}")],
+                authored: self.authored,
             });
         } else if ATTRIBUTES.contains(&directive) {
             *self.attributes.entry(text.to_owned()).or_default() += 1;
@@ -500,6 +525,9 @@ pub(super) struct Part {
     /// The texts of string constants in the lines, in their order, each with the
     /// number of its line here.
     pub texts: Vec<(usize, Spot)>,
+    /// Some of it is the text of an `asm` statement, by the marks that the compiler
+    /// writes around one.
+    pub authored: bool,
 }
 
 impl Part {
@@ -659,7 +687,7 @@ impl Writer<'_> {
     /// Whether what `block` defines is another thing than a second one with
     /// the same contents: one can be written to, or has a name.
     fn has_identity(&self, block: usize) -> bool {
-        let Block { section, label, lines } = &self.blocks[block];
+        let Block { section, label, lines, .. } = &self.blocks[block];
         label.is_some_and(|l| self.names.get(l) == Some(&Name::Local))
             // It is in no section, and `section` is the one around it. What both
             // compilers write so has a name; the assembler asks for none.
@@ -821,13 +849,14 @@ impl Writer<'_> {
         self.changed = false;
         self.locals.clear();
         let label = self.blocks[i].label;
+        let authored = self.blocks[i].authored;
         let section = self.section(self.blocks[i].section);
         let mut places = Places { numbers: HashMap::new(), open: vec![i] };
         let mut lines = self.contents(i);
         if label == Some(".init_array") {
             let (lines, texts) = self.lines(i, &lines, &mut places);
             let locals = std::mem::take(&mut self.locals);
-            out.start_up.push(Part { symbol: None, section, lines, locals, texts });
+            out.start_up.push(Part { symbol: None, section, lines, locals, texts, authored });
             return;
         }
         let key = match label {
@@ -847,7 +876,8 @@ impl Writer<'_> {
         let locals = std::mem::take(&mut self.locals);
         // A label of the compiler says nothing of what it stands for.
         let symbol = label.filter(|l| !is_made(l)).map(str::to_owned);
-        out.entities.entry(key).or_default().push(Part { symbol, section, lines, locals, texts });
+        let part = Part { symbol, section, lines, locals, texts, authored };
+        out.entities.entry(key).or_default().push(part);
     }
 
     /// See [`Emitted::order`]. An entity stands there by its name, and one
@@ -879,6 +909,7 @@ impl Writer<'_> {
                 lines: Vec::new(),
                 locals: Vec::new(),
                 texts: Vec::new(),
+                authored: false,
             });
             let at = part.lines.len();
             part.texts.extend(self.spots.drain(..).map(|spot| (at, spot)));
@@ -976,7 +1007,7 @@ fn common<'t>(line: &'t str, names: &Names) -> Option<Block<'t>> {
     let found = matches!(directive, ".comm" | ".lcomm")
         && (is_made(label) || names.get(label) == Some(&Name::Local));
     let lines = vec![format!("{directive} {size}")];
-    found.then_some(Block { section: "", label: Some(label), lines })
+    found.then_some(Block { section: "", label: Some(label), lines, authored: false })
 }
 
 /// What `text` emits, with every name as `names` gives it.
@@ -991,6 +1022,7 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
         before: "",
         stack: Vec::new(),
         padding: Vec::new(),
+        authored: false,
     };
     for line in text.lines() {
         read.line(line);

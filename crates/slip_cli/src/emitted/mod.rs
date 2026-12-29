@@ -8,6 +8,7 @@ mod identity;
 mod judge;
 mod order;
 mod printed;
+mod registers;
 mod tree;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,6 +17,8 @@ use slip_model::Digest;
 use slip_model::migrate::symbols::{Owners, SymbolRow};
 use slip_model::relaxed::Gap;
 
+#[cfg(test)]
+pub(crate) use compare::Exchanged;
 pub(crate) use judge::{Answer, Asked, Compilers, Judge, Outside, Reader, Same};
 pub(crate) use order::{ByOrder, Rule};
 

@@ -89,6 +89,16 @@ impl Said {
         texts.filter(|n| *n > 0).fold([0, 0], |[all, by], n| [all + n, by + 1])
     }
 
+    /// How many bodies are equal only by an exchange of registers, and in how many
+    /// readers.
+    fn exchanged(&self) -> [usize; 2] {
+        let bodies = self.answers.values().map(|answer| match answer {
+            Answer::Same(same) => same.exchanged.len(),
+            _ => 0,
+        });
+        bodies.filter(|n| *n > 0).fold([0, 0], |[all, by], n| [all + n, by + 1])
+    }
+
     /// The counts of `accepted` for the summary, with the readers that nothing
     /// accepts, and as a line of the output. There the readers that the records
     /// accept, those of the compiler and the refused ones add up to all.
@@ -185,6 +195,15 @@ impl Covered {
                     let why = "the compile of the image read no file that the image changes";
                     (unnamed && same.image_files == 0).then(|| why.to_owned())
                 };
+                // Nor is it equal byte for byte then (WP-941).
+                let registers_changed = || {
+                    let body = same.exchanged.first().filter(|_| unnamed)?;
+                    Some(format!(
+                        "the compiler emits nothing that is written with a moved name, and {} body(s) in it are equal only by an exchange of registers: `{}`",
+                        same.exchanged.len(),
+                        body.entity
+                    ))
+                };
                 // The code is not equal byte for byte then, which is why equal code
                 // without a moved name is enough.
                 let text_changed = || {
@@ -200,6 +219,7 @@ impl Covered {
                     .then(|| rows::held_without_a_name(rows))
                     .flatten()
                     .or_else(text_changed)
+                    .or_else(registers_changed)
                     .or_else(not_read)
                     .or_else(|| rows::held(rows, hold))
                     .map_or(Ok(Self(reader)), Err)
@@ -1048,6 +1068,7 @@ impl Images {
         let [readers, compared, unread, unaccepted, missing] = counts.map(|(_, n)| n);
         let (more, whose) = said.whose();
         let [printed, printing] = said.printed();
+        let [exchanged, exchanging] = said.exchanged();
         let mut line = format!(
             "compared what is emitted for {compared} of {readers} reader(s); not for {unread} that read no changed file, {unaccepted} that verify does not accept, {missing} not compiled\n{whose}"
         );
@@ -1056,6 +1077,13 @@ impl Images {
             let _ = write!(
                 line,
                 "\naccepted {printed} changed text(s) of printed macro arguments in {printing} reader(s): a program that reads one while it runs sees the new name; `texts` in `emitted` of the summary lists them"
+            );
+        }
+        if exchanged > 0 {
+            use std::fmt::Write as _;
+            let _ = write!(
+                line,
+                "\naccepted {exchanged} compiled body(s) in {exchanging} reader(s) that are equal only by an exchange of registers; `register_exchanges` in `emitted` of the summary lists them"
             );
         }
         let fields = counts.into_iter().chain(more).map(|(name, n)| (name, json_u64(n as u64)));
@@ -1067,6 +1095,7 @@ impl Images {
             ("not_listed", json_u64(unlisted)),
         ]);
         fields.push(("printed_texts", json_u64(printed as u64)));
+        fields.push(("register_exchanges", json_u64(exchanged as u64)));
         fields.push(("proposed_without_row", without));
         fields.push(("paired_by_order", self.by_order(image)));
         let unnamed = said.no_moved_name(observers);
@@ -1232,6 +1261,19 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         ])
     });
     let texts = texts.collect();
+    let exchanged = same.exchanged.iter().map(|body| {
+        let pair = |(a, b): &(&str, &str)| {
+            json_obj(vec![
+                ("before", Value::Str((*a).to_owned())),
+                ("after", Value::Str((*b).to_owned())),
+            ])
+        };
+        json_obj(vec![
+            ("entity", Value::Str(body.entity.clone())),
+            ("registers", Value::Array(body.registers.iter().map(pair).collect())),
+        ])
+    });
+    let exchanged = exchanged.collect();
     let library = same.library.as_ref().map(|l| Value::Str(l.display().to_string()));
     vec![
         ("result", Value::Str("equal".into())),
@@ -1243,6 +1285,7 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         ("moved_entities", json_u64(same.moved)),
         ("type_names", Value::Array(type_names)),
         ("texts", Value::Array(texts)),
+        ("register_exchanges", Value::Array(exchanged)),
     ]
 }
 
@@ -1253,7 +1296,7 @@ pub(super) mod tests {
     use slip_model::{Command, FileRef, Language, Origin};
     use slip_verify::run::migration::{JudgedRow, RowClass};
 
-    use super::super::super::emitted::Owned;
+    use super::super::super::emitted::{Exchanged, Owned};
     use super::*;
 
     /// An answer: `equal`, `no compiler`, or a refusal.
@@ -1347,6 +1390,24 @@ pub(super) mod tests {
         for found in [Some("it found something else"), None] {
             assert_eq!(open(found).as_deref(), found);
         }
+    }
+
+    /// WP-941 §5: a body that is equal by an exchange of registers is not equal byte for
+    /// byte, so it decides an undecided reader only beside a moved name (WP-907 §1).
+    #[test]
+    fn wp941_an_exchange_without_a_moved_name_decides_no_undecided_reader() {
+        let open = |moved| {
+            let body = Exchanged { entity: "_Z1fv".into(), registers: vec![("x24", "x25")] };
+            let same = Same { moved, image_files: 1, exchanged: vec![body], ..Same::default() };
+            let rows = OpenRows::default();
+            Covered::of(Digest([1; 32]), &Answer::Same(same), &rows, false).err()
+        };
+        assert_eq!(open(1), None);
+        let why = open(0).unwrap();
+        assert!(
+            why.ends_with("1 body(s) in it are equal only by an exchange of registers: `_Z1fv`"),
+            "{why}"
+        );
     }
 
     /// WP-794: only a real comparison of the image decides a reader that verify

@@ -452,3 +452,84 @@ namespace acme {{ constexpr int {hit}(const K<int> &) {{ return 1; }} }}
     }
     assert_eq!(equal, Vec::<String>::new());
 }
+
+/// WP-941 §2: two variables of the program in two registers that a function saves.
+/// Nothing in the body says that they are variables, but nothing saves them either.
+#[test]
+fn wp941_two_variables_in_registers_are_two() {
+    let [one, two] = if cfg!(target_arch = "x86_64") { ["rbx", "r12"] } else { ["x24", "x25"] };
+    let text = |body: &str| {
+        format!(
+            "register long one asm(\"{one}\");\nregister long two asm(\"{two}\");\n\
+             long h(long);\nlong f(long a) {{ {body} }}\n"
+        )
+    };
+    let bodies = ["return NAME;", "NAME = h(a); return h(NAME) + NAME;"];
+    for body in bodies {
+        let texts = [text(&body.replace("NAME", "one")), text(&body.replace("NAME", "two"))];
+        let texts = texts.each_ref().map(String::as_str);
+        let texts = emitted("variables", "g++", &["-std=gnu++17", "-O2"], &texts);
+        let found = compared(&texts[0], &texts[1], &[]);
+        assert!(matches!(found.verdict, Verdict::Differs { .. }), "{body}: {found:?}");
+    }
+}
+
+/// WP-941 §2: the marks that a compiler writes around the text of an `asm` statement on
+/// this machine. The comparison knows a body that has them.
+#[test]
+fn wp941_the_marks_of_an_asm_statement_are_these() {
+    let text = "int f(int a) { asm(\"nop\"); return a; }\n";
+    let sign = if cfg!(target_arch = "x86_64") { "#" } else { "//" };
+    for (compiler, sign) in [("g++", "#"), ("clang++-19", sign)] {
+        let texts = emitted("marks", compiler, &["-O2"], &[text]);
+        for mark in ["APP", "NO_APP"] {
+            let mark = format!("{sign}{mark}");
+            let found = texts[0].lines().filter(|line| line.trim() == mark).count();
+            assert_eq!(found, 1, "{compiler}: {mark}\n{}", texts[0]);
+        }
+    }
+}
+
+/// The text of `f` with two registers of its middle exchanged, as a compiler can choose
+/// them. The lines of the frame go by the register.
+fn with_registers_exchanged(text: &str) -> String {
+    let [one, two] = if cfg!(target_arch = "x86_64") { ["%rbx", "%r12"] } else { ["x19", "x20"] };
+    let line = |line: &str| {
+        if ["push", "pop", ".cfi_", "[sp"].iter().any(|word| line.contains(word)) {
+            return format!("{line}\n");
+        }
+        format!("{}\n", line.replace(one, "\u{7f}").replace(two, one).replace('\u{7f}', two))
+    };
+    text.lines().map(line).collect()
+}
+
+/// WP-941 §1 on a whole function of the compiler of this machine: the frame that it
+/// writes is the one that the rule knows, with every other line exchanged.
+#[test]
+fn wp941_a_function_of_this_compiler_can_be_exchanged() {
+    let text = "long h(long); long k(long, long, long);
+long f() {
+  long x = h(1), y = h(2), z = h(3);
+  k(x, y, z);
+  return k(z, x, y) + x - y;
+}
+";
+    let source = &emitted("exchanged", "g++", &["-O2"], &[text])[0];
+    let image = with_registers_exchanged(source);
+    let found = compared(source, &image, &[]);
+    assert_eq!(found.verdict, Verdict::Equal, "{source}");
+    let [body] = &found.exchanged[..] else { panic!("{found:?}") };
+    assert_eq!((body.entity.as_str(), body.registers.len()), ("_Z1fv", 2));
+    // One place that does not follow.
+    let (one, two) = body.registers[0];
+    let last = image.rfind(two).into_iter().chain(image.rfind(one)).min().unwrap();
+    let middle = image[..last].rfind("mov").unwrap();
+    let end = middle + image[middle..].find('\n').unwrap();
+    let line = &image[middle..end];
+    let other = if line.contains(one) { line.replace(one, two) } else { line.replace(two, one) };
+    let wrong = format!("{}{other}{}", &image[..middle], &image[end..]);
+    if other != line {
+        let found = compared(source, &wrong, &[]);
+        assert!(matches!(found.verdict, Verdict::Differs { .. }), "{line}: {found:?}");
+    }
+}

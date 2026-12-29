@@ -246,3 +246,82 @@ int main() { return make() ? legacy::Other().id - 1 : 1; }
         }
     }
 }
+
+/// WP-941: a compiler that keeps two values in each other's register for the image. The
+/// reader is accepted, its row lists the body with the registers, and the summary and
+/// the output count it. With one place that does not follow nothing is published.
+#[test]
+fn wp941_a_body_with_two_registers_exchanged_is_accepted_and_listed() {
+    use std::os::unix::fs::PermissionsExt;
+    let main = "long h(long);
+long k(long, long, long);
+namespace legacy { long f() {
+  long x = h(1), y = h(2), z = h(3);
+  k(x, y, z);
+  return k(z, x, y) + x - y;
+} }
+int main() { return legacy::f() != 0; }
+";
+    let [one, two] = if cfg!(target_arch = "x86_64") { ["%rbx", "%r12"] } else { ["x19", "x20"] };
+    // The lines of the frame go by the register.
+    let exchange = format!("/push|pop|cfi|\\[sp/!{{s/{one}/~/g;s/{two}/{one}/g;s/~/{two}/g}}");
+    for gcc in gccs("wp941_a_body_with_two_registers_exchanged_is_accepted_and_listed") {
+        for (tag, more) in
+            [("all", String::new()), ("one-less", format!(";0,/{two}, /s//{one}, /"))]
+        {
+            let at = format!("wp941-{}-{tag}", gcc.name);
+            let root = test_root(&at);
+            let program = root.join("exchanging-g++");
+            let text = format!(
+                "#!/bin/sh
+image= out= next=
+for word; do
+  [ -n \"$next\" ] && out=$word
+  next=
+  case $word in
+    *.cpp) grep -q 'namespace acme' \"$word\" && image=1 ;;
+    -o) next=1 ;;
+  esac
+done
+{} \"$@\" || exit
+case \"$*\" in *' -S '*) [ -z \"$image\" ] || sed -E -i '{exchange}{more}' \"$out\" ;; esac
+",
+                gcc.path.display()
+            );
+            fs::write(&program, text).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            let own = gcc.path.display().to_string();
+            let named = format!("--compiler={own}={}", program.display());
+            let configure = |db: &Path| {
+                compiled_by(db, &own);
+                let raw = fs::read_to_string(db).unwrap();
+                fs::write(
+                    db,
+                    raw.replacen(&format!("\"{own}\""), &format!("\"{own}\",\"-O2\""), 1),
+                )
+                .unwrap();
+            };
+            let options: (&[&str], &str) = (&[JUDGED, &named], "c++20");
+            let (code, said, summary) = run_to_end(&root, "40", main, "", &[], options, configure);
+            let counted = summary.get("emitted_readers").unwrap();
+            let count = get_u64(counted, "register_exchanges");
+            if tag != "all" {
+                assert_eq!((patch(&root), count), (String::new(), Some(0)), "{at}: {said}");
+                assert!(said.contains("the compiler emits something else"), "{at}: {said}");
+                continue;
+            }
+            assert_eq!((code, count), (0, Some(1)), "{at}: {said}");
+            assert!(patch(&root).contains("namespace acme"), "{at}: {said}");
+            assert!(said.contains("accepted 1 compiled body(s) in 1 reader(s)"), "{at}: {said}");
+            let [reader] = rows(&summary, "emitted") else { panic!("{summary:?}") };
+            let [body] = rows(reader, "register_exchanges") else { panic!("{reader:?}") };
+            assert_eq!(get_str(body, "entity"), Some("_ZN4acme1fEv"), "{at}");
+            let pair = |row| [get_str(row, "before").unwrap(), get_str(row, "after").unwrap()];
+            let mut pairs: Vec<_> = rows(body, "registers").iter().map(pair).collect();
+            pairs.sort_unstable();
+            let mut both = [[one, two], [two, one]];
+            both.sort_unstable();
+            assert_eq!(pairs, both, "{at}");
+        }
+    }
+}

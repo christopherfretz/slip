@@ -31,6 +31,7 @@ fn found(slots: Vec<Slot>) -> Comparison {
     Comparison {
         verdict,
         slots,
+        exchanged: Vec::new(),
         entities: 1,
         moved: 0,
         type_names: BTreeSet::new(),

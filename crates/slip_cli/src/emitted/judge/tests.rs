@@ -9,6 +9,7 @@ fn found(verdict: Verdict, slots: Vec<Slot>) -> Comparison {
     Comparison {
         verdict,
         slots,
+        exchanged: Vec::new(),
         entities: 3,
         moved: 2,
         type_names: BTreeSet::from([("N6legacy1SE".into(), "N4acme1SE".into())]),

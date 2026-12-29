@@ -21,7 +21,9 @@ use slip_model::{Command, Digest, Observer};
 use slip_spelling::real_path;
 
 use super::build::{Builder, Compiler, Family, OfImage, Side, find_program, library, said_by_name};
-use super::compare::{Comparison, Slot, Text, Verdict, compare_symbols, from_difference};
+use super::compare::{
+    Comparison, Exchanged, Slot, Text, Verdict, compare_symbols, from_difference,
+};
 use super::identity::{Pair, Symbols, conflicts};
 use super::order::{ByOrder, Own, Rule, Seen, blamed, forget_refuted, named_in_vain, unconfirmed};
 use super::printed::{Laid, Open, Spaces, of_spaces, of_texts};
@@ -117,6 +119,8 @@ pub(crate) struct Same {
     /// The texts of string constants that changed, before and now. Verify
     /// accepted each as a printed macro argument.
     pub texts: Vec<Printed>,
+    /// The bodies that are equal only by an exchange of registers.
+    pub exchanged: Vec<Exchanged>,
 }
 
 /// A changed text that is accepted as a printed macro argument.
@@ -205,7 +209,7 @@ impl Changed {
 pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) -> Settled {
     let lost = found.without_slot().cloned();
     let (entities, moved, type_names) = (found.entities, found.moved, found.type_names);
-    let same = Same { entities, moved, type_names, ..same };
+    let same = Same { entities, moved, type_names, exchanged: found.exchanged, ..same };
     let (why, first, (movers, nameless), differs) = match found.verdict {
         Verdict::Equal => return Settled::Said(Answer::Same(same)),
         Verdict::Strings { texts, movers } => {
