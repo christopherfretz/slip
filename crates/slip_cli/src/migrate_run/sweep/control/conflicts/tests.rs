@@ -534,7 +534,9 @@ fn of_symbols(symbols: SymbolList, digest: Option<Digested>) -> (Item, Value) {
         let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
         let names = Names::default();
         let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
-        judged.item((&item, false), &name, &BTreeMap::new(), &mut texts, &rules).0
+        judged
+            .item((&item, false, &LeftOut::default()), &name, &BTreeMap::new(), &mut texts, &rules)
+            .0
     });
     (item, fields)
 }
