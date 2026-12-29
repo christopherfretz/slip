@@ -315,6 +315,13 @@ fn wp948_records_an_embedded_file() {
     let main = "const char s[] = {\n#embed \"d.bin\" limit(1)\n};\n#ifdef one\n#endif\n";
     let why = wp948_records("wp948-limit", &["c++", "-std=c++20", "main.cpp"], main);
     assert_eq!(why, "a directive names it");
+    // One file as text and as data: the text's names are read.
+    let main = "const char s[] = {\n#embed \"d.bin\"\n};\n#define one\n#include \"d.bin\"\n";
+    let why = wp948_records("wp948-both", &["c++", "-std=c++20", "main.cpp"], main);
+    assert_eq!(why, "a macro has the name");
+    let main = "const char s[] = {\n#embed \"d.bin\"\n};\nint\n#include \"d.bin\"\n;\n";
+    let why = wp948_records("wp948-text", &["c++", "-std=c++20", "main.cpp"], main);
+    assert_eq!(why, "");
 }
 
 // §8.4 outcome: a command line the driver refuses is `rejected`, with no

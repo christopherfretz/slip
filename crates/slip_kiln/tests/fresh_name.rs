@@ -402,12 +402,18 @@ fn wp948_n2_a_name_without_an_entity() {
     fails(&f.n2, "a name without a recorded entity", "A", (4, 12));
 }
 
-/// A name of the current instantiation: found, and dependent for another one.
+/// A member of the current instantiation: recorded with its entity, and
+/// another specialization can have another one.
 #[test]
 fn wp948_n2_a_name_that_would_be_dependent() {
-    let f = of("int B$();\nnamespace m { template <class T> int A(T); }\n\
-                template <int N> int g() { return m::A(N); }\n");
-    assert_eq!(f.n2.state, FreshState::Fails, "{f:#?}");
+    for text in [
+        "template <class T> struct W {\n int B$; int g() { return B$; } };",
+        "template <class T> struct W {\n int B$; int g() { return this->B$; } };",
+        "template <class T> struct W {\n int B$; W() : B$(0) {} };",
+    ] {
+        let f = of(text);
+        assert_eq!((f.n2.why.as_str(), f.n2.line), ("a dependent name", 2), "{text} {f:#?}");
+    }
 }
 
 #[test]
@@ -464,6 +470,8 @@ fn wp948_n2_a_declaration_in_a_lambda_of_a_template() {
         "template <class T> void g(int A);",
         "template <class T> using X = int (*)(int A);",
         "template <class T> int v = sizeof(int (*)(int A));",
+        // The parameter that makes it a template comes after the lambda.
+        "void g(int = [] { int A = 1; return A; }(), auto x = 1);",
     ] {
         let f = of(&format!("int B$();\n{text}\n"));
         let column = u64::try_from(1 + text.find('A').unwrap()).unwrap();
