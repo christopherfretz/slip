@@ -627,17 +627,15 @@ fn compare_live(
             pairs,
             &comparison,
         );
+        if let Some(open) = &open {
+            post.substitutions = substitutions_alone(
+                &comparison.findings,
+                open,
+                &pre_image.keys,
+                &post.outcome_keys,
+            );
+        }
         if let Some(outcome::Undecided { equal, differing }) = open {
-            // WP-948: all that speaks against the observer.
-            if differing.is_empty()
-                && equal == comparison.findings.len() as u64
-                && comparison
-                    .findings
-                    .iter()
-                    .all(|f| outcome::substitution_alone(f, &pre_image.keys, &post.outcome_keys))
-            {
-                post.substitutions = equal;
-            }
             if equal > 0 && (differing.is_empty() || walk.ladders) {
                 let name = slip_verify::run::EQUAL_UNDECIDED_COUNTER.to_owned();
                 equal_undecided = Some(Counter { name, value: equal });
@@ -2545,6 +2543,20 @@ fn causes_section(
         findings,
         not_waived,
     })
+}
+
+/// How many findings the observer has, when each is a key that both images
+/// leave undecided and equal for substitutions alone (WP-948); else 0.
+fn substitutions_alone(
+    findings: &[Finding],
+    open: &outcome::Undecided<'_>,
+    pre: &[outcome::KeyFacts],
+    post: &[outcome::KeyFacts],
+) -> u64 {
+    let all = open.differing.is_empty()
+        && open.equal == findings.len() as u64
+        && findings.iter().all(|f| outcome::substitution_alone(f, pre, post));
+    if all { open.equal } else { 0 }
 }
 
 /// The cause of the key of each indeterminate finding of `findings`

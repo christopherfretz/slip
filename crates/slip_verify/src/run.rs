@@ -6032,9 +6032,11 @@ impl Report {
 
     /// `spec/landed/verify/WP-948.md`: per refused reader, in plan order,
     /// the conditions of the fresh-name rule, each with the first written
-    /// name that fails it.
+    /// name that fails it. Only of a reader that the rule could decide: with
+    /// `keys` 0 something else refuses it, whatever the names are.
     pub fn fresh_name_text(&self, out: &mut String) {
-        for f in self.fresh_names.values().take(TEXT_MAX) {
+        let decidable = || self.fresh_names.values().filter(|f| f.facts.keys > 0);
+        for f in decidable().take(TEXT_MAX) {
             let _ = writeln!(
                 out,
                 "fresh_name {} {} to {} keys {}",
@@ -6062,12 +6064,14 @@ impl Report {
                 f.facts.skipped_group, f.facts.unexpanded_body, f.facts.dropped_argument
             );
         }
-        if self.fresh_names.len() > TEXT_MAX {
-            let _ = writeln!(out, "fresh_name: {} more", self.fresh_names.len() - TEXT_MAX);
+        let more = decidable().skip(TEXT_MAX).count();
+        if more > 0 {
+            let _ = writeln!(out, "fresh_name: {more} more");
         }
     }
 
-    /// [`Report::fresh_name_text`] of every such reader, for `to_json`.
+    /// The conditions for every refused reader, `keys` 0 included, for
+    /// `to_json`.
     fn fresh_name_json(&self) -> Value {
         let rows = self.fresh_names.values().map(|f| {
             let mut fields = vec![

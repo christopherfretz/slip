@@ -18,7 +18,9 @@
 //! part in no lookup: it is counted and otherwise left out. One that acts on
 //! the unit without an entry of the tables (a macro's name, a directive, a
 //! label, a symbol name) fails the condition [`FreshName::records`], and so
-//! does every token whose way the records do not tell.
+//! does every token whose way the records do not tell. Two words with the
+//! letters are no use of the name at all: the header name of an inclusion,
+//! which is a file's, and a parameter of a macro.
 
 use std::collections::BTreeSet;
 
@@ -28,7 +30,7 @@ use kiln_ast::ids::DeclId;
 use kiln_ast::linkage::LanguageLinkage;
 use kiln_ast::written_refs::{REF_DEPENDENT, REF_UNRESOLVED, RefRole, WrittenRef};
 use kiln_lex::{LexMode, LexOptions, Lexer, Std, Symbol, TokKind};
-use kiln_pp::{Fate, PpRecord};
+use kiln_pp::{Builtin, ExpIx, Fate, PpRecord};
 use kiln_source::{FileId, Loc, Span};
 use slip_model::fresh_name::{FreshCondition, FreshName, FreshState};
 
@@ -50,6 +52,45 @@ pub fn fixed_names(_spelling: &str, _options: LexOptions) -> Option<BTreeSet<&'s
 type Token = (u32, u32, bool);
 /// A string literal with the letters of A or B: its start, and whether of B.
 type Literal = (u32, bool);
+
+/// The extents of directives that a name's letters are looked up in.
+struct Directives {
+    /// The header names of the inclusions, or the invocations that made them.
+    headers: Vec<Span>,
+    /// The directives whose strings name a file and nothing else: the
+    /// inclusions, the conditions and the line markers. The record has no row
+    /// for any other directive, so its strings count as a pragma's.
+    files: Vec<Span>,
+    /// The definitions, with their index.
+    defs: Vec<(Loc, Loc, kiln_pp::DefIx)>,
+}
+
+impl Directives {
+    fn of(pp: &PpRecord) -> Directives {
+        let mut headers: Vec<Span> =
+            pp.incs().iter().filter(|i| !i.written.is_empty()).map(|i| i.name).collect();
+        let mut files: Vec<Span> = (pp.incs().iter().map(kiln_pp::Inclusion::directive))
+            .chain(pp.conds().iter().map(kiln_pp::Conditional::directive))
+            .chain(pp.line_directives().iter().map(kiln_pp::LineDirective::directive))
+            .collect();
+        let mut defs: Vec<_> = (pp.defs().iter().enumerate())
+            .filter(|(_, d)| d.hash.is_valid() && d.end.is_valid())
+            .map(|(i, d)| (d.hash, d.end, kiln_pp::DefIx::from_index(i)))
+            .collect();
+        headers.sort_unstable_by_key(|s| s.lo);
+        files.sort_unstable_by_key(|s| s.lo);
+        defs.sort_unstable_by_key(|&(lo, ..)| lo);
+        Directives { headers, files, defs }
+    }
+
+    /// The definition that `at` is written in.
+    fn def(&self, at: Loc) -> Option<kiln_pp::DefIx> {
+        self.defs[..self.defs.partition_point(|&(lo, ..)| lo <= at)]
+            .last()
+            .filter(|&&(_, end, _)| at < end)
+            .map(|&(.., d)| d)
+    }
+}
 
 /// What the rename says of itself.
 pub struct Rename<'a> {
@@ -267,35 +308,14 @@ impl Facts<'_, '_> {
             self.unfit("the preprocessing record is not complete");
             return;
         }
-        // A definition's directive, by where it starts.
-        let mut defs: Vec<_> = pp
-            .defs()
-            .iter()
-            .enumerate()
-            .filter(|(_, d)| d.hash.is_valid() && d.end.is_valid())
-            .map(|(i, d)| (d.hash, d.end, kiln_pp::DefIx::from_index(i)))
-            .collect();
-        defs.sort_unstable_by_key(|&(lo, ..)| lo);
-        // The name of an `#include` as one header name: no identifier.
-        let mut headers: Vec<Span> =
-            pp.incs().iter().filter(|i| i.name_exp().is_none()).map(|i| i.name).collect();
-        headers.sort_unstable_by_key(|s| s.lo);
+        let directives = Directives::of(pp);
         for file in readings.files().collect::<Vec<_>>() {
             let (tokens, literals) = self.lex(file);
             for (i, instance) in readings.instances(file).iter().enumerate() {
                 if instance.kind == InstanceKind::Embedded {
                     continue;
                 }
-                for &(lo, new) in &literals {
-                    // The operand of a `_Pragma`, or a macro's name in a
-                    // `#pragma push_macro`.
-                    let at = instance.base.with_offset(lo);
-                    let in_directive =
-                        |(_, fate)| matches!(fate, Fate::Directive { .. } | Fate::Unrecorded);
-                    if pp.fates(self.unit.sm(), at).any(in_directive) {
-                        self.fail(Which::Records, "a directive names it", new, Some(at));
-                    }
-                }
+                self.literals(pp, &directives, instance.base, &literals);
                 for &(lo, hi, new) in &tokens {
                     match readings.lexes(file, i, u64::from(lo), u64::from(hi)) {
                         Lexes::None => {
@@ -310,16 +330,75 @@ impl Facts<'_, '_> {
                         Lexes::Some => {}
                     }
                     let at = instance.base.with_offset(lo);
-                    if within(&headers, at) {
-                        continue;
-                    }
-                    let def = defs[..defs.partition_point(|&(lo, ..)| lo <= at)]
-                        .last()
-                        .filter(|&&(_, end, _)| at < end)
-                        .map(|&(.., d)| d);
-                    self.one_written(pp, at, (file, lo, hi), new, def);
+                    self.one_written(pp, &directives, at, (file, lo, hi), new);
                 }
             }
+        }
+        for (file, base) in self.buffers(pp) {
+            let (tokens, literals) = self.lex(file);
+            self.literals(pp, &directives, base, &literals);
+            for (lo, hi, new) in tokens {
+                self.one_written(pp, &directives, base.with_offset(lo), (file, lo, hi), new);
+            }
+        }
+    }
+
+    /// The buffers that are no file and define a macro (the front end's own
+    /// definitions and those of the command line), each with the location of
+    /// its byte 0. No reading has them.
+    fn buffers(&mut self, pp: &PpRecord) -> Vec<(FileId, Loc)> {
+        let mut out = Vec::new();
+        for d in pp.defs().iter().filter(|d| !d.source.is_file() && !d.def.is_builtin()) {
+            let Some((file, offset)) = self.unit.sm().offset_of(d.hash) else {
+                let why = "the preprocessing record does not say where a macro is written";
+                self.unfit(why);
+                continue;
+            };
+            let buffer = (file, Loc::from_raw(d.hash.to_raw() - offset));
+            if !out.contains(&buffer) {
+                out.push(buffer);
+            }
+        }
+        out
+    }
+
+    /// The string literals with the letters of a name, in the text at `base`:
+    /// the operand of a `_Pragma`, or a macro's name in a `#pragma push_macro`.
+    fn literals(&mut self, pp: &PpRecord, directives: &Directives, base: Loc, found: &[Literal]) {
+        for &(lo, new) in found {
+            let at = base.with_offset(lo);
+            for (of, fate) in pp.fates(self.unit.sm(), at) {
+                let names = match fate {
+                    Fate::Directive { .. } => !within(&directives.files, self.read_at(pp, at, of)),
+                    Fate::Unrecorded => true,
+                    _ => false,
+                };
+                if names {
+                    self.fail(Which::Records, "a directive names it", new, Some(at));
+                }
+            }
+        }
+    }
+
+    /// Where the token written at `at` was read: there, or, in a replacement
+    /// list, where the expansion `of` was invoked.
+    fn read_at(&self, pp: &PpRecord, at: Loc, of: Option<ExpIx>) -> Loc {
+        of.map_or(at, |e| self.unit.sm().expansion_loc(pp.exp(e).name))
+    }
+
+    /// Whether the token read at `at` became part of the header name of an
+    /// inclusion or of a `__has_include`: a file's name.
+    fn is_header_name(&self, pp: &PpRecord, headers: &[Span], at: Loc, fate: Fate) -> bool {
+        match fate {
+            Fate::Directive { .. } => within(headers, at),
+            Fate::Invoked { exp } => {
+                let asks = pp.def(pp.exp(exp).def).def.builtin();
+                matches!(
+                    asks,
+                    Some(Builtin::HasInclude | Builtin::HasIncludeNext | Builtin::HasEmbed)
+                ) && pp.query(exp).is_some_and(|q| within(&[q.name], at))
+            }
+            _ => false,
         }
     }
 
@@ -327,14 +406,24 @@ impl Facts<'_, '_> {
     fn one_written(
         &mut self,
         pp: &PpRecord,
+        directives: &Directives,
         at: Loc,
         (file, lo, hi): (FileId, u32, u32),
         new: bool,
-        def: Option<kiln_pp::DefIx>,
     ) {
-        if let Some(d) = def {
-            if pp.def(d).def.span().lo == at {
+        let written = (self.rename.wrote)(&self.path(file), u64::from(lo), u64::from(hi));
+        if let Some(d) = directives.def(at) {
+            let def = &pp.def(d).def;
+            if def.span().lo == at {
                 // `macros` has it.
+                return;
+            }
+            if def.params().contains(if new { &self.now } else { &self.was }) {
+                // The parameter, there and in the whole replacement list.
+                if written {
+                    let why = "a macro's parameter takes a token of the rename";
+                    self.fail(Which::N1, why, new, Some(at));
+                }
                 return;
             }
             if pp.expansions_of(d).next().is_none() {
@@ -342,20 +431,17 @@ impl Facts<'_, '_> {
                 return;
             }
         }
-        let written = (self.rename.wrote)(&self.path(file), u64::from(lo), u64::from(hi));
-        let fates: Vec<Fate> = pp.fates(self.unit.sm(), at).map(|(_, fate)| fate).collect();
+        const UNTOLD: &str = "the preprocessing record does not say what became of the name";
+        let fates: Vec<_> = pp.fates(self.unit.sm(), at).collect();
         if fates.is_empty() {
-            let why = if def.is_some() {
-                "a macro's parameter or operand has the name"
-            } else {
-                "the preprocessing record does not say what became of the name"
-            };
-            self.fail(Which::Records, why, new, Some(at));
-        }
-        if !fates.is_empty() && fates.iter().all(|f| matches!(f, Fate::Dropped { .. })) {
+            self.fail(Which::Records, UNTOLD, new, Some(at));
+        } else if fates.iter().all(|(_, f)| matches!(f, Fate::Dropped { .. })) {
             self.out.dropped_argument += 1;
         }
-        for fate in fates {
+        for (of, fate) in fates {
+            if self.is_header_name(pp, &directives.headers, self.read_at(pp, at, of), fate) {
+                continue;
+            }
             let why = match fate {
                 Fate::Delivered { at: got } => {
                     self.deliver(got, at, new, written);
@@ -366,7 +452,7 @@ impl Facts<'_, '_> {
                 Fate::Pasted { .. } => "a macro pastes the name to another token",
                 Fate::Invoked { .. } => "the preprocessor consumed the name",
                 Fate::Directive { .. } => "a directive names it",
-                Fate::Unrecorded => "the preprocessing record does not say what became of the name",
+                Fate::Unrecorded => UNTOLD,
             };
             self.fail(Which::Records, why, new, Some(at));
         }
