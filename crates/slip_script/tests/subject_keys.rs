@@ -153,7 +153,8 @@ fn strs(v: &[&str]) -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------------
-// Test 1: a call, and its callee's reference, in each holder.
+// Test 1: a call, and its callee's reference, in each holder. A variable of
+// static storage has a unit for its value too (`spec/digest-kinds.md` §11.3).
 
 const T1: &str = "\
 int f(int);
@@ -174,7 +175,7 @@ fn s7_5_rule1_test1_the_keys_of_each_holder() {
         let want: [&[&str]; 6] = [
             &["g()"],
             &["h()"],
-            &["v"],
+            &["v", "v::<value>"],
             &["D::k"],
             &[
                 "X::m()",
@@ -287,7 +288,7 @@ auto gl = [](S) { return 0; };
                 Ok(strs(&["a(int)"])),
                 Ok(strs(&["a(int)"])),
                 Ok(strs(&["M::k"])),
-                Ok(strs(&["gl"])),
+                Ok(strs(&["gl", "gl::<value>"])),
             ]
         );
     });
@@ -518,7 +519,7 @@ int v = TWICE(S::z);
     with(src, |s, d| {
         let refs = refs_to(s, one(s, "S"));
         assert_eq!(refs.len(), 1, "one written name");
-        assert_eq!(keys_of(s, d, Value::Reference(refs[0])), Ok(strs(&["v"])));
+        assert_eq!(keys_of(s, d, Value::Reference(refs[0])), Ok(strs(&["v", "v::<value>"])));
     });
 }
 
@@ -537,7 +538,7 @@ TWO(f)
         assert_eq!(keys_of(s, d, Value::Reference(refs[0])), Err(Why::TwoUnits));
         let held: Vec<Result<Vec<String>, Why>> =
             calls(s, "f").into_iter().map(|x| keys_of(s, d, Value::Expression(x))).collect();
-        assert_eq!(held, vec![Ok(strs(&["a1"])), Ok(strs(&["a2"]))]);
+        assert_eq!(held, [["a1", "a1::<value>"], ["a2", "a2::<value>"]].map(|keys| Ok(strs(&keys))));
     });
 }
 
