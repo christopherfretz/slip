@@ -45,6 +45,17 @@ fn run_by(
     compiler: impl FnOnce(&Path) -> String,
     options: &[&str],
 ) -> Ended {
+    run_with(tag, case, STANDARD, compiler, options)
+}
+
+/// The same with another standard.
+fn run_with(
+    tag: &str,
+    case: &Case,
+    standard: &str,
+    compiler: impl FnOnce(&Path) -> String,
+    options: &[&str],
+) -> Ended {
     let tools = test_root(&format!("wp953-tools-{tag}"));
     let absent = Compiler { path: ABSENT.into(), ..clang() };
     let instead = format!("{ABSENT}={}", compiler(&tools));
@@ -53,7 +64,7 @@ fn run_by(
     let judged = if options.contains(&OPEN_WORLD) { &JUDGED[..1] } else { &JUDGED[..] };
     let options = options.iter().copied().filter(|option| *option != OPEN_WORLD);
     let options: Vec<_> = judged.iter().copied().chain(own).chain(options).collect();
-    let (code, _, ran) = case.run_beside(&absent, STANDARD, &options, "\"-c\"", &[]);
+    let (code, _, ran) = case.run_beside(&absent, standard, &options, "\"-c\"", &[]);
     let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
     let conflicts = fs::read(rounds.join("conflicts.json")).ok();
     let conflicts = conflicts.map(|list| json::parse(&list).unwrap());
@@ -530,3 +541,6 @@ int main() { return legacy::g() - 7; }\n";
 
 #[path = "outcome_digest/wp958.rs"]
 mod wp958;
+
+#[path = "outcome_digest/wp979.rs"]
+mod wp979;

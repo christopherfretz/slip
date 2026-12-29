@@ -1306,14 +1306,15 @@ impl Images {
 
     /// Notes what came of the digest for the readers of `image` that verify refuses:
     /// those of `over` that it accepts, with what their compiler says, are asked
-    /// about now.
+    /// about now. A run that asks no digest over the records notes nothing.
     pub fn overrule(
         &mut self,
         image: Digest,
         over: Overruled,
         verdict: &mut BTreeMap<Digest, Over>,
     ) {
-        let Some(said) = self.said.get_mut(&image) else { return };
+        let said = self.said.get_mut(&image).filter(|said| said.over_records.is_some());
+        let Some(said) = said else { return };
         for reader in over.accepted.keys() {
             said.ask_over(*reader, verdict.get_mut(reader).and_then(|over| over.answer.take()));
         }
