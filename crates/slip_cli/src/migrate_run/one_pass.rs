@@ -68,7 +68,7 @@ impl Share {
             n => format!(", records_overruled {n}"),
         };
         let counts = [name_text, spelled].into_iter().flatten().filter_map(ByTexts::count);
-        let more: String = counts.map(|count| format!(", {count}")).collect();
+        let more = counts.fold(String::new(), |more, count| more + ", " + &count);
         format!("moved {moved}/{owned}, declared stays {declared}, waived {readers}{over}{more}")
     }
 

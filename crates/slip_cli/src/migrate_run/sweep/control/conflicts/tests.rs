@@ -887,6 +887,8 @@ fn wp979_an_equal_digest_speaks_against_proof_rows_alone() {
     }
 }
 
+type Change<'a> = &'a dyn Fn(&mut Refused);
+
 fn text_row(components: Components) -> Arc<OutcomeRow> {
     Arc::new(OutcomeRow {
         kind: RowKind::Function,
@@ -906,7 +908,7 @@ fn text_row(components: Components) -> Arc<OutcomeRow> {
 /// as accepted then.
 #[test]
 fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
-    let accepted = |components, change: &dyn Fn(&mut Refused)| {
+    let accepted = |components, change: Change<'_>| {
         let change = |of: &mut Refused| {
             of.findings = vec![open_finding(FindingKind::Changed, 2, 3)];
             let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
@@ -941,7 +943,7 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
         m.rows.place(OTHER, RowId { reader: READER, kind, place });
     };
     let unread: fn(&mut Measured) = |m| m.unread.extend([(READER, RecheckFailure::Unavailable)]);
-    let refused: [(&str, &dyn Fn(&mut Refused)); 9] = [
+    let refused: [(&str, Change<'_>); 9] = [
         ("an item of another class", &|of| of.more_of = spelling),
         ("a split unit", &|of| of.more_of = split),
         ("more than rows", &|of| of.by_rows = false),
@@ -951,7 +953,7 @@ fn wp982_the_rule_asks_that_nothing_else_speaks_against_the_reader() {
         ("another answer", &|of| of.stop = protocol::Stop::ReaderRetryDisagreed),
         ("a regression", &|of| of.stop = protocol::Stop::RegressionWithoutDifference),
         // The compiled comparison, an open world and `--hold-unseen-rows` leave no rows.
-        ("no rows", &|of| of.over.as_mut().unwrap().texts = Default::default()),
+        ("no rows", &|of| of.over.as_mut().unwrap().texts = Arc::default()),
     ];
     for (what, change) in refused {
         assert!(!accepted(spelled, change), "{what}");

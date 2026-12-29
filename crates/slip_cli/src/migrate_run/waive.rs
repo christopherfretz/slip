@@ -235,12 +235,11 @@ pub(super) fn decide(
         of.insert(&*cause.id, line);
     }
     let (mut readers, mut name_text) = (Vec::new(), Vec::new());
-    for reader in refused.keys() {
+    for (reader, said) in refused {
         let own = || causes.iter().filter(|cause| cause.readers.contains(reader));
         let mut causes = own();
         let alone = causes.next().is_some_and(|cause| cause.name_text) && causes.next().is_none();
-        let by_line =
-            class.and_then(|_| Waived::by_class(*reader, &refused[reader], TextClass::Name, alone));
+        let by_line = class.and_then(|_| Waived::by_class(*reader, said, TextClass::Name, alone));
         if let Some((waived, rows)) = by_line {
             name_text.push((waived, name(reader), rows));
             continue;

@@ -1106,7 +1106,7 @@ impl Judged<'_> {
             texts.filter(|(rows, _)| TextClass::of(rows) == Some(TextClass::Name))?;
         let refusal = self.m.verdict.emitted.get(&reader);
         // Beside a name's text a spelled one can differ, in the same row or in another.
-        let named = || rows.iter().filter(|of| TextClass::Name.is_in(of));
+        let of_name = || rows.iter().filter(|of| TextClass::Name.is_in(of));
         let spelled = rows.iter().filter(|of| TextClass::Spelled.is_in(of)).count();
         let mut row = Row::new(Some(reader), Class::NameText, "name_text");
         // The front end names a file as the command does, and commands differ in that.
@@ -1121,18 +1121,18 @@ impl Judged<'_> {
         for (path, lo) in said.rows.iter().filter_map(|of| place(&of)) {
             row.subjects.extend(self.enclosing(&path, lo));
         }
-        let first = named().find_map(|of| place(&&**of));
+        let first = of_name().find_map(|of| place(&&**of));
         row.at = first.map(|(path, lo)| self.at(&path, lo));
         row.near.extend(refusal.iter().flat_map(|refusal| &refusal.movers));
-        let names: Vec<_> = named().take(3).map(|of| format!("`{}`", of.name)).collect();
-        let more = if named().count() > names.len() { ", ..." } else { "" };
+        let names: Vec<_> = of_name().take(3).map(|of| format!("`{}`", of.name)).collect();
+        let more = if of_name().count() > names.len() { ", ..." } else { "" };
         let beside = match spelled {
             0 => String::new(),
             n => format!(", and {n} by a text spelled in the source,"),
         };
         row.message = format!(
             "{} row(s) of the reader differ by a name's text{beside} alone: {}{more}",
-            named().count(),
+            of_name().count(),
             names.join(", ")
         );
         let mut evidence = Encoder::new();
@@ -1929,12 +1929,12 @@ impl Judged<'_> {
         if causes.refused.is_empty() && by_digest && waivers.is_empty() {
             // No plan that looks past a collision is published.
             if self.p.trace.past.plans > 0 {
-                return Ok(self.left(causes, &BTreeSet::new())?);
+                return self.left(causes, &BTreeSet::new());
             }
             return Ok(Applied::Accepted(causes.by_rule, causes.over));
         }
         if waivers.is_empty() && class.is_none() {
-            return Ok(self.left(causes, &BTreeSet::new())?);
+            return self.left(causes, &BTreeSet::new());
         }
         let items = self.for_waivers(&causes);
         let but_for = self.m.but_for.as_ref().filter(|_| agree).map(|readers| {
