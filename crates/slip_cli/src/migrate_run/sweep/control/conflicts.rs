@@ -548,6 +548,8 @@ struct Item {
     said: BTreeMap<Digest, String>,
     /// Every row is only not certified.
     equal: bool,
+    /// How many rows each reader has in it.
+    rows: BTreeMap<Digest, u64>,
     records: BTreeSet<Option<waive::Row>>,
 }
 
@@ -564,6 +566,11 @@ impl Item {
         tagged_digest("slip.control.evidence.v1", evidence.as_bytes()).to_string()
     }
 
+    /// Whether the list offers a `waive` line for it.
+    fn only_uncertified(&self) -> bool {
+        resolutions::only_uncertified(self.row.class.name(), self.equal)
+    }
+
     /// Why no line of the steps file accepts it.
     fn never(&self) -> Option<&'static str> {
         match self.row.class {
@@ -576,6 +583,46 @@ impl Item {
             Class::Proof if self.row.at.is_none() => Some("the item has no place and no symbol"),
             Class::Proof => None,
         }
+    }
+}
+
+/// What the list of a closed world leaves out (WP-974): the items whose rows are equal
+/// on both sides and only not certified. The compiled comparison settles these rows once
+/// nothing else refuses their readers.
+#[derive(Debug, Default)]
+struct LeftOut {
+    items: BTreeSet<String>,
+    /// How many rows of each reader are in them.
+    rows: BTreeMap<Digest, u64>,
+}
+
+impl LeftOut {
+    /// An item stays, whole, if one of its readers is in no item of another kind: each
+    /// refused reader is in the list.
+    fn of(items: &[Item]) -> Self {
+        let others = items.iter().filter(|item| !item.only_uncertified());
+        let told: BTreeSet<_> = others.flat_map(|item| &item.readers).collect();
+        let mut out = Self::default();
+        for item in items.iter().filter(|item| item.only_uncertified()) {
+            if item.readers.iter().all(|reader| told.contains(reader)) {
+                out.items.insert(item.id.clone());
+                for (reader, n) in &item.rows {
+                    *out.rows.entry(*reader).or_default() += n;
+                }
+            }
+        }
+        out
+    }
+
+    fn lists(&self, item: &Item) -> bool {
+        !self.items.contains(&item.id)
+    }
+
+    fn json(&self) -> Value {
+        json_obj(vec![
+            ("rows", json_u64(self.rows.values().sum())),
+            ("readers", json_u64(self.rows.len() as u64)),
+        ])
     }
 }
 
@@ -635,10 +682,14 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 evidence: BTreeSet::new(),
                 said: BTreeMap::new(),
                 equal: rows.iter().all(|row| row.equal),
+                rows: BTreeMap::new(),
                 records: BTreeSet::new(),
                 id,
             };
             for row in rows {
+                if let Some(reader) = row.reader {
+                    *item.rows.entry(reader).or_default() += 1;
+                }
                 item.said.extend(row.reader.zip(row.said));
                 item.subjects.extend(row.subjects);
                 for (key, met) in row.met {
@@ -1316,7 +1367,7 @@ impl Judged<'_> {
     }
 
     /// What holds back the image and no reader's item has.
-    fn others(&self, items: &[Item], unparsed: bool) -> Vec<Row> {
+    fn others(&self, items: &[&Item], unparsed: bool) -> Vec<Row> {
         if self.accepted {
             return Vec::new();
         }
@@ -1325,7 +1376,7 @@ impl Judged<'_> {
         let has = |key: Digest, at: Option<&At>| {
             let unit = self.unit_of(None, key);
             let all = self.candidates(key);
-            let named = |i: &Item| {
+            let named = |i: &&Item| {
                 i.subjects.contains(&unit)
                     || i.enclosing.contains(&unit)
                     || at.is_some() && i.row.at.as_ref() == at && !all.is_disjoint(&i.subjects)
@@ -1351,7 +1402,7 @@ impl Judged<'_> {
             }
             // Two readers can see one declaration each, and both parse.
             if let Some(row) = self.merged(issue) {
-                let same = |i: &Item| {
+                let same = |i: &&Item| {
                     i.row.class == Class::Declaration && !i.subjects.is_disjoint(&row.subjects)
                 };
                 out.extend((!items.iter().any(same)).then_some(row));
@@ -1515,7 +1566,7 @@ impl Judged<'_> {
     /// The item, and what can be done about it.
     fn item(
         &self,
-        (item, waived): (&Item, bool),
+        (item, waived, left_out): (&Item, bool, &LeftOut),
         name: &dyn Fn(&Digest) -> String,
         told: &BTreeMap<Digest, Told>,
         texts: &mut Texts<'_>,
@@ -1587,8 +1638,10 @@ impl Judged<'_> {
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
             ("readers", json_obj(readers)),
-            ("place", at),
         ]);
+        let uncertified = item.witness.and_then(|id| left_out.rows.get(&id));
+        fields.extend(uncertified.map(|n| ("equal_uncertified_rows", json_u64(*n))));
+        fields.push(("place", at));
         fields.extend(declared.map(|at| ("declaration", at)));
         if !item.uses.is_empty() {
             let first = item.uses.iter().take(NAMED);
@@ -1693,6 +1746,7 @@ impl Judged<'_> {
         refused.extend(verdict.missing.iter().chain(&verdict.no_pre_image));
         refused.extend(verdict.unaccepted.iter().chain(self.m.unread.keys()));
         let index = Index::new(self.m, &self.p.ladders, self.basis.tracks);
+        let closed_world = self.basis.plan.closed_world;
         let group_all = |all: &BTreeMap<Digest, All>| {
             let rows = refused.iter().flat_map(|id| self.rows(*id, &index, all.get(id)));
             let mut rows: Vec<_> = rows.collect();
@@ -1701,27 +1755,46 @@ impl Judged<'_> {
             let told = all_told(&rows);
             let locals = |rows: &mut [Row]| rows.iter_mut().for_each(|row| self.name_locals(row));
             locals(&mut rows);
-            let mut items = group(rows.clone(), &name);
-            let mut others = self.others(&items, items.iter().any(|item| item.not_parsed));
-            locals(&mut others);
-            if !others.is_empty() {
+            let items = group(rows.clone(), &name);
+            // The items, with the reasons against the image that none of `seen` names.
+            let with_others = |seen: &[&Item]| {
+                let mut others = self.others(seen, seen.iter().any(|item| item.not_parsed));
+                locals(&mut others);
+                if others.is_empty() {
+                    return None;
+                }
+                let mut rows = rows.clone();
                 rows.extend(others);
-                items = group(rows, &name);
+                Some(group(rows, &name))
+            };
+            let left_out = if closed_world { LeftOut::of(&items) } else { LeftOut::default() };
+            // An item that is left out says nothing, so it hides no such reason.
+            let listed = (!left_out.items.is_empty()).then(|| {
+                let seen: Vec<_> = items.iter().filter(|item| left_out.lists(item)).collect();
+                with_others(&seen)
+            });
+            let all = with_others(&items.iter().collect::<Vec<_>>());
+            Causes {
+                refused: refused.clone(),
+                items: all.unwrap_or(items),
+                listed: listed.flatten(),
+                left_out,
+                told,
+                all: BTreeMap::new(),
             }
-            (items, told)
         };
         let mut all = BTreeMap::new();
-        let (mut items, mut told) = group_all(&all);
+        let mut causes = group_all(&all);
         // A waiver accepts readers, so all that speaks against these has to be there.
-        let named = items.iter().filter(|item| waivers.iter().any(|w| w.id == item.id));
+        let named = causes.items.iter().filter(|item| waivers.iter().any(|w| w.id == item.id));
         let named: BTreeSet<_> = named.flat_map(|item| &item.readers).copied().collect();
         if !named.is_empty() {
             for id in named {
                 all.insert(id, self.all(id)?);
             }
-            (items, told) = group_all(&all);
+            causes = group_all(&all);
         }
-        Ok(Causes { refused, items, told, all })
+        Ok(Causes { all, ..causes })
     }
 
     fn all(&self, id: Digest) -> Result<All> {
@@ -1785,7 +1858,7 @@ impl Judged<'_> {
     /// The list of `causes`, of which the steps file waives the items `waived`.
     fn list(&self, causes: &Causes, waived: &BTreeSet<String>) -> Result<Listed> {
         let name = |id: &Digest| self.main(id);
-        let Causes { refused, items, told, .. } = causes;
+        let Causes { refused, items, left_out, told, .. } = causes;
         let collisions = items.iter().filter(|item| item.row.class == Class::Declaration);
         let collisions = collisions.map(|item| (item.id.clone(), item.subjects.clone())).collect();
         let mut texts = self.texts();
@@ -1801,11 +1874,15 @@ impl Judged<'_> {
             cxx20: self.basis.selected.iter().any(cxx20),
         };
         let mut fields = self.header(refused, items);
+        let closed_world = self.basis.plan.closed_world;
+        fields.extend(closed_world.then(|| ("equal_uncertified", left_out.json())));
+        let listed = causes.listed.as_ref().unwrap_or(items);
+        let listed = listed.iter().filter(|item| left_out.lists(item));
         let one = |item: &Item| {
-            let item = (item, waived.contains(&item.id));
+            let item = (item, waived.contains(&item.id), left_out);
             self.item(item, &name, told, &mut texts, &rules)
         };
-        let (items, found): (Vec<_>, Vec<_>) = items.iter().map(one).unzip();
+        let (items, found): (Vec<_>, Vec<_>) = listed.map(one).unzip();
         let ids = items.iter().map(|item| own_text(item, "id").to_owned());
         let steps = Steps { of: ids.zip(found).collect(), cxx20: rules.cxx20 };
         // `LookPast` fills these.
@@ -1953,7 +2030,12 @@ pub(super) fn write(dir: &Path, list: &Value, steps: &Steps, basis: &Basis<'_>) 
 /// What the list is made of.
 struct Causes {
     refused: BTreeSet<Digest>,
+    /// Every cause. The waivers are decided on these.
     items: Vec<Item>,
+    /// The same with the reasons against the image that only items of `left_out` name.
+    /// None if nothing is left out, or if there is no reason against the image.
+    listed: Option<Vec<Item>>,
+    left_out: LeftOut,
     /// What the rows say of each entity.
     told: BTreeMap<Digest, Told>,
     /// Of the readers that a waiver is about.
@@ -2086,6 +2168,15 @@ fn words(list: &Value) -> String {
         counts(&classes),
         counts(&decided),
     );
+    let left_out = of(list, "equal_uncertified");
+    if left_out.get("rows").and_then(Value::as_u64).is_some_and(|rows| rows > 0) {
+        let _ = writeln!(
+            out,
+            "{} row(s) of {} reader(s) are equal on both sides and only not certified: the compiled comparison settles them once the reader's other causes are gone",
+            word(&left_out, "rows"),
+            word(&left_out, "readers")
+        );
+    }
     let look_past = of(list, "look_past");
     let strings = |v: &Value, key: &str| {
         let all = v.get(key).and_then(Value::as_array).unwrap_or_default();
