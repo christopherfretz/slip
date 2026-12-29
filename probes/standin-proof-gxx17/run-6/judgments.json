@@ -109,7 +109,13 @@
     "clang::TargetOptions",
     "clang::isASCII(char)"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 59,
+   "control_refused": 45,
+   "control_reasons": {
+    "diagnostic": 43,
+    "finding": 2
+   }
   },
   {
    "judgment": 3,
@@ -194,7 +200,13 @@
    "proposed_owned": 859,
    "elapsed_s": 1260.87,
    "interval_s": 272.68,
-   "pool_used_bytes": 7763374080
+   "pool_used_bytes": 7763374080,
+   "control_accepted": 98,
+   "control_refused": 6,
+   "control_reasons": {
+    "binding+finding": 2,
+    "finding": 4
+   }
   },
   {
    "judgment": 5,
@@ -391,7 +403,13 @@
     "clang::IdentifierTable",
     "clang::IdentifierInfo"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 97,
+   "control_refused": 7,
+   "control_reasons": {
+    "finding": 6,
+    "diagnostic": 1
+   }
   },
   {
    "judgment": 9,
@@ -497,7 +515,13 @@
     "clang::isDigit(unsigned char)",
     "clang::isHexDigit(unsigned char)"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 97,
+   "control_refused": 7,
+   "control_reasons": {
+    "finding": 6,
+    "diagnostic": 1
+   }
   },
   {
    "judgment": 11,
@@ -594,7 +618,13 @@
    "examples": [
     "clang::(anonymous namespace)::encodeOpenCLVersion(unsigned int)"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 61,
+   "control_refused": 43,
+   "control_reasons": {
+    "diagnostic": 41,
+    "finding": 2
+   }
   },
   {
    "judgment": 13,
@@ -691,7 +721,13 @@
    "examples": [
     "clang::(anonymous namespace)::isOpenCLVersionContainedInMask(const clang::LangOptions &, unsigned int)"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 61,
+   "control_refused": 43,
+   "control_reasons": {
+    "diagnostic": 41,
+    "finding": 2
+   }
   },
   {
    "judgment": 15,
@@ -780,7 +816,19 @@
     "clang::(anonymous namespace)::DirectoryEntryTest_DenseMapInfo_Test",
     "clang::(anonymous namespace)::FileEntryTest_equals_Test"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 101,
+   "control_refused": 3,
+   "control_reasons": {
+    "finding": 3
+   },
+   "file_holds": [
+    {
+     "reader": "FileEntryTest.cpp",
+     "reason": "file",
+     "held": 7
+    }
+   ]
   },
   {
    "judgment": 17,
@@ -868,7 +916,29 @@
     "clang::DeclarationNameTable",
     "clang::toTargetAddressSpace(clang::LangAS)"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 101,
+   "control_refused": 3,
+   "control_reasons": {
+    "finding": 3
+   },
+   "file_holds": [
+    {
+     "reader": "SourceManagerTest.cpp",
+     "reason": "inputs",
+     "held": 401
+    },
+    {
+     "reader": "FileManagerTest.cpp",
+     "reason": "inputs",
+     "held": 81
+    },
+    {
+     "reader": "FileEntryTest.cpp",
+     "reason": "inputs",
+     "held": 78
+    }
+   ]
   },
   {
    "judgment": 19,
@@ -1076,7 +1146,12 @@
    "examples": [
     "clang::targets::DarwinTargetInfo"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 94,
+   "control_refused": 10,
+   "control_reasons": {
+    "diagnostic": 10
+   }
   },
   {
    "judgment": 23,
@@ -1237,7 +1312,12 @@
     "clang::targets::DarwinX86_64TargetInfo",
     "clang::targets::DarwinI386TargetInfo"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 97,
+   "control_refused": 7,
+   "control_reasons": {
+    "diagnostic": 7
+   }
   },
   {
    "judgment": 26,
@@ -1395,7 +1475,12 @@
    "examples": [
     "clang::targets::AllocateTarget(const llvm::Triple &, const clang::TargetOptions &)"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 97,
+   "control_refused": 7,
+   "control_reasons": {
+    "diagnostic": 7
+   }
   },
   {
    "judgment": 29,
@@ -1556,7 +1641,12 @@
     "clang::OpenMPDefaultmapClauseModifier",
     "clang::OpenMPAtomicDefaultMemOrderClauseKind"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 97,
+   "control_refused": 7,
+   "control_reasons": {
+    "diagnostic": 7
+   }
   },
   {
    "judgment": 32,
@@ -1662,7 +1752,24 @@
     "clang::targets::AddlRegNames",
     "clang::targets::defineCPUMacros(clang::MacroBuilder &, llvm::StringRef, bool)"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 99,
+   "control_refused": 5,
+   "control_reasons": {
+    "diagnostic": 5
+   },
+   "file_holds": [
+    {
+     "reader": "X86.cpp",
+     "reason": "file",
+     "held": 3
+    },
+    {
+     "reader": "Targets.cpp",
+     "reason": "file",
+     "held": 3
+    }
+   ]
   },
   {
    "judgment": 34,
@@ -1768,7 +1875,39 @@
     "clang::RISCVVector::(anonymous enum)",
     "clang::MaxVersionForOffloadArch(clang::OffloadArch)"
    ],
-   "returned_to_move": 0
+   "returned_to_move": 0,
+   "control_accepted": 99,
+   "control_refused": 5,
+   "control_reasons": {
+    "diagnostic": 5
+   },
+   "file_holds": [
+    {
+     "reader": "X86.cpp",
+     "reason": "inputs",
+     "held": 70
+    },
+    {
+     "reader": "AArch64.cpp",
+     "reason": "inputs",
+     "held": 55
+    },
+    {
+     "reader": "ARM.cpp",
+     "reason": "inputs",
+     "held": 57
+    },
+    {
+     "reader": "Targets.cpp",
+     "reason": "inputs",
+     "held": 162
+    },
+    {
+     "reader": "DiagnosticIDs.cpp",
+     "reason": "inputs",
+     "held": 3
+    }
+   ]
   },
   {
    "judgment": 36,
@@ -1802,6 +1941,34 @@
    "elapsed_s": 10547.95,
    "interval_s": 390.08,
    "pool_used_bytes": 10769793024
+  },
+  {
+   "judgment": 37,
+   "plan": 15,
+   "verify_round": 9223372036854775844,
+   "verify": {
+    "rejected": 99,
+    "vbo": 3,
+    "verified": 2
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 0,
+   "ladder_reasons": {},
+   "other_issues": {},
+   "first_diagnostics": [],
+   "counters": {
+    "verify.relaxed.accepted": 20,
+    "verify.relaxed.strings": 20,
+    "verify.relaxed.attempts_accepted": 11
+   },
+   "proposed_owned": 186,
+   "elapsed_s": 10767.18,
+   "interval_s": 219.23,
+   "pool_used_bytes": 10876264448,
+   "control_accepted": 104,
+   "control_refused": 0,
+   "control_reasons": {}
   }
  ]
 }
