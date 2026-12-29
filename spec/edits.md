@@ -380,7 +380,7 @@ Rename := target:   list<bytes>     §9.1: the qualified name, outermost compone
           new_name: bytes           an identifier
           dependent: Dependent      §9.4: what row 2 does with a name every instantiation binds to a subject
 
-TargetKind := any = 0 | function = 1 | variable = 2
+TargetKind := any = 0 | function = 1 | variable = 2 | class = 3 | any_with_class = 4
 
 Dependent := offer = 0 | refuse = 1 | leave = 2
 ```
@@ -390,6 +390,11 @@ default) proposes dependent sites where the planner has evidence (§9.4
 rows 1 and 2); `refuse` refuses dependent names bound to subjects in
 instantiations (`refuse(instantiated)`, §9.4); `leave` leaves dependent
 names `unresolved`, residue `dependent` (§8.4).
+`kind`: `class` and `any_with_class` since WP-944. `any` keeps the meaning a
+stored request of it always had (no class), so a request of an older kind
+has the bytes, the id and the claims it had. A reader older than WP-944
+refuses the two new values (`Malformed`, an unlisted value); the version is
+the same.
 A version-1 request is refused (`model.md` §2, `UnsupportedVersion`):
 it has no `dependent`, and reading it as `offer` would change what a
 request written before the offering form asked for.
@@ -3282,7 +3287,8 @@ Mixing shards from different base images is an **internal consistency error**
 `slip::refactor::rename` at Level A
 ([01](../docs/design/01-transform-api.md) §6): implemented in Rust in
 `slip_refactor`, configured by `Rename` (§3), run in the map phase after
-the digest walk. It renames **functions and variables**. Its request is
+the digest walk. It renames **functions, variables and classes** (a class,
+struct or union that is no template, WP-944). Its request is
 `indivisible`: the rename is applied everywhere or nowhere.
 
 ### 9.1 The target
@@ -3298,6 +3304,13 @@ to `root` is, innermost first, entities named `b` then `a` of kind
 | `function` | `function`, `function_template` |
 | `variable` | `variable`, `variable_template` |
 | `any` | all four |
+| `class` | `class` |
+| `any_with_class` | all five |
+
+The command line asks for `any_with_class` when `--kind` is not given
+(before WP-944 for `any`): a class of the target's name, until then a refusal,
+is renamed, and with it the functions of that name in its scope. A target
+without a class ends as before; its request has another id.
 
 Every match is a **seed**: all overloads of the name in that scope are
 renamed together. Members of unnamed namespaces and of inline namespaces
@@ -3305,7 +3318,7 @@ match only when the request names the namespace, which for an unnamed one
 it cannot ("Open questions").
 
 An entity that has the target's name and scope and another key kind (a
-kind `--kind` excludes, or a class, a field, an enumerator, an alias, a
+kind `--kind` excludes, or a class template, an enumeration, a field, an enumerator, an alias, a
 namespace, a concept) is a seed with the flag `unsupported`. So is an
 entity with C language linkage
 that is declared with the target's name in the target's scope: its key
@@ -3547,6 +3560,11 @@ replacement is:
 | An out-of-line qualified redeclaration or definition (`void N::f() {}`, `void S::f() {}`, `int S::v = 0;`) | role `redecl` (and declaration extents) | spelled (joins to literal when also in declaration extents) |
 | An overriding function. It is a subject by a link (§9.2) | as the first row | literal |
 | A non-dependent name in a template pattern, resolved at the definition | the table | spelled |
+| A class, wherever it is named as a type: a type specifier (`T x;`, `new T`, `sizeof(T)`, `V<T>`, `operator T()`, `catch (T&)`), a qualifier (`T::m`), a base specifier, a member initializer that names the base or the class itself, an elaborated type (`struct T`), a friend class, the injected class name (WP-944) | roles `type`, `nns`, `base`, `mem-init`, `elaborated`, `redecl`, `spec-target`, `expr` | spelled |
+| The name of a constructor or a destructor of a class that is a subject: in the class, out of line, of a constructor template | declaration extents | literal, with the class as its subject |
+| The same name in a reference: `p->~T()`, `using T::T;` (no follower: it names a class and no overload set) | roles `member`, `using-decl` | literal, with the class as its subject (of a destructor call the entry of role `type` at the same token names the class) |
+| The same name in a friend declaration, `friend T::T();`, `friend T::~T();`, which declares nothing and whose entry has no referent | Kiln's written form of the friend (`kiln/spec/ast.md` §23) | literal, with the class as its subject |
+| A constructor or a destructor named by a typedef or an alias of the class: `using Alias::Alias;`, `p->~Alias()` | the using-declaration's qualifier; the entry of role `type` at the token | none: the alias keeps its name (`keep` when it is spelled like the old one) |
 | A dependent name in a template pattern | §9.4 | literal |
 | A name in a macro argument (tier 1). Each substitution votes | as its row | as its row |
 | A name in a macro body, pasted, or crossing (tiers 2, 3, X) | `slip_kiln::sites` | none: `refuse` |
@@ -3562,19 +3580,30 @@ decides the action by `(role, key kind)` with no wildcard and no silent
 skip (`spec/landed/edits/WP-149.md` gives source examples and "For Kiln"
 notes for widening):
 
+A **class** that the request's kind allows (WP-944; under an older kind every
+role refuses, as in the last column) is served in `type`, `nns`, `base`,
+`mem-init`, `elaborated`, `redecl`, `spec-target`, `expr` and `member`: edit
+(`spelled`, joined to `literal` with a declaration's own name). `using-decl`
+is edited when it names the class (`using T::T;`) or served by the
+follower's row of §9.2 (`using n::T;`). It is refused (`unsupported_role`) in
+`template`, which Kiln never records for a class that is no template, and in
+`using-directive`, `ns-alias`, `concept`, `designator`, `operator`,
+`ud-suffix` and `label`, none of which names a class
+(`refs.rs::wp944_role_table_of_a_class`). The other kinds:
+
 | `RefRole` | `Function` / `FunctionTemplate` | `Variable` / `VariableTemplate` | Kinds §9.1 does not allow yet (`unsupported` seed) |
 |---|---|---|---|
 | `expr` | edit (`spelled`) | edit (`spelled`) | refuse (`unsupported_role`); future: edit for `Field` (in member body), `Enumerator` |
-| `member` | edit (`spelled`) | edit (`spelled`, static data member) | refuse (`unsupported_role`); future: edit for `Field`, `Class` destructor `p->~X()` |
+| `member` | edit (`spelled`) | edit (`spelled`, static data member) | refuse (`unsupported_role`); future: edit for `Field` |
 | `template` | edit (`spelled`, `FunctionTemplate` only; non-template `Function`: refuse `unsupported_role` — unreachable: Kiln never records `template` for a non-template) | edit (`spelled`, `VariableTemplate` only; non-template `Variable`: refuse `unsupported_role` — unreachable: Kiln never records `template` for a non-template) | refuse (`unsupported_role`); future: edit for `ClassTemplate`, `AliasTemplate` |
 | `using-decl` | served by §9.2 `UsingDeclaration` follower row (refuse `unsupported_role` if no row) | served by §9.2 `UsingDeclaration` follower row | served by §9.2 `UsingDeclaration` row (target seed is `unsupported`) |
-| `elaborated` | edit (`spelled`, joins to `literal` with `decl_names`; **verifies only outside a class template**) | refuse (`unsupported_role` — unreachable: Kiln never records `elaborated` for a variable) | refuse (`unsupported_role`); future: edit for `Class`, `Enumeration` (`struct S;`, `friend class Y;`) |
+| `elaborated` | edit (`spelled`, joins to `literal` with `decl_names`; **verifies only outside a class template**) | refuse (`unsupported_role` — unreachable: Kiln never records `elaborated` for a variable) | refuse (`unsupported_role`); future: edit for `Enumeration` |
 | `spec-target` | edit (`spelled`, joins to `literal` with `decl_names`) | edit (`spelled`, joins to `literal` with `decl_names`) | refuse (`unsupported_role`); future: edit for `ClassTemplate` |
-| `redecl` | edit (`spelled`, joins to `literal` with `decl_names`) | edit (`spelled`, joins to `literal` with `decl_names`) | refuse (`unsupported_role`); future: edit for `Class`, `Enumeration` (`struct C::In {};`) |
-| `type` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Class`, `Enumeration`, `Alias` |
-| `nns` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Namespace`, `NamespaceAlias`, `Class`, `ClassTemplate`, `Enumeration`, `Alias` |
-| `base` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Class`, `ClassTemplate`, `Alias` |
-| `mem-init` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Field`, `Class` |
+| `redecl` | edit (`spelled`, joins to `literal` with `decl_names`) | edit (`spelled`, joins to `literal` with `decl_names`) | refuse (`unsupported_role`); future: edit for `Enumeration` |
+| `type` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Enumeration`, `Alias` |
+| `nns` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Namespace`, `NamespaceAlias`, `ClassTemplate`, `Enumeration`, `Alias` |
+| `base` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `ClassTemplate`, `Alias` |
+| `mem-init` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Field` |
 | `using-directive` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Namespace`, `NamespaceAlias` |
 | `ns-alias` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Namespace`, `NamespaceAlias` |
 | `concept` | refuse (`unsupported_role`) | refuse (`unsupported_role`) | refuse (`unsupported_role`); future: edit for `Concept` |
@@ -3603,6 +3632,10 @@ name: although Kiln records `using-decl` with the first declaration
 introduced, a using-declarator names an overload set (and may have hidden
 shadows), so the rename claims it through its `UsingDeclaration` follower
 row (§9.2) with a literal piece checked by the follower's rule.
+
+The name of a constructor or a destructor is a literal for the same reason:
+the front end's entity there is the member, whose key is not the class's, and
+the member's key, whose parent is the class, is what checks it (WP-944).
 
 A name token spelled like the old name that denotes an entity that is not
 a subject of the observer is claimed `keep` (§4.2).
@@ -3877,7 +3910,7 @@ Rename sets a subject's flags (§4.1), which refuse the run (§5.2):
 | `read_only` | a declaration of the entity is in a read-only file. A function that overrides one of a library is refused this way, through its link |
 | `unsupported` | another kind (§9.1); a constructor, destructor, operator, conversion function, literal operator or deduction guide reached through a link; an entity with C language linkage; `main`; a function of a virtual family linked to one that has no key (§9.2); a subject whose type is an unnamed class whose key cannot be computed (§9.2); a follower whose rule cannot be made (§9.2); a party of a follower that has no key (§9.2). A subject whose key follows a pattern member (a member of an instantiated specialisation of a class template, a follower of §9.2; a function defined as a friend in an instantiated class template; `digest.md` §3.4) keeps its rule (§4.1) and is **not** flagged: the digest accepts a rule on an instantiated member's key that gives exactly the key following gives (`docs/wp/WP-119.md` item 1), which the rename's rule does when the pattern member is renamed with it, and makes any other indeterminate (`key/rule-on-instantiated-member`), which verification reports; every subject in a class pattern (§9.2, `families::in_class_pattern`; a candidate and a using-declaration follower included), when the unit has a member named like the old name in an instantiated specialisation of any class template (not an explicit specialisation of the class) that the front end declares and links to no pattern (a member template explicitly specialised as a template, `template <> template <class U> void S<int>::g() {}`: which member it specialises is not recorded at this pin, so neither is its class). Otherwise a subject in a class pattern, a virtual seed or candidate included (`docs/wp/WP-120.md` item 2), is not flagged: in an observer that does not instantiate the class it has no follower and nothing is refused, provided every place the observer shows naming it is claimed or flags it (§9.2) |
 | `name_taken` | a scope the entity's name enters declares an entity named `new_name`, or a macro named `new_name` is defined in the unit (the rename reads the unit's preprocessing record, and `run` refuses a unit parsed without it, §9.7). The scopes a name enters are its semantic scope and, outwards from it, every transparent one: an unscoped enumeration, an anonymous union or struct, a linkage specification, `export`, an inline namespace (in both directions: a name in an inline namespace enters the enclosing one, and an entity declared there is taken for one in the inline namespace). A block-scope `extern` declaration enters its innermost enclosing namespace. For a namespace, every part of it the observer sees; for a class, the class and its bases at any depth, read from each class's definition; and a class derived from the entity's class that declares `new_name` (it hides the renamed member). A template parameter enters no scope: one named `new_name` takes nothing. `name_taken` is what one observer sees; it is set only where the unit sees both. A declaration of `new_name` of the same kind and signature in a unit that does not see the target is caught by verification, not by the rename: the run's rules apply in every observer (`verify.md` §2.1), so there it takes the target's key and the digest shows it removed and added (`crates/slip_digest/tests/rules/verify/name-taken-in-another-unit`). One of another signature, kind or class there is no clash (an overload, or a name no unit sees with the target) and verifies equal (`name-taken-in-another-unit-overload`) |
-| `unreachable` | the subject is referenced where the front end records no name token. For attribute arguments at this Kiln pin (`crates/slip_kiln/tests/written.rs` `wp160_attribute_arguments_probe`, `docs/wp/WP-160.md`): expression arguments of known GNU/Clang/standard attributes (`cleanup` / `gnu::cleanup`, `enable_if`, `diagnose_if`, `alignas`, `aligned` / `gnu::aligned`, `annotate`, `assume_aligned`, `[[assume(...)]]`), type arguments of known type-argument attributes (`clang::preferred_name`, `gsl::Owner`, `gsl::Pointer`), GNU-spelled thread-safety capability expressions (`__attribute__((guarded_by(...)))`, `pt_guarded_by`, `requires_capability`, Kiln WP-2170), and the second and later expression arguments of an unknown GNU attribute **are** recorded as written references, edited and verified (`hazard-attribute-argument`); **not** recorded at this pin (so not edited, and not detected as `unreachable` — left to verification or residue if they spell the old name): C++11-spelled thread-safety attributes (`[[clang::guarded_by(...)]]`, skipped unparsed as unknown), unknown C++11 attributes (`[[unknown(...)]]`), a lone identifier as the first argument of an unknown GNU attribute (`__attribute__((unknown(N)))`), identifier-argument attributes (`callback`), and string-literal linker-name attributes (`alias`, `ifunc`, `weakref`: strings, not name tokens). Field designators (`.x`) and `offsetof(S, x)` are recorded as `Role::Designator` in Kiln; rename targets functions and variables only (§9.1 does not allow `Field` yet), so a non-subject designator is `keep` and a designator naming a `Field` subject is refused `unsupported_role` (§9.3). A dependent friend specialisation in a class template (`friend void f<>(T);`), whose entry is `Role::Elaborated` `REF_DEPENDENT` (Kiln WP-3008), stays `unresolved` under `dependent: leave` (row 1 of §9.4 is still pending). Explicit instantiations of function templates, variable templates, and members of class template specialisations (`template void S<long>::f();`, `extern template void S<char>::f();`, and `template void S<int>::f();` after an explicit specialisation, WP-066 F4) are now reached by `Role::SpecTarget` and declaration rows (WP-149): their followers carry no `unreachable` flag and are edited and verified end to end (a hypothetical member explicit instantiation recorded in neither table stays `unreachable`). A friend naming a member of every specialisation of a class template (`template <class T> friend void n::S<T>::f();`) is now resolved by Kiln WP-3008 to a `Role::Elaborated` reference to the pattern member and edited (or refused `macro_body` if macro-spelled; verifies only outside a class template until `slip_digest` reads `ColdDeclData::friend_form`); only one whose qualifier names no single pattern (`template <class T> friend void n::S2<T, int>::f();`) stays `DEPENDENT` with no entity, is claimed `unresolved`, and flags every subject in a class pattern `unreachable` |
+| `unreachable` | the subject is referenced where the front end records no name token. A class (WP-944): it, or a constructor or a destructor of it, has a written declaration whose name `slip_kiln::written::decl_names` does not give (`compl T();`: the token before the name is not `~`). For attribute arguments at this Kiln pin (`crates/slip_kiln/tests/written.rs` `wp160_attribute_arguments_probe`, `docs/wp/WP-160.md`): expression arguments of known GNU/Clang/standard attributes (`cleanup` / `gnu::cleanup`, `enable_if`, `diagnose_if`, `alignas`, `aligned` / `gnu::aligned`, `annotate`, `assume_aligned`, `[[assume(...)]]`), type arguments of known type-argument attributes (`clang::preferred_name`, `gsl::Owner`, `gsl::Pointer`), GNU-spelled thread-safety capability expressions (`__attribute__((guarded_by(...)))`, `pt_guarded_by`, `requires_capability`, Kiln WP-2170), and the second and later expression arguments of an unknown GNU attribute **are** recorded as written references, edited and verified (`hazard-attribute-argument`); **not** recorded at this pin (so not edited, and not detected as `unreachable` — left to verification or residue if they spell the old name): C++11-spelled thread-safety attributes (`[[clang::guarded_by(...)]]`, skipped unparsed as unknown), unknown C++11 attributes (`[[unknown(...)]]`), a lone identifier as the first argument of an unknown GNU attribute (`__attribute__((unknown(N)))`), identifier-argument attributes (`callback`), and string-literal linker-name attributes (`alias`, `ifunc`, `weakref`: strings, not name tokens). Field designators (`.x`) and `offsetof(S, x)` are recorded as `Role::Designator` in Kiln; rename targets functions and variables only (§9.1 does not allow `Field` yet), so a non-subject designator is `keep` and a designator naming a `Field` subject is refused `unsupported_role` (§9.3). A dependent friend specialisation in a class template (`friend void f<>(T);`), whose entry is `Role::Elaborated` `REF_DEPENDENT` (Kiln WP-3008), stays `unresolved` under `dependent: leave` (row 1 of §9.4 is still pending). Explicit instantiations of function templates, variable templates, and members of class template specialisations (`template void S<long>::f();`, `extern template void S<char>::f();`, and `template void S<int>::f();` after an explicit specialisation, WP-066 F4) are now reached by `Role::SpecTarget` and declaration rows (WP-149): their followers carry no `unreachable` flag and are edited and verified end to end (a hypothetical member explicit instantiation recorded in neither table stays `unreachable`). A friend naming a member of every specialisation of a class template (`template <class T> friend void n::S<T>::f();`) is now resolved by Kiln WP-3008 to a `Role::Elaborated` reference to the pattern member and edited (or refused `macro_body` if macro-spelled; verifies only outside a class template until `slip_digest` reads `ColdDeclData::friend_form`); only one whose qualifier names no single pattern (`template <class T> friend void n::S2<T, int>::f();`) stays `DEPENDENT` with no entity, is claimed `unresolved`, and flags every subject in a class pattern `unreachable` |
 
 and claims `refuse` (§4.2) at a reference it found and cannot edit (§2.3),
 at a written reference to a subject in a role not served by §9.3's table
