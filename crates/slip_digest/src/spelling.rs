@@ -103,10 +103,13 @@ enum DefinitionEvidence {
     Resolved,
 }
 
-/// The candidates of a closed set, sorted and each once: the lookup mode, the
-/// key of the declaration denoted and the key of the declaration found.
+/// The lookup mode, the key of the declaration denoted and the key of the
+/// declaration found.
+type Candidate = (u8, Box<[u8]>, Box<[u8]>);
+
+/// The candidates of a closed set, sorted and each once.
 #[derive(PartialEq, Eq)]
-struct ClosedSet(Vec<(u8, Box<[u8]>, Box<[u8]>)>);
+struct ClosedSet(Vec<Candidate>);
 
 impl ClosedSet {
     /// The key by which the two images are compared (WP-967): the size of the
@@ -1874,13 +1877,9 @@ template<class T> int call",
             .replace("return ::acme", "return ::via");
         // The same functions, found through using-shadows of them (WP-967).
         assert_eq!(check(&using, "::via::pick"), [Spelling::Holds, Spelling::NotSeen]);
-        // The using-declaration stands before the second function.
-        let fewer = "namespace acme { template<class T> int pick(T); }
-namespace via { using ::acme::pick; }
-namespace acme { int pick(int); }
-template<class T> int call(T t) { return ::via::pick(t); }";
+        let fewer = using.replace("int pick(int);", "");
         assert!(matches!(
-            check(fewer, "::via::pick").as_slice(),
+            check(&fewer, "::via::pick").as_slice(),
             [Spelling::Fails { found: Some(_), .. }, Spelling::NotSeen]
         ));
         let resolved = moved.replace("template<class T> int pick(T); ", "");
@@ -2077,13 +2076,11 @@ template<class T> int call",
     /// to. No side has a key, and the image is not confirmed.
     #[test]
     fn wp967_an_open_set_has_no_key_by_the_function_either() {
-        let source = format!(
-            "namespace third {{ template <class From> bool isa(const From &); }}\n\
-             namespace acme {{ using namespace third; }}\n\
-             namespace legacy {{ using third::isa; }}\n\
-             namespace acme {{ template <class T> bool go(const T &v) {{ return isa(v); }} }}\n"
-        );
-        assert_eq!(key_after_move(&source), None);
+        let source = "namespace third { template <class From> bool isa(const From &); }\n\
+             namespace acme { using namespace third; }\n\
+             namespace legacy { using third::isa; }\n\
+             namespace acme { template <class T> bool go(const T &v) { return isa(v); } }\n";
+        assert_eq!(key_after_move(source), None);
         let image = source.replace("legacy", "acme");
         let closed = image.replace("return isa(v)", "return acme::isa(v)");
         // The key that the set would have if nothing could be added to it.

@@ -216,9 +216,9 @@ mod tests {
     /// without that line (WP-793).
     /// A reader without a movement still knows the sets that no movement
     /// changes. For any other set the answer is the reason for the collision.
-    /// `using third::look;` collides with what `acme::look` finds through the
-    /// using-directive. It would answer that call after the move, so the call
-    /// has no key, although the set is the same.
+    /// `acme::look` finds two functions through using-directives, and `using
+    /// third::look;` names one of them. In `acme` it would answer that call
+    /// alone, so the call has no key, although the set is the same.
     #[test]
     fn wp798_without_a_movement_only_an_unmoved_set_has_a_key() {
         let body = "namespace lib { template<class T> T mv(T &); }
@@ -229,7 +229,9 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
             "namespace acme {{ struct Dep {{}}; }}\nnamespace legacy {{ using acme::Dep; }}\n{body}"
         );
         let directive = format!(
-            "namespace third {{ template<class T> T look(T); }}\nnamespace acme {{ using namespace third; }}\n\
+            "namespace third {{ template<class T> T look(T); }}\n\
+             namespace fourth {{ template<class T> T look(T *); }}\n\
+             namespace acme {{ using namespace third; using namespace fourth; }}\n\
              namespace legacy {{ using third::look; }}\n{body}\
              namespace legacy {{ template<class T> void g(T y) {{ acme::look(y); }} }}\n"
         );
@@ -252,7 +254,9 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
             // With a movement every set has a key.
             let [mv, tw, by_using] = ["lib::mv", "d::tw", "d::mv"]
                 .map(|name| with.1.iter().find(|(text, _)| text == name).unwrap().1.unwrap());
-            assert!(with.0.is_ok() && mv != tw && mv != by_using, "{standard}: {with:?}");
+            assert!(with.0.is_ok() && mv != tw, "{standard}: {with:?}");
+            // `lib::mv` is one choice, with or without a using-declaration (WP-967).
+            assert_eq!(mv, by_using, "{standard}: {with:?}");
             // Without one the key of an unmoved set is the same.
             assert_eq!(with.2, Ok(with.1.len()), "{standard}");
             assert_eq!(beside, with, "{standard}");
