@@ -103,9 +103,9 @@
    "next_plan": 2,
    "net_loss": 3,
    "new_stays": {
-    "ownership_merge": 1,
     "diagnostic": 1,
-    "emitted": 1
+    "emitted": 1,
+    "ownership_merge": 1
    },
    "examples": [
     "clang::isValidAsciiIdentifier(llvm::StringRef, bool)",
@@ -213,8 +213,8 @@
    "net_loss": 38,
    "new_stays": {
     "S7/dependent_to_primary": 14,
-    "S7/primary_to_dependent": 15,
     "reach": 7,
+    "S7/primary_to_dependent": 15,
     "finding": 2
    },
    "examples": [
@@ -277,6 +277,187 @@
    "elapsed_s": 1583.22,
    "interval_s": 379.88,
    "pool_used_bytes": 10265952256
+  },
+  {
+   "judgment": 6,
+   "plan": 3,
+   "verify_round": 9223372036854775813,
+   "verify": {
+    "rejected": 95,
+    "not_parsed": 4,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 9,
+   "ladder_reasons": {
+    "finding": 5,
+    "diagnostic": 4
+   },
+   "other_issues": {
+    "spelling": 10
+   },
+   "first_diagnostics": [
+    {
+     "readers": 2,
+     "example": "IdentifierTable.cpp",
+     "message": "use of undeclared identifier 'tok'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "use of undeclared identifier 'diag'"
+    },
+    {
+     "readers": 1,
+     "example": "OpenCLOptions.cpp",
+     "message": "use of undeclared identifier 'OCL_C_11P'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 1031,
+    "verify.relaxed.strings": 30,
+    "verify.relaxed.attempts_accepted": 211,
+    "verify.relaxed.gained": 7083,
+    "verify.relaxed.refused": 7183,
+    "verify.relaxed.sets_only": 7183,
+    "verify.relaxed.assertion_pairs": 105,
+    "verify.relaxed.lost": 117,
+    "verify.relaxed.patterns": 1001,
+    "verify.relaxed.refused.no_unit": 7
+   },
+   "proposed_owned": 820,
+   "elapsed_s": 1826.44,
+   "interval_s": 243.22,
+   "pool_used_bytes": 8025563136,
+   "next_plan": 4,
+   "net_loss": 2,
+   "new_stays": {
+    "S7/primary_to_dependent": 1,
+    "finding": 1
+   },
+   "examples": [
+    "clang::IdentifierTable",
+    "clang::IdentifierInfo"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 7,
+   "plan": 4,
+   "verify_round": 9223372036854775814,
+   "verify": {
+    "not_parsed": 53,
+    "rejected": 50,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 58,
+   "ladder_reasons": {
+    "diagnostic": 53,
+    "finding": 5
+   },
+   "other_issues": {
+    "spelling": 10
+   },
+   "first_diagnostics": [
+    {
+     "readers": 49,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 2,
+     "example": "IdentifierTable.cpp",
+     "message": "use of undeclared identifier 'tok'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "use of undeclared identifier 'diag'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 113,
+    "verify.relaxed.gained": 5491,
+    "verify.relaxed.refused": 5578,
+    "verify.relaxed.sets_only": 5578,
+    "verify.relaxed.accepted": 572,
+    "verify.relaxed.assertion_pairs": 71,
+    "verify.relaxed.lost": 88,
+    "verify.relaxed.patterns": 549,
+    "verify.relaxed.refused.no_unit": 7,
+    "verify.relaxed.strings": 23
+   },
+   "proposed_owned": 818,
+   "elapsed_s": 2214.4,
+   "interval_s": 387.96,
+   "pool_used_bytes": 8930131968
+  },
+  {
+   "judgment": 8,
+   "plan": 4,
+   "verify_round": 9223372036854775815,
+   "verify": {
+    "rejected": 95,
+    "not_parsed": 4,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 9,
+   "ladder_reasons": {
+    "finding": 5,
+    "diagnostic": 4
+   },
+   "other_issues": {
+    "spelling": 10
+   },
+   "first_diagnostics": [
+    {
+     "readers": 2,
+     "example": "IdentifierTable.cpp",
+     "message": "use of undeclared identifier 'tok'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "use of undeclared identifier 'diag'"
+    },
+    {
+     "readers": 1,
+     "example": "OpenCLOptions.cpp",
+     "message": "use of undeclared identifier 'OCL_C_11P'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 1025,
+    "verify.relaxed.strings": 30,
+    "verify.relaxed.attempts_accepted": 210,
+    "verify.relaxed.gained": 7067,
+    "verify.relaxed.refused": 7184,
+    "verify.relaxed.sets_only": 7184,
+    "verify.relaxed.assertion_pairs": 105,
+    "verify.relaxed.lost": 118,
+    "verify.relaxed.patterns": 995,
+    "verify.relaxed.refused.no_unit": 7
+   },
+   "proposed_owned": 818,
+   "elapsed_s": 2450.76,
+   "interval_s": 236.36,
+   "pool_used_bytes": 9137668096,
+   "next_plan": 5,
+   "net_loss": 1,
+   "new_stays": {
+    "S6/pin": 1
+   },
+   "examples": [
+    "clang::(anonymous namespace)::OpenCLVersionID"
+   ],
+   "returned_to_move": 0
   }
  ]
 }
