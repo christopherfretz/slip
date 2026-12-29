@@ -1422,7 +1422,9 @@ satisfaction check has the ordered expression slots of the atom checks,
 including failed substitutions and short-circuited atoms. Its answer
 (`Substituted` or `Unsatisfied`) belongs in the stream.
 
-**Delegations.** Each recorded target is written as a mapped identity.
+**Delegations.** Each recorded target is written as a mapped identity; of a key
+that holds, only the targets its own substitution produced
+([`landed/digest/WP-937.md`](landed/digest/WP-937.md)).
 Tag 1 names a committed key. Tag 2 names a target Kiln proves trivial
 (`is_delegation_trivial`). Tag 3 names an unlinked target and refuses.
 The encodings are sorted bytewise and deduplicated. The target's own
@@ -1447,7 +1449,7 @@ the same template (until WP-341 it said `substitution/outcome` there).
 An account-complete attempt with a `SpecMiss` reports
 `substitution/row-miss`. The other causes follow (§10 "Every cause is
 kept").
-A zero own account with an unlinked direct edge increments
+A zero own account with an unlinked direct edge that is written increments
 `digest.substitution.account_disagree`.
 
 **What a partial match's Args slot holds.** An `Args` slot holds each
@@ -3678,7 +3680,7 @@ Digests are produced only for an observer whose shard is `ok`.
 Section 22 of the shard (`spec/model.md` §8; id 19 retired by WP-143).
 
 ```
-Digests     := scheme: uv                  26; changes whenever any stream, key or table of this spec changes (rule below)
+Digests     := scheme: uv                  27; changes whenever any stream, key or table of this spec changes (rule below)
                tu:     digest              H("slip.tu.v1", list<GroupSum>), groups in the order below
                groups: list<Group>         sorted by (class, file)
                alt:    opt<AltDigests>     WP-143: present only when some unit has an alternate
