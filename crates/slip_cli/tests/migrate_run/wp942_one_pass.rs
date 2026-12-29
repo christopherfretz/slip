@@ -2,6 +2,7 @@
 //! every reader is accepted, or it stops with `conflicts` and writes nothing.
 //! With `--back-out` units stay after a rejection, as before
 //! (`spec/landed/migrate/WP-942.md`).
+use super::emitted_images::failing;
 use super::wp438_judge::{run_text, run_to_end};
 use super::wp463_ladders::rows;
 use super::wp636_stays::control;
@@ -295,5 +296,37 @@ fn wp942_each_reader_counts_for_the_judge_that_accepted_it() {
         ];
         let ended = run("counts", standard, &files, "", "40", JUDGED);
         ended.published("moved 4/4, declared stays 0, waived 0", "complete", [1, 1, 1, 0]);
+    }
+}
+
+/// `--publish-unconfirmed` publishes a reader that the comparison refuses. That is no
+/// decision, so the reader is in the last count.
+#[test]
+fn wp942_a_released_reader_is_not_decided() {
+    let main = "namespace old { int f() { return 7; } }\nint main() { return old::f(); }\n";
+    for standard in STANDARDS {
+        let at = format!("wp942-released-{standard}");
+        let scratch = test_root(&at);
+        let root = scratch.to_path_buf();
+        let real = oracle::oracle().as_command_word().to_string_lossy().into_owned();
+        let compiler = format!("--compiler={real}={}", failing(&root).display());
+        let released = format!("--publish-unconfirmed={}", root.join("src/m.cpp").display());
+        for (released, stop, readers) in [
+            (None, (1, "conflicts"), [0, 0, 0, 1]),
+            (Some(&*released), (5, "refusal_free"), [0, 0, 0, 1]),
+        ] {
+            let mut options = with(JUDGED);
+            options.push(&compiler);
+            options.extend(released);
+            let (code, _, summary) =
+                run_to_end(&root, "40", main, "", &[], (&options, standard), |_| {});
+            assert_eq!(
+                (code, get_str(&summary, "stop_reason").unwrap()),
+                stop,
+                "{at}: {summary:?}"
+            );
+            let counts = PARTS.map(|part| get_u64(&summary, part).unwrap());
+            assert_eq!(counts, readers, "{at}: {summary:?}");
+        }
     }
 }

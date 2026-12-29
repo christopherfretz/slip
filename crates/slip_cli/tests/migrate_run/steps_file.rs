@@ -458,7 +458,7 @@ fn wp952_a_collision_and_an_image_that_does_not_parse_are_not_waivable() {
     for standard in STANDARDS {
         for (tag, dep, main, class, why) in [
             ("binds", pick, binds, "collision/binding", "a name is bound to another entity"),
-            ("again", taken, again, "spelling", "a reader of the item does not parse"),
+            ("again", taken, again, "collision/declaration", "a reader of the item does not parse"),
         ] {
             let root = test_root(&format!("wp952-{tag}-{standard}"));
             let mut program = differing(&root, standard);
@@ -563,7 +563,7 @@ fn wp952_a_rename_is_checked_and_not_done() {
         let root = test_root(&format!("wp952-rename it's-{standard}"));
         let mut program = renaming(&root, standard, main);
         // The kind decides which entity is meant.
-        let why = "is not applied: there is no `old::f2`; needs: rename-kind";
+        let why = "is not applied: there is no `old::f2`; nothing is called `old::f`";
         program.without_command("rename old::f f2 class\n", why);
         let why = "is not applied: there is no `old::g2`; nothing is called `old::g`";
         program.without_command("rename old::g g2\n", why);
@@ -598,6 +598,24 @@ fn wp952_a_member_function_is_renamed_and_checked() {
     }
 }
 
+/// §2: `slip rename` takes a class (WP-944), so there is a command with the kind and
+/// without it. The members follow.
+#[test]
+fn wp952_a_class_is_renamed_and_checked() {
+    let main = "namespace old { struct S { S() {} int k() { return 3; } }; }\n\
+                int main() { old::S s; return s.k(); }\n";
+    for (tag, step) in [("kind", "rename old::S S2 class\n"), ("none", "rename old::S S2\n")] {
+        for standard in STANDARDS {
+            let root = test_root(&format!("wp952-class-{tag}-{standard}"));
+            let mut program = renaming(&root, standard, main);
+            program.renames(step, "`old::S`");
+            assert!(program.main.contains("struct S2 { S2() {} int k()"), "{}", program.main);
+            program.checked(step);
+            assert_eq!(program.values(), [3, 3]);
+        }
+    }
+}
+
 /// §2: what still has the old name is found, whatever it is. `slip rename` does not take
 /// these, so there is no command.
 #[test]
@@ -616,9 +634,12 @@ fn wp952_every_kind_of_owned_declaration_with_the_old_name_is_still_there() {
         ("scoped", "namespace old { enum class E { x, y }; }\n", "E::x y", needs("enumerator")),
         ("enum", "namespace old { enum x { A }; }\n", "x y", needs("enumeration")),
         ("alias", "namespace old { using x = int; }\n", "x y", needs("alias")),
-        ("class", "namespace old { struct x { }; }\n", "x y", needs("class")),
-        ("class-kind", "namespace old { struct x { }; }\n", "x y class", needs("class")),
-        ("template", "namespace old { template <class T> struct x { }; }\n", "x y", needs("class")),
+        (
+            "template",
+            "namespace old { template <class T> struct x { }; }\n",
+            "x y",
+            needs("class template"),
+        ),
         (
             "linkage",
             "namespace old { extern \"C\" { int x(int) { return 0; } } }\n",

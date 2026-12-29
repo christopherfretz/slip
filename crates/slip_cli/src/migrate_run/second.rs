@@ -103,11 +103,12 @@ impl Said {
     }
 
     /// Each of `readers` readers in one part: by what it is accepted, or not
-    /// at all (WP-942).
+    /// at all (WP-942). The command line decides nothing: a reader that it only
+    /// publishes all the same is refused.
     fn decided(&self, readers: usize) -> Decided {
         let digest = self.digests.as_ref().map(|_| 0);
         let mut by = Decided { nobody: readers, digest, ..Decided::default() };
-        for reader in self.accepted_readers() {
+        for reader in self.accepted_readers().filter(|&reader| !self.released.contains(reader)) {
             if let Some(n) = by.digest.as_mut().filter(|_| self.by_digest.contains(reader)) {
                 *n += 1;
             }

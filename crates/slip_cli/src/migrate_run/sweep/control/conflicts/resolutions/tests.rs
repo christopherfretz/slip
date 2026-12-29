@@ -241,7 +241,7 @@ fn wp951_what_is_no_collision_has_no_true_resolution() {
 #[test]
 fn wp951_the_command_line_is_that_of_the_run() {
     let a = run();
-    let (words, line) = rename_command(&a, ("a::old::f", "f_old", Some("function"))).unwrap();
+    let (words, line) = rename_command(&a, 1, ("a::old::f", "f_old", Some("function"))).unwrap();
     let Ok(args::Invocation::Rename(rename)) = args::parse(&words) else { panic!("{words:?}") };
     assert_eq!(rename.source, a.source);
     assert_eq!((&rename.run.store, rename.run.jobs), (&a.run.store, Some(2)));
@@ -252,6 +252,10 @@ fn wp951_the_command_line_is_that_of_the_run() {
     let start = "slip rename --from a::old::f --to f_old --kind function --free-in neu --db x=/w/cdb.json \
                  --db y=/w/two.json";
     assert_eq!(line, format!("{start}{end}"));
+    // Every name is free in a destination that no file declares, and `slip rename`
+    // does not take such a one.
+    let (_, line) = rename_command(&a, 0, ("a::old::f", "f_old", Some("function"))).unwrap();
+    assert_eq!(line, format!("{}{end}", start.replace(" --free-in neu", "")));
 }
 
 #[test]
@@ -264,7 +268,7 @@ fn wp951_the_rename_command_has_every_option_of_the_run() {
     let words: Vec<OsString> = words.split_whitespace().map(Into::into).collect();
     let read = args::parse(&words);
     let Ok(args::Invocation::MigrateRun(a)) = read else { panic!("{read:?}") };
-    let (words, _) = rename_command(&a, ("a::old::f", "f_old", Some("function"))).unwrap();
+    let (words, _) = rename_command(&a, 1, ("a::old::f", "f_old", Some("function"))).unwrap();
     let Ok(args::Invocation::Rename(rename)) = args::parse(&words) else { panic!("{words:?}") };
     assert_eq!(rename.source, a.source);
     let files = &rename.options;

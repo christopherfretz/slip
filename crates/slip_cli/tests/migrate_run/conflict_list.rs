@@ -225,8 +225,12 @@ fn wp945_an_id_is_that_of_its_place_and_not_of_the_run() {
     let (a, b) = (user("a"), user("b"));
     let above = T_H.replace("namespace", "\nnamespace");
     let root = test_root("wp945-identity");
-    let bytes = || {
-        ["conflicts.json", "conflicts.txt"].map(|f| fs::read(root.join("rounds").join(f)).unwrap())
+    // The command of a rename has the options of the run, and so the number of workers.
+    let bytes = |workers: &str| {
+        ["conflicts.json", "conflicts.txt"].map(|f| {
+            let text = fs::read_to_string(root.join("rounds").join(f)).unwrap();
+            text.replace(&format!(" -j {workers} "), " -j N ")
+        })
     };
     let mut seen = Vec::new();
     let mut written = Vec::new();
@@ -243,7 +247,7 @@ fn wp945_an_id_is_that_of_its_place_and_not_of_the_run() {
         let (list, _) = judged(&root, main, &files, ("c++17", workers));
         let [item] = items(&list) else { panic!("{list:?}") };
         seen.push((id(item).to_owned(), get_str(item, "evidence").unwrap().to_owned(), at(item).1));
-        written.push(bytes());
+        written.push(bytes(workers));
     }
     assert_eq!(written[0], written[1], "one worker and four");
     assert_eq!(seen[0], seen[2], "an edit of another file");
@@ -502,7 +506,8 @@ fn twenty() -> String {
 }
 
 /// The error of a pasted name has no caret. It is where the macro is used, and
-/// about the declaration that it names.
+/// about the declaration that it names. No record has the key of a pasted name, so the
+/// collision is not shown to be one.
 #[test]
 fn wp945_each_pasted_name_is_an_item() {
     let neu = twenty();
@@ -522,7 +527,11 @@ fn wp945_each_pasted_name_is_an_item() {
         lines.sort_unstable();
         assert_eq!(lines, (first..first + 20).collect::<Vec<_>>(), "{text}");
         for item in items(&list) {
-            assert_eq!(what(item), REDEFINED, "{text}");
+            assert_eq!(
+                what(item),
+                ["spelling", "sema_redefinition", "gap", "not_parsed"],
+                "{text}"
+            );
             assert_eq!(place(get_field(item, "declaration").unwrap()).0, "neu.h", "{text}");
         }
     }
@@ -744,15 +753,17 @@ fn wp945_a_list_does_not_depend_on_where_the_tree_is() {
     assert_eq!(one.1, two.1);
 }
 
-/// The caret is in the body of the macro, which is one place for all of its uses.
-/// (The front end records no use of a macro without parentheses.)
+/// A collision is where the name of the mover is written, which for the body of a macro
+/// is one place for all of its uses. Each use is an item of its own.
 #[test]
-fn wp945_an_error_in_the_body_of_a_macro_is_where_the_macro_is_used() {
+fn wp945_a_collision_in_the_body_of_a_macro_is_an_item_for_each_use() {
     let neu = "#pragma once\nnamespace neu { struct T {}; namespace a { struct T {}; } }\n";
     let main = "#include \"dep/neu.h\"\n#define DECL() struct T {};\n\
                 namespace old { DECL() }\nnamespace old { namespace a { DECL() } }\nint main() {}\n";
     let root = test_root("wp945-body");
     let (list, text) = listed(&root, main, &[("dep/neu.h", neu)], "", &[]);
     let [t, u] = items(&list) else { panic!("{text}") };
-    assert_eq!([at(t), at(u)], [("m.cpp", 3, 17), ("m.cpp", 4, 31)], "{text}");
+    assert_eq!([at(t), at(u)], [("m.cpp", 2, 23); 2], "{text}");
+    assert_eq!([entities(t)[0][0], entities(u)[0][0]], ["old::T", "old::a::T"], "{text}");
+    assert_ne!(id(t), id(u), "{text}");
 }

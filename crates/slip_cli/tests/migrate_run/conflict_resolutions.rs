@@ -122,25 +122,29 @@ fn wp951_a_rename_comes_first_where_a_reader_is_later_than_cxx17() {
 #[test]
 fn wp951_an_error_has_a_workaround_and_a_report() {
     let main = "#include \"t.h\"\nnamespace old { struct Rest {}; }\n\
-                int main() { old::T t; (void)t; }\n";
-    let files = [("dep/neu.h", TAKEN), ("t.h", T_H)];
+                int main() { old::T1 t; (void)t; }\n";
+    // No record has the key of a name that a macro pastes.
+    let dep = "#pragma once\nnamespace neu { struct T1 { int v; }; }\n";
+    let paste = "#pragma once\n#include \"dep/neu.h\"\n#define CAT(a, b) a##b\n\
+                 namespace old { struct CAT(T, 1) {}; }\n";
+    let files = [("dep/neu.h", dep), ("t.h", paste)];
     for standard in ["c++17", "c++23"] {
         let root = test_root(&format!("wp951-spelling-{standard}"));
         let (list, _) = judged(&root, main, &files, (standard, "1"));
         let [item] = items(&list) else { panic!("{list:?}") };
         assert_eq!((what(item)[0], what(item)[2]), ("spelling", "gap"));
-        assert_eq!(steps(item), [[Some("stay"), Some("stay old::T"), None]]);
+        assert_eq!(steps(item), [[Some("stay"), Some("stay old::T1"), None]]);
         let [stay] = rows(item, "resolutions") else { panic!("{item:?}") };
         assert_eq!(get_field(stay, "workaround"), Some(&Value::Bool(true)));
         assert_eq!(get_field(stay, "command"), Some(&Value::Null));
         let report = get_str(item, "report").unwrap();
         let lines: Vec<_> = report.lines().collect();
         assert_eq!(lines[..2], ["class: spelling", "kind: sema_redefinition"]);
-        assert!(lines[2].starts_with("place: ") && lines[2].ends_with("/t.h:3:24"), "{report}");
+        assert!(lines[2].starts_with("place: ") && lines[2].ends_with("/t.h:4:24"), "{report}");
         assert!(lines[3].starts_with("witness: ") && lines[3].ends_with("/m.cpp"), "{report}");
         assert!(lines[4].starts_with("said: ") && lines[5].starts_with("tried: "), "{report}");
         let next = file(&root, "steps.next");
-        assert_eq!(next, "stay old::T\n");
+        assert_eq!(next, "stay old::T1\n");
         let (code, summary, out) = run_with(&root, main, &next, &files, (standard, "1"));
         assert_eq!((code, get_str(&summary, "stop_reason")), (0, Some("refusal_free")), "{out}");
     }
@@ -155,8 +159,10 @@ fn wp951_an_item_after_another_proposes_no_line() {
     let (list, _) = judged(&root, main, &[("dep/neu.h", TAKEN)], ("c++17", "1"));
     let [first, second] = items(&list) else { panic!("{list:?}") };
     assert_eq!(get_str(second, "after"), Some(id(first)));
-    assert_eq!(steps(second), [[Some("stay"), Some("stay old::U"), None]]);
-    assert_eq!(file(&root, "steps.proposed"), "stay old::T\n");
+    let rename = Some("rename old::U U_old class");
+    let expected = [[Some("rename"), rename, None], [Some("stay"), Some("stay old::U"), None]];
+    assert_eq!(steps(second), expected);
+    assert_eq!(file(&root, "steps.proposed"), "rename old::T T_old class\n");
 }
 
 #[test]
@@ -306,16 +312,18 @@ fn again_args(root: &Path, policy: &Path) -> Vec<OsString> {
 }
 
 /// Two names that the destination has, of which one run sees the first alone, and
-/// a third class that can move.
-const TWO: &str = "#include \"dep/neu.h\"\nnamespace old { struct Rest {}; struct T {}; }\n\
-                   namespace old { struct U {}; }\nint main() { old::T t; old::U u; (void)t; (void)u; }\n";
+/// a class that can move. No command renames an enumeration, so the one step is to stay.
+const TWO: &str = "#include \"dep/neu.h\"\nnamespace old { struct Rest {}; enum class T { a }; }\n\
+                   namespace old { enum class U { a }; }\n\
+                   int main() { old::T t{}; old::U u{}; (void)t; (void)u; }\n";
+const ENUMS: &str = "#pragma once\nnamespace neu { enum class T { b }; enum class U { b }; }\n";
 
 /// Run, take the steps, run again: the file that a run writes is the policy of the
 /// next one, with the same directory.
 #[test]
 fn wp951_the_next_file_is_a_policy_of_the_next_run() {
     let root = test_root("wp951-loop");
-    judged(&root, TWO, &[("dep/neu.h", TAKEN)], ("c++17", "1"));
+    judged(&root, TWO, &[("dep/neu.h", ENUMS)], ("c++17", "1"));
     let next = root.join("rounds/steps.next");
     assert_eq!(file(&root, "steps.next"), "stay old::T\n");
     let (code, out) = again(&root, &next);
@@ -339,7 +347,7 @@ fn wp951_the_next_file_is_a_policy_of_the_next_run() {
 #[test]
 fn wp951_a_given_policy_file_is_never_removed() {
     let root = test_root("wp951-given");
-    judged(&root, TWO, &[("dep/neu.h", TAKEN)], ("c++17", "1"));
+    judged(&root, TWO, &[("dep/neu.h", ENUMS)], ("c++17", "1"));
     let rounds = root.join("rounds");
     let all = "# mine\nstay old::T\nstay old::U\n";
     let link = root.join("link");
@@ -371,7 +379,7 @@ fn wp951_a_given_policy_file_is_never_removed() {
 #[test]
 fn wp951_a_policy_from_a_pipe_keeps_its_lines() {
     let root = test_root("wp951-pipe");
-    judged(&root, TWO, &[("dep/neu.h", TAKEN)], ("c++17", "1"));
+    judged(&root, TWO, &[("dep/neu.h", ENUMS)], ("c++17", "1"));
     let args = again_args(&root, Path::new("/dev/stdin"));
     let words: Vec<_> = args.iter().map(|word| word.to_str().unwrap()).collect();
     let line = format!("echo 'stay old::T' | SLIP_HARNESS=1 slip {}", words.join(" "));

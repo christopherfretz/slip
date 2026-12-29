@@ -97,6 +97,8 @@ pub(super) struct Names {
     /// The functions, and apart from them the rest, that a file declares which is
     /// not owned. A rename is of every one of the name.
     foreign: BTreeSet<(bool, Vec<Vec<u8>>)>,
+    /// How much of `--to` is a namespace already.
+    depth: u64,
 }
 
 impl Names {
@@ -104,6 +106,7 @@ impl Names {
         let mut names = Self::default();
         survey.declared_names(store, |found| {
             let foreign = !files.is_owned(&found.file);
+            names.depth = names.depth.max(found.depth);
             for d in found.destination {
                 names.taken.insert(d.ident.clone());
                 let path: Vec<_> = d.ns_path.iter().chain([&d.ident]).cloned().collect();
@@ -138,7 +141,8 @@ impl Names {
 
     #[cfg(test)]
     pub fn of(taken: &[&str]) -> Self {
-        Self { taken: taken.iter().map(|n| n.as_bytes().to_vec()).collect(), ..Self::default() }
+        let taken = taken.iter().map(|n| n.as_bytes().to_vec()).collect();
+        Self { taken, depth: 1, ..Self::default() }
     }
 
     /// The path of an entity that the destination has already.
@@ -236,7 +240,8 @@ impl Rules<'_> {
             return None;
         }
         let new = self.names.free(path.last()?, self.root)?;
-        let (words, command) = rename_command(self.args, (&from, &new, Some(kind)))?;
+        let (words, command) =
+            rename_command(self.args, self.names.depth, (&from, &new, Some(kind)))?;
         let needs = if args::parse(&words).is_err() {
             Some(RENAME_KIND)
         } else {

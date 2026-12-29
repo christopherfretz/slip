@@ -8,8 +8,9 @@ use slip_apply::Blobs as _;
 use slip_exec::store::Store;
 use slip_model::keys::{Key, KeyKind, Name, Parent};
 use slip_model::migrate::{
-    FACT_KIND_MEMBERS, FACT_KIND_READING, FACT_KIND_ROOT_ENTITIES, FactBlob, MembersFact,
-    MigrateRule, ReadingFact, RenameKind, RenameStep, RootEntitiesFact,
+    DestinationFact, DestinationKind, FACT_KIND_DESTINATION, FACT_KIND_MEMBERS, FACT_KIND_READING,
+    FACT_KIND_ROOT_ENTITIES, FactBlob, MembersFact, MigrateRule, ReadingFact, RenameKind,
+    RenameStep, RootEntitiesFact,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard, Status};
@@ -38,6 +39,19 @@ pub(super) struct Declared {
     /// The files with an indeterminate unit. A member of a class can have no key, and
     /// then no fact has its name, but the unit of the class is indeterminate.
     indeterminate: BTreeSet<Vec<u8>>,
+    /// How much of `--to` is a namespace already.
+    depth: u64,
+}
+
+/// How many leading parts of `--to` name a namespace that the file of `blob` declares.
+pub(super) fn destination_depth(
+    blob: &FactBlob,
+) -> std::result::Result<u64, slip_model::wire::Error> {
+    let Some(row) = blob.row(FACT_KIND_DESTINATION) else { return Ok(0) };
+    let decls = DestinationFact::from_bytes(row)?.decls;
+    let space = [DestinationKind::Namespace, DestinationKind::InlineNamespace];
+    let spaces = decls.iter().filter(|decl| space.contains(&decl.kind));
+    Ok(spaces.map(|decl| decl.depth).max().unwrap_or(0))
 }
 
 impl Declared {
@@ -67,6 +81,7 @@ impl Declared {
         bytes: &[u8],
     ) -> std::result::Result<(), slip_model::wire::Error> {
         let blob = FactBlob::from_bytes(bytes)?;
+        self.depth = self.depth.max(destination_depth(&blob)?);
         if !files.is_owned(&blob.file) {
             return Ok(());
         }
@@ -183,7 +198,7 @@ impl Declared {
             let todo = if there.iter().any(|(path, _)| self.linkage.contains(*path)) {
                 needs("name with C linkage")
             } else {
-                todo(step, &there, a)
+                self.todo(step, &there, a)
             };
             return Err(format!("not applied: `{}` is still there; {todo}", step.from));
         }
@@ -200,11 +215,62 @@ impl Declared {
             return Ok(());
         }
         let kind = step.kind.map(RenameKind::name);
-        let todo = match kind.filter(|kind| command(step, &step.from, Some(kind), a).is_none()) {
+        let todo = match kind.filter(|kind| self.command(step, &step.from, Some(kind), a).is_none())
+        {
             Some(kind) => needs(kind),
             None => format!("nothing is called `{}` that a command could rename", step.from),
         };
         Err(format!("not applied: there is no `{}`; {todo}", new.join("::")))
+    }
+
+    /// What the message says to do with the entities `there`, which still have the old name.
+    fn todo(
+        &self,
+        step: &RenameStep,
+        there: &[(&Path, Option<KeyKind>)],
+        a: &MigrateRunArgs,
+    ) -> String {
+        let paths: BTreeSet<_> = there.iter().map(|(path, _)| *path).collect();
+        let mut kinds: BTreeSet<_> = there.iter().map(|(_, kind)| *kind).collect();
+        if kinds.iter().any(|kind| !kind.is_some_and(follows)) {
+            kinds.retain(|kind| !kind.is_some_and(follows));
+        }
+        for kind in kinds {
+            let Some(kind) = kind else {
+                return "no record shows its kind, so there is no command".into();
+            };
+            // Its command is of a class that is no template.
+            if kind == KeyKind::ClassTemplate {
+                return needs("class template");
+            }
+            let line = RenameKind::ALL.into_iter().find(|of| of.has(kind));
+            let word = line.map_or(kind.name(), RenameKind::name);
+            if self.command(step, &step.from, Some(word), a).is_none() {
+                return needs(word);
+            }
+        }
+        let one =
+            paths.first().filter(|path| paths.len() == 1 && path.iter().all(|p| !p.is_empty()));
+        let Some(path) = one else {
+            return "no name of a command is that of this entity alone, for it is in an unnamed \
+                    namespace or in more than one scope"
+                .into();
+        };
+        let written = self.command(step, &path.join("::"), step.kind.map(RenameKind::name), a);
+        written.map_or_else(|| needs("name"), |command| format!("run\n{command}"))
+    }
+
+    /// The command that renames `from`, a `kind`. None if the parser of `slip rename` does
+    /// not take it.
+    fn command(
+        &self,
+        step: &RenameStep,
+        from: &str,
+        kind: Option<&str>,
+        a: &MigrateRunArgs,
+    ) -> Option<String> {
+        let (words, command) = rename_command(a, self.depth, (from, &step.to, kind))?;
+        matches!(args::parse(&words), Ok(Invocation::Rename(_))).then_some(command)
     }
 
     /// Whether `scope` is a class that can have a member that no fact has.
@@ -296,54 +362,17 @@ fn within(path: &[Vec<u8>], name: &str, ident: String) -> Path {
     out
 }
 
-/// What the message says to do with the entities `there`, which still have the old name.
-fn todo(step: &RenameStep, there: &[(&Path, Option<KeyKind>)], a: &MigrateRunArgs) -> String {
-    let paths: BTreeSet<_> = there.iter().map(|(path, _)| *path).collect();
-    let mut kinds: BTreeSet<_> = there.iter().map(|(_, kind)| *kind).collect();
-    if kinds.iter().any(|kind| !kind.is_some_and(follows)) {
-        kinds.retain(|kind| !kind.is_some_and(follows));
-    }
-    for kind in kinds {
-        let Some(kind) = kind else {
-            return "no record shows its kind, so there is no command".into();
-        };
-        let line = RenameKind::ALL.into_iter().find(|of| of.has(kind));
-        let word = line.map_or(kind.name(), RenameKind::name);
-        if command(step, &step.from, Some(word), a).is_none() {
-            return needs(word);
-        }
-    }
-    let one = paths.first().filter(|path| paths.len() == 1 && path.iter().all(|p| !p.is_empty()));
-    let Some(path) = one else {
-        return "no name of a command is that of this entity alone, for it is in an unnamed \
-                namespace or in more than one scope"
-            .into();
-    };
-    let written = command(step, &path.join("::"), step.kind.map(RenameKind::name), a);
-    written.map_or_else(|| needs("name"), |command| format!("run\n{command}"))
-}
-
 fn needs(kind: &str) -> String {
     format!("needs: rename-kind (`slip rename` takes no {kind})")
 }
 
-/// The command that renames `from`, a `kind`. None if the parser of `slip rename` does
-/// not take it.
-fn command(
-    step: &RenameStep,
-    from: &str,
-    kind: Option<&str>,
-    a: &MigrateRunArgs,
-) -> Option<String> {
-    let (words, command) = rename_command(a, (from, &step.to, kind))?;
-    matches!(args::parse(&words), Ok(Invocation::Rename(_))).then_some(command)
-}
-
 /// THE COMMAND LINE of a rename with the run's own database, files and store.
 /// None if a word of it is not text. The paths are absolute, so it runs in any
-/// directory. The list and the check of a `rename` line both print it.
+/// directory. The list and the check of a `rename` line both print it. `depth` is the
+/// [`destination_depth`] of the whole run.
 pub(super) fn rename_command(
     a: &MigrateRunArgs,
+    depth: u64,
     (from, to, kind): (&str, &str, Option<&str>),
 ) -> Option<(Vec<OsString>, String)> {
     let mut words: Vec<OsString> = Vec::new();
@@ -355,8 +384,11 @@ pub(super) fn rename_command(
     if let Some(kind) = kind {
         add("--kind", kind.into());
     }
-    // The new name is free where the migration takes the entity, too.
-    add("--free-in", a.to.clone());
+    // The new name is free where the migration takes the entity, too. `slip rename`
+    // refuses a namespace that nothing declares, and in such a one every name is free.
+    if a.to.to_str().is_some_and(|to| to.split("::").count() as u64 == depth) {
+        add("--free-in", a.to.clone());
+    }
     match &a.source {
         PlanSource::Plan(plan) => {
             let file = std::path::Path::new(plan);

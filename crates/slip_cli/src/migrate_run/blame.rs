@@ -67,6 +67,8 @@ pub(super) struct Declared {
     pub roots: Vec<RootEntityEntry>,
     /// The path of each namespace that an owned file opens, also an empty one.
     pub namespaces: Vec<Vec<Vec<u8>>>,
+    /// How many parts of `--to` name a namespace that the file declares.
+    pub depth: u64,
 }
 
 impl Survey {
@@ -155,6 +157,7 @@ impl Survey {
                 destination: names.map_or_else(Vec::new, |fact| fact.dest_decls),
                 roots: roots.map_or_else(Vec::new, |fact| fact.entities),
                 namespaces: openings.map(|opening| opening.namespace_path).collect(),
+                depth: super::renames::destination_depth(&blob).map_err(malformed)?,
                 file: blob.file,
             });
         }

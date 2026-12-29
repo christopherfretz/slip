@@ -110,7 +110,7 @@ fn wp953_an_equal_digest_needs_no_compiler() {
         assert!(ended.out.lines().any(|l| l == line), "{}", ended.out);
     }
     let without = without_a_compiler("call-off", &case, &[]);
-    assert_eq!(what(without.refused()), ["proof", "compiled"]);
+    assert_eq!(what(without.refused()), ["proof", "compiled/not_compared"]);
 }
 
 /// Without the option, and with `off`, nothing says a word of a digest.

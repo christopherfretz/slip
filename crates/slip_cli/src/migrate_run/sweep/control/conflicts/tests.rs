@@ -486,7 +486,8 @@ fn wp951_the_text_has_the_steps_before_what_is_near() {
         ]);
         let text = words(&json_obj(vec![("items", Value::Array(vec![item]))]));
         let (_, item) = text.split_once("\n\n").unwrap();
-        let lines: Vec<_> = item.lines().map(str::trim).collect();
+        // Without counts the header has an empty line more.
+        let lines: Vec<_> = item.trim_start().lines().map(str::trim).collect();
         assert!(lines.len() <= LINES, "{item}");
         let at = |what: &str| lines.iter().position(|line| line.starts_with(what));
         let last = |what: &str| lines.iter().rposition(|line| line.starts_with(what));
