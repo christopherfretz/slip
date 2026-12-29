@@ -91,8 +91,12 @@ fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
         KilnUnit::Equal => UnitVerdict::Equal,
         KilnUnit::EqualInCore => UnitVerdict::EqualInCore,
         KilnUnit::Different => UnitVerdict::Different,
-        KilnUnit::Unknown(Some((_, why))) => return OutcomeDigest::unknown(&why.to_string()),
-        KilnUnit::Unknown(None) => UnitVerdict::Unknown,
+        KilnUnit::Unknown(Some((_, why)))
+            if before.unknown.is_some() || after.unknown.is_some() =>
+        {
+            return OutcomeDigest::unknown(&why.to_string());
+        }
+        KilnUnit::Unknown(_) => UnitVerdict::Unknown,
         other => {
             return OutcomeDigest::unknown(&format!(
                 "the front end's verdict on the unit is {other:?}"
@@ -144,29 +148,47 @@ fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
     rows.append(&mut later);
     rows.truncate(LISTED_MAX);
     // The unit is judged by its rows and by what it has beside them.
-    let beside = match (before.unit, after.unit) {
+    // Kiln compares the order only for equal unit items. Its sequence guard
+    // can settle order without consulting effects. Label the parts for the log.
+    let describe = |part: &str, b, a| match (b, a) {
         (RowState::Digest(b), RowState::Digest(a)) if b == a => String::new(),
-        (RowState::Digest(_), RowState::Digest(_)) => {
-            "the items of the unit that no row has are not equal".to_owned()
-        }
-        (RowState::Unknown(why), _) | (_, RowState::Unknown(why)) => {
-            format!("the items of the unit that no row has: {why}")
-        }
-        states => format!("the items of the unit that no row has: {states:?}"),
+        (RowState::Digest(_), RowState::Digest(_)) => format!("{part}: different"),
+        (RowState::Unknown(why), _) => format!("{part}: source: {why}"),
+        (_, RowState::Unknown(why)) => format!("{part}: image: {why}"),
+        states => format!("{part}: {states:?}"),
     };
+    let mut unknown = matches!(said.init_order, KilnVerdict::Unknown(..))
+        || before.unit.unknown().is_some()
+        || after.unit.unknown().is_some();
+    let mut beside = describe("unit (items that no row has)", before.unit, after.unit);
+    if beside.is_empty() {
+        let seq = describe("order.sequence", before.order.sequence, after.order.sequence);
+        if !seq.is_empty() {
+            unknown |=
+                before.order.effects.unknown().is_some() || after.order.effects.unknown().is_some();
+            let effects = describe("order.effects", before.order.effects, after.order.effects);
+            if !effects.is_empty() {
+                beside = format!("{seq}; {effects}");
+            }
+        }
+    }
     // Compared apart from them, and the front end's verdict on the unit has it.
     let order = match said.init_order {
         KilnVerdict::Equal => String::new(),
         KilnVerdict::Different => {
-            "the unit starts its variables in another order, or other ones".to_owned()
+            "init_order: the unit starts its variables in another order, or other ones".to_owned()
         }
         KilnVerdict::Unknown(_, why) => {
-            format!("the order in which the unit starts variables: {why}")
+            format!("init_order: {why}")
         }
-        other => format!("the order in which the unit starts variables: {other:?}"),
+        other => format!("init_order: {other:?}"),
     };
     let beside: Vec<_> = [beside, order].into_iter().filter(|why| !why.is_empty()).collect();
     let beside = beside.join("; ");
+    if unknown && unit == UnitVerdict::Different {
+        // An unknown state cannot accompany rows marked different in the shard.
+        return OutcomeDigest::unknown(&beside);
+    }
     let unit = no_nearer(unit, live, !beside.is_empty());
     OutcomeDigest {
         unit,
