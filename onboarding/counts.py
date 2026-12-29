@@ -4,7 +4,8 @@
     counts.py --parse-out F --parse-err F
               [--summary F] [--rounds-dir D --store D --slip BIN]
 
-Every printed word is a word of this file, and every value is a whole number.
+Every printed word is a word of this file, or `judgment_` with the number of a
+judgment, and every value is a whole number.
 A word that a file holds is printed only if it is in the list below for its
 field. Anything else is counted under `other`. So no path, no name and no
 source text can come out, and an error prints a fixed text only.
@@ -278,7 +279,7 @@ ROW_PLACES = (
 # The words that this script puts around those.
 OWN = words("""
     accepted attempted by_class by_rule by_state census command control excluded forward_stop hold holds
-    job judged_control judgment_1 judgment_2 judgments listed no_outcome not_parsed not_waived origin
+    job judged_control judgments listed no_outcome not_parsed not_waived origin
     peak_rss_mib phase plan_1 plans reader readers refused_unit rejected round rounds run
     run_stop shard sites_by_reason stay_file stay_seeds_by_rule stay_unit stays stop taken tied
     total unpublished vbo verified verify_round wall_ms
@@ -292,6 +293,9 @@ ALL_WORDS = frozenset().union(
     CAUSE_STATES, CAUSE_AREAS, FIXED_CAUSES, FINDINGS, NOT_WAIVED_KINDS, CAUSES,
     CAUSE_FAMILIES, SPELL_CODES, KEY_KINDS, OWN, CLASS_HEADS, PLACES,
 )
+
+# The first word of the lines of one judgment.
+JUDGMENT = re.compile(r"judgment_[1-9][0-9]*\Z", re.ASCII)
 
 # An error prints one of these and nothing else.
 ERRORS = {
@@ -320,7 +324,7 @@ def emit(label, number):
     if type(number) is not int or type(label) is not str:
         raise Stop("label")
     for word in re.split("[ +:]+", label):
-        if word not in ALL_WORDS:
+        if word not in ALL_WORDS and not JUDGMENT.match(word):
             raise Stop("label")
     sys.stdout.write("%-64s %d\n" % (label, number))
 
@@ -567,9 +571,9 @@ def count_sides(label, sides):
     emit_tally(label + " by_class", map_keys(sides.get("pinned_by_class"), site_words))
 
 
-# The first two judgments.
+# Every judgment of the run, in order.
 
-def first_rounds(folder):
+def judged_rounds(folder):
     found = []
     try:
         names = os.listdir(folder)
@@ -583,7 +587,7 @@ def first_rounds(folder):
                 found.append(value)
     if not found:
         raise Stop("rounds")
-    return sorted(set(found))[:2]
+    return sorted(set(found))
 
 
 def shard_files(store, verify_round):
@@ -638,7 +642,7 @@ def kind_words(text):
 
 
 def count_judgments(rounds_dir, store, slip):
-    for i, verify_round in enumerate(first_rounds(rounds_dir), 1):
+    for i, verify_round in enumerate(judged_rounds(rounds_dir), 1):
         count_judgment("judgment_%d" % i, verify_round, store, slip)
 
 
