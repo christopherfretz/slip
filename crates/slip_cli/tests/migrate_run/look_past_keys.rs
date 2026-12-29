@@ -1,6 +1,6 @@
 //! WP-950, `spec/landed/migrate/WP-950.md`: which redefinitions are conflicts, and
 //! of whom. The rule, the image and the other declaration have to give one key.
-use super::conflict_list::{STANDARDS, entities, id, items, strings};
+use super::conflict_list::{STANDARDS, entities, items, strings};
 use super::look_past::{CLASS, REDEFINED, listed, of, past, run, run_with, seen_past};
 use super::*;
 
@@ -129,6 +129,42 @@ fn wp950_two_expansions_of_one_macro_are_two_collisions() {
     }
 }
 
+/// One error is of its own expansion alone, whatever the others of that macro are of.
+#[test]
+fn wp950_an_error_names_no_collision_of_another_expansion() {
+    let def = "#pragma once\n#define DEF(R, P) inline R pick(P) { return 1; }\n";
+    let taken = "#pragma once\nnamespace neu { DEF(int, char) DEF(int, int) }\n";
+    let main = "#include \"def.h\"\n#include \"dep/neu.h\"\n\
+                namespace old { DEF(long, char) DEF(int, int) }\nint main() {}\n";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp950-own-{standard}"));
+        let (list, _) = listed(&root, main, &[("def.h", def), ("dep/neu.h", taken)], standard, &[]);
+        let said: Vec<_> = items(&list).iter().map(|item| (of(item)[1], subjects(item))).collect();
+        let returns = ("sema_ovl_diff_return_type", vec!["old::pick(char)"]);
+        let redefined = ("sema_redefinition", vec!["old::pick(int)"]);
+        assert_eq!(said, [returns, redefined], "{list:?}");
+    }
+}
+
+/// Two declarations with the name of one argument stand at one place, and in one
+/// expansion.
+#[test]
+fn wp950_one_expansion_that_writes_two_collisions_has_two_items() {
+    let def = "#pragma once\n#define DEF(N) inline int N(char) { return 1; } \
+               inline int N(int) { return 1; }\n";
+    let taken = "#pragma once\nnamespace neu { DEF(pick) }\n";
+    let main = "#include \"def.h\"\n#include \"dep/neu.h\"\nnamespace old { DEF(pick) }\n\
+                int main() { return old::pick(1) - old::pick('a'); }\n";
+    for standard in STANDARDS {
+        let root = test_root(&format!("wp950-both-{standard}"));
+        let (list, _) = listed(&root, main, &[("def.h", def), ("dep/neu.h", taken)], standard, &[]);
+        assert_eq!(labels(&list), [[CLASS, "conflict"]; 2], "{list:?}");
+        let mut stayed = past(&list).1;
+        stayed.sort_unstable();
+        assert_eq!(stayed, ["old::pick(char)", "old::pick(int)"], "{list:?}");
+    }
+}
+
 /// The front end makes no declaration of what it refuses here, or none with a name
 /// that the program has. So no record shows two declarations of one key.
 fn limit(tag: &str, taken: &str, main: &str, standards: &[&str]) {
@@ -227,27 +263,30 @@ fn wp950_a_linkage_specification_hides_no_collision() {
     }
 }
 
-/// Once `T` stays, its opening would be split, and the table before it forbids
+/// Once `S` stays, its opening would be split, and the table before it forbids
 /// that: `V`, which another opening declares, stays too. The plan for it keeps `T`
-/// back as well, so what `T` hides is seen.
+/// back as well, so what the collisions hide is seen.
 #[test]
 fn wp950_what_an_opening_keeps_back_stays_beside_the_collision() {
     let main = "#include \"dep/neu.h\"\n#include \"v.h\"\nenum class Kind {\n\
                 #define HANDLE_VALUE(Name) Name##Val,\n#include \"table.def\"\n};\n\
-                namespace old { struct T {}; struct V { int v; }; }\n\
+                namespace old { struct S {}; struct V { int v; }; }\n\
+                namespace old { struct T {}; }\n\
                 namespace old { inline int pick(unsigned char) { return 2; } }\n\
-                int main() { old::T t; (void)t; old::V v{0}; char c = 0;\n\
+                int main() { old::S s; (void)s; old::T t; (void)t; old::V v{0}; char c = 0;\n\
                 return old::pick(c) - 2 + v.v; }\n";
-    let taken = "#pragma once\nnamespace neu { struct T { int v; }; \
+    let taken = "#pragma once\nnamespace neu { struct S { int v; }; struct T { int v; }; \
                  inline int pick(char) { return 1; } }\n";
     let v = "#pragma once\nnamespace old { struct V; }\n";
     let files = [("table.def", refused_openings::TABLE), ("v.h", v), ("dep/neu.h", taken)];
     for standard in STANDARDS {
         let root = test_root(&format!("wp950-opening-{standard}"));
         let (list, _) = listed(&root, main, &files, standard, &[]);
-        let [t, pick] = items(&list) else { panic!("{list:?}") };
-        assert_eq!((of(t), seen_past(pick)), (REDEFINED, vec![id(t)]));
+        // The second error of a reader can be a consequence of the first.
+        let [s, pick, t] = items(&list) else { panic!("{list:?}") };
+        assert_eq!([of(s), of(t)], [REDEFINED; 2]);
+        assert_eq!(seen_past(pick).len(), 2);
         assert_eq!(get_str(pick, "class"), Some("collision/binding"));
-        assert_eq!(past(&list), (1, vec!["old::T"]));
+        assert_eq!(past(&list), (1, vec!["old::S", "old::T"]));
     }
 }
