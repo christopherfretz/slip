@@ -184,7 +184,7 @@ fn s7_5_rule1_test1_the_keys_of_each_holder() {
                 "X<long>::m()",
                 "X<long>::m()::<definition>",
             ],
-            &["l"],
+            &["l", "l::<value>"],
         ];
         for (i, (&x, want)) in xs.iter().zip(want).enumerate() {
             let got = keys_of(s, d, Value::Expression(x)).expect("keys");
