@@ -1055,8 +1055,12 @@ mod tests {
             )]),
             cut_short: false,
             diagnostics: vec![
-                Diagnostic { message: "first error".into(), sites: vec![first] },
-                Diagnostic { message: "locationless".into(), sites: vec![] },
+                Diagnostic {
+                    id: "err_first".into(),
+                    message: "first error".into(),
+                    sites: vec![first],
+                },
+                Diagnostic { id: String::new(), message: "locationless".into(), sites: vec![] },
             ],
         };
         let read = |jobs, expected| {

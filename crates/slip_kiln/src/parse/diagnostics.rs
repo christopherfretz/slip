@@ -40,6 +40,8 @@ pub struct UnitEvidence {
 /// One error, with the written sites that Kiln supplies in its record.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
+    /// The front end's name of the error; empty if it gives none.
+    pub id: String,
     pub message: String,
     pub sites: Vec<Site>,
 }
@@ -82,7 +84,8 @@ impl UnitEvidence {
                 continue;
             }
             let sites = source.map_or_else(Vec::new, |source| source.sites(record, inputs));
-            self.diagnostics.push(Diagnostic { message: record.message.clone(), sites });
+            let id = record.id.map_or_else(String::new, |id| id.name().to_owned());
+            self.diagnostics.push(Diagnostic { id, message: record.message.clone(), sites });
         }
     }
 }

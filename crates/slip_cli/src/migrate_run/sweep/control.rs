@@ -13,6 +13,7 @@ use std::rc::Rc;
 #[cfg(test)]
 mod audit;
 mod compare;
+pub(in super::super) mod conflicts;
 mod late;
 mod prepare;
 mod proposals;
@@ -336,6 +337,18 @@ pub(super) fn run(
                 } else if let Value::Object(fields) = &mut trace {
                     let why = m.unpublished(&rejected, basis.tracks, &p);
                     fields.push(("unpublished".into(), why));
+                    let judged = conflicts::Judged {
+                        m: &m,
+                        refused: rejected.iter().map(|&id| Digest(id)).chain(outside).collect(),
+                        image: (&c.image.overlay, &c.image.movers),
+                        proposed: &movers,
+                        plan,
+                        owned: &owned,
+                        table: context.table,
+                        p: &p,
+                        basis,
+                    };
+                    fields.extend(judged.write()?.map(|at| (conflicts::FIELD.into(), at)));
                 }
                 gate = Some(m.verdict);
                 refutations = m.refutations;

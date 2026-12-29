@@ -616,6 +616,7 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     if let Some(dir) = &a.rounds_dir {
         fs::create_dir_all(dir).map_err(|e| Failure::Input(format!("{}: {e}", dir.display())))?;
+        sweep::control::conflicts::clear(dir)?;
     }
 
     // ----- Phase 2: multi-round fold -> plan -> reduce -> pin loop -----------
@@ -2663,6 +2664,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
         let _ = writeln!(out, "moved 0/{} ({final_stop_reason})", stopped.owned.len());
     } else if let Some(gate) = rounds.last().and_then(|r| r.publication.as_ref()) {
         write_not_verified(gate, out);
+    }
+    if let Some(ladders) = rounds.last().and_then(|r| r.ladder_report.as_ref()) {
+        sweep::control::conflicts::line(out, ladders);
     }
     Ok(if final_stop_reason == "fold_error" {
         status::FINDINGS

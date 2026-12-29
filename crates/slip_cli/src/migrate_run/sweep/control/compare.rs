@@ -1,5 +1,6 @@
 //! Compare one prepared image, and answer for each reader by itself. A
 //! comparison never moves a rung: proposals read its evidence later.
+use super::conflicts::{About, Found, found};
 use super::holds::{Place, RowId};
 use super::*;
 use crate::migrate_run::{UnitTrack, issues};
@@ -36,6 +37,8 @@ pub(super) struct Measured {
     pub rows: Rows,
     pub verdict: publication::Verdict,
     pub refutations: Vec<issues::Issue>,
+    /// The names that a reader found bound to another entity.
+    pub found: Vec<Found>,
     pub evidence: Evidence,
     pub publishes: bool,
     /// The readers of tier `unverified`, with their reasons, and whether
@@ -61,6 +64,8 @@ pub(super) struct Rows {
     first: BTreeMap<protocol::Digest, protocol::Digest>,
     /// What each row is in every plan. One without an entry has no place.
     ids: BTreeMap<(protocol::Digest, protocol::Digest), RowId>,
+    /// What each error and each finding says of itself.
+    abouts: BTreeMap<(protocol::Digest, protocol::Digest), About>,
     /// The readers whose rows name each of `Measured::units`, and those of
     /// `Measured::around`.
     pub named: BTreeMap<Digest, BTreeSet<Digest>>,
@@ -76,6 +81,21 @@ impl Rows {
     /// Say where this row is.
     pub fn place(&mut self, row: Digest, id: RowId) {
         self.ids.insert((id.reader.0, row.0), id);
+    }
+
+    pub fn describe(&mut self, id: Digest, row: Digest, about: About) {
+        self.abouts.insert((id.0, row.0), about);
+    }
+
+    /// The rows of one reader: the reason, its evidence, where it is and what
+    /// it says of itself.
+    pub fn of(
+        &self,
+        id: Digest,
+    ) -> impl Iterator<Item = (Digest, &'static str, &Value, Option<&RowId>, Option<&About>)> {
+        self.all.range((id.0, [0; 32])..=(id.0, [0xff; 32])).map(|(key, (reason, detail))| {
+            (Digest(key.1), *reason, detail, self.ids.get(key), self.abouts.get(key))
+        })
     }
 
     /// The issue of a split has no reader, but its rows here have one.
@@ -363,6 +383,7 @@ impl Engine<'_, '_> {
             requests,
             rows,
             refutations: judged.blame.refutations,
+            found: found(&report, &image.overlay),
             verdict: judged.verdict,
             // The diagnostics are rows by now.
             evidence: Evidence { diagnosed: BTreeMap::new(), inputs: None, ..evidence },
@@ -469,7 +490,10 @@ impl Engine<'_, '_> {
                 inputs: self.reads(id, opened),
                 ..Default::default()
             };
-            let mut add = |row: Digest, is: RowId, detail, at: &mut dyn Iterator<Item = &Site>| {
+            let mut add = |row: Digest,
+                           (is, about): (RowId, Option<About>),
+                           detail,
+                           at: &mut dyn Iterator<Item = &Site>| {
                 let mut key = row;
                 let mut n = 0;
                 while !reader.rows.insert(key.0) {
@@ -487,6 +511,9 @@ impl Engine<'_, '_> {
                 }
                 rows.add(id, key, is.kind.0, detail);
                 rows.place(key, is);
+                if let Some(about) = about {
+                    rows.describe(id, key, about);
+                }
             };
             let placed = |reason, place| RowId { place: Some(place), ..RowId::bare(id, reason) };
             if verdict.rejected.contains_key(&id) {
@@ -494,12 +521,13 @@ impl Engine<'_, '_> {
                 for (i, d) in unit.iter().flat_map(|u| &u.diagnostics).enumerate() {
                     let at = blame.diagnostic_sites.get(&(id, i)).into_iter().flatten();
                     let detail = blame::diagnostic_detail(d);
-                    let is = RowId::error(id, d, overlay);
+                    let is = (RowId::error(id, d, overlay), Some(About::error(i, d, overlay)));
                     add(rows::diagnostic(d, overlay), is, detail, &mut { at });
                 }
                 for (i, f) in report.ladder_findings(&id).iter().enumerate() {
                     let at = blame.finding_sites.get(&(id, i)).into_iter();
                     let is = RowId::finding(id, "finding", f, overlay);
+                    let is = (is, Some(About::finding(i, f, overlay)));
                     add(rows::finding(f, overlay), is, blame::finding_detail(f), &mut { at });
                 }
             }
@@ -507,18 +535,18 @@ impl Engine<'_, '_> {
                 let ladders = &self.p.ladders;
                 let slot = proposals::site_id(ladders, at, ladders.sites[at].chosen());
                 let is = placed("binding", Place::of_site(at));
-                add(rows::named("binding", slot), is, Value::Null, &mut [at].into_iter());
+                add(rows::named("binding", slot), (is, None), Value::Null, &mut [at].into_iter());
             }
             for unit in splits.get(&id).into_iter().flatten() {
                 let detail = Value::Str(unit.to_string());
                 let mut at = parts.get(unit).into_iter().flatten();
                 let is = placed(issues::SPLIT, Place::Key(*unit));
-                add(rows::named(issues::SPLIT, *unit), is, detail, &mut at);
+                add(rows::named(issues::SPLIT, *unit), (is, None), detail, &mut at);
             }
             if let Some(why) = unplanned {
                 let row = rows::named("map_failed", Digest([0; 32]));
                 let is = RowId::bare(id, "map_failed");
-                add(row, is, Value::Str(why.into()), &mut std::iter::empty());
+                add(row, (is, None), Value::Str(why.into()), &mut std::iter::empty());
             }
             if !reader.accepted && reader.rows.is_empty() {
                 let why = reasons(o);
@@ -582,6 +610,7 @@ impl Engine<'_, '_> {
                 rows.add(id, key, "unverified", detail.clone());
                 if let Some(is) = ids.get(n) {
                     rows.place(key, is.clone());
+                    rows.describe(id, key, About::finding(n, &found[n], image.overlay));
                 }
             }
             let listed = listed.into_iter().map(|(_, detail)| detail).collect();

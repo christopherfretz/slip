@@ -3651,7 +3651,11 @@ mod tests {
         let mut unit = UnitEvidence {
             openings: BTreeMap::default(),
             cut_short: true,
-            diagnostics: vec![Diagnostic { message: "provisional".into(), sites: vec![] }],
+            diagnostics: vec![Diagnostic {
+                id: String::new(),
+                message: "provisional".into(),
+                sites: vec![],
+            }],
         };
         assert!(!retry_stopped_overlay(&mut unit, false, true));
         assert_eq!(unit.diagnostics.len(), 1);

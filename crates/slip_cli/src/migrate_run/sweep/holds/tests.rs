@@ -26,7 +26,7 @@ fn error(message: &str, sites: &[(Kind, u32)]) -> Diagnostic {
     let Content { size, content } = text(7);
     let file = FileRef { path: b"/a.h".to_vec(), size, content };
     let at = |&(kind, lo): &(Kind, u32)| At { file: file.clone(), lo, hi: lo + 1, kind };
-    Diagnostic { message: message.into(), sites: sites.iter().map(at).collect() }
+    Diagnostic { id: String::new(), message: message.into(), sites: sites.iter().map(at).collect() }
 }
 
 fn row(message: &str, lo: u32) -> RowId {

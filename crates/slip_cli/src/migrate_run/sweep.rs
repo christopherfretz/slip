@@ -3253,6 +3253,7 @@ mod physical_tests {
                     openings: BTreeMap::new(),
                     cut_short: false,
                     diagnostics: vec![Diagnostic {
+                        id: String::new(),
                         message: "tag collision".into(),
                         sites: vec![DiagSite {
                             file: FileRef { path: FILE.to_vec(), size, content: digest },

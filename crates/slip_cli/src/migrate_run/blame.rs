@@ -1302,6 +1302,7 @@ mod tests {
 
     fn diag(sites: &[(Kind, u32)]) -> Diagnostic {
         Diagnostic {
+            id: String::new(),
             message: "bad reference".into(),
             sites: sites
                 .iter()

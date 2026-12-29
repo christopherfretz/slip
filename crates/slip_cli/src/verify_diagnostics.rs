@@ -137,7 +137,7 @@ pub(crate) fn write_ladder(
     let mut e = Encoder::new();
     e.digest(&plan).digest(&id).bool(unit.cut_short).count(unit.diagnostics.len());
     for diagnostic in &unit.diagnostics {
-        e.str(&diagnostic.message).count(diagnostic.sites.len());
+        e.str(&diagnostic.id).str(&diagnostic.message).count(diagnostic.sites.len());
         for site in &diagnostic.sites {
             let input = inputs
                 .binary_search(&site.file)
@@ -180,7 +180,7 @@ pub(crate) fn read_ladder(
     }
     let mut diagnostics = Vec::new();
     for _ in 0..count {
-        let message = d.str().ok()?.to_owned();
+        let (id, message) = (d.str().ok()?.to_owned(), d.str().ok()?.to_owned());
         let mut sites = Vec::new();
         for _ in 0..d.count().ok()? {
             let kind = *KINDS.get(usize::try_from(d.uv().ok()?).ok()?)?;
@@ -193,7 +193,7 @@ pub(crate) fn read_ladder(
             }
             sites.push(Site { file: file.clone(), lo, hi, kind });
         }
-        diagnostics.push(Diagnostic { message, sites });
+        diagnostics.push(Diagnostic { id, message, sites });
     }
     let mut openings = std::collections::BTreeMap::new();
     for _ in 0..d.count().ok()? {
@@ -216,6 +216,7 @@ pub(crate) fn read_ladder(
 pub(crate) fn unavailable(shard: &Shard) -> UnitEvidence {
     let diagnostics = (0..shard.outcome.errors.max(1))
         .map(|i| Diagnostic {
+            id: String::new(),
             message: if i == 0 {
                 shard.outcome.message.clone()
             } else {

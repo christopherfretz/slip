@@ -30,7 +30,7 @@ pub(super) struct RowId {
 
 /// The offset before the edits of one in the text that a row speaks of. None
 /// if that is neither the text of the image nor the one it was made from.
-fn original(image: &Overlay, path: &[u8], buffer: Content, offset: u64) -> Option<u64> {
+pub(super) fn original(image: &Overlay, path: &[u8], buffer: Content, offset: u64) -> Option<u64> {
     let Some(file) = image.find(path).map(|i| &image.files[i]) else { return Some(offset) };
     if file.post == buffer {
         return Some(blame::before(image, path, offset));

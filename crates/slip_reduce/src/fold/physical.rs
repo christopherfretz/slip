@@ -7,6 +7,7 @@ use crate::ladder::Range;
 use slip_model::Digest;
 use slip_model::designator::Designator;
 use slip_model::edits::TokenRange;
+use slip_model::keys::KeyKind;
 use slip_model::migrate::{BarrierKind, HoldClass, HoldRow, ReadingFact, RouteKind, UnitRef};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -30,6 +31,9 @@ pub struct Physical {
     pub outside: BTreeMap<Vec<u8>, BTreeSet<Digest>>,
     reaches: Vec<(Vec<u8>, HoldRow)>,
     labels: BTreeMap<Digest, String>,
+    kinds: BTreeMap<Digest, KeyKind>,
+    /// The owned entities that the destination has already.
+    residents: BTreeMap<Digest, (KeyKind, String)>,
     written: ByExtent<BTreeSet<Digest>>,
     /// Name tokens of owned, file-written tags. Only a judge diagnostic
     /// on the token can turn one into a new comparison site.
@@ -167,6 +171,7 @@ impl Physical {
         let rule = &options.rule;
         for (&key, info) in entities {
             self.labels.insert(key, info.name.clone());
+            self.kinds.insert(key, info.kind);
             if let Some(d) = &info.designator {
                 self.names.insert(key, (info.namespace_path.clone(), d.clone()));
             }
@@ -267,8 +272,26 @@ impl Physical {
     }
 
     /// The names of the units that are local to one file, for the reports.
-    pub(super) fn name_locals(&mut self, names: impl Iterator<Item = (Digest, String)>) {
-        self.labels.extend(names);
+    pub(super) fn name_locals(&mut self, names: impl Iterator<Item = (Digest, KeyKind, String)>) {
+        for (key, kind, name) in names {
+            self.labels.insert(key, name);
+            self.kinds.insert(key, kind);
+        }
+    }
+
+    pub(super) fn name_residents(
+        &mut self,
+        residents: impl Iterator<Item = (Digest, KeyKind, String)>,
+    ) {
+        self.residents.extend(residents.map(|(key, kind, name)| (key, (kind, name))));
+    }
+
+    pub fn kind(&self, key: &Digest) -> Option<KeyKind> {
+        self.kinds.get(key).copied()
+    }
+
+    pub fn resident(&self, key: &Digest) -> Option<(KeyKind, &str)> {
+        self.residents.get(key).map(|(kind, name)| (*kind, name.as_str()))
     }
 
     /// Diagnostic name for a stay and the pin that caused it.
@@ -665,7 +688,10 @@ fn wp820_the_name_and_then_the_place_choose_a_tie() {
         let again = vec![row(5, first), row(9, second), row(12, first)];
         table.declarations = [(b"/a.h".to_vec(), again)].into();
         assert_eq!(of(&table), ties(tie));
-        table.name_locals([(first, "f".into()), (second, "g".into())].into_iter());
+        table.name_locals(
+            [(first, KeyKind::Function, "f".into()), (second, KeyKind::Function, "g".into())]
+                .into_iter(),
+        );
         table.declarations = [(b"/a.h".to_vec(), vec![row(9, first), row(5, second)])].into();
         assert_eq!(of(&table), ties(tie));
     }

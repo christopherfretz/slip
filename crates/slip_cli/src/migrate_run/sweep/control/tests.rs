@@ -463,6 +463,7 @@ pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> 
         publishes: false,
         unverified: vec![],
         unchanged: IdenticalFold::default(),
+        found: vec![],
     }
 }
 
