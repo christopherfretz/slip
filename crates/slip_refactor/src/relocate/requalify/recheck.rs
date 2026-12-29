@@ -28,9 +28,10 @@ pub enum Failure {
 
 fn subject(error: DeclIdentityMoveError) -> Option<DeclId> {
     use DeclIdentityMoveError::{
-        ConflictingSelection, DestinationAmbiguous, DestinationCollision, InvalidNamespacePath,
-        InvalidRetainedSpecialization, InvalidSelection, InvalidStay,
-        SpecializationWithoutTemplate, StayInUnnamedNamespace, StayIsSpecialization, Unkeyable,
+        ConflictingSelection, DestinationAmbiguous, DestinationCollision,
+        DestinationInlineMismatch, InvalidNamespacePath, InvalidRetainedSpecialization,
+        InvalidSelection, InvalidStay, SpecializationWithoutTemplate, StayInUnnamedNamespace,
+        StayIsSpecialization, Unkeyable,
     };
     match error {
         InvalidNamespacePath => None,
@@ -42,9 +43,9 @@ fn subject(error: DeclIdentityMoveError) -> Option<DeclId> {
         | ConflictingSelection(d)
         | SpecializationWithoutTemplate(d)
         | Unkeyable(d) => Some(d),
-        DestinationAmbiguous { incoming, .. } | DestinationCollision { incoming, .. } => {
-            Some(incoming)
-        }
+        DestinationAmbiguous { incoming, .. }
+        | DestinationCollision { incoming, .. }
+        | DestinationInlineMismatch { incoming, .. } => Some(incoming),
     }
 }
 
@@ -140,7 +141,9 @@ pub fn recheck_definitions(
 mod tests {
     use super::*;
     use crate::case_scratch::Scratch;
-    use slip_kiln::kiln::definition_lookup::DeclIdentityMoveError as Error;
+    use slip_kiln::kiln::definition_lookup::{
+        DeclIdentityMoveError as Error, DestinationCollisionKind,
+    };
     use slip_kiln::{ParseOptions, tree::Tree};
 
     #[test]
@@ -156,7 +159,17 @@ mod tests {
             Error::ConflictingSelection(d),
             Error::SpecializationWithoutTemplate(d),
             Error::Unkeyable(d),
-            Error::DestinationCollision { incoming: d, existing: other },
+            Error::DestinationCollision {
+                incoming: d,
+                existing: other,
+                kind: DestinationCollisionKind::Clash,
+            },
+            Error::DestinationCollision {
+                incoming: d,
+                existing: other,
+                kind: DestinationCollisionKind::Redundant,
+            },
+            Error::DestinationInlineMismatch { incoming: d, existing: other },
             Error::DestinationAmbiguous { incoming: d, scope: other },
         ] {
             assert_eq!(subject(error), Some(d), "{error:?}");

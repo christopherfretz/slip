@@ -49,22 +49,32 @@ pub fn with_judged_move<R>(
     Ok(f(&map))
 }
 
-/// The name of an error without the declarations that it has, whose ids mean
-/// nothing outside their parse and would make one reason many. A namespace that
-/// moves whole to a path that the source has is told from two entities that
-/// collide there.
+/// Name the two sides of a collision while the parse is alive. Declaration
+/// ids are local to that parse and cannot identify either side in a report.
 fn refusal(ast: &Ast, error: &DeclIdentityMoveError) -> String {
-    let namespace = |d: DeclId| ast.decls.get(d).kind() == DeclKind::Namespace;
-    if let DeclIdentityMoveError::DestinationCollision { incoming, existing } = *error
-        && namespace(incoming)
-        && namespace(existing)
-    {
-        return "DestinationCollision of the namespace".to_owned();
+    use DeclIdentityMoveError::{
+        ConflictingSelection, DestinationAmbiguous, DestinationCollision,
+        DestinationInlineMismatch, InvalidNamespacePath, InvalidRetainedSpecialization,
+        InvalidSelection, InvalidStay, SpecializationWithoutTemplate, StayInUnnamedNamespace,
+        StayIsSpecialization, Unkeyable,
+    };
+    match *error {
+        DestinationCollision { incoming, existing, kind } => {
+            let name = |d| slip_digest::display_name(ast, d);
+            format!("DestinationCollision {kind:?}: `{}` and `{}`", name(incoming), name(existing))
+        }
+        DestinationInlineMismatch { .. } => "DestinationInlineMismatch".into(),
+        DestinationAmbiguous { .. } => "DestinationAmbiguous".into(),
+        InvalidNamespacePath => "InvalidNamespacePath".into(),
+        InvalidSelection(_) => "InvalidSelection".into(),
+        InvalidStay(_) => "InvalidStay".into(),
+        StayInUnnamedNamespace(_) => "StayInUnnamedNamespace".into(),
+        StayIsSpecialization(_) => "StayIsSpecialization".into(),
+        InvalidRetainedSpecialization(_) => "InvalidRetainedSpecialization".into(),
+        ConflictingSelection(_) => "ConflictingSelection".into(),
+        SpecializationWithoutTemplate(_) => "SpecializationWithoutTemplate".into(),
+        Unkeyable(_) => "Unkeyable".into(),
     }
-    let mut words = format!("{error:?}");
-    let end = words.find(|c: char| !c.is_alphanumeric()).unwrap_or(words.len());
-    words.truncate(end);
-    words
 }
 
 /// What the front end is told of a plan.
