@@ -1,6 +1,9 @@
 //! WP-979, `spec/landed/migrate/WP-979.md`: a reader that verify's records refuse is
 //! asked of its outcome digest too. All programs are reduced from real code.
-use super::super::emitted_images::gccs;
+use super::super::emitted_images::{compiled_by, gccs};
+use super::super::equal_undecided::value;
+use super::super::wp438_judge::run_text;
+use super::super::wp463_ladders;
 use super::*;
 
 const STANDARDS: [&str; 2] = ["c++17", "gnu++23"];
@@ -358,7 +361,169 @@ int other() { return legacy::say(); }\n";
         for key in PARTS {
             assert_eq!(get_u64(list, key), ended.count(key), "{key}");
         }
+        // Nor does the trace say that it holds the image back.
+        let control = wp463_ladders::report(&ended.ran.summary).get("judged_control").unwrap();
+        let held = rows(control.get("unpublished").unwrap(), "readers").iter();
+        let held: Vec<_> = held.map(|of| get_str(of, "main").unwrap()).collect();
+        assert!(matches!(held[..], [main] if main.ends_with("other.cpp")), "{held:?}");
         let readers = get_field(list, "readers").unwrap();
         assert_eq!(["accepted", "refused"].map(|key| get_u64(readers, key)), [Some(1); 2]);
+    }
+}
+
+/// A line of the steps file that is about nothing stops the run, also where the digest
+/// accepts every reader.
+#[test]
+fn wp979_a_stale_line_publishes_nothing() {
+    let line = "waive 0123456789abcdef 0123456789abcdef \"x\"\n";
+    for standard in STANDARDS {
+        let [_, (run, _)] = Run::equal("stale", standard);
+        let root = test_root(&format!("wp979-stale-{standard}"));
+        let compiler = clang();
+        let options = [&JUDGED[..], &FIRST].concat();
+        let files = [("dep/dep.h", &*run.dep)];
+        let end = |steps| {
+            run_text(&root, "40", run.main, steps, &files, (&options, standard), |db| {
+                compiled_by(db, compiler.path.to_str().unwrap());
+            })
+        };
+        let written = || ["final.patch", "vfs.json"].map(|file| root.join(file).exists());
+        let (code, out) = end("");
+        assert_eq!((code, written()), (0, [true; 2]), "{out}");
+        let (code, out) = end(line);
+        assert_eq!((code, written()), (3, [false; 2]), "{out}");
+        assert!(out.contains("stale: the list has no such item"), "{out}");
+    }
+}
+
+/// The digest accepts one reader, and the line `waive-class name-text` the other. The
+/// line has to answer for its own alone.
+#[test]
+fn wp979_an_overruled_reader_beside_one_that_a_line_accepts() {
+    let dep = format!("inline void fail(const char *) {{}}\n{TEXT}{METHOD}{STAYS}");
+    let other = "#include \"dep/dep.h\"
+namespace legacy {
+struct Other { METHOD(bool, blocked, (const vend::Missing &)) };
+int check(int x) { if (x) fail(__PRETTY_FUNCTION__); return x; }
+}
+int other() { return legacy::Other().blocked(legacy::vend::Missing()) + legacy::check(0); }\n";
+    for standard in STANDARDS {
+        for mode in MODES {
+            let mut run = Run::new("line", standard, &dep, MESSAGE);
+            let files = [("other.cpp", other)];
+            let ended = run.beside(of_clang, &mode, &files);
+            assert_eq!(items(&ended), [["change/name_text", "name_text"]], "{}", ended.out);
+            run.policy = "waive-class name-text \"names in the log only\"\n";
+            let ended = run.beside(of_clang, &mode, &files);
+            run.published(&ended);
+            assert_eq!(PARTS.map(|key| ended.count(key).unwrap()), [1, 0, 0, 1], "{}", ended.out);
+            let [(main, _)] = &overruled(&ended)[..] else { panic!("{}", ended.out) };
+            assert_eq!(*main, "m.cpp");
+            let first = "waived_name_text 1 readers / 1 rows";
+            assert!(ended.out.lines().next().unwrap().contains(first), "{}", ended.out);
+        }
+    }
+}
+
+/// The destination has a function that the moved call finds, and its own stays.
+const RIVAL: &str = "namespace legacy { constexpr int f(int) { return 1; } }
+namespace acme { constexpr int f(long) { return 2; } }
+#define CALL_F(x) f(x)\n";
+const LIVE: &str = "#include \"lib.h\"\nint main() { return legacy::live(); }\n";
+
+/// A header whose `entity` calls the function, beside one that the program calls.
+fn unused(entity: &str) -> String {
+    format!(
+        "#pragma once\n#include \"dep/dep.h\"\n\
+         namespace legacy {{ {entity} inline int live() {{ return 0; }} }}\n"
+    )
+}
+
+const LIMIT: &str = "inline constexpr int kLimit = CALL_F(1);";
+const INLINE: &str = "inline int g() { return CALL_F(1); }";
+const TEMPLATE: &str = "template <class T> int g(T) { return CALL_F(1); }";
+
+/// The value of `kLimit` under `root` in a reader of its own.
+fn limit(tree: &Path, standard: &str, root: &str) -> i32 {
+    let own = tree.parent().unwrap().join(format!("limit-{root}"));
+    fs::create_dir_all(&own).unwrap();
+    for file in ["lib.h", "dep/dep.h"] {
+        let to = own.join(file);
+        fs::create_dir_all(to.parent().unwrap()).unwrap();
+        fs::copy(tree.join(file), to).unwrap();
+    }
+    let main = format!("#include \"lib.h\"\nint main() {{ return {root}::kLimit; }}\n");
+    fs::write(own.join("m.cpp"), main).unwrap();
+    value(&clang(), standard, &own, "-O0")
+}
+
+/// A known limit. The digest judges what a reader emits. A call in the header finds
+/// another function in the image, and no given build emits that code: the reader is
+/// accepted, and the summary names the rows that refused it.
+#[test]
+fn wp979_known_limit_code_no_build_emits_is_not_judged() {
+    let cases: [(&str, &str, &[&str]); 3] = [
+        (
+            "limit-constant",
+            LIMIT,
+            &["Changed legacy::kLimit", "DerivedChanged legacy::kLimit::<value>"],
+        ),
+        ("limit-inline", INLINE, &["Changed legacy::g()"]),
+        (
+            "limit-template",
+            TEMPLATE,
+            &["Changed template <class> int legacy::g(type-parameter-0-0)"],
+        ),
+    ];
+    for (tag, entity, refusing) in cases {
+        let lib = unused(entity);
+        for standard in STANDARDS {
+            let run = Run::new(tag, standard, RIVAL, LIVE);
+            for mode in MODES {
+                let ended = run.beside(of_clang, &mode, &[("lib.h", &lib)]);
+                run.published(&ended);
+                assert_eq!(ended.table("refused", "equal"), 1, "{tag}: {}", ended.out);
+                let [(main, told)] = &overruled(&ended)[..] else { panic!("{}", ended.out) };
+                assert_eq!((*main, told.iter().eq(refusing)), ("m.cpp", true), "{told:?}");
+                if entity == LIMIT {
+                    // What the ruling accepts: a reader that no given build has would see it.
+                    let limits = [("src", "legacy"), ("image", "acme")]
+                        .map(|(tree, root)| limit(&ended.ran.root.join(tree), standard, root));
+                    assert_eq!(limits, [1, 2], "{}", ended.ran.at);
+                }
+            }
+        }
+    }
+}
+
+/// The other half: a reader that uses the entity emits it, so its own digest differs.
+/// It is refused, and nothing is published for the one that does not use it either.
+#[test]
+fn wp979_a_reader_that_uses_it_is_refused() {
+    for (tag, entity, uses) in [
+        ("uses-constant", LIMIT, "legacy::kLimit"),
+        ("uses-inline", INLINE, "legacy::g()"),
+        ("uses-template", TEMPLATE, "legacy::g(0)"),
+    ] {
+        let lib = unused(entity);
+        let user = format!("#include \"lib.h\"\nint n() {{ return {uses}; }}\n");
+        for standard in STANDARDS {
+            let run = Run::new(tag, standard, RIVAL, LIVE);
+            for mode in MODES {
+                let files = [("lib.h", &*lib), ("n.cpp", &*user)];
+                let ended = run.beside(of_clang, &mode, &files);
+                assert_eq!(ended.table("refused", "different"), 1, "{tag}: {}", ended.out);
+                assert_eq!(ended.table("refused", "equal"), 1, "{tag}: {}", ended.out);
+                assert!(listed_kinds(&ended).contains(&"Changed".to_owned()), "{}", ended.out);
+                for item in rows(ended.conflicts.as_ref().unwrap(), "items") {
+                    let readers = get_field(item, "readers").unwrap();
+                    let witness = get_str(readers, "witness").unwrap();
+                    assert!(witness.ends_with("n.cpp"), "{tag}: {witness}");
+                }
+                let [(main, _)] = &overruled(&ended)[..] else { panic!("{}", ended.out) };
+                assert_eq!(*main, "m.cpp", "{tag}");
+                assert_eq!(PARTS.map(|key| ended.count(key).unwrap()), [1, 0, 0, 1]);
+            }
+        }
     }
 }

@@ -9,7 +9,7 @@ use crate::migrate_run::second;
 use slip_model::Phase;
 use slip_model::designator::{Designator, DesignatorHow};
 use slip_model::keys::Name;
-use slip_model::outcome_digest::UnitVerdict;
+use slip_model::outcome_digest::{Components, OutcomeRow, RowKind, RowVerdict, UnitVerdict};
 use slip_model::verdict::{Site as Mark, Where};
 use slip_verify::run::migration::Undecided as OpenRows;
 
@@ -867,6 +867,8 @@ fn wp979_an_equal_digest_speaks_against_proof_rows_alone() {
     refused("more than rows", &|of| of.by_rows = false, "more against it than rows");
     refused("a row that is not written", &|of| of.more = 1, "not every row of it is recorded");
     refused("no verdict", &|of| of.lost = true, "it has no verdict");
+    let unread: fn(&mut Measured) = |m| m.unread.extend([(READER, RecheckFailure::Unavailable)]);
+    refused("a place that nothing decided", &|of| of.more_of = unread, "it has no verdict");
     refused("an image that is wrong", &|of| of.but_for = None, IMAGE);
     for stop in [protocol::Stop::ReaderRetryDisagreed, protocol::Stop::RegressionWithoutDifference]
     {
@@ -882,4 +884,45 @@ fn wp979_an_equal_digest_speaks_against_proof_rows_alone() {
         let said = overruled(|of| of.over = second::tests::over(READER, unit, None));
         assert_eq!(said, Ok(vec![]), "{unit:?}");
     }
+}
+
+/// WP-979: a reader in which a name finds another entity is not offered to the line
+/// `waive-class name-text`, though only a name's text differs in its digest.
+#[test]
+fn wp979_a_collision_is_not_offered_as_a_name_in_a_string() {
+    let named = |name: &str| {
+        let name = name.as_bytes().to_vec();
+        let of = Name::Identifier(name.clone());
+        (
+            vec![],
+            Designator { scope: vec![], name: of, spelling: name, how: DesignatorHow::Declared },
+        )
+    };
+    let mut table = Physical::default();
+    table.names.extend([(MOVER, named("f")), (FOUND, named("f"))]);
+    let row = Arc::new(OutcomeRow {
+        kind: RowKind::Function,
+        verdict: RowVerdict::EqualInCore,
+        components: Components::NAME_TEXT,
+        reason: String::new(),
+        name: "old::f()".into(),
+        file: b"/s/a.h".to_vec(),
+        offset: 10,
+        key: Some(1),
+    });
+    let offered = |found: Vec<Found>| {
+        let rows = judged_rows(&[open_finding(FindingKind::Changed, 2, 3)]);
+        let mut m = Measured { found, rows, ..nothing() };
+        m.by_rows.insert(READER);
+        let over = second::tests::over(READER, UnitVerdict::EqualInCore, None).unwrap();
+        m.verdict.over.insert(READER, Over { name_text: [row.clone()].into(), ..over });
+        of(&m, &table, |judged| {
+            let index = Index::new(judged.m, &judged.p.ladders, &[]);
+            let rows = judged.own_rows(READER, &index, None);
+            let collides = rows.iter().any(|row| row.class == Class::Binding);
+            (collides, judged.over_name_text(READER, &index).is_some())
+        })
+    };
+    assert_eq!(offered(vec![]), (false, true));
+    assert_eq!(offered(vec![found(FOUND)]), (true, false));
 }
