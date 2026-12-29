@@ -212,10 +212,10 @@
    "next_plan": 3,
    "net_loss": 38,
    "new_stays": {
-    "S7/primary_to_dependent": 15,
-    "S7/dependent_to_primary": 14,
+    "finding": 2,
     "reach": 7,
-    "finding": 2
+    "S7/dependent_to_primary": 14,
+    "S7/primary_to_dependent": 15
    },
    "examples": [
     "clang::FileID",
@@ -334,8 +334,8 @@
    "next_plan": 4,
    "net_loss": 2,
    "new_stays": {
-    "finding": 1,
-    "S7/primary_to_dependent": 1
+    "S7/primary_to_dependent": 1,
+    "finding": 1
    },
    "examples": [
     "clang::IdentifierTable",
@@ -1254,6 +1254,98 @@
    "elapsed_s": 6724.82,
    "interval_s": 356.86,
    "pool_used_bytes": 8192180224
+  },
+  {
+   "judgment": 24,
+   "plan": 12,
+   "verify_round": 9223372036854775831,
+   "verify": {
+    "rejected": 91,
+    "not_parsed": 8,
+    "vbo": 3,
+    "verified": 2
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 8,
+   "ladder_reasons": {
+    "diagnostic": 8
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 7,
+     "example": "M68k.cpp",
+     "message": "no template named 'OSTargetInfo'"
+    },
+    {
+     "readers": 1,
+     "example": "OpenMPKinds.cpp",
+     "message": "use of undeclared identifier 'OMPC_SCHEDULE_static'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 10,
+    "verify.relaxed.accepted": 4,
+    "verify.relaxed.strings": 3,
+    "verify.relaxed.patterns": 1
+   },
+   "proposed_owned": 322,
+   "elapsed_s": 6922.86,
+   "interval_s": 198.04,
+   "pool_used_bytes": 8399159296,
+   "next_plan": 13,
+   "net_loss": 17,
+   "new_stays": {
+    "file": 11,
+    "unverifiable": 6
+   },
+   "examples": [
+    "clang::ExternalPreprocessingRecordSource",
+    "clang::MacroExpansion",
+    "clang::MacroDefinitionRecord",
+    "clang::targets::addMinGWDefines(const llvm::Triple &, const clang::LangOptions &, clang::MacroBuilder &)"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 25,
+   "plan": 13,
+   "verify_round": 9223372036854775832,
+   "verify": {
+    "rejected": 86,
+    "not_parsed": 15,
+    "vbo": 3
+   },
+   "verify_accepted": 3,
+   "verify_refused": 101,
+   "refuted_readers": 15,
+   "ladder_reasons": {
+    "diagnostic": 15
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 14,
+     "example": "ARC.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 1,
+     "example": "OpenMPKinds.cpp",
+     "message": "use of undeclared identifier 'OMPC_SCHEDULE_static'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 12,
+    "verify.relaxed.accepted": 32,
+    "verify.relaxed.patterns": 29,
+    "verify.relaxed.strings": 3
+   },
+   "proposed_owned": 305,
+   "elapsed_s": 7296.92,
+   "interval_s": 374.06,
+   "pool_used_bytes": 8388825088
   }
  ]
 }
