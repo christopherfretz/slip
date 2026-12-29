@@ -442,13 +442,13 @@ fn a_class_that_make_unique_allocates_in_another_unit_stays_in_a_closed_world() 
 /// that image published (WP-980).
 #[test]
 fn a_class_that_is_only_placed_moves_when_the_run_folds_again() {
-    let _back_out = back_out::back_out();
     fn programs() -> Vec<Program> {
         let unit = "#define B(N) namespace legacy { } int N::f() { return 3; }\n\
                     namespace legacy { int f(); }\nB(legacy)\n";
         let body = "new (*this) Ent(1); if (legacy::f() != 3) return 1;";
         vec![Program { unit, ..program("again", CTOR, "private", "", body) }]
     }
+    let _back_out = back_out::back_out();
     for standard in STANDARDS {
         let options = [&["--judged-control"][..], CLOSED].concat();
         let ran = migrate("again", standard, programs(), &options, |_| ());
