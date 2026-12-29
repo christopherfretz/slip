@@ -485,8 +485,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Transform, Vec<Extra<'_>>, Digest)
     let owned = dec_bytes_list(&mut d, &mut o.owned_at)?;
     let readonly = dec_bytes_list(&mut d, &mut o.readonly_at)?;
     o.rebuilt = d.offset();
-    let rebuilt =
-        if opened.version >= SINCE_REBUILT { dec_bytes_list(&mut d, &mut o.rebuilt_at)? } else { Vec::new() };
+    let rebuilt = if opened.version >= SINCE_REBUILT {
+        dec_bytes_list(&mut d, &mut o.rebuilt_at)?
+    } else {
+        Vec::new()
+    };
     o.indivisible = d.offset();
     let indivisible = d.bool()?;
     o.rename = d.offset();
@@ -631,9 +634,7 @@ pub(super) fn read(v: &Value) -> JResult<(Transform, OwnedExtras)> {
             new_name: read_bytes(new_name, &at.key("new_name"))?,
             dependent: read_enum(dependent, &at.key("dependent"))?,
             free_in: match free_in {
-                Some(v) => {
-                    read_list(v, &at.key("free_in"), |n, at| read_list(n, at, read_bytes))?
-                }
+                Some(v) => read_list(v, &at.key("free_in"), |n, at| read_list(n, at, read_bytes))?,
                 None => Vec::new(),
             },
         })

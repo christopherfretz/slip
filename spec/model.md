@@ -698,6 +698,7 @@ the same bytes.
 | 56 | differing_rows | no | `list<DifferingRow>` (§8.15; WP-799): the rows that differ and that `verify` leaves to the comparison of the compiled code, with the functions and classes where each happened; phase `verify`, status `ok`, verdict `mismatch`, non-empty. Critical: a reader that predates it refuses the shard |
 | 57 | symbols | no | `digest`: the content id of the `FactBlob` (`migrate.md` §2.1) of the main file that holds two rows: of fact kind 41, with the front end's symbols of the image the job parsed (WP-713), and of fact kind 42, with whose they are (WP-863): the source's from a `map` job, the image's from a `verify` job, and only in a migration that compares what the compilers write. Which of the names, `migrate.md` §2.1 says. Status `ok`. Critical. |
 | 58 | relaxed | no | `list<Accepted>` (§8.11; WP-187): the pairs that step 2r accepted; phase `verify`, status `ok`, verdict `verified` or `mismatch`, non-empty. Critical: a reader that predates it refuses the shard |
+| 59 | free_in | no | `FreeIn` (`edits.md` §9.5; WP-943): `{ declared: list<uv> (strictly ascending indices in the request's `free_in`), taken: bool }`: which namespaces of a rename's `free_in` this observer declares, and whether the new name is taken there or by a macro; phase `map`, only with `edits` (32) of a run that did not fail, present exactly when the request has the list. Critical: a reader that predates it refuses the shard |
 | 64 | read_only_cuts | no | `ReadOnlyCuts` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §9.3, §9.4): `{ cuts: list<ReadOnlyCut> (non-empty, at most 16, strictly ascending by file), cuts_more: uv (0 unless cuts has 16) }`, each `ReadOnlyCut` `{ file: path, entered: list<path> (strictly ascending, at most 16), entered_more: uv (0 unless entered has 16), tainted: list<path> (strictly ascending, at most 16), tainted_more: uv (0 unless tainted has 16) }` with at least one of `entered` or `tainted` non-empty: read-only files that cut an include chain to owned or rebuilt code (entered directly or WP-180 guard-skip tainted), regardless of `cmd.directory` or `--readonly`; informational (does not affect the verdict); phase `verify`, status `ok` |
 | 65 | made_by | no | `MadeBy` (ignorable, `>= FIRST_IGNORABLE`; §8.13; `migrate.md` §10.1): `{ tool: digest, files: digest }`, the image of the process that wrote the shard and the `Ownership` blob id its map job carried (WP-254 fix round 3, design 254r2 §1.2); phase `map`, present only with `facts` (40) |
 | 66 | causes | no | `Causes` (ignorable, `>= FIRST_IGNORABLE`; `verify.md` §4 step 5 "Causes" and "What was not waived", §7.1): `{ names: list<str>, findings: list<{ finding: uv, cause: uv }>, not_waived: list<{ rule: str, cause: str, kind: str, keys: uv }> }`: `names` strictly ascending, each 1 to 4096 bytes and named by some entry of `findings`; `findings` strictly ascending by `finding`, each an index of the verdict's `findings` whose finding is `indeterminate` or `derived_indeterminate` with a key, its `cause` an index of `names`; `not_waived` strictly ascending by `(rule, cause, kind)`, `rule` one of `inputs`, `r1` to `r5`, each string 1 to 4096 bytes, `keys` not 0, empty beside `by_outcome` (49); not both lists empty; phase `verify`, status `ok`, verdict `mismatch`; informational (no verdict and no state reads it) |
@@ -749,7 +750,7 @@ package WP-117, 29 by WP-111, 31 by WP-135, 32 by WP-139, 33 by WP-118,
 22 and 23 by WP-143, 34 by WP-144, 35 by WP-150, 36 and 37 by WP-154,
 38 by WP-174, 40 and 41 by WP-175, 42 by WP-187 (45 since WP-189 FR2, 54 since WP-713, 58 since WP-891),
 43 by WP-172, 44 by WP-180 (fix round 4), 46 by WP-193, 47 by WP-180 (limit (iii)
-follow-up), 48 by WP-220 (fix round 2) and 39 by WP-294, plus 52 by WP-477, 56 by WP-799 and 57 by WP-713 as critical sections, and 64 by the read-only includer diagnostic
+follow-up), 48 by WP-220 (fix round 2) and 39 by WP-294, plus 52 by WP-477, 56 by WP-799, 57 by WP-713 and 59 by WP-943 as critical sections, and 64 by the read-only includer diagnostic
 (`read_only_cuts`), 65 by WP-254 (`made_by`), 66 by the cause census of
 the outcome tier (`causes`), 67 by the blame detail of the verify report
 (`blame`, WP-287) and 68 by the one-sided derived key diagnostic (`one_sided_derived`) as ignorable sections (an older reader skips one without
@@ -2056,7 +2057,7 @@ wrong type is an error naming the JSON path (`sections.observers[3].main`).
   `"token_use"`, `"watched_rows"`, `"insertions"`, `"facts"`, `"consulted"`,
   `"owned_lists"`, `"ownership_pending"`, `"relaxed"`, `"cmdline_skipped"`,
   `"rule_use"` (48), `"by_outcome"` (49), `"incomplete"` (50),
-  `"pending_sites"` (52, a digest string), `"differing_rows"` (56, §8.15), `"read_only_cuts"` (64, ignorable), `"made_by"` (65,
+  `"pending_sites"` (52, a digest string), `"differing_rows"` (56, §8.15), `"free_in"` (59), `"read_only_cuts"` (64, ignorable), `"made_by"` (65,
   ignorable), `"causes"` (66, ignorable), `"blame"` (67, ignorable),
   `"one_sided_derived"` (68, ignorable). Their members are
   named as the fields of `digest.md` §11, `verify.md` §6 and §9.1,

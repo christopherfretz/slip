@@ -22,10 +22,11 @@ pub(crate) struct Found {
 
 /// This observer's answer; `None` when the request has no `free_in`. The
 /// declarations are those `name_taken` is decided from (`ctx.named.new`)
-/// and the scopes they enter (`entered`: an inline namespace, a linkage
-/// specification and an unscoped enumeration are seen through), read
-/// without a subject. One place is given for each namespace: the first in
-/// unit order.
+/// and each `using enum` that introduces the name, and the scopes are those
+/// they enter (`entered`: an inline namespace, a linkage specification and
+/// an unscoped enumeration are seen through), read without a subject. One
+/// place is given for each namespace: the first in unit order, a `using
+/// enum` last.
 pub(crate) fn answer(ctx: &Ctx<'_, '_, '_>) -> Option<(FreeIn, Vec<Found>)> {
     let wanted = &ctx.request.free_in;
     if wanted.is_empty() {
@@ -33,15 +34,22 @@ pub(crate) fn answer(ctx: &Ctx<'_, '_, '_>) -> Option<(FreeIn, Vec<Found>)> {
     }
     let ast = ctx.unit.ast();
     let mut declared: BTreeSet<usize> = BTreeSet::new();
+    let mut using_enums = Vec::new();
     for d in ast.decls.ids() {
-        if ast.decls.get(d).kind() == DeclKind::Namespace {
-            declared.extend((0..wanted.len()).filter(|&i| is_named(ast, d, &wanted[i])));
+        match ast.decls.get(d).kind() {
+            DeclKind::Namespace => {
+                declared.extend((0..wanted.len()).filter(|&i| is_named(ast, d, &wanted[i])));
+            }
+            DeclKind::UsingEnum if introduces(ast, d, ctx.new) => using_enums.push(d),
+            _ => {}
         }
     }
     let mut found = Vec::new();
     let mut hit: BTreeSet<usize> = BTreeSet::new();
-    for d in &ctx.named.new {
-        for s in entered(ast, ctx.keys, d.decl) {
+    let rows = ctx.named.new.iter().map(|d| (d.decl, place(ctx, d.name)));
+    let using = using_enums.into_iter().map(|d| (d, using_enum_place(ctx, d)));
+    for (d, at) in rows.chain(using) {
+        for s in entered(ast, ctx.keys, d) {
             for (i, name) in wanted.iter().enumerate() {
                 if !hit.contains(&i) && is_named(ast, s, name) {
                     hit.insert(i);
@@ -49,7 +57,7 @@ pub(crate) fn answer(ctx: &Ctx<'_, '_, '_>) -> Option<(FreeIn, Vec<Found>)> {
                     message.extend_from_slice(b" is declared in ");
                     message.extend_from_slice(&quoted(&name.join(&b"::"[..])));
                     message.extend_from_slice(b", where the request needs it free");
-                    found.push(Found { at: place(ctx, d.name), message });
+                    found.push(Found { at, message });
                 }
             }
         }
@@ -78,9 +86,24 @@ fn place(ctx: &Ctx<'_, '_, '_>, name: Span) -> Option<(FileId, u64, u64)> {
     }
 }
 
+/// Whether the `using enum` declaration `d` introduces an enumerator named
+/// `name`: it has a shadow for each, and no row of its own for any.
+fn introduces(ast: &Ast, d: DeclId, name: &[u8]) -> bool {
+    ast.using_shadows(d).any(|s| decls::name_of(ast, s) == Some(name))
+}
+
+/// The name of the enumeration as a `using enum` declaration writes it.
+fn using_enum_place(ctx: &Ctx<'_, '_, '_>, d: DeclId) -> Option<(FileId, u64, u64)> {
+    file_place(ctx, ctx.unit.ast().decl_extents.get(d)?.name)
+}
+
 /// The name in its `#define`; `None` for a definition no file holds (the
 /// command line's, a builtin one).
 fn macro_place(ctx: &Ctx<'_, '_, '_>, name: Span) -> Option<(FileId, u64, u64)> {
+    file_place(ctx, name)
+}
+
+fn file_place(ctx: &Ctx<'_, '_, '_>, name: Span) -> Option<(FileId, u64, u64)> {
     let sm = ctx.unit.sm();
     let (file, lo) = sm.offset_of(name.lo)?;
     let (end, hi) = sm.offset_of(name.hi)?;

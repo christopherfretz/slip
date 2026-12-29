@@ -363,7 +363,7 @@ offset.
 
 ## 3. The transform request
 
-Kind `TRFM`, version 2 or 3, deterministic. One required section
+Kind `TRFM`, version 2, 3 or 4, deterministic. One required section
 `transform` (id 1):
 
 ```
@@ -379,6 +379,7 @@ Rename := target:   list<bytes>     §9.1: the qualified name, outermost compone
           kind:     TargetKind
           new_name: bytes           an identifier
           dependent: Dependent      §9.4: what row 2 does with a name every instantiation binds to a subject
+          free_in:  list<list<bytes>>   version 4 only; §9.5: the namespaces `new_name` must be free in too
 
 TargetKind := any = 0 | function = 1 | variable = 2
 
@@ -410,6 +411,17 @@ is not empty; a reader reads version 2 as `rebuilt` empty and refuses
 a version 3 request with no rebuilt entry (`a version 3 container has
 no rebuilt entry`), so a request has one encoding and a run that
 declares nothing rebuilt has the request id it had.
+
+Version 4 (WP-943) is version 3, its `rebuilt` empty or not, with
+`free_in` after the rename's `dependent`: qualified names, outermost
+component first, strictly ascending. A writer writes version 4 exactly
+when `free_in` is not empty; a reader reads versions 2 and 3 as `free_in`
+empty and refuses a version 4 request with no entry (`a version 4
+container has no free_in entry`), so a request without the option keeps
+its bytes and its id. After the rows of `new_name`: an entry without a
+component (`the namespace has no component`), or with one that is no name
+(the messages of `target`), at `sections.transform.rename.free_in[i]`,
+then `free_in is not strictly ascending`.
 
 Every entry of `ownership` is a canonical absolute path (§2.1); an
 entry that is not is `Malformed` at that entry, path
@@ -1186,6 +1198,9 @@ an observer is its position in the plan.
   failure (§6) and takes nothing else from the shard.
 - If no shard is `ok` and without a failure, the edit set is refused with
   `no_observer`.
+- An `ok` shard without a failure has the section `free_in` (59) exactly
+  when the request has a `free_in` (§3), and names only indices of it;
+  anything else is an `Input` error of that shard (WP-943).
 
 ### 5.2 Subjects
 
@@ -1206,7 +1221,7 @@ an observer is its position in the plan.
 | `subject_read_only` | a selected subject or follower has `read_only` |
 | `subject_unsupported` | a selected subject or follower has `unsupported` |
 | `subject_unreachable` | a selected subject or follower has `unreachable` |
-| `name_taken` | a selected subject or follower has `name_taken` |
+| `name_taken` | a selected subject or follower has `name_taken`; or the subject is a seed and some observer's `free_in` section says `taken` (§9.5), whether that observer has the subject or not |
 | `mixed_follower` | a follower has some of its `of` selected and some not |
 
 A candidate that is not selected is not a subject. A `replace` claim
@@ -3879,6 +3894,27 @@ Rename sets a subject's flags (§4.1), which refuse the run (§5.2):
 | `name_taken` | a scope the entity's name enters declares an entity named `new_name`, or a macro named `new_name` is defined in the unit (the rename reads the unit's preprocessing record, and `run` refuses a unit parsed without it, §9.7). The scopes a name enters are its semantic scope and, outwards from it, every transparent one: an unscoped enumeration, an anonymous union or struct, a linkage specification, `export`, an inline namespace (in both directions: a name in an inline namespace enters the enclosing one, and an entity declared there is taken for one in the inline namespace). A block-scope `extern` declaration enters its innermost enclosing namespace. For a namespace, every part of it the observer sees; for a class, the class and its bases at any depth, read from each class's definition; and a class derived from the entity's class that declares `new_name` (it hides the renamed member). A template parameter enters no scope: one named `new_name` takes nothing. `name_taken` is what one observer sees; it is set only where the unit sees both. A declaration of `new_name` of the same kind and signature in a unit that does not see the target is caught by verification, not by the rename: the run's rules apply in every observer (`verify.md` §2.1), so there it takes the target's key and the digest shows it removed and added (`crates/slip_digest/tests/rules/verify/name-taken-in-another-unit`). One of another signature, kind or class there is no clash (an overload, or a name no unit sees with the target) and verifies equal (`name-taken-in-another-unit-overload`) |
 | `unreachable` | the subject is referenced where the front end records no name token. For attribute arguments at this Kiln pin (`crates/slip_kiln/tests/written.rs` `wp160_attribute_arguments_probe`, `docs/wp/WP-160.md`): expression arguments of known GNU/Clang/standard attributes (`cleanup` / `gnu::cleanup`, `enable_if`, `diagnose_if`, `alignas`, `aligned` / `gnu::aligned`, `annotate`, `assume_aligned`, `[[assume(...)]]`), type arguments of known type-argument attributes (`clang::preferred_name`, `gsl::Owner`, `gsl::Pointer`), GNU-spelled thread-safety capability expressions (`__attribute__((guarded_by(...)))`, `pt_guarded_by`, `requires_capability`, Kiln WP-2170), and the second and later expression arguments of an unknown GNU attribute **are** recorded as written references, edited and verified (`hazard-attribute-argument`); **not** recorded at this pin (so not edited, and not detected as `unreachable` — left to verification or residue if they spell the old name): C++11-spelled thread-safety attributes (`[[clang::guarded_by(...)]]`, skipped unparsed as unknown), unknown C++11 attributes (`[[unknown(...)]]`), a lone identifier as the first argument of an unknown GNU attribute (`__attribute__((unknown(N)))`), identifier-argument attributes (`callback`), and string-literal linker-name attributes (`alias`, `ifunc`, `weakref`: strings, not name tokens). Field designators (`.x`) and `offsetof(S, x)` are recorded as `Role::Designator` in Kiln; rename targets functions and variables only (§9.1 does not allow `Field` yet), so a non-subject designator is `keep` and a designator naming a `Field` subject is refused `unsupported_role` (§9.3). A dependent friend specialisation in a class template (`friend void f<>(T);`), whose entry is `Role::Elaborated` `REF_DEPENDENT` (Kiln WP-3008), stays `unresolved` under `dependent: leave` (row 1 of §9.4 is still pending). Explicit instantiations of function templates, variable templates, and members of class template specialisations (`template void S<long>::f();`, `extern template void S<char>::f();`, and `template void S<int>::f();` after an explicit specialisation, WP-066 F4) are now reached by `Role::SpecTarget` and declaration rows (WP-149): their followers carry no `unreachable` flag and are edited and verified end to end (a hypothetical member explicit instantiation recorded in neither table stays `unreachable`). A friend naming a member of every specialisation of a class template (`template <class T> friend void n::S<T>::f();`) is now resolved by Kiln WP-3008 to a `Role::Elaborated` reference to the pattern member and edited (or refused `macro_body` if macro-spelled; verifies only outside a class template until `slip_digest` reads `ColdDeclData::friend_form`); only one whose qualifier names no single pattern (`template <class T> friend void n::S2<T, int>::f();`) stays `DEPENDENT` with no entity, is claimed `unresolved`, and flags every subject in a class pattern `unreachable` |
 
+**A name free elsewhere** (`free_in`, WP-943). With `--free-in <qualified
+namespace>` (§10.1) the new name must be free in that namespace too: a
+move that follows the rename would collide there. Every observer, with a
+subject or without one, looks at the declarations `name_taken` is decided
+from (every row of `written::decl_names` named `new_name`, a
+using-declaration included, and each name a `using enum` introduces) and
+the scopes each enters, as above; one that enters
+the namespace, through any of its openings, in any file, makes the name
+taken. So does a macro named `new_name` defined anywhere in the unit. The
+name given is matched from the global namespace, an inline namespace on
+the way named or left out; an unnamed namespace is not left out, and an
+alias or a class is no namespace. The observer writes the section
+`free_in` (59, `model.md` §8): the namespaces it declares, and whether the
+name is taken; and one `note` report for each namespace, at the first
+declaration found, and one for the macro. Reduce refuses every seed
+`name_taken` (§5.2) with the observers that found it. A namespace that no
+observer declares names nothing: `reduce` and `rename` stop with an input
+error (`free-in: no observer declares the namespace …`) and make no edit
+set, unless no observer answered (`no_observer`, §5.1). Without the option
+nothing here is asked.
+
 and claims `refuse` (§4.2) at a reference it found and cannot edit (§2.3),
 at a written reference to a subject in a role not served by §9.3's table
 (`unsupported_role`, with a `note` report naming the role and place),
@@ -3940,7 +3976,7 @@ empty (every rule of a rename is a subject's, in force only if the
 subject is selected); nothing is `created` or `removed`; there is no
 group, and `reports` holds only `note` reports attached to
 `captured_at_instance` (§9.4) and `unsupported_role` (§9.3, §9.5)
-refusals.
+refusals, and those of `free_in` (§9.5).
 
 The claim verified is that of `verify.md` §1: in every selected observer
 the post-image is the same program as the pre-image except that the
@@ -4004,6 +4040,10 @@ exactly one file of its kind in the store, as for `--plan` (`exec.md`
      request's `dependent` (§3, §9.4). `map` and `rename` accept it; with
      `--transform` it is a usage error, and `reduce`, `check` and `apply`
      refuse it as an option not theirs.
+   - `--free-in <qualified namespace>`, repeatable (a rename): sets the
+     request's `free_in` (§3, §9.5), split like `--from`, sorted, one given
+     twice kept once. `map` and `rename` accept it; with `--transform`, or
+     with a value that is no qualified name, it is a usage error.
    - `--owned`, `--readonly` and `--rebuilt` are made real paths. A path
      given in two of them, once resolved, is an `Input` error (`<path>:
      given as --owned and as --rebuilt`); `--rebuilt` without `--owned`

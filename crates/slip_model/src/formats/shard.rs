@@ -16,8 +16,8 @@ use super::common::{
 use super::{
     At, Extra, JsonFormError, OwnedExtras, SectionName, agreement, blame, by_outcome, causes,
     cmdline_skipped, consulted, differing_rows, digests, edits, existing_use, facts, found,
-    free_in, insertions, made_by, names, negatives, one_sided_derived, open, owned_lists, ownership,
-    ownership_pending, pins, read_container, read_only_cuts, rebuilt_use, relaxed,
+    free_in, insertions, made_by, names, negatives, one_sided_derived, open, owned_lists,
+    ownership, ownership_pending, pins, read_container, read_only_cuts, rebuilt_use, relaxed,
     render_container, seal, spellings, token_homes, token_use, verdict, watched,
 };
 

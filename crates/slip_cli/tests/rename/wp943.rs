@@ -154,10 +154,25 @@ fn s9_5_free_in_of_no_namespace_is_an_input_error() {
 fn s9_5_free_in_each_way_to_declare_the_name() {
     let cases: [(&str, &str, &str, &str); 11] = [
         ("inline", "namespace neu { inline namespace inner { int g(int); } }", "neu", "1:46"),
-        ("through", "namespace a { inline namespace v { namespace b { int g; } } }", "a::b", "1:54"),
-        ("named", "namespace a { inline namespace v { namespace b { int g; } } }", "a::v::b", "1:54"),
+        (
+            "through",
+            "namespace a { inline namespace v { namespace b { int g; } } }",
+            "a::b",
+            "1:54",
+        ),
+        (
+            "named",
+            "namespace a { inline namespace v { namespace b { int g; } } }",
+            "a::v::b",
+            "1:54",
+        ),
         ("reopened", "namespace neu { }\nnamespace neu { int g(int); }", "neu", "2:21"),
-        ("using", "namespace other { int g(int); }\nnamespace neu { using other::g; }", "neu", "2:30"),
+        (
+            "using",
+            "namespace other { int g(int); }\nnamespace neu { using other::g; }",
+            "neu",
+            "2:30",
+        ),
         ("class", "namespace neu { class g { }; }", "neu", "1:23"),
         ("template", "namespace neu { template<class T> T g(T); }", "neu", "1:37"),
         ("enumerator", "namespace neu { enum E { g }; }", "neu", "1:26"),
@@ -230,17 +245,55 @@ fn s10_1_free_in_usage() {
     assert!(out.stderr.contains("`--free-in` needs `--from` and `--to`"), "{out:?}");
 }
 
-/// `using enum` puts the enumerators' names in the namespace without a
-/// declaration of its own for each.
+// §9.5: `using enum` puts the enumerators' names in the namespace without
+// a row of its own for each; the place is the enumeration it names. One of
+// another enumeration, or in another namespace, takes nothing.
 #[test]
 fn s9_5_free_in_using_enum() {
-    let t = tree(
-        "using-enum",
-        "namespace other { enum class E { g }; }\nnamespace neu { using enum other::E; }\n",
-    );
-    t.write(
-        "cdb.json",
-        &t.read("cdb.json").replace("c++17", "c++20"),
-    );
-    refused(&t, &["--free-in", "neu"], "dep/neu.h:2:34");
+    let cxx20 = |name: &str, header: &str| {
+        let t = tree(name, header);
+        t.write("cdb.json", &t.read("cdb.json").replace("c++17", "c++20"));
+        t
+    };
+    let other = "namespace other { enum class E { g }; enum class F { h }; using A = E; }\n";
+    let t = cxx20("using-enum", &format!("{other}namespace neu {{ using enum other::E; }}\n"));
+    refused(&t, &["--free-in", "neu"], "dep/neu.h:2:35");
+    let t = cxx20("using-alias", &format!("{other}namespace neu {{ using enum other::A; }}\n"));
+    refused(&t, &["--free-in", "neu"], "dep/neu.h:2:35");
+    let apart = "namespace neu { using enum other::F; }\nnamespace two { using enum other::E; }\n";
+    let t = cxx20("using-apart", &format!("{other}{apart}"));
+    published(&t, &["--free-in", "neu"]);
+}
+
+// §9.5: the rarer ways a declaration puts the name in the namespace, one
+// written through a macro included: the place is then the invocation.
+#[test]
+fn s9_5_free_in_rare_declarations() {
+    let cases: [(&str, &str, &str); 13] = [
+        ("binding", "struct P { int a, b; }; namespace neu { auto [h, g] = P{1, 2}; }", "1:50"),
+        ("elaborated", "namespace neu { struct g *p; }", "1:24"),
+        ("parameter", "namespace neu { void h(struct g *); }", "1:31"),
+        ("friend-class", "namespace neu { struct S { friend class g; }; }", "1:41"),
+        ("anonymous", "namespace neu { static union { int g; char h; }; }", "1:36"),
+        ("alias", "namespace neu { using g = int; }", "1:23"),
+        ("typedef", "namespace neu { typedef int g; }", "1:29"),
+        ("ns-alias", "namespace other { } namespace neu { namespace g = other; }", "1:47"),
+        ("c-line", "namespace neu { extern \"C\" int g(int); }", "1:32"),
+        ("local", "namespace neu { inline void h() { extern int g; } }", "1:46"),
+        ("outside", "namespace neu { int g(int); } int neu::g(int);", "1:21"),
+        ("argument", "#define D(n) int n(int);\nnamespace neu { D(g) }", "2:19"),
+        ("pasted", "#define D(a, b) int a##b(int);\nnamespace neu { D(,g) }", "2:17"),
+    ];
+    for (name, header, at) in cases {
+        let t = tree(name, &format!("{header}\n"));
+        refused(&t, &["--free-in", "neu"], &format!("dep/neu.h:{at}"));
+    }
+}
+
+// §9.5: an unnamed namespace inside it is another scope, as it is to
+// `name_taken`.
+#[test]
+fn s9_5_free_in_leaves_an_unnamed_namespace_out() {
+    let t = tree("unnamed", "namespace neu { namespace { int g; } }\n");
+    published(&t, &["--free-in", "neu"]);
 }
