@@ -250,7 +250,11 @@ mod tests {
                 }
                 Role::UsingDecl => {
                     for k in fn_kinds.into_iter().chain(var_kinds).chain(other_kinds) {
-                        assert_eq!(action(role, Some(k), true), Action::UsingDecl, "{role:?} {k:?}");
+                        assert_eq!(
+                            action(role, Some(k), true),
+                            Action::UsingDecl,
+                            "{role:?} {k:?}"
+                        );
                     }
                 }
                 Role::Type

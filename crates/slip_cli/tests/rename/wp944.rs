@@ -6,6 +6,8 @@
 //! text with `U`. A plain `T` or `U` names something else, and stays. Both
 //! texts are compiled and linked by the reference compiler, and both programs
 //! exit with 0, so a wrong mark is seen too.
+use std::path::Path;
+
 use super::{Out, Tree, oracle, proc, run_bounded};
 
 type File = (&'static str, &'static str);
@@ -14,14 +16,22 @@ fn image(text: &str, name: &str) -> String {
     text.replace('@', name)
 }
 
+/// The files that are compiled: all but the headers.
+fn units(files: &[File]) -> Vec<&'static str> {
+    files
+        .iter()
+        .map(|f| f.0)
+        .filter(|p| Path::new(p).extension().is_some_and(|e| e != "h"))
+        .collect()
+}
+
 /// The tree of `files` before the rename.
 fn tree(name: &str, files: &[File]) -> Tree {
     let t = Tree::new(&format!("wp944-{name}"));
     for (path, text) in files {
         t.write(path, &image(text, "T"));
     }
-    let units: Vec<&str> = files.iter().map(|f| f.0).filter(|p| p.ends_with(".cpp")).collect();
-    t.db(&units);
+    t.db(&units(files));
     t
 }
 
@@ -39,7 +49,7 @@ fn rename(t: &Tree, from: &str, more: &[&str]) -> Out {
 fn builds(t: &Tree, name: &str, files: &[File]) {
     let mut c = oracle::oracle().link();
     c.env("TMPDIR", t.path("")).current_dir(t.path("")).args(["-std=c++17", "-w", "-o", "m"]);
-    c.args(files.iter().map(|f| f.0).filter(|p| p.ends_with(".cpp")));
+    c.args(units(files));
     let out = run_bounded(c);
     assert_eq!(out.code(), Some(0), "{name}: {out:?}");
     let ran = run_bounded(proc::built(&t.path("m")));

@@ -1125,7 +1125,9 @@ pub fn destructors_by_alias(unit: &Unit<'_>) -> HashSet<(u32, u32)> {
     let table = &ast.written_refs;
     table
         .iter()
-        .filter(|&(id, e)| table.is_dtor_companion(id) && e.entity.is_some_and(|t| is_alias(ast, t)))
+        .filter(|&(id, e)| {
+            table.is_dtor_companion(id) && e.entity.is_some_and(|t| is_alias(ast, t))
+        })
         .map(|(_, e)| span_key(e.range))
         .collect()
 }

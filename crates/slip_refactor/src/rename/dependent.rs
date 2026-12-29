@@ -339,8 +339,7 @@ fn claim_row1(ctx: &mut Ctx<'_, '_, '_>, name: &DependentName) {
     for raw in decls {
         let e = ctx.unit.ast().strip_shadow(raw);
         let named = decls::name_of(ctx.unit.ast(), e) == Some(ctx.old);
-        let subject =
-            if named { super::subject_named(ctx, e).map(|(id, _)| id) } else { None };
+        let subject = if named { super::subject_named(ctx, e).map(|(id, _)| id) } else { None };
         if let Some(k) = subject {
             subjects.insert(k);
         } else {
