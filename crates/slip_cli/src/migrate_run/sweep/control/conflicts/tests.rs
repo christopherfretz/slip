@@ -242,7 +242,7 @@ fn waived(change: impl FnOnce(&mut Refused)) -> std::result::Result<(), String> 
             }
             Ok(Err(_)) => Err("a cause has no line".into()),
             Err(Failure::Input(why)) => Err(why),
-            Err(_) => panic!("another failure"),
+            Err(other) => panic!("another failure: {other:?}"),
         }
     })
 }

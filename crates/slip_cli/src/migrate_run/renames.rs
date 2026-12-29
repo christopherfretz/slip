@@ -6,11 +6,10 @@ use std::ffi::OsString;
 
 use slip_apply::Blobs as _;
 use slip_exec::store::Store;
-use slip_model::keys::KeyKind;
+use slip_model::keys::{Key, KeyKind, Name, Parent};
 use slip_model::migrate::{
-    ExistingFact, FACT_KIND_EXISTING, FACT_KIND_MEMBERS, FACT_KIND_READING,
-    FACT_KIND_ROOT_ENTITIES, FactBlob, MembersFact, MigrateRule, ReadingFact, RenameKind,
-    RenameStep, RootEntitiesFact,
+    FACT_KIND_MEMBERS, FACT_KIND_READING, FACT_KIND_ROOT_ENTITIES, FactBlob, MembersFact,
+    MigrateRule, ReadingFact, RenameKind, RenameStep, RootEntitiesFact,
 };
 use slip_model::transform::Ownership;
 use slip_model::{Digest, Shard, Status};
@@ -22,7 +21,7 @@ use crate::transform::store::StoreBlobs;
 /// The components of a qualified name. One without a name is empty.
 type Path = Vec<String>;
 
-/// The names that the owned files declare under `--from` and `--to`.
+/// The names that the owned files declare under `--from`.
 #[derive(Debug, Default)]
 pub(super) struct Declared {
     seen: BTreeSet<Digest>,
@@ -30,8 +29,13 @@ pub(super) struct Declared {
     names: BTreeSet<(Path, Option<KeyKind>)>,
     /// The inline ones of the namespaces, which a name can leave out.
     inline: BTreeSet<Path>,
+    /// What has C linkage: `slip rename` refuses it.
+    linkage: BTreeSet<Path>,
     /// The readers of which there is a record.
     read: usize,
+    /// Whether an owned file has a unit that is indeterminate: a declaration in it can
+    /// have no key, and then no fact has its name.
+    unnamed: bool,
 }
 
 impl Declared {
@@ -42,6 +46,8 @@ impl Declared {
             return Ok(());
         };
         self.read += 1;
+        let groups = shard.digests.iter().flat_map(|digests| &digests.groups);
+        self.unnamed |= groups.into_iter().any(|g| g.indeterminate > 0 && files.is_owned(&g.file));
         for &id in &facts.blobs {
             if !self.seen.insert(id) {
                 continue;
@@ -64,13 +70,12 @@ impl Declared {
         if let Some(row) = blob.row(FACT_KIND_ROOT_ENTITIES) {
             for e in RootEntitiesFact::from_bytes(row)?.entities {
                 let ident = String::from_utf8_lossy(&e.ident).into_owned();
-                self.names.insert((within(&e.namespace_path, &e.name, ident), Some(e.kind)));
-            }
-        }
-        if let Some(row) = blob.row(FACT_KIND_EXISTING) {
-            let fact = ExistingFact::from_bytes(row)?;
-            for e in fact.program_wide.iter().chain(&fact.local) {
-                self.names.insert((parts(&e.name), Some(e.kind)));
+                let path = within(&e.namespace_path, &e.name, ident);
+                let (parent, name) = (Parent::CLinkage, Name::Identifier(e.ident.clone()));
+                if e.key == (Key { kind: e.kind, parent, name, disc: None }).id() {
+                    self.linkage.insert(path.clone());
+                }
+                self.names.insert((path, Some(e.kind)));
             }
         }
         if let Some(row) = blob.row(FACT_KIND_MEMBERS) {
@@ -150,13 +155,11 @@ impl Declared {
         let scope = &old[..old.len() - 1];
         let mut new = scope.to_vec();
         new.push(&step.to);
-        let under = |root: &[Vec<u8>]| {
-            scope.len() >= root.len() && root.iter().zip(scope).all(|(a, b)| a == b.as_bytes())
-        };
-        if !under(&rule.from) && !under(&rule.to) {
+        let from = &rule.from;
+        if scope.len() < from.len() || from.iter().zip(scope).any(|(a, b)| a != b.as_bytes()) {
             return Err(format!(
-                "not checkable: `{}` is in neither of the namespaces of `--from` and `--to`, and \
-                 no kind of declaration is recorded elsewhere",
+                "not checkable: `{}` is not in the namespace of `--from`, and elsewhere no \
+                 enumerator, no member and no function or variable with C linkage is recorded",
                 step.from
             ));
         }
@@ -173,8 +176,19 @@ impl Declared {
         };
         let there: Vec<_> = self.find(&old).filter(|(_, kind)| asked(*kind)).collect();
         if !there.is_empty() {
-            let todo = todo(step, &there, a);
+            let todo = if there.iter().any(|(path, _)| self.linkage.contains(*path)) {
+                needs("name with C linkage")
+            } else {
+                todo(step, &there, a)
+            };
             return Err(format!("not applied: `{}` is still there; {todo}", step.from));
+        }
+        if self.unnamed {
+            return Err(format!(
+                "not checkable: an owned file has a declaration whose digest is indeterminate, \
+                 and a function or a class in it can be `{}` without a record",
+                step.from
+            ));
         }
         let is_new = |kind: Option<KeyKind>| asked(kind) && !kind.is_some_and(follows);
         if self.find(&new).any(|(_, kind)| is_new(kind)) {
@@ -189,18 +203,24 @@ impl Declared {
     }
 
     fn has_data_members(&self, scope: &[&str]) -> bool {
-        self.find(scope).any(|(_, kind)| {
-            kind.is_none_or(|kind| {
-                follows(kind)
-                    || matches!(
-                        kind,
-                        KeyKind::Class
-                            | KeyKind::ClassTemplate
-                            | KeyKind::Alias
-                            | KeyKind::AliasTemplate
-                    )
+        // The members of an anonymous union have names in the scope around it.
+        let around = |path: &Path| {
+            let union = path.last().is_some_and(|ident| ident.contains("(anonymous "));
+            union && self.is(&path[..path.len() - 1], scope, 0)
+        };
+        self.names.iter().any(|(path, _)| around(path))
+            || self.find(scope).any(|(_, kind)| {
+                kind.is_none_or(|kind| {
+                    follows(kind)
+                        || matches!(
+                            kind,
+                            KeyKind::Class
+                                | KeyKind::ClassTemplate
+                                | KeyKind::Alias
+                                | KeyKind::AliasTemplate
+                        )
+                })
             })
-        })
     }
 }
 
@@ -309,7 +329,7 @@ fn command(
         add("--kind", kind.into());
     }
     match &a.source {
-        PlanSource::Plan(plan) => add("--plan", plan.clone().into()),
+        PlanSource::Plan(plan) => add("--plan", plan.clone()),
         PlanSource::Db(dbs) => {
             for db in dbs {
                 let mut value = OsString::new();

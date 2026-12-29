@@ -513,7 +513,7 @@ fn wp952_the_plan_id_is_that_of_the_policy_alone() {
 fn renaming<'a>(root: &'a Path, standard: &'a str, main: &str) -> Program<'a> {
     let mut program = differing(root, standard);
     program.files.clear();
-    program.main = main.to_owned();
+    main.clone_into(&mut program.main);
     program
 }
 
@@ -620,6 +620,18 @@ fn wp952_every_kind_of_owned_declaration_with_the_old_name_is_still_there() {
         ("class-kind", "namespace old { struct x { }; }\n", "x y class", needs("class")),
         ("template", "namespace old { template <class T> struct x { }; }\n", "x y", needs("class")),
         (
+            "linkage",
+            "namespace old { extern \"C\" { int x(int) { return 0; } } }\n",
+            "x y function",
+            needs("name with C linkage"),
+        ),
+        (
+            "linkage-variable",
+            "namespace old { extern \"C\" int x; }\n",
+            "x y",
+            needs("name with C linkage"),
+        ),
+        (
             "unnamed",
             "namespace old { namespace { int x = 0; } int h() { return x; } }\n",
             "x y",
@@ -654,8 +666,7 @@ fn wp952_a_name_through_an_inline_namespace_is_renamed_and_checked() {
     program.checked(step);
 }
 
-/// §2: only owned files count, for the old name and for the new one, and the destination
-/// has its own names.
+/// §2: only owned files count, for the old name and for the new one.
 #[test]
 fn wp952_a_rename_is_of_the_owned_files() {
     let root = test_root("wp952-owned");
@@ -668,13 +679,46 @@ fn wp952_a_rename_is_of_the_owned_files() {
     program.files = vec![("dep/x.h", dep.to_owned())];
     // The old name is only in a file that the run does not edit.
     program.checked("rename old::f f2\n");
-    // The new name is in the destination already.
-    program.checked("rename neu::g g2 function\n");
     program.without_command("rename old::e f\n", "there is no `old::f`");
-    program.without_command("rename neu::e h\n", "there is no `neu::h`");
     program.without_command("rename old::f2 g2 variable\n", "there is no `old::g2`");
-    for name in ["old", "std::x"] {
-        program.without_command(&format!("rename {name} y\n"), "is not checkable: ");
+    // The new name of the second is in the destination already.
+    for line in ["old y", "neu::g g2 function", "std::x y"] {
+        program.without_command(&format!("rename {line}\n"), "is not in the namespace of `--from`");
+    }
+}
+
+/// §2: the old name is there and the new one too, and no record shows the old one. That is
+/// not a rename that was done.
+#[test]
+fn wp952_a_declaration_without_a_record_is_not_checkable() {
+    let lambda = "template <class T> auto x(T) -> decltype([] { return 0; }());";
+    let friend = "template <class T> friend auto x(T, S) -> decltype([] { return 0; }())";
+    let place = "is not in the namespace of `--from`";
+    let digest = "is indeterminate";
+    for (tag, space, x, line, why) in [
+        ("enumerator", "neu", "enum E { x };", "x y", place),
+        ("linkage", "neu", "extern \"C\" int x();", "x y", place),
+        ("member", "neu", "struct S { int x(); int y(); };", "S::x y function", place),
+        ("union", "old", "static union { int x; int z; };", "x y", "can be a data member"),
+        ("lambda", "old", &format!("struct S {{ {lambda} int y(); }};"), "S::x y function", digest),
+        (
+            "friend",
+            "old",
+            &format!("struct S {{ {friend} {{ return 0; }} }};"),
+            "x y",
+            "no declaration of 1 reader",
+        ),
+    ] {
+        let root = test_root(&format!("wp952-unrecorded-{tag}"));
+        let main = format!(
+            "namespace {space} {{ {x} int y(int) {{ return 0; }} }}\n\
+             namespace old {{ int moves() {{ return 0; }} }}\n\
+             int main() {{ return old::moves(); }}\n"
+        );
+        let program = renaming(&root, "c++20", &main);
+        let out = program.fails(&format!("rename {space}::{line}\n"), "is not checkable: ");
+        assert!(out.contains(why), "{tag}: {out}");
+        program.without_command(&format!("rename {space}::{line}\n"), why);
     }
 }
 

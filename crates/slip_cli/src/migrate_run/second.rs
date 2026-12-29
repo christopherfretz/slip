@@ -1433,7 +1433,7 @@ pub(super) mod tests {
         assert_eq!(found(equal(|same| same.moved = 0)), Some("the compiled comparison"));
         for (what, answer) in [
             ("another compiler", equal(|same| same.instead = Some("c++ (another 1.0)".into()))),
-            ("a changed text", equal(|same| same.texts = vec![Default::default()])),
+            ("a changed text", equal(|same| same.texts.resize_with(1, Default::default))),
             ("no changed file was read", equal(|same| same.image_files = 0)),
             ("no compiler", said("no compiler")),
             ("another code", said("it differs")),

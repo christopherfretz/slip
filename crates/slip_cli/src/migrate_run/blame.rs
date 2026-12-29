@@ -1139,6 +1139,19 @@ mod tests {
         assert_eq!(before(&image, b"/src/other.h", 7), 7);
     }
 
+    /// WP-952: something that is wrong with the image, or a reader without a verdict, is
+    /// not a matter of the readers that have a row.
+    #[test]
+    fn wp952_only_readers_is_none_if_something_else_is_wrong() {
+        assert_eq!(Round::default().only_readers(), Some(BTreeSet::new()));
+        let mut lost = Round::default();
+        lost.no_verdict.insert(READER);
+        assert_eq!(lost.only_readers(), None);
+        let mut bound = Round::default();
+        bound.binding(range(0), true);
+        assert_eq!(bound.only_readers(), None);
+    }
+
     /// Only the aliases that the last plan turns hold a unit: one of the plan before it that
     /// keeps its target now is no reason to keep the unit back.
     #[test]
