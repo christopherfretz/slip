@@ -322,6 +322,16 @@ fn wp941_a_line_keeps_a_register_only_in_the_frame() {
         ("a first label that is used", both("nop", "jmp\t.L0")),
         ("a use before the save", both("pushq\t%r13", "movq\t%r12, %rax\npushq\t%r13")),
         ("an address with a base", both("pushq\t%rbx", "movq\t%rbx, 8(%rbp)")),
+        ("only one is restored", both("popq\t%r12\n", "addq\t$8, %rsp\n")),
+        ("one is saved after the restore", {
+            let late = |line: &str| {
+                format!(
+                    "pushq\t%rbx\n.cfi_offset 3, -16\n{line}\npopq\t%rbx\npushq\t%r12\n\
+                     .cfi_offset 12, -16\n{line}\npopq\t%r12\nret"
+                )
+            };
+            [late("movq\t%rax, %r12"), late("movq\t%rax, %rbx")]
+        }),
         ("another way to save", both("pushq\t%rbx", "xchgq\t%rbx, (%rsp)")),
     ];
     for (what, [a, b]) in refused {

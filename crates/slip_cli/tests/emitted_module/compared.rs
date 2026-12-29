@@ -533,3 +533,27 @@ long f() {
         assert!(matches!(found.verdict, Verdict::Differs { .. }), "{line}: {found:?}");
     }
 }
+
+/// WP-941 §5: a convention that passes arguments in registers which a function saves.
+/// The two programs return 13 and 22 if `h` returns its argument and `g` returns
+/// `a * 10 + b`, and nothing in the body tells an argument from a value that is kept.
+/// clang ends a function for x86-64 with `retq`, which is not in the table.
+#[test]
+fn known_wrong_wp941_two_arguments_in_saved_registers_are_equal() {
+    let text = "long h(long);
+__attribute__((preserve_none)) long g(long a, long b);
+long f() { long x = h(1), y = h(2); return g(ARGUMENTS) + 1; }
+";
+    let texts = ["x, y", "y, x"].map(|arguments| text.replace("ARGUMENTS", arguments));
+    let texts = texts.each_ref().map(String::as_str);
+    let said = |target| {
+        let texts = emitted("convention", "clang++-19", &[target, "-O2"], &texts);
+        compared(&texts[0], &texts[1], &[])
+    };
+    let found = said("--target=aarch64-linux-gnu");
+    assert_eq!(found.verdict, Verdict::Equal);
+    let [body] = &found.exchanged[..] else { panic!("{found:?}") };
+    assert_eq!(body.registers, [("x20", "x21"), ("x21", "x20")]);
+    let found = said("--target=x86_64-linux-gnu");
+    assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
+}

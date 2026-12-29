@@ -407,7 +407,16 @@ fn frame_holds(
 ) -> bool {
     let mut saved: BTreeMap<Index, Kept<'_>> = BTreeMap::new();
     let mut noted: BTreeSet<Index> = BTreeSet::new();
+    // Those that are loaded again since the last `ret`.
+    let mut restored: BTreeSet<Index> = BTreeSet::new();
     for (at, line) in lines.iter().enumerate() {
+        // The image can have written to another of them than the source.
+        if a[at] == "ret" {
+            let restored = std::mem::take(&mut restored);
+            if !restored.is_empty() && restored != *exchanged {
+                return false;
+            }
+        }
         if let Some(register) = line.numbered.filter(|r| exchanged.contains(r)) {
             if a[at] != b[at] {
                 return false;
@@ -435,6 +444,7 @@ fn frame_holds(
             if !here.iter().all(|r| saved[r] == kept) || !returns(a, lines, at, &saved) {
                 return false;
             }
+            restored.extend(here);
         } else {
             // What is kept for the caller goes back where it was, whatever the mapping.
             let kept = [save(&a[at]), restore(&a[at])].into_iter().flatten();
