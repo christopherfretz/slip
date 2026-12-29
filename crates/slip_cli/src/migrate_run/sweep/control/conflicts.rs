@@ -957,6 +957,8 @@ impl Judged<'_> {
             Texts { basis: self.basis, image: self.image.0, read: BTreeMap::new(), here };
         let mut fields = self.header(&refused, &items);
         let items = items.iter().map(|item| self.item(item, &name, &mut texts)).collect();
+        // `LookPast` fills this.
+        fields.push(("look_past", Value::Null));
         fields.push(("items", Value::Array(items)));
         (json_obj(fields), collisions)
     }

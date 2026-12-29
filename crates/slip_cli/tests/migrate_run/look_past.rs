@@ -26,7 +26,9 @@ fn run(
     let list = list.map(|bytes| json::parse(&bytes).unwrap());
     // Nothing is written of any image, and the tree is as it was.
     if code != 0 {
-        assert!(!root.join("final.patch").exists());
+        for file in ["final.patch", "vfs.json"] {
+            assert!(!root.join(file).exists(), "{file}");
+        }
     }
     for (name, text) in files.iter().chain([&("m.cpp", main)]) {
         assert_eq!(fs::read_to_string(root.join("src").join(name)).unwrap(), *text);
@@ -45,6 +47,10 @@ fn listed(
     let (code, summary, list, out) = run(root, main, files, standard, more);
     assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{out}");
     let list = list.unwrap_or_else(|| panic!("{out}"));
+    // What stays only to look past a collision has its cause, and no `stay` line.
+    let census = get_field(&summary, "stayer_census").unwrap();
+    assert_eq!(get_u64(census, "unexplained"), Some(0), "{census:?}");
+    assert_eq!(get_u64(&list, "declared_stays"), Some(0));
     let count = items(&list).len();
     assert!(out.ends_with(&format!(
         "{count} cause(s) in {}\n",
@@ -129,7 +135,7 @@ fn wp950_a_cause_behind_a_collision_is_seen_past_it() {
             ids.push([t, pick].map(|item| id(item).to_owned()));
         }
         assert_eq!(ids[0], ids[1], "one worker and four");
-        fs::remove_dir_all(root.join("store")).unwrap();
+        // On the store of the run before: what stayed there stays in no other run.
         let off = ["--look-past", "0"];
         let (list, _) = listed(&root, HIDDEN, &[("dep/neu.h", HIDES)], standard, &off);
         let [t] = items(&list) else { panic!("{list:?}") };
@@ -247,20 +253,49 @@ fn wp950_an_owned_destination_is_named_with_its_side() {
     }
 }
 
-/// The two have one name and two keys, and C++ lets them be declared together.
+/// One name and two keys. C++ lets a function and a class be declared together,
+/// and refuses an alias beside a class.
 #[test]
-fn wp950_a_function_and_a_class_of_one_name_have_two_keys() {
+fn wp950_entities_of_two_kinds_have_two_keys() {
     let taken = "#pragma once\nnamespace neu { struct T { int v; }; }\n";
-    let main = "#include \"dep/neu.h\"\nnamespace old { inline int T(char) { return 0; } }\n\
-                int main() { neu::T t{0}; return old::T('a') + t.v; }\n";
+    let function = "#include \"dep/neu.h\"\nnamespace old { inline int T(char) { return 0; } }\n\
+                    int main() { return old::T('a'); }\n";
+    let alias = "#include \"dep/neu.h\"\nnamespace old { using T = int; }\n\
+                 int main() { old::T t = 0; return t; }\n";
     for standard in STANDARDS {
-        let root = test_root(&format!("wp950-kinds-{standard}"));
-        let (_, _, list, out) = run(&root, main, &[("dep/neu.h", taken)], standard, &[]);
-        if let Some(list) = list {
-            assert!(items(&list).iter().all(|i| of(i)[0] != CLASS), "{list:?}");
-            assert_eq!(past(&list), (0, vec![]), "{out}");
-        }
+        let root = test_root(&format!("wp950-kinds-function-{standard}"));
+        let (code, _, list, out) = run(&root, function, &[("dep/neu.h", taken)], standard, &[]);
+        assert_eq!((code, list), (0, None), "{out}");
+        let root = test_root(&format!("wp950-kinds-alias-{standard}"));
+        let (list, _) = listed(&root, alias, &[("dep/neu.h", taken)], standard, &[]);
+        // The other two items are what the refused alias leads to.
+        let first = &items(&list)[0];
+        assert_eq!(of(first), ["spelling", "sema_redefinition_different_typedef", "open"]);
+        assert!(items(&list).iter().all(|item| of(item)[0] == "spelling"), "{list:?}");
+        assert_eq!(past(&list), (0, vec![]));
     }
+}
+
+/// The plans share `--judge-rounds`.
+#[test]
+fn wp950_no_plan_is_made_that_no_judgment_is_left_for() {
+    let root = test_root("wp950-budget");
+    let rounds = root.join("rounds");
+    let options = [
+        "--judged-control",
+        "--closed-world",
+        "--from",
+        "old",
+        "--to",
+        "neu",
+        "--rounds-dir",
+        rounds.to_str().unwrap(),
+    ];
+    let files = [("dep/neu.h", HIDES)];
+    let (code, out, _) = run_to_end(&root, "1", HIDDEN, "", &files, (&options, "c++17"), |_| {});
+    let list = json::parse(&fs::read(rounds.join("conflicts.json")).unwrap()).unwrap();
+    assert_eq!((code, past(&list)), (1, (0, vec![])), "{out}");
+    assert_eq!(items(&list).len(), 1, "{list:?}");
 }
 
 #[test]
