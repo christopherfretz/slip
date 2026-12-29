@@ -349,6 +349,8 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
     if let Err(msg) = require_harness_gate() {
         return Err(Failure::Input(format!("migrate run: {msg}")));
     }
+    // Before anything can end the run: a list is of the last run alone (WP-945).
+    a.rounds_dir.as_deref().map_or(Ok(()), sweep::control::conflicts::clear)?;
 
     let from_str =
         a.from.to_str().ok_or_else(|| Failure::Usage("`--from` must be valid UTF-8".to_owned()))?;
@@ -617,7 +619,6 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
 
     if let Some(dir) = &a.rounds_dir {
         fs::create_dir_all(dir).map_err(|e| Failure::Input(format!("{}: {e}", dir.display())))?;
-        sweep::control::conflicts::clear(dir)?;
     }
 
     // ----- Phase 2: multi-round fold -> plan -> reduce -> pin loop -----------

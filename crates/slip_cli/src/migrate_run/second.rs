@@ -417,6 +417,8 @@ pub(super) struct Refusal {
     /// Verify cannot decide the reader, and the comparison found no
     /// difference and names nothing: the rows of verify stand.
     pub open: bool,
+    /// The first error line of the compiler, where it rejects the image.
+    pub rejected: Option<String>,
 }
 
 impl Refusal {
@@ -733,11 +735,11 @@ impl Second {
         for (observer, answer) in &answers {
             let undecided = said.undecided.contains_key(observer);
             let open = said.undecided.get(observer).and_then(|u| u.open.as_ref());
-            let (why, first, (keys, nameless), differs) = match (answer, open) {
-                (Answer::Refused { why, first, movers, nameless, differs }, _) => {
-                    (why, first, (movers, nameless), *differs)
+            let ((why, first), (keys, nameless), differs, rejected) = match (answer, open) {
+                (Answer::Refused { why, first, movers, nameless, differs, rejected }, _) => {
+                    ((why, first), (movers, nameless), *differs, rejected.clone())
                 }
-                (_, Some(why)) => (why, &None, (&none.0, &none.1), false),
+                (_, Some(why)) => ((why, &None), (&none.0, &none.1), false, None),
                 _ => continue,
             };
             if self.released.contains(observer) && !undecided {
@@ -756,8 +758,17 @@ impl Second {
             let verify = level.map_or("", |o| o.tier.name());
             let (why, first) = (why.clone(), first.clone());
             let open = undecided && !differs && movers.is_empty();
-            let refusal =
-                Refusal { why, first, movers, nameless, unlisted, verify, undecided, open };
+            let refusal = Refusal {
+                why,
+                first,
+                movers,
+                nameless,
+                unlisted,
+                verify,
+                undecided,
+                open,
+                rejected,
+            };
             doubt(&mut images.doubts, *observer, &refusal);
             verdict.unaccepted.insert(*observer);
             // Verify's list has it already where verify does not accept it.
@@ -1332,7 +1343,8 @@ pub(super) mod tests {
             "no compiler" => Answer::NotCompiled { compiler: "/no/c++".into() },
             why => {
                 let (movers, nameless) = Default::default();
-                Answer::Refused { why: why.into(), first: None, movers, nameless, differs: true }
+                let (why, first, rejected) = (why.into(), None, None);
+                Answer::Refused { why, first, movers, nameless, differs: true, rejected }
             }
         }
     }
@@ -1358,6 +1370,7 @@ pub(super) mod tests {
             movers: movers.into_iter().collect(),
             nameless: Nameless::new(),
             differs: false,
+            rejected: None,
         }
     }
 
