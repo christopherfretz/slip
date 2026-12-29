@@ -32,7 +32,7 @@ fn emitted(name: &str, compiler: &str, flags: &[&str], texts: &[&str]) -> Vec<St
             let own = dir.join(i.to_string());
             write(&own, "a.cpp", text);
             let side = builder.side(&command(&own, &argv), &compiler, None);
-            side.unwrap_or_else(|e| panic!("{name}: {e}\n{text}")).text
+            side.unwrap_or_else(|e| panic!("{name}: {}\n{text}", e.why)).text
         })
         .collect()
 }

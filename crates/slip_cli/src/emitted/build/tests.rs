@@ -90,7 +90,7 @@ fn wp713_a_failed_compile_has_a_reason() {
         );
         let compiler = Compiler::ask(program).unwrap();
         let builder = Builder::new(dir.to_path_buf(), Limits::default());
-        builder.side(&command(&dir, &["c++", "a.cpp"]), &compiler, image).unwrap_err()
+        builder.side(&command(&dir, &["c++", "a.cpp"]), &compiler, image).unwrap_err().why
     };
     let said = side("echo 'note: x' >&2; echo 'a.cpp:1: error: no' >&2; exit 1", None);
     assert_eq!(said, "does not compile: a.cpp:1: error: no");

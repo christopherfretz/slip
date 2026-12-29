@@ -468,6 +468,8 @@ pub(super) struct Refusal {
     pub open: bool,
     /// What the outcome digest says of the reader, if the run asks for it.
     pub digest: Option<Digested>,
+    /// The first error line of the compiler, where it rejects the image.
+    pub rejected: Option<String>,
 }
 
 impl Refusal {
@@ -813,27 +815,29 @@ impl Second {
             let mut digest = digests.remove(observer);
             let words = digest.as_ref().map(Digested::words).unwrap_or_default();
             let disagrees;
-            let (why, first, (keys, nameless), differs) = match (answer, open) {
-                (None, _) => (&words, &None, (&none.0, &none.1), true),
-                (Some(Answer::Refused { why, first, movers, nameless, .. }), _)
+            let ((why, first, rejected), (keys, nameless), differs) = match (answer, open) {
+                (None, _) => ((&words, &None, &None), (&none.0, &none.1), true),
+                (Some(Answer::Refused { why, first, movers, nameless, rejected, .. }), _)
                     if checked_digest =>
                 {
                     disagrees =
                         format!("the outcome digest is equal, compiled code differs: {why}");
                     digest.as_mut().expect("it accepts the reader").kind =
                         Some(DigestKind::Disagrees);
-                    (&disagrees, first, (movers, nameless), true)
+                    ((&disagrees, first, rejected), (movers, nameless), true)
                 }
-                (Some(Answer::Refused { why, first, movers, nameless, differs }), _) => {
-                    (why, first, (movers, nameless), *differs)
+                (Some(Answer::Refused { why, first, movers, nameless, differs, rejected }), _) => {
+                    ((why, first, rejected), (movers, nameless), *differs)
                 }
-                (_, Some(why)) => (why, &None, (&none.0, &none.1), false),
+                (_, Some(why)) => ((why, &None, &None), (&none.0, &none.1), false),
                 _ => continue,
             };
             let by_digest = answer.is_none() || checked_digest;
             if by_digest {
                 said.against.insert(*observer);
             }
+            let (why, first, rejected) = (why.clone(), first.clone(), rejected.clone());
+            let of = Refusal { why, first, rejected, digest, ..Refusal::default() };
             // No option publishes a reader of which two judges say different things.
             if self.released.contains(observer) && !undecided && !checked_digest {
                 said.released.insert(*observer);
@@ -849,10 +853,8 @@ impl Second {
             let unlisted = self.unlisted(*observer, &readers, &changed);
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());
-            let (why, first) = (why.clone(), first.clone());
             let open = undecided && !differs && movers.is_empty();
-            let refusal =
-                Refusal { why, first, movers, nameless, unlisted, verify, undecided, open, digest };
+            let refusal = Refusal { movers, nameless, unlisted, verify, undecided, open, ..of };
             doubt(&mut images.doubts, *observer, &refusal);
             verdict.unaccepted.insert(*observer);
             // Verify's list has it already where verify does not accept it.
@@ -1527,7 +1529,8 @@ pub(super) mod tests {
             "no compiler" => Answer::NotCompiled { compiler: "/no/c++".into() },
             why => {
                 let (movers, nameless) = Default::default();
-                Answer::Refused { why: why.into(), first: None, movers, nameless, differs: true }
+                let (why, first, rejected) = (why.into(), None, None);
+                Answer::Refused { why, first, movers, nameless, differs: true, rejected }
             }
         }
     }
@@ -1553,6 +1556,7 @@ pub(super) mod tests {
             movers: movers.into_iter().collect(),
             nameless: Nameless::new(),
             differs: false,
+            rejected: None,
         }
     }
 

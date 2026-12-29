@@ -151,6 +151,32 @@ pub(crate) struct Side {
     pub peak: u64,
 }
 
+/// Why a compile gave no side.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct NoSide {
+    pub why: String,
+    /// The first error line of a compiler that rejects its input.
+    pub rejected: Option<String>,
+}
+
+impl From<String> for NoSide {
+    fn from(why: String) -> Self {
+        Self { why, rejected: None }
+    }
+}
+
+impl From<&str> for NoSide {
+    fn from(why: &str) -> Self {
+        why.to_owned().into()
+    }
+}
+
+impl From<NoSide> for String {
+    fn from(no: NoSide) -> Self {
+        no.why
+    }
+}
+
 /// The image a command is compiled on.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct OfImage<'a> {
@@ -213,7 +239,7 @@ impl Builder {
         command: &Command,
         compiler: &Compiler,
         image: Option<&OfImage<'_>>,
-    ) -> Result<Side, String> {
+    ) -> Result<Side, NoSide> {
         let now = |path: &Path| match image.and_then(|i| i.changed.get(path)) {
             Some(digest) => Some(*digest),
             None => self.digest(path),
@@ -240,10 +266,8 @@ impl Builder {
                     .map_err(|e| format!("{} cannot be read again: {e}", path.display()))?,
             };
             if of_image.is_none() && image.as_ref().is_some_and(|i| i.changed.contains_key(&real)) {
-                return Err(format!(
-                    "the compiler read {} of the source for the image",
-                    real.display()
-                ));
+                let real = real.display();
+                return Err(format!("the compiler read {real} of the source for the image").into());
             }
             let digest =
                 now(&real).ok_or_else(|| format!("{} cannot be read again", real.display()))?;
@@ -321,7 +345,7 @@ impl Builder {
         match run(&with(&line, &[b"-w", b"-M"]), Some(&list)) {
             // The compiler reads another language than C and says what it
             // needs to list the files.
-            Err(why) if why.contains("use '-cpp'") => {
+            Err(no) if no.why.contains("use '-cpp'") => {
                 let mut plain = with(&line, &[b"-fsyntax-only"]);
                 plain.leave_out(b"-w");
                 run(&plain, None)?;
@@ -378,7 +402,7 @@ impl Builder {
         compiler: &Compiler,
         errors: &Path,
         output: Option<&Path>,
-    ) -> Result<Exit, String> {
+    ) -> Result<Exit, NoSide> {
         let mut process = process::command(&compiler.program);
         process.args(line.argv.iter().skip(1).map(|w| OsStr::from_bytes(w)));
         process.current_dir(&line.directory);
@@ -391,9 +415,9 @@ impl Builder {
         let mut child = Child::spawn_command(&mut process, io, &self.limits).map_err(failed)?;
         let exit = child.wait_supervised(&GroupSampler, SAMPLE_INTERVAL).map_err(failed)?;
         match exit.killed {
-            Some(Killed::Time) => return Err("the compiler ran out of time".to_owned()),
-            Some(Killed::Memory) => return Err("the compiler ran out of memory".to_owned()),
-            Some(Killed::Signal) => return Err("interrupted".to_owned()),
+            Some(Killed::Time) => return Err("the compiler ran out of time".into()),
+            Some(Killed::Memory) => return Err("the compiler ran out of memory".into()),
+            Some(Killed::Signal) => return Err("interrupted".into()),
             None => {}
         }
         if !exit.status.success() {
@@ -401,7 +425,11 @@ impl Builder {
             let said = String::from_utf8_lossy(&said);
             let error = |l: &&str| l.contains("error") || l.contains("Error:");
             let first = said.lines().find(error).or_else(|| said.lines().next());
-            return Err(format!("does not compile: {}", first.unwrap_or("no message")));
+            let first = first.unwrap_or("no message");
+            return Err(NoSide {
+                why: format!("does not compile: {first}"),
+                rejected: Some(first.to_owned()),
+            });
         }
         Ok(exit)
     }
@@ -411,7 +439,7 @@ impl Builder {
         mut line: Line,
         command: &Command,
         compiler: &Compiler,
-    ) -> Result<Side, String> {
+    ) -> Result<Side, NoSide> {
         let files = self.files();
         let [text, depends, errors] = &files.0;
         line.add([b"-MD".to_vec(), b"-MF".to_vec(), words(depends), b"-o".to_vec(), words(text)]);

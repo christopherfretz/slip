@@ -20,7 +20,9 @@ use slip_model::wire::Encoder;
 use slip_model::{Command, Digest, Observer};
 use slip_spelling::real_path;
 
-use super::build::{Builder, Compiler, Family, OfImage, Side, find_program, library, said_by_name};
+use super::build::{
+    Builder, Compiler, Family, NoSide, OfImage, Side, find_program, library, said_by_name,
+};
 use super::compare::{Comparison, Slot, Text, Verdict, compare_symbols, from_difference};
 use super::identity::{Pair, Symbols, conflicts};
 use super::order::{ByOrder, Own, Rule, Seen, blamed, forget_refuted, named_in_vain, unconfirmed};
@@ -94,6 +96,8 @@ pub(crate) enum Answer {
         movers: BTreeSet<Digest>,
         nameless: Nameless,
         differs: bool,
+        /// The first error line of the compiler, where it rejects the image.
+        rejected: Option<String>,
     },
 }
 
@@ -196,7 +200,8 @@ impl Changed {
         );
         // A definition without a label has a name in brackets.
         let first = Some(user.to_owned()).filter(|entity| !entity.starts_with('('));
-        Answer::Refused { why, first, movers, nameless: Nameless::new(), differs: true }
+        let nameless = Nameless::new();
+        Answer::Refused { why, first, movers, nameless, differs: true, rejected: None }
     }
 }
 
@@ -232,7 +237,17 @@ pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) ->
             (format!("{NO_ANSWER}: {why}"), first, (movers, nameless), false)
         }
     };
-    Settled::Said(Answer::Refused { why, first: Some(first), movers, nameless, differs })
+    Settled::Said(refused_by(why, first, (movers, nameless), differs))
+}
+
+/// The answer of a comparison of two sides.
+fn refused_by(
+    why: String,
+    first: String,
+    (movers, nameless): (BTreeSet<Digest>, Nameless),
+    differs: bool,
+) -> Answer {
+    Answer::Refused { why, first: Some(first), movers, nameless, differs, rejected: None }
 }
 
 /// How a refusal begins for two sides that are not the same.
@@ -250,9 +265,10 @@ fn files_read(side: &Side) -> Digest {
 /// How a refusal begins that is about what the comparison cannot say.
 const NO_ANSWER: &str = "what the compiler emits cannot be compared";
 
-fn refused(why: impl Into<String>) -> Answer {
+fn refused(no: impl Into<NoSide>) -> Answer {
     let (movers, nameless) = Default::default();
-    Answer::Refused { why: why.into(), first: None, movers, nameless, differs: false }
+    let NoSide { why, rejected } = no.into();
+    Answer::Refused { why, first: None, movers, nameless, differs: false, rejected }
 }
 
 fn not_compiled(observer: &Observer) -> Answer {
@@ -609,7 +625,7 @@ impl Judge {
                                 .push((compiled, waits)),
                         }
                     }
-                    Err(why) => answer(id, refused(why)),
+                    Err(no) => answer(id, refused(no)),
                 }
             });
             let mut own = own.into_inner().unwrap_or_else(PoisonError::into_inner);
@@ -641,16 +657,14 @@ impl Judge {
                 let why = "two commands do not agree on the name that a symbol has in the image";
                 let own = own.get_mut(&id).expect("it has the pair");
                 (own.equal, own.rule) = (false, None);
-                let (why, first) = (why.to_owned(), Some(symbol));
-                answer(id, Answer::Refused { why, first, movers, nameless, differs: true });
+                answer(id, refused_by(why.to_owned(), symbol, (movers, nameless), true));
             }
             let mut rules: Vec<Rule> = own.values().filter_map(|own| own.rule).collect();
             for (id, guess) in unconfirmed(&own, &seen) {
                 rules.push(guess.rule);
                 let why = format!("{NO_ANSWER}: {}", guess.rule.why());
-                let first = Some(guess.first.to_owned());
-                let (movers, nameless) = (guess.movers, guess.nameless);
-                answer(id, Answer::Refused { why, first, movers, nameless, differs: false });
+                let first = guess.first.to_owned();
+                answer(id, refused_by(why, first, (guess.movers, guess.nameless), false));
             }
             for rule in rules {
                 *by_order.refused.entry(rule).or_default() += 1;
@@ -712,7 +726,7 @@ impl Judge {
         front_end_read: &BTreeSet<PathBuf>,
         known: &Record<'_>,
         (peak, seen): (&AtomicU64, &Mutex<Seen>),
-    ) -> Result<(One, Option<Own>), String> {
+    ) -> Result<(One, Option<Own>), NoSide> {
         let command = &observer.command;
         let Some(compiler) = self.compiler(observer)? else {
             return Ok((One::Said(not_compiled(observer)), None));
@@ -721,12 +735,12 @@ impl Judge {
             .ok_or_else(|| "the front end cannot tell which C++ library it read".to_owned())?;
         if front_end.doubt == Some(CompilerDoubt::NotRecognized) {
             let written = shown(&named(observer).0);
-            return Err(format!("`{written}` is not known to be a compiler"));
+            return Err(format!("`{written}` is not known to be a compiler").into());
         }
-        let source =
-            self.builder.side(command, compiler, None).map_err(|e| format!("source: {e}"))?;
-        let after =
-            self.builder.side(command, compiler, Some(image)).map_err(|e| format!("image: {e}"))?;
+        let source = self.builder.side(command, compiler, None);
+        let source = source.map_err(|no| format!("source: {}", no.why))?;
+        let after = self.builder.side(command, compiler, Some(image));
+        let after = after.map_err(|no| NoSide { why: format!("image: {}", no.why), ..no })?;
         peak.fetch_max(source.peak.max(after.peak), Ordering::Relaxed);
         let symbols = [Symbols::of(&source.text), Symbols::of(&after.text)];
         seen.lock().unwrap_or_else(PoisonError::into_inner).note(&symbols[0], &symbols[1]);
@@ -737,7 +751,7 @@ impl Judge {
         for read in [&read, &of_image].into_iter().flatten() {
             if own.as_ref() != Some(read) {
                 let own = own.as_ref().map_or("none".into(), |own| own.display().to_string());
-                return Err(format!("library mismatch: {own} / {}", read.display()));
+                return Err(format!("library mismatch: {own} / {}", read.display()).into());
             }
         }
         let read_too = source.read.keys().chain(after.read.keys());
@@ -857,14 +871,14 @@ impl Judge {
         let command = &observer.command;
         let sides = || -> Result<[Side; 3], String> {
             let compiler = self.compiler(observer)?.ok_or("its compiler is not here")?;
-            let source = self.builder.side(command, compiler, None)?;
+            let source = self.builder.side(command, compiler, None).map_err(|no| no.why)?;
             let [spaced, image] =
                 laid.map(|laid| self.builder.side(command, compiler, Some(&laid)));
             let more = |side: &str, why: &str| {
                 format!("with it the {side} {why}: {}", Open::MoreThanTexts.why())
             };
-            let spaced = spaced.map_err(|e| more("source", &e))?;
-            let image = image.map_err(|e| more("image", &e))?;
+            let spaced = spaced.map_err(|e| more("source", &e.why))?;
+            let image = image.map_err(|e| more("image", &e.why))?;
             for (side, name, read) in
                 [(&spaced, "source", waits.read[0]), (&image, "image", waits.read[1])]
             {

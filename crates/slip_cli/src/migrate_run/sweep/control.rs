@@ -353,6 +353,7 @@ pub(super) fn run(
                         table: context.table,
                         p: &p,
                         basis,
+                        root: conflicts::Root::of(basis.args),
                     };
                     fields.extend(judged.write()?.map(|at| (conflicts::FIELD.into(), at)));
                 }
