@@ -87,13 +87,14 @@ pub(crate) enum Answer {
     /// any, moved or not, and `nameless` what it is about besides. `differs`: the
     /// two sides are not the same. Otherwise there was no comparison, as for a
     /// command that does not compile or a symbol without a name, and nothing is
-    /// known.
+    /// known. `failed`: the compiler gave no text for a side.
     Refused {
         why: String,
         first: Option<String>,
         movers: BTreeSet<Digest>,
         nameless: Nameless,
         differs: bool,
+        failed: bool,
     },
 }
 
@@ -196,7 +197,8 @@ impl Changed {
         );
         // A definition without a label has a name in brackets.
         let first = Some(user.to_owned()).filter(|entity| !entity.starts_with('('));
-        Answer::Refused { why, first, movers, nameless: Nameless::new(), differs: true }
+        let nameless = Nameless::new();
+        Answer::Refused { why, first, movers, nameless, differs: true, failed: false }
     }
 }
 
@@ -232,7 +234,8 @@ pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) ->
             (format!("{NO_ANSWER}: {why}"), first, (movers, nameless), false)
         }
     };
-    Settled::Said(Answer::Refused { why, first: Some(first), movers, nameless, differs })
+    let first = Some(first);
+    Settled::Said(Answer::Refused { why, first, movers, nameless, differs, failed: false })
 }
 
 /// How a refusal begins for two sides that are not the same.
@@ -250,9 +253,35 @@ fn files_read(side: &Side) -> Digest {
 /// How a refusal begins that is about what the comparison cannot say.
 const NO_ANSWER: &str = "what the compiler emits cannot be compared";
 
-fn refused(why: impl Into<String>) -> Answer {
+fn refused(why: impl Into<Stop>) -> Answer {
     let (movers, nameless) = Default::default();
-    Answer::Refused { why: why.into(), first: None, movers, nameless, differs: false }
+    let Stop { why, failed } = why.into();
+    Answer::Refused { why, first: None, movers, nameless, differs: false, failed }
+}
+
+/// Why there is no comparison, and whether that is because the compiler gave no
+/// text or no list of files.
+struct Stop {
+    why: String,
+    failed: bool,
+}
+
+impl Stop {
+    fn of_compiler(why: String) -> Self {
+        Self { why, failed: true }
+    }
+}
+
+impl From<String> for Stop {
+    fn from(why: String) -> Self {
+        Self { why, failed: false }
+    }
+}
+
+impl From<&str> for Stop {
+    fn from(why: &str) -> Self {
+        why.to_owned().into()
+    }
 }
 
 fn not_compiled(observer: &Observer) -> Answer {
@@ -575,7 +604,7 @@ impl Judge {
                 match self.reads(reader.observer) {
                     Ok(Some(read)) => Some(read).filter(|read| of_image(read)),
                     Ok(None) => return answer(id, not_compiled(reader.observer)),
-                    Err(why) => return answer(id, refused(why)),
+                    Err(why) => return answer(id, refused(Stop::of_compiler(why))),
                 }
             };
             if read.is_some() || of_image(inputs) {
@@ -642,7 +671,8 @@ impl Judge {
                 let own = own.get_mut(&id).expect("it has the pair");
                 (own.equal, own.rule) = (false, None);
                 let (why, first) = (why.to_owned(), Some(symbol));
-                answer(id, Answer::Refused { why, first, movers, nameless, differs: true });
+                let (differs, failed) = (true, false);
+                answer(id, Answer::Refused { why, first, movers, nameless, differs, failed });
             }
             let mut rules: Vec<Rule> = own.values().filter_map(|own| own.rule).collect();
             for (id, guess) in unconfirmed(&own, &seen) {
@@ -650,7 +680,8 @@ impl Judge {
                 let why = format!("{NO_ANSWER}: {}", guess.rule.why());
                 let first = Some(guess.first.to_owned());
                 let (movers, nameless) = (guess.movers, guess.nameless);
-                answer(id, Answer::Refused { why, first, movers, nameless, differs: false });
+                let (differs, failed) = (false, false);
+                answer(id, Answer::Refused { why, first, movers, nameless, differs, failed });
             }
             for rule in rules {
                 *by_order.refused.entry(rule).or_default() += 1;
@@ -712,7 +743,7 @@ impl Judge {
         front_end_read: &BTreeSet<PathBuf>,
         known: &Record<'_>,
         (peak, seen): (&AtomicU64, &Mutex<Seen>),
-    ) -> Result<(One, Option<Own>), String> {
+    ) -> Result<(One, Option<Own>), Stop> {
         let command = &observer.command;
         let Some(compiler) = self.compiler(observer)? else {
             return Ok((One::Said(not_compiled(observer)), None));
@@ -721,12 +752,14 @@ impl Judge {
             .ok_or_else(|| "the front end cannot tell which C++ library it read".to_owned())?;
         if front_end.doubt == Some(CompilerDoubt::NotRecognized) {
             let written = shown(&named(observer).0);
-            return Err(format!("`{written}` is not known to be a compiler"));
+            return Err(format!("`{written}` is not known to be a compiler").into());
         }
-        let source =
-            self.builder.side(command, compiler, None).map_err(|e| format!("source: {e}"))?;
-        let after =
-            self.builder.side(command, compiler, Some(image)).map_err(|e| format!("image: {e}"))?;
+        let side = |name: &str, image| {
+            let side = self.builder.side(command, compiler, image);
+            side.map_err(|e| Stop::of_compiler(format!("{name}: {e}")))
+        };
+        let source = side("source", None)?;
+        let after = side("image", Some(image))?;
         peak.fetch_max(source.peak.max(after.peak), Ordering::Relaxed);
         let symbols = [Symbols::of(&source.text), Symbols::of(&after.text)];
         seen.lock().unwrap_or_else(PoisonError::into_inner).note(&symbols[0], &symbols[1]);
@@ -737,7 +770,7 @@ impl Judge {
         for read in [&read, &of_image].into_iter().flatten() {
             if own.as_ref() != Some(read) {
                 let own = own.as_ref().map_or("none".into(), |own| own.display().to_string());
-                return Err(format!("library mismatch: {own} / {}", read.display()));
+                return Err(format!("library mismatch: {own} / {}", read.display()).into());
             }
         }
         let read_too = source.read.keys().chain(after.read.keys());

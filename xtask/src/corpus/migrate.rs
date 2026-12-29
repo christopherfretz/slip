@@ -558,6 +558,7 @@ pub fn parse_args(args: &[String]) -> Result<(String, Options), String> {
             "--rebuilt" => rebuilt.push(PathBuf::from(value()?)),
             "--unobserved" => unobserved.push(PathBuf::from(value()?)),
             "--only" => only.push(value()?),
+            "--cross-check-compiled" => compilers.push(arg.clone()),
             "--compiler"
             | "--outcome-digest"
             | "--allow-not-compiled"

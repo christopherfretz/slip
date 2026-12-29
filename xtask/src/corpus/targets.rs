@@ -969,6 +969,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--no-old-spelling-aliases" if !o.no_old_spelling_aliases => {
                 o.no_old_spelling_aliases = true;
             }
+            "--cross-check-compiled" => o.compilers.push(arg.clone()),
             "--compiler"
             | "--outcome-digest"
             | "--allow-not-compiled"

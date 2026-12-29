@@ -656,6 +656,22 @@ impl Judged<'_> {
         }
     }
 
+    /// A row for each refused reader whose outcome digest is not equal, or whose
+    /// cross-check refuses it, and of which none of `rows` has the digest: verify
+    /// has undecided rows of its own there, and they stay beside this one.
+    fn digest_rows(&self, refused: &BTreeSet<Digest>, rows: &[Row]) -> Vec<Row> {
+        let has = |row: &&Row| !row.digest.is_empty() || row.no_digest.is_some();
+        let told: BTreeSet<_> = rows.iter().filter(has).filter_map(|row| row.reader).collect();
+        let row = |reader: &Digest| {
+            let said = self.m.verdict.emitted.get(reader)?.digest.as_ref()?.beside()?;
+            let mut row = Row::new(Some(*reader), Class::Proof, "");
+            row.message = said.words();
+            self.by_digest(&mut row, &said);
+            Some(row)
+        };
+        refused.difference(&told).filter_map(row).collect()
+    }
+
     fn found_name(&self, f: &Found) -> String {
         if f.name.is_empty() { self.name(&f.after).unwrap_or_default() } else { f.name.clone() }
     }
@@ -856,6 +872,7 @@ impl Judged<'_> {
         refused.extend(verdict.unaccepted.iter().chain(self.m.unread.keys()));
         let index = Index::new(self.m, &self.p.ladders);
         let mut rows: Vec<_> = refused.iter().flat_map(|id| self.rows(*id, &index)).collect();
+        rows.extend(self.digest_rows(&refused, &rows));
         add_silent(&mut rows, &refused, &|id| self.m.unread.contains_key(id));
         let files = &self.basis.request.1.ownership;
         let here = rows.iter().filter_map(|row| match &row.at {

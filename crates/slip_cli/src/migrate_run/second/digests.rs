@@ -14,6 +14,7 @@ use slip_model::{Digest, Observer};
 use super::super::{Value, json_obj, json_u64};
 use super::main_of;
 use crate::args::DigestUse;
+use crate::verify_job::outcome_digest::PANICKED;
 
 /// How many rows of a refused reader its item has, and how many reasons the
 /// summary.
@@ -27,8 +28,13 @@ pub enum Kind {
     Different,
     /// Not known, and no compiler was asked.
     Unknown,
-    /// Equal, and the compiled code is not.
+    /// The reader was accepted on the front end's reading, and the compiled code
+    /// of the cross-check differs.
     Disagrees,
+    /// The same, and the compiler of the cross-check failed on a side.
+    CheckFailed,
+    /// The same, and the cross-check cannot say whether the code differs.
+    Unanswered,
 }
 
 impl Kind {
@@ -37,7 +43,34 @@ impl Kind {
             Self::Different => "digest_different",
             Self::Unknown => "digest_unknown",
             Self::Disagrees => "digest_disagrees",
+            Self::CheckFailed => "cross_check_failed",
+            Self::Unanswered => "cross_check_unanswered",
         }
+    }
+
+    /// What a refusal of the cross-check is.
+    pub fn of_check(differs: bool, failed: bool) -> Self {
+        match (differs, failed) {
+            (true, _) => Self::Disagrees,
+            (false, true) => Self::CheckFailed,
+            (false, false) => Self::Unanswered,
+        }
+    }
+
+    /// Whether the cross-check refuses the reader. No option releases such a
+    /// one: two judges say different things of it.
+    pub fn is_of_check(self) -> bool {
+        matches!(self, Self::Disagrees | Self::CheckFailed | Self::Unanswered)
+    }
+
+    /// The refusal in words. `ground` is what accepted the reader before.
+    pub fn check_words(self, ground: &str, why: &str) -> String {
+        let end = match self {
+            Self::CheckFailed => "and the compiler of the cross-check failed",
+            Self::Unanswered => "and the cross-check has no answer",
+            _ => "compiled code differs",
+        };
+        format!("{ground}, {end}: {why}")
     }
 }
 
@@ -73,13 +106,21 @@ impl Digested {
         Self { unit, kind: None, reason, rows: Vec::new(), unequal: 0 }
     }
 
-    /// The same, as what refuses the reader if no compiler is asked.
-    pub fn against(mut self) -> Self {
-        self.kind = Some(match self.unit {
-            UnitVerdict::Different | UnitVerdict::EqualInCore => Kind::Different,
-            UnitVerdict::Unknown | UnitVerdict::Equal => Kind::Unknown,
-        });
-        self
+    /// What the digest has against the reader if no other judge is asked; `None`:
+    /// it is equal.
+    pub fn against(&self) -> Option<Kind> {
+        match self.unit {
+            UnitVerdict::Different | UnitVerdict::EqualInCore => Some(Kind::Different),
+            UnitVerdict::Unknown => Some(Kind::Unknown),
+            UnitVerdict::Equal => None,
+        }
+    }
+
+    /// The same as evidence beside the reasons of another judge, under the kind of
+    /// what it has against the reader.
+    pub fn beside(&self) -> Option<Self> {
+        let kind = self.kind.or_else(|| self.against())?;
+        Some(Self { kind: Some(kind), ..self.clone() })
     }
 
     /// The verdict in words, with the first row or the reason.
@@ -108,12 +149,14 @@ pub struct Use {
 
 impl Use {
     /// Whether the compiler is asked about a reader that the digest accepts, or
-    /// does not.
+    /// does not. The cross-check asks about each reader that it would be asked
+    /// about without a digest.
     pub fn asks_compiler(self, accepted: bool) -> bool {
         match self.digest {
+            _ if self.cross_check => true,
             DigestUse::Off => true,
-            DigestUse::First => !accepted || self.cross_check,
-            DigestUse::Only => accepted && self.cross_check,
+            DigestUse::First => !accepted,
+            DigestUse::Only => false,
         }
     }
 }
@@ -133,9 +176,13 @@ const RECORDS: [&str; 3] = ["accepted", "undecided", "refused"];
 pub struct Table {
     /// The readers by [`Records`] and [`UnitVerdict`].
     counts: [[u64; 4]; 3],
-    /// Why something is not known: the live rows and the readers with it. A
-    /// reader without rows has none.
+    /// Why a row is not known: the live rows and the readers with it.
     reasons: BTreeMap<String, [u64; 2]>,
+    /// Why a whole unit is not known, with its readers.
+    units: BTreeMap<String, u64>,
+    /// The main files of the readers on which the front end panicked, each with
+    /// the message.
+    panics: Vec<[String; 2]>,
     /// The first reader that the records accept and the digest calls
     /// different: its main file, and what differs.
     hole: Option<(String, String)>,
@@ -158,11 +205,16 @@ impl Table {
             Err(why) => Some(why),
         };
         let rows = said.map_or(&[][..], |said| &said.reasons);
-        let rows = rows.iter().map(|(why, n)| (why.as_str(), *n));
-        for (why, n) in rows.chain(whole.map(|why| (why, 0))) {
-            let [rows, readers] = self.reasons.entry(why.to_owned()).or_default();
+        for (why, n) in rows {
+            let [rows, readers] = self.reasons.entry(why.clone()).or_default();
             *rows += n;
             *readers += 1;
+        }
+        if let Some(why) = whole {
+            *self.units.entry(why.to_owned()).or_default() += 1;
+            if let Some(message) = why.strip_prefix(PANICKED) {
+                self.panics.push([main_of(observer), message.to_owned()]);
+            }
         }
         if records == Records::Accepted && unit == UnitVerdict::Different && self.hole.is_none() {
             let words = said.map_or_else(|_| String::new(), |said| Digested::of(said).words());
@@ -181,13 +233,18 @@ impl Table {
             let of = UnitVerdict::ALL.map(|unit| (unit.name(), json_u64(of[unit as usize])));
             (records, json_obj(of.to_vec()))
         });
-        let mut reasons: Vec<_> = self.reasons.iter().collect();
-        reasons.sort_by_key(|&(why, &[rows, readers])| (Reverse((rows, readers)), why));
-        let reasons = reasons.into_iter().take(REASONS).map(|(why, [rows, readers])| {
+        let mut reasons: Vec<_> = self.reasons.iter().map(|(why, n)| (why, *n)).collect();
+        reasons.sort_by_key(|&(why, [rows, readers])| (Reverse((rows, readers)), why));
+        // A unit that is not known has no row to say so, and there are few such
+        // reasons: the list has them all, before those of rows.
+        let mut units: Vec<_> = self.units.iter().map(|(why, n)| (why, [0, *n])).collect();
+        units.sort_by_key(|&(why, [_, readers])| (Reverse(readers), why));
+        let reasons = units.into_iter().chain(reasons.into_iter().take(REASONS));
+        let reasons = reasons.map(|(why, [rows, readers])| {
             json_obj(vec![
                 ("reason", Value::Str(why.clone())),
-                ("rows", json_u64(*rows)),
-                ("readers", json_u64(*readers)),
+                ("rows", json_u64(rows)),
+                ("readers", json_u64(readers)),
             ])
         });
         let first = self.hole.as_ref().map_or(Value::Null, |(main, words)| {
@@ -197,11 +254,22 @@ impl Table {
             ])
         });
         let holes = json_obj(vec![("readers", json_u64(self.holes())), ("first", first)]);
-        vec![
+        let mut fields = vec![
             ("digest_table", json_obj(counts.collect())),
             ("digest_unknown_reasons", Value::Array(reasons.collect())),
             ("accepted_by_records_digest_different", holes),
-        ]
+        ];
+        if !self.panics.is_empty() {
+            let of = |[main, message]: &[String; 2]| {
+                json_obj(vec![
+                    ("main", Value::Str(main.clone())),
+                    ("message", Value::Str(message.clone())),
+                ])
+            };
+            let panics = self.panics.iter().map(of).collect();
+            fields.push(("digest_panics", Value::Array(panics)));
+        }
+        fields
     }
 
     /// The same as lines of the output.

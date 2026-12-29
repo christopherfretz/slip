@@ -2,7 +2,7 @@
 //! digest of what a reader resolves to decides it before its compiler does.
 use super::emitted_images::{ABSENT, Compiler, Ran, clang, failing};
 use super::emitted_rows::clang_for_images;
-use super::equal_undecided::{Case, VALUES, asking, moved};
+use super::equal_undecided::{Case, NOT_CLOSED, VALUES, asking, moved};
 use super::wp463_ladders::rows;
 use super::*;
 
@@ -10,6 +10,8 @@ const JUDGED: [&str; 2] = ["--judged-control", "--closed-world"];
 const FIRST: [&str; 2] = ["--outcome-digest", "first"];
 const ONLY: [&str; 2] = ["--outcome-digest", "only"];
 const CROSS: &str = "--cross-check-compiled";
+/// Not an option: [`run_by`] leaves `--closed-world` out.
+const OPEN_WORLD: &str = "open world";
 const STANDARD: &str = "c++20";
 /// A function that moves and one that calls it.
 const CALL: &str = "namespace legacy { inline int g() { return 7; } }
@@ -23,8 +25,8 @@ struct Ended {
     ran: Ran,
     out: String,
     conflicts: Option<Value>,
-    /// Keeps the directory.
-    _tools: case_scratch::Scratch,
+    /// The directory of the compiler.
+    tools: case_scratch::Scratch,
 }
 
 /// A run whose command names a compiler that is not there; `compiler` makes the
@@ -40,12 +42,14 @@ fn run_by(
     let instead = format!("{ABSENT}={}", compiler(&tools));
     let rounds = tools.join("rounds");
     let own = ["--compiler", &instead, "--rounds-dir", rounds.to_str().unwrap()];
-    let options = [&JUDGED[..], &own, options].concat();
+    let judged = if options.contains(&OPEN_WORLD) { &JUDGED[..1] } else { &JUDGED[..] };
+    let options = options.iter().copied().filter(|option| *option != OPEN_WORLD);
+    let options: Vec<_> = judged.iter().copied().chain(own).chain(options).collect();
     let (code, _, ran) = case.run_beside(&absent, STANDARD, &options, "\"-c\"", &[]);
     let out = fs::read_to_string(ran.root.join("stdout")).unwrap();
     let conflicts = fs::read(rounds.join("conflicts.json")).ok();
     let conflicts = conflicts.map(|list| json::parse(&list).unwrap());
-    Ended { code, ran, out, conflicts, _tools: tools }
+    Ended { code, ran, out, conflicts, tools }
 }
 
 /// [`run_by`] a compiler that compiles nothing.
@@ -121,8 +125,15 @@ fn wp953_off_writes_nothing_of_a_digest() {
         let ended = run_by(tag, &program("off", CALL), clang, options);
         ended.published();
         assert!(!ended.out.contains("digest"), "{}", ended.out);
-        let new =
-            ["decided_by_digest", "digest_table", "digest_unknown_reasons", "digest_different"];
+        assert!(!ended.out.contains("reading alone"), "{}", ended.out);
+        let new = [
+            "decided_by_digest",
+            "digest_table",
+            "digest_unknown_reasons",
+            "digest_different",
+            "digest_panics",
+            "front_end_reading_only",
+        ];
         assert!(!new.iter().any(|key| ended.ran.said.contains(key)), "{}", ended.ran.said);
         ended.ran.patch
     });
@@ -148,7 +159,7 @@ int main() { return legacy::g() + legacy::stays() - 7; }\n";
 }
 
 /// With `--cross-check-compiled` an equal digest does not hide what the compiler
-/// says: other code, or none.
+/// says: other code, or that it fails, which is no word on the code.
 #[test]
 fn wp953_compiled_code_can_contradict_an_equal_digest() {
     let valued =
@@ -158,16 +169,114 @@ fn wp953_compiled_code_can_contradict_an_equal_digest() {
     let agrees = run_by("agrees", &case, |_| clang().path.display().to_string(), &options);
     agrees.published();
     assert_eq!(agrees.count("decided_by_digest"), Some(1));
+    assert_eq!(agrees.count("front_end_reading_only"), Some(0));
+    assert!(!agrees.out.contains("reading alone"), "{}", agrees.out);
     let differs = run_by("differs", &case, |tools| clang_for_images(tools, "-DVALUE=8"), &options);
     let fails = without_a_compiler("fails", &case, &options);
-    for ended in [differs, fails] {
+    for (ended, kind, words) in [
+        (differs, "digest_disagrees", "compiled code differs: the compiler emits something else"),
+        (
+            fails,
+            "cross_check_failed",
+            "and the compiler of the cross-check failed: source: does not compile: error: out of \
+             luck",
+        ),
+    ] {
         let item = ended.refused();
-        assert_eq!(what(item), ["proof", "digest_disagrees"], "{item:?}");
+        assert_eq!(what(item), ["proof", kind], "{item:?}");
         let message = get_str(item, "message").unwrap();
-        assert!(
-            message.contains("the outcome digest is equal, compiled code differs"),
-            "{message}"
-        );
+        let begin = format!("the outcome digest is equal, {words}");
+        assert!(message.starts_with(&begin), "{message}");
+        assert!(!ended.out.contains("--publish-unconfirmed"), "{}", ended.out);
+        let [reader] = rows(&ended.ran.summary, "unconfirmed") else { panic!("{}", ended.out) };
+        assert_eq!(get_str(reader, "release"), None, "{reader:?}");
+    }
+}
+
+/// A program in `dir` with the version of Clang that notes each other call and fails.
+fn never_called(dir: &Path) -> String {
+    use std::os::unix::fs::PermissionsExt;
+    let program = dir.join("c++");
+    let clang = clang().path.display().to_string();
+    let text = format!(
+        "#!/bin/sh\ncase \"$*\" in *--version*) exec {clang} \"$@\";; esac\n\
+         echo \"$*\" >> {}\nexit 1\n",
+        dir.join("calls").display()
+    );
+    fs::write(&program, text).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    program.display().to_string()
+}
+
+/// `only` starts no compiler for any reader: one that the digest accepts, one that it
+/// refuses, one that no change reaches. The accepted ones are counted.
+#[test]
+fn wp953_only_starts_no_compiler() {
+    let other = "int other() { return 1; }\n";
+    for (tag, main, reading_only) in [("accepts", CALL, Some(2)), ("refuses", CLASS, Some(1))] {
+        let case = Case::new(&format!("wp953-{tag}"), &[("m.cpp", main), ("other.cpp", other)]);
+        let ended = run_by(tag, &case, never_called, &ONLY);
+        assert_eq!(ended.code, i32::from(tag == "refuses"), "{}", ended.out);
+        let calls = fs::read_to_string(ended.tools.join("calls")).unwrap_or_default();
+        assert_eq!(calls, "", "{tag}");
+        assert_eq!(ended.count("front_end_reading_only"), reading_only, "{}", ended.out);
+    }
+}
+
+/// Without `--closed-world` nothing accepts a reader that verify cannot decide. That is
+/// what `only` says too, in the words of a run without a digest, and it does not call an
+/// equal digest unknown.
+#[test]
+fn wp953_only_names_the_closed_world() {
+    let main = format!("static_assert([] {{ return 4; }}() == 4);\n{CALL}");
+    let case = program("world", &main);
+    let clang = |_: &Path| clang().path.display().to_string();
+    let [off, only] = [("world-off", &[][..]), ("world-only", &ONLY)].map(|(tag, digest)| {
+        let ended = run_by(tag, &case, clang, &[digest, &[OPEN_WORLD]].concat());
+        let list = json::write_pretty(ended.conflicts.as_ref().unwrap()).unwrap();
+        assert!(!list.contains("digest_unknown"), "{list}");
+        assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{}", ended.out);
+        let [reader] = rows(&ended.ran.summary, "unconfirmed") else { panic!("{}", ended.out) };
+        let reader =
+            ["reason", "now", "release"].map(|key| get_str(reader, key).map(str::to_owned));
+        assert_eq!(reader[0].as_deref(), Some(NOT_CLOSED), "{tag}");
+        reader
+    });
+    assert_eq!(off, only);
+    // In a closed world the digest accepts the same reader.
+    let closed = without_a_compiler("world-closed", &case, &ONLY);
+    closed.published();
+}
+
+/// Verify has undecided rows of its own on a reader whose digest is different. They
+/// stay in the list, and the digest is in an item beside them, with its rows: in a run
+/// where it refuses the reader, and in one where the compiler does.
+#[test]
+fn wp953_the_digest_is_listed_beside_the_rows_of_verify() {
+    let main = "#include \"dep/x.h\"
+namespace legacy { template <class T> int h() { return sizeof(char[1u <= T(1) ? 1 : 2]); } }
+namespace legacy { template <class T> constexpr bool operator<=(unsigned, T) { return false; } }
+int main() { return legacy::h<acme::X>() - 1; }\n";
+    let header = "#pragma once
+namespace acme { struct X { constexpr explicit X(unsigned) {} };
+constexpr bool operator<=(long, X) { return true; } }\n";
+    let files = [("m.cpp", main), ("dep/x.h", header)];
+    let case = Case::with_policy("wp953-beside", "stay legacy::h\n", &files);
+    let clang = |_: &Path| clang().path.display().to_string();
+    for (tag, how) in [("beside-only", ONLY), ("beside-first", FIRST)] {
+        let ended = run_by(tag, &case, clang, &how);
+        assert_eq!((ended.code, &*ended.ran.patch), (1, ""), "{}", ended.out);
+        let items = rows(ended.conflicts.as_ref().unwrap(), "items");
+        let of_digest = |item: &&Value| what(item) == ["proof", "digest_different"];
+        let (digest, others): (Vec<_>, Vec<_>) = items.iter().partition(of_digest);
+        let [item] = digest[..] else { panic!("{tag}: {items:?}") };
+        assert!(!others.is_empty(), "{tag}: {items:?}");
+        let listed = rows(get_field(item, "evidence").unwrap(), "digest");
+        assert!((1..=5).contains(&listed.len()), "{tag}: {listed:?}");
+        let subject = |of: &&Value| get_str(of, "role") == Some("subject");
+        assert!(rows(item, "entities").iter().any(|of| subject(&of)), "{tag}: {item:?}");
+        let message = get_str(item, "message").unwrap();
+        assert!(message.starts_with("the outcome digest is different: "), "{tag}: {message}");
     }
 }
 
