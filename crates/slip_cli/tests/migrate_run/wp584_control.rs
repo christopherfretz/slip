@@ -2,7 +2,6 @@
 //! accepted whole, or none. It never pins.
 use super::built::{gcc, with_linker};
 use super::equal_undecided::NOT_CLOSED;
-use super::refused::{TEXTS, refused_for};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{
@@ -811,7 +810,6 @@ namespace depns { void consume(int); }
 /// parameter and its conversion is only decided at instantiation (WP-526).
 #[test]
 fn wp584_a_string_in_a_dependent_call_changes_with_its_argument() {
-    let refused = refused_for(TEXTS);
     let main = |callee: &str| {
         format!(
             "namespace legacy {{ struct S {{ const char *p; S(const char *q) : p(q) {{}} }}; }}
@@ -837,7 +835,6 @@ int main() {{ return P<int>().run(); }}
             assert!(!run.patch.contains("using ::acme::S;"), "{tag}: {}", run.patch);
         }
     }
-    refused.runs(4);
 }
 
 /// STATED LIMITS. The macro body opens `legacy` for a helper, and its

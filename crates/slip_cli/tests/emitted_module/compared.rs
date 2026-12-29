@@ -6,9 +6,10 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use slip_exec::process::Limits;
+use slip_model::relaxed::text_digest;
 
 use crate::emitted::build::{Builder, Compiler, find_program};
-use crate::emitted::compare::{Comparison, Verdict, compare};
+use crate::emitted::compare::{Comparison, Slot, Text, Verdict, compare};
 use crate::emitted::tests::{command, scratch, write};
 use crate::judged::files;
 use crate::{rows, why};
@@ -178,16 +179,164 @@ fn wp713_a_text_made_inside_a_macro_body_is_named_with_its_function() {
             let texts = emitted("macro", compiler, &["-std=c++20", level], &texts);
             for (image, after) in [(&texts[1], "acme::f(1)"), (&texts[2], "::acme::f(1)")] {
                 let found = compared(&texts[0], image, &[("_ZN6legacy1fEi", "_ZN4acme1fEi")]);
-                let named = Verdict::Strings {
-                    first: Some("_Z3runv".to_owned()),
+                let digest = |text: &str| text_digest(text.as_bytes());
+                let text = Text {
+                    user: Some("_Z3runv".to_owned()),
                     before: "legacy::f(1)".to_owned(),
                     after: after.to_owned(),
-                    movers: BTreeSet::new(),
+                    digests: Ok((digest("legacy::f(1)"), digest(after))),
                 };
+                let named = Verdict::Strings { texts: vec![text], movers: BTreeSet::new() };
                 assert_eq!(found.verdict, named, "{compiler} {level}");
             }
         }
     }
+}
+
+/// WP-892: at `-O2` both compilers write one constant for equal literals, and clang
+/// one table for equal arrays. Each function that uses it has slots of its own, one for
+/// each line that names the constant (§3 there), and the places of the source are the
+/// same against an image and against the source with other texts.
+#[test]
+fn wp892_each_use_of_a_shared_constant_is_a_slot() {
+    let text = |space: &str, printed: &str, literal: &str| {
+        format!(
+            "#define SHOW(e) show(#e, e)
+#define TABLE(a, b) do {{ const char *t[] = {{#a, #b}}; table(t); }} while (0)
+int show(const char *, int);
+void table(const char *const *);
+namespace {space} {{ int f(int); }}
+using {space}::f;
+void printed() {{ SHOW({printed}(1)); }}
+void literal() {{ show(\"{literal}(1)\", 2); }}
+void twice() {{ SHOW({printed}(1)); show(\"{printed}(1)\", 2); }}
+void a() {{ TABLE({printed}(1), {printed}(2)); }}
+void b() {{ TABLE({printed}(1), {printed}(2)); }}
+"
+        )
+    };
+    let source = text("legacy", "legacy::f", "legacy::f");
+    let image = text("acme", "acme::f", "legacy::f");
+    let spaced = text("legacy", "legacy:: f", "legacy::f");
+    let pairs = [("_ZN6legacy1fEi", "_ZN4acme1fEi")];
+    for compiler in COMPILERS {
+        let texts = emitted("slots", compiler, &["-std=c++20", "-O2"], &[&source, &image, &spaced]);
+        let of_image = compared(&texts[0], &texts[1], &pairs);
+        let of_spaced = compared(&texts[0], &texts[2], &[]);
+        let slots = |found: &Comparison, one: &str| {
+            assert!(matches!(found.verdict, Verdict::Strings { .. }), "{compiler}: {found:?}");
+            let digest = |text: &str| text_digest(text.as_bytes());
+            let slot = |slot: &Slot| {
+                assert_eq!(slot.place, slot.image, "{compiler}");
+                let n = if slot.before == "legacy::f(1)" { 1 } else { 2 };
+                let (before, after) = (format!("legacy::f({n})"), format!("{one}({n})"));
+                assert_eq!((&slot.before, &slot.after), (&before, &after), "{compiler}");
+                assert_eq!(slot.digests, Ok((digest(&before), digest(&after))));
+                (slot.place.clone(), n)
+            };
+            found.slots.iter().map(slot).collect::<Vec<_>>()
+        };
+        let found = slots(&of_image, "acme::f");
+        assert_eq!(found, slots(&of_spaced, "legacy:: f"), "{compiler}");
+        let of = |entity: &str| -> Vec<(usize, u8)> {
+            let of = found.iter().filter(|(place, _)| place.entity == entity);
+            of.map(|(place, n)| (place.ordinal, *n)).collect()
+        };
+        // One load: `adrp` and `add` on AArch64, both with the name of the constant.
+        let load = if cfg!(target_arch = "aarch64") { vec![(0, 1); 2] } else { vec![(0, 1)] };
+        assert_eq!(of("_Z7printedv"), load, "{compiler}");
+        assert_eq!(of("_Z7literalv"), [], "{compiler}");
+        assert_eq!(of("_Z5twicev"), load, "{compiler}");
+        // clang on x86-64 loads the whole table with one instruction.
+        if compiler.starts_with("clang") && cfg!(target_arch = "x86_64") {
+            for user in ["_Z1av", "_Z1bv"] {
+                assert_eq!(of(user), [(0, 1), (1, 2)], "{compiler}");
+                let lines: BTreeSet<usize> =
+                    found.iter().filter(|(p, _)| p.entity == user).map(|(p, _)| p.line).collect();
+                assert_eq!(lines.len(), 1);
+            }
+        } else {
+            let texts = |user| of(user).into_iter().map(|(_, n)| n).collect::<BTreeSet<_>>();
+            assert_eq!([texts("_Z1av"), texts("_Z1bv")], [[1, 2].into(), [1, 2].into()]);
+        }
+    }
+}
+
+/// WP-892 §1: a place in the source has one slot. Nothing reads the two local objects,
+/// so they are paired by what they hold, here crosswise, and by their positions in the
+/// section that they are in. The slot is that of the position.
+#[test]
+fn wp892_a_source_place_has_one_slot() {
+    let text = |space: &str, a: &str, b: &str| {
+        format!(
+            "namespace {space} {{ void b() {{
+  static const char *s __attribute__((section(\"mine2\"), used)) = \"{a}\";
+  static const char *u __attribute__((section(\"mine2\"), used)) = \"{b}\";
+}} }}
+"
+        )
+    };
+    let programs = [&text("legacy", "a1", "b1")[..], &text("acme", "z1", "a2")];
+    for compiler in COMPILERS {
+        let texts = emitted("one-slot", compiler, &["-std=c++20", "-O0"], &programs);
+        let found = compared(&texts[0], &texts[1], &[("_ZN6legacy1bEv", "_ZN4acme1bEv")]);
+        let slots = found.slots.iter().map(|s| (s.before.as_str(), s.after.as_str()));
+        let mut slots: Vec<_> = slots.collect();
+        slots.sort_unstable();
+        assert_eq!(slots, [("a1", "z1"), ("b1", "a2")], "{compiler}");
+    }
+}
+
+/// The pairs of texts of the slots of `b()` with these objects in one section, by
+/// compiler.
+fn slots_of(name: &str, [source, image]: [&str; 2]) -> [Vec<[String; 2]>; COMPILERS.len()] {
+    let text = |space: &str, objects: &str| {
+        let objects = objects.replace("OBJECT", "__attribute__((section(\"mine2\"), used))");
+        format!("namespace {space} {{ void b() {{ {objects} }} }}\n")
+    };
+    let programs = [&text("legacy", source)[..], &text("acme", image)];
+    COMPILERS.map(|compiler| {
+        let texts = emitted(name, compiler, &["-std=c++20", "-O0"], &programs);
+        let found = compared(&texts[0], &texts[1], &[("_ZN6legacy1bEv", "_ZN4acme1bEv")]);
+        assert!(matches!(found.verdict, Verdict::Strings { .. }), "{:?}", found.verdict);
+        found.slots.iter().map(|slot| [slot.before.clone(), slot.after.clone()]).collect()
+    })
+}
+
+fn one_slot(before: &str, after: &str) -> [Vec<[String; 2]>; COMPILERS.len()] {
+    COMPILERS.map(|_| vec![[before.to_owned(), after.to_owned()]])
+}
+
+fn two_objects(a: &str, b: &str) -> String {
+    format!("static const char *s OBJECT = \"{a}\"; static const char *u OBJECT = \"{b}\";")
+}
+
+/// WP-892 §1: the image pairs the two objects crosswise by what they hold. Their
+/// positions show that the first text stays, so only the other place has a slot.
+#[test]
+fn wp892_a_source_place_whose_text_stays_has_no_slot() {
+    let found = slots_of("stays", [&two_objects("a1", "b1"), &two_objects("a1", "a0")]);
+    assert_eq!(found, one_slot("b1", "a0"));
+}
+
+/// The same where the first text changes and the second stays.
+#[test]
+fn wp892_one_slot_for_a_source_place_beside_a_text_that_stays() {
+    let found = slots_of("beside", [&two_objects("a1", "b1"), &two_objects("z1", "b1")]);
+    assert_eq!(found, one_slot("a1", "z1"));
+}
+
+/// The same for one of the constants of two arrays.
+#[test]
+fn wp892_one_changed_constant_of_two_arrays_is_one_slot() {
+    let arrays = |b: &str| {
+        format!(
+            "static const char *s[] OBJECT = {{\"a1\", \"a2\"}};
+             static const char *u[] OBJECT = {{\"{b}\", \"b2\"}};"
+        )
+    };
+    let found = slots_of("arrays", [&arrays("b1"), &arrays("a0")]);
+    assert_eq!(found, one_slot("b1", "a0"));
 }
 
 /// Two lambdas of one signature that change places (§3).

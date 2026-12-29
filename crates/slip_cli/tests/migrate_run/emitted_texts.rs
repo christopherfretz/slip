@@ -3,13 +3,23 @@
 //! program the image takes another overload, for `struct legacy::S` names
 //! another type there. Its right twin has no such second type.
 
+use std::collections::BTreeSet;
+
 use super::emitted_images::{Compiler, LADDERS, Program, Ran, STANDARDS, clang, gccs};
 use super::wp463_ladders::rows;
 use super::*;
 
 const LEVELS: [&str; 2] = ["-O0", "-O2"];
-/// Why an image with another text is refused, right or wrong.
-const CHANGED: &str = "and a changed text is not accepted yet";
+/// How the reason begins for which an image with another text is refused, right or
+/// wrong, and how it ends, by the conditions of the rule.
+const CHANGED: &str = "and a changed text is not accepted yet: ";
+const NO_PAIR: &str = "and a changed text is not accepted yet: no accepted pair";
+const TWO_WAYS: &str = "and a changed text is not accepted yet: one text printed two ways";
+const MORE: &str = ": the space changes more than texts";
+const ONE_SIDE: &str =
+    "and a changed text is not accepted yet: it comes from a printed argument on one side only";
+const NOT_PRINTED: &str =
+    "and a changed text is not accepted yet: it does not come from a printed argument";
 
 /// What makes the image take the other overload. In each program `any` calls
 /// that one too, so that the source has its symbol. No rule touches it, and a
@@ -21,6 +31,8 @@ using namespace v1;
 inline int one() { return 1; }
 }
 ";
+/// The destination has a type before the move, in a header that no run edits.
+const PRESENT: &str = "#pragma once\nnamespace acme { struct Present {}; }\n";
 const SAID: &str = "const char *volatile last;
 #define SAID(x) say(#x, x)
 __attribute__((noinline)) static int say(const char *t, int v) { last = t; return v; }
@@ -34,7 +46,12 @@ fn compilers(what: &str) -> Vec<Compiler> {
 
 /// Runs `main` for every compiler, standard, level and mode.
 fn each(tag: &str, main: &str, check: impl Fn(&Compiler, &str, &Ran)) {
-    let program = Program { tag, dep: "", main };
+    each_with(tag, PRESENT, main, check);
+}
+
+/// The same with `dep` for the header.
+fn each_with(tag: &str, dep: &str, main: &str, check: impl Fn(&Compiler, &str, &Ran)) {
+    let program = Program { tag, dep, main };
     for compiler in compilers("the texts that a program emits") {
         for standard in STANDARDS {
             for level in LEVELS {
@@ -70,16 +87,122 @@ fn refused_with_gcc(tag: &str, main: &str, parts: &[&str]) {
     });
 }
 
-/// The right twin of `main` is published and keeps its value. KNOWN LOSS: it is
-/// refused if a text changes, until a rule tells which text of the source it is.
+/// The right twin of `main` is published and keeps its value. If its text changes, the
+/// record of its reader has that.
 fn twin(tag: &str, main: &str, value: i32, text_changes: bool) {
     let main = main.replace(SECOND, "");
-    each(&format!("{tag}-twin"), &main, |compiler, standard, ran| {
-        if text_changes {
-            refused(ran, &[CHANGED]);
-        } else {
-            ran.published(compiler, standard, [value, value]);
-        }
+    let texts: &[_] = if text_changes { &[("legacy::one()", "acme::one()")] } else { &[] };
+    published_with(&format!("{tag}-twin"), &main, value, texts);
+}
+
+/// `main` is published and keeps its value, and these are the texts that changed.
+fn published_with(tag: &str, main: &str, value: i32, texts: &[(&str, &str)]) {
+    published_beside(tag, PRESENT, main, value, texts);
+}
+
+/// The same with `dep` for the header.
+fn published_beside(tag: &str, dep: &str, main: &str, value: i32, texts: &[(&str, &str)]) {
+    each_with(tag, dep, main, |compiler, standard, ran| {
+        ran.published(compiler, standard, [value, value]);
+        assert_eq!(changed_texts(ran), texts, "{}", ran.at);
+    });
+}
+
+/// The texts of the one reader that is published, before and after.
+fn changed_texts(ran: &Ran) -> Vec<(&str, &str)> {
+    let [reader] = rows(&ran.summary, "emitted") else { panic!("{}: {}", ran.at, ran.said) };
+    let listed = listed_texts(&ran.summary);
+    let said = fs::read_to_string(ran.root.join("stdout")).unwrap();
+    let line =
+        format!("accepted {} changed text(s) of printed macro arguments in 1 r", listed.len());
+    assert_eq!(said.contains(&line), !listed.is_empty(), "{}: {said}", ran.at);
+    for row in rows(reader, "texts") {
+        // The argument has a qualified name. Its first two tokens that touch may be in
+        // a macro without one.
+        let named = rows(row, "arguments").iter().any(|place| {
+            let text = fs::read_to_string(get_str(place, "file").unwrap()).unwrap();
+            let text: Vec<_> = text.lines().collect();
+            lines_of(place).iter().any(|line| text[line - 1].contains("::"))
+        });
+        assert!(named, "{}: {row:?}", ran.at);
+    }
+    let text = |row, key| get_str(row, key).unwrap();
+    rows(reader, "texts").iter().map(|row| (text(row, "before"), text(row, "after"))).collect()
+}
+
+/// WP-713 §9: the changed texts of all readers that the comparison accepted, before
+/// and after. The run counts them, and each has the place of an argument that is
+/// printed.
+pub(super) fn listed_texts(summary: &Value) -> Vec<(&str, &str)> {
+    let readers = rows(summary, "emitted").iter();
+    let equal = readers.filter(|reader| get_str(reader, "result") == Some("equal"));
+    let listed = equal.flat_map(|reader| rows(reader, "texts")).map(|row| {
+        let places = rows(row, "arguments");
+        assert!(!places.is_empty(), "{row:?}");
+        assert!(places.iter().all(|place| !lines_of(place).is_empty()), "{row:?}");
+        (get_str(row, "before").unwrap(), get_str(row, "after").unwrap())
+    });
+    let listed: Vec<_> = listed.collect();
+    let count = get_field(summary, "emitted_readers").and_then(|n| get_u64(n, "printed_texts"));
+    assert_eq!(count, Some(listed.len() as u64));
+    listed
+}
+
+/// The lines of one file in `arguments`.
+fn lines_of(place: &Value) -> Vec<usize> {
+    let lines = rows(place, "lines").iter();
+    lines.map(|line| usize::try_from(line.as_u64().unwrap()).unwrap()).collect()
+}
+
+/// WP-713 §9: where the argument of each accepted text is. Verify accepts by the
+/// function, so in one that prints two arguments both texts have both lines. A line
+/// of the output counts the texts.
+#[test]
+fn wp893_the_report_lists_each_accepted_text_with_its_lines() {
+    let main = "const char *volatile last;
+#define SAID(x) say(#x, x)
+__attribute__((noinline)) static int say(const char *t, int v) { last = t; return v; }
+namespace legacy { inline int one() { return 1; } inline int two() { return 2; }
+inline int four() { return 4; } }
+__attribute__((noinline)) int both() {
+  return SAID(legacy::one()) +
+    SAID(legacy::two());
+}
+int main() { return SAID(legacy::four()) + both(); }
+";
+    each("listed", main, |compiler, standard, ran| {
+        ran.published(compiler, standard, [7; 2]);
+        let [reader] = rows(&ran.summary, "emitted") else { panic!("{}: {}", ran.at, ran.said) };
+        let mut listed: Vec<_> = rows(reader, "texts")
+            .iter()
+            .map(|row| {
+                let [place] = rows(row, "arguments") else { panic!("{row:?}") };
+                assert!(get_str(place, "file").unwrap().ends_with("/src/m.cpp"), "{place:?}");
+                (get_str(row, "before").unwrap(), lines_of(place))
+            })
+            .collect();
+        listed.sort_unstable();
+        // The file begins with an include.
+        let of = [("four", vec![11]), ("one", vec![8, 9]), ("two", vec![8, 9])];
+        let of = of.map(|(name, lines)| (format!("legacy::{name}()"), lines));
+        let of: Vec<_> = of.iter().map(|(text, lines)| (&**text, lines.clone())).collect();
+        assert_eq!(listed, of, "{}", ran.at);
+        assert_eq!(changed_texts(ran).len(), 3, "{}", ran.at);
+    });
+}
+
+/// Refuses the wrong image of a program with [`SECOND`] for the condition `open`
+/// where the other overload is inlined, and for the call where it is not.
+fn refused_with_gcc_for(tag: &str, main: &str, open: &str) {
+    each(tag, main, |compiler, _, ran| {
+        let part = match (compiler.name, ran.at.contains("-O0")) {
+            ("clang", _) => "image: does not compile",
+            (_, true) => "which",
+            (_, false) => open,
+        };
+        refused(ran, &[part]);
+        let why = get_str(&rows(&ran.summary, "unconfirmed")[0], "reason").unwrap();
+        assert!(part != open || why.ends_with(open), "{}: {why}", ran.at);
     });
 }
 
@@ -172,6 +295,63 @@ int main() {{
     twin("text", &main, 7, true);
 }
 
+/// WP-883: 7 before and 50 after. Verify accepted the pair of the text that `SAID`
+/// makes, and the constant that changes in the code is another literal with the
+/// same two texts.
+#[test]
+fn wp883_an_accepted_pair_does_not_explain_a_literal_that_reads_like_it() {
+    let main = format!(
+        "{SAID}{SPACE}{SECOND}inline const char *which(legacy::v1::S *) {{ return \"legacy::one()\"; }}
+inline const char *which(void *) {{ return \"acme::one()\"; }}
+const char *any(void *p) {{ return which(p); }}
+int main() {{
+  struct legacy::S *p = nullptr;
+  int n = SAID(legacy::one());
+  last = which(p);
+  return last[0] == 'l' ? 7 : 50 * n;
+}}
+"
+    );
+    refused_with_gcc_for("literal-pair", &main, NOT_PRINTED);
+    // The literals read like the argument with the space.
+    let spaced = main
+        .replace("\"legacy::one()\"", "\"legacy ::one()\"")
+        .replace("\"acme::one()\"", "\"acme ::one()\"");
+    refused_with_gcc_for("literal-spaced", &spaced, NO_PAIR);
+    // In the body of a macro the image writes `::acme::one()`.
+    let second = "#define PRINT(x) SAID(x)
+#define ONE legacy::one()
+__attribute__((noinline)) int two() { return PRINT(ONE) + SAID(0); }
+int main() {";
+    let two = main.replace("int main() {", second).replace("50 * n", "50 * n * two()");
+    refused_with_gcc_for("literal-two-ways", &two, TWO_WAYS);
+}
+
+/// WP-883: 7 before and 50 after. The constant of the image is a printed argument
+/// that verify accepted, written with `::acme::`. The constant of the source at
+/// that place is a literal that reads like the argument before the move, so a
+/// second image that prints another text shows nothing of it.
+#[test]
+fn wp883_a_printed_argument_does_not_explain_the_literal_it_stands_for() {
+    let main = format!(
+        "const char *volatile last;
+#define TEXT(x) text(#x, (x))
+inline const char *text(const char *t, int) {{ return t; }}
+{SPACE}{SECOND}namespace other {{ using namespace legacy;
+inline const char *which(legacy::v1::S *) {{ return \"one()\"; }}
+inline const char *which(void *) {{ return TEXT(one()); }}
+const char *any(void *p) {{ return which(p); }}
+}}
+int main() {{
+  struct legacy::S *p = nullptr;
+  last = other::which(p);
+  return last[0] == 'o' ? 7 : 50;
+}}
+"
+    );
+    refused_with_gcc_for("printed-for-literal", &main, ONE_SIDE);
+}
+
 /// 7 before and 50 after. Both are literals of the source, and the second reads
 /// like the first with the name moved.
 #[test]
@@ -243,9 +423,9 @@ int main() {{ volatile int one = 1; return {read} ? 7 : 50; }}
 }
 
 /// A text that changes in `main` and in a function of a namespace that does not
-/// move. KNOWN LOSS: the image is right.
+/// move.
 #[test]
-fn wp713_known_loss_a_text_of_a_function_that_stays() {
+fn wp893_a_text_of_a_function_that_stays_is_published() {
     let main = format!(
         "{SAID}{SPACE}namespace other {{
 __attribute__((noinline)) int f(int v) {{ return SAID(legacy::one()) + v; }}
@@ -254,42 +434,246 @@ __attribute__((noinline)) int g(int v) {{ return v; }}
 int main() {{ return other::f(4) + other::g(1) + SAID(legacy::one()); }}
 "
     );
-    each("stays", &main, |_, _, ran| refused(ran, &[CHANGED]));
+    published_with("stays", &main, 7, &[("legacy::one()", "acme::one()")]);
 }
 
-/// KNOWN LOSS: two right images. The text of an assertion names what moved, and
-/// so does the text that a compiler makes of the name of a function. The reason
-/// has the text before and after.
+/// WP-893: the argument goes through a second macro, the first tokens that touch are
+/// in the body of a third, and the name is in the body of a fourth.
 #[test]
-fn wp713_known_loss_a_text_that_names_what_moved() {
-    let assertion = "const char *volatile last;
+fn wp893_a_text_of_an_argument_from_other_macros_is_published() {
+    let main = format!(
+        "{SAID}{SPACE}#define E(x) SAID(x)
+#define SUM 1+2
+#define ONE legacy::one()
+int main() {{ return E(SUM + legacy::one()) + E(ONE) + E(SUM + 0) - 1; }}
+"
+    );
+    let texts = [("1+2 + legacy::one()", "1+2 + acme::one()"), ("legacy::one()", "::acme::one()")];
+    each("hops", &main, |compiler, standard, ran| {
+        ran.published(compiler, standard, [7, 7]);
+        let found: BTreeSet<_> = changed_texts(ran).into_iter().collect();
+        assert_eq!(found, texts.into(), "{}", ran.at);
+    });
+}
+
+/// WP-893: a literal beside the printed argument reads like it. It keeps its text, and
+/// the compiler has one constant for both in the source and two in the image.
+#[test]
+fn wp893_a_literal_beside_its_printed_twin_keeps_its_text() {
+    let main = format!(
+        "{SAID}{SPACE}const char *volatile kept;
+__attribute__((noinline)) void literal() {{ kept = \"legacy::one()\"; }}
+int main() {{
+  literal();
+  int n = SAID(legacy::one());
+  return kept[0] == 'l' ? 7 * n : 50;
+}}
+"
+    );
+    published_with("beside", &main, 7, &[("legacy::one()", "acme::one()")]);
+}
+
+/// WP-893, KNOWN LOSS: the printed argument is one token in the source, and there is no
+/// place in it for a space.
+#[test]
+fn wp893_known_loss_an_argument_of_one_token() {
+    let main = format!(
+        "const char *volatile last;
+#define NAME(x) name(#x, sizeof(x))
+__attribute__((noinline)) static int name(const char *t, int v) {{ last = t; return v; }}
+{SPACE}{SECOND}namespace legacy {{ struct One {{ char c[7]; }}; }}
+namespace other {{ using namespace legacy;
+int f() {{ return NAME(One); }}
+}}
+int main() {{ return other::f(); }}
+"
+    );
+    each("one-token", &main, |_, _, ran| refused(ran, &[NOT_PRINTED]));
+}
+
+/// What a test macro is given in real code: both arguments are printed, and the value is
+/// that of the comparison.
+const EXPECT: &str = "const char *volatile last;
+#define EXPECT_EQ_(a, b) check(#a, #b, (a) == (b))
+__attribute__((noinline)) static int check(const char *a, const char *b, bool same) {
+  last = b;
+  last = a;
+  return same ? 7 : 50;
+}
+";
+
+/// WP-893, from real code: the argument of a test macro names a class that stays behind
+/// in the old namespace. The code around it moves, so the image writes the whole path of
+/// the class, in the middle of the printed text.
+#[test]
+fn wp893_an_expected_call_that_names_what_stays_is_published() {
+    let dep = format!(
+        "{PRESENT}namespace legacy {{ namespace dep {{
+struct Key {{ const char *name; explicit Key(const char *n) : name(n) {{}} }};
+}} }}
+"
+    );
+    let main = format!(
+        "{EXPECT}namespace legacy {{
+struct X {{ int f(dep::Key key) const {{ return key.name[0]; }} }};
+int run() {{ X x; return EXPECT_EQ_(x.f(dep::Key(\"k\")), 107); }}
+}}
+int main() {{ return legacy::run(); }}
+"
+    );
+    // As the assembler reads them.
+    let texts = [(r#"x.f(dep::Key(\"k\"))"#, r#"x.f(::legacy::dep::Key(\"k\"))"#)];
+    published_beside("expect-key", &dep, &main, 7, &texts);
+}
+
+/// WP-893, from real code: the same with a member of a static member, once of a class
+/// that stays and once of one that moves.
+#[test]
+fn wp893_an_expected_static_member_is_published() {
+    let stubs = |space: &str| {
+        format!(
+            "namespace legacy {{ namespace {space} {{
+struct Text {{ int n; int str() const {{ return n; }} }};
+struct Stubs {{ static Text v; }};
+inline Text Stubs::v{{3}};
+}} }}
+"
+        )
+    };
+    let main = |call: &str| {
+        format!(
+            "{EXPECT}{}namespace legacy {{ int run() {{ return EXPECT_EQ_({call}, 3); }} }}
+int main() {{ return legacy::run(); }}
+",
+            stubs("own")
+        )
+    };
+    let dep = format!("{PRESENT}{}", stubs("ns"));
+    let texts = [("ns::Stubs::v.str()", "::legacy::ns::Stubs::v.str()")];
+    published_beside("expect-stays", &dep, &main("ns::Stubs::v.str()"), 7, &texts);
+    let texts = [("legacy::own::Stubs::v.str()", "acme::own::Stubs::v.str()")];
+    published_beside("expect-moves", &dep, &main("legacy::own::Stubs::v.str()"), 7, &texts);
+}
+
+/// WP-893, KNOWN LOSS: a right image. The compiler makes the text of the name of a
+/// closure's type: g++ names the function around it, and clang its line and column. A
+/// printed argument beside it does not explain that.
+#[test]
+fn wp893_known_loss_the_name_of_a_closure_in_a_text() {
+    let main = format!(
+        "{SAID}namespace other {{
+template <class T> __attribute__((noinline)) int told(T f) {{ last = __PRETTY_FUNCTION__; return f(); }}
+}}
+namespace legacy {{ inline int one() {{ return other::told([] {{ return 7; }}); }} }}
+int main() {{ return SAID(legacy::one()); }}
+"
+    );
+    each("closure", &main, |_, _, ran| refused(ran, &[NO_PAIR]));
+}
+
+/// WP-893, KNOWN WRONG: 7 before and 50 after, and the image is published. The program
+/// picks one of four literals by the length of the printed text, and they read like that
+/// text in the source and in the image, without the space and with it. So the constant
+/// reacts on both sides, and no compile tells it from the printed argument.
+#[test]
+fn wp893_known_wrong_literals_that_follow_the_length_of_the_printed_text() {
+    let main = "const char *volatile last;
+inline const char *pick(unsigned long n) {
+  return n == 13 ? \"legacy::one()\" : n == 14 ? \"legacy ::one()\"
+    : n == 11 ? \"acme::one()\" : n == 12 ? \"acme ::one()\" : \"none\";
+}
+#define SAID(x) say(pick(__builtin_strlen(#x)), x)
+__attribute__((noinline)) static int say(const char *t, int v) { last = t; return v; }
+namespace legacy { inline int one() { return 1; } }
+int main() { int n = SAID(legacy::one()); return last[0] == 'l' ? 7 * n : 50 * n; }
+";
+    let program = Program { tag: "picked-by-length", dep: PRESENT, main };
+    for compiler in compilers("literals that follow a length") {
+        for standard in STANDARDS {
+            for mode in LADDERS {
+                let ran = program.run_with(&compiler, standard, mode, &["-O2"]);
+                ran.published(&compiler, standard, [7, 50]);
+                assert_eq!(changed_texts(&ran), [("legacy::one()", "acme::one()")], "{}", ran.at);
+            }
+        }
+    }
+}
+
+/// WP-893, KNOWN WRONG: the same with the column of a call behind the printed argument.
+#[test]
+fn wp893_known_wrong_literals_that_follow_the_column_of_the_printed_text() {
+    let main = "const char *volatile last;
+#define SAID(x) say(#x, x)
+__attribute__((noinline)) static int say(const char *t, int v) { last = t; return v; }
+namespace legacy { inline int one() { return 1; } }
+inline const char *pick(int c) {
+  return c == 44 ? \"legacy::one()\" : c == 45 ? \"legacy ::one()\"
+    : c == 42 ? \"acme::one()\" : c == 43 ? \"acme ::one()\" : \"none\";
+}
+int main() {
+  int n = SAID(legacy::one()); last = pick(__builtin_COLUMN());
+  return last[0] == 'l' ? 7 * n : 50 * n;
+}
+";
+    let program = Program { tag: "picked-by-column", dep: PRESENT, main };
+    // g++ has no such function.
+    for standard in STANDARDS {
+        for mode in LADDERS {
+            let ran = program.run_with(&clang(), standard, mode, &["-O2"]);
+            ran.published(&clang(), standard, [7, 50]);
+        }
+    }
+}
+
+/// WP-893, KNOWN LOSS: the program sees the space in a column too. The move alone does
+/// not reach the number that it makes of the column.
+#[test]
+fn wp893_known_loss_a_column_behind_a_printed_argument() {
+    let main = format!(
+        "{SAID}{SPACE}int f() {{ return SAID(legacy::one()) + __builtin_COLUMN() / 41; }}
+int main() {{ return f() + 6; }}
+"
+    );
+    let program = Program { tag: "column", dep: PRESENT, main: &main };
+    // g++ has no such function.
+    for (standard, level) in STANDARDS.into_iter().flat_map(|s| LEVELS.map(|level| (s, level))) {
+        for mode in LADDERS {
+            refused(&program.run_with(&clang(), standard, mode, &[level]), &[MORE]);
+        }
+    }
+}
+
+/// The text of an assertion names what moved.
+#[test]
+fn wp893_the_text_of_an_assertion_is_published() {
+    let main = "const char *volatile last;
 [[noreturn]] void fails(const char *);
 #define CHECK(x) ((x) ? void() : fails(#x))
 namespace legacy { inline int one() { return 1; } }
 int main(int n, char **) { CHECK(legacy::one() == n); return 7; }
 void fails(const char *text) { last = text; throw 1; }
 ";
-    let name = "const char *volatile last;
+    published_with("assertion", main, 7, &[("legacy::one() == n", "acme::one() == n")]);
+}
+
+/// KNOWN LOSS: a right image. The compiler makes the text of the name of a function, and
+/// no argument is printed. The reason has the text before and after.
+#[test]
+fn wp713_known_loss_a_text_that_the_compiler_makes() {
+    let main = "const char *volatile last;
 namespace legacy { __attribute__((noinline)) int f() { last = __PRETTY_FUNCTION__; return 7; } }
 int main() { return legacy::f(); }
 ";
-    for (tag, main, before, after) in [
-        ("assertion", assertion, "legacy::one() == n", "acme::one() == n"),
-        ("function-name", name, "int legacy::f()", "int acme::f()"),
-    ] {
-        let reason = format!("a string constant changed, \"{before}\" -> \"{after}\", {CHANGED}");
-        let program = Program { tag, dep: "", main };
-        for compiler in compilers("a text that names what moved") {
-            for standard in STANDARDS {
-                program.run_with(&compiler, standard, "", &[]).published(
-                    &compiler,
-                    standard,
-                    [7, 7],
-                );
-            }
+    let reason =
+        format!("a string constant changed, \"int legacy::f()\" -> \"int acme::f()\", {NO_PAIR}");
+    let program = Program { tag: "function-name", dep: "", main };
+    for compiler in compilers("a text that names what moved") {
+        for standard in STANDARDS {
+            let ran = program.run_with(&compiler, standard, "", &[]);
+            ran.published(&compiler, standard, [7, 7]);
         }
-        each(tag, main, |_, _, ran| refused(ran, &[&reason]));
     }
+    each("function-name", main, |_, _, ran| refused(ran, &[&reason]));
 }
 
 /// 7 before and 50 after, in every mode without the comparison and in none with

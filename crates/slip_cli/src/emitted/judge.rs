@@ -16,15 +16,20 @@ use slip_exec::process::Limits;
 use slip_exec::worker::children_cpu_ns;
 use slip_kiln::toolchain::{CompilerDoubt, cxx_library};
 use slip_model::hash::content_digest;
+use slip_model::wire::Encoder;
 use slip_model::{Command, Digest, Observer};
 use slip_spelling::real_path;
 
 use super::build::{Builder, Compiler, Family, OfImage, Side, find_program, library, said_by_name};
-use super::compare::{Comparison, Verdict, compare_symbols};
+use super::compare::{Comparison, Slot, Text, Verdict, compare_symbols, from_difference};
 use super::identity::{Pair, Symbols, conflicts};
 use super::order::{ByOrder, Own, Rule, Seen, blamed, forget_refuted, named_in_vain, unconfirmed};
-use super::tree::Tree;
-use super::{Nameless, Sides};
+use super::printed::{Laid, Open, Spaces, of_spaces, of_texts};
+use super::{AcceptedTexts, Arguments, Nameless, Sides};
+
+/// A reader of [`Judge::compare_each`]: what the front end read for it, and
+/// what the front end or its compiler read.
+type Compiled<'a> = (&'a Reader<'a>, &'a BTreeSet<PathBuf>, BTreeSet<PathBuf>);
 
 /// What the command line says of compilers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -109,37 +114,137 @@ pub(crate) struct Same {
     pub library: Option<PathBuf>,
     /// The names of types that the program can read, before and now.
     pub type_names: BTreeSet<(String, String)>,
+    /// The texts of string constants that changed, before and now. Verify
+    /// accepted each as a printed macro argument.
+    pub texts: Vec<Printed>,
 }
 
-/// The answer that `found` is. `same` names the compiler.
-pub(super) fn settle(found: Comparison, same: Same) -> Answer {
-    let refused = |why, first, movers| {
-        let nameless = Nameless::new();
-        Answer::Refused { why, first, movers, nameless, differs: true }
-    };
-    match found.verdict {
-        Verdict::Equal => Answer::Same(Same {
-            entities: found.entities,
-            moved: found.moved,
-            type_names: found.type_names,
-            ..same
-        }),
-        // How a text reads does not prove which one of the program it is.
-        Verdict::Strings { first, before, after, movers } => {
-            let why = format!(
-                "a string constant changed, \"{before}\" -> \"{after}\", and a changed text is \
-                 not accepted yet"
-            );
-            refused(why, first, movers)
-        }
-        Verdict::Differs { first, why, movers } => {
-            refused(format!("the compiler emits something else: {why}"), Some(first), movers)
-        }
-        Verdict::NoAnswer { first, why, movers, nameless } => {
-            let why = format!("{NO_ANSWER}: {why}");
-            Answer::Refused { why, first: Some(first), movers, nameless, differs: false }
+/// A changed text that is accepted as a printed macro argument.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Printed {
+    /// For a report, from a little before the first difference on.
+    pub before: String,
+    pub after: String,
+    pair: Option<(Digest, Digest)>,
+    /// Files of the source and their lines, from 1, with the printed arguments
+    /// of the definitions that verify accepted this text in ([`Arguments`]).
+    pub arguments: BTreeMap<PathBuf, BTreeSet<u64>>,
+}
+
+impl Printed {
+    fn of(text: Text) -> Self {
+        let Text { before, after, digests, .. } = text;
+        Self { before, after, pair: digests.ok(), arguments: BTreeMap::new() }
+    }
+
+    /// Looks up where the arguments of `texts` are. This is for the report and
+    /// decides nothing, so a file that cannot be read is left out.
+    fn locate(texts: &mut [Self], arguments: &Arguments) {
+        // By file the offsets behind which a line begins.
+        let mut files: BTreeMap<PathBuf, Vec<u64>> = BTreeMap::new();
+        for text in texts {
+            for gap in text.pair.and_then(|pair| arguments.get(&pair)).into_iter().flatten() {
+                let path = PathBuf::from(OsStr::from_bytes(&gap.path));
+                if !files.contains_key(&path) {
+                    let Ok(bytes) = fs::read(&path) else { continue };
+                    let ends = bytes.iter().zip(0..).filter(|(byte, _)| **byte == b'\n');
+                    files.insert(path.clone(), ends.map(|(_, at)| at).collect());
+                }
+                let line = files[&path].partition_point(|end| *end < gap.offset) as u64 + 1;
+                text.arguments.entry(path).or_default().insert(line);
+            }
         }
     }
+}
+
+/// What a comparison comes to.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Settled {
+    Said(Answer),
+    /// Only texts changed, and verify accepted each pair of them. Whether they are
+    /// the printed arguments that it accepted is open.
+    Texts(Box<Changed>),
+}
+
+/// The changed texts of a reader.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Changed {
+    slots: Vec<Slot>,
+    movers: BTreeSet<Digest>,
+    /// The answer if they are accepted.
+    same: Same,
+}
+
+impl Changed {
+    /// The refusal for the text of `slot`, which is not accepted for the reason
+    /// `open`.
+    fn refused(movers: BTreeSet<Digest>, slot: &Slot, open: &str) -> Answer {
+        let (before, after) = from_difference(&slot.before, &slot.after);
+        Self::refused_text(movers, &slot.place.entity, [&before, &after], open)
+    }
+
+    /// The same for a text that `user` uses first.
+    fn refused_text(
+        movers: BTreeSet<Digest>,
+        user: &str,
+        [before, after]: [&str; 2],
+        open: &str,
+    ) -> Answer {
+        let why = format!(
+            "a string constant changed, \"{before}\" -> \"{after}\", and a changed text is not \
+             accepted yet: {open}"
+        );
+        // A definition without a label has a name in brackets.
+        let first = Some(user.to_owned()).filter(|entity| !entity.starts_with('('));
+        Answer::Refused { why, first, movers, nameless: Nameless::new(), differs: true }
+    }
+}
+
+/// What `found` comes to. `same` names the compiler, and `accepted` has the texts
+/// that verify accepted for this reader and this image.
+pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) -> Settled {
+    let lost = found.without_slot().cloned();
+    let (entities, moved, type_names) = (found.entities, found.moved, found.type_names);
+    let same = Same { entities, moved, type_names, ..same };
+    let (why, first, (movers, nameless), differs) = match found.verdict {
+        Verdict::Equal => return Settled::Said(Answer::Same(same)),
+        Verdict::Strings { texts, movers } => {
+            if let Err((open, slot)) = of_texts(&found.slots, accepted) {
+                return Settled::Said(Changed::refused(movers, slot, open.why()));
+            }
+            if let Some(text) = lost {
+                let user = text.user.as_deref().unwrap_or("(no label)");
+                let texts = [&*text.before, &*text.after];
+                return Settled::Said(Changed::refused_text(
+                    movers,
+                    user,
+                    texts,
+                    Open::NoSlot.why(),
+                ));
+            }
+            let same = Same { texts: texts.into_iter().map(Printed::of).collect(), ..same };
+            return Settled::Texts(Box::new(Changed { slots: found.slots, movers, same }));
+        }
+        Verdict::Differs { first, why, movers } => {
+            (format!("{DIFFERS}: {why}"), first, (movers, Nameless::new()), true)
+        }
+        Verdict::NoAnswer { first, why, movers, nameless } => {
+            (format!("{NO_ANSWER}: {why}"), first, (movers, nameless), false)
+        }
+    };
+    Settled::Said(Answer::Refused { why, first: Some(first), movers, nameless, differs })
+}
+
+/// How a refusal begins for two sides that are not the same.
+const DIFFERS: &str = "the compiler emits something else";
+
+/// The files that a compile read, as one value.
+fn files_read(side: &Side) -> Digest {
+    let mut e = Encoder::new();
+    for path in side.read.keys() {
+        e.bytes(path.as_os_str().as_bytes());
+    }
+    content_digest(e.as_bytes())
 }
 
 /// How a refusal begins that is about what the comparison cannot say.
@@ -458,7 +563,7 @@ impl Judge {
         let answer = |id, answer| {
             answers.lock().unwrap_or_else(PoisonError::into_inner).insert(id, answer);
         };
-        let open = Mutex::new(Vec::new());
+        let open: Mutex<Vec<Compiled<'_>>> = Mutex::default();
         self.each(readers, |reader, _| {
             let id = reader.observer.id;
             let Some(inputs) = &reader.inputs else {
@@ -484,28 +589,37 @@ impl Judge {
         if !open.is_empty() {
             let dirs: BTreeSet<_> =
                 open.iter().flat_map(|(reader, _, all)| near(reader.observer, all)).collect();
-            let tree = Tree::build(self.dir.join("image"), changed, dirs)?;
-            let digests: BTreeMap<PathBuf, Digest> =
-                changed.iter().map(|(path, bytes)| (path.clone(), content_digest(bytes))).collect();
+            let laid = Laid::new(self.dir.join("image"), changed, dirs)?;
+            let waiting = Mutex::new(Vec::new());
             let own = Mutex::new(BTreeMap::new());
             let seen = Mutex::new(Seen::default());
-            self.each(&open, |(reader, front_end, all), peak| {
-                let (id, image) =
-                    (reader.observer.id, OfImage { tree: &tree, changed: &digests, inputs: all });
-                let found = self.one(reader.observer, &image, front_end, known, (peak, &seen));
-                answer(
-                    id,
-                    match found {
-                        Ok((said, None)) => said,
-                        Ok((said, Some(left))) => {
+            self.each(&open, |compiled, peak| {
+                let (reader, front_end, all) = compiled;
+                let (id, image) = (reader.observer.id, laid.of(all));
+                match self.one(reader.observer, &image, front_end, known, (peak, &seen)) {
+                    Ok((said, left)) => {
+                        if let Some(left) = left {
                             own.lock().unwrap_or_else(PoisonError::into_inner).insert(id, left);
-                            said
                         }
-                        Err(why) => refused(why),
-                    },
-                );
+                        match said {
+                            One::Said(said) => answer(id, said),
+                            One::Waits(waits) => waiting
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner)
+                                .push((compiled, waits)),
+                        }
+                    }
+                    Err(why) => answer(id, refused(why)),
+                }
             });
             let mut own = own.into_inner().unwrap_or_else(PoisonError::into_inner);
+            let waiting = waiting.into_inner().unwrap_or_else(PoisonError::into_inner);
+            for (id, said) in self.with_spaces(waiting, changed, near, known)? {
+                if let Some(own) = own.get_mut(&id) {
+                    own.equal = matches!(said, Answer::Same(_));
+                }
+                answer(id, said);
+            }
             let seen = seen.into_inner().unwrap_or_else(PoisonError::into_inner);
             let pairs = own.values().flat_map(|own| &own.pairs);
             let pairs = pairs.filter(|(_, pair)| pair.by_order).map(|(a, pair)| (a, &pair.now));
@@ -598,10 +712,10 @@ impl Judge {
         front_end_read: &BTreeSet<PathBuf>,
         known: &Record<'_>,
         (peak, seen): (&AtomicU64, &Mutex<Seen>),
-    ) -> Result<(Answer, Option<Own>), String> {
+    ) -> Result<(One, Option<Own>), String> {
         let command = &observer.command;
         let Some(compiler) = self.compiler(observer)? else {
-            return Ok((not_compiled(observer), None));
+            return Ok((One::Said(not_compiled(observer)), None));
         };
         let front_end = cxx_library(command)
             .ok_or_else(|| "the front end cannot tell which C++ library it read".to_owned())?;
@@ -643,15 +757,8 @@ impl Judge {
         {
             *why = format!("only the compiler reads `{}`, and {why}", file.display());
         }
-        let equal = found.verdict == Verdict::Equal;
         let differs = matches!(found.verdict, Verdict::Differs { .. });
-        let own = Own {
-            pairs: std::mem::take(&mut found.pairs),
-            equal,
-            differs,
-            rule: found.rule,
-            in_vain,
-        };
+        let (pairs, rule) = (std::mem::take(&mut found.pairs), found.rule);
         let same = Same {
             image_files: read_of_image(&after, image),
             compiler: compiler.program.display().to_string(),
@@ -663,7 +770,138 @@ impl Judge {
             library: read,
             ..Same::default()
         };
-        Ok((settle(found, same), Some(own)))
+        let said = match settle(found, same, &known.texts) {
+            Settled::Said(said) => One::Said(said),
+            Settled::Texts(changed) => One::Waits(Waits {
+                changed,
+                spaces: Spaces::of(&known.gaps),
+                read: [&source, &after].map(files_read),
+            }),
+        };
+        let equal = matches!(said, One::Said(Answer::Same(_)));
+        Ok((said, Some(Own { pairs, equal, differs, rule, in_vain })))
+    }
+
+    /// The answers for readers whose changed texts verify accepted. The source and
+    /// the image are laid out once more for all of them, with one space at the
+    /// gap of each printed argument. A reader that would meet the space of an
+    /// argument that verify accepted for another reader only has two trees of its
+    /// own.
+    fn with_spaces(
+        &self,
+        waiting: Vec<(&Compiled<'_>, Waits)>,
+        changed: &BTreeMap<PathBuf, Vec<u8>>,
+        near: &dyn Fn(&Observer, &BTreeSet<PathBuf>) -> BTreeSet<PathBuf>,
+        known: &Record<'_>,
+    ) -> io::Result<BTreeMap<Digest, Answer>> {
+        let mut answers = BTreeMap::new();
+        let mut open = Vec::new();
+        let (mut spaces, mut dirs) = (Spaces::default(), BTreeSet::new());
+        for (compiled, waits) in waiting {
+            let (reader, _, all) = compiled;
+            let why = match waits.spaces.check(changed) {
+                Ok(()) if waits.spaces.is_empty() => Some(Open::NotPrinted.why().to_owned()),
+                checked => checked.err(),
+            };
+            if let Some(why) = why {
+                answers.insert(reader.observer.id, waits.refused(&why));
+                continue;
+            }
+            spaces.add(&waits.spaces);
+            dirs.extend(near(reader.observer, all));
+            open.push((compiled, waits));
+        }
+        if open.is_empty() {
+            return Ok(answers);
+        }
+        let lay = |name: String, spaces: &Spaces, dirs: BTreeSet<PathBuf>| -> io::Result<_> {
+            let [source, image] = spaces.files(changed)?;
+            let root = |side: &str| self.dir.join(format!("{name}-{side}"));
+            let source = Laid::new(root("source"), &source, dirs.clone())?;
+            Ok([source, Laid::new(root("image"), &image, dirs)?])
+        };
+        let shared = lay("spaces".to_owned(), &spaces, dirs)?;
+        let mut own = BTreeMap::new();
+        for ((reader, _, all), waits) in &open {
+            if !spaces.only(&waits.spaces, all) {
+                let id = reader.observer.id;
+                let dirs = near(reader.observer, all);
+                own.insert(id, lay(format!("spaces-{id}"), &waits.spaces, dirs)?);
+            }
+        }
+        let said = Mutex::new(answers);
+        self.each(&open, |((reader, _, all), waits), peak| {
+            let observer = reader.observer;
+            let laid = own.get(&observer.id).unwrap_or(&shared).each_ref().map(|l| l.of(all));
+            let answer = match self.spaced(observer, waits, laid, known, peak) {
+                Ok(same) => Answer::Same(same),
+                Err((slot, why)) => Changed::refused(waits.changed.movers.clone(), slot, &why),
+            };
+            said.lock().unwrap_or_else(PoisonError::into_inner).insert(observer.id, answer);
+        });
+        Ok(said.into_inner().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// The answer for one reader if its changed texts are printed arguments. An error
+    /// is the slot that is not, and why. `laid` are the source and the image with the
+    /// spaces.
+    fn spaced<'w>(
+        &self,
+        observer: &Observer,
+        waits: &'w Waits,
+        laid: [OfImage<'_>; 2],
+        known: &Record<'_>,
+        peak: &AtomicU64,
+    ) -> Result<Same, (&'w Slot, String)> {
+        let slots = &waits.changed.slots;
+        let command = &observer.command;
+        let sides = || -> Result<[Side; 3], String> {
+            let compiler = self.compiler(observer)?.ok_or("its compiler is not here")?;
+            let source = self.builder.side(command, compiler, None)?;
+            let [spaced, image] =
+                laid.map(|laid| self.builder.side(command, compiler, Some(&laid)));
+            let more = |side: &str, why: &str| {
+                format!("with it the {side} {why}: {}", Open::MoreThanTexts.why())
+            };
+            let spaced = spaced.map_err(|e| more("source", &e))?;
+            let image = image.map_err(|e| more("image", &e))?;
+            for (side, name, read) in
+                [(&spaced, "source", waits.read[0]), (&image, "image", waits.read[1])]
+            {
+                peak.fetch_max(side.peak, Ordering::Relaxed);
+                if files_read(side) != read {
+                    return Err(more(name, "is made of other files"));
+                }
+            }
+            Ok([source, spaced, image])
+        };
+        let first = |why| (&slots[0], why);
+        let [source, spaced, image] = sides().map_err(first)?;
+        let known = known(observer).map_err(first)?;
+        let [a, b, c] = [&source, &spaced, &image].map(|side| Symbols::of(&side.text));
+        let of_source = (&*known.source, &*known.source);
+        let compare = |side: &Side, symbols, rows| {
+            compare_symbols([&source.text, &side.text], [&a, symbols], rows, &known.owners)
+        };
+        let source_too = compare(&spaced, &b, of_source);
+        let image_too = compare(&image, &c, known.both());
+        of_spaces(slots, &source_too, &image_too).map_err(|(open, slot)| {
+            let more = [("source", &source_too), ("image", &image_too)].into_iter();
+            let more = more.filter(|_| open == Open::MoreThanTexts);
+            let detail = more.filter_map(|(side, found)| match &found.verdict {
+                Verdict::Differs { why, .. } => {
+                    Some(format!("with it in the {side}, {DIFFERS}: {why}: "))
+                }
+                Verdict::NoAnswer { why, .. } => {
+                    Some(format!("with it in the {side}, {NO_ANSWER}: {why}: "))
+                }
+                Verdict::Equal | Verdict::Strings { .. } => None,
+            });
+            (slot, format!("{}{}", detail.take(1).collect::<String>(), open.why()))
+        })?;
+        let mut same = waits.changed.same.clone();
+        Printed::locate(&mut same.texts, &known.arguments);
+        Ok(same)
     }
 
     /// Whether the compile of the image read each changed file that the
@@ -708,6 +946,28 @@ impl Judge {
 fn read_of_image(after: &Side, image: &OfImage<'_>) -> u64 {
     let read = |(file, digest): &(&PathBuf, &Digest)| after.read.get(*file) == Some(*digest);
     image.changed.iter().filter(read).count() as u64
+}
+
+/// What the source and the image of one reader come to.
+enum One {
+    Said(Answer),
+    /// Its texts changed as verify accepted, and it needs two more compiles.
+    Waits(Waits),
+}
+
+struct Waits {
+    changed: Box<Changed>,
+    /// The gaps of the printed arguments that verify accepted for the reader.
+    spaces: Spaces,
+    /// See [`files_read`], for the source and for the image.
+    read: [Digest; 2],
+}
+
+impl Waits {
+    /// The refusal for the first of its texts.
+    fn refused(&self, open: &str) -> Answer {
+        Changed::refused(self.changed.movers.clone(), &self.changed.slots[0], open)
+    }
 }
 
 /// How many compiles run, held to the memory they may use.

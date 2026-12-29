@@ -1,7 +1,6 @@
 //! WP-630 (`docs/wp/WP-630.md`): programs whose end changes with the move of the
 //! Kiln pin to `69eb598d4`. The names that move again since Kiln's WP-5578 are in
 //! `wp580_using_enum.rs`.
-use super::refused::{TEXTS, refused_for};
 use super::wp463_ladders::{report, rows};
 use super::wp630_known_base::{both_gcc, migrated_with};
 use super::wp636_stays::stays;
@@ -250,7 +249,6 @@ fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file()
 /// the argument is respelled, everything moves, and the image returns the same 4.
 #[test]
 fn wp630_known_loss_a_friend_of_the_callee_keeps_a_stringized_argument() {
-    let refused = refused_for(TEXTS);
     let member = "struct R { static int F(int v, const char *) { return v; } };";
     let operator = "struct R { int operator()(int v, const char *) const { return v; } };";
     let constructor = "struct R { int v; R(int a, const char *) : v(a) {} };";
@@ -348,7 +346,6 @@ fn wp630_known_loss_a_friend_of_the_callee_keeps_a_stringized_argument() {
             argument_is_kept(&tag, kept && mode == "ordinary", &patch, &summary);
         }
     }
-    refused.runs(10);
 }
 
 /// The program: `g` gives `E` an argument that `call` also stringizes.

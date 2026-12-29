@@ -16,7 +16,7 @@ use slip_model::migrate::symbols::{FACT_KIND_OWNERS, FACT_KIND_SYMBOLS, Owners, 
 use slip_model::wire::{self, Decoder, Encoder};
 use slip_model::{Digest, Observer, Shard};
 
-use super::emitted::Sides;
+use super::emitted::{Arguments, Sides};
 
 /// By observer the compiler that writes its texts: the family and the major
 /// version, as the second judge found them before the run started its workers
@@ -122,6 +122,16 @@ pub(crate) fn sides(
     if !compared || source.observer != image.observer {
         return Ok(None);
     }
+    let accepted = || image.relaxed.iter().flatten();
+    let texts = accepted().flat_map(|unit| unit.texts.iter().copied()).collect();
+    let gaps = accepted().flat_map(|unit| unit.gaps.iter().cloned()).collect();
+    let mut arguments = Arguments::new();
+    for unit in accepted() {
+        for pair in &unit.texts {
+            let of_it = arguments.entry(*pair).or_default();
+            of_it.extend(unit.gaps.iter().map(|(before, _)| before.clone()));
+        }
+    }
     let (Some((source, mut owners)), Some((image, more))) =
         (read(store, source)?, read(store, image)?)
     else {
@@ -130,7 +140,7 @@ pub(crate) fn sides(
     // Both walks give unit ids of the source.
     owners.members.extend(more.members);
     owners.symbols.extend(more.symbols);
-    Ok(Some(Sides { source, image, owners }))
+    Ok(Some(Sides { source, image, owners, texts, gaps, arguments }))
 }
 
 fn read(store: &Store, shard: &Shard) -> Result<Option<(Vec<SymbolRow>, Owners)>, String> {

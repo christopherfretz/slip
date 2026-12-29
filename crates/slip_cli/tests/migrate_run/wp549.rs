@@ -1,6 +1,5 @@
 //! WP-549. The two single-overload readers must agree with the reader
 //! calling both. Replay the published image in a fresh verify store.
-use super::refused::{TEXTS, refused_for};
 use super::wp438_judge::run_with_standard;
 use super::wp463_ladders::{report, rows};
 use super::wp636_stays::answered_beside_texts;
@@ -169,12 +168,10 @@ fn accepted(root: &Path, summary: &Value, strings: [u64; 3], target: &str) {
 
 #[test]
 fn wp549_three_readers_agree_on_the_first_judgment_and_on_replay() {
-    let refused = refused_for(TEXTS);
     let root = test_root("wp549-rotate");
     let both = "void both(){ CALL(1L); NEST(1); }\n";
     let result = run(&root, OVERLOADS, [FIRST, SECOND, both]);
     accepted(&root, &result, [1, 1, 2], "::acme::choose");
-    refused.runs(1);
 }
 
 /// `acme::choose` is wrong for one reader, and the original spelling would need
@@ -311,7 +308,6 @@ fn selected_by_the_last_reader(root: &Path, summary: &Value) -> (Digest, String)
 // plain lvalues, and the third includes both return and non-return forms.
 #[test]
 fn wp549_matcher_stringisations_hold_across_nested_assertions_and_lambdas() {
-    let refused = refused_for(TEXTS);
     let root = test_root("wp549-matchers");
     let header = matchers::HEADER;
     let nested = r#"struct Test { void body(); };
@@ -352,7 +348,6 @@ void Test::body(){
             "{patch}"
         );
     }
-    refused.runs(1);
 }
 
 /// A separate verify has no capture of the run, so it has to ask for both
@@ -360,7 +355,6 @@ void Test::body(){
 /// in a second macro, and in `name` no string changes at all.
 #[test]
 fn wp549_a_separate_verify_reads_the_macro_bodies_of_the_original() {
-    let refused = refused_for(TEXTS);
     let text = "#define STR(e) #e
 #define BODY legacy::g()
 #define CHK(e) ((e) ? \"\" : STR(e))
@@ -393,7 +387,6 @@ static int a() { return CHK(legacy::f() == 3); }
             }
         }
     }
-    refused.runs(12);
 }
 
 #[path = "../../../../tests/common/wp549.rs"]
@@ -407,28 +400,20 @@ fn matcher(label: &str, reader: &str) {
 
 #[test]
 fn wp549_nested_argument_preserves_the_matcher_literal() {
-    let refused = refused_for(TEXTS);
     matcher("wp549-nested-argument", matchers::NESTED);
-    refused.runs(1);
 }
 
 #[test]
 fn wp549_preceding_lambda_preserves_the_matcher_literal() {
-    let refused = refused_for(TEXTS);
     matcher("wp549-before", matchers::BEFORE);
-    refused.runs(1);
 }
 
 #[test]
 fn wp549_return_then_lambda_preserves_the_matcher_literal() {
-    let refused = refused_for(TEXTS);
     matcher("wp549-after", matchers::AFTER);
-    refused.runs(1);
 }
 
 #[test]
 fn wp549_plain_lvalue_preserves_the_matcher_literal() {
-    let refused = refused_for(TEXTS);
     matcher("wp549-plain", matchers::PLAIN);
-    refused.runs(1);
 }

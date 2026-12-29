@@ -1,7 +1,6 @@
 //! WP-610. More programs with one macro text for several readers. Each of
 //! them runs at C++17, C++20 and C++23, and returns the same value before and
 //! after ([`migrate_at`]).
-use super::refused::{TEXTS, refused_for};
 use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at, migrate_flags, steps_change_files};
@@ -177,7 +176,6 @@ template <class T> inline int Take(T *) { return 4; }
 /// One reader selects an explicit specialization, one the other template.
 #[test]
 fn wp610_a_reader_with_an_explicit_specialization() {
-    let refused = refused_for(TEXTS);
     let c = "namespace legacy { namespace detail {
 template <> inline int Take<char>(char) { return 7; }
 } }
@@ -194,7 +192,6 @@ template <class T> inline int Take(const T *) { return 9; }
         Program { name, header: &format!("{STR}{TEMPLATES}"), units: [MAIN, b, c], outcome }
             .check();
     }
-    refused.runs(6);
 }
 
 const INNER: &str = "#define INNER(E) legacy::detail::Take(E)
@@ -208,7 +205,6 @@ const WRAPPERS: &str = "#define OUTER(E) EXPECT(E + 1)
 /// makes no string.
 #[test]
 fn wp610_an_expansion_through_another_macro() {
-    let refused = refused_for(TEXTS);
     for (name, b) in [
         ("second", "int b() { return SECOND(1L) + SECOND(1); }\n"),
         ("plain", "int b() { return PLAIN(EXPECT_TAKE(1L)) + PLAIN(SECOND(1)); }\n"),
@@ -221,7 +217,6 @@ fn wp610_an_expansion_through_another_macro() {
         }
         .check();
     }
-    refused.runs(12);
 }
 
 /// A KNOWN LIMIT, not wanted behaviour. `OUTER(EXPECT_TAKE(1))` makes a string
@@ -232,7 +227,6 @@ fn wp610_an_expansion_through_another_macro() {
 /// `one-inner` the inner macro makes no string, and the names move.
 #[test]
 fn wp610_limit_an_expansion_in_a_stringised_argument_stays() {
-    let refused = refused_for(TEXTS);
     let one = "namespace legacy { namespace detail { inline int Take(int) { return 3; } } }
 #define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))\n";
     let int = "int c() { return EXPECT_TAKE(2); }\n";
@@ -257,7 +251,6 @@ int main() { return EXPECT_TAKE(EXPECT_TAKE(1L)) * 10 + b() + c(); }\n";
     ] {
         Program { name, header: &format!("{STR}{declared}{WRAPPERS}"), units, outcome }.check();
     }
-    refused.runs(12);
 }
 
 /// The same with a better match for the inner call of one reader.
@@ -277,7 +270,6 @@ fn wp610_a_nested_call_with_a_better_match() {
 /// functions. The new text has to start at the global namespace.
 #[test]
 fn wp610_a_nested_namespace_with_the_name_of_the_destination() {
-    let refused = refused_for(TEXTS);
     let shadow = |ty: &str| {
         format!(
             "namespace q {{ namespace acme {{ namespace detail {{
@@ -301,7 +293,6 @@ int c() {{ return legacy::q::in(); }}\n",
         outcome: TAKE_MOVES,
     }
     .check();
-    refused.runs(6);
 }
 
 /// `SHOW` puts the text in a string and calls nothing.
@@ -310,7 +301,6 @@ const SHOW: &str = "#define TEXT(E) check(#E, 2)\n#define SHOW(E) TEXT(legacy::d
 /// The two texts are in two functions, see the test after this one.
 #[test]
 fn wp610_a_string_of_another_macro_without_the_call() {
-    let refused = refused_for(TEXTS);
     Program {
         name: "show",
         header: &format!("{STR}{TWO}{SHOW}"),
@@ -322,14 +312,13 @@ fn wp610_a_string_of_another_macro_without_the_call() {
         outcome: TAKE_MOVES,
     }
     .check();
-    refused.runs(6);
 }
 
 /// WP-713 §3, a limit: the program above with both texts in one function. Only
 /// `EXPECT_TAKE` calls the function and gets the new name. In the source the
 /// texts are one constant, whose address the compiler loads once, and in the
 /// image they are two. So the image has other instructions, and is refused. It
-/// is right: the option publishes it, once per file, and it returns the same.
+/// is right: the option publishes it for that file, and it returns the same.
 #[test]
 fn wp713_known_loss_one_text_that_becomes_two() {
     let header = format!("{STR}{TWO}{SHOW}");
@@ -349,15 +338,8 @@ fn wp713_known_loss_one_text_that_becomes_two() {
             let run = migrate_flags(&flags, &tag, &main, &extra, "", &[mode]);
             assert_eq!(run.stop(), stop, "{tag}: {:?}", run.summary);
             assert!(run.patch.is_empty(), "{tag}: {}", run.patch);
-            // The other files are held for a changed text alone (WP-713 §4).
-            let held = rows(&run.summary, "unconfirmed");
-            let [reader, others @ ..] = held else { panic!("{:?}", run.summary) };
-            assert_eq!(others.len(), 2, "{tag}: {others:?}");
-            for (other, file) in others.iter().zip(["/c.cpp", "/m.cpp"]) {
-                assert!(get_str(other, "main").unwrap().ends_with(file), "{tag}: {other:?}");
-                let why = get_str(other, "reason").unwrap();
-                assert!(why.ends_with("a changed text is not accepted yet"), "{tag}: {why}");
-            }
+            // In the other files only the text of a printed argument changes (WP-713 §4).
+            let [reader] = rows(&run.summary, "unconfirmed") else { panic!("{:?}", run.summary) };
             assert!(get_str(reader, "main").unwrap().ends_with("/b.cpp"), "{tag}: {reader:?}");
             assert_eq!(get_str(reader, "verify"), Some("verified"), "{tag}: {reader:?}");
             let why = get_str(reader, "reason").unwrap();
@@ -365,9 +347,8 @@ fn wp713_known_loss_one_text_that_becomes_two() {
         }
         let root = test_root(&format!("wp713-one-text-released-{standard}"));
         let src = root.join("src");
-        let release = ["b.cpp", "c.cpp", "m.cpp"]
-            .map(|file| format!("--publish-unconfirmed={}", src.join(file).display()));
-        let options = ["--judged-control", &release[0], &release[1], &release[2]];
+        let release = format!("--publish-unconfirmed={}", src.join("b.cpp").display());
+        let options = ["--judged-control", &release];
         let (code, said) = run_text(&root, "5", &main, "", &extra, (&options, standard), |db| {
             let raw = fs::read_to_string(db).unwrap();
             fs::write(db, raw.replace("\"-c\"", "\"-O2\", \"-c\"")).unwrap();
@@ -407,7 +388,6 @@ fn wp610_a_dependent_call_with_a_better_match() {
 /// Each of two names in one text has overloads.
 #[test]
 fn wp610_two_names_in_one_text() {
-    let refused = refused_for(TEXTS);
     let both = "#define BOTH(A, B) EXPECT(legacy::detail::Take(A) - legacy::detail::Take(B))\n";
     let main = "int b(); int c(); int main() { return BOTH(1L, 1) * 10 + b() + c(); }\n";
     let c = "int c() { return BOTH(1, 1) + BOTH(1L, 1L) + EXPECT_TAKE(1L); }\n";
@@ -419,7 +399,6 @@ fn wp610_two_names_in_one_text() {
         Program { name, header: &format!("{STR}{TWO}{both}"), units: [main, b, c], outcome }
             .check();
     }
-    refused.runs(6);
 }
 
 /// The macro names the function without a qualifier, for callers in its
@@ -427,7 +406,6 @@ fn wp610_two_names_in_one_text() {
 /// same for readers that select different overloads.
 #[test]
 fn wp610_a_qualifier_is_added_for_readers_of_different_overloads() {
-    let refused = refused_for(TEXTS);
     let overloads = "namespace legacy {
 inline int Take(int) { return 3; }
 inline int Take(long) { return 4; }
@@ -454,7 +432,6 @@ int b() { return legacy::second(); }\n";
             assert_eq!(rows(report(&run.summary), "blame").len(), 1, "{tag}: one judgment");
         }
     }
-    refused.runs(6);
 }
 
 /// No edit may touch the macro, and with the old text the image does not parse.
@@ -489,7 +466,6 @@ fn wp610_a_macro_in_a_read_only_header_stays() {
 /// call has no place, and the macro stays. With an `e` there it moves.
 #[test]
 fn wp709_a_reader_that_was_decoded_again_has_no_place_for_its_call() {
-    let refused = refused_for(TEXTS);
     let header = format!("{STR}{TWO}");
     let main = "#include \"t.h\"\nint b(); int main() { return EXPECT_TAKE(1) * 10 + b(); }\n";
     let b = "#include \"t.h\"\nint b() { return EXPECT_TAKE(1L); }\n";
@@ -517,7 +493,6 @@ fn wp709_a_reader_that_was_decoded_again_has_no_place_for_its_call() {
             }
         }
     }
-    refused.runs(2);
 }
 
 /// A KNOWN LIMIT, not wanted behaviour (WP-701 is to lift it). Each reader
@@ -527,7 +502,6 @@ fn wp709_a_reader_that_was_decoded_again_has_no_place_for_its_call() {
 /// include both headers.
 #[test]
 fn wp610_limit_each_reader_declares_its_own_overload() {
-    let refused = refused_for(TEXTS);
     let header = format!("{STR}#define EXPECT_TAKE(E) EXPECT(legacy::detail::Take(E))\n");
     let take = |ty, value| {
         format!(
@@ -582,7 +556,6 @@ namespace legacy {{ namespace detail {{ inline int Take({ty}) {{ return {value};
             }
         }
     }
-    refused.runs(6);
 }
 
 /// An `#if` declares another function for each reader of one header function.

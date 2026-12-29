@@ -6,6 +6,7 @@
 //! directive this module does not know is a line like any other: it can
 //! cause a refusal and cannot hide a difference.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Directives that say something about a symbol: compared as a multiset.
@@ -459,6 +460,33 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The place of the text of a string constant, by the text as the compiler wrote
+/// it. How an entity is written here, and which of its definitions comes first,
+/// depends on the names of the other side; this does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Spot {
+    /// The definition that uses the constant: a block that is an entity, or a
+    /// local symbol that stands among the lines of another one.
+    block: usize,
+    line: usize,
+    ordinal: usize,
+}
+
+/// A [`Spot`] with the name of its definition.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Place {
+    /// The label that the text gives to the definition that uses the constant,
+    /// or `(no label)` with the section.
+    pub entity: String,
+    /// Which of the definitions with this label it is, in the order of the text.
+    pub part: usize,
+    /// Which of its lines, without those that are left out.
+    pub line: usize,
+    /// Which of all string constants that this line stands for, also of those
+    /// that did not change.
+    pub ordinal: usize,
+}
+
 /// One definition of an entity: its section and its lines.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Part {
@@ -469,6 +497,17 @@ pub(super) struct Part {
     /// What the lines show by its contents only and can be written to, or is
     /// a local symbol: by its own label, in the order of use.
     pub locals: Vec<String>,
+    /// The texts of string constants in the lines, in their order, each with the
+    /// number of its line here.
+    pub texts: Vec<(usize, Spot)>,
+}
+
+impl Part {
+    /// The spot of the text number `at` of a line.
+    pub(super) fn spot(&self, line: usize, at: usize) -> Spot {
+        let first = self.texts.partition_point(|(of, _)| *of < line);
+        self.texts[first + at].1
+    }
 }
 
 /// What a text emits, by entity, with every name as `Names` gives it.
@@ -489,9 +528,16 @@ pub(super) struct Emitted {
     pub type_names: BTreeMap<String, String>,
     /// Labels of the compiler that nothing in the text defines.
     pub lost: BTreeSet<String>,
+    /// The name and the number of each block that a [`Spot`] names.
+    spots: BTreeMap<usize, (String, usize)>,
 }
 
 impl Emitted {
+    pub(super) fn place(&self, Spot { block, line, ordinal }: Spot) -> Place {
+        let (entity, part) = self.spots[&block].clone();
+        Place { entity, part, line, ordinal }
+    }
+
     /// The symbols that only name a group of sections with a definition of the
     /// text in it, as `C5` does for the variants of a constructor. What such a
     /// symbol stands for is what the group holds. The section of a table that is
@@ -538,6 +584,10 @@ struct Writer<'t> {
     used: HashSet<usize>,
     /// [`Part::locals`] of what is written.
     locals: Vec<String>,
+    /// The spot of the next text of a constant.
+    next: Spot,
+    /// The spots of the texts in the line that is written.
+    spots: Vec<Spot>,
 }
 
 /// The places met while one entity is written, and the blocks open in it.
@@ -661,6 +711,7 @@ impl Writer<'_> {
             // A local function is written once, so that functions that call
             // each other do not grow with each call.
             let mut text = "<".to_owned();
+            let mut around = None;
             if self.names.get(label) == Some(&Name::Local) {
                 if let Some(n) = places.numbers.get(label) {
                     return format!(".L{n}");
@@ -668,13 +719,22 @@ impl Writer<'_> {
                 let n = places.numbers.len();
                 places.numbers.insert(label.to_owned(), n);
                 text = format!("<.L{n} ");
+                // With other names of the image it is an entity.
+                let own = Spot { block, line: 0, ordinal: 0 };
+                around = Some(std::mem::replace(&mut self.next, own));
             }
             places.open.push(block);
             self.used.insert(block);
             text.push_str(&self.section(self.blocks[block].section));
-            for line in self.contents(block) {
+            for (k, line) in self.contents(block).iter().enumerate() {
+                if self.next.block == block {
+                    (self.next.line, self.next.ordinal) = (k, 0);
+                }
                 text.push_str(" ; ");
-                text.push_str(&self.line(&line, places));
+                text.push_str(&self.line(line, places));
+            }
+            if let Some(around) = around {
+                self.next = around;
             }
             places.open.pop();
             text.push('>');
@@ -697,6 +757,8 @@ impl Writer<'_> {
 
     fn line(&mut self, line: &str, places: &mut Places) -> String {
         if is_string(line) {
+            self.spots.push(self.next);
+            self.next.ordinal += 1;
             return format!("{OPEN}{line}{CLOSE}");
         }
         let (mut out, mut done, mut at) = (String::with_capacity(line.len()), 0, 0);
@@ -713,6 +775,47 @@ impl Writer<'_> {
         out + &self.named(&line[done..], Some(places))
     }
 
+    /// Writes `lines`, those of block `i`, with [`Part::texts`].
+    fn lines(
+        &mut self,
+        i: usize,
+        lines: &[String],
+        places: &mut Places,
+    ) -> (Vec<String>, Vec<(usize, Spot)>) {
+        let (mut out, mut texts) = (Vec::with_capacity(lines.len()), Vec::new());
+        for (k, line) in lines.iter().enumerate() {
+            self.next = Spot { block: i, line: k, ordinal: 0 };
+            out.push(self.line(line, places));
+            texts.extend(self.spots.drain(..).map(|spot| (k, spot)));
+        }
+        (out, texts)
+    }
+
+    /// The name and the number of each block that `parts` have a spot of.
+    fn named_spots<'p>(
+        &self,
+        parts: impl Iterator<Item = &'p Part>,
+    ) -> BTreeMap<usize, (String, usize)> {
+        let used: BTreeSet<usize> =
+            parts.flat_map(|part| &part.texts).map(|(_, spot)| spot.block).collect();
+        let mut out = BTreeMap::new();
+        if used.is_empty() {
+            return out;
+        }
+        let mut met: HashMap<Cow<'_, str>, usize> = HashMap::new();
+        for (i, Block { section, label, .. }) in self.blocks.iter().enumerate() {
+            let name = || Cow::Owned(format!("(no label) {}", single_spaces(section)));
+            let name = label.map_or_else(name, Cow::Borrowed);
+            // Two blocks with one name have two numbers.
+            let number = met.entry(name.clone()).or_default();
+            if used.contains(&i) {
+                out.insert(i, (name.into_owned(), *number));
+            }
+            *number += 1;
+        }
+        out
+    }
+
     /// Writes the entity that block `i` defines.
     fn entity(&mut self, i: usize, out: &mut Emitted) {
         self.changed = false;
@@ -722,9 +825,9 @@ impl Writer<'_> {
         let mut places = Places { numbers: HashMap::new(), open: vec![i] };
         let mut lines = self.contents(i);
         if label == Some(".init_array") {
-            let lines = lines.iter().map(|l| self.line(l, &mut places)).collect();
+            let (lines, texts) = self.lines(i, &lines, &mut places);
             let locals = std::mem::take(&mut self.locals);
-            out.start_up.push(Part { symbol: None, section, lines, locals });
+            out.start_up.push(Part { symbol: None, section, lines, locals, texts });
             return;
         }
         let key = match label {
@@ -737,14 +840,14 @@ impl Writer<'_> {
             out.type_names.insert(key.clone(), text.to_owned());
             lines = vec![line.to_owned()];
         }
-        let lines = lines.iter().map(|l| self.line(l, &mut places)).collect();
+        let (lines, texts) = self.lines(i, &lines, &mut places);
         if self.changed {
             out.moved.insert(key.clone());
         }
         let locals = std::mem::take(&mut self.locals);
         // A label of the compiler says nothing of what it stands for.
         let symbol = label.filter(|l| !is_made(l)).map(str::to_owned);
-        out.entities.entry(key).or_default().push(Part { symbol, section, lines, locals });
+        out.entities.entry(key).or_default().push(Part { symbol, section, lines, locals, texts });
     }
 
     /// See [`Emitted::order`]. An entity stands there by its name, and one
@@ -758,6 +861,7 @@ impl Writer<'_> {
                 continue;
             }
             let (name, label) = (name.to_owned(), block.label);
+            self.next = Spot { block: i, line: 0, ordinal: 0 };
             let line = match label {
                 None => "(no label)".to_owned(),
                 // A constant of the code stands where the code uses it.
@@ -774,7 +878,10 @@ impl Writer<'_> {
                 section,
                 lines: Vec::new(),
                 locals: Vec::new(),
+                texts: Vec::new(),
             });
+            let at = part.lines.len();
+            part.texts.extend(self.spots.drain(..).map(|spot| (at, spot)));
             part.lines.push(line);
             part.locals.extend(locals);
         }
@@ -915,6 +1022,8 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
         lost: BTreeSet::new(),
         used: HashSet::new(),
         locals: Vec::new(),
+        next: Spot { block: 0, line: 0, ordinal: 0 },
+        spots: Vec::new(),
     };
     let mut out = Emitted::default();
     // Last what is compared by what it points to: such a block is written
@@ -946,6 +1055,8 @@ pub(super) fn emitted(text: &str, names: &Names) -> Emitted {
     }
     w.locals.clear();
     out.order = w.order();
+    let parts = out.entities.values().flatten().chain(&out.start_up).chain(out.order.values());
+    out.spots = w.named_spots(parts);
     out.lost = w.lost;
     out
 }
@@ -961,14 +1072,27 @@ pub(super) fn marked(source: &str, image: &str) -> Option<String> {
     Some(format!("a text has the character U+{:04X}, a mark of the comparison", u32::from(mark)))
 }
 
-/// The first text of a string constant that differs between two lines, before
-/// and after and without its directive, if they differ in such texts alone.
-pub(super) fn changed_text<'a>(a: &'a str, b: &'a str) -> Option<(&'a str, &'a str)> {
+/// A text of a string constant that differs between two lines, as the assembler
+/// reads it, without its directive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ChangedText<'a> {
+    pub before: &'a str,
+    pub after: &'a str,
+    /// Which of all the texts of its line it is.
+    pub at: usize,
+    /// It is all of a constant without a name, with the zero that ends it. A
+    /// literal with a zero inside is several texts with g++.
+    pub whole: bool,
+}
+
+/// The texts of string constants that differ between two lines, in their order,
+/// if the lines differ in such texts alone. Equal lines have none.
+pub(super) fn changed_texts<'a>(a: &'a str, b: &'a str) -> Option<Vec<ChangedText<'a>>> {
     let (mut a, mut b) = (a, b);
-    let mut first = None;
+    let (mut out, mut at) = (Vec::new(), 0);
     loop {
         match (a.split_once(OPEN), b.split_once(OPEN)) {
-            (None, None) => return first.filter(|_| a == b),
+            (None, None) => return (a == b).then_some(out),
             (Some((left, in_a)), Some((right, in_b))) if left == right => {
                 let (x, rest_a) = in_a.split_once(CLOSE)?;
                 let (y, rest_b) = in_b.split_once(CLOSE)?;
@@ -977,13 +1101,50 @@ pub(super) fn changed_text<'a>(a: &'a str, b: &'a str) -> Option<(&'a str, &'a s
                     if x == y || ends_x != ends_y {
                         return None;
                     }
-                    first = first.or(Some((x, y)));
+                    // `<section ; text>`: see `Writer::label`.
+                    let begins = left.rsplit_once('<').is_some_and(|(_, section)| {
+                        section.strip_suffix(" ; ").is_some_and(|s| !s.contains(" ; "))
+                    });
+                    let closed = [rest_a, rest_b].iter().all(|rest| rest.starts_with('>'));
+                    let whole = ends_x && begins && closed;
+                    out.push(ChangedText { before: x, after: y, at, whole });
                 }
                 (a, b) = (rest_a, rest_b);
+                at += 1;
             }
             _ => return None,
         }
     }
+}
+
+/// The bytes that the assembler makes of the text of a string directive, without
+/// the zero that may follow. `None` for whatever the compilers do not write: they
+/// escape a byte by a letter or by three octal digits, and write no byte outside
+/// ASCII as it is.
+pub(super) fn bytes_of(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes().iter().copied();
+    while let Some(byte) = rest.next() {
+        out.push(match byte {
+            b'\\' => match rest.next()? {
+                b'b' => 8,
+                b't' => b'\t',
+                b'n' => b'\n',
+                b'f' => 12,
+                b'r' => b'\r',
+                same @ (b'"' | b'\\') => same,
+                high @ b'0'..=b'3' => {
+                    let mut digit = || rest.next().filter(|d| matches!(d, b'0'..=b'7'));
+                    let (middle, low) = (digit()?, digit()?);
+                    (high - b'0') * 64 + (middle - b'0') * 8 + (low - b'0')
+                }
+                _ => return None,
+            },
+            b' '..=b'~' if byte != b'"' => byte,
+            _ => return None,
+        });
+    }
+    Some(out)
 }
 
 #[cfg(test)]

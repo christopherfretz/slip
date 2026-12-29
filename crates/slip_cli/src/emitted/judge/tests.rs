@@ -1,37 +1,53 @@
 use std::path::Path;
 
+use super::super::asm::Place;
 use super::super::tests::{observer, scratch, script};
+use super::super::tree::Tree;
 use super::*;
 
-/// WP-713 §4 and §9: only a comparison without a difference is an answer that
-/// both are the same. A changed text is refused, and named before and after.
-#[test]
-fn wp713_a_changed_text_is_refused_and_named() {
-    let found = |verdict| Comparison {
+fn found(verdict: Verdict, slots: Vec<Slot>) -> Comparison {
+    Comparison {
         verdict,
+        slots,
         entities: 3,
         moved: 2,
         type_names: BTreeSet::from([("N6legacy1SE".into(), "N4acme1SE".into())]),
         pairs: BTreeMap::new(),
         rule: None,
+    }
+}
+
+/// The comparison of a source and an image in which these texts changed, each in
+/// the function of its number.
+fn strings(texts: &[(&str, &str)]) -> Comparison {
+    let digest = |text: &str| slip_model::relaxed::text_digest(text.as_bytes());
+    let slot = |(n, (before, after)): (usize, &(&str, &str))| {
+        let place = Place { entity: format!("_Z1{n}v"), part: 0, line: 0, ordinal: 0 };
+        let digests = Ok((digest(before), digest(after)));
+        let (before, after) = ((*before).to_owned(), (*after).to_owned());
+        Slot { image: place.clone(), place, before, after, digests }
     };
-    let settle = |verdict| settle(found(verdict), Same::default());
-    let Answer::Same(same) = settle(Verdict::Equal) else { panic!() };
+    let text = |slot: &Slot| Text {
+        user: Some(slot.place.entity.clone()),
+        before: slot.before.clone(),
+        after: slot.after.clone(),
+        digests: slot.digests,
+    };
+    let slots: Vec<Slot> = texts.iter().enumerate().map(slot).collect();
+    let texts = slots.iter().map(text).collect();
+    found(Verdict::Strings { texts, movers: [Digest([7; 32])].into() }, slots)
+}
+
+/// WP-713 §4 and §9: only a comparison without a difference is an answer that
+/// both are the same. Any other is refused and named.
+#[test]
+fn wp713_a_difference_is_refused_and_named() {
+    let settle =
+        |verdict| settle(found(verdict, Vec::new()), Same::default(), &AcceptedTexts::new());
+    let Settled::Said(Answer::Same(same)) = settle(Verdict::Equal) else { panic!() };
     assert_eq!((same.entities, same.moved, same.type_names.len()), (3, 2, 1));
     let first = || "_Z1av".to_owned();
-    let text = "a string constant changed, \"legacy::f()\" -> \"acme::f()\", and a changed text \
-                is not accepted yet";
     for (verdict, begin, differ) in [
-        (
-            Verdict::Strings {
-                first: Some(first()),
-                before: "legacy::f()".into(),
-                after: "acme::f()".into(),
-                movers: BTreeSet::new(),
-            },
-            text,
-            true,
-        ),
         (
             Verdict::Differs { first: first(), why: "one".into(), movers: BTreeSet::new() },
             "the compiler emits something else: one",
@@ -48,9 +64,50 @@ fn wp713_a_changed_text_is_refused_and_named() {
             false,
         ),
     ] {
-        let Answer::Refused { why, first, differs, .. } = settle(verdict) else { panic!() };
+        let said = settle(verdict);
+        let Settled::Said(Answer::Refused { why, first, differs, .. }) = said else { panic!() };
         assert_eq!((&*why, first.as_deref(), differs), (begin, Some("_Z1av"), differ));
     }
+}
+
+/// WP-713 §4: changed texts whose pairs verify accepted, in this order, are open
+/// until the spaces are asked. The refusal names the first that it did not accept,
+/// with the function that has it.
+#[test]
+fn wp893_changed_texts_are_open_if_every_pair_is_accepted() {
+    let of = |names: &[&str]| {
+        let texts = names.iter().map(|n| (format!("legacy::{n}"), format!("acme::{n}")));
+        let texts: Vec<_> = texts.collect();
+        strings(&texts.iter().map(|(a, b)| (&**a, &**b)).collect::<Vec<_>>())
+    };
+    let pairs = |found: &Comparison| found.slots.iter().map(|s| s.digests.unwrap()).collect();
+    let both: AcceptedTexts = pairs(&of(&["f", "g"]));
+    let Settled::Texts(open) = settle(of(&["g", "f"]), Same::default(), &both) else { panic!() };
+    let same = &open.same;
+    assert_eq!((same.entities, same.moved), (3, 2));
+    let texts: Vec<_> = same.texts.iter().map(|t| (&*t.before, &*t.after)).collect();
+    assert_eq!(texts, [("legacy::g", "acme::g"), ("legacy::f", "acme::f")]);
+    assert_eq!((open.slots.len(), open.movers.len()), (2, 1));
+
+    let why = |found, accepted: &AcceptedTexts| match settle(found, Same::default(), accepted) {
+        Settled::Said(Answer::Refused { why, first, movers, differs: true, .. }) => {
+            assert_eq!(movers.len(), 1);
+            (why, first.unwrap())
+        }
+        other => panic!("{other:?}"),
+    };
+    let refused = |n: &str, function: &str| {
+        let why = format!(
+            "a string constant changed, \"legacy::{n}\" -> \"acme::{n}\", and a changed text is \
+             not accepted yet: no accepted pair"
+        );
+        (why, function.to_owned())
+    };
+    assert_eq!(why(of(&["f", "h", "g"]), &both), refused("h", "_Z11v"));
+    assert_eq!(why(of(&["f"]), &AcceptedTexts::new()), refused("f", "_Z10v"));
+    // The pair the other way round is another pair.
+    let turned = both.iter().map(|(a, b)| (*b, *a)).collect();
+    assert_eq!(why(of(&["f"]), &turned), refused("f", "_Z10v"));
 }
 
 fn start(dir: &Path, argv0: &str, options: &Compilers) -> (Result<Judge, String>, Vec<String>) {

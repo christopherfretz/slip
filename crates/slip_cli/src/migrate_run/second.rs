@@ -78,9 +78,19 @@ impl Said {
         ]
     }
 
-    /// The same for the summary, with the readers that nothing accepts, and as
-    /// a line of the output. There the readers that the records accept, those
-    /// of the compiler and the refused ones add up to all.
+    /// The changed texts of printed arguments that are accepted, once for each
+    /// reader, and the readers that have one.
+    fn printed(&self) -> [usize; 2] {
+        let texts = self.answers.values().map(|answer| match answer {
+            Answer::Same(same) => same.texts.len(),
+            _ => 0,
+        });
+        texts.filter(|n| *n > 0).fold([0, 0], |[all, by], n| [all + n, by + 1])
+    }
+
+    /// The counts of `accepted` for the summary, with the readers that nothing
+    /// accepts, and as a line of the output. There the readers that the records
+    /// accept, those of the compiler and the refused ones add up to all.
     fn whose(&self) -> ([(&'static str, usize); 5], String) {
         let [decided, accepted_undecided, by_compiler] = self.accepted();
         let own = accepted_undecided - by_compiler;
@@ -984,9 +994,17 @@ impl Images {
         };
         let [readers, compared, unread, unaccepted, missing] = counts.map(|(_, n)| n);
         let (more, whose) = said.whose();
-        let line = format!(
+        let [printed, printing] = said.printed();
+        let mut line = format!(
             "compared what is emitted for {compared} of {readers} reader(s); not for {unread} that read no changed file, {unaccepted} that verify does not accept, {missing} not compiled\n{whose}"
         );
+        if printed > 0 {
+            use std::fmt::Write as _;
+            let _ = write!(
+                line,
+                "\naccepted {printed} changed text(s) of printed macro arguments in {printing} reader(s): a program that reads one while it runs sees the new name; `texts` in `emitted` of the summary lists them"
+            );
+        }
         let fields = counts.into_iter().chain(more).map(|(name, n)| (name, json_u64(n as u64)));
         let mut fields: Vec<_> = fields.collect();
         let (by, [of_classes, unlisted]) = self.proposed(image);
@@ -995,6 +1013,7 @@ impl Images {
             ("not_asked", json_u64(of_classes)),
             ("not_listed", json_u64(unlisted)),
         ]);
+        fields.push(("printed_texts", json_u64(printed as u64)));
         fields.push(("proposed_without_row", without));
         fields.push(("paired_by_order", self.by_order(image)));
         let unnamed = said.no_moved_name(observers);
@@ -1147,6 +1166,19 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         json_obj(vec![("before", Value::Str(a.clone())), ("after", Value::Str(b.clone()))])
     };
     let type_names = same.type_names.iter().map(type_name).collect();
+    let texts = same.texts.iter().map(|text| {
+        let argument = |(file, lines): (&PathBuf, &BTreeSet<u64>)| {
+            let file = Value::Str(file.display().to_string());
+            let lines = lines.iter().map(|line| json_u64(*line)).collect();
+            json_obj(vec![("file", file), ("lines", Value::Array(lines))])
+        };
+        json_obj(vec![
+            ("before", Value::Str(text.before.clone())),
+            ("after", Value::Str(text.after.clone())),
+            ("arguments", Value::Array(text.arguments.iter().map(argument).collect())),
+        ])
+    });
+    let texts = texts.collect();
     let library = same.library.as_ref().map(|l| Value::Str(l.display().to_string()));
     vec![
         ("result", Value::Str("equal".into())),
@@ -1157,6 +1189,7 @@ fn same_json(same: &Same) -> Vec<(&'static str, Value)> {
         ("entities", json_u64(same.entities)),
         ("moved_entities", json_u64(same.moved)),
         ("type_names", Value::Array(type_names)),
+        ("texts", Value::Array(texts)),
     ]
 }
 

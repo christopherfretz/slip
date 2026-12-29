@@ -12,7 +12,7 @@ use std::collections::BTreeSet;
 
 use super::*;
 
-/// WP-713 §4: only texts differ, and Slip cannot tell yet which of them may.
+/// WP-713 §4: only texts differ, and one of them is not that of a printed argument.
 pub(super) const TEXTS: &str = "and a changed text is not accepted yet";
 /// WP-713 §5: the compiler of the database, Clang 19, has no reflection.
 pub(super) const NO_REFLECTION: &str = "source: does not compile";

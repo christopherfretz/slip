@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use slip_model::Digest;
 use slip_model::migrate::symbols::Owners;
+use slip_model::relaxed::text_digest;
 
-use super::asm::{self, Emitted, Part};
+use super::asm::{self, ChangedText, Emitted, Part, Place, Spot};
 use super::identity::{Identity, Pairs, Sides, Symbols, Unplaced, identity};
 use super::order::{Rule, blamed, owned, shows_only_its_name};
 use super::{Nameless, Owned};
@@ -15,13 +16,10 @@ use super::{Nameless, Owned};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Verdict {
     Equal,
-    /// Equal apart from the texts of string constants: the first of them before
-    /// and after, and the symbol that the source gives to what uses it, if it
-    /// has one. `movers` are all entities with such a text, moved or not.
+    /// Equal apart from these texts of string constants, each pair once.
+    /// `movers` are all entities with such a text, moved or not.
     Strings {
-        first: Option<String>,
-        before: String,
-        after: String,
+        texts: Vec<Text>,
         movers: BTreeSet<Digest>,
     },
     /// The first entity that differs, and how; `movers` are all that differ,
@@ -40,9 +38,73 @@ pub(crate) enum Verdict {
     },
 }
 
+/// A text of a string constant that changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Text {
+    /// The symbol that the source gives to what uses it first, if it has one.
+    pub user: Option<String>,
+    /// For a report, from a little before the first difference on.
+    pub before: String,
+    pub after: String,
+    /// The [`text_digest`] of the constant's bytes before and after, without the
+    /// zero that ends them. An error is why they are not known.
+    pub digests: Result<(Digest, Digest), &'static str>,
+}
+
+impl Text {
+    fn of(user: Option<&str>, text: ChangedText<'_>) -> Self {
+        let digest = |text| {
+            let bytes = asm::bytes_of(text).ok_or("its bytes cannot be read back")?;
+            // clang writes a literal with a zero inside as one text.
+            if bytes.contains(&0) { Err(NOT_WHOLE) } else { Ok(text_digest(&bytes)) }
+        };
+        let digests = if text.whole {
+            digest(text.before).and_then(|before| Ok((before, digest(text.after)?)))
+        } else {
+            Err(NOT_WHOLE)
+        };
+        let user = user.map(str::to_owned);
+        let (before, after) = from_difference(text.before, text.after);
+        Self { user, before, after, digests }
+    }
+}
+
+/// One string constant at one place, if its text changed. A place is a line that
+/// names the constant: two such lines are two slots, for the image can have another
+/// constant for each. A place in the source has one slot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Slot {
+    /// Where the source uses it. It is the same whatever image the source is
+    /// compared with.
+    pub place: Place,
+    /// Where the image uses what the comparison put beside it. Local definitions
+    /// that nothing uses are paired by what they hold, so that a changed text can
+    /// put another one there.
+    pub image: Place,
+    /// The whole texts, as the assembler reads them.
+    pub before: String,
+    pub after: String,
+    /// See [`Text::digests`].
+    pub digests: Result<(Digest, Digest), &'static str>,
+}
+
+impl Comparison {
+    /// A changed text that no slot has: definitions that are met twice can be paired
+    /// in two ways, and a place keeps one of them.
+    pub(super) fn without_slot(&self) -> Option<&Text> {
+        let Verdict::Strings { texts, .. } = &self.verdict else { return None };
+        texts.iter().find(|text| !self.slots.iter().any(|slot| slot.digests == text.digests))
+    }
+}
+
+const NOT_WHOLE: &str = "it is not all of a constant without a name";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Comparison {
     pub verdict: Verdict,
+    /// Every place of the texts of [`Verdict::Strings`], by the places in the
+    /// source; empty for any other verdict.
+    pub slots: Vec<Slot>,
     /// Entities the source emits.
     pub entities: u64,
     /// How many of them hold a name that moved.
@@ -55,37 +117,65 @@ pub(crate) struct Comparison {
     pub rule: Option<Rule>,
 }
 
-/// The first text in which two definitions of an entity differ, as
-/// [`Verdict::Strings`].
+/// The texts in which two definitions of an entity differ, each once, and those
+/// seen so far.
 #[derive(Default)]
-struct Rest(Option<Verdict>);
+struct Rest<'a> {
+    texts: Vec<Text>,
+    /// By the number in `texts`.
+    seen: BTreeMap<(&'a str, &'a str, bool), usize>,
+    /// Every place of a changed text in the source, with the place in the image, the
+    /// two texts and their number in `texts`. What several entities show by its
+    /// contents is met with each, and an object of a named section with the section
+    /// too. The section comes last and is the one that is kept: it pairs by position,
+    /// and local definitions are paired by what they hold.
+    slots: BTreeMap<Spot, (Spot, &'a str, &'a str, usize)>,
+}
 
-impl Rest {
+impl<'a> Rest<'a> {
     /// `false`: something else differs. A number is no text, even where it is
     /// the length of one.
-    fn add(&mut self, a: &[Part], b: &[Part]) -> bool {
+    fn add(&mut self, a: &'a [Part], b: &'a [Part]) -> bool {
         a.len() == b.len()
             && a.iter().zip(b).all(|(a, b)| {
                 a.section == b.section
                     && a.lines.len() == b.lines.len()
-                    && a.lines
-                        .iter()
-                        .zip(&b.lines)
-                        .all(|(x, y)| self.line(a.symbol.as_deref(), x, y))
+                    && (0..a.lines.len()).all(|at| self.line(a, b, at))
             })
     }
 
-    fn line(&mut self, symbol: Option<&str>, a: &str, b: &str) -> bool {
+    /// The same for the line number `at` of two parts that both have it.
+    fn line(&mut self, p: &'a Part, q: &'a Part, at: usize) -> bool {
+        let (a, b) = (&p.lines[at], &q.lines[at]);
         if a == b {
             return true;
         }
-        let Some((before, after)) = asm::changed_text(a, b) else { return false };
-        self.0.get_or_insert_with(|| {
-            let (before, after) = from_difference(before, after);
-            let first = symbol.map(str::to_owned);
-            Verdict::Strings { first, before, after, movers: BTreeSet::new() }
+        // Lines that are not the same differ, also where no text shows it.
+        let texts = asm::changed_texts(a, b).filter(|texts| !texts.is_empty());
+        for text in texts.iter().flatten() {
+            let number =
+                *self.seen.entry((text.before, text.after, text.whole)).or_insert_with(|| {
+                    self.texts.push(Text::of(p.symbol.as_deref(), *text));
+                    self.texts.len() - 1
+                });
+            let image = q.spot(at, text.at);
+            self.slots.insert(p.spot(at, text.at), (image, text.before, text.after, number));
+        }
+        texts.is_some()
+    }
+
+    /// The slots with the names of their places.
+    fn named(&self, p: &Emitted, q: &Emitted) -> Vec<Slot> {
+        let slots = self.slots.iter().map(|(a, (b, before, after, number))| Slot {
+            place: p.place(*a),
+            image: q.place(*b),
+            before: (*before).to_owned(),
+            after: (*after).to_owned(),
+            digests: self.texts[*number].digests,
         });
-        true
+        let mut slots: Vec<Slot> = slots.collect();
+        slots.sort_by(|a, b| a.place.cmp(&b.place));
+        slots
     }
 }
 
@@ -117,7 +207,9 @@ fn difference(entity: &str, a: Option<&Vec<Part>>, b: Option<&Vec<Part>>) -> Str
     let (gone, new) = (missing(&a, &b), missing(&b, &a));
     // A line that only its text sets apart is named if there is no other.
     let first = |lines: &[String], others: &[String]| {
-        let text = |l: &&String| others.iter().any(|o| asm::changed_text(l, o).is_some());
+        let only_texts =
+            |a: &str, b: &str| asm::changed_texts(a, b).is_some_and(|texts| !texts.is_empty());
+        let text = |l: &&String| others.iter().any(|o| only_texts(l, o));
         lines.iter().find(|l| !text(l)).cloned()
     };
     let (a, b) = match (first(&gone, &new), first(&new, &gone)) {
@@ -175,7 +267,7 @@ fn shown(line: &str) -> String {
 }
 
 /// Two lines from a little before their first difference on.
-fn from_difference(a: &str, b: &str) -> (String, String) {
+pub(super) fn from_difference(a: &str, b: &str) -> (String, String) {
     const BEFORE: usize = 40;
     let same = a.chars().zip(b.chars()).take_while(|(x, y)| x == y).count();
     let from = |line: &str| {
@@ -213,6 +305,7 @@ pub(super) fn compare_symbols(
     let q = asm::emitted(image, &names.image);
     let mut out = Comparison {
         verdict: Verdict::Equal,
+        slots: Vec::new(),
         entities: p.entities.values().map(|parts| parts.len() as u64).sum(),
         moved: p.moved.len() as u64,
         type_names: BTreeSet::new(),
@@ -268,13 +361,13 @@ pub(super) fn compare_symbols(
         let (movers, nameless) = blamed(all);
         out.rule = Some(Rule::TypeName);
         out.verdict = Verdict::NoAnswer { first, why, movers, nameless };
-    } else if let Some(mut text) = rest.0 {
-        if let Verdict::Strings { movers, .. } = &mut text {
-            let changed = entities(&p, &q).filter(|(_, a, b)| changes(*a, *b));
-            movers.extend(changed.flat_map(|(name, ..)| of_entity(&names, [&p, &q], name)));
-        }
-        out.verdict = text;
     } else {
+        if !rest.texts.is_empty() {
+            let changed = entities(&p, &q).filter(|(_, a, b)| changes(*a, *b));
+            let movers = changed.flat_map(|(name, ..)| of_entity(&names, [&p, &q], name));
+            out.slots = rest.named(&p, &q);
+            out.verdict = Verdict::Strings { movers: movers.collect(), texts: rest.texts };
+        }
         let both = p.type_names.iter();
         let both = both.filter_map(|(entity, a)| Some((a, q.type_names.get(entity)?)));
         let changed = both.filter(|(a, b)| a != b);
@@ -355,14 +448,21 @@ fn exchanged(p: &Emitted, q: &Emitted) -> Option<(String, String)> {
 /// What stands at another place than before in a section with a name that the
 /// program gave, each with its section. The texts that differ in what is
 /// compared by its contents go to `rest`.
-fn misplaced<'a>(p: &'a Emitted, q: &'a Emitted, rest: &mut Rest) -> Vec<(&'a str, &'a str)> {
+fn misplaced<'a>(p: &'a Emitted, q: &'a Emitted, rest: &mut Rest<'a>) -> Vec<(&'a str, &'a str)> {
     let mut out = Vec::new();
     let sections: BTreeSet<&String> = p.order.keys().chain(q.order.keys()).collect();
     for section in sections {
-        let lines = |e: &'a Emitted| e.order.get(section).map_or(&[][..], |part| &part.lines);
-        let (a, b) = (lines(p), lines(q));
+        let parts = [p, q].map(|e| e.order.get(section));
+        let [a, b] = parts.map(|part| part.map_or(&[][..], |part| &part.lines));
         for at in 0..a.len().max(b.len()) {
-            if !a.get(at).zip(b.get(at)).is_some_and(|(a, b)| rest.line(None, a, b)) {
+            let both = parts[0].zip(parts[1]).filter(|_| at < a.len().min(b.len()));
+            // The position decides: a place whose text it shows unchanged has no slot.
+            if let Some((a, _)) = both {
+                for (_, spot) in a.texts.iter().filter(|(line, _)| *line == at) {
+                    rest.slots.remove(spot);
+                }
+            }
+            if !both.is_some_and(|(a, b)| rest.line(a, b, at)) {
                 out.extend([a, b].into_iter().filter_map(|l| Some((&**l.get(at)?, &**section))));
             }
         }
@@ -397,7 +497,7 @@ fn changes(a: Parts<'_>, b: Parts<'_>) -> bool {
 
 /// The first entity that differs by more than texts. The first text goes to
 /// `rest`.
-fn differs(p: &Emitted, q: &Emitted, rest: &mut Rest) -> Option<(String, String)> {
+fn differs<'a>(p: &'a Emitted, q: &'a Emitted, rest: &mut Rest<'a>) -> Option<(String, String)> {
     // What both emit says more than what one of them lacks.
     let (both, alone): (Vec<_>, Vec<_>) =
         entities(p, q).partition(|(_, a, b)| a.is_some() && b.is_some());

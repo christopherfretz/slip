@@ -1,7 +1,6 @@
 //! WP-610. Two readers of one macro can take different entities by the same
 //! text. A ladder has that text once, and each reader is judged on what it
 //! selected itself.
-use super::refused::{TEXTS, refused_for};
 use super::wp463_ladders::{report, rows};
 use super::wp571_split::{Run, migrate_at};
 use super::wp636_stays::{answered, answered_beside_texts, causes, same_value};
@@ -83,7 +82,6 @@ const TAKES: [&str; 2] = ["legacy::detail::Take(int)", "legacy::detail::Take(lon
 
 #[test]
 fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
-    let refused = refused_for(TEXTS);
     let lvalue = "int main() { legacy::Box<int> b{1}; return EXPECT_TAKE(b) + ";
     let rvalue = "int other() { return EXPECT_TAKE(legacy::Box<int>{1}); }\n";
     let constant = "template <class T> int Take(const Box<T> &b) { return b.v + 2; }\n";
@@ -132,7 +130,6 @@ fn wp610_readers_that_select_different_overloads_agree_on_one_text() {
             }
         }
     }
-    refused.runs(18);
 }
 
 /// The new text gives one reader another overload, or none. The ladder loop and
@@ -178,7 +175,6 @@ fn wp610_a_reader_with_another_overload_at_the_new_text_is_not_overruled() {
 /// name denotes there.
 #[test]
 fn wp610_a_reader_with_the_text_in_a_string_only_is_not_overruled() {
-    let refused = refused_for(TEXTS);
     let header = format!("{}{TAKE}", header(BOX));
     let units = [
         "int other(); int text();
@@ -196,7 +192,6 @@ int main() { legacy::Box<int> b{1}; return EXPECT_TAKE(b) + other() + text() - 6
         assert_eq!(run.stop(), "base_verified", "{standard}: {:?}", run.summary);
         assert!(run.patch.is_empty(), "{standard}: {}", run.patch);
     }
-    refused.runs(3);
 }
 
 /// STATED LIMITS, not wanted behaviour. The new text is right for both

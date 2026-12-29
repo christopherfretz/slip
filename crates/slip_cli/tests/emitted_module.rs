@@ -21,6 +21,10 @@ mod asked;
 mod compared;
 #[path = "emitted_module/judged.rs"]
 mod judged;
+#[path = "emitted_module/printed.rs"]
+mod printed;
+
+use std::collections::BTreeSet;
 
 // `emitted` asks for it by this path.
 use slip_cli::image;
@@ -41,7 +45,9 @@ fn rows(pairs: &[(&str, &str)]) -> Sides {
         (1..).zip(pairs).filter(|(_, pair)| !side(pair).is_empty()).map(row).collect()
     };
     let [source, image] = [of(|pair| pair.0.to_owned()), of(|pair| pair.1.to_owned())];
-    Sides { source, image, owners: Owners::default() }
+    let (texts, gaps) = (BTreeSet::default(), BTreeSet::default());
+    let arguments = emitted::Arguments::new();
+    Sides { source, image, owners: Owners::default(), texts, gaps, arguments }
 }
 
 /// Why an answer is a refusal.

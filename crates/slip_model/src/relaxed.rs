@@ -1,4 +1,4 @@
-//! The `relaxed` section of a verify shard (section 54, `spec/model.md` §8;
+//! The `relaxed` section of a verify shard (section 58, `spec/model.md` §8;
 //! `docs/design/notes/m4-trusted-base-gaps.md` §1.1, §1.3; work package WP-187).
 //!
 //! Plain data for accepted relaxed-pair differences and the tagged
@@ -95,6 +95,17 @@ pub const SCOPED_STAYER: u64 = 4;
 /// passes (the §8 limit, `pattern_accepted`: a gain the edit did not create).
 pub const SCOPED_EXISTING: u64 = 5;
 
+/// A place in a printed macro argument where one of its tokens starts exactly
+/// where the token before it ends, both spelled in one real file
+/// (`spec/model.md` §8.11, WP-891). One space more there changes no token.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Gap {
+    /// Subject path of the file.
+    pub path: Vec<u8>,
+    /// Byte offset in the image that the gap belongs to.
+    pub offset: u64,
+}
+
 /// One site of a [`RelaxedUnit`] (`spec/digest.md` §8, `m4-trusted-base-gaps.md` §1.1).
 #[allow(
     clippy::struct_excessive_bools,
@@ -145,6 +156,9 @@ pub struct RelaxedSite {
     /// Kind 2 (string): [`text_digest`] of the literal's bytes. Part of no
     /// digest.
     pub text: Option<Digest>,
+    /// Kind 2 (string): the first gap of the printed argument. Part of no
+    /// digest.
+    pub gap: Option<Gap>,
 }
 
 impl RelaxedSite {
@@ -162,6 +176,7 @@ impl RelaxedSite {
             main: false,
             marks: Vec::new(),
             text: None,
+            gap: None,
         }
     }
 }
@@ -275,6 +290,10 @@ pub struct Accepted {
     /// ascending order of the pairs: at most `strings`. One without a recorded
     /// text is not among them, so nothing may rest on its text.
     pub texts: Vec<(Digest, Digest)>,
+    /// The first [`Gap`] of the argument that each of those literals prints, in
+    /// the source and in the image, in ascending order of the pairs: at most
+    /// `strings`. A literal that lacks a gap on one side is not among them.
+    pub gaps: Vec<(Gap, Gap)>,
     /// The mapped `KeyId` of the entity whose definition or value the unit
     /// holds. `None` for any other part, as a default argument: the code of
     /// its caller holds that.

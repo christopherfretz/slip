@@ -1,5 +1,5 @@
 //! Tests for step 2r (`spec/verify.md` §4 step 2r) and the fold's checks for
-//! section 54 (`relaxed`, `spec/verify.md` §9.3; `m4-trusted-base-gaps.md`
+//! section 58 (`relaxed`, `spec/verify.md` §9.3; `m4-trusted-base-gaps.md`
 //! §1.2, §1.3, §5.1; work package WP-187).
 
 mod common;
@@ -12,7 +12,7 @@ use slip_model::digests::{
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING, ChangedSite,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING, ChangedSite, Gap,
     RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
     SCOPED_STAYER, SCOPED_UNRELATED, SetElem, SiteKind, frame_digest, pattern_digest,
     payload_digest, relaxed_digest, set_payload_digest, text_digest,
@@ -55,6 +55,7 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         main: false,
         marks: Vec::new(),
         text: None,
+        gap: None,
     }
 }
 
@@ -71,6 +72,7 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         main: false,
         marks,
         text: Some(text_digest(payload_bytes)),
+        gap: None,
     }
 }
 
@@ -1126,6 +1128,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         main: false,
         marks: Vec::new(),
         text: None,
+        gap: None,
     };
     let ru_post_dup = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![dup_post_site])];
     let cmp3 = compare_groups_relaxed(
@@ -1616,6 +1619,7 @@ fn accepted_entry(changed: Vec<ChangedSite>, strings: u64) -> Accepted {
         changed,
         strings,
         texts: Vec::new(),
+        gaps: Vec::new(),
         entity: None,
         file: b"/src/a.h".to_vec(),
         name: "f<T>".to_owned(),
@@ -1776,6 +1780,7 @@ fn wp189_witness_fold_per_changed_site_over_run_and_order_independent() {
         ],
         strings: 0,
         texts: Vec::new(),
+        gaps: Vec::new(),
         entity: None,
     };
 
@@ -1873,6 +1878,7 @@ fn wp189_unwitnessed_site_produces_residue_and_requires_allow_residue() {
         ],
         strings: 0,
         texts: Vec::new(),
+        gaps: Vec::new(),
         entity: None,
     };
 
@@ -2009,6 +2015,7 @@ fn wp189_unverifiable_shard_does_not_witness_pattern() {
         changed: vec![ChangedSite { index: 0, rows: 0, flags: CHANGED_EXPOSED }],
         strings: 0,
         texts: Vec::new(),
+        gaps: Vec::new(),
         entity: None,
     };
     let acc1 = Accepted {
@@ -2068,6 +2075,7 @@ fn wp189_sf4_pattern_accepted_notes_cap_text_and_keep_all_json() {
             changed: vec![ChangedSite { index: 0, rows: 1, flags: CHANGED_EXPOSED }],
             strings: 0,
             texts: Vec::new(),
+            gaps: Vec::new(),
             entity: None,
         });
     }
@@ -2132,6 +2140,7 @@ fn sf_c1_changed_sites_without_the_exposed_bit_get_no_pattern_accepted_note() {
             ],
             strings: 0,
             texts: Vec::new(),
+            gaps: Vec::new(),
             entity: None,
         }
     };
@@ -3008,4 +3017,46 @@ fn unequal_assertions_are_no_pair() {
     let cmp = listed_assertions([&[(2, b"x", &[])], &[(3, b"y", &[])]]);
     assert_eq!((cmp.sets_only, cmp.assertion_pairs), (vec![], vec![]));
     assert_eq!(cmp.relaxed_stats, RelaxedStats { pairs_refused_step: 1, ..stats });
+}
+
+/// `spec/verify.md` §4 step 2r, `spec/model.md` §8.11: an accepted pair keeps the gap
+/// of each changed literal of both images, the source's first. A literal with a gap on
+/// one side only, and one whose payload is the same, add none.
+#[test]
+fn wp891_an_accepted_pair_keeps_the_gaps_of_its_literals() {
+    let gap = |path: &[u8], offset| Some(Gap { path: path.to_vec(), offset });
+    let site = |payload: &[u8], gap: &Option<Gap>| RelaxedSite {
+        gap: gap.clone(),
+        ..string_site(payload, vec![7])
+    };
+    let (high, low) = (gap(b"/z.h", 9), gap(b"/a.h", 40));
+    let (high_post, low_post) = (gap(b"/z.h", 7), gap(b"/a.h", 44));
+    let only = gap(b"/only.h", 1);
+    let sites = |side: &[u8], gaps: [&Option<Gap>; 5]| {
+        let mut sites: Vec<_> = gaps[..4].iter().map(|g| site(side, g)).collect();
+        sites.push(site(b"same", gaps[4]));
+        sites
+    };
+    let unit = |digest, sites| vec![relaxed_unit(GroupClass::Declared, 1, digest, b"sp", sites)];
+    let ru_pre = unit(0x10, sites(b"a", [&high, &low, &only, &None, &only]));
+    let ru_post = unit(0x11, sites(b"b", [&high_post, &low_post, &None, &only, &only]));
+    let holds = |_: u64| true;
+    let cx = RelaxedContext {
+        pre: &ru_pre,
+        post: &ru_post,
+        has_namespace_rule: false,
+        pre_alternates: &[],
+        namespace_rule_used: false,
+        closed_world: None,
+        claim_holds: &holds,
+        pre_attempts: &[],
+        post_attempts: &[],
+    };
+    let pre = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x10)]);
+    let post = group(GroupClass::Declared, b"/a.h", vec![u(1, 0x11)]);
+    let cmp = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), Some(&cx)).unwrap();
+    let [accepted] = cmp.accepted.as_slice() else { panic!("{:?}", cmp.findings) };
+    assert_eq!((accepted.strings, accepted.texts.len()), (4, 4));
+    let pairs: Vec<_> = accepted.gaps.iter().cloned().map(|(b, a)| (Some(b), Some(a))).collect();
+    assert_eq!(pairs, [(low, low_post), (high, high_post)]);
 }

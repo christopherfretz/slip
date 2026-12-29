@@ -323,7 +323,7 @@ fn violation(s: &Shard) -> Option<(Loc, &'static str)> {
     {
         return Some((Loc::Consulted(l), what));
     }
-    // `relaxed`, id 54 (WP-187; 42 and 45 are retired).
+    // `relaxed`, id 58 (WP-187; 42, 45 and 54 are retired).
     if let Some(r) = &s.relaxed {
         let cx =
             relaxed::Context { phase, status, verdict_kind: s.verdict.as_ref().map(|v| v.kind) };
@@ -520,7 +520,6 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
                 e.digest(d);
             }),
         ),
-        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (DIFFERING_ROWS, section(s.differing_rows.as_ref(), differing_rows::encode)),
         (
             SYMBOLS,
@@ -528,6 +527,7 @@ pub(super) fn encode(s: &Shard, extras: &[Extra<'_>]) -> Vec<u8> {
                 e.digest(d);
             }),
         ),
+        (RELAXED, section(s.relaxed.as_ref(), |e, x| relaxed::encode(e, x))),
         (READ_ONLY_CUTS, section(s.read_only_cuts.as_ref(), read_only_cuts::encode)),
         (MADE_BY, section(s.made_by.as_ref(), made_by::encode)),
         (CAUSES, section(s.causes.as_ref(), causes::encode)),
@@ -587,7 +587,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             CONSULTED,
             OWNED_LISTS,
             OWNERSHIP_PENDING,
-            RELAXED,
             PINS,
             CMDLINE_SKIPPED,
             RULE_USE,
@@ -597,6 +596,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
             PENDING_SITES,
             DIFFERING_ROWS,
             SYMBOLS,
+            RELAXED,
             READ_ONLY_CUTS,
             MADE_BY,
             CAUSES,
@@ -634,7 +634,6 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         consulted,
         owned_lists,
         ownership_pending,
-        relaxed,
         pins_sec,
         cmdline_skipped,
         rule_use,
@@ -644,6 +643,7 @@ pub(super) fn decode(bytes: &[u8]) -> Result<(Shard, Vec<Extra<'_>>, Digest)> {
         pending_sites_sec,
         differing_rows_sec,
         symbols_sec,
+        relaxed,
         read_only_cuts,
         made_by,
         causes_sec,
@@ -1207,9 +1207,9 @@ const SECTION_NAMES: [SectionName; 40] = [
     SectionName { id: INCOMPLETE, name: "incomplete", required: false },
     SectionName { id: BASE_IMAGE, name: "base_image", required: false },
     SectionName { id: PENDING_SITES, name: "pending_sites", required: false },
-    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: DIFFERING_ROWS, name: "differing_rows", required: false },
     SectionName { id: SYMBOLS, name: "symbols", required: false },
+    SectionName { id: RELAXED, name: "relaxed", required: false },
     SectionName { id: READ_ONLY_CUTS, name: "read_only_cuts", required: false },
     SectionName { id: MADE_BY, name: "made_by", required: false },
     SectionName { id: CAUSES, name: "causes", required: false },
@@ -1334,14 +1334,14 @@ pub(super) fn render(s: &Shard, extras: &[Extra<'_>]) -> Value {
     if let Some(id) = &s.pending_sites {
         sections.push(("pending_sites", json_digest(id)));
     }
-    if let Some(x) = &s.relaxed {
-        sections.push(("relaxed", relaxed::render(x)));
-    }
     if let Some(rows) = &s.differing_rows {
         sections.push(("differing_rows", differing_rows::render(rows)));
     }
     if let Some(id) = &s.symbols {
         sections.push(("symbols", json_digest(id)));
+    }
+    if let Some(x) = &s.relaxed {
+        sections.push(("relaxed", relaxed::render(x)));
     }
     if let Some(x) = &s.read_only_cuts {
         sections.push(("read_only_cuts", read_only_cuts::render(x)));
@@ -1403,9 +1403,9 @@ pub(super) fn read(v: &Value) -> JResult<(Shard, OwnedExtras)> {
         incomplete_sec,
         base_image_sec,
         pending_sites_sec,
-        relaxed,
         differing_rows_sec,
         symbols_sec,
+        relaxed,
         read_only_cuts,
         made_by,
         causes_sec,

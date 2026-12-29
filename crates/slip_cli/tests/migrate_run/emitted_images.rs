@@ -328,11 +328,12 @@ int main() { return __start_regset[1]; }
     }
 }
 
-/// §4, a limit: the text that a macro makes of its argument follows the move,
-/// and the image is right. No changed text is accepted yet, so the reader is
-/// held.
+/// §4: the text that a macro makes of its argument follows the move, and the
+/// literals before and behind it are as they were. The image is published. One
+/// that the compiler makes is refused
+/// (`emitted_texts::wp713_known_loss_a_text_that_the_compiler_makes`).
 #[test]
-fn wp713_known_loss_a_text_that_a_macro_makes() {
+fn wp713_a_text_that_a_macro_makes_is_published() {
     let main = "const char *volatile last;
 namespace legacy { inline int f(int, int, int) { return 7; } }
 #define TRY(x) said(#x, x)
@@ -352,7 +353,7 @@ int main() { return TRY(legacy::f(1000, 2000000000, 3)); }
             for flags in [&["-O2"][..], &["-O2", "-ffunction-sections"]] {
                 for mode in LADDERS {
                     let ran = program.run_with(compiler, standard, mode, flags);
-                    ran.refused_for("a changed text is not accepted yet");
+                    ran.published(compiler, standard, [7; 2]);
                 }
             }
         }
