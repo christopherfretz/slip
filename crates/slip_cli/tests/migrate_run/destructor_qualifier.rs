@@ -61,7 +61,7 @@ fn undecided(case: &Case, compiler: &Compiler, code: i32, moves: &str) {
     let ran = case.run(compiler, standard, &[ENGINE]);
     left_open(&ran, NOT_CLOSED);
     let stay = format!("{LOST}; {NOT_CLOSED}: all that m.cpp reads: {moves}");
-    assert_eq!(super::wp636_stays::causes(&ran.root, &ran.summary), [stay], "{}", ran.at);
+    assert_eq!(wp636_stays::causes(&ran.root, &ran.summary), [stay], "{}", ran.at);
 }
 
 /// `this->Rep<T, D>::~Rep()`, as a reference count of a library destroys itself.
