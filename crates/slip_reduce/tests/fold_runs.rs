@@ -789,3 +789,30 @@ fn unwired_writes_no_runs_and_no_kind41() {
     );
     assert!(kind41(&out).is_none());
 }
+
+/// Review probe (WP-932): a run that is an envelope stays its own beside a released one.
+#[test]
+fn zz_a_released_opening_does_not_join_an_envelope_run() {
+    use BarrierKind::{MacroEnvelope, MacroExpansion};
+    let at = |key, stays, path: &[&str]| OwnershipEntry {
+        namespace_path: path.iter().map(|p| p.as_bytes().to_vec()).collect(),
+        ..ent(key, stays, "X")
+    };
+    let ents = vec![
+        at(d(M1), false, &["legacy"]),
+        at(d(S1), true, &["legacy", "a"]),
+        at(d(S2), true, &["legacy"]),
+    ];
+    let openings = vec![
+        opening(
+            &["legacy"],
+            0,
+            200,
+            vec![mem(5, 9, d(M1)), mem(90, 99, d(S2))],
+            vec![bar(82, 100, MacroEnvelope), bar(88, 100, MacroExpansion)],
+        ),
+        opening(&["legacy", "a"], 20, 80, vec![mem(40, 50, d(S1))], Vec::new()),
+    ];
+    let out = fold_one(ents, openings);
+    assert_eq!(runs_at(&out, 0), vec![run(20, 80, &[d(S1)]), run(82, 100, &[d(S2)])]);
+}
