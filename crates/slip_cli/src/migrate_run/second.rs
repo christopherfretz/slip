@@ -971,7 +971,10 @@ impl Second {
                 Records::Accepted
             };
             let said = match shard(basis.store, (&basis.plan_id, Phase::Verify, round), observer) {
-                Ok((shard, _)) => shard.outcome_digest.ok_or("its verify result has no digest"),
+                Ok((shard, _)) => {
+                    out.table.count_dropped(&shard.counters);
+                    shard.outcome_digest.ok_or("its verify result has no digest")
+                }
                 Err(_) => Err("this pass has no verify result of it"),
             };
             out.table.add(observer, records, said.as_ref().map_err(|why| *why));

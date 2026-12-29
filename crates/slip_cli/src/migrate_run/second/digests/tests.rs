@@ -362,3 +362,25 @@ fn wp953_the_reason_of_a_unit_is_never_cut() {
     let want = [["/s/a.cpp", "one"], ["/s/b.cpp", "two"]];
     assert_eq!(panics.collect::<Vec<_>>(), want.map(|of| of.map(str::to_owned)));
 }
+
+#[test]
+fn wp966_counts_owners_and_distinguishes_map_refusals() {
+    let mut table = Table::default();
+    for kind in ["Redundant", "DifferentTargets", "DestinationAmbiguous"] {
+        let prefix = if kind == "DestinationAmbiguous" { "" } else { "DestinationCollision " };
+        let why = format!(
+            "source: the front end refuses the move of the plan: {prefix}{kind}: `a` and `b`"
+        );
+        table.add(&observer("/s/a.cpp"), Records::Undecided, Ok(&OutcomeDigest::unknown(&why)));
+        assert_eq!(table.refusals[kind], 1);
+    }
+    let name = "map_entries_dropped_not_at_namespace_scope.cxxrecord".to_owned();
+    table.count_dropped(&[slip_model::Counter { name, value: 3 }]);
+    assert_eq!(table.dropped["cxxrecord"], 3);
+    let total = table
+        .json()
+        .into_iter()
+        .find(|(k, _)| *k == "map_entries_dropped_not_at_namespace_scope")
+        .unwrap();
+    assert_eq!(total.1.as_u64(), Some(3));
+}

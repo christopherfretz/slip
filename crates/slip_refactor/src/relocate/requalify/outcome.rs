@@ -26,13 +26,43 @@ pub struct ReaderOutcome(UnitOutcome);
 impl ReaderOutcome {
     /// Of a unit as it is; `None` without a live front end.
     pub fn plain(unit: &Unit<'_>) -> Option<Self> {
-        unit.outcome(OutcomeMap::Identity).map(Self)
+        unit.outcome(OutcomeMap::Identity).map(|out| Self::measured(unit, out, "image"))
     }
 
     /// Of a unit under the names that `map` gives it; `None` without a live
     /// front end.
     pub fn moved(unit: &Unit<'_>, map: &DeclIdentityMove<'_>) -> Option<Self> {
-        unit.outcome(OutcomeMap::Move(map)).map(Self)
+        unit.outcome(OutcomeMap::Move(map)).map(|out| Self::measured(unit, out, "source"))
+    }
+
+    // Measurement only. Resolve each declaration in the parse that owns its ID.
+    // The worker log keeps the job and side apart. No ID leaves the parse.
+    fn measured(unit: &Unit<'_>, out: UnitOutcome, side: &str) -> Self {
+        use std::io::Write as _;
+
+        if std::env::var_os("SLIP_MEASURE_UNKEYABLE").is_some_and(|v| v == "1") {
+            let mut log = String::new();
+            for (key, row) in out
+                .rows
+                .iter()
+                .map(|(k, r)| (Some(k), r))
+                .chain(out.unkeyed.iter().map(|r| (None, r)))
+            {
+                let Some(reason) = row.state.unknown() else { continue };
+                let Some(id) = reason.decl() else { continue };
+                let kind = unit.ast().decls.get(id).kind();
+                let place = out.entity(id).and_then(|e| e.place.as_ref());
+                let (file, offset) = place.map_or(("-", 0), |p| (p.file.as_ref(), p.offset));
+                let key = key.map_or_else(|| "-".to_owned(), |k| format!("{k:032x}"));
+                use std::fmt::Write as _;
+                let _ = writeln!(
+                    log,
+                    "unkeyable\\t{side}\\t{key}\\t{reason}\\t{kind:?}\\t{file}\\t{offset}"
+                );
+            }
+            let _ = std::io::stderr().lock().write_all(log.as_bytes());
+        }
+        Self(out)
     }
 
     /// Whether the unit was digested. One that has errors, say, was not.
@@ -61,8 +91,12 @@ fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
         KilnUnit::Equal => UnitVerdict::Equal,
         KilnUnit::EqualInCore => UnitVerdict::EqualInCore,
         KilnUnit::Different => UnitVerdict::Different,
-        KilnUnit::Unknown(Some(why)) => return OutcomeDigest::unknown(&why.to_string()),
-        KilnUnit::Unknown(None) => UnitVerdict::Unknown,
+        KilnUnit::Unknown(Some((_, why)))
+            if before.unknown.is_some() || after.unknown.is_some() =>
+        {
+            return OutcomeDigest::unknown(&why.to_string());
+        }
+        KilnUnit::Unknown(_) => UnitVerdict::Unknown,
         other => {
             return OutcomeDigest::unknown(&format!(
                 "the front end's verdict on the unit is {other:?}"
@@ -114,27 +148,47 @@ fn compared(before: &UnitOutcome, after: &UnitOutcome) -> OutcomeDigest {
     rows.append(&mut later);
     rows.truncate(LISTED_MAX);
     // The unit is judged by its rows and by what it has beside them.
-    let beside = match (before.unit, after.unit) {
+    // Kiln compares the order only for equal unit items. Its sequence guard
+    // can settle order without consulting effects. Label the parts for the log.
+    let describe = |part: &str, b, a| match (b, a) {
         (RowState::Digest(b), RowState::Digest(a)) if b == a => String::new(),
-        (RowState::Digest(_), RowState::Digest(_)) => {
-            "the items of the unit that no row has are not equal".to_owned()
-        }
-        (RowState::Unknown(why), _) | (_, RowState::Unknown(why)) => {
-            format!("the items of the unit that no row has: {why}")
-        }
-        states => format!("the items of the unit that no row has: {states:?}"),
+        (RowState::Digest(_), RowState::Digest(_)) => format!("{part}: different"),
+        (RowState::Unknown(why), _) => format!("{part}: source: {why}"),
+        (_, RowState::Unknown(why)) => format!("{part}: image: {why}"),
+        states => format!("{part}: {states:?}"),
     };
+    let mut unknown = matches!(said.init_order, KilnVerdict::Unknown(..))
+        || before.unit.unknown().is_some()
+        || after.unit.unknown().is_some();
+    let mut beside = describe("unit (items that no row has)", before.unit, after.unit);
+    if beside.is_empty() {
+        let seq = describe("order.sequence", before.order.sequence, after.order.sequence);
+        if !seq.is_empty() {
+            unknown |=
+                before.order.effects.unknown().is_some() || after.order.effects.unknown().is_some();
+            let effects = describe("order.effects", before.order.effects, after.order.effects);
+            if !effects.is_empty() {
+                beside = format!("{seq}; {effects}");
+            }
+        }
+    }
     // Compared apart from them, and the front end's verdict on the unit has it.
     let order = match said.init_order {
         KilnVerdict::Equal => String::new(),
         KilnVerdict::Different => {
-            "the unit starts its variables in another order, or other ones".to_owned()
+            "init_order: the unit starts its variables in another order, or other ones".to_owned()
         }
-        KilnVerdict::Unknown(why) => format!("the order in which the unit starts variables: {why}"),
-        other => format!("the order in which the unit starts variables: {other:?}"),
+        KilnVerdict::Unknown(_, why) => {
+            format!("init_order: {why}")
+        }
+        other => format!("init_order: {other:?}"),
     };
     let beside: Vec<_> = [beside, order].into_iter().filter(|why| !why.is_empty()).collect();
     let beside = beside.join("; ");
+    if unknown && unit == UnitVerdict::Different {
+        // An unknown state cannot accompany rows marked different in the shard.
+        return OutcomeDigest::unknown(&beside);
+    }
     let unit = no_nearer(unit, live, !beside.is_empty());
     OutcomeDigest {
         unit,
@@ -194,7 +248,7 @@ fn verdict(of: KilnVerdict) -> (RowVerdict, Components, String) {
             let components = Components { position, name_text, spelled_text };
             (RowVerdict::EqualInCore, components, String::new())
         }
-        KilnVerdict::Unknown(why) => open(&why.to_string()),
+        KilnVerdict::Unknown(_, why) => open(&why.to_string()),
         other => open(&format!("{other:?}")),
     }
 }
