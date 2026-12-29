@@ -1548,7 +1548,7 @@
    "next_plan": 13,
    "net_loss": 35,
    "new_stays": {
-    "S6/pin": 35
+    "refuted_name": 35
    },
    "examples": [
     "clang::diag::(anonymous enum)",
@@ -1557,6 +1557,161 @@
     "clang::OpenMPAtomicDefaultMemOrderClauseKind"
    ],
    "returned_to_move": 0
+  },
+  {
+   "judgment": 32,
+   "plan": 13,
+   "verify_round": 9223372036854775839,
+   "verify": {
+    "rejected": 81,
+    "not_parsed": 20,
+    "vbo": 3
+   },
+   "verify_accepted": 3,
+   "verify_refused": 101,
+   "refuted_readers": 20,
+   "ladder_reasons": {
+    "diagnostic": 20
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 15,
+     "example": "ARC.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "no member named 'NUM_BUILTIN_INSTALLAPI_DIAGNOSTICS' in namespace 'clang::diag'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 33,
+    "verify.relaxed.strings": 20,
+    "verify.relaxed.attempts_accepted": 15,
+    "verify.relaxed.lost": 4,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 4,
+    "verify.relaxed.sets_only": 4,
+    "verify.relaxed.assertion_pairs": 1,
+    "verify.relaxed.gained": 1
+   },
+   "proposed_owned": 357,
+   "elapsed_s": 9358.17,
+   "interval_s": 378.13,
+   "pool_used_bytes": 10255683584
+  },
+  {
+   "judgment": 33,
+   "plan": 13,
+   "verify_round": 9223372036854775840,
+   "verify": {
+    "rejected": 94,
+    "not_parsed": 5,
+    "vbo": 3,
+    "verified": 2
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 5,
+   "ladder_reasons": {
+    "diagnostic": 5
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "no member named 'NUM_BUILTIN_INSTALLAPI_DIAGNOSTICS' in namespace 'clang::diag'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 33,
+    "verify.relaxed.strings": 20,
+    "verify.relaxed.attempts_accepted": 16,
+    "verify.relaxed.lost": 4,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 4,
+    "verify.relaxed.sets_only": 4,
+    "verify.relaxed.assertion_pairs": 1,
+    "verify.relaxed.gained": 1
+   },
+   "proposed_owned": 357,
+   "elapsed_s": 9568.53,
+   "interval_s": 210.36,
+   "pool_used_bytes": 10498502656,
+   "next_plan": 14,
+   "net_loss": 6,
+   "new_stays": {
+    "file": 6
+   },
+   "examples": [
+    "clang::targets::BuiltinInfoX86",
+    "clang::targets::GCCRegNames",
+    "clang::targets::AddlRegNames",
+    "clang::targets::defineCPUMacros(clang::MacroBuilder &, llvm::StringRef, bool)"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 34,
+   "plan": 14,
+   "verify_round": 9223372036854775841,
+   "verify": {
+    "rejected": 81,
+    "not_parsed": 20,
+    "vbo": 3
+   },
+   "verify_accepted": 3,
+   "verify_refused": 101,
+   "refuted_readers": 20,
+   "ladder_reasons": {
+    "diagnostic": 20
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 15,
+     "example": "ARC.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "no member named 'NUM_BUILTIN_INSTALLAPI_DIAGNOSTICS' in namespace 'clang::diag'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 33,
+    "verify.relaxed.strings": 20,
+    "verify.relaxed.attempts_accepted": 15,
+    "verify.relaxed.lost": 4,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 4,
+    "verify.relaxed.sets_only": 4,
+    "verify.relaxed.assertion_pairs": 1,
+    "verify.relaxed.gained": 1
+   },
+   "proposed_owned": 351,
+   "elapsed_s": 9940.62,
+   "interval_s": 372.09,
+   "pool_used_bytes": 10449911808
   }
  ]
 }
