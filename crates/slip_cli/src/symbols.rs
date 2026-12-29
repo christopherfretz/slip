@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use slip_cdb::check::FrontEndCheck;
-use slip_digest::symbols::{Asked, Symbol};
+use slip_digest::symbols::{Asked, GIVEN_OBJECTS, GIVEN_TEXTS, Symbol};
 use slip_exec::store::Store;
 use slip_kiln::unit_symbols::{Compiler, Family, compiler_of};
 use slip_kiln::{KilnCheck, clang_level};
@@ -132,6 +132,10 @@ pub(crate) fn sides(
             of_it.extend(unit.gaps.iter().map(|(before, _)| before.clone()));
         }
     }
+    let given = |shard: &Shard| {
+        shard.counters.iter().any(|c| [GIVEN_OBJECTS, GIVEN_TEXTS].contains(&&*c.name))
+    };
+    let given_objects = given(source) || given(image);
     let (Some((source, mut owners)), Some((image, more))) =
         (read(store, source)?, read(store, image)?)
     else {
@@ -140,7 +144,7 @@ pub(crate) fn sides(
     // Both walks give unit ids of the source.
     owners.members.extend(more.members);
     owners.symbols.extend(more.symbols);
-    Ok(Some(Sides { source, image, owners, texts, gaps, arguments }))
+    Ok(Some(Sides { source, image, owners, texts, gaps, arguments, given_objects }))
 }
 
 fn read(store: &Store, shard: &Shard) -> Result<Option<(Vec<SymbolRow>, Owners)>, String> {

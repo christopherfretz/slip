@@ -71,8 +71,13 @@ namespace legacy { struct S { int v; }; inline int f(S s) { return s.v; } }
 /// A program in `root` that is `clang++-19` with `more` words if the file it
 /// compiles is an image.
 fn clang_for_images(root: &Path, more: &str) -> String {
+    for_images(root, "clang++-19", &clang(), more)
+}
+
+/// The same of `compiler`, called `name`.
+fn for_images(root: &Path, name: &str, compiler: &Compiler, more: &str) -> String {
     use std::os::unix::fs::PermissionsExt;
-    let program = root.join("clang++-19");
+    let program = root.join(name);
     let text = format!(
         "#!/bin/sh
 for word; do
@@ -80,7 +85,7 @@ for word; do
 done
 exec {} \"$@\"
 ",
-        clang().path.display()
+        compiler.path.display()
     );
     fs::write(&program, text).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
@@ -242,6 +247,208 @@ int main() { return make() ? legacy::Other().id - 1 : 1; }
                 build.arg(&include);
                 let code = code_at("c++17", &root, build, &file);
                 assert_eq!(code, Some(0), "{at}: {}", file.display());
+            }
+        }
+    }
+}
+
+const READING: &str = "#ifdef WRONG
+typedef void P;
+#else
+typedef int P;
+#endif
+const char *volatile last;
+";
+const READS: &str = "namespace legacy { int run() { P *p = nullptr;
+  last = which(p); return last[1] == 'a' ? 7 : 50; } }
+int main() { return legacy::run(); }
+";
+
+/// Runs `main` with a compiler that reads the image with `-DWRONG`, which the
+/// front end does not see. The reason if nothing is published, and else the value
+/// of the image.
+fn read_wrongly(tag: &str, main: &str, compiler: &Compiler, level: &str) -> Result<i32, String> {
+    let at = format!("wp915-{tag}-{}{level}", compiler.name);
+    let root = test_root(&at);
+    let own = compiler.path.display().to_string();
+    let name = compiler.path.file_name().unwrap().to_str().unwrap();
+    let named = format!("--compiler={own}={}", for_images(&root, name, compiler, "-DWRONG"));
+    let options: (&[&str], &str) = (&[JUDGED, &named], "c++20");
+    let (code, said, summary) = run_to_end(&root, "40", main, "", &[], options, |db| {
+        compiled_by(db, &own);
+        let raw = fs::read_to_string(db).unwrap();
+        fs::write(db, raw.replace("-std=c++20", &format!("-std=c++20\",\"{level}"))).unwrap();
+    });
+    assert_eq!(code, 0, "{at}: {said}");
+    let value = |file: &Path, more: &[&str]| {
+        let mut build = (compiler.build)();
+        build.arg(level).args(more);
+        code_at("c++20", &root, build, file).unwrap_or_else(|| panic!("{at}: {}", file.display()))
+    };
+    let source = root.join("src/m.cpp");
+    assert_eq!([value(&source, &[]), value(&source, &["-DWRONG"])], [7, 50], "{at}");
+    if !patch(&root).is_empty() {
+        return Ok(value(&published(&root), &["-DWRONG"]));
+    }
+    let [reader] = rows(&summary, "unconfirmed") else { panic!("{at}: {said}") };
+    Err(get_str(reader, "reason").unwrap().to_owned())
+}
+
+/// Nothing that `compilers` read wrongly is published. A text changed, or with
+/// g++ at `-O0`, where a call is one of another symbol, that call.
+fn never_published(tag: &str, main: &str, compilers: Vec<Compiler>, levels: &[&str]) {
+    for compiler in compilers {
+        for level in levels {
+            let why = read_wrongly(tag, main, &compiler, level);
+            let why = why.expect_err(&format!("{tag} {} {level}", compiler.name));
+            let call = compiler.name != "clang" && why.contains("_ZL5whichPv`");
+            assert!(
+                why.contains("a changed text") || call,
+                "{tag} {} {level}: {why}",
+                compiler.name
+            );
+        }
+    }
+}
+
+fn all(what: &str) -> Vec<Compiler> {
+    let mut all = gccs(what);
+    all.push(clang());
+    all
+}
+
+/// WP-915 §2: a variable that the program calls like the name of a type is none,
+/// in a function, at the scope of a namespace, and as a variable template or a
+/// specialization of one, whose name clang gives to the instance. Without that rule
+/// the image was published with clang at both levels, and was 50. So it was with g++
+/// at `-O2` but for the template and the partial specialization, whose names g++ does
+/// not use.
+#[test]
+fn wp915_a_variable_called_like_the_name_of_a_type_is_compared() {
+    let local = "static const char *which(int *) {
+  static const char a[] asm(\"_ZTS1a\") = \"1a\"; return a; }
+static const char *which(void *) {
+  static const char b[] asm(\"_ZTS1b\") = \"1b\"; return b; }
+";
+    let of_namespace = "static const char a[] asm(\"_ZTS1a\") = \"1a\";
+static const char b[] asm(\"_ZTS1b\") = \"1b\";
+static const char *which(int *) { return a; }
+static const char *which(void *) { return b; }
+";
+    let template = "template <class T, int N> static const char a[] asm(\"_ZTS1a\") = \"1a\";
+template <class T, int N> static const char b[] asm(\"_ZTS1b\") = \"1b\";
+static const char *which(int *) { return a<int, 0>; }
+static const char *which(void *) { return b<int, 0>; }
+";
+    // The front end does not record the names of these two.
+    let explicit = "namespace {
+template <class T> const char a[3] = \"xx\";
+template <class T> const char b[3] = \"xx\";
+template <> const char a<int>[3] asm(\"_ZTS1a\") = \"1a\";
+template <> const char b<int>[3] asm(\"_ZTS1b\") = \"1b\";
+}
+static const char *which(int *) { return a<int>; }
+static const char *which(void *) { return b<int>; }
+";
+    let partial = "template <class T> static const char a[3] = \"xx\";
+template <class T> static const char b[3] = \"xx\";
+template <class T> static const char a<T *>[3] asm(\"_ZTS1a\") = \"1a\";
+template <class T> static const char b<T *>[3] asm(\"_ZTS1b\") = \"1b\";
+static const char *which(int *) { return a<int *>; }
+static const char *which(void *) { return b<int *>; }
+";
+    for (tag, which) in [
+        ("local", local),
+        ("namespace", of_namespace),
+        ("template", template),
+        ("explicit", explicit),
+        ("partial", partial),
+    ] {
+        let main = format!("{READING}{which}{READS}");
+        never_published(tag, &main, all("a variable called like a type"), &["-O0", "-O2"]);
+    }
+}
+
+/// `which` for `int *` and for `void *`, each with an `asm` statement that defines
+/// the text it returns, called like the name of a type. `first` begins the text of
+/// the statement. With `by_operand` an operand gives the end of the symbol, and no
+/// text has it whole.
+fn by_statements(first: &str, by_operand: bool) -> String {
+    let which = |parameter: &str, name: &str| {
+        let (symbol, operand) = if by_operand {
+            ("_ZT%c1".to_owned(), format!(" : \"i\"(&S{name})"))
+        } else {
+            (format!("_ZTS{name}"), String::new())
+        };
+        let address = address(&symbol);
+        format!(
+            "static inline const char *which({parameter} *) {{ const char *r;
+  asm(\"{first}.pushsection .rodata\\n{symbol}:\\n\\t.string \\\"{name}\\\"\\n\\t.popsection\\n\\t{address}\"
+      : \"=r\"(r){operand}); return r; }}
+"
+        )
+    };
+    let operands = "extern \"C\" { extern int S1a, S1b; int S1a, S1b; }\n";
+    let operands = if by_operand { operands } else { "" };
+    format!("{operands}{READING}{}{}{READS}", which("int", "1a"), which("void", "1b"))
+}
+
+/// An instruction that takes the address of `symbol`, as `asm` has it.
+fn address(symbol: &str) -> String {
+    if cfg!(target_arch = "aarch64") {
+        format!("adrp %0, {symbol}\\n\\tadd %0, %0, :lo12:{symbol}")
+    } else {
+        format!("leaq {symbol}(%%rip), %0")
+    }
+}
+
+/// WP-915 §2: nor is what an `asm` statement defines. Without that rule the image
+/// was published with g++ at both levels, and was 50. The second program ends the
+/// region of the statement itself, and only its text shows the symbol. In the third
+/// only the region shows it. Clang writes the statement twice at `-O2`, once in
+/// `main`, which no assembler takes.
+#[test]
+fn wp915_a_text_of_an_asm_statement_is_compared() {
+    for (tag, first) in [("statement", ""), ("forged", "#NO_APP\\n")] {
+        let main = by_statements(first, false);
+        never_published(tag, &main, gccs("an asm statement"), &["-O0", "-O2"]);
+        never_published(tag, &main, vec![clang()], &["-O0"]);
+    }
+    let main = by_statements("", true);
+    never_published("operand", &main, gccs("an asm statement"), &["-O0", "-O2"]);
+}
+
+/// WP-915 §2: nor what an `asm` at the scope of the file defines. Around it clang
+/// writes no mark, and it writes the second spelling as the one line that the name
+/// of a type has; g++ copies either. With both texts in the file each side has both
+/// symbols, and they are compared by their names; with one of them the text changes.
+#[test]
+fn wp915_a_text_of_an_asm_declaration_is_compared() {
+    let which = |parameter: &str, name: &str| {
+        format!(
+            "static const char *which({parameter}) {{ const char *r; asm(\"{}\" : \"=r\"(r)); return r; }}\n",
+            address(&format!("_ZTS{name}"))
+        )
+    };
+    for (tag, directive, end) in [("string", ".string", ""), ("ascii", ".ascii", "\\\\0")] {
+        let [a, b] = ["1a", "1b"].map(|name| {
+            format!(
+                "asm(\".pushsection .rodata\\n_ZTS{name}:\\n\\t{directive} \\\"{name}{end}\\\"\\n\\t.popsection\");\n"
+            )
+        });
+        let functions = which("int *", "1a") + &which("void *", "1b");
+        let both = format!("{READING}{a}{b}{functions}{READS}");
+        let [a, b] = [("1a", a), ("1b", b)].map(|(name, text)| text + &which("P *", name));
+        let one = format!("{READING}#ifdef WRONG\n{b}#else\n{a}#endif\n{READS}");
+        for (declared, main, part) in
+            [("both", both, "the compiler emits something else"), ("one", one, "a changed text")]
+        {
+            for compiler in all("an asm declaration") {
+                for level in ["-O0", "-O2"] {
+                    let why = read_wrongly(&format!("{declared}-{tag}"), &main, &compiler, level);
+                    let why = why.expect_err(compiler.name);
+                    assert!(why.contains(part), "{declared} {tag} {}: {why}", compiler.name);
+                }
             }
         }
     }

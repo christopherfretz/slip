@@ -750,6 +750,7 @@ impl Judge {
             symbols.each_ref(),
             known.both(),
             &known.owners,
+            known.given_objects,
         );
         // The front end names nothing in a file that it did not read.
         if let Verdict::NoAnswer { why, .. } = &mut found.verdict
@@ -881,7 +882,8 @@ impl Judge {
         let [a, b, c] = [&source, &spaced, &image].map(|side| Symbols::of(&side.text));
         let of_source = (&*known.source, &*known.source);
         let compare = |side: &Side, symbols, rows| {
-            compare_symbols([&source.text, &side.text], [&a, symbols], rows, &known.owners)
+            let texts = [&*source.text, &*side.text];
+            compare_symbols(texts, [&a, symbols], rows, &known.owners, known.given_objects)
         };
         let source_too = compare(&spaced, &b, of_source);
         let image_too = compare(&image, &c, known.both());

@@ -34,6 +34,11 @@ pub(crate) struct Sides {
     pub gaps: AcceptedGaps,
     /// For the report only: where these arguments are in the source.
     pub arguments: Arguments,
+    /// The source or the image has a variable with a name that the program gave
+    /// (`asm`), or an `asm` whose text has the symbol of the name of a type
+    /// (`spec/landed/migrate/WP-915.md` §2). What that symbol stands for can be
+    /// the program's.
+    pub given_objects: bool,
 }
 
 /// Pairs of [`slip_model::relaxed::text_digest`], before and after, as they are

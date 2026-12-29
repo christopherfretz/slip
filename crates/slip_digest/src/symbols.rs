@@ -41,7 +41,10 @@ use slip_kiln::kiln::abi::mangle::{
     mangle_structor, mangle_structor_comdat,
 };
 use slip_kiln::kiln::ast::decl::{DeclFlags, DeclKind, DefinitionBits};
-use slip_kiln::kiln::ast::{Ast, DeclId};
+use slip_kiln::kiln::ast::expr::ExprKind;
+use slip_kiln::kiln::ast::stmt::StmtKind;
+use slip_kiln::kiln::ast::templates::SpecKind;
+use slip_kiln::kiln::ast::{Ast, DeclId, StmtId};
 use slip_kiln::unit_symbols::{self, Compiler, Family, Reason, Role, Subject, SymbolName};
 use slip_model::Counter;
 use slip_model::keys::{Key, KeyKind, Name, RuleTable};
@@ -314,7 +317,8 @@ pub(crate) fn rows(w: &mut Walk<'_>, asked: &Asked<'_>) -> (Vec<Symbol>, Vec<Cou
     let always = rows.iter().filter(|s| s.always).count() as u64;
     let without_row = [(NOT_ASKED, not_asked), (UNLISTED, unlisted)]
         .map(|(name, rows)| (name, rows.len() as u64));
-    let counters = counters(always, rows.len() as u64 - always, without_row, &missed);
+    let mut counters = counters(always, rows.len() as u64 - always, without_row, &missed);
+    counters.extend(given(w));
     let named = rows.iter().map(|s| s.row.symbol.as_slice()).collect();
     let owners = owners::owners(w, &list, &mut touch, &members, &named);
     (rows, counters, owners)
@@ -444,6 +448,65 @@ pub const NOT_ASKED: &str = "digest.symbols.proposed.not_asked";
 /// The same of the names that the list was asked for and has none for: they are
 /// proposed without a row of it.
 pub const UNLISTED: &str = "digest.symbols.proposed.without_row";
+
+/// The counter of the declarations with a name of the assembler (`asm`) that are of
+/// no function, those without a row too: such an object can be called like the name
+/// of a type (`spec/landed/migrate/WP-915.md`).
+pub const GIVEN_OBJECTS: &str = "digest.symbols.given_objects";
+/// The counter of the `asm` declarations and statements whose text has
+/// [`TYPE_NAME`]: such a text can define an object of this name.
+pub const GIVEN_TEXTS: &str = "digest.symbols.given_texts";
+/// What the symbol of the name of a type begins with.
+const TYPE_NAME: &[u8] = b"_ZTS";
+
+/// What the program names itself, of which there is some: also what has no row, as a
+/// static local.
+fn given(w: &Walk<'_>) -> impl Iterator<Item = Counter> {
+    let counts = [(GIVEN_OBJECTS, given_objects(w.ast)), (GIVEN_TEXTS, given_texts(w.ast))];
+    let some = counts.into_iter().filter(|(_, n)| *n > 0);
+    some.map(|(name, value)| Counter { name: name.to_owned(), value })
+}
+
+/// See [`GIVEN_OBJECTS`].
+fn given_objects(ast: &Ast) -> u64 {
+    let of_function = |d| {
+        ast.decls.function(d).is_some() || ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+    };
+    let given = |d| asm_label(ast, d).is_some() && !of_function(d);
+    ast.decls.ids().filter(|&d| given(d) || can_be_given(ast, d)).count() as u64
+}
+
+/// Whether `d` can be a text with a name of the assembler that the front end does not
+/// record: a specialization of a variable template that the program writes. One with
+/// an arithmetic type, as the library has many, is no text.
+fn can_be_given(ast: &Ast, d: DeclId) -> bool {
+    let decl = ast.decls.get(d);
+    let variable = matches!(
+        decl.kind(),
+        DeclKind::Var
+            | DeclKind::VarTemplateSpecialization
+            | DeclKind::VarTemplatePartialSpecialization
+    );
+    let explicit =
+        |d| ast.spec_info(d).is_some_and(|(_, s)| s.kind == SpecKind::ExplicitSpecialization);
+    variable
+        && (ast.partial_spec_info(d).is_some() || explicit(d))
+        && !decl.ty().is_some_and(|q| ast.types.is_arithmetic(q))
+}
+
+/// See [`GIVEN_TEXTS`]. What is no literal can be any text.
+fn given_texts(ast: &Ast) -> u64 {
+    let names = |l| ast.strings.get(l).1.windows(TYPE_NAME.len()).any(|w| w == TYPE_NAME);
+    let declared = ast.decls.ids().filter_map(|d| ast.file_scope_asm_string(d));
+    let declared = declared.filter(|&e| {
+        ast.exprs.get(e).kind() != ExprKind::StringLiteral || names(ast.exprs.string_lit(e))
+    });
+    let statements = 1..=u32::try_from(ast.stmts.len()).unwrap_or(u32::MAX);
+    let statements = statements.map(StmtId::new).filter(|&s| {
+        ast.stmts.get(s).kind() == StmtKind::GCCAsmStmt && names(ast.stmts.asm_data(s).string)
+    });
+    declared.count() as u64 + statements.count() as u64
+}
 
 fn counters(
     rows: u64,
