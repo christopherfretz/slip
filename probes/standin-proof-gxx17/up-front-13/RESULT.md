@@ -6,7 +6,7 @@ Slip `28dd6805d258dfc262f5c6d55bd57f9cb59f793a` built unchanged with Kiln `b00f5
 
 ## One blocker
 
-The second judgment of plan 1 left only `SourceManagerTest.cpp` refused. No patch was published, so there was no build, link or test of a published tree. Each of its 239 unpublished findings matched one [proof gap](roots.tsv) by kind and entity key. All 239 offered no step, with zero stays, zero waivers and an empty `steps.proposed` (0 bytes).
+The second judgment of plan 1 left only `SourceManagerTest.cpp` refused. No patch was published, so there was no build, link or test of a published tree. Each of its 239 unpublished findings matched one [proof gap](findings.tsv) by kind and entity key. All 239 offered no step, with zero stays, zero waivers and an empty `steps.proposed` (0 bytes).
 
 The compiler comparison returned `Differs` for one symbol beyond text changes, `(anonymous namespace)::SourceManagerTest_isBeforeInTranslationUnitWithMacroInInclude_Test::TestBody()`. The first difference was `adrp x25` becoming `adrp x24` for the same `TrivialModuleLoader` vtable. **No string changed length in that body.** All 52 string constants referenced by its assembly matched, and no assertion argument changed in lines 575–667.
 
