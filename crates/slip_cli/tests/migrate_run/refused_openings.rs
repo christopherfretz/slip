@@ -156,12 +156,22 @@ int Mask::get() const { return bits; }\n}\nint main() { legacy::Mask m(3); retur
 pub(super) struct Ran {
     pub(super) root: case_scratch::Scratch,
     pub(super) summary: Value,
-    /// The summary of the run before it, if that one kept movers back.
-    pub(super) listed: Option<Value>,
+    /// The summary and the output of the run before it, if that one kept movers back.
+    pub(super) listed: Option<(Value, String)>,
     pub(super) out: String,
 }
 
 impl Ran {
+    /// The summary of the run in which the rule of WP-726 kept movers back.
+    pub(super) fn keeping(&self) -> &Value {
+        self.listed.as_ref().map_or(&self.summary, |listed| &listed.0)
+    }
+
+    /// What that run printed.
+    pub(super) fn keeping_said(&self) -> &str {
+        self.listed.as_ref().map_or(&self.out, |listed| &listed.1)
+    }
+
     /// `name`'s text in the image with this digest, or None if it is unedited:
     /// an image may hold a file that has its old text.
     pub(super) fn text(&self, overlay: &str, name: &str) -> Option<String> {
@@ -200,8 +210,7 @@ impl Ran {
     /// not all of its opening stays, and `+ units` for those tied to them.
     pub(super) fn kept(&self) -> Vec<String> {
         let rows = wp463_ladders::rows;
-        let summary = self.listed.as_ref().unwrap_or(&self.summary);
-        let ladders = rows(summary, "rounds")[0].get("site_ladders").unwrap();
+        let ladders = rows(self.keeping(), "rounds")[0].get("site_ladders").unwrap();
         let short = |v: &Value| get_str(v, "name").unwrap().replace("legacy::", "");
         let steps = rows(ladders, "unwritten_openings").iter().map(|step| {
             let units = rows(step, "units").iter().map(|unit| {
@@ -320,7 +329,7 @@ pub(super) fn run(
     let (mut code, mut out, mut err) = run_slip_env(&args, Some("1"));
     let mut listed = None;
     if code == 1 && options.contains(&"--judged-control") {
-        listed = Some(summary());
+        listed = Some((summary(), out.clone()));
         let steps = root.join("rounds/steps.proposed");
         assert!(steps.exists(), "{tag}: {out}\n{err}");
         args.extend(["--steps".into(), steps.into()]);
@@ -545,7 +554,7 @@ int main() { legacy::Mask m; legacy::Second s; legacy::Third t; legacy::Fourth f
     for standard in STANDARDS {
         let run = run("chain-holds", &files, standard, ENGINE, &[]);
         let want = [2, 3, 4].map(|plan| (plan, vec![(4, "cleared")]));
-        assert_eq!(states(&run.summary), want, "{standard}");
+        assert_eq!(states(run.keeping()), want, "{standard}");
     }
 }
 
@@ -573,7 +582,7 @@ fn what_is_tied_to_a_mover_that_stays_is_counted_apart() {
         for mode in [ENGINE, LADDERS] {
             let run = run("tied", &files, standard, mode, &[]);
             assert_eq!(run.kept(), [format!("{CUT}, + Second, + Third")], "{standard} {mode:?}");
-            let census = run.summary.get("stayer_census").unwrap();
+            let census = run.keeping().get("stayer_census").unwrap();
             let rows = wp463_ladders::rows(census, "rows");
             let row = |name: &str| rows.iter().find(|r| get_str(r, "name") == Some(name)).unwrap();
             let mask = row("legacy::Mask");
@@ -596,11 +605,11 @@ fn what_is_tied_to_a_mover_that_stays_is_counted_apart() {
             assert_eq!(get_u64(by_cause, cause), Some(1), "{standard} {mode:?}");
             let line =
                 ": 1 mover(s) stay, stay_not_honoured:placement:conditional_arm_changes_scope";
-            assert!(run.out.contains(line), "{}", run.out);
+            assert!(run.keeping_said().contains(line), "{}", run.keeping_said());
             assert!(
-                run.out.contains("with them 2 unit(s) stay that are tied to one"),
+                run.keeping_said().contains("with them 2 unit(s) stay that are tied to one"),
                 "{}",
-                run.out
+                run.keeping_said()
             );
             assert_eq!(
                 run.published(&files),

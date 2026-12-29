@@ -392,13 +392,12 @@ pub(super) fn run(
                     if p.look_past(list, basis, context.table, driver, judges)? {
                         let pins = Pins::Exactly(p.trace.pins_with([]));
                         if looks_past {
-                            // The list has them. The next plan adds only its own.
-                            p.trace.gaps.clear();
                             let at = (basis.round, basis_id, p.last_round);
                             p.trace.past.searched.push(trace);
                             return Ok(p.plan_again(at, counts, judges, pins));
                         }
                         let mut trace = Trace { counts: counts.clone(), judges, ..p.trace.clone() };
+                        // The list has them already.
                         trace.gaps.clear();
                         let survey = std::mem::take(&mut p.survey);
                         next = Some(Replan { survey, pins, trace, end: None });

@@ -237,8 +237,9 @@ impl Projection {
         self.trace.unwritten.push(json_obj(row));
         if kept {
             // With `--back-out` units stay without a line, as they do after a
-            // rejection.
-            if judged && !basis.args.back_out {
+            // rejection. In a plan that looks past a collision others stay that no
+            // one asked for, and an opening can be refused for them alone.
+            if judged && !basis.args.back_out && self.trace.past.plans == 0 {
                 for (at, said, key) in gaps {
                     let gap = self.trace.gaps.entry(at).or_default();
                     gap.said.insert(said);
