@@ -139,6 +139,8 @@ pub fn recheck_definitions(
 
 #[cfg(test)]
 mod tests {
+    use slip_digest::spelling::definition_set_key;
+
     use super::*;
     use crate::case_scratch::Scratch;
     use slip_kiln::kiln::definition_lookup::{
@@ -270,6 +272,60 @@ template<class T> void f(T y) { lib::mv(y); d::tw(y); d::mv(y); } }
                 assert_eq!(answer, expected, "{standard} {name}");
             }
         }
+    }
+
+    /// `acme::look` finds one function through a using-directive, and `using
+    /// third::look;` moves to `acme` and names the same one. The call had no key
+    /// before WP-967. The earlier end rested on a refused construction of the move.
+    /// Now the reader has a movement, and each key that it states is the key of the
+    /// same call in the image.
+    #[test]
+    fn wp967_a_using_declaration_of_what_the_destination_reaches_leaves_every_key() {
+        let source = "namespace third { template<class T> T look(T); }
+namespace acme { using namespace third; }
+namespace legacy { using third::look; template<class T> T own(T);
+template<class T> void g(T y) { acme::look(y); legacy::own(y); } }
+";
+        let image = source.replace("legacy", "acme");
+        for standard in ["c++17", "c++20", "c++23"] {
+            let scratch = Scratch::in_test_root_or_temp("wp967-recheck").unwrap();
+            let files = [("source.cpp", source.as_bytes()), ("image.cpp", image.as_bytes())];
+            let tree = Tree::new(&scratch, "recheck", &files).unwrap();
+            let mut options = ParseOptions::default();
+            options.written = true;
+            options.pp_record = true;
+            options.odr_uses = true;
+            let observer = tree.observer("source.cpp", standard, &[]);
+            let (movement, stated, _) =
+                tree.parse(&observer, &options, answers).unwrap().1.unwrap();
+            let observer = tree.observer("image.cpp", standard, &[]);
+            let found = tree.parse(&observer, &options, image_keys).unwrap().1.unwrap();
+            assert_eq!(movement, Ok(()), "{standard}");
+            let stated: Vec<_> = stated.into_iter().map(|(_, key)| key.ok()).collect();
+            assert_eq!(stated.len(), 2, "{standard}");
+            assert!(stated.iter().all(Option::is_some), "{standard}: {stated:?}");
+            assert_eq!(stated, found, "{standard}");
+        }
+    }
+
+    /// The key of the set that each qualified call finds. The image has neither
+    /// namespace of the rename, so each declaration has the key of where it is.
+    fn image_keys(unit: &Unit<'_>) -> Vec<Option<Digest>> {
+        let ast = unit.ast();
+        let rename = NamespaceRename { from: &["legacy"], to: &["elsewhere"] };
+        let mut keys: Vec<_> = ast
+            .written_refs
+            .iter()
+            .filter(|(_, row)| row.role == RefRole::Expr)
+            .filter_map(|(id, _)| {
+                let span = slip_kiln::written::expression_name_span(unit, id)?;
+                let at = file_range_of_span_in(&unit.tokens(), span)?;
+                let text = &unit.sm().text(at.file)[at.lo as usize..at.hi as usize];
+                text.contains("::").then(|| (at.lo, definition_set_key(unit, id, rename)))
+            })
+            .collect();
+        keys.sort_unstable_by_key(|(lo, _)| *lo);
+        keys.into_iter().map(|(_, key)| key).collect()
     }
 
     /// The answer for no site, for each qualified call alone, and how many keys
