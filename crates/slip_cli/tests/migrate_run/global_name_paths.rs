@@ -200,7 +200,8 @@ fn wp964_a_reader_without_the_hiding_name_takes_the_path_too() {
 }
 
 /// `::pick` finds the function of the global namespace alone, and that is another one
-/// than the call had. The judge refuses it, and the item says so.
+/// than the call had. The judge refuses it, and the item says so. No record has the unit of
+/// the `pick` that stays, so the item is a gap (WP-945).
 #[test]
 fn wp964_a_path_that_finds_another_function_is_refuted_and_listed() {
     let dep = format!("inline int pick(int) {{ return 5; }}\n{THERE}");
@@ -209,7 +210,7 @@ fn wp964_a_path_that_finds_another_function_is_refuted_and_listed() {
         GLOBAL.trim_end()
     );
     for standard in STANDARDS {
-        let tried = run("refuted", &dep, &body, &[], standard).refused("collision/binding");
+        let tried = run("refuted", &dep, &body, &[], standard).refused("proof");
         let spellings: Vec<_> = tried.iter().map(|t| &*t.0).collect();
         assert_eq!(spellings, ["pick", "::pick"], "{tried:?}");
         assert!(tried.iter().all(|t| t.1.iter().any(|kind| kind == "denotes_other")), "{tried:?}");
