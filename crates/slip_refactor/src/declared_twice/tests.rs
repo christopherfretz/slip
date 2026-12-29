@@ -104,10 +104,11 @@ type Moved = (Vec<Ruled>, Option<[Digest; 2]>);
 
 fn moved(name: &str, taken: &str, source: &str, stays: Stays) -> Moved {
     let scratch = Scratch::in_test_root_or_temp(&format!("wp950-moved-{name}")).unwrap();
+    let scratch = scratch.canonicalized().unwrap();
     let source = format!("#include \"dep/neu.h\"\n{source}");
     let files = [("m.cpp", source.as_bytes()), ("dep/neu.h", taken.as_bytes())];
     let tree = Tree::new(&scratch, "tree", &files).unwrap();
-    let root = tree.root().canonicalize().unwrap();
+    let root = tree.root().to_path_buf();
     let path = |path: std::path::PathBuf| vec![path.as_os_str().as_bytes().to_vec()];
     let files = Ownership {
         owned: path(root.clone()),
