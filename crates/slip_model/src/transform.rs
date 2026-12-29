@@ -136,9 +136,16 @@ pub enum TransformKind {
 /// Which entities a rename's target may name (`spec/edits.md` §3, §9.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TargetKind {
+    /// Functions and variables, and their templates: what a stored request
+    /// of this value has always asked for (WP-944 keeps it).
     Any = 0,
     Function = 1,
     Variable = 2,
+    /// A class, struct or union that is no template (WP-944).
+    Class = 3,
+    /// [`TargetKind::Any`] and [`TargetKind::Class`]: what the command line
+    /// asks for without `--kind`, since WP-944.
+    AnyWithClass = 4,
 }
 
 /// What a rename does with dependent names (`spec/edits.md` §3, §9.4).

@@ -157,7 +157,7 @@ pub fn rename_request(
         indivisible: true,
         rename: Some(Rename {
             target: components(from),
-            kind: kind.unwrap_or(TargetKind::Any),
+            kind: kind.unwrap_or(TargetKind::AnyWithClass),
             new_name: to.to_vec(),
             dependent: options.dependent.unwrap_or_default(),
             free_in: Vec::new(),

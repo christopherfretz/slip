@@ -1,0 +1,22 @@
+subjects:
+  68d365e6 seed - rule=yes n::T
+links:
+claims:
+  main.cpp:2:8+1 replace "U" t0 votes=1 none [68d365e6]
+  main.cpp:3:8+1 replace "U" t0 votes=1 none [68d365e6]
+  main.cpp:4:3+1 replace "U" t0 votes=1 none [68d365e6]
+  main.cpp:5:4+1 replace "U" t0 votes=1 none [68d365e6]
+  main.cpp:8:1+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:8:4+1 replace "U" t0 votes=1 none [68d365e6]
+  main.cpp:9:1+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:9:5+1 replace "U" t0 votes=1 none [68d365e6]
+  main.cpp:11:22+1 keep t0 votes=1 none
+  main.cpp:11:26+1 keep t0 votes=1 none
+  main.cpp:12:15+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:12:28+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:14:25+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:14:47+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:15:10+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:15:42+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:15:53+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+changed:

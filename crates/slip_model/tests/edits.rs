@@ -2383,10 +2383,22 @@ fn transform_round_trip() {
         assert_eq!(content_id(&bytes).unwrap().as_bytes()[..], bytes[bytes.len() - 32..]);
     }
     // Every target kind.
-    for kind in [TargetKind::Any, TargetKind::Variable] {
+    for (kind, value, name) in [
+        (TargetKind::Any, 0, "any"),
+        (TargetKind::Function, 1, "function"),
+        (TargetKind::Variable, 2, "variable"),
+        (TargetKind::Class, 3, "class"),
+        (TargetKind::AnyWithClass, 4, "any_with_class"),
+    ] {
         let mut t = rename_request();
         t.rename.as_mut().unwrap().kind = kind;
+        // The request of `transform_bytes_exact` with that one byte: what
+        // was stored with an older kind keeps its bytes and id (WP-944).
+        assert_eq!(t.to_bytes(), patch(&rename_bytes(), 38, 1, value), "{name}");
         assert_eq!(Transform::from_bytes(&t.to_bytes()).unwrap(), t);
+        let json = t.to_json();
+        assert_eq!(Transform::from_json(&json).unwrap(), t);
+        assert!(json::write_pretty(&json).unwrap().contains(&format!("\"kind\": \"{name}\"")));
     }
     // An indivisible script; a script with no option and readonly paths.
     let mut t = script_request();
@@ -2546,7 +2558,7 @@ fn transform_rename_names() {
 fn transform_structural() {
     let bytes = rename_bytes();
     for (at, from, to) in
-        [(18, 1, 3), (18, 1, 0), (31, 1, 2), (32, 1, 2), (38, 1, 3), (41, 0, 3), (42, 0, 2)]
+        [(18, 1, 3), (18, 1, 0), (31, 1, 2), (32, 1, 2), (38, 1, 5), (41, 0, 3), (42, 0, 2)]
     {
         assert_eq!(
             error(Transform::from_bytes(&patch(&bytes, at, from, to))),
