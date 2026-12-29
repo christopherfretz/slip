@@ -1,0 +1,44 @@
+UP-FRONT PASS TOOL (`proof/run7` `00b31e18e13c`, UNLANDED AND IN REWORK), stand-in = clang `Basic` into the FULL `llvm` namespace, g++ 13.3, libstdc++ 13, `-std=gnu++23`, aarch64, level 22, closed world, engine, `-DNDEBUG`, collisions resolved by `slip rename`.
+
+source isHexDigit
+target isHexDigitChar
+exit 1
+map: selected 104, ok 104, not ok 0, failed runs 0
+state accepted
+edit 20 in 4 file(s); shared 2; most observers 17; nested 0
+kept 0; unresolved 0
+declared 88595c20634b101f3eb2a3f1d97f4bf02fe339aadc830f3879d38cfddc56f7be: rules 1, exempt 0
+overlay a5ddbbc2bbc904b52aff8b239c0f6122935925004d1ef304fe8fdcd8dfeda859: files 4, spellings 19
+slip: mismatch: src/clang/lib/Lex/Lexer.cpp: 7721 finding(s), 7721 indeterminate
+slip: mismatch: src/clang/lib/Lex/PPDirectives.cpp: 9211 finding(s), 9211 indeterminate
+slip: mismatch: src/clang/lib/Lex/ModuleMap.cpp: 8423 finding(s), 8423 indeterminate
+slip: mismatch: src/clang/lib/Lex/LiteralSupport.cpp: 8000 finding(s), 8000 indeterminate
+slip: mismatch: src/clang/lib/Lex/PPMacroExpansion.cpp: 8432 finding(s), 8432 indeterminate
+slip: mismatch: src/clang/lib/Lex/Pragma.cpp: 7849 finding(s), 7849 indeterminate
+slip: mismatch: src/clang/lib/Lex/Preprocessor.cpp: 8429 finding(s), 8429 indeterminate
+slip: mismatch: src/clang/lib/Basic/Diagnostic.cpp: 5414 finding(s), 5414 indeterminate
+slip: mismatch: src/clang/lib/Lex/PPExpressions.cpp: 7796 finding(s), 7796 indeterminate
+slip: mismatch: src/clang/lib/Basic/TargetInfo.cpp: 2300 finding(s), 2300 indeterminate
+slip: mismatch: src/clang/lib/Lex/DependencyDirectivesScanner.cpp: 1581 finding(s), 1581 indeterminate
+slip: mismatch: src/clang/lib/Basic/IdentifierTable.cpp: 1626 finding(s), 1626 indeterminate
+slip: mismatch: src/clang/lib/Basic/Module.cpp: 4845 finding(s), 4845 indeterminate
+slip: mismatch: src/clang/unittests/Basic/CharInfoTest.cpp: 1861 finding(s), 1861 indeterminate
+slip: mismatch: src/clang/lib/Lex/TokenConcatenation.cpp: 7219 finding(s), 7219 indeterminate
+slip: mismatch: src/clang/lib/Lex/HeaderMap.cpp: 3850 finding(s), 3850 indeterminate
+slip: mismatch: src/clang/lib/Basic/CharInfo.cpp: 563 finding(s), 563 indeterminate
+verify: verified 0, unchanged 87, mismatch 17, not_parsed 0, unverifiable 0, never_parsed 0, failed 0
+tier not_accepted: strict 87, by_outcome 0, not_accepted 17
+agreement: stale 0, unused rules 0
+spellings: passed 19, failed 0
+residue: dependent 0, not_compiled 1, not_planned 0; mentions 0
+result edb42dc8f4087a22685345fae563136a009f119177f35990826b65f7b1f1da85
+state not_verified
+slip: result edb42dc8f4087a22685345fae563136a009f119177f35990826b65f7b1f1da85: its state `not_verified` (mismatch 17) does not permit `--write` with the options given; nothing was written
+residue not_compiled: src/clang/unittests/Basic/CharInfoTest.cpp:180:20
+closed_world True
+closed_world_effective False
+not_waived {"rule": "r3", "cause": "unaccounted substitution/row-unresolved", "kind": "satisfaction", "observers": 17, "keys": 763}
+causes {"cause": "unaccounted substitution/unaccounted", "groups": 13819, "observers": 17, "pre_equals_post": 13819}
+causes {"cause": "unaccounted substitution/row-unresolved", "groups": 61, "observers": 17, "pre_equals_post": 61}
+causes {"cause": "unaccounted substitution/unkeyed", "groups": 2, "observers": 13, "pre_equals_post": 2}
+strings {"changed": 1, "markers": 13, "listed": [{"key": "c1da2124040127d4b6154272ce7e6bd538d24575aa6ece50b9c7935a8f7fb159", "name": "CharInfoTest_isHexDigit_Test::TestBody()", "file": "src/clang/unittests/Basic/CharInfoTest.cpp", "count": 13, "observers": 1, "first": "src/clang/unittests/Basic/CharInfoTest.cpp"}]}
