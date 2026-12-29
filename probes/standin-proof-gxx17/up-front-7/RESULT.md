@@ -5,11 +5,19 @@ digest: 88 equal / 4 equal in core / 0 different / 12 unknown of 104; compiled: 
 Slip `7c169cfd0fb142df79ad6d2fafaf25bd55cd99c4` (UNLANDED, unreviewed digest) with
 Kiln `7a1263f1705fd2a64f1a5ff954fbde355e3d9e67`. Clang Basic into full LLVM,
 GNU++23, level 22, closed world, `-DNDEBUG`, g++ 13.3.0 and libstdc++ 13
-(Debian 13.3.0-16), aarch64. Two workers, 9 GiB scheduling budget.
+(Debian 13.3.0-16), aarch64, `SLIP_TRIAL_REACH_HOLDS=1` in
+`up-front-5`, `up-front-6` and `up-front-7`. Two workers, 9 GiB scheduling budget.
 The [previous pass](../up-front-6/RESULT.md) used Kiln `6dc12d83b13d`.
 This pass used the same 104 commands, 318 owned files and four declared
 stays, a fresh store and `--outcome-digest first --cross-check-compiled`
 in plain mode. All input hashes matched before and after.
+
+Even without `--back-out`, the first judged plan reads the switch at
+`crates/slip_cli/src/migrate_run.rs:821` and asks `reach_group` to keep
+functions found only through declarations that stay, repeating the fold
+if any join. All three reports have `reach_folds = 1` with empty unit and
+file lists, so disabling the switch would skip this check and its trace
+while leaving the four stays and 857 proposed movers unchanged.
 
 ## Changes by reader
 
@@ -84,7 +92,15 @@ Only one live occurrence remains.
 at `src/llvm/include/llvm/ADT/Hashing.h:507:9` has row key
 `9085c1946a5dde364ce4a7c61de79a15`. Both parses name a `CXXRecord`
 at `Hashing.h:252:8`, the declaration of `struct hash_state`.
-The two log entries describe one reader-row occurrence.
+Kiln gives `RefersToUnkeyable` the second field
+`UnkeyableReason::Unsupported`. The class is defined at namespace scope
+inside `llvm::hashing::detail`. The enclosing helper
+`hash_combine_recursive_helper` has a `hash_state state` data member
+at line 489. Its `combine_data<unsigned long>` member function assigns
+`state = state.create(buffer, seed)` on the first full buffer (line 521)
+and calls `state.mix(buffer)` on later full buffers (line 525). The
+two log entries describe one reader-row occurrence. The reason names
+the declaration and does not select a particular expression.
 
 The previous pass recorded 32 live references to declarations without keys.
 The next table tracks the same reader and row key in the new pass.
@@ -111,7 +127,16 @@ another verdict. Initialization order is a unit property.
 | `spelled_text` | 30 | 5 | — |
 | `init_order` | — | 0 | — |
 
-Four readers judged equal in core account for 29 of these rows.
+The four readers judged equal in core account for 29 rows, all
+`spelled_text`.
+
+| Reader | Position | Name text | Spelled text | Initialization order |
+|---|---:|---:|---:|---:|
+| `CharInfoTest.cpp` | 0 | 0 | 16 | 0 |
+| `DarwinSDKInfoTest.cpp` | 0 | 0 | 7 | 0 |
+| `DiagnosticTest.cpp` | 0 | 0 | 1 | 0 |
+| `SourceManagerTest.cpp` | 0 | 0 | 5 | 0 |
+
 The remaining row belongs to `SarifTest.cpp`, which has two unknown
 rows. All live unequal rows fit within the listing limit of 50 per reader.
 
