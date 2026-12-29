@@ -410,14 +410,13 @@ int q();
 int main() { return legacy::look(legacy::N{3}) - 3 + q(); }
 ";
     // No digest has the type of `a`, so the finding says nothing of what is
-    // near it. Only the refuted binding does. In the argument of a macro there is
-    // no path for the name: a plain `Dep` becomes `::Dep`, and `h` moves (WP-964).
-    let dep = "#define NAME(X) X
-namespace acme { struct Dep { int k() const { return 50; } }; }
-struct Dep { int k() const { return 7; } };
+    // near it. Only the refuted binding does. The call is found by its argument, so
+    // it has no path to step to (WP-964).
+    let dep = "namespace lib { struct A {}; template <class T> int pick(T) { return 7; } }
+namespace acme { inline int pick(lib::A) { return 50; } }
 ";
     let binding = "#include \"dep/dep.h\"
-namespace legacy { int h(int n) { int a[n]; a[0] = 0; return NAME(Dep)().k() + a[0]; } }
+namespace legacy { int h(int n) { int a[n]; a[0] = 0; return pick(lib::A{}) + a[0]; } }
 int q();
 int main() { return legacy::h(3) + q(); }
 ";
