@@ -680,3 +680,6 @@ fn wp948_n2_a_declaration_in_a_lambda_of_a_template() {
         "int B$();\nint v = [](int A) { return A; }(1);\nauto l = [] { int A = 1; return A; };\n",
     ));
 }
+
+#[path = "fresh_name_zz/zz_wp970.rs"]
+mod zz_wp970;

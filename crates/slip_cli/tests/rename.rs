@@ -3679,3 +3679,5 @@ mod wp957;
 
 #[path = "rename/wp970.rs"]
 mod wp970;
+#[path = "rename/zz_wp970_labels.rs"]
+mod zz_wp970_labels;
