@@ -1,0 +1,105 @@
+reader	earlier	run_7_accepted	line_accepted	verify	line_decision	differing_rows
+AArch64.cpp	compiler differing rows	yes	yes	open	compiler differing rows	58
+AMDGPU.cpp	compiler differing rows	yes	yes	open	compiler differing rows	51
+ARC.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+ARM.cpp	compiler differing rows	yes	yes	open	compiler differing rows	54
+ASTSourceDescriptor.cpp	compiler differing rows	yes	yes	open	compiler differing rows	120
+AVR.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+Attributes.cpp	compiler differing rows	yes	yes	open	compiler differing rows	159
+BPF.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+Builtins.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+CLWarnings.cpp	records	yes	yes	verified	records	0
+CSKY.cpp	compiler differing rows	yes	yes	open	compiler differing rows	2
+CharInfo.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+CharInfoTest.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+CodeGenOptions.cpp	compiler differing rows	yes	yes	open	compiler differing rows	2
+Cuda.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+DarwinSDKInfo.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+DarwinSDKInfoTest.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+DependencyDirectivesScanner.cpp	compiler differing rows	yes	yes	open	compiler differing rows	152
+Diagnostic.cpp	compiler differing rows	yes	yes	open	compiler differing rows	169
+DiagnosticIDs.cpp	compiler differing rows	yes	yes	open	compiler differing rows	167
+DiagnosticOptions.cpp	compiler differing rows	yes	yes	open	compiler differing rows	3
+DiagnosticTest.cpp	compiler differing rows	yes	yes	open	compiler differing rows	152
+DirectX.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+ExpressionTraits.cpp	records	yes	yes	verified	records	0
+FileEntry.cpp	compiler differing rows	yes	yes	open	compiler differing rows	111
+FileEntryTest.cpp	refused	yes	yes	open	compiler differing rows	106
+FileManager.cpp	compiler differing rows	yes	yes	open	compiler differing rows	122
+FileManagerTest.cpp	refused	yes	yes	open	compiler differing rows	126
+FileSystemStatCache.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+HeaderMap.cpp	compiler differing rows	yes	yes	open	compiler differing rows	122
+HeaderSearch.cpp	compiler differing rows	yes	yes	open	compiler differing rows	215
+Hexagon.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+IdentifierTable.cpp	compiler differing rows	yes	yes	open	compiler differing rows	42
+InitHeaderSearch.cpp	compiler differing rows	yes	yes	open	compiler differing rows	199
+Lanai.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+LangOptions.cpp	compiler differing rows	yes	yes	open	compiler differing rows	2
+LangStandards.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+Le64.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+Lexer.cpp	compiler differing rows	yes	yes	open	compiler differing rows	122
+LineOffsetMappingTest.cpp	compiler differing rows	yes	yes	open	compiler differing rows	166
+LiteralSupport.cpp	compiler differing rows	yes	yes	open	compiler differing rows	141
+LoongArch.cpp	compiler differing rows	yes	yes	open	compiler differing rows	50
+M68k.cpp	compiler differing rows	yes	yes	open	compiler differing rows	51
+MSP430.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+MacroArgs.cpp	compiler differing rows	yes	yes	open	compiler differing rows	178
+MacroInfo.cpp	compiler differing rows	yes	yes	open	compiler differing rows	198
+MakeSupport.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+Mips.cpp	compiler differing rows	yes	yes	open	compiler differing rows	58
+Module.cpp	compiler differing rows	yes	yes	open	compiler differing rows	168
+ModuleMap.cpp	compiler differing rows	yes	yes	open	compiler differing rows	104
+NVPTX.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+NoSanitizeList.cpp	compiler differing rows	yes	yes	open	compiler differing rows	109
+OSTargets.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+ObjCRuntime.cpp	compiler differing rows	yes	yes	open	compiler differing rows	2
+OpenCLOptions.cpp	compiler differing rows	yes	yes	open	compiler differing rows	100
+OpenMPKinds.cpp	compiler differing rows	yes	yes	open	compiler differing rows	5
+OperatorPrecedence.cpp	records	yes	yes	by outcome	records	0
+PNaCl.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+PPC.cpp	compiler differing rows	yes	yes	open	compiler differing rows	62
+PPCaching.cpp	compiler differing rows	yes	yes	open	compiler differing rows	203
+PPCallbacks.cpp	compiler differing rows	yes	yes	open	compiler differing rows	144
+PPConditionalDirectiveRecord.cpp	compiler differing rows	yes	yes	open	compiler differing rows	178
+PPDirectives.cpp	compiler differing rows	yes	yes	open	compiler differing rows	183
+PPExpressions.cpp	compiler differing rows	yes	yes	open	compiler differing rows	130
+PPLexerChange.cpp	compiler differing rows	yes	yes	open	compiler differing rows	173
+PPMacroExpansion.cpp	compiler differing rows	yes	yes	open	compiler differing rows	196
+ParsedAttrInfo.cpp	compiler differing rows	yes	yes	open	compiler differing rows	89
+Pragma.cpp	compiler differing rows	yes	yes	open	compiler differing rows	201
+PreprocessingRecord.cpp	compiler differing rows	yes	yes	open	compiler differing rows	63
+Preprocessor.cpp	compiler differing rows	yes	yes	open	compiler differing rows	241
+PreprocessorLexer.cpp	compiler differing rows	yes	yes	open	compiler differing rows	205
+ProfileList.cpp	compiler differing rows	yes	yes	open	compiler differing rows	55
+RISCV.cpp	compiler differing rows	yes	yes	open	compiler differing rows	53
+RISCVVIntrinsicUtils.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+SPIR.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+SanitizerSpecialCaseList.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+Sanitizers.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+SanitizersTest.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+Sarif.cpp	compiler differing rows	yes	yes	open	compiler differing rows	135
+SarifTest.cpp	compiler differing rows	yes	yes	open	compiler differing rows	142
+ScratchBuffer.cpp	compiler differing rows	yes	yes	open	compiler differing rows	168
+SourceLocation.cpp	compiler differing rows	yes	yes	open	compiler differing rows	168
+SourceManager.cpp	compiler differing rows	yes	yes	open	compiler differing rows	181
+SourceManagerTest.cpp	refused	no	no	open	refused	235
+SourceMgrAdapter.cpp	compiler differing rows	yes	yes	open	compiler differing rows	168
+Sparc.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+Stack.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+SystemZ.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+TCE.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+TargetID.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+TargetInfo.cpp	compiler differing rows	yes	yes	open	compiler differing rows	52
+Targets.cpp	compiler differing rows	yes	yes	open	compiler differing rows	59
+TokenConcatenation.cpp	compiler differing rows	yes	yes	open	compiler differing rows	203
+TokenKinds.cpp	records	yes	yes	by outcome	records	0
+TokenLexer.cpp	compiler differing rows	yes	yes	open	compiler differing rows	206
+TypeTraits.cpp	records	yes	yes	verified	records	0
+VE.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+Version.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+Warnings.cpp	compiler differing rows	yes	yes	open	compiler differing rows	138
+WebAssembly.cpp	compiler differing rows	yes	yes	open	compiler differing rows	53
+X86.cpp	compiler differing rows	yes	yes	open	compiler differing rows	54
+XCore.cpp	compiler differing rows	yes	yes	open	compiler differing rows	4
+XRayInstr.cpp	compiler equal rows	yes	yes	open	compiler equal rows	0
+XRayLists.cpp	compiler differing rows	yes	yes	open	compiler differing rows	108
