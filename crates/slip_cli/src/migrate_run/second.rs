@@ -86,9 +86,9 @@ impl Said {
     /// Each of `readers` readers in one part: by what it is accepted, or not
     /// at all (WP-942).
     fn decided(&self, readers: usize) -> Decided {
-        let mut by = Decided { not_decided: readers, ..Decided::default() };
+        let mut by = Decided { nobody: readers, ..Decided::default() };
         for reader in self.accepted_readers() {
-            by.not_decided -= 1;
+            by.nobody -= 1;
             match self.undecided.get(reader) {
                 None => by.records += 1,
                 Some(open) if open.rows.differing.is_empty() => by.compiler_equal_rows += 1,
@@ -152,7 +152,7 @@ pub(super) struct Decided {
     /// By the compiled comparison, with a row that differs between the images.
     compiler_differing_rows: usize,
     /// Refused, or without a verdict.
-    not_decided: usize,
+    nobody: usize,
 }
 
 impl Decided {
@@ -162,7 +162,7 @@ impl Decided {
             ("decided_by_records", self.records),
             ("decided_by_compiler_equal_rows", self.compiler_equal_rows),
             ("decided_by_compiler_differing_rows", self.compiler_differing_rows),
-            ("not_decided", self.not_decided),
+            ("not_decided", self.nobody),
         ]
     }
 
@@ -851,7 +851,7 @@ impl Images {
     /// that the search ended on if the run publishes none.
     pub fn decided(&self, image: Option<Digest>, readers: usize) -> Decided {
         let said = image.or(self.end).and_then(|image| self.said.get(&image));
-        said.map_or(Decided { not_decided: readers, ..Decided::default() }, |s| s.decided(readers))
+        said.map_or(Decided { nobody: readers, ..Decided::default() }, |s| s.decided(readers))
     }
 
     /// The image of a run with `--records-only`: nothing is compared, and
