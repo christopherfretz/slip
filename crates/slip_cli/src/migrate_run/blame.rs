@@ -11,8 +11,9 @@ use slip_exec::store::Store;
 
 use slip_model::json::Value;
 use slip_model::migrate::{
-    AliasMoves, AliasesFact, BASIS_EXT_ALIASES, FACT_KIND_ALIASES, FACT_KIND_MEMBERS,
-    FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, RootEntitiesFact,
+    AliasMoves, AliasesFact, BASIS_EXT_ALIASES, DestDecl, FACT_KIND_ALIASES, FACT_KIND_MEMBERS,
+    FACT_KIND_NAMES, FACT_KIND_ROOT_ENTITIES, FactBlob, MemberUnit, MembersFact, NamesFact,
+    RootEntitiesFact, RootEntityEntry,
 };
 use slip_model::overlay::{Content, Overlay};
 use slip_model::verdict::{Finding, FindingKind, Site as Mark};
@@ -121,6 +122,30 @@ impl Survey {
                     self.units.entry(e.key).or_default().insert(e.unit);
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// Give `each` the destination's declarations and the entities under the old
+    /// root that the survey found, a file at a time. The facts are read again,
+    /// since only the list of a run that publishes nothing asks for them.
+    pub fn declared_names(
+        &self,
+        store: &Store,
+        mut each: impl FnMut(Vec<DestDecl>, Vec<RootEntityEntry>),
+    ) -> Result<()> {
+        let malformed = |e: slip_model::wire::Error| Failure::Input(e.to_string());
+        for &id in &self.seen {
+            let bytes = StoreBlobs(store).get(id).map_err(|e| Failure::Input(e.to_string()))?;
+            let blob = FactBlob::from_bytes(&bytes).map_err(malformed)?;
+            let names = blob.row(FACT_KIND_NAMES).map(NamesFact::from_bytes);
+            let names = names.transpose().map_err(malformed)?;
+            let roots = blob.row(FACT_KIND_ROOT_ENTITIES).map(RootEntitiesFact::from_bytes);
+            let roots = roots.transpose().map_err(malformed)?;
+            each(
+                names.map_or_else(Vec::new, |fact| fact.dest_decls),
+                roots.map_or_else(Vec::new, |fact| fact.entities),
+            );
         }
         Ok(())
     }

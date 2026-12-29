@@ -9,12 +9,16 @@ use crate::migrate_run::one_pass::Share;
 use crate::migrate_run::second::Decided;
 use crate::verify_diagnostics::Diagnostic;
 use slip_model::hash::tagged_digest;
-use slip_model::verdict::Finding;
+use slip_model::verdict::{Finding, FindingKind};
 use slip_model::wire::Encoder;
+use slip_reduce::ladder::Piece;
 use slip_verify::run::Report;
 use slip_verify::spelling::Outcome;
 use std::cmp::Reverse;
 use std::path::Path;
+
+mod resolutions;
+use resolutions::{Cause, Names, Resolution, Rules, Side};
 
 /// The field of the control's report that names the list.
 pub(super) const FIELD: &str = "conflicts";
@@ -42,9 +46,16 @@ pub(super) struct About {
     key: Option<Digest>,
     /// Its places before the edits and the units that differ.
     evidence: Vec<u8>,
+    /// Both images have the same open cause and the same digest here, so nothing
+    /// differs and nothing is certified.
+    equal: bool,
 }
 
 impl About {
+    pub fn kind(&self) -> &str {
+        &self.kind
+    }
+
     pub fn error(number: usize, d: &Diagnostic, image: &Overlay) -> Self {
         let mut row = Encoder::new();
         row.str(&d.id).count(d.sites.len());
@@ -80,6 +91,8 @@ impl About {
         let post = marks.map(|at| &at.post).filter(|mark| !mark.file.is_empty());
         let pre = marks.map(|at| &at.pre).filter(|mark| !mark.file.is_empty() && mark.line > 0);
         let source = post.and_then(|mark| Some((mark, mark.source?)));
+        let open = matches!(f.kind, FindingKind::Indeterminate | FindingKind::DerivedIndeterminate);
+        let same = marks.is_some_and(|m| !m.pre.what.is_empty() && m.pre.what == m.post.what);
         if let Some((mark, at)) = source {
             let at = original(image, &mark.file, at.buffer, at.offset);
             row.bytes(&mark.file).uv(at.unwrap_or_default());
@@ -97,6 +110,7 @@ impl About {
             line: pre.map(|mark| (mark.file.clone(), mark.line, mark.column)),
             key: f.key,
             evidence: row.into_bytes(),
+            equal: open && same && f.pre == f.post,
         }
     }
 }
@@ -212,6 +226,8 @@ struct Row {
     evidence: Vec<u8>,
     /// Its number among the errors of a reader that did not parse.
     error: Option<usize>,
+    /// [`About::equal`].
+    equal: bool,
 }
 
 impl Row {
@@ -229,6 +245,7 @@ impl Row {
             here: None,
             evidence: Vec::new(),
             error: None,
+            equal: false,
         }
     }
 
@@ -265,6 +282,8 @@ struct Item {
     enclosing: BTreeSet<Digest>,
     near: BTreeSet<Digest>,
     evidence: BTreeSet<Vec<u8>>,
+    /// Every row is only not certified.
+    equal: bool,
 }
 
 /// A row for each refused reader that has none. No refused reader is dropped.
@@ -318,6 +337,7 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 enclosing: BTreeSet::new(),
                 near: BTreeSet::new(),
                 evidence: BTreeSet::new(),
+                equal: rows.iter().all(|row| row.equal),
                 id,
             };
             for row in rows {
@@ -349,8 +369,8 @@ struct Texts<'a> {
 }
 
 impl Texts<'_> {
-    /// Line and column of an offset, from 1. None if the file cannot be read.
-    fn line(&mut self, path: &[u8], offset: u64, image: bool) -> Option<(u64, u64)> {
+    /// None if the file cannot be read.
+    fn of(&mut self, path: &[u8], image: bool) -> Option<&[u8]> {
         let (basis, overlay) = (self.basis, self.image);
         let text = self.read.entry((path.to_vec(), image)).or_insert_with(|| {
             let changed = overlay.find(path).filter(|_| image).map(|i| &overlay.files[i]);
@@ -360,7 +380,40 @@ impl Texts<'_> {
             let disk = &DiskFiles as &dyn slip_apply::Files;
             basis.pass.map_or(disk, |p| p).read(path).ok()
         });
-        let before = text.as_ref()?.get(..usize::try_from(offset).ok()?)?;
+        text.as_deref()
+    }
+
+    /// The text that a rung writes at a site. None if a file cannot be read.
+    fn spelling(&mut self, at: &Site, rung: &Rung) -> Option<String> {
+        let mut out = Vec::new();
+        let mut copy = |path: &[u8], lo: u64, hi: u64| {
+            let range = usize::try_from(lo).ok()?..usize::try_from(hi).ok()?;
+            Some(self.of(path, false)?.get(range)?.to_vec())
+        };
+        match rung {
+            Rung::Base => {
+                let (path, lo, hi, _) = coordinates(at);
+                out = copy(path, lo, hi)?;
+            }
+            Rung::Write { pieces, .. } => {
+                for piece in pieces {
+                    match piece {
+                        Piece::Copy(range) => out.extend(copy(&range.path, range.lo, range.hi)?),
+                        Piece::Literal(text)
+                        | Piece::Spelled { text, .. }
+                        | Piece::Identifier { text, .. }
+                        | Piece::Dependent { text, .. } => out.extend(text),
+                    }
+                }
+            }
+        }
+        Some(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// Line and column of an offset, from 1. None if the file cannot be read.
+    fn line(&mut self, path: &[u8], offset: u64, image: bool) -> Option<(u64, u64)> {
+        let text = self.of(path, image)?;
+        let before = text.get(..usize::try_from(offset).ok()?)?;
         let start = before.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
         let line = before.split(|b| *b == b'\n').count();
         Some((line as u64, (before.len() - start) as u64 + 1))
@@ -412,9 +465,44 @@ impl<'a> Index<'a> {
     }
 }
 
+/// The spellings that the search judged at each place where one was refuted, in
+/// that order, with the kinds of the rows that name the place.
+pub(super) type Tried = BTreeMap<Site, Vec<(Rung, BTreeSet<String>)>>;
+
+/// Take what one judged image refutes.
+pub(super) fn refuted(tried: &mut Tried, m: &Measured) {
+    let sites: BTreeSet<_> = m.failures.iter().chain(m.requests.keys()).collect();
+    if sites.is_empty() {
+        return;
+    }
+    let found: BTreeSet<_> = m.found.iter().map(|f| (&f.path[..], f.at)).collect();
+    for at in sites {
+        let Some(ladder) = m.frame.ladders.sites.get(at) else { continue };
+        let mut kinds = BTreeSet::new();
+        for (reader, asked) in m.requests.get(at).into_iter().flatten() {
+            for row in asked {
+                kinds.extend(m.rows.kind(*reader, *row).map(ToOwned::to_owned));
+            }
+        }
+        let (path, lo, hi, _) = coordinates(at);
+        if found.range((path, lo)..=(path, hi)).any(|(_, offset)| covers(at, path, *offset)) {
+            kinds.insert("denotes_other".into());
+        }
+        if kinds.is_empty() {
+            kinds.insert("not_confirmed".into());
+        }
+        let rungs = tried.entry(at.clone()).or_default();
+        match rungs.iter_mut().find(|(rung, _)| rung == ladder.chosen()) {
+            Some((_, all)) => all.append(&mut kinds),
+            None => rungs.push((ladder.chosen().clone(), kinds)),
+        }
+    }
+}
+
 /// The image that was not published, and what it was judged by.
 pub(super) struct Judged<'a> {
     pub m: &'a Measured,
+    pub tried: &'a Tried,
     /// The readers that did not accept it.
     pub refused: BTreeSet<Digest>,
     pub image: (&'a Overlay, &'a BTreeSet<Digest>),
@@ -550,6 +638,7 @@ impl Judged<'_> {
             row.message.clone_from(&about.message);
             row.image.clone_from(&about.image);
             row.evidence.clone_from(&about.evidence);
+            row.equal = about.equal;
         }
         let ladders = &self.p.ladders.sites;
         row.subjects = sites
@@ -687,12 +776,56 @@ impl Judged<'_> {
         out
     }
 
+    fn kind(&self, key: &Digest) -> Option<slip_model::keys::KeyKind> {
+        self.table.kind(key).or_else(|| self.table.resident(key).map(|(kind, _)| kind))
+    }
+
     /// `here` are the entities that a finding places in an owned file.
+    fn is_owned(&self, key: &Digest, here: &BTreeSet<Digest>) -> bool {
+        let listed = self.image.1.contains(key) || self.owned.contains(key);
+        listed || here.contains(key) || self.table.resident(key).is_some()
+    }
+
+    /// The entities that the resolutions of an item are about: its subjects, and
+    /// where none of them moves, the movers around the place too.
+    fn sides(&self, item: &Item, names: &Names, here: &BTreeSet<Digest>) -> Vec<Side> {
+        let moves = |key: &&Digest| self.image.1.contains(key);
+        let around = item.enclosing.iter().filter(moves);
+        let around = around.filter(|_| !item.subjects.iter().any(|key| moves(&key)));
+        let side = |key: &Digest| {
+            let named = self.table.names.get(key).map(|(_, name)| resolutions::path_of(name));
+            let label = self.name(key);
+            let resident = || names.resident(key, label.as_deref()?);
+            Side {
+                key: *key,
+                path: named.unwrap_or_else(resident),
+                kind: self.kind(key),
+                moves: moves(&key),
+                owned: self.is_owned(key, here),
+                label,
+            }
+        };
+        item.subjects.iter().chain(around).map(side).collect()
+    }
+
+    /// The spellings that the search judged at the place of an item.
+    fn tried(&self, item: &Item, texts: &mut Texts<'_>) -> Vec<(String, Vec<String>)> {
+        let Some(At::Offset(path, lo)) = &item.row.at else { return Vec::new() };
+        let mut out = Vec::new();
+        for (at, rungs) in self.tried.iter().filter(|(at, _)| covers(at, path, *lo)) {
+            for (rung, kinds) in rungs {
+                let text = texts.spelling(at, rung).unwrap_or_else(|| "?".into());
+                out.push((text, kinds.iter().cloned().collect()));
+            }
+        }
+        out
+    }
+
     fn entity(&self, key: &Digest, role: &str, here: &BTreeSet<Digest>) -> Value {
         let resident = self.table.resident(key);
-        let kind = self.table.kind(key).or(resident.map(|(kind, _)| kind));
+        let kind = self.kind(key);
         let moves = self.image.1.contains(key);
-        let owned = moves || self.owned.contains(key) || here.contains(key) || resident.is_some();
+        let owned = self.is_owned(key, here);
         let side = if moves {
             "moves"
         } else if resident.is_some() {
@@ -713,7 +846,14 @@ impl Judged<'_> {
         ])
     }
 
-    fn item(&self, item: &Item, name: &dyn Fn(&Digest) -> String, texts: &mut Texts<'_>) -> Value {
+    /// The item, and what can be done about it.
+    fn item(
+        &self,
+        item: &Item,
+        name: &dyn Fn(&Digest) -> String,
+        texts: &mut Texts<'_>,
+        rules: &Rules<'_>,
+    ) -> (Value, Vec<Resolution>) {
         let place = place(&item.row, texts);
         let mut named: Vec<_> = item.readers.iter().map(name).collect();
         named.sort();
@@ -729,38 +869,59 @@ impl Judged<'_> {
         let listed = item.subjects.iter().map(|key| (key, "subject"));
         let entities = listed
             .chain(around.take(AROUND))
-            .map(|(key, role)| self.entity(key, role, &texts.here));
+            .map(|(key, role)| self.entity(key, role, &texts.here))
+            .collect();
         let omitted = (item.enclosing.len() + item.near.len()).saturating_sub(AROUND);
         let mut evidence = Encoder::new();
         for row in &item.evidence {
             evidence.bytes(row);
         }
-        let evidence = tagged_digest("slip.control.evidence.v1", evidence.as_bytes());
+        let evidence = tagged_digest("slip.control.evidence.v1", evidence.as_bytes()).to_string();
+        let tried = self.tried(item, texts);
+        let class = item.row.class.name();
+        let resolutions = rules.of(&Cause {
+            id: &item.id,
+            class,
+            sides: self.sides(item, rules.names, &texts.here),
+            evidence: &evidence,
+            equal: item.equal,
+        });
         let symbol = match &item.row.at {
             Some(At::Symbol(name)) => Some(name.as_str()),
             _ => None,
         };
         let mut fields = vec![
             ("id", Value::Str(item.id.clone())),
-            ("class", Value::Str(item.row.class.name().into())),
+            ("class", Value::Str(class.into())),
             ("kind", Value::Str(item.row.kind.clone())),
             ("label", Value::Str(item.row.class.label().into())),
             ("state", Value::Str("open".into())),
             ("order", json_u64(if item.after.is_some() { 2 } else { 1 })),
         ];
         fields.extend(item.after.clone().map(|id| ("after", Value::Str(id))));
+        let report = resolutions::to_file(class).then(|| {
+            let at = item.row.at.is_some().then_some(&place);
+            report(item, at, witness.as_deref(), &tried)
+        });
+        let tried = tried.into_iter().map(|(text, kinds)| {
+            let kinds = kinds.into_iter().map(Value::Str).collect();
+            json_obj(vec![("spelling", Value::Str(text)), ("refuted_by", Value::Array(kinds))])
+        });
+        let tried = tried.collect();
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
             ("readers", readers),
             ("place", place),
             ("symbol", or_null(symbol)),
             ("message", Value::Str(item.row.message.clone())),
-            ("entities", Value::Array(entities.collect())),
+            ("entities", Value::Array(entities)),
             ("entities_omitted", json_u64(omitted as u64)),
-            ("evidence", Value::Str(evidence.to_string())),
-            ("resolutions", Value::Array(Vec::new())),
+            ("evidence", Value::Str(evidence)),
+            ("tried", Value::Array(tried)),
+            ("resolutions", Value::Array(resolutions.iter().map(Resolution::json).collect())),
         ]);
-        json_obj(fields)
+        fields.extend(report.map(|text| ("report", Value::Str(text))));
+        (json_obj(fields), resolutions)
     }
 
     fn header(&self, refused: &BTreeSet<Digest>, items: &[Item]) -> Vec<(&'static str, Value)> {
@@ -800,7 +961,9 @@ impl Judged<'_> {
         fields
     }
 
-    fn list(&self) -> Value {
+    /// The list, and the lines that it proposes for the steps file, of which
+    /// `given` has some already.
+    fn list(&self, given: &str) -> Result<(Value, String)> {
         let tracks = self.basis.tracks.iter();
         let mains: BTreeMap<_, _> = tracks
             .map(|t| (t.observer, String::from_utf8_lossy(&t.main_path).into_owned()))
@@ -827,16 +990,41 @@ impl Judged<'_> {
         }
         let mut texts =
             Texts { basis: self.basis, image: self.image.0, read: BTreeMap::new(), here };
+        let names = Names::read(&self.p.survey, self.basis.store)?;
+        let args = self.basis.args;
+        let from = args.from.to_string_lossy();
+        let cxx20 =
+            |o: &slip_model::Observer| slip_kiln::cxx20_or_later(&o.command).unwrap_or(false);
+        let rules = Rules {
+            args,
+            names: &names,
+            root: from.rsplit("::").next().unwrap_or_default().trim(),
+            cxx20: self.basis.selected.iter().any(|o| cxx20(o)),
+        };
         let mut fields = self.header(&refused, &items);
-        let items = items.iter().map(|item| self.item(item, &name, &mut texts)).collect();
-        fields.push(("items", Value::Array(items)));
-        json_obj(fields)
+        let (values, found): (Vec<_>, Vec<_>) =
+            items.iter().map(|item| self.item(item, &name, &mut texts, &rules)).unzip();
+        let roots = items.iter().zip(&found).filter(|(item, _)| item.after.is_none());
+        let mut lines = resolutions::proposed(roots.map(|(_, found)| &found[..]), given);
+        lines.iter_mut().for_each(|line| line.push('\n'));
+        fields.push(("tool_gaps", resolutions::gaps(found.iter().flatten(), rules.cxx20)));
+        fields.push(("items", Value::Array(values)));
+        Ok((json_obj(fields), lines.concat()))
     }
 
     /// Write the list, if the run keeps its rounds, and say where it is.
     pub fn write(&self) -> Result<Option<Value>> {
         let Some(dir) = &self.basis.args.rounds_dir else { return Ok(None) };
-        let list = self.list();
+        let given = self.basis.args.policy.as_ref().map(|path| {
+            std::fs::read_to_string(path)
+                .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))
+        });
+        let given = given.transpose()?.unwrap_or_default();
+        let (list, proposed) = self.list(&given)?;
+        let next = resolutions::next(&given, &proposed);
+        for (name, lines) in [(resolutions::PROPOSED, &proposed), (resolutions::NEXT, &next)] {
+            crate::migrate_run::write_file_atomic(&dir.join(name), lines.as_bytes())?;
+        }
         let path = dir.join(JSON);
         let json = slip_model::json::write_pretty(&list)
             .map_err(|e| Failure::Input(format!("{}: {e}", path.display())))?;
@@ -855,6 +1043,32 @@ fn issue_text(issue: &Issue) -> String {
         Some(why) => format!("{}: {why}", issue.cause),
         None => issue.cause.into(),
     }
+}
+
+/// What to file with the owner of the tool about an item.
+fn report(
+    item: &Item,
+    place: Option<&Value>,
+    witness: Option<&str>,
+    tried: &[(String, Vec<String>)],
+) -> String {
+    let mut out = format!("class: {}\nkind: {}", item.row.class.name(), item.row.kind);
+    let at = |key: &str| place.and_then(|at| at.get(key));
+    if let Some(file) = at("file").and_then(Value::as_str) {
+        let _ = write!(out, "\nplace: {file}");
+        for n in ["line", "column"].iter().filter_map(|key| at(key)?.as_u64()) {
+            let _ = write!(out, ":{n}");
+        }
+    }
+    let _ = write!(out, "\nwitness: {}", witness.unwrap_or("the image, no reader"));
+    let _ = write!(out, "\nsaid: {}", item.row.message);
+    for (text, kinds) in tried {
+        let _ = write!(out, "\ntried: `{text}`, refuted by {}", kinds.join(", "));
+    }
+    if tried.is_empty() {
+        out.push_str("\ntried: no spelling at this place");
+    }
+    out
 }
 
 /// The list in words: the header, then each item in at most [`LINES`] lines.
@@ -912,14 +1126,25 @@ fn words(list: &Value) -> String {
         lines.push(word(item, "message"));
         let entities = item.get("entities").and_then(Value::as_array).unwrap_or_default();
         let room = LINES - lines.len();
+        // The steps come before what is only near, and leave two lines at least.
+        let steps = steps(item, room - 2);
+        let room = room - steps.len();
         let shown = if entities.len() > room { room - 1 } else { entities.len() };
-        for entity in &entities[..shown] {
+        let near = |e: &&Value| e.get("role").and_then(Value::as_str) == Some("near");
+        let first = entities[..shown].iter().take_while(|e| !near(e)).count();
+        for (n, entity) in entities[..shown].iter().enumerate() {
+            if n == first {
+                lines.extend(steps.iter().cloned());
+            }
             let name = if entity.get("name").and_then(Value::as_str).is_some() {
                 word(entity, "name")
             } else {
                 word(entity, "key")
             };
             lines.push(format!("{} {name}: {}", word(entity, "role"), word(entity, "side")));
+        }
+        if first == shown {
+            lines.extend(steps);
         }
         if shown < entities.len() {
             lines.push(format!("and {} more", entities.len() - shown));
@@ -929,9 +1154,32 @@ fn words(list: &Value) -> String {
     out
 }
 
+/// The resolutions of an item in at most `room` lines.
+fn steps(item: &Value, room: usize) -> Vec<String> {
+    let all = item.get("resolutions").and_then(Value::as_array).unwrap_or_default();
+    let shown = if all.len() > room { room - 1 } else { all.len() };
+    let said = |step: &Value| {
+        let text = |key: &str| step.get(key).and_then(Value::as_str);
+        let what = text("line").or_else(|| text("effect")).unwrap_or("?");
+        let mut line = format!("> {what}");
+        if step.get("workaround").is_some() {
+            line.push_str(" (workaround)");
+        }
+        if let Some(id) = text("needs") {
+            let _ = write!(line, " (needs {id})");
+        }
+        line
+    };
+    let mut lines: Vec<_> = all[..shown].iter().map(said).collect();
+    if shown < all.len() {
+        lines.push(format!("> and {} more", all.len() - shown));
+    }
+    lines
+}
+
 /// A list of an earlier run is not one of this run.
 pub(in super::super::super) fn clear(dir: &Path) -> Result<()> {
-    for name in [JSON, TEXT] {
+    for name in [JSON, TEXT, resolutions::PROPOSED, resolutions::NEXT] {
         let path = dir.join(name);
         match std::fs::remove_file(&path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => {

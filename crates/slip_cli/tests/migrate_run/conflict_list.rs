@@ -13,20 +13,34 @@ const DECIDED: [&str; 4] = [
     "not_decided",
 ];
 /// The destination has both names already.
-const TAKEN: &str = "#pragma once\nnamespace neu { struct T { int v; }; struct U { int v; }; }\n";
-const T_H: &str = "#pragma once\n#include \"dep/neu.h\"\nnamespace old { struct T {}; }\n";
+pub(super) const TAKEN: &str =
+    "#pragma once\nnamespace neu { struct T { int v; }; struct U { int v; }; }\n";
+pub(super) const T_H: &str =
+    "#pragma once\n#include \"dep/neu.h\"\nnamespace old { struct T {}; }\n";
 const U_H: &str = "#pragma once\n#include \"dep/neu.h\"\nnamespace old { struct U {}; }\n";
-const PICK: &str = "#pragma once\nnamespace neu { inline int pick(char) { return 1; } }\n";
+pub(super) const PICK: &str =
+    "#pragma once\nnamespace neu { inline int pick(char) { return 1; } }\n";
 
 /// The list of a run that judges one image with `workers`, and the last line
 /// that it prints. Each refused reader is in the list.
-fn judged(
+pub(super) fn judged(
     root: &Path,
     main: &str,
     files: &[(&str, &str)],
     (standard, workers): (&str, &str),
 ) -> (Value, String) {
-    let (code, summary, out) = run(root, main, files, (standard, workers));
+    judged_with(root, main, "", files, (standard, workers))
+}
+
+/// The same with a policy.
+pub(super) fn judged_with(
+    root: &Path,
+    main: &str,
+    policy: &str,
+    files: &[(&str, &str)],
+    parse: (&str, &str),
+) -> (Value, String) {
+    let (code, summary, out) = run_with(root, main, policy, files, parse);
     assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{out}");
     let lines: Vec<_> = out.lines().rev().take(2).collect();
     let [line, causes] = lines[..] else { panic!("{out}") };
@@ -57,6 +71,16 @@ fn run(
     root: &Path,
     main: &str,
     files: &[(&str, &str)],
+    parse: (&str, &str),
+) -> (i32, Value, String) {
+    run_with(root, main, "", files, parse)
+}
+
+pub(super) fn run_with(
+    root: &Path,
+    main: &str,
+    policy: &str,
+    files: &[(&str, &str)],
     (standard, workers): (&str, &str),
 ) -> (i32, Value, String) {
     let rounds = root.join("rounds");
@@ -73,28 +97,28 @@ fn run(
         rounds.to_str().unwrap(),
     ];
     let parse = (&options[..], standard);
-    let (code, _, summary) = run_to_end(root, "40", main, "", files, parse, |_| {});
+    let (code, _, summary) = run_to_end(root, "40", main, policy, files, parse, |_| {});
     (code, summary, fs::read_to_string(root.join("stdout")).unwrap())
 }
 
-fn items(list: &Value) -> &[Value] {
+pub(super) fn items(list: &Value) -> &[Value] {
     rows(list, "items")
 }
 
-fn readers(item: &Value) -> &Value {
+pub(super) fn readers(item: &Value) -> &Value {
     get_field(item, "readers").unwrap()
 }
 
-fn strings<'a>(of: &'a Value, key: &str) -> Vec<&'a str> {
+pub(super) fn strings<'a>(of: &'a Value, key: &str) -> Vec<&'a str> {
     rows(of, key).iter().map(|v| v.as_str().unwrap()).collect()
 }
 
-fn id(item: &Value) -> &str {
+pub(super) fn id(item: &Value) -> &str {
     get_str(item, "id").unwrap()
 }
 
 /// Class, kind, label and what is blocked.
-fn what(item: &Value) -> [&str; 4] {
+pub(super) fn what(item: &Value) -> [&str; 4] {
     ["class", "kind", "label", "blocks"].map(|key| get_str(item, key).unwrap())
 }
 
@@ -104,11 +128,11 @@ fn place(of: &Value) -> (&str, u64, u64) {
     (file, get_u64(of, "line").unwrap(), get_u64(of, "column").unwrap())
 }
 
-fn at(item: &Value) -> (&str, u64, u64) {
+pub(super) fn at(item: &Value) -> (&str, u64, u64) {
     place(get_field(item, "place").unwrap())
 }
 
-fn entities(item: &Value) -> Vec<[&str; 3]> {
+pub(super) fn entities(item: &Value) -> Vec<[&str; 3]> {
     let listed = rows(item, "entities").iter();
     listed.map(|e| ["name", "role", "side"].map(|key| get_str(e, key).unwrap())).collect()
 }
@@ -135,7 +159,6 @@ fn wp945_the_readers_of_one_cause_are_one_item() {
         assert_eq!(get_str(readers(item), "witness"), Some(mains[0]));
         assert_eq!(at(item), ("t.h", 3, 24));
         assert_eq!(entities(item), [["old::T", "enclosing", "moves"]]);
-        assert!(rows(item, "resolutions").is_empty());
         assert_eq!((get_u64(&list, "conflict"), get_u64(&list, "gap")), (Some(0), Some(1)));
         // The last line names the file, and the text has the same item.
         let file = root.join("rounds/conflicts.json");
@@ -349,7 +372,7 @@ fn wp945_a_run_that_publishes_leaves_no_list() {
     assert_eq!(code, 0, "{out}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
     assert!(!out.contains("conflicts.json"), "{out}");
-    for file in ["conflicts.json", "conflicts.txt"] {
+    for file in ["conflicts.json", "conflicts.txt", "steps.proposed", "steps.next"] {
         assert!(!root.join("rounds").join(file).exists(), "{file}");
     }
 }

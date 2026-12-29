@@ -142,7 +142,7 @@ pub mod written;
 mod written_assoc;
 mod written_ops;
 
-pub use check::{KilnCheck, clang_level, kiln_switch_in_environment};
+pub use check::{KilnCheck, clang_level, cxx20_or_later, kiln_switch_in_environment};
 pub use lookups::Lookups;
 pub use parse::{
     EffectiveRecording, ParseOptions, Tokens, Unit, observer_frontend_runs, parse_observer,

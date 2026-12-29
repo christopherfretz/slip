@@ -152,6 +152,8 @@ struct Engine<'a, 'b> {
     /// Rejecting readers that the search did not select.
     outside: BTreeSet<Digest>,
     late: late::Late,
+    /// What each judged image refuted, for the list of causes.
+    tried: conflicts::Tried,
 }
 
 impl protocol::Driver for Engine<'_, '_> {
@@ -171,6 +173,9 @@ impl protocol::Driver for Engine<'_, '_> {
         let answer = self.evaluate(image, None)?;
         let m = &answer.evidence;
         self.late.judged.insert(image.id, [m.misnamed.clone(), m.failures.clone()]);
+        if self.basis.args.rounds_dir.is_some() {
+            conflicts::refuted(&mut self.tried, m);
+        }
         Ok(answer)
     }
 
@@ -288,9 +293,10 @@ pub(super) fn run(
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
         late: late::Late::default(),
+        tried: conflicts::Tried::new(),
     };
     let searched = engine.start(complete, first_id)?;
-    let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
+    let Engine { counts, judges, outside, unavailable, steps, stopped, movers, tried, .. } = engine;
     if let Ok(result) = &searched {
         p.read_holds(basis.round, result, &movers);
         if basis.args.back_out
@@ -346,6 +352,7 @@ pub(super) fn run(
                     fields.push(("unpublished".into(), why));
                     let judged = conflicts::Judged {
                         m: &m,
+                        tried: &tried,
                         refused: rejected.iter().map(|&id| Digest(id)).chain(outside).collect(),
                         image: (&c.image.overlay, &c.image.movers),
                         proposed: &movers,
