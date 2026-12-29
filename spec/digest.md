@@ -2786,6 +2786,8 @@ no `RelaxedUnit` is emitted.
   - For `UnresolvedLookupExpr.b` and `Fact::Found`: not a site unless `aux & 1 != 0`
     (ADL enabled), `expr_nns` is absent (unqualified), and no element of the set
     is a `TemplateTemplateParm`. Joins to `PatternNode::Expr(expr)`.
+    The callee of a call written with the path of a namespace is a site too, although its
+    set is closed (below, "The form of a callee").
   - For `TemplateTables.oper_lookups` and `Fact::Oper`: joins to
     `PatternNode::Oper(expr, 0)` (and `PatternNode::Oper(expr, 1)` for a binary
     `CXXFoldExpr`; Kiln `spec/ast.md` §18.13.7).
@@ -2794,6 +2796,23 @@ no `RelaxedUnit` is emitted.
     set (`ast.first(ast.strip_shadow(d))`) equals the walk's set. A candidate
     failing the join or entry-set check stays strict (byte `0`) and increments
     `digest.relax.sites.not_admitted`.
+- **The form of a callee (WP-973).** The callee of a dependent call can take its function from
+  a set found at the definition in two forms. **Bare**, it is an `UnresolvedLookupExpr` with
+  `aux & 1` and no qualifier, and what the arguments find is added at the instantiation. With a
+  **path**, it has a qualifier that names a namespace or the global one and not `aux & 1`, and
+  nothing is added. A set site at the callee of a `CallExpr` in the unit's own stream leaves out
+  what the strict stream has of the form, whichever of the two it is: the bits
+  of the call's flags but the first (`digest-kinds.md` §7; the ABI's spelling and the open lookup
+  follow from the form), the bit `aux & 1`, and the qualifier with its presence. A byte
+  that the strict stream does not have there stands for each: 8 or 9 for the flags, 2 for the others.
+  - The set of a callee with a path joins as an open one, but its `found_at_definition` has to be
+    without `FOUND_ADL`.
+  - The site has the form in memory (`RelaxedSite::call`): whether it is a path, and
+    `H("slip.relaxed.call.v1", bytes of each part)`. The set is the site's `payload` as for any
+    other. So nothing that is left out is lost: step 2r compares both (`verify.md` §4). In a
+    unit with such a site `frame` is `H("slip.relaxed.call.v1", frame ‖ each form)`.
+  - Any other form is no site: a name in parentheses, whose lookup is closed without a path, a
+    member of a class, a member call, an operator. `Fact::Found` has no form.
 - **S6 exclusions (KG3).** No set site is admitted inside a lambda's
   `requires`-clause (template head or trailing) or inside an unevaluated
   operand (`sizeof`/`alignof` expression, `noexcept`, `typeid(expr)`,
@@ -4133,7 +4152,8 @@ WP-326 writes Kiln's ABI participation and semantic ADL openness as
 separate call flags (`spec/digest-kinds.md` §7). A call in an assertion
 can keep its content key across a binding-preserving respelling when
 Kiln reports no ADL candidates. A qualification that suppresses ADL for an
-instantiation-dependent call remains a semantic difference. No scheme-4
+instantiation-dependent call remains a semantic difference: the row is `changed`, and
+the most that step 2r does is to mark it (§8.1, WP-973). No scheme-4
 baseline is recorded, so WP-326 retains scheme 4.
 
 WP-340 writes that ADL flag from Kiln's per-call
