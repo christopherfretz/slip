@@ -6391,6 +6391,16 @@ node.
 | `nodes` | bookkeeping | out | - | arena: reached through `AttrId` |
 | `kinds` | bookkeeping | out | - | which kinds occur at all: a cache |
 | `decl_attrs` | flag | in | attrs | by declaration |
+| `dropped` | bookkeeping | out | - | the declarations with a written attribute that the front end did not keep, and that another compiler could act on (`AttrArena::has_dropped`). An attribute it does not keep has no node, and no row here ever read one; the note is for the outcome of code generation |
+| `unit_effects` | bookkeeping | out | - | what the unit's pragmas and file-scope `asm` texts can do to any function or variable (`UnitEffects`): a summary of facts the unit's own rows hold |
+
+### `kiln_ast::attr::UnitEffects`
+
+`kind=struct; pin=schema`
+
+| Row | Class | Decision | Encoding | Note |
+|---|---|---|---|---|
+| `0` | bookkeeping | out | - | the bits of `AttrArena`'s `unit_effects`, which is out |
 
 ### 10.2 Names
 
