@@ -170,6 +170,7 @@ fn refused(ran: &Ran, compiler: &Compiler, standard: &str, names: &[&str], why: 
 /// `bool(long, acme::X)` before it. No code shows that.
 #[test]
 fn wp908_another_callee_in_an_assertion_is_refused_beside_a_moved_name() {
+    let _back_out = back_out::back_out();
     let case = better("callee", S, "static_assert(legacy::S<1, acme::X>::size == 1);");
     let names = ["legacy::S<1, acme::X>::<definition>::<operands>"];
     each(&STANDARDS, |compiler, standard, mode| {
@@ -195,6 +196,7 @@ fn wp908_another_callee_in_an_assertion_is_refused_beside_a_moved_name() {
 /// names it in an operand that is not evaluated.
 #[test]
 fn wp908_another_callee_that_leaves_no_code_is_refused() {
+    let _back_out = back_out::back_out();
     const IS: &str = "template<bool B> struct Is { enum { size = B }; };\n";
     const SIZE: &str = "static_assert(legacy::S<1, acme::X>::size == 1);";
     const HEAD: &str = "namespace legacy { template<unsigned N, class T>";
@@ -279,6 +281,7 @@ fn wp908_another_callee_that_leaves_no_code_is_refused() {
 /// §1: the call chooses a partial specialization, or satisfies a constraint.
 #[test]
 fn wp908_another_callee_in_a_selection_is_refused() {
+    let _back_out = back_out::back_out();
     const SIZE: &str = "static_assert(legacy::S<1, acme::X>::size == 1);";
     let partial = "template<bool B> struct If { }; template<> struct If<true> { using type = void; };
 namespace legacy { template<unsigned N, class T, class = void> struct S { enum { size = 2 }; };
@@ -336,6 +339,7 @@ namespace legacy {{ struct X {{}}; bool operator<=(X, X); }}
 /// there, so its row is one of the three. Both classes have the same value.
 #[test]
 fn wp908_a_match_that_holds_in_one_image_only_is_refused() {
+    let _back_out = back_out::back_out();
     const CAN: &str = "namespace legacy { struct K { int k = 0; }; }
 template <class T, class = void> struct can { static constexpr int v = 11; };
 template <class T> struct can<T, decltype(void(put(other::Os(), T())))> { static constexpr int v = 11; };
@@ -370,6 +374,7 @@ namespace acme {{ template <class T> int put(other::Os, const T &) {{ return 3; 
 /// set has grown is published there, so nothing but the rule refuses the wrong one.
 #[test]
 fn wp908_another_callee_is_refused_without_a_whole_closed_world() {
+    let _back_out = back_out::back_out();
     const NAMES: &[&str] = &["legacy::S<1, acme::X>::<definition>::<operands>"];
     let uses = "static_assert(legacy::S<1, acme::X>::size == 1);";
     let main = |rest: &str| format!("#include \"dep/lib.h\"\n{rest}\n{EMITTED}");
@@ -435,6 +440,7 @@ fn released_with(ran: &Ran, compiler: &Compiler, standard: &str, unproven: u64) 
 /// undecided too, and in both images that row has the callee that was found.
 #[test]
 fn wp908_another_callee_beside_an_undecided_member_is_refused() {
+    let _back_out = back_out::back_out();
     const LAMBDA: &[FindingKind] = &[Indeterminate, DerivedIndeterminate];
     const LOOKUP: &[FindingKind] = &[DerivedChanged, DerivedIndeterminate];
     let forms: [(&str, &str, &[FindingKind]); 5] = [
@@ -546,6 +552,7 @@ static_assert(sizeof(legacy::S<acme::X>) > 0);
 /// are keyed by their content name the constructor.
 #[test]
 fn wp908_another_constructor_in_a_member_of_an_instance_is_refused() {
+    let _back_out = back_out::back_out();
     let list = "struct W { int v;
   template<class U, class = decltype(pick(0u, U()))> constexpr W(U, int) : v(2) {}
   template<class U> constexpr W(U, long) : v(1) {} };
@@ -589,6 +596,7 @@ type Form = (
 /// and of a constructor by a constraint.
 #[test]
 fn wp908_another_candidate_that_holds_in_one_image_only_is_refused() {
+    let _back_out = back_out::back_out();
     let make = "template<class U, class = decltype(pick(0u, U()))> constexpr int make(U, int) { return 2; }
 template<class U> constexpr int make(U, long) { return 1; }
 ";

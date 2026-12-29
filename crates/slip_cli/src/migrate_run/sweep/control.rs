@@ -299,9 +299,7 @@ pub(super) fn run(
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
     if let Ok(result) = &searched {
         p.read_holds(basis.round, result, &movers);
-        if basis.args.back_out
-            && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)?
-        {
+        if let Some(round) = p.back_out(result, &movers, context.table, basis, driver, judges)? {
             let pins = Pins::Exactly(p.trace.run.pins());
             return Ok(p.plan_again((basis.round, basis_id, round), counts, judges, pins));
         }

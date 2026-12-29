@@ -394,6 +394,9 @@ class Values(Case):
         got = self.lines(self.RUN)
         self.assertEqual(got.get("run_stop pass_abandoned"), "1")
         self.assertEqual(got.get("judged_control hold origin no_answer"), "1")
+        # The end of a judged control that publishes nothing (WP-942).
+        self.write("summary", json.dumps(dict(summary, stop_reason="conflicts")))
+        self.assertEqual(self.lines(self.RUN).get("run_stop conflicts"), "1")
 
     def test_a_word_that_no_list_has_is_counted_as_other(self):
         census = dict(SUMMARY["stayer_census"],

@@ -252,6 +252,7 @@ int main() {{ {main} }}
 /// The three wrong programs below for clang.
 #[test]
 fn wp713_a_text_or_a_number_of_another_function_is_refused_with_clang() {
+    let _back_out = back_out::back_out();
     let text = "int n = SAID(legacy::one()); legacy::run(); return last[0] == 's' ? 7 : 50 * n;";
     refused_with_clang("text-for", [r#"last = "seven""#, r#"last = "fifty""#], text, CHANGED);
     let literal = "legacy::run(); return last[0] == 'l' ? 7 : 50;";
@@ -308,6 +309,7 @@ int main() {{
 /// same two texts.
 #[test]
 fn wp883_an_accepted_pair_does_not_explain_a_literal_that_reads_like_it() {
+    let _back_out = back_out::back_out();
     let main = format!(
         "{SAID}{SUMMED}int main() {{
   constexpr const char *w = legacy::run() == 7 ? \"legacy::one()\" : \"acme::one()\";
@@ -355,6 +357,7 @@ int main() {";
 /// second image that prints another text shows nothing of it.
 #[test]
 fn wp883_a_printed_argument_does_not_explain_the_literal_it_stands_for() {
+    let _back_out = back_out::back_out();
     let main = format!(
         "const char *volatile last;
 #define TEXT(x) text(#x, (x))
@@ -496,6 +499,7 @@ int main() {{
 /// place in it for a space.
 #[test]
 fn wp893_known_loss_an_argument_of_one_token() {
+    let _back_out = back_out::back_out();
     let main = format!(
         "const char *volatile last;
 #define NAME(x) name(#x, sizeof(x))
@@ -579,6 +583,7 @@ int main() {{ return legacy::run(); }}
 /// printed argument beside it does not explain that.
 #[test]
 fn wp893_known_loss_the_name_of_a_closure_in_a_text() {
+    let _back_out = back_out::back_out();
     let main = format!(
         "{SAID}namespace other {{
 template <class T> __attribute__((noinline)) int told(T f) {{ last = __PRETTY_FUNCTION__; return f(); }}
@@ -648,6 +653,7 @@ int main() {
 /// not reach the number that it makes of the column.
 #[test]
 fn wp893_known_loss_a_column_behind_a_printed_argument() {
+    let _back_out = back_out::back_out();
     let main = format!(
         "{SAID}{SPACE}int f() {{ return SAID(legacy::one()) + __builtin_COLUMN() / 41; }}
 int main() {{ return f() + 6; }}
@@ -679,6 +685,7 @@ void fails(const char *text) { last = text; throw 1; }
 /// no argument is printed. The reason has the text before and after.
 #[test]
 fn wp713_known_loss_a_text_that_the_compiler_makes() {
+    let _back_out = back_out::back_out();
     let main = "const char *volatile last;
 namespace legacy { __attribute__((noinline)) int f() { last = __PRETTY_FUNCTION__; return 7; } }
 int main() { return legacy::f(); }
@@ -741,6 +748,7 @@ bool any(other::It a) { return a != other::Any(a); }
 /// which no rename changes.
 #[test]
 fn wp713_a_text_that_is_never_emitted_does_not_explain_another() {
+    let _back_out = back_out::back_out();
     let main = format!(
         "{SAID}{SUMMED}int main() {{
   if (false) SAID(legacy::one());
@@ -758,6 +766,7 @@ fn wp713_a_text_that_is_never_emitted_does_not_explain_another() {
 /// of one call. They read alike, and the code takes their address once.
 #[test]
 fn wp713_a_text_does_not_explain_another_with_the_same_address() {
+    let _back_out = back_out::back_out();
     let main = format!(
         "{SAID}{SUMMED}#define TWO(x, y) two(#x, y) * x
 __attribute__((noinline)) static int two(const char *a, const char *b) {{
@@ -822,6 +831,7 @@ int main() { int n = legacy::f(); return last[0] == 1 && last[1] == 2 && last[2]
 /// `legacy::f` gets: the call would reach the other function.
 #[test]
 fn wp713_a_given_name_that_a_mover_gets_is_refused() {
+    let _back_out = back_out::back_out();
     let main = "namespace legacy { __attribute__((noinline)) int f(int v) { return v; } }
 namespace other { int g(int) __asm__(\"_ZN4acme1fEi\"); }
 int main(int n, char **) { return n > 9 ? other::g(n) : legacy::f(7); }

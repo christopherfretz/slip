@@ -124,6 +124,7 @@ fn wp630_a_qualified_alias_of_a_known_base_moves() {
 /// (WP-884). If the class that has the name stays, it is all that the control keeps back.
 #[test]
 fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let undeclared = "use of undeclared identifier 'legacy'";
     // Before the pin of WP-802 these two were `undeclared` too. clang++ 19 gives both.
@@ -183,6 +184,7 @@ fn wp630_a_dependent_alias_of_a_class_is_not_respelled() {
 /// published. The same end in each standard, and the ladders publish nothing.
 #[test]
 fn wp630_an_alias_that_the_destination_hides_moves_when_its_template_stays() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let hidden = OTHER.replace("namespace acme {", "namespace acme::sub {");
     let (class, result) = carrier("known", "", "AL");

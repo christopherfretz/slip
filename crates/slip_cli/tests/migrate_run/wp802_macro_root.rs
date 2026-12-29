@@ -40,6 +40,7 @@ fn wp802_a_root_of_a_macro_moves_into_a_populated_destination() {
 /// refuses that image and nothing is published.
 #[test]
 fn wp802_a_function_of_the_destination_that_a_moved_root_finds_is_not_published() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let row = |value| vec![value; gcc.len() + 1];
     for (name, before, body, after) in [

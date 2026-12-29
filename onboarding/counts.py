@@ -82,7 +82,7 @@ CLASS_NAMES = frozenset(name for name, _ in RAW_CLASSES + CLASSES)
 
 # The words of a run's `summary.json`.
 STOPS = words("""
-    base_verified budget budget_exhausted continue fold_error gate_rejected
+    base_verified budget budget_exhausted conflicts continue fold_error gate_rejected
     incomplete_verification judgments_disagreed map_incomplete max_pins max_rounds no_rounds
     nothing_to_propose pass_abandoned pin_none published reader_not_accepted reader_retry_disagreed
     refusal_free regression_without_difference rejected residue rounds_without_judgment

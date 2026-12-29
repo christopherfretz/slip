@@ -223,6 +223,7 @@ const HIDES_LEGACY: &str = "struct Hides : legacy::OB {\n\
 /// current instantiation too (`wp630_definition_proposals.rs`, the known wrong ones).
 #[test]
 fn wp630_a_qualifier_that_a_dependent_base_can_hide_stays_as_written() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     for (form, bases, class) in [
         (
@@ -347,6 +348,7 @@ pub(super) fn both_gcc() -> Vec<oracle::Subject> {
 /// with and without the global qualifier. These programs must stay refused then.
 #[test]
 fn wp630_a_qualifier_that_a_dependent_base_can_hide_is_not_respelled() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let row = |clang| [vec![1; gcc.len()], vec![clang]].concat();
     for (carrier, bases, object) in [
@@ -435,6 +437,7 @@ fn wp630_a_known_base_that_hides_the_new_name_gets_a_global_qualifier() {
 /// the call as written.
 #[test]
 fn wp630_known_loss_a_harmless_dependent_base_keeps_the_file() {
+    let _back_out = back_out::back_out();
     for (level, base) in [("direct", "A<T>"), ("above", "M<T>"), ("member", "P"), ("ordinary", "Z")]
     {
         for standard in ["c++20", "c++23"] {
@@ -486,6 +489,7 @@ const SPECIALIZED: &str = "template <class T> struct A {\nstruct P : legacy::B {
 /// engine and the ladders published that image, and `slip verify` said `verified`.
 #[test]
 fn wp802_a_specialization_that_adds_a_hiding_base_is_not_published() {
+    let _back_out = back_out::back_out();
     let source = format!("{HIDDEN}{HIDES_LEGACY}{}", SPECIALIZED.replace("BASE", "Hides"));
     for standard in ["c++20", "c++23"] {
         for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
@@ -507,6 +511,7 @@ fn wp802_a_specialization_that_adds_a_hiding_base_is_not_published() {
 /// A closed world changes nothing: there is no code to compare (WP-799).
 #[test]
 fn wp802_known_loss_a_specialization_whose_base_hides_nothing() {
+    let _back_out = back_out::back_out();
     let source = format!("{HIDDEN}{HIDES_LEGACY}{}", SPECIALIZED.replace("BASE", "Plain"));
     for standard in ["c++20", "c++23"] {
         for (mode, options) in LOSING_ENGINE_AND_CLOSED {
@@ -564,6 +569,7 @@ const REBINDS: &str = "namespace legacy {\nstruct Base { int m() { return 1; } }
 /// published that image, and `slip verify` said `verified`.
 #[test]
 fn wp802_a_specialization_that_rebinds_an_alias_is_not_published() {
+    let _back_out = back_out::back_out();
     let source = REBOUND.replace("ARGUMENT", "int");
     for standard in ["c++20", "c++23"] {
         for (mode, options, end) in [
@@ -589,6 +595,7 @@ fn wp802_a_specialization_that_rebinds_an_alias_is_not_published() {
 /// code to compare (WP-799).
 #[test]
 fn wp802_known_loss_an_alias_that_no_specialization_rebinds() {
+    let _back_out = back_out::back_out();
     let source = REBOUND.replace("ARGUMENT", "char");
     for standard in ["c++20", "c++23"] {
         let migrated = |mode, options| {
@@ -683,6 +690,7 @@ const ALIAS_BEFORE_A_MEMBER: &str = "namespace legacy {\nstruct B { int m() { re
 /// to 4 with Clang.
 #[test]
 fn wp802_a_dependent_base_that_hides_an_alias_before_a_member_keeps_its_value() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS), ("ordinary", &[])] {
         for (class, source) in hidden_alias("typedef OB AL; ") {
@@ -709,6 +717,7 @@ fn wp802_a_dependent_base_that_hides_an_alias_before_a_member_keeps_its_value() 
 /// undeclared identifier 'AL'`). With `--judge-rounds 20` it is published.
 #[test]
 fn wp802_a_dependent_base_without_the_alias_before_a_member_moves() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     for (mode, options) in [
         ("engine", ENGINE),

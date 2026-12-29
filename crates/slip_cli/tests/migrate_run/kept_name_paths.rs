@@ -82,6 +82,7 @@ fn run_within(
     ] {
         command.arg(flag).arg(path);
     }
+    back_out::add_to(&mut command);
     let out = command.env("SLIP_HARNESS", "1").output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout).into_owned();
     assert_eq!(out.status.code(), Some(0), "{said}\n{}", String::from_utf8_lossy(&out.stderr));
@@ -220,6 +221,7 @@ int main() { return Scan().k + Scan().l + app::other(); }
 /// refused and the run ends as it did: what the file declares is held.
 #[test]
 fn wp896_a_kept_name_without_another_spelling_is_held_as_before() {
+    let _back_out = back_out::back_out();
     // The only such name, and one beside names that have one.
     let alone = (
         "#pragma once\n#define SIZE_OF(x) int(x)\nnamespace lib { namespace tok { enum Kind : char { z }; } }\n",
@@ -250,6 +252,7 @@ fn wp896_a_kept_name_without_another_spelling_is_held_as_before() {
 /// not take the judgment that the hold needs, however few there are.
 #[test]
 fn wp896_the_judgments_that_a_hold_needs_are_left() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/lib.h\"
 namespace app::in { inline int f() { return 0; } }
 #define NS app::in
@@ -444,6 +447,7 @@ fn wp896_a_kept_name_in_many_functions_still_publishes() {
 /// what uses the names stays.
 #[test]
 fn wp896_a_group_that_no_spelling_cures_ends_as_with_its_text() {
+    let _back_out = back_out::back_out();
     let names = [(24, Cure::Nothing)];
     let users = users(&names, |_| true);
     let stayers: Vec<_> = users.iter().map(|s| &**s).collect();
@@ -459,6 +463,7 @@ fn wp896_a_group_that_no_spelling_cures_ends_as_with_its_text() {
 /// spelling that they have. Only the users of a name without a cure stay.
 #[test]
 fn wp896_the_names_that_a_failed_trial_does_not_name_keep_their_spelling() {
+    let _back_out = back_out::back_out();
     use Cure::{Nothing, Path, Rooted};
     for (tag, names, plans, judgments) in [
         ("apart", [(6, Rooted), (6, Path), (6, Rooted), (6, Path)], 1, 3),
@@ -486,6 +491,7 @@ fn wp896_the_names_that_a_failed_trial_does_not_name_keep_their_spelling() {
 /// as they are without them, which takes two judgments at least.
 #[test]
 fn wp896_few_judgments_publish_what_they_did() {
+    let _back_out = back_out::back_out();
     for cure in [Cure::Rooted, Cure::Nothing] {
         let names = [(6, cure)];
         let users = users(&names, |_| true);

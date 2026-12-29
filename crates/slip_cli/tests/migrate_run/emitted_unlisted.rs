@@ -175,6 +175,7 @@ fn held(program: &Program<'_>, compiler: &Compiler, standard: &str, mode: &str, 
 /// §1 and §10: the reader is compared and refused.
 #[test]
 fn wp713_a_reader_that_only_the_compiler_sees_is_compared() {
+    let _back_out = back_out::back_out();
     for standard in STANDARDS {
         each_wrong(standard, &LADDERS, |program, compiler, mode, ran| {
             held(program, compiler, standard, mode, &ran);
@@ -189,6 +190,7 @@ fn wp713_a_reader_that_only_the_compiler_sees_is_compared() {
 /// option: 7 -> 50, in a build without the compiler's unknown one.
 #[test]
 fn wp713_a_reader_whose_compiler_gives_no_list_publishes_nothing() {
+    let _back_out = back_out::back_out();
     let text = calls("", "dep/any.h", FORMS[0].1);
     let program = Program { tag: "no-list", file: "x.cpp", text: &text };
     let unknown = |db: &Path| {

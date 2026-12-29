@@ -166,6 +166,7 @@ fn run(case: &Case, standard: &str, mode: &str, options: &[&str]) -> (Option<i32
 
 #[test]
 fn a_defaulted_comparison_that_would_select_another_function_is_never_published() {
+    let _back_out = back_out::back_out();
     let mut wrong = Vec::new();
     for case in &cases() {
         for standard in ["c++20", "c++23"] {

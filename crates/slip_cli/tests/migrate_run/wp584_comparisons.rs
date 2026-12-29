@@ -121,6 +121,7 @@ fn verified(at: &str, root: &Path, declared: &Path, image: &Path) {
 
 #[test]
 fn wp584_a_defaulted_comparison_that_would_take_another_operator_is_not_published() {
+    let _back_out = back_out::back_out();
     let directive = "namespace legacy { using namespace third; }\n";
     let using = "namespace legacy { using third::operator==; }\n";
     let operator = "namespace legacy { inline bool operator==(E, E) { return true; } }\n";

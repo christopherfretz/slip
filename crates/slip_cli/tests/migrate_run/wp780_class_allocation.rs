@@ -516,6 +516,7 @@ fn a_class_that_is_only_placed_stays_when_a_compile_is_missing() {
 /// part of it each give their own answer, whichever ran before on that store.
 #[test]
 fn a_whole_run_and_a_partial_one_on_the_same_store_give_their_own_answers() {
+    let _back_out = back_out::back_out();
     const WHOLE: &[&str] = &[];
     const PART: &[&str] = &["--only", "/src/"];
     for mode in MODES {
