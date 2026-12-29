@@ -747,7 +747,8 @@ fn wp580_a_using_enum_does_not_stop_the_run() {
 /// `u` stay (`no_subject`), so nothing is published. This holds for each of the four
 /// forms. Before this rule the ladders published the `using enum` form with `u`
 /// staying: the name was refused there, and a refusal names its user. The judged
-/// control does let `u` stay (WP-636). Control: a dependency that does not open
+/// control writes `::ext::a`, and `u` moves (WP-896). Before, it let `u` stay
+/// (WP-636). Control: a dependency that does not open
 /// `acme::ext`.
 #[test]
 fn wp580_limit_a_kept_name_does_not_make_its_user_stay() {
@@ -781,13 +782,10 @@ fn wp580_limit_a_kept_name_does_not_make_its_user_stay() {
             let tag = format!("captured-{form}-judged-{standard}");
             let judged = &["--judged-control"];
             let run = ran_with(&tag, standard, judged, opened, &source, "legacy::u()", "");
-            assert_eq!(
-                (run.stop(), &*run.patch),
-                ("base_verified", ""),
-                "{tag}: {:?}",
-                run.summary
-            );
-            assert_eq!(stays(&run.summary), [(vec!["legacy::u()"], "diagnostic", vec!["a.cpp"])]);
+            assert_eq!(run.stop(), "refusal_free", "{tag}: {:?}", run.summary);
+            assert!(stays(&run.summary).is_empty(), "{tag}: {:?}", run.summary);
+            let moved = format!("namespace acme {{ {} }}", u.replace("ext::", "::ext::"));
+            assert!(run.added().contains(&moved.as_str()), "{tag}: {}", run.patch);
         }
         let tag = format!("captured-{form}-control");
         let run = ran_with(&tag, "c++20", ladders.1, elsewhere, &source, "legacy::u()", "");

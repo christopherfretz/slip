@@ -164,6 +164,7 @@ pub(super) fn with_engine_over<R>(
         unavailable: BTreeMap::new(),
         stopped: BTreeMap::new(),
         outside: BTreeSet::new(),
+        late: late::Late::default(),
     })
 }
 
@@ -448,6 +449,7 @@ pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> 
     Measured {
         frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
+        misnamed: failures.iter().cloned().collect(),
         units: BTreeMap::new(),
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
@@ -1267,6 +1269,133 @@ fn wp584_a_refuted_site_is_offered_the_spellings_that_are_left() {
             assert_eq!(offered(engine, &by_reader, &ledger), [&left[1..]]);
         });
     }
+}
+
+/// The kept names at 10, 30 and 50, each with the spellings `a::f` and `::a::f`, and
+/// a name at 20 that is written. The first two are one group.
+fn kept_names() -> Projection {
+    let mut pass = Sweep::default();
+    let rungs = vec![(0, write(b"acme"))];
+    let subjects = vec![ENTITY];
+    pass.proposals.add(Proposal { site: at(20), rungs, subjects, unit: vec![] });
+    for kept in [at(10), at(30), at(50)] {
+        pass.proposals.observe(kept.clone(), &[], slip_model::edits::Reason::None);
+        pass.proposals.add_late(kept, [(3, write(b"a::f")), (4, write(b"::a::f"))]);
+    }
+    pass.finish(&Offers::default(), &ContestTally::default())
+}
+
+fn with_groups<R>(p: Projection, test: impl FnOnce(&mut Engine<'_, '_>) -> R) -> R {
+    with_engine(&[], &[], p, |engine| {
+        for (lo, text) in [(10, b"f"), (30, b"f"), (50, b"g")] {
+            engine.late.groups.insert(at(lo), Some((text.to_vec(), ENTITY)));
+        }
+        test(engine)
+    })
+}
+
+/// The next choice of each group: its places and the text.
+fn chosen(engine: &mut Engine<'_, '_>, m: &Measured) -> Vec<Vec<(Site, Rung)>> {
+    let first = |c: VecDeque<late::Choice>| {
+        c.into_iter().next().map(|c| c.steps.into_iter().map(|(_, at, rung)| (at, rung)).collect())
+    };
+    engine.choices(m).unwrap().into_iter().filter_map(first).collect()
+}
+
+/// A kept name has no step among those of the other sites. A name that nothing
+/// refuted has none at all.
+#[test]
+fn wp896_a_kept_name_steps_after_the_other_sites() {
+    let p = kept_names();
+    let m = measured(&p, &[at(10), at(20)], &[]);
+    with_groups(p, |engine| {
+        let wanted = engine.wanted(&m, &protocol::Ledger::default());
+        let others: Vec<_> = wanted.into_iter().flatten().map(|(_, at, rung)| (at, rung)).collect();
+        assert_eq!(others, [(at(20), Rung::Base)]);
+        assert_eq!(chosen(engine, &m), [[(at(10), write(b"a::f"))]]);
+    });
+}
+
+/// The refused names of a group take one step. In a failed trial of two groups, the one
+/// that the failures name goes on to its next spelling and the other keeps this one.
+#[test]
+fn wp896_the_names_of_a_group_step_together() {
+    let p = kept_names();
+    let all = [at(10), at(30), at(50)];
+    let m = measured(&p, &all, &[]);
+    let both = |text: &[u8]| vec![(at(10), write(text)), (at(30), write(text))];
+    // What the image failed at, and the next choices: of `f` and of `g`.
+    let (first, second): (&[u8], &[u8]) = (b"a::f", b"::a::f");
+    for (failures, f, g) in [
+        (vec![at(30)], second, first),
+        (vec![at(50)], first, second),
+        (all.to_vec(), second, second),
+        // No name of the two is among them, so each can be the cause.
+        (vec![at(20)], second, second),
+    ] {
+        with_groups(kept_names(), |engine| {
+            assert_eq!(chosen(engine, &m), [both(first), vec![(at(50), write(first))]]);
+            let trial = engine.choices(&m).unwrap();
+            engine.late.trial = trial.into_iter().map(|mut c| c.pop_front().unwrap()).collect();
+            let id = protocol::ImageId { plan: ENTITY.0, overlay: ENTITY.0, declared: ENTITY.0 };
+            engine.late.image = Some(id);
+            let failures: BTreeSet<_> = failures.into_iter().collect();
+            engine.late.judged.insert(id, [failures.clone(), failures]);
+            engine.read_trial();
+            assert_eq!(chosen(engine, &m), [both(f), vec![(at(50), write(g))]]);
+        });
+    }
+}
+
+/// A judgment refuses another name of a group while a spelling of the group stands. From
+/// then on all names of the group step, also one that nothing refused.
+#[test]
+fn wp896_a_name_refused_later_brings_the_whole_group() {
+    let mut p = kept_names();
+    let first = write(b"a::f");
+    assert!(p.ladders.retry(&at(10), &first));
+    // Without a later failure the name that stands goes on alone.
+    let alone = measured(&p, &[at(10)], &[]);
+    let later = measured(&p, &[at(50)], &[]);
+    with_groups(p, |engine| {
+        let file = |lo| (at(lo), (b"/src/n.cpp".to_vec(), ENTITY));
+        engine.late.names = Some([10, 30, 50].map(file).into());
+        engine.late.groups.insert(at(50), engine.late.groups[&at(10)].clone());
+        let all = |text: &[u8], places: &[u64]| {
+            places.iter().map(|&lo| (at(lo), write(text))).collect::<Vec<_>>()
+        };
+        assert_eq!(chosen(engine, &later), [all(b"a::f", &[30, 50])]);
+        assert_eq!(chosen(engine, &alone), [all(b"::a::f", &[10, 30, 50])]);
+    });
+    let mut p = kept_names();
+    assert!(p.ladders.retry(&at(10), &first));
+    with_groups(p, |engine| {
+        assert_eq!(chosen(engine, &alone), [[(at(10), write(b"::a::f"))]]);
+    });
+}
+
+/// From half of the judgments on, the steps of other sites are given up if a late
+/// spelling stands in the control. The steps of the kept names are not.
+#[test]
+fn wp896_what_a_late_spelling_brought_up_has_half_of_the_judgments() {
+    with_groups(kept_names(), |engine| {
+        let m = measured(engine.p, &[at(10)], &[]);
+        let choice = engine.choices(&m).unwrap().remove(0).pop_front().unwrap();
+        let (kept, ..) = choice.steps[0].clone();
+        assert!(engine.apply(&m.frame, [&kept].into_iter()));
+        let with = measured(engine.p, &[at(20)], &[]);
+        let ledger = protocol::Ledger::default();
+        let (other, ..) = engine.wanted(&with, &ledger)[0][0].clone();
+        let half = engine.basis.args.judge_rounds.div_ceil(2);
+        let of = |delta: &Delta| [Unit::one(delta.clone())];
+        for (judges, over) in [(half - 1, false), (half, true)] {
+            engine.judges = judges;
+            assert_eq!(engine.gives_up_late(&with, &of(&other)), over);
+            assert!(!engine.gives_up_late(&with, &of(&kept)));
+            assert!(!engine.gives_up_late(&m, &of(&other)));
+        }
+        assert!(engine.next_late(&m).unwrap().is_none());
+    });
 }
 
 /// STATED LIMIT: a refuted site of an atomic group is offered nothing, nor

@@ -48,6 +48,9 @@ pub enum Delta {
 pub struct Unit {
     pub deltas: UnitId,
     pub requesters: BTreeMap<Digest, BTreeSet<Digest>>,
+    /// The deltas are one choice. A refutation is of this set, and each delta may
+    /// come back in another one. Otherwise it is of every delta.
+    pub whole: bool,
 }
 
 impl Unit {
@@ -150,6 +153,12 @@ pub trait Driver {
         reader: Digest,
         judgment: &Judgment<Self::Evidence>,
     ) -> Result<Retry<Self::Evidence>, Self::Error>;
+    /// Whether the search goes back to the control that it had before it accepted a
+    /// choice ([`Unit::whole`]), and does not try these units. That control was judged,
+    /// so this spends nothing.
+    fn goes_back(&self, _control: &Control<Self::Image, Self::Evidence>, _batch: &[Unit]) -> bool {
+        false
+    }
     /// Ask only the current control and ledger for next steps and soft repairs.
     fn propose(
         &mut self,

@@ -669,6 +669,11 @@ impl Offers {
                 .pasted
                 .get(&site.file.path)
                 .is_some_and(|offsets| offsets.range(site.lo..site.hi).next().is_some());
+            // A path names one entity, so it is no cure where two readers bound two.
+            let mut keys =
+                readers.values().filter_map(|o| Some(o.candidates.first()?.expected.key));
+            let first = keys.next();
+            let agreed = keys.all(|key| Some(key) == first);
             for (&reader, offer) in readers {
                 // Exclude only the additional T1 offer. An existing mapped
                 // write or a file spelling still goes to the full judge.
@@ -676,30 +681,43 @@ impl Offers {
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::Pasted);
                     continue;
                 }
+                let texts = offer.candidates.iter().filter_map(|c| match &c.action {
+                    JudgeAction::Replace(bytes) => Some((1 + c.rung as u32, bytes)),
+                    JudgeAction::Keep => None,
+                });
+                let rung = |(rank, bytes): (u32, &Vec<u8>)| {
+                    (rank, Rung::replace(vec![Part::Literal(bytes.clone())]))
+                };
                 if offer.original == Stance::Keep && !proposals.refused(&site.physical()) {
                     // Uncontested keeps are comparison points. A refused
-                    // site may also use another reader's alternatives.
+                    // site may also use another reader's alternatives, and
+                    // a judgment can refuse the kept text itself.
                     proposals.observe(site.physical(), &[], slip_model::edits::Reason::None);
+                    if agreed {
+                        proposals.add_late(site.physical(), texts.map(rung));
+                    }
                     continue;
                 }
-                let rungs = offer
-                    .candidates
-                    .iter()
-                    .filter_map(|c| {
-                        let JudgeAction::Replace(bytes) = &c.action else { return None };
-                        Some((1 + c.rung as u32, Rung::replace(vec![Part::Literal(bytes.clone())])))
-                    })
-                    .collect();
                 // Entity keys of written roles are not necessarily unit
                 // keys. Only the shard supplies the latter.
                 proposals.add(Proposal {
                     site: site.physical(),
-                    rungs,
+                    rungs: texts.map(rung).collect(),
                     subjects: Vec::new(),
                     unit: Vec::new(),
                 });
             }
         }
+    }
+
+    /// The place of each offer, with its file and the key of what a reader bound.
+    pub(super) fn names(
+        &self,
+    ) -> impl Iterator<Item = (slip_reduce::ladder::Site, (Vec<u8>, Digest))> {
+        self.by_site.iter().filter_map(|(site, offers)| {
+            let key = offers.values().find_map(|o| Some(o.candidates.first()?.expected.key))?;
+            Some((site.physical(), (site.file.path.clone(), key)))
+        })
     }
 
     /// Role obligations always name entities in the pre-image key space.
@@ -904,15 +922,38 @@ pub(super) mod tests {
             ],
         };
         let mut offers = Offers::default();
-        offers.by_site.insert(site.clone(), BTreeMap::from([(Digest([3; 32]), keep)]));
+        offers.by_site.insert(site.clone(), BTreeMap::from([(Digest([3; 32]), keep.clone())]));
         // The second reader supplies only a refusal. Its shard has no replacement bytes.
-        for (reason, action) in [(Reason::None, JudgeAction::Keep), (Reason::SpellRejected, write)]
-        {
+        // WP-896: without one the text is written after a failure, not before.
+        for (reason, action, late) in [
+            (Reason::None, JudgeAction::Keep, Some(write.clone())),
+            (Reason::SpellRejected, write, None),
+        ] {
             let mut proposals = Proposals::default();
             proposals.observe(site.physical(), &[expected.key], reason);
             offers.propose(&mut proposals);
-            let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+            let mut ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
             assert_eq!(offers.sweep_actions(&ladders)[&site], action, "{reason:?}");
+            let at = site.physical();
+            let rungs: Vec<_> = ladders.sites[&at].late().iter().map(|(_, r)| r.clone()).collect();
+            assert_eq!(rungs.len(), usize::from(late.is_some()), "{reason:?}");
+            for (rung, action) in rungs.iter().zip(late) {
+                assert!(ladders.retry(&at, rung));
+                assert_eq!(offers.sweep_actions(&ladders)[&site], action);
+            }
+        }
+        // WP-896: a path names one entity. It is offered where all readers bound the same.
+        for (key, late) in [(expected.key, 1), (Digest([4; 32]), 0)] {
+            let mut other = keep.clone();
+            for candidate in &mut other.candidates {
+                candidate.expected.key = key;
+            }
+            let readers = [(Digest([3; 32]), keep.clone()), (Digest([5; 32]), other)];
+            offers.by_site.insert(site.clone(), BTreeMap::from(readers));
+            let mut proposals = Proposals::default();
+            offers.propose(&mut proposals);
+            let ladders = proposals.reduce(|_, _| Base { rank: u32::MAX, start: false });
+            assert_eq!(ladders.sites[&site.physical()].late().len(), late);
         }
     }
 

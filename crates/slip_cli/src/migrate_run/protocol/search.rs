@@ -38,6 +38,8 @@ struct Search<'a, D: Driver> {
     reconciled: BTreeMap<ImageId, Readers>,
     // A whole judgment differed from the answer of record of its identity.
     contradicted: bool,
+    // The control before the first accepted choice, and what it was advertised as.
+    before: Option<(Current<D>, ImageId)>,
     // Generations in a row that spent no judgment.
     free: u64,
     out: Outcome<D::Image, D::Evidence>,
@@ -78,6 +80,7 @@ pub fn run<D: Driver>(
         compounds: vec![],
         reconciled: BTreeMap::new(),
         contradicted: false,
+        before: None,
         free: 0,
         out,
     };
@@ -187,6 +190,11 @@ impl<D: Driver> Search<'_, D> {
                     self.out.ledger.decline(&batch, "budget");
                     continue;
                 }
+                if self.before.is_some() && self.driver.goes_back(control, &batch) {
+                    halves.push(batch);
+                    self.go_back(control, &halves);
+                    break;
+                }
                 if !self.trial(control, &batch, &mut halves, &mut generation)? {
                     stopped = true;
                     self.out.forward_stop = if self.contradicted {
@@ -211,6 +219,17 @@ impl<D: Driver> Search<'_, D> {
             }
         }
         Ok(())
+    }
+
+    fn go_back(&mut self, control: &mut Current<D>, pending: &[Vec<Unit>]) {
+        for units in pending {
+            self.out.ledger.decline(units, "went_back");
+        }
+        if let Some((prior, advertised)) = self.before.take() {
+            self.out.ledger.go_back(&control.accepted, &prior.accepted);
+            self.advertised = advertised;
+            *control = prior;
+        }
     }
 
     /// Publish the control or nothing. No judgment is spent here: the control
@@ -307,9 +326,13 @@ impl<D: Driver> Search<'_, D> {
         if trial.regressed.is_empty() {
             self.out.states.push(State::Pass);
             generation.untargeted += self.observe(&judgment);
+            let accepted = control.accepted.clone();
             self.out.ledger.commit(control, batch, &judgment, self.driver.files(&image));
+            let prior = replace(control, image, id, judgment);
+            if self.before.is_none() && batch.iter().any(|unit| unit.whole) {
+                self.before = Some((Control { accepted, ..prior }, self.advertised));
+            }
             self.advertised = advertised;
-            replace(control, image, id, judgment);
         } else {
             self.out.states.push(State::Charge);
             self.charge(control, batch, &image, &judgment, trial, halves)?;
@@ -385,20 +408,20 @@ fn compare<E>(old: &Judgment<E>, new: &Judgment<E>, withdrawal: bool, trial: &mu
     }
 }
 
+/// Make this image the control, with what is accepted now. Returns the last one.
 pub(super) fn replace<I, E>(
     control: &mut Control<I, E>,
     image: I,
     id: ImageId,
     judgment: Rc<Judgment<E>>,
-) {
+) -> Control<I, E> {
     #[cfg(any(test, debug_assertions))]
     assert!(
         control.judgment.readers.iter().all(|(id, r)| !r.accepted || judgment.readers[id].accepted),
         "control regressed"
     );
-    control.image = image;
-    control.id = id;
-    control.judgment = judgment;
+    let next = Control { image, id, judgment, accepted: control.accepted.clone() };
+    std::mem::replace(control, next)
 }
 
 fn changed_input(inputs: &BTreeSet<Vec<u8>>, a: &Files, b: &Files) -> bool {

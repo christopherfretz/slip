@@ -551,3 +551,90 @@ fn wp610_equal_texts_are_one_rung_only_for_one_token_and_the_same_copies() {
         |lo| Rung::replace(vec![Piece::Copy(Range { path: b"/t.h".to_vec(), lo, hi: lo + 1 })]);
     assert_eq!(count(copy(11), copy(12)), 3);
 }
+
+fn late(at: &Site, rungs: &[(u32, &[u8])]) -> Proposals {
+    let mut p = Proposals::default();
+    p.observe(at.clone(), &[key(1)], Reason::None);
+    p.add_late(at.clone(), rungs.iter().map(|&(rank, text)| (rank, write(text))));
+    p
+}
+
+/// WP-896. A kept name has its other spellings after the base, by rank and then by
+/// text, and each text once. It starts on the base, and only `retry` leads on.
+#[test]
+fn wp896_late_rungs_follow_the_base() {
+    let s = site(1, 2);
+    let mut p = late(&s, &[(4, b"::a::f"), (3, b"b::f"), (3, b"a::f")]);
+    // Another reader has one of them at another rank.
+    p.add_late(s.clone(), [(5, write(b"a::f")), (2, write(b"::a::f"))]);
+    let mut ls = p.reduce(terminal);
+    let l = &ls.sites[&s];
+    assert_eq!((l.chosen(), l.number(), l.rungs().len()), (&Rung::Base, 0, 1));
+    let order = [write(b"::a::f"), write(b"a::f"), write(b"b::f")];
+    assert_eq!(l.after_chosen().collect::<Vec<_>>(), order.iter().collect::<Vec<_>>());
+    assert_eq!(l.late().iter().map(|(rank, _)| *rank).collect::<Vec<_>>(), [2, 3, 3]);
+    // The ladder loop repairs at the base, as without them.
+    assert!(!ls.advance(&s));
+    assert_eq!(ls.sites[&s].chosen(), &Rung::Base);
+    for (n, rung) in order.iter().enumerate() {
+        assert!(ls.retry(&s, rung));
+        let l = &ls.sites[&s];
+        assert_eq!((l.chosen(), l.number()), (rung, n + 1));
+        assert_eq!(l.after_chosen().count(), 2 - n);
+        assert!(!ls.advance(&s));
+    }
+    ls.undo(&s);
+    assert_eq!(ls.sites[&s].number(), 0);
+}
+
+/// WP-896. A place that a reader refuses, that a reader writes, or that is in a unit
+/// has the ladder that it has without late rungs, in every order of the calls.
+#[test]
+fn wp896_a_refused_a_written_and_a_tied_place_have_no_late_rung() {
+    type Rest = fn(&mut Proposals);
+    let rest: [Rest; 5] = [
+        |p| p.observe(site(1, 2), &[key(3)], Reason::SpellRejected),
+        |p| p.add(offer(&site(1, 2), 1, b"x", 3)),
+        |p| p.tie([&site(1, 2), &site(5, 6)]),
+        // The body of a macro has the place.
+        |p| {
+            let body = Range { path: b"/t.h".to_vec(), lo: 0, hi: 9 };
+            p.join_body(&site(0, 9), &body);
+        },
+        |p| p.reserve_definitions(&BTreeMap::from([(b"/t.h".to_vec(), BTreeMap::from([(0, 9)]))])),
+    ];
+    let at = site(1, 2);
+    for (n, rest) in rest.into_iter().enumerate() {
+        let run = |with: bool, first: bool| {
+            let mut p = late(&at, &[]);
+            if first {
+                rest(&mut p);
+            }
+            if with {
+                p.add_late(at.clone(), [(3, write(b"a::f"))]);
+            }
+            if !first {
+                rest(&mut p);
+            }
+            p.reduce(terminal)
+        };
+        // The last two take from the table what is in it, and run after the offers.
+        for first in if n < 3 { vec![true, false] } else { vec![false] } {
+            let with = run(true, first);
+            assert!(with.sites[&at].late().is_empty(), "{n}");
+            assert_eq!(with, run(false, first), "{n}");
+        }
+    }
+}
+
+/// WP-896. A late rung is no proposal: a write that crosses the place keeps its own.
+#[test]
+fn wp896_a_late_rung_reserves_no_range() {
+    let (kept, written) = (site(1, 5), site(3, 8));
+    let mut p = late(&kept, &[(1, b"a::f")]);
+    p.add(offer(&written, 9, b"x", 1));
+    let ls = p.reduce(terminal);
+    assert!(ls.dropped.is_empty());
+    assert_eq!((ls.sites[&kept].number(), ls.sites[&written].number()), (0, 1));
+    assert_eq!(ls.sites[&kept].late().len(), 1);
+}

@@ -17,6 +17,10 @@ pub(super) type Answers = BTreeMap<protocol::Digest, protocol::Reader>;
 pub(super) struct Measured {
     pub frame: Frame,
     pub failures: BTreeSet<Site>,
+    /// Those where the name itself failed: an error is there, or the name was not
+    /// confirmed to bind what it bound. At any other a row only points to the name,
+    /// as when its argument changed (WP-896).
+    pub misnamed: BTreeSet<Site>,
     /// The moving units that a rejection names without a site, and why.
     pub units: BTreeMap<Digest, &'static str>,
     /// Those around what a rejection names, and why. See [`blame::Round`].
@@ -341,6 +345,7 @@ impl Engine<'_, '_> {
             self.p.flush(self.basis, round, &self.counts, None)?;
         }
         let publishes = only.is_none() && judged.publishes();
+        let misnamed = self.misnamed(&judged.blame.failures, &requests, &rows);
         let unverified = checked.observers.iter().filter(|o| o.tier == MigrationTier::Unverified);
         let unaccepted = &judged.verdict.unaccepted;
         let unverified = unverified
@@ -349,6 +354,7 @@ impl Engine<'_, '_> {
         let evidence = Measured {
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
+            misnamed,
             units: judged.blame.units,
             around: judged.blame.around,
             errors: judged.blame.errors,
@@ -365,6 +371,31 @@ impl Engine<'_, '_> {
             unchanged: report.identical().clone(),
         };
         Ok(protocol::Judgment { evidence, readers })
+    }
+
+    fn misnamed(
+        &self,
+        failures: &BTreeMap<Site, &'static str>,
+        requests: &Requests,
+        rows: &Rows,
+    ) -> BTreeSet<Site> {
+        let itself = |at: &Site, why: &str| {
+            why != "finding" || self.p.checked_slots.get(at) != Some(&SiteAnswer::Confirmed)
+        };
+        let mut out = BTreeSet::new();
+        for (at, why) in failures {
+            if itself(at, why) {
+                out.insert(at.clone());
+            }
+        }
+        for (at, readers) in requests {
+            let mut asked =
+                readers.iter().flat_map(|(&id, asked)| asked.iter().map(move |&r| (id, r)));
+            if asked.any(|row| rows.all.get(&row).is_some_and(|(why, _)| itself(at, why))) {
+                out.insert(at.clone());
+            }
+        }
+        out
     }
 
     /// The files the reader opened. When that is not known, every file it

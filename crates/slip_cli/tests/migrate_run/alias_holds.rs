@@ -668,17 +668,17 @@ fn limit_a_directive_through_an_alias_in_a_moved_opening_publishes_nothing() {
     ends("buried", &program, [stopped, stopped, ("refusal_free", 3)]);
 }
 
-/// A STATED LIMIT, not wanted behaviour. There is no alias here: after the move the directive
-/// brings a namespace `L` of the destination beside the program's own. The judged control
-/// finds no unit to keep back. The other modes keep `f`.
+/// There is no alias here: after the move the directive brings a namespace `L` of the
+/// destination beside the program's own. No unit can be kept back for that, and the judged
+/// control writes `::L::f` (WP-896). The other modes keep `f`.
 #[test]
-fn limit_a_directive_that_brings_a_namespace_of_the_destination_publishes_nothing() {
+fn a_directive_that_brings_a_namespace_of_the_destination_gets_the_path_written() {
     let dep = "#pragma once\nnamespace acme { namespace L { inline int f() { return 50; } } }\n";
     let main = "#include \"dep/d.h\"\n#include \"h.h\"\nnamespace L { inline int f() { return 7; } }\n\
                 using namespace legacy;\nint main() { return L::f(); }\n";
     let files = [("dep/d.h", dep), ("h.h", OWNED)];
     let kept = ("refusal_free", 3);
-    ends("brings", &Program(main, &files, ""), [("rejected", 0), kept, kept]);
+    ends("brings", &Program(main, &files, ""), [("refusal_free", 4), kept, kept]);
 }
 
 /// The target is the inline namespace itself, which the new target names too.

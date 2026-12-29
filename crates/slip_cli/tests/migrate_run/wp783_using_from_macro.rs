@@ -139,8 +139,8 @@ fn refused(tag: &str, main: &str, extra: &[(&str, &str)], value: i32) {
 }
 
 /// The macro's body says `bits::f`, and in `acme` that is another function. The
-/// using-declaration cannot move. Once a kept name can be written in full (WP-777),
-/// the engine moves `go` alone with the call `::legacy::f(1)`, which returns 1 too.
+/// using-declaration cannot move. The engine tries the call as `::legacy::f(1)`
+/// (WP-896), but in that image `legacy` has no `f`, so `go` stays with it.
 #[test]
 fn wp783_a_name_relative_to_where_the_macro_stands_is_not_published() {
     let dep = "#pragma once
@@ -151,9 +151,8 @@ namespace bits { inline int f(int) { return 1; } }\n#define ENABLE() using bits:
 
 /// No macro here. `using namespace legacy;` is rewritten to `acme`, where a better
 /// `z` waits: that image returns 10 for 3. The right image has the call as `::z(1)`.
-/// The engine publishes it once a kept name can be written in full (WP-777), and the
-/// program still returns 3. The ladders and an ordinary run then still publish
-/// nothing.
+/// `z` is in neither namespace, and the planner offers no other spelling of it, so the
+/// engine has none to write (WP-896).
 #[test]
 fn wp783_a_rewritten_directive_that_changes_a_call_is_not_published() {
     let dep = "#pragma once
