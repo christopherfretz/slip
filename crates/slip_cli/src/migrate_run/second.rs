@@ -417,6 +417,8 @@ pub(super) struct Refusal {
     /// Verify cannot decide the reader, and the comparison found no
     /// difference and names nothing: the rows of verify stand.
     pub open: bool,
+    /// It names no symbol, as when the image does not compile (WP-952).
+    pub failed: bool,
 }
 
 impl Refusal {
@@ -756,8 +758,9 @@ impl Second {
             let verify = level.map_or("", |o| o.tier.name());
             let (why, first) = (why.clone(), first.clone());
             let open = undecided && !differs && movers.is_empty();
+            let failed = matches!(answer, Answer::Refused { first: None, .. });
             let refusal =
-                Refusal { why, first, movers, nameless, unlisted, verify, undecided, open };
+                Refusal { why, first, movers, nameless, unlisted, verify, undecided, open, failed };
             doubt(&mut images.doubts, *observer, &refusal);
             verdict.unaccepted.insert(*observer);
             // Verify's list has it already where verify does not accept it.
@@ -901,9 +904,11 @@ impl Images {
         said.flat_map(|said| said.undecided.iter().map(|(id, u)| (*id, u.open.is_none())))
     }
 
-    /// Whether the comparison was asked about every reader of `image`.
-    pub fn compared(&self, image: Digest) -> bool {
-        self.said.get(&image).is_some_and(|said| said.asked.len() == said.readers)
+    /// Whether the comparison was asked about every reader of `image` apart from
+    /// `waived`: one that verify refuses for a difference is not asked about.
+    pub fn compared(&self, image: Digest, waived: &BTreeSet<Digest>) -> bool {
+        let all = |said: &Said| said.asked.union(waived).count() == said.readers;
+        self.said.get(&image).is_some_and(all)
     }
 
     fn held(&self, image: Option<Digest>) -> &[Held] {

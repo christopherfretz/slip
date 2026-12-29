@@ -68,7 +68,7 @@ usage: slip plan [--closed-world] --db [<name>=]<compile_commands.json>...  [--s
                   --from <namespace> --to <namespace>
                   --owned <path>... [--readonly <path>]... [--rebuilt <path>]...
                   [--unlisted-readonly]
-                  [--policy <file>] [--format text|json] [--relative-to <dir>]
+                  [--steps <file>] [--format text|json] [--relative-to <dir>]
                   [the store, selection, memory, timeout and worker options of parse]
        slip census start-up --db [<name>=]<compile_commands.json>... --out <dir>
                   [the selection, memory, timeout and worker options of parse]
@@ -1669,6 +1669,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--unobserved",
         "--unlisted-readonly",
         "--policy",
+        "--steps",
         "--max-rounds",
         "--max-pins",
         "--residue-budget",
@@ -1729,7 +1730,7 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     let rebuilt: Vec<PathBuf> = values.all("--rebuilt").map(PathBuf::from).collect();
     let unobserved: Vec<PathBuf> = values.all("--unobserved").map(PathBuf::from).collect();
     let unlisted_readonly = values.flag("--unlisted-readonly");
-    let policy = values.one("--policy").map(PathBuf::from);
+    let policy = steps_file(&values)?;
     let max_rounds = values.number("--max-rounds", 1)?.unwrap_or(DEFAULT_MIGRATE_MAX_ROUNDS);
     let max_pins = values.number("--max-pins", 0)?;
     let residue_budget = values.number("--residue-budget", 0)?;
@@ -1834,6 +1835,14 @@ fn parse_migrate_run(args: &[OsString]) -> Result<Invocation, UsageError> {
     }))
 }
 
+/// `--steps <file>`, or `--policy <file>`, its name before WP-952.
+fn steps_file(values: &Values) -> Result<Option<PathBuf>, UsageError> {
+    match (values.one("--steps"), values.one("--policy")) {
+        (Some(_), Some(_)) => usage("`--steps` and `--policy` name the same file: give one"),
+        (steps, policy) => Ok(steps.or(policy).map(PathBuf::from)),
+    }
+}
+
 /// `--compiler <as written>=<path>`, `--allow-not-compiled=<as written>` and
 /// `--allow-not-asked=<as written>`.
 fn parse_compilers(values: &Values) -> Result<Compilers, UsageError> {
@@ -1869,6 +1878,7 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
         "--rebuilt",
         "--unlisted-readonly",
         "--policy",
+        "--steps",
         "--format",
         "--relative-to",
     ];
@@ -1893,7 +1903,7 @@ fn parse_migrate_survey(args: &[OsString]) -> Result<Invocation, UsageError> {
     let readonly: Vec<PathBuf> = values.all("--readonly").map(PathBuf::from).collect();
     let rebuilt: Vec<PathBuf> = values.all("--rebuilt").map(PathBuf::from).collect();
     let unlisted_readonly = values.flag("--unlisted-readonly");
-    let policy = values.one("--policy").map(PathBuf::from);
+    let policy = steps_file(&values)?;
     let format = match values.one("--format") {
         None => SurveyFormat::Text,
         Some(v) if v.to_str() == Some("text") => SurveyFormat::Text,

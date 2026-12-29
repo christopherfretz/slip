@@ -6,6 +6,7 @@ use std::path::Path;
 use slip_model::migrate::PolicyKind;
 use slip_reduce::fold::FoldOutput;
 
+use super::waive::Accepted;
 use super::{Failure, Result, RoundSummary};
 
 /// The stop word, and the `plan_state`, of a run that judged an image and
@@ -48,10 +49,13 @@ impl Share {
         }
     }
 
-    /// The first line of a run that publishes. No unit writes a waiver yet.
-    pub fn line(self) -> String {
+    /// The first line of a run that publishes, with the readers that only the
+    /// steps file accepts (WP-952).
+    pub fn line(self, waived: Option<&Accepted>) -> String {
         let Self { moved, owned, declared } = self;
-        format!("moved {moved}/{owned}, declared stays {declared}, waived 0")
+        let readers = waived.map_or(0, |waived| waived.each().len());
+        let differing = waived.map(Accepted::first_line).unwrap_or_default();
+        format!("moved {moved}/{owned}, declared stays {declared}, waived {readers}{differing}")
     }
 
     /// The `plan_state` of a run that stopped with `stop`. `state` is the one of
@@ -111,7 +115,7 @@ mod tests {
         for (share, stop, before, state) in cases {
             assert_eq!(share.plan_state(stop, before), state, "{share:?} {stop}");
         }
-        assert_eq!(share(2, 3, 1).line(), "moved 2/3, declared stays 1, waived 0");
+        assert_eq!(share(2, 3, 1).line(None), "moved 2/3, declared stays 1, waived 0");
     }
 
     #[test]

@@ -810,6 +810,8 @@ pub(super) struct Round {
     pub refutations: Vec<super::issues::Issue>,
     rows: Vec<Value>,
     counts: BTreeMap<String, u64>,
+    /// The readers that have a row, with None for one of the image.
+    whose: BTreeSet<Option<Digest>>,
 }
 
 impl Round {
@@ -859,6 +861,7 @@ impl Round {
             }
         };
         *self.counts.entry(name.into()).or_default() += 1;
+        self.whose.insert(reader);
         self.rows.push(json_obj(vec![
             ("reader", reader.as_ref().map_or(Value::Null, digest)),
             ("reason", Value::Str(reason.into())),
@@ -1058,6 +1061,11 @@ impl Round {
 
     pub fn can_accept(&self) -> bool {
         self.no_verdict.is_empty() && self.counts.values().all(|&n| n == 0)
+    }
+
+    /// The readers that have a row; None if something else is wrong too.
+    pub fn only_readers(&self) -> Option<BTreeSet<Digest>> {
+        self.whose.iter().copied().collect::<Option<_>>().filter(|_| self.no_verdict.is_empty())
     }
 
     pub fn retry(&self, changed: bool) -> bool {

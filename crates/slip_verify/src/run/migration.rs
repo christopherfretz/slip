@@ -559,6 +559,34 @@ impl Report {
         rows.collect()
     }
 
+    /// The readers that verify refuses for the findings of their shards alone, so
+    /// that who looks at each of these looks at all that speaks against them
+    /// (WP-952). Not one of which a row may not show (rules `r5` and `inputs`),
+    /// nor one with a changed string or a pattern that no finding has. As for
+    /// [`Report::migration_undecided`], what bars the run is left to the gates.
+    pub fn migration_refused_by_rows(&self) -> BTreeSet<Digest> {
+        if self.pattern_premise.requested && !self.closed_world_complete() {
+            return BTreeSet::new();
+        }
+        let shown = |reason: &Reason| match reason {
+            Reason::TierRule { rule } => !matches!(rule.as_str(), "r5" | "inputs"),
+            Reason::Finding { .. }
+            | Reason::Consequence { .. }
+            | Reason::Stale { .. }
+            | Reason::Spelling { .. }
+            | Reason::OwnershipPending => true,
+            _ => false,
+        };
+        let acceptance = self.acceptance();
+        let refused = acceptance.observers.iter().filter(|o| {
+            let entry = self.not_verified.get(&o.position);
+            o.tier == Tier::NotAccepted
+                && o.reasons.iter().all(shown)
+                && entry.is_some_and(|e| e.state == State::Mismatch && e.independent.is_none())
+        });
+        refused.map(|o| o.observer).collect()
+    }
+
     /// The readers that an edit reaches and in which a row is undecided,
     /// accepted by outcome or not.
     pub fn migration_with_undecided_rows(&self) -> BTreeSet<Digest> {

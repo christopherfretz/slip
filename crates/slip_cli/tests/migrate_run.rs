@@ -3847,6 +3847,8 @@ mod refuted_name_holds;
 mod static_init_5584;
 #[path = "migrate_run/static_texts_5584.rs"]
 mod static_texts_5584;
+#[path = "migrate_run/steps_file.rs"]
+mod steps_file;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]
 mod unnamed_namespace_uses;
 #[path = "migrate_run/unsearched_places.rs"]

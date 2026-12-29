@@ -447,6 +447,8 @@ fn wp636_a_reader_is_past_cure_for_the_same_cause_in_both_images() {
 pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> Measured {
     let rows = BTreeMap::from([(READER.0, protocol::Readers::from([ENTITY.0]))]);
     Measured {
+        but_for: None,
+        by_rows: BTreeSet::new(),
         frame: Frame::capture(p),
         failures: failures.iter().cloned().collect(),
         misnamed: failures.iter().cloned().collect(),

@@ -41,6 +41,10 @@ pub(super) struct Measured {
     pub found: Vec<Found>,
     pub evidence: Evidence,
     pub publishes: bool,
+    /// The readers but for which it would, if nothing else is wrong (WP-952).
+    pub but_for: Option<BTreeSet<Digest>>,
+    /// The readers that verify refuses for findings alone.
+    pub by_rows: BTreeSet<Digest>,
     /// The readers of tier `unverified`, with their reasons, and whether
     /// verify accepts them all the same.
     pub unverified: Vec<(Digest, String, bool)>,
@@ -175,13 +179,18 @@ impl Basis<'_> {
     /// All findings of a reader in one round, as the judge wrote them. The
     /// report names a reader only with those that reject it by themselves.
     fn findings(&self, round: u64, id: Digest) -> Result<Vec<Finding>> {
+        let verdict = self.verified(round, id)?.and_then(|shard| shard.verdict);
+        Ok(verdict.map(|v| v.findings).unwrap_or_default())
+    }
+
+    /// What verify wrote of a reader in one round.
+    pub(super) fn verified(&self, round: u64, id: Digest) -> Result<Option<Shard>> {
         let bytes = self
             .store
             .read_shard(&self.plan_id, Phase::Verify, round, &id)
             .map_err(|e| commands::store_failure(self.store.root(), &e))?;
         let shard = bytes.map(|b| Shard::from_bytes(&b)).transpose();
-        let shard = shard.map_err(|e| Failure::Input(format!("judged control rows: {e}")))?;
-        Ok(shard.and_then(|s| s.verdict).map(|v| v.findings).unwrap_or_default())
+        shard.map_err(|e| Failure::Input(format!("judged control rows: {e}")))
     }
 }
 
@@ -372,6 +381,8 @@ impl Engine<'_, '_> {
             .map(|o| (o.observer, reasons(o), !unaccepted.contains(&o.observer)))
             .collect();
         let evidence = Measured {
+            but_for: judged.but_for().filter(|_| only.is_none()).cloned(),
+            by_rows: report.migration_refused_by_rows(),
             frame: Frame::capture(self.p),
             failures: judged.blame.failures.into_keys().collect(),
             misnamed,
