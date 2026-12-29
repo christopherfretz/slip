@@ -231,7 +231,10 @@ fn wp794_a_substitution_in_the_standard_library_in_the_closed_world() {
             let first = first_rejection(&ran.summary);
             let [reader] = &first[..] else { panic!("{}: {first:?}", ran.at) };
             assert!(reader.starts_with(&format!("u00.cpp: unverified: {OTHER}")), "{reader}");
-            assert!(reader.contains("`testb %al, %al` is gone"), "{reader}");
+            // The test of what the constant answered.
+            let gone =
+                if cfg!(target_arch = "aarch64") { "and w0, w0, 255" } else { "testb %al, %al" };
+            assert!(reader.contains(&format!("`{gone}` is gone")), "{reader}");
         } else {
             left_open(&ran, OTHER);
             let stop = Some("reader_not_accepted");
