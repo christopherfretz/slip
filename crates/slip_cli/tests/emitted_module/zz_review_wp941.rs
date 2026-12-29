@@ -189,3 +189,21 @@ fn zz_review_wp941_a_use_before_the_save_beside_a_saved_one_is_refused() {
     let found = compared(&source, &image);
     assert!(matches!(found.verdict, Verdict::Differs { .. }), "{found:?}");
 }
+
+/// Two bodies of one reader that are equal by an exchange are both listed.
+#[test]
+fn zz_review_wp941_each_exchanged_body_is_listed() {
+    let source = x86("\tmovq\t%rdi, %rbx\n\tmovq\t%rsi, %r12\n");
+    let image = x86("\tmovq\t%rdi, %r12\n\tmovq\t%rsi, %rbx\n");
+    let second = |text: &str| {
+        text.replace("\tf\n", "\tg\n")
+            .replace(",f\n", ",g\n")
+            .replace("\tf, ", "\tg, ")
+            .replace("\nf:\n", "\ng:\n")
+    };
+    let two = |text: &str| {
+        format!("{text}{}", second(text).replace("\t.ident\t\"GCC: (GNU) 14.2.0\"\n", ""))
+    };
+    let found = compared(&two(&source), &two(&image));
+    assert_eq!((found.verdict, found.exchanged.len()), (Verdict::Equal, 2), "{}", two(&source));
+}
