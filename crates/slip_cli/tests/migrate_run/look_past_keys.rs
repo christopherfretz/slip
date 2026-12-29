@@ -1,7 +1,7 @@
 //! WP-950, `spec/landed/migrate/WP-950.md`: which redefinitions are conflicts, and
 //! of whom. The rule, the image and the other declaration have to give one key.
-use super::conflict_list::{STANDARDS, entities, items, strings};
-use super::look_past::{CLASS, REDEFINED, listed, of, past, run, run_with};
+use super::conflict_list::{STANDARDS, entities, id, items, strings};
+use super::look_past::{CLASS, REDEFINED, listed, of, past, run, run_with, seen_past};
 use super::*;
 
 /// One header, and a program that includes it first.
@@ -102,10 +102,11 @@ fn wp950_two_expansions_of_one_macro_are_two_collisions() {
     let def = "#pragma once\n#define PICK(P) inline int pick(P) { return 1; }\n";
     for standard in STANDARDS {
         for types in [&["char", "int"][..], &["char", "int", "long", "float"]] {
-            let all: String = types.iter().map(|of| format!("PICK({of}) ")).collect();
-            let taken = format!("#pragma once\nnamespace neu {{ {all}}}\n");
+            let all: Vec<_> = types.iter().map(|of| format!("PICK({of})")).collect();
+            let all = all.join(" ");
+            let taken = format!("#pragma once\nnamespace neu {{ {all} }}\n");
             let main = format!(
-                "#include \"def.h\"\n#include \"dep/neu.h\"\nnamespace old {{ {all}}}\n\
+                "#include \"def.h\"\n#include \"dep/neu.h\"\nnamespace old {{ {all} }}\n\
                  int main() {{ return old::pick(1) + old::pick('a') - 2; }}\n"
             );
             let files = [("def.h", def), ("dep/neu.h", &*taken)];
@@ -240,7 +241,7 @@ fn wp950_what_an_opening_keeps_back_stays_beside_the_collision() {
     let taken = "#pragma once\nnamespace neu { struct T { int v; }; \
                  inline int pick(char) { return 1; } }\n";
     let v = "#pragma once\nnamespace old { struct V; }\n";
-    let files = [("table.def", super::refused_openings::TABLE), ("v.h", v), ("dep/neu.h", taken)];
+    let files = [("table.def", refused_openings::TABLE), ("v.h", v), ("dep/neu.h", taken)];
     for standard in STANDARDS {
         let root = test_root(&format!("wp950-opening-{standard}"));
         let (list, _) = listed(&root, main, &files, standard, &[]);
