@@ -161,6 +161,7 @@ fn the_three_modes_can_agree_beside_a_refused_opening() {
 /// for a diagnostic in the template and keeps all that the reader reads.
 #[test]
 fn limit_a_rejection_after_a_mover_stays_ends_the_engine_and_not_the_ladders() {
+    let _back_out = back_out::back_out();
     let equal = "inline bool operator==(const Mask &a, const Mask &b) { return a.bits == b.bits; }
 inline bool operator==(const Other &a, const Other &b) { return a.o == b.o; }\n";
     let main = "int main() { return legacy::same(legacy::Mask(), legacy::Mask()) + \
@@ -213,6 +214,7 @@ inline int use() { return MADE().n; }\n}\n";
 /// step after a rejection that keeps the unit around an error (`use`).
 #[test]
 fn limit_an_error_elsewhere_ends_the_ladders_and_not_the_engine() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let class = |i| format!("struct T{i} {{ int a = {i}; }};\n");
     let six: String = (0..6).map(class).collect();
@@ -256,6 +258,7 @@ class D0 { friend struct T0; public: int d = 0; };\nstruct D1 : T1 { int e = 1; 
 /// publishes nothing, with or without this rule.
 #[test]
 fn limit_a_concept_over_a_class_that_stays_ends_the_ladders() {
+    let _back_out = back_out::back_out();
     let each = |text: fn(usize) -> String| (0..6).map(text).collect::<String>();
     let types = each(|i| format!("struct T{i} {{ int a = {i}; }};\n"));
     let sum = each(|i| format!(" + legacy::T{i}{{}}.a"));
@@ -422,6 +425,7 @@ fn an_opening_that_a_macro_body_writes_counts_as_written() {
 /// judged. No plan is made for one either, and nothing is reported to stay.
 #[test]
 fn a_run_without_every_reader_keeps_no_mover_back() {
+    let _back_out = back_out::back_out();
     let mut files = header(&[BOTH, FN, MASK, OTHER].concat(), false);
     let main = main_file(&["a.h", "c.h"], &[SIZED, SUM].concat());
     files.extend([("c.h", SIZES.into()), main, ("../b.cpp", "int g() { return 0; }\n".into())]);

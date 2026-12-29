@@ -38,6 +38,7 @@ const SPELLED: &str = "__attribute__((noinline)) int spelled() {
 /// writes a local copy of the member without its unused argument.
 #[test]
 fn wp863_a_difference_in_a_member_keeps_its_class() {
+    let _back_out = back_out::back_out();
     let forms = [
         ("plain", format!("struct K {{ {SPELLED} }};"), "K"),
         ("unnamed", format!("namespace {{ struct K {{ {SPELLED} }}; }}"), "K"),
@@ -76,6 +77,7 @@ int main() {{ return legacy::{name}{{}}.spelled() + legacy::Free{{4}}.v; }}\n"
 /// one object: 11 and not 7. Clang gives the object another name.
 #[test]
 fn wp863_a_static_local_keeps_its_function() {
+    let _back_out = back_out::back_out();
     let main = "extern __attribute__((weak)) int taken __asm__(\"_ZZN4acme5countEvE1n\");
 namespace legacy {
 struct Free { int v; };
@@ -107,6 +109,7 @@ int main() { return legacy::count() + legacy::Free{4}.v + (&taken ? taken : 0); 
 /// nothing, and then all of the file stays. `E` alone would do.
 #[test]
 fn wp863_limit_the_type_descriptor_of_an_enumeration_has_no_owner() {
+    let _back_out = back_out::back_out();
     let main = "namespace legacy {
 enum class E { a };
 struct Free { int v; };

@@ -89,18 +89,21 @@ const OPERATOR: &str = "emitted: legacy::operator==(const ext::G &, const ext::G
 
 #[test]
 fn wp636_a_defaulted_equality_keeps_its_operator() {
+    let _back_out = back_out::back_out();
     let main = [EQUAL, &function(LOCAL, "L{{1}} == L{{2}} ? 40 : 0"), CALL].concat();
     not_parted("equal", &main, &[], &[F, OPERATOR], 4);
 }
 
 #[test]
 fn wp636_a_defaulted_equality_used_for_an_inequality_keeps_its_operator() {
+    let _back_out = back_out::back_out();
     let main = [EQUAL, &function(LOCAL, "L{{1}} != L{{2}} ? 0 : 40"), CALL].concat();
     not_parted("unequal", &main, &[], &[F, OPERATOR], 4);
 }
 
 #[test]
 fn wp636_a_defaulted_three_way_comparison_keeps_its_operator() {
+    let _back_out = back_out::back_out();
     let main = "#include <compare>
 #include \"dep/dep.h\"
 namespace ext { struct G { int v; }; }
@@ -117,6 +120,7 @@ namespace legacy { inline Order operator<=>(const ext::G &a, const ext::G &b) { 
 /// The defaulted `<=>` has a written result type, so it calls `==` and `<`.
 #[test]
 fn wp636_a_three_way_comparison_made_of_two_operators_keeps_them() {
+    let _back_out = back_out::back_out();
     let less = "#include <compare>
 template <class T> bool operator<(const T &, const T &) { return false; }
 namespace legacy { inline bool operator<(const ext::G &a, const ext::G &b) { return a.v < b.v; } }
@@ -131,6 +135,7 @@ namespace legacy { inline bool operator<(const ext::G &a, const ext::G &b) { ret
 
 #[test]
 fn wp636_a_defaulted_equality_of_a_base_and_of_an_array_keeps_its_operator() {
+    let _back_out = back_out::back_out();
     let base = "struct A { ext::G g; bool operator==(const A &) const = default; };
 struct L : A { bool operator==(const L &) const = default; };";
     let array = "struct L { ext::G g[1]; bool operator==(const L &) const = default; };";
@@ -142,6 +147,7 @@ struct L : A { bool operator==(const L &) const = default; };";
 
 #[test]
 fn wp636_a_defaulted_equality_in_a_lambda_keeps_its_operator() {
+    let _back_out = back_out::back_out();
     let f = format!(
         "namespace legacy {{ inline auto f = [] {{ {LOCAL} \
          return SIZE() + (L{{{{1}}}} == L{{{{2}}}} ? 40 : 0); }}; }}\n"
@@ -151,6 +157,7 @@ fn wp636_a_defaulted_equality_in_a_lambda_keeps_its_operator() {
 
 #[test]
 fn wp636_a_defaulted_equality_in_a_member_of_a_staying_class_keeps_its_operator() {
+    let _back_out = back_out::back_out();
     let class = format!(
         "namespace legacy {{ struct K {{ char c[SIZE()]; int f() {{ {LOCAL} \
          return (int)sizeof(c) + (L{{{{1}}}} == L{{{{2}}}} ? 40 : 0); }} }}; \
@@ -164,6 +171,7 @@ fn wp636_a_defaulted_equality_in_a_member_of_a_staying_class_keeps_its_operator(
 /// The other way round: the operator has the macro and stays, and `f` would move.
 #[test]
 fn wp636_a_defaulted_equality_stays_with_its_operator() {
+    let _back_out = back_out::back_out();
     let equal = EQUAL.replace("return a.v == b.v;", "return SIZE() > 0 && a.v == b.v;");
     let f = function(LOCAL, "L{{1}} == L{{2}} ? 40 : 0").replace("SIZE()", "4");
     let stays = "finding: legacy::operator==(const ext::G &, const ext::G &)";
@@ -175,6 +183,7 @@ fn wp636_a_defaulted_equality_stays_with_its_operator() {
 /// better operator for one of them.
 #[test]
 fn wp636_a_defaulted_equality_beside_the_template_of_a_library_keeps_its_operator() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/dep.h\"
 namespace ext { template <class D> struct Num { int v; }; struct G : Num<G> {};
 template <class D> bool operator==(const Num<D> &, const Num<D> &) { return true; } }
@@ -188,6 +197,7 @@ namespace legacy { inline bool operator==(const ext::G &a, const ext::G &b) { re
 /// nothing with it, is published.
 #[test]
 fn wp636_a_defaulted_equality_in_a_header_keeps_its_operator() {
+    let _back_out = back_out::back_out();
     let f = function(LOCAL, "L{{1}} == L{{2}} ? 40 : 0").replace("int f()", "inline int f()");
     let header = ["#pragma once\n", EQUAL, &f].concat();
     let alone =
@@ -199,6 +209,7 @@ fn wp636_a_defaulted_equality_in_a_header_keeps_its_operator() {
 /// The same class at namespace scope is right: it has a digest of its own.
 #[test]
 fn wp636_a_defaulted_equality_at_namespace_scope_keeps_its_operator() {
+    let _back_out = back_out::back_out();
     let class = "namespace legacy { struct N { ext::G g; bool operator==(const N &) const = default; }; }\n";
     let main = [EQUAL, class, &function("", "N{{1}} == N{{2}} ? 40 : 0"), CALL].concat();
     for standard in ["c++20", "c++23"] {
@@ -235,6 +246,7 @@ inline std::strong_ordering operator<=>(const ext::G &a, const ext::G &b) { retu
 /// ordinary run keeps the two together and moves something else.
 #[test]
 fn wp636_a_class_template_is_not_parted_from_the_operator_of_its_comparison() {
+    let _back_out = back_out::back_out();
     const EQUAL: &str = "bool operator==(const N &) const = default;";
     const SIZE: &str = "static int s() { return SIZE(); }";
     let of = |member: &str, size: &str, compare: &str| {

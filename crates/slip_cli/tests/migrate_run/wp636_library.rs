@@ -91,6 +91,7 @@ fn wp636_nothing_stays_for_a_skipped_include_of_a_system_header() {
 /// moves (WP-794).
 #[test]
 fn wp636_a_library_without_a_digest_holds_back_only_what_its_reader_reads() {
+    let _back_out = back_out::back_out();
     let open = "the plan is not of a closed world, and another build may use what no command here \
                 emits: all that t.cpp reads";
     for (name, cause, what) in [
@@ -115,6 +116,7 @@ fn wp636_a_library_without_a_digest_holds_back_only_what_its_reader_reads() {
 /// that it reads move.
 #[test]
 fn wp636_a_unit_with_a_difference_stays_before_its_file() {
+    let _back_out = back_out::back_out();
     let h = "#pragma once\nnamespace legacy { inline int h() { return 1; } }\n";
     let main = "#include <utility>\n#include \"h.h\"
 namespace base { struct B { int k = 0; };
@@ -182,6 +184,7 @@ int t() {{ return legacy::q(); }}\n"
 
 #[test]
 fn wp636_a_skipped_include_of_an_owned_file_publishes_nothing() {
+    let _back_out = back_out::back_out();
     let stays = ["unverified: Indeterminate: all of t.cpp: legacy::q()"];
     a_skipped_include_publishes_nothing("owned", "", "lib()", &stays);
 }
@@ -189,6 +192,7 @@ fn wp636_a_skipped_include_of_an_owned_file_publishes_nothing() {
 /// The file also calls a function of a shared header, which stays too.
 #[test]
 fn wp636_a_skipped_include_beside_a_shared_header_publishes_nothing() {
+    let _back_out = back_out::back_out();
     let stays = [
         "unverified: Indeterminate: all of t.cpp: legacy::q()",
         "unverified: Indeterminate: all that t.cpp reads: legacy::f()",
@@ -252,6 +256,7 @@ const INFO_H: &str = "#pragma once\nnamespace legacy {\nstruct Info {\n  int v;\
 /// that the file reads stays, and the file that is independent of it moves.
 #[test]
 fn wp636_all_that_a_file_reads_stays_last_when_it_has_a_difference() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/d.h\"\n#include \"dep/kit.h\"\n#include \"a.h\"
 namespace legacy { static int q() { return kit::show(Info{3}); } }
 int main() { return legacy::q(); }\n";
@@ -278,6 +283,7 @@ int main() { return legacy::q(); }\n";
 /// class that only another file reads moves.
 #[test]
 fn wp636_a_class_that_the_rejected_file_does_not_read_moves() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/d.h\"\n#include \"dep/kit.h\"\n#include \"a.h\"\n#include \"b.h\"
 int main() { return kit::show(legacy::Info{3}) + legacy::Other{2}.w; }\n";
     let files = [

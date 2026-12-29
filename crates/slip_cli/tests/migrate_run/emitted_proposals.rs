@@ -65,6 +65,7 @@ int main() { return legacy::made(); }
 /// §1: the text that holds the function's name changes, and is refused as ever.
 #[test]
 fn wp862_a_changed_text_beside_a_static_local_is_refused() {
+    let _back_out = back_out::back_out();
     let main = "namespace legacy {
 inline int &count() { static int n = 3; return __PRETTY_FUNCTION__[5] == 'l' ? ++n : n; }
 }
@@ -110,6 +111,7 @@ fn values(ran: &Ran, compiler: &Compiler, standard: &str, files: &[&str]) -> [Op
 /// it (for g++ 13 since Kiln WP-6792), and needs no guess there.
 #[test]
 fn wp862_a_symbol_that_is_only_used_needs_a_reader_that_defines_it() {
+    let _back_out = back_out::back_out();
     let forms = [
         ("requires", "template <class T> requires(sizeof(T) > 1) int g(const T &)"),
         ("alias", "template <class T, enable<(sizeof(T) > 1)> = 0> int g(const T &)"),
@@ -155,6 +157,7 @@ template <bool B> using enable = typename when<B, int>::type;
 /// its own.
 #[test]
 fn wp862_a_type_descriptor_without_a_name_is_refused() {
+    let _back_out = back_out::back_out();
     let main = "namespace legacy { enum class E { a }; }
 int main() { try { throw legacy::E::a; } catch (legacy::E) { return 7; } }
 ";

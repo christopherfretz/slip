@@ -245,6 +245,7 @@ int main() { return one.value & two.value & d::V<int>{}.value; }
 /// has no such head to check, since its plan holds the move already.
 #[test]
 fn a_head_that_another_name_captures_is_not_published() {
+    let _back_out = back_out::back_out();
     let twin = "namespace d { struct X { struct A; }; }";
     let nested = [
         ("namespace", format!("namespace legacy {{ namespace acme {{ {twin} }} }}")),
@@ -346,6 +347,7 @@ int main() { return legacy::X::A{}.value & legacy::X::B{}.value; }
 /// rule for every head is worth more than a form that one compiler takes.
 #[test]
 fn a_written_leading_global_qualifier_does_not_save_a_captured_head() {
+    let _back_out = back_out::back_out();
     let main = "\
 namespace legacy { struct X { struct A; }; }
 struct ::legacy::X::A { int value = 7; };

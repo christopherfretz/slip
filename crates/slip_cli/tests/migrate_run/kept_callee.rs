@@ -196,12 +196,14 @@ const ALL_MOVE: End = In(&[("struct Token", "acme"), ("int go(", "acme"), ("int 
 /// nothing.
 #[test]
 fn wp801_a_call_of_the_destination_does_not_keep_a_partial_move_back() {
+    let _back_out = back_out::back_out();
     Program::new("plain", TAKE, TOKEN, GO).ends(ALL, [MOVED; 2]);
 }
 
 /// The other forms of such a call and of the set it finds.
 #[test]
 fn wp801_every_form_of_the_callee_moves_with_its_caller() {
+    let _back_out = back_out::back_out();
     let nested = format!("namespace d {{ {TAKE} }}\n");
     let inline = format!("inline namespace v1 {{ {TAKE} }}\n");
     let pointer = "template <class T> int take(const T *v) { return v->kind; }\n";
@@ -235,6 +237,7 @@ fn wp801_every_form_of_the_callee_moves_with_its_caller() {
 /// defined, without the part that changes.
 #[test]
 fn wp801_a_reader_with_nothing_to_move_does_not_keep_the_patch_back() {
+    let _back_out = back_out::back_out();
     let twice = "namespace acme { template <class T> int twice(const T &v) \
                  { return acme::take<T>(v) + 1; } }\n";
     let main = "#include \"a.h\"\nint two();\nint four();\n\
@@ -262,6 +265,7 @@ fn wp801_a_reader_with_nothing_to_move_does_not_keep_the_patch_back() {
 /// and stays, and nothing collides.
 #[test]
 fn wp801_the_same_where_every_reader_has_a_selective_move() {
+    let _back_out = back_out::back_out();
     let with_old = |name, own: &str, go: &str| {
         let mut program = Program::new(name, TAKE, own, go);
         for (path, text) in &mut program.files {
@@ -355,6 +359,7 @@ fn collect(value: &Value, nodes: &mut BTreeSet<String>) {
 /// in the template and by the function the instance calls.
 #[test]
 fn wp801_a_better_function_before_the_call_is_not_published() {
+    let _back_out = back_out::back_out();
     let deduced = GO.replace("take<T>", "take");
     for (name, own, go, standards) in [
         ("better", BETTER, GO, CONCEPTS),
@@ -380,6 +385,7 @@ fn wp801_a_better_function_before_the_call_is_not_published() {
 /// template is another one all the same, and its row alone refuses.
 #[test]
 fn wp801_a_better_function_is_refused_by_the_lookup_alone_where_nothing_calls_it() {
+    let _back_out = back_out::back_out();
     let program =
         Program::new("better-unused", TAKE, TOKEN, &format!("{BETTER}{GO}")).uninstantiated();
     program.by_hand(CONCEPTS, Some(8));
@@ -390,6 +396,7 @@ fn wp801_a_better_function_is_refused_by_the_lookup_alone_where_nothing_calls_it
 /// A function that is declared after a qualified call is not found by it.
 #[test]
 fn wp801_a_better_function_after_the_call_is_published() {
+    let _back_out = back_out::back_out();
     let deduced = GO.replace("take<T>", "take");
     for (name, own, go, standards) in [
         ("after", BETTER, GO, CONCEPTS),
@@ -407,6 +414,7 @@ fn wp801_a_better_function_after_the_call_is_published() {
 /// kept name and take everything back.
 #[test]
 fn wp801_a_function_for_one_type_stays_with_the_caller() {
+    let _back_out = back_out::back_out();
     for (name, go) in
         [("one-type", GO.to_owned()), ("one-type-deduced", GO.replace("take<T>", "take"))]
     {
@@ -421,6 +429,7 @@ fn wp801_a_function_for_one_type_stays_with_the_caller() {
 /// the image would compile and be right by chance.
 #[test]
 fn wp801_a_function_of_the_same_signature_stays() {
+    let _back_out = back_out::back_out();
     let same = format!("{TOKEN}template <class T> int take(const T &v) {{ return v.kind + 1; }}\n");
     let defined = Program::new("same", TAKE, &same, GO);
     defined.by_hand(ALL, None);
@@ -442,6 +451,7 @@ fn wp801_a_function_of_the_same_signature_stays() {
 /// The function would make the call ambiguous. It stays, and so does the caller.
 #[test]
 fn wp801_a_function_that_makes_the_call_ambiguous_stays() {
+    let _back_out = back_out::back_out();
     let long = "template <class T> int take(const T &v, long = 0) { return v.kind + 9; }\n";
     let inline = format!("inline namespace v1 {{ {TAKE} }}\n");
     let ambiguous = format!("{TOKEN}{TAKE}");
@@ -459,6 +469,7 @@ fn wp801_a_function_that_makes_the_call_ambiguous_stays() {
 /// or in its inline namespace, and `legacy::take` would be a better match.
 #[test]
 fn wp801_a_better_function_beside_a_using_declaration_or_inline_namespace_is_not_published() {
+    let _back_out = back_out::back_out();
     let own = format!("{TOKEN}{BETTER}");
     let inline = format!("inline namespace v1 {{ {TAKE} }}\n");
     let dep = format!(
@@ -476,6 +487,7 @@ fn wp801_a_better_function_beside_a_using_declaration_or_inline_namespace_is_not
 /// A friend that only its argument finds changes nothing for a qualified call.
 #[test]
 fn wp801_a_hidden_friend_moves_with_its_class() {
+    let _back_out = back_out::back_out();
     let own = "struct Token { int kind; static constexpr int K = 3;\n  \
         friend int take(const Token &v) { return v.kind + 9; } };\n";
     for (name, go) in [("friend", GO.to_owned()), ("friend-deduced", GO.replace("take<T>", "take"))]
@@ -491,6 +503,7 @@ fn wp801_a_hidden_friend_moves_with_its_class() {
 /// other set than the others can, and the patch is kept back as before.
 #[test]
 fn wp801_a_reader_with_another_set_keeps_the_patch_back() {
+    let _back_out = back_out::back_out();
     let other = "#pragma once\n#include \"t.h\"\nnamespace legacy {\n\
         template <class T> int take(const T *v) { return v->kind + 9; }\n}\n\
         namespace acme { using legacy::take; }\n";
@@ -508,6 +521,7 @@ fn wp801_a_reader_with_another_set_keeps_the_patch_back() {
 /// unobserved, where a set of `acme` alone counts for nothing.
 #[test]
 fn wp801_a_set_with_a_function_of_the_old_root_is_still_stated() {
+    let _back_out = back_out::back_out();
     let other = "template <class T> int take(const T *v) { return v->kind + 9; }\n";
     let own = format!("{TOKEN}{other}}}\nnamespace acme {{ using legacy::take;\n");
     let mixed = Program::new("mixed-set", TAKE, &own, GO);
@@ -523,6 +537,7 @@ fn wp801_a_set_with_a_function_of_the_old_root_is_still_stated() {
 /// caller stays, and no run had another spelling to write for it.
 #[test]
 fn wp801_a_text_that_would_find_another_namespace_keeps_its_caller() {
+    let _back_out = back_out::back_out();
     let inner = "template <class T> int take(const T &v) { return v.kind + 40; }";
     let wrong =
         Program::new("nested-root", &format!("{TAKE}namespace acme {{ {inner} }}\n"), TOKEN, GO);
@@ -543,6 +558,7 @@ const ISA: &str = "template <class To, class From> bool isa(const From &f) { ret
 /// that moves, one in `acme`'s own.
 #[test]
 fn wp801_a_call_beside_a_using_declaration_that_moves_is_published() {
+    let _back_out = back_out::back_out();
     let using = "using acme::isa;\nusing acme::f;\n";
     let own = format!("{using}{TOKEN}");
     let go = "template <class T> int go(const T &v) { return acme::isa<Token>(v) + 1; }\n";
@@ -576,6 +592,7 @@ fn wp801_a_call_beside_a_using_declaration_that_moves_is_published() {
 /// and counts it as declared there. No class collides.
 #[test]
 fn wp801_a_call_that_a_using_directive_answers_ends_as_this_pin_has_it() {
+    let _back_out = back_out::back_out();
     let dep = format!(
         "#pragma once\nnamespace third {{ {ISA} }}\nnamespace acme {{ using namespace third; }}\n\
          namespace acme {{ {OPT} }}\n"
@@ -601,6 +618,7 @@ fn wp801_a_call_that_a_using_directive_answers_ends_as_this_pin_has_it() {
 /// one the using-directive gives. `reader`: only `c.cpp` reads the overload.
 #[test]
 fn wp798_a_moved_using_declaration_that_answers_with_another_function_is_not_published() {
+    let _back_out = back_out::back_out();
     let dep = format!(
         "#pragma once\nnamespace third {{ {ISA} }}\nnamespace acme {{ using namespace third; }}\n\
          namespace fourth {{ {} }}\nnamespace acme {{ {OPT} }}\n",
@@ -649,6 +667,7 @@ const OPERATOR_CALLS: &str = "template <class T> int go(const T &v) {\n  \
 /// Operators called by name, and one that would be the better match.
 #[test]
 fn wp801_a_call_of_an_operator_by_its_name() {
+    let _back_out = back_out::back_out();
     let using = "template <class T> int go(const T &v) {\n  using acme::operator==;\n  \
         T w = v;\n  return v.kind * (operator==(v, w) ? 1 : 20);\n}\n";
     Program::new("operator", OPERATORS, TOKEN, OPERATOR_CALLS).ends(ALL, [MOVED; 2]);
@@ -668,6 +687,7 @@ fn wp801_a_call_of_an_operator_by_its_name() {
 /// definition is empty. No reader has a key for an empty set, before or now.
 #[test]
 fn wp801_a_call_with_an_empty_set_is_left_to_the_comparison() {
+    let _back_out = back_out::back_out();
     let go = "template <class T> int go(const T &v) { return pick(v); }\n";
     let own = format!("{TOKEN}inline int pick(const Token &v) {{ return v.kind; }}\n");
     Program::new("empty-set", "", &own, go).ends(ALL, [MOVED; 2]);
@@ -687,6 +707,7 @@ fn wp801_a_call_with_an_empty_set_is_left_to_the_comparison() {
 /// rule. All that they read stays (WP-884). The ladders publish.
 #[test]
 fn wp801_known_limit_the_engine_keeps_a_function_found_through_the_old_root() {
+    let _back_out = back_out::back_out();
     let own = format!("{TOKEN}namespace ut {{ using acme::take; }}\n");
     let through = Program::new("through-old-root", TAKE, &own, &GO.replace("acme::", "ut::"));
     through.ends(ALL, [REFUSED, MOVED]);
@@ -699,6 +720,7 @@ fn wp801_known_limit_the_engine_keeps_a_function_found_through_the_old_root() {
 /// and the alias. The ladders publish and keep the text.
 #[test]
 fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
+    let _back_out = back_out::back_out();
     let take = TAKE.replace("v.kind;", "v.kind + 1;");
     let own = format!("{TOKEN}namespace al = ::acme;\n");
     let go = format!("}}\nnamespace user {{\n{}", GO.replace("acme::", "legacy::al::"));
@@ -728,6 +750,7 @@ fn wp801_known_limit_the_engine_keeps_a_call_that_the_plan_edits() {
 /// with all of the old root renamed by hand the program gives 1.
 #[test]
 fn wp801_known_limit_the_engine_keeps_two_using_declarations_of_one_function() {
+    let _back_out = back_out::back_out();
     const OTHER: &str = "#pragma once\nnamespace other {";
     let go = "template <class T> int go(const T &v) { return legacy::isa<Token>(v) + 1; }\n";
     let main = "#include \"a.h\"\nint main() { legacy::Token t{3}; return legacy::go(t); }\n";

@@ -185,6 +185,7 @@ fn home(run: &Run, file: &str, what: &str) -> String {
 /// The run ended as `fold_error` where the class stays.
 #[test]
 fn wp791_a_class_stays_without_the_unit_that_its_friend_finds() {
+    let _back_out = back_out::back_out();
     for p in FORMS {
         for run in ends(p, STAYS, PUBLISHED, 12) {
             assert_eq!(home(&run, "a.h", "class Args"), "legacy", "{}: {}", p.name, run.patch);
@@ -195,6 +196,7 @@ fn wp791_a_class_stays_without_the_unit_that_its_friend_finds() {
 /// The class that moves befriends the same entity as before.
 #[test]
 fn wp791_a_class_moves_without_the_unit_that_its_friend_finds() {
+    let _back_out = back_out::back_out();
     for p in FORMS {
         for run in ends(p, MOVES, PUBLISHED, 12) {
             assert_eq!(home(&run, "a.h", "class Args"), "acme", "{}: {}", p.name, run.patch);
@@ -217,6 +219,7 @@ const DECOY: Program = Program {
 /// that name in the destination.
 #[test]
 fn wp791_the_friend_is_the_same_beside_one_of_that_name_in_the_destination() {
+    let _back_out = back_out::back_out();
     let global = Program {
         name: "global",
         there: "} struct Resident SEE namespace acme {",
@@ -235,6 +238,7 @@ fn wp791_the_friend_is_the_same_beside_one_of_that_name_in_the_destination() {
 /// it names, and else nothing is published.
 #[test]
 fn wp791_a_friend_line_from_a_read_only_macro_keeps_its_class() {
+    let _back_out = back_out::back_out();
     let p = |name, there, named| Program { name, there, friend: "DEP_FRIEND", named, ..DECOY };
     let decoy = "#define DEP_FRIEND friend Resident;\nstruct Resident SEE";
     let named = ["other::Resident", "acme::Resident"];
@@ -254,6 +258,7 @@ fn wp791_a_friend_line_from_a_read_only_macro_keeps_its_class() {
 /// no class of its own. So `acme::Plain` has access, and there is no tie.
 #[test]
 fn wp791_a_friend_class_line_finds_the_injected_name_of_the_base() {
+    let _back_out = back_out::back_out();
     let p = Program {
         name: "friend-class-base",
         before: "",
@@ -275,6 +280,7 @@ fn wp791_a_friend_class_line_finds_the_injected_name_of_the_base() {
 /// line declares.
 #[test]
 fn wp791_a_friend_class_line_still_ties_the_class_that_it_declares() {
+    let _back_out = back_out::back_out();
     let p = Program {
         name: "friend-class",
         before: "",
@@ -294,6 +300,7 @@ fn wp791_a_friend_class_line_still_ties_the_class_that_it_declares() {
 /// name `acme::Resident`.
 #[test]
 fn wp791_a_dependency_in_the_old_namespace_still_holds_the_class() {
+    let _back_out = back_out::back_out();
     let p = Program {
         name: "old-namespace",
         there: "struct Resident SEE } namespace legacy { struct Resident SEE",
@@ -312,6 +319,7 @@ fn wp791_a_dependency_in_the_old_namespace_still_holds_the_class() {
 /// the class alone, and without the policy the class moves.
 #[test]
 fn wp791_a_friend_line_in_a_class_template() {
+    let _back_out = back_out::back_out();
     let injected = Program {
         name: "in-template-injected",
         before: "",
@@ -351,6 +359,7 @@ fn wp791_a_friend_line_in_a_class_template() {
 /// WP-713.
 #[test]
 fn wp791_a_c_function_with_a_name_in_two_scopes_still_holds_the_class() {
+    let _back_out = back_out::back_out();
     let here = "namespace legacy { extern \"C\" int cf(int); }\n";
     let file = "extern \"C\" int cf(int);\n";
     let third = "namespace third { extern \"C\" int cf(int); }\n";
@@ -384,6 +393,7 @@ int main() {{ return sizeof(legacy::A) ? legacy::cf(7) : 0; }}\n"
 /// move together.
 #[test]
 fn wp791_an_owned_base_still_shares_the_side_of_the_class() {
+    let _back_out = back_out::back_out();
     let p = Program {
         name: "owned-base",
         before: "template <class B, class T> struct Mine SEE",
@@ -411,6 +421,7 @@ fn wp791_an_owned_base_still_shares_the_side_of_the_class() {
 /// names that one, and the image is refused.
 #[test]
 fn wp791_a_specialization_of_a_function_as_the_friend() {
+    let _back_out = back_out::back_out();
     let friend = "friend int peek<Args>(const Args &);";
     let p = Program { name: "peek", before: "using other::peek;", friend, ..RESIDENT };
     let peek = |body: &str| format!("template <class A> int peek(const A &a) {{ return {body}; }}");

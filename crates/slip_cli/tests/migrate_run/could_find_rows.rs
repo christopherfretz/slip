@@ -175,6 +175,7 @@ int main() { acme::OS o; o << legacy::A; acme::put(o, 1); return o.n; }";
 /// reader instantiates.
 #[test]
 fn gained_candidate_that_is_selected_refuses() {
+    let _back_out = back_out::back_out();
     let text = Text {
         own: "enum Kind { A };\nacme::OS &operator<<(acme::OS &, long);",
         main: "acme::OS &legacy::operator<<(acme::OS &o, long) { return o << 5; }
@@ -191,6 +192,7 @@ int main() { acme::OS o; acme::put(o, 1L); return o.n + legacy::A; }",
 /// option holds it, and what moves with it.
 #[test]
 fn pattern_nobody_instantiates_is_listed() {
+    let _back_out = back_out::back_out();
     let main = "acme::OS &legacy::operator<<(acme::OS &o, legacy::Kind) { return o << 5; }
 int main() { acme::OS o; o << legacy::A; return o.n; }";
     let text = Text { main, ..PUT };
@@ -261,6 +263,7 @@ template <class T> int show(const T &v, long) { return 4; }";
 /// gives another class.
 #[test]
 fn candidate_selected_in_a_signature_refuses() {
+    let _back_out = back_out::back_out();
     let result = "template <class T> auto show(const T &v) -> decltype(emit(v, 0)) { return 7; }";
     let guide = "template <class T> struct G { T t; template <class U> G(U) : t() {} };
 template <class T> G(T t) -> G<decltype(emit(t, 0))>;";
@@ -291,6 +294,7 @@ template <class T> G(T t) -> G<decltype(emit(t, 0))>;";
 /// called.
 #[test]
 fn substitution_that_starts_to_fail_refuses() {
+    let _back_out = back_out::back_out();
     let own = "struct Pin { };\nint emit(Pin, int);
 template <class T> auto show(const T &v, int) -> decltype(emit(v, 0), 1) { return 3; }
 template <class T> int show(const T &v, long) { return 4; }";
@@ -332,6 +336,7 @@ fn lost_candidate_on_an_owned_stayer_is_released() {
 /// stays, so its namespace does not lead to the operator any more.
 #[test]
 fn lost_candidate_that_was_selected_refuses() {
+    let _back_out = back_out::back_out();
     let text = Text {
         own: "struct Sink { int n = 0; Sink &operator<<(int v) { n += v; return *this; } };
 Sink &operator<<(Sink &, long);
@@ -407,6 +412,7 @@ int main() { return legacy::f(legacy::Pin()); }",
 /// and the row is listed.
 #[test]
 fn set_becomes_empty() {
+    let _back_out = back_out::back_out();
     let other = "#include \"own.h\"\nint other() { return legacy::opt(legacy::Pin(), 1); }\n";
     let named = "int legacy::opt(legacy::Pin, int) { return 6; }
 int main() { return legacy::opt(legacy::Pin(), 1); }";
@@ -667,6 +673,7 @@ const OTHER_PARTS: [(&str, &str, &str, (&str, u64)); 10] = [
 /// program would change, and verify refuses by the selection.
 #[test]
 fn selection_outside_a_body_refuses() {
+    let _back_out = back_out::back_out();
     let compiler = clang();
     let parts = PARTS.map(|p| (p.tag, p.standard, p.t, p.main, p.value, UNEQUAL));
     let others = OTHER_PARTS.map(|(tag, t, main, why)| (tag, "c++17", t, main, 1, why));
@@ -701,6 +708,7 @@ fn released_or_held(
 /// the row. It is released on equal code, or held where its place is not known.
 #[test]
 fn set_outside_a_body_is_released_or_held() {
+    let _back_out = back_out::back_out();
     let compiler = clang();
     for Part { tag, standard, t, main, value, row } in PARTS {
         let text = Text { t, main, ..NOT_CHOSEN };
@@ -762,6 +770,7 @@ macro_rules! with_match_lost {
 /// the records of the match and of the class (WP-908).
 #[test]
 fn wp908_another_match_in_compiled_code_is_refused() {
+    let _back_out = back_out::back_out();
     // How an assembler writes the four bytes: on x86-64, and on AArch64.
     const WORDS: [&str; 2] = ["`.long 3` became `.long 4`", "`.word 3` became `.word 4`"];
     const WORD: &str = WORDS[cfg!(target_arch = "aarch64") as usize];
@@ -822,6 +831,7 @@ template <class T> struct P<T, decltype(void(emit(T(), 0)))> { char c[4]; };",
 /// static data member the place is not known either.
 #[test]
 fn wp908_another_match_in_code_that_is_not_compiled_is_refused() {
+    let _back_out = back_out::back_out();
     let programs = [
         (
             "gained",
@@ -977,6 +987,7 @@ inline int f(...) { return 5; }",
 /// compiles.
 #[test]
 fn lookup_that_starts_to_succeed_refuses() {
+    let _back_out = back_out::back_out();
     let compiler = clang();
     for (tag, t, main) in STARTS {
         let own = "struct K { };\nint operator%(acme::OS, int);";
@@ -995,6 +1006,7 @@ fn lookup_that_starts_to_succeed_refuses() {
 /// compile, and no compiler is asked about its code.
 #[test]
 fn another_match_that_an_assertion_sees_refuses() {
+    let _back_out = back_out::back_out();
     let main = with_match!("static_assert(acme::P<acme::OS>::v() == 3);\nint main() { return 3; }");
     for compiler in compilers() {
         let ran = Text { main, ..MATCH }.run("match-assert", &compiler, "c++17", &[]);
@@ -1012,6 +1024,7 @@ fn another_match_that_an_assertion_sees_refuses() {
 /// that does not name it has only the set, and it moves nothing by itself.
 #[test]
 fn wp908_another_match_is_refused_in_each_reader_that_names_it() {
+    let _back_out = back_out::back_out();
     let a = "#include \"own.h\"\n#include \"dep/t.h\"\nint a(legacy::K) { return 1; }
 inline int never() { return acme::P<acme::OS>::v(); }\n";
     let used = with_match!("int main() { return acme::P<acme::OS>::v(); }");
@@ -1038,6 +1051,7 @@ inline int never() { return acme::P<acme::OS>::v(); }\n";
 /// `--records-only`, and in a world that is not closed.
 #[test]
 fn row_is_never_accepted_without_the_comparison() {
+    let _back_out = back_out::back_out();
     let compiler = clang();
     for (tag, options) in
         [("records", &[ENGINE, CLOSED, "--records-only"][..]), ("open", &[ENGINE][..])]
@@ -1108,6 +1122,7 @@ int main() { int a[2] = {1, 2}; return acme::sum(a) + (legacy::K{1} != legacy::K
 
 #[test]
 fn range_for_pattern_nobody_instantiates_is_listed() {
+    let _back_out = back_out::back_out();
     let text = Text { main: "int main() { return legacy::K{1} != legacy::K{2}; }", ..SUM };
     for compiler in compilers() {
         let ran = text.run("loop-nobody", &compiler, "c++17", &[]);
@@ -1120,6 +1135,7 @@ fn range_for_pattern_nobody_instantiates_is_listed() {
 /// The program after the move would select the operator that moved.
 #[test]
 fn range_for_that_selects_a_gained_operator_refuses() {
+    let _back_out = back_out::back_out();
     let main = "int main() { return acme::sum(acme::R()); }";
     for compiler in compilers() {
         let text = Text { own: NE_OF_IT, main, ..SUM };
@@ -1152,6 +1168,7 @@ fn range_for_as_the_only_site_has_a_relaxed_unit() {
 /// moves in and is the better match changes them.
 #[test]
 fn member_and_adl_iterators_keep_their_rows() {
+    let _back_out = back_out::back_out();
     let member = "struct It {
   const int *p;
   int operator*() const { return *p; }
@@ -1193,6 +1210,7 @@ It end(const R &r) { return {r.a + 2}; }";
 /// still selects that one, by ADL alone.
 #[test]
 fn range_for_operator_found_in_another_way_refuses() {
+    let _back_out = back_out::back_out();
     let w = "}
 struct It {
   const int *p;
@@ -1214,6 +1232,7 @@ namespace acme {";
 /// From C++20 on the list has `==` too, for `!=` can be a rewritten one.
 #[test]
 fn range_for_list_at_cxx23() {
+    let _back_out = back_out::back_out();
     let own = "struct K { int k; };\nbool operator==(K a, K b) { return a.k == b.k; }";
     let main =
         "int main() { int a[2] = {1, 2}; return acme::sum(a) + (legacy::K{1} != legacy::K{2}); }";
@@ -1342,6 +1361,7 @@ template <class C> int f(const C &c) {
 /// Wrong programs: the operator that moves in is selected in each of the loops.
 #[test]
 fn range_for_selection_refuses_wherever_the_loop_stands() {
+    let _back_out = back_out::back_out();
     let compiler = clang();
     for Part { tag, standard, t, main, value, .. } in LOOPS {
         let text = Text { t, own: NE_OF_IT, main, ..SUM };
@@ -1353,6 +1373,7 @@ fn range_for_selection_refuses_wherever_the_loop_stands() {
 /// The same loops with an operator that none of them selects.
 #[test]
 fn range_for_is_released_or_held_wherever_it_stands() {
+    let _back_out = back_out::back_out();
     let compiler = clang();
     for Part { tag, standard, t, main, value, row } in LOOPS {
         let ran =
@@ -1408,6 +1429,7 @@ const OTHER_LOOPS: [(&str, &str, &str, &str, i32); 4] = [
 
 #[test]
 fn other_range_for_selections_refuse() {
+    let _back_out = back_out::back_out();
     let compiler = clang();
     for (tag, t, own, main, value) in OTHER_LOOPS {
         let text = Text { w: FREE_IT, t, own, main, policy: "" };
@@ -1420,6 +1442,7 @@ fn other_range_for_selections_refuse() {
 /// there. The row refuses, though nothing else is selected.
 #[test]
 fn range_for_list_in_an_unevaluated_operand_stays_strict() {
+    let _back_out = back_out::back_out();
     let t = "template <class C> int f(const C &c) {
   return sizeof([](const auto &d) { for (auto x : d) return x; __builtin_abort(); }(c));
 }";

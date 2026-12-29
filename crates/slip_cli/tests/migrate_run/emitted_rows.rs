@@ -93,6 +93,7 @@ exec {} \"$@\"
 /// exchanged is not.
 #[test]
 fn two_closures_of_a_moving_function_are_not_exchanged() {
+    let _back_out = back_out::back_out();
     let forms = [
         (
             "listed",

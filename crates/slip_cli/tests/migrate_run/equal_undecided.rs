@@ -239,6 +239,7 @@ pub(super) fn compilers() -> Vec<Compiler> {
 /// image is published; the wrong one of the same rows is refused.
 #[test]
 fn wp794_equal_undecided_rows_are_decided_by_the_compiler() {
+    let _back_out = back_out::back_out();
     for standard in ["c++20", "c++23"] {
         for compiler in compilers() {
             for mode in [ENGINE, LADDERS] {
@@ -264,6 +265,7 @@ fn wp794_equal_undecided_rows_are_decided_by_the_compiler() {
 /// option stands for it.
 #[test]
 fn wp794_without_the_comparison_the_reader_stays_refused() {
+    let _back_out = back_out::back_out();
     let own = clang();
     let root = test_root("wp794-options");
     let absent = Compiler { path: "/nowhere/bin/clang++-19".into(), ..clang() };
@@ -292,6 +294,7 @@ const RELEASED: &str = "--publish-unconfirmed=MAIN";
 /// same rows is refused.
 #[test]
 fn wp862_a_symbol_without_a_name_decides_an_undecided_reader() {
+    let _back_out = back_out::back_out();
     // A guard; the twin's value is a constant.
     let variable = |made: &str| {
         let moved = format!("{G} inline {made} made() {{ return 0; }} inline int more = made();");
@@ -343,6 +346,7 @@ struct S : {bases} {{ int b() override {{ return 0; }} }};"
 /// With the judged control `more` stays, and the image after that is right.
 #[test]
 fn wp862_a_refused_pair_by_order_decides_no_undecided_reader() {
+    let _back_out = back_out::back_out();
     let moves = format!("{G} inline int made() {{ return 1; }} inline int more = made();");
     let rest = "int other();
 int main() { char a[ASK]; return sizeof a + legacy::g() + legacy::more + other(); }\n";
@@ -532,6 +536,7 @@ fn wp794_records_only_needs_no_compiler() {
 /// `--records-only`, the right image as well as the wrong one.
 #[test]
 fn wp794_records_only_leaves_undecided_rows_refused() {
+    let _back_out = back_out::back_out();
     for name in ["other", "k"] {
         for mode in [ENGINE, LADDERS] {
             let case = array(name);
@@ -551,6 +556,7 @@ fn wp794_records_only_leaves_undecided_rows_refused() {
 /// emits another constant here, and the records do not show it.
 #[test]
 fn wp794_records_only_gives_no_second_opinion() {
+    let _back_out = back_out::back_out();
     let rest = "constexpr int never = ASK;\nint main() { return 7 + legacy::g(); }\n";
     let case = asking("opinion", "k", G, VALUES, rest);
     for compiler in gccs("a constant that differs") {
@@ -566,6 +572,7 @@ fn wp794_records_only_gives_no_second_opinion() {
 /// of it says the name that moved.
 #[test]
 fn wp907_the_counts_of_a_run_add_up_to_its_readers() {
+    let _back_out = back_out::back_out();
     let can = CAN.replace("FIRST", "7").replace("SECOND", "50");
     let dep = format!(
         "{}template <class T> struct K {{ char c[1]; }};
@@ -870,6 +877,7 @@ int said(const char *s, int v) { return s[0] == 0 ? 1 : v; }
 /// optimisation.
 #[test]
 fn wp794_a_number_away_from_its_text_is_no_length() {
+    let _back_out = back_out::back_out();
     let rest =
         "int main() { char a[ASK]; return sizeof a + said(TEXT(legacy::f(1)), legacy::f(1)); }\n";
     for compiler in gccs("a constant like the length of a text") {
@@ -894,6 +902,7 @@ fn wp794_a_number_away_from_its_text_is_no_length() {
 /// command of the database emits is compared there.
 #[test]
 fn known_wrong_wp794_what_nobody_emits_is_not_compared() {
+    let _back_out = back_out::back_out();
     let forms = [
         ("function", "inline int never() { char a[ASK]; return sizeof a; }", "never()", true),
         (
@@ -944,6 +953,7 @@ fn known_wrong_wp794_what_nobody_emits_is_not_compared() {
 /// text changes, which is that of a printed argument (`WP-713.md` §4).
 #[test]
 fn wp794_a_constant_like_the_length_beside_its_text() {
+    let _back_out = back_out::back_out();
     let rest = "#define SAID(x, n) (said(#x, n) + x)
 int main() { char a[ASK]; return SAID(legacy::f(1), sizeof a); }
 ";
@@ -985,6 +995,7 @@ int main() { char a[ASK]; return sizeof a + TRY(legacy::g()); }
 /// option does.
 #[test]
 fn wp794_a_changed_text_beside_undecided_rows_is_refused() {
+    let _back_out = back_out::back_out();
     let rest = "int said(const char *s, int v) { return s[0] == 0 ? 1 : v; }
 template <class T> int g() { return said(__PRETTY_FUNCTION__, 0); }
 int main() { char a[ASK]; return sizeof a + g<legacy::E>(); }
@@ -1040,6 +1051,7 @@ pub(super) fn wrapper(
 /// though it emits the same.
 #[test]
 fn wp794_a_wrapper_of_the_same_compiler_decides() {
+    let _back_out = back_out::back_out();
     let dir = test_root("wp794-wrappers");
     for gcc in gccs("a wrapper of the compiler") {
         let written = gcc.path.display();
@@ -1087,6 +1099,7 @@ fn wp794_a_wrapper_of_the_same_compiler_decides() {
 /// says which symbol of the image is which of the source, and it is refused.
 #[test]
 fn wp794_another_template_of_the_same_text() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once
 #include \"dep/dep.h\"
 template <class T> T &&dv();
@@ -1319,6 +1332,7 @@ const REJECTS: &str = "expected primary-expression";
 /// same file and does not move either.
 #[test]
 fn wp794_a_name_in_a_preferred_type_attribute_holds_back_its_file() {
+    let _back_out = back_out::back_out();
     let other = "namespace legacy { inline int other() { return 0; } }\n";
     let case = preferred("one", other, &[]);
     for standard in ALL_STANDARDS {
@@ -1343,6 +1357,7 @@ fn wp794_a_name_in_a_preferred_type_attribute_holds_back_its_file() {
 /// The ladders publish nothing.
 #[test]
 fn wp794_a_name_in_a_preferred_type_attribute_leaves_the_other_file_free() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once\nnamespace legacy { inline int other() { return 0; } }\n";
     let case = preferred("two", "#include \"o.h\"\n", &[("o.h", header)]);
     for standard in ALL_STANDARDS {

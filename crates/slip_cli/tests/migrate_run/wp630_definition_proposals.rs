@@ -89,6 +89,7 @@ const POINTER: [&str; 3] = ["struct H { C *p; };", "H h{this};", "h.p->"];
 /// that of the compiler of the database. No rule here reads how the object is spelled.
 #[test]
 fn wp630_a_name_that_clang_looks_up_again_behind_a_data_member_is_refused() {
+    let _back_out = back_out::back_out();
     for member in ["legacy", "acme"] {
         for standard in ["c++20", "c++23"] {
             for (mode, options) in [("engine", ENGINE), ("ladders", LADDERS)] {
@@ -105,6 +106,7 @@ fn wp630_a_name_that_clang_looks_up_again_behind_a_data_member_is_refused() {
 /// (`harmless`).
 #[test]
 fn wp630_each_object_that_is_a_data_member_of_a_member_class_is_refused() {
+    let _back_out = back_out::back_out();
     let [class, local, _] = POINTER;
     let forms = [
         ("parentheses", [class, local, "(h.p)->"], "Hides"),
@@ -221,6 +223,7 @@ const NESTED: &str =
 /// `verified`). Right twin: the class outside a template.
 #[test]
 fn wp630_known_loss_a_known_base_in_a_macro_argument_keeps_its_name() {
+    let _back_out = back_out::back_out();
     for (what, declared, base) in
         [("argument", DIRECT, "legacy::B"), ("argument-nested", NESTED, "legacy::In::Base")]
     {
@@ -234,6 +237,7 @@ fn wp630_known_loss_a_known_base_in_a_macro_argument_keeps_its_name() {
 /// The same loss where the macro BODY writes the qualifier, alone or with the whole call.
 #[test]
 fn wp630_known_loss_a_known_base_in_a_macro_body_keeps_its_name() {
+    let _back_out = back_out::back_out();
     for (what, declared, base) in
         [("body", DIRECT, "legacy::B"), ("body-nested", NESTED, "legacy::In::Base")]
     {
@@ -252,6 +256,7 @@ fn wp630_known_loss_a_known_base_in_a_macro_body_keeps_its_name() {
 /// publish nothing either. Kiln `93c1f65b6` moved it in every mode.
 #[test]
 fn wp630_known_loss_the_ladders_publish_nothing_for_some_macro_bodies() {
+    let _back_out = back_out::back_out();
     let source = "#define CALL this->legacy::In::Base::m()\nnamespace legacy {\nnamespace In {\n\
                   struct Base { int m() { return 4; } };\n}\n}\n\
                   template <class T> struct A {};\n\
@@ -317,6 +322,7 @@ fn wp630_a_known_base_named_through_a_namespace_alias_moves() {
 /// publish anything.
 #[test]
 fn wp630_a_known_base_behind_a_written_using_directive_gets_no_proposal() {
+    let _back_out = back_out::back_out();
     let declared = "namespace legacy {\nnamespace Z {\nnamespace In {\n\
                     struct Base { int m() { return 4; } };\n}\n}\nusing namespace Z;\n}\n";
     for (carrier, source) in [

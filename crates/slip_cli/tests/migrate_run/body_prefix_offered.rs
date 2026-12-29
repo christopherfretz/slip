@@ -74,6 +74,7 @@ fn run_in(mode: &str, tag: &str, files: &Files, policy: &str, standard: &str) ->
     ] {
         command.arg(flag).arg(path);
     }
+    back_out::add_to(&mut command);
     command.env("SLIP_HARNESS", "1").env_remove("SLIP_REQUAL_CENSUS");
     let out = command.output().unwrap();
     let said = String::from_utf8_lossy(&out.stdout);
@@ -397,6 +398,7 @@ fn wp897_the_empty_operand_counts_as_one_landing_more() {
 /// destination.
 #[test]
 fn wp897_expansions_that_need_different_prefixes_refuse_the_body() {
+    let _back_out = back_out::back_out();
     let odd = |odd: &str| {
         main_with(&[
             (KIND, &format!("{KIND} enum Odd {{ {odd} }};")),
@@ -440,6 +442,7 @@ int main() {{ return {name}::T().g() + "
 /// refuses the image, and its file stays.
 #[test]
 fn wp897_a_token_of_another_macro_is_no_landing_of_this_head() {
+    let _back_out = back_out::back_out();
     let body = "  int zz = 0;
 #define P
 #define E(NAME) P P P P P P P P P P P P kw_ ## NAME
@@ -465,6 +468,7 @@ fn wp897_a_token_of_another_macro_is_no_landing_of_this_head() {
 /// gate.
 #[test]
 fn wp897_a_head_with_a_copy_that_is_no_landing_stays_refused() {
+    let _back_out = back_out::back_out();
     let attribute = "  [[vendor::x(KEY(a))]] int y = 0;\n  return n - 1 + y;\n";
     let cases = [
         ("attribute", KEYS, main_with(&[("  return n - 1;\n", attribute)])),
@@ -595,6 +599,7 @@ fn costs_its_file(tag: &str, ran: &Ran) {
 /// landing, for the body was refused then. They still do.
 #[test]
 fn wp897_no_run_ends_with_less_when_an_expansion_in_the_body_cannot_answer() {
+    let _back_out = back_out::back_out();
     for (tag, files) in &unanswered() {
         for standard in STANDARDS {
             costs_its_file(tag, &run(tag, files, POLICY, standard));
@@ -608,6 +613,7 @@ fn wp897_no_run_ends_with_less_when_an_expansion_in_the_body_cannot_answer() {
 /// (`spec/landed/migrate/WP-897.md` §5).
 #[test]
 fn wp897_a_header_shared_with_the_body_still_moves() {
+    let _back_out = back_out::back_out();
     let lib = "#include \"dep/lib.h\"\n";
     let shared = [
         (KIND, WITH_EMPTY),
@@ -646,6 +652,7 @@ fn body_in_a_header(more: &str) -> Files {
 /// `free.h` in `main.cpp` as well (`spec/landed/migrate/WP-897.md` §5).
 #[test]
 fn wp897_a_body_in_a_header_holds_the_file_of_its_keys() {
+    let _back_out = back_out::back_out();
     for (tag, more) in [("header", ""), ("header-shared", "#include \"free.h\"\n")] {
         for standard in STANDARDS {
             let ran = run(tag, &body_in_a_header(more), POLICY, standard);
@@ -678,6 +685,7 @@ fn keys_in_a_header(files: Files, main: &str) -> Files {
 /// (`spec/landed/migrate/WP-897.md` §5).
 #[test]
 fn wp897_a_body_and_its_keys_in_a_header_take_the_second_step() {
+    let _back_out = back_out::back_out();
     let main = "#include \"free.h\"
 int two();
 int main() { return app::Table().fill() + app::other() + two(); }
@@ -707,6 +715,7 @@ int two() { return app::Table().fill() + app::third(); }
 /// the body ended alike in both (`docs/wp/WP-897.md`).
 #[test]
 fn wp897_a_body_and_its_keys_in_two_headers_take_the_third_step() {
+    let _back_out = back_out::back_out();
     let last = "namespace app { int last() { return 0; } }
 int main() { return app::Table().fill() + app::other() + app::last(); }
 ";
@@ -735,6 +744,7 @@ int main() { return app::Table().fill() + app::other() + app::last(); }
 /// ignores its argument or by `__VA_OPT__`. The whole run published nothing.
 #[test]
 fn wp897_a_dropped_pasted_name_does_not_fail_the_run() {
+    let _back_out = back_out::back_out();
     let kind = (KIND, "enum Kind { kw_a, kw_b, kw_ = 4, kw };");
     let select = "#define SEL0(x)
 #define SEL1(x) x
@@ -773,6 +783,7 @@ fn wp897_known_loss_site_ladders_publish_nothing_when_an_expansion_cannot_answer
 /// with the body written, and that costs what the readers of its file read.
 #[test]
 fn wp897_an_argument_that_survives_alone_costs_its_file() {
+    let _back_out = back_out::back_out();
     let main = main_with(&[
         (KIND, "enum Kind { kw, kwa = 0, kwb };"),
         (BODY, "#define KEY(NAME, MORE) add(tok::NAME ## MORE);\n"),

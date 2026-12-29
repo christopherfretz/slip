@@ -72,6 +72,7 @@ fn run(name: &str, world: &[&str], standard: &str, main: &str, files: &[(&str, &
 
 #[test]
 fn library_that_names_its_own_file_is_published_in_a_closed_world() {
+    let _back_out = back_out::back_out();
     for (name, library) in [("defaulted", DEFAULTED), ("fixed", FIXED)] {
         let library = format!("{library}{BOX}");
         let files = [("dep/lib.h", library.as_str()), USER];
@@ -90,6 +91,7 @@ fn library_that_names_its_own_file_is_published_in_a_closed_world() {
 
 #[test]
 fn operand_that_owned_text_defines_keeps_the_reader_back() {
+    let _back_out = back_out::back_out();
     let library = format!("{DEFAULTED}{BOX}");
     let hooks = ("hooks.h", "#define VEND_USER_CONFIG <user.h>\n");
     let files = [("dep/lib.h", library.as_str()), USER, hooks];
@@ -146,6 +148,7 @@ fn only_a_closed_world_publishes(name: &str, first: &str, head: &str, build: &st
 /// database does not show it.
 #[test]
 fn wp901_known_limit_closed_world_identifier_left_in_the_operand() {
+    let _back_out = back_out::back_out();
     let first = "#include \"dep/pre.h\"\n#undef a\n";
     let head = "#include \"pre.h\"\n#define H <a.h>\n#include H\n";
     only_a_closed_world_publishes("left", first, head, "");
@@ -155,6 +158,7 @@ fn wp901_known_limit_closed_world_identifier_left_in_the_operand() {
 /// and includes `b.h`; the database does not show it.
 #[test]
 fn wp901_known_limit_closed_world_operand_defined_in_a_skipped_group() {
+    let _back_out = back_out::back_out();
     let head = "#ifndef OWN_X\n#define H \"b.h\"\n#endif\n#ifndef H\n#define H \"a.h\"\n#endif\n\
                 #include H\n";
     only_a_closed_world_publishes("skipped", "#define OWN_X 1\n", head, "");
@@ -167,6 +171,7 @@ fn wp901_known_limit_closed_world_operand_defined_in_a_skipped_group() {
 /// does not show it.
 #[test]
 fn wp901_known_limit_closed_world_operand_of_the_command_line() {
+    let _back_out = back_out::back_out();
     let build = "#undef CFG\n#define CFG \"b.h\"\n";
     only_a_closed_world_publishes("cmdline", "", "#include CFG\n", build);
 }

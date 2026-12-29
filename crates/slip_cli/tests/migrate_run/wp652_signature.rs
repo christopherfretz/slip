@@ -94,6 +94,7 @@ fn publishes_nothing(tag: &str, run: &Run, stop: &str, value: i32) {
 /// verified. In the ordinary mode nothing is left to publish for the two.
 #[test]
 fn wp652_a_class_of_a_member_s_noexcept_specifier_does_not_become_the_destinations() {
+    let _back_out = back_out::back_out();
     for &(form, functions) in MEMBERS {
         let source = taken(functions);
         for (mode, options) in MODES {
@@ -150,6 +151,7 @@ fn wp652_a_harmless_class_of_a_noexcept_specifier_elsewhere_does_not_stop_the_ru
 /// those without the digest of this unit.
 #[test]
 fn wp652_limit_a_class_that_a_friend_declares_first() {
+    let _back_out = back_out::back_out();
     for (form, class) in [
         ("member", "struct L { friend struct E; int k = 1; };"),
         ("alone", "struct L { friend struct E; };"),
@@ -183,6 +185,7 @@ fn wp652_limit_a_class_that_a_friend_declares_first() {
 /// the call in it. No mode publishes.
 #[test]
 fn wp652_limit_a_lambda_in_an_enumerator_s_initializer() {
+    let _back_out = back_out::back_out();
     let dependency = "namespace acme { constexpr int pick(int) { return 3; } }\n";
     let source = "#include \"dep/dep.h\"\nconstexpr int pick(long) { return 5; }\n\
                   namespace legacy { enum { A = [] { return pick(0); }() }; int f() { return A; } }\n\

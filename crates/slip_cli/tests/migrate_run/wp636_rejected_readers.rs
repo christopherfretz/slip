@@ -67,6 +67,7 @@ const LOST: &str = "use of undeclared identifier 'legacy'";
 /// `m.cpp`, so all that `m.cpp` reads stays, after a mover of its own has been tried.
 #[test]
 fn wp636_a_rejected_reader_costs_what_it_reads_and_not_the_run() {
+    let _back_out = back_out::back_out();
     let by_macro = format!("{CALLER}int n();\nint main() {{ return CALL() + n(); }}\n");
     let own = format!(
         "{CALLER}namespace legacy {{ int mine() {{ return 0; }} }}\nint n();
@@ -144,6 +145,7 @@ int main() { return L::m::u0() + a() + n(); }\n";
 /// compiler decides `a.cpp`, so nothing stays and nothing is apart.
 #[test]
 fn wp636_a_reader_that_became_unchanged_does_not_excuse_another() {
+    let _back_out = back_out::back_out();
     let undecided = "static_assert([] { return 4; }() == 4);\n";
     let a = |first: &str| {
         format!(
@@ -230,6 +232,7 @@ fn units_in(space: &str, count: usize) -> String {
 /// stay, and no file (WP-898).
 #[test]
 fn wp636_the_file_that_holds_back_most_is_printed_first() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once\n#define A legacy::a::u0()\n#define M legacy::m::u0()\n";
     let main = "#include \"m.h\"\n#include \"dep/dep.h\"\nint a();\nint n();
 int main() { return M + a() + n(); }\n";
@@ -275,6 +278,7 @@ fn functions(count: usize) -> String {
 /// what is around all its errors stays: three searches, however many it has.
 #[test]
 fn wp636_the_searches_do_not_grow_with_the_errors_of_a_reader() {
+    let _back_out = back_out::back_out();
     for standard in ["c++20", "c++23"] {
         for count in [3, 45] {
             let main = functions(count);
@@ -315,6 +319,7 @@ pub(super) fn chain(count: usize) -> [String; 2] {
 /// other.
 #[test]
 fn wp636_a_chain_of_stays_does_not_end_the_run_for_another_file() {
+    let _back_out = back_out::back_out();
     for (standard, budget, count, searches, alone) in [
         ("c++17", 40, 45, 40, 38),
         ("c++20", 40, 45, 40, 38),
@@ -348,6 +353,7 @@ fn wp636_a_chain_of_stays_does_not_end_the_run_for_another_file() {
 /// one is left for it after the first search, and nothing is published.
 #[test]
 fn wp636_the_last_plan_of_a_chain_has_as_many_judgments_as_a_search_took() {
+    let _back_out = back_out::back_out();
     let alone = "namespace legacy { int k() { return 3; } }
 namespace other { namespace acme { int k(); } }
 using namespace other;
@@ -376,6 +382,7 @@ int n() { return legacy::k(); }
 /// goes alone all the same: the errors in `g` and `h` follow from it.
 #[test]
 fn wp636_the_first_error_goes_alone_for_each_reader() {
+    let _back_out = back_out::back_out();
     let own = "#pragma once\nnamespace legacy { int f0(); }\n";
     let dep = format!("{ONLY}#define C0() f0()\n");
     let main = "#include \"dep/dep.h\"
@@ -405,6 +412,7 @@ int b() { return legacy::g() + legacy::h(); }
 /// moves. Its place is in `C`, so `C` stays and not the whole file.
 #[test]
 fn wp636_a_finding_inside_a_class_keeps_that_class_alone() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace legacy { struct B { char c[4]; }; }
 namespace acme { struct B { char c[5]; }; }
@@ -428,6 +436,7 @@ int main() { return legacy::f() + legacy::other(); }
 /// `m.cpp` have errors too. Only `S` stays, whatever the header is called.
 #[test]
 fn wp636_the_first_error_does_not_depend_on_the_name_of_a_file() {
+    let _back_out = back_out::back_out();
     for standard in ["c++17", "c++20", "c++23"] {
         for (header, more, moved) in [("a.h", "", 3), ("z.h", "", 3), ("z.h", UNRELATED, 4)] {
             let owned = format!(
@@ -457,6 +466,7 @@ int main() {{ return legacy::f({{}}) + legacy::g({{}}) + legacy::h({{}}){last}; 
 /// too. Only the alias stays.
 #[test]
 fn wp636_an_error_that_another_one_causes_keeps_nothing_back() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/dep.h\"
 namespace legacy { struct W { using type = TYPE(); };
 int g() { return W::type{}.v; }
@@ -476,6 +486,7 @@ int main() { return legacy::g() + legacy::h(); }
 /// proposals ends at the same six movers.
 #[test]
 fn wp636_the_users_of_a_type_that_is_lost_do_not_stay_for_their_own_errors() {
+    let _back_out = back_out::back_out();
     let users: String = (0..6)
         .fold(String::new(), |all, i| all + &format!("int f{i}(T t) {{ return t.v + {i}; }}\n"));
     let calls: Vec<_> = (0..6).map(|i| format!("legacy::f{i}({{}})")).collect();
@@ -502,6 +513,7 @@ fn wp636_the_users_of_a_type_that_is_lost_do_not_stay_for_their_own_errors() {
 /// users of the alias stay with it, although the alias would be enough.
 #[test]
 fn wp636_limit_after_the_first_error_the_errors_that_others_cause_count_too() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/dep.h\"
 namespace legacy { int first() { return K(); }
 struct W { using type = TYPE(); };
@@ -524,6 +536,7 @@ int main() { return legacy::first() + legacy::g() + legacy::h() + legacy::unrela
 /// so it is for the last stay.
 #[test]
 fn wp636_two_searches_share_one_budget_and_one_count() {
+    let _back_out = back_out::back_out();
     for standard in ["c++20", "c++23"] {
         let main = functions(3);
         let run = within("2", "budget", standard, &main, &[("dep/dep.h", ONLY)], 5);
@@ -547,6 +560,7 @@ fn wp636_two_searches_share_one_budget_and_one_count() {
 /// the rest is published. At an invocation the name stays, and no file (WP-898).
 #[test]
 fn wp636_the_summary_names_the_rejection_that_a_stay_answers() {
+    let _back_out = back_out::back_out();
     let alone = format!("{CALLER}int main() {{ return CALL(); }}\n");
     let beside = format!("{CALLER}int n();\nint main() {{ return CALL() + n(); }}\n");
     let lost = format!("diagnostic: {LOST}");
@@ -623,6 +637,7 @@ fn said(run: &Run) -> String {
 /// first row if a unit is. A run with nothing to move has no reader to name.
 #[test]
 fn wp636_a_run_that_writes_nothing_does_not_print_published() {
+    let _back_out = back_out::back_out();
     let name = format!("{CALLER}int main() {{ return CALL(); }}\n");
     let file = name.replace("CALL()", "CALL");
     let unit = "#include \"dep/dep.h\"\nnamespace legacy { int f() { return K() + 1; } }
@@ -672,6 +687,7 @@ first rejected /m.cpp: diagnostic",
 /// one here has nothing to move any more, and that is not said of the run.
 #[test]
 fn wp636_a_pass_with_nothing_to_move_does_not_hide_the_published_one() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/dep.h\"
 namespace legacy { int f() { return K(); } int g() { return 1; } }
 int main() { return legacy::f() + legacy::g(); }\n";

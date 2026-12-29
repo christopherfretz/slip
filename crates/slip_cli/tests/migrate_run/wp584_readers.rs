@@ -167,6 +167,7 @@ const SHOW: &str = "void show(const Arg &a) { if (false) a.print(); }\n";
 /// No other rule sees it.
 #[test]
 fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
+    let _back_out = back_out::back_out();
     let main = format!(
         "#include \"r.h\"\nnamespace legacy {{\n{SHOW}\
          bool right() {{ Arg a, b; oth::iter_swap(&a, &b); return swaps == 1; }}\n}}\n\
@@ -191,6 +192,7 @@ fn wp584_a_swap_that_the_library_replaces_is_one_changed_row() {
 /// does not reject `m.cpp`. A changed answer in the same reader still does.
 #[test]
 fn wp584_a_blinded_site_does_not_hide_a_changed_answer() {
+    let _back_out = back_out::back_out();
     let programs = |swap: &str, equal: &str| {
         let main = format!(
             "#include \"r.h\"\nnamespace legacy {{\n{SHOW}bool eq();\n\
@@ -267,6 +269,7 @@ fn wp584_an_alias_of_the_moving_namespace_moves_with_it() {
 /// finds `h(A)`. The image builds and returns 50, and nothing is published.
 #[test]
 fn wp584_a_moved_type_that_loses_its_kept_overload_is_not_published() {
+    let _back_out = back_out::back_out();
     let start = "#define WRAP(...) __VA_ARGS__ extern const char *const s = #__VA_ARGS__;
 namespace legacy { struct A { int x; }; }
 namespace legacy { template <class T> int h(T) { return 50; } }
@@ -335,6 +338,7 @@ int main() { return legacy::unrelated() + 7; }
 /// that the engine rejects returns 7 as the sources do.
 #[test]
 fn wp584_limit_a_right_image_with_a_pseudo_destructor_is_not_published() {
+    let _back_out = back_out::back_out();
     let used = "#pragma once\nnamespace legacy { struct B { int d = 9; }; }\n";
     let library = &format!("{used}{DESTROYS}");
     let template = |call: &str| {
@@ -452,6 +456,7 @@ template int f<[] { return 4; }()>();
 /// the same lines in a file that no edit reaches.
 #[test]
 fn wp584_limit_a_lambda_in_an_edited_file_withholds_the_run() {
+    let _back_out = back_out::back_out();
     let programs = [
         ("lambda-assert", LAMBDA_ASSERT, "Indeterminate"),
         ("lambda-enum", LAMBDA_ENUM, "DerivedIndeterminate"),
@@ -584,6 +589,7 @@ fn rejected_first(name: &str, main: &str, policy: &str, why: &str, then: (&str, 
 /// instantiation is not edited, but its lambda has no verdict of its own.
 #[test]
 fn wp584_limit_a_read_only_macro_outside_a_unit_is_not_published() {
+    let _back_out = back_out::back_out();
     let instantiation = "#include \"dep/dep.h\"\n\
                          namespace legacy { template <int N> int f() { return N; } }\n\
                          namespace legacy { template int f<[] { return DEPK(); }()>(); }\n\

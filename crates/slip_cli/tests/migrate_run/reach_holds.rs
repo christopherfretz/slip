@@ -174,6 +174,7 @@ pub(super) fn run_as(
     ] {
         command.arg(flag).arg(path);
     }
+    back_out::add_to(&mut command);
     command.env("SLIP_HARNESS", "1").env_remove("SLIP_REQUAL_CENSUS").env_remove(SWITCH);
     if let Some(value) = switch {
         command.env(SWITCH, value);
@@ -263,6 +264,7 @@ fn silent() -> String {
 /// has no operator, and after the judge's stay no unit of the run moves.
 #[test]
 fn wp819_the_operator_of_a_class_that_stays_stays_with_it() {
+    let _back_out = back_out::back_out();
     for (tag, num) in [("num", NUM.to_owned()), ("silent", silent())] {
         let files = [("num.h", &*num), ("a.cpp", NUM_A), ("b.cpp", NUM_B), ("c.cpp", NUM_C)];
         for standard in STANDARDS {
@@ -319,6 +321,7 @@ fn wp819_the_operator_moved_alone_gives_another_value() {
 /// nothing moves.
 #[test]
 fn wp819_what_the_ties_of_a_judged_stay_add_holds_its_functions_in_the_same_plan() {
+    let _back_out = back_out::back_out();
     for (tag, num) in [("judged", NUM.to_owned()), ("judged-silent", silent())] {
         let files = [
             ("dep/size.h", SIZE),
@@ -355,6 +358,7 @@ fn wp819_what_the_ties_of_a_judged_stay_add_holds_its_functions_in_the_same_plan
 /// same plan: the first one, or the one after a judged stay.
 #[test]
 fn wp819_the_ties_of_a_held_function_are_followed_until_nothing_joins() {
+    let _back_out = back_out::back_out();
     let minus = "inline Num operator-(Num n) { n.flip(); return n; }\n";
     let log = "class Log {
   int n = 0;
@@ -402,6 +406,7 @@ int b() {
 /// keeps. On main none of the 16 units moves.
 #[test]
 fn wp819_twelve_operators_stay_with_their_class() {
+    let _back_out = back_out::back_out();
     let mut vec = "#pragma once
 struct Out { int sum = 0; };
 namespace llvm {
@@ -486,6 +491,7 @@ int main() { return printer::print(llvm::Holder{}) * 10 + other(llvm::Free{}) ==
 /// policy keeps. Without it the header's fallback prints.
 #[test]
 fn wp819_a_function_that_a_read_only_template_finds_stays_with_its_class() {
+    let _back_out = back_out::back_out();
     let h = "#pragma once
 namespace llvm {
 struct Holder { int n = 5; };
@@ -528,6 +534,7 @@ inline int other(const Free &f) { return f.n; }
 /// judge refuses that image, and keeps what the reader reads.
 #[test]
 fn wp819_a_function_that_stays_does_not_hold_its_class() {
+    let _back_out = back_out::back_out();
     let member = |i| format!("  int m{i}() const {{ return v + {i}; }}\n");
     let members: String = (0..9).map(member).collect();
     let big = format!(
@@ -610,6 +617,7 @@ int main() {
 /// lose `-(*this)` and nothing is published.
 #[test]
 fn wp819_what_is_held_before_the_first_plan_stays_in_the_next_plan() {
+    let _back_out = back_out::back_out();
     let b = "#include \"num.h\"
 #include \"dep/size.h\"
 namespace llvm { int sz(int x) { return x + SIZE() - 4; } }
@@ -643,6 +651,7 @@ fn wp819_the_census_has_the_cause_of_a_hold_before_the_first_plan() {
 /// the first image is rejected.
 #[test]
 fn wp819_the_census_has_the_cause_of_a_hold_of_a_judged_stay() {
+    let _back_out = back_out::back_out();
     let h = "#pragma once
 namespace mason { struct Num { int w; }; }
 namespace llvm {
@@ -667,6 +676,7 @@ int main() { llvm::Num n; return twice(n) == 8 && llvm::other(1) == 2 ? 0 : 1; }
 /// was rejected for it. The text names the first rejection all the same.
 #[test]
 fn wp819_the_text_names_the_first_rejection_after_the_entry_of_the_first_plan() {
+    let _back_out = back_out::back_out();
     let h = "#pragma once
 namespace llvm {
 class Big { public: int v; };
@@ -709,6 +719,7 @@ fn wp819_without_the_judged_engine_the_switch_does_nothing() {
 /// Only `1` turns the trial on.
 #[test]
 fn wp819_another_value_of_the_variable_is_off() {
+    let _back_out = back_out::back_out();
     let files = [("num.h", NUM), ("a.cpp", NUM_A), ("b.cpp", NUM_B), ("c.cpp", NUM_C)];
     for standard in STANDARDS {
         for value in ["false", "0", ""] {
@@ -862,6 +873,7 @@ fn holds_with_loc(
 /// and the body of `!=` lost `==`.
 #[test]
 fn wp857_an_operator_that_the_header_of_its_class_uses_stays_with_the_others() {
+    let _back_out = back_out::back_out();
     let full = "struct Full : Loc {
   int file = 0;
   explicit Full(int x) : Loc(x) {}
@@ -885,6 +897,7 @@ inline bool same(Full a, Loc b) { return a <= b && static_cast<Loc>(a) == b; }
 /// and a function that a using-declaration brings to the class.
 #[test]
 fn wp857_a_use_beside_the_class_that_cannot_be_qualified_holds_its_function() {
+    let _back_out = back_out::back_out();
     let equal = "namespace user { inline bool eq(llvm::Loc a, llvm::Loc b) { return a == b; } }\n";
     holds_with_loc("third", ["", equal, "user::eq(x, x)"], &[], &[], 1);
 
@@ -917,6 +930,7 @@ namespace user { inline int f(llvm::Loc l) { return TWICE(l); } }
 /// stays. It makes no difference which file has the call.
 #[test]
 fn wp857_a_call_by_name_that_only_the_class_finds_holds_its_function() {
+    let _back_out = back_out::back_out();
     let twice = "inline int twice(const Loc &l) { return l.raw() * 2; }\n";
     let call = "namespace user { inline int f(llvm::Loc l) { return twice(l); } }\n";
     let held = [("llvm::twice(const llvm::Loc &)", "llvm::Loc")];
@@ -928,6 +942,7 @@ fn wp857_a_call_by_name_that_only_the_class_finds_holds_its_function() {
 /// too. They hold nothing: both functions move, and the calls are respelled.
 #[test]
 fn wp857_a_call_by_name_that_ordinary_lookup_finds_holds_nothing() {
+    let _back_out = back_out::back_out();
     let inside = "struct Free { int n = 3; };
 inline int pick(int x) { return x * 5; }
 inline int both(const Loc &a, const Free &b) { return a.raw() + b.n; }
@@ -947,6 +962,7 @@ public:
 /// them by ordinary lookup alone, and cannot name them.
 #[test]
 fn wp857_an_operator_that_only_the_inside_of_what_stays_finds_stays() {
+    let _back_out = back_out::back_out();
     let inside = "inline int operator+(const dep::P &p, int x) { return p.n + x; }
 inline int operator\"\"_five(unsigned long long x) { return int(x) * 5; }
 class Keep {
@@ -967,6 +983,7 @@ public:
 /// operator: the use still finds it there.
 #[test]
 fn wp857_an_operator_that_a_moving_class_brings_too_moves() {
+    let _back_out = back_out::back_out();
     let inside = "struct Free { int n = 3; };
 inline int operator+(const Loc &a, const Free &b) { return a.raw() + b.n; }
 ";
@@ -1015,6 +1032,7 @@ int main() {
 /// finds by ordinary lookup stays with it, and the rest moves.
 #[test]
 fn wp857_an_operator_that_an_assertion_finds_stays_with_it() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once
 #include \"dep/p.h\"
 namespace llvm {
@@ -1047,6 +1065,7 @@ inline int other(int x) { return x + 1; }
 /// the plan can qualify the call.
 #[test]
 fn wp857_a_call_in_a_macro_body_holds_nothing() {
+    let _back_out = back_out::back_out();
     let inside = "inline int five(int l) { return l * 5; }
 #define FIVE(l) five(l)
 class Keep {
@@ -1065,6 +1084,7 @@ public:
 /// the declaration moves.
 #[test]
 fn wp857_a_call_through_a_using_declaration_holds_nothing() {
+    let _back_out = back_out::back_out();
     let inside = "using dep::shown;
 class Keep {
 public:
@@ -1104,6 +1124,7 @@ public:
 /// macro as well, both uses have one row.
 #[test]
 fn wp857_an_operator_in_a_macro_body_holds_its_function() {
+    let _back_out = back_out::back_out();
     let plus = format!("{PLUS}#define ADD(p) ((p) + 1)\n");
     for (tag, body, value) in [
         ("op-macro", "return ADD(dep::P{1});", 2),
@@ -1121,6 +1142,7 @@ fn wp857_an_operator_in_a_macro_body_holds_its_function() {
 /// operator's (`LookupHoldsFact::from_rows`).
 #[test]
 fn wp857_a_call_by_name_does_not_hide_the_operator_notation_beside_it() {
+    let _back_out = back_out::back_out();
     let plus = format!("{PLUS}#define ADD(p) operator+(p, 1)\n");
     let inside = keep(&plus, "dep::P p{1}; return ADD(p) + (p + 2);");
     let held = [(PLUS_NAME, "llvm::Keep")];
@@ -1146,6 +1168,7 @@ inline bool eq(llvm::Loc a, llvm::Loc b) { return a == b && EQ(b, a); }
 /// can qualify them. Ordinary lookup from inside `Keep` finds them (`h_imp`).
 #[test]
 fn wp857_the_operators_of_a_range_for_stay_with_the_class_that_has_it() {
+    let _back_out = back_out::back_out();
     let it = "}
 namespace dep {
 struct It { int n; };
@@ -1194,6 +1217,7 @@ int main() {{ return llvm::Fixed().go() == {value} && llvm::other(1) == 2 ? 0 : 
 /// function.
 #[test]
 fn wp857_an_operator_in_a_read_only_file_holds_its_function() {
+    let _back_out = back_out::back_out();
     for standard in SINCE_17 {
         let on = run_read_only("ro-op", "return dep::P{1} + 1;", 2, true, standard);
         let stayers = vec![PLUS_NAME];
@@ -1214,6 +1238,7 @@ fn wp857_an_operator_in_a_read_only_file_holds_its_function() {
 /// off.
 #[test]
 fn wp857_limit_a_call_by_name_in_a_read_only_file_holds_nothing() {
+    let _back_out = back_out::back_out();
     for standard in SINCE_17 {
         for on in [true, false] {
             let ran = run_read_only("ro-name", "return five(1);", 5, on, standard);
@@ -1248,6 +1273,7 @@ fn is_not_held(tag: &str, program: [&str; 3], function: &str, named: bool) {
 /// its name can hold it.
 #[test]
 fn wp857_limit_an_operator_called_by_its_name_is_not_held() {
+    let _back_out = back_out::back_out();
     let test = "llvm::Keep().go() == 2";
     let inside = keep(PLUS, "return operator+(dep::P{1}, 1);");
     is_not_held("name-plain", [&inside, "", test], PLUS_NAME, true);
@@ -1266,6 +1292,7 @@ fn wp857_limit_an_operator_called_by_its_name_is_not_held() {
 /// instance that picks the operator has a use of its own.
 #[test]
 fn wp857_limit_an_operator_in_a_template_holds_only_from_an_instance() {
+    let _back_out = back_out::back_out();
     let inside = format!(
         "{PLUS}class Keep {{
 public:
@@ -1315,6 +1342,7 @@ namespace llvm {
 /// would cure it.
 #[test]
 fn wp857_limit_a_macro_call_found_through_a_using_directive_holds_its_function() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once
 namespace llvm {
 namespace detail {
@@ -1356,6 +1384,7 @@ int main() { return llvm::other(1) == 2 && llvm::Keep().go() == 5 ? 0 : 1; }
 /// with the switch off.
 #[test]
 fn wp857_limit_a_call_in_a_read_only_static_assert_holds_its_function() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace mason {}
 namespace dep { struct Any { template <class T> constexpr Any(const T &) {} }; }
@@ -1409,6 +1438,7 @@ int main() { return llvm::other(1) == 2 && hash_value(llvm::Loc(1)) == 1 ? 0 : 1
 /// refuses the image, and nothing is published, as with the switch off.
 #[test]
 fn wp857_limit_an_operator_on_dependent_operands_that_no_instance_picks_is_not_held() {
+    let _back_out = back_out::back_out();
     let header = "namespace dep { struct P { int n; }; }
 namespace llvm { inline int operator+(const dep::P &p, int x) { return p.n + x; }
 class Loc { public: friend int hash_value(const Loc &); };

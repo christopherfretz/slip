@@ -131,6 +131,7 @@ template <class T> int show(const T &v) {
 /// the compiler emits the same for the reader, which decides about the rows (WP-799).
 #[test]
 fn wp802_a_trait_whose_failed_attempt_vanishes_is_published_in_a_closed_world() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let (dependency, kit) = (format!("{STREAM}}}\n"), KIT.replace("CALL", "v"));
     let files = [
@@ -239,6 +240,7 @@ fn wp630_a_refused_directive_stays_and_the_rest_moves() {
 /// cause: without them it ends the same way.
 #[test]
 fn wp630_a_trait_whose_failed_attempt_has_an_open_account_stays() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let row = vec![43; gcc.len() + 1];
     let printable = "template <class T, class E = void> struct stream_switch {\n\

@@ -101,6 +101,23 @@ impl Trace {
 }
 
 impl Projection {
+    /// [`stay`](Self::stay) with `--back-out`. Without it nothing stays because
+    /// an image was rejected, and there is no next plan (WP-942).
+    pub(super) fn back_out<I>(
+        &mut self,
+        result: &protocol::Outcome<I, Measured>,
+        movers: &BTreeSet<Digest>,
+        table: &Physical,
+        basis: &Basis<'_>,
+        driver: &mut Driver,
+        judges: u64,
+    ) -> Result<Option<u64>> {
+        if !basis.args.back_out {
+            return Ok(None);
+        }
+        self.stay(result, movers, table, basis, driver, judges)
+    }
+
     /// Pin what is to stay after the search's last image was rejected, and
     /// give the round of that judgment. The next plan keeps back what the ledger
     /// has, with the hold of this step. None if the search ended for another
