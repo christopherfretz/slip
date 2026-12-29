@@ -320,6 +320,15 @@ accept a reader without the build compiler when its own digest of the results is
 6. **Printed names.** A string that the compiler makes from a name (`__PRETTY_FUNCTION__`, the name in
    run-time type information) changes with a move. A reader that keeps such a string is refused by the compiled
    comparison, as a `proof` item. This version has no step that accepts it: report the count.
+7. **Gaps that only follow a collision.** The first list can hold `gap` items that are there only because a
+   collision is: they are marked `after` that item, and they go when it is resolved. Do not resolve them and do
+   not report them as gaps. Read and report the root counts (`conflicts root_label`, `conflicts root_class`).
+8. **A `proof` item names units, not symbols.** The item of a reader that the compiled comparison refused says
+   `N symbols named` and lists the units held back for it, so the members of one class count once. The number
+   of symbols that differ can be larger. `first at` is right. The next version counts and names the symbols.
+9. **Two rare shapes of the list.** A function with internal linkage that a header defines can be shown with
+   the side of another entity of the same name and type. One text that is included inside two different
+   namespaces gives one item for both. In both cases the verdict of the run is right; only the item is not.
 
 ## A gap is a defect of the tool
 

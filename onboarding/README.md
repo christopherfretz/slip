@@ -63,6 +63,11 @@ git rev-parse HEAD
 - The limits known today are at the end of `up-front.md`. The limits listed under v0.7 below still hold
   where a reader is refused by the compiled comparison.
 
+**v0.9, note of 2026-12-29 (midday).** No change of the tool: nothing to rebuild. A review repeated the loop of
+`up-front.md` as written, on its own checkout. Three limits were added to the end of `up-front.md` (7 to 9).
+The one that matters for a first run: a list can hold `gap` items that only follow a collision, so read and
+report the **root** counts.
+
 **v0.7, 2026-12-28 (evening)** cured five causes that stopped a run or
 refused many readers. Three of the five parts are still in review.
 
