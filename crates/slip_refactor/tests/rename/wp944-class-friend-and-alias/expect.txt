@@ -1,0 +1,21 @@
+subjects:
+  68d365e6 seed - rule=yes n::T
+links:
+claims:
+  main.cpp:1:22+1 keep t0 votes=1 none
+  main.cpp:1:26+1 keep t0 votes=1 none
+  main.cpp:3:8+1 replace "U" t0 votes=1 none [68d365e6]
+  main.cpp:3:12+1 replace "U" t0 votes=1 none [68d365e6]
+  main.cpp:3:21+1 replace "U" t0 votes=1 none [68d365e6]
+  main.cpp:5:10+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:5:13+1 replace "U" t0 votes=1 none [68d365e6]
+  main.cpp:6:10+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:6:16+1 replace "U" t0 votes=1 none [68d365e6]
+  main.cpp:7:13+1 keep t0 votes=1 none
+  main.cpp:7:16+1 keep t0 votes=1 none
+  main.cpp:10:12+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:11:15+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:12:15+1 replace spell(68d365e6, "U") t0 votes=1 none [68d365e6]
+  main.cpp:12:28+1 replace "U" t0 votes=1 none [68d365e6]
+  main.cpp:13:29+1 replace "U" t0 votes=1 none [68d365e6]
+changed:

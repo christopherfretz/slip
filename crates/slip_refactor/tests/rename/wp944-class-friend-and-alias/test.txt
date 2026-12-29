@@ -1,0 +1,4 @@
+spec: edits.md §9.3 (WP-944: a friend that names a constructor or a destructor, by the friend's form; a constructor or a destructor named through an alias is no name of the class)
+from: n::T
+to: U
+kind: class
