@@ -373,7 +373,7 @@ fn assertion_places_are_the_specializations_of_its_class() {
     assert!(units.iter().any(|unit| unit == "C<S>"), "{units:?}");
     let unused = pattern(&format!("{PUT}{class}"), name).unwrap();
     let [(HolderKind::NotCompiled, 2, units)] = &unused[..] else { panic!("{unused:?}") };
-    assert_eq!(units[..], [name.to_owned()]);
+    assert_eq!(units[..], [LOOKUP.to_owned()]);
 
     let lambda = "constexpr int two(S) { return 2; }
 template <class T> struct C { static_assert([] { return two(T()); }() == 2); };
@@ -437,6 +437,21 @@ fn token_less_specialization_is_a_place() {
     let explicit = places("template void loop(int (&)[2]);").unwrap();
     assert!(matches!(explicit[..], [(Compiled, 1, _)]), "{explicit:?}");
     assert_eq!(places("").unwrap(), [(NotCompiled, 1, vec![LOOKUP.to_owned()])]);
+
+    // One in a lambda of a default argument is a lookup of the function too.
+    let of_default = |rest: &str| {
+        let f = "template <class C> int def(C *c, int n = [] { for (auto x : C()) (void)x; return 1; }())
+{ return n; }";
+        let range = "struct A { int a[2]; const int *begin() const; const int *end() const; };";
+        pattern(
+            &format!("{range}\n{f}\n{rest}"),
+            "template <class> int def(type-parameter-0-0 *, int)",
+        )
+    };
+    let needed = of_default("int g(A *a) { return def(a); }").unwrap();
+    let [(NotRecorded, 2, units)] = &needed[..] else { panic!("{needed:?}") };
+    assert!(units.iter().any(|unit| unit == LOOKUP), "{units:?}");
+    assert_eq!(of_default("").unwrap(), [(NotCompiled, 2, vec![LOOKUP.to_owned()])]);
 
     // A loop that does not depend on the parameter has no list and says nothing.
     let plain = "template <class T> void two(T &c) {

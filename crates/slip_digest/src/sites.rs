@@ -573,7 +573,9 @@ struct Around<'a> {
 
 impl Around<'_> {
     /// The entities around `d`, by the contexts it is a member of and by those
-    /// it is written in, which differ for a friend.
+    /// it is written in, which differ for a friend. A closure is also in the
+    /// declaration that writes it: one in a default argument has the function in no
+    /// context.
     fn declaration(&mut self, reader: &Reader<'_, '_>, d: DeclId) -> Vec<DeclId> {
         if let Some(found) = self.known.get(&d) {
             return found.clone();
@@ -587,7 +589,7 @@ impl Around<'_> {
                 found.push(entity);
             }
             let decls = &self.ast.decls;
-            let up = [decls.get(d).ctx(), decls.lexical_ctx(d)];
+            let up = [decls.get(d).ctx(), decls.lexical_ctx(d), self.ast.closure_owner(d)];
             todo.extend(up.into_iter().flatten().filter(|&c| seen.insert(c)));
         }
         self.known.insert(d, found.clone());
