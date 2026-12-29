@@ -494,6 +494,8 @@ fn wp970_a_made_string_that_a_directive_reads() {
     let why = "a directive names it";
     for (text, place) in [
         ("#define DO(x) _Pragma(#x)\nDO(weak A)\n", (2, 9)),
+        // The prefix makes another string of it.
+        ("#define DO(x) _Pragma(L ## #x)\nDO(weak A)\n", (2, 9)),
         ("#define DO(x) _Pragma(#x)\n#define ON(x) DO(x)\nON(push_macro(\"_\") A)\n", (3, 20)),
     ] {
         fails(&of(text).records, why, "A", place);
