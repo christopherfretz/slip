@@ -3831,3 +3831,5 @@ mod expansion_error_place;
 mod refuted_name_holds;
 #[path = "migrate_run/unnamed_namespace_uses.rs"]
 mod unnamed_namespace_uses;
+#[path = "migrate_run/zz_probe765_text.rs"]
+mod zz_probe765_text;
