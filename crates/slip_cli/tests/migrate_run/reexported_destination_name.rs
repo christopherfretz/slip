@@ -472,9 +472,9 @@ fn called_by_the_old_name() -> [Program; 3] {
 /// class. What is still published has the value the program had.
 #[test]
 fn wp793_known_loss_a_call_by_the_old_name_through_a_using_declaration() {
-    let _back_out = back_out::back_out();
     const PIN: &str = "S6:pin";
     const REJECTED: &str = "S8:verify_rejected";
+    let _back_out = back_out::back_out();
     let [isa, both, own_stays] = called_by_the_old_name();
     let opt = ("legacy::Opt", "S3:policy");
     let go = ("legacy::go", PIN);
@@ -675,8 +675,8 @@ fn wp793_known_loss_two_imports_in_a_shared_header() {
 /// stay with the import, in both modes.
 #[test]
 fn wp793_known_loss_an_import_written_by_a_macro_in_both_namespaces() {
-    let _back_out = back_out::back_out();
     const FILE: &str = "-:stay_not_honoured";
+    let _back_out = back_out::back_out();
     let members = "#define IMPORT(x) using third::x;\nIMPORT(look)";
     let body = format!("IMPORT(look)\n{}", go(" + look(1)"));
     let program = stays_in_the_image("macro-import", members, &body);
