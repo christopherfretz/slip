@@ -98,6 +98,18 @@ pub(crate) enum Answer {
     },
 }
 
+impl Answer {
+    /// What a comparison of two texts refuses.
+    fn compared(
+        why: String,
+        first: String,
+        (movers, nameless): (BTreeSet<Digest>, Nameless),
+        differs: bool,
+    ) -> Self {
+        Self::Refused { why, first: Some(first), movers, nameless, differs, failed: false }
+    }
+}
+
 /// What a comparison that found no difference covers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Same {
@@ -234,8 +246,7 @@ pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) ->
             (format!("{NO_ANSWER}: {why}"), first, (movers, nameless), false)
         }
     };
-    let first = Some(first);
-    Settled::Said(Answer::Refused { why, first, movers, nameless, differs, failed: false })
+    Settled::Said(Answer::compared(why, first, (movers, nameless), differs))
 }
 
 /// How a refusal begins for two sides that are not the same.
@@ -670,18 +681,14 @@ impl Judge {
                 let why = "two commands do not agree on the name that a symbol has in the image";
                 let own = own.get_mut(&id).expect("it has the pair");
                 (own.equal, own.rule) = (false, None);
-                let (why, first) = (why.to_owned(), Some(symbol));
-                let (differs, failed) = (true, false);
-                answer(id, Answer::Refused { why, first, movers, nameless, differs, failed });
+                answer(id, Answer::compared(why.to_owned(), symbol, (movers, nameless), true));
             }
             let mut rules: Vec<Rule> = own.values().filter_map(|own| own.rule).collect();
             for (id, guess) in unconfirmed(&own, &seen) {
                 rules.push(guess.rule);
                 let why = format!("{NO_ANSWER}: {}", guess.rule.why());
-                let first = Some(guess.first.to_owned());
-                let (movers, nameless) = (guess.movers, guess.nameless);
-                let (differs, failed) = (false, false);
-                answer(id, Answer::Refused { why, first, movers, nameless, differs, failed });
+                let (first, near) = (guess.first.to_owned(), (guess.movers, guess.nameless));
+                answer(id, Answer::compared(why, first, near, false));
             }
             for rule in rules {
                 *by_order.refused.entry(rule).or_default() += 1;

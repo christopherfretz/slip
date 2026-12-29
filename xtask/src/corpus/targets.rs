@@ -921,8 +921,8 @@ pub struct RunOptions {
     pub judged_control: bool,
     pub back_out: bool,
     pub no_old_spelling_aliases: bool,
-    /// Forwarded: `--outcome-digest`, `--compiler`, `--allow-not-compiled`,
-    /// `--allow-not-asked` and `--publish-unconfirmed` with their values.
+    /// Forwarded: `--cross-check-compiled`, and with their values `--outcome-digest`,
+    /// `--compiler`, `--allow-not-compiled`, `--allow-not-asked` and `--publish-unconfirmed`.
     pub compilers: Vec<String>,
     pub passes: Option<u64>,
     pub judge_rounds: Option<u64>,
