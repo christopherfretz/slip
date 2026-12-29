@@ -2728,7 +2728,7 @@ int use() { return hdr_a() + hdr_b(); }
             rec(true, true, false, true, true, false, true)
         );
 
-        // 9b. Verify overlay_walk: decl_extents ONLY when obligated
+        // 9b. Verify overlay_walk: decl_extents ONLY when obligated or renamed
         let empty_overlay = Overlay {
             edits: Digest([0; 32]),
             files: Vec::new(),
@@ -2756,6 +2756,22 @@ int use() { return hdr_a() + hdr_b(); }
             spelling_roles: Vec::new(),
             residue: Vec::new(),
         };
+        // One entity under another name (WP-948): `decl_extents` without an
+        // obligation too.
+        let renamed = Rule {
+            parent: Parent::Root,
+            kind: KeyKind::Function,
+            name: Name::Identifier(b"f2".to_vec()),
+            disc: None,
+            to_parent: Parent::Root,
+            to_name: Name::Identifier(b"f".to_vec()),
+        };
+        let renamed = Declared::new(vec![renamed], vec![], vec![], vec![]).unwrap();
+        assert_eq!(
+            crate::verify_job::overlay_walk_parse_options(&renamed, &loaded_plain, &[])
+                .effective_recording(),
+            rec(true, true, true, true, true, false, true)
+        );
         let loaded_ob = super::post::Loaded::new(&obligated_overlay, Digest([3; 32]));
         assert_eq!(
             crate::verify_job::overlay_walk_parse_options(&empty, &loaded_ob, &[])

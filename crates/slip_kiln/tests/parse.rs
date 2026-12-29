@@ -1535,6 +1535,7 @@ mod case_scratch;
 /// an observer with a PCH is refused before any unit is made, `check.rs`.)
 #[test]
 fn wp267_module_image_without_keys_is_recorded() {
+    use slip_kiln::fresh_name::{Rename, facts};
     use slip_kiln::kiln::ast::written_refs::Unrecorded;
     let fx = Fixture::new("wp267-module-keys");
     // Kiln's `written_refs_carry.rs` module: one the image carries.
@@ -1591,6 +1592,11 @@ fn wp267_module_image_without_keys_is_recorded() {
                     _ => "other",
                 })
                 .collect();
+            // WP-948: such a unit is not one that the records decide.
+            let rename = Rename { was: "one", now: "uno", wrote: &|_, _, _| false };
+            let records = facts(unit, &rename).records;
+            let gap = records.why == "a part of the unit has no recorded names";
+            assert_eq!(gap, !gaps.is_empty(), "{records:?}");
             (refs.subst_keys_on(), gaps, refs.subst_keys().count())
         })
         .expect("parse_observer_with");

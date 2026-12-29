@@ -221,9 +221,10 @@ impl Facts<'_, '_> {
             self.unfit("the unit's language is not C++ below C++26");
         }
         for (kind, why) in [
+            // `weakref("s")` is an alias too.
+            (AttrKind::WEAKREF, "a weakref attribute names a symbol"),
             (AttrKind::ALIAS, "an alias attribute names a symbol"),
             (AttrKind::IFUNC, "an ifunc attribute names a symbol"),
-            (AttrKind::WEAKREF, "a weakref attribute names a symbol"),
         ] {
             if ast.attrs.has_kind(kind) {
                 self.unfit(why);

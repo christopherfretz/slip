@@ -332,14 +332,15 @@ impl VerifyWalk<'_> {
 }
 
 /// The old and the new name when `rules` is one rule that gives an entity
-/// another identifier in its own scope.
+/// another identifier in its own scope. Not the rule of a namespace, which is
+/// a migration's.
 fn one_new_name(rules: &RuleTable) -> Option<(&str, &str)> {
     let [rule] = rules.rules() else { return None };
     // A rule leads from the image back to the source.
     let (Name::Identifier(now), Name::Identifier(was)) = (&rule.name, &rule.to_name) else {
         return None;
     };
-    if rule.parent != rule.to_parent || was == now {
+    if rule.kind == KeyKind::Namespace || rule.parent != rule.to_parent || was == now {
         return None;
     }
     Some((std::str::from_utf8(was).ok()?, std::str::from_utf8(now).ok()?))

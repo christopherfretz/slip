@@ -148,6 +148,11 @@ fn wp948_records_a_symbol_name() {
     let f = of("int B$();\nextern \"C\" int t() { return 0; }\n\
                 int u() __attribute__((alias(\"t\")));\n");
     assert_eq!(f.records.why, "an alias attribute names a symbol", "{f:#?}");
+    let f = of("int B$();\nextern \"C\" int (*r())() { return nullptr; }\n\
+                int u() __attribute__((ifunc(\"r\")));\n");
+    assert_eq!(f.records.why, "an ifunc attribute names a symbol", "{f:#?}");
+    let f = of("int B$();\nstatic int w() __attribute__((weakref(\"t\")));\n");
+    assert_eq!(f.records.why, "a weakref attribute names a symbol", "{f:#?}");
 }
 
 #[test]
