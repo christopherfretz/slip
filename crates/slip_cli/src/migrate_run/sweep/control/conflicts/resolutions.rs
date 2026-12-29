@@ -364,7 +364,7 @@ pub(super) fn proposed<'a>(
         let renames = first.step == "rename";
         if let Some(name) = &first.of {
             match names.get(&**name) {
-                Some(renamed) if renames || *renamed => continue,
+                Some(gone) if renames || *gone => continue,
                 _ => names.insert(name, renames),
             };
         }

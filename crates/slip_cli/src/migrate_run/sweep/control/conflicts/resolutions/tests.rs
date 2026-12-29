@@ -115,7 +115,9 @@ fn wp951_what_no_command_can_name_has_no_rename() {
 #[test]
 fn wp951_a_proposed_name_is_free_or_there_is_none() {
     let f = side(1, "a::old::f", KeyKind::Function, MOVES);
-    let first = |taken: &[&str]| said(&of(&cause("collision/binding", &[f.clone()]), taken, false));
+    let first = |taken: &[&str]| {
+        said(&of(&cause("collision/binding", std::slice::from_ref(&f)), taken, false))
+    };
     assert_eq!(first(&["f_old"])[0], "rename a::old::f f_old_2 function");
     assert_eq!(first(&["f_old", "f_old_2", "f_old_4"])[0], "rename a::old::f f_old_3 function");
     let all: Vec<_> = (2..=9).map(|n| format!("f_old_{n}")).collect();
@@ -127,10 +129,13 @@ fn wp951_a_proposed_name_is_free_or_there_is_none() {
 fn wp951_what_is_no_collision_has_no_true_resolution() {
     let f = side(1, "a::old::f", KeyKind::Function, MOVES);
     for class in ["spelling", "unattributed"] {
-        assert_eq!(said(&of(&cause(class, &[f.clone()]), &[], false)), ["stay a::old::f !"]);
+        assert_eq!(
+            said(&of(&cause(class, std::slice::from_ref(&f)), &[], false)),
+            ["stay a::old::f !"]
+        );
         assert!(to_file(class) && of(&cause(class, &[]), &[], false).is_empty());
     }
-    let budget = of(&cause("search_budget", &[f.clone()]), &[], false);
+    let budget = of(&cause("search_budget", std::slice::from_ref(&f)), &[], false);
     assert_eq!(said(&budget), ["stay a::old::f !", "rerun"]);
     assert!(budget[1].effect.ends_with("`--judge-rounds` than 40"), "{budget:?}");
     let mut proof = cause("proof", &[f]);
@@ -149,7 +154,7 @@ fn wp951_what_is_no_collision_has_no_true_resolution() {
 }
 
 /// The command has the run's own database, files and store, and `slip rename`
-/// reads it. A shell gives back the words that were quoted.
+/// reads it.
 #[test]
 fn wp951_the_command_line_is_that_of_the_run() {
     let a = run();
@@ -164,10 +169,6 @@ fn wp951_the_command_line_is_that_of_the_run() {
     let start = "slip rename --from a::old::f --to f_old --kind function --db x=/w/cdb.json \
                  --db y=/w/two.json";
     assert_eq!(line, format!("{start}{end}"));
-    let script = format!("slip() {{ printf '%s\\n' \"$@\"; }}\n{line}");
-    let out = std::process::Command::new("sh").args(["-c", &script]).output().unwrap();
-    let read: Vec<_> = std::str::from_utf8(&out.stdout).unwrap().lines().collect();
-    assert_eq!(read, words.iter().map(|w| w.to_str().unwrap()).collect::<Vec<_>>());
     assert_eq!(quoted(OsStr::new("a\nb")), None);
 }
 

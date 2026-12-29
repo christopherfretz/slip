@@ -793,12 +793,12 @@ impl Judged<'_> {
         let around = item.enclosing.iter().filter(moves);
         let around = around.filter(|_| !item.subjects.iter().any(|key| moves(&key)));
         let side = |key: &Digest| {
-            let named = self.table.names.get(key).map(|(_, name)| resolutions::path_of(name));
+            let own = self.table.names.get(key).map(|(_, name)| resolutions::path_of(name));
             let label = self.name(key);
             let resident = || names.resident(key, label.as_deref()?);
             Side {
                 key: *key,
-                path: named.unwrap_or_else(resident),
+                path: own.unwrap_or_else(resident),
                 kind: self.kind(key),
                 moves: moves(&key),
                 owned: self.is_owned(key, here),
@@ -999,14 +999,16 @@ impl Judged<'_> {
             args,
             names: &names,
             root: from.rsplit("::").next().unwrap_or_default().trim(),
-            cxx20: self.basis.selected.iter().any(|o| cxx20(o)),
+            cxx20: self.basis.selected.iter().any(cxx20),
         };
         let mut fields = self.header(&refused, &items);
         let (values, found): (Vec<_>, Vec<_>) =
             items.iter().map(|item| self.item(item, &name, &mut texts, &rules)).unzip();
         let roots = items.iter().zip(&found).filter(|(item, _)| item.after.is_none());
         let mut lines = resolutions::proposed(roots.map(|(_, found)| &found[..]), given);
-        lines.iter_mut().for_each(|line| line.push('\n'));
+        for line in &mut lines {
+            line.push('\n');
+        }
         fields.push(("tool_gaps", resolutions::gaps(found.iter().flatten(), rules.cxx20)));
         fields.push(("items", Value::Array(values)));
         Ok((json_obj(fields), lines.concat()))

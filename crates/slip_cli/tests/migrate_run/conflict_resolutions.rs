@@ -44,7 +44,8 @@ fn shell(root: &Path, line: &str) -> (i32, String) {
 
 #[test]
 fn wp951_a_collision_is_resolved_by_a_rename_or_a_stay() {
-    let root = test_root("wp951-pick");
+    // The shell gives back a path with a blank and a quote in it.
+    let root = test_root("wp951 it's");
     let files = [("dep/neu.h", PICK)];
     let (list, _) = judged_with(&root, MAIN, POLICY, &files, ("c++17", "1"));
     let [item] = items(&list) else { panic!("{list:?}") };
@@ -159,8 +160,8 @@ fn wp951_an_item_after_another_proposes_no_line() {
 #[test]
 fn wp951_a_proposed_name_is_free_in_both_namespaces() {
     let more = |names: &[String]| {
-        let all: String =
-            names.iter().map(|n| format!("inline int {n}() {{ return 0; }} ")).collect();
+        let one = |n: &String| ["inline int ", n, "() { return 0; } "].concat();
+        let all: String = names.iter().map(one).collect();
         format!("#pragma once\nnamespace neu {{ inline int pick(char) {{ return 1; }} {all}}}\n")
     };
     let numbered: Vec<_> = (2..=9).map(|n| format!("pick_old_{n}")).collect();
@@ -249,10 +250,9 @@ fn wp951_each_step_of_a_collision_removes_it() {
         (
             "used",
             value,
-            format!(
-                "namespace old {{ inline int pick(unsigned char) {{ return 2; }} }}\n\
-                 using old::pick;\nint main() {{ char c = 0; return pick(c) - 2; }}\n"
-            ),
+            "namespace old { inline int pick(unsigned char) { return 2; } }\n\
+                 using old::pick;\nint main() { char c = 0; return pick(c) - 2; }\n"
+                .to_owned(),
             "old::pick",
         ),
     ] {
