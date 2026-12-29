@@ -150,13 +150,22 @@ int main() { return legacy::g() + legacy::stays() - 7; }\n";
     assert!(!ended.ran.patch.contains("acme::stays()"), "{}", ended.ran.patch);
 }
 
-/// So is what a file declares that the run does not own.
+/// So is what a file declares that the run does not own. The front end is told
+/// apart of a specialization that stays.
 #[test]
 fn wp956_a_read_only_entity_is_a_stay_of_the_digest() {
-    let dep = "namespace legacy { struct Dep { int v; }; inline int dep(Dep d) { return d.v; } }\n";
+    let dep = "namespace legacy {
+struct Dep { int v; };
+inline int dep(Dep d) { return d.v; }
+template <class T> struct Box { int v = 1; };
+template <> struct Box<char> { int v = 0; };
+template <class T> struct Box<T *> { int v = 0; };
+}\n";
     let main = "#include \"dep/dep.h\"
 namespace legacy { namespace { int h() { return 3; } } inline int g() { return h(); } }
-int main() { return legacy::g() + legacy::dep({4}) - 7; }\n";
+int main() {
+  return legacy::g() + legacy::dep({4}) - 7 + legacy::Box<char>().v + legacy::Box<int *>().v;
+}\n";
     let case = Case::new("wp956-read-only", &[("dep/dep.h", dep), ("m.cpp", main)]);
     equal_without_a_compiler("read-only", &case);
 }
