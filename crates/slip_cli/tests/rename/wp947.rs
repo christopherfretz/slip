@@ -1,8 +1,15 @@
-//! WP-947, `spec/edits.md` §8.4: a rename over every build there is. A place
-//! that spells the old name and that no build compiles does not refuse the
-//! write. It is listed, and it is written too, unjudged, when every reader's
-//! preprocessor dropped it with a macro argument.
+//! WP-947 and WP-962, `spec/edits.md` §8.4: a rename over every build there
+//! is. A place that spells the old name and that no build compiles does not
+//! refuse the write. It is left and listed. With `--write-unjudged` one that
+//! every reader's preprocessor dropped with a macro argument is written too,
+//! unjudged.
 use super::{Out, Tree};
+
+/// The option that writes a dropped argument, unjudged.
+const UNJUDGED: &[&str] = &["--write-unjudged"];
+/// Without the option and with it: a test over both says that the option
+/// does not reach its place.
+const EITHER: [&[&str]; 2] = [&[], UNJUDGED];
 
 const DEF: &str = "int f(int x) { return x + 1; }\n";
 /// The library's `assert`, reduced.
@@ -89,11 +96,24 @@ fn refused(t: &Tree, out: &Out, files: &[(&str, &str)], lines: &[&str]) {
     }
 }
 
-// 1. The argument every reader dropped is written, and said to be unjudged.
+// 1. The argument every reader dropped is left, and listed; with the option
+// it is written, and said to be unjudged.
 #[test]
 fn wp947_a_dropped_assert_argument_is_written_unjudged() {
     let t = tree("wp947-assert", &asserted(), &["-DNDEBUG"]);
     let out = rename(&t, true, &[]);
+    written(
+        &t,
+        &out,
+        &asserted().replace(DEF, &renamed(DEF)),
+        &[
+            "renamed 1 places; 0 written unjudged; 1 left",
+            "place src/a.cpp:3:24: dropped_argument, left",
+        ],
+    );
+    assert!(out.has_line("state verified_with_residue"), "{out:?}");
+    t.write("src/a.cpp", &asserted());
+    let out = rename(&t, true, UNJUDGED);
     written(
         &t,
         &out,
@@ -143,17 +163,19 @@ fn wp947_a_skipped_group_is_left() {
 fn wp947_beside_another_entitys_name_the_argument_is_left() {
     let head = "#include <assert.h>\nnamespace o { int f(int); }\n";
     let tail = "int h() { return o::f(1); }\nvoid g(int x) { assert(f(x)); }\n";
-    let t = tree("wp947-other", &format!("{head}{DEF}{tail}"), &["-DNDEBUG"]);
-    let out = rename(&t, true, &[]);
-    written(
-        &t,
-        &out,
-        &format!("{head}{}{tail}", renamed(DEF)),
-        &[
-            "renamed 1 places; 0 written unjudged; 1 left",
-            "place src/a.cpp:5:24: dropped_argument, left",
-        ],
-    );
+    for (name, extra) in ["wp947-other", "wp947-other-unjudged"].into_iter().zip(EITHER) {
+        let t = tree(name, &format!("{head}{DEF}{tail}"), &["-DNDEBUG"]);
+        let out = rename(&t, true, extra);
+        written(
+            &t,
+            &out,
+            &format!("{head}{}{tail}", renamed(DEF)),
+            &[
+                "renamed 1 places; 0 written unjudged; 1 left",
+                "place src/a.cpp:5:24: dropped_argument, left",
+            ],
+        );
+    }
 }
 
 // The same of a name the parser received and that no claim is about, here
@@ -161,17 +183,19 @@ fn wp947_beside_another_entitys_name_the_argument_is_left() {
 #[test]
 fn wp947_beside_a_name_of_nothing_the_argument_is_left() {
     let text = format!("{}[[f::x]] int h();\n", asserted());
-    let t = tree("wp947-received", &text, &["-DNDEBUG"]);
-    let out = rename(&t, true, &[]);
-    let lines = [
-        "renamed 1 places; 0 written unjudged; 2 left",
-        "place src/a.cpp:3:24: dropped_argument, left",
-        "place src/a.cpp:4:3: received, left",
-    ];
-    refused(&t, &out, &[("src/a.cpp", &text)], &lines);
-    let out = rename(&t, true, &["--allow-residue"]);
-    assert_eq!(places(&t, &out), lines, "{out:?}");
-    assert_eq!(t.read("src/a.cpp"), text.replace(DEF, &renamed(DEF)), "{out:?}");
+    for (name, extra) in ["wp947-received", "wp947-received-unjudged"].into_iter().zip(EITHER) {
+        let t = tree(name, &text, &["-DNDEBUG"]);
+        let out = rename(&t, true, extra);
+        let lines = [
+            "renamed 1 places; 0 written unjudged; 2 left",
+            "place src/a.cpp:3:24: dropped_argument, left",
+            "place src/a.cpp:4:3: received, left",
+        ];
+        refused(&t, &out, &[("src/a.cpp", &text)], &lines);
+        let out = rename(&t, true, &[&["--allow-residue"], extra].concat());
+        assert_eq!(places(&t, &out), lines, "{out:?}");
+        assert_eq!(t.read("src/a.cpp"), text.replace(DEF, &renamed(DEF)), "{out:?}");
+    }
 }
 
 // A place a compiler reads and no claim is about stops the write: left as
@@ -261,16 +285,18 @@ fn wp947_a_place_received_under_another_name_of_the_file_keeps_todays_gate() {
     let header = "#include <assert.h>\ninline void g() { assert(f(1)); }\n\
                   #ifdef COPY\n__attribute__((copy(f))) void c();\n#endif\n";
     let text = format!("{DEF}#ifdef COPY\n#include \"z.h\"\n#else\n#include \"h.h\"\n#endif\n");
-    let t = tree("wp947-two-names", &text, &["-DNDEBUG", "-DNDEBUG -DCOPY"]);
-    t.write("src/h.h", header);
-    std::fs::hard_link(t.path("src/h.h"), t.path("src/z.h")).unwrap();
-    let out = rename(&t, true, &[]);
-    let lines = [
-        "renamed 1 places; 0 written unjudged; 2 left",
-        "place src/h.h:2:26: dropped_argument, left",
-        "place src/h.h:4:21: received, left",
-    ];
-    refused(&t, &out, &[("src/a.cpp", &text), ("src/h.h", header)], &lines);
+    for (name, extra) in ["wp947-two-names", "wp947-two-names-unjudged"].into_iter().zip(EITHER) {
+        let t = tree(name, &text, &["-DNDEBUG", "-DNDEBUG -DCOPY"]);
+        t.write("src/h.h", header);
+        std::fs::hard_link(t.path("src/h.h"), t.path("src/z.h")).unwrap();
+        let out = rename(&t, true, extra);
+        let lines = [
+            "renamed 1 places; 0 written unjudged; 2 left",
+            "place src/h.h:2:26: dropped_argument, left",
+            "place src/h.h:4:21: received, left",
+        ];
+        refused(&t, &out, &[("src/a.cpp", &text), ("src/h.h", header)], &lines);
+    }
 }
 
 // A byte-order mark moves no offset: classed and written as any other.
@@ -279,6 +305,17 @@ fn wp947_a_file_with_a_byte_order_mark_is_written() {
     let text = format!("\u{feff}{}", asserted());
     let t = tree("wp947-bom", &text, &["-DNDEBUG"]);
     let out = rename(&t, true, &[]);
+    written(
+        &t,
+        &out,
+        &text.replace(DEF, &renamed(DEF)),
+        &[
+            "renamed 1 places; 0 written unjudged; 1 left",
+            "place src/a.cpp:3:24: dropped_argument, left",
+        ],
+    );
+    t.write("src/a.cpp", &text);
+    let out = rename(&t, true, UNJUDGED);
     written(
         &t,
         &out,
@@ -297,19 +334,21 @@ fn wp947_a_recoded_file_is_not_classed() {
     let header: &[u8] =
         b"// J\xF6rg\n#include <assert.h>\ninline void g(int x) { assert(f(x)); }\n";
     let unit = format!("{DEF}#include \"h.h\"\nint u = f(1);\n");
-    let t = tree("wp947-latin1", &unit, &["-DNDEBUG"]);
-    std::fs::write(t.path("src/h.h"), header).unwrap();
-    let lines = [
-        "renamed 2 places; 0 written unjudged; 1 left",
-        "place src/h.h:3:31: not_classified, left",
-    ];
-    let out = rename(&t, true, &[]);
-    refused(&t, &out, &[("src/a.cpp", &unit)], &lines);
-    assert_eq!(std::fs::read(t.path("src/h.h")).unwrap(), header);
-    let out = rename(&t, true, &["--allow-residue"]);
-    assert_eq!(places(&t, &out), lines, "{out:?}");
-    assert_eq!(t.read("src/a.cpp"), renamed(&unit), "{out:?}");
-    assert_eq!(std::fs::read(t.path("src/h.h")).unwrap(), header);
+    for (name, extra) in ["wp947-latin1", "wp947-latin1-unjudged"].into_iter().zip(EITHER) {
+        let t = tree(name, &unit, &["-DNDEBUG"]);
+        std::fs::write(t.path("src/h.h"), header).unwrap();
+        let lines = [
+            "renamed 2 places; 0 written unjudged; 1 left",
+            "place src/h.h:3:31: not_classified, left",
+        ];
+        let out = rename(&t, true, extra);
+        refused(&t, &out, &[("src/a.cpp", &unit)], &lines);
+        assert_eq!(std::fs::read(t.path("src/h.h")).unwrap(), header);
+        let out = rename(&t, true, &[&["--allow-residue"], extra].concat());
+        assert_eq!(places(&t, &out), lines, "{out:?}");
+        assert_eq!(t.read("src/a.cpp"), renamed(&unit), "{out:?}");
+        assert_eq!(std::fs::read(t.path("src/h.h")).unwrap(), header);
+    }
 }
 
 // A reader that did not parse says nothing of any place: the option is
@@ -334,11 +373,20 @@ fn wp947_beside_a_reader_without_a_parse_nothing_is_unjudged() {
         let out = rename(&t, true, extra);
         (t, out)
     };
-    let (t, out) = run("wp947-unparsed", &["--allow-unparsed"]);
-    refused(&t, &out, &[("src/a.cpp", &asserted())], &lines);
-    let (t, out) = run("wp947-unparsed-allowed", &["--allow-unparsed", "--allow-residue"]);
-    assert_eq!(places(&t, &out), lines, "{out:?}");
-    assert_eq!(t.read("src/a.cpp"), asserted().replace(DEF, &renamed(DEF)), "{out:?}");
+    for (names, extra) in [
+        ["wp947-unparsed", "wp947-unparsed-allowed"],
+        ["wp947-unparsed-unjudged", "wp947-unparsed-allowed-unjudged"],
+    ]
+    .into_iter()
+    .zip(EITHER)
+    {
+        let (t, out) = run(names[0], &[&["--allow-unparsed"], extra].concat());
+        refused(&t, &out, &[("src/a.cpp", &asserted())], &lines);
+        let allowed = [&["--allow-unparsed", "--allow-residue"], extra].concat();
+        let (t, out) = run(names[1], &allowed);
+        assert_eq!(places(&t, &out), lines, "{out:?}");
+        assert_eq!(t.read("src/a.cpp"), asserted().replace(DEF, &renamed(DEF)), "{out:?}");
+    }
 }
 
 // A dropped argument that calls a macro of the old name is not the
@@ -349,19 +397,21 @@ fn wp947_beside_a_macro_of_the_name_the_argument_is_left() {
     let tail = "#define f(x) (x)\nvoid g(int y) { assert(f(y)); }\n#undef f\n";
     let text =
         |f: &str| format!("{head}{}int u = {f}(1);\n{tail}", DEF.replace("f(", &format!("{f}(")));
-    let t = tree("wp947-macro", &text("f"), &["-DNDEBUG"]);
-    let out = rename(&t, true, &[]);
-    written(
-        &t,
-        &out,
-        &text("f2"),
-        &[
-            "renamed 2 places; 0 written unjudged; 3 left",
-            "place src/a.cpp:4:9: other, left",
-            "place src/a.cpp:5:24: other, left",
-            "place src/a.cpp:6:8: other, left",
-        ],
-    );
+    for (name, extra) in ["wp947-macro", "wp947-macro-unjudged"].into_iter().zip(EITHER) {
+        let t = tree(name, &text("f"), &["-DNDEBUG"]);
+        let out = rename(&t, true, extra);
+        written(
+            &t,
+            &out,
+            &text("f2"),
+            &[
+                "renamed 2 places; 0 written unjudged; 3 left",
+                "place src/a.cpp:4:9: other, left",
+                "place src/a.cpp:5:24: other, left",
+                "place src/a.cpp:6:8: other, left",
+            ],
+        );
+    }
 }
 
 // Beside a name of that spelling that no reader resolved, whose name the
@@ -371,14 +421,16 @@ fn wp947_beside_an_unresolved_name_the_argument_is_left() {
     let text = "#include <assert.h>\nstruct S { bool f() const { return true; } };\n\
                 bool g(S s) { assert(s.f()); return s.f(); }\n\
                 template <class T> void t(T a) { a.f(); }\n";
-    let t = tree("wp947-unresolved", text, &["-DNDEBUG"]);
-    let out = rename_from(&t, "S::f", true, &["--dependent", "leave"]);
-    let lines = [
-        "renamed 2 places; 0 written unjudged; 2 left",
-        "place src/a.cpp:3:24: dropped_argument, left",
-        "place src/a.cpp:4:36: dependent, left",
-    ];
-    refused(&t, &out, &[("src/a.cpp", text)], &lines);
+    for (name, extra) in ["wp947-unresolved", "wp947-unresolved-unjudged"].into_iter().zip(EITHER) {
+        let t = tree(name, text, &["-DNDEBUG"]);
+        let out = rename_from(&t, "S::f", true, &[&["--dependent", "leave"], extra].concat());
+        let lines = [
+            "renamed 2 places; 0 written unjudged; 2 left",
+            "place src/a.cpp:3:24: dropped_argument, left",
+            "place src/a.cpp:4:36: dependent, left",
+        ];
+        refused(&t, &out, &[("src/a.cpp", text)], &lines);
+    }
 }
 
 // A file with another name gets no unjudged edit: `apply` would refuse the
@@ -387,27 +439,30 @@ fn wp947_beside_an_unresolved_name_the_argument_is_left() {
 fn wp947_a_file_with_two_names_is_left() {
     let unit = format!("{DEF}#include \"h.h\"\nint u = f(1);\n");
     let header = "#include <assert.h>\ninline void g(int x) { assert(f(x)); }\n";
-    let t = tree("wp947-linked", &unit, &["-DNDEBUG"]);
-    t.write("src/h.h", header);
-    std::fs::hard_link(t.path("src/h.h"), t.path("src/h_link.h")).unwrap();
-    let out = rename(&t, true, &[]);
-    written(
-        &t,
-        &out,
-        &renamed(&unit),
-        &[
-            "renamed 2 places; 0 written unjudged; 1 left",
-            "place src/h.h:2:31: dropped_argument, left",
-        ],
-    );
-    assert_eq!(t.read("src/h.h"), header);
+    for (name, extra) in ["wp947-linked", "wp947-linked-unjudged"].into_iter().zip(EITHER) {
+        let t = tree(name, &unit, &["-DNDEBUG"]);
+        t.write("src/h.h", header);
+        std::fs::hard_link(t.path("src/h.h"), t.path("src/h_link.h")).unwrap();
+        let out = rename(&t, true, extra);
+        written(
+            &t,
+            &out,
+            &renamed(&unit),
+            &[
+                "renamed 2 places; 0 written unjudged; 1 left",
+                "place src/h.h:2:31: dropped_argument, left",
+            ],
+        );
+        assert_eq!(t.read("src/h.h"), header);
+    }
 }
 
 // A stated limit: no record says whose name a dropped token is, and no
 // record of the file gives the spelling to another entity (the member is
-// declared in a header, and used in this file only where it is dropped). It
-// is written, and listed as judged by no build. Every build there is still
-// compiles; one without `-DNDEBUG` would not.
+// declared in a header, and used in this file only where it is dropped).
+// With the option it is written, and listed as judged by no build. Every
+// build there is still compiles; one without `-DNDEBUG` would not. Without
+// the option it is left, which is right here.
 #[test]
 fn limit_wp947_a_dropped_member_of_the_same_name_is_written_unjudged() {
     let text = |f: &str, member: &str| {
@@ -419,6 +474,17 @@ fn limit_wp947_a_dropped_member_of_the_same_name_is_written_unjudged() {
     let t = tree("wp947-limit-member", &text("f", "f"), &["-DNDEBUG"]);
     t.write("src/s.h", "struct S { bool f() const { return true; } };\n");
     let out = rename(&t, true, &[]);
+    written(
+        &t,
+        &out,
+        &text("f2", "f"),
+        &[
+            "renamed 2 places; 0 written unjudged; 1 left",
+            "place src/a.cpp:5:24: dropped_argument, left",
+        ],
+    );
+    t.write("src/a.cpp", &text("f", "f"));
+    let out = rename(&t, true, UNJUDGED);
     written(
         &t,
         &out,
@@ -445,22 +511,27 @@ fn wp947_an_argument_one_build_compiles_is_judged() {
 fn wp947_an_argument_handed_on_is_left() {
     let head = "#include <assert.h>\n#define CHECK(x) assert(x)\n";
     let tail = "void g(int x) { CHECK(f(x)); }\n";
-    let t = tree("wp947-nested", &format!("{head}{DEF}{tail}"), &["-DNDEBUG"]);
-    let out = rename(&t, true, &[]);
-    written(
-        &t,
-        &out,
-        &format!("{head}{}{tail}", renamed(DEF)),
-        &["renamed 1 places; 0 written unjudged; 1 left", "place src/a.cpp:4:23: other, left"],
-    );
+    for (name, extra) in ["wp947-nested", "wp947-nested-unjudged"].into_iter().zip(EITHER) {
+        let t = tree(name, &format!("{head}{DEF}{tail}"), &["-DNDEBUG"]);
+        let out = rename(&t, true, extra);
+        written(
+            &t,
+            &out,
+            &format!("{head}{}{tail}", renamed(DEF)),
+            &["renamed 1 places; 0 written unjudged; 1 left", "place src/a.cpp:4:23: other, left"],
+        );
+    }
 }
 
-// 7. With `--strict-residue`, and in an open world, nothing is written.
+// 7. With `--strict-residue`, and in an open world, nothing is written;
+// `--write-unjudged` opens no open world.
 #[test]
 fn wp947_strict_or_open_refuses_and_names_the_place() {
-    for (name, closed, extra) in
-        [("wp947-strict", true, &["--strict-residue"][..]), ("wp947-open", false, &[])]
-    {
+    for (name, closed, extra) in [
+        ("wp947-strict", true, &["--strict-residue"][..]),
+        ("wp947-open", false, &[]),
+        ("wp947-open-unjudged", false, UNJUDGED),
+    ] {
         let t = tree(name, &asserted(), &["-DNDEBUG"]);
         let out = rename(&t, closed, extra);
         assert_eq!(out.code(), Some(1), "{out:?}");
@@ -478,26 +549,35 @@ fn wp947_a_dependent_place_keeps_todays_gate() {
     let unit = "#include \"s.h\"\n#include <assert.h>\nvoid g(S s) { assert(s.f()); }\n";
     let header = "struct S {\n  int f() { return 1; }\n};\n";
     let call = "template <class T> int d(T t) { return t.f(); }\n";
-    for (name, extra) in [
-        ("wp947-dependent", &["--dependent", "leave"][..]),
-        ("wp947-allowed", &["--dependent", "leave", "--allow-residue"]),
+    let left = [
+        "renamed 1 places; 0 written unjudged; 2 left",
+        "place src/a.cpp:3:24: dropped_argument, left",
+        "place src/s.h:4:42: dependent, left",
+    ];
+    let unjudged = [
+        "renamed 1 places; 1 written unjudged; 1 left",
+        "place src/a.cpp:3:24: dropped_argument, not judged, compiled in no build",
+        "place src/s.h:4:42: dependent, left",
+    ];
+    for (name, extra, lines) in [
+        ("wp947-dependent", &[][..], left),
+        ("wp947-allowed", &["--allow-residue"], left),
+        ("wp947-dependent-unjudged", UNJUDGED, unjudged),
+        ("wp947-allowed-unjudged", &["--allow-residue", "--write-unjudged"], unjudged),
     ] {
         let t = tree(name, unit, &["-DNDEBUG"]);
         t.write("src/s.h", &format!("{header}{call}"));
-        let out = rename_from(&t, "S::f", true, extra);
+        let out = rename_from(&t, "S::f", true, &[&["--dependent", "leave"], extra].concat());
         assert_eq!(out.code(), Some(1), "{out:?}");
-        assert_eq!(
-            places(&t, &out),
-            [
-                "renamed 1 places; 1 written unjudged; 1 left",
-                "place src/a.cpp:3:24: dropped_argument, not judged, compiled in no build",
-                "place src/s.h:4:42: dependent, left",
-            ]
-        );
+        assert_eq!(places(&t, &out), lines, "{out:?}");
         assert!(out.has_line("residue: dependent 1, not_compiled 1,"), "{out:?}");
         let written = extra.contains(&"--allow-residue");
-        assert_eq!(out.has_line("written 2 file(s)"), written, "{out:?}");
-        assert_eq!(t.read("src/a.cpp"), if written { renamed(unit) } else { unit.to_owned() });
+        let edited = lines == unjudged;
+        let files = if edited { "written 2 file(s)" } else { "written 1 file(s)" };
+        assert_eq!(out.has_line(files), written, "{out:?}");
+        let ours = if written && edited { renamed(unit) } else { unit.to_owned() };
+        assert_eq!(t.read("src/a.cpp"), ours, "{out:?}");
+        assert_eq!(t.read("src/s.h").contains("int f2()"), written, "{out:?}");
         let refused = out.stderr.contains("(residue 2) does not permit `--write`");
         assert_eq!(refused, !written, "{out:?}");
     }
@@ -509,22 +589,36 @@ fn wp947_a_dependent_place_keeps_todays_gate() {
 fn wp947_a_place_only_one_reader_dropped_is_left() {
     let guarded = "#ifdef CHECKED\n#include <assert.h>\ninline void g(int x) { assert(f(x)); }\n\
                    #endif\n";
-    let run = |name, flags: &[&str]| {
+    let run = |name, flags: &[&str], extra: &[&str]| {
         let t = tree(name, "#include \"h.h\"\nint a = f(1);\n", flags);
         t.write("src/h.h", &format!("inline {DEF}{guarded}"));
-        let out = rename(&t, true, &[]);
+        let out = rename(&t, true, extra);
         assert_eq!(out.code(), Some(0), "{out:?}");
         assert_eq!(t.read("src/a.cpp"), "#include \"h.h\"\nint a = f2(1);\n", "{out:?}");
         (places(&t, &out), t.read("src/h.h"))
     };
-    let (lines, header) = run("wp947-one", &["-DNDEBUG -DCHECKED", "-DNDEBUG"]);
+    let one = ["-DNDEBUG -DCHECKED", "-DNDEBUG"];
+    for (name, extra) in ["wp947-one", "wp947-one-unjudged"].into_iter().zip(EITHER) {
+        let (lines, header) = run(name, &one, extra);
+        assert_eq!(
+            lines,
+            ["renamed 2 places; 0 written unjudged; 1 left", "place src/h.h:4:31: other, left",]
+        );
+        assert_eq!(header, format!("inline {}{guarded}", renamed(DEF)));
+    }
+    // Both readers enter it: dropped, and with the option written, counted
+    // for both.
+    let each = ["-DNDEBUG -DCHECKED", "-DNDEBUG -DCHECKED=2"];
+    let (lines, header) = run("wp947-each", &each, &[]);
     assert_eq!(
         lines,
-        ["renamed 2 places; 0 written unjudged; 1 left", "place src/h.h:4:31: other, left",]
+        [
+            "renamed 2 places; 0 written unjudged; 1 left",
+            "place src/h.h:4:31: dropped_argument, left",
+        ]
     );
     assert_eq!(header, format!("inline {}{guarded}", renamed(DEF)));
-    // Both readers enter it: written, and counted for both.
-    let (lines, header) = run("wp947-each", &["-DNDEBUG -DCHECKED", "-DNDEBUG -DCHECKED=2"]);
+    let (lines, header) = run("wp947-each-unjudged", &each, UNJUDGED);
     assert_eq!(
         lines,
         [
@@ -539,25 +633,38 @@ fn wp947_a_place_only_one_reader_dropped_is_left() {
 #[test]
 fn wp947_the_records_mark_the_unjudged_edit() {
     use slip_model::result::{Category, residue_reasons};
-    let t = tree("wp947-records", &asserted(), &["-DNDEBUG"]);
-    let out = rename(&t, true, &[]);
-    let set = super::edit_set(&t, "store", &out.id("edits"));
-    let marked: Vec<_> = set.edits.iter().map(|e| (e.is_unjudged(), e.subjects.len())).collect();
-    assert_eq!(marked, [(false, 1), (true, 0)]);
-    let id = out.id("result");
-    let file = t.path("store").join("results").join(format!("{id}.rslt"));
-    let result = super::TransformResult::from_bytes(&std::fs::read(file).unwrap()).unwrap();
-    let residue: Vec<_> = result.residue.iter().map(|r| (r.category, r.reasons)).collect();
-    let reasons = residue_reasons::DROPPED_ARGUMENT | residue_reasons::UNJUDGED;
-    assert_eq!(residue, [(Category::NotCompiled, reasons)]);
-    // A later `apply` of the stored result asks for the option.
-    t.write("src/a.cpp", &asserted());
-    let apply = ["apply", "--result", &id, "--write", "--store", "store"];
-    assert_eq!(t.slip(&apply).code(), Some(1));
-    assert_eq!(t.read("src/a.cpp"), asserted());
-    let allowed = t.slip(&[&apply[..], &["--allow-residue"]].concat());
-    assert_eq!(allowed.code(), Some(0), "{allowed:?}");
-    assert_eq!(t.read("src/a.cpp"), renamed(&asserted()));
+    let dropped = residue_reasons::DROPPED_ARGUMENT;
+    let only_judged = asserted().replace(DEF, &renamed(DEF));
+    for (name, extra, edits, reasons, text) in [
+        ("wp947-records-left", &[][..], &[(false, 1)][..], dropped, only_judged),
+        (
+            "wp947-records",
+            UNJUDGED,
+            &[(false, 1), (true, 0)],
+            dropped | residue_reasons::UNJUDGED,
+            renamed(&asserted()),
+        ),
+    ] {
+        let t = tree(name, &asserted(), &["-DNDEBUG"]);
+        let out = rename(&t, true, extra);
+        let set = super::edit_set(&t, "store", &out.id("edits"));
+        let marked: Vec<_> =
+            set.edits.iter().map(|e| (e.is_unjudged(), e.subjects.len())).collect();
+        assert_eq!(marked, edits, "{out:?}");
+        let id = out.id("result");
+        let file = t.path("store").join("results").join(format!("{id}.rslt"));
+        let result = super::TransformResult::from_bytes(&std::fs::read(file).unwrap()).unwrap();
+        let residue: Vec<_> = result.residue.iter().map(|r| (r.category, r.reasons)).collect();
+        assert_eq!(residue, [(Category::NotCompiled, reasons)], "{out:?}");
+        // A later `apply` of the stored result asks for the option.
+        t.write("src/a.cpp", &asserted());
+        let apply = ["apply", "--result", &id, "--write", "--store", "store"];
+        assert_eq!(t.slip(&apply).code(), Some(1));
+        assert_eq!(t.read("src/a.cpp"), asserted());
+        let allowed = t.slip(&[&apply[..], &["--allow-residue"]].concat());
+        assert_eq!(allowed.code(), Some(0), "{allowed:?}");
+        assert_eq!(t.read("src/a.cpp"), text);
+    }
 }
 
 // `--strict-residue` and `--allow-residue` ask for opposite things.
@@ -567,4 +674,39 @@ fn wp947_strict_and_allow_together_are_a_usage_error() {
     let out = rename(&t, true, &["--strict-residue", "--allow-residue"]);
     assert_eq!(out.code(), Some(2), "{out:?}");
     assert!(out.stderr.contains("`--allow-residue` and `--strict-residue`"), "{out:?}");
+}
+
+// WP-962: what one database leaves, a database of the debug build judges,
+// alone and beside the other: the place is renamed as any other, without an
+// option, and with it nothing is left for it to write.
+#[test]
+fn wp962_a_debug_database_judges_a_dropped_argument() {
+    let left = ["renamed 1 places; 0 written unjudged; 1 left"];
+    let judged = ["renamed 2 places; 0 written unjudged; 0 left"];
+    let release = tree("wp962-release", &asserted(), &["-DNDEBUG"]);
+    let out = rename(&release, true, &[]);
+    assert_eq!(places(&release, &out)[..1], left, "{out:?}");
+    assert_eq!(release.read("src/a.cpp"), asserted().replace(DEF, &renamed(DEF)), "{out:?}");
+    for (name, flags, extra) in [
+        ("wp962-both", &["-DNDEBUG", ""][..], &[][..]),
+        ("wp962-debug", &[""], &[]),
+        ("wp962-both-unjudged", &["-DNDEBUG", ""], UNJUDGED),
+    ] {
+        let t = tree(name, &asserted(), flags);
+        let out = rename(&t, true, extra);
+        written(&t, &out, &renamed(&asserted()), &judged);
+        assert_eq!(super::last_state(&out), Some("verified"), "{out:?}");
+        let set = super::edit_set(&t, "store", &out.id("edits"));
+        assert!(set.edits.iter().all(|e| !e.is_unjudged()), "{out:?}");
+    }
+}
+
+// WP-962: `--write-unjudged` asks for more than `--strict-residue` permits.
+#[test]
+fn wp962_unjudged_and_strict_together_are_a_usage_error() {
+    let t = tree("wp962-usage", &asserted(), &["-DNDEBUG"]);
+    let out = rename(&t, true, &["--write-unjudged", "--strict-residue"]);
+    assert_eq!(out.code(), Some(2), "{out:?}");
+    assert!(out.stderr.contains("`--write-unjudged` and `--strict-residue`"), "{out:?}");
+    assert_eq!(t.read("src/a.cpp"), asserted(), "{out:?}");
 }
