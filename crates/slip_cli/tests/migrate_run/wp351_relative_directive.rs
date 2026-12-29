@@ -500,7 +500,9 @@ fn wp351_contested_header_target_pins_the_pair_subjects() {
     );
     assert!(!patch.contains("--- uses.h"), "{patch}");
     assert!(
-        patch.contains("}} namespace legacy { namespace sys { int moving_sys() { return 2; } }}"),
+        patch.contains(
+            "} namespace legacy { namespace sys { int moving_sys() { return 2; } } } namespace acme"
+        ),
         "{patch}"
     );
     // Both images compile (above); the header's first directive stays
@@ -529,7 +531,7 @@ pub(super) fn contested_header_target_run() -> &'static SoftRun {
     static RUN: std::sync::OnceLock<SoftRun> = std::sync::OnceLock::new();
     RUN.get_or_init(|| {
         let own = "#pragma once\nnamespace legacy {\nint owned_fn();\n\
-            namespace sys { int moving_sys(); }\n}\n";
+            namespace sys {\n#define OWN_SYS 1\nint moving_sys(); }\n}\n";
         let a = format!(
             "#include \"dep/keep.h\"\n#include \"own.h\"\n#include \"uses.h\"\n{DEFS}\
              int user() {{ return owned_fn() + stays_sys() + moving_sys(); }}\n"
@@ -696,7 +698,7 @@ fn wp351_header_namespace_operator_declarators_name_the_retained_namespace_in_ev
 const HDR_DEP: &str = "#pragma once\nnamespace legacy {\nint dep_anchor();\nnamespace detail {\n\
     struct Delta { int v; }; struct Big { int v; operator Delta() const; };\n}\n}\n";
 const HDR_OWN: &str = "#pragma once\n#include \"dep/keep.h\"\nnamespace legacy {\nint owned_fn();\n\
-    namespace detail { int moving_detail(); }\n}\n";
+    namespace detail {\n#define OWN_DETAIL 1\nint moving_detail(); }\n}\n";
 const HDR_USES: &str =
     "#pragma once\n#include \"own.h\"\nusing namespace legacy;\nusing namespace detail;\n";
 const HDR_DEFS: &str = "namespace legacy { int owned_fn() { return 1; } \

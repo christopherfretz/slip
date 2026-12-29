@@ -274,41 +274,41 @@ fn a_part_that_keeps_a_declaration_is_written() {
 /// `legacy::proj` is left behind. One with a declaration that stays is.
 #[test]
 fn the_staying_side_has_no_empty_part_either() {
-    let dep =
+    let with_old =
         format!("{DATE}namespace legacy {{ namespace proj {{ struct Old {{ int o; }}; }} }}\n");
     let main =
         "int main() { legacy::vend::Date d{3}; legacy::proj::deep::Rec r{4}; return d.d + r.v; }\n";
-    let deep = "namespace deep { struct Rec { int v; }; } }";
+    let inner = "namespace deep { struct Rec { int v; }; } }";
     let [open, vend] = [
         "#pragma once\n#define OPEN namespace legacy {\nOPEN\n",
         "namespace vend { struct Date; }",
     ];
-    let moved = format!("}} namespace acme {{ namespace proj {{ {deep}");
+    let moved = format!("}} namespace acme {{ namespace proj {{ {inner}");
     let around = AROUND.trim_matches(['+', '\n']);
     let beside =
-        format!("namespace proj {{ struct Old; }}}} namespace acme {{ namespace proj {{ {deep}");
+        format!("namespace proj {{ struct Old; }}}} namespace acme {{ namespace proj {{ {inner}");
     for (tag, header, lines, old) in [
         (
             "root-last",
-            format!("{open}namespace proj {{ {deep}\n{vend}\n}}\n"),
+            format!("{open}namespace proj {{ {inner}\n{vend}\n}}\n"),
             vec![&*moved, around],
             false,
         ),
         (
             "root-first",
-            format!("{open}{vend}\nnamespace proj {{ {deep}\n}}\n"),
+            format!("{open}{vend}\nnamespace proj {{ {inner}\n}}\n"),
             vec![&*moved],
             false,
         ),
         (
             "root-beside",
-            format!("{open}namespace proj {{ struct Old; {deep}\n}}\n"),
+            format!("{open}namespace proj {{ struct Old; {inner}\n}}\n"),
             vec![&*beside],
             true,
         ),
     ] {
         // Without the read-only `proj` the image itself has to say what is declared.
-        let dep = if old { &*dep } else { DATE };
+        let dep = if old { &*with_old } else { DATE };
         Shape { tag, dep, header: &header, main, more: &[] }.becomes(&lines, |image| {
             assert_eq!(image.declares("legacy", "proj"), old, "{tag}");
             assert!(image.declares("acme::proj", "deep"), "{tag}");
