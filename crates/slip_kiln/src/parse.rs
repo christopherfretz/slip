@@ -493,6 +493,9 @@ pub struct Unit<'r> {
     /// (`docs/wp/WP-084.md`).
     interner: &'r Interner,
     lex: LexOptions,
+    /// The options the parser ran with; `None` for a parse that was kept,
+    /// which has none of them.
+    parse_options: Option<&'r kiln_parse::ParseOptions>,
     /// The token starts of each buffer [`Unit::is_token_start`] lexed, by
     /// offset, ascending.
     token_starts: TokenStarts,
@@ -544,6 +547,7 @@ impl<'r> Unit<'r> {
             lookups: None,
             interner,
             lex,
+            parse_options: None,
             token_starts: TokenStarts::default(),
             main_file: Some(main_file),
             main_exposure,
@@ -556,6 +560,12 @@ impl<'r> Unit<'r> {
             placement_discovery: std::sync::Mutex::default(),
             outcome: None,
         }
+    }
+
+    /// This unit with the options its parser ran with.
+    pub(crate) fn with_parse_options(mut self, options: &'r kiln_parse::ParseOptions) -> Unit<'r> {
+        self.parse_options = Some(options);
+        self
     }
 
     /// Attaches extracted inclusion rows to a snippet unit.
@@ -587,6 +597,11 @@ impl<'r> Unit<'r> {
     /// The unit's identifier interner.
     pub fn interner(&self) -> &'r Interner {
         self.interner
+    }
+
+    /// The options the parser ran with; `None` for a parse that was kept.
+    pub(crate) fn parse_options(&self) -> Option<&'r kiln_parse::ParseOptions> {
+        self.parse_options
     }
 
     /// The front end's digest of what the unit resolved to, under `map`
@@ -1447,6 +1462,7 @@ fn parse_observer_hooked<R: Send>(
             lookups: lookups.as_ref(),
             interner: fe.interner,
             lex: *fe.pp.lex_options(),
+            parse_options: Some(fe.parse_options),
             token_starts: TokenStarts::default(),
             main_file: fe.main_file,
             main_exposure,

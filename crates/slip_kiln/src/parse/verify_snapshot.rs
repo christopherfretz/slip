@@ -167,6 +167,7 @@ pub fn with_verify_snapshot<T: Send>(
                     lookups: None,
                     interner,
                     lex,
+                    parse_options: None,
                     token_starts: TokenStarts::default(),
                     main_file,
                     main_exposure,

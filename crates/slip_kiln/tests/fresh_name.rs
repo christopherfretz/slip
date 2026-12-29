@@ -47,18 +47,62 @@ fn fails(c: &FreshCondition, why: &str, name: &str, (line, column): (u64, u64)) 
     assert_eq!((c.line, c.column), (line, column), "{c:?}");
 }
 
-/// N1, N2 and the records hold; N3 is not known at this pin.
+/// N1, N2 and the records hold.
 #[track_caller]
 fn free(f: &FreshName) {
     assert!(f.n1.is_held() && f.n2.is_held() && f.records.is_held(), "{f:#?}");
 }
 
 #[test]
-fn wp948_n3_is_unknown_without_the_front_ends_table() {
+fn wp957_n3_holds_for_names_that_the_front_ends_table_does_not_have() {
     let f = of("namespace n { int B$(); }\nint x = n::B$();\n");
     free(&f);
+    assert_eq!(f.n3, FreshCondition::holds());
+}
+
+/// The table is asked for both names, under the options of the parse.
+#[test]
+fn wp957_n3_a_name_with_a_fixed_meaning() {
+    let n3 = |was: &str, now: &str, std: &str| {
+        let files = [("t.cpp", "int x;\n")];
+        let snippet = Snippet { files: &files, main: "t.cpp", include: &[], std };
+        let rename = Rename { was, now, wrote: &|_, _, _| false };
+        parse_with_tables(&snippet, &Extra::default(), |p| facts(p.unit(), &rename)).unwrap().n3
+    };
+    let why = "the front end has a fixed meaning for it: ";
+    for (was, now, name, class) in [
+        ("first", "begin", "begin", "TokenLess(RangeBegin)"),
+        ("begin", "first", "begin", "TokenLess(RangeBegin)"),
+        ("run", "main", "main", "SpecialDeclaration"),
+        ("run", "int", "int", "Keyword"),
+    ] {
+        let c = n3(was, now, "c++20");
+        assert_eq!((c.state, c.name.as_str()), (FreshState::Fails, name), "{c:?}");
+        assert!(c.why.starts_with(why) && c.why.contains(class), "{c:?}");
+    }
+    assert_eq!(n3("run", "import", "c++20").state, FreshState::Fails);
+    assert!(n3("run", "import", "c++17").is_held());
+    // A spelling that is no identifier is not asked, and a fixed meaning of
+    // the other name still decides.
+    for (was, now, name) in [("operator+", "plus", "operator+"), ("run", "", "")] {
+        let c = n3(was, now, "c++20");
+        assert_eq!((c.state, c.name.as_str()), (FreshState::Unknown, name), "{c:?}");
+    }
+    assert_eq!(n3("operator+", "begin", "c++20").state, FreshState::Fails);
+}
+
+/// The kind is the front end's record of the entity that has the new name.
+/// A class with a conversion to it is no conversion function.
+#[test]
+fn limit_wp957_an_operator_is_not_released_at_this_pin() {
+    let extra = Extra { args: &["-Wno-user-defined-literals"], ..Extra::default() };
+    let f = facts_with("int operator\"\" B$(unsigned long long);\n", "c++20", &extra);
+    free(&f);
     assert_eq!(f.n3.state, FreshState::Unknown, "{f:#?}");
-    assert!(!f.is_held());
+    assert_eq!(f.n3.why, "the front end's table is not asked about an operator or a conversion");
+    let f = of("struct B$ {};\nstruct C { operator B$(); };\nB$ b = C();\n");
+    free(&f);
+    assert!(f.n3.is_held(), "{f:#?}");
 }
 
 #[test]

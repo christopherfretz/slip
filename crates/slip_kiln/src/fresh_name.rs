@@ -8,7 +8,9 @@
 //! - **N2** every written A is a non-dependent reference to a recorded entity
 //!   or a declaration outside every template, and no written B is dependent,
 //!   so that no instantiation looks either up later, and
-//! - **N3** the front end looks neither name up without a token.
+//! - **N3** the front end has no fixed meaning for either name: it looks
+//!   neither up without a token, and neither is a keyword, a builtin or the
+//!   like, by its own table for the unit's options.
 //!
 //! The names are the front end's. Its lexer says where a file that the unit
 //! read has an identifier A or B; its preprocessing record says what became of
@@ -28,8 +30,11 @@ use kiln_ast::attr::AttrKind;
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::ids::DeclId;
 use kiln_ast::linkage::LanguageLinkage;
+use kiln_ast::names::DeclNameKind;
 use kiln_ast::written_refs::{REF_DEPENDENT, REF_UNRESOLVED, RefRole, WrittenRef};
-use kiln_lex::{LexMode, LexOptions, Lexer, Std, Symbol, TokKind};
+use kiln_lex::{LexMode, Lexer, Std, Symbol, TokKind};
+use kiln_parse::ParseOptions;
+use kiln_parse::fixed_names::{NameClass, classify};
 use kiln_pp::{Builtin, ExpIx, Fate, PpRecord};
 use kiln_source::{FileId, Loc, Span};
 use slip_model::fresh_name::{FreshCondition, FreshName, FreshState};
@@ -37,15 +42,17 @@ use slip_model::fresh_name::{FreshCondition, FreshName, FreshState};
 use crate::Unit;
 use crate::readings::{InstanceKind, Lexes, Readings};
 
-/// The classes of names that the front end looks up without a token, uses as
-/// a contextual keyword or predefines, of which `spelling` is one under
-/// `options`: empty when the name is free, `None` when the front end does not
-/// say.
+/// The fixed meanings that `spelling` has in the front end's own table for a
+/// parse with `options`: empty when the name is free, `None` when the table
+/// cannot be asked, because the parse kept no options or the spelling is no
+/// identifier. Nothing may take `None` for free.
 ///
-/// The one place that asks. The front end of this pin has no such table, so
-/// the answer is `None`, and nothing may take that for free.
-pub fn fixed_names(_spelling: &str, _options: LexOptions) -> Option<BTreeSet<&'static str>> {
-    None
+/// The one place that asks. Slip has no list of such names.
+pub fn fixed_names(spelling: &str, options: Option<&ParseOptions>) -> Option<BTreeSet<NameClass>> {
+    let identifier = !spelling.starts_with(|c: char| c.is_ascii_digit())
+        && !spelling.is_empty()
+        && spelling.chars().all(|c| c == '_' || c == '$' || c.is_alphanumeric());
+    options.filter(|_| identifier).map(|options| classify(spelling, options))
 }
 
 /// An identifier A or B of a file: its bytes, and whether it is B.
@@ -141,6 +148,7 @@ pub fn facts(unit: &Unit<'_>, rename: &Rename<'_>) -> FreshName {
         was: unit.interner().intern(rename.was),
         now: unit.interner().intern(rename.now),
         delivered: Vec::new(),
+        operator: false,
         out: FreshName {
             keys: 0,
             was: rename.was.to_owned(),
@@ -154,7 +162,6 @@ pub fn facts(unit: &Unit<'_>, rename: &Rename<'_>) -> FreshName {
             dropped_argument: 0,
         },
     };
-    f.fixed();
     f.unit_as_a_whole();
     if let Some(pp) = unit.pp_record() {
         f.macros(pp);
@@ -164,6 +171,7 @@ pub fn facts(unit: &Unit<'_>, rename: &Rename<'_>) -> FreshName {
         f.take();
         f.judge();
     }
+    f.fixed();
     f.out
 }
 
@@ -173,6 +181,8 @@ struct Facts<'a, 'u> {
     was: Symbol,
     now: Symbol,
     delivered: Vec<Delivered>,
+    /// The renamed entity is a function named by an operator or by a type.
+    operator: bool,
     out: FreshName,
 }
 
@@ -223,23 +233,28 @@ impl Facts<'_, '_> {
             .map_or_else(|| self.unit.sm().file_name(file).as_bytes().to_vec(), <[u8]>::to_vec)
     }
 
-    /// N3.
+    /// N3. A fixed meaning of either name decides before what is unknown.
     fn fixed(&mut self) {
-        let options = self.unit.tokens().lex_options();
+        let unknown = |why, name| FreshCondition::bare(FreshState::Unknown, why, name);
         for name in [self.rename.was, self.rename.now] {
-            let c = match fixed_names(name, options) {
-                None => FreshCondition::bare(
-                    FreshState::Unknown,
-                    "the front end does not say which names it looks up without a token",
-                    name,
-                ),
-                Some(classes) => match classes.first() {
-                    None => continue,
-                    Some(class) => FreshCondition::bare(FreshState::Fails, class, name),
-                },
-            };
-            self.out.n3 = c;
-            return;
+            match fixed_names(name, self.unit.parse_options()) {
+                None if self.out.n3.is_held() => {
+                    let why = "the front end's table of fixed names cannot be asked for it";
+                    self.out.n3 = unknown(why, name);
+                }
+                Some(classes) if !classes.is_empty() => {
+                    let classes: Vec<_> = classes.iter().map(|c| format!("{c:?}")).collect();
+                    let why =
+                        format!("the front end has a fixed meaning for it: {}", classes.join(", "));
+                    self.out.n3 = FreshCondition::bare(FreshState::Fails, &why, name);
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if self.operator && self.out.n3.is_held() {
+            let why = "the front end's table is not asked about an operator or a conversion";
+            self.out.n3 = unknown(why, self.rename.now);
         }
     }
 
@@ -564,9 +579,25 @@ impl Facts<'_, '_> {
                 self.fail(Which::Records, why, d.new, at);
             }
             for &t in taken {
+                self.operator |= d.new && d.written && self.is_operator(t);
                 self.one_taken(t, d.new, at);
             }
         }
+    }
+
+    /// Whether the front end records the entity as an operator function, a
+    /// literal operator or a conversion function.
+    fn is_operator(&self, taken: Taken) -> bool {
+        let named = match taken {
+            Taken::Reference(r) => r.entity,
+            Taken::Declaration(d) => Some(d),
+        };
+        named.is_some_and(|d| {
+            matches!(
+                self.unit.ast().decls.get(d).name().kind(),
+                DeclNameKind::Operator | DeclNameKind::LiteralOperator | DeclNameKind::Conversion
+            )
+        })
     }
 
     fn one_taken(&mut self, taken: Taken, new: bool, at: Option<Loc>) {
