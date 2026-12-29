@@ -735,13 +735,15 @@ impl Second {
         for (observer, answer) in &answers {
             let undecided = said.undecided.contains_key(observer);
             let open = said.undecided.get(observer).and_then(|u| u.open.as_ref());
-            let ((why, first), (keys, nameless), differs, rejected) = match (answer, open) {
+            let ((why, first, rejected), (keys, nameless), differs) = match (answer, open) {
                 (Answer::Refused { why, first, movers, nameless, differs, rejected }, _) => {
-                    ((why, first), (movers, nameless), *differs, rejected.clone())
+                    ((why, first, rejected), (movers, nameless), *differs)
                 }
-                (_, Some(why)) => ((why, &None), (&none.0, &none.1), false, None),
+                (_, Some(why)) => ((why, &None, &None), (&none.0, &none.1), false),
                 _ => continue,
             };
+            let (why, first, rejected) = (why.clone(), first.clone(), rejected.clone());
+            let of = Refusal { why, first, rejected, ..Refusal::default() };
             if self.released.contains(observer) && !undecided {
                 said.released.insert(*observer);
                 continue;
@@ -756,19 +758,8 @@ impl Second {
             let unlisted = self.unlisted(*observer, &readers, &changed);
             let level = checked.observers.iter().find(|o| o.observer == *observer);
             let verify = level.map_or("", |o| o.tier.name());
-            let (why, first) = (why.clone(), first.clone());
             let open = undecided && !differs && movers.is_empty();
-            let refusal = Refusal {
-                why,
-                first,
-                movers,
-                nameless,
-                unlisted,
-                verify,
-                undecided,
-                open,
-                rejected,
-            };
+            let refusal = Refusal { movers, nameless, unlisted, verify, undecided, open, ..of };
             doubt(&mut images.doubts, *observer, &refusal);
             verdict.unaccepted.insert(*observer);
             // Verify's list has it already where verify does not accept it.

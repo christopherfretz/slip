@@ -1,5 +1,10 @@
 //! `spec/landed/migrate/WP-945.md`, "An item is a cause", on rows alone.
 use super::*;
+use crate::migrate_run::judge::tests::with_basis;
+use crate::migrate_run::sweep::control::tests::measured;
+use slip_model::designator::{Designator, DesignatorHow};
+use slip_model::keys::Name;
+use slip_model::verdict::{Site as Mark, Where};
 
 fn reader(n: u8) -> Digest {
     Digest([n; 32])
@@ -101,29 +106,309 @@ fn wp945_an_id_has_only_what_the_cause_is() {
     assert_eq!(ids.len(), 6);
 }
 
-/// An item with many entities has at most twelve lines.
+/// An item with many entities has at most twelve lines, and says how many of them it
+/// does not show.
 #[test]
 fn wp945_the_text_of_an_item_has_at_most_twelve_lines() {
+    let text = |text: &str| Value::Str(text.into());
     let entity = |n: u64| {
         json_obj(vec![
-            ("name", Value::Str(format!("old::f{n}"))),
-            ("role", Value::Str("near".into())),
-            ("side", Value::Str("moves".into())),
+            ("name", text(&format!("old::f{n}"))),
+            ("role", text("near")),
+            ("side", text("moves")),
         ])
     };
-    for count in [0, 3, 7, 8, 9, 30] {
-        let item = json_obj(vec![
-            ("id", Value::Str("0123456789abcdef".into())),
-            ("after", Value::Str("fedcba9876543210".into())),
-            ("message", Value::Str("two\nlines".into())),
-            ("entities", Value::Array((0..count).map(entity).collect())),
-        ]);
-        let text = words(&json_obj(vec![("items", Value::Array(vec![item]))]));
-        let (_, item) = text.split_once("\n\n").unwrap();
-        assert!(item.lines().count() <= LINES, "{count}: {item}");
-        assert!(item.contains("\n  two lines\n"));
-        let hidden = item.lines().last().unwrap().trim().strip_prefix("and ");
-        let hidden = hidden.map_or(0, |more| more.strip_suffix(" more").unwrap().parse().unwrap());
-        assert_eq!(item.matches("near old::f").count() as u64 + hidden, count, "{item}");
+    let said =
+        |n: u64| json_obj(vec![("reader", text(&format!("{n}.cpp"))), ("first_error", text("no"))]);
+    let bucket = ("named", Value::Array((0..6).map(said).collect()));
+    let place =
+        json_obj(vec![("file", text("t.h")), ("line", json_u64(1)), ("column", json_u64(2))]);
+    for (count, omitted) in [(0, 0), (0, 4), (3, 0), (3, 1), (7, 0), (8, 0), (9, 0), (12, 30)] {
+        let entities = ("entities", Value::Array((0..count).map(entity).collect()));
+        let common = [
+            ("id", text("0123456789abcdef")),
+            ("after", text("fedcba9876543210")),
+            ("entities_omitted", json_u64(omitted)),
+            entities,
+        ];
+        let whole = [
+            ("message", text("two\nlines")),
+            ("place", place.clone()),
+            ("declaration", place.clone()),
+            ("symbol", text("_Z1fv")),
+        ];
+        let apart = [("causes", text(NOT_APART)), ("readers", json_obj(vec![bucket.clone()]))];
+        for (more, line) in
+            [(whole.to_vec(), "\n  two lines\n"), (apart.to_vec(), "\n  causes not told apart\n")]
+        {
+            let item = json_obj([common.to_vec(), more].concat());
+            let text = words(&json_obj(vec![("items", Value::Array(vec![item]))]));
+            let (_, item) = text.rsplit_once("\n\n").unwrap();
+            let item = format!("{}\n", item.trim_end());
+            assert!(item.lines().count() <= LINES, "{count}: {item}");
+            assert!(item.contains(line), "{item}");
+            let hidden = item.lines().last().unwrap().trim().strip_prefix("and ");
+            let hidden =
+                hidden.map_or(0, |more| more.strip_suffix(" more").unwrap().parse().unwrap());
+            let shown = item.matches("near old::f").count() as u64;
+            assert_eq!(shown + hidden, count + omitted, "{item}");
+        }
     }
+}
+
+const MOVER: Digest = Digest([0x10; 32]);
+const OTHER: Digest = Digest([0x11; 32]);
+const FOUND: Digest = Digest([0x12; 32]);
+
+fn no_edits() -> Overlay {
+    Overlay {
+        edits: Digest([0; 32]),
+        files: vec![],
+        spellings: vec![],
+        heads: vec![],
+        residue: vec![],
+        spelling_roles: vec![],
+    }
+}
+
+/// What `test` says of an image that moves [`MOVER`] and [`OTHER`] and that the
+/// reader 1 did not accept.
+fn of<R>(m: &Measured, table: &Physical, test: impl FnOnce(&Judged<'_>) -> R) -> R {
+    let (image, movers) = (no_edits(), BTreeSet::from([MOVER, OTHER]));
+    with_basis("wp945-judged", |basis| {
+        test(&Judged {
+            m,
+            refused: BTreeSet::from([reader(1)]),
+            image: (&image, &movers),
+            proposed: &movers,
+            plan: basis.fold,
+            owned: &movers,
+            decided: Decided::default(),
+            table,
+            p: &Projection::default(),
+            basis,
+            root: Root::default(),
+        })
+    })
+}
+
+fn rows_of(m: &Measured, table: &Physical) -> Vec<Row> {
+    of(m, table, |judged| {
+        let index = Index::new(judged.m, &judged.p.ladders, &[]);
+        judged.rows(reader(1), &index)
+    })
+}
+
+fn first_item(m: &Measured) -> Value {
+    of(m, &Physical::default(), |judged| {
+        let list = judged.list();
+        list.get("items").and_then(Value::as_array).unwrap()[0].clone()
+    })
+}
+
+fn nothing() -> Measured {
+    measured(&Projection::default(), &[], &[])
+}
+
+fn found(after: Digest) -> Found {
+    let name = "neu::f".to_owned();
+    Found { reader: reader(1), path: b"/s/a".to_vec(), at: 7, image: 7, before: MOVER, after, name }
+}
+
+/// A row of the reader 1 at the place 7, with what it says of itself.
+fn row_at(m: &mut Measured, n: u8, reason: &'static str, about: Option<About>) {
+    let place = Some(Place::At(b"/s/a".to_vec(), 7));
+    m.rows.add(reader(1), reader(n), reason, Value::Null);
+    m.rows.place(reader(n), RowId { reader: reader(1), kind: (reason, None), place });
+    if let Some(about) = about {
+        m.rows.describe(reader(1), reader(n), about);
+    }
+}
+
+fn finding(post: Digest, file: &[u8]) -> Finding {
+    let mark = Mark { file: file.to_vec(), line: 1, column: 1, ..Mark::default() };
+    Finding {
+        kind: FindingKind::Changed,
+        key: Some(FOUND),
+        file: file.to_vec(),
+        pre: Some(Digest([1; 32])),
+        post: Some(post),
+        name: "f()".into(),
+        location: Some(Where { pre: mark.clone(), post: mark }),
+    }
+}
+
+/// An alias and its type have two names. That is no name which finds another
+/// entity, and neither is one that goes from a mover to a mover.
+#[test]
+fn wp945_two_names_are_no_collision() {
+    let named = |name: &str| {
+        let name = name.as_bytes().to_vec();
+        let how = DesignatorHow::Declared;
+        let of = Name::Identifier(name.clone());
+        (vec![], Designator { scope: vec![], name: of, spelling: name, how })
+    };
+    for (names, after, class) in [
+        ([Some("f"), Some("f")], FOUND, Class::Binding),
+        ([Some("f"), None], FOUND, Class::Binding),
+        ([Some("f"), Some("g")], FOUND, Class::Proof),
+        ([Some("f"), Some("f")], OTHER, Class::Proof),
+        ([None, None], MOVER, Class::Proof),
+    ] {
+        let mut table = Physical::default();
+        for (key, name) in [MOVER, after].into_iter().zip(names) {
+            table.names.extend(name.map(|name| (key, named(name))));
+        }
+        let m = Measured { found: vec![found(after)], ..nothing() };
+        let rows = rows_of(&m, &table);
+        let [row] = &rows[..] else { panic!("{rows:?}") };
+        assert_eq!(row.class, class, "{names:?} {after:?}");
+        assert_eq!(row.subjects, BTreeSet::from([MOVER, after]));
+    }
+}
+
+/// The row of the site of a name says nothing more than what the name finds.
+#[test]
+fn wp945_a_row_at_the_place_of_a_found_name_is_its_evidence() {
+    let about = About { evidence: vec![(vec![], vec![5])], ..About::default() };
+    let mut m = Measured { found: vec![found(FOUND)], ..nothing() };
+    row_at(&mut m, 9, "binding", Some(about));
+    let rows = rows_of(&m, &Physical::default());
+    let [row] = &rows[..] else { panic!("{rows:?}") };
+    assert_eq!((&row.kind[..], row.evidence.is_empty()), ("denotes_other", false));
+    // Beside an error the name says nothing.
+    row_at(&mut m, 10, "diagnostic", None);
+    let rows = rows_of(&m, &Physical::default());
+    assert!(rows.iter().all(|row| row.class != Class::Binding), "{rows:?}");
+}
+
+/// What the plan does not list is read-only in a file that the run does not own.
+#[test]
+fn wp945_an_entity_of_a_read_only_file_is_not_said_to_be_owned() {
+    for (file, side) in [(&b"/dep/x.h"[..], "read_only"), (b"/s/a", "unknown")] {
+        let mut m = nothing();
+        let about = About::finding(0, &finding(Digest([2; 32]), file), &no_edits());
+        row_at(&mut m, 9, "finding", Some(about));
+        m.rows.place(
+            reader(9),
+            RowId { reader: reader(1), kind: ("finding", None), place: Some(Place::Key(FOUND)) },
+        );
+        let item = first_item(&m);
+        let entity = &item.get("entities").and_then(Value::as_array).unwrap()[0];
+        assert_eq!(entity.get("name").and_then(Value::as_str), Some("f()"));
+        assert_eq!(entity.get("side").and_then(Value::as_str), Some(side));
+        assert_eq!(entity.get("owned"), Some(&Value::Null));
+    }
+}
+
+/// The evidence of an item changes with what its rows record.
+#[test]
+fn wp945_two_rows_that_differ_are_two_evidences() {
+    let evidence = |post: u8, file: &[u8]| {
+        let mut m = nothing();
+        let about = About::finding(0, &finding(Digest([post; 32]), file), &no_edits());
+        row_at(&mut m, 9, "finding", Some(about));
+        let item = first_item(&m);
+        ["id", "evidence"].map(|key| item.get(key).and_then(Value::as_str).unwrap().to_owned())
+    };
+    let [one, again, two] = [2, 2, 3].map(|post| evidence(post, b"/s/a"));
+    assert_eq!(one, again);
+    assert_eq!(one[0], two[0], "one cause");
+    assert_ne!(one[1], two[1]);
+}
+
+/// A reason against the image that no reader has.
+#[test]
+fn wp945_a_reason_without_a_reader_is_an_item() {
+    let mut m = nothing();
+    m.verdict.issues.push(Issue {
+        cause: "ownership",
+        source: Source::Missing,
+        evidence: Value::Null,
+        entity: Some(MOVER),
+    });
+    of(&m, &Physical::default(), |judged| {
+        let rows = judged.others(&[], false);
+        let [item] = &group(rows, &name)[..] else { panic!("one item") };
+        assert_eq!((&item.row.kind[..], item.readers.len()), ("ownership", 0));
+        assert_eq!(item.subjects, BTreeSet::from([MOVER]));
+        // What an item of a reader names already is not said again.
+        assert!(judged.others(std::slice::from_ref(item), false).is_empty());
+    });
+}
+
+/// A split is about the unit that it splits.
+#[test]
+fn wp945_a_split_unit_is_the_subject() {
+    let mut m = nothing();
+    row_at(&mut m, 9, issues::SPLIT, None);
+    let place = Some(Place::Key(MOVER));
+    m.rows.place(reader(9), RowId { reader: reader(1), kind: (issues::SPLIT, None), place });
+    let rows = rows_of(&m, &Physical::default());
+    let [row] = &rows[..] else { panic!("{rows:?}") };
+    assert_eq!(row.subjects, BTreeSet::from([MOVER]));
+    assert!(row.enclosing.is_empty());
+}
+
+/// The records have what is around the errors of a reader, and not of each error.
+#[test]
+fn wp945_only_the_first_error_has_what_is_near() {
+    let mut m = nothing();
+    m.rows.near.insert(OTHER, BTreeSet::from([reader(1)]));
+    for number in [0, 1] {
+        let about = About { number, ..About::default() };
+        row_at(&mut m, 9 + u8::try_from(number).unwrap(), "diagnostic", Some(about));
+    }
+    let rows = rows_of(&m, &Physical::default());
+    let near: Vec<_> = rows.iter().map(|row| (row.error, row.near.contains(&OTHER))).collect();
+    assert_eq!(near, [(Some(0), true), (Some(1), false)]);
+}
+
+fn refusal(why: &str, rejected: Option<&str>) -> Refusal {
+    let mut refusal = Refusal::default();
+    refusal.why = why.into();
+    refusal.rejected = rejected.map(Into::into);
+    refusal
+}
+
+/// Readers that a compiler rejects are in one bucket. Its evidence is of each of
+/// them and what was said of it, wherever the tree is.
+#[test]
+fn wp945_the_evidence_of_a_bucket_is_of_its_readers_and_their_lines() {
+    let row = |n: u8, main: &str, said: &str| {
+        let refusal = refusal("", Some(said));
+        let mut row = Row::new(Some(reader(n)), Class::Proof, "unverified");
+        of(&nothing(), &Physical::default(), |judged| {
+            let judged =
+                Judged { root: Root(Some(b"/r".to_vec())), refused: BTreeSet::new(), ..*judged };
+            judged.compiled(&mut row, &refusal, Some(main.as_bytes()));
+        });
+        row
+    };
+    let a = row(1, "/r/a.cpp", "/r/t.h:3: error: one");
+    let b = row(2, "/r/b.cpp", "/r/u.h:3: error: two");
+    assert_eq!((&a.kind[..], a.id()), ("compiled/image_rejected", b.id()));
+    assert_ne!(a.evidence, b.evidence);
+    assert_eq!(a.said.as_deref(), Some("/r/t.h:3: error: one"));
+    let items = group(vec![a, b], &name);
+    assert_eq!((items.len(), items[0].evidence.len(), items[0].said.len()), (1, 2, 2));
+    // A refusal without a symbol and without such a line is another bucket.
+    let mut row = Row::new(Some(reader(1)), Class::Proof, "unverified");
+    let refusal = refusal("library mismatch", None);
+    of(&nothing(), &Physical::default(), |judged| judged.compiled(&mut row, &refusal, None));
+    assert_eq!(&row.kind[..], "compiled/not_compared");
+    assert_eq!(row.said.as_deref(), Some("library mismatch"));
+}
+
+/// Where the tree is says nothing.
+#[test]
+fn wp945_a_path_in_the_root_is_kept_without_it() {
+    let root = Root(Some(b"/r/src".to_vec()));
+    assert_eq!(root.shown(b"/r/src/a/t.h"), b"a/t.h");
+    assert_eq!(root.whole(b"a/t.h"), b"/r/src/a/t.h");
+    for outside in [&b"/r/srcs/t.h"[..], b"/usr/x.h"] {
+        assert_eq!(root.shown(outside), outside);
+        assert_eq!(root.whole(outside), outside);
+    }
+    assert_eq!(root.without("/r/src/t.h:3: error: /usr/x.h"), "t.h:3: error: /usr/x.h");
 }

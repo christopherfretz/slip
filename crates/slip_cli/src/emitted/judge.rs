@@ -237,8 +237,17 @@ pub(super) fn settle(found: Comparison, same: Same, accepted: &AcceptedTexts) ->
             (format!("{NO_ANSWER}: {why}"), first, (movers, nameless), false)
         }
     };
-    let first = Some(first);
-    Settled::Said(Answer::Refused { why, first, movers, nameless, differs, rejected: None })
+    Settled::Said(refused_by(why, first, (movers, nameless), differs))
+}
+
+/// The answer of a comparison of two sides.
+fn refused_by(
+    why: String,
+    first: String,
+    (movers, nameless): (BTreeSet<Digest>, Nameless),
+    differs: bool,
+) -> Answer {
+    Answer::Refused { why, first: Some(first), movers, nameless, differs, rejected: None }
 }
 
 /// How a refusal begins for two sides that are not the same.
@@ -648,18 +657,14 @@ impl Judge {
                 let why = "two commands do not agree on the name that a symbol has in the image";
                 let own = own.get_mut(&id).expect("it has the pair");
                 (own.equal, own.rule) = (false, None);
-                let (why, first) = (why.to_owned(), Some(symbol));
-                let (differs, rejected) = (true, None);
-                answer(id, Answer::Refused { why, first, movers, nameless, differs, rejected });
+                answer(id, refused_by(why.to_owned(), symbol, (movers, nameless), true));
             }
             let mut rules: Vec<Rule> = own.values().filter_map(|own| own.rule).collect();
             for (id, guess) in unconfirmed(&own, &seen) {
                 rules.push(guess.rule);
                 let why = format!("{NO_ANSWER}: {}", guess.rule.why());
-                let first = Some(guess.first.to_owned());
-                let (movers, nameless) = (guess.movers, guess.nameless);
-                let (differs, rejected) = (false, None);
-                answer(id, Answer::Refused { why, first, movers, nameless, differs, rejected });
+                let first = guess.first.to_owned();
+                answer(id, refused_by(why, first, (guess.movers, guess.nameless), false));
             }
             for rule in rules {
                 *by_order.refused.entry(rule).or_default() += 1;

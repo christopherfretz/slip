@@ -469,8 +469,8 @@ const PASTE: &str = "#define CAT2(a, b) a##b\n#define CAT(a, b) CAT2(a, b)\n";
 
 /// A destination with `T0` to `T19`.
 fn twenty() -> String {
-    let taken: String = (0..20).map(|i| format!("struct T{i} {{}}; ")).collect();
-    format!("#pragma once\nnamespace neu {{ {taken}}}\n")
+    let taken: Vec<_> = (0..20).map(|i| format!("struct T{i} {{}};")).collect();
+    format!("#pragma once\nnamespace neu {{ {} }}\n", taken.join(" "))
 }
 
 /// The error of a pasted name has no caret. It is where the macro is used, and
@@ -478,10 +478,11 @@ fn twenty() -> String {
 #[test]
 fn wp945_each_pasted_name_is_an_item() {
     let neu = twenty();
-    let old: String = (0..20).map(|i| format!("struct CAT(T, {i}) {{}};\n")).collect();
+    let old: Vec<_> = (0..20).map(|i| format!("struct CAT(T, {i}) {{}};")).collect();
+    let old = old.join("\n");
     for (tag, define) in [("one", "#define CAT(a, b) a##b\n"), ("two", PASTE)] {
         let t =
-            format!("#pragma once\n#include \"dep/neu.h\"\n{define}namespace old {{\n{old}}}\n");
+            format!("#pragma once\n#include \"dep/neu.h\"\n{define}namespace old {{\n{old}\n}}\n");
         let files = [("dep/neu.h", &*neu), ("t.h", &*t)];
         let main = "#include \"t.h\"\nint m() { return 1; }\n";
         let root = test_root(&format!("wp945-pasted-{tag}"));
@@ -702,4 +703,17 @@ fn wp945_a_list_does_not_depend_on_where_the_tree_is() {
         (Some("old::pick(unsigned char)"), Some("moves"))
     );
     assert_eq!(one.1, two.1);
+}
+
+/// The caret is in the body of the macro, which is one place for all of its uses.
+/// (The front end records no use of a macro without parentheses.)
+#[test]
+fn wp945_an_error_in_the_body_of_a_macro_is_where_the_macro_is_used() {
+    let neu = "#pragma once\nnamespace neu { struct T {}; namespace a { struct T {}; } }\n";
+    let main = "#include \"dep/neu.h\"\n#define DECL() struct T {};\n\
+                namespace old { DECL() }\nnamespace old { namespace a { DECL() } }\nint main() {}\n";
+    let root = test_root("wp945-body");
+    let (list, text) = listed(&root, main, &[("dep/neu.h", neu)], "", &[]);
+    let [t, u] = items(&list) else { panic!("{text}") };
+    assert_eq!([at(t), at(u)], [("m.cpp", 3, 17), ("m.cpp", 4, 31)], "{text}");
 }

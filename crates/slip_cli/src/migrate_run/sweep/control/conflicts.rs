@@ -45,8 +45,9 @@ pub(super) struct About {
     image: Option<(Vec<u8>, u64)>,
     /// The line and column before the edits, where no offset is recorded.
     line: Option<(Vec<u8>, u64, u64)>,
-    /// For an error without a subject and a caret, before the edits: the use of
-    /// the macro that writes its text, and the declaration that it names.
+    /// For an error without a subject and a caret, or with one in the body of a
+    /// macro, before the edits: the use of the macro, and the declaration that the
+    /// error names.
     written: Option<(Vec<u8>, u64)>,
     declared: Option<(Vec<u8>, u64)>,
     key: Option<Digest>,
@@ -79,9 +80,13 @@ impl About {
             }
             evidence.push((site.file.path.clone(), row.into_bytes()));
         }
-        // The same choice as `Place::of_error`, and what is left without one.
+        // The same choice as `Place::of_error`. The body of a macro is one place for
+        // all of its uses, so an error there is where the macro is used.
         let first = |kind| d.sites.iter().find(|s| s.kind == kind);
-        let own = first(Kind::Subject).or_else(|| first(Kind::Caret));
+        let of_use = first(Kind::Expansion);
+        let own = first(Kind::Subject).or_else(|| first(Kind::Caret)).filter(|own| {
+            of_use.is_none_or(|of| own.file == of.file && (of.lo..of.hi).contains(&own.lo))
+        });
         let left = |kind| first(kind).filter(|_| own.is_none());
         let place = |s: &crate::verify_diagnostics::Site| {
             before(s, s.lo).map(|lo| (s.file.path.clone(), lo))
@@ -740,13 +745,11 @@ impl Judged<'_> {
             Some(Place::At(path, lo)) => Some((path.clone(), *lo)),
             _ => None,
         };
-        if place.is_none()
-            && let Some(about) = about
-        {
+        if let Some(about) = about {
             // The entity of a declaration has no key here, so its place stands for it.
             let declared = about.declared.as_ref();
             row.declared = declared.map(|(path, lo)| self.at(path, *lo));
-            place = about.written.as_ref().or(declared).cloned();
+            place = about.written.clone().or(place).or_else(|| declared.cloned());
         }
         let line = about.and_then(|about| about.line.as_ref());
         if let Some((path, lo)) = &place {
