@@ -5,7 +5,6 @@
 use super::built::{gcc, with_linker};
 use super::emitted_images::{compiled_by, gccs};
 use super::equal_undecided::{NOT_CLOSED, OTHER};
-use super::refused::{self, refused_for};
 use super::wp438_judge::run_fixture;
 use super::wp463_ladders::{report, rows};
 use super::wp584_compilers::movers;
@@ -963,11 +962,11 @@ fn known_wrong_wp623_a_linkage_name_that_is_an_identifier_is_not_seen() {
 /// that contains a moved entity. `b.cpp` spells no name and reads one at run
 /// time: that of a type (`N6legacy1DE`, then `N4acme1DE`), or that of a function
 /// of a template that `m.cpp` instantiates, which has a `y` in `legacy` only.
-/// Every move changes such text, whoever reads it. WP-744 is to report the
-/// places.
+/// Every move changes such text, whoever reads it. The comparison of compiled code
+/// accepts the text of `__PRETTY_FUNCTION__` and lists it (WP-933). WP-744 is to report
+/// the places.
 #[test]
 fn known_change_wp623_the_text_of_a_name_that_is_read_at_run_time() {
-    let refused = refused_for(refused::TEXTS);
     let main = "#include \"h.h\"\n#include \"dep/base.h\"\n\
                 namespace legacy { struct D : Base {}; }\nint other(const Base &);\n\
                 int main() { return legacy::zero() + other(legacy::D()); }\n";
@@ -986,7 +985,6 @@ fn known_change_wp623_the_text_of_a_name_that_is_read_at_run_time() {
              int other(const Base &b) { return std::strchr(b.name(), 'y') ? 1 : 0; }\n";
     let dep = [("dep/base.h", base), ("dep/named.h", named)];
     effect_between_units("function-name", &["c++17"], (main, b), &dep, (1, 0));
-    refused.runs(8);
 }
 
 /// STATED LIMIT, known wrong, not wanted behaviour: two units end with one
