@@ -102,13 +102,99 @@
    "next_plan": 2,
    "net_loss": 2,
    "new_stays": {
-    "S6/pin": 2
+    "diagnostic": 1,
+    "ownership_merge": 1
    },
    "examples": [
     "clang::TargetOptions",
     "clang::isASCII(char)"
    ],
    "returned_to_move": 0
+  },
+  {
+   "judgment": 3,
+   "plan": 2,
+   "verify_round": 9223372036854775810,
+   "verify": {
+    "not_parsed": 72,
+    "rejected": 31,
+    "vbo": 1
+   },
+   "verify_accepted": 1,
+   "verify_refused": 103,
+   "refuted_readers": 77,
+   "ladder_reasons": {
+    "diagnostic": 72,
+    "finding": 5
+   },
+   "other_issues": {
+    "binding": 5,
+    "spelling": 5
+   },
+   "first_diagnostics": [
+    {
+     "readers": 72,
+     "example": "DarwinSDKInfoTest.cpp",
+     "message": "expected namespace name"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.attempts_accepted": 96,
+    "verify.relaxed.gained": 2680,
+    "verify.relaxed.refused": 2683,
+    "verify.relaxed.sets_only": 2683,
+    "verify.relaxed.accepted": 452,
+    "verify.relaxed.assertion_pairs": 34,
+    "verify.relaxed.patterns": 429,
+    "verify.relaxed.refused.no_unit": 7,
+    "verify.relaxed.attempts_unproven": 1,
+    "verify.relaxed.strings": 23,
+    "verify.relaxed.lost": 3,
+    "verify.relaxed.found_differs": 1
+   },
+   "proposed_owned": 859,
+   "elapsed_s": 988.19,
+   "interval_s": 308.77,
+   "pool_used_bytes": 7153709056
+  },
+  {
+   "judgment": 4,
+   "plan": 2,
+   "verify_round": 9223372036854775811,
+   "verify": {
+    "rejected": 99,
+    "vbo": 2,
+    "verified": 3
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 6,
+   "ladder_reasons": {
+    "finding": 6
+   },
+   "other_issues": {
+    "binding": 5,
+    "spelling": 5
+   },
+   "first_diagnostics": [],
+   "counters": {
+    "verify.relaxed.accepted": 1185,
+    "verify.relaxed.strings": 32,
+    "verify.relaxed.attempts_accepted": 211,
+    "verify.relaxed.gained": 7552,
+    "verify.relaxed.refused": 7557,
+    "verify.relaxed.sets_only": 7557,
+    "verify.relaxed.assertion_pairs": 112,
+    "verify.relaxed.patterns": 1153,
+    "verify.relaxed.refused.no_unit": 7,
+    "verify.relaxed.attempts_unproven": 2,
+    "verify.relaxed.found_differs": 3,
+    "verify.relaxed.lost": 3
+   },
+   "proposed_owned": 859,
+   "elapsed_s": 1260.87,
+   "interval_s": 272.68,
+   "pool_used_bytes": 7763374080
   }
  ]
 }
