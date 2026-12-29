@@ -142,6 +142,30 @@ fn wp964_a_hidden_global_entity_of_each_kind_is_named_from_the_root() {
     }
 }
 
+/// An alias of the global namespace is the target of another alias, or of a directive.
+#[test]
+fn wp964_a_hidden_global_alias_is_the_target_from_the_root() {
+    let dep = "namespace ext { inline int pick() { return 2; } }\nnamespace L = ext;\n\
+               namespace neu { namespace L { inline int pick() { return 1; } } }\n";
+    let main = "int main() { return old::f() - 2; }\n";
+    for standard in STANDARDS {
+        for (tag, body, text) in [
+            (
+                "alias-of-alias",
+                "namespace old { namespace M = L; inline int f() { return M::pick(); } }\n",
+                "namespace M = ::L;",
+            ),
+            (
+                "directive",
+                "namespace old { inline int f() { using namespace L; return pick(); } }\n",
+                "using namespace ::L;",
+            ),
+        ] {
+            run(tag, dep, &format!("{body}{main}"), &[], standard).writes(&[text]);
+        }
+    }
+}
+
 /// An unnamed namespace has no path of its own, and the names in it are found from the
 /// namespace around it.
 #[test]

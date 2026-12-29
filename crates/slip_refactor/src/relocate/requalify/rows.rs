@@ -2583,7 +2583,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
         }
     }
 
-    /// The target of the later D-1 rungs of a name: its [`found_view`](Self::found_view). For
+    /// The target of the later D-1 rungs of a kept name: its [`found_view`](Self::found_view). For
     /// what is outside the root it is also the global namespace, which no namespace holds and
     /// for which P0 has no path, and it is never an unnamed namespace but the one around it,
     /// whose names include those (`spec/landed/migrate/WP-964.md`). A name declared in both can

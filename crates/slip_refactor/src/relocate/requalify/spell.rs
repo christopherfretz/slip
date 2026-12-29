@@ -783,7 +783,9 @@ pub(super) fn refused_spellings(
         for form in std::iter::once(Form::FullUnrooted).chain(rooted) {
             if let Ok((lead, mut path)) = image_spelling(ask, form, false, &image.components) {
                 let mut anchor = anchor.clone();
-                if names_nominee(ask) && take_nominee(&mut path, &mut anchor).is_err() {
+                if names_nominee(ask, &image.components)
+                    && take_nominee(&mut path, &mut anchor).is_err()
+                {
                     continue;
                 }
                 add(form.rung(), lead, path, anchor);
@@ -1165,7 +1167,7 @@ fn pieces_of(
             };
             let (lead, mut path) =
                 image_spelling(ask, form, !unqualified && !global, &image.components)?;
-            if names_nominee(ask) {
+            if names_nominee(ask, &image.components) {
                 take_nominee(&mut path, &mut anchor)?;
             }
             (lead, path, post)
@@ -1237,11 +1239,14 @@ fn new_root_spelling(
     })
 }
 
-/// Whether the ask's view is the namespace its anchor names, not the one that holds
-/// it: the target of a namespace alias, whose nominee can be the root itself. The anchor is
-/// the terminal, which alone has that role; the comparison is for safety.
-fn names_nominee(ask: &Ask<'_>) -> bool {
-    ask.anchor == ask.terminal
+/// Whether the ask's view, whose path is `components`, is the namespace its anchor names, not
+/// the one that holds it: the target of a namespace alias, whose nominee can be the root
+/// itself. The anchor is the terminal, which alone has that role; the comparison is for safety.
+/// No alias names the global namespace: with that view the target is itself an alias, `L` in
+/// `namespace M = L;`, and the view holds it.
+fn names_nominee(ask: &Ask<'_>, components: &[ImageComponent]) -> bool {
+    !components.is_empty()
+        && ask.anchor == ask.terminal
         && ask.unit.ast().written_refs.get(ask.anchor).role == RefRole::NamespaceAlias
 }
 
@@ -1277,7 +1282,7 @@ fn image_spelling(
     let written: Vec<_> =
         ask.qualifiers.iter().filter_map(|set| one_namespace(ast, set).map(|(ns, _)| ns)).collect();
     // The anchor writes the last component of a nominee's own path.
-    let prefix = components.len() - usize::from(names_nominee(ask));
+    let prefix = components.len() - usize::from(names_nominee(ask, components));
     if components[dropped..prefix].iter().any(|c| c.inline && !written.contains(&c.ns)) {
         return Err(Reason::InlineView.into());
     }
