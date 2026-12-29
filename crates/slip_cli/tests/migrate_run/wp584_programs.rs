@@ -759,8 +759,8 @@ int g() { return legacy::S{}.n; }")],
         then: Then {
             stop: "base_verified",
             stays: &[
+                "diagnosed_name: legacy::(anonymous namespace)::S",
                 "diagnostic: legacy::go()",
-                "unverified: Indeterminate: all of m.cpp: legacy::(anonymous namespace)::S",
             ],
             value: 0,
         },

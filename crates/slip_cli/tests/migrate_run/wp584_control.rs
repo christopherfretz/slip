@@ -731,8 +731,7 @@ fn wp584_a_kept_call_that_loses_its_overload_is_not_published() {
         &[GENERIC, CALL, LATER],
         "",
         STAY,
-        "diagnostic: use of undeclared identifier 'f': \
-         all of m.cpp: legacy::f; legacy::f(legacy::A)",
+        "diagnosed_name: legacy::f; diagnosed_name: legacy::f(legacy::A)",
     );
     let left = first_rows(&run);
     assert!(left.iter().any(|(why, _)| *why == "diagnostic"), "{left:?}");
@@ -759,8 +758,7 @@ fn wp584_limit_an_image_that_needs_a_new_declaration_is_not_published() {
         &[GENERIC, LATER, CALL],
         "",
         STAY,
-        "diagnostic: use of undeclared identifier 'f': \
-         all of m.cpp: legacy::f; legacy::f(legacy::A)",
+        "diagnosed_name: legacy::f; diagnosed_name: legacy::f(legacy::A)",
     );
     let left = first_rows(&run);
     assert!(left.iter().any(|(why, _)| *why == "diagnostic"), "{left:?}");

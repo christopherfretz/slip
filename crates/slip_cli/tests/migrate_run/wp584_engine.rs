@@ -382,23 +382,23 @@ fn ends_without_a_step(
     extra: &[(&str, &str)],
     policy: &str,
     first: &[&str],
-    kept: &str,
+    kept: &[&str],
 ) -> Rejected {
     let (root, summary) = no_image("40", tag, main, extra, policy);
     ends_as("base_verified", tag, &root, &summary, first, kept)
 }
 
 /// A run that has no step left when it rejects the first image, for the rows
-/// `first`. Then `kept` stays, and it ends as `stop`. The rejected readers.
+/// `first`. Then `kept` stays, step by step, and it ends as `stop`. The rejected readers.
 fn ends_as(
     stop: &str,
     tag: &str,
     root: &Path,
     summary: &Value,
     first: &[&str],
-    kept: &str,
+    kept: &[&str],
 ) -> Rejected {
-    answered(root, summary, first, stop, &[kept]);
+    answered(root, summary, first, stop, kept);
     let pins = stays(summary).iter().map(|stay| stay.0.len() as u64).sum();
     assert_eq!(get_u64(summary, "pins_added"), Some(pins), "{tag}");
     rejected_by(rows(control(summary), "stays")[0].get("unpublished").unwrap())
@@ -463,8 +463,10 @@ fn generated_image(
 
 /// The macro's parameter is the new namespace's name, so its body cannot
 /// name it. Only an import of the old spelling helps, which the control
-/// does not have. With 26 such headers one reader has a row for each. In one
-/// step each function that such a name says stays, and the rest moves (WP-884).
+/// does not have. The error of `m.cpp` is at the function's name, which holds it (WP-938).
+/// With 26 such headers the errors of the other reader are at the qualifier, where the
+/// source found a namespace and no unit: the next step holds the refused names (WP-884).
+/// The rest moves.
 /// The units are no whole program, so no value is checked: they are compiled.
 #[test]
 fn wp584_a_name_that_needs_an_import_stays() {
@@ -505,9 +507,11 @@ int Name0(double); using namespace legacy; int result=Name0(0.4);
             let files: Vec<_> = files.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
             let tag = format!("wp584-imports-{n}-{name}");
             let mut names: Vec<_> =
-                (0..n).map(|i| format!("refuted_name: legacy::Name{i}(int)")).collect();
+                (1..n).map(|i| format!("refuted_name: legacy::Name{i}(int)")).collect();
             names.sort_unstable();
-            let kept = names.join("; ");
+            let mut kept = vec!["diagnosed_name: legacy::Name0(int)".to_owned()];
+            kept.extend((n > 1).then(|| names.join("; ")));
+            let kept: Vec<_> = kept.iter().map(String::as_str).collect();
             let first: Vec<_> = first.iter().map(String::as_str).collect();
             let policy = "stay legacy::other0\n";
             let (root, summary) = generated_image("40", &tag, &user(0), &files, policy);
@@ -536,8 +540,10 @@ fn wp584_what_a_generated_file_with_two_directives_names_stays() {
         "m.cpp: diagnostic: use of undeclared identifier 'A'",
         "m.cpp: diagnostic: use of undeclared identifier 'sub'",
     ];
-    let kept = "refuted_name: legacy::A; refuted_name: legacy::B; refuted_name: legacy::C; \
-                refuted_name: legacy::sub::f(legacy::C &)";
+    let kept = [
+        "diagnosed_name: legacy::A; diagnosed_name: legacy::B; diagnosed_name: legacy::C",
+        "refuted_name: legacy::sub::f(legacy::C &)",
+    ];
     let policy = "stay legacy::spare\n";
     let header = "namespace acme { int x; }
 namespace legacy { int spare(){return 2;} }
@@ -549,7 +555,7 @@ using namespace legacy;
     for (tag, other) in [("safe", "#include \"def.h\"\n"), ("harm", harm)] {
         let extra = [("def.h", header), ("b.cpp", other), ("gen.inc", GENERATED)];
         let tag = format!("wp584-pair-{tag}");
-        let left = ends_without_a_step(&tag, main, &extra, policy, &first, kept);
+        let left = ends_without_a_step(&tag, main, &extra, policy, &first, &kept);
         assert_eq!(main_files(&left), ["m.cpp"], "{tag}: {left:?}");
         assert!(left[0].1.iter().all(|(why, _)| why == "diagnostic"), "{left:?}");
     }
@@ -571,7 +577,7 @@ int unrelated = use(short{1});
 using namespace acme;
 ";
     let extra = [("t.h", header), ("gen.inc", GENERATED), ("b.cpp", "#include \"t.h\"\n")];
-    let left = ends_without_a_step("wp584-instantiation", main, &extra, policy, &first, kept);
+    let left = ends_without_a_step("wp584-instantiation", main, &extra, policy, &first, &kept);
     assert_eq!(main_files(&left), ["m.cpp"], "{left:?}");
 }
 
