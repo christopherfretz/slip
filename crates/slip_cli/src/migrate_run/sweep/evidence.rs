@@ -22,6 +22,7 @@ impl Origin {
     }
 }
 
+#[derive(Clone)]
 struct Element {
     id: usize,
     round: u64,
@@ -79,7 +80,7 @@ impl Element {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Audit {
     elements: Vec<Element>,
     pending: Vec<usize>,

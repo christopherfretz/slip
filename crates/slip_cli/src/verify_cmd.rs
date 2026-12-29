@@ -1044,6 +1044,7 @@ mod tests {
         use crate::verify_diagnostics::{
             Diagnostic, Evidence, Kind, Site, UnitEvidence, write_ladder,
         };
+        use slip_kiln::diagnostics::{Declared, Ruled};
         use slip_model::{Binding, FileRef};
 
         let dir = case_scratch::Scratch::in_temp("slip-ladder-sidecar").unwrap();
@@ -1059,6 +1060,7 @@ mod tests {
         let id = content_id(&diagnosed.to_bytes()).unwrap();
         let first = Site { kind: Kind::Frame, file, lo: 4, hi: 8 };
         let mut unit = UnitEvidence {
+            declared: Vec::new(),
             openings: std::collections::BTreeMap::from([(
                 "legacy".into(),
                 (b"/s/a.cpp".to_vec(), 2),
@@ -1108,6 +1110,25 @@ mod tests {
         unit.openings.clear();
         write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
         assert_eq!(read(good(), binding), unit);
+        // The same holds for what is declared twice.
+        let ruled = Ruled { unit: Digest([4; 32]), key: Digest([5; 32]) };
+        let place = || (b"/s/a.cpp".to_vec(), 4);
+        let row = |source| Declared {
+            written: place(),
+            expanded: place(),
+            key: ruled.key,
+            kind: slip_model::keys::KeyKind::Class,
+            name: "neu::T".into(),
+            source,
+        };
+        unit.declared = vec![row(None), row(Some(ruled))];
+        write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
+        lost(read(good(), binding));
+        unit.cut_short = false;
+        write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
+        assert_eq!(read(good(), binding), unit);
+        unit.cut_short = true;
+        unit.declared.clear();
         unit.diagnostics[0].sites[0].hi = 9;
         write_ladder(&dir, plan, &diagnosed, &unit).unwrap();
         lost(read(good(), binding));

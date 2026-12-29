@@ -351,6 +351,9 @@ pub(super) fn project(
 pub(super) enum Outcome {
     Replan(Box<Replan>),
     Done(Box<ResultOfPass>),
+    /// WP-950: the last plan that only looked past a collision. The report of the
+    /// run is that of the plan before them.
+    LookedPast(Box<control::LookPast>),
 }
 
 /// What a new plan keeps back.
@@ -375,9 +378,11 @@ pub(super) struct Replan {
     pub survey: blame::Survey,
     pub pins: Pins,
     pub trace: Trace,
+    /// WP-950: the end of this plan, if what is planned next only looks past it.
+    pub end: Option<Box<ResultOfPass>>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Trace {
     pub ledger: ledger::Ledger,
     judges: u64,
@@ -389,6 +394,8 @@ pub(super) struct Trace {
     /// Each hold of the judged control with its origin. What that keeps back is
     /// what these say.
     run: holds::RunLedger,
+    /// WP-950: what stays only to see what a collision hides, and the list.
+    past: control::LookPast,
     /// The units that the judged control kept back, for its report.
     stays: Vec<Value>,
     /// The readers for whose first error a unit stayed.
@@ -1044,7 +1051,8 @@ impl Projection {
         self.trace.evidence = self.evidence;
         self.trace.history = self.history;
         self.trace.repairs = self.trials.records;
-        Outcome::Replan(Box::new(Replan { survey: self.survey, pins, trace: self.trace }))
+        let (survey, trace) = (self.survey, self.trace);
+        Outcome::Replan(Box::new(Replan { survey, pins, trace, end: None }))
     }
 
     fn undo_pinned<'a>(
@@ -3251,6 +3259,7 @@ mod physical_tests {
                 READER,
                 UnitEvidence {
                     openings: BTreeMap::new(),
+                    declared: Vec::new(),
                     cut_short: false,
                     diagnostics: vec![Diagnostic {
                         id: String::new(),

@@ -34,7 +34,7 @@ struct Whole {
 }
 
 /// WP-863: the stays for what the refusals of one reader's emitted code name.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(in super::super) struct Narrow {
     steps: u32,
     /// The symbols that the reader was refused for at these steps.

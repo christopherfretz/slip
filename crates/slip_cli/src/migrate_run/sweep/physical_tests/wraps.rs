@@ -340,6 +340,7 @@ fn wp466_wrap_diagnostic_between_sites_uses_the_applied_opening() {
         };
         let evidence = UnitEvidence {
             openings: BTreeMap::new(),
+            declared: Vec::new(),
             cut_short: false,
             diagnostics: vec![Diagnostic {
                 id: String::new(),

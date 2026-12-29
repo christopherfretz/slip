@@ -213,7 +213,7 @@ pub(crate) struct Baseline {
     pub score: (usize, usize, usize, u64),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Ledger {
     pub(super) audit: evidence::Audit,
     pub refuted: BTreeMap<Choice, Refutation>,

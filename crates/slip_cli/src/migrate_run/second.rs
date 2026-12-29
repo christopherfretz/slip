@@ -39,7 +39,7 @@ pub(super) use digests::{Digested, Use, row_json as digest_row_json};
 use digests::{Digests, Kind as DigestKind, Records, Table};
 
 /// What the comparison said of one image.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Said {
     /// The readers of the run, and those that it was asked about.
     readers: usize,
@@ -208,7 +208,7 @@ impl Decided {
 
 /// A reader against which only rows speak that say what a template could find
 /// (WP-794, WP-799).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Undecided {
     rows: OpenRows,
     /// How many of its listed findings have which cause.
@@ -318,7 +318,7 @@ impl Covered {
 }
 
 /// What the comparison said of each image it was asked about.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Images {
     /// The image that was asked about last.
     last: Option<Digest>,
@@ -332,7 +332,7 @@ pub(super) struct Images {
 }
 
 /// A reader that the comparison refused, and its price.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Doubt {
     /// Of the first image that was refused.
     refusal: Refusal,

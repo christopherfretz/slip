@@ -29,7 +29,7 @@ const NO_COMMAND: &str = "(no command)";
 const NOT_COMPARED: &str = "not compared, released by option";
 
 /// One such command.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Row {
     main: String,
     /// The identity of its command.
@@ -63,7 +63,7 @@ impl Row {
 }
 
 /// Those of the run, and what their compilers said once.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Rows {
     commands: Vec<Row>,
     processes: u64,

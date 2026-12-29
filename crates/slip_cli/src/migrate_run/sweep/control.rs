@@ -16,6 +16,7 @@ mod audit;
 mod compare;
 pub(in super::super) mod conflicts;
 mod late;
+mod past;
 mod prepare;
 mod proposals;
 mod rows;
@@ -23,6 +24,7 @@ mod stay;
 use compare::Measured;
 use image::{Declare, Refused};
 pub(super) use late::Failed;
+pub(super) use past::LookPast;
 use prepare::Prepared;
 pub(super) use stay::Narrow;
 
@@ -257,8 +259,13 @@ pub(super) fn run(
     driver: &mut Driver,
     err: &mut dyn Write,
 ) -> Result<Outcome> {
-    // The caller can plan again. A list is of the last plan alone.
-    basis.args.rounds_dir.as_deref().map_or(Ok(()), conflicts::clear)?;
+    // The caller can plan again. A list is of the last plan alone, and of those
+    // that only look past what it shows.
+    let looks_past = p.trace.past.plans > 0;
+    let mut next = None;
+    if !looks_past {
+        basis.args.rounds_dir.as_deref().map_or(Ok(()), conflicts::clear)?;
+    }
     let movers: BTreeSet<_> = plan.mover_units.iter().copied().collect();
     let owned = movers.iter().chain(&plan.stayer_units).copied().collect();
     let complete = complete_map(basis, driver, err)?;
@@ -266,7 +273,7 @@ pub(super) fn run(
     counts.joined = p.ladders.sites.len() as u64;
     let judged = p.trace.judges;
     if complete && p.keep_unwritten(basis, first_id, context.table, driver)? {
-        let pins = Pins::Exactly(p.trace.run.pins());
+        let pins = Pins::Exactly(p.trace.pins_with([]));
         return Ok(p.plan_again((basis.round, basis_id, 0), counts, judged, pins));
     }
     let mut engine = Engine {
@@ -325,7 +332,8 @@ pub(super) fn run(
                 driver.images.ends_on(Digest(c.id.overlay));
                 m.frame.restore(&mut p);
                 p.last_round = m.verdict.verify_round;
-                if result.stop == protocol::Stop::Published {
+                let accepted = result.stop == protocol::Stop::Published;
+                if accepted && !looks_past {
                     let image = c.image;
                     basis.publish(&image.set, image.set_id)?;
                     p.placement = m.evidence;
@@ -354,8 +362,20 @@ pub(super) fn run(
                         p: &p,
                         basis,
                         root: conflicts::Root::of(basis.args),
+                        accepted,
                     };
-                    fields.extend(judged.write()?.map(|at| (conflicts::FIELD.into(), at)));
+                    let list = judged.list();
+                    if p.look_past(list, basis, context.table, driver, judges)? {
+                        let pins = Pins::Exactly(p.trace.pins_with([]));
+                        if looks_past {
+                            let at = (basis.round, basis_id, p.last_round);
+                            p.trace.past.searched.push(trace);
+                            return Ok(p.plan_again(at, counts, judges, pins));
+                        }
+                        let trace = Trace { counts: counts.clone(), judges, ..p.trace.clone() };
+                        let survey = std::mem::take(&mut p.survey);
+                        next = Some(Replan { survey, pins, trace, end: None });
+                    }
                 }
                 gate = Some(m.verdict);
                 refutations = m.refutations;
@@ -363,7 +383,12 @@ pub(super) fn run(
             stop
         }
     };
+    if looks_past {
+        p.trace.past.searched.push(trace);
+        return Ok(Outcome::LookedPast(Box::new(p.trace.past)));
+    }
     if let Value::Object(fields) = &mut trace {
+        fields.extend(p.trace.past.written().map(|at| (conflicts::FIELD.into(), at)));
         fields.extend(p.stayed());
     }
     let gate = (gate, refutations);
@@ -372,7 +397,11 @@ pub(super) fn run(
     if let Value::Object(fields) = &mut pass.report {
         fields.push(("judged_control".into(), trace));
     }
-    Ok(Outcome::Done(Box::new(pass)))
+    let pass = Box::new(pass);
+    Ok(match next {
+        Some(next) => Outcome::Replan(Box::new(Replan { end: Some(pass), ..next })),
+        None => Outcome::Done(pass),
+    })
 }
 
 /// The report of a search that had no first image.

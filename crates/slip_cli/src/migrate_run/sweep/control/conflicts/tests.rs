@@ -188,6 +188,7 @@ fn of<R>(m: &Measured, table: &Physical, test: impl FnOnce(&Judged<'_>) -> R) ->
             p: &Projection::default(),
             basis,
             root: Root::default(),
+            accepted: false,
         })
     })
 }
@@ -201,7 +202,7 @@ fn rows_of(m: &Measured, table: &Physical) -> Vec<Row> {
 
 fn first_item(m: &Measured) -> Value {
     of(m, &Physical::default(), |judged| {
-        let list = judged.list();
+        let (list, _) = judged.list();
         list.get("items").and_then(Value::as_array).unwrap()[0].clone()
     })
 }
@@ -305,7 +306,7 @@ fn wp945_an_entity_of_a_read_only_file_is_not_said_to_be_owned() {
 #[test]
 fn wp945_a_key_that_nothing_tells_of_has_no_side() {
     of(&nothing(), &Physical::default(), |judged| {
-        let side = |key: &Digest| judged.side(key, None);
+        let side = |key: &Digest| judged.side(key, None, None);
         assert_eq!((side(&FOUND), side(&MOVER)), (("unknown", false), ("moves", true)));
     });
 }

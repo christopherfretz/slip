@@ -53,7 +53,7 @@ const SPECIALIZED: &str =
 pub(super) const TIED: &str = "class Tied {\n  friend class Fn;\npublic:\n  int t = 1;\n};\n";
 /// A table whose default for one macro expands another. Kiln records what the
 /// table's text says about later inclusions as a hazard for any cut after it.
-const TABLE: &str = "#ifndef HANDLE_GLOBAL
+pub(super) const TABLE: &str = "#ifndef HANDLE_GLOBAL
 #define HANDLE_GLOBAL(N) HANDLE_VALUE(N)
 #endif
 #ifndef HANDLE_VALUE

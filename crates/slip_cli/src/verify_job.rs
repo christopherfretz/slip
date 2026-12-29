@@ -20,6 +20,7 @@ mod differing;
 mod expansions;
 pub(crate) mod outcome_digest;
 mod pre_cache;
+mod source_keys;
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
@@ -1271,7 +1272,7 @@ fn overlay_walk(
         let ladder = matches!(diagnostics, Some(slip_kiln::diagnostics::Capture::Ladder(_)));
         directive_recording(&mut options, ladder, Side::Post)?;
         outcome_digest::Sides::recording(walk.sides, &mut options);
-        let mut openings = BTreeMap::new();
+        let (mut openings, mut twice) = (BTreeMap::new(), Vec::new());
         let (mut shard, ran): (Shard, Option<LoopParse>) = params.image.parse_unit(
             observer,
             Side::Post,
@@ -1284,6 +1285,7 @@ fn overlay_walk(
                 let missing = l.missing(unit.inputs(), &read);
                 if ladder && missing.is_empty() && unit.errors() != 0 {
                     openings = slip_kiln::diagnostics::namespace_openings(unit);
+                    twice = slip_refactor::declared_twice::rows(unit, subject);
                 }
                 if !missing.is_empty() && !stop {
                     return (missing, None);
@@ -1404,6 +1406,8 @@ fn overlay_walk(
         }
         if let Some(slip_kiln::diagnostics::Capture::Ladder(unit)) = &mut diagnostics {
             unit.openings = openings;
+            unit.declared = slip_refactor::declared_twice::named(twice, unit);
+            source_keys::add(&mut unit.declared, walk.pre.as_ref(), observer, params, &loaded);
         }
         let Some((missing, walked)) = ran else {
             // A stopped parse gives input identities but never runs the
@@ -3757,6 +3761,7 @@ mod tests {
         use slip_kiln::diagnostics::{Diagnostic, UnitEvidence};
         let mut unit = UnitEvidence {
             openings: BTreeMap::default(),
+            declared: Vec::new(),
             cut_short: true,
             diagnostics: vec![Diagnostic {
                 id: String::new(),

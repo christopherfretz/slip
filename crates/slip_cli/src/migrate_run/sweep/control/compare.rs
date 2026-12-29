@@ -522,7 +522,10 @@ impl Engine<'_, '_> {
                 for (i, d) in unit.iter().flat_map(|u| &u.diagnostics).enumerate() {
                     let at = blame.diagnostic_sites.get(&(id, i)).into_iter().flatten();
                     let detail = blame::diagnostic_detail(d);
-                    let is = (RowId::error(id, d, overlay), Some(About::error(i, d, overlay)));
+                    let is = (
+                        RowId::error(id, d, overlay),
+                        Some(About::error(i, d, unit.map_or(&[][..], |u| &u.declared), overlay)),
+                    );
                     add(rows::diagnostic(d, overlay), is, detail, &mut { at });
                 }
                 for (i, f) in report.ladder_findings(&id).iter().enumerate() {

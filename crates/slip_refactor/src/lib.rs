@@ -26,6 +26,7 @@
 #[path = "../../../tests/common/scratch.rs"]
 mod case_scratch;
 
+pub mod declared_twice;
 pub mod relocate;
 mod rename;
 
