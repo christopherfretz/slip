@@ -1126,6 +1126,167 @@
    "elapsed_s": 6964.93,
    "interval_s": 368.7,
    "pool_used_bytes": 10326556672
+  },
+  {
+   "judgment": 24,
+   "plan": 10,
+   "verify_round": 9223372036854775831,
+   "verify": {
+    "rejected": 92,
+    "not_parsed": 7,
+    "vbo": 3,
+    "verified": 2
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 7,
+   "ladder_reasons": {
+    "diagnostic": 7
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "no member named 'NUM_BUILTIN_DRIVER_DIAGNOSTICS' in namespace 'clang::diag'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticTest.cpp",
+     "message": "reference to 'diag' is ambiguous"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 33,
+    "verify.relaxed.strings": 20,
+    "verify.relaxed.attempts_accepted": 16,
+    "verify.relaxed.lost": 4,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 4,
+    "verify.relaxed.sets_only": 4,
+    "verify.relaxed.assertion_pairs": 1,
+    "verify.relaxed.gained": 1
+   },
+   "proposed_owned": 397,
+   "elapsed_s": 7175.11,
+   "interval_s": 210.18,
+   "pool_used_bytes": 10522841088
+  },
+  {
+   "judgment": 25,
+   "plan": 10,
+   "verify_round": 9223372036854775832,
+   "verify": {
+    "rejected": 92,
+    "not_parsed": 7,
+    "vbo": 3,
+    "verified": 2
+   },
+   "verify_accepted": 5,
+   "verify_refused": 99,
+   "refuted_readers": 7,
+   "ladder_reasons": {
+    "diagnostic": 7
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "no member named 'NUM_BUILTIN_DRIVER_DIAGNOSTICS' in namespace 'clang::diag'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticTest.cpp",
+     "message": "reference to 'diag' is ambiguous"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 33,
+    "verify.relaxed.strings": 20,
+    "verify.relaxed.attempts_accepted": 16,
+    "verify.relaxed.lost": 4,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 4,
+    "verify.relaxed.sets_only": 4,
+    "verify.relaxed.assertion_pairs": 1,
+    "verify.relaxed.gained": 1
+   },
+   "proposed_owned": 397,
+   "elapsed_s": 7384.33,
+   "interval_s": 209.22,
+   "pool_used_bytes": 10616336384,
+   "next_plan": 11,
+   "net_loss": 4,
+   "new_stays": {
+    "diagnostic": 4
+   },
+   "examples": [
+    "clang::targets::DarwinAArch64TargetInfo",
+    "clang::targets::DarwinARMTargetInfo",
+    "clang::targets::DarwinX86_64TargetInfo",
+    "clang::targets::DarwinI386TargetInfo"
+   ],
+   "returned_to_move": 0
+  },
+  {
+   "judgment": 26,
+   "plan": 11,
+   "verify_round": 9223372036854775833,
+   "verify": {
+    "rejected": 69,
+    "not_parsed": 32,
+    "vbo": 3
+   },
+   "verify_accepted": 3,
+   "verify_refused": 101,
+   "refuted_readers": 32,
+   "ladder_reasons": {
+    "diagnostic": 32
+   },
+   "other_issues": {},
+   "first_diagnostics": [
+    {
+     "readers": 25,
+     "example": "ARC.cpp",
+     "message": "expected namespace name"
+    },
+    {
+     "readers": 4,
+     "example": "ARM.cpp",
+     "message": "use of undeclared identifier 'getDarwinDefines'"
+    },
+    {
+     "readers": 1,
+     "example": "DiagnosticIDs.cpp",
+     "message": "no member named 'NUM_BUILTIN_DRIVER_DIAGNOSTICS' in namespace 'clang::diag'"
+    }
+   ],
+   "counters": {
+    "verify.relaxed.accepted": 33,
+    "verify.relaxed.strings": 20,
+    "verify.relaxed.attempts_accepted": 11,
+    "verify.relaxed.lost": 4,
+    "verify.relaxed.patterns": 13,
+    "verify.relaxed.refused": 4,
+    "verify.relaxed.sets_only": 4,
+    "verify.relaxed.assertion_pairs": 1,
+    "verify.relaxed.gained": 1
+   },
+   "proposed_owned": 393,
+   "elapsed_s": 7739.19,
+   "interval_s": 354.86,
+   "pool_used_bytes": 10678251520
   }
  ]
 }
