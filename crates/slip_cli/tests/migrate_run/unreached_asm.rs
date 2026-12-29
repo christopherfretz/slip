@@ -156,3 +156,42 @@ fn wp921_the_text_counts_wherever_it_is_written() {
         }
     }
 }
+
+/// Found by a review: the compiler prints the operands of a statement into its
+/// text, so the text can make the name of `legacy::f` with them and have no
+/// `_Z`. The values show why the reader is judged: `other` returns 1 if
+/// nothing has the name.
+#[test]
+fn wp921_a_name_that_operands_print_keeps_its_reader_judged() {
+    // The constraint for the name of a function in position-independent code.
+    let aarch64 = cfg!(target_arch = "aarch64");
+    let symbol = if aarch64 { "S" } else { "i" };
+    let one = "extern \"C\" __attribute__((visibility(\"hidden\"))) void";
+    for (tag, functions, name) in [
+        ("one", &["_Z"][..], "%c0N6legacy1fEv"),
+        ("two", &["_", "Z"], "%c0%c1N6legacy1fEv"),
+        ("prefix", &["_"], "%c0ZN6legacy1fEv"),
+        ("dialect", &["_"], "%c0{Z|Z}N6legacy1fEv"),
+    ] {
+        // AArch64 has one dialect, and a brace is a character there.
+        if aarch64 && tag == "dialect" {
+            continue;
+        }
+        let declared: Vec<_> = functions.iter().map(|f| format!("{one} {f}() {{}}\n")).collect();
+        let operands: Vec<_> = functions.iter().map(|f| format!("\"{symbol}\"({f})")).collect();
+        let r = format!(
+            "{UNDECIDED}{}extern \"C\" long in_r;\nint other() {{\n\
+             asm(\".weak {name}\\n.pushsection .data\\n.balign 8\\n.globl in_r\\n\
+             in_r: .quad {name}\\n.popsection\" : : {});\nreturn in_r ? 0 : 1; }}\n",
+            declared.concat(),
+            operands.join(", "),
+        );
+        let files: Files<'_> = &[("m.cpp", MOVES), ("r.cpp", &r)];
+        for standard in STANDARDS {
+            let run = judge(&format!("wp921-operands-{tag}"), standard, files, &[]);
+            assert_eq!(run.rejected(), ["r.cpp"], "{tag} {standard}");
+            assert_eq!(run.unchanged(), (0, vec![]), "{tag} {standard}");
+            run.values((7, 8), true);
+        }
+    }
+}
