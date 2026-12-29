@@ -1,0 +1,5 @@
+# The name in the target's scope is a class, and the request names no kind: the class is renamed (WP-944).
+spec: edits §9.1
+spec: edits §9.3
+run: rename --from a::f --to g
+state: verified
