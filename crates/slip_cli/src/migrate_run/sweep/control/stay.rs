@@ -211,11 +211,13 @@ impl Projection {
             answered = files.iter().map(|file| file.reader).collect();
         }
         // WP-919: nothing that they read declares a mover, and an edit still
-        // reaches one of them.
+        // reaches one that verify alone refuses. The rows of the others name
+        // what is wrong, and the stays above have answered them.
         let mut taken = BTreeMap::new();
         if units.is_empty() {
             let reached = m.reached(&open, basis)?;
-            let tier = self.written(m, &reached, movers, table);
+            let alone = reached.iter().filter(|of| m.refused.contains(&of.reader.0));
+            let tier = self.written(m, &alone.collect::<Vec<_>>(), movers, table);
             (units, files, taken) = (tier.units, tier.files, tier.taken);
             if units.is_empty() && taken.is_empty() {
                 driver.ended = reached.iter().map(Reached::line).collect();

@@ -452,6 +452,7 @@ pub(super) fn measured(p: &Projection, failures: &[Site], requests: &[Site]) -> 
         around: BTreeMap::new(),
         errors: BTreeMap::new(),
         unverifiable: BTreeMap::new(),
+        refused: protocol::Readers::new(),
         unread: BTreeMap::new(),
         requests: requests.iter().map(|at| (at.clone(), rows.clone())).collect(),
         rows: compare::Rows::default(),
@@ -1191,10 +1192,12 @@ fn written_after(
     p: &mut Projection,
     movers: &[Digest],
     survey: blame::Survey,
+    alone: bool,
 ) -> (bool, Vec<String>) {
     p.survey = survey;
     let mut m = Measured {
         unread: BTreeMap::from([(READER, RecheckFailure::Unavailable)]),
+        refused: if alone { protocol::Readers::from([READER.0]) } else { BTreeSet::new() },
         ..measured(p, &[], &[])
     };
     let mut refusal = crate::migrate_run::second::Refusal::default();
@@ -1235,16 +1238,21 @@ fn written_is_not_tried_while_an_earlier_tier_holds() {
         let mut p = projection();
         assert_eq!(p.ladders.sites[&at(10)].number(), 1);
         let survey = blame::Survey::with_members(files);
-        assert_eq!(written_after(&mut p, &[ENTITY, own, read], survey), (true, vec![]));
+        assert_eq!(written_after(&mut p, &[ENTITY, own, read], survey, true), (true, vec![]));
         assert_eq!(p.pins, BTreeSet::from([stays]), "{reason}");
         assert_eq!(latest(&p), (vec![reason], vec![]));
         assert!(p.trace.kept_written.is_empty());
     }
+    // A reader with rows of its own, which say what is wrong, is not answered.
+    let mut p = projection();
+    let (stays, ended) = written_after(&mut p, &[ENTITY], blame::Survey::default(), false);
+    assert_eq!((stays, ended.len()), (false, 1), "{ended:?}");
+    assert!(p.pins.is_empty() && p.trace.kept_written.is_empty());
     // A unit outside an opening is asked for after those of the openings.
     for (files, stays) in [(&[][..], own), (&[(&b"/src/h.h"[..], read)], read)] {
         let mut p = projection();
         let survey = blame::Survey::with_members(files).and_outside(b"/src/m.cpp", own);
-        assert_eq!(written_after(&mut p, &[ENTITY, own, read], survey), (true, vec![]));
+        assert_eq!(written_after(&mut p, &[ENTITY, own, read], survey, true), (true, vec![]));
         assert_eq!(p.pins, BTreeSet::from([stays]));
     }
 }
@@ -1281,7 +1289,7 @@ fn written_takes_back_a_write_that_is_for_no_mover_once() {
         }
         let next = p.ladders.clone();
         let survey = blame::Survey::default;
-        assert_eq!(written_after(&mut p, movers, survey()), (true, vec![]), "{name}");
+        assert_eq!(written_after(&mut p, movers, survey(), true), (true, vec![]), "{name}");
         assert_eq!(p.pins, pins.into_iter().collect(), "{name}");
         assert_eq!(latest(&p).1, taken, "{name}");
         if taken.is_empty() {
@@ -1296,7 +1304,7 @@ fn written_takes_back_a_write_that_is_for_no_mover_once() {
         p.resume(trace);
         assert!(p.ladders.sites.values().all(|l| l.number() == 0), "{name}");
         p.ladders = next.clone();
-        let (again, ended) = written_after(&mut p, movers, survey());
+        let (again, ended) = written_after(&mut p, movers, survey(), true);
         assert!(!again, "{name}");
         let [line] = &ended[..] else { panic!("{ended:?}") };
         assert!(line.ends_with(": an edit reaches it in /src/n.cpp"), "{line}");
@@ -1309,7 +1317,7 @@ fn written_takes_back_a_write_that_is_for_no_mover_once() {
             p.resume(trace);
             assert_eq!(p.ladders.sites[&at(10)].number(), 2);
             // The ledger has the sites, so this is another step for the same row.
-            assert_eq!(written_after(&mut p, movers, survey()), (true, vec![]));
+            assert_eq!(written_after(&mut p, movers, survey(), true), (true, vec![]));
             assert_eq!(p.trace.kept_written.len(), 2);
         }
     }

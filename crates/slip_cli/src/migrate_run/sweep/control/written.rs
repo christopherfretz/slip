@@ -1,5 +1,6 @@
-//! WP-919. The last tier of a stay. Nothing that the refused readers read
-//! declares a mover, and an edit still reaches one of them. What such an edit is
+//! WP-919. The last tier of a stay. Nothing that the rejected readers read
+//! declares a mover, and an edit still reaches one that verify alone refuses, so
+//! that no row of it says what is wrong. What such an edit is
 //! written for stays. An edit that is written for no mover is taken back.
 use std::fmt::Write as _;
 
@@ -101,7 +102,7 @@ impl Projection {
     pub(super) fn written(
         &self,
         m: &Measured,
-        readers: &[Reached],
+        readers: &[&Reached],
         movers: &BTreeSet<Digest>,
         table: &Physical,
     ) -> Tier {

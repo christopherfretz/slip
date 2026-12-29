@@ -618,7 +618,8 @@ fn wp623_the_rule_holds_with_passes() {
 /// the first. `c.cpp` includes `fun.h`, which only the second pass of an
 /// ordinary run edits: its first image does not have the file, and in its
 /// last its base is the source. The judged control edits it in one pass and
-/// judges `c.cpp`. No program is known whose second pass gains there.
+/// judges `c.cpp`. What `fun.h` is edited for then stays (WP-919), and the rest is
+/// published. No program is known whose second pass gains there.
 #[test]
 fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
     let defs = "namespace legacy { struct Arg { int v; }; \
@@ -663,8 +664,9 @@ fn wp623_a_reader_that_only_the_second_pass_edits_is_judged() {
         assert_eq!(bases.collect::<Vec<_>>(), [None, Some(source)], "{standard}");
 
         let run = judge("second-judged", standard, &files, &["--passes", "2"]);
-        assert_eq!(run.rejected(), ["c.cpp"], "{standard}");
-        assert_eq!(run.unchanged(), (0, vec![]), "{standard}");
+        run.refused_first(&["c.cpp"], "legacy::f", (57, 57), &gcc_14());
+        run.published();
+        assert_eq!(run.unchanged(), (1, vec!["c.cpp"]), "{standard}");
         run.values((57, 57), true);
     }
 }
@@ -1048,7 +1050,8 @@ fn wp623_two_entities_with_one_linkage_name_are_refused_and_one_stays() {
 /// The response files of a command are inputs of its reader. The run edits
 /// `x.rsp`, which `m.cpp` includes. `direct` names it, `nested` and `below`
 /// name one that names it, always from the directory of the command, and
-/// `linked` names a link to it. No edit reaches `other.rsp`.
+/// `linked` names a link to it. No edit reaches `other.rsp`. The first image is
+/// wrong and refused, and what `x.rsp` is edited for stays (WP-919).
 #[test]
 fn wp623_a_reader_whose_response_file_is_edited_is_judged() {
     let main = "namespace legacy { inline int f() { return 7; } }
@@ -1096,11 +1099,11 @@ return f_direct() + f_nested() + f_below() + f_linked() + f_other(); }
     };
     for standard in ALL {
         let run = judge_program("response", standard, program, &[]);
-        let mut rejected = run.rejected();
-        rejected.sort_unstable();
-        assert_eq!(rejected, ["below.cpp", "direct.cpp", "linked.cpp", "nested.cpp"], "{standard}");
-        assert_eq!(run.unchanged(), (1, vec!["other.cpp"]), "{standard}");
-        run.values((5, 1), true);
+        let refused = ["below.cpp", "direct.cpp", "linked.cpp", "nested.cpp"];
+        run.refused_first(&refused, "legacy::f()", (5, 1), &gcc_14());
+        assert_eq!(run.stop(), "base_verified", "{standard}");
+        assert_eq!(movers(&run.summary), Some(0), "{standard}");
+        run.values((5, 5), true);
     }
 }
 
@@ -1108,8 +1111,9 @@ return f_direct() + f_nested() + f_below() + f_linked() + f_other(); }
 /// one and from `x.rsp`, which the run edits, in the other. They are one
 /// reader, and a file that any entry names is an input of it, in either order.
 /// If only the first entry were asked, the run would publish an image in which
-/// the program with the object of the second returns 0 for 1. With the words
-/// written out in both, no edit reaches the reader.
+/// the program with the object of the second returns 0 for 1. That image is
+/// refused, and `f` stays (WP-919). With the words written out in both, no edit
+/// reaches the reader.
 #[test]
 fn wp623_a_reader_of_two_entries_has_the_response_files_of_both() {
     let main = "namespace legacy { inline int f() { return 7; } }
@@ -1157,9 +1161,10 @@ return other(); }
                 assert_eq!(run.unchanged(), (1, vec!["b.cpp"]), "{standard}");
                 run.values((1, 1), true);
             } else {
-                assert_eq!(run.rejected(), ["b.cpp"], "{tag} {standard}");
-                assert_eq!(run.unchanged(), (0, vec![]), "{tag} {standard}");
-                run.values((1, 0), true);
+                run.refused_first(&["b.cpp"], "legacy::f()", (1, 0), &gcc_14());
+                assert_eq!(run.stop(), "base_verified", "{tag} {standard}");
+                assert_eq!(movers(&run.summary), Some(0), "{tag} {standard}");
+                run.values((1, 1), true);
             }
         }
     }
