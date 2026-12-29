@@ -3528,6 +3528,8 @@ mod wp636_rejected_readers;
 
 #[path = "migrate_run/wp636_stays.rs"]
 mod wp636_stays;
+#[path = "migrate_run/wp942_one_pass.rs"]
+mod wp942_one_pass;
 
 #[path = "migrate_run/derived_rows.rs"]
 mod derived_rows;

@@ -5,9 +5,10 @@
 use super::holds::{Place, RowId, original};
 use super::*;
 use crate::migrate_run::issues::{self, Issue, Source};
+use crate::migrate_run::one_pass::Share;
+use crate::migrate_run::second::Decided;
 use crate::verify_diagnostics::Diagnostic;
 use slip_model::hash::tagged_digest;
-use slip_model::migrate::StayReason;
 use slip_model::verdict::Finding;
 use slip_model::wire::Encoder;
 use slip_verify::run::Report;
@@ -411,6 +412,7 @@ pub(super) struct Judged<'a> {
     pub proposed: &'a BTreeSet<Digest>,
     pub plan: &'a FoldOutput,
     pub owned: &'a BTreeSet<Digest>,
+    pub decided: Decided,
     pub table: &'a Physical,
     pub p: &'a Projection,
     pub basis: &'a Basis<'a>,
@@ -780,18 +782,18 @@ impl Judged<'_> {
         let classes = [Class::Spelling, Class::Binding, Class::Proof, Class::Unattributed];
         let of = |class| items.iter().filter(|i| i.row.class == class).count();
         let labels = |label| items.iter().filter(|i| i.row.class.label() == label).count();
-        let stays = self.plan.stay_set.entries.iter();
-        let stays = stays.filter(|entry| entry.reasons.contains(&StayReason::S3Policy)).count();
-        vec![
+        let mut fields = vec![
             ("version", json_u64(1)),
             ("owned", count(self.owned.len())),
             ("proposed", count(self.proposed.len())),
-            ("declared_stays", count(stays)),
+            ("declared_stays", count(Share::of(self.plan).declared)),
             ("readers", readers),
             ("classes", json_obj(classes.map(|c| (c.name(), count(of(c)))).to_vec())),
             ("conflict", count(labels("conflict"))),
             ("gap", count(labels("gap"))),
-        ]
+        ];
+        fields.extend(self.decided.counts().map(|(name, n)| (name, count(n))));
+        fields
     }
 
     fn list(&self) -> Value {

@@ -63,12 +63,7 @@ impl Said {
     /// which a row is not, and of the latter those that only this comparison
     /// decides.
     fn accepted(&self) -> [usize; 3] {
-        let refused = |reader: &&Digest| {
-            let differs = matches!(self.answers.get(reader), Some(Answer::Refused { .. }));
-            let open = self.undecided.get(reader).is_some_and(|u| u.open.is_some());
-            open || differs && !self.released.contains(reader)
-        };
-        let accepted = self.asked.iter().filter(|reader| !refused(reader));
+        let accepted = self.accepted_readers();
         let by_compiler = |reader: &&Digest| self.undecided.contains_key(reader);
         let open =
             |reader: &&Digest| by_compiler(reader) || self.with_undecided_rows.contains(reader);
@@ -77,6 +72,30 @@ impl Said {
             accepted.clone().filter(open).count(),
             accepted.filter(by_compiler).count(),
         ]
+    }
+
+    fn accepted_readers(&self) -> impl Iterator<Item = &Digest> + Clone {
+        let refused = |reader: &&Digest| {
+            let differs = matches!(self.answers.get(reader), Some(Answer::Refused { .. }));
+            let open = self.undecided.get(reader).is_some_and(|u| u.open.is_some());
+            open || differs && !self.released.contains(reader)
+        };
+        self.asked.iter().filter(move |reader| !refused(reader))
+    }
+
+    /// Each of `readers` readers in one part: by what it is accepted, or not
+    /// at all (WP-942).
+    fn decided(&self, readers: usize) -> Decided {
+        let mut by = Decided { not_decided: readers, ..Decided::default() };
+        for reader in self.accepted_readers() {
+            by.not_decided -= 1;
+            match self.undecided.get(reader) {
+                None => by.records += 1,
+                Some(open) if open.rows.differing.is_empty() => by.compiler_equal_rows += 1,
+                Some(_) => by.compiler_differing_rows += 1,
+            }
+        }
+        by
     }
 
     /// The changed texts of printed arguments that are accepted, once for each
@@ -118,6 +137,41 @@ impl Said {
         let mut mains: Vec<_> = observers.iter().filter(|o| accepted(&o.id)).map(main_of).collect();
         mains.sort();
         mains
+    }
+}
+
+/// By what the readers of an image are accepted. The parts add up to all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_field_names, reason = "the name of the count in the summary")]
+pub(super) struct Decided {
+    /// By verify alone. It can leave a row undecided there too (`verify.md`
+    /// §7.4).
+    records: usize,
+    /// By the compiled comparison: each row that verify left to it is undecided
+    /// and equal in both images.
+    compiler_equal_rows: usize,
+    /// By the compiled comparison, with a row that differs between the images.
+    compiler_differing_rows: usize,
+    /// Refused, or without a verdict.
+    not_decided: usize,
+}
+
+impl Decided {
+    /// The counts under their names in the summary.
+    pub fn counts(self) -> [(&'static str, usize); 4] {
+        [
+            ("decided_by_records", self.records),
+            ("decided_by_compiler_equal_rows", self.compiler_equal_rows),
+            ("decided_by_compiler_differing_rows", self.compiler_differing_rows),
+            ("not_decided", self.not_decided),
+        ]
+    }
+
+    pub fn line(self) -> String {
+        let counts = self.counts();
+        let readers: usize = counts.iter().map(|(_, n)| n).sum();
+        let parts: Vec<_> = counts.iter().map(|(name, n)| format!("{n} {name}")).collect();
+        format!("{readers} reader(s): {}", parts.join(", "))
     }
 }
 
@@ -219,6 +273,8 @@ impl Covered {
 pub(super) struct Images {
     /// The image that was asked about last.
     last: Option<Digest>,
+    /// The image that the last search of the judged control ended on.
+    end: Option<Digest>,
     said: BTreeMap<Digest, Said>,
     /// The readers that it refused in some image, and what stays for them.
     doubts: BTreeMap<Digest, Doubt>,
@@ -784,6 +840,19 @@ impl Images {
         said.readers = readers;
         said.asked.extend(asked);
         said.answers.extend(answers);
+    }
+
+    /// Notes the image that a search of the judged control ended on. The last
+    /// one that was judged can be a trial that it went back from.
+    pub fn ends_on(&mut self, image: Digest) {
+        self.end = Some(image);
+    }
+
+    /// By what each of `readers` readers of `image` is accepted, or of the image
+    /// that the search ended on if the run publishes none.
+    pub fn decided(&self, image: Option<Digest>, readers: usize) -> Decided {
+        let said = image.or(self.end).and_then(|image| self.said.get(&image));
+        said.map_or(Decided { not_decided: readers, ..Decided::default() }, |s| s.decided(readers))
     }
 
     /// The image of a run with `--records-only`: nothing is compared, and
@@ -1699,6 +1768,50 @@ pub(super) mod tests {
         let (_, line) = images.readers(Some(image), true, &[]);
         let whose = "7 reader(s): 3 decided by the records, 1 of them although a row stayed undecided; 0 accepted by the compiled comparison; 4 refused";
         assert!(line.as_ref().unwrap().ends_with(whose), "{line:?}");
+    }
+
+    /// Each reader is in one part, by whose word it is accepted, and by whether a
+    /// row differs. Without an image of its own the run counts the one that the
+    /// search ended on, and not the last trial.
+    #[test]
+    fn wp942_each_reader_is_in_one_part() {
+        let [image, trial] = [9, 8].map(|n| Digest([n; 32]));
+        let id = |n| Digest([n; 32]);
+        let mut images = Images::default();
+        // Verify accepts 1 to 3 and refuses 7. Of 2 it leaves a row undecided, and the
+        // compiler refuses 3. Of 4 the row left is equal, of 5 one differs, 6 is open.
+        for (n, answer) in [(4, same(1)), (5, same(1)), (6, said("no"))] {
+            decide(&mut images, image, id(n), answer);
+        }
+        images.add(image, 7, (1..=3).map(id), [(id(3), said("no"))].into());
+        let readers = images.said.get_mut(&image).unwrap();
+        readers.with_undecided_rows = [2, 4, 5, 6].map(id).into();
+        for n in [4, 5] {
+            let undecided = readers.undecided.get_mut(&id(n)).unwrap();
+            undecided.rows = OpenRows { equal: 1, differing: Vec::new() };
+        }
+        let differs = JudgedRow {
+            key: id(1),
+            kind: FindingKind::DerivedChanged,
+            assertion: false,
+            name: "f<int>".into(),
+            class: RowClass::Compiled,
+            file: b"/s/a.h".to_vec(),
+            line: 7,
+            why: String::new(),
+            further: false,
+        };
+        readers.undecided.get_mut(&id(5)).unwrap().rows.differing.push(differs);
+        images.add(trial, 7, (1..=7).map(id), BTreeMap::new());
+        let parts = |images: &Images, image| images.decided(image, 7).counts().map(|(_, n)| n);
+        assert_eq!(parts(&images, Some(image)), [2, 1, 1, 3]);
+        assert_eq!(parts(&images, None), [0, 0, 0, 7]);
+        images.ends_on(image);
+        assert_eq!(parts(&images, None), [2, 1, 1, 3]);
+        assert_eq!(
+            images.decided(None, 7).line(),
+            "7 reader(s): 2 decided_by_records, 1 decided_by_compiler_equal_rows, 1 decided_by_compiler_differing_rows, 3 not_decided"
+        );
     }
 
     /// WP-713 §9: every reader of the run is in one part, also one that was

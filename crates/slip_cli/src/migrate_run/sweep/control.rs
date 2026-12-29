@@ -4,8 +4,9 @@
 //!
 //! The run ends with an image that one comparison accepted whole, or with
 //! none. A search never pins, and it never falls back to the ladder loop. If
-//! it ends in a rejection that names moving units, those stay, and the next
-//! search starts from a new plan (`stay`).
+//! it ends in a rejection, the run ends too and publishes nothing (WP-942).
+//! Only with `--back-out` do the moving units that the rejection names stay,
+//! and the next search starts from a new plan (`stay`).
 use super::*;
 use crate::migrate_run::{protocol, reach};
 use protocol::{Delta, Unit};
@@ -292,7 +293,9 @@ pub(super) fn run(
     let Engine { counts, judges, outside, unavailable, steps, stopped, movers, .. } = engine;
     if let Ok(result) = &searched {
         p.read_holds(basis.round, result, &movers);
-        if let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)? {
+        if basis.args.back_out
+            && let Some(round) = p.stay(result, &movers, context.table, basis, driver, judges)?
+        {
             let pins = Pins::Exactly(p.trace.run.pins());
             return Ok(p.plan_again((basis.round, basis_id, round), counts, judges, pins));
         }
@@ -321,6 +324,7 @@ pub(super) fn run(
                 }
                 let answer = Rc::into_inner(c.judgment).expect("the search dropped its cache");
                 let m = answer.evidence;
+                driver.images.ends_on(Digest(c.id.overlay));
                 m.frame.restore(&mut p);
                 p.last_round = m.verdict.verify_round;
                 if result.stop == protocol::Stop::Published {
@@ -347,6 +351,7 @@ pub(super) fn run(
                         proposed: &movers,
                         plan,
                         owned: &owned,
+                        decided: driver.images.decided(None, basis.selected.len()),
                         table: context.table,
                         p: &p,
                         basis,

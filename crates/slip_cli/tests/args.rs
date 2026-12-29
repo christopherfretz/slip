@@ -1246,6 +1246,27 @@ fn wp584_the_judged_control_has_its_own_judge_budget() {
     assert_eq!(args("--site-ladders --judged-control"), (true, true, 40));
 }
 
+/// The control plans again only if asked to, and no usage text names the option.
+#[test]
+fn wp942_back_out_belongs_to_the_judged_control() {
+    let args = |options: &str| {
+        let base = "migrate run --db c.json --owned /s --from legacy --to acme";
+        let line = format!("{base} {options}");
+        let words: Vec<_> = line.split_whitespace().collect();
+        match parse(&words) {
+            Ok(Invocation::MigrateRun(args)) => Ok(args.back_out),
+            Ok(_) => panic!("{options}"),
+            Err(error) => Err(error.to_string()),
+        }
+    };
+    assert_eq!(args("--judged-control"), Ok(false));
+    assert_eq!(args("--judged-control --back-out"), Ok(true));
+    for options in ["--back-out", "--site-ladders --back-out"] {
+        let error = args(options).unwrap_err();
+        assert!(error.contains("`--back-out` requires `--judged-control`"), "{error}");
+    }
+}
+
 /// WP-827: only a run with the judged control hands the trial switch to its workers.
 #[test]
 fn wp827_only_the_judged_control_takes_the_trial_switch() {

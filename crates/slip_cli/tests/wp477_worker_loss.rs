@@ -79,7 +79,8 @@ fn main() -> ExitCode {
         ("only_retry", "retry", &[]),
         ("judge", "witness", &["--judge-rounds", "4"]),
         ("ladder", "witness", &["--site-ladders", "--judge-rounds", "1"]),
-        ("judged_control", "witness", &["--judged-control"]),
+        // This worker has no answer for the comparison of the emitted code.
+        ("judged_control", "witness", &["--judged-control", "--records-only"]),
         ("ladder_terminal", "retry", &["--site-ladders", "--judge-rounds", "1"]),
         ("pending_control", "pending_control", &[]),
         ("pending_no_sites", "pending_no_sites", &[]),
@@ -163,6 +164,9 @@ fn check(mode: &str, flags: &[&str]) {
         .arg(root.join("patch"))
         .output()
         .unwrap();
+    if flags.contains(&"--judged-control") {
+        return check_list(output.status.code(), &root);
+    }
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let result = json::parse(&fs::read(root.join("summary")).unwrap()).unwrap();
     let patch = fs::read_to_string(root.join("patch")).unwrap();
@@ -174,9 +178,6 @@ fn check(mode: &str, flags: &[&str]) {
         assert!(missing.is_empty());
         check_pending(mode, &result, &patch);
         return;
-    }
-    if flags.contains(&"--judged-control") {
-        return check_list(&fs::read(root.join("rounds/conflicts.json")).unwrap(), &patch);
     }
     if mode == "control" {
         assert_eq!(gate.get("checked"), Some(&Value::Bool(true)));
@@ -217,9 +218,9 @@ fn check(mode: &str, flags: &[&str]) {
 }
 
 /// `spec/landed/migrate/WP-945.md`: a reader without a verdict is never dropped.
-fn check_list(list: &[u8], patch: &str) {
-    assert!(patch.is_empty(), "{patch}");
-    let list = json::parse(list).unwrap();
+fn check_list(code: Option<i32>, root: &std::path::Path) {
+    assert_eq!((code, root.join("patch").exists()), (Some(1), false));
+    let list = json::parse(&fs::read(root.join("rounds/conflicts.json")).unwrap()).unwrap();
     let text = |of: &Value, key: &str| of.get(key).unwrap().as_str().unwrap().to_owned();
     let count = |key| list.get("readers").unwrap().get(key).unwrap().as_u64().unwrap();
     assert_eq!(["total", "accepted", "no_verdict"].map(count), [3, 2, 1], "{list:?}");

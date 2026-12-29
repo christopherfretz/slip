@@ -919,6 +919,7 @@ pub struct RunOptions {
     pub assert_flatten_i4: bool,
     pub site_ladders: bool,
     pub judged_control: bool,
+    pub back_out: bool,
     pub no_old_spelling_aliases: bool,
     /// Forwarded: `--compiler`, `--allow-not-compiled`, `--allow-not-asked` and
     /// `--publish-unconfirmed` with their values.
@@ -964,6 +965,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--assert-flatten-i4" if !o.assert_flatten_i4 => o.assert_flatten_i4 = true,
             "--site-ladders" if !o.site_ladders => o.site_ladders = true,
             "--judged-control" if !o.judged_control => o.judged_control = true,
+            "--back-out" if !o.back_out => o.back_out = true,
             "--no-old-spelling-aliases" if !o.no_old_spelling_aliases => {
                 o.no_old_spelling_aliases = true;
             }
@@ -1008,6 +1010,7 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
             "--fresh-baseline" if !o.fresh_baseline => o.fresh_baseline = true,
             "--site-ladders"
             | "--judged-control"
+            | "--back-out"
             | "--no-old-spelling-aliases"
             | "--passes"
             | "--judge-rounds"
@@ -1031,6 +1034,9 @@ pub fn parse_run_args(args: &[String]) -> Result<RunOptions, String> {
         }
     }
     o.site_ladders |= o.judged_control;
+    if o.back_out && !o.judged_control {
+        return Err("--back-out requires --judged-control".into());
+    }
     if o.no_old_spelling_aliases && !o.site_ladders {
         return Err("--no-old-spelling-aliases requires --site-ladders".into());
     }
@@ -1174,6 +1180,7 @@ pub fn migrate_options(repo: &Path, t: &Target, o: &RunOptions) -> Options {
         residue_budget: t.residue_budget,
         site_ladders: o.site_ladders,
         judged_control: o.judged_control,
+        back_out: o.back_out,
         no_old_spelling_aliases: o.no_old_spelling_aliases,
         compilers: o.compilers.clone(),
         passes: o.passes,

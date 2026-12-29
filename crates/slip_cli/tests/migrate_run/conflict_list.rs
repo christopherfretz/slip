@@ -1,12 +1,17 @@
 //! WP-945, `spec/landed/migrate/WP-945.md`: the list of the causes for which a
-//! judged run published nothing. One judgment is all that these runs get, so
-//! that nothing is chosen after it.
+//! judged run published nothing.
 use super::wp438_judge::run_to_end;
 use super::wp463_ladders::rows;
 use super::*;
 use std::collections::BTreeSet;
 
 const STANDARDS: [&str; 2] = ["c++17", "c++23"];
+const DECIDED: [&str; 4] = [
+    "decided_by_records",
+    "decided_by_compiler_equal_rows",
+    "decided_by_compiler_differing_rows",
+    "not_decided",
+];
 /// The destination has both names already.
 const TAKEN: &str = "#pragma once\nnamespace neu { struct T { int v; }; struct U { int v; }; }\n";
 const T_H: &str = "#pragma once\n#include \"dep/neu.h\"\nnamespace old { struct T {}; }\n";
@@ -21,7 +26,11 @@ fn judged(
     files: &[(&str, &str)],
     (standard, workers): (&str, &str),
 ) -> (Value, String) {
-    let (summary, line) = run(root, main, files, (standard, workers));
+    let (code, summary, out) = run(root, main, files, (standard, workers));
+    assert_eq!((code, get_str(&summary, "stop_reason")), (1, Some("conflicts")), "{out}");
+    let lines: Vec<_> = out.lines().rev().take(2).collect();
+    let [line, causes] = lines[..] else { panic!("{out}") };
+    assert!(causes.starts_with("conflicts: nothing is published; "), "{out}");
     let list = json::parse(&fs::read(root.join("rounds/conflicts.json")).unwrap()).unwrap();
     let control = wp463_ladders::report(&summary).get("judged_control").unwrap().clone();
     let refused = rows(control.get("unpublished").unwrap(), "readers");
@@ -36,15 +45,20 @@ fn judged(
     assert_eq!(not_accepted, refused.len() as u64, "{list:?}");
     assert_eq!(count("total") - count("accepted"), not_accepted, "{list:?}");
     assert_eq!(get_u64(&list, "version"), Some(1));
-    (list, line)
+    // The counts of WP-942 are those of the summary, and of the same image.
+    let decided = DECIDED.map(|key| get_u64(&list, key).unwrap());
+    assert_eq!(decided, DECIDED.map(|key| get_u64(&summary, key).unwrap()));
+    assert_eq!((decided[3], decided.iter().sum()), (not_accepted, count("total")), "{list:?}");
+    (list, line.to_owned())
 }
 
+/// The exit code, the summary and the output.
 fn run(
     root: &Path,
     main: &str,
     files: &[(&str, &str)],
     (standard, workers): (&str, &str),
-) -> (Value, String) {
+) -> (i32, Value, String) {
     let rounds = root.join("rounds");
     let options = [
         "--judged-control",
@@ -59,9 +73,8 @@ fn run(
         rounds.to_str().unwrap(),
     ];
     let parse = (&options[..], standard);
-    let (_, said, summary) = run_to_end(root, "1", main, "", files, parse, |_| {});
-    let out = fs::read_to_string(root.join("stdout")).unwrap();
-    (summary, out.lines().last().unwrap_or(&said).to_owned())
+    let (code, _, summary) = run_to_end(root, "40", main, "", files, parse, |_| {});
+    (code, summary, fs::read_to_string(root.join("stdout")).unwrap())
 }
 
 fn items(list: &Value) -> &[Value] {
@@ -130,7 +143,7 @@ fn wp945_the_readers_of_one_cause_are_one_item() {
         let text = fs::read_to_string(root.join("rounds/conflicts.txt")).unwrap();
         assert!(text.contains(&format!("\n{} gap spelling (sema_redefinition)\n", id(item))));
         // Nothing is written of the image.
-        assert_eq!(fs::read_to_string(root.join("final.patch")).unwrap(), "");
+        assert!(!root.join("final.patch").exists());
     }
 }
 
@@ -332,9 +345,10 @@ fn wp945_a_run_that_publishes_leaves_no_list() {
     judged(&root, main, &taken, ("c++17", "1"));
     fs::remove_dir_all(root.join("store")).unwrap();
     let free = [("dep/neu.h", "#pragma once\n"), ("t.h", T_H)];
-    let (summary, line) = run(&root, main, &free, ("c++17", "1"));
+    let (code, summary, out) = run(&root, main, &free, ("c++17", "1"));
+    assert_eq!(code, 0, "{out}");
     assert_eq!(get_str(&summary, "stop_reason"), Some("refusal_free"), "{summary:?}");
-    assert!(!line.contains("conflicts.json"), "{line}");
+    assert!(!out.contains("conflicts.json"), "{out}");
     for file in ["conflicts.json", "conflicts.txt"] {
         assert!(!root.join("rounds").join(file).exists(), "{file}");
     }
