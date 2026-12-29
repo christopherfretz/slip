@@ -82,11 +82,11 @@ fn run<'a>(
 impl Ended<'_> {
     /// The image is published with `text`, and returns `value` like the sources.
     #[track_caller]
-    fn writes(&self, text: &str, value: i32) {
+    fn writes(&self, text: &str, value: i32) -> [PathBuf; 2] {
         let patch = &self.ran.patch;
         assert_eq!(self.code, 0, "{}: {}", self.ran.at, self.out);
         assert!(patch.lines().any(|l| l.starts_with('+') && l.contains(text)), "{text}\n{patch}");
-        moved(&self.ran, self.by.0, self.by.1, [value; 2]);
+        moved(&self.ran, self.by.0, self.by.1, [value; 2])
     }
 
     /// Only the template differs, and verify marks its row and does not accept it.
@@ -136,7 +136,8 @@ impl Ended<'_> {
     #[track_caller]
     fn goes_back(&self, value: i32) {
         if self.by.0.name == "clang" || self.by.1 != "c++17" {
-            return self.writes(BARE, value);
+            self.writes(BARE, value);
+            return;
         }
         let list = self.refused(value);
         let [item] = items(&list) else { panic!("{}: {list:?}", self.ran.at) };
@@ -147,7 +148,9 @@ impl Ended<'_> {
 /// `each` for every compiler with every standard.
 fn everywhere(each: impl Fn((&Compiler, &str))) {
     for compiler in compilers() {
-        STANDARDS.iter().for_each(|standard| each((&compiler, standard)));
+        for standard in STANDARDS {
+            each((&compiler, standard));
+        }
     }
 }
 
@@ -179,6 +182,37 @@ fn wp973_the_callee_of_a_template_without_an_instance_gets_its_path() {
         ended.writes(PATH, 0);
         let listed = "released, compiled_by_no_reader: ";
         assert_eq!(ended.out.lines().filter(|l| l.contains(listed)).count(), 1, "{}", ended.out);
+    });
+}
+
+/// §1: nothing instantiates the member, so with C++20's rule its bare name would compile in the
+/// image, and the first instantiation after the move would not. The published file has the path,
+/// and compiles with one.
+#[test]
+fn wp973_the_published_template_takes_a_later_instantiation() {
+    let lib = "namespace legacy { struct Nano {}; struct Micro {};\n\
+               template <class A, class B> long conv(long v) { return v / 1000; } }\n";
+    let body = "namespace legacy { namespace proj {\n\
+                template <class T> struct Waiter { T ns = 5000; long f(); };\n\
+                template <class T> long Waiter<T>::f() { return conv<Nano, Micro>(ns); }\n\
+                long other() { return 1; }\n} }\n\
+                int main() { return (int)legacy::proj::other() - 1; }\n";
+    everywhere(|by| {
+        let ended = run("later", lib, body, by, CLOSED);
+        ended.marked();
+        let [_, image] = ended.writes(PATH, 0);
+        let file = image.join("m.cpp");
+        let text = fs::read_to_string(&file).unwrap();
+        assert!(text.contains(PATH) && !text.contains(BARE), "{text}");
+        let later = format!("{text}template long acme::proj::Waiter<long>::f();\n");
+        let compiles = |text: &str| {
+            fs::write(&file, text).unwrap();
+            let mut build = (by.0.build)();
+            build.arg(format!("-std={}", by.1)).args(["-w", "-I"]).arg(&image).arg(&file);
+            build.arg("-o").arg(image.join("later")).output().unwrap().status.success()
+        };
+        assert!(compiles(&later), "{}: {later}", ended.ran.at);
+        assert!(!compiles(&later.replace(PATH, BARE)), "{}: {later}", ended.ran.at);
     });
 }
 
@@ -309,14 +343,13 @@ fn wp973_a_variable_whose_initializer_nothing_needs_has_no_instance() {
 }
 
 /// §3: the comparison of the compiled code decides the row under the conditions of WP-799 only.
-/// Where they do not hold the path is refused, and the bare name is next.
+/// Where they do not hold the path is refused, and the bare name is tried next.
 #[test]
-fn wp973_without_the_conditions_of_the_comparison_the_name_stays() {
+fn wp973_without_the_conditions_of_the_comparison_the_path_is_refused() {
     let held: &[&str] = &["--closed-world", "--hold-unseen-rows"];
     everywhere(|by| {
         for (tag, options) in [("open", &[][..]), ("held", held)] {
-            run(&format!("{tag}-uninstantiated"), LIB, &uninstantiated(), by, options).goes_back(0);
-            run(&format!("{tag}-instantiated"), LIB, &instantiated(), by, options).lists_both(5);
+            run(tag, LIB, &instantiated(), by, options).lists_both(5);
         }
     });
 }

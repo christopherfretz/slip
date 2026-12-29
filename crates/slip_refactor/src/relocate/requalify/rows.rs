@@ -1154,13 +1154,7 @@ impl<'u, 'c> Classifier<'u, 'c> {
             return Ok(Named::member_scope(classes, last));
         }
         let fail = |NoHolder| RowsError::NoHolder { id: chain[last], at: self.describe(or) };
-        let start = match wr.get(chain[0]).qualifier.link() {
-            QualLink::Global => Start::Global,
-            QualLink::None | QualLink::Specifier | QualLink::Entry(_) => Start::Holder(
-                holder::lexical_writer_of(self.ast, chain[last], &mut self.holders.borrow_mut())
-                    .map(|h| self.holder_side(h, cx)),
-            ),
-        };
+        let start = self.start_of(chain[0], chain[last], cx);
         let mut components = Vec::with_capacity(last + 1);
         let mut anchor_read = Vec::new();
         for (i, &id) in chain[..=last].iter().enumerate() {
@@ -1227,6 +1221,22 @@ impl<'u, 'c> Classifier<'u, 'c> {
             definition_only,
             dependent_callee,
         })
+    }
+
+    /// Where the walk of a name starts that is written from `first` to the row `last`.
+    fn start_of(
+        &self,
+        first: WrittenRefId,
+        last: WrittenRefId,
+        cx: &mut WalkCx<'_, '_, '_, '_>,
+    ) -> Start {
+        match self.ast.written_refs.get(first).qualifier.link() {
+            QualLink::Global => Start::Global,
+            QualLink::None | QualLink::Specifier | QualLink::Entry(_) => Start::Holder(
+                holder::lexical_writer_of(self.ast, last, &mut self.holders.borrow_mut())
+                    .map(|h| self.holder_side(h, cx)),
+            ),
+        }
     }
 
     /// Whether the row is the bare name of a call `name<...>(...)` in text that moves,
