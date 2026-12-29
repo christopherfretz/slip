@@ -413,6 +413,7 @@ const MOVE: &str = "std::move(y)";
 /// header. Both readers confirm them, and the class moves.
 #[test]
 fn wp798_a_reader_without_a_movement_confirms_a_call_that_nothing_moves_under() {
+    let _back_out = back_out::back_out();
     let forward = "std::forward<T>(std::move(y))";
     publishes(&planned_reader_uses_it("right", opt("#include <utility>", "", forward)), "acme");
 }
@@ -430,6 +431,7 @@ fn finds_another_function(name: &'static str, file: &'static str, other: &str) {
 
 #[test]
 fn wp798_a_call_is_written_where_that_reader_finds_another_function() {
+    let _back_out = back_out::back_out();
     let other = format!("namespace acme {{ {NESTED} }}\n");
     finds_another_function("read-only", "dep/other.h", &other);
     finds_another_function("owned", "other.h", &other);
@@ -440,6 +442,7 @@ fn wp798_a_call_is_written_where_that_reader_finds_another_function() {
 /// keep the text, and the class stays.
 #[test]
 fn wp798_a_call_is_written_where_std_is_an_inline_or_an_alias_member() {
+    let _back_out = back_out::back_out();
     let inline = format!("namespace acme {{ inline namespace v1 {{ {NESTED} }} }}\n");
     let alias =
         format!("namespace ext {{ {NESTED} }} namespace acme {{ namespace std = ext::std; }}\n");
@@ -464,6 +467,7 @@ fn wp798_a_call_is_written_where_std_is_an_inline_or_an_alias_member() {
 /// its key for it.
 #[test]
 fn wp798_std_move_keeps_its_key_beside_a_using_declaration_of_the_old_root() {
+    let _back_out = back_out::back_out();
     let own = "namespace legacy { using std::move; }\n";
     let program = planned_reader_uses_it("beside", opt(INCLUDE, own, MOVE));
     publishes_at(&program, "acme", &["c++17", "c++20", "c++23"]);
@@ -477,6 +481,7 @@ const DIRECTIVE: &str = "namespace legacy { using namespace std; }\n";
 /// a movement states its key and confirms the edit.
 #[test]
 fn wp798_a_reader_without_a_movement_confirms_a_respelled_callee() {
+    let _back_out = back_out::back_out();
     let class = opt(INCLUDE, DIRECTIVE, "legacy::move(y)");
     publishes(&planned_reader_uses_it("respelled", class.clone()), "acme");
     // The call does not find a using-declaration after it, in either image.
@@ -490,6 +495,7 @@ fn wp798_a_reader_without_a_movement_confirms_a_respelled_callee() {
 /// published.
 #[test]
 fn wp798_that_reader_refutes_a_respelled_callee_that_finds_another_function() {
+    let _back_out = back_out::back_out();
     let own =
         "namespace acme { template <class T> T move(T &t) { T r = t; r.n += 40; return r; } }\n";
     let grown = format!("namespace acme {{ {NESTED} }}\n");
@@ -518,6 +524,7 @@ fn wp798_that_reader_refutes_a_respelled_callee_that_finds_another_function() {
 /// The call still finds the function it found, and one more.
 #[test]
 fn wp798_a_call_is_written_where_the_set_grows() {
+    let _back_out = back_out::back_out();
     let grown = "namespace acme { namespace std { using ::std::move; \
                  template <class T> T move(T &t) { T r = t; r.n += 40; return r; } } }\n";
     finds_another_function("grown", "dep/other.h", grown);
@@ -534,6 +541,7 @@ fn wp798_a_call_is_written_where_the_set_grows() {
 /// reader writes until nothing is left, and publish nothing.
 #[test]
 fn wp798_a_call_is_written_where_that_reader_could_not_parse_it() {
+    let _back_out = back_out::back_out();
     let directive =
         format!("namespace ext {{ {NESTED} }}\nnamespace acme {{ using namespace ext; }}\n");
     for (name, other) in [
@@ -552,6 +560,7 @@ fn wp798_a_call_is_written_where_that_reader_could_not_parse_it() {
 /// alone does not say so, and the class stays all the same.
 #[test]
 fn wp798_the_class_stays_where_the_same_function_does_something_else() {
+    let _back_out = back_out::back_out();
     let other = "namespace ext { template <class T> T pick(T &t) { return hook(t); } }
 namespace acme { template <class T> T hook(T &t) { T r = t; r.n += 40; return r; } }
 ";
@@ -632,6 +641,7 @@ const BY_THE_GATE: [&str; 2] = [
 /// twin the image with the class moved returns 93.
 #[test]
 fn wp884_what_shares_nothing_with_a_name_without_an_answer_moves() {
+    let _back_out = back_out::back_out();
     let detail = "namespace legacy { namespace detail { template <class T> T twist(T &t) { return t; } } }\n";
     let right = planned_reader_uses_it("under-free", opt("", detail, "detail::twist(y)"));
     let detail = detail.replace("T twist(T &t)", "T twist(T &&t)");
@@ -674,6 +684,7 @@ fn wp884_what_shares_nothing_with_a_name_without_an_answer_moves() {
 /// same edit gives 93 in place of 7.
 #[test]
 fn wp798_candidates_under_the_old_root_keep_the_patch_back() {
+    let _back_out = back_out::back_out();
     let detail = "namespace legacy { namespace detail { template <class T> T twist(T &t) { return t; } } }\n";
     let program = planned_reader_uses_it("under", opt("", detail, "detail::twist(y)"));
     all_that_its_readers_read_stays(&program);
@@ -700,6 +711,7 @@ fn wp798_candidates_under_the_old_root_keep_the_patch_back() {
 /// `move` in the same place, the same edit gives 93 in place of 7.
 #[test]
 fn wp798_a_set_found_through_a_using_declaration_needs_a_movement() {
+    let _back_out = back_out::back_out();
     let ut = "namespace legacy { namespace ut { using std::move; } }\n";
     let program = planned_reader_uses_it("using", opt(INCLUDE, ut, "ut::move(y)"));
     keeps_back(&program, "ut::move");
@@ -822,6 +834,7 @@ fn leaves_out(
 /// this call, so there is nobody to leave out.
 #[test]
 fn wp798_a_reader_that_no_edit_reaches_does_not_keep_the_patch_back() {
+    let _back_out = back_out::back_out();
     let mut program = with_own_callee(unedited_reader_shares_it("unedited", "", TAKE, true));
     program.writes = "namespace acme { struct X";
     leaves_out(&program, ("m.cpp", false), |_, _, _| {});
@@ -834,6 +847,7 @@ fn wp798_a_reader_that_no_edit_reaches_does_not_keep_the_patch_back() {
 /// reaches `two`.
 #[test]
 fn wp798_verify_accepts_the_image_that_left_a_reader_out() {
+    let _back_out = back_out::back_out();
     let program = Program {
         name: "verify",
         ladders: "refusal_free",
@@ -888,6 +902,7 @@ fn wp798_verify_accepts_the_image_that_left_a_reader_out() {
 /// the other function in the same `opt.h`, and `X` stays.
 #[test]
 fn wp798_a_reader_that_an_edit_reaches_still_refuses_what_it_finds() {
+    let _back_out = back_out::back_out();
     let better = "inline S take(S &s) { return S{s.n + 40}; }";
     let hides = "template <class T> T take(T &t) { return T{t.n + 40}; }";
     let nominated = TAKE.replace("acme", "ext") + "namespace acme { using namespace ext; }\n";
@@ -931,6 +946,7 @@ fn finds_another(summary: &Value) -> bool {
 /// in a file that the image does not list is confirmed by nobody.
 #[test]
 fn wp798_known_limit_a_kept_call_in_a_file_the_image_does_not_list_keeps_the_patch_back() {
+    let _back_out = back_out::back_out();
     let mut program = with_own_callee(unedited_reader_shares_it("unlisted-own", "", TAKE, false));
     program.writes = "namespace acme { struct X";
     engine_keeps_back(&program, "detail::twist");
@@ -940,6 +956,7 @@ fn wp798_known_limit_a_kept_call_in_a_file_the_image_does_not_list_keeps_the_pat
 /// states a key for it (WP-801), so nobody is asked about the place.
 #[test]
 fn wp798_a_kept_call_into_the_destination_is_published_from_a_file_without_an_edit() {
+    let _back_out = back_out::back_out();
     let mut program = unedited_reader_shares_it("unlisted", "", TAKE, false);
     program.writes = "namespace acme { struct X";
     publishes(&program, "legacy");
@@ -951,6 +968,7 @@ fn wp798_a_kept_call_into_the_destination_is_published_from_a_file_without_an_ed
 /// nobody states it.
 #[test]
 fn wp798_a_kept_call_into_the_destination_does_not_keep_the_patch_back() {
+    let _back_out = back_out::back_out();
     let files = |main: &str| {
         vec![
             (
@@ -1000,6 +1018,7 @@ fn wp798_a_kept_call_into_the_destination_does_not_keep_the_patch_back() {
 /// member of `std` that it names all the same.
 #[test]
 fn wp798_a_reader_without_a_movement_confirms_a_call_beside_a_using_declaration() {
+    let _back_out = back_out::back_out();
     let own = "namespace legacy { using std::move; }\n";
     publishes(&planned_reader_uses_it("beside", opt(INCLUDE, own, MOVE)), "acme");
 }

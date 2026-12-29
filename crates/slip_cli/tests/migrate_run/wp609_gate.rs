@@ -428,6 +428,7 @@ fn a_part_that_is_not_recorded_hides_no_change_beside_it() {
 /// mode published it, 50 for 7.
 #[test]
 fn a_class_that_a_block_declares_hides_no_change_beside_it() {
+    let _back_out = back_out::back_out();
     let programs = [
         ("same", DEP.to_owned(), Some(7)),
         ("changed", format!("{DEP_OF_ACME}{DEP}"), None),
@@ -550,6 +551,7 @@ const REFLECTED: [(&str, &str, &str); 2] = [
 /// reader to reject.
 #[test]
 fn a_reflection_says_which_specialisation_a_program_uses() {
+    let _back_out = back_out::back_out();
     const NOT_RUN: i32 = -1;
     for (name, declared, program) in REFLECTED {
         let dep = format!("namespace acme {{ {declared} }}\n{declared}\n");
@@ -841,6 +843,7 @@ fn a_local_member_that_is_not_static_marks_too() {
 /// that goes.
 #[test]
 fn the_judged_engine_refuses_a_definition_of_one_image() {
+    let _back_out = back_out::back_out();
     let mut programs = Vec::new();
     for &(name, entity, user, body) in ENTITIES.iter().chain(&NOT_RECORDED_ENTITIES) {
         programs.push((name.to_owned(), entity, user.to_owned(), body));
@@ -1003,6 +1006,7 @@ fn declares_with(attribute: &str, entity: &str) -> String {
 /// function has the attribute in both images, and the value is 50 in both.
 #[test]
 fn an_attribute_of_a_block_scope_declaration_is_refused_in_every_mode() {
+    let _back_out = back_out::back_out();
     let sets_n = "@ENTITY@ }\nint main() { legacy::e(); return n; }";
     let sets_n = format!("int n = 7;\nnamespace acme {{ {sets_n}");
     let exits = "namespace acme { @ENTITY@ }\nint main() { legacy::e(); return 7; }";
@@ -1044,6 +1048,7 @@ fn an_attribute_of_a_block_scope_declaration_is_refused_in_every_mode() {
 /// mode published them.
 #[test]
 fn lost_move_an_attribute_that_no_definition_inherits_is_refused() {
+    let _back_out = back_out::back_out();
     let dep = declares_with("constructor", "");
     let undefined = format!("{CHOSEN}int main() {{ return legacy::h(legacy::S()); }}\n");
     let other = "int n = 1;\nnamespace acme { void zk() { n = 2; } }\n";
@@ -1080,6 +1085,7 @@ fn lost_move_an_attribute_that_no_definition_inherits_is_refused() {
 /// leaves it as it is.
 #[test]
 fn a_reader_with_equal_texts_is_still_refused_by_a_changed_row() {
+    let _back_out = back_out::back_out();
     let macros = "#pragma once\nint check(const char *text, int value);\n\
         #define EXPECT(V) check(#V, V)\n\
         namespace legacy { namespace detail {\n\

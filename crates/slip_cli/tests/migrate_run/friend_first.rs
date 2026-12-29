@@ -378,6 +378,7 @@ fn friend_first_an_open_world_plans_the_same() {
 /// the rest in both cases.
 #[test]
 fn friend_first_the_destination_has_the_name() {
+    let _back_out = back_out::back_out();
     let destination = "namespace acme { class G { public:
   template <class T> static auto see(int) -> decltype((void)T().v, 0) { return 50; }
   template <class T> static int see(...) { return 1; } }; }

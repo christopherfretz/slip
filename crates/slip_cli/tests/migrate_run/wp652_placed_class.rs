@@ -161,6 +161,7 @@ fn wp652_a_class_that_a_block_declares_in_a_header_or_a_mover_moves() {
 /// it was. The template itself has a digest (the test before this one).
 #[test]
 fn wp652_limit_an_instantiated_template_of_a_header_stops_the_run() {
+    let _back_out = back_out::back_out();
     let header = "namespace other { template <class T> int o(T) { struct Y *p = nullptr; return p ? 1 : 0; } }\n";
     let source =
         format!("#include \"dep/dep.h\"\n{}", MOVES.replace("return 0;", "return other::o(1);"));
@@ -218,6 +219,7 @@ pub(super) fn refused_rows(summary: &Value) -> Vec<[&str; 3]> {
 /// Here both are pointers, so the value would be the same.
 #[test]
 fn wp652_a_class_that_an_instantiation_does_not_show_is_refused_on_its_template() {
+    let _back_out = back_out::back_out();
     let dependency = "namespace acme { struct E { char c[3]; }; }\n";
     let source = "#include \"dep/dep.h\"\n\
                   namespace legacy { template <class T> int o(T) { int a[sizeof(struct E *)] = {}; return a[0] + 4; } }\n\
@@ -237,6 +239,7 @@ fn wp652_a_class_that_an_instantiation_does_not_show_is_refused_on_its_template(
 /// has a class `E`, the function stays.
 #[test]
 fn wp652_a_class_in_a_function_that_a_block_of_a_mover_declares() {
+    let _back_out = back_out::back_out();
     for parameter in ["struct Y *", "int"] {
         let source = MOVES.replace("return 4;", &format!("int g({parameter}); return 4;"));
         for standard in CXX {

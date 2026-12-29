@@ -138,6 +138,7 @@ fn wp584_one_macro_site_that_selects_two_overloads_is_published() {
 /// it, and the engine rejects that reader.
 #[test]
 fn wp584_one_macro_site_where_a_reader_gets_another_overload_is_not_published() {
+    let _back_out = back_out::back_out();
     let dep = "namespace acme { inline int pick(float) { return 9; } }\n";
     let other = "#include \"dep/d.h\"\n#include \"h.h\"\nint g() { return CALL(1.0f); }\n";
     let extra = [("h.h", TWO_OVERLOADS), ("dep/d.h", dep), ("b.cpp", other)];
@@ -178,6 +179,7 @@ fn wp584_one_macro_site_where_a_reader_gets_another_overload_is_not_published() 
 /// gate, and publishes nothing.
 #[test]
 fn wp584_limit_one_macro_site_that_names_two_kinds_of_entity_is_not_published() {
+    let _back_out = back_out::back_out();
     let header = "#pragma once
 namespace legacy {
 #ifdef ALT
@@ -222,6 +224,7 @@ struct Kind { int v; };
 /// in the new namespace. Every reader accepts the image.
 #[test]
 fn wp584_a_merge_with_a_function_that_stays_is_held_back_by_the_gate() {
+    let _back_out = back_out::back_out();
     let main = "namespace legacy { int hook(int x) { return x; } }\n";
     let other = "#include \"dep/d.h\"\nint main() { return 0; }\n";
     let extra = [("dep/d.h", "namespace acme { int hook(int); }\n"), ("b.cpp", other)];
@@ -252,6 +255,7 @@ fn wp584_a_merge_with_a_function_that_stays_is_held_back_by_the_gate() {
 /// The search does not start.
 #[test]
 fn wp584_a_run_without_every_reader_judges_nothing() {
+    let _back_out = back_out::back_out();
     let root = test_root("wp584-only");
     let main = "namespace legacy { int k() { return 7; } }\nint main() { return legacy::k(); }\n";
     let options = ["--judged-control", "--only", "m.cpp"];
@@ -325,6 +329,7 @@ int main() { return a() * 10 + z(); }
 /// of a text that was judged before.
 #[test]
 fn wp584_a_step_that_cures_two_readers_and_harms_a_third_is_undone() {
+    let _back_out = back_out::back_out();
     let types = "#pragma once
 namespace legacy { struct S { int v; }; inline int f() { return 1; } }
 struct C { int x; };
@@ -468,6 +473,7 @@ fn generated_image(
 /// The units are no whole program, so no value is checked: they are compiled.
 #[test]
 fn wp584_a_name_that_needs_an_import_stays() {
+    let _back_out = back_out::back_out();
     let header = |i: usize| {
         format!(
             "namespace acme {{ int Name{i}(double); }}
@@ -529,6 +535,7 @@ B sub::f(C &c) { A a; return B(); }
 /// stays.
 #[test]
 fn wp584_what_a_generated_file_with_two_directives_names_stays() {
+    let _back_out = back_out::back_out();
     let first = [
         "m.cpp: diagnostic: unknown type name 'A'",
         "m.cpp: diagnostic: unknown type name 'B'",
@@ -580,6 +587,7 @@ using namespace acme;
 /// is split. In the second one everything stays.
 #[test]
 fn wp584_what_needs_a_repair_stays() {
+    let _back_out = back_out::back_out();
     // The struct cannot take the name of the alias, and the function beside
     // it in the same opening could move.
     let wrap = "namespace acme { using S = int; }
@@ -678,6 +686,7 @@ namespace legacy {{ inline int g() {{ return a; }} }}
 /// refuted too. No pin and no withdrawal takes part.
 #[test]
 fn wp584_a_call_of_a_definition_that_stays_is_read_again() {
+    let _back_out = back_out::back_out();
     let tied = "namespace ext { struct E {}; }
 namespace legacy { using namespace ::ext; struct F { friend auto make(int); E e; }; }
 namespace legacy { using namespace ::ext; struct T { E e; }; }
@@ -708,6 +717,7 @@ namespace legacy { using namespace ::ext; struct T { E e; }; }
 /// no tie (WP-791).
 #[test]
 fn wp726_a_call_of_a_definition_that_stays_before_a_judgment_keeps_its_file() {
+    let _back_out = back_out::back_out();
     let tied = "struct Gl {};
 namespace legacy { struct F { friend Gl; friend auto make(int); }; }
 ";

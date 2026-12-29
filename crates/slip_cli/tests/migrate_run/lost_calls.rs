@@ -324,6 +324,7 @@ fn a_staying_call_that_finds_another_function_is_refused() {
 /// would return 1. The engine keeps the value, today by publishing nothing.
 #[test]
 fn a_better_match_beside_the_moved_argument_type_does_not_change_the_value() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 namespace legacy { namespace detail { inline constexpr int inner = 4; } }
 namespace acme { template <class X> int hook(X, int) { return 1; } }
@@ -463,6 +464,7 @@ int main() {{ return n; }}
 #[test]
 fn known_wrong_a_static_member_that_is_instantiated_earlier_changes_the_value_in_the_ordinary_mode()
 {
+    let _back_out = back_out::back_out();
     let variables = "template <class T> struct St { static int v; };
 template <class T> int St<T>::v = (n = sizeof(T) == 4 ? 50 : 7);
 template <class T> struct K { static constexpr int *p = &St<T>::v; char c[p ? 1 : 2]; };
@@ -473,6 +475,7 @@ template <class T> struct K { static constexpr int *p = &St<T>::v; char c[p ? 1 
 #[test]
 fn known_wrong_a_variable_template_that_is_instantiated_earlier_changes_the_value_in_the_ordinary_mode()
  {
+    let _back_out = back_out::back_out();
     let variables = "template <class T> int v = (n = sizeof(T) == 4 ? 50 : 7);
 template <class T> auto touch() { return &v<T>; }
 template <class T> struct K { char c[sizeof(touch<T>())]; };
@@ -486,6 +489,7 @@ template <class T> struct K { char c[sizeof(touch<T>())]; };
 #[test]
 fn known_wrong_a_rejected_candidate_that_instantiates_a_class_changes_the_value_in_the_ordinary_mode()
  {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 inline int n = 7;
 template <class T> struct St { static int v; };
@@ -512,6 +516,7 @@ int main() { return n; }
 /// and with the engine the class stays. The first cause is the value of `pf`.
 #[test]
 fn a_rejected_candidate_that_defines_a_friend_does_not_change_the_value() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 struct Tag {};
 constexpr int flag(Tag);
@@ -571,6 +576,7 @@ int x = hit(legacy::E{{}}) * 0;
 #[test]
 fn known_wrong_a_constructor_function_that_is_instantiated_earlier_changes_the_value_in_the_ordinary_mode()
  {
+    let _back_out = back_out::back_out();
     let template = "inline int n = 7;
 template <class T> __attribute__((constructor)) void run() { n = sizeof(T) == 4 ? 50 : 7; }
 template <class T> auto touch() { return &run<T>; }
@@ -588,6 +594,7 @@ int main() { return n; }
 #[test]
 fn known_wrong_a_destructor_function_that_is_instantiated_earlier_changes_the_value_in_the_ordinary_mode()
  {
+    let _back_out = back_out::back_out();
     let template = "extern \"C\" void _exit(int);
 template <class T> __attribute__((destructor)) void run() { _exit(sizeof(T) == 4 ? 7 : 50); }
 template <class T> auto touch() { return &run<T>; }
@@ -608,6 +615,7 @@ int main() { return 0; }
 /// compiler of the database. If that is GCC 14 it refuses the image.
 #[test]
 fn known_wrong_an_object_in_a_named_section_changes_its_place_with_gcc() {
+    let _back_out = back_out::back_out();
     let template = "template <class T> struct St {
   __attribute__((section(\"regset\"), used)) static int v;
 };
@@ -639,6 +647,7 @@ int main() { return __start_regset[0]; }
 /// database names GCC 14, the two modes that compare refuse the image (WP-713).
 #[test]
 fn known_wrong_a_requirement_that_only_gcc_accepts_hides_a_later_one() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once
 inline int n = 7;
 template <class T> struct St { static int v; };
@@ -696,6 +705,7 @@ int main() { return n; }
 /// The judged engine and the site ladders publish none of the four.
 #[test]
 fn known_wrong_a_failed_member_call_that_gcc_goes_into_is_published_by_the_ordinary_mode() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/dep.h\"
 namespace legacy { struct E : B { int v; }; }
 int asked = hit(legacy::E{});
@@ -769,6 +779,7 @@ namespace acme {{ template <class T> requires C<T, {asked}> int hit(T); }}
 /// instead of failing. The other modes refuse the image (WP-713).
 #[test]
 fn known_wrong_a_weak_assembler_name_of_a_moved_function_binds_nothing_in_the_ordinary_mode() {
+    let _back_out = back_out::back_out();
     let main = "#include \"dep/dep.h\"
 namespace legacy { int f() { return 7; } }
 extern int wk() __asm__(\"_ZN6legacy1fEv\") __attribute__((weak));

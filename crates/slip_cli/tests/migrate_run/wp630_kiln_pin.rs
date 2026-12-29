@@ -136,6 +136,7 @@ pub(super) fn stale(report: &Value) -> Vec<&str> {
 /// `verified` again, as they were at the pin before this one.
 #[test]
 fn wp630_known_loss_a_namespace_qualifier_on_a_dependent_object_keeps_the_file() {
+    let _back_out = back_out::back_out();
     let outside = "namespace legacy { namespace In { struct Base { int m() { return 4; } }; } }\n\
                    struct D : legacy::In::Base {};\n";
     let programs = [
@@ -395,6 +396,7 @@ fn argument_is_kept(tag: &str, kept: bool, patch: &str, summary: &Value) {
 /// the same patch, byte for byte: the stay adds no image that a user could not ask for.
 #[test]
 fn wp630_known_loss_an_enumerator_whose_name_the_destination_has_keeps_the_file() {
+    let _back_out = back_out::back_out();
     let gcc = both_gcc();
     let conflict = "target of using declaration conflicts with declaration already in scope";
     for (kind, declared, unit) in [
@@ -478,6 +480,7 @@ fn wp630_known_loss_an_enumerator_whose_name_the_destination_has_keeps_the_file(
 /// does, with g++ 13, g++ 14 and clang++ 19.
 #[test]
 fn wp630_known_loss_a_staying_user_of_an_enumerator_keeps_the_file() {
+    let _back_out = back_out::back_out();
     let using = "enum class E { a = 4 }; using enum E;";
     let inner = "enum class E { a = 4 }; namespace x { using enum E; }";
     let written = "enum class E { a = 4 }; namespace x { using E::a; }";

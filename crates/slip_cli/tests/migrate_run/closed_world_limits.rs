@@ -103,6 +103,7 @@ fn wrong_with_gcc(case: &Case, reader: &str, by_gcc: &ByGcc) {
 /// which is wrong with every compiler.
 #[test]
 fn wp794_an_array_of_variable_bound_in_the_closed_world() {
+    let _back_out = back_out::back_out();
     let case = |tag: &str, hidden: &str| {
         let (header, main) = bound_by_operator(hidden);
         Case::new(tag, &[("a.h", header), ("m.cpp", &main)])
@@ -134,6 +135,7 @@ fn wp794_an_array_of_variable_bound_in_the_closed_world() {
 /// assertion fails after the move, and the enumeration gets another size.
 #[test]
 fn wp794_a_lambda_at_namespace_scope_in_the_closed_world() {
+    let _back_out = back_out::back_out();
     for (tag, line) in [("assert", LAMBDA_ASSERT), ("enum", LAMBDA_ENUM)] {
         let case = Case::new(tag, &[("b.cpp", &format!("{line}{USES}")), ("m.cpp", MOVES)]);
         for compiler in compilers() {
@@ -157,6 +159,7 @@ fn wp794_a_lambda_at_namespace_scope_in_the_closed_world() {
 /// In the wrong program the same file has an array whose bound changes with GCC.
 #[test]
 fn wp794_a_read_pseudo_destructor_in_the_closed_world() {
+    let _back_out = back_out::back_out();
     let library =
         format!("#pragma once\nnamespace legacy {{ struct B {{ int d = 9; }}; }}\n{DESTROYS}");
     let main = format!("#include \"dep/dep.h\"\n{APART}");
@@ -214,6 +217,7 @@ fn newer_gcc() -> Option<Compiler> {
 /// is wrong, and the comparison is what refuses it.
 #[test]
 fn wp794_a_substitution_in_the_standard_library_in_the_closed_world() {
+    let _back_out = back_out::back_out();
     let [right, wrong] = [prints(), prints_and_asks()];
     for mode in MODES {
         for compiler in [clang()].into_iter().chain(newer_gcc()) {
@@ -262,6 +266,7 @@ fn known_limit_wp794_a_library_trait_that_only_gcc_answers_otherwise_is_publishe
 /// found that Clang itself changes.
 #[test]
 fn wp794_an_explicit_instantiation_in_the_closed_world() {
+    let _back_out = back_out::back_out();
     let main = "namespace legacy { int unrelated(); int elsewhere(); }
 int main() { return legacy::unrelated() + legacy::elsewhere() + 7; }
 ";

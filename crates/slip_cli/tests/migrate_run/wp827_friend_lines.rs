@@ -97,6 +97,7 @@ const fn stay<'a>(stay: &'a [&'a str]) -> End<'a> {
 /// declare has no text of its own, and it counts as one that stays.
 #[test]
 fn wp827_a_named_class_that_no_file_defines_holds_no_other_class() {
+    let _back_out = back_out::back_out();
     let p =
         Program { name: "hub", main: HUB_MAIN, files: &HUB, policy: "stay legacy::A\n", value: 7 };
     let all = ["legacy::A", "legacy::B", "legacy::C", "legacy::W"];
@@ -166,6 +167,7 @@ const REAL_MAIN: &str = "int use_a(); int use_b(); int use_c(); int use_w();\n\
 /// published: `B` stays in the next plan, and the two others move.
 #[test]
 fn wp827_a_named_class_that_reads_a_private_member_holds_the_class() {
+    let _back_out = back_out::back_out();
     let files: Vec<_> = HUB.into_iter().chain([("w.h", W), ("w.cpp", USE_W)]).collect();
     let p = Program {
         name: "real-access",
@@ -193,6 +195,7 @@ fn wp827_a_named_class_that_reads_a_private_member_holds_the_class() {
 /// judge finds the change.
 #[test]
 fn wp827_a_lost_access_without_an_error_is_refused() {
+    let _back_out = back_out::back_out();
     let p = Program {
         name: "asked-access",
         main: "#include \"b.h\"\nint use_w();\nint main() { legacy::B b; return use_w() + b.get(); }\n",
@@ -342,6 +345,7 @@ fn wp827_a_hidden_friend_function_stays_with_its_class() {
 /// nothing is held, all move.
 #[test]
 fn wp827_limit_one_reader_of_a_moved_and_a_staying_line_is_undecided() {
+    let _back_out = back_out::back_out();
     let files = [("a.h", A), ("b.h", B)];
     let p = Program {
         name: "one-reader",
@@ -402,6 +406,7 @@ fn wp827_limit_a_policy_does_not_hold_a_class_that_only_friend_lines_declare() {
 /// all stays, as with the switch off.
 #[test]
 fn wp827_limit_a_qualified_name_does_not_find_a_class_that_a_friend_line_declares() {
+    let _back_out = back_out::back_out();
     let p = Program {
         name: "second-line-stays",
         main: "namespace legacy {\nclass A { friend class W; int n = 1; };\n\

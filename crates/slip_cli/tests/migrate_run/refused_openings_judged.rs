@@ -114,6 +114,7 @@ fn limit_the_members_of_a_class_in_a_refused_opening_end_the_search_with_two_pas
 /// that `m.cpp` reads stays.
 #[test]
 fn an_image_that_the_rule_does_not_reach_is_answered_by_the_engine() {
+    let _back_out = back_out::back_out();
     let equal = "inline bool operator==(const Mask &a, const Mask &b) \
                  { return a.bits == b.bits; }\n";
     let both = "#define BOTH class Fn; class Mask;\nBOTH\n";

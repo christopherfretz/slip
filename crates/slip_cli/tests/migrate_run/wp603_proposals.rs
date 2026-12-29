@@ -2144,16 +2144,19 @@ fn wp603_tries_the_rooted_name_in_a_macro_body() {
 
 #[test]
 fn wp603_rejects_a_body_whose_rooted_name_is_taken() {
+    let _back_out = back_out::back_out();
     check("body-taken", BODY_TAKEN);
 }
 
 #[test]
 fn wp603_does_not_find_an_image_that_keeps_an_entity_in_place() {
+    let _back_out = back_out::back_out();
     check("keeps-entity", KEEPS_ENTITY);
 }
 
 #[test]
 fn wp603_does_not_find_an_image_that_declares_the_old_name_again() {
+    let _back_out = back_out::back_out();
     check("writes-import", WRITES_IMPORT);
 }
 
@@ -2164,6 +2167,7 @@ fn wp603_tries_the_renamed_name_in_a_macro_argument() {
 
 #[test]
 fn wp603_rejects_an_argument_whose_names_are_taken() {
+    let _back_out = back_out::back_out();
     check("argument-taken", ARGUMENT_TAKEN);
 }
 
@@ -2177,6 +2181,7 @@ fn wp603_tries_the_rooted_name_after_the_renamed_one() {
 /// and with five arguments the budget ends first and nothing is published.
 #[test]
 fn wp603_arguments_of_one_declaration_step_one_per_judgment() {
+    let _back_out = back_out::back_out();
     for (sites, stop, judged, written) in [(3, "refusal_free", 4, 3), (5, "budget_exhausted", 5, 0)]
     {
         let main = format!(
@@ -2208,6 +2213,7 @@ fn wp603_steps_the_site_whose_token_was_rejected() {
 
 #[test]
 fn wp603_a_step_at_a_macro_never_hides_the_rejection() {
+    let _back_out = back_out::back_out();
     check("placed-taken", PLACED_TAKEN);
 }
 
@@ -2218,6 +2224,7 @@ fn wp603_tries_a_directives_original_text_last() {
 
 #[test]
 fn wp603_rejects_a_directive_whose_original_text_finds_another_namespace() {
+    let _back_out = back_out::back_out();
     check("directive-taken", DIRECTIVE_TAKEN);
 }
 
@@ -2225,6 +2232,7 @@ fn wp603_rejects_a_directive_whose_original_text_finds_another_namespace() {
 /// through it: the next step holds the file, as where there is no such name.
 #[test]
 fn wp884_a_refuted_name_beside_a_refuted_directive_holds_what_it_names() {
+    let _back_out = back_out::back_out();
     check("directive", DIRECTIVE_BESIDE_A_NAME);
 }
 
@@ -2244,6 +2252,7 @@ fn refused_site(run: &Run, (file, text): (&str, &str), name: &str, candidates: u
 /// The new name would join the colon before it to `:::`.
 #[test]
 fn wp603_a_body_name_that_would_join_a_colon_is_not_tried() {
+    let _back_out = back_out::back_out();
     let Case { name, main, extra, policy, .. } =
         case(WRITES_IMPORT, "body-token-would-join-a-colon");
     let tag = format!("wp603-no-candidate-{name}");
@@ -2267,6 +2276,7 @@ int main() { return call(3); }
 
 #[test]
 fn wp603_known_limits_publish_nothing() {
+    let _back_out = back_out::back_out();
     check("limits", LIMITS);
 }
 
@@ -2399,6 +2409,7 @@ fn wp603_a_printed_argument_that_the_program_prints_is_published_stated_limit() 
 /// the file stays. [`RUN_TIME_POSITION`] has both values.
 #[test]
 fn wp603_a_position_read_at_run_time_that_the_edit_moves_is_refused() {
+    let _back_out = back_out::back_out();
     moved_positions("c++20", "position", RUN_TIME_POSITION);
 }
 
@@ -2412,6 +2423,7 @@ fn wp603_a_position_read_at_run_time_that_the_edit_moves_is_refused() {
 /// takes. Both readings agreed, the image was published, and its value changed.
 #[test]
 fn wp603_a_position_at_the_expansions_end_rejects_the_reader() {
+    let _back_out = back_out::back_out();
     kept_values_at("c++20", EXPANSION, EXPANSION_POSITION);
 }
 
@@ -2419,6 +2431,7 @@ fn wp603_a_position_at_the_expansions_end_rejects_the_reader() {
 /// cannot tell who owns its name (`argument_writable`).
 #[test]
 fn wp603_a_position_at_the_expansions_end_in_a_dependent_call_rejects_the_reader() {
+    let _back_out = back_out::back_out();
     for standard in ["c++20", "c++23"] {
         let family = format!("{EXPANSION}-dependent");
         kept_values_at(standard, &family, EXPANSION_DEPENDENT_CALL);
@@ -2431,6 +2444,7 @@ fn wp603_a_position_at_the_expansions_end_in_a_dependent_call_rejects_the_reader
 /// The same in a call which does not depend on the template's parameter.
 #[test]
 fn wp603_a_position_at_the_expansions_end_in_a_plain_call_rejects_the_reader() {
+    let _back_out = back_out::back_out();
     for standard in ["c++20", "c++23"] {
         let family = format!("{EXPANSION}-plain");
         kept_values_at(standard, &family, EXPANSION_PLAIN_CALL);
@@ -2444,6 +2458,7 @@ const EXPANSION: &str = "expansion";
 /// The same reads without a macro: verify compares the value and rejects it.
 #[test]
 fn wp603_a_position_read_at_compile_time_rejects_the_reader() {
+    let _back_out = back_out::back_out();
     check("position-control", POSITION_CONTROL);
 }
 
@@ -2871,6 +2886,7 @@ template <class T> int h(T x) { return TWICE(llvm::each(x)); }
 /// instantiations, which call another function, stand beside it (WP-609).
 #[test]
 fn wp603_a_taken_call_in_an_argument_is_rejected_at_the_call() {
+    let _back_out = back_out::back_out();
     let used = "int main() { return f(1) + g(1) + g(1L) + h(1) + h(1L); }\n";
     for (use_, main) in [("used", used), ("never-instantiated", "int main() { return 0; }\n")] {
         let main = format!("{TAKEN}{main}");
@@ -2919,6 +2935,7 @@ template <class T> int call(T x) { ";
 /// macro end the same. Where `call` is instantiated, the reader is rejected.
 #[test]
 fn wp603_known_limit_a_later_instantiation_would_call_another_function() {
+    let _back_out = back_out::back_out();
     let dep = "#pragma once\nnamespace mason { template <class T> int use(T &&) { return 2; } }\n";
     for (form, body) in [
         ("local", "auto w = CHECK(llvm::pick(x)); return use(w); }"),

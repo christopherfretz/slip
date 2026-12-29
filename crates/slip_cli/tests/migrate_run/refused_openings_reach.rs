@@ -5,6 +5,7 @@
 //! KNOWN LOSS in the programs that call such a function: if the type stayed too,
 //! the rest could move. The engine and the ladders publish nothing. Each program
 //! returns 3, built with Clang and with GCC.
+use super::back_out;
 use super::refused_openings::{ENGINE, FN, Files, LADDERS, ORDINARY, STANDARDS, header, run};
 use super::wp630_known_base::both_gcc;
 use super::wp636_stays::stays;
@@ -86,6 +87,7 @@ const OPERATOR: &str = "legacy::operator==(const legacy::Frag &, const legacy::F
 /// WP-795 has to change this end: `Frag` stays, and `Kind` moves.
 #[test]
 fn known_loss_an_operator_that_a_library_finds_through_a_type_holds_back_the_file() {
+    let _back_out = back_out::back_out();
     only_the_ordinary_mode_publishes("reach-equal", &program(EQUAL, COMPARE, true), None, OPERATOR);
 }
 
@@ -94,6 +96,7 @@ fn known_loss_an_operator_that_a_library_finds_through_a_type_holds_back_the_fil
 /// WP-795 has to change this end: `Frag` stays, and `Kind` moves.
 #[test]
 fn known_loss_a_function_that_another_would_replace_holds_back_the_file() {
+    let _back_out = back_out::back_out();
     let pick = "legacy::pick(const legacy::Frag &)";
     only_the_ordinary_mode_publishes("reach-other", &program(PICK, ASK, true), None, pick);
 }
@@ -102,6 +105,7 @@ fn known_loss_a_function_that_another_would_replace_holds_back_the_file() {
 /// WP-795 has to change this end: `Frag` stays, and `User` and `Kind` move.
 #[test]
 fn known_loss_a_class_whose_member_calls_an_operator_that_stays_holds_back_the_file() {
+    let _back_out = back_out::back_out();
     let mut files = program(EQUAL, "", true);
     files.retain(|f| f.0 != "m.cpp");
     let user = "#pragma once

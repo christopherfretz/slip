@@ -133,6 +133,7 @@ fn with_unsplit<'a>(more: &[&'a str]) -> Vec<&'a str> {
 /// stays, and so does the type.
 #[test]
 fn wp884_a_type_in_the_argument_of_a_macro_stays_with_the_class_that_names_it() {
+    let _back_out = back_out::back_out();
     let files = program("", true, &joined(&table()), "app::Table().size() + app::other()");
     let policy = format!("stay app::Table\n{UNSPLIT_STAYS}");
     for standard in STANDARDS {
@@ -156,6 +157,7 @@ fn offered(ran: &Ran, tier: u64) -> bool {
 /// without an offer, and the image is refuted.
 #[test]
 fn wp884_a_type_stays_whose_path_finds_a_variable_of_the_destination() {
+    let _back_out = back_out::back_out();
     let taken = "namespace lib { namespace tok { inline int Kind = 0; } }\n";
     let files = program(taken, true, &table(), "app::Table().size() + app::other()");
     let policy = format!("stay app::Table\n{UNSPLIT_STAYS}");
@@ -179,6 +181,7 @@ const DIRECTIVE: &str = "namespace app {}\nusing namespace app;\n";
 /// not in `app`.
 #[test]
 fn wp884_a_type_stays_for_a_class_outside_the_namespace_that_names_it() {
+    let _back_out = back_out::back_out();
     let text = joined(&[KIND, OTHER, &outside()].concat());
     let files = program(DIRECTIVE, true, &text, "Rec().size() + app::other()");
     for standard in STANDARDS {
@@ -231,6 +234,7 @@ const DARWIN_STAYS: &str = "stay app::targets::Darwin\n";
 /// and the base class stays with the derived one.
 #[test]
 fn wp884_a_base_that_qualifies_a_dependent_call_stays_with_the_derived_class() {
+    let _back_out = back_out::back_out();
     let object = "template <class X> int g(X x) const { return x.Base<T>::align(); }
   int f() const { return g(*this); }";
     let policy = format!("{DARWIN_STAYS}{UNSPLIT_STAYS}");
@@ -251,6 +255,7 @@ fn wp884_a_base_that_qualifies_a_dependent_call_stays_with_the_derived_class() {
 /// base class, and it stays with the derived one.
 #[test]
 fn wp884_a_base_with_a_namesake_in_the_destination_stays_for_its_own_error() {
+    let _back_out = back_out::back_out();
     let namesake = "namespace lib { namespace targets {
 template <class T> struct Base { int align() const { return 9; } };
 } }
@@ -270,6 +275,7 @@ template <class T> struct Base { int align() const { return 9; } };
 /// refused name is asked.
 #[test]
 fn wp884_a_type_with_a_namesake_in_the_destination_stays_for_its_own_error() {
+    let _back_out = back_out::back_out();
     let namesake = "namespace lib { namespace tok { enum Kind { x }; } }\n";
     let files = program(namesake, true, &table(), "app::Table().size() + app::other()");
     let policy = format!("stay app::Table\n{UNSPLIT_STAYS}");
@@ -285,6 +291,7 @@ fn wp884_a_type_with_a_namesake_in_the_destination_stays_for_its_own_error() {
 /// image, and the function stays with the class that calls it.
 #[test]
 fn wp884_a_function_with_an_overload_in_the_destination_stays_with_its_caller() {
+    let _back_out = back_out::back_out();
     let overload = "namespace lib { inline int digit(char) { return 1; } }\n";
     let text = format!(
         "namespace app {{ inline int digit(unsigned char) {{ return 2; }} }}
@@ -329,6 +336,7 @@ fn two_readers() -> [(&'static str, String); 6] {
 /// move.
 #[test]
 fn wp884_what_the_readers_of_the_name_have_beside_it_moves() {
+    let _back_out = back_out::back_out();
     let mut files = two_readers();
     files[3].1 = joined(&files[3].1);
     let policy = format!("stay app::Table\n{UNSPLIT_STAYS}");
@@ -366,6 +374,7 @@ fn chain(links: usize, comment: &str) -> (Vec<(&'static str, String)>, String) {
 /// and a judgment. Nothing else stays.
 #[test]
 fn wp884_a_chain_of_names_costs_a_plan_for_each_link() {
+    let _back_out = back_out::back_out();
     let (files, policy) = chain(3, "/**/");
     for standard in STANDARDS {
         let ran = at(&files, "chain", &policy, standard);
@@ -382,6 +391,7 @@ fn wp884_a_chain_of_names_costs_a_plan_for_each_link() {
 /// moved while the first refuted name held the whole of `main.cpp`.
 #[test]
 fn wp884_known_limit_a_chain_longer_than_the_budget_holds_all_that_its_reader_reads() {
+    let _back_out = back_out::back_out();
     for (links, stop, movers) in [(38, "refusal_free", 2), (39, "base_verified", 0)] {
         let (files, policy) = chain(links, "/**/");
         let ran = at(&files, &format!("chain-{links}"), &policy, "c++17");
@@ -479,6 +489,7 @@ fn wp885_a_type_moves_for_a_class_outside_the_namespace_that_names_it() {
 /// and nothing there has a line in it. The type stays.
 #[test]
 fn wp885_an_argument_that_cannot_be_written_anew_holds_the_type() {
+    let _back_out = back_out::back_out();
     let inline = table().replace("namespace tok {", "inline namespace v1 { namespace tok {");
     let inline = inline.replace("b }; } }", "b }; } } }");
     for (tag, text) in [
@@ -644,6 +655,7 @@ fn wp885_a_chain_of_names_costs_one_plan() {
 /// file stays.
 #[test]
 fn wp885_known_limit_an_unqualified_dependent_call_has_no_claim() {
+    let _back_out = back_out::back_out();
     let text = |functions: &str| {
         format!(
             "namespace app {{ namespace targets {{
@@ -784,6 +796,7 @@ fn linked(word: &str) -> (case_scratch::Scratch, PathBuf) {
 /// has the names, and the class moves.
 #[test]
 fn wp885_known_limit_a_compiler_that_is_not_the_one_its_word_says_holds_the_file() {
+    let _back_out = back_out::back_out();
     let (_versioned, versioned) = linked("clang++-19");
     let (_plain, plain) = linked("clang++");
     for form in POLYMORPHIC {
@@ -824,6 +837,7 @@ fn held_for_a_descriptor(ran: &Ran, tag: &str, of: &str) {
 /// same program that throws the class moves it.
 #[test]
 fn wp885_known_loss_the_descriptor_of_a_type_that_is_no_class_holds_the_file() {
+    let _back_out = back_out::back_out();
     let class = "struct Kind { int a = 0; };";
     let enumeration = "enum Kind { a, b };";
     let caught = "return 0; } return 1; }";
