@@ -72,6 +72,24 @@ fn wp968_the_item_counts_the_symbols_and_not_their_units() {
     }
 }
 
+/// `f` differs by its code, for it takes the length of its name, and the five members
+/// only by a text. All are counted, by their names in the image.
+#[test]
+fn wp968_a_symbol_that_differs_by_a_text_counts_beside_one_that_differs_by_code() {
+    let main = program(&FIVE, true)
+        .replace("const char *f() { return ", "unsigned long f() { return __builtin_strlen(")
+        .replace("__; }\n}\nint main", "__); }\n}\nint main")
+        .replace("std::puts(legacy::f())", "std::printf(\"%lu\\n\", legacy::f())");
+    for compiler in compilers("the symbols of a mixed item") {
+        let (item, _) = item("mixed", &main, &compiler);
+        let message = get_str(&item, "message").unwrap();
+        let end = ", first at `_ZN4acme1fEv`; 6 symbols differ: `_ZN4acme1fEv`, \
+                   `_ZNK4acme1K1aEv`, `_ZNK4acme1K1bEv`, ...";
+        assert!(message.ends_with(end), "{}: {message}", compiler.name);
+        assert_eq!(get_u64(&item, "symbols_differing"), Some(6), "{item:?}");
+    }
+}
+
 /// One symbol is the one at `first at`, and has no list.
 #[test]
 fn wp968_one_symbol_is_the_first_and_no_list() {
