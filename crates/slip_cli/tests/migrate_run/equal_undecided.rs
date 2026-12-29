@@ -16,7 +16,6 @@ pub(super) const ENGINE: &str = "--judged-control";
 pub(super) const LADDERS: &str = "--site-ladders";
 /// No option: the records alone decide, as before WP-713.
 const ORDINARY: &str = "";
-const NOTHING: &str = "the compiler emits nothing that is written with a moved name";
 pub(super) const OTHER: &str = "the compiler emits something else";
 /// Why no comparison decides a reader without `--closed-world`.
 pub(super) const NOT_CLOSED: &str = "the plan is not of a closed world, and another build may use what \
@@ -209,14 +208,20 @@ constexpr auto t = [](auto x) -> decltype(k({}, x), char()) { return 0; };
 ";
 const ASK: &str = "([] { struct L { }; return can<decltype(t), legacy::E, L>(L{}, 0); }())";
 
-fn asking(tag: &str, name: &str, moved: &str, (first, second): (&str, &str), rest: &str) -> Case {
+pub(super) fn asking(
+    tag: &str,
+    name: &str,
+    moved: &str,
+    (first, second): (&str, &str),
+    rest: &str,
+) -> Case {
     let can = CAN.replace("MOVED", moved).replace("FIRST", first).replace("SECOND", second);
     let main = format!("{can}{}", rest.replace("ASK", ASK));
     Case::new(&format!("{tag}-{name}"), &[("dep/dep.h", &dep(name)), ("m.cpp", &main)])
 }
 
 const G: &str = "int g() { return 0; }";
-const VALUES: (&str, &str) = ("7", "50");
+pub(super) const VALUES: (&str, &str) = ("7", "50");
 
 /// The array bound asks, and a moved function is called.
 fn array(name: &str) -> Case {
@@ -556,10 +561,11 @@ fn wp794_records_only_gives_no_second_opinion() {
 }
 
 /// §8: each reader is counted once, by what accepted it. Verify accepts `b.cpp`
-/// by its own rule although a row stayed undecided, and nothing that moved is
-/// emitted for `n.cpp`.
+/// by its own rule although a row stayed undecided. Nothing that moved is emitted
+/// for `n.cpp`, which equal code accepts too (WP-907), unless a string constant
+/// of it says the name that moved.
 #[test]
-fn wp794_the_counts_of_a_run_add_up_to_its_readers() {
+fn wp907_the_counts_of_a_run_add_up_to_its_readers() {
     let can = CAN.replace("FIRST", "7").replace("SECOND", "50");
     let dep = format!(
         "{}template <class T> struct K {{ char c[1]; }};
@@ -587,7 +593,11 @@ int b() { return legacy::V().v; }
     let four = format!("int a();\nint b();\nint n();\n{}", main("a() + b() + n()"));
     let files = [("dep/dep.h", &*dep), ("a.cpp", a), ("b.cpp", b)];
     let right = Case::new("sum", &[&files[..], &[("m.cpp", &three)]].concat());
-    let open = Case::new("sum-open", &[&files[..], &[("n.cpp", &n), ("m.cpp", &four)]].concat());
+    let with =
+        |tag, n: &str| Case::new(tag, &[&files[..], &[("n.cpp", n), ("m.cpp", &four)]].concat());
+    let unnamed = with("sum-unnamed", &n);
+    let told = "namespace legacy { const char *told() { return __PRETTY_FUNCTION__; } }\n";
+    let refused = with("sum-refused", &format!("{n}{told}"));
     // `undecided` and `WHOSE` without it, then `refused`, then `readers`.
     let sum = |ran: &Ran| {
         let [undecided, records, accepted, by_compiler] = counted(ran, WHOSE).map(Option::unwrap);
@@ -605,6 +615,9 @@ int b() { return legacy::V().v; }
         assert!(printed.contains(&line), "{}: {printed}", ran.at);
         [undecided, records, accepted, by_compiler, refused]
     };
+    let no_moved_name = |ran: &Ran| {
+        get_u64(get_field(&ran.summary, "emitted_readers").unwrap(), "no_moved_name").unwrap()
+    };
     for standard in ["c++20", "c++23"] {
         for compiler in compilers() {
             for mode in [ENGINE, LADDERS] {
@@ -612,15 +625,21 @@ int b() { return legacy::V().v; }
                 let ran = right.run(&compiler, standard, &options);
                 moved(&ran, &compiler, standard, [7, 7]);
                 assert_eq!(sum(&ran), [1, 1, 2, 1, 0], "{}", ran.at);
-                let ran = open.run(&compiler, standard, &options);
+                let ran = unnamed.run(&compiler, standard, &options);
+                moved(&ran, &compiler, standard, [7, 7]);
+                assert_eq!(sum(&ran), [2, 1, 3, 2, 0], "{}", ran.at);
+                assert_eq!(no_moved_name(&ran), 1, "{}", ran.at);
+                let ran = refused.run(&compiler, standard, &options);
                 if mode == LADDERS {
-                    left_open(&ran, NOTHING);
+                    left_open(&ran, "a string constant changed, ");
                     assert_eq!(sum(&ran), [2, 1, 2, 1, 1], "{}", ran.at);
+                    assert_eq!(no_moved_name(&ran), 0, "{}", ran.at);
                 } else {
-                    // The class of `n.cpp` stays: no edit reaches that file, and
-                    // the records decide it.
+                    // The function with the string stays, and the class of `n.cpp`
+                    // moves as before.
                     moved(&ran, &compiler, standard, [7, 7]);
-                    assert_eq!(sum(&ran), [1, 2, 2, 1, 0], "{}", ran.at);
+                    assert_eq!(sum(&ran), [2, 1, 3, 2, 0], "{}", ran.at);
+                    assert_eq!(no_moved_name(&ran), 1, "{}", ran.at);
                 }
             }
         }
@@ -635,15 +654,17 @@ pub(super) fn left_out(ran: &Ran, why: &str) {
     assert!(reason.contains(why), "{}: {reason}", ran.at);
 }
 
-/// §3: a comparison of code in which no moved name stands says nothing of
-/// the move.
+/// §3 as WP-907 has it: equal code in which no moved name stands decides the
+/// reader too, as every undecided row is equal. The value is the
+/// one that the move changes with GCC if the namespace has a `k`.
 #[test]
-fn wp794_a_comparison_of_nothing_that_moved_decides_nothing() {
+fn wp907_a_comparison_of_nothing_that_moved_decides_the_reader() {
     let rest = "int main() { char a[ASK]; return sizeof a; }\n";
     for compiler in compilers() {
         for mode in [ENGINE, LADDERS] {
             let case = asking("nothing", "other", "", VALUES, rest);
-            left_open(&case.run(&compiler, "c++23", &[mode, "--closed-world"]), NOTHING);
+            let ran = case.run(&compiler, "c++23", &[mode, "--closed-world"]);
+            moved(&ran, &compiler, "c++23", [7, 7]);
         }
     }
 }

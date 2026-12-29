@@ -1071,14 +1071,15 @@ pub(super) mod tests {
     /// verify cannot decide needs its own answer, and the last one counts.
     #[test]
     fn wp794_an_image_needs_the_answer_for_each_undecided_reader() {
-        use crate::migrate_run::second::tests::{decide, said, same};
+        use crate::migrate_run::second::tests::{decide, not_read, said, same};
         let [image, reader] = [1, 2].map(|n| Digest([n; 32]));
         let mut driver = Driver::new(true, false);
         driver.record(image, true, &publication::Verdict::default().held_back_by);
         for (answer, withheld) in [
             (same(1), false),
-            (same(0), true),
-            (same(1), false),
+            (not_read(), true),
+            // WP-907: equal code that holds no moved name is an answer.
+            (same(0), false),
             (said("no compiler"), true),
             (said("no"), true),
         ] {

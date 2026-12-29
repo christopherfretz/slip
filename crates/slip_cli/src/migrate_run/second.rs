@@ -99,6 +99,15 @@ impl Said {
         ];
         (counts, line)
     }
+
+    /// The main files of the accepted readers for which the compiler emits
+    /// nothing that is written with a moved name, sorted (WP-907).
+    fn no_moved_name(&self, observers: &[Observer]) -> Vec<String> {
+        let accepted = |id: &Digest| self.undecided.get(id).is_some_and(Undecided::no_moved_name);
+        let mut mains: Vec<_> = observers.iter().filter(|o| accepted(&o.id)).map(main_of).collect();
+        mains.sort();
+        mains
+    }
 }
 
 /// A reader against which only rows speak that say what a template could find
@@ -108,8 +117,32 @@ struct Undecided {
     rows: OpenRows,
     /// How many of its listed findings have which cause.
     causes: BTreeMap<String, u64>,
+    /// What the comparison that found it equal covers.
+    covers: Option<Covers>,
     /// Why the comparison does not accept it; `None`: it does.
     open: Option<String>,
+}
+
+/// What stands behind an `equal`: the emitted entities that are written with a
+/// moved name, and the changed files that the compile of the image read.
+#[derive(Clone, Copy, Debug)]
+struct Covers {
+    moved: u64,
+    image_files: u64,
+}
+
+impl Covers {
+    fn of(answer: &Answer) -> Option<Self> {
+        let Answer::Same(same) = answer else { return None };
+        Some(Self { moved: same.moved, image_files: same.image_files })
+    }
+}
+
+impl Undecided {
+    /// Whether it is accepted although no moved name is emitted (WP-907).
+    fn no_moved_name(&self) -> bool {
+        self.open.is_none() && self.covers.is_some_and(|covers| covers.moved == 0)
+    }
 }
 
 /// A reader that verify cannot decide and whose compiler emits the same for
@@ -121,7 +154,9 @@ pub(super) struct Covered(Digest);
 impl Covered {
     /// More is asked than of a reader that verify accepts, as nothing else
     /// speaks for this one: also that no row of `rows` bars it
-    /// ([`rows::held`]). The error says what is missing.
+    /// ([`rows::held`]), and, where the compiler emits nothing that is written
+    /// with a moved name, what [`rows::held_without_a_name`] says and that the
+    /// image was compiled. The error says what is missing.
     fn of(
         reader: Digest,
         answer: &Answer,
@@ -132,10 +167,19 @@ impl Covered {
             Answer::Same(Same { instead: Some(who), .. }) => {
                 Err(format!("only the compiler of the command decides it, not {who}"))
             }
-            Answer::Same(same) if same.moved == 0 => {
-                Err("the compiler emits nothing that is written with a moved name".to_owned())
+            Answer::Same(same) => {
+                let unnamed = same.moved == 0;
+                let not_read = || {
+                    let why = "the compile of the image read no file that the image changes";
+                    (unnamed && same.image_files == 0).then(|| why.to_owned())
+                };
+                unnamed
+                    .then(|| rows::held_without_a_name(rows))
+                    .flatten()
+                    .or_else(not_read)
+                    .or_else(|| rows::held(rows, hold))
+                    .map_or(Ok(Self(reader)), Err)
             }
-            Answer::Same(_) => rows::held(rows, hold).map_or(Ok(Self(reader)), Err),
             Answer::NotCompiled { compiler } => Err(format!("{compiler} is not on this machine")),
             Answer::Refused { why, .. } => Err(why.clone()),
         }
@@ -475,7 +519,8 @@ fn settle_undecided(
             verdict.held_back_by.explain(reader, why, first);
         }
         let causes = causes.unwrap_or_default();
-        said.undecided.insert(reader, Undecided { rows, causes, open });
+        let covers = answers.get(&reader).and_then(Covers::of);
+        said.undecided.insert(reader, Undecided { rows, causes, covers, open });
     }
 }
 
@@ -685,7 +730,8 @@ impl Images {
         let accepted = readers.iter().filter(|o| !verdict.unaccepted.contains(&o.id));
         let undecided = verdict.undecided.iter().map(|(&reader, rows)| {
             let open = Some("the comparison of what is emitted is off".to_owned());
-            (reader, Undecided { rows: rows.clone(), causes: BTreeMap::new(), open })
+            let (rows, causes) = (rows.clone(), BTreeMap::new());
+            (reader, Undecided { rows, causes, covers: None, open })
         });
         let said = Said {
             readers: readers.len(),
@@ -921,8 +967,13 @@ impl Images {
 
     /// The counts for the summary, and as a line of the output: those of
     /// `image`, or of the last one if the run ends with none. An image that
-    /// changes no file of any reader gets no line.
-    pub fn readers(&self, image: Option<Digest>, records_only: bool) -> (Value, Option<String>) {
+    /// changes no file of any reader gets no line. `observers` are all readers.
+    pub fn readers(
+        &self,
+        image: Option<Digest>,
+        records_only: bool,
+        observers: &[Observer],
+    ) -> (Value, Option<String>) {
         let image = image.or(self.last);
         if records_only {
             return self.records(image);
@@ -946,6 +997,10 @@ impl Images {
         ]);
         fields.push(("proposed_without_row", without));
         fields.push(("paired_by_order", self.by_order(image)));
+        let unnamed = said.no_moved_name(observers);
+        fields.push(("no_moved_name", json_u64(unnamed.len() as u64)));
+        let mains = unnamed.into_iter().map(Value::Str).collect();
+        fields.push(("no_moved_name_readers", Value::Array(mains)));
         (json_obj(fields), (unread < readers).then_some(line))
     }
 
@@ -985,6 +1040,21 @@ impl Images {
                 "{rows} name(s) of {by} compared reader(s) are proposed without a row of the front end's list: not_asked {of_classes}, not_listed {unlisted}"
             )
         })
+    }
+
+    /// Lines for the readers of `image` that are accepted although their
+    /// compiler emits nothing that is written with a moved name: their number,
+    /// and each of them (WP-907).
+    pub fn no_moved_name_lines(&self, image: Digest, observers: &[Observer]) -> Vec<String> {
+        let said = self.said.get(&image);
+        let mains = said.map_or_else(Vec::new, |said| said.no_moved_name(observers));
+        if mains.is_empty() {
+            return mains;
+        }
+        let count =
+            format!("accepted by equal code that holds no moved name: {} reader(s)", mains.len());
+        let each = mains.into_iter().map(|main| format!("no moved name is emitted: {main}"));
+        std::iter::once(count).chain(each).collect()
     }
 
     /// The rows that differ in the readers of `image` that this comparison
@@ -1057,13 +1127,16 @@ impl Images {
 /// The rows that verify could not decide, those that differ one by one, and
 /// what the comparison lacks to accept their reader.
 fn undecided_json(undecided: &Undecided) -> Value {
-    let Undecided { rows, causes, open } = undecided;
+    let Undecided { rows, causes, covers, open } = undecided;
+    let covers = |n: fn(&Covers) -> u64| covers.as_ref().map_or(Value::Null, |c| json_u64(n(c)));
     let causes = causes.iter().map(|(cause, n)| (cause.clone(), json_u64(*n)));
     json_obj(vec![
         ("rows", json_u64(rows.rows())),
         ("equal", json_u64(rows.equal)),
         ("differing", Value::Array(rows.differing.iter().map(rows::json).collect())),
         ("causes", Value::Object(causes.collect())),
+        ("moved", covers(|c| c.moved)),
+        ("image_files", covers(|c| c.image_files)),
         ("accepted", Value::Bool(open.is_none())),
         ("reason", open.clone().map_or(Value::Null, Value::Str)),
     ])
@@ -1111,7 +1184,12 @@ pub(super) mod tests {
 
     /// An `equal` in which `moved` entities are written with a moved name.
     pub fn same(moved: u64) -> Answer {
-        Answer::Same(Same { moved, ..Same::default() })
+        Answer::Same(Same { moved, image_files: 1, ..Same::default() })
+    }
+
+    /// An `equal` without a moved name of a compile that read no changed file.
+    pub fn not_read() -> Answer {
+        Answer::Same(Same::default())
     }
 
     /// No answer: a symbol that changed has no name.
@@ -1144,21 +1222,24 @@ pub(super) mod tests {
         images.forget(image, [reader]);
         let rows = OpenRows { equal: 1, differing: Vec::new() };
         let open = Covered::of(reader, &answer, &rows, false).err();
-        let undecided = Undecided { rows, causes: BTreeMap::new(), open };
+        let covers = Covers::of(&answer);
+        let undecided = Undecided { rows, causes: BTreeMap::new(), covers, open };
         images.said.entry(image).or_default().undecided.insert(reader, undecided);
         images.add(image, 1, [reader], [(reader, answer)].into());
     }
 
-    /// WP-794: only a real comparison of something that moved decides a
-    /// reader that verify cannot.
+    /// WP-794: only a real comparison of the image decides a reader that verify
+    /// cannot.
     #[test]
     fn wp794_only_a_full_comparison_decides_a_reader() {
         let reader = Digest([1; 32]);
         let rows = OpenRows::default();
         let open = |answer| Covered::of(reader, &answer, &rows, false).map(|c| c.reader()).err();
         assert_eq!(open(same(1)), None);
+        // WP-907: nor does it need a moved name, if the image was compiled.
+        assert_eq!(open(same(0)), None);
         for (answer, part) in [
-            (same(0), "nothing that is written with a moved name"),
+            (not_read(), "the compile of the image read no file that the image changes"),
             (said("no compiler"), "/no/c++ is not on this machine"),
             (said("it differs"), "it differs"),
             (nameless([]), "the front end has no name for the symbol"),
@@ -1194,7 +1275,11 @@ pub(super) mod tests {
             let open = |answer| Covered::of(reader, &answer, &rows(class), false).err();
             assert_eq!(open(same(1)).is_none(), class != RowClass::Unknown, "{class:?}");
             for (answer, part) in [
-                (same(0), "nothing that is written with a moved name"),
+                (same(0), "nothing that is written with a moved name, and 1 row(s) differ in more"),
+                (
+                    not_read(),
+                    "nothing that is written with a moved name, and 1 row(s) differ in more",
+                ),
                 (by_another(), "not c++ by /other/c++ (another 1.0)"),
                 (nameless([]), "the front end has no name for the symbol"),
                 (said("no compiler"), "/no/c++ is not on this machine"),
@@ -1204,6 +1289,98 @@ pub(super) mod tests {
                 assert!(why.contains(part), "{class:?}: {why}");
             }
         }
+    }
+
+    /// The answer for a reader with two rows of `kind` behind a `changed` one,
+    /// if the code is equal. With a moved name the reader is accepted, also where
+    /// the compile lists no changed file.
+    fn without_a_moved_name(kind: FindingKind) -> Option<String> {
+        let reader = Digest([1; 32]);
+        let row = |kind, name: &str| JudgedRow {
+            key: Digest([3; 32]),
+            kind,
+            assertion: false,
+            name: name.into(),
+            class: RowClass::Class,
+            file: b"/s/a.h".to_vec(),
+            line: 7,
+            why: String::new(),
+            further: false,
+        };
+        let changed = row(FindingKind::Changed, "S");
+        let differing = vec![changed, row(kind, "f<int>"), row(kind, "g<int>")];
+        let rows = OpenRows { equal: 1, differing };
+        let open = |answer| Covered::of(reader, &answer, &rows, false).err();
+        assert_eq!(open(same(1)), None, "{kind:?}");
+        let listed_nothing = Same { moved: 1, ..Same::default() };
+        assert_eq!(open(Answer::Same(listed_nothing)), None, "{kind:?}");
+        open(same(0))
+    }
+
+    /// How a reader is refused for two rows of a kind that `name` names.
+    fn barred_by(name: &str) -> String {
+        format!(
+            "the compiler emits nothing that is written with a moved name, and 2 row(s) differ in more than the sets of lookups: {name} `f<int>` at /s/a.h:7"
+        )
+    }
+
+    /// WP-907 §1 rule 1: a declaration that differs only in what its lookups
+    /// could find does not bar a reader without a moved name.
+    #[test]
+    fn wp907_a_changed_row_does_not_bar_a_reader_without_a_moved_name() {
+        assert_eq!(without_a_moved_name(FindingKind::Changed), None);
+    }
+
+    /// The same of one assertion under two keys.
+    #[test]
+    fn wp907_a_removed_row_does_not_bar_a_reader_without_a_moved_name() {
+        assert_eq!(without_a_moved_name(FindingKind::Removed), None);
+    }
+
+    /// WP-907 §1 rule 1: a decided row of an instantiation bars it.
+    #[test]
+    fn wp907_a_derived_changed_row_bars_a_reader_without_a_moved_name() {
+        let why = without_a_moved_name(FindingKind::DerivedChanged);
+        assert_eq!(why, Some(barred_by("derived_changed")));
+    }
+
+    /// So does an undecided one: it can hide a decided change.
+    #[test]
+    fn wp907_a_derived_indeterminate_row_bars_a_reader_without_a_moved_name() {
+        let why = without_a_moved_name(FindingKind::DerivedIndeterminate);
+        assert_eq!(why, Some(barred_by("derived_indeterminate")));
+    }
+
+    /// WP-907: a run counts the accepted readers without a moved name, and names
+    /// them in the order of their main files.
+    #[test]
+    fn wp907_the_accepted_readers_without_a_moved_name_are_listed() {
+        let image = Digest([9; 32]);
+        let mut images = Images::default();
+        // The compile of `e.cpp` read no changed file: equal, and refused.
+        let answers =
+            [("e", not_read()), ("d", same(0)), ("c", said("no")), ("b", same(0)), ("a", same(1))];
+        let mut readers = Vec::new();
+        for (n, (name, answer)) in (1..).zip(answers) {
+            let main = FileRef { path: format!("{name}.cpp").into(), ..observer().main };
+            readers.push(Observer { id: Digest([n; 32]), main, ..observer() });
+            decide(&mut images, image, Digest([n; 32]), answer);
+        }
+        images.add(image, readers.len(), [], BTreeMap::new());
+        let (counts, _) = images.readers(Some(image), false, &readers);
+        assert_eq!(counts.get("no_moved_name"), Some(&json_u64(2)));
+        assert_eq!(counts.get("decided_by_compiler"), Some(&json_u64(3)));
+        let mains = ["b.cpp", "d.cpp"].map(|main| Value::Str(main.into()));
+        assert_eq!(counts.get("no_moved_name_readers"), Some(&Value::Array(mains.into())));
+        assert_eq!(
+            images.no_moved_name_lines(image, &readers),
+            [
+                "accepted by equal code that holds no moved name: 2 reader(s)",
+                "no moved name is emitted: b.cpp",
+                "no moved name is emitted: d.cpp",
+            ]
+        );
+        assert!(images.no_moved_name_lines(Digest([8; 32]), &readers).is_empty());
     }
 
     /// WP-794: what an earlier comparison said of a reader does not stand for a
@@ -1249,7 +1426,7 @@ pub(super) mod tests {
             let (_, lines) = images.unconfirmed(Some(image), true, &readers);
             assert_eq!(lines.is_empty(), held == 0, "{lines:?}");
             assert!(lines.iter().all(|line| line.contains("so no option releases them")));
-            let (counts, line) = images.readers(Some(image), false);
+            let (counts, line) = images.readers(Some(image), false, &readers);
             assert_eq!(counts.get("accepted_undecided"), Some(&json_u64(1)));
             let whose = "\n1 reader(s): 0 decided by the records, 0 of them although a row stayed undecided; 1 accepted by the compiled comparison; 0 refused";
             assert!(line.as_ref().unwrap().ends_with(whose), "{line:?}");
@@ -1381,7 +1558,7 @@ pub(super) mod tests {
         images.add(image, 7, (1..=4).map(id), [(id(3), said("no"))].into());
         let readers = images.said.get_mut(&image).unwrap();
         readers.with_undecided_rows = [2, 3, 5, 6].map(id).into();
-        let (counts, line) = images.readers(Some(image), false);
+        let (counts, line) = images.readers(Some(image), false, &[]);
         let names = [
             "decided_by_records",
             "accepted_undecided",
@@ -1398,7 +1575,7 @@ pub(super) mod tests {
         // With `--records-only` no reader is the compiler's.
         images.said.get_mut(&image).unwrap().undecided.get_mut(&id(5)).unwrap().open =
             Some("off".into());
-        let (_, line) = images.readers(Some(image), true);
+        let (_, line) = images.readers(Some(image), true, &[]);
         let whose = "7 reader(s): 3 decided by the records, 1 of them although a row stayed undecided; 0 accepted by the compiled comparison; 4 refused";
         assert!(line.as_ref().unwrap().ends_with(whose), "{line:?}");
     }
@@ -1416,13 +1593,13 @@ pub(super) mod tests {
         let counts = images.counts(image).unwrap();
         assert_eq!(counts.map(|(_, n)| n), [5, 1, 2, 1, 1]);
         assert!(images.counts(id(8)).is_none());
-        assert!(images.readers(Some(image), false).1.is_some());
+        assert!(images.readers(Some(image), false, &[]).1.is_some());
         // Everything stayed: the counts are in the summary, and no line.
         images.add(id(7), 2, [1, 2].map(id), BTreeMap::new());
-        let (counts, line) = images.readers(Some(id(7)), false);
+        let (counts, line) = images.readers(Some(id(7)), false, &[]);
         assert_eq!(counts.get("no_changed_file"), Some(&json_u64(2)));
         assert_eq!(line, None);
         // The same for a run that ends without an image: the last one counts.
-        assert_eq!(images.readers(None, false), (counts, None));
+        assert_eq!(images.readers(None, false, &[]), (counts, None));
     }
 }

@@ -193,3 +193,49 @@ fn wp713_another_compiler_is_of_the_same_family() {
         }
     }
 }
+
+/// WP-907 §2: the files that the image changes and that its compile read, by the
+/// compiler's own list and with what the image has there. A kept side counts
+/// alike. A file that the list does not name does not count, nor does one whose
+/// contents were others.
+#[test]
+fn wp907_the_changed_files_that_the_compile_of_the_image_read_are_counted() {
+    let dir = scratch("image-files");
+    let [main, header, unread] =
+        ["a.cpp", "a.h", "unread.h"].map(|name| super::super::tests::write(&dir, name, "one\n"));
+    let runs = dir.join("runs");
+    // It reads `a.cpp` and lists what `LISTS` says besides.
+    let text = format!(
+        "[ \"$1\" = --version ] && {{ echo 'a compiler 1.2.3'; exit; }}
+echo run >> {}
+for word; do case \"$word\" in *.cpp) main=$word;; esac; done
+while [ \"$1\" != -MF ]; do shift; done
+cat \"$main\" > \"$4\"
+echo \"a.o: $LISTS\" | sed \"s|MAIN|$main|; s|DIR|$(dirname \"$main\")|\" > \"$2\"",
+        runs.display()
+    );
+    let compiler = Compiler::ask(script(&dir, "c++", &text)).unwrap();
+    let builder = Builder::new(dir.to_path_buf(), Limits::default());
+    let files = [&main, &header, &unread];
+    let changed: BTreeMap<PathBuf, Vec<u8>> =
+        files.iter().map(|&f| (f.clone(), b"two\n".to_vec())).collect();
+    let tree = Tree::build(dir.join("image"), &changed, []).unwrap();
+    let changed = changed.iter().map(|(f, bytes)| (f.clone(), content_digest(bytes))).collect();
+    let inputs = BTreeSet::from([main.clone(), header.clone()]);
+    let image = OfImage { tree: &tree, changed: &changed, inputs: &inputs };
+    let started = || fs::read_to_string(&runs).unwrap_or_default().lines().count();
+    for (lists, count) in [("MAIN DIR/a.h", 2), ("MAIN", 1), ("/dev/null", 0)] {
+        let mut command = super::super::tests::command(&dir, &["c++", "a.cpp"]);
+        let (name, value) = (b"LISTS".to_vec(), lists.as_bytes().to_vec());
+        command.env = vec![slip_model::EnvVar { name, value }];
+        let before = started();
+        for _ in 0..2 {
+            let side = builder.side(&command, &compiler, Some(&image)).unwrap();
+            assert_eq!(read_of_image(&side, &image), count, "{lists}: {side:?}");
+        }
+        assert_eq!(started(), before + 1, "{lists}: the second side is the kept one");
+        // The source of the same command says nothing of the image.
+        let source = builder.side(&command, &compiler, None).unwrap();
+        assert_eq!(read_of_image(&source, &image), 0, "{lists}");
+    }
+}

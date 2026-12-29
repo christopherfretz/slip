@@ -3576,6 +3576,8 @@ mod kept_callee;
 mod kept_name_paths;
 #[path = "migrate_run/lost_calls.rs"]
 mod lost_calls;
+#[path = "migrate_run/no_moved_name.rs"]
+mod no_moved_name;
 #[path = "migrate_run/refused.rs"]
 mod refused;
 

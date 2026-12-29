@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use super::built::{gcc, gcc_13, with_linker};
+use super::equal_undecided::NOT_CLOSED;
 use super::wp438_judge::{run_configured, run_text};
 use super::wp463_ladders::rows;
 use super::wp584_compilers::{code_at, published};
@@ -477,11 +478,12 @@ int main() {
                 assert_eq!(get_str(&ran.summary, "stop_reason"), Some(stop), "{}", ran.at);
                 assert_eq!(ran.patch, "", "{}", ran.at);
                 // Verify cannot decide it, and the compiler does not release
-                // it (WP-794). Clang emits no name that moves.
+                // it (WP-794). Clang emits no name that moves, and the same for
+                // both: that decides nothing outside a closed world (WP-907).
                 // Which instruction differs first is the machine's: a constant
                 // of the program, or the size of the frame.
                 let (reason, end) = if compiler.name == "clang" {
-                    ("the compiler emits nothing that is written with a moved name", "undecided")
+                    (NOT_CLOSED, "undecided")
                 } else {
                     ("the compiler emits something else: ", "refused")
                 };
