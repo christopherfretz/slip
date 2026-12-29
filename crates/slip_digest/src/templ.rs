@@ -596,8 +596,15 @@ pub(crate) fn expr_map_rows(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
         w.write_sym(s, n);
     }
     // pseudo_dtor_first-type: type? (`-position` is `out`).
+    // The type digest drops the arguments of an alias that its result does
+    // not use, and a substitution can fail in them: they follow it, as they
+    // do for a written conversion target (WP-923).
     let first = tables.pseudo_dtor_first.get(e).map(|&(q, _)| q);
     w.write_type_opt(s, first);
+    if let Some(q) = first {
+        let aliases = crate::expr_dep::conversion_type_digest(w, q);
+        s.digest(&aliases.digest).absorb(aliases.cause);
+    }
     // dependent_using_owner: ref. The class whose dependent
     // using-declaration an unqualified implicit member reference found
     // at the definition (Kiln WP-4773): every instantiation looks the

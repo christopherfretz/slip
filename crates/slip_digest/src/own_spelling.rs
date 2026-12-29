@@ -80,6 +80,10 @@ pub(crate) enum Fact {
     Round(u64, Vec<(u64, FpRound)>),
     /// Written conversion target digests, at their positions in an expression.
     Conversion(u64, Vec<(u64, slip_model::Digest)>),
+    /// The written qualifiers of destructor names, at their positions in an
+    /// expression ([`destructor_qualifier`]), which no profile holds
+    /// (WP-923).
+    DestructorQualifier(u64, Vec<(u64, slip_model::Digest)>),
     /// The own-spelling facts of non-defining redeclarations of a templated
     /// entity whose spellings differ from the defining declaration's
     /// (digest-kinds §4.4 "Spellings", rule 13, WP-122): each element is the
@@ -113,6 +117,7 @@ pub(crate) const FACT_CONVERSION: u64 = 8;
 pub(crate) const FACT_OWNER: u64 = 9;
 pub(crate) const FACT_MEMBER_FOUND: u64 = 10;
 pub(crate) const FACT_ALIGN: u64 = 11;
+pub(crate) const FACT_DESTRUCTOR_QUALIFIER: u64 = 12;
 
 impl Fact {
     /// Whether the fact makes a list due: a non-empty set, or an alias
@@ -125,6 +130,7 @@ impl Fact {
             | Fact::Profile(_)
             | Fact::Round(_, _)
             | Fact::Conversion(_, _)
+            | Fact::DestructorQualifier(_, _)
             | Fact::Owner(_)
             | Fact::MemberFound(_)
             | Fact::Align(_) => true,
@@ -384,6 +390,12 @@ fn write_plain_fact(w: &mut Walk<'_>, s: &mut Stream, fact: Fact) {
                 s.uv(at).digest(&target);
             }
         }
+        Fact::DestructorQualifier(root, qualifiers) => {
+            s.uv(FACT_DESTRUCTOR_QUALIFIER).uv(root).count(qualifiers.len());
+            for (at, qualifier) in qualifiers {
+                s.uv(at).digest(&qualifier);
+            }
+        }
         Fact::Redecl(blobs) => {
             s.uv(FACT_REDECL).count(blobs.len());
             for b in blobs {
@@ -563,6 +575,7 @@ fn record_pending_undue_list(w: &mut Walk<'_>, facts: &[Fact]) {
             | Fact::Profile(_)
             | Fact::Round(_, _)
             | Fact::Conversion(_, _)
+            | Fact::DestructorQualifier(_, _)
             | Fact::Redecl(_)
             | Fact::Owner(_)
             | Fact::MemberFound(_)
@@ -607,6 +620,7 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
             | Fact::Profile(_)
             | Fact::Round(_, _)
             | Fact::Conversion(_, _)
+            | Fact::DestructorQualifier(_, _)
             | Fact::Redecl(_)
             | Fact::Owner(_)
             | Fact::MemberFound(_)
@@ -650,6 +664,7 @@ fn write_relaxed_undue_list(w: &mut Walk<'_>, s: &Stream, facts: &[Fact]) {
             | Fact::Profile(_)
             | Fact::Round(_, _)
             | Fact::Conversion(_, _)
+            | Fact::DestructorQualifier(_, _)
             | Fact::Redecl(_)
             | Fact::Owner(_)
             | Fact::MemberFound(_)
@@ -1388,9 +1403,9 @@ pub(crate) fn left_out_of_nns(w: &mut Walk<'_>, s: &mut Stream, n: NnsId) {
     nns(w, s, n);
 }
 
-/// A qualified pseudo-destructor name (`p->X::I::~I()`): Kiln keeps that
-/// it was qualified and not the qualifier (rule 11), which can hold an
-/// instantiation-dependent operand.
+/// A qualified pseudo-destructor name of which Kiln keeps that it was
+/// qualified and not the qualifier (rule 11, [`qualifier_lost`]), which can
+/// hold an instantiation-dependent operand.
 pub(crate) const PSEUDO_DESTRUCTOR_QUALIFIER: Cause =
     Cause::Unaccounted("spelling/pseudo-destructor-qualifier");
 
@@ -1408,11 +1423,13 @@ pub(crate) fn pseudo_destructor(w: &mut Walk<'_>, s: &mut Stream, e: ExprId) {
     }
 }
 
-/// A qualified pseudo-destructor whose qualifier Kiln did not keep: it
-/// keeps it for a dependent qualifier only, as `TemplateTables` `expr_nns`
-/// or as the first type-name `pseudo_dtor_first` with the rest in the
-/// destroyed type (`kiln_sema` `class/member_expr.rs`), which
-/// `templ::expr_maps` and rule 1 read. Otherwise it keeps the bit, and
+/// A qualified pseudo-destructor whose qualifier Kiln did not keep. It
+/// keeps it as `TemplateTables` `expr_nns` or as the first type-name
+/// `pseudo_dtor_first` with the rest in the destroyed type (`kiln_sema`
+/// `class/member_expr.rs`, Kiln WP-6864), which `templ::expr_maps` and
+/// [`destructor_qualifier`] write. For a scalar object that is not
+/// dependent (`i.T::~T()`) and for a template-id after a namespace or a
+/// class (`p->N::Y<T>::~Y()`) it keeps the bit, and
 /// computes the node's dependence without the qualifier, so in a
 /// templated stream the qualifier can hold an instantiation-dependent
 /// operand no field has.
@@ -1426,6 +1443,41 @@ fn qualifier_lost(w: &Walk<'_>, e: ExprId) -> bool {
         && t.expr_nns.get(e).is_none()
         && t.pseudo_dtor_first.get(e).is_none()
         && templated_at(w, None)
+}
+
+/// The written qualifier of a qualified pseudo-destructor, from the two
+/// fields where Kiln keeps it and with the values `templ::expr_maps` writes
+/// of them in a body: the first type-name (`pseudo_dtor_first`) with the
+/// alias arguments that its digest drops, then the
+/// qualifier (`expr_nns`). `None` when Kiln kept neither ([`qualifier_lost`]
+/// answers for that). An expression a type holds is written by its profile,
+/// which leaves the qualifier out, and the names in it are facts only when
+/// they name an entity: a template parameter is none (WP-923).
+fn destructor_qualifier(w: &mut Walk<'_>, e: ExprId) -> Option<crate::stream::Hashed> {
+    let ast = w.ast;
+    if ast.exprs.get(e).kind() != K::CXXPseudoDestructorExpr {
+        return None;
+    }
+    let first = ast.templates.pseudo_dtor_first.get(e).map(|&(q, _)| q);
+    let qualifier = ast.templates.expr_nns.get(e).copied();
+    if first.is_none() && qualifier.is_none() {
+        return None;
+    }
+    // Only the canonical forms: `node` reads both as written into the list.
+    let left_out = w.left_out;
+    w.spelling_off += 1;
+    let mut s = Stream::scratch();
+    w.write_type_opt(&mut s, first);
+    if let Some(q) = first {
+        w.write_conversion_written_type(&mut s, q);
+    }
+    s.opt(qualifier.is_some());
+    if let Some(n) = qualifier {
+        w.write_canonical_nns(&mut s, n);
+    }
+    w.spelling_off -= 1;
+    w.left_out = left_out;
+    Some(s.finish(crate::stream::TYPE_TAG))
 }
 
 /// Rule 11's one question, asked by every check that decides between
@@ -2253,6 +2305,7 @@ fn expr(w: &mut Walk<'_>, s: &mut Stream, root: ExprId, ctx: Ctx) {
     let mut nodes = 0u64;
     let mut modes = Vec::new();
     let mut conversions = Vec::new();
+    let mut destructors = Vec::new();
     let mut stack = vec![I::E(root)];
     while let Some(i) = stack.pop() {
         match i {
@@ -2262,6 +2315,10 @@ fn expr(w: &mut Walk<'_>, s: &mut Stream, root: ExprId, ctx: Ctx) {
                     let hashed = crate::expr_dep::conversion_type_digest(w, q);
                     s.absorb(hashed.cause);
                     conversions.push((nodes, hashed.digest));
+                }
+                if let Some(hashed) = destructor_qualifier(w, e) {
+                    s.absorb(hashed.cause);
+                    destructors.push((nodes, hashed.digest));
                 }
                 if let Some(r) = w.ast.exprs.fp_round(e).filter(|&r| r != FpRound::Dynamic) {
                     modes.push((nodes, r));
@@ -2281,6 +2338,9 @@ fn expr(w: &mut Walk<'_>, s: &mut Stream, root: ExprId, ctx: Ctx) {
     }
     if !conversions.is_empty() {
         push(w, Fact::Conversion(at, conversions));
+    }
+    if !destructors.is_empty() {
+        push(w, Fact::DestructorQualifier(at, destructors));
     }
     w.leave_node();
 }
@@ -2506,8 +2566,8 @@ fn node(w: &mut Walk<'_>, s: &mut Stream, e: ExprId, ctx: Ctx, kids: &mut Vec<I>
         K::CXXThrowExpr => opt(kids, x.throw_operand(e)),
         K::CXXPseudoDestructorExpr => {
             let (base, _, destroyed) = x.pseudo_destructor(e);
-            // Rule 11: Kiln keeps that the name was qualified, not the
-            // qualifier (`pseudo_destructor_qualified`).
+            // Rule 11: what the qualifier names is `destructor_qualifier`'s;
+            // for some forms Kiln keeps only that there was one.
             if qualifier_lost(w, e) {
                 s.indeterminate(PSEUDO_DESTRUCTOR_QUALIFIER);
             }
