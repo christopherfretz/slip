@@ -87,7 +87,14 @@ fn run(
     .expect("comparison")
 }
 
+/// Whether the attempt is a finding. It is none of which something that was found
+/// may differ (WP-908): a substitution that was dropped found nothing.
 fn attempt_finding(c: &Comparison) -> bool {
+    assert!(c.found_differs.binary_search(&d(ATTEMPT)).is_err(), "{:?}", c.found_differs);
+    derived_finding(c)
+}
+
+fn derived_finding(c: &Comparison) -> bool {
     c.findings.iter().any(|f| f.kind == FindingKind::DerivedChanged && f.key == Some(d(ATTEMPT)))
 }
 
@@ -214,7 +221,7 @@ fn wp289_a_unit_that_is_not_an_attempt_is_not_discharged() {
     for has_namespace_rule in [true, false] {
         let c = wp289_string_holder((7, 7), Some(unit(ATTEMPT, 3)), has_namespace_rule);
         assert_eq!(c.accepted.len(), 1);
-        assert!(attempt_finding(&c), "{has_namespace_rule}: {:?}", c.findings);
+        assert!(derived_finding(&c), "{has_namespace_rule}: {:?}", c.findings);
         assert_eq!(why(&c, ATTEMPT), Some(ATTEMPT_NOT_ATTEMPT), "{:?}", c.unproven);
         reasons_well_formed(&c);
     }
@@ -351,6 +358,37 @@ fn without_the_relaxed_context_the_attempt_is_a_finding() {
     assert!(attempt_finding(&c), "{:?}", c.findings);
 }
 
+/// The same with an attempt on both sides: it was dropped in both, so nothing that
+/// was found differs (WP-908).
+#[test]
+fn wp908_an_attempt_in_both_images_is_nothing_that_was_found() {
+    let side = |digest| group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, digest)]);
+    let (pre, post) = (side(2), side(3));
+    let c = compare_groups_relaxed(&[&pre], &[&post], &Exemptions::none(), None).unwrap();
+    assert!(attempt_finding(&c), "{:?}", c.findings);
+    assert_eq!(c.found_differs, []);
+
+    // It is dropped as well if the account of why it failed has a gap; a unit that is
+    // no attempt, with or without a gap, found something.
+    let open = |unit: Unit| Unit { flags: unit.flags | Unit::INDETERMINATE, ..unit };
+    let side = |unit| group(GroupClass::Derived, b"a.cpp", vec![unit]);
+    let pre = side(open(attempt(ATTEMPT, 2)));
+    for (post, found) in [
+        (open(attempt(ATTEMPT, 3)), vec![]),
+        (attempt(ATTEMPT, 3), vec![]),
+        (unit(ATTEMPT, 3), vec![d(ATTEMPT)]),
+        (open(unit(ATTEMPT, 3)), vec![d(ATTEMPT)]),
+    ] {
+        let post = side(post);
+        for (p, q) in [(&pre, &post), (&post, &pre)] {
+            let c = compare_groups_relaxed(&[p], &[q], &Exemptions::none(), None).unwrap();
+            assert_eq!(c.findings.len(), 1, "{:?}", c.findings);
+            assert_eq!(c.findings[0].kind, FindingKind::DerivedIndeterminate);
+            assert_eq!(c.found_differs, found);
+        }
+    }
+}
+
 /// An attempt on both sides with other digests: each side's unmatched
 /// unit needs its own image's proof.
 #[test]
@@ -418,7 +456,12 @@ fn an_unmatched_unit_that_is_not_an_attempt_is_a_finding() {
         Some(&cx),
     )
     .expect("comparison");
-    assert!(attempt_finding(&c), "{:?}", c.findings);
+    assert!(derived_finding(&c), "{:?}", c.findings);
+    // The success found something (WP-908).
+    assert_eq!(c.found_differs, [d(ATTEMPT)]);
+    let c = compare_groups_relaxed(&[&pre_v], &[&post_v], &Exemptions::none(), None).unwrap();
+    assert!(derived_finding(&c), "{:?}", c.findings);
+    assert_eq!(c.found_differs, [d(ATTEMPT)]);
 }
 
 /// A holder that is indeterminate in either image proves nothing, even
@@ -1251,4 +1294,19 @@ fn wp299_no_namespace_rule_not_listed() {
     .expect("comparison");
     assert_indeterminate_kept(&c);
     assert!(c.indeterminate_attempts.is_empty(), "{:?}", c.indeterminate_attempts);
+}
+
+/// WP-908 (`spec/landed/migrate/WP-908.md` §1): the mirror of
+/// `an_unmatched_unit_that_is_not_an_attempt_is_a_finding`. The success is in the
+/// first image and the failed attempt in the second.
+#[test]
+fn wp908_a_success_in_the_first_image_alone_is_found() {
+    let pre_d = group(GroupClass::Declared, b"a.cpp", vec![unit(CALLER, 5)]);
+    let pre_v = group(GroupClass::Derived, b"a.cpp", vec![unit(ATTEMPT, 3)]);
+    let post_v = group(GroupClass::Derived, b"a.cpp", vec![attempt(ATTEMPT, 2)]);
+    let c =
+        compare_groups_relaxed(&[&pre_d, &pre_v], &[&pre_d, &post_v], &Exemptions::none(), None)
+            .unwrap();
+    assert!(derived_finding(&c), "{:?}", c.findings);
+    assert_eq!(c.found_differs, [d(ATTEMPT)]);
 }

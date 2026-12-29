@@ -11,6 +11,7 @@ use slip_model::verdict::FindingKind;
 #[path = "could_find_rows/assertion_pairs.rs"]
 mod assertion_pairs;
 
+use super::changed_callee::{FOUND, found_another};
 use super::emitted_images::{Compiler, Ran, clang};
 use super::equal_undecided::{Case, compilers, left_out, moved, value};
 use super::wp463_ladders::rows;
@@ -50,7 +51,7 @@ impl Text {
 }
 
 /// The shard of the first judgment of the reader `file`.
-fn first_shard(ran: &Ran, file: &str) -> Shard {
+pub(super) fn first_shard(ran: &Ran, file: &str) -> Shard {
     let plan = Digest::from_hex(get_str(&ran.summary, "plan").unwrap()).unwrap();
     let reader = get_str(unit(&ran.summary, file), "observer").unwrap();
     let store = Store::open(&ran.root.join("store"), Access::Shared).unwrap();
@@ -63,7 +64,7 @@ fn first_shard(ran: &Ran, file: &str) -> Shard {
 /// The counters `verify.relaxed.*` of the first judgment of the reader `file`,
 /// without that prefix, and those of the walk with their whole name; and the
 /// kinds and names of its findings.
-fn judged(ran: &Ran, file: &str) -> (BTreeMap<String, u64>, Vec<(FindingKind, String)>) {
+pub(super) fn judged(ran: &Ran, file: &str) -> (BTreeMap<String, u64>, Vec<(FindingKind, String)>) {
     let shard = first_shard(ran, file);
     let counters = shard.counters.iter().filter_map(|c| {
         let name = c.name.strip_prefix("verify.relaxed.");
@@ -158,8 +159,13 @@ int main() { acme::OS o; o << legacy::A; acme::put(o, 1); return o.n; }";
             assert!(stdout.contains(" 2 movers, 0 stayers,"), "{}: {stdout}", ran.at);
             let (counters, _) = judged(&ran, "/m.cpp");
             let counters: Vec<_> = counters.iter().map(|(name, n)| (&**name, *n)).collect();
-            let want =
-                [("digest.relax.sites.sets", 1), ("gained", 1), ("refused", 1), ("sets_only", 1)];
+            let want = [
+                ("digest.relax.sites.sets", 1),
+                ("found_differs", 0),
+                ("gained", 1),
+                ("refused", 1),
+                ("sets_only", 1),
+            ];
             assert_eq!(counters, want, "{}", ran.at);
         }
     }
@@ -751,11 +757,14 @@ macro_rules! with_match_lost {
     };
 }
 
-/// Another specialization is used after the move. Where a command compiles the
-/// use, its code differs, and the reader is refused: in the function itself, in
-/// a constant, and in a branch that the optimizer takes.
+/// Another specialization is used after the move: in the function itself, in a
+/// constant, and in a branch that the optimizer takes. The code differs, and so do
+/// the records of the match and of the class (WP-908).
 #[test]
-fn another_match_in_compiled_code_is_refused_by_the_code() {
+fn wp908_another_match_in_compiled_code_is_refused() {
+    // How an assembler writes the four bytes: on x86-64, and on AArch64.
+    const WORDS: [&str; 2] = ["`.long 3` became `.long 4`", "`.word 3` became `.word 4`"];
+    const WORD: &str = WORDS[cfg!(target_arch = "aarch64") as usize];
     let programs = [
         ("used", MATCH, with_match!("int main() { return acme::P<acme::OS>::v(); }"), "3 became 4"),
         (
@@ -772,7 +781,7 @@ template <class T> struct P<T, decltype(void(emit(T(), 0)))> { char c[4]; };",
                 ..MATCH
             },
             with_match!("int a = sizeof(acme::P<acme::OS>);\nint main() { return a; }"),
-            "`.long 3` became `.long 4`",
+            WORD,
         ),
         (
             "fails",
@@ -792,7 +801,7 @@ template <class T> struct P<T, decltype(void(emit(T(), 0)))> { char c[4]; };",
             let ran = Text { main, ..text }.run(&format!("match-{tag}"), &compiler, "c++17", &[]);
             assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
             left_out(&ran, "the compiler emits something else: ");
-            left_out(&ran, why);
+            found_another(&ran, "/m.cpp", why);
             let before = if why.contains("4 became 3") { 4 } else { 3 };
             let src = ran.root.join("src");
             assert_eq!(value(&compiler, "c++17", &src, "-O0"), before, "{}", ran.at);
@@ -803,16 +812,16 @@ template <class T> struct P<T, decltype(void(emit(T(), 0)))> { char c[4]; };",
             case.run_beside(&compiler, "c++17", &[ENGINE, CLOSED], "\"-O2\",\"-c\"", &[]);
         assert_eq!(code, 0, "{}", ran.at);
         assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
-        left_out(&ran, "the compiler emits something else: the operand 1 became 2");
+        found_another(&ran, "/m.cpp", "the operand 1 became 2");
         assert_eq!(value(&compiler, "c++17", &ran.root.join("src"), "-O2"), 1, "{}", ran.at);
     }
 }
 
-/// Where no command compiles the use, no code differs (`WP-799.md` §4). The
-/// reader is released and the row listed; the option holds it. With a static
-/// data member the place is not known, and the reader is held.
+/// Where no command compiles the use, no code differs. The records of the match
+/// and of the class do, so equal code does not accept the reader (WP-908). With a
+/// static data member the place is not known either.
 #[test]
-fn another_match_in_code_that_is_not_compiled_is_listed() {
+fn wp908_another_match_in_code_that_is_not_compiled_is_refused() {
     let programs = [
         (
             "gained",
@@ -840,37 +849,14 @@ fn another_match_in_code_that_is_not_compiled_is_listed() {
         for (tag, text, main) in programs {
             let text = Text { main, ..text };
             let ran = text.run(&format!("unused-{tag}"), &compiler, "c++17", &[]);
-            moved(&ran, &compiler, "c++17", [3, 3]);
             assert_eq!(counter(&ran, "sets_only"), 1, "{}", ran.at);
-            let [reader] = rows(&ran.summary, "emitted") else {
-                panic!("{}: {}", ran.at, ran.said)
-            };
-            let differing = rows(get_field(reader, "undecided").unwrap(), "differing");
-            let changed: Vec<_> = differing
-                .iter()
-                .filter(|row| get_str(row, "row") == Some("changed"))
-                .map(|row| get_str(row, "class").unwrap())
-                .collect();
-            assert_eq!(changed, ["compiled_by_no_reader"], "{}: {}", ran.at, ran.said);
-            // The class that is another one now, and the match, are listed too.
-            assert_eq!(differing.len(), 5, "{}: {}", ran.at, ran.said);
-            let stdout = fs::read_to_string(ran.root.join("stdout")).unwrap();
-            let listed = stdout.lines().filter(|line| line.starts_with("released, ")).count();
-            assert_eq!(listed, 5, "{}: {stdout}", ran.at);
-
-            let held = text.run(&format!("unused-{tag}-held"), &compiler, "c++17", &[HOLD]);
-            left_out(&held, "--hold-unseen-rows: 5 row(s) that differ are not wholly in code");
+            found_another(&ran, "/m.cpp", FOUND);
         }
         let main = with_match!(
             "inline int never() { return acme::P<acme::OS>::v; }\nint main() { return 3; }"
         );
         let ran = Text { main, ..MATCH_DATA }.run("unused-data", &compiler, "c++17", &[]);
-        left_out(&ran, "3 row(s) that differ have no known place: ");
-        let placed = first_shard(&ran, "/m.cpp").differing_rows.unwrap();
-        let unknown =
-            |s: &Option<RowSites>| s.as_ref().is_some_and(|s| s.unknown == "place/variable");
-        let held = placed.iter().filter(|r| unknown(&r.pre) || unknown(&r.post)).count();
-        assert_eq!(held, 3, "{}: {placed:?}", ran.at);
+        found_another(&ran, "/m.cpp", "3 row(s) that differ have no known place: ");
     }
 }
 
@@ -1021,11 +1007,11 @@ fn another_match_that_an_assertion_sees_refuses() {
     }
 }
 
-/// One file compiles the use, and in another nothing does. The first is
-/// refused by its code, and nothing is published, although the code of the
-/// other is equal. If no file compiles it, both are released.
+/// One file names the use in a function that nothing calls. It is not accepted, for
+/// the match, whether or not the other file compiles the use (WP-908). A file
+/// that does not name it has only the set, and it moves nothing by itself.
 #[test]
-fn another_match_that_only_another_reader_compiles_refuses() {
+fn wp908_another_match_is_refused_in_each_reader_that_names_it() {
     let a = "#include \"own.h\"\n#include \"dep/t.h\"\nint a(legacy::K) { return 1; }
 inline int never() { return acme::P<acme::OS>::v(); }\n";
     let used = with_match!("int main() { return acme::P<acme::OS>::v(); }");
@@ -1036,14 +1022,15 @@ inline int never() { return acme::P<acme::OS>::v(); }\n";
             case.run(&compiler, "c++17", &[ENGINE, CLOSED])
         };
         let ran = run("match-other", used);
-        left_out(&ran, "the operand 3 became 4");
-        let main = get_str(&rows(&ran.summary, "unconfirmed")[0], "main").unwrap();
-        assert!(main.ends_with("/m.cpp"), "{main}");
+        found_another(&ran, "/a.cpp", FOUND);
+        found_another(&ran, "/m.cpp", "the operand 3 became 4");
         assert_eq!(value(&compiler, "c++17", &ran.root.join("src"), "-O0"), 3, "{}", ran.at);
 
         let ran = run("match-no-other", not_used);
-        moved(&ran, &compiler, "c++17", [3, 3]);
-        assert_eq!(rows(&ran.summary, "emitted").len(), 2, "{}: {}", ran.at, ran.said);
+        found_another(&ran, "/a.cpp", FOUND);
+        let (counters, _) = judged(&ran, "/m.cpp");
+        assert_eq!(counters.get("sets_only"), Some(&1), "{}", ran.at);
+        assert_eq!(counters.get("found_differs"), Some(&0), "{}", ran.at);
     }
 }
 
@@ -1154,7 +1141,7 @@ fn range_for_as_the_only_site_has_a_relaxed_unit() {
     let statement = ("digest.relax.sites.statements", 1);
     assert_eq!(
         counters,
-        [statement, ("gained", 1), ("refused", 1), ("sets_only", 1)],
+        [statement, ("found_differs", 0), ("gained", 1), ("refused", 1), ("sets_only", 1)],
         "{}",
         ran.at
     );
