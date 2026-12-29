@@ -535,6 +535,8 @@ struct Item {
     said: BTreeMap<Digest, String>,
     /// Every row is only not certified.
     equal: bool,
+    /// How many rows each reader has in it.
+    rows: BTreeMap<Digest, u64>,
     records: BTreeSet<Option<waive::Row>>,
 }
 
@@ -551,6 +553,11 @@ impl Item {
         tagged_digest("slip.control.evidence.v1", evidence.as_bytes()).to_string()
     }
 
+    /// Whether the list offers a `waive` line for it.
+    fn only_uncertified(&self) -> bool {
+        resolutions::only_uncertified(self.row.class.name(), self.equal)
+    }
+
     /// Why no line of the steps file accepts it.
     fn never(&self) -> Option<&'static str> {
         match self.row.class {
@@ -563,6 +570,42 @@ impl Item {
             Class::Proof if self.row.at.is_none() => Some("the item has no place and no symbol"),
             Class::Proof => None,
         }
+    }
+}
+
+/// What the list of a closed world leaves out (WP-974): the items whose rows are equal
+/// on both sides and only not certified. The compiled comparison settles these rows once
+/// nothing else refuses their readers.
+#[derive(Debug, Default)]
+struct LeftOut {
+    items: BTreeSet<String>,
+    /// How many rows of each reader are in them.
+    rows: BTreeMap<Digest, u64>,
+}
+
+impl LeftOut {
+    /// An item stays, whole, if one of its readers is in no item of another kind: each
+    /// refused reader is in the list.
+    fn of(items: &[Item]) -> Self {
+        let others = items.iter().filter(|item| !item.only_uncertified());
+        let told: BTreeSet<_> = others.flat_map(|item| &item.readers).collect();
+        let mut out = Self::default();
+        for item in items.iter().filter(|item| item.only_uncertified()) {
+            if item.readers.iter().all(|reader| told.contains(reader)) {
+                out.items.insert(item.id.clone());
+                for (reader, n) in &item.rows {
+                    *out.rows.entry(*reader).or_default() += n;
+                }
+            }
+        }
+        out
+    }
+
+    fn json(&self) -> Value {
+        json_obj(vec![
+            ("rows", json_u64(self.rows.values().sum())),
+            ("readers", json_u64(self.rows.len() as u64)),
+        ])
     }
 }
 
@@ -622,10 +665,14 @@ fn group(rows: Vec<Row>, name: &dyn Fn(&Digest) -> String) -> Vec<Item> {
                 evidence: BTreeSet::new(),
                 said: BTreeMap::new(),
                 equal: rows.iter().all(|row| row.equal),
+                rows: BTreeMap::new(),
                 records: BTreeSet::new(),
                 id,
             };
             for row in rows {
+                if let Some(reader) = row.reader {
+                    *item.rows.entry(reader).or_default() += 1;
+                }
                 item.said.extend(row.reader.zip(row.said));
                 item.subjects.extend(row.subjects);
                 for (key, met) in row.met {
@@ -1499,7 +1546,7 @@ impl Judged<'_> {
     /// The item, and what can be done about it.
     fn item(
         &self,
-        (item, waived): (&Item, bool),
+        (item, waived, left_out): (&Item, bool, &LeftOut),
         name: &dyn Fn(&Digest) -> String,
         told: &BTreeMap<Digest, Told>,
         texts: &mut Texts<'_>,
@@ -1575,8 +1622,10 @@ impl Judged<'_> {
         fields.extend([
             ("blocks", Value::Str(if item.not_parsed { "not_parsed" } else { "refused" }.into())),
             ("readers", json_obj(readers)),
-            ("place", at),
         ]);
+        let uncertified = item.witness.and_then(|id| left_out.rows.get(&id));
+        fields.extend(uncertified.map(|n| ("equal_uncertified_rows", json_u64(*n))));
+        fields.push(("place", at));
         fields.extend(declared.map(|at| ("declaration", at)));
         if !item.uses.is_empty() {
             let first = item.uses.iter().take(NAMED);
@@ -1789,11 +1838,15 @@ impl Judged<'_> {
             cxx20: self.basis.selected.iter().any(cxx20),
         };
         let mut fields = self.header(refused, items);
+        let closed_world = self.basis.plan.closed_world;
+        let left_out = if closed_world { LeftOut::of(items) } else { LeftOut::default() };
+        fields.extend(closed_world.then(|| ("equal_uncertified", left_out.json())));
+        let listed = items.iter().filter(|item| !left_out.items.contains(&item.id));
         let one = |item: &Item| {
-            let item = (item, waived.contains(&item.id));
+            let item = (item, waived.contains(&item.id), &left_out);
             self.item(item, &name, told, &mut texts, &rules)
         };
-        let (items, found): (Vec<_>, Vec<_>) = items.iter().map(one).unzip();
+        let (items, found): (Vec<_>, Vec<_>) = listed.map(one).unzip();
         let ids = items.iter().map(|item| own_text(item, "id").to_owned());
         let steps = Steps { of: ids.zip(found).collect(), cxx20: rules.cxx20 };
         // `LookPast` fills these.
@@ -2063,6 +2116,15 @@ fn words(list: &Value) -> String {
         counts(&classes),
         counts(&decided),
     );
+    let left_out = of(list, "equal_uncertified");
+    if left_out.get("rows").and_then(Value::as_u64).is_some_and(|rows| rows > 0) {
+        let _ = writeln!(
+            out,
+            "{} row(s) of {} reader(s) are equal on both sides and only not certified: the compiled comparison settles them once the reader's other causes are gone",
+            word(&left_out, "rows"),
+            word(&left_out, "readers")
+        );
+    }
     let look_past = of(list, "look_past");
     let strings = |v: &Value, key: &str| {
         let all = v.get(key).and_then(Value::as_array).unwrap_or_default();

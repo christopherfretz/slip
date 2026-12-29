@@ -478,7 +478,15 @@ fn wp945_the_evidence_of_a_bucket_is_of_its_readers() {
                 Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
             let names = Names::default();
             let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
-            judged.item((item, false), &name, &BTreeMap::new(), &mut texts, &rules).0
+            judged
+                .item(
+                    (item, false, &LeftOut::default()),
+                    &name,
+                    &BTreeMap::new(),
+                    &mut texts,
+                    &rules,
+                )
+                .0
         });
         get(&list, "evidence")
     };
@@ -552,7 +560,9 @@ fn wp945_a_bucket_names_its_witness() {
         let mut texts = Texts { basis: judged.basis, image: judged.image.0, read: BTreeMap::new() };
         let names = Names::default();
         let rules = Rules { args: judged.basis.args, names: &names, root: "old", cxx20: false };
-        judged.item((item, false), &name, &BTreeMap::new(), &mut texts, &rules).0
+        judged
+            .item((item, false, &LeftOut::default()), &name, &BTreeMap::new(), &mut texts, &rules)
+            .0
     });
     let readers = list.get("readers").unwrap();
     let named = readers.get("named").and_then(Value::as_array).unwrap();
@@ -635,6 +645,40 @@ fn wp951_one_row_that_differs_makes_an_item_differ() {
         let [item] = &items[..] else { panic!("{items:?}") };
         assert_eq!(item.equal, equal);
     }
+}
+
+/// WP-974: a closed world leaves out the items whose rows are only not certified, but
+/// none of a reader that is in no other item. Such an item stays for all its readers.
+#[test]
+fn wp974_a_reader_with_no_other_item_keeps_its_equal_rows() {
+    let row = |id: u8, equal, lo| Row {
+        error: None,
+        equal,
+        ..Row { class: Class::Proof, ..error(id, 0, lo) }
+    };
+    let left_out = |rows: Vec<Row>| {
+        let items = group(rows, &name);
+        let out = LeftOut::of(&items);
+        let listed: Vec<_> = items.iter().filter(|i| !out.items.contains(&i.id)).collect();
+        let readers: BTreeSet<_> = listed.iter().flat_map(|i| &i.readers).copied().collect();
+        let all: BTreeSet<_> = items.iter().flat_map(|i| &i.readers).copied().collect();
+        assert_eq!(readers, all, "each reader is in the list");
+        (listed.len(), out.rows.into_iter().map(|(id, n)| (id.0[0], n)).collect::<Vec<_>>())
+    };
+    // Nothing but such rows: they stay.
+    assert_eq!(left_out(vec![row(1, true, 7), row(1, true, 8)]), (2, vec![]));
+    // Beside a row that differs, and beside an error.
+    let differs = vec![row(1, true, 7), row(1, true, 8), row(1, false, 9)];
+    assert_eq!(left_out(differs.clone()), (1, vec![(1, 2)]));
+    assert_eq!(left_out(vec![row(1, true, 7), error(1, 0, 9)]), (1, vec![(1, 1)]));
+    // The second reader has no other cause, so the item that both are in stays whole.
+    let mut shared = differs;
+    shared.push(row(2, true, 7));
+    assert_eq!(left_out(shared.clone()), (2, vec![(1, 1)]));
+    shared.push(row(2, false, 9));
+    assert_eq!(left_out(shared), (1, vec![(1, 2), (2, 1)]));
+    // A cause is equal only if it is in each of its readers.
+    assert_eq!(left_out(vec![row(1, true, 7), row(2, false, 7)]), (1, vec![]));
 }
 
 /// A reader that verify does not accept for one row that is equal in both images, and
