@@ -43,6 +43,7 @@ fn map_shard(facts: bool, made_by: Option<MadeBy>) -> Shard {
         pending_sites: None,
         differing_rows: None,
         outcome_digest: None,
+        spelling_answers: None,
         symbols: None,
         facts: facts.then(|| Facts {
             rule: MigrateRule::parse("legacy", "acme").unwrap(),

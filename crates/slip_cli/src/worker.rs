@@ -1756,6 +1756,8 @@ pub struct VerifyTask {
     moved: Option<MigrateRule>,
     /// `Params::outcome_digest`.
     outcome_digest: bool,
+    /// `Params::spelling_query`.
+    spelling_query: bool,
     /// The parameters of the last job, by its `(declared, image)`.
     kept: Option<(Digest, PostImage, Params, Sites)>,
     /// Content ids of ownership list blobs already published to `store`
@@ -1779,6 +1781,7 @@ impl VerifyTask {
             observe: None,
             moved: None,
             outcome_digest: false,
+            spelling_query: false,
             kept: None,
             published: HashSet::new(),
         }
@@ -1793,6 +1796,7 @@ impl VerifyTask {
     pub fn configure_diagnostics(&mut self, args: &WorkerArgs) -> Result<(), String> {
         self.ladders = args.verify_ladders;
         self.outcome_digest = args.outcome_digest;
+        self.spelling_query = args.spelling_query;
         self.diagnostics_dir.clone_from(&args.verify_diagnostics_dir);
         self.symbols =
             args.symbols_compilers.as_deref().map(Compilers::read).transpose()?.map(Arc::new);
@@ -1856,6 +1860,7 @@ pub(crate) fn make_params(
         image,
         moved: None,
         outcome_digest: false,
+        spelling_query: false,
         limit,
         locate,
         closed_world,
@@ -1905,6 +1910,7 @@ impl Task for VerifyTask {
         )?;
         params.moved.clone_from(&self.moved);
         params.outcome_digest = self.outcome_digest;
+        params.spelling_query = self.spelling_query;
         let mut capture = if self.ladders {
             Some(Capture::Ladder(UnitEvidence::default()))
         } else {

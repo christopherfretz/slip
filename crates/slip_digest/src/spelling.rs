@@ -39,10 +39,12 @@
 //!   in the unit is treated as an indeterminate key, and fails.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use slip_kiln::Unit;
 use slip_kiln::kiln::ast::DeclId;
 use slip_kiln::kiln::ast::decl::DeclKind;
+use slip_kiln::kiln::ast::names::DeclName;
 use slip_kiln::kiln::ast::written_refs::WrittenRefId;
 use slip_kiln::kiln::definition_lookup::{
     DeclIdentityMove, DefinitionCandidates, NamespaceRename, definition_candidate_row,
@@ -51,12 +53,14 @@ use slip_kiln::kiln::definition_lookup::{
 use slip_kiln::kiln::pp::{DefIx, DefSource, Definition, ExpIx, Origin, Written};
 use slip_kiln::kiln::source::{FileId, Loc, SourceManager, Span};
 use slip_kiln::ranges::{self, FileRange};
+use slip_kiln::spelling_query::{SpellingQuery, panicked};
 use slip_kiln::written::{self, WrittenRef};
 use slip_model::Digest;
 use slip_model::declared::{ExistingLocal, ExistingOpening};
 use slip_model::hash::tagged_digest;
 use slip_model::keys::{KeyKind, RuleTable};
 use slip_model::overlay::SpellingRole;
+use slip_model::spelling_answers::{Answer, NotAsked};
 use slip_model::wire::Encoder;
 
 use crate::query::Keys;
@@ -333,35 +337,75 @@ pub fn check_spellings_and_heads_with_requirements(
     heads: &[HeadObligation],
     requirements: &[Option<Requirement>],
 ) -> (Vec<Spelling>, Vec<Vec<Spelling>>) {
+    let check = Check::new(unit, input, walk);
+    let checked = check_all(check, obligations, heads, requirements);
+    (checked.spellings, checked.heads)
+}
+
+/// What a check says, and at which row it refutes what it refutes.
+struct Checked<'a, 'u> {
+    spellings: Vec<Spelling>,
+    heads: Vec<Vec<Spelling>>,
+    /// The row of each [`Spelling::Fails`], in the order of `spellings` and then
+    /// of the heads' members; `None` for any other one, and for a set of
+    /// candidates, which has no one row.
+    rows: Vec<Option<Row>>,
+    check: Check<'a, 'u>,
+}
+
+/// The name that refutes an obligation, as the front end records it: the span
+/// of the name alone, and its role.
+#[derive(Clone, Copy, Debug)]
+struct Row {
+    name: Span,
+    role: Role,
+}
+
+fn check_all<'a, 'u>(
+    mut check: Check<'a, 'u>,
+    obligations: &[Obligation],
+    heads: &[HeadObligation],
+    requirements: &[Option<Requirement>],
+) -> Checked<'a, 'u> {
+    let (unit, input) = (check.unit, check.input);
+    let members = heads.iter().map(|h| h.members.len());
     // Nothing can be checked: the spellings are not seen, and the head
     // members, which this observer read, are incomplete (WP-385 §4).
-    let not_seen = || {
-        (
-            vec![Spelling::NotSeen; obligations.len()],
-            heads.iter().map(|h| vec![Spelling::Incomplete; h.members.len()]).collect(),
-        )
+    let not_seen = |check| Checked {
+        spellings: vec![Spelling::NotSeen; obligations.len()],
+        heads: members.clone().map(|n| vec![Spelling::Incomplete; n]).collect(),
+        rows: vec![None; obligations.len() + members.clone().sum::<usize>()],
+        check,
     };
     if obligations.is_empty() && heads.is_empty() {
-        return (Vec::new(), Vec::new());
+        return not_seen(check);
     }
     if !std::ptr::eq(unit.ast(), input.ast) || !std::ptr::eq(unit.sm(), input.sm) {
         debug_assert!(false, "check_spellings: the unit and the input are of two parses");
-        return not_seen();
+        return not_seen(check);
     }
     if !written::recorded(unit)
         || (!requirements.is_empty() && requirements.len() != obligations.len())
     {
-        return not_seen();
+        return not_seen(check);
     }
     let placed = if obligations.is_empty() { Vec::new() } else { placed_refs(unit, input) };
-    let mut check = Check::new(unit, input, walk);
+    let mut rows = Vec::new();
     let spellings = obligations
         .iter()
         .enumerate()
-        .map(|(i, ob)| match requirements.get(i).copied().flatten() {
-            Some(Requirement::DefinitionCandidates) => check_definition(unit, input, ob),
-            Some(Requirement::Role(role)) => check.one(&placed, ob, Some(role)),
-            None => check.one(&placed, ob, None),
+        .map(|(i, ob)| {
+            let role = match requirements.get(i).copied().flatten() {
+                Some(Requirement::DefinitionCandidates) => {
+                    rows.push(None);
+                    return check_definition(unit, input, ob);
+                }
+                Some(Requirement::Role(role)) => Some(role),
+                None => None,
+            };
+            let (said, row) = check.one(&placed, ob, role);
+            rows.push(row);
+            said
         })
         .collect();
     let heads = if heads.is_empty() {
@@ -369,9 +413,95 @@ pub fn check_spellings_and_heads_with_requirements(
     } else {
         let carried = carried_names(unit, input);
         let expected = expected_expansions(unit, input, heads);
-        heads.iter().zip(&expected).map(|(h, e)| check.head(&carried, h, e.as_deref())).collect()
+        let said = heads.iter().zip(&expected).map(|(h, e)| {
+            let (said, of) = check.head(&carried, h, e.as_deref());
+            rows.extend(of);
+            said
+        });
+        said.collect()
     };
-    (spellings, heads)
+    Checked { spellings, heads, rows, check }
+}
+
+/// The obligations of one reader that its image refutes, each with the front
+/// end's answer where it was asked for one (WP-985,
+/// `spec/landed/migrate/WP-985.md`). `at` is the obligation's place among the
+/// spellings and then the heads' members.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refuted {
+    pub at: usize,
+    pub found: Option<Digest>,
+    pub found_name: String,
+    pub answer: Answer,
+}
+
+/// [`check_spellings_and_heads_with_requirements`], and for each name it refutes
+/// what the front end says of the spellings that reach the wanted declaration.
+/// The first two results are those of that check.
+///
+/// A unit with errors can be asked too. Its keys are computed, as they are for
+/// the declarations that one of its errors names, but the walk over the unit is
+/// not run: there a key can be that of two entities, and a name found is the
+/// front end's of it. So its first two results say nothing that a verdict may
+/// use.
+pub fn check_and_ask(
+    unit: &Unit<'_>,
+    input: &Input<'_>,
+    walk: &WalkInputs<'_>,
+    obligations: &[Obligation],
+    heads: &[HeadObligation],
+    requirements: &[Option<Requirement>],
+) -> (Vec<Spelling>, Vec<Vec<Spelling>>, Vec<Refuted>) {
+    let mut check = Check::new(unit, input, walk);
+    if unit.errors() != 0 {
+        check.walk = Some(Collisions::default());
+    }
+    let mut checked = check_all(check, obligations, heads, requirements);
+    let expected = obligations.iter().map(|ob| ob.key);
+    let expected = expected.chain(heads.iter().flat_map(|h| h.members.iter().map(|(_, key)| *key)));
+    let said = checked.spellings.iter().chain(checked.heads.iter().flatten());
+    let refutations = said.zip(expected).zip(&checked.rows).enumerate();
+    let refutations = refutations.filter_map(|(at, ((said, key), row))| match said {
+        Spelling::Fails { found, found_name } => Some((at, *found, found_name, key, *row)),
+        _ => None,
+    });
+    let refutations: Vec<_> = refutations.collect();
+    let set = |at| matches!(requirements.get(at), Some(Some(Requirement::DefinitionCandidates)));
+    let check = &mut checked.check;
+    let mut broken = String::new();
+    let mut answer = |query: Option<&SpellingQuery<'_>>, at, key, row: Option<Row>| {
+        if set(at) {
+            return Answer::NotAsked(NotAsked::SetKey);
+        }
+        let Some(row) = row else { return Answer::NotAsked(NotAsked::NoRow) };
+        let Some(query) = query else {
+            return Answer::Failed("the unit has no live front end".to_owned());
+        };
+        // A panic can leave the keys half made, so it ends the questions.
+        if broken.is_empty() {
+            match catch_unwind(AssertUnwindSafe(|| check.ask(query, row, key))) {
+                Ok(answer) => return answer,
+                Err(payload) => broken = panicked(&*payload),
+            }
+        }
+        Answer::Failed(broken.clone())
+    };
+    let mut all = |query: Option<&SpellingQuery<'_>>| -> Vec<Refuted> {
+        let of = refutations.iter().map(|&(at, found, found_name, key, row)| Refuted {
+            at,
+            found,
+            found_name: found_name.clone(),
+            answer: answer(query, at, key, row),
+        });
+        of.collect()
+    };
+    // The query is made only for a unit that refutes a name.
+    let refuted = if refutations.is_empty() {
+        Vec::new()
+    } else {
+        unit.spelling_query(|query| all(Some(query))).unwrap_or_else(|| all(None))
+    };
+    (checked.spellings, checked.heads, refuted)
 }
 
 fn check_definition(unit: &Unit<'_>, input: &Input<'_>, ob: &Obligation) -> Spelling {
@@ -437,6 +567,7 @@ struct Carried {
     unresolved: bool,
     /// The name: its spelling is Kiln's text of this span.
     name: Span,
+    role: Role,
     carriers: Vec<Carrier>,
 }
 
@@ -467,30 +598,30 @@ enum Tie {
 /// [`placed_refs`]), with its carriers; names with none are left out.
 fn carried_names(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Carried> {
     /// The name, the first token of the whole written name, the referent,
-    /// and whether resolution failed.
-    type Name = (Span, Loc, Option<DeclId>, bool);
+    /// whether resolution failed, and the role.
+    type Name = (Span, Loc, Option<DeclId>, bool, Role);
     let sm = unit.sm();
     let table = &unit.ast().written_refs;
     let mut names: Vec<Name> = written::written_refs(unit)
         .into_iter()
         .filter(|r| takes_part(r.role))
-        .map(|r| (r.name, r.first, Some(r.referent), false))
+        .map(|r| (r.name, r.first, Some(r.referent), false, r.role))
         .collect();
     names.extend(
         written::dependent_names(unit)
             .into_iter()
             .filter(|d| takes_part(d.role))
-            .map(|d| (d.name, table.qualified_lo(d.entry), None, d.unresolved)),
+            .map(|d| (d.name, table.qualified_lo(d.entry), None, d.unresolved, d.role)),
     );
     names.sort_by(|a, b| ranges::unit_order(sm, a.0.lo, b.0.lo));
     let mut paths: HashMap<FileId, Vec<u8>> = HashMap::new();
     let mut out = Vec::new();
-    for (name, first, referent, unresolved) in names {
+    for (name, first, referent, unresolved, role) in names {
         let carriers = carriers(unit, input, &mut paths, name, first);
         if carriers.is_empty() {
             continue;
         }
-        out.push(Carried { referent, unresolved, name, carriers });
+        out.push(Carried { referent, unresolved, name, role, carriers });
     }
     out
 }
@@ -1123,6 +1254,8 @@ struct Placed {
     /// of one replacement list apart where the bytes cannot (every
     /// expansion's copy of a body token has the one tier-2 range).
     name_lo: Loc,
+    /// The whole span of its name, as the front end records it.
+    name: Span,
     /// For a reference: Kiln's location of the first token of the whole
     /// written name (`WrittenRef::first`).
     first: Option<Loc>,
@@ -1200,6 +1333,7 @@ fn placed_refs(unit: &Unit<'_>, input: &Input<'_>) -> Vec<Placed> {
             unresolved,
             role,
             name_lo: name.lo,
+            name,
             first,
         });
     }
@@ -1214,6 +1348,7 @@ fn text_is_bytes(sm: &SourceManager, file: FileId) -> bool {
 
 /// The keys that collide in this unit (digest §3.4), as the walk marks
 /// them.
+#[derive(Default)]
 struct Collisions {
     /// Keys of units the walk marks `Collision`.
     keys: HashSet<Digest>,
@@ -1276,9 +1411,15 @@ impl<'a, 'u> Check<'a, 'u> {
 }
 
 impl Check<'_, '_> {
-    fn one(&mut self, placed: &[Placed], ob: &Obligation, role: Option<Role>) -> Spelling {
+    /// The answer, and for [`Spelling::Fails`] the row that refutes.
+    fn one(
+        &mut self,
+        placed: &[Placed],
+        ob: &Obligation,
+        role: Option<Role>,
+    ) -> (Spelling, Option<Row>) {
         if ob.lo >= ob.hi || ob.file.is_empty() {
-            return Spelling::NotSeen;
+            return (Spelling::NotSeen, None);
         }
         // §10.2 rule 3: in the file, ending at `hi`, starting at or after
         // `lo`; in unit order.
@@ -1287,15 +1428,17 @@ impl Check<'_, '_> {
         if answering.is_empty()
             || role.is_some_and(|role| !answering.iter().any(|p| p.role == role))
         {
-            return Spelling::NotSeen;
+            return (Spelling::NotSeen, None);
         }
         // §10.2 rules 4 and 5: every answering name has a referent whose
         // origin has the key; the first that does not is what was found.
         for p in &answering {
+            let row = Some(Row { name: p.name, role: p.role });
             let Some(referent) = p.referent else {
                 let found_name =
                     if p.unresolved { UNRESOLVED_FAILED } else { UNRESOLVED_DEPENDENT };
-                return Spelling::Fails { found: None, found_name: found_name.to_owned() };
+                let found_name = found_name.to_owned();
+                return (Spelling::Fails { found: None, found_name }, row);
             };
             let origin = written::origin(self.unit, referent);
             if self.keys.ns_rules()
@@ -1304,17 +1447,17 @@ impl Check<'_, '_> {
                 // A5 (WP-141): a piece that names a namespace.
                 if let Err(found) = self.namespace(placed, p, origin, ob.key) {
                     let found_name = self.name(found.as_ref(), origin);
-                    return Spelling::Fails { found, found_name };
+                    return (Spelling::Fails { found, found_name }, row);
                 }
                 continue;
             }
             let found = self.key(origin);
             if found != Some(ob.key) {
                 let found_name = self.name(found.as_ref(), origin);
-                return Spelling::Fails { found, found_name };
+                return (Spelling::Fails { found, found_name }, row);
             }
         }
-        Spelling::Holds
+        (Spelling::Holds, None)
     }
 
     /// A5 (WP-141, `spec/digest.md` §3.4): whether the piece `p`, whose
@@ -1439,13 +1582,14 @@ impl Check<'_, '_> {
         carried: &[Carried],
         ob: &HeadObligation,
         expected: Option<&[ExpIx]>,
-    ) -> Vec<Spelling> {
+    ) -> (Vec<Spelling>, Vec<Option<Row>>) {
         let mut out = vec![Spelling::NotSeen; ob.members.len()];
+        let mut rows = vec![None; ob.members.len()];
         if ob.file.is_empty() {
             // No file to place a carrier in: nothing can be said complete.
-            return vec![Spelling::Incomplete; ob.members.len()];
+            return (vec![Spelling::Incomplete; ob.members.len()], rows);
         }
-        let mut whole: Option<Spelling> = None;
+        let mut whole: Option<(Spelling, Row)> = None;
         let mut ties: Vec<ExpIx> = Vec::new();
         let mut untied = false;
         for c in carried {
@@ -1461,12 +1605,13 @@ impl Check<'_, '_> {
             if !answers {
                 continue;
             }
+            let row = Row { name: c.name, role: c.role };
             let Some(referent) = c.referent else {
                 if whole.is_none() {
                     let found_name =
                         if c.unresolved { UNRESOLVED_FAILED } else { UNRESOLVED_DEPENDENT };
-                    whole =
-                        Some(Spelling::Fails { found: None, found_name: found_name.to_owned() });
+                    let found_name = found_name.to_owned();
+                    whole = Some((Spelling::Fails { found: None, found_name }, row));
                 }
                 continue;
             };
@@ -1481,7 +1626,7 @@ impl Check<'_, '_> {
             }) else {
                 if whole.is_none() {
                     let found_name = self.name(found.as_ref(), origin);
-                    whole = Some(Spelling::Fails { found, found_name });
+                    whole = Some((Spelling::Fails { found, found_name }, row));
                 }
                 continue;
             };
@@ -1490,17 +1635,19 @@ impl Check<'_, '_> {
                 _ if found != Some(ob.members[m].1) => {
                     let found_name = self.name(found.as_ref(), origin);
                     out[m] = Spelling::Fails { found, found_name };
+                    rows[m] = Some(row);
                 }
                 _ => out[m] = Spelling::Holds,
             }
         }
-        if let Some(fail) = whole {
-            for s in &mut out {
+        if let Some((fail, row)) = whole {
+            for (s, at) in out.iter_mut().zip(&mut rows) {
                 if !matches!(s, Spelling::Fails { .. }) {
                     *s = fail.clone();
+                    *at = Some(row);
                 }
             }
-            return out;
+            return (out, rows);
         }
         ties.sort_unstable();
         ties.dedup();
@@ -1523,7 +1670,51 @@ impl Check<'_, '_> {
                 }
             }
         }
-        out
+        (out, rows)
+    }
+
+    /// The front end's answer at `row` for the declaration whose key is `key`:
+    /// among those that the name there can denote, the one entity with that key
+    /// under the rules. Slip decides nothing else about which one is wanted.
+    fn ask(&mut self, query: &SpellingQuery<'_>, row: Row, key: Digest) -> Answer {
+        if let Some(refused) = query.refused() {
+            return refused;
+        }
+        let mut wanted: Option<DeclId> = None;
+        for entity in self.terminal(row).map(|name| query.denotable(name)).unwrap_or_default() {
+            // The origin is what an obligation has the key of.
+            let origin = written::origin(self.unit, entity);
+            if self.keys.key_id(origin) != Ok(key) {
+                continue;
+            }
+            match wanted {
+                Some(d) if self.keys.entity(d) == self.keys.entity(entity) => {}
+                Some(_) => return Answer::NotAsked(NotAsked::SeveralDeclarations),
+                None => wanted = Some(entity),
+            }
+        }
+        match wanted {
+            None => Answer::NotAsked(NotAsked::NoDeclaration),
+            // The walk says that another entity of the unit has the key too.
+            Some(_) if self.walk().collides(&key) => {
+                Answer::NotAsked(NotAsked::SeveralDeclarations)
+            }
+            Some(wanted) => query.ask(row.name, row.role, wanted),
+        }
+    }
+
+    /// The name that `row` writes: the identifier that the front end has for the
+    /// text of its span, else the name of what it found there (an operator).
+    fn terminal(&self, row: Row) -> Option<DeclName> {
+        let ast = self.input.ast;
+        let text = self.unit.sm().span_text(row.name);
+        if let Some(name) = text.and_then(|text| ast.symbols().get(text)) {
+            return Some(DeclName::ident(name));
+        }
+        let refs = &ast.written_refs;
+        let (id, of) = refs.iter().find(|(_, r)| r.range == row.name && r.role == row.role)?;
+        let found = of.found.or(of.entity).map(|d| ast.decls.get(ast.strip_shadow(d)).name());
+        found.or_else(|| refs.lookup_names(id).first().copied())
     }
 
     /// Whether `a` comes before `b` in the unit (Kiln's locations,
@@ -2491,7 +2682,7 @@ template<class T> int call",
                     Tie::NotABody | Tie::Unknown => true,
                 });
             }
-            check.head(&carried, &heads[0], expected[0].as_deref())
+            check.head(&carried, &heads[0], expected[0].as_deref()).0
         })
         .expect("the snippet parses")
     }

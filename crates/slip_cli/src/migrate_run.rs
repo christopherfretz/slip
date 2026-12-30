@@ -100,6 +100,7 @@ mod repairs;
 mod requal_chains;
 mod rollback;
 mod second;
+mod spelling_query;
 pub(crate) mod steps;
 mod sweep;
 mod unaccepted;
@@ -2691,6 +2692,9 @@ pub(crate) fn main(a: &MigrateRunArgs, out: &mut dyn Write, err: &mut dyn Write)
             let counts = decided.counts().into_iter();
             fields.extend(counts.map(|(name, n)| (name.to_owned(), json_u64(n as u64))));
             fields.extend(digest_fields.into_iter().map(|(name, of)| (name.to_owned(), of)));
+            if a.spelling_query {
+                fields.push(("spelling_query".into(), judge_driver.spelling_query.json()));
+            }
             if one_pass {
                 let last = rounds.last().and_then(|round| round.ladder_report.as_ref());
                 fields.extend(sweep::unwritten::summary(last));

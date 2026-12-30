@@ -11,14 +11,22 @@ const STANDARDS: [&str; 2] = ["c++17", "c++23"];
 const ENGINE: &[&str] =
     &["--closed-world", "--placement-assumptions", "--judged-control", "--unlisted-readonly"];
 
-/// The function of the unnamed namespace has C linkage, so its other declaration is the
-/// same entity, and no opening of the old root holds that one.
+/// Only the friend line declares the function. It has C linkage and is used, so its class
+/// stays, and the fold is given the class without its file. A class of an unnamed namespace
+/// is recorded with it, so no members fact holds the unit, and no fact has a file for it.
+/// Nothing defines the function: the program compiles, and does not link.
 pub(super) const UNPLACED: &str = "namespace legacy::proj {\n\
+    namespace { extern \"C\" { struct A { int v; friend int ext_get_(A *); }; } }\n\
+    int run() { A a{0}; return ext_get_(&a); }\n}\n\
+    int main() { return legacy::proj::run(); }\n";
+const NAME: &str = "legacy::proj::(anonymous namespace)::A";
+/// The example of these tests until WP-991 gave the function of the unnamed namespace one
+/// unit with its other declaration.
+const PLACED: &str = "namespace legacy::proj {\n\
     namespace { extern \"C\" { int ext_count_(); } int use() { return ext_count_(); } }\n\
     int run() { return use(); }\n}\n\
     extern \"C\" int ext_count_() { return 0; }\n\
     int main() { return legacy::proj::run(); }\n";
-const NAME: &str = "legacy::proj::(anonymous namespace)::ext_count_()";
 /// The elaborated type declares `legacy::Y` in a class body outside the namespace, and
 /// the extract refuses the whole file (`wp652_placed_class`).
 const REFUSED: &str = "namespace legacy { struct A { struct N; }; }\n\
@@ -104,6 +112,13 @@ fn gap_of(list: &Value) -> &Value {
     gap
 }
 
+/// The gap is that of [`UNPLACED`].
+fn is_unplaced(gap: &Value) {
+    assert_eq!(entities(gap), [[NAME, "subject", "stays"]]);
+    assert!(matches!(get_field(gap, "place"), Some(Value::Null)), "{gap:?}");
+    assert!(get_field(gap, "file_readers").is_none(), "{gap:?}");
+}
+
 fn count(list: &Value, what: &str) -> u64 {
     get_u64(get_field(list, "readers").unwrap(), what).unwrap()
 }
@@ -122,15 +137,30 @@ fn wp992_a_stayer_without_a_place_is_an_item_and_the_readers_are_judged() {
         assert_eq!(items(&list).len(), 1, "{list:?}");
         let said = get_str(gap, "message").unwrap();
         assert!(said.starts_with("fold: unit_unknown: owned stay-set unit "), "{said}");
-        assert_eq!(entities(gap), [[NAME, "subject", "stays"]]);
-        assert_eq!((file(gap), get_u64(gap, "file_readers")), ("m.cpp", Some(1)));
+        is_unplaced(gap);
         assert_eq!(get_u64(readers(gap), "count"), Some(0));
         let [step] = rows(gap, "resolutions") else { panic!("{gap:?}") };
         let line = format!("stay {NAME}");
         assert_eq!(get_str(step, "line"), Some(&*line));
         // KNOWN LIMIT: it stays already, so the line does not give it a place.
         let ran = run("stayer-stays", standard, &format!("{line}\n"), &[("m.cpp", UNPLACED)], &[]);
-        gap_of(&ran.writes_nothing(1));
+        is_unplaced(gap_of(&ran.writes_nothing(1)));
+    }
+}
+
+/// WP-991: the function with C linkage that an unnamed namespace declares was such a unit.
+/// It has a place now, and the run publishes.
+#[test]
+fn wp992_a_c_function_of_an_unnamed_namespace_is_no_plan_gap() {
+    for standard in STANDARDS {
+        let ran = run("placed", standard, "", &[("m.cpp", PLACED)], &[]);
+        assert_eq!((ran.code, ran.stop()), (0, "refusal_free"), "{}", ran.said);
+        assert!(!ran.said.contains("plan gaps"), "{}", ran.said);
+        assert!(get_field(&ran.summary, "plan_gaps").is_none());
+        assert!(!ran.root.join("rounds/conflicts.json").exists(), "{}", ran.said);
+        let patch = fs::read_to_string(ran.root.join("final.patch")).unwrap();
+        assert!(patch.contains("+namespace acme::proj {"), "{patch}");
+        assert!(patch.contains("return legacy::proj::ext_count_(); }"), "{patch}");
     }
 }
 
@@ -214,7 +244,11 @@ fn wp992_a_plan_gap_and_a_cause_of_another_reader_are_in_one_list() {
             let files = [("m.cpp", unit), ("c.cpp", TAKEN)];
             let ran = run(&format!("two-{name}"), standard, "", &files, &[]);
             let list = ran.writes_nothing(1);
-            assert_eq!(file(gap_of(&list)), "m.cpp", "{name}: {list:?}");
+            let gap = gap_of(&list);
+            match name {
+                "stayer" => is_unplaced(gap),
+                _ => assert_eq!(file(gap), "m.cpp", "{name}: {list:?}"),
+            }
             let others: Vec<_> =
                 items(&list).iter().filter(|i| get_str(i, "class") != Some("plan")).collect();
             let [taken] = others[..] else { panic!("{name}: {list:?}") };
@@ -259,7 +293,8 @@ fn wp992_a_plan_gap_and_an_opening_that_is_not_written_are_in_one_list() {
             let ran = run(&format!("opening-{name}"), standard, "", &files, more);
             let list = ran.writes_nothing(1);
             assert_eq!((count(&list, "total"), count(&list, "accepted")), (3, 3), "{list:?}");
-            assert_eq!((file(gap_of(&list)), items(&list).len()), ("m.cpp", 2), "{list:?}");
+            is_unplaced(gap_of(&list));
+            assert_eq!(items(&list).len(), 2, "{list:?}");
             let opening = items(&list).iter().find(|i| get_str(i, "class") != Some("plan"));
             let opening = opening.unwrap();
             assert_eq!(what(opening), ["spelling", "opening_not_written", "gap", "refused"]);
@@ -291,6 +326,7 @@ fn wp992_no_option_publishes_a_plan_with_a_gap() {
     ] {
         let ran = run("option", "c++17", "", &files, more);
         let list = ran.writes_nothing(1);
+        is_unplaced(gap_of(&list));
         assert_eq!(count(&list, "accepted"), 2, "{more:?}: {list:?}");
     }
 }

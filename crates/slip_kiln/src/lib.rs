@@ -6,7 +6,7 @@
 //!
 //! **No Kiln type outside [`kiln`], [`Unit`]'s methods, [`inclusions`],
 //! [`openings`], [`ranges`], [`readings`], [`sites`], [`snippet`],
-//! [`unit_symbols`] and [`written`].**
+//! [`spelling_query`], [`unit_symbols`] and [`written`].**
 //! The public interface is:
 //!
 //! - the parse task (`spec/model.md` §8.4): [`parse_observer`] (an
@@ -39,6 +39,9 @@
 //! - the module [`unit_symbols`]: the symbols that a named compiler gives a
 //!   unit's declarations and types, from Kiln's list, whose types name
 //!   Kiln's declarations and types (WP-851);
+//! - the module [`spelling_query`]: which spellings of a written name reach a
+//!   declaration, as the front end answers it, in the words of a shard
+//!   (WP-985);
 //! - the module [`fresh_name`]: what the records of a unit say of the two
 //!   names of a rename (`spec/landed/verify/WP-948.md`), whose types name no
 //!   Kiln type;
@@ -116,6 +119,12 @@ pub mod kiln {
         pub use kiln_driver::outcome::*;
     }
 
+    /// Which spellings reach a declaration at a written name, asked through
+    /// [`Unit::spelling_query`](crate::Unit::spelling_query) (WP-985).
+    pub mod spelling {
+        pub use kiln_driver::spelling::*;
+    }
+
     /// What a written qualified name holds between its components (Kiln
     /// `spec/ast.md` "Between the components of a written name"), asked
     /// through [`Unit::name_gaps`](crate::Unit::name_gaps).
@@ -140,6 +149,7 @@ pub mod directive_witnesses;
 pub mod observed_arms;
 pub mod openings;
 pub mod placement_checks;
+pub mod spelling_query;
 pub use parse::{PlacementDiscovery, PlacementPolicy, diagnostics, preprocess};
 pub mod readings;
 pub mod scan;
