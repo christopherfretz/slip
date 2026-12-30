@@ -636,7 +636,7 @@ fn s8_7_empty_selection_is_incomplete() {
 }
 
 // spec/exec.md §6 "Estimate": the first verify of a store starts each unit with an
-// estimate from the unit's peak in the map before it (rule 2, F = 2.5), and the next
+// estimate from the unit's peak in the map before it (rule 2, F = 3.5), and the next
 // verify with one from its peak in the first (rule 1, 1.25).
 #[test]
 fn s6_first_verify_is_estimated_from_the_map() {
@@ -659,7 +659,7 @@ fn s6_first_verify_is_estimated_from_the_map() {
     let first = Fixture::run_record(&first);
     assert_eq!(first.jobs.len(), 2);
     for (o, estimate) in estimates(&first) {
-        let expected = 2 * peak(&map, &o);
+        let expected = 14 * peak(&map, &o) / 5;
         assert_eq!(estimate, expected + expected / 4, "from the map");
     }
     let (second, _) = f.verify_report(&plan, &["--round", "1"]);

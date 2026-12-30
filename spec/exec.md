@@ -1005,6 +1005,14 @@ record, with its attempt number.
   removed once. Failures are ignored: the next exclusive open removes what
   is left (§2). The worker's process group is not searched for descendants
   (a worker runs the front end in its own process).
+- **Samples.** A worker is sampled from its `Ready` on. Before its `exec` a
+  new process shares the memory of the coordinator, and `/proc/<pid>/status`
+  gives the coordinator's size for it, which can be many times a worker's. The
+  coordinator can sample that early: the system lets it go on just before the
+  new process has its own memory. `Ready` comes from the worker's own program.
+  Until then the job counts with its estimate only (§6): no size of it is in
+  the pressure sum, compared with the cap, or recorded. The time limit counts
+  from the start of the attempt all the same.
 - **Run record.** Jobs in the order their attempts finished; `queued_ns`
   is from the start of `run` to the attempt's start; `wall_ns` to its
   finish; `cpu_ns` is the worker's (0 unless `Done`); `peak_rss` is the
@@ -1105,9 +1113,20 @@ number) and the machine's total memory, minus a reserve of the larger of
 **Estimate.** Each job has an estimate `e`, in bytes:
 
 1. the peak recorded for the same observer by the most recent run record in
-   the store for this phase, times 1.25; else
-2. `--estimate-base` (default 512 MiB) plus `--estimate-per-byte` (default
+   the store for this plan and phase, times 1.25; else
+2. the peak recorded for it by the most recent run record of the plan's other
+   phase, times `F` = 3.5; else
+3. `--estimate-base` (default 512 MiB) plus `--estimate-per-byte` (default
    64) times the main file's size.
+
+Rule 2 is for the first `verify` of a run: the maps before it have measured
+every unit, and the file's size says little about what a unit includes.
+`F` was measured on LLVM's Support library (WP-1030: 157 units, a run with
+`--judged-control --outcome-digest only`): the first `verify` of a unit needs 3.0
+times its peak in the map before it at the median, 3.3 times at the 99th
+percentile. With 3.5, 99 % of the units get an estimate that is at least their
+peak. An estimate that is too high costs a worker's start for some time; one that
+is too low costs the work of a worker that is killed.
 
 **Reservation.** A running job reserves `r = max(e, its sampled resident
 size)`. `R` is the sum of the reservations of running jobs.
@@ -1151,9 +1170,13 @@ queue of pending jobs, so a requeue at the head is its own act.
   `/sys/fs/cgroup`) and its ancestors, and `MemTotal` of `/proc/meminfo`.
 - **Estimate.** Rule 1 uses the largest `peak_rss` of any job of the
   observer in the most recent run record of the phase, any round
-  (`Store::latest_run`); 0 counts as unknown and falls to rule 2. `× 1.25`
-  is `p + p / 4`. A record that does not decode is ignored. All arithmetic
-  saturates.
+  (`Store::latest_run`), and rule 2 the same of the other phase; 0 counts as
+  unknown and falls to the next rule. Each observer falls alone: one that a
+  record lacks does not change the rule of the others. The pool chooses the
+  peak (`slip_exec::pool`); `estimate` gets one map, in which a peak of the
+  other phase is already multiplied by 14/5, and adds the quarter to
+  either: `× 1.25` is `p + p / 4`. A record that does not decode is ignored.
+  All arithmetic saturates.
 - **Pick.** With `B = 0`: the head of the queue (no admission, no caps, no
   decisions). Otherwise nothing while a running job runs alone; then the
   queue is scanned in order: a job that must run alone is admitted only

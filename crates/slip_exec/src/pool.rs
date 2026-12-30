@@ -566,7 +566,7 @@ pub fn run_with(
 /// What a peak measured in the other phase is multiplied by before
 /// [`admission::estimate`] adds its quarter, as a fraction: together the factor
 /// `F` of `spec/exec.md` §6 "Estimate", which has the measurement.
-const OTHER_PHASE: (u64, u64) = (2, 1);
+const OTHER_PHASE: (u64, u64) = (14, 5);
 
 /// The peak resident size to expect of each observer in `phase` (§6 "Estimate"):
 /// its peak in the most recent run record of `phase`, else its peak in the most

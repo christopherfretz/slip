@@ -1248,7 +1248,7 @@ fn s6_estimate_from_the_other_phase() {
     let store = open(&dir);
     publish_peaks(&store, PLAN, Phase::Map, 1, &[(&obs[0], 900 * MIB), (&obs[1], 900 * MIB)]);
     publish_peaks(&store, PLAN, Phase::Map, 2, &[(&obs[0], 100 * MIB), (&obs[1], 40 * MIB)]);
-    assert_eq!(verify_estimates(store, &obs), [250 * MIB, 100 * MIB]);
+    assert_eq!(verify_estimates(store, &obs), [350 * MIB, 140 * MIB]);
 }
 
 /// §6 "Estimate" rule 1 before rule 2: a peak of the phase itself wins, also when
@@ -1274,7 +1274,7 @@ fn s6_estimate_falls_back_unit_by_unit() {
     publish_peaks(&store, PLAN, Phase::Verify, 1, &[(&obs[0], 80 * MIB), (&obs[1], 0)]);
     let map = [(&obs[0], 40 * MIB), (&obs[1], 40 * MIB), (&obs[2], 40 * MIB)];
     publish_peaks(&store, PLAN, Phase::Map, 2, &map);
-    assert_eq!(verify_estimates(store, &obs), [100 * MIB, 100 * MIB, 100 * MIB, MIB]);
+    assert_eq!(verify_estimates(store, &obs), [100 * MIB, 140 * MIB, 140 * MIB, MIB]);
 }
 
 /// §6 "Estimate": the records of another plan say nothing.
