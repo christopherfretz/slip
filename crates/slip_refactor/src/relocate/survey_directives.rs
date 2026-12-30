@@ -35,6 +35,7 @@ use slip_model::migrate::{
 use slip_model::transform::FileClass;
 
 use super::holder::{Holder, HolderCache, unit_holding};
+use super::holds::refused_at;
 use super::survey_names::{first_ident_at, immediate_namespace};
 use super::{
     AliasRedecls, FileCache, NsCache, alias_scope, is_synthetic_or_invalid, unit_key, unit_key_why,
@@ -166,15 +167,17 @@ fn count_witnesses(record: &DirectiveWitnessRecord, counts: &mut BTreeMap<String
 /// the unit writes a directive this fact records (WP-245).
 #[derive(Default)]
 struct PathUnknown {
-    first: Option<String>,
+    /// What the reference names, and where that is written.
+    first: Option<(String, Loc)>,
     count: u64,
 }
 
 impl PathUnknown {
-    fn note(&mut self, ast: &Ast, referent: DeclId) {
+    fn note(&mut self, ast: &Ast, referent: DeclId, at: WrittenRefId) {
         self.count += 1;
         if self.first.is_none() {
-            self.first = Some(slip_digest::display_name(ast, referent));
+            let loc = ast.written_refs.get(at).range.lo;
+            self.first = Some((slip_digest::display_name(ast, referent), loc));
         }
     }
 }
@@ -467,7 +470,7 @@ pub(super) fn collect(
             continue;
         };
         if r.udir_path.is_fail_closed() {
-            path_unknown.note(ast, r.referent);
+            path_unknown.note(ast, r.referent, r.id);
         }
         if !is_namespace_like(ast, r.referent) {
             for &udir in path {
@@ -498,7 +501,7 @@ pub(super) fn collect(
             continue;
         };
         if fail_closed {
-            path_unknown.note(ast, referent);
+            path_unknown.note(ast, referent, inst.entry);
         }
         for &udir in path {
             reached_by_udir.entry(udir).or_default().record(unit_opt);
@@ -676,15 +679,16 @@ pub(super) fn collect(
     // its reach is unknown. Only a unit that writes such a directive fails (no fact is
     // written otherwise, and nothing reads the reach).
     if !udir_decls.is_empty()
-        && let Some(first) = path_unknown.first
+        && let Some((first, loc)) = path_unknown.first
     {
-        return Err(format!(
+        let why = format!(
             "lookup_unknown: {} reference(s) found through a using-directive path Kiln could \
              not verify (`FailClosed`, first: {first}), in a unit that writes a using-directive \
              under --from: which directives they reach is unknown (`spec/migrate.md` §2.2, \
              kind 21)",
             path_unknown.count
-        ));
+        );
+        return Err(refused_at(&why, sm, file_cache, loc));
     }
 
     // 3c. WP-255: Kiln's witnesses of each recorded directive, with every declaration

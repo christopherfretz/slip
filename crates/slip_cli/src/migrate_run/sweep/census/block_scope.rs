@@ -49,6 +49,7 @@ fn observations() -> (Vec<u8>, MembersFact, Vec<u8>) {
                 &ownership,
                 &path,
                 Some(&mut written),
+                false,
             )
             .unwrap();
             let blob =

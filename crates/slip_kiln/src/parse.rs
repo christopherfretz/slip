@@ -27,6 +27,7 @@ use slip_model::{
 use crate::check::{
     front_end_line, kiln_switch_in_environment, not_modelled, program, utf8_command,
 };
+use crate::inclusions::Inclusions;
 use crate::kiln::ast::Ast;
 use crate::kiln::lex::{Interner, LexOptions};
 use crate::kiln::oven::Oven;
@@ -158,7 +159,10 @@ pub struct PlacementDiscovery {
     pub groups: BTreeSet<crate::placement_checks::Group>,
     /// Waived finding (`placement_checks::hazard_record`) -> the keys whose
     /// admitted A8 answer carries it, and this command's instances in it.
+    /// Filled by [`Unit::take_placement_discovery`].
     pub hazards: crate::placement_checks::Hazards,
+    /// `hazards` while the unit collects them.
+    hazard_lines: crate::placement_checks::HazardLines,
     /// Keys whose findings were collected.
     pub hazard_keys: BTreeSet<Digest>,
 }
@@ -497,7 +501,7 @@ pub struct Unit<'r> {
     pp_record: Option<&'r PpRecord>,
     /// Extracted inclusion rows for units built without a live `PpRecord`
     /// (`Unit::of_snippet`, WP-180).
-    inclusions: Option<&'r crate::inclusions::Inclusions>,
+    inclusions: Option<&'r Inclusions>,
     lookups: Option<&'r Lookups>,
     /// The interner of the unit's identifiers and the lexer options of
     /// its preprocessor: what Kiln's lexer needs, read by
@@ -523,6 +527,8 @@ pub struct Unit<'r> {
     placement_checks: Option<&'r crate::placement_checks::Policy<'r>>,
     fact_placement: Option<PlacementPolicy<'r>>,
     placement_discovery: std::sync::Mutex<PlacementDiscovery>,
+    /// The files by name, for the lines of the waived findings.
+    file_names: std::sync::Mutex<crate::placement_checks::FileNames>,
     /// The front end's digest of what the unit resolved to; `None` without a
     /// live front end (a snippet, a kept parse).
     outcome: Option<&'r OutcomeOf<'r>>,
@@ -580,6 +586,7 @@ impl<'r> Unit<'r> {
             placement_checks: None,
             fact_placement: None,
             placement_discovery: std::sync::Mutex::default(),
+            file_names: std::sync::Mutex::default(),
             outcome: None,
             spelling: None,
             ask_name_dependencies: None,
@@ -602,10 +609,7 @@ impl<'r> Unit<'r> {
         self
     }
 
-    pub(crate) fn with_inclusions(
-        mut self,
-        inclusions: &'r crate::inclusions::Inclusions,
-    ) -> Unit<'r> {
+    pub(crate) fn with_inclusions(mut self, inclusions: &'r Inclusions) -> Unit<'r> {
         self.inclusions = Some(inclusions);
         self
     }
@@ -713,7 +717,7 @@ impl<'r> Unit<'r> {
     /// The translation unit's inclusion rows (`spec/verify.md` §2.1, WP-180),
     /// extracted from [`Unit::pp_record`] when recorded (or from a snippet's
     /// parse); `None` when the preprocessing record was not requested.
-    pub fn inclusions(&self) -> Option<&'r crate::inclusions::Inclusions> {
+    pub fn inclusions(&self) -> Option<&'r Inclusions> {
         self.inclusions
     }
 
@@ -1004,7 +1008,12 @@ impl<'r> Unit<'r> {
                 return None;
             }
             for hazard in report.waived_hazards() {
-                crate::placement_checks::record_hazard(&mut evidence.hazards, self, hazard, key);
+                crate::placement_checks::record_hazard(
+                    &mut evidence.hazard_lines,
+                    self,
+                    hazard,
+                    key,
+                );
             }
         }
         Some(answer)
@@ -1103,7 +1112,7 @@ impl<'r> Unit<'r> {
                     }
                     for hazard in report.waived_hazards() {
                         crate::placement_checks::record_hazard(
-                            &mut evidence.hazards,
+                            &mut evidence.hazard_lines,
                             self,
                             hazard,
                             *key,
@@ -1176,7 +1185,15 @@ impl<'r> Unit<'r> {
     pub fn take_placement_discovery(&self) -> PlacementDiscovery {
         let mut evidence =
             self.placement_discovery.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        std::mem::take(&mut *evidence)
+        let mut taken = std::mem::take(&mut *evidence);
+        std::mem::take(&mut taken.hazard_lines).fold(&mut taken.hazards);
+        taken
+    }
+
+    pub(crate) fn file_names(
+        &self,
+    ) -> std::sync::MutexGuard<'_, crate::placement_checks::FileNames> {
+        self.file_names.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Checks one external macro in this command under the observed-configuration
@@ -1530,6 +1547,7 @@ fn parse_observer_hooked<R: Send>(
             placement_checks: options.placement_checks,
             fact_placement: options.fact_placement,
             placement_discovery: std::sync::Mutex::default(),
+            file_names: std::sync::Mutex::default(),
             outcome: Some(&outcome),
             spelling: Some(&spelling),
             ask_name_dependencies: Some(&name_dependencies),

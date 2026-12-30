@@ -2603,6 +2603,8 @@ mod wp496_ladder;
 #[path = "migrate_run/wp512_created.rs"]
 mod wp512_created;
 
+#[path = "migrate_run/reread_definitions.rs"]
+mod reread_definitions;
 #[path = "migrate_run/wp495_census.rs"]
 mod wp495_census;
 #[path = "migrate_run/wp500_directives.rs"]
@@ -3874,12 +3876,16 @@ mod macro_written_unit;
 mod made_guide_unit;
 #[path = "migrate_run/name_gaps.rs"]
 mod name_gaps;
+#[path = "migrate_run/namespace_collision.rs"]
+mod namespace_collision;
 #[path = "migrate_run/openings_not_written.rs"]
 mod openings_not_written;
 #[path = "migrate_run/plan_gaps.rs"]
 mod plan_gaps;
 #[path = "migrate_run/printed_name_spaces.rs"]
 mod printed_name_spaces;
+#[path = "migrate_run/refused_units.rs"]
+mod refused_units;
 #[path = "migrate_run/refuted_name_holds.rs"]
 mod refuted_name_holds;
 #[path = "migrate_run/spelling_query.rs"]

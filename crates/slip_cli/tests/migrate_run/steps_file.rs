@@ -616,6 +616,33 @@ fn wp952_a_class_is_renamed_and_checked() {
     }
 }
 
+/// WP-998: a namespace is renamed by its own `--kind`, which the command has when the
+/// line has none. Its members follow. An empty one counts too.
+#[test]
+fn wp998_a_namespace_is_renamed_and_checked() {
+    let full = "namespace old { namespace x { inline int z = 3; } }\n\
+                namespace old { namespace x { inline int w = 0; } }\n\
+                int main() { return old::x::z + old::x::w; }\n";
+    let empty = "namespace old { namespace x { } inline int z = 3; }\n\
+                 int main() { return old::z; }\n";
+    for (tag, main, step) in [
+        ("kind", full, "rename old::x y namespace\n"),
+        ("none", full, "rename old::x y\n"),
+        ("empty", empty, "rename old::x y\n"),
+    ] {
+        let root = test_root(&format!("wp998-space-{tag}"));
+        let mut program = renaming(&root, "gnu++23", main);
+        // Another kind means another entity.
+        let why = "is not applied: there is no `old::y`; nothing is called `old::x`";
+        program.without_command("rename old::x y function\n", why);
+        let command = program.renames(step, "`old::x`");
+        assert!(command.contains(" --from old::x --to y --kind namespace "), "{command}");
+        assert_eq!(program.main, main.replace("namespace x", "namespace y").replace("::x", "::y"));
+        program.checked(step);
+        assert_eq!(program.values(), [3, 3]);
+    }
+}
+
 /// §2: what still has the old name is found, whatever it is. `slip rename` does not take
 /// these, so there is no command.
 #[test]
@@ -623,13 +650,6 @@ fn wp952_every_kind_of_owned_declaration_with_the_old_name_is_still_there() {
     let y = "namespace old { inline int y = 0; }\nint main() { return old::y; }\n";
     let needs = |kind: &str| format!("needs: rename-kind (`slip rename` takes no {kind})");
     for (tag, main, line, why) in [
-        (
-            "space",
-            "namespace old { namespace x { inline int z = 0; } }\n",
-            "x y",
-            needs("namespace"),
-        ),
-        ("empty-space", "namespace old { namespace x { } }\n", "x y", needs("namespace")),
         ("enumerator", "namespace old { enum E { x }; }\n", "x y", needs("enumerator")),
         ("scoped", "namespace old { enum class E { x, y }; }\n", "E::x y", needs("enumerator")),
         ("enum", "namespace old { enum x { A }; }\n", "x y", needs("enumeration")),
@@ -713,7 +733,6 @@ fn wp952_a_rename_is_of_the_owned_files() {
 #[test]
 fn wp952_a_declaration_without_a_record_is_not_checkable() {
     let lambda = "template <class T> auto x(T) -> decltype([] { return 0; }());";
-    let friend = "template <class T> friend auto x(T, S) -> decltype([] { return 0; }())";
     let place = "is not in the namespace of `--from`";
     let digest = "is indeterminate";
     for (tag, space, x, line, why) in [
@@ -722,13 +741,7 @@ fn wp952_a_declaration_without_a_record_is_not_checkable() {
         ("member", "neu", "struct S { int x(); int y(); };", "S::x y function", place),
         ("union", "old", "static union { int x; int z; };", "x y", "can be a data member"),
         ("lambda", "old", &format!("struct S {{ {lambda} int y(); }};"), "S::x y function", digest),
-        (
-            "friend",
-            "old",
-            &format!("struct S {{ {friend} {{ return 0; }} }};"),
-            "x y",
-            "no declaration of 1 reader",
-        ),
+        ("diagnosed", "old", "int x(); int z = nope;", "x y", "no declaration of 1 reader"),
     ] {
         let root = test_root(&format!("wp952-unrecorded-{tag}"));
         let main = format!(
@@ -741,6 +754,25 @@ fn wp952_a_declaration_without_a_record_is_not_checkable() {
         assert!(out.contains(why), "{tag}: {out}");
         program.without_command(&format!("rename {space}::{line}\n"), why);
     }
+}
+
+/// WP-1007 §4: the same where the extract refuses the unit for the declaration. The unit is an
+/// item of the list, which says that the line could not be checked for it.
+#[test]
+fn wp1007_a_rename_of_what_the_extract_refuses_is_not_checked() {
+    let main = "namespace old { struct S { template <class T> friend auto x(T, S) -> \
+                decltype([] { return 0; }()) { return 0; } }; int y(int) { return 0; } }\n\
+                namespace old { int moves() { return 0; } }\n\
+                int main() { return old::moves(); }\n";
+    let root = test_root("wp1007-unrecorded-friend");
+    let [item] = &renaming(&root, "c++20", main).refused("rename old::x y\n")[..] else {
+        panic!("not one item")
+    };
+    assert_eq!((text(item, "class"), text(item, "kind")), ("plan", "unit_unknown"));
+    let why = "unit_unknown: ownership_unkeyed: made entity old::x at ";
+    assert!(text(item, "message").starts_with(why), "{item:?}");
+    let unchecked = "the lines of the steps file could not be checked for this reader";
+    assert_eq!(text(item, "steps_file"), unchecked);
 }
 
 /// §1: a line that says no reason, and one in a run that writes no list.

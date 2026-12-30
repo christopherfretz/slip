@@ -444,6 +444,35 @@ fn s10_2_rename_a_qualified_name() {
     assert_eq!(run(&c), [Holds]);
 }
 
+// The qualifier of a `using enum` under a namespace rule: the next name
+// decides, as at any other resolved name (WP-998). Another namespace fails.
+#[test]
+fn wp998_the_qualifier_of_a_using_enum() {
+    let decls = |n: &str| {
+        format!(
+            "namespace a {{ namespace {n} {{ enum E {{ e }}; }} }}\nnamespace o {{ enum E {{ e }}; }}\n"
+        )
+    };
+    let pre = format!("{}namespace c {{ using enum a::b::E; }}\n", decls("b"));
+    for (used, holds) in [("a::«n»::E", true), ("«o»::E", false)] {
+        let direct = format!("{}namespace c {{ using enum {used}; }}\n", decls("n"));
+        let through =
+            format!("{}#define U(x) using enum x\nnamespace c {{ U({used}); }}\n", decls("n"));
+        for post in [direct, through] {
+            let post = [("main.cpp", &*post)];
+            let c = Case {
+                pre: Some(&[("main.cpp", &*pre)]),
+                std: "c++20",
+                renames: &[("a::b", "n")],
+                ..case(&post, &[Named("a::b")])
+            };
+            let got = run(&c);
+            assert_eq!(got == [Holds], holds, "{used}: {got:?}");
+            assert_eq!(fails(&got[0]).is_some(), !holds, "{used}: {got:?}");
+        }
+    }
+}
+
 // A member of a class template, renamed: the reference is to the member
 // of the instantiation; its origin is the pattern's member, whose mapped
 // key is the pre-image's (the explicit-instantiation question of the
