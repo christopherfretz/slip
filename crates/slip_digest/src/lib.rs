@@ -156,7 +156,7 @@
 //! which the pair tests check never happens).
 //!
 //! These are frames of the test profile only, which builds this crate at
-//! opt-level 1 (WP-1029; x86_64). At opt-level 0 the two tests measured
+//! opt-level 1 (WP-1029; `x86_64`). At opt-level 0 the two tests measured
 //! 8.6 MB and 14.5 MB where they now measure 5.6 MB and 6.6 MB. The worker
 //! package must measure the release profile, on the corpus, before
 //! `STACK_SIZE` (and the scheme that runs `digest`) is fixed.
