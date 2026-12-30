@@ -271,13 +271,13 @@ fn an_opening_that_is_refused_again_stays_whole() {
     for standard in STANDARDS {
         let run = run("again-holds", &again, standard, &[ENGINE, &[ASSUME]].concat(), &[]);
         let want = [2, 3].map(|plan| (plan, vec![(3, "cleared")]));
-        assert_eq!(states(&run.summary), want, "{standard}");
+        assert_eq!(states(run.keeping()), want, "{standard}");
     }
     for mode in [ENGINE, LADDERS] {
         let run = run("again-text", &again, STANDARDS[0], &[mode, &[ASSUME]].concat(), &[]);
         for step in ["named in the refusal", "the whole opening"] {
             let line = format!(": 1 mover(s) stay, stay_not_honoured ({step})\n");
-            assert_eq!(run.out.matches(&line).count(), 1, "{}", run.out);
+            assert_eq!(run.keeping_said().matches(&line).count(), 1, "{}", run.keeping_said());
         }
     }
     // A class that only a friend line of `Low` names stays with `Low` (WP-740).

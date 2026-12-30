@@ -4,7 +4,7 @@
 //! and both must return the same value.
 use super::built::{gcc, gcc_13, with_linker};
 use super::wp463_ladders::{report, rows};
-use super::wp571_split::{Run, migrate_at, migrate_limited, migrate_within};
+use super::wp571_split::{Run, listed_first, migrate_at, migrate_limited, migrate_within};
 use super::wp584_compilers::{code_at, published};
 use super::wp584_operators::write_image;
 use super::wp610_equal_texts::pinned;
@@ -656,7 +656,8 @@ int main() { return legacy::look(legacy::N{3}) - 3; }
     }
 }
 
-/// The policy keeps `FE`, whose type is local to `make`. `make` stays too.
+/// The policy keeps `FE`, whose type is local to `make`. `make` stays too, and the run
+/// publishes once it is declared (WP-980).
 #[test]
 fn wp636_the_function_behind_a_staying_type_stays_too() {
     for (name, make, unit) in [
@@ -674,11 +675,13 @@ namespace legacy {{ int unrelated() {{ return 0; }} }}
         );
         let policy = "stay legacy::FE\nstay legacy::a\nstay legacy::g\n";
         for standard in STANDARDS {
-            let run = run(&format!("behind-{name}"), standard, &main, &[], policy);
+            let tag = format!("wp636-behind-{name}-{standard}");
+            let (first, lines) = listed_first(standard, &tag, &main, &[], policy, JUDGED, &[unit]);
+            assert_eq!(stays(&first), [(vec![unit], "opening", vec![])], "{name}");
+            let run = run(&format!("behind-{name}"), standard, &main, &[], &lines);
             assert_eq!(run.stop(), "refusal_free", "{name}: {:?}", run.summary);
             assert_eq!(run.code, 7, "{name}");
-            assert_eq!(stays(&run.summary), [(vec![unit], "opening", vec![])], "{name}");
-            assert_eq!(pinned(&run), [unit], "{name}");
+            assert_eq!(pinned(&run), [""; 0], "{name}");
             assert_eq!(run.side("movers").len(), 1, "{name}");
             gcc_agrees(standard, &run);
         }

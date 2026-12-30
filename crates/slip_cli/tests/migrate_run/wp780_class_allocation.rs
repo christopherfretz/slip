@@ -437,9 +437,9 @@ fn a_class_that_make_unique_allocates_in_another_unit_stays_in_a_closed_world() 
     }
 }
 
-/// The judge rejects the first image, and the run folds again with one more
-/// unit that stays. The second fold knows the closed world too: `f` stays
-/// alone, and the class moves.
+/// The run folds again with one more unit that stays (WP-726). The second fold knows
+/// the closed world too: `f` stays alone, and the class moves. Only with `--back-out` is
+/// that image published (WP-980).
 #[test]
 fn a_class_that_is_only_placed_moves_when_the_run_folds_again() {
     fn programs() -> Vec<Program> {
@@ -448,6 +448,7 @@ fn a_class_that_is_only_placed_moves_when_the_run_folds_again() {
         let body = "new (*this) Ent(1); if (legacy::f() != 3) return 1;";
         vec![Program { unit, ..program("again", CTOR, "private", "", body) }]
     }
+    let _back_out = back_out::back_out();
     for standard in STANDARDS {
         let options = [&["--judged-control"][..], CLOSED].concat();
         let ran = migrate("again", standard, programs(), &options, |_| ());

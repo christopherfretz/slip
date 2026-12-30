@@ -3868,6 +3868,8 @@ mod look_past;
 mod look_past_keys;
 #[path = "migrate_run/name_gaps.rs"]
 mod name_gaps;
+#[path = "migrate_run/openings_not_written.rs"]
+mod openings_not_written;
 #[path = "migrate_run/printed_name_spaces.rs"]
 mod printed_name_spaces;
 #[path = "migrate_run/refuted_name_holds.rs"]
@@ -3887,5 +3889,7 @@ mod unreached_asm;
 #[path = "migrate_run/unsearched_places.rs"]
 mod unsearched_places;
 
+#[path = "migrate_run/wp989_literal_then_macro.rs"]
+mod wp989_literal_then_macro;
 #[path = "migrate_run/written_stays.rs"]
 mod written_stays;

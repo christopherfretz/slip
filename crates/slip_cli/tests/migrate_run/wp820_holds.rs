@@ -1,7 +1,7 @@
 //! WP-820. The ledger of a run: each hold with its origin, its plan, and
 //! whether it cured what it answered (`spec/landed/migrate/WP-820.md`).
 use super::wp463_ladders::rows;
-use super::wp571_split::{OPEN, Run, USER as SPLIT_USER, migrate_limited};
+use super::wp571_split::{OPEN, Run, USER as SPLIT_USER, listed_first, migrate_limited};
 use super::wp636_rejected_readers::{ALONE, chain};
 use super::wp636_stays::{control, kept_by_the_ledger, same_value};
 use super::*;
@@ -220,10 +220,12 @@ fn wp820_a_tie_cause_is_in_no_class() {
     );
     let extra = [("b.cpp", SPLIT_USER)];
     let options = ["--judged-control"];
-    let run = migrate_limited("5", &["-std=c++20"], "wp820-tie-class", &main, &extra, "", &options);
+    let tag = "wp820-tie-class";
+    let (first, lines) = listed_first("c++20", tag, &main, &extra, "", &options, &["legacy::f()"]);
+    let run = migrate_limited("5", &["-std=c++20"], tag, &main, &extra, &lines, &options);
     assert_eq!(run.stop(), "refusal_free", "{:?}", run.summary);
     same_value("c++20", &run.root, &run.summary, 0);
-    let census = get_field(&run.summary, "stayer_census").unwrap();
+    let census = get_field(&first, "stayer_census").unwrap();
     let counts = |field| {
         let counts = get_field(census, field).unwrap().as_object().unwrap().iter();
         counts.map(|(name, n)| (name.as_str(), n.as_u64().unwrap())).collect::<Vec<_>>()
@@ -258,9 +260,11 @@ fn wp820_each_step_of_a_chain_is_a_hold_with_its_own_origin() {
 }
 
 /// Rules 2 and 3 for a step before any judgment (WP-726): the origin is the
-/// opening that is not written. `F` stays because of `f`, a friend of it.
+/// opening that is not written. `F` stays because of `f`, a friend of it. Only with
+/// `--back-out` is that image published (WP-980).
 #[test]
 fn wp820_an_opening_that_is_not_written_is_an_origin() {
+    let _back_out = back_out::back_out();
     let tied = "namespace legacy { struct F { friend void f(); }; }\n";
     for (name, tied, with) in [("opening", "", None), ("opening-tied", tied, Some("legacy::F"))] {
         let main = format!(
