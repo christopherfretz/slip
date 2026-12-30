@@ -3903,3 +3903,5 @@ mod unsearched_places;
 mod wp989_literal_then_macro;
 #[path = "migrate_run/written_stays.rs"]
 mod written_stays;
+#[path = "migrate_run/zz_wp1009_probe.rs"]
+mod zz_wp1009_probe;
