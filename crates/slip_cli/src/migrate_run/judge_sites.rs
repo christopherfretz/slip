@@ -520,6 +520,8 @@ pub(super) fn bind(
     }
     overlay.spellings.sort_unstable();
     overlay.spellings.dedup();
+    // Many readers ask for one slot, so most of the room is not used.
+    overlay.spellings.shrink_to_fit();
 
     let mut sites = Vec::with_capacity(work.len());
     for (site, choice, range) in work {
@@ -580,6 +582,7 @@ pub(super) fn bind(
         });
     }
     overlay.spelling_roles.sort_unstable();
+    overlay.spelling_roles.shrink_to_fit();
     sites
 }
 

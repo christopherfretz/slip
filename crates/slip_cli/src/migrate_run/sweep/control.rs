@@ -16,6 +16,7 @@ use std::rc::Rc;
 mod audit;
 mod compare;
 pub(in super::super) mod conflicts;
+mod frame;
 mod front_end;
 mod late;
 mod past;
@@ -25,6 +26,7 @@ mod rows;
 mod stay;
 mod written;
 use compare::Measured;
+use frame::Frame;
 use image::{Declare, Refused};
 pub(super) use late::Failed;
 pub(super) use past::LookPast;
@@ -32,104 +34,6 @@ use prepare::Prepared;
 pub(super) use stay::Narrow;
 
 type Control = protocol::Control<Prepared, Measured>;
-
-/// All of the projection that a trial can change.
-struct Frame {
-    splits: BTreeMap<Site, BTreeSet<blame::directives::Split>>,
-    paired: BTreeSet<Site>,
-    nominations: BTreeMap<Site, BTreeSet<directives::Choice>>,
-    guards: BTreeMap<Site, (Digest, String)>,
-    ladders: Ladders,
-    trials: Trials,
-    withdrawal: withdraw::Withdrawal,
-    checked_slots: BTreeMap<Site, SiteAnswer>,
-    base_readers: BTreeMap<Site, BTreeSet<Digest>>,
-    pins: BTreeSet<Digest>,
-    held: BTreeMap<Digest, Hold>,
-}
-
-impl Frame {
-    // No `..`: whoever adds a field to the projection decides here whether a
-    // failed trial has to undo it.
-    fn capture(p: &Projection) -> Self {
-        let Projection {
-            splits,
-            paired,
-            nominations,
-            guards,
-            ladders,
-            trials,
-            withdrawal,
-            checked_slots,
-            base_readers,
-            pins,
-            held,
-            // Facts of the map. No comparison writes them.
-            declarations: _,
-            definitions: _,
-            stringized: _,
-            refusals: _,
-            refused: _,
-            contested: _,
-            // The same, but for `directive_sites` and `alias_slots`, which each
-            // comparison fills afresh before it reads them.
-            survey: _,
-            // Records of the whole run, for the report.
-            trace: _,
-            blame: _,
-            impacts: _,
-            evidence: _,
-            history: _,
-            steps: _,
-            explain: _,
-            // Only the ladder loop's repairs read or write it.
-            exhausted_units: _,
-            // Set once, from the published comparison.
-            placement: _,
-            last_round: _,
-        } = p;
-        Self {
-            splits: splits.clone(),
-            paired: paired.clone(),
-            nominations: nominations.clone(),
-            guards: guards.clone(),
-            ladders: ladders.clone(),
-            trials: trials.clone(),
-            withdrawal: withdrawal.clone(),
-            checked_slots: checked_slots.clone(),
-            base_readers: base_readers.clone(),
-            pins: pins.clone(),
-            held: held.clone(),
-        }
-    }
-
-    fn restore(&self, p: &mut Projection) {
-        let Self {
-            splits,
-            paired,
-            nominations,
-            guards,
-            ladders,
-            trials,
-            withdrawal,
-            checked_slots,
-            base_readers,
-            pins,
-            held,
-        } = self;
-        p.splits.clone_from(splits);
-        p.paired.clone_from(paired);
-        p.nominations.clone_from(nominations);
-        p.guards.clone_from(guards);
-        p.ladders.clone_from(ladders);
-        p.trials.clone_from(trials);
-        p.withdrawal.clone_from(withdrawal);
-        p.checked_slots.clone_from(checked_slots);
-        p.base_readers.clone_from(base_readers);
-        p.pins.clone_from(pins);
-        p.held.clone_from(held);
-    }
-}
 
 struct Engine<'a, 'b> {
     p: &'a mut Projection,
@@ -229,7 +133,7 @@ impl protocol::Driver for Engine<'_, '_> {
         if !self.apply(&c.judgment.evidence.frame, deltas) {
             return Ok(None);
         }
-        let image = self.prepare(None)?.ok();
+        let image = self.prepare_like(None, Some(&c.judgment.evidence.frame))?.ok();
         self.late.image = image.as_ref().map(|image| image.id);
         if let Some(id) = self.late.image {
             self.front_end.projected(id, &self.p.ladders);

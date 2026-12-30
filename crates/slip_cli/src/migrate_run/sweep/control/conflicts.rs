@@ -871,7 +871,7 @@ pub(super) fn refuted(tried: &mut Tried, m: &Measured) {
     }
     let found: BTreeSet<_> = m.found.iter().map(|f| (&f.path[..], f.at)).collect();
     for at in sites {
-        let Some(ladder) = m.frame.ladders.sites.get(at) else { continue };
+        let Some(ladder) = m.frame.sites.get(at) else { continue };
         let mut kinds = BTreeSet::new();
         for (reader, asked) in m.requests.get(at).into_iter().flatten() {
             for row in asked {

@@ -496,6 +496,26 @@ pub struct Ladders {
 }
 
 impl Ladders {
+    /// All but [`Ladders::sites`], for who keeps those in another form.
+    pub fn without_sites(&self) -> Self {
+        let Self { bodies, nominations, repairs, sites: _, units, unwritable, dropped } = self;
+        Self {
+            bodies: bodies.clone(),
+            nominations: nominations.clone(),
+            repairs: repairs.clone(),
+            sites: BTreeMap::new(),
+            units: units.clone(),
+            unwritable: unwritable.clone(),
+            dropped: dropped.clone(),
+        }
+    }
+
+    /// Make all but the sites what `other` has.
+    pub fn restore_but_sites(&mut self, other: &Self) {
+        let sites = std::mem::take(&mut self.sites);
+        *self = Self { sites, ..other.without_sites() };
+    }
+
     /// A joined definition has one contributing input, even if all map
     /// shards contain that definition and many expansions of its body.
     pub fn body_claims(&self, observer: Digest) -> impl Iterator<Item = &Range> {
