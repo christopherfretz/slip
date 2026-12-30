@@ -572,6 +572,29 @@ template <class T> int f(T t) {
     assert_eq!(large, [(Compiled, 5, range.clone()), (NotCompiled, 4, put.clone())]);
 }
 
+/// The callee of a dependent call is a lookup of the row with the path of a namespace
+/// as it is without one. With the path of a class, or not as a callee, it is none (WP-973).
+#[test]
+fn a_callee_with_the_path_of_a_namespace_is_a_place() {
+    let lib = "struct S {};
+namespace n { template <class X, class T> int put(T, int) { return 1; }
+struct Q { template <class X, class T> static int put(T, int) { return 1; } }; }
+using namespace n;\n";
+    let name = "template <class> int f(type-parameter-0-0)";
+    let of = |callee: &str| {
+        let f = format!("template <class T> int f(T t) {{ return {callee}(t, 1); }}\n");
+        lookups(&format!("{lib}{f}template int f(S);"), name)
+    };
+    for callee in ["put<S>", "n::put<S>", "::n::put<S>"] {
+        let found = of(callee);
+        let [(HolderKind::Compiled, 5, units)] = &found[..] else { panic!("{callee}: {found:?}") };
+        assert_eq!(units.len(), 1, "{callee}");
+    }
+    for callee in ["n::Q::put<S>", "(n::put<S>)"] {
+        assert!(of(callee).iter().all(|h| h.2.is_empty()), "{callee}: {:?}", of(callee));
+    }
+}
+
 /// A lambda in a specialization, and a member of a class in it, are functions of
 /// their own. That the one around them is compiled does not say that they are.
 #[test]

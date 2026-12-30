@@ -12,10 +12,10 @@ use slip_model::digests::{
 use slip_model::keys::{Key, KeyKind, Name, Parent, Rule, RuleTable};
 use slip_model::names::Names;
 use slip_model::relaxed::{
-    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING, ChangedSite, Gap,
-    RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING, SCOPED_NON_MOVING, SCOPED_RULE,
-    SCOPED_STAYER, SCOPED_UNRELATED, SetElem, SiteKind, frame_digest, pattern_digest,
-    payload_digest, relaxed_digest, set_payload_digest, text_digest,
+    Accepted, CHANGED_EXPOSED, CHANGED_MAIN_FILE, CHANGED_OWNED, CHANGED_STRING, CallForm,
+    ChangedSite, Gap, RelaxedSite, RelaxedUnit, SCOPED_ENCLOSING, SCOPED_EXISTING,
+    SCOPED_NON_MOVING, SCOPED_RULE, SCOPED_STAYER, SCOPED_UNRELATED, SetElem, SiteKind,
+    frame_digest, pattern_digest, payload_digest, relaxed_digest, set_payload_digest, text_digest,
 };
 use slip_model::verdict::{FindingKind, Verdict, VerdictKind};
 use slip_model::{Counter, Digest, Outcome, Phase, Shard, Status};
@@ -57,6 +57,7 @@ fn set_site(keep: bool, rows: u64, hider: bool, elems: Vec<SetElem>) -> RelaxedS
         spaces: Vec::new(),
         text: None,
         gap: None,
+        call: None,
     }
 }
 
@@ -75,6 +76,7 @@ fn string_site(payload_bytes: &[u8], marks: Vec<u64>) -> RelaxedSite {
         spaces: Vec::new(),
         text: Some(text_digest(payload_bytes)),
         gap: None,
+        call: None,
     }
 }
 
@@ -1132,6 +1134,7 @@ fn step_2r_refuses_set_site_payload_mismatch() {
         spaces: Vec::new(),
         text: None,
         gap: None,
+        call: None,
     };
     let ru_post_dup = vec![relaxed_unit(GroupClass::Declared, 1, 0x11, b"sp", vec![dup_post_site])];
     let cmp3 = compare_groups_relaxed(
@@ -2777,6 +2780,52 @@ fn a_row_that_only_the_classes_refuse_is_marked() {
     // An element without a key can be told only by the comparison.
     let keyless = with(&[a, stayer(b"local", None)]);
     assert_eq!(declared_row((&one, &keyless), same), (vec![d(1)], gained));
+}
+
+/// WP-973: the callee of a call that found one set, bare in one image and with a path in the
+/// other, is marked in both directions. The declaration of a set without a key, two sets, two
+/// paths, a form in one image alone and a set that has to stay refuse.
+#[test]
+fn a_callee_is_marked_only_with_one_set_and_two_forms() {
+    let (a, b) = (stayer(b"a", Some(0x51)), stayer(b"b", Some(0x52)));
+    let form = |elems: &[SetElem], path: bool, spelling: u8| RelaxedSite {
+        call: Some(CallForm { path, spelling: d(spelling) }),
+        ..set_of(elems)
+    };
+    let one = std::slice::from_ref(&a);
+    let (bare, path) = (form(one, false, 1), form(one, true, 2));
+    let same = (&b"sp"[..], &b"sp"[..]);
+    let row = |pre: &RelaxedSite, post: &RelaxedSite| {
+        declared_row((std::slice::from_ref(pre), std::slice::from_ref(post)), same)
+    };
+    let marked = RelaxedStats { refused: 1, sets_only: 1, ..RelaxedStats::default() };
+    let lost = RelaxedStats { lost: 1, ..marked };
+    assert_eq!(row(&bare, &path), (vec![d(1)], lost));
+    let gained = RelaxedStats { gained: 1, ..marked };
+    assert_eq!(row(&path, &bare), (vec![d(1)], gained));
+
+    let refused = (vec![], RelaxedStats { refused: 1, refused_site: 1, ..RelaxedStats::default() });
+    let two = [a.clone(), b.clone()];
+    let keyless = [stayer(b"a", None)];
+    for (pre, post) in [
+        (bare.clone(), form(&two, true, 2)),
+        (form(&two, false, 1), path.clone()),
+        (bare.clone(), form(std::slice::from_ref(&b), true, 2)),
+        (form(&[], false, 1), form(&[], true, 2)),
+        (form(&keyless, false, 1), form(&keyless, true, 2)),
+        (path.clone(), form(one, true, 3)),
+        (path.clone(), form(&two, true, 2)),
+        (bare.clone(), form(one, false, 3)),
+        (set_of(one), path.clone()),
+        (bare.clone(), set_of(one)),
+    ] {
+        assert_eq!(row(&pre, &post), refused, "{pre:?} {post:?}");
+        assert_eq!(row(&post, &pre), refused, "{post:?} {pre:?}");
+    }
+    let mut keep = path;
+    keep.keep = true;
+    let kept = RelaxedStats { refused: 1, refused_keep: 1, ..RelaxedStats::default() };
+    assert_eq!(row(&bare, &keep), (vec![], kept));
 }
 
 /// WP-875: beside a set that only its classes refuse, a set that has to stay

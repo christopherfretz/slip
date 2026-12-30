@@ -877,12 +877,6 @@ struct PendingFile<'a> {
     extensions: Vec<FactRow>,
 }
 
-/// The unit id of an unnamed unit of `file`'s blob (design 232r §3.1): its key, or
-/// `local_unit_key(key, file)` when it is TU-local.
-fn unnamed_unit_id(u: &UnnamedUnit, file: &[u8]) -> Digest {
-    if u.tu_local() { local_unit_key(&u.key, file) } else { u.key }
-}
-
 /// Whether an unnamed unit of `op` stays: its text stays, in an `AllStayers` root or in a
 /// stayer run of its `Mixed` opening that is not refused (`spec/migrate.md` §2.2). Its
 /// side is positional; it has no stay reason of its own.
@@ -929,7 +923,7 @@ fn unnamed_collisions(files: &[PendingFile<'_>]) -> Vec<ContentKeyCollision> {
     for (fi, pf) in files.iter().enumerate() {
         for op in &pf.openings {
             for u in &op.acc.unnamed {
-                let id = unnamed_unit_id(u, pf.file);
+                let id = u.unit_id(pf.file);
                 let side = if unnamed_stays(pf, op, u) { &mut staying } else { &mut moving };
                 side.entry(id).or_insert((fi, u.lo));
             }
@@ -3513,7 +3507,7 @@ fn fold_from_summary(
     };
 
     // Pass 5c: export the staying unnamed units (to `kept` by key, or to `local_kept` by
-    // `(key, file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
+    // `(key, scope_file)` when TU-local; design 232r §3.1), and build the `FileBasisPart`s.
     let mut macro_block_pins = BTreeMap::<_, BTreeSet<_>>::new();
     for pf in pending_files {
         let stays: Vec<Vec<bool>> = pf
@@ -3527,14 +3521,14 @@ fn fold_from_summary(
                 if !stays {
                     continue;
                 }
-                let id = unnamed_unit_id(u, pf.file);
+                let id = u.unit_id(pf.file);
                 entries_map.entry(id).or_insert_with(|| vec![StayReason::S7Primary]);
                 prov.entry((id, StayReason::S7Primary)).or_insert_with(|| Prov {
                     at: Some((pf.file.clone(), u.lo)),
                     ..Prov::arm("unnamed_positional")
                 });
-                if u.tu_local() {
-                    local_kept_set.insert(LocalResident { key: u.key, file: pf.file.clone() });
+                if let Some(scope) = u.scope_file(pf.file) {
+                    local_kept_set.insert(LocalResident { key: u.key, file: scope.to_vec() });
                 } else {
                     kept_set.insert(u.key);
                 }

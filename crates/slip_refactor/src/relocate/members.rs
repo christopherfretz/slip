@@ -98,9 +98,6 @@ struct OpeningState {
     unkeyed_set: BTreeSet<UnkeyedUnit>,
     /// WP-232: keyed unnamed/content-keyed units at member spans (`NamespaceOpening::unnamed`).
     unnamed_set: BTreeSet<UnnamedUnit>,
-    /// WP-232 (design 232r §3.1): the files the TU-local units of `unnamed_set` are
-    /// scoped by (`Keys::unit_id_and_file`); the opening's own file, or the extract fails.
-    unnamed_scopes: BTreeSet<Vec<u8>>,
     /// FR10: `(lo, hi, unit entity)` of every unit with no key recorded here, for the
     /// keyed units tied to a keyless one (`FriendTies::by_keyless_unit`).
     keyless_ents: Vec<(u64, u64, DeclId)>,
@@ -516,7 +513,7 @@ pub(super) fn collect(
                             st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key });
                         }
                         for (u, _, _) in sub.unnamed {
-                            add_unnamed(st, ilo, ihi, u);
+                            add_unnamed(st, &cand.file_path, (ilo, ihi), u);
                         }
                         for (ent, why) in sub.keyless {
                             st.record_keyless(ast, (ilo, ihi), false, ent, why);
@@ -547,7 +544,7 @@ pub(super) fn collect(
                         st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
                     }
                     for (u, _, _) in sub.unnamed {
-                        add_unnamed(st, mlo, mhi, u);
+                        add_unnamed(st, &cand.file_path, (mlo, mhi), u);
                     }
                     let is_macro = m_ext.full.lo.is_macro() || m_ext.full.hi.is_macro();
                     st.note_macro_ends(sm, m_ext.full, (mlo, mhi));
@@ -612,7 +609,7 @@ pub(super) fn collect(
                     st.members_set.insert(MemberUnit { lo: mlo, hi: mhi, key });
                 }
                 for (u, _, _) in sub.unnamed {
-                    add_unnamed(st, mlo, mhi, u);
+                    add_unnamed(st, &cand.file_path, (mlo, mhi), u);
                 }
                 continue;
             }
@@ -646,7 +643,7 @@ pub(super) fn collect(
                             Err(why) => st.record_keyless(ast, (ilo, ihi), false, mu.unit, why),
                         }
                         for (u, _, _) in mu.unnamed {
-                            add_unnamed(st, ilo, ihi, u);
+                            add_unnamed(st, &cand.file_path, (ilo, ihi), u);
                         }
                         // WP-220 fix round 4: its using-shadows, as below.
                         for (k, _) in mu.shadows {
@@ -697,7 +694,7 @@ pub(super) fn collect(
                     Err(why) => st.record_keyless(ast, (mlo, mhi), is_macro, mu.unit, why),
                 }
                 for (u, _, _) in mu.unnamed {
-                    add_unnamed(st, mlo, mhi, u);
+                    add_unnamed(st, &cand.file_path, (mlo, mhi), u);
                 }
                 // WP-220 fix round 4 (design 220r2 §4, contract E1 of
                 // `spec/migrate.md` §5.2): a namespace-scope using-declaration's
@@ -798,7 +795,7 @@ pub(super) fn collect(
                             Err(why) => st.record_keyless(ast, (lo, hi), false, mu.unit, why),
                         }
                         for (u, _, _) in mu.unnamed {
-                            add_unnamed(st, lo, hi, u);
+                            add_unnamed(st, &candidates[ci].file_path, (lo, hi), u);
                         }
                         // Closing commit (contract E1): its using-shadows at the same home
                         // span, as on the direct, W1 and subtree paths.
@@ -938,7 +935,7 @@ pub(super) fn collect(
                     }
                     if unnamed_here {
                         for (u, _, _) in mu.unnamed {
-                            add_unnamed(st, mlo, mhi, u);
+                            add_unnamed(st, &candidates[cand_idx].file_path, (mlo, mhi), u);
                         }
                     }
                     if is_macro && !mu.shadows.is_empty() {
@@ -984,7 +981,7 @@ pub(super) fn collect(
                         }
                     }
                     for (u, _, _) in &mu.unnamed {
-                        add_unnamed(st, ilo, ihi, u.clone());
+                        add_unnamed(st, &candidates[cand_idx].file_path, (ilo, ihi), u.clone());
                     }
                     for &(k, _) in &mu.shadows {
                         st.members_set.insert(MemberUnit { lo: ilo, hi: ihi, key: k });
@@ -1309,10 +1306,7 @@ pub(super) fn collect(
                     has_skipped_group,
                     in_included_root: cand.in_included_root,
                     unkeyed: st.unkeyed_set.into_iter().collect(),
-                    unnamed: {
-                        unnamed_scopes_check(&st.unnamed_scopes, &path)?;
-                        unnamed_list(st.unnamed_set, &path)?
-                    },
+                    unnamed: unnamed_list(st.unnamed_set, &path)?,
                 });
             }
             std::collections::btree_map::Entry::Occupied(mut o) => {
@@ -1340,7 +1334,6 @@ pub(super) fn collect(
                 let unkeyed: BTreeSet<UnkeyedUnit> =
                     std::mem::take(&mut op.unkeyed).into_iter().chain(st.unkeyed_set).collect();
                 op.unkeyed = unkeyed.into_iter().collect();
-                unnamed_scopes_check(&st.unnamed_scopes, &path)?;
                 let unnamed: BTreeSet<UnnamedUnit> =
                     std::mem::take(&mut op.unnamed).into_iter().chain(st.unnamed_set).collect();
                 op.unnamed = unnamed_list(unnamed, &path)?;
@@ -2487,35 +2480,29 @@ fn build_anon_union_objects(
 /// the file its unit id is scoped by when it is TU-local (`Keys::unit_id_and_file`).
 type UnnamedKey = (Digest, u8, Option<Vec<u8>>);
 
-/// Records the unnamed unit `ukey` at the member span `lo..hi` of `st`.
-fn add_unnamed(st: &mut OpeningState, lo: u64, hi: u64, (key, flags, scope): UnnamedKey) {
-    st.unnamed_set.insert(UnnamedUnit { lo, hi, key, flags });
-    st.unnamed_scopes.extend(scope);
+/// Records the unnamed unit `ukey` at the member span `lo..hi` of `st`, an opening in
+/// `path`. A header included inside the opening scopes the TU-local units it writes by
+/// itself (WP-988): the unit keeps that file, which its unit id is made with.
+fn add_unnamed(
+    st: &mut OpeningState,
+    path: &[u8],
+    (lo, hi): (u64, u64),
+    (key, flags, scope): UnnamedKey,
+) {
+    let scope = scope.filter(|file| file != path);
+    st.unnamed_set.insert(UnnamedUnit { lo, hi, key, flags, scope });
 }
 
-/// The extract fails closed when a TU-local unnamed unit of the opening in `path` has
-/// its unit id scoped by another file (design 232r §3.1: the fold's
-/// `local_unit_key(key, file)` would then not be the unit's id).
-fn unnamed_scopes_check(scopes: &BTreeSet<Vec<u8>>, path: &[u8]) -> Result<(), String> {
-    match scopes.iter().find(|f| f.as_slice() != path) {
-        None => Ok(()),
-        Some(f) => Err(format!(
-            "unit_unknown: unnamed_scope: a TU-local unnamed unit of an opening in {} has its \
-             unit id scoped by {} (design 232r §3.1)",
-            String::from_utf8_lossy(path),
-            String::from_utf8_lossy(f)
-        )),
-    }
-}
-
-/// An opening's `unnamed` list from its set: one entry per `(lo, hi, key)`. Two readings
-/// that give one unit two sets of flags (a using-directive and not, TU-local and not)
-/// cannot both be the unit, so the extract fails closed (design 232r §3.1).
+/// An opening's `unnamed` list from its set: one entry per `(lo, hi, key, scope)`, and one
+/// set of flags per `(lo, hi, key)`. Two readings that give it two (a using-directive and
+/// not, TU-local and not) cannot both be the unit, so the extract fails closed (design
+/// 232r §3.1).
 fn unnamed_list(set: BTreeSet<UnnamedUnit>, path: &[u8]) -> Result<Vec<UnnamedUnit>, String> {
     let mut out: Vec<UnnamedUnit> = Vec::with_capacity(set.len());
     for u in set {
         if let Some(prev) = out.last()
             && (prev.lo, prev.hi, prev.key) == (u.lo, u.hi, u.key)
+            && prev.flags != u.flags
         {
             return Err(format!(
                 "unit_unknown: unnamed_flags: in {}, the unnamed unit {} at {}..{} is read with \
@@ -3011,11 +2998,12 @@ mod tests {
 
     use slip_kiln::kiln::ast::ids::DeclId;
     use slip_model::Digest;
-    use slip_model::migrate::{BarrierKind, MemberBarrier, MemberUnit, UnkeyedUnit, UnnamedUnit};
+    use slip_model::migrate::{
+        BarrierKind, MemberBarrier, MemberUnit, UnkeyedUnit, UnnamedUnit, local_unit_key,
+    };
 
     use super::{
-        OpeningState, check_member_spans, merge_macro_shared_spans, unnamed_list,
-        unnamed_scopes_check,
+        OpeningState, add_unnamed, check_member_spans, merge_macro_shared_spans, unnamed_list,
     };
     use slip_kiln::kiln::source::{Loc, Span};
 
@@ -3026,27 +3014,52 @@ mod tests {
     fn uset(spans: &[(u64, u64, u8, u8)]) -> BTreeSet<UnnamedUnit> {
         spans
             .iter()
-            .map(|&(lo, hi, k, flags)| UnnamedUnit { lo, hi, key: Digest([k; 32]), flags })
+            .map(|&(lo, hi, k, flags)| UnnamedUnit {
+                lo,
+                hi,
+                key: Digest([k; 32]),
+                flags,
+                scope: None,
+            })
             .collect()
     }
 
-    /// Design 232r §3.1: one unit read with two sets of flags fails the extract closed;
-    /// one entry per `(lo, hi, key)` otherwise.
+    /// `spec/landed/migrate/WP-988.md` §1: a TU-local unit keeps the file its id is made
+    /// with where that is not the opening's file, and only there. The same content that
+    /// two headers write at one `#include` is two units.
     #[test]
-    fn unnamed_scope_must_be_the_openings_file() {
-        let scopes: BTreeSet<Vec<u8>> = [b"/t/a.h".to_vec()].into_iter().collect();
-        assert!(unnamed_scopes_check(&scopes, b"/t/a.h").is_ok());
-        assert!(unnamed_scopes_check(&BTreeSet::new(), b"/t/b.h").is_ok());
-        let err = unnamed_scopes_check(&scopes, b"/t/b.h").unwrap_err();
-        assert!(err.starts_with("unit_unknown: unnamed_scope:"), "{err}");
+    fn an_unnamed_unit_keeps_the_file_that_scopes_its_id() {
+        let mut st = OpeningState::default();
+        let key = Digest([9; 32]);
+        let local = |file: &[u8]| (key, UnnamedUnit::TU_LOCAL, Some(file.to_vec()));
+        for file in [b"/t/a.cpp".as_slice(), b"/t/p.h", b"/t/q.h", b"/t/p.h"] {
+            add_unnamed(&mut st, b"/t/a.cpp", (0, 10), local(file));
+        }
+        add_unnamed(&mut st, b"/t/a.cpp", (20, 30), (key, 0, None));
+        let list = unnamed_list(st.unnamed_set, b"/t/a.cpp").unwrap();
+        let scopes: Vec<_> = list.iter().map(|u| u.scope.as_deref()).collect();
+        assert_eq!(scopes, [None, Some(&b"/t/p.h"[..]), Some(b"/t/q.h"), None]);
+        let ids: Vec<_> = list.iter().map(|u| u.unit_id(b"/t/a.cpp")).collect();
+        let id_in = |file: &[u8]| local_unit_key(&key, file);
+        assert_eq!(ids, [id_in(b"/t/a.cpp"), id_in(b"/t/p.h"), id_in(b"/t/q.h"), key]);
     }
 
+    /// Design 232r §3.1: one unit read with two sets of flags fails the extract closed;
+    /// one entry per `(lo, hi, key, scope)` otherwise.
     #[test]
     fn unnamed_list_one_entry_per_unit() {
         let ok =
             unnamed_list(uset(&[(0, 10, 9, 1), (0, 10, 10, 0), (20, 30, 9, 2)]), b"x.h").unwrap();
         assert_eq!(ok.len(), 3);
         let err = unnamed_list(uset(&[(0, 10, 9, 0), (0, 10, 9, 2)]), b"x.h").unwrap_err();
+        assert!(err.starts_with("unit_unknown: unnamed_flags:"), "{err}");
+        // The files that scope the ids do not make two sets of flags two units.
+        let mut two = OpeningState::default();
+        for (file, flags) in [(b"/t/p.h", 2), (b"/t/q.h", 3)] {
+            let unit = (Digest([9; 32]), flags, Some(file.to_vec()));
+            add_unnamed(&mut two, b"/t/a.cpp", (0, 10), unit);
+        }
+        let err = unnamed_list(two.unnamed_set, b"/t/a.cpp").unwrap_err();
         assert!(err.starts_with("unit_unknown: unnamed_flags:"), "{err}");
     }
 
@@ -3112,7 +3125,6 @@ mod tests {
         let mut st = OpeningState {
             members_set: set(&[(0, 10, 1), (0, 12, 2), (20, 30, 3)]),
             unnamed_set: uset(&[(0, 10, 9, 1), (20, 30, 10, 2)]),
-            unnamed_scopes: BTreeSet::new(),
             barriers_set: [
                 barrier(s1, BarrierKind::MacroExpansion),
                 barrier(s2, BarrierKind::Unrecognised),
