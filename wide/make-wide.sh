@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# make-wide.sh ROOT [--patch FILE]
+# make-wide.sh ROOT [--no-patch]
 #
 # The wide stand-in: one gnu++23 compile database of ALL of LLVM + clang
 # 19.1.7 (GCC 13, libstdc++ 13), with every generated header its units read,
@@ -13,18 +13,22 @@
 #   ROOT/wide/missing-headers.txt    the check: units that miss a header
 #   ROOT/wide/logs                   one log for each step
 #
-# --patch FILE  applies FILE (patch -p1) to ROOT/src after the copy.
+# The source gets `three-headers.patch` of the public branch
+# probes/closure-run-3 (read with git from this checkout): the front end needs
+# it at C++23, it refuses std::unique_ptr of a type that is incomplete where a
+# constructor of three headers is written; g++ 13 accepts them. --no-patch
+# leaves the source as it is.
 #
 # Every step leaves a stamp in ROOT/wide/done, so a second start goes on where
 # the first one ended. ROOT must be new or made by this script.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-[ "$#" -ge 1 ] || { echo "usage: make-wide.sh ROOT [--patch FILE]" >&2; exit 2; }
+[ "$#" -ge 1 ] || { echo "usage: make-wide.sh ROOT [--no-patch]" >&2; exit 2; }
 ROOT="$(realpath -m "$1")"; shift
-PATCH=
+PATCH=origin/probes/closure-run-3:three-headers.patch
 while [ "$#" -gt 0 ]; do
   case "$1" in
-    --patch) PATCH="$(realpath "$2")"; shift 2 ;;
+    --no-patch) PATCH=; shift ;;
     *) echo "make-wide.sh: unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -49,7 +53,10 @@ copy_source() {
   [ ! -e "$SRC" ] || { echo "$SRC exists without its stamp: use a new ROOT"; return 1; }
   cp -a "$SLIP_CORPUS_DIR/llvm/src" "$SRC"
   chmod -R u+w "$SRC"
-  if [ -n "$PATCH" ]; then patch -d "$SRC" -p1 --batch --forward < "$PATCH"; fi
+  if [ -n "$PATCH" ]; then
+    git -C "$here" show "$PATCH" > "$W/source.patch"
+    patch -d "$SRC" -p1 --batch --forward < "$W/source.patch"
+  fi
 }
 
 configure() {

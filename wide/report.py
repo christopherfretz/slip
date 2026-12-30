@@ -75,6 +75,15 @@ peak = lambda i: max([int(r[i]) for r in rows] or [0]) / 1024  # noqa: E731
 s, c = load('summary.json'), load('rounds/conflicts.json')
 items = c.get('items') or []
 readers = c.get('readers') or {}
+if readers:
+    readers = '%s accepted / %s refused / %s not parsed / %s without a verdict, of %s' % tuple(
+        readers.get(k) for k in ('accepted', 'refused', 'not_parsed', 'no_verdict', 'total'))
+elif s.get('emitted_readers'):
+    e = s['emitted_readers']
+    readers = '%s accepted / %s refused, of %s' % (
+        e.get('decided_by_records', 0) + e.get('accepted_undecided', 0), e.get('refused'), e.get('readers'))
+else:
+    readers = 'none judged'
 survey, pass_ = timed('parse.time'), timed('migrate.time')
 result = text('result.txt')
 status = re.search(r'pass: exit (\d+)', result)
@@ -88,7 +97,7 @@ head = ('section run %s, %s units: ended %s, %s, survey %.1f min, whole pass %.1
             (re.search(r': (\d+) units', result) or [0, '?'])[1],
             'exit ' + status.group(1) if status else 'no exit', s.get('stop_reason', 'no summary'),
             survey[0] / 60, pass_[0] / 60, (survey[1] + pass_[1]) / 3600, peak(2), peak(5), len(refused),
-            s.get('plan_gaps', len(gaps)), json.dumps(readers), dict(classes) or 'none'))
+            s.get('plan_gaps', len(gaps)), readers, dict(classes) or 'none'))
 say(head)
 say('CPU: survey %.0f s, pass %.0f s; largest sum of all slip processes %.2f GiB (sampled)' % (
     survey[1], pass_[1], peak(6)))
