@@ -149,7 +149,7 @@ fn sides(
         let stay = !keys.owned(unit) || {
             match keys.key_id(unit) {
                 Ok(key) => kept.binary_search(&key).is_ok(),
-                // A template parameter, whose place is that of its template.
+                // What has no place of its own is on no list.
                 Err(NoKey::NotAUnit) => continue,
                 Err(why) => {
                     let name = slip_digest::display_name(ast, unit);
