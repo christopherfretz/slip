@@ -37,7 +37,7 @@ pub(super) fn given(args: &[OsString]) -> Vec<OsString> {
     let mut args = args.to_vec();
     let at = args.windows(ONE_PASS.len()).position(|words| words == ONE_PASS);
     if let Some(at) = at.filter(|_| BY_COMPILER.get()) {
-        args.drain(at + 2..at + ONE_PASS.len());
+        args.drain(at + 1..at + ONE_PASS.len());
     }
     args
 }
